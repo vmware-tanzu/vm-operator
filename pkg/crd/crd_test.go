@@ -80,9 +80,15 @@ var (
 		"tagpolicies.vsphere.policy.vmware.com",
 	}
 
+	externalVMEviction = []string{
+		"automaticvmevictionpolicies.vsphere.policy.vmware.com",
+		"besteffortrestartpolicies.vsphere.policy.vmware.com",
+	}
+
 	externalAll = slices.Concat(
 		externalBYOK,
 		externalVSpherePolicy,
+		externalVMEviction,
 		[]string{storagePoliciesCRD},
 	)
 )
@@ -300,6 +306,46 @@ var _ = Describe("Install", func() {
 			)
 		})
 
+		When("VMEviction is enabled without vSphere policies", func() {
+			BeforeEach(func() {
+				pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+					config.Features.VMEviction = true
+				})
+			})
+			It("should not install the VM eviction policy crds", func() {
+				var obj apiextensionsv1.CustomResourceDefinitionList
+				Expect(client.List(ctx, &obj)).To(Succeed())
+				assertCRDsConsistOf(obj.Items, basesNonGated...)
+			})
+		})
+
+		When("vSphere policies are enabled without VMEviction", func() {
+			BeforeEach(func() {
+				pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+					config.Features.VSpherePolicies = true
+				})
+			})
+			It("should not install the VM eviction policy crds", func() {
+				var obj apiextensionsv1.CustomResourceDefinitionList
+				Expect(client.List(ctx, &obj)).To(Succeed())
+				assertCRDsConsistOf(obj.Items, slices.Concat(basesNonGated, externalVSpherePolicy)...)
+			})
+		})
+
+		When("vSphere policies and VMEviction are enabled", func() {
+			BeforeEach(func() {
+				pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+					config.Features.VSpherePolicies = true
+					config.Features.VMEviction = true
+				})
+			})
+			It("should get the expected crds, including both VM eviction policy crds", func() {
+				var obj apiextensionsv1.CustomResourceDefinitionList
+				Expect(client.List(ctx, &obj)).To(Succeed())
+				assertCRDsConsistOf(obj.Items, slices.Concat(basesNonGated, externalVSpherePolicy, externalVMEviction)...)
+			})
+		})
+
 		When("groups are enabled", func() {
 			BeforeEach(func() {
 				pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
@@ -503,6 +549,7 @@ var _ = Describe("Install", func() {
 					config.Features.VMGroups = true
 					config.Features.VMSnapshots = true
 					config.Features.VSpherePolicies = true
+					config.Features.VMEviction = true
 					config.Features.BringYourOwnEncryptionKey = true
 					config.Features.GuestCustomizationVCDParity = true
 				})
@@ -546,6 +593,7 @@ var _ = Describe("Install", func() {
 						VMGroups:                  true,
 						VMSnapshots:               true,
 						VSpherePolicies:           true,
+						VMEviction:                true,
 						BringYourOwnEncryptionKey: true,
 					},
 				}),

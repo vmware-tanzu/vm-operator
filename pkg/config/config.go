@@ -201,6 +201,7 @@ type FeatureStates struct {
 	AllDisksArePVCs             bool
 	VMAffinityDuringExecution   bool
 	ExtensionCompatConstraint   bool
+	VMEviction                  bool
 }
 
 type InstanceStorage struct {

@@ -174,6 +174,9 @@ var _ = Describe("UpdateCapabilities", func() {
 						capabilities.CapabilityKeyVMAffinityDuringExecution: {
 							Activated: true,
 						},
+						capabilities.CapabilityKeyVMEviction: {
+							Activated: true,
+						},
 					}
 					Expect(client.Status().Patch(ctx, &obj, objPatch)).To(Succeed())
 				})
@@ -194,6 +197,7 @@ var _ = Describe("UpdateCapabilities", func() {
 							config.Features.GuestCustomizationVCDParity = true
 							config.Features.VSpherePolicies = true
 							config.Features.VMAffinityDuringExecution = true
+							config.Features.VMEviction = true
 						})
 					})
 					Specify("capabilities did not change", func() {
@@ -240,6 +244,9 @@ var _ = Describe("UpdateCapabilities", func() {
 					})
 					Specify(capabilities.CapabilityKeyVMAffinityDuringExecution, func() {
 						Expect(pkgcfg.FromContext(ctx).Features.VMAffinityDuringExecution).To(BeTrue())
+					})
+					Specify(capabilities.CapabilityKeyVMEviction, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.VMEviction).To(BeTrue())
 					})
 				})
 
@@ -288,6 +295,9 @@ var _ = Describe("UpdateCapabilities", func() {
 					})
 					Specify(capabilities.CapabilityKeyVMAffinityDuringExecution, func() {
 						Expect(pkgcfg.FromContext(ctx).Features.VMAffinityDuringExecution).To(BeTrue())
+					})
+					Specify(capabilities.CapabilityKeyVMEviction, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.VMEviction).To(BeTrue())
 					})
 				})
 			})
@@ -345,6 +355,9 @@ var _ = Describe("UpdateCapabilities", func() {
 						capabilities.CapabilityKeyVMAffinityDuringExecution: {
 							Activated: false,
 						},
+						capabilities.CapabilityKeyVMEviction: {
+							Activated: false,
+						},
 					}
 					Expect(client.Status().Patch(ctx, &obj, objPatch)).To(Succeed())
 				})
@@ -393,6 +406,9 @@ var _ = Describe("UpdateCapabilities", func() {
 					})
 					Specify(capabilities.CapabilityKeyVMAffinityDuringExecution, func() {
 						Expect(pkgcfg.FromContext(ctx).Features.VMAffinityDuringExecution).To(BeFalse())
+					})
+					Specify(capabilities.CapabilityKeyVMEviction, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.VMEviction).To(BeFalse())
 					})
 				})
 
@@ -453,6 +469,9 @@ var _ = Describe("UpdateCapabilities", func() {
 					})
 					Specify(capabilities.CapabilityKeyVMAffinityDuringExecution, func() {
 						Expect(pkgcfg.FromContext(ctx).Features.VMAffinityDuringExecution).To(BeFalse())
+					})
+					Specify(capabilities.CapabilityKeyVMEviction, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.VMEviction).To(BeFalse())
 					})
 				})
 			})
@@ -761,6 +780,19 @@ var _ = Describe("UpdateCapabilitiesFeatures", func() {
 				Expect(pkgcfg.FromContext(ctx).Features.ExtensionCompatConstraint).To(BeTrue())
 			})
 		})
+		Context(capabilities.CapabilityKeyVMEviction, func() {
+			BeforeEach(func() {
+				Expect(pkgcfg.FromContext(ctx).Features.VMEviction).To(BeFalse())
+				obj.Status.Supervisor[capabilities.CapabilityKeyVMEviction] = capv1.CapabilityStatus{
+					Activated: true,
+				}
+			})
+			Specify("Enabled", func() {
+				Expect(ok).To(BeTrue())
+				Expect(diff).To(Equal("VMEviction=true"))
+				Expect(pkgcfg.FromContext(ctx).Features.VMEviction).To(BeTrue())
+			})
+		})
 	})
 })
 
@@ -822,6 +854,9 @@ var _ = Describe("WouldUpdateCapabilitiesFeatures", func() {
 			capabilities.CapabilityKeyExtensionCompatConstraint: {
 				Activated: true,
 			},
+			capabilities.CapabilityKeyVMEviction: {
+				Activated: true,
+			},
 		}
 
 		ok, diff = false, ""
@@ -850,6 +885,7 @@ var _ = Describe("WouldUpdateCapabilitiesFeatures", func() {
 					config.Features.VSpherePolicies = true
 					config.Features.VMAffinityDuringExecution = true
 					config.Features.ExtensionCompatConstraint = true
+					config.Features.VMEviction = true
 				})
 			})
 			Specify("capabilities did not change", func() {
@@ -901,6 +937,9 @@ var _ = Describe("WouldUpdateCapabilitiesFeatures", func() {
 			Specify(capabilities.CapabilityKeyExtensionCompatConstraint, func() {
 				Expect(pkgcfg.FromContext(ctx).Features.ExtensionCompatConstraint).To(BeTrue())
 			})
+			Specify(capabilities.CapabilityKeyVMEviction, func() {
+				Expect(pkgcfg.FromContext(ctx).Features.VMEviction).To(BeTrue())
+			})
 		})
 
 		When("the capabilities are different", func() {
@@ -919,11 +958,12 @@ var _ = Describe("WouldUpdateCapabilitiesFeatures", func() {
 					config.Features.VSpherePolicies = false
 					config.Features.VMAffinityDuringExecution = false
 					config.Features.ExtensionCompatConstraint = false
+					config.Features.VMEviction = false
 				})
 			})
 			Specify("capabilities changed", func() {
 				Expect(ok).To(BeTrue())
-				Expect(diff).To(Equal("BringYourOwnEncryptionKey=true,ExtensionCompatConstraint=true,GuestCustomizationVCDParity=true,ImmutableClasses=true,InventoryContentLibrary=true,MutableNetworks=true,TKGMultipleCL=true,VMAffinityDuringExecution=true,VMGroups=true,VMPlacementPolicies=true,VMSharedDisks=true,VMSnapshots=true,VMWaitForFirstConsumerPVC=true,VSpherePolicies=true,WorkloadDomainIsolation=true"))
+				Expect(diff).To(Equal("BringYourOwnEncryptionKey=true,ExtensionCompatConstraint=true,GuestCustomizationVCDParity=true,ImmutableClasses=true,InventoryContentLibrary=true,MutableNetworks=true,TKGMultipleCL=true,VMAffinityDuringExecution=true,VMEviction=true,VMGroups=true,VMPlacementPolicies=true,VMSharedDisks=true,VMSnapshots=true,VMWaitForFirstConsumerPVC=true,VSpherePolicies=true,WorkloadDomainIsolation=true"))
 
 			})
 			Specify(capabilities.CapabilityKeyBringYourOwnKeyProvider, func() {
@@ -970,6 +1010,9 @@ var _ = Describe("WouldUpdateCapabilitiesFeatures", func() {
 			})
 			Specify(capabilities.CapabilityKeyExtensionCompatConstraint, func() {
 				Expect(pkgcfg.FromContext(ctx).Features.ExtensionCompatConstraint).To(BeFalse())
+			})
+			Specify(capabilities.CapabilityKeyVMEviction, func() {
+				Expect(pkgcfg.FromContext(ctx).Features.VMEviction).To(BeFalse())
 			})
 		})
 	})

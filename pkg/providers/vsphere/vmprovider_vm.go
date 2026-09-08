@@ -1582,9 +1582,13 @@ func (vs *vSphereVMProvider) vmCreateDoPlacement(
 			// processPlacementResult may already have set a more specific
 			// reason (e.g. ZoneMismatch); only fall back to the generic
 			// NotReady reason when the condition is not already False.
+			// Update message (which may contain updated details) only
+			// when its the same "NotReady" reason.
 			if !pkgcnd.IsFalse(
 				vmCtx.VM,
-				vmopv1.VirtualMachineConditionPlacementReady) {
+				vmopv1.VirtualMachineConditionPlacementReady) ||
+				pkgcnd.GetReason(vmCtx.VM,
+					vmopv1.VirtualMachineConditionPlacementReady) == "NotReady" {
 				pkgcnd.MarkError(
 					vmCtx.VM,
 					vmopv1.VirtualMachineConditionPlacementReady,

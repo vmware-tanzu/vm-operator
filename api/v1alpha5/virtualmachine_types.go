@@ -128,6 +128,11 @@ const (
 	// CD-ROM device configuration does not match the desired state specified in the spec.
 	VirtualMachineHardwareCDROMMismatchReason = "HardwareCDROMMismatch"
 
+	// VirtualMachineInfraInMaintenanceReason is used on the PowerStateSynced
+	// condition when VM Operator's attempt to converge spec.powerState fails
+	// because the underlying infrastructure is undergoing maintenance.
+	VirtualMachineInfraInMaintenanceReason = "InfraInMaintenance"
+
 	// VirtualMachineHardwareDeviceConfigMismatchReason indicates that the VM's
 	// hardware device configuration does not match the desired state specified
 	// in the spec. This is used for the aggregated condition.

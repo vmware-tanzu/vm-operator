@@ -80,7 +80,8 @@ func BackupVirtualMachine(opts BackupVirtualMachineOptions) (result error) {
 	 * - the backup version annotation is older than the extraConfig backup version key. This can only happen when reconfigure succeeds to add a new
 	 *   extraConfig backup version but the next reconcile failed to update the annotation on the VM resource.
 	 */
-	if pkgcfg.FromContext(opts.VMCtx).Features.VMIncrementalRestore {
+	incrementalRestore := pkgcfg.FromContext(opts.VMCtx.Context).Features.VMIncrementalRestore
+	if incrementalRestore {
 		if backupVersionAnnotation, ok := opts.VMCtx.VM.Annotations[vmopv1.VirtualMachineBackupVersionAnnotation]; ok && backupVersionAnnotation != "" {
 			if backupVersionEcVal, _ := curExCfg.GetString(backupapi.BackupVersionExtraConfigKey); backupVersionEcVal != "" {
 				canBackup, err := canPerformBackup(opts, backupVersionEcVal, backupVersionAnnotation)
@@ -141,7 +142,7 @@ func BackupVirtualMachine(opts BackupVirtualMachineOptions) (result error) {
 		})
 	}
 
-	if pkgcfg.FromContext(opts.VMCtx).Features.VMIncrementalRestore {
+	if incrementalRestore {
 		curClassDiskData, _ := curExCfg.GetString(backupapi.ClassicDiskDataExtraConfigKey)
 		if classicDiskData == curClassDiskData {
 			opts.VMCtx.Logger.V(4).Info("Skipping classic disk data backup as unchanged")
@@ -153,7 +154,7 @@ func BackupVirtualMachine(opts BackupVirtualMachineOptions) (result error) {
 		}
 	}
 
-	if pkgcfg.FromContext(opts.VMCtx).Features.VMIncrementalRestore {
+	if incrementalRestore {
 		curBackup, _ := curExCfg.GetString(backupapi.VMResourceYAMLExtraConfigKey)
 		vmBackupInSync, err := isVMBackupUpToDate(opts.VMCtx.VM, curBackup)
 		if err != nil {
@@ -229,7 +230,7 @@ func BackupVirtualMachine(opts BackupVirtualMachineOptions) (result error) {
 		}
 
 		// Set the VirtualMachine's backup version annotation once reconfigure succeeds.
-		if pkgcfg.FromContext(opts.VMCtx).Features.VMIncrementalRestore {
+		if incrementalRestore {
 			setBackupVersionAnnotation(opts.VMCtx.VM, opts.BackupVersion)
 			c := conditions.TrueCondition(vmopv1.VirtualMachineBackupUpToDateCondition)
 			c.Message = fmt.Sprintf("Backup version: %s", opts.BackupVersion)
@@ -344,13 +345,20 @@ func isVMBackupUpToDate(vm *vmopv1.VirtualMachine, backup string) (bool, error) 
 		return false, err
 	}
 
-	// Copy the VM so we can synthesize the backup manifest by
-	// deleting fields that are trimmed from backup.
-	curVM := vm.DeepCopy()
+	if vm.Generation != backupVM.Generation {
+		return false, nil
+	}
+
+	// Copy only the metadata maps so trimming does not modify the VM.
+	curVM := &vmopv1.VirtualMachine{
+		ObjectMeta: metav1.ObjectMeta{
+			Labels:      maps.Clone(vm.Labels),
+			Annotations: maps.Clone(vm.Annotations),
+		},
+	}
 	trimBackupFields(curVM)
 
-	return curVM.Generation == backupVM.Generation &&
-		maps.Equal(curVM.Labels, backupVM.Labels) &&
+	return maps.Equal(curVM.Labels, backupVM.Labels) &&
 		maps.Equal(curVM.Annotations, backupVM.Annotations), nil
 }
 
@@ -470,7 +478,7 @@ func getDesiredDiskDataForBackup(opts BackupVirtualMachineOptions) (string, stri
 
 	var classicDiskDataBackup string
 	if len(classicDiskData) > 0 {
-		if pkgcfg.FromContext(opts.VMCtx).Features.VMIncrementalRestore {
+		if pkgcfg.FromContext(opts.VMCtx.Context).Features.VMIncrementalRestore {
 			classicDiskDataJSON, err := json.Marshal(classicDiskData)
 			if err != nil {
 				return "", "", err

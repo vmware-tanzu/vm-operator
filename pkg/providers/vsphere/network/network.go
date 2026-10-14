@@ -510,8 +510,8 @@ func CreateAndWaitForNetworkInterfaces(
 	clusterMoRef *vimtypes.ManagedObjectReference,
 	networkSpec *vmopv1.VirtualMachineNetworkSpec) ([]Device, error) {
 
-	if !pkgcfg.FromContext(vmCtx).Features.PerNamespaceNetworkProvider {
-		switch pkgcfg.FromContext(vmCtx).NetworkProviderType {
+	if !pkgcfg.FromContext(vmCtx.Context).Features.PerNamespaceNetworkProvider {
+		switch pkgcfg.FromContext(vmCtx.Context).NetworkProviderType {
 		case pkgcfg.NetworkProviderTypeNamed:
 			// Named network is a testing only hack that does not have a CR so
 			// handle it separately.
@@ -555,7 +555,7 @@ func CreateAndWaitForNetworkInterfaces(
 			continue
 		}
 
-		if pkgcfg.FromContext(vmCtx).Features.VMNetworkUnitNumbers {
+		if pkgcfg.FromContext(vmCtx.Context).Features.VMNetworkUnitNumbers {
 			dev.UnitNumber = interfaceSpec.UnitNumber
 		}
 

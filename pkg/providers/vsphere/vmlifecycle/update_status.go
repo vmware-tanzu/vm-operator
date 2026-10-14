@@ -84,25 +84,27 @@ func ReconcileStatus(
 	errs = append(errs, reconcileStatusNodeName(vmCtx, k8sClient, vcVM, data)...)
 	errs = append(errs, reconcileStatusController(vmCtx, k8sClient, vcVM, data)...)
 
-	if pkgcfg.FromContext(vmCtx).Features.VMServiceClasslessVM {
+	cfg := pkgcfg.FromContext(vmCtx.Context)
+
+	if cfg.Features.VMServiceClasslessVM {
 		errs = append(errs, reconcileStatusExtraConfig(vmCtx, k8sClient, vcVM, data)...)
 		errs = append(errs, reconcileComputeConfigSynced(vmCtx, k8sClient, vcVM, data)...)
 		errs = append(errs, reconcileStatusNetworkExtraConfig(vmCtx, k8sClient, vcVM, data)...)
 	}
 
-	if pkgcfg.FromContext(vmCtx).Features.VMSharedDisks {
+	if cfg.Features.VMSharedDisks {
 		errs = append(errs, reconcileHardwareCondition(vmCtx, k8sClient, vcVM, data)...)
 	}
 
-	if pkgcfg.FromContext(vmCtx).AsyncSignalEnabled {
+	if cfg.AsyncSignalEnabled {
 		errs = append(errs, reconcileStatusProbe(vmCtx, k8sClient, vcVM, data)...)
 	}
 
-	if pkgcfg.FromContext(vmCtx).Features.VMGroups {
+	if cfg.Features.VMGroups {
 		errs = append(errs, reconcileStatusGroup(vmCtx, k8sClient, vcVM, data)...)
 	}
 
-	if pkgcfg.FromContext(vmCtx).Features.VMSnapshots {
+	if cfg.Features.VMSnapshots {
 		errs = append(errs, reconcileStatusSnapshot(vmCtx, k8sClient, vcVM, data)...)
 	}
 
@@ -175,7 +177,7 @@ func reconcileStatusClass(
 		// since we don't know if the class has been applied to the VM.
 		// When resize is enabled, this field is updated after a successful
 		// resize.
-		if !pkgcfg.FromContext(vmCtx).Features.VMResizeCPUMemory {
+		if !pkgcfg.FromContext(vmCtx.Context).Features.VMResizeCPUMemory {
 			vmCtx.VM.Status.Class = &common.LocalObjectRef{
 				APIVersion: vmopv1.GroupVersion.String(),
 				Kind:       "VirtualMachineClass",
@@ -184,7 +186,7 @@ func reconcileStatusClass(
 		}
 	}
 
-	if pkgcfg.FromContext(vmCtx).Features.VMResizeCPUMemory {
+	if pkgcfg.FromContext(vmCtx.Context).Features.VMResizeCPUMemory {
 		MarkVMClassConfigurationSynced(vmCtx, vmCtx.VM, k8sClient)
 	}
 
@@ -238,7 +240,7 @@ func reconcileStatusHardware(
 			}
 		}
 
-		if pkgcfg.FromContext(vmCtx).Features.VMServiceClasslessVM {
+		if pkgcfg.FromContext(vmCtx.Context).Features.VMServiceClasslessVM {
 			if a := config.CpuAllocation; a != nil {
 				// Nil or -1 Limit means unlimited in vSphere; only surface explicit positive limits.
 				if lim := a.Limit; lim != nil && *lim >= 0 {
@@ -297,7 +299,7 @@ func reconcileStatusHardware(
 			}
 		}
 
-		if pkgcfg.FromContext(vmCtx).Features.VMServiceClasslessVM {
+		if pkgcfg.FromContext(vmCtx.Context).Features.VMServiceClasslessVM {
 			if a := config.MemoryAllocation; a != nil {
 				// Nil or -1 Limit means unlimited in vSphere; only surface explicit positive limits.
 				if lim := a.Limit; lim != nil && *lim >= 0 {
@@ -1393,7 +1395,7 @@ func updateStorageUsage(vmCtx pkgctx.VirtualMachineContext) []error {
 
 		moVM        = vmCtx.MoVM
 		vm          = vmCtx.VM
-		snapEnabled = pkgcfg.FromContext(vmCtx).Features.VMSnapshots
+		snapEnabled = pkgcfg.FromContext(vmCtx.Context).Features.VMSnapshots
 
 		errs []error
 	)
@@ -1508,9 +1510,12 @@ func updateStorageUsage(vmCtx pkgctx.VirtualMachineContext) []error {
 
 func updateVolumeStatus(vmCtx pkgctx.VirtualMachineContext) {
 	var (
-		moVM        = vmCtx.MoVM
-		vm          = vmCtx.VM
-		snapEnabled = pkgcfg.FromContext(vmCtx).Features.VMSnapshots
+		moVM         = vmCtx.MoVM
+		vm           = vmCtx.VM
+		features     = pkgcfg.FromContext(vmCtx.Context).Features
+		snapEnabled  = features.VMSnapshots
+		allDisksPVCs = features.AllDisksArePVCs
+		sharedDisks  = features.VMSharedDisks
 	)
 	if moVM.Config == nil ||
 		moVM.LayoutEx == nil ||
@@ -1602,8 +1607,7 @@ func updateVolumeStatus(vmCtx pkgctx.VirtualMachineContext) {
 				vm.Status.Volumes[diskIndex].Requested = kubeutil.BytesToResource(di.CapacityInBytes)
 			}
 
-			if pkgcfg.FromContext(vmCtx).Features.AllDisksArePVCs ||
-				pkgcfg.FromContext(vmCtx).Features.VMSharedDisks {
+			if allDisksPVCs || sharedDisks {
 
 				// Update target ID info.
 				vm.Status.Volumes[diskIndex].UnitNumber = di.UnitNumber
@@ -1620,7 +1624,7 @@ func updateVolumeStatus(vmCtx pkgctx.VirtualMachineContext) {
 			}
 
 			// Classic disk should be converted to PVC in the end.
-			if pkgcfg.FromContext(vmCtx).Features.AllDisksArePVCs {
+			if allDisksPVCs {
 				if di.FCD && vm.Status.Volumes[diskIndex].Type == vmopv1.VolumeTypeClassic {
 					vm.Status.Volumes[diskIndex].Type = vmopv1.VolumeTypeManaged
 				}
@@ -1655,8 +1659,7 @@ func updateVolumeStatus(vmCtx pkgctx.VirtualMachineContext) {
 				Used:      kubeutil.BytesToResource(ddi.UniqueSize),
 			}
 
-			if pkgcfg.FromContext(vmCtx).Features.AllDisksArePVCs ||
-				pkgcfg.FromContext(vmCtx).Features.VMSharedDisks {
+			if allDisksPVCs || sharedDisks {
 
 				volStatus.UnitNumber = di.UnitNumber
 				if c, ok := info.Controllers[di.ControllerKey]; ok {

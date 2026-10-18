@@ -1,0 +1,6 @@
+---
+description: VM Operator non-negotiables for every change (SDD, API compatibility, controller and webhook design, testing, repository layout)
+alwaysApply: true
+---
+
+Follow the rules in `../../.sdd/memory/constitution.md`.

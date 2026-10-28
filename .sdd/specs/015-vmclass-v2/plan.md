@@ -149,3 +149,7 @@ Tracked in the provider's spec and listed in tasks.md as dependency tasks T910â€
 |---|---|---|
 | `*[]string` zone lists distinguish unset from `[]` | "No zones" and "all zones" must not collapse | A plain list: dropping `[]` would make a class available everywhere |
 | The VM reconciler writes VM spec (same-class resize, schema upgrade, class change re-default) | These values come from the class and must follow it; precedent `vm_schema_upgrade.go`. A separate spec patch with an optimistic lock, apart from the deferred status patch | Asking users to re-apply the class: drift between the class and its VMs, and no backfill on upgrade |
+
+### Class reserved-profile migration (A3)
+
+A3 adds `reservedProfileName` policy conversion and class/provider consumers on top of A1, preserving `reservedSlots` including zero. It does not add a VM profile field or governance. Unit tests cover every older API and older-writer edits; schema integration tests validate enum membership; provider tests check the emitted profile ID. The staged E2E fixture creates a namespace-scoped legacy profile class before the upgrade, verifies its UID/profile/zero slots afterward, then persists a richer policy through an older API update and checks its immutable class snapshot. This API/controller workflow does not allocate capacity, exercise the provider namespace-copy API, or claim reserved-VM realization coverage; those require a reservation-capable testbed. E2E execution remains deferred.

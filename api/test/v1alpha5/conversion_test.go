@@ -433,7 +433,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(hub.Annotations).NotTo(HaveKey(utilconversion.AnnotationKey))
 			})
 
-			It("stores only the resources in the conversion annotation", func() {
+			It("stores only the resources and zone settings in the conversion annotation", func() {
 				hub := classWithPolicies()
 				spoke := version.newSpoke()
 				Expect(spoke.ConvertFrom(hub)).To(Succeed())
@@ -442,7 +442,56 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(data).To(HaveKey("spec"))
 				Expect(data["spec"]).To(HaveKey("resources"))
 				Expect(data["spec"]).NotTo(HaveKey("reservedProfileID"))
+				Expect(data["spec"]).To(HaveKey("zones"))
+				Expect(data["spec"]).To(HaveKey("governs"))
 				Expect(spoke.(metav1.Object).GetAnnotations()[utilconversion.AnnotationKey]).NotTo(ContainSubstring("gpu-a"))
+			})
+
+			DescribeTable("preserves zone availability and governance through JSON and older writes",
+				func(zonesJSON string) {
+					hub := classWithPolicies()
+					Expect(json.Unmarshal([]byte(`{"zones":`+zonesJSON+`,"governs":{"zones":`+zonesJSON+`,"enforcement":"Deny","existingVMs":"DenyPowerOn"}}`), &hub.Spec)).To(Succeed())
+					spoke := version.newSpoke()
+					Expect(spoke.ConvertFrom(hub)).To(Succeed())
+					Expect(json.Unmarshal([]byte(`{"spec":{"description":"older writer"}}`), spoke)).To(Succeed())
+					data, err := json.Marshal(spoke)
+					Expect(err).NotTo(HaveOccurred())
+					stored := version.newSpoke()
+					Expect(json.Unmarshal(data, stored)).To(Succeed())
+					var restored vmopv1.VirtualMachineClass
+					Expect(stored.ConvertTo(&restored)).To(Succeed())
+					Expect(restored.Spec.Zones).To(Equal(hub.Spec.Zones))
+					Expect(restored.Spec.Governs).To(Equal(hub.Spec.Governs))
+					Expect(restored.Spec.Description).To(Equal("older writer"))
+				},
+				Entry("omitted", "null"),
+				Entry("empty", "[]"),
+				Entry("explicit", `["zone-a","zone-b"]`),
+			)
+
+			It("does not alias the preserved zone lists in the restored class", func() {
+				preserved := classWithPolicies().Spec
+				preserved.Governs.Zones = &[]string{"zone-a"}
+				var dst, projected vmopv1.VirtualMachineClassSpec
+				vmopv1.RestoreClassPolicies(&dst, &preserved, &projected)
+				Expect(dst.Zones).To(Equal(preserved.Zones))
+				Expect(dst.Governs).To(Equal(preserved.Governs))
+
+				(*dst.Zones)[0] = "changed"
+				(*dst.Governs.Zones)[0] = "changed"
+				Expect(*preserved.Zones).To(Equal([]string{"zone-a", "zone-b"}))
+				Expect(*preserved.Governs.Zones).To(Equal([]string{"zone-a"}))
+			})
+
+			It("clears zone and governance fields in a reused legacy conversion destination", func() {
+				spoke := version.newSpoke()
+				hub := classWithPolicies()
+				empty := []string{}
+				hub.Spec.Zones = &empty
+				hub.Spec.Governs = &vmopv1.VirtualMachineClassGovernance{Zones: &empty}
+				Expect(spoke.ConvertTo(hub)).To(Succeed())
+				Expect(hub.Spec.Zones).To(BeNil())
+				Expect(hub.Spec.Governs).To(BeNil())
 			})
 
 			It("copies metadata before preserving class policies", func() {
@@ -667,6 +716,12 @@ func classWithPolicies() *vmopv1.VirtualMachineClass {
 	return &vmopv1.VirtualMachineClass{
 		ObjectMeta: metav1.ObjectMeta{Name: "class", Namespace: "tenant"},
 		Spec: vmopv1.VirtualMachineClassSpec{
+			Zones: &[]string{"zone-a", "zone-b"},
+			Governs: &vmopv1.VirtualMachineClassGovernance{
+				Zones:       &[]string{},
+				Enforcement: vmopv1.VirtualMachineClassEnforcementDeny,
+				ExistingVMs: vmopv1.VirtualMachineClassExistingVMsAllowOnViolation,
+			},
 			CPU:               &vmopv1.ResourceQuantityRange{Min: &minimum, Max: &maximum, Default: &def},
 			Memory:            &vmopv1.ResourceQuantityRange{Default: &memory},
 			Hardware:          vmopv1.VirtualMachineClassHardware{Devices: vmopv1.VirtualDevices{VGPUDevices: devices}},

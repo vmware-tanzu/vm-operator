@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	utilvalidation "k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -73,6 +75,7 @@ func (v validator) ValidateCreate(ctx *pkgctx.WebhookRequestContext) admission.R
 	var fieldErrs field.ErrorList
 
 	fieldErrs = append(fieldErrs, v.validatePolicies(ctx, vmClass)...)
+	fieldErrs = append(fieldErrs, v.validateZones(vmClass)...)
 
 	validationErrs := make([]string, 0, len(fieldErrs))
 	for _, fieldErr := range fieldErrs {
@@ -106,12 +109,88 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 		fieldErrs = append(fieldErrs, v.validatePolicies(ctx, vmClass)...)
 	}
 
+	// Check zones and governance only when they change, for the same reason.
+	// Writes through older API versions skip the v1alpha6 schema, so the
+	// converted object is validated here.
+	if !apiequality.Semantic.DeepEqual(vmClass.Spec.Zones, oldVMClass.Spec.Zones) ||
+		!apiequality.Semantic.DeepEqual(vmClass.Spec.Governs, oldVMClass.Spec.Governs) {
+		fieldErrs = append(fieldErrs, v.validateZones(vmClass)...)
+	}
+
 	validationErrs := make([]string, 0, len(fieldErrs))
 	for _, fieldErr := range fieldErrs {
 		validationErrs = append(validationErrs, fieldErr.Error())
 	}
 
 	return common.BuildValidationResponse(ctx, nil, validationErrs, nil)
+}
+
+// validateZones checks the zone lists and the governance enums. An unset
+// spec.zones makes the class available in every zone, so any governing zone
+// is within it; an empty one makes the class available nowhere.
+func (v validator) validateZones(vmClass *vmopv1.VirtualMachineClass) field.ErrorList {
+	var allErrs field.ErrorList
+
+	specPath := field.NewPath("spec")
+	allErrs = append(allErrs, validateZoneList(specPath.Child("zones"), vmClass.Spec.Zones)...)
+
+	governs := vmClass.Spec.Governs
+	if governs == nil {
+		return allErrs
+	}
+
+	governsPath := specPath.Child("governs")
+	allErrs = append(allErrs, validateZoneList(governsPath.Child("zones"), governs.Zones)...)
+
+	if vmClass.Spec.Zones != nil && governs.Zones != nil {
+		for i, zone := range *governs.Zones {
+			if !slices.Contains(*vmClass.Spec.Zones, zone) {
+				allErrs = append(allErrs, field.Invalid(
+					governsPath.Child("zones").Index(i), zone, "governs.zones must be a subset of zones"))
+			}
+		}
+	}
+
+	switch governs.Enforcement {
+	case "", vmopv1.VirtualMachineClassEnforcementDeny:
+	default:
+		allErrs = append(allErrs, field.NotSupported(
+			governsPath.Child("enforcement"), governs.Enforcement,
+			[]string{string(vmopv1.VirtualMachineClassEnforcementDeny)}))
+	}
+
+	switch governs.ExistingVMs {
+	case "", vmopv1.VirtualMachineClassExistingVMsAllowOnViolation, vmopv1.VirtualMachineClassExistingVMsDenyPowerOn:
+	default:
+		allErrs = append(allErrs, field.NotSupported(
+			governsPath.Child("existingVMs"), governs.ExistingVMs,
+			[]string{
+				string(vmopv1.VirtualMachineClassExistingVMsAllowOnViolation),
+				string(vmopv1.VirtualMachineClassExistingVMsDenyPowerOn),
+			}))
+	}
+
+	return allErrs
+}
+
+// validateZoneList rejects duplicate entries and entries that are not valid
+// Zone names (DNS-1123 subdomains).
+func validateZoneList(path *field.Path, zones *[]string) field.ErrorList {
+	var allErrs field.ErrorList
+	if zones == nil {
+		return allErrs
+	}
+	seen := make(map[string]struct{}, len(*zones))
+	for i, zone := range *zones {
+		for _, msg := range utilvalidation.IsDNS1123Subdomain(zone) {
+			allErrs = append(allErrs, field.Invalid(path.Index(i), zone, msg))
+		}
+		if _, ok := seen[zone]; ok {
+			allErrs = append(allErrs, field.Duplicate(path.Index(i), zone))
+		}
+		seen[zone] = struct{}{}
+	}
+	return allErrs
 }
 
 func (v validator) validatePolicies(ctx *pkgctx.WebhookRequestContext, vmClass *vmopv1.VirtualMachineClass) field.ErrorList {

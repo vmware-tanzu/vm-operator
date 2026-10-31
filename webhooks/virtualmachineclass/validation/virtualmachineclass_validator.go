@@ -167,9 +167,9 @@ func validateIdentity(
 
 	var fieldErrs field.ErrorList
 
-	// ctx.Namespace is the namespace the webhook runs in, which is the system
+	// ctx.WebhookContext.Namespace is the namespace the webhook runs in, which is the system
 	// namespace; it is not the namespace of the class in the request.
-	if systemNS := ctx.Namespace; systemNS != "" && vmClass.Namespace == systemNS {
+	if systemNS := ctx.WebhookContext.Namespace; systemNS != "" && vmClass.Namespace == systemNS {
 
 		if id := vmClass.Spec.ExternalID; id != "" && id != vmClass.Name {
 			fieldErrs = append(fieldErrs, field.Invalid(

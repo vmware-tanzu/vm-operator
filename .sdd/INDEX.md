@@ -51,6 +51,7 @@ Each spec lives under `specs/NNN-slug/`. Standard artifacts: `spec.md` (behavior
 | 018 | [vmim-infra-migration-status](specs/018-vmim-infra-migration-status/) | VirtualMachineInfraMigration Status on VirtualMachine, and VM and attached PVC encryption under a VolumeAttributesClass | Draft | vmop-3432 |
 | 019 | [dhcp-overrides](specs/019-dhcp-overrides/) | CloudInit DHCP Route Overrides | Draft | TBD |
 | 020 | [vac-spu-reporting](specs/020-vac-spu-reporting/) | VM VolumeAttributesClass Storage Usage Reporting (design in WIKI page 3144875461, step 2) | Draft | vmop-3432 |
+| 021 | [snapshot-disk-registration](specs/020-snapshot-disk-registration/) | Snapshot-safe disk registration | Draft | TBD |
 
 ### Finding the right spec
 

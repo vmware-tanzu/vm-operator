@@ -38,3 +38,31 @@ Nothing outside `pkg/lifecycle` calls the library in this change set, so it has 
 - [x] T047 [vmop-3851] Proceed: `ReconcileStage` already resumes and releases in one write (T013), so `ReleaseLifecycleState` takes the state and uses it as is when not nil (nil reads as before), then remove the VM finalizers. Re-reading from the cache is stale and conflicts with the resume write. Capability off still reads through `APIReader`
 - [x] T048 [P] [vmop-3851] Add unit tests to `pkg/lifecycle/stage_test.go` for the release with a supplied state: no read, no extra write after `ReconcileStage` resumed `ResourceDelete`, only VM Operator's finalizer removed, no `APIReader` read with the capability off
 - [x] T052 [vmop-3851] Add `Released` to `lifecycle.Result`, set by `ReconcileStage` when the call released a hold and returned `Proceed=true` (not on no hook, `HookFailed`, or capability off); extend `pkg/lifecycle/stage_test.go` to cover each case
+
+## Controller: watch, adopt, release (`controllers/virtualmachine/virtualmachine`)
+
+An independently testable slice. With the capability on and a `LifecycleState` bound to a VM, VM Operator reconciles the VM when the `LifecycleState` status changes, adopts it by adding its finalizer, logs its name, and removes its finalizer when the VM is deleted. No stage is paused or held: the Create, PowerStateChange, Delete and ResourceDelete gates are not part of this change set, so no VM operation is blocked.
+
+- [x] T021 Add `+kubebuilder:rbac` markers for `lifecyclestates` (get, list, watch, create, patch, delete) and `lifecyclesubscribedstages` (get, list, watch) to `virtualmachine_controller.go`; regenerate `config/rbac/role.yaml` with `make generate-manifests`
+- [x] T022 Add an `APIReader client.Reader` field to `Reconciler`, set from `mgr.GetAPIReader()` through a new `NewReconciler` parameter; update the existing unit-test caller
+- [x] T023 Add the `LifecycleState` watch to `AddToManager`, gated on `Features.LifecycleHooks`: `EnqueueRequestForOwner` with `lifecycle.StatusChangedPredicate{}`
+- [x] T024 `ReconcileNormal`: after the pause-annotation and VM-finalizer-add returns, call `GetOrCreateLifecycleState` once so a `LifecycleState` is adopted (finalizer added) before a checkpoint is reached, since namespace deletion removes objects without it; return its error, with a comment saying so
+- [x] T025 `ReconcileDelete`: after the pause and `delete.check` early returns and before the VM finalizers are removed, call `ReleaseLifecycleState` (with `APIReader`), which reads the existing `LifecycleState` and never creates one, and log the release with a comment that the log is temporary and for testing; add a `TODO` that the gate PR evaluates the Delete and ResourceDelete stages before this release. It is also called with the capability off. A `ReleaseLifecycleState` error is returned and the VM finalizers are kept
+- [x] T026 Add unit tests to `virtualmachine_controller_unit_test.go` (`testlabels.Controller`): adoption adds the finalizer; delete removes only VM Operator's finalizer and keeps others; capability off does only the `APIReader` read; error keeps the VM finalizers
+- [x] T027 [P] Add an envtest case (`testlabels.EnvTest`) in the controller's intg test: a `LifecycleState` status change re-queues the owning VM; VM Operator's own `spec` write does not
+
+## Not in this change set
+
+Tracked for follow-up PRs, derived from `plan.md`'s "Controller / webhook impact" and "Test strategy" sections:
+
+- `vmutil.IsRestartDue` split out of `RestartAndWait`
+  (`pkg/util/vsphere/vm/power_state.go`)
+- Create, PowerStateChange and Delete gate call sites in
+  `pkg/providers/vsphere/vmprovider_vm.go`
+- Create, PowerStateChange, Delete and ResourceDelete stage gates, `AbandonStage`
+  call sites, `ReconcileStage` use in the controller, and Delete event
+  suppression (`hooksBlocked`)
+- `initLifecycleStages()` in `main.go` after `initCRDs()`
+- `test/builder/fakelifecycle/` (test-only fake Lifecycle Operator)
+- `test/e2e/vmservice/vmservice/virtualmachine/vm_lifecycle_hooks.go`,
+  including the `vmoperator-stages` startup check (SC-011)

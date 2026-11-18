@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/vmware/govmomi/object"
+	"github.com/vmware/govmomi/vapi/tags"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	corev1 "k8s.io/api/core/v1"
@@ -22,11 +23,14 @@ import (
 
 	vspherepolv1 "github.com/vmware-tanzu/vm-operator/external/vsphere-policy/api/v1alpha1"
 
+	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
+	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
 	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
+	"github.com/vmware-tanzu/vm-operator/pkg/vmconfig/policy"
 )
 
 // AffinityOpts defines options for configuring for affinity configuration at the topology level.
@@ -141,6 +145,10 @@ func AddAffinityPoliciesToConfigSpec(
 	}
 	if len(policies) != 0 {
 		configSpec.VmPlacementPolicies = policies
+	}
+
+	if !isPlacement && opts.ConfigureHashedTags {
+		setAffinityTagsVersionAsV2(configSpec)
 	}
 
 	if !opts.ConfigureHashedTags {
@@ -804,4 +812,156 @@ func reconcileAffinityPolicies(
 		&vimtypes.OptionValue{Key: ExtraConfigPlacementPoliciesKey, Value: record},
 	)
 	return nil
+}
+
+// setAffinityTagsVersion records the current affinity tag version in the
+// config spec's ExtraConfig.
+func setAffinityTagsVersionAsV2(configSpec *vimtypes.VirtualMachineConfigSpec) {
+	configSpec.ExtraConfig = pkgutil.OptionValues(configSpec.ExtraConfig).Merge(
+		&vimtypes.OptionValue{
+			Key:   ExtraConfigAffinityTagsVersionKey,
+			Value: AffinityTagsVersion2,
+		})
+}
+
+// ReconcileLegacyAffinityTagsDuringVMUpdate adds operations to the config spec
+// that detach the legacy affinity tags from a VM that has never been
+// reconciled with tag CRs. Prior to the TagCR implementation, affinity tags were
+// attached as bare "key:value" names with the category as namespace name.
+//
+// A tag is legacy affinity if satisfies all the following:
+// a. it is attached to the VM,
+// b. is not one of the tags attached by policy reconciler,
+// c. is in the VM's namespace category,
+// d. and does not have the AffinityTagPrefix.
+// The attachedTagIDs parameter is the list of
+// tag IDs attached to the VM. Once the operations are added, the VM is stamped
+// with the affinity tag version in the same config spec, so a failed
+// reconfigure is retried.
+//
+// This is a no-op unless the VMHardAffinityDuringExecution capability is
+// enabled, since only then are the new tags in use. It is also a no-op when the
+// VM was not created at v1alpha5, according to the
+// CreatedAtSchemaVersionAnnotationKey annotation, or is already at
+// AffinityTagsVersion2. A VM with no version, or with any
+// other version, is processed. The tag lookups only happen until the VM is
+// stamped with AffinityTagsVersion2.
+func ReconcileLegacyAffinityTagsDuringVMUpdate(
+	ctx context.Context,
+	mgr *tags.Manager,
+	vm *vmopv1.VirtualMachine,
+	config *vimtypes.VirtualMachineConfigInfo,
+	configSpec *vimtypes.VirtualMachineConfigSpec,
+	attachedTagIDs []string) error {
+
+	if config == nil || mgr == nil ||
+		!pkgcfg.FromContext(ctx).Features.VMHardAffinityDuringExecution {
+
+		return nil
+	}
+
+	// Only VMs first created at v1alpha5 can have legacy affinity tags.
+	if vm.Annotations[pkgconst.CreatedAtSchemaVersionAnnotationKey] !=
+		vmopv1a5.GroupVersion.Version {
+		return nil
+	}
+
+	logger := pkglog.FromContextOrDefault(ctx)
+
+	ec := object.OptionValueList(config.ExtraConfig)
+	if v, _ := ec.GetString(ExtraConfigAffinityTagsVersionKey); v == AffinityTagsVersion2 {
+		return nil
+	}
+	if _, ok := ec.GetString(ExtraConfigVMTagsKey); ok {
+		setAffinityTagsVersionAsV2(configSpec)
+		logger.Info("Marking VM with affinity tags version",
+			"key", ExtraConfigAffinityTagsVersionKey,
+			"version", AffinityTagsVersion2)
+		return nil
+	}
+
+	// lower/trim the attachedTagIDs/policyTagIDs while comparing.
+	var policyTagIDs []string
+	if v, _ := object.OptionValueList(config.ExtraConfig).GetString(
+		policy.ExtraConfigPolicyTagsKey); v != "" {
+
+		for _, id := range strings.Split(v, ",") {
+			policyTagIDs = append(policyTagIDs,
+				strings.ToLower(strings.TrimSpace(id)))
+		}
+	}
+
+	var candidates []string
+	for _, id := range attachedTagIDs {
+		if !slices.Contains(policyTagIDs,
+			strings.ToLower(strings.TrimSpace(id))) {
+			candidates = append(candidates, id)
+		}
+	}
+
+	var removed int
+	if len(candidates) > 0 {
+		// A VM's namespace category may not exist, in which case none of the
+		// attached tags are legacy affinity tags.
+		category, err := mgr.GetCategory(ctx, vm.Namespace)
+		if err == nil {
+			for _, id := range candidates {
+				tag, err := mgr.GetTag(ctx, id)
+				if err != nil {
+					return fmt.Errorf("failed to get tag %s: %w", id, err)
+				}
+				if tag.CategoryID != category.ID ||
+					strings.HasPrefix(tag.Name, AffinityTagPrefix) {
+
+					continue
+				}
+				removeLegacyAffinityTagFromVM(vm, configSpec, tag.Name)
+				removed++
+				logger.Info("Removing legacy affinity tag",
+					"tag", tag.Name, "category", vm.Namespace)
+			}
+		} else if !pkgutil.IsNotFoundError(err) {
+			return fmt.Errorf(
+				"failed to get tag category %q: %w", vm.Namespace, err)
+		}
+	}
+
+	setAffinityTagsVersionAsV2(configSpec)
+
+	logger.Info("Affinity tags successfully upgraded to v2",
+		"key", ExtraConfigAffinityTagsVersionKey,
+		"version", AffinityTagsVersion2,
+		"upgradedTagCount", removed)
+
+	return nil
+}
+
+// removeLegacyAffinityTagFromVM adds an operation to the config spec that
+// detaches the named legacy affinity tag, in the VM's namespace category, from
+// the VM. It is a no-op if the operation is already present.
+func removeLegacyAffinityTagFromVM(
+	vm *vmopv1.VirtualMachine,
+	configSpec *vimtypes.VirtualMachineConfigSpec,
+	name string) {
+
+	if !slices.ContainsFunc(configSpec.TagSpecs, func(t vimtypes.TagSpec) bool {
+		if t.Operation != vimtypes.ArrayUpdateOperationRemove {
+			return false
+		}
+		if t.Id.NameId == nil {
+			return false
+		}
+		return t.Id.NameId.Tag == name &&
+			t.Id.NameId.Category == vm.Namespace
+	}) {
+		configSpec.TagSpecs = append(configSpec.TagSpecs, vimtypes.TagSpec{
+			Operation: vimtypes.ArrayUpdateOperationRemove,
+			Id: vimtypes.TagId{
+				NameId: &vimtypes.TagIdNameId{
+					Tag:      name,
+					Category: vm.Namespace,
+				},
+			},
+		})
+	}
 }

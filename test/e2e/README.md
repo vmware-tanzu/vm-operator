@@ -162,6 +162,7 @@ Tests are organized using Ginkgo labels for easy filtering:
 - `veeam` - The `backup-restore` tests that use Veeam Backup & Replication. They run in order and share one Veeam connection and vCenter registration.
 - `flex-vm-classes` - The Flex VM Classes specs. Each new-behavior check is paired with an existing-behavior (regression) check. Run them with `make test-e2e LABEL_FILTER="flex-vm-classes && experimental"`.
 - `boot-disk-capacity` - The tests for `spec.advanced.bootDiskCapacity`. Run them with `make test-e2e LABEL_FILTER="boot-disk-capacity"`.
+- `flex-vm-classes` - The Flex VM Classes specs. Each new-behavior check is paired with an existing-behavior (regression) check. Run them with `make test-e2e LABEL_FILTER="flex-vm-classes && experimental"`.
 
 ## Configuration
 

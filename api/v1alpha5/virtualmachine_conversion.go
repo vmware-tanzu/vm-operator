@@ -230,6 +230,8 @@ func restore_v1alpha6_VirtualMachineHardwareDevices(dst, src *vmopv1.VirtualMach
 }
 
 func restore_v1alpha6_VirtualMachineResources(dst, src *vmopv1.VirtualMachine) {
+	dst.Spec.CPU = src.Spec.CPU
+	dst.Spec.Memory = src.Spec.Memory
 	dst.Spec.Resources = src.Spec.Resources
 }
 

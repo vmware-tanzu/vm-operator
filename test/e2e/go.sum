@@ -79,6 +79,8 @@ github.com/go-openapi/testify/enable/yaml/v2 v2.6.0 h1:gGHwAJ0R/5jU8BEGDbfRNR3hL
 github.com/go-openapi/testify/enable/yaml/v2 v2.6.0/go.mod h1:tY+St1SGq4NFl0QIqdTY4aEdbChAHxhyB77XQi9iJCo=
 github.com/go-openapi/testify/v2 v2.6.0 h1:5PKH2HE7YJ/LuRPQGvSxBRlFXNQhSetBLlGAgUEu3ug=
 github.com/go-openapi/testify/v2 v2.6.0/go.mod h1:SgsVHtfooshd0tublTtJ50FPKhujf47YRqauXXOUxfw=
+github.com/go-pkgz/expirable-cache/v3 v3.2.0 h1:F3gLZ7mRt0aAy2PLHFFhiQP9aHlCIV89gea5cTJ5JMg=
+github.com/go-pkgz/expirable-cache/v3 v3.2.0/go.mod h1:tihaANRQEbJXTY81KgzfP5CLnUJtEcxfRSvSfjqYTjc=
 github.com/go-task/slim-sprig/v3 v3.0.0 h1:sUs3vkvUymDpBKi3qH1YSqBQk9+9D/8M2mN1vB6EwHI=
 github.com/go-task/slim-sprig/v3 v3.0.0/go.mod h1:W848ghGpv3Qj3dhTPRyJypKRiqCdHZiAzKg9hl15HA8=
 github.com/gobuffalo/flect v1.0.2 h1:eqjPGSo2WmjgY2XlpGwo2NXgL3RucAKo4k4qQMNA5sA=
@@ -178,8 +180,8 @@ github.com/vmware-tanzu/net-operator-api v0.0.0-20260619161849-aeb1b9769d4b h1:p
 github.com/vmware-tanzu/net-operator-api v0.0.0-20260619161849-aeb1b9769d4b/go.mod h1:w6QJGm3crIA16ZIz1FVQXD2NVeJhOgGXxW05RbVTSTo=
 github.com/vmware-tanzu/nsx-operator/pkg/apis v0.0.0-20261106031027-183b44a9b839 h1:GBXCwc7RHZwNOfojnG7b9c7zvAZu90w2pFw9/VS1W7Y=
 github.com/vmware-tanzu/nsx-operator/pkg/apis v0.0.0-20261106031027-183b44a9b839/go.mod h1:lyi/HGVxk/UK+bGCSSGdsZB6ep/NxN+NZ6AdQqcxWrg=
-github.com/vmware/govmomi v0.57.0-alpha.0.0.20261030193052-f04ca79c0aa2 h1:V6z3Xis8eQb80H3Nea6014DLs/0NjH8uyof5aVssex0=
-github.com/vmware/govmomi v0.57.0-alpha.0.0.20261030193052-f04ca79c0aa2/go.mod h1:XI+N/NkdbIz5rOAVzfg4wbNJVj2CXUAZmzEEA7RCMh4=
+github.com/vmware/govmomi v0.57.0-alpha.0.0.20261201194335-b4cceb2318ea h1:nD1LnxtxgEDzkJHh1r47gb82f17dbt63zITPs+zOeZQ=
+github.com/vmware/govmomi v0.57.0-alpha.0.0.20261201194335-b4cceb2318ea/go.mod h1:XI+N/NkdbIz5rOAVzfg4wbNJVj2CXUAZmzEEA7RCMh4=
 github.com/x448/float16 v0.8.4 h1:qLwI1I70+NjRFUR3zs1JPUCgaCXSh3SW62uAKT1mSBM=
 github.com/x448/float16 v0.8.4/go.mod h1:14CWIYCyZA/cWjXOioeEpHeN/83MdbZDRQHoFcYsOfg=
 github.com/yuin/goldmark v1.4.13/go.mod h1:6yULJ656Px+3vBD8DxQVa3kxgyrAnzto9xy5taEt/CY=

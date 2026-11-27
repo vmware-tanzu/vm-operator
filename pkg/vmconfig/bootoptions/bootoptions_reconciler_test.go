@@ -839,6 +839,51 @@ var _ = Describe("Reconcile", Label(testlabels.V1Alpha4), func() {
 				})
 			})
 
+			When("a numbered SRIOV-typed interface is backed by a vmxnet3 card", func() {
+				// An SRIOV-typed interface is matched as un-numbered, so
+				// it resolves to the vmxnet3 card even though its unit number
+				// does not name that card.
+				BeforeEach(func() {
+					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+						config.Features.VMNetworkUnitNumbers = true
+					})
+
+					vm.Spec.Network.Interfaces[0].Type = vmopv1.VirtualMachineNetworkInterfaceTypeSRIOV
+					vm.Spec.Network.Interfaces[0].UnitNumber = ptr.To(int32(9))
+
+					ethDevice := &vimtypes.VirtualVmxnet3{}
+					ethDevice.Key = 4000
+					ethDevice.UnitNumber = ptr.To(int32(7))
+					moVM = mo.VirtualMachine{
+						Config: &vimtypes.VirtualMachineConfigInfo{
+							Hardware: vimtypes.VirtualHardware{
+								Device: []vimtypes.BaseVirtualDevice{
+									&vimtypes.VirtualCdrom{},
+									ethDevice,
+								},
+							},
+						},
+					}
+
+					vm.Spec.BootOptions = &vmopv1.VirtualMachineBootOptions{
+						BootOrder: []vmopv1.VirtualMachineBootOptionsBootableDevice{
+							{
+								Type: vmopv1.VirtualMachineBootOptionsBootableNetworkDevice,
+								Name: "eth0",
+							},
+						},
+					}
+				})
+
+				It("should resolve the boot entry to the vmxnet3 card", func() {
+					Expect(err).NotTo(HaveOccurred())
+					Expect(configSpec.BootOptions).NotTo(BeNil())
+					Expect(configSpec.BootOptions.BootOrder).To(HaveLen(1))
+					ethDevice := configSpec.BootOptions.BootOrder[0].(*vimtypes.VirtualMachineBootOptionsBootableEthernetDevice)
+					Expect(ethDevice.DeviceKey).To(Equal(int32(4000)))
+				})
+			})
+
 			When("an un-numbered interface cannot be mapped to a device", func() {
 				// The G13 skip only covers numbered interfaces: an un-numbered
 				// interface's miss is not explainable by an in-flight

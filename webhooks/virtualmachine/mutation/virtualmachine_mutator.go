@@ -133,13 +133,12 @@ func init() {
 		"update.vmoperator.vmware.com/mutate-cdrom-controller",
 		(MutateOnUpdateFn)(MutateCdromControllerOnUpdate))
 
+	// The NIC mutators are registered as one entry because sync.Map does not
+	// preserve order and the unit number mutator is meant to see the result
+	// of the type defaulting.
 	MutateOnUpdateFuncs.Store(
-		"update.vmoperator.vmware.com/default-network-interface-type",
-		(MutateOnUpdateFn)(mutateOnUpdateDefaultNetworkInterfaceType))
-
-	MutateOnUpdateFuncs.Store(
-		"update.vmoperator.vmware.com/mutate-nic-unit-numbers",
-		(MutateOnUpdateFn)(MutateNICUnitNumbersOnUpdate))
+		"update.vmoperator.vmware.com/mutate-network-interfaces",
+		(MutateOnUpdateFn)(mutateOnUpdateNetworkInterfaces))
 }
 
 // NewMutator returns the package's Mutator.

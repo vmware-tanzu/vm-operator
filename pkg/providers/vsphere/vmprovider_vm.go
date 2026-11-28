@@ -3328,8 +3328,8 @@ func (vs *vSphereVMProvider) vmCreateGenConfigSpecZipNetworkInterfaces(
 			_, isSRIOV := spec.Device.(*vimtypes.VirtualSriovEthernetCard)
 
 			// An SRIOV-typed interface keeps a class SR-IOV card: the
-			// replacement below is always built as vmxnet3, whatever the
-			// interface's type.
+			// replacement below would be built as vmxnet3, because
+			// CreateVirtualEthernetCard cannot build an SR-IOV card yet.
 			if interfaceSpec.Type == "" ||
 				(isSRIOV && interfaceSpec.Type == vmopv1.VirtualMachineNetworkInterfaceTypeSRIOV) {
 

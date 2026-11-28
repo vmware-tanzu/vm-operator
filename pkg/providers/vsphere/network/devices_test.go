@@ -120,6 +120,35 @@ var _ = Describe("CreateVirtualEthernetCard", Label(testlabels.VCSim), func() {
 		})
 	})
 
+	// Each entry asserts the concrete govmomi card type, not just that a card
+	// was built, so a mistyped name in CreateVirtualEthernetCard fails here.
+	DescribeTable("builds the card type named by the interface type",
+		func(ifaceType vmopv1.VirtualMachineNetworkInterfaceType, expected vimtypes.BaseVirtualDevice) {
+			interfaceSpec.Type = ifaceType
+			dev.Backing = ctx.GetNetwork(0).Backing
+
+			ethCardDev, err = network.CreateVirtualEthernetCard(ctx, dev, interfaceSpec)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(ethCardDev).To(BeAssignableToTypeOf(expected))
+		},
+		Entry("unset type builds VMXNet3",
+			vmopv1.VirtualMachineNetworkInterfaceType(""), &vimtypes.VirtualVmxnet3{}),
+		Entry("VMXNet3 builds VMXNet3",
+			vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3, &vimtypes.VirtualVmxnet3{}),
+		Entry("E1000 builds E1000",
+			vmopv1.VirtualMachineNetworkInterfaceTypeE1000, &vimtypes.VirtualE1000{}),
+		Entry("E1000e builds E1000e",
+			vmopv1.VirtualMachineNetworkInterfaceTypeE1000e, &vimtypes.VirtualE1000e{}),
+		Entry("VMXNet2 builds VMXNet2",
+			vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet2, &vimtypes.VirtualVmxnet2{}),
+		Entry("PCNet32 builds PCNet32",
+			vmopv1.VirtualMachineNetworkInterfaceTypePCNet32, &vimtypes.VirtualPCNet32{}),
+		Entry("SRIOV falls back to VMXNet3 until SR-IOV card creation lands",
+			vmopv1.VirtualMachineNetworkInterfaceTypeSRIOV, &vimtypes.VirtualVmxnet3{}),
+		Entry("unrecognized type falls back to VMXNet3",
+			vmopv1.VirtualMachineNetworkInterfaceType("Bogus"), &vimtypes.VirtualVmxnet3{}),
+	)
+
 	Context("Device.Backing cannot provide EthernetCardBackingInfo", func() {
 		BeforeEach(func() {
 			useBogusBacking = true

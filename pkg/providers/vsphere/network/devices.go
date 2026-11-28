@@ -43,10 +43,26 @@ func CreateVirtualEthernetCard(
 			dev.NetworkID, dev.Backing.Reference().Value, err)
 	}
 
+	// Build the card type the interface asks for. The names are the govmomi
+	// EthernetCardTypes names. An unset or unrecognized type falls back to
+	// vmxnet3, the CRD default.
+	//
+	// SRIOV is the exception: an SR-IOV card needs a physical function backing
+	// that the interface spec cannot express, so it keeps the vmxnet3 fallback
+	// until SR-IOV support lands (the SR-IOV follow-on scope in spec.md for
+	// 008-nic-unit-numbers).
 	var cardType string
-	// TODO: Honor interfaceSpec.Type if set.
-	switch interfaceSpec.Type { //nolint:gocritic
+	switch interfaceSpec.Type {
+	case vmopv1.VirtualMachineNetworkInterfaceTypeE1000:
+		cardType = "e1000"
+	case vmopv1.VirtualMachineNetworkInterfaceTypeE1000e:
+		cardType = "e1000e"
+	case vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet2:
+		cardType = "vmxnet2"
+	case vmopv1.VirtualMachineNetworkInterfaceTypePCNet32:
+		cardType = "pcnet32"
 	default:
+		// VMXNet3, SRIOV (see above), unset, or unrecognized.
 		cardType = "vmxnet3"
 	}
 
@@ -320,9 +336,10 @@ func zipUnclaimedEthCards(
 // prefer pairing a card with an interface of type t: an SRIOV-typed
 // interface prefers an SR-IOV card, any other explicit type prefers a
 // non-SR-IOV card, and an untyped interface has no preference. A preference
-// only, because the type does not guarantee the card: the VM create and
-// reconcile paths build a vmxnet3 card whatever the interface's type. The
-// NIC unit-number backfill's zip uses the same preference, so it pairs
+// only, because the type does not guarantee the card: an SRIOV-typed
+// interface still gets a vmxnet3 card when no SR-IOV card is available, since
+// CreateVirtualEthernetCard cannot build an SR-IOV card yet. The NIC
+// unit-number backfill's zip uses the same preference, so it pairs
 // interfaces with devices the way reconcile-time matching does.
 func EthCardPreferredForInterfaceType(
 	dev vimtypes.BaseVirtualDevice,

@@ -140,8 +140,7 @@ func UpdateVirtualMachineClassName(ctx context.Context, config *config.E2EConfig
 		func(vm *vmopv1.VirtualMachine) error {
 			vm.Spec.ClassName = className
 			return nil
-		},
-		ctrlclient.MergeFromWithOptimisticLock{})).To(Succeed(),
+		})).To(Succeed(),
 		"failed to update VirtualMachine %s ClassName to %s", vmName, className)
 }
 
@@ -642,16 +641,17 @@ func PatchVirtualMachineWithRetry(
 }
 
 // UpdateVirtualMachinePowerState patches the desired power state of an existing
-// VM using optimistic locking, retrying with the latest VM until the patch
-// succeeds or the retry backoff is exhausted.
+// VM, re-applying the change with the latest VM on conflict. Power state is a
+// scalar the controllers never write for an ungrouped VM, so the patch needs no
+// optimistic-lock precondition, which would only add conflicts against the
+// status churn of a reconciling VM.
 func UpdateVirtualMachinePowerState(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName string, powerState vmopv1.VirtualMachinePowerState) {
 	GinkgoHelper()
 	Expect(PatchVirtualMachineWithRetry(ctx, client, ns, vmName,
 		func(vm *vmopv1.VirtualMachine) error {
 			vm.Spec.PowerState = powerState
 			return nil
-		},
-		ctrlclient.MergeFromWithOptimisticLock{})).To(Succeed(),
+		})).To(Succeed(),
 		"failed to update VirtualMachine %s/%s PowerState to %s", ns, vmName, powerState)
 }
 
@@ -690,8 +690,7 @@ func SuspendVirtualMachineAndWait(
 			vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateSuspended
 			vm.Spec.SuspendMode = suspendMode
 			return nil
-		},
-		ctrlclient.MergeFromWithOptimisticLock{})).To(Succeed(),
+		})).To(Succeed(),
 		"failed to suspend VirtualMachine %s/%s using %s suspend mode", ns, vmName, suspendMode)
 	WaitForVirtualMachinePowerState(ctx, config, client, ns, vmName, vmopv1.VirtualMachinePowerStateSuspended)
 }

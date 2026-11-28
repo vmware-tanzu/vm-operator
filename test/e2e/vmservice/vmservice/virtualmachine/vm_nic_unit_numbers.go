@@ -207,7 +207,9 @@ func (e *nicUnitNumbersEnv) expectStable(
 	GinkgoHelper()
 
 	// Touch a throwaway annotation so that the VM is reconciled at the start
-	// of the window instead of sitting idle.
+	// of the window instead of sitting idle. The merge patch replaces the whole
+	// annotations map, so use the optimistic-lock precondition to retry rather
+	// than drop an annotation a controller added between the fetch and patch.
 	Expect(vmoperator.PatchVirtualMachineWithRetry(ctx, e.client, key.Namespace, key.Name,
 		func(vm *vmopv1.VirtualMachine) error {
 			if vm.Annotations == nil {
@@ -215,7 +217,8 @@ func (e *nicUnitNumbersEnv) expectStable(
 			}
 			vm.Annotations[nicUnitNumberNudgeAnnotation] = time.Now().Format(time.RFC3339Nano)
 			return nil
-		})).To(Succeed(), "failed to nudge reconcile of VM %s", key)
+		},
+		ctrlclient.MergeFromWithOptimisticLock{})).To(Succeed(), "failed to nudge reconcile of VM %s", key)
 
 	Consistently(func(g Gomega) {
 		g.Expect(e.hardwareNICs(ctx, g, moRef)).To(Equal(baseline),

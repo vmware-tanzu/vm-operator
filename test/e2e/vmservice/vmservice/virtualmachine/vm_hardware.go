@@ -547,6 +547,9 @@ func (b *bootDiskCapacityVM) setDesiredCapacity(ctx context.Context) {
 	GinkgoHelper()
 
 	By("Setting spec.advanced.bootDiskCapacity")
+	// The callback replaces the whole spec.advanced map, which could race the
+	// schema-upgrade backfill that populates spec.advanced.extraConfig; the
+	// optimistic-lock precondition makes that a retry instead of a lost update.
 	Expect(vmoperator.PatchVirtualMachineWithRetry(ctx, b.client, b.namespace, b.name, func(vm *vmopv1.VirtualMachine) error {
 		vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{BootDiskCapacity: &b.desiredCapacity}
 		return nil
@@ -566,7 +569,7 @@ func (b *bootDiskCapacityVM) powerOnWithPromoteDisksMode(
 		vm.Spec.PromoteDisksMode = mode
 		vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
 		return nil
-	}, ctrlclient.MergeFromWithOptimisticLock{})).To(Succeed())
+	})).To(Succeed())
 }
 
 // vCenterBootDisk returns the first disk of the VM in vCenter.
@@ -2245,7 +2248,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 				Expect(vmoperator.PatchVirtualMachineWithRetry(ctx, svClusterClient, vmSvcNamespace, vmName, func(vm *vmopv1.VirtualMachine) error {
 					vm.Spec.Advanced.BootDiskCapacity = &raised
 					return nil
-				}, ctrlclient.MergeFromWithOptimisticLock{})).To(Succeed())
+				})).To(Succeed())
 
 				By("Verifying the boot disk PVC request does not change")
 				Consistently(func(g Gomega) {

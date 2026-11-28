@@ -27,7 +27,6 @@ import (
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
-	pkgptr "github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 )
 
@@ -111,7 +110,7 @@ func UpdateVMClassEthCardFromDevice(
 	// is populated only when VMNetworkUnitNumbers is enabled, so this stamps
 	// nothing when the feature is off.
 	if dev.UnitNumber != nil {
-		ethCard.GetVirtualDevice().UnitNumber = pkgptr.To(*dev.UnitNumber)
+		ethCard.GetVirtualDevice().UnitNumber = new(*dev.UnitNumber)
 	}
 
 	return nil

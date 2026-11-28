@@ -27,10 +27,12 @@ import (
 
 	vmopv1a2 "github.com/vmware-tanzu/vm-operator/api/v1alpha2"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/manifestbuilders"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/utils"
 	e2eConfig "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/config"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/consts"
@@ -315,6 +317,30 @@ func (e *nicUnitNumbersEnv) baselineNICs(
 	return e.waitForNICs(ctx, moRef, func(g Gomega, nics []nicHardware) {
 		g.Expect(hardwareUnitNumbers(nics)).To(Equal(units))
 	})
+}
+
+// backingAt returns the backing of the card at unit as seen by vCenter.
+func (e *nicUnitNumbersEnv) backingAt(
+	ctx context.Context,
+	g Gomega,
+	moRef vimtypes.ManagedObjectReference,
+	unit int32) vimtypes.BaseVirtualDeviceBackingInfo {
+
+	var vmMO mo.VirtualMachine
+	g.Expect(e.propCollector.RetrieveOne(ctx, moRef, []string{"config.hardware.device"}, &vmMO)).To(Succeed())
+	g.Expect(vmMO.Config).ToNot(BeNil())
+
+	for _, dev := range object.VirtualDeviceList(vmMO.Config.Hardware.Device).
+		SelectByType((*vimtypes.VirtualEthernetCard)(nil)) {
+
+		vd := dev.GetVirtualDevice()
+		if vd.UnitNumber != nil && *vd.UnitNumber == unit {
+			return vd.Backing
+		}
+	}
+	g.Expect(false).To(BeTrue(), "no Ethernet card at unit number %d", unit)
+
+	return nil
 }
 
 // nicAt returns the card at unit, failing if there is none.
@@ -1036,6 +1062,106 @@ func VMNICUnitNumbersSpec(ctx context.Context, inputGetter func() VMNICUnitNumbe
 			for _, n := range baseline {
 				Expect(nicAt(after, n.Unit)).To(Equal(n), "an original card changed")
 			}
+			env.expectStatusUnitNumbers(ctx, key, moRef)
+		})
+
+	It("keeps the interface type through admission and the backfill when only unit numbers are enabled",
+		Label("core-functional", "experimental"), func() {
+			// The CRD prunes spec.network.interfaces[].type unless Classless or
+			// unit numbers is enabled. The backfill relies on it surviving to
+			// record type SRIOV, so a pruned type would silently drop that.
+			key, _ := env.createPoweredOffVM(ctx, "nic-un-type-", 2)
+
+			By("Verifying the type survived create admission")
+			vm, err := utils.GetVirtualMachine(ctx, env.client, key.Namespace, key.Name)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(vm.Spec.Network.Interfaces).To(HaveLen(2))
+			for _, iface := range vm.Spec.Network.Interfaces {
+				Expect(iface.Type).To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3),
+					"type of %s was pruned or changed on create", iface.Name)
+			}
+
+			By("Verifying the type survived the backfill patch")
+			vm = env.waitForBackfill(ctx, key, 2)
+			for _, iface := range vm.Spec.Network.Interfaces {
+				Expect(iface.Type).To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3),
+					"type of %s was pruned or changed by the backfill", iface.Name)
+			}
+		})
+
+	It("reconfigures the card at the same unit number when the network of a powered off VM changes",
+		Label("extended-functional", "experimental"), func() {
+			skipper.SkipUnlessSupervisorCapabilityEnabled(
+				input.Config.SupervisorCapabilities, consts.MutableNetworksCapabilityName)
+			// Only VPC has a second network that a test can create from the
+			// namespace (a SubnetSet). VDS would need a pre-provisioned one.
+			if !vmoperator.IsNetworkNsxtVPC(ctx, env.client, input.Config) {
+				Skip("Test requires VPC networking to create a second network")
+			}
+
+			const subnetSetName = "nic-un-subnetset"
+			By("Creating a second SubnetSet")
+			Eventually(func(g Gomega) {
+				subnetSet, err := manifestbuilders.DHCPSubnetOrSubnetSet(manifestbuilders.SubnetOrSubnetSet{
+					Kind:      utils.SubnetSetKind,
+					Name:      subnetSetName,
+					Namespace: input.WCPNamespaceName,
+				}, true)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(env.client.Create(ctx, subnetSet)).To(Succeed())
+			}, input.Config.GetIntervals("default", "wait-subnet-creation")...).Should(Succeed())
+			vmservice.VerifySubnetOrSubnetSetCreation(
+				ctx, input.Config, env.client, input.WCPNamespaceName, subnetSetName, utils.SubnetSetKind)
+
+			key, moRef := env.createPoweredOffVM(ctx, "nic-un-net-", 2)
+			// Deleted after the VM, which is cleaned up first (LIFO).
+			DeferCleanup(func() {
+				vmoperator.DeleteSubnetOrSubnetSet(
+					ctx, input.Config, env.client, input.WCPNamespaceName, subnetSetName, utils.SubnetSetKind)
+				vmoperator.WaitForSubnetOrSubnetSetToBeDeleted(
+					ctx, input.Config, env.client, input.WCPNamespaceName, subnetSetName, utils.SubnetSetKind)
+			})
+
+			backfilled := env.waitForBackfill(ctx, key, 2)
+			byName := specUnitsByName(Default, backfilled)
+			units := specUnitNumbers(Default, backfilled)
+			baseline := env.baselineNICs(ctx, moRef, units)
+			target := nicAt(baseline, byName["eth0"])
+			other := nicAt(baseline, byName["eth1"])
+			var oldBacking vimtypes.BaseVirtualDeviceBackingInfo
+			Eventually(func(g Gomega) {
+				oldBacking = env.backingAt(ctx, g, moRef, target.Unit)
+			}).Should(Succeed())
+
+			By("Moving eth0 to the second SubnetSet")
+			env.mutateInterfaces(ctx, key,
+				func(ifaces []vmopv1.VirtualMachineNetworkInterfaceSpec) []vmopv1.VirtualMachineNetworkInterfaceSpec {
+					Expect(ifaces[0].Name).To(Equal("eth0"))
+					ifaces[0].Network = &vmopv1common.PartialObjectRef{
+						TypeMeta: metav1.TypeMeta{
+							Kind:       utils.SubnetSetKind,
+							APIVersion: "crd.nsx.vmware.com/v1alpha1",
+						},
+						Name: subnetSetName,
+					}
+					return ifaces
+				})
+
+			By("Waiting for the card at eth0's unit number to move to the new backing")
+			after := env.waitForNICs(ctx, moRef, func(g Gomega, nics []nicHardware) {
+				g.Expect(hardwareUnitNumbers(nics)).To(Equal(units))
+				g.Expect(env.backingAt(ctx, g, moRef, target.Unit)).ToNot(Equal(oldBacking))
+			})
+			Expect(nicAt(after, other.Unit)).To(Equal(other), "the other card must not be touched")
+
+			By("Verifying the spec unit numbers are unchanged and stable")
+			current, err := utils.GetVirtualMachine(ctx, env.client, key.Namespace, key.Name)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(specUnitsByName(Default, current)).To(Equal(byName))
+			env.expectStable(ctx, key, moRef, after, units)
+
+			By("Powering on and verifying status reports the unit numbers")
+			vmoperator.PowerOnVirtualMachineAndWait(ctx, input.Config, env.client, key.Namespace, key.Name)
 			env.expectStatusUnitNumbers(ctx, key, moRef)
 		})
 }

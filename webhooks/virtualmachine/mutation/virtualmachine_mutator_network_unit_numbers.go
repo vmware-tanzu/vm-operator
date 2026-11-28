@@ -12,7 +12,6 @@ import (
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 )
 
@@ -108,7 +107,7 @@ func MutateNICUnitNumbersOnUpdate(
 		}
 
 		occupiedSlots.Insert(nextUnit)
-		iface.UnitNumber = ptr.To(nextUnit)
+		iface.UnitNumber = new(nextUnit)
 		wasMutated = true
 	}
 

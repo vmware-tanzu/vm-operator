@@ -715,6 +715,12 @@ func VMNICUnitNumbersSpec(ctx context.Context, inputGetter func() VMNICUnitNumbe
 					CoalescingScheme: ptr.To(vmopv1.CoalescingSchemeAdapt),
 				},
 			})
+			// buildNICExtraConfigVM disables bootstrap, so the VM would never
+			// get an address. LinuxPrep applies the addresses from the network
+			// interface CRs, as for the other specs in this suite.
+			vm.Spec.Bootstrap = &vmopv1.VirtualMachineBootstrapSpec{
+				LinuxPrep: &vmopv1.VirtualMachineBootstrapLinuxPrepSpec{},
+			}
 			params32 := "32"
 			vm.Spec.Network.Interfaces = append(vm.Spec.Network.Interfaces,
 				vmopv1.VirtualMachineNetworkInterfaceSpec{

@@ -388,11 +388,8 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 			return virtualmachinereplicaset.SpecInput{
 				ClusterProxy:     svClusterProxy,
 				Config:           config,
-				WCPClient:        wcpClient,
 				ArtifactFolder:   artifactFolder,
-				SkipCleanup:      skipCleanup,
 				WCPNamespaceName: wcpNamespaceName,
-				LinuxVMName:      linuxVMName,
 			}
 		})
 	})

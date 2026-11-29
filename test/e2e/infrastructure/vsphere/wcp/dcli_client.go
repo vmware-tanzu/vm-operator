@@ -786,23 +786,6 @@ func NewClientUsingKubeconfigFile(ctx context.Context, path string) WorkloadMana
 	return wcpClient
 }
 
-// NewClientUsingKubeconfigWithCredentials uses a kubeconfig pointed at a supervisor cluster context with an
-//
-//	administrator user to return a WCP client that points at the VC corresponding to that
-//	supervisor cluster.
-func NewClientUsingKubeconfigWithCredentials(ctx context.Context, kubeconfig string, user string, password string) WorkloadManagementAPI {
-	return NewClientUsingKubeconfigFileWithCredentials(ctx, kubeconfig, user, password)
-}
-
-func NewClientUsingKubeconfigFileWithCredentials(ctx context.Context, path string, sshUser string, sshPassword string) WorkloadManagementAPI {
-	vCenterHostname := vcenter.GetVCPNIDFromKubeconfigFile(ctx, path)
-	Expect(vCenterHostname).NotTo(Equal(""), "Unable to determine VC PNID")
-	wcpClient, err := NewWCPAPIClient(vCenterHostname, testbed.AdminUsername, testbed.AdminPassword, sshUser, sshPassword)
-	Expect(err).NotTo(HaveOccurred())
-
-	return wcpClient
-}
-
 func generateVirtualDevicesCommand(devices VirtualDevices) (string, error) {
 	var result strings.Builder
 
@@ -1428,67 +1411,6 @@ func (d *wcpDcliClient) GetClusterProxyConfig(clusterMoid string) (ClusterProxyC
 	}
 
 	return details.ClusterProxyConfig, nil
-}
-
-func (d *wcpDcliClient) CreateContainerImageRegistry(supervisorID string, registry ContainerImageRegistry) (ContainerImageRegistryInfo, error) {
-	cmd := fmt.Sprintf("%s containerimageregistries create --name %s --supervisor %s ", namespaceManagementSupervisors, shellQuote(registry.Name), shellQuote(supervisorID))
-
-	if registry.ImageRegistry.CertificateChain != "" {
-		cmd += "--image-registry-certificate-chain " + shellQuote(registry.ImageRegistry.CertificateChain) + " "
-	}
-
-	if registry.ImageRegistry.Password != "" {
-		cmd += "--image-registry-password " + shellQuote(registry.ImageRegistry.Password) + " "
-	}
-
-	if registry.ImageRegistry.Username != "" {
-		cmd += "--image-registry-username " + shellQuote(registry.ImageRegistry.Username) + " "
-	}
-
-	if registry.ImageRegistry.Port != 0 {
-		cmd += fmt.Sprintf("--image-registry-port %v ", registry.ImageRegistry.Port)
-	}
-
-	cmd += "--image-registry-hostname " + shellQuote(registry.ImageRegistry.Hostname) + " "
-	cmd += fmt.Sprintf("--default-registry %t ", registry.DefaultRegistry)
-
-	cmd += jsonFormatter
-
-	result := ContainerImageRegistryInfo{}
-
-	err := d.runJSON(cmd, &result)
-
-	return result, err
-}
-
-func (d *wcpDcliClient) GetContainerImageRegistry(supervisorID, registryName string) (ContainerImageRegistryInfo, error) {
-	registries, err := d.listContainerImageRegistries(supervisorID)
-	if err != nil {
-		return ContainerImageRegistryInfo{}, err
-	}
-
-	for _, registry := range registries {
-		if registry.Name == registryName {
-			return registry, nil
-		}
-	}
-
-	return ContainerImageRegistryInfo{}, fmt.Errorf("image registry with name %s not found", registryName)
-}
-
-func (d *wcpDcliClient) listContainerImageRegistries(supervisorID string) ([]ContainerImageRegistryInfo, error) {
-	cmd := fmt.Sprintf("%s containerimageregistries list --supervisor %s %s", namespaceManagementSupervisors, shellQuote(supervisorID), jsonFormatter)
-
-	result := []ContainerImageRegistryInfo{}
-
-	err := d.runJSON(cmd, &result)
-
-	return result, err
-}
-
-func (d *wcpDcliClient) DeleteContainerImageRegistry(supervisorID, registryID string) error {
-	cmd := fmt.Sprintf("%s containerimageregistries delete --container-image-registry %s --supervisor %s ", namespaceManagementSupervisors, shellQuote(registryID), shellQuote(supervisorID))
-	return d.runVoid(cmd)
 }
 
 func (d *wcpDcliClient) CreateKeyProvider(provider string) error {

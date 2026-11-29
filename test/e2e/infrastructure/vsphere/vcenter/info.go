@@ -53,13 +53,6 @@ func GetSupervisorIDFromKubeconfig(ctx context.Context, path string) string {
 	return getWCPClusterConfig(ctx, path).SupervisorID
 }
 
-// GetFullClusterIDFromKubeConfig uses the framework's current kubeconfig context to determine the full ID of the WCP enabled cluster.
-// This relies on the presence of the wcp-cluster-config ConfigMap in kube-system
-// Only users in the Administrators@<domain> group can access this.
-func GetFullClusterIDFromKubeConfig(ctx context.Context, path string) string {
-	return getWCPClusterConfig(ctx, path).FullClusterID
-}
-
 // GetVCPNIDFromKubeconfig uses the framework's current kubeconfig context to determine the PNID of the VC that the WCP enabled cluster was deployed by.
 // This primarily relies of the VCSA_IP env variable that is setup during the gce2e runs
 // As a fallback strategy it relies on the vc_pnid key present in the wcp-cluster-config ConfigMap in kube-system

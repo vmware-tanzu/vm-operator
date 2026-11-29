@@ -2282,7 +2282,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Binding all zones to the temporary namespace")
 
-			namespaceZones, err := utils.ListZonesByNamespace(ctx, input.ClusterProxy.GetClient(), tmpNamespaceName)
+			namespaceZones, err := wcp.ListZonesByNamespace(ctx, input.ClusterProxy.GetClient(), tmpNamespaceName)
 			Expect(err).NotTo(HaveOccurred())
 
 			boundZones := make(map[string]struct{}, len(namespaceZones.Items))
@@ -2591,7 +2591,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			BeforeEach(func() {
 				skipper.SkipUnlessStretchSupervisorIsEnabled()
 
-				namespaceZones, err := utils.ListZonesByNamespace(ctx, input.ClusterProxy.GetClient(), tmpNamespaceName)
+				namespaceZones, err := wcp.ListZonesByNamespace(ctx, input.ClusterProxy.GetClient(), tmpNamespaceName)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(len(namespaceZones.Items)).To(BeNumerically(">=", 3))
 
@@ -3560,7 +3560,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Binding all zones to the temporary namespace")
 
-			namespaceZones, err := utils.ListZonesByNamespace(ctx, input.ClusterProxy.GetClient(), tmpNamespaceName)
+			namespaceZones, err := wcp.ListZonesByNamespace(ctx, input.ClusterProxy.GetClient(), tmpNamespaceName)
 			Expect(err).NotTo(HaveOccurred())
 
 			boundZones := make(map[string]struct{}, len(namespaceZones.Items))
@@ -4008,7 +4008,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 					})
 
 					It("Should create 3 VMs with required-required zone AAF with each other", func() {
-						namespaceZones, err := utils.ListZonesByNamespace(ctx, input.ClusterProxy.GetClient(), tmpNamespaceName)
+						namespaceZones, err := wcp.ListZonesByNamespace(ctx, input.ClusterProxy.GetClient(), tmpNamespaceName)
 						Expect(err).ToNot(HaveOccurred())
 						if len(namespaceZones.Items) < 3 {
 							Skip("zone anti-affinity of 3 VMs requires at least 3 zones bound to the namespace")
@@ -4052,7 +4052,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 				const iterations = 5
 
 				By("Determining a zone bound to the temporary namespace")
-				namespaceZones, err := utils.ListZonesByNamespace(ctx, input.ClusterProxy.GetClient(), tmpNamespaceName)
+				namespaceZones, err := wcp.ListZonesByNamespace(ctx, input.ClusterProxy.GetClient(), tmpNamespaceName)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(namespaceZones.Items).ToNot(BeEmpty())
 

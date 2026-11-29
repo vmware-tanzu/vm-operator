@@ -7,7 +7,6 @@ package utils
 import (
 	"context"
 
-	. "github.com/onsi/gomega"
 	"github.com/vmware/govmomi/crypto"
 	"github.com/vmware/govmomi/vim25/types"
 
@@ -93,25 +92,4 @@ func keyProviderExists(ctx context.Context, cryptoManager *crypto.ManagerKmip, k
 		}
 	}
 	return false
-}
-
-// VerifyKeyProviderStatus asserts that the named key provider is registered and
-// has an acceptable status. Native providers may show "red" before first use.
-func VerifyKeyProviderStatus(ctx context.Context, cryptoManager *crypto.ManagerKmip, providerID, providerType string) {
-	framework.Byf("Verifying %s key provider %q", providerType, providerID)
-	Eventually(func(g Gomega) {
-		status, err := cryptoManager.GetClusterStatus(ctx, providerID)
-		g.Expect(err).NotTo(HaveOccurred(), "failed to get status for key provider %s", providerID)
-		if err != nil {
-			return
-		}
-
-		// Native providers start as "red" until a key is generated on first use.
-		expectedStatuses := []types.ManagedEntityStatus{types.ManagedEntityStatusGreen}
-		if providerType == "Native" {
-			expectedStatuses = append(expectedStatuses, types.ManagedEntityStatusRed)
-		}
-		g.Expect(status.OverallStatus).To(BeElementOf(expectedStatuses),
-			"key provider %s has unexpected status: %s", providerID, status.OverallStatus)
-	}, "1m", "5s").Should(Succeed(), "%s key provider %q is not accessible", providerType, providerID)
 }

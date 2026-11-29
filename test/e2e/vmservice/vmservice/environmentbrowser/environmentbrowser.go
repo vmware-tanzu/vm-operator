@@ -23,7 +23,7 @@ import (
 	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
-	"github.com/vmware-tanzu/vm-operator/test/e2e/utils"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/common"
 	e2eConfig "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/config"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/consts"
@@ -88,7 +88,7 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 		It("Should have at least one ConfigTarget derived from the zone's pool MoIDs",
 			Label("extended-functional", "experimental"),
 			func() {
-				zoneList, err := utils.ListZonesByNamespace(ctx, svClusterClient, input.WCPNamespaceName)
+				zoneList, err := wcp.ListZonesByNamespace(ctx, svClusterClient, input.WCPNamespaceName)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(zoneList.Items).ToNot(BeEmpty(),
 					"expected at least one Zone in namespace %q", input.WCPNamespaceName)

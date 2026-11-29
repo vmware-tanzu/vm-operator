@@ -4,7 +4,6 @@ package utils
 
 import (
 	"context"
-	"sync"
 
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
@@ -16,12 +15,7 @@ import (
 )
 
 const (
-	UserPodsOnVDS = "User_Pods_On_VDS_Supported"
-
 	SupervisorAsyncUpgradeFSS = "WCP_Supervisor_Async_Upgrade"
-	SupervisorVMSnapshotFSS   = "WCP_VMService_VM_Snapshots"
-
-	APIServerToWebhookAuth = "supports_apiserver_to_webhook_authentication"
 
 	capabilityConfigMapName = "wcp-cluster-capabilities"
 	capabilityConfigMapNs   = "kube-system"
@@ -29,22 +23,6 @@ const (
 	capabilitiesCRName  = "supervisor-capabilities"
 	capabilitiesCRDName = "capabilities.iaas.vmware.com"
 )
-
-var (
-	clientAuthToWebhookEnabled     bool
-	clientAuthToWebhookEnabledOnce sync.Once
-)
-
-func DoesSupervisorCapabilityExist(ctx context.Context, client ctrlclient.Client, capabilityKey string, asyncSupervisorFSSEnabled bool) bool {
-	if !asyncSupervisorFSSEnabled {
-		_, exists := getWcpClusterCapabilityFromCM(ctx, client, capabilityKey)
-		return exists
-	}
-
-	_, exists := getSupervisorCapabilityFromCR(ctx, client, capabilityKey)
-
-	return exists
-}
 
 // IsSupervisorCapabilityEnabled returns whether the given capability is enabled on the Supervisor.
 // A false will be returned if the given capability doesn't exist.
@@ -57,19 +35,6 @@ func IsSupervisorCapabilityEnabled(ctx context.Context, client ctrlclient.Client
 	enabled, _ := getSupervisorCapabilityFromCR(ctx, client, capabilityKey)
 
 	return enabled
-}
-
-func IsWcpClusterCapabilityEnabled(ctx context.Context, client ctrlclient.Client, capability string) bool {
-	enabled, _ := getWcpClusterCapabilityFromCM(ctx, client, capability)
-	return enabled
-}
-
-func IsClientAuthToWebhookEnabled(ctx context.Context, client ctrlclient.Client) bool {
-	clientAuthToWebhookEnabledOnce.Do(func() {
-		clientAuthToWebhookEnabled = IsWcpClusterCapabilityEnabled(ctx, client, APIServerToWebhookAuth)
-	})
-
-	return clientAuthToWebhookEnabled
 }
 
 // CheckSupervisorCapabilitiesCRDSupport is used to check if the supervisor capability CRD exists.

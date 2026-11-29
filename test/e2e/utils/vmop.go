@@ -332,10 +332,3 @@ func IsFssEnabled(ctx context.Context, client ctrlclient.Client, deploymentNS, d
 
 	return mmEnabled
 }
-
-func GetVcPNID(ctx context.Context, svClusterClient ctrlclient.Client, vmopNamespace string) string {
-	cm, err := GetConfigMap(ctx, svClusterClient, vmopNamespace, "vmware-system-vmop-config")
-	Expect(err).ToNot(HaveOccurred())
-
-	return cm.Data["VcPNID"]
-}

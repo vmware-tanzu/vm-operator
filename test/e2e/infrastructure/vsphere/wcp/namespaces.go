@@ -58,13 +58,6 @@ type NamespaceDetails struct {
 	ContentLibraries []ContentLibrarySpec `json:"content_libraries"`
 }
 
-type NamespaceGetInput struct {
-	NamespaceName string
-	Kubeconfig    string
-	WCPClient     WorkloadManagementAPI
-	Client        ctrlclient.Client
-}
-
 type NamespaceCreateInput struct {
 	SpecName               string
 	Kubeconfig             string
@@ -80,9 +73,8 @@ type NamespaceCreateInput struct {
 }
 
 type NamespaceDeleteInput struct {
-	WCPClient     WorkloadManagementAPI
-	Namespace     *corev1.Namespace
-	CancelWatches context.CancelFunc
+	WCPClient WorkloadManagementAPI
+	Namespace *corev1.Namespace
 }
 
 // NamespaceNetworkCreateInput contains input parameters for creating a vSphere network for WCP.
@@ -107,34 +99,11 @@ func WaitForNamespaceReady(wcpClient WorkloadManagementAPI, namespaceForTest str
 	}, 300*time.Second, 5*time.Second).Should(BeTrue(), "Namespace %s did not become READY in time", namespaceForTest)
 }
 
-func GetNamespace(ctx context.Context, input NamespaceGetInput) (*corev1.Namespace, context.CancelFunc) {
-	var (
-		wcpnamespace NamespaceDetails
-		ns           *corev1.Namespace
-		err          error
-	)
-
-	wcpClient := input.WCPClient
-	wcpnamespace, err = wcpClient.GetNamespace(input.NamespaceName)
-
-	Expect(err).NotTo(HaveOccurred(), "get wcp namespace failed from wcp api %q", input.NamespaceName)
-
-	WaitForNamespaceReady(wcpClient, wcpnamespace.Name)
-
-	_, cancelWatches := context.WithCancel(ctx)
-
-	ns, err = GetCorev1Namespace(ctx, input.Client, wcpnamespace.Name)
-
-	Expect(err).NotTo(HaveOccurred(), "get wcp namespace failed from wcp cluster %q", wcpnamespace.Name)
-
-	return ns, cancelWatches
-}
-
 // defaultNamespaceStorageQuotaMiB is the default per-policy quota (MiB) used when associating storage with a WCP namespace.
 const defaultNamespaceStorageQuotaMiB = int64(1024 * 500)
 
 // CreateNamespace creates a WCP kubernetes namespace object using DCLI client.
-func CreateNamespace(ctx context.Context, input NamespaceCreateInput) (*corev1.Namespace, context.CancelFunc) {
+func CreateNamespace(ctx context.Context, input NamespaceCreateInput) *corev1.Namespace {
 	wcpClient := input.WCPClient
 	svKubeConfig := input.Kubeconfig
 	// Create a new cluster, either because we were asked to, or because no running cluster was found.
@@ -168,18 +137,13 @@ func CreateNamespace(ctx context.Context, input NamespaceCreateInput) (*corev1.N
 	Expect(err).NotTo(HaveOccurred())
 	WaitForNamespaceReady(wcpClient, namespaceForTest)
 
-	_, cancelWatches := context.WithCancel(ctx)
 	ns, err := GetCorev1Namespace(ctx, input.Client, namespaceForTest)
 	Expect(err).NotTo(HaveOccurred())
 
-	return ns, cancelWatches
+	return ns
 }
 
 func DeleteNamespace(input NamespaceDeleteInput) {
-	if input.CancelWatches != nil {
-		input.CancelWatches()
-	}
-
 	if input.Namespace == nil || input.Namespace.Name == "" {
 		return
 	}

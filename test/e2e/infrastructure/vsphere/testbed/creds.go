@@ -11,14 +11,12 @@ import (
 // In the future, we may want the ability to override these constants for different environments.
 // Of course, that begs the question of whether 'testbed' is even the right package for these constants.
 var (
-	GatewayUsername  = getFromEnvWithDefault("GATEWAY_VM_USERNAME", "root")
-	GatewayPassword  = getFromEnvWithDefault("GATEWAY_VM_PASSWORD", "vmware")
-	RootUsername     = getFromEnvWithDefault("SSH_USERNAME", "root")
-	RootPassword     = getFromEnvWithDefault("SSH_PASSWORD", "vmware")
-	AdminUsername    = getFromEnvWithDefault("VCSA_USERNAME", "Administrator@vsphere.local")
-	AdminPassword    = getFromEnvWithDefault("VCSA_PASSWORD", "Admin!23")
-	NSXAdminUsername = getFromEnvWithDefault("NSX_MANAGER_USERNAME", "admin")
-	NSXAdminPassword = getFromEnvWithDefault("NSX_MANAGER_PASSWORD", "Admin!23")
+	GatewayUsername = getFromEnvWithDefault("GATEWAY_VM_USERNAME", "root")
+	GatewayPassword = getFromEnvWithDefault("GATEWAY_VM_PASSWORD", "vmware")
+	RootUsername    = getFromEnvWithDefault("SSH_USERNAME", "root")
+	RootPassword    = getFromEnvWithDefault("SSH_PASSWORD", "vmware")
+	AdminUsername   = getFromEnvWithDefault("VCSA_USERNAME", "Administrator@vsphere.local")
+	AdminPassword   = getFromEnvWithDefault("VCSA_PASSWORD", "Admin!23")
 )
 
 func getFromEnvWithDefault(key, defaultVal string) string {

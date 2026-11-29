@@ -54,12 +54,15 @@ const (
 	// benchmarkUpdateMetadataOnly adds a label, so no volume is revalidated.
 	benchmarkUpdateMetadataOnly benchmarkUpdate = "MetadataOnly"
 
-	// benchmarkUpdateAddDisk adds one disk to a free unit of an existing
-	// controller, so only the new disk is revalidated.
+	// benchmarkUpdateAddDisk adds one ordinary disk to a free unit of an
+	// existing controller, so only the new disk is revalidated. The new disk
+	// is not shared, so revalidating it reads nothing, and the read counts
+	// only show that the unchanged disks are not revalidated.
 	benchmarkUpdateAddDisk benchmarkUpdate = "AddDisk"
 
 	// benchmarkUpdateAddController adds a SCSI controller and a disk on it,
-	// which changes spec.hardware and revalidates every disk.
+	// which changes spec.hardware and revalidates every disk. Only the shared
+	// disks' PVCs are read.
 	benchmarkUpdateAddController benchmarkUpdate = "AddController"
 )
 
@@ -86,12 +89,12 @@ func BenchmarkValidateVirtualMachine(b *testing.B) {
 		expectedReads int
 	}{
 		{layout: benchmarkLayoutWSFC1Disk, expectedReads: 1},
-		{layout: benchmarkLayoutMixed60Disks, expectedReads: 60},
+		{layout: benchmarkLayoutMixed60Disks, expectedReads: 15},
 		{layout: benchmarkLayoutWSFC1Disk, update: benchmarkUpdateMetadataOnly},
 		{layout: benchmarkLayoutMixed60Disks, update: benchmarkUpdateMetadataOnly},
-		{layout: benchmarkLayoutMixed60Disks, update: benchmarkUpdateAddDisk, expectedReads: 1},
-		{layout: benchmarkLayoutWSFC1Disk, update: benchmarkUpdateAddController, expectedReads: 2},
-		{layout: benchmarkLayoutMixed60Disks, update: benchmarkUpdateAddController, expectedReads: 61},
+		{layout: benchmarkLayoutMixed60Disks, update: benchmarkUpdateAddDisk, expectedReads: 0},
+		{layout: benchmarkLayoutWSFC1Disk, update: benchmarkUpdateAddController, expectedReads: 1},
+		{layout: benchmarkLayoutMixed60Disks, update: benchmarkUpdateAddController, expectedReads: 15},
 	} {
 		name := "Create/" + string(tc.layout)
 		if tc.update != "" {

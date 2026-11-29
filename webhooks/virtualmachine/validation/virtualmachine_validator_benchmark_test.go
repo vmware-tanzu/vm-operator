@@ -76,7 +76,9 @@ const (
 //
 // Setup and one warm-up call happen before measurement. The warm-up asserts
 // that the request is allowed and that the validator reads the expected
-// number of PVCs, so each case exercises the intended volume validation path.
+// number of PVCs and StoragePolicies, so each case exercises the intended
+// volume validation path. Every shared disk's PVC is read, but all of them use
+// one StorageClass, so its StoragePolicy is read at most once per request.
 //
 // Run it with:
 //
@@ -84,33 +86,40 @@ const (
 //	  -bench '^BenchmarkValidateVirtualMachine$' -benchmem
 func BenchmarkValidateVirtualMachine(b *testing.B) {
 	for _, tc := range []struct {
-		layout        benchmarkDiskLayout
-		update        benchmarkUpdate
-		expectedReads int
+		layout   benchmarkDiskLayout
+		update   benchmarkUpdate
+		expected benchmarkReads
 	}{
-		{layout: benchmarkLayoutWSFC1Disk, expectedReads: 1},
-		{layout: benchmarkLayoutMixed60Disks, expectedReads: 15},
+		{layout: benchmarkLayoutWSFC1Disk, expected: benchmarkReads{pvcs: 1, storagePolicies: 1}},
+		{layout: benchmarkLayoutMixed60Disks, expected: benchmarkReads{pvcs: 15, storagePolicies: 1}},
 		{layout: benchmarkLayoutWSFC1Disk, update: benchmarkUpdateMetadataOnly},
 		{layout: benchmarkLayoutMixed60Disks, update: benchmarkUpdateMetadataOnly},
-		{layout: benchmarkLayoutMixed60Disks, update: benchmarkUpdateAddDisk, expectedReads: 0},
-		{layout: benchmarkLayoutWSFC1Disk, update: benchmarkUpdateAddController, expectedReads: 1},
-		{layout: benchmarkLayoutMixed60Disks, update: benchmarkUpdateAddController, expectedReads: 15},
+		{layout: benchmarkLayoutMixed60Disks, update: benchmarkUpdateAddDisk},
+		{layout: benchmarkLayoutWSFC1Disk, update: benchmarkUpdateAddController, expected: benchmarkReads{pvcs: 1, storagePolicies: 1}},
+		{layout: benchmarkLayoutMixed60Disks, update: benchmarkUpdateAddController, expected: benchmarkReads{pvcs: 15, storagePolicies: 1}},
 	} {
 		name := "Create/" + string(tc.layout)
 		if tc.update != "" {
 			name = "Update/" + string(tc.update) + "/" + string(tc.layout)
 		}
 		b.Run(name, func(b *testing.B) {
-			benchmarkValidateVM(b, tc.layout, tc.update, tc.expectedReads)
+			benchmarkValidateVM(b, tc.layout, tc.update, tc.expected)
 		})
 	}
+}
+
+// benchmarkReads is the number of objects of each type that one validation
+// request reads.
+type benchmarkReads struct {
+	pvcs            int
+	storagePolicies int
 }
 
 func benchmarkValidateVM(
 	b *testing.B,
 	layout benchmarkDiskLayout,
 	update benchmarkUpdate,
-	expectedReads int) {
+	expected benchmarkReads) {
 
 	b.Helper()
 	gomega.RegisterFailHandler(func(message string, _ ...int) {
@@ -150,7 +159,7 @@ func benchmarkValidateVM(
 
 	var (
 		countReads bool
-		pvcReads   int
+		reads      benchmarkReads
 	)
 	ctx.Client = builder.NewFakeClientWithInterceptors(interceptor.Funcs{
 		Get: func(
@@ -160,8 +169,13 @@ func benchmarkValidateVM(
 			obj ctrlclient.Object,
 			opts ...ctrlclient.GetOption) error {
 
-			if _, ok := obj.(*corev1.PersistentVolumeClaim); ok && countReads {
-				pvcReads++
+			if countReads {
+				switch obj.(type) {
+				case *corev1.PersistentVolumeClaim:
+					reads.pvcs++
+				case *infrav1.StoragePolicy:
+					reads.storagePolicies++
+				}
 			}
 			return cli.Get(c, key, obj, opts...)
 		},
@@ -185,8 +199,8 @@ func benchmarkValidateVM(
 	response := validate(&ctx.WebhookRequestContext)
 	countReads = false
 	g.Expect(response.Allowed).To(gomega.BeTrue(), string(response.Result.Reason))
-	g.Expect(pvcReads).To(gomega.Equal(expectedReads),
-		"unexpected number of PVC reads")
+	g.Expect(reads).To(gomega.Equal(expected),
+		"unexpected number of reads")
 
 	b.ReportAllocs()
 	b.ResetTimer()

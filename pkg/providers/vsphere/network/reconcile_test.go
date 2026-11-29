@@ -458,6 +458,58 @@ var _ = Describe("ReconcileNetworkInterfaces unit numbers", func() {
 			Expect(results.Devices[0].MacAddress).To(BeEmpty())
 		})
 
+		sriovCard := func(key int32, mac string) *vimtypes.VirtualSriovEthernetCard {
+			return &vimtypes.VirtualSriovEthernetCard{
+				VirtualEthernetCard: vimtypes.VirtualEthernetCard{
+					VirtualDevice: vimtypes.VirtualDevice{
+						Key:        key,
+						UnitNumber: ptr.To(int32(45)),
+						Backing:    netBacking(netA),
+					},
+					AddressType: generated,
+					MacAddress:  mac,
+				},
+			}
+		}
+
+		It("adopts a backing-matching SR-IOV card when a numbered result misses its slot", func() {
+			// Powered-on VM: ReconcileNetworkInterfaces did not run, so the
+			// result has no EthCardKey and its SR-IOV card is outside the
+			// unit-number band.
+			results := &network.NetworkInterfaceResults{
+				Devices: []network.Device{
+					result("eth0", ethCard(0, ptr.To(int32(9)), generated, "", "", netBacking(netA)), ptr.To(int32(9))),
+				},
+			}
+			devs := object.VirtualDeviceList{
+				sriovCard(4100, "aa:bb:cc:dd:ee:01"),
+			}
+
+			run(results, devs)
+
+			Expect(results.Devices[0].EthCardKey).To(Equal(int32(4100)))
+			Expect(results.Devices[0].MacAddress).To(Equal("aa:bb:cc:dd:ee:01"))
+		})
+
+		It("does not let a numbered slot miss take the SR-IOV card an un-numbered result matches", func() {
+			results := &network.NetworkInterfaceResults{
+				Devices: []network.Device{
+					result("eth0", ethCard(0, ptr.To(int32(9)), generated, "", "", netBacking(netA)), ptr.To(int32(9))),
+					result("eth1", ethCard(0, nil, generated, "", "", netBacking(netA)), nil),
+				},
+			}
+			devs := object.VirtualDeviceList{
+				sriovCard(4100, "aa:bb:cc:dd:ee:01"),
+			}
+
+			run(results, devs)
+
+			Expect(results.Devices[1].EthCardKey).To(Equal(int32(4100)))
+			Expect(results.Devices[1].MacAddress).To(Equal("aa:bb:cc:dd:ee:01"))
+			Expect(results.Devices[0].EthCardKey).To(BeZero())
+			Expect(results.Devices[0].MacAddress).To(BeEmpty())
+		})
+
 		When("VMNetworkUnitNumbers is disabled", func() {
 			BeforeEach(func() {
 				unitNumbersEnabled = false

@@ -238,6 +238,9 @@ func ReconcileNetworkInterfaces(
 //     only. This is how a replaced or newly-added device is re-identified.
 //  3. The remaining results, by MAC/ExternalID/backing.
 //
+// A numbered result that misses in pass 2 may then adopt a matching SR-IOV
+// card (see the SR-IOV stop-gap in ReconcileNetworkInterfaces).
+//
 // A single greedy pass in spec order would let an un-numbered result claim,
 // by backing, the device a later numbered result declares as its identity,
 // leaving the numbered result without a MAC.
@@ -270,6 +273,7 @@ func AssignEthCardMacAddresses(
 	}
 
 	// Pass 2: numbered results, by exact unit number only.
+	var numberedMisses []int
 	if unitNumbersEnabled {
 		for idx, dev := range results.Devices {
 			if handled[idx] || dev.UnitNumber == nil {
@@ -279,6 +283,8 @@ func AssignEthCardMacAddresses(
 			matchingIdx := FindMatchingEthCard(networkDevices, dev.EthCard.(vimtypes.BaseVirtualEthernetCard), dev.UnitNumber)
 			if matchingIdx >= 0 {
 				claim(idx, matchingIdx)
+			} else {
+				numberedMisses = append(numberedMisses, idx)
 			}
 		}
 	}
@@ -291,6 +297,20 @@ func AssignEthCardMacAddresses(
 		matchingIdx := FindMatchingEthCard(networkDevices, dev.EthCard.(vimtypes.BaseVirtualEthernetCard), nil)
 		if matchingIdx >= 0 {
 			claim(idx, matchingIdx)
+		}
+	}
+
+	// SR-IOV stop-gap, mirroring ReconcileNetworkInterfaces: SR-IOV cards
+	// sit outside the ethernet unit-number band, so a numbered result whose
+	// device is an SR-IOV card always misses at its slot. That reconcile
+	// path only adopts the card (setting EthCardKey) on a powered-off VM, so
+	// on a powered-on VM the result arrives here without a key. Adopt a
+	// matching SR-IOV card by backing/MAC/ExternalID after pass 3, so
+	// un-numbered results keep first claim on the devices they match.
+	for _, idx := range numberedMisses {
+		ethCard := results.Devices[idx].EthCard.(vimtypes.BaseVirtualEthernetCard)
+		if sriovIdx := findMatchingSriovEthCard(networkDevices, ethCard); sriovIdx >= 0 {
+			claim(idx, sriovIdx)
 		}
 	}
 }

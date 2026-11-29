@@ -746,11 +746,18 @@ func getVMYamlFromSnapshotFromSynthesizedSpec(
 			// slot can cost the interface its device. Like every other
 			// unitNumber write path, this is gated on the feature flag so the
 			// field does not appear while the feature is disabled.
-			// SR-IOV cards are skipped until full SR-IOV support lands: their
-			// unit numbers sit outside the range the webhook admits.
+			// An SR-IOV card's unit number sits outside the range the webhook
+			// admits, so instead of a unit number the interface is typed
+			// SRIOV: the webhook does not assign a unit number to an
+			// SRIOV-typed interface, and every matcher treats it as
+			// un-numbered, as the schema-upgrade backfill does. A unit number
+			// outside the ethernet band is likewise not recorded (defensive:
+			// the CRD would reject it and fail the revert).
 			if pkgcfg.FromContext(vmCtx).Features.VMNetworkUnitNumbers {
-				_, isSRIOV := vNICs[i].(*vimtypes.VirtualSriovEthernetCard)
-				if u := vNICs[i].GetVirtualDevice().UnitNumber; u != nil && !isSRIOV {
+				if _, isSRIOV := vNICs[i].(*vimtypes.VirtualSriovEthernetCard); isSRIOV {
+					iface.Type = vmopv1.VirtualMachineNetworkInterfaceTypeSRIOV
+				} else if u := vNICs[i].GetVirtualDevice().UnitNumber; u != nil &&
+					*u >= vmopv1util.NICUnitNumberFirst && *u <= vmopv1util.NICUnitNumberMax {
 					iface.UnitNumber = ptr.To(*u)
 				}
 			}

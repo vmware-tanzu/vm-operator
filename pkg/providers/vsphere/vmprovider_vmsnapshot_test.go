@@ -1027,5 +1027,75 @@ var _ = Describe(
 				Expect(vm.Annotations).To(HaveKeyWithValue(
 					pkgconst.UpgradedToFeatureVersionAnnotationKey, "17"))
 			})
+
+			It("types an SR-IOV interface as SRIOV instead of recording a unit number", func() {
+				pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
+					config.Features.VMNetworkUnitNumbers = true
+				})
+
+				By("creating the VM on vSphere (first call creates it, then fails schema upgrade)")
+				var err error
+				for i := 0; i < 10 && vm.Status.UniqueID == ""; i++ {
+					err = vmProvider.CreateOrUpdateVirtualMachine(ctxop.WithContext(ctx), vm)
+					if vm.Status.UniqueID != "" {
+						break
+					}
+					Expect(err).To(HaveOccurred())
+				}
+				Expect(vm.Status.UniqueID).ToNot(BeEmpty())
+				vcVM = ctx.GetVMFromMoID(vm.Status.UniqueID)
+				Expect(vcVM).ToNot(BeNil())
+
+				By("adding an SR-IOV card to the VM on vSphere")
+				var moVM mo.VirtualMachine
+				Expect(vcVM.Properties(ctx, vcVM.Reference(), []string{"config"}, &moVM)).To(Succeed())
+				devList := object.VirtualDeviceList(moVM.Config.Hardware.Device)
+				ethCards := devList.SelectByType((*vimtypes.VirtualEthernetCard)(nil))
+				Expect(ethCards).To(HaveLen(1))
+				sriov := &vimtypes.VirtualSriovEthernetCard{
+					VirtualEthernetCard: vimtypes.VirtualEthernetCard{
+						VirtualDevice: vimtypes.VirtualDevice{
+							Key:        -100,
+							UnitNumber: ptr.To(int32(45)),
+							Backing:    ethCards[0].GetVirtualDevice().Backing,
+						},
+						AddressType: string(vimtypes.VirtualEthernetCardMacTypeGenerated),
+					},
+				}
+				task, err := vcVM.Reconfigure(ctx, vimtypes.VirtualMachineConfigSpec{
+					DeviceChange: []vimtypes.BaseVirtualDeviceConfigSpec{
+						&vimtypes.VirtualDeviceConfigSpec{
+							Operation: vimtypes.VirtualDeviceConfigSpecOperationAdd,
+							Device:    sriov,
+						},
+					},
+				})
+				Expect(err).ToNot(HaveOccurred())
+				Expect(task.Wait(ctx)).To(Succeed())
+
+				By("snapshotting the VM before any backup YAML exists")
+				createSnapshotOnVcVM(true)
+
+				By("reconciling the VM to a settled state (backup YAML now written, snapshot unaffected)")
+				delete(vm.Labels, kubeutil.CAPVClusterRoleLabelKey)
+				Expect(ctx.Client.Update(ctx, vm)).To(Succeed())
+				Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+
+				By("reverting to the imported snapshot")
+				vm.Spec.CurrentSnapshotName = vmSnapshot.Name
+				err = reconcileUntilRevert(ctx, vmProvider, vm)
+				Expect(errors.Is(err, vsphere.ErrSnapshotRevert)).To(BeTrue())
+
+				// eth0 is the vmxnet3 card and carries its observed unit
+				// number. eth1 is the SR-IOV card: it is typed SRIOV, so the
+				// mutation webhook does not invent a unit number for it.
+				Expect(vm.Spec.Network.Interfaces).To(HaveLen(2))
+				Expect(vm.Spec.Network.Interfaces[0].UnitNumber).
+					To(Equal(ptr.To(observedNICUnitNumber())))
+				Expect(vm.Spec.Network.Interfaces[0].Type).To(BeEmpty())
+				Expect(vm.Spec.Network.Interfaces[1].UnitNumber).To(BeNil())
+				Expect(vm.Spec.Network.Interfaces[1].Type).
+					To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeSRIOV))
+			})
 		})
 	})

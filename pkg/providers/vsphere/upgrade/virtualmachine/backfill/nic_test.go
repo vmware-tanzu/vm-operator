@@ -734,6 +734,26 @@ var _ = Describe("BackfillNICConfigFromMoVM", func() {
 			Expect(ifaces[2].Type).To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3))
 			Expect(ifaces[2].VNUMANodeID).To(BeNil())
 		})
+
+		It("pairs each typed interface with a device of its type ahead of hardware order", func() {
+			// Hardware order puts the SR-IOV card second: a purely positional
+			// zip would give the SRIOV-typed eth1 the second vmxnet3 card.
+			moVM = moVMWithEthernet(
+				vmxnet3WithProps(ptr.To(int32(1)), ptr.To(true)),
+				vmxnet3WithProps(ptr.To(int32(3)), ptr.To(false)),
+				sriovDev(ptr.To(int32(2))),
+			)
+
+			Expect(backfill.NICConfigFromMoVM(ctx, vm, moVM, true)).To(BeTrue())
+
+			ifaces := vm.Spec.Network.Interfaces
+			Expect(ifaces[0].VNUMANodeID).To(Equal(ptr.To(int32(1))))
+			Expect(ifaces[1].VNUMANodeID).To(Equal(ptr.To(int32(2))))
+			Expect(ifaces[1].VMXNet3).To(BeNil())
+			Expect(ifaces[2].VNUMANodeID).To(Equal(ptr.To(int32(3))))
+			Expect(ifaces[2].VMXNet3).ToNot(BeNil())
+			Expect(*ifaces[2].VMXNet3.UPTv2Enabled).To(BeFalse())
+		})
 	})
 
 	Context("unit-number-aware pairing", func() {

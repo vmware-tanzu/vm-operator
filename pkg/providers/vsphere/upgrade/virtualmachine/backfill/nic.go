@@ -48,8 +48,12 @@ import (
 //     (claimByUnitNumber, the same pass 0 NICUnitNumbersFromMoVM runs).
 //
 //  1. The remaining interfaces are zipped, in spec order, against the
-//     devices pass 0 left unclaimed. An un-numbered interface takes the next
-//     unclaimed device. How a numbered interface that missed its slot takes
+//     devices pass 0 left unclaimed. An un-numbered interface takes the first
+//     unclaimed device its type prefers
+//     (network.EthCardPreferredForInterfaceType), or failing that the first
+//     unclaimed device of any type, as reconcile-time matching does, so an
+//     SRIOV-typed interface does not take a vmxnet3 card ahead of an SR-IOV
+//     card. How a numbered interface that missed its slot takes
 //     part depends on whether every remaining interface can have a device
 //     (at least as many unclaimed devices as remaining interfaces).
 //
@@ -68,7 +72,8 @@ import (
 //     numbered misses then sit out the zip entirely, so they cannot take a
 //     later interface's device.
 //
-//     For an all-un-numbered VM this is the previous all-positional pairing.
+//     For an all-un-numbered VM with no typed interfaces this is the
+//     previous all-positional pairing.
 //
 // A paired interface gets the full backfill above. An un-numbered interface
 // left unpaired (no unclaimed device left) only has its Type defaulted to
@@ -119,7 +124,6 @@ func NICConfigFromMoVM(
 	}
 	numberedHoldSlot := remainingDevs >= remainingIfaces
 
-	next := 0
 	for i := range ifaces {
 		if devIdx[i] >= 0 {
 			continue
@@ -128,20 +132,34 @@ func NICConfigFromMoVM(
 		if numbered && !numberedHoldSlot {
 			continue
 		}
-		for next < len(ethDevs) && claimed[next] {
-			next++
+		// An un-numbered interface takes the first unclaimed device its type
+		// prefers, else the first unclaimed device of any type, as
+		// reconcile-time matching does. A numbered miss holds its positional
+		// slot: the first unclaimed device.
+		pick := -1
+		for j := range ethDevs {
+			if claimed[j] {
+				continue
+			}
+			if numbered || network.EthCardPreferredForInterfaceType(ethDevs[j], ifaces[i].Type) {
+				pick = j
+				break
+			}
+			if pick < 0 {
+				pick = j
+			}
 		}
-		if next >= len(ethDevs) {
+		if pick < 0 {
 			break
 		}
-		claimed[next] = true
+		claimed[pick] = true
 		if numbered {
-			if _, ok := ethDevs[next].(*vimtypes.VirtualSriovEthernetCard); !ok {
+			if _, ok := ethDevs[pick].(*vimtypes.VirtualSriovEthernetCard); !ok {
 				// Consumed, not paired: see the doc comment.
 				continue
 			}
 		}
-		devIdx[i] = next
+		devIdx[i] = pick
 	}
 
 	for i := range ifaces {

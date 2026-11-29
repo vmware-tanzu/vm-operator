@@ -2104,7 +2104,30 @@ func (v validator) validateSharedVolumesOrControllers(
 		volShared = vol.SharingMode == vmopv1.VolumeSharingModeMultiWriter
 	}
 
-	if pvc := vol.PersistentVolumeClaim; pvc != nil {
+	// Get the controller sharing mode for the specified controller.
+	controllerSharingMode := v.getControllerSharingMode(
+		vm.Spec.Hardware,
+		vol,
+	)
+	// A controller without a bus number has not been assigned yet, so it
+	// cannot be shared. validateControllerFields reports the missing bus
+	// number.
+	controllerShared = vol.ControllerType == vmopv1.VirtualControllerTypeSCSI &&
+		vol.ControllerBusNumber != nil &&
+		(controllerSharingMode == vmopv1.VirtualControllerSharingModePhysical ||
+			controllerSharingMode == vmopv1.VirtualControllerSharingModeVirtual)
+
+	// The PVC's access modes and encryption are only consulted when the
+	// volume or controller is shared, or for the application types validated
+	// below. Skip the API lookups for all other volumes.
+	var (
+		needPVCEncrypted = volShared || controllerShared
+		needPVC          = needPVCEncrypted ||
+			vol.ApplicationType == vmopv1.VolumeApplicationTypeOracleRAC ||
+			vol.ApplicationType == vmopv1.VolumeApplicationTypeMicrosoftWSFC
+	)
+
+	if pvc := vol.PersistentVolumeClaim; pvc != nil && needPVC {
 
 		// Fetch the PVC to get its access modes
 		obj := &corev1.PersistentVolumeClaim{}
@@ -2130,39 +2153,24 @@ func (v validator) validateSharedVolumesOrControllers(
 		}
 		pvcShared = slices.Contains(obj.Spec.AccessModes, corev1.ReadWriteMany)
 
-		// The PVC's storage policy comes from its VolumeAttributesClass when it
-		// specifies one and the StoragePolicyMutability capability is enabled,
-		// otherwise from its StorageClass.
-		var err error
-		pvcEncrypted, _, err = kubeutil.IsEncryptedStoragePolicyForPVC(
-			ctx,
-			v.client,
-			obj)
-		if err != nil {
-			ctx.Logger.Error(err,
-				"failed to check PVC encryption. Assuming PVC is not encrypted.",
-				"volume", vol.Name,
-				"claimName", vol.PersistentVolumeClaim.ClaimName,
-				"namespace", ctx.Namespace,
-				"storageClassName", ptr.Deref(obj.Spec.StorageClassName),
-				"volumeAttributesClassName",
-				ptr.Deref(obj.Spec.VolumeAttributesClassName),
-			)
+		pvcStorageClassName := obj.Spec.StorageClassName
+		if pvcStorageClassName != nil && needPVCEncrypted {
+			var err error
+			pvcEncrypted, _, err = kubeutil.IsEncryptedStorageClass(
+				ctx,
+				v.client,
+				*pvcStorageClassName)
+			if err != nil {
+				ctx.Logger.Error(err,
+					"failed to check PVC encryption. Assuming PVC is not encrypted.",
+					"volume", vol.Name,
+					"claimName", vol.PersistentVolumeClaim.ClaimName,
+					"namespace", ctx.Namespace,
+					"storageClassName", *pvcStorageClassName,
+				)
+			}
 		}
 	}
-
-	// Get the controller sharing mode for the specified controller
-	controllerSharingMode := v.getControllerSharingMode(
-		vm.Spec.Hardware,
-		vol,
-	)
-	// A controller without a bus number has not been assigned yet, so it
-	// cannot be shared. validateControllerFields reports the missing bus
-	// number.
-	controllerShared = vol.ControllerType == vmopv1.VirtualControllerTypeSCSI &&
-		vol.ControllerBusNumber != nil &&
-		(controllerSharingMode == vmopv1.VirtualControllerSharingModePhysical ||
-			controllerSharingMode == vmopv1.VirtualControllerSharingModeVirtual)
 
 	// MultiWriter volumes or shared controllers (Physical/Virtual) cannot be encrypted.
 	if pvcEncrypted {

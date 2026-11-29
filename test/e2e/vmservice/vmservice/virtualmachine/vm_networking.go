@@ -105,6 +105,7 @@ func VMNetworkSpec(ctx context.Context, inputGetter func() VMNetworkSpecInput) {
 		vmMoRef := types.ManagedObjectReference{Type: "VirtualMachine", Value: vmMoID}
 
 		vCenterClient := vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
+		DeferCleanup(vcenter.LogoutVimClient, vCenterClient)
 		propCollector := property.DefaultCollector(vCenterClient)
 
 		var vmMO mo.VirtualMachine
@@ -199,6 +200,7 @@ func VMNetworkSpec(ctx context.Context, inputGetter func() VMNetworkSpecInput) {
 		vmMoRef := types.ManagedObjectReference{Type: "VirtualMachine", Value: vmMoID}
 
 		vCenterClient := vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
+		DeferCleanup(vcenter.LogoutVimClient, vCenterClient)
 		propCollector := property.DefaultCollector(vCenterClient)
 
 		var vmMO mo.VirtualMachine

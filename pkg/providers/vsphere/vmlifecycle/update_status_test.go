@@ -96,7 +96,6 @@ var _ = Describe("UpdateStatus", func() {
 			&vmCtx.MoVM)).To(Succeed())
 
 		data = vmlifecycle.ReconcileStatusData{
-			NetworkDeviceKeysToSpecIdx:       map[int32]int{},
 			NetworkDeviceKeysToSpecIdxNaming: map[int32]int{},
 		}
 	})
@@ -534,7 +533,6 @@ var _ = Describe("UpdateStatus", func() {
 								},
 							},
 						}
-						data.NetworkDeviceKeysToSpecIdx[4000] = 0
 						data.NetworkDeviceKeysToSpecIdxNaming[4000] = 0
 					})
 					It("should populate PrimaryIP6 from the same interface", func() {
@@ -565,7 +563,6 @@ var _ = Describe("UpdateStatus", func() {
 								},
 							},
 						}
-						data.NetworkDeviceKeysToSpecIdx[4000] = 0
 						data.NetworkDeviceKeysToSpecIdxNaming[4000] = 0
 					})
 					It("should populate PrimaryIP4 from the same interface", func() {
@@ -596,7 +593,6 @@ var _ = Describe("UpdateStatus", func() {
 								},
 							},
 						}
-						data.NetworkDeviceKeysToSpecIdx[4000] = 0
 						data.NetworkDeviceKeysToSpecIdxNaming[4000] = 0
 					})
 					It("should populate both PrimaryIP4 and PrimaryIP6 from that interface", func() {
@@ -637,7 +633,6 @@ var _ = Describe("UpdateStatus", func() {
 								},
 							},
 						}
-						data.NetworkDeviceKeysToSpecIdx[4000] = 0
 						data.NetworkDeviceKeysToSpecIdxNaming[4000] = 0
 					})
 					It("should populate PrimaryIP6 from the same interface", func() {
@@ -678,7 +673,6 @@ var _ = Describe("UpdateStatus", func() {
 								},
 							},
 						}
-						data.NetworkDeviceKeysToSpecIdx[4000] = 0
 						data.NetworkDeviceKeysToSpecIdxNaming[4000] = 0
 					})
 					It("should populate PrimaryIP4 from the same interface", func() {
@@ -713,7 +707,6 @@ var _ = Describe("UpdateStatus", func() {
 								},
 							},
 						}
-						data.NetworkDeviceKeysToSpecIdx[4000] = 0
 						data.NetworkDeviceKeysToSpecIdxNaming[4000] = 0
 					})
 					It("should populate both PrimaryIP4 and PrimaryIP6 from that interface", func() {
@@ -740,7 +733,6 @@ var _ = Describe("UpdateStatus", func() {
 								},
 							},
 						}
-						data.NetworkDeviceKeysToSpecIdx[4000] = 0
 						data.NetworkDeviceKeysToSpecIdxNaming[4000] = 0
 					})
 					It("should populate only PrimaryIP4", func() {
@@ -767,7 +759,6 @@ var _ = Describe("UpdateStatus", func() {
 								},
 							},
 						}
-						data.NetworkDeviceKeysToSpecIdx[4000] = 0
 						data.NetworkDeviceKeysToSpecIdxNaming[4000] = 0
 					})
 					It("should populate only PrimaryIP6", func() {
@@ -802,7 +793,6 @@ var _ = Describe("UpdateStatus", func() {
 								},
 							},
 						}
-						data.NetworkDeviceKeysToSpecIdx[4000] = 0
 						data.NetworkDeviceKeysToSpecIdxNaming[4000] = 0
 					})
 					It("should not populate PrimaryIP6", func() {
@@ -837,7 +827,6 @@ var _ = Describe("UpdateStatus", func() {
 								},
 							},
 						}
-						data.NetworkDeviceKeysToSpecIdx[4000] = 0
 						data.NetworkDeviceKeysToSpecIdxNaming[4000] = 0
 					})
 					It("should not populate PrimaryIP4", func() {
@@ -872,7 +861,6 @@ var _ = Describe("UpdateStatus", func() {
 								},
 							},
 						}
-						data.NetworkDeviceKeysToSpecIdx[4000] = 0
 						data.NetworkDeviceKeysToSpecIdxNaming[4000] = 0
 					})
 					It("should populate only PrimaryIP4", func() {
@@ -907,7 +895,6 @@ var _ = Describe("UpdateStatus", func() {
 								},
 							},
 						}
-						data.NetworkDeviceKeysToSpecIdx[4000] = 0
 						data.NetworkDeviceKeysToSpecIdxNaming[4000] = 0
 					})
 					It("should populate only PrimaryIP6", func() {
@@ -946,7 +933,6 @@ var _ = Describe("UpdateStatus", func() {
 								},
 							},
 						}
-						data.NetworkDeviceKeysToSpecIdx[4000] = 0
 						data.NetworkDeviceKeysToSpecIdxNaming[4000] = 0
 					})
 					It("should leave both PrimaryIP fields empty", func() {
@@ -989,9 +975,7 @@ var _ = Describe("UpdateStatus", func() {
 								},
 							},
 						}
-						data.NetworkDeviceKeysToSpecIdx[4000] = 0
 						data.NetworkDeviceKeysToSpecIdxNaming[4000] = 0
-						data.NetworkDeviceKeysToSpecIdx[4001] = 1
 					})
 					It("should leave both PrimaryIP fields empty", func() {
 						Expect(vmCtx.VM.Status.Network).ToNot(BeNil())
@@ -1017,7 +1001,6 @@ var _ = Describe("UpdateStatus", func() {
 								},
 							},
 						}
-						data.NetworkDeviceKeysToSpecIdx[4000] = 0
 						data.NetworkDeviceKeysToSpecIdxNaming[4000] = 0
 					})
 					It("should not populate PrimaryIP6", func() {
@@ -1048,7 +1031,6 @@ var _ = Describe("UpdateStatus", func() {
 								},
 							},
 						}
-						data.NetworkDeviceKeysToSpecIdx[4000] = 0
 						data.NetworkDeviceKeysToSpecIdxNaming[4000] = 0
 					})
 					It("should extract IPs correctly, stripping CIDR notation", func() {
@@ -1082,7 +1064,6 @@ var _ = Describe("UpdateStatus", func() {
 						},
 					}
 
-					data.NetworkDeviceKeysToSpecIdx[4000] = 0
 					data.NetworkDeviceKeysToSpecIdxNaming[4000] = 0
 				})
 
@@ -1112,7 +1093,6 @@ var _ = Describe("UpdateStatus", func() {
 						{Name: "eth42"},
 					}
 
-					data.NetworkDeviceKeysToSpecIdx[4000] = 0
 					data.NetworkDeviceKeysToSpecIdxNaming[4000] = 0
 				})
 
@@ -1146,7 +1126,6 @@ var _ = Describe("UpdateStatus", func() {
 						// name-resolution map carries the entry, so the status
 						// entry keeps its name (G13/I15). The unit still comes
 						// from the observed-device map.
-						data.NetworkDeviceKeysToSpecIdx = map[int32]int{}
 						data.NetworkDeviceKeysToSpecIdxNaming[4000] = 0
 						data.NetworkDeviceKeysToUnitNumber = map[int32]int32{4000: 9}
 					})
@@ -1182,7 +1161,6 @@ var _ = Describe("UpdateStatus", func() {
 						},
 					}
 
-					data.NetworkDeviceKeysToSpecIdx[4000] = 0
 					data.NetworkDeviceKeysToSpecIdxNaming[4000] = 0
 				})
 
@@ -1224,8 +1202,6 @@ var _ = Describe("UpdateStatus", func() {
 						},
 					}
 
-					data.NetworkDeviceKeysToSpecIdx[4000] = 1
-					data.NetworkDeviceKeysToSpecIdx[4001] = 0
 					data.NetworkDeviceKeysToSpecIdxNaming[4000] = 1
 					data.NetworkDeviceKeysToSpecIdxNaming[4001] = 0
 				})
@@ -1507,7 +1483,6 @@ var _ = Describe("UpdateStatus", func() {
 							},
 						},
 					}
-					data.NetworkDeviceKeysToSpecIdx[4000] = 0
 					data.NetworkDeviceKeysToSpecIdxNaming[4000] = 0
 				})
 
@@ -5659,7 +5634,6 @@ var _ = Describe("Group status", func() {
 			&vmCtx.MoVM)).To(Succeed())
 
 		data = vmlifecycle.ReconcileStatusData{
-			NetworkDeviceKeysToSpecIdx:       map[int32]int{},
 			NetworkDeviceKeysToSpecIdxNaming: map[int32]int{},
 		}
 	})
@@ -5779,7 +5753,6 @@ var _ = Describe("Hardware status", func() {
 			&vmCtx.MoVM)).To(Succeed())
 
 		data = vmlifecycle.ReconcileStatusData{
-			NetworkDeviceKeysToSpecIdx:       map[int32]int{},
 			NetworkDeviceKeysToSpecIdxNaming: map[int32]int{},
 		}
 	})
@@ -6504,7 +6477,6 @@ var _ = Describe("ExtraConfig status", func() {
 			&vmCtx.MoVM)).To(Succeed())
 
 		data = vmlifecycle.ReconcileStatusData{
-			NetworkDeviceKeysToSpecIdx:       map[int32]int{},
 			NetworkDeviceKeysToSpecIdxNaming: map[int32]int{},
 		}
 	})
@@ -6892,9 +6864,7 @@ var _ = Describe("NetworkExtraConfig status", func() {
 			vsphere.VMUpdatePropertiesSelector,
 			&vmCtx.MoVM)).To(Succeed())
 
-		data = vmlifecycle.ReconcileStatusData{
-			NetworkDeviceKeysToSpecIdx: map[int32]int{4000: 0},
-		}
+		data = vmlifecycle.ReconcileStatusData{}
 	})
 
 	AfterEach(func() {
@@ -7101,7 +7071,6 @@ var _ = Describe("Guest status", func() {
 			&vmCtx.MoVM)).To(Succeed())
 
 		data = vmlifecycle.ReconcileStatusData{
-			NetworkDeviceKeysToSpecIdx:       map[int32]int{},
 			NetworkDeviceKeysToSpecIdxNaming: map[int32]int{},
 		}
 	})
@@ -7203,7 +7172,6 @@ var _ = Describe("Snapshot status", func() {
 			&vmCtx.MoVM)).To(Succeed())
 
 		data = vmlifecycle.ReconcileStatusData{
-			NetworkDeviceKeysToSpecIdx:       map[int32]int{},
 			NetworkDeviceKeysToSpecIdxNaming: map[int32]int{},
 		}
 	})

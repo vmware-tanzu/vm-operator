@@ -48,15 +48,6 @@ import (
 )
 
 type ReconcileStatusData struct {
-	// NetworkDeviceKeysToSpecIdx maps the network device's DeviceKey to its
-	// corresponding index in the VM's Spec.Network.Interfaces[].
-	//
-	// This is the authoritative, exact-only mapping: an interface carrying a
-	// unit number resolves only to the device at its declared slot, and gets
-	// no entry on a miss. Anything that moves hardware or selects boot
-	// devices must use this map exclusively.
-	NetworkDeviceKeysToSpecIdx map[int32]int
-
 	// ComputePolicyQuerier is used to map the VM's compute policies to
 	// affinity Tags when the affinity status feature is enabled. When nil,
 	// the compute-policy query is skipped.
@@ -67,9 +58,12 @@ type ReconcileStatusData struct {
 	// nil, that field is not reconciled.
 	HomeStoragePolicyQuerier HomeStoragePolicyQuerier
 
-	// NetworkDeviceKeysToSpecIdxNaming is the name-resolution counterpart of
-	// NetworkDeviceKeysToSpecIdx: the same mapping plus relaxed fallback
-	// entries for numbered interfaces that missed their exact slot. It is
+	// NetworkDeviceKeysToSpecIdxNaming maps the network device's DeviceKey to
+	// its corresponding index in the VM's Spec.Network.Interfaces[]. It is
+	// the name-resolution counterpart of the exact-only mapping that
+	// network.MapEthernetDevicesToSpecIdx also returns: the same mapping plus
+	// relaxed fallback entries for numbered interfaces that missed their
+	// exact slot. It is
 	// used ONLY to label status entries with their spec name — a wrong entry
 	// can mislabel a status entry but can never move hardware (spec.md G13,
 	// I15). It must never be used for hardware changes or boot selection.

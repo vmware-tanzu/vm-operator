@@ -1288,12 +1288,11 @@ func (vs *vSphereVMProvider) reconcileStatus(
 	vmCtx.Logger.V(4).Info("Reconciling status")
 
 	var (
-		networkDeviceKeysToSpecIdx       map[int32]int
 		networkDeviceKeysToSpecIdxNaming map[int32]int
 		networkDeviceKeysToUnitNumber    map[int32]int32
 	)
 	if vmCtx.MoVM.Config != nil {
-		networkDeviceKeysToSpecIdx, networkDeviceKeysToSpecIdxNaming = network.MapEthernetDevicesToSpecIdx(
+		_, networkDeviceKeysToSpecIdxNaming = network.MapEthernetDevicesToSpecIdx(
 			vmCtx, vs.k8sClient, vmCtx.MoVM)
 
 		// Observed NIC unit numbers, keyed by device key, for the status
@@ -1317,7 +1316,6 @@ func (vs *vSphereVMProvider) reconcileStatus(
 		vs.k8sClient,
 		vcVM,
 		vmlifecycle.ReconcileStatusData{
-			NetworkDeviceKeysToSpecIdx:       networkDeviceKeysToSpecIdx,
 			NetworkDeviceKeysToSpecIdxNaming: networkDeviceKeysToSpecIdxNaming,
 			NetworkDeviceKeysToUnitNumber:    networkDeviceKeysToUnitNumber,
 		})

@@ -326,21 +326,25 @@ func (e *nicUnitNumbersEnv) backingAt(
 	moRef vimtypes.ManagedObjectReference,
 	unit int32) vimtypes.BaseVirtualDeviceBackingInfo {
 
+	GinkgoHelper()
+
 	var vmMO mo.VirtualMachine
 	g.Expect(e.propCollector.RetrieveOne(ctx, moRef, []string{"config.hardware.device"}, &vmMO)).To(Succeed())
 	g.Expect(vmMO.Config).ToNot(BeNil())
 
+	var card *vimtypes.VirtualDevice
 	for _, dev := range object.VirtualDeviceList(vmMO.Config.Hardware.Device).
 		SelectByType((*vimtypes.VirtualEthernetCard)(nil)) {
 
 		vd := dev.GetVirtualDevice()
 		if vd.UnitNumber != nil && *vd.UnitNumber == unit {
-			return vd.Backing
+			card = vd
+			break
 		}
 	}
-	g.Expect(false).To(BeTrue(), "no Ethernet card at unit number %d", unit)
+	g.Expect(card).ToNot(BeNil(), "no Ethernet card at unit number %d", unit)
 
-	return nil
+	return card.Backing
 }
 
 // nicAt returns the card at unit, failing if there is none.
@@ -438,6 +442,8 @@ func (e *nicUnitNumbersEnv) nicExtraConfig(
 	ctx context.Context,
 	g Gomega,
 	moRef vimtypes.ManagedObjectReference) map[string]string {
+
+	GinkgoHelper()
 
 	var vmMO mo.VirtualMachine
 	g.Expect(e.propCollector.RetrieveOne(ctx, moRef, []string{"config.extraConfig"}, &vmMO)).To(Succeed())

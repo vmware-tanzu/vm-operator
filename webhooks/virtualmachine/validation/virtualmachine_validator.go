@@ -1832,7 +1832,7 @@ func (v validator) validateVolumes(
 				oldVM,
 				vm,
 				oldVolumesMap[vol.Name],
-				vol,
+				&vm.Spec.Volumes[i],
 				&hwChange,
 				volPath)...)
 
@@ -1939,7 +1939,7 @@ func (v validator) validateVolume(
 	ctx *pkgctx.WebhookRequestContext,
 	oldVM, vm *vmopv1.VirtualMachine,
 	oldVol *vmopv1.VirtualMachineVolume,
-	vol vmopv1.VirtualMachineVolume,
+	vol *vmopv1.VirtualMachineVolume,
 	hwChange *hardwareChange,
 	volPath *field.Path) field.ErrorList {
 
@@ -1963,26 +1963,26 @@ func (v validator) validateVolume(
 
 	if oldVol != nil && oldVol.Name == vol.Name {
 		allErrs = append(allErrs,
-			v.validateVolumeImmutableFields(vol, oldVol, volPath)...,
+			v.validateVolumeImmutableFields(*vol, oldVol, volPath)...,
 		)
 	}
 
 	allErrs = append(allErrs,
-		v.validateApplicationFields(vm.Spec.Hardware, vol, volPath)...,
+		v.validateApplicationFields(vm.Spec.Hardware, *vol, volPath)...,
 	)
 
 	// Validate access mode, sharing mode, and controller combinations if VM is
 	// being created or volume is being updated.
 	// Skip the validation if the volume is not being updated to avoid rejecting
 	// an update caused by an external state change.
-	volumeChanged := oldVol == nil || !equality.Semantic.DeepEqual(*oldVol, vol)
+	volumeChanged := oldVol == nil || !equality.Semantic.DeepEqual(oldVol, vol)
 
 	if volumeChanged || hwChange.Changed() {
 		allErrs = append(allErrs,
 			v.validateSharedVolumesOrControllers(
 				ctx,
 				vm,
-				vol,
+				*vol,
 				volPath,
 			)...,
 		)
@@ -1996,7 +1996,7 @@ func (v validator) validateVolume(
 	}
 
 	allErrs = append(allErrs,
-		v.validateControllerFields(vol, oldVM, volPath)...,
+		v.validateControllerFields(*vol, oldVM, volPath)...,
 	)
 
 	return allErrs

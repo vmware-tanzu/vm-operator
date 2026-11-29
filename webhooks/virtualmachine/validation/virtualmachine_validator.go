@@ -1733,6 +1733,30 @@ func (h *hardwareChange) Changed() bool {
 	return h.changed
 }
 
+// storageClassEncryption memoizes whether a StorageClass is encrypted for the
+// duration of one admission request. Many volumes typically share a handful of
+// StorageClasses, and each uncached check costs a StorageClass and a
+// StoragePolicy read. Failed lookups are not memoized so that every volume
+// still observes and logs its own error.
+type storageClassEncryption map[string]bool
+
+// IsEncrypted returns true if the named StorageClass is encrypted.
+func (s storageClassEncryption) IsEncrypted(
+	ctx context.Context,
+	k8sClient ctrlclient.Client,
+	name string) (bool, error) {
+
+	if encrypted, ok := s[name]; ok {
+		return encrypted, nil
+	}
+	encrypted, _, err := kubeutil.IsEncryptedStorageClass(ctx, k8sClient, name)
+	if err != nil {
+		return false, err
+	}
+	s[name] = encrypted
+	return encrypted, nil
+}
+
 func (v validator) validateVolumes(
 	ctx *pkgctx.WebhookRequestContext,
 	vm, oldVM *vmopv1.VirtualMachine) field.ErrorList {
@@ -1759,6 +1783,7 @@ func (v validator) validateVolumes(
 		oldVolumesMap     = map[string]*vmopv1.VirtualMachineVolume{}
 		newVolumesMap     = map[string]*vmopv1.VirtualMachineVolume{}
 		hwChange          = hardwareChange{oldVM: oldVM, vm: vm}
+		scEncryption      = storageClassEncryption{}
 	)
 
 	for i := range vm.Spec.Volumes {
@@ -1834,6 +1859,7 @@ func (v validator) validateVolumes(
 				oldVolumesMap[vol.Name],
 				&vm.Spec.Volumes[i],
 				&hwChange,
+				scEncryption,
 				volPath)...)
 
 	}
@@ -1941,6 +1967,7 @@ func (v validator) validateVolume(
 	oldVol *vmopv1.VirtualMachineVolume,
 	vol *vmopv1.VirtualMachineVolume,
 	hwChange *hardwareChange,
+	scEncryption storageClassEncryption,
 	volPath *field.Path) field.ErrorList {
 
 	var allErrs field.ErrorList
@@ -1983,6 +2010,7 @@ func (v validator) validateVolume(
 				ctx,
 				vm,
 				*vol,
+				scEncryption,
 				volPath,
 			)...,
 		)
@@ -2052,6 +2080,7 @@ func (v validator) validateSharedVolumesOrControllers(
 	ctx *pkgctx.WebhookRequestContext,
 	vm *vmopv1.VirtualMachine,
 	vol vmopv1.VirtualMachineVolume,
+	scEncryption storageClassEncryption,
 	volPath *field.Path) field.ErrorList {
 
 	var (
@@ -2119,7 +2148,7 @@ func (v validator) validateSharedVolumesOrControllers(
 		pvcStorageClassName := obj.Spec.StorageClassName
 		if pvcStorageClassName != nil && needPVCEncrypted {
 			var err error
-			pvcEncrypted, _, err = kubeutil.IsEncryptedStorageClass(
+			pvcEncrypted, err = scEncryption.IsEncrypted(
 				ctx,
 				v.client,
 				*pvcStorageClassName)

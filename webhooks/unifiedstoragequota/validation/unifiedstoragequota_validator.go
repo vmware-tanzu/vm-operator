@@ -40,6 +40,8 @@ import (
 const (
 	webhookName            = "vmservice.cns.vsphere.vmware.com"
 	vmWebhookPath          = "/getrequestedcapacityforvirtualmachine"
+	vmVACChangeWebhookPath = "/getrequestedcapacityforvirtualmachinevacchange"
+
 	vmSnapshotWebhookPath  = "/getrequestedcapacityforvirtualmachinesnapshot"
 	scParamStoragePolicyID = "storagePolicyID"
 )
@@ -91,6 +93,7 @@ type VMRequestedCapacityHandler struct {
 
 	Client    client.Client
 	Converter runtime.UnstructuredConverter
+	Path      string
 }
 
 type VMSnapshotRequestedCapacityHandler struct {
@@ -126,6 +129,21 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr ctrlmgr.Manager) err
 	}
 
 	mgr.GetWebhookServer().Register(vmWebhookPath, vmHandler)
+
+	// Register the route SPQ calls for an update that changes the VM's
+	// VolumeAttributesClass if the StoragePolicyMutability feature is enabled.
+	if pkgcfg.FromContext(ctx).Features.StoragePolicyMutability {
+		logger.V(4).Info("StoragePolicyMutability feature is enabled, registering VM VAC change storage quota webhook")
+		vmVACChangeHandler := &VMRequestedCapacityHandler{
+			Client:         mgr.GetClient(),
+			Converter:      runtime.DefaultUnstructuredConverter,
+			Decoder:        decoder,
+			WebhookContext: webhookContext,
+			Path:           vmVACChangeWebhookPath,
+		}
+
+		mgr.GetWebhookServer().Register(vmVACChangeWebhookPath, vmVACChangeHandler)
+	}
 
 	// Register the VMSnapshot webhook if VMSnapshots feature is enabled.
 	if pkgcfg.FromContext(ctx).Features.VMSnapshots {
@@ -502,11 +520,19 @@ func init() {
 	utilruntime.Must(v1beta1.AddToScheme(admissionScheme))
 }
 
+// route returns the route the handler is registered on.
+func (h *VMRequestedCapacityHandler) route() string {
+	if h.Path != "" {
+		return h.Path
+	}
+	return vmWebhookPath
+}
+
 func (h *VMRequestedCapacityHandler) WriteResponse(w http.ResponseWriter, response CapacityResponse) {
 	if !response.Response.Allowed {
 		h.WebhookContext.Logger.Error(errors.New(response.Response.Result.Message), "admission denied")
 		// Prepend the webhook path to facilitate identifying the source of the failure.
-		message := fmt.Sprintf("%s: %s", vmWebhookPath, response.Response.Result.Message)
+		message := fmt.Sprintf("%s: %s", h.route(), response.Response.Result.Message)
 		// Write error and return early.
 		http.Error(w, message, int(response.Response.Result.Code))
 

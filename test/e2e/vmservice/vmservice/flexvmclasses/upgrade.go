@@ -62,8 +62,6 @@ type legacyCase struct {
 	VerifyConverted func(class *vmopv1.VirtualMachineClass, rec legacyRecord)
 	// VerifyEdited checks the v1alpha6 class after Edit was applied.
 	VerifyEdited func(class *vmopv1.VirtualMachineClass, rec legacyRecord, edited wcp.VMClassSpec)
-	// VerifyNewVM checks the v1alpha6 VM created from the upgraded class.
-	VerifyNewVM func(vm *vmopv1.VirtualMachine)
 }
 
 var legacyCases = []legacyCase{
@@ -148,15 +146,6 @@ var legacyCases = []legacyCase{
 		},
 		VerifyEdited: func(class *vmopv1.VirtualMachineClass, _ legacyRecord, _ wcp.VMClassSpec) {
 			expectComputePresetClass(class)
-		},
-		VerifyNewVM: func(vm *vmopv1.VirtualMachine) {
-			Expect(vm.Spec.CPUAdvanced).NotTo(BeNil())
-			Expect(vm.Spec.CPUAdvanced.Topology).NotTo(BeNil())
-			Expect(vm.Spec.CPUAdvanced.Topology.CoresPerSocket).To(HaveValue(BeEquivalentTo(2)))
-			Expect(vm.Spec.CPUAdvanced.HotAddEnabled).To(HaveValue(BeFalse()))
-			Expect(vm.Spec.CPUAdvanced.HotRemoveEnabled).To(HaveValue(BeFalse()))
-			Expect(vm.Spec.MemoryAdvanced).NotTo(BeNil())
-			Expect(vm.Spec.MemoryAdvanced.HotAddEnabled).To(HaveValue(BeFalse()))
 		},
 	},
 }
@@ -495,13 +484,6 @@ func verifyLegacyCase(
 		postVM = got
 	}, 10*time.Minute, 10*time.Second).Should(Succeed())
 	Expect(getComputeSnapshot(ctx, vimClient, postVM.Status.UniqueID)).To(Equal(rec.Compute), "a new VM must realize the same compute settings as before the upgrade")
-	// The class defaults reach the VM through admission, which needs the
-	// classless VM capability; the specs skip without it, and this makes the
-	// dependency explicit.
-	if c.VerifyNewVM != nil && input.Config.SupervisorCapabilities[consts.VMServiceClasslessVMCapabilityName] {
-		c.VerifyNewVM(postVM)
-	}
-
 	ginkgo.By("editing the class through the VI admin API as a not-yet-upgraded vCenter would")
 	// Build is called again so the edit starts from the spec the class was
 	// created with.

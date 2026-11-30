@@ -12,6 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 
 	"github.com/vmware-tanzu/vm-operator/controllers/virtualmachineclass"
@@ -122,6 +123,77 @@ func unitTestsReconcile() {
 				// Verify annotation and label on the object
 				Expect(instance.Annotations).To(HaveKey(pkgconst.VirtualMachineClassHashAnnotationKey))
 				Expect(instance.Labels).To(HaveKey(vmopv1.VMClassInstanceActiveLabelKey))
+			})
+
+			Context("class hash and promoted CPU and memory presets", func() {
+				hashOf := func(class *vmopv1.VirtualMachineClass) string {
+					GinkgoHelper()
+					class.Namespace = vmClass.Namespace
+					vmClassCtx.VMClass = class
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+					list := &vmopv1.VirtualMachineClassInstanceList{}
+					Expect(ctx.Client.List(ctx, list, client.InNamespace(class.Namespace))).To(Succeed())
+					for _, instance := range list.Items {
+						if _, ok := instance.Labels[vmopv1.VMClassInstanceActiveLabelKey]; !ok {
+							continue
+						}
+						for _, owner := range instance.OwnerReferences {
+							if owner.Name == class.Name {
+								return instance.Annotations[pkgconst.VirtualMachineClassHashAnnotationKey]
+							}
+						}
+					}
+					Fail("no active instance for " + class.Name)
+					return ""
+				}
+
+				// legacyClass builds the class the way an older API stores it,
+				// then converts it to the hub, which promotes the presets.
+				legacyClass := func(name, configSpec string) *vmopv1.VirtualMachineClass {
+					GinkgoHelper()
+					old := &vmopv1a5.VirtualMachineClass{
+						ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: vmClass.Namespace},
+						Spec: vmopv1a5.VirtualMachineClassSpec{
+							Hardware:   vmopv1a5.VirtualMachineClassHardware{Cpus: 2, Memory: resource.MustParse("2Gi")},
+							ConfigSpec: []byte(configSpec),
+						},
+					}
+					hub := &vmopv1.VirtualMachineClass{}
+					Expect(old.ConvertTo(hub)).To(Succeed())
+					return hub
+				}
+
+				const withPresets = `{"_typeName":"VirtualMachineConfigSpec","cpuHotAddEnabled":true,"numCoresPerSocket":2}`
+
+				It("keeps the hash of a class without typed presets", func() {
+					plain := vmClass.DeepCopy()
+					plain.Name = "plain"
+					legacy := legacyClass("legacy", `{"_typeName":"VirtualMachineConfigSpec","numCPUs":2}`)
+					Expect(legacy.Spec.CPUAdvanced).To(BeNil())
+					Expect(legacy.Spec.ConfigSpec).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":2}`))
+					plain.Spec.ConfigSpec = legacy.Spec.ConfigSpec
+					plain.Spec.ReservedProfileName = nil
+					legacy.Spec.ReservedProfileName = nil
+					Expect(hashOf(plain)).To(Equal(hashOf(legacy)))
+				})
+
+				It("keeps the hash when conversion promotes presets out of the configSpec", func() {
+					promoted := legacyClass("promoted", withPresets)
+					Expect(promoted.Spec.CPUAdvanced).NotTo(BeNil())
+					Expect(promoted.Spec.ConfigSpec).NotTo(ContainSubstring("cpuHotAddEnabled"))
+
+					raw := legacyClass("raw", withPresets)
+					raw.Spec.CPUAdvanced = nil
+					raw.Spec.ConfigSpec = []byte(withPresets)
+
+					Expect(hashOf(promoted)).To(Equal(hashOf(raw)))
+				})
+
+				It("changes the hash when an older client edits a promoted key", func() {
+					before := hashOf(legacyClass("before", withPresets))
+					after := hashOf(legacyClass("after", `{"_typeName":"VirtualMachineConfigSpec","cpuHotAddEnabled":false,"numCoresPerSocket":2}`))
+					Expect(after).NotTo(Equal(before))
+				})
 			})
 
 			Context("when called multiple times", func() {

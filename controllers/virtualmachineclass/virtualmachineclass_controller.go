@@ -150,12 +150,20 @@ func getVimTypeHash(obj vimtypes.AnyType) (string, error) {
 
 // vmClassHash returns a hash of the VM Class Reserved + VirtualMachineConfigSpec.
 func vmClassHash(ctx *pkgctx.VirtualMachineClassContext, class *vmopv1.VirtualMachineClass) (string, error) {
-	if len(class.Spec.ConfigSpec) == 0 {
+	// Typed CPU and memory presets are rendered back into the ConfigSpec, so a
+	// preset that conversion moved out of the raw configSpec still contributes
+	// to the hash. A class without typed presets hashes its raw configSpec
+	// exactly as before, so it keeps its hash and gets no new instance.
+	raw, err := vmopv1.ProjectClassConfigSpec(&class.Spec)
+	if err != nil {
+		return "", err
+	}
+	if len(raw) == 0 {
 		// wcpsvc is expected to always set configSpec when creating a VM class.
 		return "", fmt.Errorf("%s configSpec is nil", class.Name)
 	}
 
-	spec, err := vsphere.GetVMClassConfigSpec(ctx, class.Spec.ConfigSpec)
+	spec, err := vsphere.GetVMClassConfigSpec(ctx, raw)
 	if err != nil {
 		return "", err
 	}

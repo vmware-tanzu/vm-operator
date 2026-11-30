@@ -1281,15 +1281,19 @@ spec:
                         description: |-
                           Allowed lists the devices a VM may have. The first entry that matches a
                           device governs it. When set, a device that no entry matches is
-                          rejected; when unset, any device is allowed.
+                          rejected; when unset, any device is allowed. Not yet enforced against VMs:
+                          the class stores and validates its shape, and VM device lists and the
+                          checks against them are later changes.
                         items:
                           description: |-
                             DynamicDirectPathIODeviceAllowed permits the Dynamic DirectPath I/O devices
                             its key fields match.
                           properties:
                             count:
-                              description: Count bounds how many devices this entry
-                                governs.
+                              description: |-
+                                Count bounds how many devices this entry governs. Not yet enforced: the
+                                class stores and validates its shape, and VM device lists and the checks
+                                against them are later changes.
                               properties:
                                 max:
                                   description: Max is the inclusive upper bound.
@@ -1318,7 +1322,10 @@ spec:
                         type: array
                         x-kubernetes-list-type: atomic
                       count:
-                        description: Count bounds how many devices a VM may have.
+                        description: |-
+                          Count bounds how many devices a VM may have. Not yet enforced against
+                          VMs: the class stores and validates its shape, and VM device lists and the
+                          checks against them are later changes.
                         properties:
                           max:
                             description: Max is the inclusive upper bound.
@@ -1376,7 +1383,8 @@ spec:
                       denied:
                         description: |-
                           Denied lists the devices a VM may not have. It is checked before
-                          Allowed.
+                          Allowed. Not yet enforced against VMs: the class stores and validates its
+                          shape, and VM device lists and the checks against them are later changes.
                         items:
                           description: |-
                             DynamicDirectPathIODeviceMatcher matches Dynamic DirectPath I/O devices by
@@ -1443,14 +1451,18 @@ spec:
                         description: |-
                           Allowed lists the devices a VM may have. The first entry that matches a
                           device governs it. When set, a device that no entry matches is
-                          rejected; when unset, any device is allowed.
+                          rejected; when unset, any device is allowed. Not yet enforced against VMs:
+                          the class stores and validates its shape, and VM device lists and the
+                          checks against them are later changes.
                         items:
                           description: VGPUDeviceAllowed permits the vGPU devices
                             its key fields match.
                           properties:
                             count:
-                              description: Count bounds how many devices this entry
-                                governs.
+                              description: |-
+                                Count bounds how many devices this entry governs. Not yet enforced: the
+                                class stores and validates its shape, and VM device lists and the checks
+                                against them are later changes.
                               properties:
                                 max:
                                   description: Max is the inclusive upper bound.
@@ -1477,7 +1489,10 @@ spec:
                         type: array
                         x-kubernetes-list-type: atomic
                       count:
-                        description: Count bounds how many devices a VM may have.
+                        description: |-
+                          Count bounds how many devices a VM may have. Not yet enforced against
+                          VMs: the class stores and validates its shape, and VM device lists and the
+                          checks against them are later changes.
                         properties:
                           max:
                             description: Max is the inclusive upper bound.
@@ -1523,7 +1538,8 @@ spec:
                       denied:
                         description: |-
                           Denied lists the devices a VM may not have. It is checked before
-                          Allowed.
+                          Allowed. Not yet enforced against VMs: the class stores and validates its
+                          shape, and VM device lists and the checks against them are later changes.
                         items:
                           description: |-
                             VGPUDeviceMatcher matches vGPU devices by their key field. An unset key

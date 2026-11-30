@@ -94,7 +94,9 @@ type VGPUDeviceAllowed struct {
 	// +optional
 	VGPUDeviceMatcher `json:",inline"`
 
-	// Count bounds how many devices this entry governs.
+	// Count bounds how many devices this entry governs. Not yet enforced: the
+	// class stores and validates its shape, and VM device lists and the checks
+	// against them are later changes.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 }
@@ -117,7 +119,9 @@ type DynamicDirectPathIODeviceAllowed struct {
 	// +optional
 	DynamicDirectPathIODeviceMatcher `json:",inline"`
 
-	// Count bounds how many devices this entry governs.
+	// Count bounds how many devices this entry governs. Not yet enforced: the
+	// class stores and validates its shape, and VM device lists and the checks
+	// against them are later changes.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 }
@@ -127,7 +131,9 @@ type DynamicDirectPathIODeviceAllowed struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.min) || size(self.default) >= self.count.min",message="the default list must have at least count.min devices"
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.max) || size(self.default) <= self.count.max",message="the default list must have at most count.max devices"
 type VGPUDeviceListPolicy struct {
-	// Count bounds how many devices a VM may have.
+	// Count bounds how many devices a VM may have. Not yet enforced against
+	// VMs: the class stores and validates its shape, and VM device lists and the
+	// checks against them are later changes.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 
@@ -140,13 +146,16 @@ type VGPUDeviceListPolicy struct {
 
 	// Allowed lists the devices a VM may have. The first entry that matches a
 	// device governs it. When set, a device that no entry matches is
-	// rejected; when unset, any device is allowed.
+	// rejected; when unset, any device is allowed. Not yet enforced against VMs:
+	// the class stores and validates its shape, and VM device lists and the
+	// checks against them are later changes.
 	// +optional
 	// +listType=atomic
 	Allowed []VGPUDeviceAllowed `json:"allowed,omitempty"`
 
 	// Denied lists the devices a VM may not have. It is checked before
-	// Allowed.
+	// Allowed. Not yet enforced against VMs: the class stores and validates its
+	// shape, and VM device lists and the checks against them are later changes.
 	// +optional
 	// +listType=atomic
 	Denied []VGPUDeviceMatcher `json:"denied,omitempty"`
@@ -157,7 +166,9 @@ type VGPUDeviceListPolicy struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.min) || size(self.default) >= self.count.min",message="the default list must have at least count.min devices"
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.max) || size(self.default) <= self.count.max",message="the default list must have at most count.max devices"
 type DynamicDirectPathIODeviceListPolicy struct {
-	// Count bounds how many devices a VM may have.
+	// Count bounds how many devices a VM may have. Not yet enforced against
+	// VMs: the class stores and validates its shape, and VM device lists and the
+	// checks against them are later changes.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 
@@ -170,13 +181,16 @@ type DynamicDirectPathIODeviceListPolicy struct {
 
 	// Allowed lists the devices a VM may have. The first entry that matches a
 	// device governs it. When set, a device that no entry matches is
-	// rejected; when unset, any device is allowed.
+	// rejected; when unset, any device is allowed. Not yet enforced against VMs:
+	// the class stores and validates its shape, and VM device lists and the
+	// checks against them are later changes.
 	// +optional
 	// +listType=atomic
 	Allowed []DynamicDirectPathIODeviceAllowed `json:"allowed,omitempty"`
 
 	// Denied lists the devices a VM may not have. It is checked before
-	// Allowed.
+	// Allowed. Not yet enforced against VMs: the class stores and validates its
+	// shape, and VM device lists and the checks against them are later changes.
 	// +optional
 	// +listType=atomic
 	Denied []DynamicDirectPathIODeviceMatcher `json:"denied,omitempty"`

@@ -49,9 +49,9 @@ spec:
           profileName: "grid_v100d-4q"
 ```
 
-Each item is one device, so two devices of one profile are two items. Item names are required and unique within the list. A VM that omits its vGPUs gets the `default` list.
+Each item is one device, so two devices of one profile are two items. Item names are required and unique within the list. When it creates a VM from the class, the provider adds the `default` devices.
 
-A class can also limit the devices a VM may have. A `profileName` is matched with `path.Match` semantics, `denied` entries are checked first, and the first matching `allowed` entry governs a device:
+A class can also describe the devices a VM may have. Only `default` takes effect today: `count`, `allowed` and `denied` are stored and checked for shape (for example, that a pattern parses) but are not yet enforced against VMs. VM device lists and the checks of `default` and of VM devices against them are later changes (T301 and T108a). A `profileName` is matched with `path.Match` semantics, `denied` entries are checked first, and the first matching `allowed` entry governs a device:
 
 ```yaml
 spec:

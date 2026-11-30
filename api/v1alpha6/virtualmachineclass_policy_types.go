@@ -91,6 +91,7 @@ type VGPUDeviceMatcher struct {
 
 // VGPUDeviceAllowed permits the vGPU devices its key fields match.
 type VGPUDeviceAllowed struct {
+	// +optional
 	VGPUDeviceMatcher `json:",inline"`
 
 	// Count bounds how many devices this entry governs.
@@ -113,6 +114,7 @@ type DynamicDirectPathIODeviceMatcher struct {
 // DynamicDirectPathIODeviceAllowed permits the Dynamic DirectPath I/O devices
 // its key fields match.
 type DynamicDirectPathIODeviceAllowed struct {
+	// +optional
 	DynamicDirectPathIODeviceMatcher `json:",inline"`
 
 	// Count bounds how many devices this entry governs.

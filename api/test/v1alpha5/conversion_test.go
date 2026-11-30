@@ -639,6 +639,64 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				}))
 			})
 
+			It("keeps the name of a DirectPath I/O device whose label an older writer changes", func() {
+				hub := classWithPolicies()
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"devices":{"dynamicDirectPathIODevices":[
+					{"vendorID":1,"deviceID":2,"customLabel":"x"},
+					{"vendorID":1,"deviceID":2,"customLabel":"renamed"}]}}}}`), spoke)).To(Succeed())
+				var restored vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				// The first device matches fully; the second matches the first
+				// preserved device left over by vendor and device ID.
+				Expect(restored.Spec.Hardware.DynamicDirectPathIODevices.Default).To(Equal([]vmopv1.DynamicDirectPathIODevice{
+					{Name: "nic0", VendorID: 1, DeviceID: 2, CustomLabel: "x"},
+					{Name: "nic1", VendorID: 1, DeviceID: 2, CustomLabel: "renamed"},
+				}))
+			})
+
+			It("drops a preserved count that an older writer's default doesn't satisfy and keeps the rest", func() {
+				// The older API can't see the count, so the write is accepted
+				// and the writer's list wins. The class webhook would otherwise
+				// reject this class, and every later write of it.
+				for _, devices := range []string{
+					`[{"profileName":"a"},{"profileName":"b"},{"profileName":"c"},{"profileName":"d"},{"profileName":"e"}]`,
+					`[]`,
+				} {
+					hub := classWithPolicies()
+					spoke := version.newSpoke()
+					Expect(spoke.ConvertFrom(hub)).To(Succeed())
+					Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"devices":{"vgpuDevices":`+devices+`}}}}`), spoke)).To(Succeed())
+					var restored vmopv1.VirtualMachineClass
+					Expect(spoke.ConvertTo(&restored)).To(Succeed())
+					Expect(restored.Spec.Hardware.VGPUs.Count).To(BeNil(), devices)
+					Expect(restored.Spec.Hardware.VGPUs.Allowed).To(Equal(hub.Spec.Hardware.VGPUs.Allowed), devices)
+					Expect(restored.Spec.Hardware.VGPUs.Denied).To(Equal(hub.Spec.Hardware.VGPUs.Denied), devices)
+				}
+			})
+
+			It("keeps the preserved count when an older writer's default satisfies it", func() {
+				hub := classWithPolicies()
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"devices":{"vgpuDevices":[{"profileName":"a"},{"profileName":"b"}]}}}}`), spoke)).To(Succeed())
+				var restored vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.Hardware.VGPUs.Count).To(Equal(hub.Spec.Hardware.VGPUs.Count))
+			})
+
+			It("does not change the devices it converts", func() {
+				in := []vmopv1.VGPUDevice{{ProfileName: "a"}}
+				policy := vmopv1.ClassVGPUPolicy(in)
+				Expect(in[0].Name).To(BeEmpty())
+				policy.Default[0].ProfileName = "changed"
+				Expect(in[0].ProfileName).To(Equal("a"))
+				ddpio := []vmopv1.DynamicDirectPathIODevice{{VendorID: 1}}
+				_ = vmopv1.ClassDynamicDirectPathIOPolicy(ddpio)
+				Expect(ddpio[0].Name).To(BeEmpty())
+			})
+
 			It("clears the defaults but keeps the constraints when an older writer removes the devices", func() {
 				hub := classWithPolicies()
 				spoke := version.newSpoke()

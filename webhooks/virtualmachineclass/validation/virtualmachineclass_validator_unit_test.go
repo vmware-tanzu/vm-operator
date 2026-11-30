@@ -396,14 +396,14 @@ func unitTestsValidateUpdate() {
 			Expect(allowed).To(BeTrue())
 		})
 
-		It("denies an older writer's default that breaks the preserved count", func() {
+		It("denies a v1alpha6 write whose changed default breaks the count", func() {
 			count := &vmopv1.CountRange{Max: ptr.To[int32](1)}
 			ctx.oldVMClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
 				Count:   count,
 				Default: []vmopv1.VGPUDevice{{Name: "vgpu-0", ProfileName: "p"}},
 			}
-			// What the conversion gives for an older write: the count is
-			// restored and the default replaced, with generated names.
+			// An older write whose default breaks the count has its count
+			// dropped by the conversion, so only a v1alpha6 write reaches this.
 			ctx.vmClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
 				Count:   count.DeepCopy(),
 				Default: []vmopv1.VGPUDevice{{Name: "vgpu-0", ProfileName: "p"}, {Name: "vgpu-1", ProfileName: "q"}},

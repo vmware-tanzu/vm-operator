@@ -189,6 +189,24 @@ func unitTestsReconcile() {
 					Expect(hashOf(promoted)).To(Equal(hashOf(raw)))
 				})
 
+				It("keeps the hash of a class with a raw memory allocation after a v1alpha5 round trip", func() {
+					const withMemory = `{"_typeName":"VirtualMachineConfigSpec","memoryAllocation":{"limit":2048,"reservation":1024}}`
+					converted := legacyClass("memory", withMemory)
+					Expect(converted.Spec.ConfigSpec).To(MatchJSON(withMemory))
+					Expect(converted.Spec.Resources.Requests.Memory).To(BeNil())
+
+					older := &vmopv1a5.VirtualMachineClass{}
+					Expect(older.ConvertFrom(converted)).To(Succeed())
+					roundTripped := &vmopv1.VirtualMachineClass{}
+					Expect(older.ConvertTo(roundTripped)).To(Succeed())
+					roundTripped.Name = "memory-round-trip"
+
+					raw := converted.DeepCopy()
+					raw.Name = "memory-raw"
+
+					Expect(hashOf(roundTripped)).To(Equal(hashOf(raw)))
+				})
+
 				It("changes the hash when an older client edits a promoted key", func() {
 					before := hashOf(legacyClass("before", withPresets))
 					after := hashOf(legacyClass("after", `{"_typeName":"VirtualMachineConfigSpec","cpuHotAddEnabled":false,"numCoresPerSocket":2}`))

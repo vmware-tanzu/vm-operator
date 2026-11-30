@@ -161,6 +161,48 @@ var _ = Describe(
 				Expect(actual.Spec.ConfigSpec).To(MatchJSON(class.Spec.ConfigSpec))
 			})
 
+			It("never replaces a VM value with a preset only the raw configSpec holds", func() {
+				class.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","nestedHVEnabled":false,"numCoresPerSocket":2}`)
+				createClass()
+				yes := true
+				cores := int32(8)
+				vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
+					NestedHardwareVirtualizationEnabled: &yes,
+					Topology:                            &vmopv1.VirtualMachineCPUTopologySpec{CoresPerSocket: &cores},
+				}
+
+				_, err := onCreate()
+				Expect(err).ToNot(HaveOccurred())
+				Expect(vm.Spec.CPUAdvanced.NestedHardwareVirtualizationEnabled).To(HaveValue(BeTrue()))
+				Expect(vm.Spec.CPUAdvanced.Topology.CoresPerSocket).To(HaveValue(BeEquivalentTo(8)))
+
+				// An unset field still takes the raw preset.
+				vm.Spec.CPUAdvanced = nil
+				_, err = onCreate()
+				Expect(err).ToNot(HaveOccurred())
+				Expect(vm.Spec.CPUAdvanced.NestedHardwareVirtualizationEnabled).To(HaveValue(BeFalse()))
+				Expect(vm.Spec.CPUAdvanced.Topology.CoresPerSocket).To(HaveValue(BeEquivalentTo(2)))
+			})
+
+			It("keeps the typed override setting when the typed policy has no default", func() {
+				yes := true
+				class.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","cpuHotAddEnabled":false}`)
+				class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+					HotAddEnabled: &vmopv1.BoolPolicy{AllowOverride: &yes},
+				}
+				createClass()
+				vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{HotAddEnabled: &yes}
+
+				_, err := onCreate()
+				Expect(err).ToNot(HaveOccurred())
+				Expect(vm.Spec.CPUAdvanced.HotAddEnabled).To(HaveValue(BeTrue()))
+
+				vm.Spec.CPUAdvanced = nil
+				_, err = onCreate()
+				Expect(err).ToNot(HaveOccurred())
+				Expect(vm.Spec.CPUAdvanced.HotAddEnabled).To(HaveValue(BeFalse()))
+			})
+
 			It("maps a supported latency default", func() {
 				level := string(vmopv1.VirtualMachineLatencySensitivityHigh)
 				class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{

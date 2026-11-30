@@ -47,29 +47,48 @@ func EffectiveClassComputeSpec(
 	fillBool(&eMem.HotAddEnabled, pMem.HotAddEnabled)
 	fillBool(&eMem.ReservationLockedToMax, pMem.ReservationLockedToMax)
 	if vmopv1.ClassEnumDefault(eCPU.LatencySensitivity) == nil {
-		if p := pCPU.LatencySensitivity; p != nil {
-			eCPU.LatencySensitivity = p
+		if p := pCPU.LatencySensitivity; p != nil && p.Default != nil {
+			if eCPU.LatencySensitivity == nil {
+				eCPU.LatencySensitivity = p
+			} else {
+				eCPU.LatencySensitivity.Default = p.Default
+			}
 		}
 	}
 	if pTop := pCPU.Topology; pTop != nil {
 		if eCPU.Topology == nil {
 			eCPU.Topology = &vmopv1.VirtualMachineClassCPUTopologySpec{}
 		}
-		if vmopv1.ClassIntDefault(eCPU.Topology.CoresPerSocket) == nil && pTop.CoresPerSocket != nil {
-			eCPU.Topology.CoresPerSocket = pTop.CoresPerSocket
-		}
-		if vmopv1.ClassIntDefault(eCPU.Topology.VNUMANodeCount) == nil && pTop.VNUMANodeCount != nil {
-			eCPU.Topology.VNUMANodeCount = pTop.VNUMANodeCount
-		}
+		fillInt(&eCPU.Topology.CoresPerSocket, pTop.CoresPerSocket)
+		fillInt(&eCPU.Topology.VNUMANodeCount, pTop.VNUMANodeCount)
 	}
 	return effective, nil
 }
 
-// fillBool takes the promoted policy when the typed one has no default.
+// fillBool supplies the promoted default when the typed policy has none. A
+// typed policy keeps its own override setting, and a preset that only the raw
+// ConfigSpec held is a legacy policy, which a VM's own value overrides.
 func fillBool(dst **vmopv1.BoolPolicy, promoted *vmopv1.BoolPolicy) {
-	if vmopv1.ClassBoolDefault(*dst) == nil && promoted != nil {
-		*dst = promoted
+	if vmopv1.ClassBoolDefault(*dst) != nil || promoted == nil || promoted.Default == nil {
+		return
 	}
+	if *dst == nil {
+		*dst = promoted
+		return
+	}
+	(*dst).Default = promoted.Default
+}
+
+// fillInt is fillBool for integer ranges; the typed bounds are kept.
+func fillInt(dst **vmopv1.IntRange, promoted *vmopv1.IntRange) {
+	if vmopv1.ClassIntDefault(*dst) != nil || promoted == nil || promoted.Default == nil {
+		return
+	}
+	if *dst == nil {
+		*dst = promoted
+		return
+	}
+	(*dst).Default = promoted.Default
 }
 
 // ApplyClassComputeDefaults copies the CPU and memory defaults of the VM's

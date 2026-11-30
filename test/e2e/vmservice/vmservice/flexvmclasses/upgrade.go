@@ -135,7 +135,11 @@ var deviceLegacyCase = legacyCase{
 		}
 	},
 	Edit: func(created wcp.VMClassSpec) wcp.VMClassSpec {
-		created.Devices = wcp.VirtualDevices{VGPUDevices: []wcp.VGPUDevice{{ProfileName: "mockup-vmiop-edited"}}}
+		// An empty, non-nil list clears the list; a nil list leaves it unchanged.
+		created.Devices = wcp.VirtualDevices{
+			VGPUDevices:                []wcp.VGPUDevice{{ProfileName: "mockup-vmiop-edited"}},
+			DynamicDirectPathIODevices: []wcp.DynamicDirectPathIODevice{},
+		}
 		return created
 	},
 	VerifyPrepared: func(rec legacyRecord) {

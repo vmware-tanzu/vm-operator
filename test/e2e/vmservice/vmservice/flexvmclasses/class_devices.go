@@ -149,6 +149,9 @@ func ClassDevicesSpec(ctx context.Context, inputGetter func() SpecInput) {
 		edited := created
 		edited.Devices = wcp.VirtualDevices{
 			VGPUDevices: []wcp.VGPUDevice{{ProfileName: "mockup-vmiop-edited"}},
+			// An empty, non-nil list clears the list; a nil list leaves it
+			// unchanged.
+			DynamicDirectPathIODevices: []wcp.DynamicDirectPathIODevice{},
 		}
 		Expect(input.WCPClient.UpdateVMClass(edited)).To(Succeed())
 		Eventually(func(g Gomega) {

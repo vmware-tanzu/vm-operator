@@ -316,7 +316,10 @@ func restoreClassDevices(dst, preserved, projected *VirtualMachineClassHardware)
 	if p := preserved.VGPUs; p != nil {
 		restored := p.DeepCopy()
 		if !apiequality.Semantic.DeepEqual(dst.VGPUs.GetDefault(), projected.VGPUs.GetDefault()) {
-			restored.Default = dst.VGPUs.GetDefault()
+			restored.Default = keepDeviceNames(
+				dst.VGPUs.GetDefault(), p.Default, "vgpu",
+				func(d VGPUDevice) any { return d.ProfileName },
+				func(d *VGPUDevice) *string { return &d.Name })
 		}
 		dst.VGPUs = restored
 	}
@@ -326,8 +329,63 @@ func restoreClassDevices(dst, preserved, projected *VirtualMachineClassHardware)
 			dst.DynamicDirectPathIODevices.GetDefault(),
 			projected.DynamicDirectPathIODevices.GetDefault()) {
 
-			restored.Default = dst.DynamicDirectPathIODevices.GetDefault()
+			restored.Default = keepDeviceNames(
+				dst.DynamicDirectPathIODevices.GetDefault(), p.Default, "ddpio",
+				func(d DynamicDirectPathIODevice) any { return [3]any{d.VendorID, d.DeviceID, d.CustomLabel} },
+				func(d *DynamicDirectPathIODevice) *string { return &d.Name })
 		}
 		dst.DynamicDirectPathIODevices = restored
 	}
+}
+
+// keepDeviceNames gives each device an older writer put in the default the name
+// of the preserved device with the same identity. A preserved device is matched
+// at most once, in order. A device with no match keeps its positional name
+// unless a kept name already uses it, in which case it takes the next free
+// positional name.
+func keepDeviceNames[D any](
+	devices, preserved []D,
+	prefix string,
+	identity func(D) any,
+	name func(*D) *string) []D {
+
+	if devices == nil {
+		return nil
+	}
+
+	var (
+		out     = make([]D, len(devices))
+		matched = make([]bool, len(devices))
+		taken   = map[string]struct{}{}
+		used    = make([]bool, len(preserved))
+	)
+	copy(out, devices)
+
+	for i := range out {
+		for j := range preserved {
+			if used[j] || identity(preserved[j]) != identity(out[i]) {
+				continue
+			}
+			used[j], matched[i] = true, true
+			*name(&out[i]) = *name(&preserved[j])
+			taken[*name(&out[i])] = struct{}{}
+			break
+		}
+	}
+
+	next := 0
+	for i := range out {
+		if matched[i] {
+			continue
+		}
+		candidate := *name(&out[i])
+		for _, collides := taken[candidate]; collides; _, collides = taken[candidate] {
+			candidate = fmt.Sprintf("%s-%d", prefix, next)
+			next++
+		}
+		*name(&out[i]) = candidate
+		taken[candidate] = struct{}{}
+	}
+
+	return out
 }

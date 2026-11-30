@@ -602,6 +602,43 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(restored.Spec.Hardware.DynamicDirectPathIODevices).To(Equal(hub.Spec.Hardware.DynamicDirectPathIODevices))
 			})
 
+			It("keeps the names of devices an older writer leaves in the default", func() {
+				hub := classWithPolicies()
+				hub.Spec.Hardware.VGPUs.Default = []vmopv1.VGPUDevice{{Name: "vgpu-1", ProfileName: "x"}}
+				hub.Spec.Hardware.VGPUs.Count = nil
+				hub.Spec.Hardware.DynamicDirectPathIODevices.Default = []vmopv1.DynamicDirectPathIODevice{
+					{Name: "first", VendorID: 1, DeviceID: 2, CustomLabel: "x"},
+					{Name: "second", VendorID: 1, DeviceID: 2, CustomLabel: "x"},
+					{Name: "third", VendorID: 1, DeviceID: 2, CustomLabel: "y"},
+				}
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"devices":{
+					"vgpuDevices":[{"profileName":"x"},{"profileName":"a"},{"profileName":"x"}],
+					"dynamicDirectPathIODevices":[
+						{"vendorID":1,"deviceID":2,"customLabel":"y"},
+						{"vendorID":1,"deviceID":2,"customLabel":"x"},
+						{"vendorID":1,"deviceID":2,"customLabel":"z"},
+						{"vendorID":1,"deviceID":2,"customLabel":"x"},
+						{"vendorID":1,"deviceID":2,"customLabel":"x"}]}}}}`), spoke)).To(Succeed())
+				var restored vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+
+				By("matching each preserved device at most once, in order")
+				Expect(restored.Spec.Hardware.VGPUs.Default).To(Equal([]vmopv1.VGPUDevice{
+					{Name: "vgpu-1", ProfileName: "x"},
+					{Name: "vgpu-0", ProfileName: "a"},
+					{Name: "vgpu-2", ProfileName: "x"},
+				}))
+				Expect(restored.Spec.Hardware.DynamicDirectPathIODevices.Default).To(Equal([]vmopv1.DynamicDirectPathIODevice{
+					{Name: "third", VendorID: 1, DeviceID: 2, CustomLabel: "y"},
+					{Name: "first", VendorID: 1, DeviceID: 2, CustomLabel: "x"},
+					{Name: "ddpio-2", VendorID: 1, DeviceID: 2, CustomLabel: "z"},
+					{Name: "second", VendorID: 1, DeviceID: 2, CustomLabel: "x"},
+					{Name: "ddpio-4", VendorID: 1, DeviceID: 2, CustomLabel: "x"},
+				}))
+			})
+
 			It("clears the defaults but keeps the constraints when an older writer removes the devices", func() {
 				hub := classWithPolicies()
 				spoke := version.newSpoke()

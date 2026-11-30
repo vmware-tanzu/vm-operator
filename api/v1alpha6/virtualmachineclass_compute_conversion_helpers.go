@@ -204,16 +204,6 @@ func projectClassLatency(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDocu
 		default:
 			return fmt.Errorf("unsupported class latencySensitivity %q", *value)
 		}
-		if VirtualMachineLatencySensitivityLevel(*value) != VirtualMachineLatencySensitivityHighWithHyperthreading {
-			var threads int32
-			if ok, err := doc.Get("simultaneousThreads", &threads); err != nil {
-				return err
-			} else if ok && threads != 1 {
-				if err := doc.Set("simultaneousThreads", int32(1)); err != nil {
-					return err
-				}
-			}
-		}
 		if err := doc.Set("latencySensitivity.level", level); err != nil {
 			return err
 		}

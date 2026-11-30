@@ -193,6 +193,14 @@ func intgTestsValidateCreate() {
 			values := []string{"Normal", "High"}
 			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{LatencySensitivity: &vmopv1.EnumPolicy{Allowed: &values}}
 		}, true),
+		Entry("rejects Normal latency next to raw hyperthreading", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","simultaneousThreads":2}`)
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Normal")}}
+		}, true),
+		Entry("accepts HighWithHyperthreading next to raw hyperthreading", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","simultaneousThreads":2}`)
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("HighWithHyperthreading")}}
+		}, false),
 		Entry("rejects unsupported allowed latency levels", func(class *vmopv1.VirtualMachineClass) {
 			values := []string{"Normal", "Low"}
 			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Normal"), Allowed: &values}}

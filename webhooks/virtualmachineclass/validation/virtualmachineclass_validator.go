@@ -160,6 +160,7 @@ func validateComputePolicies(class *vmopv1.VirtualMachineClass) field.ErrorList 
 		return nil
 	}
 	errors := validateCPUTopology(class)
+	errors = append(errors, validateLatencyThreads(class)...)
 	if cpu.LatencySensitivity == nil || cpu.LatencySensitivity.Allowed == nil {
 		return errors
 	}
@@ -206,4 +207,30 @@ func validateCPUTopology(class *vmopv1.VirtualMachineClass) field.ErrorList {
 			"a positive vnumaNodeCount default requires a divisible CPU size default")}
 	}
 	return nil
+}
+
+// validateLatencyThreads rejects a Normal or High latency default next to a raw
+// simultaneousThreads other than 1, which would mean hyperthreading. Conversion
+// and the provider do not rewrite the raw value, so the contradiction must not
+// be written; HighWithHyperthreading is the typed way to ask for it.
+func validateLatencyThreads(class *vmopv1.VirtualMachineClass) field.ErrorList {
+	policy := class.Spec.CPUAdvanced.LatencySensitivity
+	value := vmopv1.ClassEnumDefault(policy)
+	if value == nil ||
+		vmopv1.VirtualMachineLatencySensitivityLevel(*value) == vmopv1.VirtualMachineLatencySensitivityHighWithHyperthreading ||
+		len(class.Spec.ConfigSpec) == 0 {
+
+		return nil
+	}
+	doc, err := vmopv1.ParseClassConfigSpec(class.Spec.ConfigSpec)
+	if err != nil {
+		return nil
+	}
+	var threads int32
+	if ok, err := doc.Get("simultaneousThreads", &threads); err != nil || !ok || threads == 1 {
+		return nil
+	}
+	return field.ErrorList{field.Invalid(
+		field.NewPath("spec", "cpuAdvanced", "latencySensitivity"), *value,
+		"must be HighWithHyperthreading when spec.configSpec.simultaneousThreads is not 1")}
 }

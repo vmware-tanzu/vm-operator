@@ -964,7 +964,7 @@ var _ = Describe("Shared class preset helpers", Label("api"), func() {
 })
 
 var _ = Describe("Typed compute projection precedence", Label("api"), func() {
-	It("overrides conflicting raw hyperthreading for a High typed default", func() {
+	It("does not rewrite a raw simultaneousThreads for a High typed default", func() {
 		level := "High"
 		spec := vmopv1.VirtualMachineClassSpec{
 			ConfigSpec:  json.RawMessage(`{"latencySensitivity":{"level":"high"},"simultaneousThreads":2}`),
@@ -978,7 +978,18 @@ var _ = Describe("Typed compute projection precedence", Label("api"), func() {
 		ok, err := doc.Get("simultaneousThreads", &threads)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ok).To(BeTrue())
-		Expect(threads).To(Equal(int32(1)))
+		Expect(threads).To(Equal(int32(2)))
+	})
+
+	It("sets simultaneousThreads only for HighWithHyperthreading", func() {
+		level := "HighWithHyperthreading"
+		spec := vmopv1.VirtualMachineClassSpec{
+			ConfigSpec:  json.RawMessage(`{"_typeName":"VirtualMachineConfigSpec"}`),
+			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{LatencySensitivity: &vmopv1.EnumPolicy{Default: &level}},
+		}
+		raw, err := vmopv1.ProjectClassConfigSpec(&spec)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(raw).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec","latencySensitivity":{"level":"high"},"simultaneousThreads":2}`))
 	})
 })
 

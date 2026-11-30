@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -85,32 +85,21 @@ func RunPackerBuildCmd(ctx context.Context, opts PackerBuildCmdOpts) ([]byte, er
 	return out, err
 }
 
-// GetTemplatePath returns the absolute path to the Packer HCL template at the
-// given path relative to the repository root.
-// Like the other E2E fixtures, the template is located relative to the working
-// directory, which is the repository root when running the prebuilt binary. If
-// it is not found there, such as when ginkgo runs from the package directory,
-// it falls back to the repository root derived from this source file.
-func GetTemplatePath(rel string) (string, error) {
-	path, err := filepath.Abs(rel)
+// WriteTemplateToDir writes the embedded Packer HCL template with the given
+// name into dir and returns the path of the written file. Packer needs a file
+// path, so the template is written out at run time.
+func WriteTemplateToDir(dir, templateName string) (string, error) {
+	data, err := templatesFS.ReadFile(path.Join("templates", templateName))
 	if err != nil {
-		return "", fmt.Errorf("failed to resolve template file %s: %w", rel, err)
+		return "", fmt.Errorf("failed to read embedded template %s: %w", templateName, err)
 	}
 
-	if _, statErr := os.Stat(path); statErr == nil {
-		return path, nil
+	templatePath := filepath.Join(dir, templateName)
+	if err := os.WriteFile(templatePath, data, 0o600); err != nil {
+		return "", fmt.Errorf("failed to write template file %s: %w", templatePath, err)
 	}
 
-	if _, thisFile, _, ok := runtime.Caller(0); ok {
-		// This file is at <root>/test/e2e/vmservice/vmserviceapp/packer_utils.go.
-		repoRoot := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(thisFile)))))
-		fallback := filepath.Join(repoRoot, rel)
-		if _, err := os.Stat(fallback); err == nil {
-			return fallback, nil
-		}
-	}
-
-	return "", fmt.Errorf("template file %s is not accessible", path)
+	return templatePath, nil
 }
 
 // VerifyTCPForwarding checks the TCP forwarding config on the given gateway VM.

@@ -60,8 +60,8 @@ type SpecInput struct {
 // Spec specific constants.
 const (
 	packerSpecName = "vmservice-app-packer"
-	// Path of the Packer template, relative to the repository root.
-	packerSpecTemplatePath = "test/e2e/vmservice/vmserviceapp/templates/general-template.pkr.hcl"
+	// Name of the embedded Packer template in the templates directory of this package.
+	packerSpecTemplateName = "general-template.pkr.hcl"
 	randomSSOUserNameBase  = "packer-plugin-random-user"
 	randomSSOUserPassword  = "Password!23"
 )
@@ -134,10 +134,12 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 		gatewayPassword = os.Getenv("GATEWAY_VM_PASSWORD")
 		Expect(gatewayPassword).NotTo(BeEmpty(), "GATEWAY_VM_PASSWORD environment variable is not set")
 
-		By("Ensure the packer template file is available")
+		By("Write the embedded packer template file to a temporary directory")
 
-		var err error
-		templateFilePath, err = GetTemplatePath(packerSpecTemplatePath)
+		templateDir, err := os.MkdirTemp("", "packer-templates-")
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(os.RemoveAll, templateDir)
+		templateFilePath, err = WriteTemplateToDir(templateDir, packerSpecTemplateName)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(templateFilePath).NotTo(BeEmpty())
 		// Populate all variables to avoid unset errors in running the packer build command.
@@ -167,18 +169,6 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 	ensureSSHAccess := func() {
 		By("Ensure the gateway VM has TCP forwarding enabled to allow SSH access")
 		Expect(VerifyTCPForwarding(gatewayIP, gatewayUsername, gatewayPassword)).To(Succeed())
-	}
-
-	// getCVMIName attaches the VM Service content library to the cluster and returns the CVMI name of the image.
-	getCVMIName := func() string {
-		By("Attaching content library to cluster")
-		vmserviceCLID := vmservice.GetContentLibraryUUIDByName(consts.VMServiceCLName, wcpClient)
-		clusterMoID := vcenter.GetClusterMoIDFromKubeconfig(ctx, kubeconfigPath)
-		err := wcpClient.AssociateContentLibrariesToCluster(clusterMoID, wcp.ClusterContentLibrarySpec{ContentLibrary: vmserviceCLID})
-		Expect(err).NotTo(HaveOccurred(), "failed to attach content library %s to cluster", vmserviceCLID)
-		cvmiName, err := vmoperator.WaitForClusterVirtualMachineImageName(ctx, &config.Config, k8sClient, ubuntuImageName)
-		Expect(err).NotTo(HaveOccurred(), "failed to get the CVMI with display name: %s", ubuntuImageName)
-		return cvmiName
 	}
 
 	It("Packer command to build and deploy a VM from a view only access SSO user", func() {
@@ -226,8 +216,17 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 	It("Packer command to build, deploy, and publish a VM from CVMI", func() {
 		ensureSSHAccess()
 
+		By("Attaching content library to cluster")
+
+		vmserviceCLID := vmservice.GetContentLibraryUUIDByName(consts.VMServiceCLName, wcpClient)
+		clusterMoID := vcenter.GetClusterMoIDFromKubeconfig(ctx, kubeconfigPath)
+		err := wcpClient.AssociateContentLibrariesToCluster(clusterMoID, wcp.ClusterContentLibrarySpec{ContentLibrary: vmserviceCLID})
+		Expect(err).NotTo(HaveOccurred(), "failed to attach content library %s to cluster", vmserviceCLID)
+		cvmiName, err := vmoperator.WaitForClusterVirtualMachineImageName(ctx, &config.Config, k8sClient, ubuntuImageName)
+		Expect(err).NotTo(HaveOccurred(), "failed to get the CVMI with display name: %s", ubuntuImageName)
+
 		// We are switching to CVMI here as VMI is already verified in the above test spec.
-		packerCmdOpts.TemplateVariables["image_name"] = getCVMIName()
+		packerCmdOpts.TemplateVariables["image_name"] = cvmiName
 
 		// We have multiple packer command runs in this single It to avoid setting up
 		// the similar environment (ns, cl, etc.) from calling the BeforeEach every time.

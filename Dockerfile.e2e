@@ -211,7 +211,6 @@ COPY --from=builder-e2e --chown=vmoperator:vmoperator /vm-operator/Makefile ./Ma
 COPY --from=builder-e2e --chown=vmoperator:vmoperator /vm-operator/e2e-tests ./e2e-tests
 COPY --from=builder-e2e --chown=vmoperator:vmoperator /vm-operator/test/e2e/vmservice/config/ ./test/e2e/vmservice/config/
 COPY --from=builder-e2e --chown=vmoperator:vmoperator /vm-operator/test/e2e/fixtures/ ./test/e2e/fixtures/
-COPY --from=builder-e2e --chown=vmoperator:vmoperator /vm-operator/test/e2e/vmservice/vmserviceapp/templates/ ./test/e2e/vmservice/vmserviceapp/templates/
 
 # PACKER_PLUGIN_DIR_PATH tells Packer where to find the vsphere plugin binary.
 # E2E_PREBUILT_BINARY points run-e2e.sh at the compiled test binary in this image.

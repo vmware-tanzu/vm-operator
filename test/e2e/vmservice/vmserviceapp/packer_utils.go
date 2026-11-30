@@ -26,11 +26,9 @@ const (
 	configChangeCmd    = "sed -i s/%s/%s/g /etc/ssh/sshd_config"
 	restartServiceCmd  = "systemctl restart sshd"
 
-	// templatesDirName is the directory (relative to REPO_ROOT) that contains
-	// the Packer HCL templates for the vsphere-supervisor builder.
-	// Templates are bundled in this repo under test/e2e/vmservice/vmserviceapp/templates/
-	// so no external plugin source checkout is needed at runtime.
-	templatesDirName = "test/e2e/vmservice/vmserviceapp/templates"
+	// templatesDir is the directory, relative to the repository root, that
+	// contains the Packer HCL templates for the vsphere-supervisor builder.
+	templatesDir = "test/e2e/vmservice/vmserviceapp/templates"
 )
 
 // PackerBuildCmdOpts contains the options to run a packer build command.
@@ -43,11 +41,7 @@ type PackerBuildCmdOpts struct {
 
 // RunPackerBuildCmd runs a 'packer build' command with the given options.
 func RunPackerBuildCmd(ctx context.Context, opts PackerBuildCmdOpts) ([]byte, error) {
-	var repoRoot, pluginDirPath string
-	if repoRoot = os.Getenv("REPO_ROOT"); repoRoot == "" {
-		return nil, errors.New("REPO_ROOT is required for running packer build command")
-	}
-
+	var pluginDirPath string
 	if pluginDirPath = os.Getenv("PACKER_PLUGIN_DIR_PATH"); pluginDirPath == "" {
 		return nil, errors.New("PACKER_PLUGIN_DIR_PATH is required for running packer build command")
 	}
@@ -85,23 +79,20 @@ func RunPackerBuildCmd(ctx context.Context, opts PackerBuildCmdOpts) ([]byte, er
 	return out, err
 }
 
-// GetTemplatePathInPackerPluginDir returns the path to the given Packer HCL
-// template file. Templates are bundled in this repo under
-// test/e2e/vmservice/vmserviceapp/templates/ and located via REPO_ROOT.
-func GetTemplatePathInPackerPluginDir(templateName string) (string, error) {
-	repoRoot := os.Getenv("REPO_ROOT")
-	if repoRoot == "" {
-		return "", errors.New("REPO_ROOT is empty")
+// GetTemplatePath returns the absolute path to the given Packer HCL template.
+// Like the other E2E fixtures, the template is located relative to the working
+// directory, which is assumed to be the repository root.
+func GetTemplatePath(templateName string) (string, error) {
+	path, err := filepath.Abs(filepath.Join(templatesDir, templateName))
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve template file %s: %w", templateName, err)
 	}
 
-	path := filepath.Join(repoRoot, templatesDirName, templateName)
-	if _, err := os.Stat(path); err == nil {
-		return path, nil
-	} else if os.IsNotExist(err) {
-		return "", fmt.Errorf("template file %s does not exist: %w", path, err)
-	} else {
-		return "", fmt.Errorf("failed to check if template file %s exists: %w", path, err)
+	if _, err := os.Stat(path); err != nil {
+		return "", fmt.Errorf("template file %s is not accessible: %w", path, err)
 	}
+
+	return path, nil
 }
 
 // VerifyTCPForwarding checks the TCP forwarding config on the given gateway VM.

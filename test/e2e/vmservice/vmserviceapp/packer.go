@@ -8,13 +8,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	capiutil "sigs.k8s.io/cluster-api/util"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
+	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/dcli"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/testbed"
@@ -35,6 +38,12 @@ const (
 	ubuntuImageName = "ubuntu-2004-cloud-init-21.4-kube-v1.20.10"
 	vmSSHUsername   = "packer"
 	vmSSHPassword   = "packer"
+
+	// packerBuildTimeout bounds each packer build run. It is above the
+	// template's watch_source_timeout_sec so Packer can report its own
+	// timeout error first, and it keeps a hung build from consuming the
+	// suite timeout.
+	packerBuildTimeout = 40 * time.Minute
 )
 
 type SpecInput struct {
@@ -49,8 +58,7 @@ type SpecInput struct {
 // Spec specific constants.
 const (
 	packerSpecName = "vmservice-app-packer"
-	// This template file exists in the packer-plugin-vsphere repo.
-	// Make sure to update the repo if you are changing this file.
+	// This template lives in the templates directory in this package.
 	packerSpecTemplateName = "general-template.pkr.hcl"
 	randomSSOUserNameBase  = "packer-plugin-random-user"
 	randomSSOUserPassword  = "Password!23"
@@ -58,22 +66,21 @@ const (
 
 func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 	var (
-		input                  SpecInput
-		config                 *e2eConfig.E2EConfig
-		wcpClient              wcp.WorkloadManagementAPI
-		k8sClient              ctrlclient.Client
-		clusterResources       *e2eConfig.Resources
-		kubeconfigPath         string
-		vmserviceCLID          string
-		vmName                 string
-		vmiName                string
-		cvmiName               string
-		gatewayIP              string
-		gatewayUsername        string
-		gatewayPassword        string
-		vmImageRegistryEnabled bool
-		templateFilePath       string
-		packerCmdOpts          PackerBuildCmdOpts
+		input            SpecInput
+		config           *e2eConfig.E2EConfig
+		wcpClient        wcp.WorkloadManagementAPI
+		k8sClient        ctrlclient.Client
+		clusterResources *e2eConfig.Resources
+		kubeconfigPath   string
+		vmserviceCLID    string
+		vmName           string
+		vmiName          string
+		cvmiName         string
+		gatewayIP        string
+		gatewayUsername  string
+		gatewayPassword  string
+		templateFilePath string
+		packerCmdOpts    PackerBuildCmdOpts
 	)
 
 	BeforeEach(func() {
@@ -95,35 +102,36 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 		kubeconfigPath = input.ClusterProxy.GetKubeconfigPath()
 		clusterResources = config.InfraConfig.ManagementClusterConfig.Resources
 
-		vmImageRegistryEnabled = utils.IsFssEnabled(ctx, k8sClient,
-			config.GetVariable("VMOPNamespace"), config.GetVariable("VMOPDeploymentName"),
-			config.GetVariable("VMOPManagerCommand"), config.GetVariable("EnvFSSVMImageRegistry"))
-
 		cancelPodWatches := framework.WatchPodLogsAndEventsInNamespaces(ctx,
 			[]string{config.GetVariable("VMOPNamespace")},
 			input.ClusterProxy.GetRESTConfig(), filepath.Join(input.ArtifactFolder, packerSpecName))
 		DeferCleanup(cancelPodWatches)
 
 		vmName = fmt.Sprintf("source-%s", capiutil.RandomString(4))
-		// Packer owns the source VM's lifecycle, so only describe it on failure.
-		vmoperator.DeferCleanupWithDumpOnFailure(nil,
-			vmoperator.DescribeResource(kubeconfigPath, "vm", input.WCPNamespaceName, vmName))
-		vmiObjName := vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, k8sClient, input.WCPNamespaceName, ubuntuImageName)
+		// The runs set keep_input_artifact, so Packer leaves the source objects behind. Delete them here.
+		vmoperator.DeferCleanupWithDumpOnFailure(func(ctx context.Context) {
+			if input.SkipCleanup {
+				return
+			}
+			Expect(ctrlclient.IgnoreNotFound(k8sClient.Delete(ctx, &vmopv1.VirtualMachineService{
+				ObjectMeta: metav1.ObjectMeta{Name: vmName, Namespace: input.WCPNamespaceName},
+			}))).To(Succeed(), "failed to delete VirtualMachineService %s", vmName)
+			vmoperator.DeleteVirtualMachineAndWait(ctx, config, k8sClient, input.WCPNamespaceName, vmName)
+		}, vmoperator.DescribeResource(kubeconfigPath, "vm", input.WCPNamespaceName, vmName))
 
+		vmiObjName := vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, k8sClient, input.WCPNamespaceName, ubuntuImageName)
 		vmiName = vmiObjName
 		vmserviceCLID = vmservice.GetContentLibraryUUIDByName(consts.VMServiceCLName, wcpClient)
 
-		if vmImageRegistryEnabled {
-			By("Attaching content library to cluster with Image-Registry FSS enabled")
+		By("Attaching content library to cluster")
 
-			clusterMoID := vcenter.GetClusterMoIDFromKubeconfig(ctx, kubeconfigPath)
-			err := wcpClient.AssociateContentLibrariesToCluster(clusterMoID, wcp.ClusterContentLibrarySpec{ContentLibrary: vmserviceCLID})
-			Expect(err).NotTo(HaveOccurred(), "failed to attach content library %s to cluster", vmserviceCLID)
-			cvmiObjName, err := vmoperator.WaitForClusterVirtualMachineImageName(ctx, &config.Config, k8sClient, ubuntuImageName)
-			Expect(err).NotTo(HaveOccurred(), "failed to get the CVMI with display name: %s", ubuntuImageName)
+		clusterMoID := vcenter.GetClusterMoIDFromKubeconfig(ctx, kubeconfigPath)
+		err := wcpClient.AssociateContentLibrariesToCluster(clusterMoID, wcp.ClusterContentLibrarySpec{ContentLibrary: vmserviceCLID})
+		Expect(err).NotTo(HaveOccurred(), "failed to attach content library %s to cluster", vmserviceCLID)
+		cvmiObjName, err := vmoperator.WaitForClusterVirtualMachineImageName(ctx, &config.Config, k8sClient, ubuntuImageName)
+		Expect(err).NotTo(HaveOccurred(), "failed to get the CVMI with display name: %s", ubuntuImageName)
 
-			cvmiName = cvmiObjName
-		}
+		cvmiName = cvmiObjName
 
 		By("Ensure the gateway VM has TCP forwarding enabled to allow SSH access")
 
@@ -137,15 +145,15 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 		Expect(gatewayPassword).NotTo(BeEmpty(), "GATEWAY_VM_PASSWORD environment variable is not set")
 		Expect(VerifyTCPForwarding(gatewayIP, gatewayUsername, gatewayPassword)).To(Succeed())
 
-		By("Ensure the packer template file is available in the packer plugin directory")
+		By("Ensure the packer template file is available")
 
-		var err error
-		templateFilePath, err = GetTemplatePathInPackerPluginDir(packerSpecTemplateName)
+		templateFilePath, err = GetTemplatePath(packerSpecTemplateName)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(templateFilePath).NotTo(BeEmpty())
 		// Populate all variables to avoid unset errors in running the packer build command.
 		packerCmdOpts = PackerBuildCmdOpts{
 			TemplateFilePath: templateFilePath,
+			Timeout:          packerBuildTimeout,
 			TemplateVariables: map[string]string{
 				"keep_input_artifact":   "true",
 				"kubeconfig_path":       kubeconfigPath,
@@ -192,7 +200,7 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 	})
 
 	It("Packer command to build and deploy a VM from VMI with valid configs and keep_input_artifact set to true", func() {
-		// We run this spec regardless of the Image-Registry FSS state with a VMI (exist in both cases).
+		// This spec uses a VMI; the publish spec below uses a CVMI.
 		cmdOut, err := RunPackerBuildCmd(ctx, packerCmdOpts)
 		Expect(err).ToNot(HaveOccurred(), "failed to run packer build command, output: %s", string(cmdOut))
 		Expect(string(cmdOut)).To(ContainSubstring("Build 'vsphere-supervisor' finished successfully"))
@@ -205,11 +213,7 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 		Expect(vm).ToNot(BeNil())
 	})
 
-	It("Packer command to build, deploy, and publish a VM from CVMI with Image-Registry FSS enabled", func() {
-		if !vmImageRegistryEnabled {
-			Skip("Skipping this test spec as FSS is disabled")
-		}
-
+	It("Packer command to build, deploy, and publish a VM from CVMI", func() {
 		// We are switching to CVMI here as VMI is already verified in the above test spec.
 		packerCmdOpts.TemplateVariables["image_name"] = cvmiName
 

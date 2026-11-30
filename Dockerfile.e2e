@@ -213,10 +213,8 @@ COPY --from=builder-e2e --chown=vmoperator:vmoperator /vm-operator/test/e2e/vmse
 COPY --from=builder-e2e --chown=vmoperator:vmoperator /vm-operator/test/e2e/fixtures/ ./test/e2e/fixtures/
 COPY --from=builder-e2e --chown=vmoperator:vmoperator /vm-operator/test/e2e/vmservice/vmserviceapp/templates/ ./test/e2e/vmservice/vmserviceapp/templates/
 
-# REPO_ROOT tells vmserviceapp tests where to find bundled Packer HCL templates.
 # PACKER_PLUGIN_DIR_PATH tells Packer where to find the vsphere plugin binary.
 # E2E_PREBUILT_BINARY points run-e2e.sh at the compiled test binary in this image.
-ENV REPO_ROOT=/vm-operator
 ENV PACKER_PLUGIN_DIR_PATH=/usr/local/bin
 ENV E2E_PREBUILT_BINARY=/vm-operator/e2e-tests
 

@@ -29,10 +29,16 @@ type ResourceQuantityRange struct {
 type EnumPolicy struct {
 	// Default is the value supplied by this class.
 	// +optional
+	// +kubebuilder:validation:MaxLength=253
 	Default *string `json:"default,omitempty"`
 	// Allowed contains the permitted values; omission differs from an empty list.
+	// The list and its items are bounded so the CEL rules that range over them
+	// have a fixed worst-case cost. Values are names of namespaced objects, so
+	// 253 (a DNS subdomain) covers any name.
 	// +optional
 	// +listType=set
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MaxLength=253
 	Allowed *[]string `json:"allowed,omitempty"`
 	// Required disallows an empty value after defaulting.
 	// +optional

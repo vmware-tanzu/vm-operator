@@ -323,7 +323,10 @@ _Appears in:_
 | Field | Description |
 | --- | --- |
 | `default` _string_ | Default is the value supplied by this class. |
-| `allowed` _string_ | Allowed contains the permitted values; omission differs from an empty list. |
+| `allowed` _string_ | Allowed contains the permitted values; omission differs from an empty list.
+The list and its items are bounded so the CEL rules that range over them
+have a fixed worst-case cost. Values are names of namespaced objects, so
+253 (a DNS subdomain) covers any name. |
 | `required` _boolean_ | Required disallows an empty value after defaulting. |
 
 ### GroupMember

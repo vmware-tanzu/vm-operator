@@ -547,6 +547,18 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"memoryAllocation":{"reservation":1024}}`))
 			})
 
+			It("keeps a class whose configSpec holds promotable keys but no typed policy through a no-op older write", func() {
+				hub := classWithPolicies()
+				hub.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep","cpuHotAddEnabled":true,"numCoresPerSocket":2}`)
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				var restored vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.CPUAdvanced).To(BeNil())
+				Expect(restored.Spec.ConfigSpec).To(MatchJSON(string(hub.Spec.ConfigSpec)))
+				Expect(apiequality.Semantic.DeepEqual(restored.Spec, hub.Spec)).To(BeTrue())
+			})
+
 			It("round trips a promoted memory allocation as a stable class", func() {
 				spoke := version.newSpoke()
 				Expect(json.Unmarshal([]byte(`{"spec":{"configSpec":{"memoryAllocation":{"reservation":1024,"limit":2048}}}}`), spoke)).To(Succeed())

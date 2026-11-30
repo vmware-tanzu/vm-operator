@@ -303,17 +303,63 @@ func projectClassLatency(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDocu
 	return nil
 }
 
+// classComputeConfigSpecKeys are the top-level ConfigSpec keys that conversion
+// promotes to typed fields or rewrites.
+var classComputeConfigSpecKeys = []string{
+	"cpuHotAddEnabled", "cpuHotRemoveEnabled", "flags", "nestedHVEnabled",
+	"vPMCEnabled", "memoryHotAddEnabled", "memoryReservationLockedToMax",
+	"numCoresPerSocket", "virtualNuma", "latencySensitivity",
+	"simultaneousThreads", "memoryAllocation",
+}
+
+// classHasComputeState reports whether conversion rewrites the class's
+// ConfigSpec: the class has typed compute policies, or its ConfigSpec holds a
+// key that conversion would promote. The residual ConfigSpec must then be
+// preserved, so that an unchanged older write restores the class exactly,
+// including a promotable key that has no typed policy.
+func classHasComputeState(spec *VirtualMachineClassSpec) bool {
+	if spec.CPUAdvanced != nil || spec.MemoryAdvanced != nil {
+		return true
+	}
+	if len(spec.ConfigSpec) == 0 {
+		return false
+	}
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(spec.ConfigSpec, &root); err != nil {
+		return false
+	}
+	for _, key := range classComputeConfigSpecKeys {
+		if _, ok := root[key]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 // preserveClassCompute stores the compute policies an older API cannot
-// represent. The residual ConfigSpec is stored only when compute policies
-// exist, since only then does the conversion rewrite it.
+// represent, and the residual ConfigSpec when conversion rewrites it.
 func preserveClassCompute(data, in *VirtualMachineClassSpec) {
 	data.CPUAdvanced, data.MemoryAdvanced = in.CPUAdvanced, in.MemoryAdvanced
-	if in.CPUAdvanced != nil || in.MemoryAdvanced != nil {
+	if classHasComputeState(in) {
 		data.ConfigSpec = in.ConfigSpec
 	}
 }
 
 func restoreClassCompute(dst, preserved, projected *VirtualMachineClassSpec) {
+	// Container-level comparisons use dst as the older API's write produced
+	// it, before any field below is restored.
+	dstCPU, dstMemory := dst.CPUAdvanced.DeepCopy(), dst.MemoryAdvanced.DeepCopy()
+	var dstTopology, pTopology, jTopology *VirtualMachineClassCPUTopologySpec
+	if dstCPU != nil {
+		dstTopology = dstCPU.Topology
+	}
+	if preserved.CPUAdvanced != nil {
+		pTopology = preserved.CPUAdvanced.Topology
+	}
+	if projected.CPUAdvanced != nil {
+		jTopology = projected.CPUAdvanced.Topology
+	}
+
 	initClassCompute(dst)
 	p, j := preserved.DeepCopy(), projected.DeepCopy()
 	initClassCompute(p)
@@ -326,19 +372,21 @@ func restoreClassCompute(dst, preserved, projected *VirtualMachineClassSpec) {
 	restoreUnchangedClassPolicy(&dst.CPUAdvanced.Topology.CoresPerSocket, p.CPUAdvanced.Topology.CoresPerSocket, j.CPUAdvanced.Topology.CoresPerSocket)
 	restoreUnchangedClassPolicy(&dst.CPUAdvanced.Topology.VNUMANodeCount, p.CPUAdvanced.Topology.VNUMANodeCount, j.CPUAdvanced.Topology.VNUMANodeCount)
 	trimClassCompute(dst)
-	if dst.CPUAdvanced != nil {
-		var pTopology, jTopology *VirtualMachineClassCPUTopologySpec
-		if preserved.CPUAdvanced != nil {
-			pTopology = preserved.CPUAdvanced.Topology
+
+	// An empty container survives only when nothing inside it changed.
+	if apiequality.Semantic.DeepEqual(dstTopology, jTopology) && pTopology != nil {
+		if dst.CPUAdvanced == nil {
+			dst.CPUAdvanced = &VirtualMachineClassCPUAdvancedSpec{}
 		}
-		if projected.CPUAdvanced != nil {
-			jTopology = projected.CPUAdvanced.Topology
-		}
-		restoreUnchangedClassPolicy(&dst.CPUAdvanced.Topology, pTopology, jTopology)
+		dst.CPUAdvanced.Topology = pTopology.DeepCopy()
 	}
-	restoreUnchangedClassPolicy(&dst.CPUAdvanced, preserved.CPUAdvanced, projected.CPUAdvanced)
-	restoreUnchangedClassPolicy(&dst.MemoryAdvanced, preserved.MemoryAdvanced, projected.MemoryAdvanced)
-	if preserved.CPUAdvanced != nil || preserved.MemoryAdvanced != nil {
+	if apiequality.Semantic.DeepEqual(dstCPU, projected.CPUAdvanced) {
+		dst.CPUAdvanced = preserved.CPUAdvanced.DeepCopy()
+	}
+	if apiequality.Semantic.DeepEqual(dstMemory, projected.MemoryAdvanced) {
+		dst.MemoryAdvanced = preserved.MemoryAdvanced.DeepCopy()
+	}
+	if classHasComputeState(preserved) {
 		restoreUnchangedClassPolicy(&dst.ConfigSpec, preserved.ConfigSpec, projected.ConfigSpec)
 	}
 }

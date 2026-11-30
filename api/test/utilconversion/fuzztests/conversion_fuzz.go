@@ -176,7 +176,16 @@ func ClassPolicyFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 					in.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("4"))
 				}
 			}
-			in.Spec.ConfigSpec = json.RawMessage(`{"_typeName":"VirtualMachineConfigSpec"}`)
+			// Include ConfigSpecs that hold promotable keys, with and without
+			// typed policies, so a no-op older write must restore them. Keys
+			// are sorted because the conversion annotation stores them sorted.
+			configSpecs := []string{
+				`{"_typeName":"VirtualMachineConfigSpec"}`,
+				`{"_typeName":"VirtualMachineConfigSpec","cpuHotAddEnabled":true,"nestedHVEnabled":false}`,
+				`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep","latencySensitivity":{"level":"high"},"numCoresPerSocket":2}`,
+				`{"_typeName":"VirtualMachineConfigSpec","memoryAllocation":{"limit":-1,"reservation":512}}`,
+			}
+			in.Spec.ConfigSpec = json.RawMessage(configSpecs[c.Intn(len(configSpecs))])
 			data, err := json.Marshal(in)
 			if err != nil {
 				panic(err)

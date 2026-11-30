@@ -342,6 +342,29 @@ func intgTestsValidateCreate() {
 				Default: []vmopv1.DynamicDirectPathIODevice{{Name: "Not_A_Label", VendorID: 1, DeviceID: 2}},
 			}
 		}, "spec.hardware.dynamicDirectPathIODevices.default[0].name"),
+		Entry("accepts DirectPath I/O IDs up to 65535", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Default: []vmopv1.DynamicDirectPathIODevice{{Name: "ddpio0", VendorID: 65535, DeviceID: 0}},
+				Allowed: []vmopv1.DynamicDirectPathIODeviceAllowed{{
+					DynamicDirectPathIODeviceMatcher: vmopv1.DynamicDirectPathIODeviceMatcher{VendorID: ptr.To[int64](65535)},
+				}},
+			}
+		}, ""),
+		Entry("rejects a DirectPath I/O vendor ID above 65535", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Default: []vmopv1.DynamicDirectPathIODevice{{Name: "ddpio0", VendorID: 65536, DeviceID: 1}},
+			}
+		}, "spec.hardware.dynamicDirectPathIODevices.default[0].vendorID"),
+		Entry("rejects a negative DirectPath I/O device ID", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Default: []vmopv1.DynamicDirectPathIODevice{{Name: "ddpio0", VendorID: 1, DeviceID: -1}},
+			}
+		}, "spec.hardware.dynamicDirectPathIODevices.default[0].deviceID"),
+		Entry("rejects a matcher device ID above 65535", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Denied: []vmopv1.DynamicDirectPathIODeviceMatcher{{DeviceID: ptr.To[int64](65536)}},
+			}
+		}, "spec.hardware.dynamicDirectPathIODevices.denied[0].deviceID"),
 		Entry("rejects a malformed profile name pattern", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
 				Denied: []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To("nvidia-[a100")}},

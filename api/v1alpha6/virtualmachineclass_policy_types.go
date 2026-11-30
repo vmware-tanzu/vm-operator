@@ -67,10 +67,14 @@ type DynamicDirectPathIODevice struct {
 
 	// VendorID identifies the device vendor.
 	// +required
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=65535
 	VendorID int64 `json:"vendorID"`
 
 	// DeviceID identifies the device model.
 	// +required
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=65535
 	DeviceID int64 `json:"deviceID"`
 
 	// CustomLabel selects a device backing. It is passed through to the
@@ -106,10 +110,14 @@ type VGPUDeviceAllowed struct {
 type DynamicDirectPathIODeviceMatcher struct {
 	// VendorID matches the vendor exactly.
 	// +optional
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=65535
 	VendorID *int64 `json:"vendorID,omitempty"`
 
 	// DeviceID matches the device model exactly.
 	// +optional
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=65535
 	DeviceID *int64 `json:"deviceID,omitempty"`
 }
 

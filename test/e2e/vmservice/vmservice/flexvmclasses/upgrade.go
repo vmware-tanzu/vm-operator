@@ -62,8 +62,10 @@ type legacyCase struct {
 	VerifyPrepared func(rec legacyRecord)
 	// VerifyConverted checks the converted v1alpha6 class after the upgrade.
 	VerifyConverted func(class *vmopv1.VirtualMachineClass, rec legacyRecord)
-	// VerifyEdited checks the v1alpha6 class after Edit was applied.
-	VerifyEdited func(class *vmopv1.VirtualMachineClass, rec legacyRecord, edited wcp.VMClassSpec)
+	// VerifyEdited checks the v1alpha6 class after Edit was applied. It is
+	// retried until it passes, because the class is synced from vCenter, so
+	// it must check what Edit changes and use g for every assertion.
+	VerifyEdited func(g Gomega, class *vmopv1.VirtualMachineClass, rec legacyRecord, edited wcp.VMClassSpec)
 }
 
 var legacyCases = []legacyCase{
@@ -84,9 +86,9 @@ var legacyCases = []legacyCase{
 			Expect(class.Spec.Resources.Requests.CPU).To(BeNil())
 			Expect(class.Spec.Resources.Requests.Memory).To(BeNil())
 		},
-		VerifyEdited: func(class *vmopv1.VirtualMachineClass, _ legacyRecord, _ wcp.VMClassSpec) {
-			Expect(class.Spec.Resources.Requests.CPU).To(BeNil())
-			Expect(class.Spec.Resources.Requests.Memory).To(BeNil())
+		VerifyEdited: func(g Gomega, class *vmopv1.VirtualMachineClass, _ legacyRecord, _ wcp.VMClassSpec) {
+			g.Expect(class.Spec.Resources.Requests.CPU).To(BeNil())
+			g.Expect(class.Spec.Resources.Requests.Memory).To(BeNil())
 		},
 	},
 	{
@@ -111,9 +113,9 @@ var legacyCases = []legacyCase{
 			Expect(class.Spec.Resources.Requests.Memory).NotTo(BeNil())
 			Expect(class.Spec.Resources.Requests.Memory.Default.Value()).To(BeEquivalentTo(rec.Compute.MemoryReservation * mib))
 		},
-		VerifyEdited: func(class *vmopv1.VirtualMachineClass, _ legacyRecord, edited wcp.VMClassSpec) {
-			Expect(class.Spec.Resources.Requests.Memory).NotTo(BeNil())
-			Expect(class.Spec.Resources.Requests.Memory.Default.Value()).To(BeEquivalentTo(int64(*edited.MemoryMB) * mib / 2))
+		VerifyEdited: func(g Gomega, class *vmopv1.VirtualMachineClass, _ legacyRecord, edited wcp.VMClassSpec) {
+			g.Expect(class.Spec.Resources.Requests.Memory).NotTo(BeNil())
+			g.Expect(class.Spec.Resources.Requests.Memory.Default.Value()).To(BeEquivalentTo(int64(*edited.MemoryMB) * mib / 2))
 		},
 	},
 	deviceLegacyCase,
@@ -126,6 +128,11 @@ var deviceLegacyCase = legacyCase{
 		return wcp.VMClassSpec{
 			ID: className, CPUCount: new(2), MemoryMB: new(2048),
 			Devices: wcp.VirtualDevices{
+				// Two vGPUs of one profile are safe: vCenter's wcpsvc writes
+				// classes through v1alpha1 (vmclass_kube.go builds a
+				// v1alpha1.VirtualMachineClass and writes it with
+				// controllerutil.CreateOrUpdate), and v1alpha1 has no
+				// listType=map on vgpuDevices, so the duplicate is accepted.
 				VGPUDevices: []wcp.VGPUDevice{{ProfileName: "mockup-vmiop"}, {ProfileName: "mockup-vmiop"}},
 				DynamicDirectPathIODevices: []wcp.DynamicDirectPathIODevice{
 					{VendorID: 4318, DeviceID: 7632, CustomLabel: "gpu"},
@@ -149,10 +156,10 @@ var deviceLegacyCase = legacyCase{
 	VerifyConverted: func(class *vmopv1.VirtualMachineClass, rec legacyRecord) {
 		expectClassDevices(class, rec.Devices)
 	},
-	VerifyEdited: func(class *vmopv1.VirtualMachineClass, _ legacyRecord, _ wcp.VMClassSpec) {
-		Expect(class.Spec.Hardware.VGPUs.GetDefault()).To(HaveLen(1))
-		Expect(class.Spec.Hardware.VGPUs.GetDefault()[0].ProfileName).To(Equal("mockup-vmiop-edited"))
-		Expect(class.Spec.Hardware.DynamicDirectPathIODevices.GetDefault()).To(BeEmpty())
+	VerifyEdited: func(g Gomega, class *vmopv1.VirtualMachineClass, _ legacyRecord, _ wcp.VMClassSpec) {
+		g.Expect(class.Spec.Hardware.VGPUs.GetDefault()).To(HaveLen(1))
+		g.Expect(class.Spec.Hardware.VGPUs.GetDefault()[0].ProfileName).To(Equal("mockup-vmiop-edited"))
+		g.Expect(class.Spec.Hardware.DynamicDirectPathIODevices.GetDefault()).To(BeEmpty())
 	},
 }
 
@@ -539,7 +546,10 @@ func editClass(
 	expectFixedRange(class.Spec.Memory, *resource.NewQuantity(int64(*edited.MemoryMB)*mib, resource.BinarySI), "edited size memory")
 	Expect(string(class.UID)).To(Equal(rec.ClassUID))
 	if c.VerifyEdited != nil {
-		c.VerifyEdited(class, rec, edited)
+		Eventually(func(g Gomega) {
+			g.Expect(client.Get(ctx, classKey, class)).To(Succeed())
+			c.VerifyEdited(g, class, rec, edited)
+		}, 5*time.Minute, 5*time.Second).Should(Succeed(), "the VI admin edit must be reflected in the v1alpha6 view")
 	}
 }
 

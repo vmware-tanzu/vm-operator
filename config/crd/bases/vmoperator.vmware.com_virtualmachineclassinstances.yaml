@@ -632,10 +632,14 @@ spec:
                             deviceID:
                               description: DeviceID matches the device model exactly.
                               format: int64
+                              maximum: 65535
+                              minimum: 0
                               type: integer
                             vendorID:
                               description: VendorID matches the vendor exactly.
                               format: int64
+                              maximum: 65535
+                              minimum: 0
                               type: integer
                           type: object
                         type: array
@@ -677,6 +681,8 @@ spec:
                             deviceID:
                               description: DeviceID identifies the device model.
                               format: int64
+                              maximum: 65535
+                              minimum: 0
                               type: integer
                             name:
                               description: |-
@@ -689,6 +695,8 @@ spec:
                             vendorID:
                               description: VendorID identifies the device vendor.
                               format: int64
+                              maximum: 65535
+                              minimum: 0
                               type: integer
                           required:
                           - deviceID
@@ -712,10 +720,14 @@ spec:
                             deviceID:
                               description: DeviceID matches the device model exactly.
                               format: int64
+                              maximum: 65535
+                              minimum: 0
                               type: integer
                             vendorID:
                               description: VendorID matches the vendor exactly.
                               format: int64
+                              maximum: 65535
+                              minimum: 0
                               type: integer
                           type: object
                         type: array

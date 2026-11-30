@@ -64,17 +64,7 @@ func ClassDevicesSpec(ctx context.Context, inputGetter func() SpecInput) {
 	// entries can't be written by the E2E user, so this reads the installed
 	// schema; envtest covers admission.
 	ginkgo.It("publishes the v1alpha6 class device policies in place of the legacy device lists", ginkgo.Label(FeatureLabel, "extended-functional", "experimental"), func() {
-		hardwareProperties := func(version string) map[string]any {
-			ginkgo.GinkgoHelper()
-			crdVersion := classCRDVersion(ctx, client, "virtualmachineclasses.vmoperator.vmware.com", version)
-			properties, found, err := unstructured.NestedMap(crdVersion,
-				"schema", "openAPIV3Schema", "properties", "spec", "properties", "hardware", "properties")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(found).To(BeTrue(), "the %s class has no hardware properties", version)
-			return properties
-		}
-
-		v6 := hardwareProperties("v1alpha6")
+		v6 := classHardwareProperties(ctx, client, "v1alpha6")
 		Expect(v6).To(HaveKey("vGPUs"))
 		Expect(v6).To(HaveKey("dynamicDirectPathIODevices"))
 		Expect(v6).NotTo(HaveKey("devices"))
@@ -89,7 +79,7 @@ func ClassDevicesSpec(ctx context.Context, inputGetter func() SpecInput) {
 		}
 
 		// Existing behavior: the older API versions are served unchanged.
-		Expect(hardwareProperties("v1alpha5")).To(HaveKey("devices"))
+		Expect(classHardwareProperties(ctx, client, "v1alpha5")).To(HaveKey("devices"))
 	})
 
 	// Existing behavior: classes created and edited through the VI admin API
@@ -101,7 +91,11 @@ func ClassDevicesSpec(ctx context.Context, inputGetter func() SpecInput) {
 		// The profile and the passthrough IDs are never realized: no VM uses
 		// this class, so the testbed needs no matching hardware. Two vGPUs
 		// of one profile and two passthrough devices of one identity are valid
-		// in the VI admin API and must stay two devices each.
+		// in the VI admin API and must stay two devices each. The duplicate
+		// profile is safe: vCenter's wcpsvc writes classes through v1alpha1
+		// (vmclass_kube.go builds a v1alpha1.VirtualMachineClass and writes it
+		// with controllerutil.CreateOrUpdate), and v1alpha1 has no
+		// listType=map on vgpuDevices.
 		created := wcp.VMClassSpec{
 			ID: className, CPUCount: new(2), MemoryMB: new(2048),
 			Devices: wcp.VirtualDevices{

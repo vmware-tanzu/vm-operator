@@ -447,6 +447,154 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(spoke.(metav1.Object).GetAnnotations()[utilconversion.AnnotationKey]).NotTo(ContainSubstring("gpu-a"))
 			})
 
+			It("promotes supported compute fields using effective legacy size and preserves unknown raw values", func() {
+				spoke := version.newSpoke()
+				Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"cpus":8,"memory":"4Gi"},"configSpec":{"_typeName":"VirtualMachineConfigSpec","numCPUs":16,"numCoresPerSocket":2,"virtualNuma":{"coresPerNumaNode":4,"exposeVnumaOnCpuHotadd":false},"cpuHotRemoveEnabled":true,"latencySensitivity":{"level":"high"},"simultaneousThreads":2,"flags":{"vvtdEnabled":false,"future":{"value":12345678901234567890}}}}}`), spoke)).To(Succeed())
+				var hub vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&hub)).To(Succeed())
+				Expect(*hub.Spec.CPUAdvanced.Topology.VNUMANodeCount.Default).To(Equal(int32(2)))
+				Expect(*hub.Spec.CPUAdvanced.HotRemoveEnabled.Default).To(BeTrue())
+				Expect(*hub.Spec.CPUAdvanced.IOMMUEnabled.Default).To(BeFalse())
+				Expect(*hub.Spec.CPUAdvanced.LatencySensitivity.Default).To(Equal("HighWithHyperthreading"))
+				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":16,"virtualNuma":{"exposeVnumaOnCpuHotadd":false},"flags":{"future":{"value":12345678901234567890}}}`))
+			})
+
+			It("preserves compute policies and honors individual older-writer edits", func() {
+				hub := classWithPolicies()
+				value, override := true, true
+				hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+					HotRemoveEnabled: &vmopv1.BoolPolicy{Default: &value, AllowOverride: &override},
+					IOMMUEnabled:     &vmopv1.BoolPolicy{Default: &value, AllowOverride: &override},
+				}
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				var restored vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec).To(Equal(hub.Spec))
+				body, err := json.Marshal(spoke)
+				Expect(err).NotTo(HaveOccurred())
+				var old struct {
+					Spec struct {
+						ConfigSpec json.RawMessage `json:"configSpec"`
+					} `json:"spec"`
+				}
+				Expect(json.Unmarshal(body, &old)).To(Succeed())
+				doc, err := vmopv1.ParseClassConfigSpec(old.Spec.ConfigSpec)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(doc.Set("cpuHotRemoveEnabled", false)).To(Succeed())
+				old.Spec.ConfigSpec, err = doc.Marshal()
+				Expect(err).NotTo(HaveOccurred())
+				body, err = json.Marshal(old)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(json.Unmarshal(body, spoke)).To(Succeed())
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.CPUAdvanced.HotRemoveEnabled).To(Equal(vmopv1.FixedClassBool(false)))
+				Expect(restored.Spec.CPUAdvanced.IOMMUEnabled).To(Equal(hub.Spec.CPUAdvanced.IOMMUEnabled))
+				Expect(restored.Spec.Resources).To(Equal(hub.Spec.Resources))
+			})
+
+			It("retains unsupported raw compute values and clears stale reused destinations", func() {
+				spoke := version.newSpoke()
+				Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"cpus":8},"configSpec":{"latencySensitivity":{"level":"low"},"virtualNuma":{"coresPerNumaNode":3}}}}`), spoke)).To(Succeed())
+				hub := vmopv1.VirtualMachineClass{Spec: vmopv1.VirtualMachineClassSpec{CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotRemoveEnabled: vmopv1.FixedClassBool(true)}}}
+				Expect(spoke.ConvertTo(&hub)).To(Succeed())
+				Expect(hub.Spec.CPUAdvanced).To(BeNil())
+				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"latencySensitivity":{"level":"low"},"virtualNuma":{"coresPerNumaNode":3}}`))
+			})
+
+			It("promotes a ConfigSpec memory allocation from MB to bytes when resources do not set memory", func() {
+				spoke := version.newSpoke()
+				Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"cpus":2,"memory":"4Gi"},"configSpec":{"_typeName":"VirtualMachineConfigSpec","annotation":"keep","memoryAllocation":{"_typeName":"ResourceAllocationInfo","reservation":1024,"limit":2048,"shares":{"level":"normal","shares":0}}}}}`), spoke)).To(Succeed())
+				var hub vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&hub)).To(Succeed())
+				Expect(apiequality.Semantic.DeepEqual(hub.Spec.Resources.Requests.Memory, vmopv1.FixedClassResource(resource.MustParse("1Gi")))).To(BeTrue())
+				Expect(apiequality.Semantic.DeepEqual(hub.Spec.Resources.Limits.Memory, vmopv1.FixedClassResource(resource.MustParse("2Gi")))).To(BeTrue())
+				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep"}`))
+			})
+
+			It("promotes an unlimited ConfigSpec memory allocation without a limit", func() {
+				spoke := version.newSpoke()
+				Expect(json.Unmarshal([]byte(`{"spec":{"configSpec":{"_typeName":"VirtualMachineConfigSpec","annotation":"keep","memoryAllocation":{"reservation":512,"limit":-1}}}}`), spoke)).To(Succeed())
+				var hub vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&hub)).To(Succeed())
+				Expect(apiequality.Semantic.DeepEqual(hub.Spec.Resources.Requests.Memory, vmopv1.FixedClassResource(resource.MustParse("512Mi")))).To(BeTrue())
+				Expect(hub.Spec.Resources.Limits.Memory).To(BeNil())
+				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep"}`))
+			})
+
+			It("keeps a ConfigSpec memory allocation that conversion cannot represent", func() {
+				for _, raw := range []string{
+					`{"reservation":1024,"shares":{"level":"high"}}`,
+					`{"reservation":1024,"expandableReservation":true}`,
+					`{"reservation":1024,"future":1}`,
+					`{"reservation":1024,"limit":0}`,
+				} {
+					spoke := version.newSpoke()
+					Expect(json.Unmarshal([]byte(`{"spec":{"configSpec":{"memoryAllocation":`+raw+`}}}`), spoke)).To(Succeed())
+					var hub vmopv1.VirtualMachineClass
+					Expect(spoke.ConvertTo(&hub)).To(Succeed(), raw)
+					Expect(hub.Spec.Resources.Requests.Memory).To(BeNil(), raw)
+					Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"memoryAllocation":`+raw+`}`), raw)
+				}
+			})
+
+			It("keeps a ConfigSpec memory allocation when resources already set memory", func() {
+				spoke := version.newSpoke()
+				Expect(json.Unmarshal([]byte(`{"spec":{"policies":{"resources":{"requests":{"memory":"2Gi"}}},"configSpec":{"memoryAllocation":{"reservation":1024}}}}`), spoke)).To(Succeed())
+				var hub vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&hub)).To(Succeed())
+				Expect(apiequality.Semantic.DeepEqual(hub.Spec.Resources.Requests.Memory, vmopv1.FixedClassResource(resource.MustParse("2Gi")))).To(BeTrue())
+				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"memoryAllocation":{"reservation":1024}}`))
+			})
+
+			It("round trips a promoted memory allocation as a stable class", func() {
+				spoke := version.newSpoke()
+				Expect(json.Unmarshal([]byte(`{"spec":{"configSpec":{"memoryAllocation":{"reservation":1024,"limit":2048}}}}`), spoke)).To(Succeed())
+				var hub vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&hub)).To(Succeed())
+				older := version.newSpoke()
+				Expect(older.ConvertFrom(&hub)).To(Succeed())
+				var again vmopv1.VirtualMachineClass
+				Expect(older.ConvertTo(&again)).To(Succeed())
+				Expect(apiequality.Semantic.DeepEqual(again.Spec, hub.Spec)).To(BeTrue())
+			})
+
+			It("retains unrepresentable latency and SMT combinations unchanged", func() {
+				for _, pair := range []struct {
+					level   string
+					threads int32
+				}{{"high", 0}, {"high", 3}, {"normal", 2}} {
+					spoke := version.newSpoke()
+					body, err := json.Marshal(map[string]any{"spec": map[string]any{"configSpec": map[string]any{"latencySensitivity": map[string]any{"level": pair.level}, "simultaneousThreads": pair.threads}}})
+					Expect(err).NotTo(HaveOccurred())
+					Expect(json.Unmarshal(body, spoke)).To(Succeed())
+					var hub vmopv1.VirtualMachineClass
+					Expect(spoke.ConvertTo(&hub)).To(Succeed())
+					Expect(hub.Spec.CPUAdvanced).To(BeNil())
+					raw, err := vmopv1.ProjectClassConfigSpec(&hub.Spec)
+					Expect(err).NotTo(HaveOccurred())
+					doc, err := vmopv1.ParseClassConfigSpec(raw)
+					Expect(err).NotTo(HaveOccurred())
+					var threads int32
+					ok, err := doc.Get("simultaneousThreads", &threads)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(ok).To(BeTrue())
+					Expect(threads).To(Equal(pair.threads))
+				}
+			})
+			It("preserves unrepresentable raw leaf types and incompatible NUMA topology", func() {
+				spoke := version.newSpoke()
+				raw := `{"cpuHotRemoveEnabled":"legacy-invalid","numCoresPerSocket":1.5,"latencySensitivity":{"level":1}}`
+				Expect(json.Unmarshal([]byte(`{"spec":{"configSpec":`+raw+`}}`), spoke)).To(Succeed())
+				var hub vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&hub)).To(Succeed())
+				Expect(hub.Spec.CPUAdvanced).To(BeNil())
+				Expect(hub.Spec.ConfigSpec).To(MatchJSON(raw))
+				Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"cpus":6},"configSpec":{"numCoresPerSocket":2,"virtualNuma":{"coresPerNumaNode":3}}}}`), spoke)).To(Succeed())
+				Expect(spoke.ConvertTo(&hub)).To(Succeed())
+				Expect(hub.Spec.CPUAdvanced.Topology.VNUMANodeCount).To(BeNil())
+				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"virtualNuma":{"coresPerNumaNode":3}}`))
+			})
 			It("copies metadata before preserving class policies", func() {
 				hub := classWithPolicies()
 				hub.Annotations = map[string]string{"user": "keep"}
@@ -762,4 +910,97 @@ var _ = Describe("VMClass default helpers", Label("api"), func() {
 		Expect(vmopv1.ClassResourceDefaultOrNil(r)).NotTo(BeNil())
 		Expect(vmopv1.ClassResourceNonZeroDefault(r)).To(BeNil())
 	})
+})
+
+var _ = Describe("Shared class preset helpers", Label("api"), func() {
+	It("edits nested presets without losing unknown objects or integer precision", func() {
+		raw := json.RawMessage(`{"_typeName":"VirtualMachineConfigSpec","flags":{"vvtdEnabled":false,"future":{"number":123456789012345678901234567890}},"cpuHotAddEnabled":true}`)
+		before := append(json.RawMessage(nil), raw...)
+		doc, err := vmopv1.ParseClassConfigSpec(raw)
+		Expect(err).NotTo(HaveOccurred())
+		var value bool
+		ok, err := doc.Get("flags.vvtdEnabled", &value)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeTrue())
+		Expect(value).To(BeFalse())
+		untouched, err := doc.Marshal()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(untouched).To(Equal(raw))
+		Expect(doc.Delete("flags.vvtdEnabled")).To(Succeed())
+		Expect(doc.Set("bootOptions.bootDelay", int64(1234567890123456789))).To(Succeed())
+		changed, err := doc.Marshal()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(changed).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec","flags":{"future":{"number":123456789012345678901234567890}},"cpuHotAddEnabled":true,"bootOptions":{"bootDelay":1234567890123456789}}`))
+		Expect(raw).To(Equal(before))
+	})
+	It("preserves nil and explicit false defaults independently", func() {
+		Expect(vmopv1.ClassBoolDefault(nil)).To(BeNil())
+		policy := vmopv1.FixedClassBool(false)
+		Expect(*policy.AllowOverride).To(BeFalse())
+		projected := vmopv1.ClassBoolDefault(policy)
+		Expect(projected).NotTo(BeNil())
+		Expect(*projected).To(BeFalse())
+		*projected = true
+		Expect(*policy.Default).To(BeFalse())
+		def := ""
+		allowed := []string{"fallback"}
+		Expect(*vmopv1.ClassEnumDefault(&vmopv1.EnumPolicy{Default: &def, Allowed: &allowed})).To(BeEmpty())
+		Expect(*vmopv1.ClassEnumDefault(&vmopv1.EnumPolicy{Allowed: &allowed})).To(Equal("fallback"))
+	})
+	It("distinguishes null values from explicit false and reports malformed objects", func() {
+		doc, err := vmopv1.ParseClassConfigSpec(json.RawMessage(`{"flags":null,"cpuHotAddEnabled":null}`))
+		Expect(err).NotTo(HaveOccurred())
+		var value bool
+		ok, err := doc.Get("cpuHotAddEnabled", &value)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeFalse())
+		ok, err = doc.Get("flags.vvtdEnabled", &value)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeFalse())
+		_, err = vmopv1.ParseClassConfigSpec(json.RawMessage(`{"flags":`))
+		Expect(err).To(HaveOccurred())
+	})
+})
+
+var _ = Describe("Typed compute projection precedence", Label("api"), func() {
+	It("overrides conflicting raw hyperthreading for a High typed default", func() {
+		level := "High"
+		spec := vmopv1.VirtualMachineClassSpec{
+			ConfigSpec:  json.RawMessage(`{"latencySensitivity":{"level":"high"},"simultaneousThreads":2}`),
+			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{LatencySensitivity: &vmopv1.EnumPolicy{Default: &level}},
+		}
+		raw, err := vmopv1.ProjectClassConfigSpec(&spec)
+		Expect(err).NotTo(HaveOccurred())
+		doc, err := vmopv1.ParseClassConfigSpec(raw)
+		Expect(err).NotTo(HaveOccurred())
+		var threads int32
+		ok, err := doc.Get("simultaneousThreads", &threads)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeTrue())
+		Expect(threads).To(Equal(int32(1)))
+	})
+})
+
+var _ = Describe("CPU VM counterpart conversion", Label("api"), func() {
+	for _, version := range []struct {
+		name  string
+		spoke func() ctrlconversion.Convertible
+	}{
+		{"v1alpha1", func() ctrlconversion.Convertible { return &vmopv1a1.VirtualMachine{} }},
+		{"v1alpha2", func() ctrlconversion.Convertible { return &vmopv1a2.VirtualMachine{} }},
+		{"v1alpha3", func() ctrlconversion.Convertible { return &vmopv1a3.VirtualMachine{} }},
+		{"v1alpha4", func() ctrlconversion.Convertible { return &vmopv1a4.VirtualMachine{} }},
+		{"v1alpha5", func() ctrlconversion.Convertible { return &vmopv1a5.VirtualMachine{} }},
+	} {
+		It("preserves new flags through "+version.name, func() {
+			value := true
+			hub := &vmopv1.VirtualMachine{Spec: vmopv1.VirtualMachineSpec{CPUAdvanced: &vmopv1.VirtualMachineCPUAdvancedSpec{HotRemoveEnabled: &value}}}
+			spoke := version.spoke()
+			Expect(spoke.ConvertFrom(hub)).To(Succeed())
+			var restored vmopv1.VirtualMachine
+			Expect(spoke.ConvertTo(&restored)).To(Succeed())
+			Expect(restored.Spec.CPUAdvanced.HotRemoveEnabled).NotTo(BeNil())
+			Expect(*restored.Spec.CPUAdvanced.HotRemoveEnabled).To(BeTrue())
+		})
+	}
 })

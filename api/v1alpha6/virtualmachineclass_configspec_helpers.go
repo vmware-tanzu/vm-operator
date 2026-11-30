@@ -157,10 +157,12 @@ func PromoteClassConfigSpec(spec *VirtualMachineClassSpec) error {
 func ProjectClassConfigSpec(spec *VirtualMachineClassSpec) (json.RawMessage, error) {
 	doc, err := ParseClassConfigSpec(spec.ConfigSpec)
 	if err != nil {
-		return nil, err
+		// Keep an unreadable ConfigSpec as it is, so down-conversion never
+		// fails and the class stays readable through older versions.
+		return spec.ConfigSpec, nil //nolint:nilerr
 	}
 	if err := projectClassCompute(spec, doc); err != nil {
-		return nil, err
+		return spec.ConfigSpec, nil //nolint:nilerr
 	}
 	return doc.Marshal()
 }

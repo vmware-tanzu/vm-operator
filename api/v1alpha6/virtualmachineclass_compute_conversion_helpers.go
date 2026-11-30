@@ -7,8 +7,8 @@ package v1alpha6
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"math"
+	"slices"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 )
@@ -168,17 +168,20 @@ func projectClassCPUTopology(spec *VirtualMachineClassSpec, doc *ClassConfigSpec
 		} else {
 			cpu := ClassResourceDefault(spec.CPU)
 			cpuCount, cpuWhole := cpu.AsInt64()
+			// A node count that cannot be derived from the CPU size is left
+			// out of the older view rather than failing the conversion; the
+			// conversion annotation still keeps the policy.
 			if *value < 0 || !cpuWhole || cpuCount <= 0 || cpuCount > math.MaxInt32 || cpuCount%int64(*value) != 0 {
-				return fmt.Errorf("class vnumaNodeCount requires a divisible CPU size default")
+				return nil
 			}
 			quotient := cpuCount / int64(*value)
 			if quotient < 0 || quotient > math.MaxInt32 {
-				return fmt.Errorf("class vNUMA cores per node exceeds int32")
+				return nil
 			}
 			cores = int32(quotient)
 			cps := ClassIntDefault(spec.CPUAdvanced.Topology.CoresPerSocket)
 			if cps == nil || *cps <= 0 || (cores%*cps != 0 && *cps%cores != 0) {
-				return fmt.Errorf("class vnumaNodeCount requires compatible coresPerSocket default")
+				return nil
 			}
 		}
 		if err := doc.Set("virtualNuma.coresPerNumaNode", cores); err != nil {
@@ -202,7 +205,8 @@ func projectClassLatency(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDocu
 				return err
 			}
 		default:
-			return fmt.Errorf("unsupported class latencySensitivity %q", *value)
+			// An unsupported level is left out of the older view.
+			return nil
 		}
 		if err := doc.Set("latencySensitivity.level", level); err != nil {
 			return err
@@ -270,11 +274,22 @@ func restoreClassCompute(dst, preserved, projected *VirtualMachineClassSpec) {
 	initClassCompute(j)
 	dstFields, pFields, jFields := classComputeBoolFields(dst), classComputeBoolFields(p), classComputeBoolFields(j)
 	for i := range dstFields {
-		restoreUnchangedClassPolicy(dstFields[i].policy, *pFields[i].policy, *jFields[i].policy)
+		restoreBoolPolicy(dstFields[i].policy, *pFields[i].policy, *jFields[i].policy)
 	}
-	restoreUnchangedClassPolicy(&dst.CPUAdvanced.LatencySensitivity, p.CPUAdvanced.LatencySensitivity, j.CPUAdvanced.LatencySensitivity)
-	restoreUnchangedClassPolicy(&dst.CPUAdvanced.Topology.CoresPerSocket, p.CPUAdvanced.Topology.CoresPerSocket, j.CPUAdvanced.Topology.CoresPerSocket)
-	restoreUnchangedClassPolicy(&dst.CPUAdvanced.Topology.VNUMANodeCount, p.CPUAdvanced.Topology.VNUMANodeCount, j.CPUAdvanced.Topology.VNUMANodeCount)
+	restoreEnumPolicy(&dst.CPUAdvanced.LatencySensitivity, p.CPUAdvanced.LatencySensitivity, j.CPUAdvanced.LatencySensitivity)
+	restoreIntRange(&dst.CPUAdvanced.Topology.CoresPerSocket, p.CPUAdvanced.Topology.CoresPerSocket, j.CPUAdvanced.Topology.CoresPerSocket)
+	dstNodes := dst.CPUAdvanced.Topology.VNUMANodeCount
+	restoreIntRange(&dst.CPUAdvanced.Topology.VNUMANodeCount, p.CPUAdvanced.Topology.VNUMANodeCount, j.CPUAdvanced.Topology.VNUMANodeCount)
+	// An older writer that changes only the CPU count leaves the raw cores per
+	// NUMA node as projected, which moves the derived node count. The writer
+	// did not touch the node count, so keep the preserved one.
+	if !apiequality.Semantic.DeepEqual(dstNodes, j.CPUAdvanced.Topology.VNUMANodeCount) &&
+		p.CPUAdvanced.Topology.VNUMANodeCount != nil &&
+		coresPerNode(dst.CPU, dstNodes) != 0 &&
+		coresPerNode(dst.CPU, dstNodes) == coresPerNode(projected.CPU, j.CPUAdvanced.Topology.VNUMANodeCount) {
+
+		dst.CPUAdvanced.Topology.VNUMANodeCount = p.CPUAdvanced.Topology.VNUMANodeCount.DeepCopy()
+	}
 	trimClassCompute(dst)
 
 	// An empty container survives only when nothing inside it changed.
@@ -296,5 +311,68 @@ func restoreClassCompute(dst, preserved, projected *VirtualMachineClassSpec) {
 			want = nil
 		}
 		restoreUnchangedClassPolicy(&dst.ConfigSpec, want, projected.ConfigSpec)
+	}
+}
+
+// coresPerNode returns the CPU default divided by the node count default, or
+// zero when either is missing or not whole.
+func coresPerNode(cpu *ResourceQuantityRange, nodes *IntRange) int64 {
+	q := ClassResourceDefault(cpu)
+	count, whole := q.AsInt64()
+	n := ClassIntDefault(nodes)
+	if !whole || n == nil || *n <= 0 || count <= 0 || count%int64(*n) != 0 {
+		return 0
+	}
+	return count / int64(*n)
+}
+
+// restoreBoolPolicy restores the preserved policy when an older writer left the
+// projected default alone. When the writer changed the default, the preserved
+// governance (allowOverride) stays and only the default is taken.
+func restoreBoolPolicy(dst **BoolPolicy, preserved, projected *BoolPolicy) {
+	if apiequality.Semantic.DeepEqual(*dst, projected) {
+		*dst = preserved.DeepCopy()
+		return
+	}
+	if preserved != nil && *dst != nil && (*dst).Default != nil {
+		c := preserved.DeepCopy()
+		v := *(*dst).Default
+		c.Default = &v
+		*dst = c
+	}
+}
+
+// restoreIntRange is restoreBoolPolicy for integer ranges. A new default
+// outside the preserved bounds replaces the policy with the older writer's
+// value, as an edited resource does.
+func restoreIntRange(dst **IntRange, preserved, projected *IntRange) {
+	if apiequality.Semantic.DeepEqual(*dst, projected) {
+		*dst = preserved.DeepCopy()
+		return
+	}
+	if preserved != nil && *dst != nil && (*dst).Default != nil {
+		v := *(*dst).Default
+		if (preserved.Min == nil || v >= *preserved.Min) && (preserved.Max == nil || v <= *preserved.Max) {
+			c := preserved.DeepCopy()
+			c.Default = &v
+			*dst = c
+		}
+	}
+}
+
+// restoreEnumPolicy is restoreBoolPolicy for enums. A new default outside the
+// preserved allowed values replaces the policy with the older writer's value.
+func restoreEnumPolicy(dst **EnumPolicy, preserved, projected *EnumPolicy) {
+	if apiequality.Semantic.DeepEqual(*dst, projected) {
+		*dst = preserved.DeepCopy()
+		return
+	}
+	if preserved != nil && *dst != nil && (*dst).Default != nil {
+		v := *(*dst).Default
+		if preserved.Allowed == nil || slices.Contains(*preserved.Allowed, v) {
+			c := preserved.DeepCopy()
+			c.Default = &v
+			*dst = c
+		}
 	}
 }

@@ -536,6 +536,92 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(hub.Spec.CPUAdvanced.Topology.CoresPerSocket.Max).To(BeNil())
 			})
 
+			// editSpoke applies an older writer's edit to the spoke's JSON.
+			editSpoke := func(spoke ctrlconversion.Convertible, edit func(spec map[string]any)) ctrlconversion.Convertible {
+				GinkgoHelper()
+				body, err := json.Marshal(spoke)
+				Expect(err).NotTo(HaveOccurred())
+				var obj map[string]any
+				Expect(json.Unmarshal(body, &obj)).To(Succeed())
+				edit(obj["spec"].(map[string]any))
+				body, err = json.Marshal(obj)
+				Expect(err).NotTo(HaveOccurred())
+				edited := version.newSpoke()
+				Expect(json.Unmarshal(body, edited)).To(Succeed())
+				return edited
+			}
+			editConfigSpec := func(spec map[string]any, edit func(cs map[string]any)) {
+				cs, _ := spec["configSpec"].(map[string]any)
+				if cs == nil {
+					cs = map[string]any{}
+				}
+				edit(cs)
+				spec["configSpec"] = cs
+			}
+
+			It("keeps the preserved governance when an older writer changes only the default", func() {
+				yes, no := true, false
+				hub := classWithPolicies()
+				hub.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("4"))
+				hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+					HotAddEnabled: &vmopv1.BoolPolicy{Default: &yes, AllowOverride: &no},
+					Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+						CoresPerSocket: &vmopv1.IntRange{Min: i32(1), Max: i32(4), Default: i32(2)},
+					},
+				}
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+
+				// A no-op write restores everything.
+				var restored vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(apiequality.Semantic.DeepEqual(restored.Spec, hub.Spec)).To(BeTrue())
+
+				// A write of false keeps the lock and takes only the default; a
+				// cores per socket inside the bounds keeps them.
+				edited := editSpoke(spoke, func(spec map[string]any) {
+					editConfigSpec(spec, func(cs map[string]any) {
+						cs["cpuHotAddEnabled"] = false
+						cs["numCoresPerSocket"] = 3
+					})
+				})
+				Expect(edited.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.CPUAdvanced.HotAddEnabled).To(Equal(&vmopv1.BoolPolicy{Default: &no, AllowOverride: &no}))
+				Expect(restored.Spec.CPUAdvanced.Topology.CoresPerSocket).To(Equal(
+					&vmopv1.IntRange{Min: i32(1), Max: i32(4), Default: i32(3)}))
+
+				// A value outside the bounds replaces the policy with the older
+				// writer's value, as an edited resource does.
+				edited = editSpoke(spoke, func(spec map[string]any) {
+					editConfigSpec(spec, func(cs map[string]any) { cs["numCoresPerSocket"] = 8 })
+				})
+				Expect(edited.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.CPUAdvanced.Topology.CoresPerSocket).To(Equal(vmopv1.LegacyClassInt(8)))
+				Expect(restored.Spec.CPUAdvanced.HotAddEnabled).To(Equal(hub.Spec.CPUAdvanced.HotAddEnabled))
+			})
+
+			It("keeps the preserved node count when an older writer only changes the CPU count", func() {
+				hub := classWithPolicies()
+				hub.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("4"))
+				hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+					Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+						CoresPerSocket: vmopv1.FixedClassInt(2),
+						VNUMANodeCount: &vmopv1.IntRange{Min: i32(1), Max: i32(4), Default: i32(2)},
+					},
+				}
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+
+				edited := editSpoke(spoke, func(spec map[string]any) {
+					spec["hardware"].(map[string]any)["cpus"] = 8
+				})
+				var restored vmopv1.VirtualMachineClass
+				Expect(edited.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.CPU.Default.Value()).To(BeEquivalentTo(8))
+				Expect(restored.Spec.CPUAdvanced.Topology.VNUMANodeCount).To(Equal(hub.Spec.CPUAdvanced.Topology.VNUMANodeCount))
+				Expect(restored.Spec.CPUAdvanced.Topology.CoresPerSocket).To(Equal(hub.Spec.CPUAdvanced.Topology.CoresPerSocket))
+			})
+
 			It("keeps a class whose configSpec holds promotable keys but no typed policy through a no-op older write", func() {
 				hub := classWithPolicies()
 				hub.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep","cpuHotAddEnabled":true,"numCoresPerSocket":2}`)
@@ -1016,3 +1102,33 @@ var _ = Describe("CPU VM counterpart conversion", Label("api"), func() {
 		})
 	}
 })
+
+var _ = Describe("VMClassInstance down-conversion", Label("api"), func() {
+	It("converts an instance whose vNUMA node count cannot be derived from the CPU size", func() {
+		instance := &vmopv1.VirtualMachineClassInstance{}
+		instance.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+			Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+				CoresPerSocket: vmopv1.FixedClassInt(2),
+				VNUMANodeCount: vmopv1.FixedClassInt(2),
+			},
+		}
+		older := &vmopv1a5.VirtualMachineClassInstance{}
+		Expect(older.ConvertFrom(instance)).To(Succeed())
+
+		var restored vmopv1.VirtualMachineClassInstance
+		Expect(older.ConvertTo(&restored)).To(Succeed())
+		Expect(restored.Spec.CPUAdvanced).To(Equal(instance.Spec.CPUAdvanced))
+	})
+
+	It("converts a class with an unsupported latency level", func() {
+		level := "Low"
+		class := &vmopv1.VirtualMachineClass{}
+		class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+			LatencySensitivity: &vmopv1.EnumPolicy{Default: &level},
+		}
+		older := &vmopv1a5.VirtualMachineClass{}
+		Expect(older.ConvertFrom(class)).To(Succeed())
+	})
+})
+
+func i32(v int32) *int32 { return &v }

@@ -167,7 +167,17 @@ func ClassPolicyFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 				if cpu.LatencySensitivity != nil {
 					levels := []string{"Normal", "High", "HighWithHyperthreading"}
 					value := levels[c.Intn(len(levels))]
-					cpu.LatencySensitivity = &vmopv1.EnumPolicy{Default: &value}
+					policy := &vmopv1.EnumPolicy{Default: &value}
+					if c.Intn(2) == 0 {
+						// Keep an allowed list that contains the default.
+						allowed := append([]string(nil), levels...)
+						policy.Allowed = &allowed
+					}
+					if c.Intn(2) == 0 {
+						required := c.Intn(2) == 0
+						policy.Required = &required
+					}
+					cpu.LatencySensitivity = policy
 				}
 				if cpu.Topology != nil && cpu.Topology.VNUMANodeCount != nil {
 					counts := []int32{0, 1, 2, 4}

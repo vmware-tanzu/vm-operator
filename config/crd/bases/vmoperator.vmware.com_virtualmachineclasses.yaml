@@ -1409,6 +1409,8 @@ spec:
                 x-kubernetes-validations:
                 - message: a reserved profile default requires allowed profiles
                   rule: '!has(self.default) || has(self.allowed)'
+                - message: multiple allowed reserved profiles require a default
+                  rule: '!has(self.allowed) || size(self.allowed) <= 1 || has(self.default)'
                 - message: a required reserved profile cannot have an empty allowed
                     list
                   rule: '!has(self.required) || !self.required || !has(self.allowed)
@@ -1418,8 +1420,6 @@ spec:
                   rule: '!has(self.required) || !self.required || (has(self.default)
                     ? self.default != '''' : (has(self.allowed) && size(self.allowed)
                     == 1 && self.allowed[0] != ''''))'
-                - message: multiple allowed values require a default
-                  rule: '!has(self.allowed) || size(self.allowed) <= 1 || has(self.default)'
                 - message: default must be allowed
                   rule: '!has(self.default) || !has(self.allowed) || self.default
                     in self.allowed'

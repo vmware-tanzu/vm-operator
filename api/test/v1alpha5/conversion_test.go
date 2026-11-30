@@ -624,6 +624,33 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(data["spec"]).NotTo(HaveKey("reservedProfileID"))
 				Expect(spoke.(metav1.Object).GetAnnotations()[utilconversion.AnnotationKey]).NotTo(ContainSubstring("gpu-a"))
 			})
+			It("preserves a multi-value profile policy in the annotation and restores it when unchanged", func() {
+				hub := &vmopv1.VirtualMachineClassInstance{
+					Spec: vmopv1.VirtualMachineClassInstanceSpec{VirtualMachineClassSpec: classWithPolicies().Spec},
+				}
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				var data map[string]map[string]json.RawMessage
+				Expect(json.Unmarshal([]byte(spoke.(metav1.Object).GetAnnotations()[utilconversion.AnnotationKey]), &data)).To(Succeed())
+				Expect(data["spec"]).To(HaveKey("reservedProfileName"))
+				var restored vmopv1.VirtualMachineClassInstance
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.ReservedProfileName).To(Equal(hub.Spec.ReservedProfileName))
+				Expect(restored.Spec.ReservedProfileName.Allowed).To(Equal(&[]string{"profile-a", "profile-b"}))
+			})
+			It("resets the profile policy when an older writer changes reservedProfileID", func() {
+				hub := &vmopv1.VirtualMachineClassInstance{
+					Spec: vmopv1.VirtualMachineClassInstanceSpec{VirtualMachineClassSpec: classWithPolicies().Spec},
+				}
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				Expect(json.Unmarshal([]byte(`{"spec":{"reservedProfileID":"profile-z"}}`), spoke)).To(Succeed())
+				var restored vmopv1.VirtualMachineClassInstance
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.ReservedProfileName).To(Equal(vmopv1.FixedClassProfile("profile-z")))
+				Expect(restored.Spec.Resources).To(Equal(hub.Spec.Resources))
+				Expect(restored.Spec.ReservedSlots).To(Equal(hub.Spec.ReservedSlots)) //nolint:staticcheck // Deprecated field must round trip.
+			})
 			It("returns malformed annotations without changing source metadata", func() {
 				spoke := version.newSpoke()
 				spoke.(metav1.Object).SetAnnotations(map[string]string{utilconversion.AnnotationKey: "{", "user": "keep"})

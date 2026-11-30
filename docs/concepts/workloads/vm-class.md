@@ -500,7 +500,7 @@ kubectl get vmclass <class-name> -o jsonpath='{.spec.controllerName}'
 
 - **Requests ≤ Limits**: Resource requests cannot exceed limits
 - **Valid Quantities**: CPU and memory must be valid Kubernetes quantities
-- **Reservation Profiles**: `reservedSlots` requires `reservedProfileName`
+- **Reservation Profiles**: `reservedSlots` is only meaningful together with `reservedProfileName`. This is guidance, not enforced: older namespace writers may write slots without a profile, and v1alpha6 is the storage version, so a rule would reject their writes.
 
 ### ConfigSpec Constraints
 

@@ -131,16 +131,74 @@ func FixedClassProfile(value string) *EnumPolicy {
 
 // ClassProfileDefault returns the selected class profile for an older API.
 func ClassProfileDefault(value *EnumPolicy) string {
-	if value == nil {
-		return ""
-	}
-	if value.Default != nil {
-		return *value.Default
-	}
-	if value.Allowed != nil && len(*value.Allowed) == 1 {
-		return (*value.Allowed)[0]
+	if value := ClassEnumDefault(value); value != nil {
+		return *value
 	}
 	return ""
+}
+
+// FixedClassBool converts a legacy preset into a fixed boolean policy.
+func FixedClassBool(value bool) *BoolPolicy {
+	allowOverride := false
+	return &BoolPolicy{Default: &value, AllowOverride: &allowOverride}
+}
+
+// ClassBoolDefault returns an isolated boolean default, preserving omission.
+func ClassBoolDefault(policy *BoolPolicy) *bool {
+	if policy == nil {
+		return nil
+	}
+	return classScalarCopy(policy.Default)
+}
+
+// FixedClassInt converts a legacy 32-bit preset into a fixed range.
+func FixedClassInt(value int32) *IntRange {
+	minimum, maximum, def := value, value, value
+	return &IntRange{Min: &minimum, Max: &maximum, Default: &def}
+}
+
+// ClassIntDefault returns an isolated integer default, preserving omission.
+func ClassIntDefault(policy *IntRange) *int32 {
+	if policy == nil {
+		return nil
+	}
+	return classScalarCopy(policy.Default)
+}
+
+// FixedClassLong converts a legacy 64-bit preset into a fixed range.
+func FixedClassLong(value int64) *LongRange {
+	minimum, maximum, def := value, value, value
+	return &LongRange{Min: &minimum, Max: &maximum, Default: &def}
+}
+
+// ClassLongDefault returns an isolated integer default, preserving omission.
+func ClassLongDefault(policy *LongRange) *int64 {
+	if policy == nil {
+		return nil
+	}
+	return classScalarCopy(policy.Default)
+}
+
+// ClassEnumDefault returns the explicit or sole allowed scalar default.
+func ClassEnumDefault(policy *EnumPolicy) *string {
+	if policy == nil {
+		return nil
+	}
+	if policy.Default != nil {
+		return classScalarCopy(policy.Default)
+	}
+	if policy.Allowed != nil && len(*policy.Allowed) == 1 {
+		return classScalarCopy(&(*policy.Allowed)[0])
+	}
+	return nil
+}
+
+func classScalarCopy[T ~bool | ~int32 | ~int64 | ~string](value *T) *T {
+	if value == nil {
+		return nil
+	}
+	result := *value
+	return &result
 }
 
 // RestoreClassPolicies restores fields an older API cannot represent unless
@@ -158,6 +216,7 @@ func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
 		restoreUnchangedClassPolicy(&group.dst.CPU, group.preserved.CPU, group.projected.CPU)
 		restoreUnchangedClassPolicy(&group.dst.Memory, group.preserved.Memory, group.projected.Memory)
 	}
+	restoreClassCompute(dst, preserved, projected)
 	restoreUnchangedClassPolicy(&dst.ReservedProfileName, preserved.ReservedProfileName, projected.ReservedProfileName)
 }
 
@@ -210,6 +269,7 @@ func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.Object
 	data.Spec.CPU, data.Spec.Memory = in.Spec.CPU, in.Spec.Memory
 	data.Spec.Resources = in.Spec.Resources
 	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName
+	preserveClassCompute(&data.Spec, &in.Spec)
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClass")
 }
 
@@ -220,6 +280,7 @@ func PreserveClassInstanceConversionData(in *VirtualMachineClassInstance, outMet
 	data.Spec.CPU, data.Spec.Memory = in.Spec.CPU, in.Spec.Memory
 	data.Spec.Resources = in.Spec.Resources
 	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName
+	preserveClassCompute(&data.Spec.VirtualMachineClassSpec, &in.Spec.VirtualMachineClassSpec)
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClassInstance")
 }
 

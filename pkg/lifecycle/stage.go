@@ -271,7 +271,7 @@ func ReconcileStage(
 		// Lifecycle Operator removing the status entry in response to this one.
 		// Also release any other stage still paused, such as Delete when the
 		// vSphere VM disappeared out of band.
-		releasePaused(state)
+		releaseAllPausedStages(state)
 		controllerutil.RemoveFinalizer(state, lifecycleStateFinalizer)
 	}
 	if err := patchState(ctx, k8sClient, state, base); err != nil {
@@ -395,7 +395,7 @@ func ReleaseLifecycleState(
 	}
 
 	base := state.DeepCopy()
-	releasePaused(state)
+	releaseAllPausedStages(state)
 	controllerutil.RemoveFinalizer(state, lifecycleStateFinalizer)
 	if err := patchState(ctx, k8sClient, state, base); err != nil {
 		return fmt.Errorf(
@@ -454,8 +454,8 @@ func isBoundTo(
 		metav1.IsControlledBy(state, vm)
 }
 
-// releasePaused sets every paused stage to released, (false, true).
-func releasePaused(state *lifecyclev1.LifecycleState) {
+// releaseAllPausedStages sets every paused stage to released, (false, true).
+func releaseAllPausedStages(state *lifecyclev1.LifecycleState) {
 	for i := range state.Spec.Stages {
 		if state.Spec.Stages[i].WorkflowPaused {
 			state.Spec.Stages[i].WorkflowPaused = false

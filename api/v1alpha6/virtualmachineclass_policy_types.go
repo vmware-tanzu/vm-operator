@@ -22,3 +22,160 @@ type ResourceQuantityRange struct {
 	// +optional
 	Default *resource.Quantity `json:"default,omitempty"`
 }
+
+// CountRange bounds how many items a list, or an entry of a list, may hold.
+// It has no default: the default count is the length of the list's default.
+// An unset bound sets no class limit.
+// +kubebuilder:validation:XValidation:rule="!has(self.min) || !has(self.max) || self.min <= self.max",message="min must not exceed max"
+type CountRange struct {
+	// Min is the inclusive lower bound.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	Min *int32 `json:"min,omitempty"`
+
+	// Max is the inclusive upper bound.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	Max *int32 `json:"max,omitempty"`
+}
+
+// VGPUDevice is one vGPU device a class supplies to a VM.
+type VGPUDevice struct {
+	// Name identifies the device. It is unique among the devices of this
+	// list.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	Name string `json:"name"`
+
+	// ProfileName identifies the vGPU profile.
+	// +required
+	ProfileName string `json:"profileName"`
+}
+
+// DynamicDirectPathIODevice is one Dynamic DirectPath I/O device a class
+// supplies to a VM.
+type DynamicDirectPathIODevice struct {
+	// Name identifies the device. It is unique among the devices of this
+	// list.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	Name string `json:"name"`
+
+	// VendorID identifies the device vendor.
+	// +required
+	VendorID int64 `json:"vendorID"`
+
+	// DeviceID identifies the device model.
+	// +required
+	DeviceID int64 `json:"deviceID"`
+
+	// CustomLabel selects a device backing. It is passed through to the
+	// device and is neither a key nor governed by the class.
+	// +optional
+	CustomLabel string `json:"customLabel,omitempty"`
+}
+
+// VGPUDeviceMatcher matches vGPU devices by their key field. An unset key
+// field matches any device.
+type VGPUDeviceMatcher struct {
+	// ProfileName is a pattern with path.Match semantics. A name without any
+	// of the characters *, ? and [ matches exactly, and \* matches a literal
+	// asterisk.
+	// +optional
+	ProfileName *string `json:"profileName,omitempty"`
+}
+
+// VGPUDeviceAllowed permits the vGPU devices its key fields match.
+type VGPUDeviceAllowed struct {
+	VGPUDeviceMatcher `json:",inline"`
+
+	// Count bounds how many devices this entry governs.
+	// +optional
+	Count *CountRange `json:"count,omitempty"`
+}
+
+// DynamicDirectPathIODeviceMatcher matches Dynamic DirectPath I/O devices by
+// their key fields. An unset key field matches any device.
+type DynamicDirectPathIODeviceMatcher struct {
+	// VendorID matches the vendor exactly.
+	// +optional
+	VendorID *int64 `json:"vendorID,omitempty"`
+
+	// DeviceID matches the device model exactly.
+	// +optional
+	DeviceID *int64 `json:"deviceID,omitempty"`
+}
+
+// DynamicDirectPathIODeviceAllowed permits the Dynamic DirectPath I/O devices
+// its key fields match.
+type DynamicDirectPathIODeviceAllowed struct {
+	DynamicDirectPathIODeviceMatcher `json:",inline"`
+
+	// Count bounds how many devices this entry governs.
+	// +optional
+	Count *CountRange `json:"count,omitempty"`
+}
+
+// VGPUDeviceListPolicy describes the vGPU devices of a class. Entries match
+// devices by profileName.
+// +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.min) || size(self.default) >= self.count.min",message="the default list must have at least count.min devices"
+// +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.max) || size(self.default) <= self.count.max",message="the default list must have at most count.max devices"
+type VGPUDeviceListPolicy struct {
+	// Count bounds how many devices a VM may have.
+	// +optional
+	Count *CountRange `json:"count,omitempty"`
+
+	// Default is the list a VM gets when it omits the list. An explicit list
+	// is never merged with it.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	Default []VGPUDevice `json:"default,omitempty"`
+
+	// Allowed lists the devices a VM may have. The first entry that matches a
+	// device governs it. When set, a device that no entry matches is
+	// rejected; when unset, any device is allowed.
+	// +optional
+	// +listType=atomic
+	Allowed []VGPUDeviceAllowed `json:"allowed,omitempty"`
+
+	// Denied lists the devices a VM may not have. It is checked before
+	// Allowed.
+	// +optional
+	// +listType=atomic
+	Denied []VGPUDeviceMatcher `json:"denied,omitempty"`
+}
+
+// DynamicDirectPathIODeviceListPolicy describes the Dynamic DirectPath I/O
+// devices of a class. Entries match devices by vendorID and deviceID.
+// +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.min) || size(self.default) >= self.count.min",message="the default list must have at least count.min devices"
+// +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.max) || size(self.default) <= self.count.max",message="the default list must have at most count.max devices"
+type DynamicDirectPathIODeviceListPolicy struct {
+	// Count bounds how many devices a VM may have.
+	// +optional
+	Count *CountRange `json:"count,omitempty"`
+
+	// Default is the list a VM gets when it omits the list. An explicit list
+	// is never merged with it.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	Default []DynamicDirectPathIODevice `json:"default,omitempty"`
+
+	// Allowed lists the devices a VM may have. The first entry that matches a
+	// device governs it. When set, a device that no entry matches is
+	// rejected; when unset, any device is allowed.
+	// +optional
+	// +listType=atomic
+	Allowed []DynamicDirectPathIODeviceAllowed `json:"allowed,omitempty"`
+
+	// Denied lists the devices a VM may not have. It is checked before
+	// Allowed.
+	// +optional
+	// +listType=atomic
+	Denied []DynamicDirectPathIODeviceMatcher `json:"denied,omitempty"`
+}

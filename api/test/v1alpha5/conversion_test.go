@@ -320,9 +320,14 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(hub.Spec.Resources.Limits.Memory.Default.String()).To(Equal("8Gi"))
 				Expect(hub.Spec.ReservedProfileID).To(Equal("profile-a"))
 				Expect(hub.Spec.ReservedSlots).To(BeZero())
-				Expect(hub.Spec.Hardware.Devices.VGPUDevices).To(Equal([]vmopv1.VGPUDevice{{ProfileName: "gpu-a"}}))
-				Expect(hub.Spec.Hardware.Devices.DynamicDirectPathIODevices).To(Equal([]vmopv1.DynamicDirectPathIODevice{
-					{VendorID: 1, DeviceID: 2, CustomLabel: "a"}, {VendorID: 1, DeviceID: 2, CustomLabel: "b"},
+				Expect(hub.Spec.Hardware.VGPUs).To(Equal(&vmopv1.VGPUDeviceListPolicy{
+					Default: []vmopv1.VGPUDevice{{Name: "vgpu-0", ProfileName: "gpu-a"}},
+				}))
+				Expect(hub.Spec.Hardware.DynamicDirectPathIODevices).To(Equal(&vmopv1.DynamicDirectPathIODeviceListPolicy{
+					Default: []vmopv1.DynamicDirectPathIODevice{
+						{Name: "ddpio-0", VendorID: 1, DeviceID: 2, CustomLabel: "a"},
+						{Name: "ddpio-1", VendorID: 1, DeviceID: 2, CustomLabel: "b"},
+					},
 				}))
 				Expect(hub.Spec.Hardware.InstanceStorage.StorageClass).To(Equal("local"))
 				Expect(hub.Spec.Hardware.InstanceStorage.Volumes[0].Size.String()).To(Equal("16Gi"))
@@ -433,7 +438,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(hub.Annotations).NotTo(HaveKey(utilconversion.AnnotationKey))
 			})
 
-			It("stores only the resources in the conversion annotation", func() {
+			It("stores only the resources and device policies in the conversion annotation", func() {
 				hub := classWithPolicies()
 				spoke := version.newSpoke()
 				Expect(spoke.ConvertFrom(hub)).To(Succeed())
@@ -441,8 +446,13 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(json.Unmarshal([]byte(spoke.(metav1.Object).GetAnnotations()[utilconversion.AnnotationKey]), &data)).To(Succeed())
 				Expect(data).To(HaveKey("spec"))
 				Expect(data["spec"]).To(HaveKey("resources"))
+				Expect(data["spec"]).To(HaveKey("hardware"))
 				Expect(data["spec"]).NotTo(HaveKey("reservedProfileID"))
-				Expect(spoke.(metav1.Object).GetAnnotations()[utilconversion.AnnotationKey]).NotTo(ContainSubstring("gpu-a"))
+				var hardware map[string]json.RawMessage
+				Expect(json.Unmarshal(data["spec"]["hardware"], &hardware)).To(Succeed())
+				Expect(hardware).To(HaveKey("vGPUs"))
+				Expect(hardware).To(HaveKey("dynamicDirectPathIODevices"))
+				Expect(hardware["instanceStorage"]).To(MatchJSON(`{}`))
 			})
 
 			It("copies metadata before preserving class policies", func() {
@@ -469,9 +479,163 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(restored.Spec.CPU.Min.String()).To(Equal("8"))
 				Expect(restored.Spec.CPU.Max.String()).To(Equal("8"))
 				Expect(restored.Spec.Memory).To(Equal(hub.Spec.Memory))
-				Expect(restored.Spec.Hardware.Devices).To(Equal(hub.Spec.Hardware.Devices))
+				Expect(restored.Spec.Hardware.VGPUs).To(Equal(hub.Spec.Hardware.VGPUs))
+				Expect(restored.Spec.Hardware.DynamicDirectPathIODevices).To(Equal(hub.Spec.Hardware.DynamicDirectPathIODevices))
 				Expect(restored.Spec.ReservedProfileID).To(Equal("profile-b"))
 				Expect(restored.Spec.ReservedSlots).To(BeZero())
+			})
+
+			It("names legacy devices by position and keeps same-identity devices as separate items", func() {
+				spoke := version.newSpoke()
+				Expect(json.Unmarshal([]byte(`{
+					"metadata":{"name":"legacy","namespace":"tenant"},
+					"spec":{"hardware":{"cpus":4,"memory":"4Gi","devices":{
+						"vgpuDevices":[{"profileName":"gpu-a"},{"profileName":"gpu-b"}],
+						"dynamicDirectPathIODevices":[
+							{"vendorID":1,"deviceID":2,"customLabel":"same"},
+							{"vendorID":1,"deviceID":2,"customLabel":"same"},
+							{"vendorID":1,"deviceID":2}]}}}}`), spoke)).To(Succeed())
+				var hub vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&hub)).To(Succeed())
+				Expect(hub.Spec.Hardware.VGPUs).To(Equal(&vmopv1.VGPUDeviceListPolicy{
+					Default: []vmopv1.VGPUDevice{
+						{Name: "vgpu-0", ProfileName: "gpu-a"},
+						{Name: "vgpu-1", ProfileName: "gpu-b"},
+					},
+				}))
+				Expect(hub.Spec.Hardware.DynamicDirectPathIODevices).To(Equal(&vmopv1.DynamicDirectPathIODeviceListPolicy{
+					Default: []vmopv1.DynamicDirectPathIODevice{
+						{Name: "ddpio-0", VendorID: 1, DeviceID: 2, CustomLabel: "same"},
+						{Name: "ddpio-1", VendorID: 1, DeviceID: 2, CustomLabel: "same"},
+						{Name: "ddpio-2", VendorID: 1, DeviceID: 2},
+					},
+				}))
+
+				By("converting the same legacy list again yields the same names")
+				var again vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&again)).To(Succeed())
+				Expect(again.Spec.Hardware).To(Equal(hub.Spec.Hardware))
+
+				By("projecting the defaults back unchanged")
+				down := version.newSpoke()
+				Expect(down.ConvertFrom(&hub)).To(Succeed())
+				data, err := json.Marshal(down)
+				Expect(err).NotTo(HaveOccurred())
+				var obj map[string]any
+				Expect(json.Unmarshal(data, &obj)).To(Succeed())
+				devices, _, err := unstructured.NestedMap(obj, "spec", "hardware", "devices")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(devices).To(Equal(map[string]any{
+					"vgpuDevices": []any{
+						map[string]any{"profileName": "gpu-a"},
+						map[string]any{"profileName": "gpu-b"},
+					},
+					"dynamicDirectPathIODevices": []any{
+						map[string]any{"vendorID": float64(1), "deviceID": float64(2), "customLabel": "same"},
+						map[string]any{"vendorID": float64(1), "deviceID": float64(2), "customLabel": "same"},
+						map[string]any{"vendorID": float64(1), "deviceID": float64(2)},
+					},
+				}))
+			})
+
+			It("keeps two vGPUs of one profile through an older wire round trip", func() {
+				hub := classWithPolicies()
+				hub.Spec.Hardware.VGPUs.Default = []vmopv1.VGPUDevice{
+					{Name: "gpu0", ProfileName: "same"},
+					{Name: "gpu1", ProfileName: "same"},
+				}
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				data, err := json.Marshal(spoke)
+				Expect(err).NotTo(HaveOccurred())
+				wire := version.newSpoke()
+				Expect(json.Unmarshal(data, wire)).To(Succeed())
+				var restored vmopv1.VirtualMachineClass
+				Expect(wire.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.Hardware.VGPUs).To(Equal(hub.Spec.Hardware.VGPUs))
+			})
+
+			It("keeps unset and empty device lists distinct", func() {
+				spoke := version.newSpoke()
+				Expect(json.Unmarshal([]byte(`{
+					"metadata":{"name":"legacy","namespace":"tenant"},
+					"spec":{"hardware":{"cpus":4,"memory":"4Gi","devices":{"vgpuDevices":[]}}}}`), spoke)).To(Succeed())
+				var hub vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&hub)).To(Succeed())
+				Expect(hub.Spec.Hardware.VGPUs).NotTo(BeNil())
+				Expect(hub.Spec.Hardware.VGPUs.Default).To(BeEmpty())
+				Expect(hub.Spec.Hardware.DynamicDirectPathIODevices).To(BeNil())
+			})
+
+			It("restores names and constraints through an older write that leaves the devices alone", func() {
+				hub := classWithPolicies()
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				Expect(json.Unmarshal([]byte(`{"spec":{"description":"edited"}}`), spoke)).To(Succeed())
+				var restored vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.Description).To(Equal("edited"))
+				Expect(restored.Spec.Hardware.VGPUs).To(Equal(hub.Spec.Hardware.VGPUs))
+				Expect(restored.Spec.Hardware.DynamicDirectPathIODevices).To(Equal(hub.Spec.Hardware.DynamicDirectPathIODevices))
+			})
+
+			It("replaces only the defaults an older writer changed", func() {
+				hub := classWithPolicies()
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"devices":{"vgpuDevices":[{"profileName":"gpu-z"},{"profileName":"gpu-y"}]}}}}`), spoke)).To(Succeed())
+				var restored vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+
+				By("using the writer's devices as the default, with generated names")
+				Expect(restored.Spec.Hardware.VGPUs.Default).To(Equal([]vmopv1.VGPUDevice{
+					{Name: "vgpu-0", ProfileName: "gpu-z"},
+					{Name: "vgpu-1", ProfileName: "gpu-y"},
+				}))
+
+				By("restoring what the older API cannot express")
+				Expect(restored.Spec.Hardware.VGPUs.Count).To(Equal(hub.Spec.Hardware.VGPUs.Count))
+				Expect(restored.Spec.Hardware.VGPUs.Allowed).To(Equal(hub.Spec.Hardware.VGPUs.Allowed))
+				Expect(restored.Spec.Hardware.VGPUs.Denied).To(Equal(hub.Spec.Hardware.VGPUs.Denied))
+
+				By("restoring the other device policy as it was")
+				Expect(restored.Spec.Hardware.DynamicDirectPathIODevices).To(Equal(hub.Spec.Hardware.DynamicDirectPathIODevices))
+			})
+
+			It("clears the defaults but keeps the constraints when an older writer removes the devices", func() {
+				hub := classWithPolicies()
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"devices":{"vgpuDevices":[],"dynamicDirectPathIODevices":[]}}}}`), spoke)).To(Succeed())
+				var restored vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.Hardware.VGPUs.Default).To(BeEmpty())
+				Expect(restored.Spec.Hardware.VGPUs.Allowed).To(Equal(hub.Spec.Hardware.VGPUs.Allowed))
+				Expect(restored.Spec.Hardware.DynamicDirectPathIODevices.Default).To(BeEmpty())
+				Expect(restored.Spec.Hardware.DynamicDirectPathIODevices.Allowed).To(Equal(hub.Spec.Hardware.DynamicDirectPathIODevices.Allowed))
+			})
+
+			It("adds default devices an older writer introduces to a class without a device policy", func() {
+				hub := classWithPolicies()
+				hub.Spec.Hardware.VGPUs = nil
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"devices":{"vgpuDevices":[{"profileName":"gpu-new"}]}}}}`), spoke)).To(Succeed())
+				var restored vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.Hardware.VGPUs).To(Equal(&vmopv1.VGPUDeviceListPolicy{
+					Default: []vmopv1.VGPUDevice{{Name: "vgpu-0", ProfileName: "gpu-new"}},
+				}))
+			})
+
+			It("keeps a device policy without defaults through an older write", func() {
+				hub := classWithPolicies()
+				hub.Spec.Hardware.VGPUs.Default = nil
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				var restored vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.Hardware.VGPUs).To(Equal(hub.Spec.Hardware.VGPUs))
 			})
 
 			It("converts zero or empty legacy requests and limits to unset ranges and back", func() {
@@ -512,10 +676,11 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 
 			It("preserves nil, explicit zero and empty list policy values", func() {
 				zero := resource.MustParse("0")
-				empty := []vmopv1.VGPUDevice{}
 				hub := &vmopv1.VirtualMachineClass{Spec: vmopv1.VirtualMachineClassSpec{
 					Resources: vmopv1.VirtualMachineClassResources{Requests: vmopv1.VirtualMachineClassResourceSpec{CPU: &vmopv1.ResourceQuantityRange{Default: &zero}}},
-					Hardware:  vmopv1.VirtualMachineClassHardware{Devices: vmopv1.VirtualDevices{VGPUDevices: empty}},
+					Hardware: vmopv1.VirtualMachineClassHardware{
+						VGPUs: &vmopv1.VGPUDeviceListPolicy{Default: []vmopv1.VGPUDevice{}},
+					},
 				}}
 				spoke := version.newSpoke()
 				Expect(spoke.ConvertFrom(hub)).To(Succeed())
@@ -525,8 +690,9 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(restored.Spec.Resources.Requests.CPU.Default).NotTo(BeNil())
 				Expect(restored.Spec.Resources.Requests.CPU.Default.IsZero()).To(BeTrue())
 				Expect(restored.Spec.Resources.Requests.CPU.Min).To(BeNil())
-				Expect(restored.Spec.Hardware.Devices.VGPUDevices).NotTo(BeNil())
-				Expect(restored.Spec.Hardware.Devices.VGPUDevices).To(BeEmpty())
+				Expect(restored.Spec.Hardware.VGPUs).NotTo(BeNil())
+				Expect(restored.Spec.Hardware.VGPUs.Default).To(BeEmpty())
+				Expect(restored.Spec.Hardware.DynamicDirectPathIODevices).To(BeNil())
 			})
 
 			It("returns malformed conversion data without modifying the input", func() {
@@ -580,7 +746,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				spoke.(metav1.Object).GetAnnotations()["user"] = "changed"
 				Expect(hub).To(Equal(beforeHub))
 			})
-			It("stores only the resources in the conversion annotation", func() {
+			It("stores only the resources and device policies in the conversion annotation", func() {
 				hub := &vmopv1.VirtualMachineClassInstance{
 					Spec: vmopv1.VirtualMachineClassInstanceSpec{VirtualMachineClassSpec: classWithPolicies().Spec},
 				}
@@ -589,8 +755,8 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				var data map[string]map[string]json.RawMessage
 				Expect(json.Unmarshal([]byte(spoke.(metav1.Object).GetAnnotations()[utilconversion.AnnotationKey]), &data)).To(Succeed())
 				Expect(data["spec"]).To(HaveKey("resources"))
+				Expect(data["spec"]).To(HaveKey("hardware"))
 				Expect(data["spec"]).NotTo(HaveKey("reservedProfileID"))
-				Expect(spoke.(metav1.Object).GetAnnotations()[utilconversion.AnnotationKey]).NotTo(ContainSubstring("gpu-a"))
 			})
 			It("returns malformed annotations without changing source metadata", func() {
 				spoke := version.newSpoke()
@@ -663,13 +829,34 @@ var _ = Describe("VMClass allocation conversions", Label("api"), func() {
 func classWithPolicies() *vmopv1.VirtualMachineClass {
 	minimum, maximum, def := resource.MustParse("2"), resource.MustParse("16"), resource.MustParse("4")
 	memory := resource.MustParse("4Gi")
-	devices := []vmopv1.VGPUDevice{{ProfileName: "gpu-a"}}
+	count := vmopv1.CountRange{Min: ptrTo[int32](1), Max: ptrTo[int32](4)}
 	return &vmopv1.VirtualMachineClass{
 		ObjectMeta: metav1.ObjectMeta{Name: "class", Namespace: "tenant"},
 		Spec: vmopv1.VirtualMachineClassSpec{
-			CPU:               &vmopv1.ResourceQuantityRange{Min: &minimum, Max: &maximum, Default: &def},
-			Memory:            &vmopv1.ResourceQuantityRange{Default: &memory},
-			Hardware:          vmopv1.VirtualMachineClassHardware{Devices: vmopv1.VirtualDevices{VGPUDevices: devices}},
+			CPU:    &vmopv1.ResourceQuantityRange{Min: &minimum, Max: &maximum, Default: &def},
+			Memory: &vmopv1.ResourceQuantityRange{Default: &memory},
+			Hardware: vmopv1.VirtualMachineClassHardware{
+				VGPUs: &vmopv1.VGPUDeviceListPolicy{
+					Count:   &count,
+					Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "gpu-a"}},
+					Allowed: []vmopv1.VGPUDeviceAllowed{
+						{
+							VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptrTo("gpu-*")},
+							Count:             &vmopv1.CountRange{Max: ptrTo[int32](2)},
+						},
+					},
+					Denied: []vmopv1.VGPUDeviceMatcher{{ProfileName: ptrTo("gpu-b")}},
+				},
+				DynamicDirectPathIODevices: &vmopv1.DynamicDirectPathIODeviceListPolicy{
+					Default: []vmopv1.DynamicDirectPathIODevice{
+						{Name: "nic0", VendorID: 1, DeviceID: 2, CustomLabel: "x"},
+						{Name: "nic1", VendorID: 1, DeviceID: 2, CustomLabel: "y"},
+					},
+					Allowed: []vmopv1.DynamicDirectPathIODeviceAllowed{{
+						DynamicDirectPathIODeviceMatcher: vmopv1.DynamicDirectPathIODeviceMatcher{VendorID: ptrTo[int64](1)},
+					}},
+				},
+			},
 			ReservedProfileID: "profile-a",
 			ReservedSlots:     4,
 		},
@@ -701,3 +888,5 @@ var _ = Describe("VMClass default helpers", Label("api"), func() {
 		Expect(vmopv1.ClassResourceNonZeroDefault(r)).To(BeNil())
 	})
 })
+
+func ptrTo[T any](v T) *T { return &v }

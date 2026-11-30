@@ -124,6 +124,7 @@ func ClassResourcePairDefaults(in VirtualMachineClassResourceSpec) (cpu, memory 
 // that API's writer changed their projected value. Projected is the preserved
 // class converted down and back up without its conversion annotation.
 func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
+	restoreClassDevices(&dst.Hardware, &preserved.Hardware, &projected.Hardware)
 	restoreUnchangedClassPolicy(&dst.CPU, preserved.CPU, projected.CPU)
 	restoreUnchangedClassPolicy(&dst.Memory, preserved.Memory, projected.Memory)
 	for _, group := range []struct {
@@ -180,20 +181,25 @@ func RestoreClassInstanceConversionData[S any](
 
 // PreserveClassConversionData preserves policies missing from an older API and
 // copies metadata before adding the conversion annotation. Only the resources
-// that restore reads are stored, which keeps the annotation small.
+// and device policies that restore reads are stored, which keeps the
+// annotation small.
 func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.ObjectMeta) error {
 	data := &VirtualMachineClass{}
 	data.Spec.CPU, data.Spec.Memory = in.Spec.CPU, in.Spec.Memory
 	data.Spec.Resources = in.Spec.Resources
+	data.Spec.Hardware.VGPUs = in.Spec.Hardware.VGPUs
+	data.Spec.Hardware.DynamicDirectPathIODevices = in.Spec.Hardware.DynamicDirectPathIODevices
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClass")
 }
 
-// PreserveClassInstanceConversionData preserves the resources of the immutable
-// class snapshot for an older API without modifying the source metadata.
+// PreserveClassInstanceConversionData preserves the resources and device
+// policies of the immutable class snapshot for an older API without modifying the source metadata.
 func PreserveClassInstanceConversionData(in *VirtualMachineClassInstance, outMeta *metav1.ObjectMeta) error {
 	data := &VirtualMachineClassInstance{}
 	data.Spec.CPU, data.Spec.Memory = in.Spec.CPU, in.Spec.Memory
 	data.Spec.Resources = in.Spec.Resources
+	data.Spec.Hardware.VGPUs = in.Spec.Hardware.VGPUs
+	data.Spec.Hardware.DynamicDirectPathIODevices = in.Spec.Hardware.DynamicDirectPathIODevices
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClassInstance")
 }
 
@@ -233,4 +239,95 @@ func restoreClassSpec[S any](
 	}
 	RestoreClassPolicies(out, preserved, &projected)
 	return nil
+}
+
+// ClassVGPUPolicy returns a vGPU list policy whose default is the given
+// devices, each named by its position ("vgpu-0", "vgpu-1", ...). Names are
+// derived from the position so that converting the same legacy list twice
+// yields the same names. A nil list has no policy; an empty list has a policy
+// with no default devices.
+func ClassVGPUPolicy(devices []VGPUDevice) *VGPUDeviceListPolicy {
+	if devices == nil {
+		return nil
+	}
+	for i := range devices {
+		devices[i].Name = fmt.Sprintf("vgpu-%d", i)
+	}
+	return &VGPUDeviceListPolicy{Default: devices}
+}
+
+// ClassDynamicDirectPathIOPolicy returns a Dynamic DirectPath I/O list policy
+// whose default is the given devices, each named by its position
+// ("ddpio-0", "ddpio-1", ...). See ClassVGPUPolicy.
+func ClassDynamicDirectPathIOPolicy(devices []DynamicDirectPathIODevice) *DynamicDirectPathIODeviceListPolicy {
+	if devices == nil {
+		return nil
+	}
+	for i := range devices {
+		devices[i].Name = fmt.Sprintf("ddpio-%d", i)
+	}
+	return &DynamicDirectPathIODeviceListPolicy{Default: devices}
+}
+
+// GetDefault returns the default vGPU devices, or nil when the policy or its
+// default is unset.
+func (p *VGPUDeviceListPolicy) GetDefault() []VGPUDevice {
+	if p == nil {
+		return nil
+	}
+	return p.Default
+}
+
+// GetDefault returns the default Dynamic DirectPath I/O devices, or nil when
+// the policy or its default is unset.
+func (p *DynamicDirectPathIODeviceListPolicy) GetDefault() []DynamicDirectPathIODevice {
+	if p == nil {
+		return nil
+	}
+	return p.Default
+}
+
+// ConvertClassDevices converts a list of legacy devices one item at a time. A
+// nil list converts to nil and an empty list to an empty list.
+func ConvertClassDevices[S, D any](
+	in []S,
+	s apiconversion.Scope,
+	convert func(*S, *D, apiconversion.Scope) error) ([]D, error) {
+
+	if in == nil {
+		return nil, nil
+	}
+	out := make([]D, len(in))
+	for i := range in {
+		if err := convert(&in[i], &out[i], s); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// restoreClassDevices restores the device policies an older API cannot
+// represent. An older API holds only the default devices, so an older writer
+// can change nothing else: count, allowed and denied are always restored. The
+// default is restored too, unless the older writer changed it; the writer's
+// devices then replace it. Projected is the preserved hardware converted down
+// and back up without its conversion annotation.
+func restoreClassDevices(dst, preserved, projected *VirtualMachineClassHardware) {
+	if p := preserved.VGPUs; p != nil {
+		restored := p.DeepCopy()
+		if !apiequality.Semantic.DeepEqual(dst.VGPUs.GetDefault(), projected.VGPUs.GetDefault()) {
+			restored.Default = dst.VGPUs.GetDefault()
+		}
+		dst.VGPUs = restored
+	}
+	if p := preserved.DynamicDirectPathIODevices; p != nil {
+		restored := p.DeepCopy()
+		if !apiequality.Semantic.DeepEqual(
+			dst.DynamicDirectPathIODevices.GetDefault(),
+			projected.DynamicDirectPathIODevices.GetDefault()) {
+
+			restored.Default = dst.DynamicDirectPathIODevices.GetDefault()
+		}
+		dst.DynamicDirectPathIODevices = restored
+	}
 }

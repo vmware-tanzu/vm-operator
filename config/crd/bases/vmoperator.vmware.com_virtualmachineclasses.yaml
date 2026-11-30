@@ -1271,43 +1271,136 @@ spec:
                   this field is used to customize the virtual hardware characteristics of
                   any VirtualMachine associated with this VirtualMachineClass.
                 properties:
-                  devices:
-                    description: Devices describes the class's device configuration.
+                  dynamicDirectPathIODevices:
+                    description: |-
+                      DynamicDirectPathIODevices describes the Dynamic DirectPath I/O devices a
+                      VM gets by default and the devices a VM may have. The devices are one list
+                      at the same path as the VM's, with one item for each device.
                     properties:
-                      dynamicDirectPathIODevices:
+                      allowed:
+                        description: |-
+                          Allowed lists the devices a VM may have. The first entry that matches a
+                          device governs it. When set, a device that no entry matches is
+                          rejected; when unset, any device is allowed.
                         items:
                           description: |-
-                            DynamicDirectPathIODevice contains the configuration corresponding to a
-                            Dynamic DirectPath I/O device.
+                            DynamicDirectPathIODeviceAllowed permits the Dynamic DirectPath I/O devices
+                            its key fields match.
                           properties:
-                            customLabel:
-                              type: string
+                            count:
+                              description: Count bounds how many devices this entry
+                                governs.
+                              properties:
+                                max:
+                                  description: Max is the inclusive upper bound.
+                                  format: int32
+                                  minimum: 0
+                                  type: integer
+                                min:
+                                  description: Min is the inclusive lower bound.
+                                  format: int32
+                                  minimum: 0
+                                  type: integer
+                              type: object
+                              x-kubernetes-validations:
+                              - message: min must not exceed max
+                                rule: '!has(self.min) || !has(self.max) || self.min
+                                  <= self.max'
                             deviceID:
+                              description: DeviceID matches the device model exactly.
                               format: int64
                               type: integer
                             vendorID:
+                              description: VendorID matches the vendor exactly.
+                              format: int64
+                              type: integer
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      count:
+                        description: Count bounds how many devices a VM may have.
+                        properties:
+                          max:
+                            description: Max is the inclusive upper bound.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                          min:
+                            description: Min is the inclusive lower bound.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                        type: object
+                        x-kubernetes-validations:
+                        - message: min must not exceed max
+                          rule: '!has(self.min) || !has(self.max) || self.min <= self.max'
+                      default:
+                        description: |-
+                          Default is the list a VM gets when it omits the list. An explicit list
+                          is never merged with it.
+                        items:
+                          description: |-
+                            DynamicDirectPathIODevice is one Dynamic DirectPath I/O device a class
+                            supplies to a VM.
+                          properties:
+                            customLabel:
+                              description: |-
+                                CustomLabel selects a device backing. It is passed through to the
+                                device and is neither a key nor governed by the class.
+                              type: string
+                            deviceID:
+                              description: DeviceID identifies the device model.
+                              format: int64
+                              type: integer
+                            name:
+                              description: |-
+                                Name identifies the device. It is unique among the devices of this
+                                list.
+                              maxLength: 63
+                              minLength: 1
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                              type: string
+                            vendorID:
+                              description: VendorID identifies the device vendor.
                               format: int64
                               type: integer
                           required:
                           - deviceID
+                          - name
                           - vendorID
                           type: object
                         type: array
-                      vgpuDevices:
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
+                      denied:
+                        description: |-
+                          Denied lists the devices a VM may not have. It is checked before
+                          Allowed.
                         items:
-                          description: VGPUDevice contains the configuration corresponding
-                            to a vGPU device.
+                          description: |-
+                            DynamicDirectPathIODeviceMatcher matches Dynamic DirectPath I/O devices by
+                            their key fields. An unset key field matches any device.
                           properties:
-                            profileName:
-                              type: string
-                          required:
-                          - profileName
+                            deviceID:
+                              description: DeviceID matches the device model exactly.
+                              format: int64
+                              type: integer
+                            vendorID:
+                              description: VendorID matches the vendor exactly.
+                              format: int64
+                              type: integer
                           type: object
                         type: array
-                        x-kubernetes-list-map-keys:
-                        - profileName
-                        x-kubernetes-list-type: map
+                        x-kubernetes-list-type: atomic
                     type: object
+                    x-kubernetes-validations:
+                    - message: the default list must have at least count.min devices
+                      rule: '!has(self.default) || !has(self.count) || !has(self.count.min)
+                        || size(self.default) >= self.count.min'
+                    - message: the default list must have at most count.max devices
+                      rule: '!has(self.default) || !has(self.count) || !has(self.count.max)
+                        || size(self.default) <= self.count.max'
                   instanceStorage:
                     description: InstanceStorage describes instance storage volumes.
                     properties:
@@ -1340,6 +1433,119 @@ spec:
                           type: object
                         type: array
                     type: object
+                  vGPUs:
+                    description: |-
+                      VGPUs describes the vGPU devices a VM gets by default and the vGPU
+                      devices a VM may have. The devices are one list at the same path as the
+                      VM's, with one item for each device.
+                    properties:
+                      allowed:
+                        description: |-
+                          Allowed lists the devices a VM may have. The first entry that matches a
+                          device governs it. When set, a device that no entry matches is
+                          rejected; when unset, any device is allowed.
+                        items:
+                          description: VGPUDeviceAllowed permits the vGPU devices
+                            its key fields match.
+                          properties:
+                            count:
+                              description: Count bounds how many devices this entry
+                                governs.
+                              properties:
+                                max:
+                                  description: Max is the inclusive upper bound.
+                                  format: int32
+                                  minimum: 0
+                                  type: integer
+                                min:
+                                  description: Min is the inclusive lower bound.
+                                  format: int32
+                                  minimum: 0
+                                  type: integer
+                              type: object
+                              x-kubernetes-validations:
+                              - message: min must not exceed max
+                                rule: '!has(self.min) || !has(self.max) || self.min
+                                  <= self.max'
+                            profileName:
+                              description: |-
+                                ProfileName is a pattern with path.Match semantics. A name without any
+                                of the characters *, ? and [ matches exactly, and \* matches a literal
+                                asterisk.
+                              type: string
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      count:
+                        description: Count bounds how many devices a VM may have.
+                        properties:
+                          max:
+                            description: Max is the inclusive upper bound.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                          min:
+                            description: Min is the inclusive lower bound.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                        type: object
+                        x-kubernetes-validations:
+                        - message: min must not exceed max
+                          rule: '!has(self.min) || !has(self.max) || self.min <= self.max'
+                      default:
+                        description: |-
+                          Default is the list a VM gets when it omits the list. An explicit list
+                          is never merged with it.
+                        items:
+                          description: VGPUDevice is one vGPU device a class supplies
+                            to a VM.
+                          properties:
+                            name:
+                              description: |-
+                                Name identifies the device. It is unique among the devices of this
+                                list.
+                              maxLength: 63
+                              minLength: 1
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                              type: string
+                            profileName:
+                              description: ProfileName identifies the vGPU profile.
+                              type: string
+                          required:
+                          - name
+                          - profileName
+                          type: object
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
+                      denied:
+                        description: |-
+                          Denied lists the devices a VM may not have. It is checked before
+                          Allowed.
+                        items:
+                          description: |-
+                            VGPUDeviceMatcher matches vGPU devices by their key field. An unset key
+                            field matches any device.
+                          properties:
+                            profileName:
+                              description: |-
+                                ProfileName is a pattern with path.Match semantics. A name without any
+                                of the characters *, ? and [ matches exactly, and \* matches a literal
+                                asterisk.
+                              type: string
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                    type: object
+                    x-kubernetes-validations:
+                    - message: the default list must have at least count.min devices
+                      rule: '!has(self.default) || !has(self.count) || !has(self.count.min)
+                        || size(self.default) >= self.count.min'
+                    - message: the default list must have at most count.max devices
+                      rule: '!has(self.default) || !has(self.count) || !has(self.count.max)
+                        || size(self.default) <= self.count.max'
                 type: object
               memory:
                 description: |-

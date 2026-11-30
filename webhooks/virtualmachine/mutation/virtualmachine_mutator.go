@@ -140,6 +140,14 @@ func init() {
 	MutateOnUpdateFuncs.Store(
 		"update.vmoperator.vmware.com/mutate-nic-unit-numbers",
 		(MutateOnUpdateFn)(MutateNICUnitNumbersOnUpdate))
+
+	MutateOnCreateFuncs.Store(
+		"create.vmoperator.vmware.com/set-class-compute-defaults",
+		(MutateOnCreateFn)(SetClassComputeDefaultsOnCreate))
+
+	MutateOnUpdateFuncs.Store(
+		"update.vmoperator.vmware.com/set-class-compute-defaults",
+		(MutateOnUpdateFn)(SetClassComputeDefaultsOnUpdate))
 }
 
 // NewMutator returns the package's Mutator.

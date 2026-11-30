@@ -82,6 +82,86 @@ func intgTestsMutating() {
 		ctx = nil
 	})
 
+	Context("class compute defaults", func() {
+		BeforeEach(func() {
+			pkgcfg.SetContext(suite, func(c *pkgcfg.Config) {
+				c.Features.VMServiceClasslessVM = true
+			})
+		})
+		AfterEach(func() {
+			pkgcfg.SetContext(suite, func(c *pkgcfg.Config) {
+				c.Features.VMServiceClasslessVM = false
+			})
+		})
+
+		It("persists typed class CPU and memory defaults through API-server admission", func() {
+			testCtx := ctx
+			class := builder.DummyVirtualMachineClassGenName()
+			class.Namespace = ctx.Namespace
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+				HotRemoveEnabled: vmopv1.FixedClassBool(false),
+				HotAddEnabled:    vmopv1.FixedClassBool(true),
+			}
+			class.Spec.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvancedSpec{
+				HotAddEnabled: vmopv1.FixedClassBool(false),
+			}
+			Expect(ctx.Client.Create(ctx, class)).To(Succeed())
+			DeferCleanup(func() { Expect(testCtx.Client.Delete(testCtx, class)).To(Succeed()) })
+
+			ctx.vm.Spec.ClassName = class.Name
+			Expect(ctx.Client.Create(ctx, ctx.vm)).To(Succeed())
+			DeferCleanup(func() { Expect(testCtx.Client.Delete(testCtx, testCtx.vm)).To(Succeed()) })
+
+			actual := &vmopv1.VirtualMachine{}
+			Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(ctx.vm), actual)).To(Succeed())
+			Expect(actual.Spec.CPUAdvanced).NotTo(BeNil())
+			Expect(actual.Spec.CPUAdvanced.HotRemoveEnabled).To(HaveValue(BeFalse()))
+			Expect(actual.Spec.CPUAdvanced.HotAddEnabled).To(HaveValue(BeTrue()))
+			Expect(actual.Spec.MemoryAdvanced).NotTo(BeNil())
+			Expect(actual.Spec.MemoryAdvanced.HotAddEnabled).To(HaveValue(BeFalse()))
+		})
+
+		It("materializes a native raw class preset when no typed policy exists", func() {
+			testCtx := ctx
+			class := builder.DummyVirtualMachineClassGenName()
+			class.Namespace = ctx.Namespace
+			class.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","cpuHotAddEnabled":true}`)
+			Expect(ctx.Client.Create(ctx, class)).To(Succeed())
+			DeferCleanup(func() { Expect(testCtx.Client.Delete(testCtx, class)).To(Succeed()) })
+
+			ctx.vm.Spec.ClassName = class.Name
+			Expect(ctx.Client.Create(ctx, ctx.vm)).To(Succeed())
+			DeferCleanup(func() { Expect(testCtx.Client.Delete(testCtx, testCtx.vm)).To(Succeed()) })
+
+			actual := &vmopv1.VirtualMachine{}
+			Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(ctx.vm), actual)).To(Succeed())
+			Expect(actual.Spec.CPUAdvanced).NotTo(BeNil())
+			Expect(actual.Spec.CPUAdvanced.HotAddEnabled).To(HaveValue(BeTrue()))
+		})
+
+		It("leaves the VM unchanged with the capability disabled", func() {
+			pkgcfg.SetContext(suite, func(c *pkgcfg.Config) {
+				c.Features.VMServiceClasslessVM = false
+			})
+			testCtx := ctx
+			class := builder.DummyVirtualMachineClassGenName()
+			class.Namespace = ctx.Namespace
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+				HotAddEnabled: vmopv1.FixedClassBool(true),
+			}
+			Expect(ctx.Client.Create(ctx, class)).To(Succeed())
+			DeferCleanup(func() { Expect(testCtx.Client.Delete(testCtx, class)).To(Succeed()) })
+
+			ctx.vm.Spec.ClassName = class.Name
+			Expect(ctx.Client.Create(ctx, ctx.vm)).To(Succeed())
+			DeferCleanup(func() { Expect(testCtx.Client.Delete(testCtx, testCtx.vm)).To(Succeed()) })
+
+			actual := &vmopv1.VirtualMachine{}
+			Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(ctx.vm), actual)).To(Succeed())
+			Expect(actual.Spec.CPUAdvanced).To(BeNil())
+		})
+	})
+
 	Describe("mutate", func() {
 		Context("placeholder", func() {
 			AfterEach(func() {

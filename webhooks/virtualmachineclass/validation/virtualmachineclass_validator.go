@@ -73,6 +73,7 @@ func (v validator) ValidateCreate(ctx *pkgctx.WebhookRequestContext) admission.R
 	var fieldErrs field.ErrorList
 
 	fieldErrs = append(fieldErrs, v.validatePolicies(ctx, vmClass)...)
+	fieldErrs = append(fieldErrs, validateComputePolicies(vmClass)...)
 
 	validationErrs := make([]string, 0, len(fieldErrs))
 	for _, fieldErr := range fieldErrs {
@@ -105,6 +106,9 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 	if !apiequality.Semantic.DeepEqual(vmClass.Spec.Resources, oldVMClass.Spec.Resources) {
 		fieldErrs = append(fieldErrs, v.validatePolicies(ctx, vmClass)...)
 	}
+
+	// The compute enum domain is validated on both create and update.
+	fieldErrs = append(fieldErrs, validateComputePolicies(vmClass)...)
 
 	validationErrs := make([]string, 0, len(fieldErrs))
 	for _, fieldErr := range fieldErrs {
@@ -148,4 +152,58 @@ func (v validator) vmClassFromUnstructured(obj runtime.Unstructured) (*vmopv1.Vi
 
 func isRequestLimitValid(request, limit resource.Quantity) bool {
 	return request.IsZero() || limit.IsZero() || request.Cmp(limit) <= 0
+}
+
+func validateComputePolicies(class *vmopv1.VirtualMachineClass) field.ErrorList {
+	cpu := class.Spec.CPUAdvanced
+	if cpu == nil {
+		return nil
+	}
+	errors := validateCPUTopology(class)
+	if cpu.LatencySensitivity == nil || cpu.LatencySensitivity.Allowed == nil {
+		return errors
+	}
+	path := field.NewPath("spec", "cpuAdvanced", "latencySensitivity", "allowed")
+	valid := []string{"Normal", "High", "HighWithHyperthreading"}
+	for i, value := range *cpu.LatencySensitivity.Allowed {
+		switch vmopv1.VirtualMachineLatencySensitivityLevel(value) {
+		case vmopv1.VirtualMachineLatencySensitivityNormal, vmopv1.VirtualMachineLatencySensitivityHigh, vmopv1.VirtualMachineLatencySensitivityHighWithHyperthreading:
+		default:
+			errors = append(errors, field.NotSupported(path.Index(i), value, valid))
+		}
+	}
+	return errors
+}
+
+// validateCPUTopology checks the cross-field topology invariant that the class
+// schema also enforces with CEL. Writes through older API versions skip the
+// CEL rule, and conversion can restore a topology next to a CPU size the older
+// writer changed, so the webhook repeats the check for every version.
+func validateCPUTopology(class *vmopv1.VirtualMachineClass) field.ErrorList {
+	topology := class.Spec.CPUAdvanced.Topology
+	if topology == nil {
+		return nil
+	}
+	nodes := vmopv1.ClassIntDefault(topology.VNUMANodeCount)
+	if nodes == nil || *nodes <= 0 {
+		return nil
+	}
+	path := field.NewPath("spec", "cpuAdvanced", "topology", "vnumaNodeCount")
+	cores := vmopv1.ClassIntDefault(topology.CoresPerSocket)
+	if cores == nil || *cores <= 0 {
+		return field.ErrorList{field.Invalid(path, *nodes,
+			"a positive vnumaNodeCount default requires positive coresPerSocket default")}
+	}
+	size := vmopv1.ClassResourceDefault(class.Spec.CPU)
+	count, whole := size.AsInt64()
+	if !whole || count <= 0 || count%int64(*nodes) != 0 {
+		return field.ErrorList{field.Invalid(path, *nodes,
+			"a positive vnumaNodeCount default requires a divisible CPU size default")}
+	}
+	perNode := count / int64(*nodes)
+	if perNode%int64(*cores) != 0 && int64(*cores)%perNode != 0 {
+		return field.ErrorList{field.Invalid(path, *nodes,
+			"a positive vnumaNodeCount default requires a divisible CPU size default")}
+	}
+	return nil
 }

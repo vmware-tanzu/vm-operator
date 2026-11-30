@@ -115,10 +115,13 @@ var legacyCases = []legacyCase{
 		},
 	},
 	{
-		// Compute presets live in the legacy class's raw ConfigSpec; the
-		// upgrade promotes them to typed policies and a new VM gets them
-		// through admission. Explicit false values and a topology avoid
-		// host-specific CPU feature prerequisites.
+		// Compute presets live in the legacy class's raw ConfigSpec. The
+		// class is stored at v1alpha6 without typed policies, so a plain read
+		// after the upgrade still shows the raw keys, and the provider
+		// applies them when it creates a VM. An older-API write, here the VI
+		// admin edit, converts the class and promotes them to typed policies.
+		// Explicit false values and a topology avoid host-specific CPU
+		// feature prerequisites.
 		Suffix: "cp",
 		Build: func(className string) wcp.VMClassSpec {
 			return wcp.VMClassSpec{
@@ -142,7 +145,7 @@ var legacyCases = []legacyCase{
 			Expect(rec.Compute.MemoryHotAdd).To(BeFalse())
 		},
 		VerifyConverted: func(class *vmopv1.VirtualMachineClass, _ legacyRecord) {
-			expectComputePresetClass(class)
+			expectComputePresetRaw(class)
 		},
 		VerifyEdited: func(class *vmopv1.VirtualMachineClass, _ legacyRecord, _ wcp.VMClassSpec) {
 			expectComputePresetClass(class)
@@ -150,8 +153,21 @@ var legacyCases = []legacyCase{
 	},
 }
 
+// expectComputePresetRaw checks that a plain read after the upgrade shows the
+// "cp" legacy case as it was stored: no typed policies, and the raw keys still
+// in the ConfigSpec, which the provider still realizes.
+func expectComputePresetRaw(class *vmopv1.VirtualMachineClass) {
+	ginkgo.GinkgoHelper()
+	Expect(class.Spec.CPUAdvanced).To(BeNil())
+	Expect(class.Spec.MemoryAdvanced).To(BeNil())
+	for _, key := range []string{"numCoresPerSocket", "cpuHotAddEnabled", "cpuHotRemoveEnabled", "memoryHotAddEnabled"} {
+		Expect(string(class.Spec.ConfigSpec)).To(ContainSubstring(key))
+	}
+}
+
 // expectComputePresetClass checks the typed policies promoted from the "cp"
-// legacy case's ConfigSpec and that the promoted keys left the raw ConfigSpec.
+// legacy case's ConfigSpec, by an older-API write, and that the promoted keys
+// left the raw ConfigSpec.
 func expectComputePresetClass(class *vmopv1.VirtualMachineClass) {
 	ginkgo.GinkgoHelper()
 	Expect(class.Spec.CPUAdvanced).NotTo(BeNil())
@@ -161,8 +177,7 @@ func expectComputePresetClass(class *vmopv1.VirtualMachineClass) {
 	Expect(vmopv1.ClassBoolDefault(class.Spec.CPUAdvanced.HotRemoveEnabled)).To(HaveValue(BeFalse()))
 	Expect(class.Spec.MemoryAdvanced).NotTo(BeNil())
 	Expect(vmopv1.ClassBoolDefault(class.Spec.MemoryAdvanced.HotAddEnabled)).To(HaveValue(BeFalse()))
-	// Every read converts the stored class, which promotes these keys whichever
-	// API version wrote it, so they are gone from the raw configSpec.
+	// Conversion promoted the keys, so they are gone from the raw configSpec.
 	for _, key := range []string{"numCoresPerSocket", "cpuHotAddEnabled", "cpuHotRemoveEnabled", "memoryHotAddEnabled"} {
 		Expect(string(class.Spec.ConfigSpec)).NotTo(ContainSubstring(key))
 	}

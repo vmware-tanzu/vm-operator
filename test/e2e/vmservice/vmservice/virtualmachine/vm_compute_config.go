@@ -7,6 +7,7 @@ package virtualmachine
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -359,6 +360,70 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 				g.Expect(*mem.HotAddEnabled).To(BeTrue(), "expected memoryHotAddEnabled=true")
 			}, config.GetIntervals("default", "wait-vm-compute-config-synced")...).
 				Should(Succeed(), "power-off-required field assertions failed for %s/%s", vmNamespace, vmName)
+
+			By("Restoring power state")
+			vmoperator.PowerOnVirtualMachineAndWait(ctx, config, svClusterClient, vmNamespace, vmName)
+		})
+
+	It("applies cpuHotRemoveEnabled after power-off and reports it in status",
+		Label("core-functional", "experimental"), func() {
+
+			// The staged upgrade fixture owns the namespace's VMs while it runs.
+			if phase := os.Getenv("FLEX_UPGRADE_PHASE"); phase != "" {
+				Skip("FLEX_UPGRADE_PHASE=" + phase + " selects the staged upgrade specs only")
+			}
+
+			vmName := fmt.Sprintf("cc-hot-remove-%s", capiutil.RandomString(4))
+			vm := buildComputeConfigVM(vmName, vmNamespace, vmClassName, linuxVMIName, storageClass,
+				nil, nil, nil)
+
+			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vm, input.SkipCleanup)
+
+			By("Waiting for VM to be created and condition=True")
+			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient,
+				vmNamespace, vmName)
+			condSynced := waitForComputeConfigSynced(ctx, svClusterClient, config,
+				types.NamespacedName{Namespace: vmNamespace, Name: vmName},
+				metav1.ConditionTrue, "")
+			Expect(condSynced).ToNot(BeNil())
+
+			By("Setting cpuAdvanced.hotRemoveEnabled while the VM is powered on")
+			latest, err := utils.GetVirtualMachine(ctx, svClusterClient, vmNamespace, vmName)
+			Expect(err).ToNot(HaveOccurred())
+			p := ctrlclient.MergeFrom(latest.DeepCopy())
+			latest.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
+				HotRemoveEnabled: ptr.To(true),
+			}
+			Expect(svClusterClient.Patch(ctx, latest, p)).To(Succeed(),
+				"failed to patch cpuAdvanced.hotRemoveEnabled on %s/%s", vmNamespace, vmName)
+
+			By("Waiting for PowerOffRequired condition")
+			condPending := waitForComputeConfigSynced(ctx, svClusterClient, config,
+				types.NamespacedName{Namespace: vmNamespace, Name: vmName},
+				metav1.ConditionFalse, vmopv1.VirtualMachinePowerOffRequiredReason,
+				condSynced.LastTransitionTime)
+			Expect(condPending).ToNot(BeNil())
+			Expect(condPending.Message).To(ContainSubstring("cpuAdvanced.hotRemoveEnabled"))
+
+			By("Powering off VM")
+			vmoperator.PowerOffVirtualMachineAndWait(ctx, config, svClusterClient, vmNamespace, vmName)
+
+			By("Waiting for ComputeConfigSynced=True after power-off")
+			waitForComputeConfigSynced(ctx, svClusterClient, config,
+				types.NamespacedName{Namespace: vmNamespace, Name: vmName},
+				metav1.ConditionTrue, "",
+				condPending.LastTransitionTime)
+
+			By("Asserting status.hardware.cpu.hotRemoveEnabled reports the setting")
+			Eventually(func(g Gomega) {
+				vm, err := utils.GetVirtualMachine(ctx, svClusterClient, vmNamespace, vmName)
+				g.Expect(err).ToNot(HaveOccurred())
+				cpu := statusCPU(vm)
+				g.Expect(cpu).ToNot(BeNil())
+				g.Expect(cpu.HotRemoveEnabled).ToNot(BeNil())
+				g.Expect(*cpu.HotRemoveEnabled).To(BeTrue(), "expected cpuHotRemoveEnabled=true")
+			}, config.GetIntervals("default", "wait-vm-compute-config-synced")...).
+				Should(Succeed(), "hot-remove assertions failed for %s/%s", vmNamespace, vmName)
 
 			By("Restoring power state")
 			vmoperator.PowerOnVirtualMachineAndWait(ctx, config, svClusterClient, vmNamespace, vmName)

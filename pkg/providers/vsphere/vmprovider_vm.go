@@ -3404,13 +3404,9 @@ func (vs *vSphereVMProvider) vmUpdateGetArgs(
 		updateArgs.MinCPUFreq = freq
 	}
 
-	var configSpec vimtypes.VirtualMachineConfigSpec
-	if rawConfigSpec := updateArgs.VMClass.Spec.ConfigSpec; len(rawConfigSpec) > 0 {
-		vmClassConfigSpec, err := GetVMClassConfigSpec(vmCtx, rawConfigSpec)
-		if err != nil {
-			return nil, err
-		}
-		configSpec = vmClassConfigSpec
+	configSpec, err := GetProjectedVMClassConfigSpec(vmCtx, &updateArgs.VMClass.Spec)
+	if err != nil {
+		return nil, err
 	}
 
 	updateArgs.ConfigSpec = virtualmachine.CreateConfigSpec(
@@ -3470,13 +3466,9 @@ func (vs *vSphereVMProvider) vmResizeGetArgs(
 			minCPUFreq = freq
 		}
 
-		var configSpec vimtypes.VirtualMachineConfigSpec
-		if rawConfigSpec := resizeArgs.VMClass.Spec.ConfigSpec; len(rawConfigSpec) > 0 {
-			vmClassConfigSpec, err := GetVMClassConfigSpec(vmCtx, rawConfigSpec)
-			if err != nil {
-				return nil, err
-			}
-			configSpec = vmClassConfigSpec
+		configSpec, err := GetProjectedVMClassConfigSpec(vmCtx, &resizeArgs.VMClass.Spec)
+		if err != nil {
+			return nil, err
 		}
 
 		resizeArgs.ConfigSpec = virtualmachine.CreateConfigSpec(

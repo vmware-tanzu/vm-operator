@@ -610,6 +610,25 @@ func GetVMClassConfigSpec(
 	return configSpec, nil
 }
 
+// GetProjectedVMClassConfigSpec returns the class's ConfigSpec with its typed
+// CPU and memory presets rendered back into it, so that updates and resizes
+// see the same presets as create, whether the class holds them as typed
+// policies or, for presets conversion has not promoted, in the raw ConfigSpec.
+func GetProjectedVMClassConfigSpec(
+	ctx context.Context,
+	spec *vmopv1.VirtualMachineClassSpec) (vimtypes.VirtualMachineConfigSpec, error) {
+
+	raw, err := vmopv1.ProjectClassConfigSpec(spec)
+	if err != nil {
+		return vimtypes.VirtualMachineConfigSpec{}, fmt.Errorf(
+			"failed to project class presets: %w", err)
+	}
+	if len(raw) == 0 {
+		return vimtypes.VirtualMachineConfigSpec{}, nil
+	}
+	return GetVMClassConfigSpec(ctx, raw)
+}
+
 // GetVMClassConfigSpecFromClassName retrieves the VM Class config spec from a
 // VM Class identified by className and namespace. It returns the config spec
 // derived from either the VM Class's ConfigSpec field or from its hardware

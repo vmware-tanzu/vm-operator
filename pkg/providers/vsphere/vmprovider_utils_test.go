@@ -1481,6 +1481,38 @@ var _ = Describe("Utils", func() {
 		})
 	})
 
+	Context("GetProjectedVMClassConfigSpec", func() {
+		It("renders typed compute presets into the update and resize ConfigSpec", func() {
+			spec := &vmopv1.VirtualMachineClassSpec{
+				ConfigSpec:     []byte(`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep"}`),
+				CPUAdvanced:    &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)},
+				MemoryAdvanced: &vmopv1.VirtualMachineClassMemoryAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(false)},
+			}
+			configSpec, err := vsphere.GetProjectedVMClassConfigSpec(vmCtx, spec)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(configSpec.Annotation).To(Equal("keep"))
+			Expect(configSpec.CpuHotAddEnabled).To(Equal(ptr.To(true)))
+			Expect(configSpec.MemoryHotAddEnabled).To(Equal(ptr.To(false)))
+		})
+
+		It("matches the raw ConfigSpec for a class without typed presets", func() {
+			spec := &vmopv1.VirtualMachineClassSpec{
+				ConfigSpec: []byte(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":2}`),
+			}
+			configSpec, err := vsphere.GetProjectedVMClassConfigSpec(vmCtx, spec)
+			Expect(err).ToNot(HaveOccurred())
+			expected, err := vsphere.GetVMClassConfigSpec(vmCtx, spec.ConfigSpec)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(configSpec).To(Equal(expected))
+		})
+
+		It("returns an empty ConfigSpec for a class with neither", func() {
+			configSpec, err := vsphere.GetProjectedVMClassConfigSpec(vmCtx, &vmopv1.VirtualMachineClassSpec{})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(configSpec).To(Equal(vimtypes.VirtualMachineConfigSpec{}))
+		})
+	})
+
 	Context("GetVMClassConfigSpecFromClassName", func() {
 		var (
 			vmClass *vmopv1.VirtualMachineClass

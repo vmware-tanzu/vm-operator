@@ -172,6 +172,8 @@ func expectComputePresetClass(class *vmopv1.VirtualMachineClass) {
 	Expect(vmopv1.ClassBoolDefault(class.Spec.CPUAdvanced.HotRemoveEnabled)).To(HaveValue(BeFalse()))
 	Expect(class.Spec.MemoryAdvanced).NotTo(BeNil())
 	Expect(vmopv1.ClassBoolDefault(class.Spec.MemoryAdvanced.HotAddEnabled)).To(HaveValue(BeFalse()))
+	// Every read converts the stored class, which promotes these keys whichever
+	// API version wrote it, so they are gone from the raw configSpec.
 	for _, key := range []string{"numCoresPerSocket", "cpuHotAddEnabled", "cpuHotRemoveEnabled", "memoryHotAddEnabled"} {
 		Expect(string(class.Spec.ConfigSpec)).NotTo(ContainSubstring(key))
 	}
@@ -493,7 +495,10 @@ func verifyLegacyCase(
 		postVM = got
 	}, 10*time.Minute, 10*time.Second).Should(Succeed())
 	Expect(getComputeSnapshot(ctx, vimClient, postVM.Status.UniqueID)).To(Equal(rec.Compute), "a new VM must realize the same compute settings as before the upgrade")
-	if c.VerifyNewVM != nil {
+	// The class defaults reach the VM through admission, which needs the
+	// classless VM capability; the specs skip without it, and this makes the
+	// dependency explicit.
+	if c.VerifyNewVM != nil && input.Config.SupervisorCapabilities[consts.VMServiceClasslessVMCapabilityName] {
 		c.VerifyNewVM(postVM)
 	}
 

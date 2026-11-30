@@ -100,11 +100,18 @@ With the capability on and a hook registered for `ResourceDelete`, removal of VM
 - [x] T056 [vmop-3851] Add unit tests to `virtualmachine_controller_unit_test.go` (`testlabels.Controller`): `ErrDelete` requeues before ResourceDelete with `LifecycleHookReady=True/DeleteStage` persisted; the next pass pauses ResourceDelete; no event on the `ErrDelete` pass and exactly one `DeleteSuccess` across the sequence; no Delete hold evaluates ResourceDelete in the same pass
 - [x] T057 [P] [vmop-3851] Extend the T050 envtest case: the fake provider returns `ErrDelete` on a released Delete hold, and the sequence still passes with the requeue before ResourceDelete (the persisted `True/DeleteStage` condition is asserted in the unit test, since the next pass overwrites it)
 
+## Startup publishing (`main.go`)
+
+With the capability on, every start applies `vmoperator-stages`. With it off, nothing is applied or deleted.
+
+- [x] T052 `main.go`: add `initLifecycleStages()` after `initCRDs()`; build a client from a scheme with `lifecyclev1`, call `lifecycle.PublishStages`; log and continue on error, never exit
+- [ ] T053 [P] Add an envtest case (`testlabels.EnvTest`) for `PublishStages` against the real `LifecycleStages` CRD: creates `vmoperator-stages` with the four stages; an edited or deleted object is restored by the next call
+- [ ] T054 [P] Add E2E coverage in `test/e2e/vmservice/vmservice/virtualmachine/vm_lifecycle_hooks.go` (SC-011): with the capability on, `vmoperator-stages` exists with the four stages after startup, and is restored after deletion plus a VM Operator restart; with it off, VM Operator creates no `LifecycleStages` object
+
 ## Not in this change set
 
 Tracked for follow-up PRs, derived from `plan.md`'s "Controller / webhook impact" and "Test strategy" sections:
 
 - The remaining `AbandonStages` call sites (`ReconcileDelete`)
-- `initLifecycleStages()` in `main.go` after `initCRDs()`
 - `test/builder/fakelifecycle/` (test-only fake Lifecycle Operator)
-- `test/e2e/vmservice/vmservice/virtualmachine/vm_lifecycle_hooks.go`, including the `vmoperator-stages` startup check (SC-011)
+- `test/e2e/vmservice/vmservice/virtualmachine/vm_lifecycle_hooks.go`

@@ -298,3 +298,7 @@ vm-operator runs on a Supervisor whose provider supplies the pieces below. vm-op
 - [ ] Visibility limits are specified (US7.4, US7.5).
 - [ ] List policies (counts, first match, defaults only for an omitted list), hardware version and shares are specified (US14–US16).
 - [ ] Every open question is mirrored as a blocked task in `tasks.md`.
+
+### Approved CPU/memory incremental deferral
+
+Typed `cpuAdvanced.exposeVnumaOnCpuHotadd` is deferred until after the current PR set (T103p). A request to consider vNUMA exposure during CPU hot-add is not proven equivalent to the effective observed `NumaInfo.VnumaOnCpuHotaddExposed` state. Verify a supported source of configured intent, prerequisites and stable reconciliation before adding class/VM fields and their lifecycle coverage. Existing raw `configSpec.virtualNuma.exposeVnumaOnCpuHotadd` support remains unchanged.

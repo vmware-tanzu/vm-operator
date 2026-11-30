@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
 
 const mib = 1024 * 1024
@@ -30,6 +31,11 @@ type computeSnapshot struct {
 	CPULimit          int64 `json:"cpuLimit"`
 	MemoryReservation int64 `json:"memoryReservation"`
 	MemoryLimit       int64 `json:"memoryLimit"`
+
+	CoresPerSocket int32 `json:"coresPerSocket"`
+	CPUHotAdd      bool  `json:"cpuHotAdd"`
+	CPUHotRemove   bool  `json:"cpuHotRemove"`
+	MemoryHotAdd   bool  `json:"memoryHotAdd"`
 }
 
 // getComputeSnapshot reads the VM's hardware and allocations through the
@@ -56,7 +62,14 @@ func getComputeSnapshot(ctx context.Context, vimClient *vim25.Client, moID strin
 		return
 	}
 
-	s := computeSnapshot{NumCPU: vmMO.Config.Hardware.NumCPU, MemoryMB: vmMO.Config.Hardware.MemoryMB}
+	s := computeSnapshot{
+		NumCPU:         vmMO.Config.Hardware.NumCPU,
+		MemoryMB:       vmMO.Config.Hardware.MemoryMB,
+		CoresPerSocket: ptr.DerefWithDefault(vmMO.Config.Hardware.NumCoresPerSocket, 0),
+		CPUHotAdd:      ptr.DerefWithDefault(vmMO.Config.CpuHotAddEnabled, false),
+		CPUHotRemove:   ptr.DerefWithDefault(vmMO.Config.CpuHotRemoveEnabled, false),
+		MemoryHotAdd:   ptr.DerefWithDefault(vmMO.Config.MemoryHotAddEnabled, false),
+	}
 	s.CPUReservation, s.CPULimit = alloc(vmMO.Config.CpuAllocation)
 	s.MemoryReservation, s.MemoryLimit = alloc(vmMO.Config.MemoryAllocation)
 	return s

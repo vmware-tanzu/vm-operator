@@ -14,6 +14,7 @@ import (
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/vmware/govmomi/vim25"
+	"github.com/vmware/govmomi/vim25/types"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -22,6 +23,7 @@ import (
 
 	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/manifestbuilders"
@@ -60,6 +62,8 @@ type legacyCase struct {
 	VerifyConverted func(class *vmopv1.VirtualMachineClass, rec legacyRecord)
 	// VerifyEdited checks the v1alpha6 class after Edit was applied.
 	VerifyEdited func(class *vmopv1.VirtualMachineClass, rec legacyRecord, edited wcp.VMClassSpec)
+	// VerifyNewVM checks the v1alpha6 VM created from the upgraded class.
+	VerifyNewVM func(vm *vmopv1.VirtualMachine)
 }
 
 var legacyCases = []legacyCase{
@@ -112,6 +116,65 @@ var legacyCases = []legacyCase{
 			Expect(class.Spec.Resources.Requests.Memory.Default.Value()).To(BeEquivalentTo(int64(*edited.MemoryMB) * mib / 2))
 		},
 	},
+	{
+		// Compute presets live in the legacy class's raw ConfigSpec; the
+		// upgrade promotes them to typed policies and a new VM gets them
+		// through admission. Explicit false values and a topology avoid
+		// host-specific CPU feature prerequisites.
+		Suffix: "cp",
+		Build: func(className string) wcp.VMClassSpec {
+			return wcp.VMClassSpec{
+				ID: className, CPUCount: new(2), MemoryMB: new(2048),
+				ConfigSpec: &types.VirtualMachineConfigSpec{
+					NumCoresPerSocket:   ptr.To(int32(2)),
+					CpuHotAddEnabled:    ptr.To(false),
+					CpuHotRemoveEnabled: ptr.To(false),
+					MemoryHotAddEnabled: ptr.To(false),
+				},
+			}
+		},
+		Edit: func(created wcp.VMClassSpec) wcp.VMClassSpec {
+			created.CPUCount = new(*created.CPUCount + 2)
+			return created
+		},
+		VerifyPrepared: func(rec legacyRecord) {
+			Expect(rec.Compute.CoresPerSocket).To(BeEquivalentTo(2))
+			Expect(rec.Compute.CPUHotAdd).To(BeFalse())
+			Expect(rec.Compute.CPUHotRemove).To(BeFalse())
+			Expect(rec.Compute.MemoryHotAdd).To(BeFalse())
+		},
+		VerifyConverted: func(class *vmopv1.VirtualMachineClass, _ legacyRecord) {
+			expectComputePresetClass(class)
+		},
+		VerifyEdited: func(class *vmopv1.VirtualMachineClass, _ legacyRecord, _ wcp.VMClassSpec) {
+			expectComputePresetClass(class)
+		},
+		VerifyNewVM: func(vm *vmopv1.VirtualMachine) {
+			Expect(vm.Spec.CPUAdvanced).NotTo(BeNil())
+			Expect(vm.Spec.CPUAdvanced.Topology).NotTo(BeNil())
+			Expect(vm.Spec.CPUAdvanced.Topology.CoresPerSocket).To(HaveValue(BeEquivalentTo(2)))
+			Expect(vm.Spec.CPUAdvanced.HotAddEnabled).To(HaveValue(BeFalse()))
+			Expect(vm.Spec.CPUAdvanced.HotRemoveEnabled).To(HaveValue(BeFalse()))
+			Expect(vm.Spec.MemoryAdvanced).NotTo(BeNil())
+			Expect(vm.Spec.MemoryAdvanced.HotAddEnabled).To(HaveValue(BeFalse()))
+		},
+	},
+}
+
+// expectComputePresetClass checks the typed policies promoted from the "cp"
+// legacy case's ConfigSpec and that the promoted keys left the raw ConfigSpec.
+func expectComputePresetClass(class *vmopv1.VirtualMachineClass) {
+	ginkgo.GinkgoHelper()
+	Expect(class.Spec.CPUAdvanced).NotTo(BeNil())
+	Expect(class.Spec.CPUAdvanced.Topology).NotTo(BeNil())
+	Expect(vmopv1.ClassIntDefault(class.Spec.CPUAdvanced.Topology.CoresPerSocket)).To(HaveValue(BeEquivalentTo(2)))
+	Expect(vmopv1.ClassBoolDefault(class.Spec.CPUAdvanced.HotAddEnabled)).To(HaveValue(BeFalse()))
+	Expect(vmopv1.ClassBoolDefault(class.Spec.CPUAdvanced.HotRemoveEnabled)).To(HaveValue(BeFalse()))
+	Expect(class.Spec.MemoryAdvanced).NotTo(BeNil())
+	Expect(vmopv1.ClassBoolDefault(class.Spec.MemoryAdvanced.HotAddEnabled)).To(HaveValue(BeFalse()))
+	for _, key := range []string{"numCoresPerSocket", "cpuHotAddEnabled", "cpuHotRemoveEnabled", "memoryHotAddEnabled"} {
+		Expect(string(class.Spec.ConfigSpec)).NotTo(ContainSubstring(key))
+	}
 }
 
 // legacyRecord is what the prepare phase records for one legacy case.
@@ -430,6 +493,9 @@ func verifyLegacyCase(
 		postVM = got
 	}, 10*time.Minute, 10*time.Second).Should(Succeed())
 	Expect(getComputeSnapshot(ctx, vimClient, postVM.Status.UniqueID)).To(Equal(rec.Compute), "a new VM must realize the same compute settings as before the upgrade")
+	if c.VerifyNewVM != nil {
+		c.VerifyNewVM(postVM)
+	}
 
 	ginkgo.By("editing the class through the VI admin API as a not-yet-upgraded vCenter would")
 	// Build is called again so the edit starts from the spec the class was

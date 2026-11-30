@@ -99,7 +99,7 @@ func TestVirtualMachineClassConversion(t *testing.T) {
 					Namespace: "my-namespace",
 				},
 				Spec: vmopv1.VirtualMachineClassSpec{
-					ReservedSlots: -1,
+					ReservedSlots: -1, //nolint:staticcheck // Deprecated field must round trip.
 				},
 			}
 			hubSpokeHub(g, &hub, &vmopv1.VirtualMachineClass{}, &vmopv1a1.VirtualMachineClass{})
@@ -116,14 +116,14 @@ func TestVirtualMachineClassConversion(t *testing.T) {
 
 			expectedHub := vmopv1.VirtualMachineClass{
 				Spec: vmopv1.VirtualMachineClassSpec{
-					ReservedSlots: math.MaxInt32,
+					ReservedSlots: math.MaxInt32, //nolint:staticcheck // Deprecated field must round trip.
 				},
 			}
 
 			g := NewWithT(t)
 			var hub vmopv1.VirtualMachineClass
 			g.Expect(spoke.ConvertTo(&hub)).To(Succeed())
-			g.Expect(hub.Spec.ReservedSlots).To(Equal(expectedHub.Spec.ReservedSlots))
+			g.Expect(hub.Spec.ReservedSlots).To(Equal(expectedHub.Spec.ReservedSlots)) //nolint:staticcheck // Deprecated field must round trip.
 		})
 
 		t.Run("class w reserved slots -math.MaxInt32", func(t *testing.T) {
@@ -135,14 +135,14 @@ func TestVirtualMachineClassConversion(t *testing.T) {
 
 			expectedHub := vmopv1.VirtualMachineClass{
 				Spec: vmopv1.VirtualMachineClassSpec{
-					ReservedSlots: -math.MaxInt32,
+					ReservedSlots: -math.MaxInt32, //nolint:staticcheck // Deprecated field must round trip.
 				},
 			}
 
 			g := NewWithT(t)
 			var hub vmopv1.VirtualMachineClass
 			g.Expect(spoke.ConvertTo(&hub)).To(Succeed())
-			g.Expect(hub.Spec.ReservedSlots).To(Equal(expectedHub.Spec.ReservedSlots))
+			g.Expect(hub.Spec.ReservedSlots).To(Equal(expectedHub.Spec.ReservedSlots)) //nolint:staticcheck // Deprecated field must round trip.
 		})
 	})
 }

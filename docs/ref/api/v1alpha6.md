@@ -181,6 +181,25 @@ VirtualMachineReplicaSet is the schema for the virtualmachinereplicasets API.
 | `spec` _[VirtualMachineReplicaSetSpec](#virtualmachinereplicasetspec)_ |  |
 | `status` _[VirtualMachineReplicaSetStatus](#virtualmachinereplicasetstatus)_ |  |
 
+### VirtualMachineReservedProfile
+
+
+
+VirtualMachineReservedProfile is the schema for the
+virtualmachinereservedprofiles API and
+represents the desired state and observed status of a
+virtualmachinereservedprofiles resource.
+
+
+
+| Field | Description |
+| --- | --- |
+| `apiVersion` _string_ | `vmoperator.vmware.com/v1alpha6`
+| `kind` _string_ | `VirtualMachineReservedProfile`
+| `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |
+| `spec` _[VirtualMachineReservedProfileSpec](#virtualmachinereservedprofilespec)_ |  |
+| `status` _[VirtualMachineReservedProfileStatus](#virtualmachinereservedprofilestatus)_ |  |
+
 ### VirtualMachineService
 
 
@@ -263,6 +282,18 @@ _Appears in:_
 | `vmAntiAffinity` _[VMAntiAffinitySpec](#vmantiaffinityspec)_ | VMAntiAffinity describes anti-affinity scheduling rules related to other
 VMs. |
 
+### CoalescingScheme
+
+_Underlying type:_ `string`
+
+CoalescingScheme specifies the interrupt coalescing scheme for a VMXNet3
+interface.
+This is a "weak enum": constants are well-known values; the field accepts any string for forward compatibility.
+
+_Appears in:_
+- [VirtualMachineNetworkInterfaceVMXNet3Spec](#virtualmachinenetworkinterfacevmxnet3spec)
+
+
 ### DynamicDirectPathIODevice
 
 
@@ -278,6 +309,22 @@ _Appears in:_
 | `vendorID` _integer_ |  |
 | `deviceID` _integer_ |  |
 | `customLabel` _string_ |  |
+
+### EnumPolicy
+
+
+
+EnumPolicy describes a default and the permitted scalar values.
+
+_Appears in:_
+- [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
+- [VirtualMachineClassSpec](#virtualmachineclassspec)
+
+| Field | Description |
+| --- | --- |
+| `default` _string_ | Default is the value supplied by this class. |
+| `allowed` _string_ | Allowed contains the permitted values; omission differs from an empty list. |
+| `required` _boolean_ | Required disallows an empty value after defaulting. |
 
 ### GroupMember
 
@@ -393,7 +440,7 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `size` _[Quantity](#quantity)_ |  |
+| `size` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ |  |
 
 ### InstanceVolumeClaimVolumeSource
 
@@ -409,7 +456,7 @@ _Appears in:_
 | --- | --- |
 | `storageClass` _string_ | StorageClass is the name of the Kubernetes StorageClass that provides
 the backing storage for this instance storage volume. |
-| `size` _[Quantity](#quantity)_ | Size is the size of the requested instance storage volume. |
+| `size` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Size is the size of the requested instance storage volume. |
 
 ### LoadBalancerIngress
 
@@ -474,9 +521,16 @@ _Appears in:_
 | Field | Description |
 | --- | --- |
 | `Gateway4` _string_ | Gateway4 is the gateway for the IPv4 address family for this device. |
+| `Gateway6` _string_ | Gateway6 is the gateway for the IPv6 address family for this device.
+This may be a link-local address, since IPv6 routers commonly
+advertise their gateway that way. |
 | `MacAddress` _string_ | MacAddress is the MAC address of the network device. |
-| `IPAddresses` _string array_ | IpAddresses represents one or more IP addresses assigned to the network
-device in CIDR notation, ex. "192.0.2.1/16". |
+| `IPAddresses` _string array_ | IpAddresses represents one or more IPv4 addresses assigned to the
+network device in CIDR notation, ex. "192.0.2.1/16". |
+| `IPv6Addresses` _string array_ | IPv6Addresses represents one or more IPv6 addresses assigned to the
+network device in CIDR notation, ex. "2001:db8::1/64". This is not
+filtered for link-local, loopback, or unspecified addresses; use the
+IsUsableIP template function to filter those out explicitly. |
 
 ### NetworkStatus
 
@@ -511,6 +565,18 @@ _Appears in:_
 | `key` _string_ | Key describes the OVF property's key. |
 | `type` _string_ | Type describes the OVF property's type. |
 | `default` _string_ | Default describes the OVF property's default value. |
+
+### PNICQueueFeature
+
+_Underlying type:_ `string`
+
+PNICQueueFeature names one physical NIC queue offload feature for VMXNet3
+pnicFeatures.
+This is a "weak enum": constants are well-known values; the field accepts any string for forward compatibility.
+
+_Appears in:_
+- [VirtualMachineNetworkInterfaceVMXNet3Spec](#virtualmachinenetworkinterfacevmxnet3spec)
+
 
 ### PersistentVolumeClaimVolumeSource
 
@@ -616,6 +682,24 @@ _Appears in:_
 | `clusterMoID` _string_ |  |
 | `childResourcePoolMoID` _string_ |  |
 
+### ResourceQuantityRange
+
+
+
+ResourceQuantityRange describes a default with optional inclusive bounds.
+An omitted bound is open. Bounds do not supply an implicit default.
+
+_Appears in:_
+- [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
+- [VirtualMachineClassResourceSpec](#virtualmachineclassresourcespec)
+- [VirtualMachineClassSpec](#virtualmachineclassspec)
+
+| Field | Description |
+| --- | --- |
+| `min` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Min is the inclusive lower bound. |
+| `max` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Max is the inclusive upper bound. |
+| `default` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Default is the value supplied by this class. |
+
 ### SATAControllerSpec
 
 
@@ -669,10 +753,33 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `port` _[IntOrString](#intorstring)_ | Port specifies a number or name of the port to access on the VM.
+| `port` _[IntOrString](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#intorstring-intstr-util)_ | Port specifies a number or name of the port to access on the VM.
 If the format of port is a number, it must be in the range 1 to 65535.
 If the format of name is a string, it must be an IANA_SVC_NAME. |
 | `host` _string_ | Host is an optional host name to connect to. Host defaults to the VM IP. |
+
+### TxContextThreadingMode
+
+_Underlying type:_ `string`
+
+TxContextThreadingMode specifies the transmit context threading mode for a
+VMXNet3 interface.
+This is a "weak enum": constants are well-known values; the field accepts any string for forward compatibility.
+
+_Appears in:_
+- [VirtualMachineNetworkInterfaceVMXNet3Spec](#virtualmachinenetworkinterfacevmxnet3spec)
+
+
+### UDPRSSMode
+
+_Underlying type:_ `boolean`
+
+UDPRSSMode controls whether UDP Receive Side Scaling is enabled on a VMXNet3
+interface.
+
+_Appears in:_
+- [VirtualMachineNetworkInterfaceVMXNet3Spec](#virtualmachinenetworkinterfacevmxnet3spec)
+
 
 ### VGPUDevice
 
@@ -712,6 +819,15 @@ requirements that should be met, but the VM can still be scheduled if
 the requirement cannot be satisfied. The scheduler will prefer to
 schedule VMs that satisfy the affinity expressions specified by this
 field, but it may choose to violate one or more of the expressions.
+
+When there are multiple elements, the lists of nodes corresponding to
+each term are intersected, i.e. all terms must be satisfied.
+
+Note: Any update to this field will replace the entire list rather than
+merging with the existing elements. |
+| `requiredDuringSchedulingRequiredDuringExecution` _[VMAffinityTerm](#vmaffinityterm) array_ | RequiredDuringSchedulingRequiredDuringExecution describes affinity
+requirements that must be met or the VM will not be scheduled and
+that must continue to be met.
 
 When there are multiple elements, the lists of nodes corresponding to
 each term are intersected, i.e. all terms must be satisfied.
@@ -775,6 +891,15 @@ this field, but it may choose to violate one or more of the expressions.
 Additionally, it also describes the anti-affinity requirements that
 should be met during run-time, but the VM can still be run if the
 requirements cannot be satisfied.
+
+When there are multiple elements, the lists of nodes corresponding to
+each term are intersected, i.e. all terms must be satisfied.
+
+Note: Any update to this field will replace the entire list rather than
+merging with the existing elements. |
+| `requiredDuringSchedulingRequiredDuringExecution` _[VMAffinityTerm](#vmaffinityterm) array_ | RequiredDuringSchedulingRequiredDuringExecution describes anti-affinity
+requirements that must be met or the VM will not be scheduled and
+that must continue to be met.
 
 When there are multiple elements, the lists of nodes corresponding to
 each term are intersected, i.e. all terms must be satisfied.
@@ -890,7 +1015,7 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `bootDiskCapacity` _[Quantity](#quantity)_ | BootDiskCapacity is the capacity of the VM's boot disk -- the first disk
+| `bootDiskCapacity` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | BootDiskCapacity is the capacity of the VM's boot disk -- the first disk
 from the VirtualMachineImage from which the VM was deployed.
 
 Please note it is not advised to change this value while the VM is
@@ -900,12 +1025,52 @@ the size of the VM's boot disk, even increasing it, could adversely
 affect the VM.
 
 Please note this field is ignored if the VM is deployed from an ISO with
-CD-ROM devices attached. |
+CD-ROM devices attached.
+
+Please note this field applies when the VM is deployed. After the boot
+disk has a PersistentVolumeClaim, changes to this field are ignored.
+Resize the PersistentVolumeClaim instead. |
 | `defaultVolumeProvisioningMode` _[VolumeProvisioningMode](#volumeprovisioningmode)_ | DefaultVolumeProvisioningMode specifies the default provisioning mode for
 persistent volumes managed by this VM. |
 | `changeBlockTracking` _boolean_ | ChangeBlockTracking is a flag that enables incremental backup support
 for this VM, a feature utilized by external backup systems such as
 VMware Data Recovery. |
+| `preferHtEnabled` _boolean_ | PreferHTEnabled hints to the ESXi scheduler to prefer placing vCPUs on
+hyperthreads of the same physical core, improving memory locality for
+latency-sensitive workloads.
+
+When omitted, vSphere decides the effective value. |
+| `hugePages1GEnabled` _boolean_ | HugePages1GEnabled enables 1 GB huge page backing for VM memory, reducing
+TLB pressure for memory-intensive workloads such as Telco VNFs.
+Cannot be changed while the VM is powered on.
+
+When omitted, vSphere decides the effective value. |
+| `timeTrackerLowLatencyEnabled` _boolean_ | TimeTrackerLowLatencyEnabled enables the low-latency time tracking mode,
+using a higher-resolution timer to reduce scheduling jitter for
+latency-sensitive workloads. Typically set alongside LatencySensitivity=High.
+
+When omitted, vSphere decides the effective value. |
+| `cpuAffinityExclusiveNoStatsEnabled` _boolean_ | CPUAffinityExclusiveNoStatsEnabled disables per-VM CPU accounting
+statistics, reducing scheduler overhead for latency-sensitive workloads.
+Typically set alongside LatencySensitivity=High.
+
+When omitted, vSphere decides the effective value. |
+| `vmxSwapEnabled` _boolean_ | VMXSwapEnabled controls whether the VMX process memory may be swapped to
+disk by the host. Set to false to disable VMX swapping, reducing latency
+jitter for memory-sensitive workloads.
+
+When omitted, vSphere decides the effective value. |
+| `pnumaNodeAffinity` _integer array_ | PNUMANodeAffinity pins this VM to the specified physical host NUMA nodes.
+vSphere scheduler places vCPUs and memory only on the listed physical
+NUMA node IDs. An empty slice removes any existing affinity constraint.
+
+This is distinct from per-NIC virtual NUMA node assignment
+(interfaces[].vnumaNodeID), which assigns a NIC to a vNUMA node. |
+| `extraConfig` _KeyValuePair array_ | ExtraConfig is a fallback for VM-level VMX properties not yet promoted to
+first-class fields above. Keys with reserved prefixes (vmservice., vmtools.,
+etc.) are denied by the admission webhook. Device-specific properties
+(ethernetX.*) must use spec.network.interfaces[].vmxnet3 for first-class
+VMXNet3 fields, or spec.network.interfaces[].advancedProperties for other keys. |
 
 ### VirtualMachineBootOptions
 
@@ -1272,11 +1437,60 @@ key/value pair.
 
 Please note this field and Properties are mutually exclusive. |
 
+### VirtualMachineCPUAdvancedSpec
+
+
+
+VirtualMachineCPUAdvancedSpec describes advanced CPU scheduling and topology
+configuration for a VirtualMachine.
+
+_Appears in:_
+- [VirtualMachineSpec](#virtualmachinespec)
+
+| Field | Description |
+| --- | --- |
+| `latencySensitivity` _[VirtualMachineLatencySensitivityLevel](#virtualmachinelatencysensitivitylevel)_ | LatencySensitivity sets the vSphere CPU scheduler latency sensitivity
+level. Maps to ConfigSpec.LatencySensitivity.Level and
+ConfigSpec.SimultaneousThreads (for HighWithHyperthreading).
+Requires full CPU and memory reservation (requests = size)
+when set to High or HighWithHyperthreading.
+When unset, the setting is cleared, reverting to the vSphere default.
+Can be reconfigured while the VM is powered on. |
+| `topology` _[VirtualMachineCPUTopologySpec](#virtualmachinecputopologyspec)_ | Topology describes CPU topology configuration (cores per socket,
+cores per NUMA node, vNUMA exposure on hot-add). All sub-fields are
+optional and used together to define the guest CPU layout. |
+| `hotAddEnabled` _boolean_ | HotAddEnabled allows vCPUs to be added to the VM while it is powered
+on (CPU hot-add). Maps to ConfigSpec.CpuHotAddEnabled.
+Requires hardware version vmx-11 or later.
+Requires power-off to apply. |
+| `iommuEnabled` _boolean_ | IOMMUEnabled enables Intel Virtualization Technology for Directed I/O
+(VT-d / IOMMU) for this VM. Required for SR-IOV and PCI passthrough
+workloads. Maps to ConfigSpec.Flags.VvtdEnabled.
+Minimum hardware version depends on CPU vendor:
+vmx-14 or later on Intel CPUs; vmx-18 or later on AMD CPUs.
+Requires power-off to apply. |
+| `nestedHardwareVirtualizationEnabled` _boolean_ | NestedHardwareVirtualizationEnabled exposes hardware-assisted
+virtualization to the guest OS, enabling the guest to run its own
+hypervisor or use hardware VMX instructions. Required for nested
+virtualization workloads.
+Maps to ConfigSpec.NestedHVEnabled.
+Requires hardware version vmx-9 or later.
+Requires power-off to apply. |
+| `performanceCountersEnabled` _boolean_ | PerformanceCountersEnabled enables virtualized CPU performance
+counters (vPMC), allowing profiling tools inside the guest OS to
+access hardware performance counter data.
+Maps to ConfigSpec.VPMCEnabled.
+Requires hardware version vmx-9 or later.
+Requires power-off to apply. |
+
 ### VirtualMachineCPUAllocationStatus
 
 
 
-
+VirtualMachineCPUAllocationStatus describes the observed CPU configuration of the VM.
+Despite "Allocation" in the type name (a historical reference to the resource reservation
+and limit fields), this struct covers the full observed CPU configuration as surfaced
+in the VM's status under status.hardware.cpu.
 
 _Appears in:_
 - [VirtualMachineHardwareStatus](#virtualmachinehardwarestatus)
@@ -1285,6 +1499,60 @@ _Appears in:_
 | --- | --- |
 | `total` _integer_ | Total describes the observed number of processors. |
 | `reservation` _integer_ | Reservation describes the observed CPU reservation in MHz. |
+| `limit` _integer_ | Limit describes the observed CPU limit in MHz. A nil value indicates
+no limit is set (unlimited). Maps to CpuAllocation.Limit. |
+| `coresPerSocket` _integer_ | CoresPerSocket describes the observed number of cores per virtual socket.
+Maps to VirtualHardware.numCoresPerSocket. |
+| `simultaneousThreads` _integer_ | SimultaneousThreads describes the observed number of SMT (simultaneous
+multithreading) threads per core. A value of 2 indicates hyperthreading
+is enabled. Maps to VirtualHardware.simultaneousThreads. |
+| `latencySensitivity` _string_ | LatencySensitivity describes the observed CPU scheduler latency
+sensitivity level as reported by vSphere (e.g. "low", "normal", "high").
+An empty string indicates the field is not available or not set.
+Maps to VirtualMachineConfigInfo.latencySensitivity.level. |
+| `hotAddEnabled` _boolean_ | HotAddEnabled describes whether CPU hot-add is observed as enabled.
+Maps to VirtualMachineConfigInfo.cpuHotAddEnabled. |
+| `iommuEnabled` _boolean_ | IOMMUEnabled describes whether Intel VT-d (IOMMU) is observed as enabled.
+Maps to VirtualMachineFlagInfo.vvtdEnabled. |
+| `nestedHardwareVirtualizationEnabled` _boolean_ | NestedHardwareVirtualizationEnabled describes whether nested hardware
+virtualization is observed as enabled.
+Maps to VirtualMachineConfigInfo.nestedHVEnabled. |
+| `performanceCountersEnabled` _boolean_ | PerformanceCountersEnabled describes whether virtual CPU performance
+counters are observed as enabled.
+Maps to VirtualMachineConfigInfo.vPMCEnabled. |
+| `vnuma` _[VirtualMachineVNUMATopologyStatus](#virtualmachinevnumatopologystatus)_ | VNUMA describes the observed vNUMA topology of the VM.
+Maps to VirtualMachineConfigInfo.numaInfo. |
+
+### VirtualMachineCPUTopologySpec
+
+
+
+VirtualMachineCPUTopologySpec describes the guest CPU topology.
+
+_Appears in:_
+- [VirtualMachineCPUAdvancedSpec](#virtualmachinecpuadvancedspec)
+
+| Field | Description |
+| --- | --- |
+| `coresPerSocket` _integer_ | CoresPerSocket controls the number of cores per virtual socket.
+When unset or 0, any explicit cores-per-socket configuration is cleared,
+reverting to the vSphere default (auto sizing). 0 is a sentinel for
+"auto" and is equivalent to leaving the field unset.
+Maps to ConfigSpec.NumCoresPerSocket.
+Requires power-off to apply. |
+| `vnumaNodeCount` _integer_ | VNUMANodeCount sets the number of virtual NUMA nodes. vSphere derives
+coresPerNumaNode as total vCPU count / VNUMANodeCount; the vCPU count
+should be evenly divisible by VNUMANodeCount for a balanced topology.
+The derived coresPerNumaNode must be a multiple or divisor of
+CoresPerSocket; the VM will fail to power on if this constraint is
+violated.
+When unset or 0, any manual vNUMA configuration is cleared, enabling
+automatic vNUMA sizing. 0 is a sentinel for "auto" and is equivalent to
+leaving the field unset.
+When set to a value > 0, must be set together with CoresPerSocket.
+Maps to ConfigSpec.VirtualNuma.CoresPerNumaNode.
+Requires hardware version vmx-20 or later.
+Requires power-off to apply. |
 
 ### VirtualMachineCdromSpec
 
@@ -1369,8 +1637,7 @@ Defaults to true if omitted. |
 
 
 
-VirtualMachineClassHardware describes a virtual hardware resource
-specification.
+VirtualMachineClassHardware describes hardware presets for a class.
 
 _Appears in:_
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
@@ -1378,10 +1645,8 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `cpus` _integer_ |  |
-| `memory` _[Quantity](#quantity)_ |  |
-| `devices` _[VirtualDevices](#virtualdevices)_ |  |
-| `instanceStorage` _[InstanceStorage](#instancestorage)_ |  |
+| `devices` _[VirtualDevices](#virtualdevices)_ | Devices describes the class's device configuration. |
+| `instanceStorage` _[InstanceStorage](#instancestorage)_ | InstanceStorage describes instance storage volumes. |
 
 ### VirtualMachineClassInstanceSpec
 
@@ -1410,10 +1675,10 @@ field to an empty value will be silently ignored. |
 attributes related to virtual hardware. The configuration specified in
 this field is used to customize the virtual hardware characteristics of
 any VirtualMachine associated with this VirtualMachineClass. |
-| `policies` _[VirtualMachineClassPolicies](#virtualmachineclasspolicies)_ | Policies describes the configuration of the VirtualMachineClass
-attributes related to virtual infrastructure policy. The configuration
-specified in this field is used to customize various policies related to
-infrastructure resource consumption. |
+| `cpu` _[ResourceQuantityRange](#resourcequantityrange)_ | CPU is the guest-visible vCPU count. |
+| `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the guest-visible memory, in bytes. vSphere requires a
+multiple of 4 MiB. |
+| `resources` _[VirtualMachineClassResources](#virtualmachineclassresources)_ | Resources describes reservations and limits. |
 | `description` _string_ | Description describes the configuration of the VirtualMachineClass which
 is not related to virtual hardware or infrastructure policy. This field
 is used to address remaining specs about this VirtualMachineClass. |
@@ -1422,11 +1687,13 @@ VirtualMachine.
 The contents of this field are the VirtualMachineConfigSpec data object
 (https://bit.ly/3HDtiRu) marshaled to JSON using the discriminator
 field "_typeName" to preserve type information. |
-| `reservedProfileID` _string_ | ReservedProfileID describes the reservation profile associated with
-the namespace-scoped VirtualMachineClass object. |
+| `reservedProfileName` _[EnumPolicy](#enumpolicy)_ | ReservedProfileName selects the reservation profile for the class.
+A default requires an explicit list of allowed profile names. |
 | `reservedSlots` _integer_ | ReservedSlots describes the number of slots reserved for VMs that use
 this VirtualMachineClass.
-This field is only valid in conjunction with reservedProfileID. |
+This field is only valid in conjunction with reservedProfileName.
+
+Deprecated: retained for compatibility with older namespace writers. |
 
 ### VirtualMachineClassInstanceStatus
 
@@ -1438,12 +1705,26 @@ _Appears in:_
 - [VirtualMachineClassInstance](#virtualmachineclassinstance)
 
 
-### VirtualMachineClassPolicies
+### VirtualMachineClassResourceSpec
 
 
 
-VirtualMachineClassPolicies describes the policy configuration to be used by
-a VirtualMachineClass.
+VirtualMachineClassResourceSpec describes CPU and memory value ranges for
+requests or limits.
+
+_Appears in:_
+- [VirtualMachineClassResources](#virtualmachineclassresources)
+
+| Field | Description |
+| --- | --- |
+| `cpu` _[ResourceQuantityRange](#resourcequantityrange)_ | CPU is measured in cores, where millicores are allowed. |
+| `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is measured in bytes. |
+
+### VirtualMachineClassResources
+
+
+
+VirtualMachineClassResources describes reservations and limits.
 
 _Appears in:_
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
@@ -1451,22 +1732,12 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `resources` _[VirtualMachineClassResources](#virtualmachineclassresources)_ |  |
-
-### VirtualMachineClassResources
-
-
-
-VirtualMachineClassResources describes the virtual hardware resource
-reservations and limits configuration to be used by a VirtualMachineClass.
-
-_Appears in:_
-- [VirtualMachineClassPolicies](#virtualmachineclasspolicies)
-
-| Field | Description |
-| --- | --- |
-| `requests` _[VirtualMachineResourceSpec](#virtualmachineresourcespec)_ |  |
-| `limits` _[VirtualMachineResourceSpec](#virtualmachineresourcespec)_ |  |
+| `requests` _[VirtualMachineClassResourceSpec](#virtualmachineclassresourcespec)_ | Requests describes CPU and memory reservations. A request default must
+be greater than 0; leave a request unset for no reservation from the
+class. A min of 0 lets a VM reserve anything from nothing up to max. |
+| `limits` _[VirtualMachineClassResourceSpec](#virtualmachineclassresourcespec)_ | Limits describes CPU and memory limits. A limit without a default is
+unlimited, and a limit without a max lets a VM choose any limit,
+including unlimited. |
 
 ### VirtualMachineClassSpec
 
@@ -1495,10 +1766,10 @@ field to an empty value will be silently ignored. |
 attributes related to virtual hardware. The configuration specified in
 this field is used to customize the virtual hardware characteristics of
 any VirtualMachine associated with this VirtualMachineClass. |
-| `policies` _[VirtualMachineClassPolicies](#virtualmachineclasspolicies)_ | Policies describes the configuration of the VirtualMachineClass
-attributes related to virtual infrastructure policy. The configuration
-specified in this field is used to customize various policies related to
-infrastructure resource consumption. |
+| `cpu` _[ResourceQuantityRange](#resourcequantityrange)_ | CPU is the guest-visible vCPU count. |
+| `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the guest-visible memory, in bytes. vSphere requires a
+multiple of 4 MiB. |
+| `resources` _[VirtualMachineClassResources](#virtualmachineclassresources)_ | Resources describes reservations and limits. |
 | `description` _string_ | Description describes the configuration of the VirtualMachineClass which
 is not related to virtual hardware or infrastructure policy. This field
 is used to address remaining specs about this VirtualMachineClass. |
@@ -1507,11 +1778,13 @@ VirtualMachine.
 The contents of this field are the VirtualMachineConfigSpec data object
 (https://bit.ly/3HDtiRu) marshaled to JSON using the discriminator
 field "_typeName" to preserve type information. |
-| `reservedProfileID` _string_ | ReservedProfileID describes the reservation profile associated with
-the namespace-scoped VirtualMachineClass object. |
+| `reservedProfileName` _[EnumPolicy](#enumpolicy)_ | ReservedProfileName selects the reservation profile for the class.
+A default requires an explicit list of allowed profile names. |
 | `reservedSlots` _integer_ | ReservedSlots describes the number of slots reserved for VMs that use
 this VirtualMachineClass.
-This field is only valid in conjunction with reservedProfileID. |
+This field is only valid in conjunction with reservedProfileName.
+
+Deprecated: retained for compatibility with older namespace writers. |
 
 ### VirtualMachineClassStatus
 
@@ -1664,8 +1937,30 @@ objects must be in the same namespace as this group. |
 | `powerOnDelay` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#duration-v1-meta)_ | PowerOnDelay is the amount of time to wait before powering on all the
 members of this boot order group.
 
-If omitted, the members will be powered on immediately when the group's
-power state changes to PoweredOn. |
+When powering on, boot order groups are processed in order (first group
+first). A boot order group is powered on only after all the members of
+the previous boot order group are powered on, and the delay is counted
+from that time. Delays are not cumulative across groups.
+
+The first boot order group is powered on first, without a delay, as
+there is no previous boot order group to wait for.
+
+If omitted, the members will be powered on as soon as the previous boot
+order group is powered on. |
+| `powerOffDelay` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#duration-v1-meta)_ | PowerOffDelay is the amount of time to wait before powering off all the
+members of this boot order group.
+
+When powering off, boot order groups are processed in reverse order
+(last group first). A boot order group is powered off only after all
+the members of the group before it in the power-off sequence (the group
+with the next higher index) are powered off, and the delay is counted
+from that time. Delays are not cumulative across groups.
+
+The last boot order group is powered off first, without a delay, as
+there is no earlier group in the power-off sequence to wait for.
+
+If omitted, the members will be powered off as soon as the group before
+it in the power-off sequence is powered off. |
 
 ### VirtualMachineGroupMemberStatus
 
@@ -1682,7 +1977,7 @@ _Appears in:_
 | `name` _string_ | Name is the name of this member. |
 | `kind` _string_ | Kind is the kind of this member, which can be either VirtualMachine or
 VirtualMachineGroup. |
-| `uid` _[UID](#uid)_ | UID is the K8s metadata UID of this current member object. |
+| `uid` _[UID](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#uid-types-pkg)_ | UID is the K8s metadata UID of this current member object. |
 | `placement` _[VirtualMachinePlacementStatus](#virtualmachineplacementstatus)_ | Placement describes the placement results for this member.
 
 Please note this field is only set for VirtualMachine members. |
@@ -1809,10 +2104,7 @@ _Appears in:_
 | `target` _string_ | Target is the name of the ContentLibrary to which the group is published. |
 | `completionTime` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#time-v1-meta)_ | CompletionTime represents when the request was completed. It is not
 guaranteed to be set in happens-before order across separate operations.
-It is represented in RFC3339 form and is in UTC.
-
-The value of this field should be equal to the value of the
-LastTransitionTime for the status condition Type=Complete. |
+It is represented in RFC3339 form and is in UTC. |
 | `startTime` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#time-v1-meta)_ | StartTime represents when the request was acknowledged by the
 controller. It is not guaranteed to be set in happens-before order
 across separate operations. It is represented in RFC3339 form and is
@@ -1844,12 +2136,17 @@ member, an owner reference to that group is added to this VM Group.
 When this field is deleted or changed, any existing owner reference to
 the previous group will be removed from this VM Group. |
 | `bootOrder` _[VirtualMachineGroupBootOrderGroup](#virtualmachinegroupbootordergroup) array_ | BootOrder describes the boot sequence for this group members. Each boot
-order contains a set of members that will be powered on simultaneously,
-with an optional delay before powering on. The orders are processed
-sequentially in the order they appear in this list, with delays being
-cumulative across orders.
+order contains a set of members that will be powered on simultaneously.
+The orders are processed sequentially in the order they appear in this
+list. Each boot order group is powered on only after the previous boot
+order group is powered on, with an optional PowerOnDelay counted from
+that time.
 
-When powering off, all members are stopped immediately without delays. |
+When powering off, the boot order groups are processed in reverse order
+(last group first). Each boot order group is powered off only after the
+group before it in the power-off sequence (the group with the next
+higher index) is powered off, with an optional PowerOffDelay counted
+from that time. |
 | `powerState` _[VirtualMachinePowerState](#virtualmachinepowerstate)_ | PowerState describes the desired power state of a VirtualMachineGroup.
 
 Please note this field may be omitted when creating a new VM group. This
@@ -2010,6 +2307,7 @@ The value of this field depends on the type of file:
 - Type=Disk, DiskType=Managed -- The ID value describes a First Class
                                  Disk (FCD). |
 | `type` _[VirtualMachineImageCacheFileType](#virtualmachineimagecachefiletype)_ | Type describes the type of file. |
+| `name` _string_ | Name describes the original name of the file. |
 | `diskType` _[VolumeType](#volumetype)_ | DiskType describes the type of disk.
 This field is only non-empty when Type=Disk. |
 
@@ -2137,8 +2435,8 @@ _Appears in:_
 | Field | Description |
 | --- | --- |
 | `name` _string_ | Name is the unique identifier for the virtual disk. |
-| `limit` _[Quantity](#quantity)_ | Limit is the total virtual disk capacity. |
-| `requested` _[Quantity](#quantity)_ | Requested is the minimum storage requirements for the virtual disk. |
+| `limit` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Limit is the total virtual disk capacity. |
+| `requested` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Requested is the minimum storage requirements for the virtual disk. |
 | `controllerType` _[VirtualControllerType](#virtualcontrollertype)_ | ControllerType describes the type of controller to which this disk is
 attached. |
 | `controllerBusNumber` _integer_ | ControllerBusNumber describes bus number of the controller to which this
@@ -2269,19 +2567,62 @@ corresponding Content Library item. |
 | `type` _string_ | Type describes the content library item type (OVF, ISO, or VM) of the
 image. |
 
+### VirtualMachineLatencySensitivityLevel
+
+_Underlying type:_ `string`
+
+VirtualMachineLatencySensitivityLevel defines the vSphere CPU scheduler
+latency sensitivity level for a VirtualMachine.
+
+_Appears in:_
+- [VirtualMachineCPUAdvancedSpec](#virtualmachinecpuadvancedspec)
+
+
+### VirtualMachineMemoryAdvancedSpec
+
+
+
+VirtualMachineMemoryAdvancedSpec describes advanced memory configuration
+for a VirtualMachine.
+
+_Appears in:_
+- [VirtualMachineSpec](#virtualmachinespec)
+
+| Field | Description |
+| --- | --- |
+| `hotAddEnabled` _boolean_ | HotAddEnabled allows memory to be added to the VM while it is powered
+on (memory hot-add). Maps to ConfigSpec.MemoryHotAddEnabled.
+Requires hardware version vmx-7 or later.
+Requires power-off to apply. |
+| `reservationLockedToMax` _boolean_ | ReservationLockedToMax pins the host memory reservation to the full
+guest-visible memory size. Required for SR-IOV workloads, which need
+full guest RAM pinned on the host.
+Maps to ConfigSpec.MemoryReservationLockedToMax.
+Can be reconfigured while the VM is powered on. |
+
 ### VirtualMachineMemoryAllocationStatus
 
 
 
-
+VirtualMachineMemoryAllocationStatus describes the observed memory configuration of the VM.
+Despite "Allocation" in the type name (a historical reference to the resource reservation
+and limit fields), this struct covers the full observed memory configuration as surfaced
+in the VM's status under status.hardware.memory.
 
 _Appears in:_
 - [VirtualMachineHardwareStatus](#virtualmachinehardwarestatus)
 
 | Field | Description |
 | --- | --- |
-| `total` _[Quantity](#quantity)_ | Total describes the observed amount of configured memory. |
-| `reservation` _[Quantity](#quantity)_ | Reservation describes the observed memory reservation. |
+| `total` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Total describes the observed amount of configured memory. |
+| `reservation` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Reservation describes the observed memory reservation. |
+| `limit` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Limit describes the observed memory limit. A nil value indicates no
+limit is set (unlimited). Maps to MemoryAllocation.Limit. |
+| `reservationLockedToMax` _boolean_ | ReservationLockedToMax describes whether the memory reservation is
+observed as locked to the VM's memory size.
+Maps to VirtualMachineConfigInfo.memoryReservationLockedToMax. |
+| `hotAddEnabled` _boolean_ | HotAddEnabled describes whether memory hot-add is observed as enabled.
+Maps to VirtualMachineConfigInfo.memoryHotAddEnabled. |
 
 ### VirtualMachineNetworkConfigDHCPOptionsStatus
 
@@ -2737,6 +3078,77 @@ providers: CloudInit.
 When using CloudInit and UseGlobalSearchDomainsAsDefault is either unset
 or true, if search domains is not provided, the global search domains
 will be used instead. |
+| `type` _[VirtualMachineNetworkInterfaceType](#virtualmachinenetworkinterfacetype)_ | Type is the NIC device model when set (VMXNet3, SRIOV, or legacy vSphere
+types: E1000, E1000e, VMXNet2, PCNet32). If omitted, VMXNet3 will be used
+for new network interfaces. When vmxnet3 tuning is present, Type must be
+VMXNet3. |
+| `vnumaNodeID` _integer_ | VNUMANodeID assigns this interface to a specific virtual NUMA node.
+The value must match a virtual NUMA node ID configured in the VM's
+CPU topology (spec.cpuAdvanced.topology.vnumaNodeCount). Co-locating a NIC with the
+vCPUs that process its traffic reduces cross-NUMA memory latency for
+latency-sensitive workloads.
+Requires EFI firmware (spec.hardware.firmware=EFI); Legacy BIOS does
+not support device assignment.
+Requires spec.minHardwareVersion >= 20.
+Cannot be changed while the VM is powered on. |
+| `unitNumber` _integer_ | UnitNumber is the slot on the virtual PCI bus for this network
+interface. Values 7-16 are valid: the virtual PCI bus is shared with
+other devices (video card, controllers, etc.) that occupy the lower
+slots, and non-SRIOV ethernet cards are allocated units 7-16.
+
+Once set, this value is this interface's identifier for its underlying
+vSphere hardware device -- not merely a slot a device happens to occupy.
+
+This field may be left unset, including when the VM is created. An
+interface created without a unit number receives one from vSphere when
+its device is created, and that value is recorded into this field once
+the VM has been reconciled. From that point on, an interface added to
+this VM without a unit number is assigned the next available one when
+the request is admitted.
+
+This value must be unique among all network interfaces attached to
+this VM. The admission webhook rejects requests where two interfaces
+share the same unit number or where the value is outside the valid
+range.
+
+Changing this field on an existing interface is a hardware replacement,
+not a relocation: the interface's current device (if no other interface
+claims it) is removed, and a new device is created at the
+newly-requested slot on the VM's next reconcile. The new device has a
+new identity -- a new key, and, for an automatically assigned MAC
+address, a new MAC address (and therefore possibly a new DHCP-assigned
+IP) -- and the change does not take effect while the VM stays powered
+on.
+
+Note that once this field is set, other changes to the interface --
+such as re-pointing it at a different network -- are likewise applied
+by replacing the device at this unit number rather than by modifying
+it in place, and so carry the same new-key/new-MAC caveat. |
+| `vmxnet3` _[VirtualMachineNetworkInterfaceVMXNet3Spec](#virtualmachinenetworkinterfacevmxnet3spec)_ | VMXNet3 contains configuration options specific to VMXNet3 interfaces.
+API validation requires Type to be VMXNet3 when this field is set. |
+| `advancedProperties` _KeyValuePair array_ | AdvancedProperties is a fallback for device-specific VMX properties not
+yet exposed as first-class fields. Each key is the bare property name
+without the ethernetX. prefix; the device index is injected at runtime
+based on the vSphere device key.
+
+The admission webhook rejects keys that duplicate a first-class field
+above (e.g. "ctxPerDev" is rejected because VMXNet3.CtxPerDev exists). |
+| `ipamModes` _[IPFamily](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#ipfamily-v1-core) array_ | IPAMModes requests which IP address families (IPv4 and/or IPv6) the network
+provider allocates for this interface. Allowed values are IPv4 and IPv6.
+Each family appears at most once; duplicate values are rejected by the API
+server; order does not change meaning—[IPv4, IPv6] and [IPv6, IPv4] are the
+same dual-stack request.
+
+When unset, the provider's default applies for which families are allocated.
+When set, the controller forwards the requested families to the provider for this interface.
+
+IPAMModes is immutable for this network interface once the interface is
+created, including the transition from unset to set or set to unset.
+There is no supported way to convert an interface between single-stack
+and dual-stack, or between IPv4-only and IPv6-only, after creation.
+Removing this interface entry and adding a new one with the same name
+but different IPAMModes is not a supported way to work around this
+restriction; it deletes and recreates the underlying network interface. |
 
 ### VirtualMachineNetworkInterfaceStatus
 
@@ -2758,8 +3170,118 @@ Please note this name is not necessarily related to the name of the
 device as it is surfaced inside of the guest. |
 | `deviceKey` _integer_ | DeviceKey describes the unique hardware device key of this network
 interface. |
+| `unitNumber` _integer_ | UnitNumber describes the observed PCI unit number of this network
+interface's virtual device, as reported by vSphere. This is an
+informational counterpart to the interface's unitNumber field in the
+VM's desired network interface list, and reflects the slot actually
+observed in vSphere even when it differs from the spec value.
+
+Please note this field only appears for interfaces reported by VMware
+Tools in guest info; a VM without Tools running has no interface status
+entries at all. |
 | `ip` _[VirtualMachineNetworkInterfaceIPStatus](#virtualmachinenetworkinterfaceipstatus)_ | IP describes the observed state of the interface's IP configuration. |
 | `dns` _[VirtualMachineNetworkDNSStatus](#virtualmachinenetworkdnsstatus)_ | DNS describes the observed state of the interface's DNS configuration. |
+| `vnumaNodeID` _integer_ | VNUMANodeID reflects the observed virtual NUMA node assignment for this
+interface. Unset if the interface has no NUMA node affinity configured. |
+| `vmxnet3` _[VirtualMachineNetworkInterfaceVMXNet3Status](#virtualmachinenetworkinterfacevmxnet3status)_ | VMXNet3 reflects the observed VMXNet3-specific device properties for
+this interface. Unset if the interface is not a VMXNet3 adapter. |
+
+### VirtualMachineNetworkInterfaceType
+
+_Underlying type:_ `string`
+
+VirtualMachineNetworkInterfaceType specifies the NIC device type.
+
+_Appears in:_
+- [VirtualMachineNetworkInterfaceSpec](#virtualmachinenetworkinterfacespec)
+
+
+### VirtualMachineNetworkInterfaceVMXNet3Spec
+
+
+
+VirtualMachineNetworkInterfaceVMXNet3Spec contains tuning options specific to
+VMXNet3 network interfaces. Fields with 'vmx' annotation map to ethernetX.* VMX keys, where X
+is the device index derived from the vSphere device key at runtime.
+
+These fields are only valid when the interface Type is VMXNet3. The CRD
+admission webhook rejects this struct when Type is set to an incompatible
+value.
+
+_Appears in:_
+- [VirtualMachineNetworkInterfaceSpec](#virtualmachinenetworkinterfacespec)
+
+| Field | Description |
+| --- | --- |
+| `uptv2Enabled` _boolean_ | UPTv2Enabled enables UPT v2 (Uniform Passthrough v2) for this interface.
+UPT allows the guest to drive the physical NIC virtual function directly
+via SR-IOV while preserving vMotion support by dynamically switching
+between passthrough and emulation mode. UPTv1 is deprecated.
+
+Requires: spec.minHardwareVersion >= 20, SmartNIC with UPT support,
+full VM memory reservation, and VMXNet3 v7 guest driver. |
+| `ctxPerDev` _[TxContextThreadingMode](#txcontextthreadingmode)_ | CtxPerDev sets the TX context threading mode for this interface.
+PerVM (default) gives one TX thread for the whole VM.
+PerDevice gives one TX thread per vNIC.
+PerQueue gives 2-8 TX threads per vNIC queue (scheduler-determined);
+recommended for 100G workloads combined with pnicFeatures including ReceiveSideScaling.
+Visible in esxtop as NetWorld-Dev-<name>-Tx threads.
+Accepts known enum values (PerDevice, PerVM, PerQueue) or single digit integers (1-9)
+for direct VMX values. |
+| `rssOffloadEnabled` _boolean_ | RSSOffloadEnabled enables RSS (Receive Side Scaling) offload, allowing
+the physical NIC to distribute incoming packets across multiple receive
+queues using a hardware-computed hash. Reduces hypervisor CPU overhead
+and improves multi-core utilization for high-throughput workloads.
+Requires pNIC RSS support.
+
+When omitted, vSphere decides the effective value. |
+| `udpRssEnabled` _[UDPRSSMode](#udprssmode)_ | UDPRSSEnabled extends RSS to UDP traffic. By default RSS only distributes
+TCP flows. Enabling this also distributes UDP flows, improving throughput
+for UDP-heavy workloads such as GTP-U tunnels, QUIC, or media streaming.
+
+When omitted, vSphere decides the effective value. |
+| `pnicFeatures` _[PNICQueueFeature](#pnicqueuefeature) array_ | PNICFeatures lists physical NIC queue offload features to enable. The
+primary use is including ReceiveSideScaling, which allows the vNIC to leverage physical
+NIC RSS hardware queues. Typically set to ["ReceiveSideScaling"] alongside
+ctxPerDev=PerQueue for maximum 100G throughput. Omitted or empty means no
+extra pNIC queue features beyond defaults.
+Accepts known enum values (LargeReceiveOffload, ReceiveSideScaling) or integer strings
+representing powers of 2 (1,2,4,8,...) for direct VMX bitmask values. |
+| `coalescingScheme` _[CoalescingScheme](#coalescingscheme)_ | CoalescingScheme sets the interrupt coalescing scheme for this interface.
+Use CoalescingSchemeDisabled for latency-sensitive (LS=High) non-DPDK
+workloads to minimise interrupt latency.
+Accepts known enum values (Disabled, Adapt, Static, RateBasedCoalescing) or any
+string with length < 128 for forward compatibility. |
+| `coalescingParams` _string_ | CoalescingParams sets the coalescing parameter when coalescingScheme is
+RateBasedCoalescing or Static. The format depends on the scheme:
+  - RateBasedCoalescing: integer string for interrupts/sec (e.g. "4000")
+  - Static: integer string for packet queue limit (e.g. "64")
+Ignored when coalescingScheme is Disabled or Adapt.
+Must be length < 128 and valid 32-bit unsigned integer for RateBasedCoalescing. |
+
+### VirtualMachineNetworkInterfaceVMXNet3Status
+
+
+
+VirtualMachineNetworkInterfaceVMXNet3Status describes observed VMXNet3 device
+properties for a network interface.
+
+_Appears in:_
+- [VirtualMachineNetworkInterfaceStatus](#virtualmachinenetworkinterfacestatus)
+
+| Field | Description |
+| --- | --- |
+| `uptv2Enabled` _boolean_ | UPTv2Enabled reflects the observed UPTv2 enablement config on this interface. |
+| `uptv2Active` _boolean_ | UPTv2Active indicates whether UPTv2 (Uniform Pass-through v2) is active at
+runtime. True means the NIC is operating in pass-through mode. False means
+the NIC has network connectivity but UPTv2 is inactive (see UPTv2InactiveReasonVM
+and UPTv2InactiveReasonOther for the reason). Unset if the NIC is not VMXNet3
+or UPTv2Enabled is not true. Read from
+VirtualMachineDeviceRuntimeInfoVirtualEthernetCardRuntimeState. |
+| `uptv2InactiveReasonVm` _string array_ | UPTv2InactiveReasonVM lists reasons why UPTv2 is inactive that are related
+to virtual machine state or configuration. Populated when UPTv2Active is false. |
+| `uptv2InactiveReasonOther` _string array_ | UPTv2InactiveReasonOther lists reasons why UPTv2 is inactive that are not
+related to virtual machine state or configuration. Populated when UPTv2Active is false. |
 
 ### VirtualMachineNetworkRouteSpec
 
@@ -2871,6 +3393,15 @@ a default interface with the name eth0 will be created.
 
 The maximum number of network interface allowed is 10 because a vSphere
 virtual machine may not have more than 10 virtual ethernet card devices. |
+| `vlans` _[VirtualMachineNetworkVLANSpec](#virtualmachinenetworkvlanspec) array_ | VLANs is a list of VLAN interfaces to be configured on top of the
+physical network interfaces.
+
+VLAN interfaces are virtual network interfaces that tag traffic with a
+VLAN ID. Each VLAN must reference a parent interface from the Interfaces
+list via the Link field.
+
+Please note this feature is available only with the following bootstrap
+providers: CloudInit. |
 
 ### VirtualMachineNetworkStatus
 
@@ -2921,6 +3452,22 @@ calculated.
 If the bootstrap provider is anything else then this field is set to the
 value of the infrastructure VM's "guest.ipAddress" field. Please see
 https://bit.ly/3Au0jM4 for more information. |
+
+### VirtualMachineNetworkVLANSpec
+
+
+
+VirtualMachineNetworkVLANSpec describes a VLAN sub-interface configuration.
+
+_Appears in:_
+- [VirtualMachineNetworkSpec](#virtualmachinenetworkspec)
+
+| Field | Description |
+| --- | --- |
+| `name` _string_ | Name is the name of this VLAN interface. |
+| `id` _integer_ | ID is the VLAN ID, a number between 0 and 4094. |
+| `link` _string_ | Link is the name of the parent interface on which this VLAN is created.
+This must reference an interface name from the Interfaces list. |
 
 ### VirtualMachinePlacementStatus
 
@@ -3084,10 +3631,7 @@ ex. a VirtualMachine resource. |
 ex. item information and a ContentLibrary resource. |
 | `completionTime` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#time-v1-meta)_ | CompletionTime represents time when the request was completed. It is not
 guaranteed to be set in happens-before order across separate operations.
-It is represented in RFC3339 form and is in UTC.
-
-The value of this field should be equal to the value of the
-LastTransitionTime for the status condition Type=Complete. |
+It is represented in RFC3339 form and is in UTC. |
 | `startTime` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#time-v1-meta)_ | StartTime represents time when the request was acknowledged by the
 controller. It is not guaranteed to be set in happens-before order
 across separate operations. It is represented in RFC3339 form and is
@@ -3279,6 +3823,52 @@ VirtualMachineReplicaSet. |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#condition-v1-meta) array_ | Conditions represents the latest available observations of a
 VirtualMachineReplicaSet's current state. |
 
+### VirtualMachineReservedProfileSpec
+
+
+
+
+
+_Appears in:_
+- [VirtualMachineReservedProfile](#virtualmachinereservedprofile)
+
+| Field | Description |
+| --- | --- |
+| `name` _string_ | Name is the name of the reserved profile ID. |
+
+### VirtualMachineReservedProfileStatus
+
+
+
+VirtualMachineReservedProfileStatus defines the observed state of
+VirtualMachineReservedProfile.
+
+_Appears in:_
+- [VirtualMachineReservedProfile](#virtualmachinereservedprofile)
+
+| Field | Description |
+| --- | --- |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#condition-v1-meta) array_ | Conditions describes the observed conditions of the
+VirtualMachineReservedProfile. |
+| `zones` _[VirtualMachineReservedProfileZoneStatus](#virtualmachinereservedprofilezonestatus) array_ | Zones describes the observed status of the class in one or more zones. |
+
+### VirtualMachineReservedProfileZoneStatus
+
+
+
+
+
+_Appears in:_
+- [VirtualMachineReservedProfileStatus](#virtualmachinereservedprofilestatus)
+
+| Field | Description |
+| --- | --- |
+| `name` _string_ | Name is the name of the zone. |
+| `reservedSlots` _integer_ | ReservedSlots describes the number of slots reserved for VMs that use
+this reserved profile. |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#condition-v1-meta) array_ | Conditions describes the observed conditions of the
+VirtualMachineReservedProfile in the zone. |
+
 ### VirtualMachineReservedSpec
 
 
@@ -3294,20 +3884,91 @@ _Appears in:_
 | --- | --- |
 | `resourcePolicyName` _string_ |  |
 
+### VirtualMachineResourceQuantity
+
+
+
+VirtualMachineResourceQuantity holds a pair of CPU and memory resource
+quantities. It is used for spec.resources.size, spec.resources.requests,
+and spec.resources.limits.
+
+_Appears in:_
+- [VirtualMachineResourcesSpec](#virtualmachineresourcesspec)
+
+| Field | Description |
+| --- | --- |
+| `cpu` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | CPU is a CPU resource quantity.
+
+For spec.resources.size, the value represents the guest-visible vCPU
+count and must be a whole number (e.g. "4"). Maps to
+ConfigSpec.NumCPUs.
+
+For spec.resources.requests and spec.resources.limits, the value
+represents a host-level CPU allocation in MHz (e.g. "2000" for
+2 GHz). Maps to CpuAllocation.Reservation and CpuAllocation.Limit
+respectively.
+
+For spec.resources.size, an increase can be applied while the VM is
+powered on when cpuAdvanced.hotAddEnabled is already enabled on the
+live VM; a decrease always requires power-off. |
+| `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Memory is a memory resource quantity in bytes (e.g. "8Gi").
+
+For spec.resources.size, maps to ConfigSpec.MemoryMB (guest-visible).
+For spec.resources.requests and spec.resources.limits, maps to
+MemoryAllocation.Reservation and MemoryAllocation.Limit respectively.
+
+For spec.resources.size, an increase can be applied while the VM is
+powered on when memoryAdvanced.hotAddEnabled is already enabled on the
+live VM; a decrease always requires power-off. Note that enabling
+memoryAdvanced.hotAddEnabled at the vSphere level is a necessary but
+not sufficient condition: the guest OS and its drivers must also
+support memory hot-add for the guest to recognize the additional
+memory. Not all guest operating systems support this capability. |
+
 ### VirtualMachineResourceSpec
 
 
 
-VirtualMachineResourceSpec describes a virtual hardware policy specification.
+VirtualMachineResourceSpec describes scalar resource-pool allocations.
 
 _Appears in:_
 - [ResourcePoolSpec](#resourcepoolspec)
-- [VirtualMachineClassResources](#virtualmachineclassresources)
 
 | Field | Description |
 | --- | --- |
-| `cpu` _[Quantity](#quantity)_ |  |
-| `memory` _[Quantity](#quantity)_ |  |
+| `cpu` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | CPU is the CPU allocation. |
+| `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Memory is the memory allocation. |
+
+### VirtualMachineResourcesSpec
+
+
+
+VirtualMachineResourcesSpec describes the desired compute resource
+allocation for a VirtualMachine. All sub-fields are optional; a nil
+sub-field defers to the VirtualMachineClass value via field-level merge.
+
+_Appears in:_
+- [VirtualMachineSpec](#virtualmachinespec)
+
+| Field | Description |
+| --- | --- |
+| `size` _[VirtualMachineResourceQuantity](#virtualmachineresourcequantity)_ | Size is the guest-visible compute allocation.
+size.cpu is the vCPU count; size.memory is the guest RAM.
+Maps to ConfigSpec.NumCPUs and ConfigSpec.MemoryMB.
+When set, overrides the corresponding VMClass hardware values. |
+| `requests` _[VirtualMachineResourceQuantity](#virtualmachineresourcequantity)_ | Requests is the host-level resource reservation (host guarantee).
+requests.cpu is in MHz (e.g. "2000"); requests.memory is in bytes
+(e.g. "8Gi").
+Maps to CpuAllocation.Reservation and MemoryAllocation.Reservation.
+Can be reconfigured while the VM is powered on. |
+| `limits` _[VirtualMachineResourceQuantity](#virtualmachineresourcequantity)_ | Limits is the host-level resource allocation ceiling.
+limits.cpu is in MHz (e.g. "2000"); limits.memory is in bytes
+(e.g. "8Gi").
+Each must be either greater than 0, or -1 to explicitly request no
+ceiling; a nil value also means unlimited, deferring to the VM Class
+or vSphere default. No other negative value is valid.
+Maps to CpuAllocation.Limit and MemoryAllocation.Limit.
+Can be reconfigured while the VM is powered on. |
 
 ### VirtualMachineServicePort
 
@@ -3356,6 +4017,7 @@ Only applies to VirtualMachineService Type: LoadBalancer
 This feature depends on whether the underlying load balancer provider
 supports specifying the loadBalancerIP when a load balancer is created.
 This field will be ignored if the provider does not support the feature.
+
 Deprecated: This field was under-specified and its meaning varies across implementations.
 Using it is non-portable and it may not support dual-stack.
 Users are encouraged to use implementation-specific annotations when available. |
@@ -3377,6 +4039,29 @@ More info: https://kubernetes.io/docs/concepts/services-networking/service/#virt
 return as a CNAME record for this service. No proxying will be involved.
 Must be a valid RFC-1123 hostname (https://tools.ietf.org/html/rfc1123)
 and requires Type to be ExternalName. |
+| `ipFamilies` _[IPFamily](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#ipfamily-v1-core) array_ | IPFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
+VirtualMachineService. Together with ipFamilyPolicy, it guides how the controller
+configures the Kubernetes Service. Cluster-level constraints (for example requesting IPv6
+when no IPv6 Service range exists) usually surface as errors reconciling the child Service,
+not as rejection of the VirtualMachineService object at create time.
+This field is conditionally mutable: it allows
+for adding or removing a secondary IP family, but it does not allow
+changing the primary IP family of the VirtualMachineService. Valid values are "IPv4"
+and "IPv6". This field applies to types ClusterIP (including headless) and LoadBalancer.
+This field will be wiped when updating a VirtualMachineService to type ExternalName.
+
+This field may hold a maximum of two entries (dual-stack families, in
+either order).  These families must correspond to the values of the
+clusterIPs field, if specified. Both clusterIPs and ipFamilies are
+governed by the ipFamilyPolicy field. |
+| `ipFamilyPolicy` _[IPFamilyPolicy](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#ipfamilypolicy-v1-core)_ | IPFamilyPolicy represents the dual-stack-ness requested or required by
+this VirtualMachineService. If there is no value provided, then this field will be set
+to SingleStack. VirtualMachineServices can be "SingleStack" (a single IP family),
+"PreferDualStack" (two IP families on dual-stack configured clusters or
+a single IP family on single-stack clusters), or "RequireDualStack"
+(two IP families on dual-stack configured clusters, otherwise fail). The
+ipFamilies and clusterIPs fields depend on the value of this field. This
+field will be wiped when updating a VirtualMachineService to type ExternalName. |
 
 ### VirtualMachineServiceStatus
 
@@ -3392,6 +4077,7 @@ _Appears in:_
 | --- | --- |
 | `loadBalancer` _[LoadBalancerStatus](#loadbalancerstatus)_ | LoadBalancer contains the current status of the load balancer,
 if one is present. |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#condition-v1-meta) array_ | Conditions describes the observed conditions of the VirtualMachineService. |
 
 ### VirtualMachineServiceType
 
@@ -3433,6 +4119,23 @@ _Appears in:_
 | --- | --- |
 | `resourcePools` _[ResourcePoolStatus](#resourcepoolstatus) array_ |  |
 | `clustermodules` _[VSphereClusterModuleStatus](#vsphereclustermodulestatus) array_ |  |
+
+### VirtualMachineSnapshotDiskStatus
+
+
+
+VirtualMachineSnapshotDiskStatus defines the status of a specific disk
+captured in the VirtualMachineSnapshot.
+
+_Appears in:_
+- [VirtualMachineSnapshotStatus](#virtualmachinesnapshotstatus)
+
+| Field | Description |
+| --- | --- |
+| `id` _string_ | ID is the unique identifier of the disk in the snapshot. |
+| `changedBlockTrackingID` _string_ | ChangedBlockTrackingID represents the Change Block Tracking (CBT) change ID
+for the disk at the time the snapshot was taken. This value may be empty
+if CBT is not enabled or not applicable. |
 
 ### VirtualMachineSnapshotReference
 
@@ -3518,6 +4221,7 @@ the parent. |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#condition-v1-meta) array_ | Conditions describes the observed conditions of the VirtualMachine. |
 | `storage` _[VirtualMachineSnapshotStorageStatus](#virtualmachinesnapshotstoragestatus)_ | Storage describes the observed amount of storage used by a
 VirtualMachineSnapshot, including the space for FCDs. |
+| `disks` _[VirtualMachineSnapshotDiskStatus](#virtualmachinesnapshotdiskstatus) array_ | Disks represents the list of disks included in the snapshot. |
 
 ### VirtualMachineSnapshotStorageStatus
 
@@ -3531,7 +4235,7 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `used` _[Quantity](#quantity)_ | Used describes the observed amount of storage used by a
+| `used` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Used describes the observed amount of storage used by a
 VirtualMachineSnapshot, except the space for FCDs. |
 | `requested` _[VirtualMachineSnapshotStorageStatusRequested](#virtualmachinesnapshotstoragestatusrequested) array_ | Requested describes the observed amount of storage requested by a
 VirtualMachineSnapshot. It's a list of requested storage for each
@@ -3552,7 +4256,7 @@ _Appears in:_
 | Field | Description |
 | --- | --- |
 | `storageClass` _string_ | StorageClass is the name of the storage class. |
-| `total` _[Quantity](#quantity)_ | Total describes the total storage space requested by a
+| `total` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Total describes the total storage space requested by a
 VirtualMachineSnapshot for the storage class. |
 
 ### VirtualMachineSpec
@@ -3873,7 +4577,14 @@ the ComputePolicy object from the vsphere.policy.vmware.com API group
 has a field named spec.type. Only ComputePolicy objects with
 type=Optional may be applied explicitly to a VM.
 
-Valid policy types are: ComputePolicy. |
+Valid policy types are: ComputePolicy, AutomaticVMEvictionPolicy,
+BestEffortRestartPolicy, ControlledRebalancingPolicy. |
+| `resources` _[VirtualMachineResourcesSpec](#virtualmachineresourcesspec)_ | Resources describes the desired compute resource allocation for this VM.
+When set, these values override the corresponding fields from the
+VirtualMachineClass via field-level merge. |
+| `cpuAdvanced` _[VirtualMachineCPUAdvancedSpec](#virtualmachinecpuadvancedspec)_ | CPUAdvanced describes advanced CPU scheduling and topology configuration
+for this VM. |
+| `memoryAdvanced` _[VirtualMachineMemoryAdvancedSpec](#virtualmachinememoryadvancedspec)_ | MemoryAdvanced describes advanced memory configuration for this VM. |
 
 ### VirtualMachineStatus
 
@@ -3950,6 +4661,10 @@ machine. |
 | `guest` _[VirtualMachineGuestStatus](#virtualmachinegueststatus)_ | Guest describes the observed state of the VM's guest. |
 | `hardware` _[VirtualMachineHardwareStatus](#virtualmachinehardwarestatus)_ | Hardware describes the observed state of the VM's hardware. |
 | `policies` _[PolicyStatus](#policystatus) array_ | Policies describes the observed policies applied to this VM. |
+| `extraConfig` _KeyValuePair array_ | ExtraConfig reflects the effective VMX extraConfig applied to the VM,
+merged from all sources: VM Image, VM Class, spec.network.interfaces[]
+advanced properties, and spec.advanced.extraConfig.
+This denotes the current configuration of the VM. |
 
 ### VirtualMachineStorageStatus
 
@@ -3963,7 +4678,7 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `total` _[Quantity](#quantity)_ | Total describes the total storage space used by a VirtualMachine that
+| `total` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Total describes the total storage space used by a VirtualMachine that
 counts against the Namespace's storage quota.
 This value is a sum of requested.disks + used.other. |
 | `requested` _[VirtualMachineStorageStatusRequested](#virtualmachinestoragestatusrequested)_ | Requested describes the observed amount of storage requested by a
@@ -3981,7 +4696,7 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `disks` _[Quantity](#quantity)_ | Disks describes the total storage space requested by a VirtualMachine's
+| `disks` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Disks describes the total storage space requested by a VirtualMachine's
 disks. |
 
 ### VirtualMachineStorageStatusUsed
@@ -3995,11 +4710,11 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `disks` _[Quantity](#quantity)_ | Disks describes the total storage space used by a VirtualMachine's
+| `disks` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Disks describes the total storage space used by a VirtualMachine's
 disks. |
 | `snapshots` _[VirtualMachineStorageStatusUsedSnapshotDetails](#virtualmachinestoragestatususedsnapshotdetails)_ | Snapshots describes the total storage space used by a VirtualMachine's
 snapshots. |
-| `other` _[Quantity](#quantity)_ | Other describes the total storage space used by the VirtualMachine's
+| `other` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Other describes the total storage space used by the VirtualMachine's
 non disk files, ex. the configuration file, swap space, logs, etc. |
 
 ### VirtualMachineStorageStatusUsedSnapshotDetails
@@ -4013,10 +4728,10 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `vm` _[Quantity](#quantity)_ | VM describes the total storage space used by the VirtualMachine's
+| `vm` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | VM describes the total storage space used by the VirtualMachine's
 VirtualMachineSnapshot, including the space for snapshot's metadata,
 memory file, delta disks, etc. |
-| `volume` _[Quantity](#quantity)_ | Volume describes the total storage space used by the VirtualMachine's
+| `volume` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Volume describes the total storage space used by the VirtualMachine's
 VolumeSnapshot, including the space for first class disk(FCD)'s
 delta disks. |
 
@@ -4055,6 +4770,27 @@ _Underlying type:_ `string`
 _Appears in:_
 - [VirtualMachineHardwareVGPUStatus](#virtualmachinehardwarevgpustatus)
 
+
+### VirtualMachineVNUMATopologyStatus
+
+
+
+VirtualMachineVNUMATopologyStatus describes the observed virtual NUMA topology
+of the VM as reported by vSphere. vNUMA topology is a VM-level concept that
+spans both CPU and memory; it is surfaced here as part of the CPU status because
+NUMA nodes are primarily defined by their CPU core assignments.
+
+_Appears in:_
+- [VirtualMachineCPUAllocationStatus](#virtualmachinecpuallocationstatus)
+
+| Field | Description |
+| --- | --- |
+| `coresPerNumaNode` _integer_ | CoresPerNumaNode describes the observed number of cores per vNUMA node.
+When zero, vNUMA node sizing is determined automatically by vSphere.
+Maps to VirtualMachineVirtualNumaInfo.coresPerNumaNode. |
+| `autoCoresPerNumaNode` _boolean_ | AutoCoresPerNumaNode describes whether the number of cores per vNUMA
+node is determined automatically by vSphere.
+Maps to VirtualMachineVirtualNumaInfo.autoCoresPerNumaNode. |
 
 ### VirtualMachineVolume
 
@@ -4229,13 +4965,16 @@ number. |
 | `type` _[VolumeType](#volumetype)_ | Type is the type of the attached volume. |
 | `diskMode` _[VolumeDiskMode](#volumediskmode)_ | DiskMode describes the volume's observed disk mode. |
 | `sharingMode` _[VolumeSharingMode](#volumesharingmode)_ | SharingMode describes the volume's observed sharing mode. |
+| `provisioningMode` _[VolumeProvisioningMode](#volumeprovisioningmode)_ | ProvisioningMode describes the volume's observed provisioning mode.
+This indicates whether the disk is thin-provisioned, thick-provisioned,
+or thick-provisioned with eager zeroing. |
 | `crypto` _[VirtualMachineVolumeCryptoStatus](#virtualmachinevolumecryptostatus)_ | Crypto describes the volume's encryption status. |
-| `limit` _[Quantity](#quantity)_ | Limit describes the maximum, requested capacity of the volume. |
-| `requested` _[Quantity](#quantity)_ | Requested describes the minimum, requested capacity of the volume.
+| `limit` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Limit describes the maximum, requested capacity of the volume. |
+| `requested` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Requested describes the minimum, requested capacity of the volume.
 
 Please note, this value is used when calculating a VM's impact to a
 namespace's storage quota. |
-| `used` _[Quantity](#quantity)_ | Used describes the observed, non-shared size of the volume on disk.
+| `used` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Used describes the observed, non-shared size of the volume on disk.
 
 For example, if this is a linked-clone's boot volume, this value
 represents the space consumed by the linked clone, not the parent.
@@ -4335,6 +5074,7 @@ desired or observed provisioning mode for a virtual machine disk.
 
 _Appears in:_
 - [VirtualMachineAdvancedSpec](#virtualmachineadvancedspec)
+- [VirtualMachineVolumeStatus](#virtualmachinevolumestatus)
 
 
 ### VolumeSharingMode

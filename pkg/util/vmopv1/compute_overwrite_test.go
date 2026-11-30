@@ -13,6 +13,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
+	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 )
@@ -1695,7 +1696,7 @@ func resourceMHz(mhz int64) *resource.Quantity {
 	return q
 }
 
-var _ = Describe("New CPU capability flags", Label("api"), func() {
+var _ = Describe("New CPU capability flags", Label(testlabels.API), func() {
 	It("preserves legacy configured flags on an already-upgraded VM when new spec fields are omitted", func() {
 		vm := vmopv1.VirtualMachine{}
 		vm.Annotations = map[string]string{pkgconst.UpgradedToFeatureVersionAnnotationKey: vmopv1util.FeatureVersionTelcoVMServiceAPI.String()}

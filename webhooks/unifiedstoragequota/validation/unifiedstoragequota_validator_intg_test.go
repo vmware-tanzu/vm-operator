@@ -30,9 +30,12 @@ import (
 )
 
 const (
-	url           = "https://127.0.0.1:%d/getrequestedcapacityforvirtualmachine"
-	vmSnapshotURL = "https://127.0.0.1:%d/getrequestedcapacityforvirtualmachinesnapshot"
-	contentType   = "application/json"
+	url = "https://127.0.0.1:%d/getrequestedcapacityforvirtualmachine"
+	// vmVACChangeURL is written out on purpose: SPQ builds this route, so the
+	// string is part of the contract with it and must not change by accident.
+	vmVACChangeURL = "https://127.0.0.1:%d/getrequestedcapacityforvirtualmachinevacchange"
+	vmSnapshotURL  = "https://127.0.0.1:%d/getrequestedcapacityforvirtualmachinesnapshot"
+	contentType    = "application/json"
 )
 
 func intgTests() {
@@ -56,6 +59,16 @@ func intgTests() {
 			testlabels.Webhook,
 		),
 		intgTestsValidateUpdate,
+	)
+	Describe(
+		"UpdateVMVACChange",
+		Label(
+			testlabels.Update,
+			testlabels.EnvTest,
+			testlabels.Validation,
+			testlabels.Webhook,
+		),
+		intgTestsValidateUpdateVACChange,
 	)
 
 	Describe(
@@ -398,6 +411,29 @@ func intgTestsValidateCreateVMSnapshot() {
 				Expect(resp.StatusCode).To(Equal(http.StatusNotFound))
 				Expect(resp.Body.Close()).To(Succeed())
 			})
+		})
+	})
+}
+
+// intgTestsValidateUpdateVACChange covers the route SPQ calls for an update that
+// changes a VM's VolumeAttributesClass. The route is only registered if the
+// StoragePolicyMutability feature is enabled when the webhook is added to the
+// manager, which it is not in this suite, so the route must not be served.
+func intgTestsValidateUpdateVACChange() {
+	When("the StoragePolicyMutability feature is disabled", func() {
+		It("should return 404 when reaching the webhook, since getrequestedcapacityforvirtualmachinevacchange is not registered", func() {
+			port := suite.GetManager().GetWebhookServer().(*webhook.DefaultServer).Options.Port
+
+			httpClient := &http.Client{
+				Transport: &http.Transport{
+					TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+				},
+			}
+
+			resp, err := postJSON(httpClient, fmt.Sprintf(vmVACChangeURL, port), []byte("{}"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.StatusCode).To(Equal(http.StatusNotFound))
+			Expect(resp.Body.Close()).To(Succeed())
 		})
 	})
 }

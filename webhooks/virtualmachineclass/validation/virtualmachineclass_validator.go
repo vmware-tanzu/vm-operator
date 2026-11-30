@@ -7,6 +7,7 @@ package validation
 import (
 	"fmt"
 	"net/http"
+	"path"
 	"reflect"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -73,6 +74,7 @@ func (v validator) ValidateCreate(ctx *pkgctx.WebhookRequestContext) admission.R
 	var fieldErrs field.ErrorList
 
 	fieldErrs = append(fieldErrs, v.validatePolicies(ctx, vmClass)...)
+	fieldErrs = append(fieldErrs, v.validateDevicePolicies(vmClass)...)
 
 	validationErrs := make([]string, 0, len(fieldErrs))
 	for _, fieldErr := range fieldErrs {
@@ -99,11 +101,18 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 
 	var fieldErrs field.ErrorList
 
-	// Check requests and limits only when they change, so an update that
-	// leaves them alone, such as vCenter re-syncing a class, is not rejected
-	// for values the class already had.
+	// Check requests, limits and device policies only when they change, so an
+	// update that leaves them alone, such as vCenter re-syncing a class, is not
+	// rejected for values the class already had.
 	if !apiequality.Semantic.DeepEqual(vmClass.Spec.Resources, oldVMClass.Spec.Resources) {
 		fieldErrs = append(fieldErrs, v.validatePolicies(ctx, vmClass)...)
+	}
+	if !apiequality.Semantic.DeepEqual(vmClass.Spec.Hardware.VGPUs, oldVMClass.Spec.Hardware.VGPUs) ||
+		!apiequality.Semantic.DeepEqual(
+			vmClass.Spec.Hardware.DynamicDirectPathIODevices,
+			oldVMClass.Spec.Hardware.DynamicDirectPathIODevices) {
+
+		fieldErrs = append(fieldErrs, v.validateDevicePolicies(vmClass)...)
 	}
 
 	validationErrs := make([]string, 0, len(fieldErrs))
@@ -135,6 +144,41 @@ func (v validator) validatePolicies(ctx *pkgctx.WebhookRequestContext, vmClass *
 	// TODO: Validate req and limit against hardware configuration of the class
 
 	return allErrs
+}
+
+// validateDevicePolicies checks the syntax of the vGPU profile name patterns,
+// which cannot be expressed in CEL.
+func (v validator) validateDevicePolicies(vmClass *vmopv1.VirtualMachineClass) field.ErrorList {
+	var (
+		allErrs field.ErrorList
+		p       = field.NewPath("spec", "hardware", "vGPUs")
+		policy  = vmClass.Spec.Hardware.VGPUs
+	)
+
+	if policy == nil {
+		return nil
+	}
+
+	for i, entry := range policy.Allowed {
+		allErrs = append(allErrs, validateProfileNamePattern(
+			p.Child("allowed").Index(i).Child("profileName"), entry.ProfileName)...)
+	}
+	for i, entry := range policy.Denied {
+		allErrs = append(allErrs, validateProfileNamePattern(
+			p.Child("denied").Index(i).Child("profileName"), entry.ProfileName)...)
+	}
+
+	return allErrs
+}
+
+func validateProfileNamePattern(p *field.Path, pattern *string) field.ErrorList {
+	if pattern == nil {
+		return nil
+	}
+	if _, err := path.Match(*pattern, ""); err != nil {
+		return field.ErrorList{field.Invalid(p, *pattern, err.Error())}
+	}
+	return nil
 }
 
 // vmClassFromUnstructured returns the VirtualMachineClass from the unstructured object.

@@ -40,14 +40,18 @@ func vmPCITests() {
 
 		// For old behavior, we'll fallback to these standalone fields when the
 		// class does not have a ConfigSpec.
-		vmClass.Spec.Hardware.Devices = vmopv1.VirtualDevices{
-			VGPUDevices: []vmopv1.VGPUDevice{
+		vmClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+			Default: []vmopv1.VGPUDevice{
 				{
+					Name:        "gpu0",
 					ProfileName: "profile-from-class-without-class-as-config-fss",
 				},
 			},
-			DynamicDirectPathIODevices: []vmopv1.DynamicDirectPathIODevice{
+		}
+		vmClass.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+			Default: []vmopv1.DynamicDirectPathIODevice{
 				{
+					Name:        "ddpio0",
 					VendorID:    59,
 					DeviceID:    60,
 					CustomLabel: "label-from-class-without-class-as-config-fss",

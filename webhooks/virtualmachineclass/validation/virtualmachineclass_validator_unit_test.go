@@ -5,6 +5,8 @@
 package validation_test
 
 import (
+	"path"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -91,6 +93,8 @@ func unitTestsValidateCreate() {
 		invalidMemoryRequest bool
 		noCPULimit           bool
 		noMemoryLimit        bool
+		vGPUPatterns         []string
+		deniedVGPUPatterns   []string
 	}
 
 	validateCreate := func(args createArgs, expectedAllowed bool, expectedReason string, expectedErr error) {
@@ -109,6 +113,10 @@ func unitTestsValidateCreate() {
 		}
 		if args.noMemoryLimit {
 			ctx.vmClass.Spec.Resources.Limits.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("0"))}
+		}
+
+		if len(args.vGPUPatterns)+len(args.deniedVGPUPatterns) > 0 {
+			ctx.vmClass.Spec.Hardware.VGPUs = vGPUPolicy(args.vGPUPatterns, args.deniedVGPUPatterns)
 		}
 
 		ctx.WebhookRequestContext.Obj, err = builder.ToUnstructured(ctx.vmClass)
@@ -141,6 +149,32 @@ func unitTestsValidateCreate() {
 		Entry("should deny invalid cpu request", createArgs{invalidCPURequest: true}, false, invalidCPUField.Error(), nil),
 		Entry("should deny invalid memory request", createArgs{invalidMemoryRequest: true}, false, invalidMemField.Error(), nil),
 	)
+
+	vGPUPath := field.NewPath("spec", "hardware", "vGPUs")
+	DescribeTable("create vGPU patterns", validateCreate,
+		Entry("should allow exact and wildcard patterns",
+			createArgs{vGPUPatterns: []string{"nvidia-a100-80c", "nvidia-a100-*", "nvidia-a100-[48]0c", `literal\*`}, deniedVGPUPatterns: []string{"nvidia-a100-10c"}},
+			true, nil, nil),
+		Entry("should deny a malformed allowed pattern",
+			createArgs{vGPUPatterns: []string{"ok", "nvidia-[a100"}},
+			false, field.Invalid(vGPUPath.Child("allowed").Index(1).Child("profileName"), "nvidia-[a100", path.ErrBadPattern.Error()).Error(), nil),
+		Entry("should deny a malformed denied pattern",
+			createArgs{deniedVGPUPatterns: []string{`trailing\`}},
+			false, field.Invalid(vGPUPath.Child("denied").Index(0).Child("profileName"), `trailing\`, path.ErrBadPattern.Error()).Error(), nil),
+	)
+}
+
+func vGPUPolicy(allowed, denied []string) *vmopv1.VGPUDeviceListPolicy {
+	policy := &vmopv1.VGPUDeviceListPolicy{}
+	for _, pattern := range allowed {
+		policy.Allowed = append(policy.Allowed, vmopv1.VGPUDeviceAllowed{
+			VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To(pattern)},
+		})
+	}
+	for _, pattern := range denied {
+		policy.Denied = append(policy.Denied, vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To(pattern)})
+	}
+	return policy
 }
 
 func unitTestsValidateUpdate() {
@@ -158,6 +192,9 @@ func unitTestsValidateUpdate() {
 		invalidCPURequest    bool
 		invalidMemoryRequest bool
 		oldInvalidCPURequest bool
+
+		oldVGPUPatterns []string
+		vGPUPatterns    []string
 	}
 
 	validateUpdate := func(args updateArgs, expectedAllowed bool, expectedReason string, expectedErr error) {
@@ -170,6 +207,16 @@ func unitTestsValidateUpdate() {
 			ctx.WebhookRequestContext.OldObj, err = builder.ToUnstructured(ctx.oldVMClass)
 			Expect(err).ToNot(HaveOccurred())
 			ctx.vmClass.Spec.Resources = *ctx.oldVMClass.Spec.Resources.DeepCopy()
+		}
+		if len(args.oldVGPUPatterns) > 0 {
+			// The stored class already has a malformed pattern.
+			ctx.oldVMClass.Spec.Hardware.VGPUs = vGPUPolicy(args.oldVGPUPatterns, nil)
+			ctx.WebhookRequestContext.OldObj, err = builder.ToUnstructured(ctx.oldVMClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.vmClass.Spec.Hardware.VGPUs = ctx.oldVMClass.Spec.Hardware.VGPUs.DeepCopy()
+		}
+		if len(args.vGPUPatterns) > 0 {
+			ctx.vmClass.Spec.Hardware.VGPUs = vGPUPolicy(args.vGPUPatterns, nil)
 		}
 		if args.invalidCPURequest {
 			ctx.vmClass.Spec.Resources.Requests.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("2"))}
@@ -230,6 +277,16 @@ func unitTestsValidateUpdate() {
 		Entry("should deny a memory request raised above its limit", updateArgs{invalidMemoryRequest: true}, false, invalidMemField.Error(), nil),
 		Entry("should allow an update that leaves an existing invalid request unchanged", updateArgs{oldInvalidCPURequest: true, changeHwMemory: true}, true, nil, nil),
 		Entry("should deny an existing invalid request when resources change", updateArgs{oldInvalidCPURequest: true, invalidMemoryRequest: true}, false, nil, nil),
+	)
+
+	vGPUPath := field.NewPath("spec", "hardware", "vGPUs")
+	DescribeTable("update vGPU patterns", validateUpdate,
+		Entry("should allow a valid pattern", updateArgs{vGPUPatterns: []string{"nvidia-*"}}, true, nil, nil),
+		Entry("should deny a malformed pattern",
+			updateArgs{vGPUPatterns: []string{"nvidia-["}},
+			false, field.Invalid(vGPUPath.Child("allowed").Index(0).Child("profileName"), "nvidia-[", path.ErrBadPattern.Error()).Error(), nil),
+		Entry("should allow an update that leaves an existing malformed pattern unchanged",
+			updateArgs{oldVGPUPatterns: []string{"nvidia-["}, changeHwMemory: true}, true, nil, nil),
 	)
 
 	When("the update is performed while object deletion", func() {

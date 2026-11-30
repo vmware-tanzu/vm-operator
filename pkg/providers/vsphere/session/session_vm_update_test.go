@@ -551,21 +551,23 @@ var _ = Describe("Update ConfigSpec", func() {
 	Context("Create vSphere PCI device", func() {
 		var vgpuDevices = []vmopv1.VGPUDevice{
 			{
+				Name:        "gpu0",
 				ProfileName: "SampleProfile",
 			},
 		}
 		var ddpioDevices = []vmopv1.DynamicDirectPathIODevice{
 			{
+				Name:        "ddpio0",
 				VendorID:    42,
 				DeviceID:    43,
 				CustomLabel: "SampleLabel",
 			},
 		}
-		var pciDevices vmopv1.VirtualDevices
+		var pciDevices vmopv1.VirtualMachineClassHardware
 		Context("For VM Class Spec vGPU device", func() {
 			BeforeEach(func() {
-				pciDevices = vmopv1.VirtualDevices{
-					VGPUDevices: vgpuDevices,
+				pciDevices = vmopv1.VirtualMachineClassHardware{
+					VGPUs: &vmopv1.VGPUDeviceListPolicy{Default: vgpuDevices},
 				}
 			})
 			It("should create vSphere device with VmiopBackingInfo", func() {
@@ -573,13 +575,13 @@ var _ = Describe("Update ConfigSpec", func() {
 				Expect(vSphereDevices).To(HaveLen(1))
 				virtualDevice := vSphereDevices[0].GetVirtualDevice()
 				backing := virtualDevice.Backing.(*vimtypes.VirtualPCIPassthroughVmiopBackingInfo)
-				Expect(backing.Vgpu).To(Equal(pciDevices.VGPUDevices[0].ProfileName))
+				Expect(backing.Vgpu).To(Equal(pciDevices.VGPUs.Default[0].ProfileName))
 			})
 		})
 		Context("For VM Class Spec Dynamic DirectPath I/O device", func() {
 			BeforeEach(func() {
-				pciDevices = vmopv1.VirtualDevices{
-					DynamicDirectPathIODevices: ddpioDevices,
+				pciDevices = vmopv1.VirtualMachineClassHardware{
+					DynamicDirectPathIODevices: &vmopv1.DynamicDirectPathIODeviceListPolicy{Default: ddpioDevices},
 				}
 			})
 			It("should create vSphere device with DynamicBackingInfo", func() {
@@ -587,9 +589,9 @@ var _ = Describe("Update ConfigSpec", func() {
 				Expect(vSphereDevices).To(HaveLen(1))
 				virtualDevice := vSphereDevices[0].GetVirtualDevice()
 				backing := virtualDevice.Backing.(*vimtypes.VirtualPCIPassthroughDynamicBackingInfo)
-				Expect(backing.AllowedDevice[0].DeviceId).To(Equal(int32(pciDevices.DynamicDirectPathIODevices[0].DeviceID)))
-				Expect(backing.AllowedDevice[0].VendorId).To(Equal(int32(pciDevices.DynamicDirectPathIODevices[0].VendorID)))
-				Expect(backing.CustomLabel).To(Equal(pciDevices.DynamicDirectPathIODevices[0].CustomLabel))
+				Expect(backing.AllowedDevice[0].DeviceId).To(Equal(int32(pciDevices.DynamicDirectPathIODevices.Default[0].DeviceID)))
+				Expect(backing.AllowedDevice[0].VendorId).To(Equal(int32(pciDevices.DynamicDirectPathIODevices.Default[0].VendorID)))
+				Expect(backing.CustomLabel).To(Equal(pciDevices.DynamicDirectPathIODevices.Default[0].CustomLabel))
 			})
 		})
 

@@ -709,14 +709,18 @@ func vmConfigSpecTests() {
 
 	Context("VM Class Spec and ConfigSpec both contain GPU and DirectPath devices", func() {
 		BeforeEach(func() {
-			vmClass.Spec.Hardware.Devices = vmopv1.VirtualDevices{
-				VGPUDevices: []vmopv1.VGPUDevice{
+			vmClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Default: []vmopv1.VGPUDevice{
 					{
+						Name:        "gpu0",
 						ProfileName: "profile-from-class",
 					},
 				},
-				DynamicDirectPathIODevices: []vmopv1.DynamicDirectPathIODevice{
+			}
+			vmClass.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Default: []vmopv1.DynamicDirectPathIODevice{
 					{
+						Name:        "ddpio0",
 						VendorID:    50,
 						DeviceID:    51,
 						CustomLabel: "label-from-class",

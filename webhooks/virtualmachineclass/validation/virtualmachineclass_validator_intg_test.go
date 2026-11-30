@@ -5,10 +5,13 @@
 package validation_test
 
 import (
+	"fmt"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
@@ -262,6 +265,112 @@ func intgTestsValidateCreate() {
 			class.Spec.Resources.Limits.Memory = quantityRange("", "", "4Gi")
 		}, "the memory request default must not exceed the memory limit default"),
 	)
+
+	vgpus := func(names ...string) []vmopv1.VGPUDevice {
+		var devices []vmopv1.VGPUDevice
+		for i, name := range names {
+			devices = append(devices, vmopv1.VGPUDevice{Name: fmt.Sprintf("gpu%d", i), ProfileName: name})
+		}
+		return devices
+	}
+
+	DescribeTable("class device schema", validateAllocation,
+		Entry("accepts no device policies", func(class *vmopv1.VirtualMachineClass) {}, ""),
+		Entry("accepts one device for each item, including several of one profile", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{Default: vgpus("profile-a", "profile-a")}
+			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Default: []vmopv1.DynamicDirectPathIODevice{
+					{Name: "ddpio0", VendorID: 1, DeviceID: 2},
+					{Name: "ddpio1", VendorID: 1, DeviceID: 2},
+					{Name: "ddpio2", VendorID: 1, DeviceID: 2, CustomLabel: "label"},
+				},
+			}
+		}, ""),
+		Entry("accepts constraints with no default devices", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Count:   &vmopv1.CountRange{Min: ptr.To[int32](1), Max: ptr.To[int32](4)},
+				Allowed: []vmopv1.VGPUDeviceAllowed{{VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("nvidia-a100-*")}, Count: &vmopv1.CountRange{Max: ptr.To[int32](1)}}},
+				Denied:  []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To("nvidia-a100-10c")}},
+			}
+			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Allowed: []vmopv1.DynamicDirectPathIODeviceAllowed{{
+					DynamicDirectPathIODeviceMatcher: vmopv1.DynamicDirectPathIODeviceMatcher{VendorID: ptr.To[int64](0x8086), DeviceID: ptr.To[int64](0x1593)},
+					Count:                            &vmopv1.CountRange{Max: ptr.To[int32](1)},
+				}},
+			}
+		}, ""),
+		Entry("accepts a default within the count", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Count:   &vmopv1.CountRange{Min: ptr.To[int32](2), Max: ptr.To[int32](2)},
+				Default: vgpus("profile-a", "profile-b"),
+			}
+		}, ""),
+		Entry("rejects a default above the count max", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Count:   &vmopv1.CountRange{Max: ptr.To[int32](1)},
+				Default: vgpus("profile-a", "profile-b"),
+			}
+		}, "the default list must have at most count.max devices"),
+		Entry("rejects a default below the count min", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Count:   &vmopv1.CountRange{Min: ptr.To[int32](2)},
+				Default: []vmopv1.DynamicDirectPathIODevice{{Name: "ddpio0", VendorID: 1, DeviceID: 2}},
+			}
+		}, "the default list must have at least count.min devices"),
+		Entry("rejects a count min above its max", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Count: &vmopv1.CountRange{Min: ptr.To[int32](3), Max: ptr.To[int32](2)},
+			}
+		}, "min must not exceed max"),
+		Entry("rejects a negative entry count", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Allowed: []vmopv1.VGPUDeviceAllowed{{Count: &vmopv1.CountRange{Min: ptr.To[int32](-1)}}},
+			}
+		}, "spec.hardware.vGPUs.allowed[0].count.min"),
+		Entry("rejects duplicate device names", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "a"}, {Name: "gpu0", ProfileName: "b"}},
+			}
+		}, "Duplicate value"),
+		Entry("rejects an empty device name", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Default: []vmopv1.VGPUDevice{{ProfileName: "a"}},
+			}
+		}, "spec.hardware.vGPUs.default[0].name"),
+		Entry("rejects a device name that is not a DNS label", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Default: []vmopv1.DynamicDirectPathIODevice{{Name: "Not_A_Label", VendorID: 1, DeviceID: 2}},
+			}
+		}, "spec.hardware.dynamicDirectPathIODevices.default[0].name"),
+		Entry("rejects a malformed profile name pattern", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Denied: []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To("nvidia-[a100")}},
+			}
+		}, "syntax error in pattern"),
+	)
+
+	// A v1alpha6 class may list two vGPUs of one profile, but the older API
+	// versions key their vGPU list by profile name. The API server enforces
+	// that at admission for a write through an older version, so a client of
+	// an older version cannot write back a class with two devices of one
+	// profile, even unchanged. This pins that known limit of the older
+	// schemas; the conversion itself keeps both devices (api/test).
+	It("rejects an older API version write with two vGPUs of one profile", func() {
+		class := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "vmoperator.vmware.com/v1alpha5",
+			"kind":       "VirtualMachineClass",
+			"metadata":   map[string]any{"generateName": "legacy-", "namespace": ctx.Namespace},
+			"spec": map[string]any{"hardware": map[string]any{
+				"cpus":   int64(2),
+				"memory": "1Gi",
+				"devices": map[string]any{"vgpuDevices": []any{
+					map[string]any{"profileName": "profile-a"},
+					map[string]any{"profileName": "profile-a"},
+				}},
+			}},
+		}}
+		Expect(ctx.Client.Create(ctx, class)).To(MatchError(ContainSubstring("spec.hardware.devices.vgpuDevices[1]: Duplicate value")))
+	})
 }
 
 func intgTestsValidateDelete() {

@@ -41,10 +41,28 @@ spec:
   hardware:
     cpus: 4
     memory: 16Gi
-    devices:
-      vgpuDevices:
-        - profileName: "grid_v100d-2q"
-        - profileName: "grid_v100d-4q"
+    vGPUs:
+      default:
+        - name: gpu0
+          profileName: "grid_v100d-2q"
+        - name: gpu1
+          profileName: "grid_v100d-4q"
+```
+
+Each item is one device, so two devices of one profile are two items. Item names are required and unique within the list. A VM that omits its vGPUs gets the `default` list.
+
+A class can also limit the devices a VM may have. A `profileName` is matched with `path.Match` semantics, `denied` entries are checked first, and the first matching `allowed` entry governs a device:
+
+```yaml
+spec:
+  hardware:
+    vGPUs:
+      count: {max: 4}
+      allowed:
+        - profileName: "grid_v100d-*"
+          count: {max: 2}
+      denied:
+        - profileName: "grid_v100d-1q"
 ```
 
 #### Dynamic DirectPath I/O Devices
@@ -54,12 +72,14 @@ spec:
   hardware:
     cpus: 8
     memory: 32Gi
-    devices:
-      dynamicDirectPathIODevices:
-        - vendorID: 0x10de  # NVIDIA
+    dynamicDirectPathIODevices:
+      default:
+        - name: gpu0
+          vendorID: 0x10de  # NVIDIA
           deviceID: 0x1db4  # V100
           customLabel: "GPU-0"
-        - vendorID: 0x8086  # Intel
+        - name: nic0
+          vendorID: 0x8086  # Intel
           deviceID: 0x0d58  # Network Controller
           customLabel: "NIC-0"
 ```
@@ -322,9 +342,10 @@ spec:
   hardware:
     cpus: 16
     memory: 64Gi
-    devices:
-      vgpuDevices:
-        - profileName: "grid_v100d-8q"
+    vGPUs:
+      default:
+        - name: gpu0
+          profileName: "grid_v100d-8q"
     instanceStorage:
       storageClass: "fast-ssd"
       volumes:

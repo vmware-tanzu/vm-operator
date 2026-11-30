@@ -52,6 +52,16 @@ func setClassComputeDefaults(
 		return false, nil
 	}
 
+	// Like the other schema-dependent defaults, wait until the schema upgrade
+	// has finished before changing a VM on update.
+	if oldVM != nil {
+		if err := vmopv1util.IsObjectUpgraded(ctx, vm); err != nil {
+			pkglog.FromContextOrDefault(ctx).Info(
+				"Skipping class compute defaults", "reason", err.Error())
+			return false, nil
+		}
+	}
+
 	// Only a className change counts as a class change. spec.class is also
 	// filled in on updates by ResolveClassAndClassName, for example when a VM
 	// created before immutable classes gets its active instance, and that
@@ -105,7 +115,8 @@ func setClassComputeDefaults(
 }
 
 // resolveClassSpec returns the spec of the class instance or the named class.
-// It returns nil, without an error, when the named class does not exist.
+// It returns nil, without an error, when the class instance or the named class
+// does not exist.
 func resolveClassSpec(
 	ctx *pkgctx.WebhookRequestContext,
 	c ctrlclient.Client,
@@ -117,6 +128,10 @@ func resolveClassSpec(
 		var instance vmopv1.VirtualMachineClassInstance
 		key := ctrlclient.ObjectKey{Namespace: namespace, Name: classRef.Name}
 		if err := c.Get(ctx, key, &instance); err != nil {
+			if apierrors.IsNotFound(err) {
+				return nil, nil
+			}
+			// Like ResolveClassAndClassName, fail closed on other errors.
 			return nil, fmt.Errorf("resolve class instance %s: %w", key, err)
 		}
 		return &instance.Spec.VirtualMachineClassSpec, nil

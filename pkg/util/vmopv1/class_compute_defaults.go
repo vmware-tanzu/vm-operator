@@ -16,8 +16,10 @@ import (
 // and memory policies cover every default the class supplies, whether the
 // class holds it as a typed policy or as a native ConfigSpec preset. A typed
 // policy with a default keeps its policy, including whether it can be
-// overridden; a preset that only the raw ConfigSpec holds becomes a fixed
-// policy. The input is not modified.
+// overridden, and one without a default takes only the raw default. A preset
+// that only the raw ConfigSpec holds becomes a legacy policy, which fills an
+// unset VM field but never replaces a value the VM sets. The input is not
+// modified.
 func EffectiveClassComputeSpec(
 	spec *vmopv1.VirtualMachineClassSpec) (*vmopv1.VirtualMachineClassSpec, error) {
 
@@ -147,6 +149,20 @@ func ApplyClassComputeDefaults(
 			&off)
 	}
 
+	// The reservation lock and an explicit memory request are alternatives,
+	// and a limit below the guest size contradicts the lock. Leave the lock
+	// unset rather than make the VM invalid.
+	if lock := mem.ReservationLockedToMax; lock != nil && *lock &&
+		!(before.MemoryAdvanced != nil && before.MemoryAdvanced.ReservationLockedToMax != nil &&
+			*before.MemoryAdvanced.ReservationLockedToMax) &&
+		lockConflictsWithResources(vm) {
+
+		mem.ReservationLockedToMax = nil
+		if before.MemoryAdvanced != nil {
+			mem.ReservationLockedToMax = before.MemoryAdvanced.ReservationLockedToMax
+		}
+	}
+
 	// Latency sensitivity.
 	{
 		var current *string
@@ -163,11 +179,20 @@ func ApplyClassComputeDefaults(
 				return policy != nil && policy.Allowed != nil && !slices.Contains(*policy.Allowed, v)
 			},
 			&normal)
-		if current == nil {
+		switch {
+		case current == nil:
 			cpu.LatencySensitivity = nil
-		} else {
+		default:
 			level := vmopv1.VirtualMachineLatencySensitivityLevel(*current)
-			cpu.LatencySensitivity = &level
+			// High latency needs full CPU and memory reservations, which the
+			// VM validation rejects otherwise. Without them the class
+			// preset still reaches vSphere through the class ConfigSpec.
+			if !latencyNeedsReservations(level) || fullReservationsSet(vm) ||
+				(before.CPUAdvanced != nil && before.CPUAdvanced.LatencySensitivity != nil &&
+					*before.CPUAdvanced.LatencySensitivity == level) {
+
+				cpu.LatencySensitivity = &level
+			}
 		}
 	}
 
@@ -187,6 +212,15 @@ func ApplyClassComputeDefaults(
 		fixedClassInt(newTop.VNUMANodeCount),
 		func(v int32) bool { return outsideClassInt(newTop.VNUMANodeCount, v) },
 		nil)
+	// Copy the topology only when it passes the VM's own topology rules for
+	// the VM's effective CPU count; otherwise keep what the VM had.
+	if !topologyValid(cpu.Topology.CoresPerSocket, cpu.Topology.VNUMANodeCount, effectiveCPUCount(vm, newSpec)) {
+		cpu.Topology.CoresPerSocket, cpu.Topology.VNUMANodeCount = nil, nil
+		if before.CPUAdvanced != nil && before.CPUAdvanced.Topology != nil {
+			cpu.Topology.CoresPerSocket = before.CPUAdvanced.Topology.CoresPerSocket
+			cpu.Topology.VNUMANodeCount = before.CPUAdvanced.Topology.VNUMANodeCount
+		}
+	}
 	if cpu.Topology.CoresPerSocket == nil && cpu.Topology.VNUMANodeCount == nil {
 		cpu.Topology = nil
 	}
@@ -270,4 +304,71 @@ func outsideClassInt(r *vmopv1.IntRange, v int32) bool {
 		return false
 	}
 	return (r.Min != nil && v < *r.Min) || (r.Max != nil && v > *r.Max)
+}
+
+func latencyNeedsReservations(level vmopv1.VirtualMachineLatencySensitivityLevel) bool {
+	return level == vmopv1.VirtualMachineLatencySensitivityHigh ||
+		level == vmopv1.VirtualMachineLatencySensitivityHighWithHyperthreading
+}
+
+// fullReservationsSet mirrors what the VM validation requires of a VM with
+// High latency: a full memory reservation and a nonzero CPU request.
+func fullReservationsSet(vm *vmopv1.VirtualMachine) bool {
+	res := vm.Spec.Resources
+	return FullMemReservationSpecMet(vm) &&
+		res != nil && res.Requests != nil &&
+		res.Requests.CPU != nil && !res.Requests.CPU.IsZero()
+}
+
+// lockConflictsWithResources reports whether the VM validation would reject the
+// memory reservation lock next to the VM's resources.
+func lockConflictsWithResources(vm *vmopv1.VirtualMachine) bool {
+	res := vm.Spec.Resources
+	if res == nil {
+		return false
+	}
+	if res.Requests != nil && res.Requests.Memory != nil {
+		return true
+	}
+	if res.Limits != nil && res.Limits.Memory != nil && res.Limits.Memory.Sign() >= 0 &&
+		res.Size != nil && res.Size.Memory != nil &&
+		res.Limits.Memory.Cmp(*res.Size.Memory) < 0 {
+
+		return true
+	}
+	return false
+}
+
+// effectiveCPUCount is the VM's size, or else the class's default size. It
+// returns 0 when neither is a whole number.
+func effectiveCPUCount(vm *vmopv1.VirtualMachine, class *vmopv1.VirtualMachineClassSpec) int64 {
+	if res := vm.Spec.Resources; res != nil && res.Size != nil && res.Size.CPU != nil {
+		return res.Size.CPU.Value()
+	}
+	if class != nil {
+		q := vmopv1.ClassResourceDefault(class.CPU)
+		if n, ok := q.AsInt64(); ok {
+			return n
+		}
+	}
+	return 0
+}
+
+// topologyValid applies the same rules as the VM validation of
+// spec.cpuAdvanced.topology.
+func topologyValid(cps, nodes *int32, cpus int64) bool {
+	if nodes == nil || *nodes <= 0 {
+		return true
+	}
+	if cps == nil || *cps <= 0 {
+		return false
+	}
+	if cpus <= 0 {
+		return true
+	}
+	if cpus%int64(*nodes) != 0 {
+		return false
+	}
+	perNode := cpus / int64(*nodes)
+	return perNode%int64(*cps) == 0 || int64(*cps)%perNode == 0
 }

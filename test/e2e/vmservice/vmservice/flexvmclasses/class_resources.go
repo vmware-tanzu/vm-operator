@@ -107,6 +107,42 @@ func ClassResourcesSpec(ctx context.Context, inputGetter func() SpecInput) {
 		}
 	})
 
+	// New behavior: the installed v1alpha6 class CRDs replace reservedProfileID
+	// with the reservedProfileName policy. Classes cannot be written by the E2E
+	// user, so this reads the installed schema; envtest covers admission and the
+	// unit tests cover conversion.
+	ginkgo.It("publishes the v1alpha6 reserved profile policy", ginkgo.Label(FeatureLabel, "extended-functional", "experimental"), func() {
+		names := []string{"virtualmachineclasses"}
+		// The class instance CRD is installed only with immutable classes.
+		if input.Config.SupervisorCapabilities[consts.VMServiceImmutableClassesCapabilityName] {
+			names = append(names, "virtualmachineclassinstances")
+		}
+		for _, name := range names {
+			version := classCRDVersion(ctx, client, name+".vmoperator.vmware.com", "v1alpha6")
+			props, _, err := unstructured.NestedMap(version,
+				"schema", "openAPIV3Schema", "properties", "spec", "properties")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(props).NotTo(HaveKey("reservedProfileID"), name)
+			Expect(props).To(HaveKey("reservedProfileName"), name)
+			policy, _, err := unstructured.NestedMap(props, "reservedProfileName", "properties")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(policy).To(HaveKey("default"), name)
+			Expect(policy).To(HaveKey("allowed"), name)
+			Expect(policy).To(HaveKey("required"), name)
+		}
+	})
+
+	// Existing behavior: the v1alpha5 schema still carries the profile ID that
+	// older writers use.
+	ginkgo.It("keeps reservedProfileID in the v1alpha5 class schema", ginkgo.Label(FeatureLabel, "extended-functional", "experimental"), func() {
+		version := classCRDVersion(ctx, client, "virtualmachineclasses.vmoperator.vmware.com", "v1alpha5")
+		props, _, err := unstructured.NestedMap(version,
+			"schema", "openAPIV3Schema", "properties", "spec", "properties")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(props).To(HaveKey("reservedProfileID"))
+		Expect(props).NotTo(HaveKey("reservedProfileName"))
+	})
+
 	// Existing behavior: a class created through the VI admin API.
 	ginkgo.It("exposes a legacy VI admin class through v1alpha5 and v1alpha6 and realizes it for a v1alpha5 VirtualMachine", ginkgo.Label(FeatureLabel, "core-functional", "experimental"), func() {
 		const (

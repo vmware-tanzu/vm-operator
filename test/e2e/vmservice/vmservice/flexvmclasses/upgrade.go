@@ -143,9 +143,6 @@ type upgradeCheckpoint struct {
 	ImageName         string         `json:"imageName"`
 	OriginalVMClasses []string       `json:"originalVMClasses"`
 	Cases             []legacyRecord `json:"cases"`
-	// ProfileClassUID is the UID of the namespace-scoped legacy class that
-	// carries a reserved profile ID.
-	ProfileClassUID string `json:"profileClassUID"`
 }
 
 func (c *upgradeCheckpoint) record(suffix string) legacyRecord {
@@ -245,8 +242,6 @@ func UpgradeSpec(ctx context.Context, inputGetter func() SpecInput) {
 			checkpoint.Cases = append(checkpoint.Cases, rec)
 		}
 
-		prepareProfileClass(ctx, client, &checkpoint)
-
 		ginkgo.By("persisting a durable checkpoint for the candidate-release verify phase")
 		checkpoint.Phase = "ready"
 		writeCheckpoint()
@@ -281,10 +276,6 @@ func UpgradeSpec(ctx context.Context, inputGetter func() SpecInput) {
 			err := input.WCPClient.UpdateNamespaceVMServiceSpec(checkpoint.Namespace, wcp.NamespaceUpdateVMserviceSpec{VMClasses: &checkpoint.OriginalVMClasses})
 			Expect(err).NotTo(HaveOccurred())
 			wcp.WaitForNamespaceReady(input.WCPClient, checkpoint.Namespace)
-			ginkgo.By("deleting the namespace-scoped reserved-profile class")
-			Expect(ctrlclient.IgnoreNotFound(client.Delete(cleanupCtx, &vmopv1.VirtualMachineClass{
-				ObjectMeta: metav1.ObjectMeta{Namespace: checkpoint.Namespace, Name: profileClassName(checkpoint.RunID)},
-			}))).To(Succeed())
 			ginkgo.By("deleting the test VMClasses")
 			for _, c := range legacyCases {
 				vmservice.VerifyVMClassDeletion(input.WCPClient, className(c))
@@ -300,84 +291,8 @@ func UpgradeSpec(ctx context.Context, inputGetter func() SpecInput) {
 			verifyLegacyCase(ctx, input, client, proxy, vimClient, checkpoint, c, checkpoint.record(c.Suffix))
 		}
 
-		verifyProfileClass(ctx, client, checkpoint)
-
 		verificationPassed = true
 	})
-}
-
-const (
-	profileClassPre = "flex-rp-"
-	legacyProfileID = "upgrade-profile"
-)
-
-func profileClassName(runID string) string { return profileClassPre + runID }
-
-// prepareProfileClass creates a namespace-scoped baseline v1alpha5 class with a
-// reserved profile ID and zero reserved slots. The VI admin API cannot author
-// a reserved profile, and no VM uses this synthetic profile, so this exercises
-// stored-object conversion and the class controller, not capacity allocation.
-func prepareProfileClass(ctx context.Context, client ctrlclient.Client, checkpoint *upgradeCheckpoint) {
-	ginkgo.GinkgoHelper()
-
-	ginkgo.By("persisting a legacy namespace-scoped class with a reserved profile ID")
-	class := &vmopv1a5.VirtualMachineClass{
-		ObjectMeta: metav1.ObjectMeta{Namespace: checkpoint.Namespace, Name: profileClassName(checkpoint.RunID)},
-		Spec: vmopv1a5.VirtualMachineClassSpec{
-			Hardware:          vmopv1a5.VirtualMachineClassHardware{Cpus: 1, Memory: resource.MustParse("1Gi")},
-			ReservedProfileID: legacyProfileID,
-			ReservedSlots:     0,
-		},
-	}
-	Expect(client.Create(ctx, class)).To(Succeed())
-	checkpoint.ProfileClassUID = string(class.UID)
-	Expect(checkpoint.ProfileClassUID).NotTo(BeEmpty())
-}
-
-// verifyProfileClass checks the reserved-profile class after the operator
-// upgrade: the converted policy, the zero slots, an older writer preserving a
-// richer policy, and the class controller's immutable snapshot of it.
-func verifyProfileClass(ctx context.Context, client ctrlclient.Client, checkpoint upgradeCheckpoint) {
-	ginkgo.GinkgoHelper()
-
-	key := ctrlclient.ObjectKey{Namespace: checkpoint.Namespace, Name: profileClassName(checkpoint.RunID)}
-
-	ginkgo.By("verifying the legacy reserved profile ID converts to a policy and zero slots survive")
-	class := &vmopv1.VirtualMachineClass{}
-	Expect(client.Get(ctx, key, class)).To(Succeed())
-	Expect(string(class.UID)).To(Equal(checkpoint.ProfileClassUID))
-	Expect(class.Spec.ReservedProfileName).To(Equal(vmopv1.FixedClassProfile(legacyProfileID)))
-	Expect(class.Spec.ReservedSlots).To(BeZero())
-
-	ginkgo.By("storing a richer profile policy and preserving it through an older API write")
-	allowed := []string{legacyProfileID, "alternate-profile"}
-	class.Spec.ReservedProfileName.Allowed = &allowed
-	Expect(client.Update(ctx, class)).To(Succeed())
-	legacy := &vmopv1a5.VirtualMachineClass{}
-	Expect(client.Get(ctx, key, legacy)).To(Succeed())
-	Expect(legacy.Spec.ReservedProfileID).To(Equal(legacyProfileID))
-	legacy.Spec.Description = "older writer preserves profile policy"
-	Expect(client.Update(ctx, legacy)).To(Succeed())
-	Expect(client.Get(ctx, key, class)).To(Succeed())
-	Expect(*class.Spec.ReservedProfileName.Allowed).To(Equal(allowed))
-	Expect(class.Spec.ReservedSlots).To(BeZero())
-
-	ginkgo.By("waiting for the class controller to snapshot the complete profile policy")
-	Eventually(func(g Gomega) {
-		instances := &vmopv1.VirtualMachineClassInstanceList{}
-		g.Expect(client.List(ctx, instances, ctrlclient.InNamespace(checkpoint.Namespace), ctrlclient.MatchingLabels{vmopv1.VMClassInstanceActiveLabelKey: ""})).To(Succeed())
-		var matching *vmopv1.VirtualMachineClassInstance
-		for i := range instances.Items {
-			for _, owner := range instances.Items[i].OwnerReferences {
-				if owner.UID == class.UID {
-					matching = &instances.Items[i]
-				}
-			}
-		}
-		g.Expect(matching).NotTo(BeNil())
-		g.Expect(matching.Spec.ReservedProfileName).To(Equal(class.Spec.ReservedProfileName))
-		g.Expect(matching.Spec.ReservedSlots).To(BeZero())
-	}, 5*time.Minute, 5*time.Second).Should(Succeed())
 }
 
 // prepareLegacyCase creates one legacy class and a powered-on v1alpha5 VM from

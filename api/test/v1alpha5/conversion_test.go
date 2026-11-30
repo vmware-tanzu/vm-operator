@@ -321,7 +321,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(*hub.Spec.ReservedProfileName.Default).To(Equal("profile-a"))
 				Expect(*hub.Spec.ReservedProfileName.Allowed).To(Equal([]string{"profile-a"}))
 				Expect(*hub.Spec.ReservedProfileName.Required).To(BeTrue())
-				Expect(hub.Spec.ReservedSlots).To(BeZero())
+				Expect(hub.Spec.ReservedSlots).To(BeZero()) //nolint:staticcheck // Deprecated field must round trip.
 				Expect(hub.Spec.Hardware.Devices.VGPUDevices).To(Equal([]vmopv1.VGPUDevice{{ProfileName: "gpu-a"}}))
 				Expect(hub.Spec.Hardware.Devices.DynamicDirectPathIODevices).To(Equal([]vmopv1.DynamicDirectPathIODevice{
 					{VendorID: 1, DeviceID: 2, CustomLabel: "a"}, {VendorID: 1, DeviceID: 2, CustomLabel: "b"},
@@ -475,7 +475,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(*restored.Spec.ReservedProfileName.Default).To(Equal("profile-b"))
 				Expect(*restored.Spec.ReservedProfileName.Allowed).To(Equal([]string{"profile-b"}))
 				Expect(*restored.Spec.ReservedProfileName.Required).To(BeTrue())
-				Expect(restored.Spec.ReservedSlots).To(BeZero())
+				Expect(restored.Spec.ReservedSlots).To(BeZero()) //nolint:staticcheck // Deprecated field must round trip.
 			})
 
 			It("converts zero or empty legacy requests and limits to unset ranges and back", func() {

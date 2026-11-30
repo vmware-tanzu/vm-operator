@@ -522,7 +522,7 @@ var _ = Describe("CreateConfigSpec", func() {
 
 		When("VM Class has reserved profile ID", func() {
 			BeforeEach(func() {
-				vmClassSpec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("my-profile-id")}
+				vmClassSpec.ReservedProfileName = vmopv1.FixedClassProfile("my-profile-id")
 			})
 			Specify("configSpec should have the expected ExtraConfig value", func() {
 				profileID, ok := object.OptionValueList(configSpec.ExtraConfig).Get(

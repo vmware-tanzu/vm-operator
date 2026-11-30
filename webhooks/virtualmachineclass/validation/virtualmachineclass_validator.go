@@ -107,8 +107,15 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 		fieldErrs = append(fieldErrs, v.validatePolicies(ctx, vmClass)...)
 	}
 
-	// The compute enum domain is validated on both create and update.
-	fieldErrs = append(fieldErrs, validateComputePolicies(vmClass)...)
+	// Check the compute policies only when something they depend on changes,
+	// for the same reason.
+	if !apiequality.Semantic.DeepEqual(vmClass.Spec.CPUAdvanced, oldVMClass.Spec.CPUAdvanced) ||
+		!apiequality.Semantic.DeepEqual(vmClass.Spec.MemoryAdvanced, oldVMClass.Spec.MemoryAdvanced) ||
+		!apiequality.Semantic.DeepEqual(vmClass.Spec.CPU, oldVMClass.Spec.CPU) ||
+		!apiequality.Semantic.DeepEqual(vmClass.Spec.ConfigSpec, oldVMClass.Spec.ConfigSpec) {
+
+		fieldErrs = append(fieldErrs, validateComputePolicies(vmClass)...)
+	}
 
 	validationErrs := make([]string, 0, len(fieldErrs))
 	for _, fieldErr := range fieldErrs {

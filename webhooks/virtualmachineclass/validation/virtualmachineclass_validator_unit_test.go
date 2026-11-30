@@ -232,6 +232,40 @@ func unitTestsValidateUpdate() {
 		Entry("should deny an existing invalid request when resources change", updateArgs{oldInvalidCPURequest: true, invalidMemoryRequest: true}, false, nil, nil),
 	)
 
+	When("the class has compute policies that fail the new checks", func() {
+		var invalidLatency = func() *vmopv1.VirtualMachineClassCPUAdvancedSpec {
+			allowed := []string{"Normal", "Low"}
+			return &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+				LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Normal"), Allowed: &allowed},
+			}
+		}
+
+		update := func() admission.Response {
+			var err error
+			ctx.WebhookRequestContext.Obj, err = builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			return ctx.ValidateUpdate(&ctx.WebhookRequestContext)
+		}
+
+		BeforeEach(func() {
+			ctx.oldVMClass.Spec.CPUAdvanced = invalidLatency()
+			var err error
+			ctx.WebhookRequestContext.OldObj, err = builder.ToUnstructured(ctx.oldVMClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.vmClass.Spec.CPUAdvanced = invalidLatency()
+		})
+
+		It("allows a description-only update", func() {
+			ctx.vmClass.Spec.Description = "changed"
+			Expect(update().Allowed).To(BeTrue())
+		})
+
+		It("denies an update that changes the compute policies", func() {
+			ctx.vmClass.Spec.CPUAdvanced.HotAddEnabled = vmopv1.FixedClassBool(true)
+			Expect(update().Allowed).To(BeFalse())
+		})
+	})
+
 	When("the update is performed while object deletion", func() {
 		JustBeforeEach(func() {
 			t := metav1.Now()

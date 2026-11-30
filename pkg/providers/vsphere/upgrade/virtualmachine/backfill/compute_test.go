@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/upgrade/virtualmachine/backfill"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
@@ -653,7 +654,7 @@ var _ = Describe("ComputeConfigFromMoVM", func() {
 	})
 })
 
-var _ = Describe("CPU hot-remove backfill", func() {
+var _ = Describe("CPU hot-remove backfill", Label(testlabels.API), func() {
 	It("records the live flag once and preserves explicit false", func() {
 		vm := &vmopv1.VirtualMachine{}
 		live := mo.VirtualMachine{Config: &vimtypes.VirtualMachineConfigInfo{CpuHotRemoveEnabled: ptr.To(true)}}

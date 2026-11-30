@@ -21,6 +21,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
+	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine"
@@ -3212,7 +3213,7 @@ func expectedAffinitySelfTag(vmCtx pkgctx.VirtualMachineContext, strictness, top
 	return vimtypes.TagId{NameId: &vimtypes.TagIdNameId{Tag: policyHash.TagName, Category: vmCtx.VM.Namespace}}
 }
 
-var _ = Describe("Typed class compute configuration", func() {
+var _ = Describe("Typed class compute configuration", Label(testlabels.API), func() {
 	It("uses the shared projection and preserves raw unrelated values", func() {
 		spec := &vmopv1.VirtualMachineClassSpec{
 			ConfigSpec:     []byte(`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep","cpuHotRemoveEnabled":true,"virtualNuma":{"exposeVnumaOnCpuHotadd":true},"flags":{"vvtdEnabled":true}}`),

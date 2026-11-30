@@ -177,7 +177,9 @@ func (v validator) validateVGPUs(policy *vmopv1.VGPUDeviceListPolicy) (field.Err
 		allErrs = append(allErrs, validateProfileNamePattern(
 			p.Child("denied").Index(i).Child("profileName"), entry.ProfileName)...)
 	}
-	allErrs = append(allErrs, validateDefaultCount(p, policy.Count, len(policy.Default))...)
+	if policy.Default != nil {
+		allErrs = append(allErrs, validateDefaultCount(p, policy.Count, len(policy.Default))...)
+	}
 
 	seen := map[string]struct{}{}
 	for _, device := range policy.Default {
@@ -199,12 +201,16 @@ func (v validator) validateDirectPathIODevices(policy *vmopv1.DynamicDirectPathI
 	if policy == nil {
 		return nil
 	}
+	if policy.Default == nil {
+		return nil
+	}
 	return validateDefaultCount(
 		field.NewPath("spec", "hardware", "dynamicDirectPathIODevices"), policy.Count, len(policy.Default))
 }
 
 // validateDefaultCount checks that the number of default devices is within the
-// list count. The v1alpha6 CRD has the same rule in CEL, but a write through an
+// list count. It runs only when the policy has a default: a count with no
+// default is valid, because it means the VM must choose the devices. The v1alpha6 CRD has the same rule in CEL, but a write through an
 // older API version skips it: the older version carries only the default
 // devices, and the conversion restores the count from the earlier class.
 func validateDefaultCount(p *field.Path, count *vmopv1.CountRange, n int) field.ErrorList {

@@ -190,11 +190,22 @@ func unitTestsValidateCreate() {
 		})
 		It("denies a vGPU default below the count min", func() {
 			ctx.vmClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
-				Count: &vmopv1.CountRange{Min: ptr.To[int32](1)},
+				Count:   &vmopv1.CountRange{Min: ptr.To[int32](2)},
+				Default: []vmopv1.VGPUDevice{{Name: "a", ProfileName: "p"}},
 			}
 			allowed, message, _ := create()
 			Expect(allowed).To(BeFalse())
-			Expect(message).To(ContainSubstring("at least count.min devices (1)"))
+			Expect(message).To(ContainSubstring("at least count.min devices (2)"))
+		})
+		It("allows a count min with no default", func() {
+			ctx.vmClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Count: &vmopv1.CountRange{Min: ptr.To[int32](1)},
+			}
+			ctx.vmClass.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Count: &vmopv1.CountRange{Min: ptr.To[int32](1)},
+			}
+			allowed, _, _ := create()
+			Expect(allowed).To(BeTrue())
 		})
 		It("denies a DirectPath I/O default outside the count", func() {
 			ctx.vmClass.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{

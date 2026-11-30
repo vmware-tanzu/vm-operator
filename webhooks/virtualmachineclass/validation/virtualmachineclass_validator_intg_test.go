@@ -288,7 +288,7 @@ func intgTestsValidateCreate() {
 		}, ""),
 		Entry("accepts constraints with no default devices", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
-				Count:   &vmopv1.CountRange{Max: ptr.To[int32](4)},
+				Count:   &vmopv1.CountRange{Min: ptr.To[int32](1), Max: ptr.To[int32](4)},
 				Allowed: []vmopv1.VGPUDeviceAllowed{{VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("nvidia-a100-*")}, Count: &vmopv1.CountRange{Max: ptr.To[int32](1)}}},
 				Denied:  []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To("nvidia-a100-10c")}},
 			}
@@ -315,11 +315,6 @@ func intgTestsValidateCreate() {
 			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
 				Count:   &vmopv1.CountRange{Min: ptr.To[int32](2)},
 				Default: []vmopv1.DynamicDirectPathIODevice{{Name: "ddpio0", VendorID: 1, DeviceID: 2}},
-			}
-		}, "the default list must have at least count.min devices"),
-		Entry("rejects a count min that the missing default can't meet", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
-				Count: &vmopv1.CountRange{Min: ptr.To[int32](1)},
 			}
 		}, "the default list must have at least count.min devices"),
 		Entry("rejects a count min above its max", func(class *vmopv1.VirtualMachineClass) {

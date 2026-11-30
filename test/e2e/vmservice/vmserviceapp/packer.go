@@ -196,6 +196,8 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 		cmdOut, err := RunPackerBuildCmd(ctx, packerCmdOpts)
 		Expect(err).ToNot(HaveOccurred(), "failed to run packer build command, output: %s", string(cmdOut))
 		Expect(string(cmdOut)).To(ContainSubstring("Build 'vsphere-supervisor' finished successfully"))
+		// Expect the provisioners ran in the guest.
+		Expect(string(cmdOut)).To(ContainSubstring("packer-e2e-provisioner-ok"))
 		// Expect the source VM exists after the command completes.
 		sourceName := packerCmdOpts.TemplateVariables["source_name"]
 		vm, err := utils.GetVirtualMachine(ctx, k8sClient, input.WCPNamespaceName, sourceName)

@@ -111,9 +111,19 @@ source "vsphere-supervisor" "vm" {
 
 build {
   sources = ["source.vsphere-supervisor.vm"]
+
+  # Upload a file to verify the file provisioner works.
+  provisioner "file" {
+    destination = "/tmp/packer-upload.txt"
+    content     = "Hello from the Packer file provisioner!"
+  }
+
   provisioner "shell" {
     inline = [
       "echo 'Hello from Packer!' > ./hello-packer.txt",
+      # Fail the build unless the uploaded file arrived intact.
+      "[ \"$(cat /tmp/packer-upload.txt)\" = 'Hello from the Packer file provisioner!' ]",
+      "echo 'packer-e2e-provisioner-ok'",
     ]
   }
 }

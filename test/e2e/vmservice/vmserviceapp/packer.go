@@ -60,8 +60,8 @@ type SpecInput struct {
 // Spec specific constants.
 const (
 	packerSpecName = "vmservice-app-packer"
-	// This template lives in the templates directory in this package.
-	packerSpecTemplateName = "general-template.pkr.hcl"
+	// Path of the Packer template, relative to the repository root.
+	packerSpecTemplatePath = "test/e2e/vmservice/vmserviceapp/templates/general-template.pkr.hcl"
 	randomSSOUserNameBase  = "packer-plugin-random-user"
 	randomSSOUserPassword  = "Password!23"
 )
@@ -137,7 +137,7 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 		By("Ensure the packer template file is available")
 
 		var err error
-		templateFilePath, err = GetTemplatePath(packerSpecTemplateName)
+		templateFilePath, err = GetTemplatePath(packerSpecTemplatePath)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(templateFilePath).NotTo(BeEmpty())
 		// Populate all variables to avoid unset errors in running the packer build command.
@@ -213,8 +213,9 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 		cmdOut, err := RunPackerBuildCmd(ctx, packerCmdOpts)
 		Expect(err).ToNot(HaveOccurred(), "failed to run packer build command, output: %s", string(cmdOut))
 		Expect(string(cmdOut)).To(ContainSubstring("Build 'vsphere-supervisor' finished successfully"))
-		// Expect the provisioners ran in the guest.
-		Expect(string(cmdOut)).To(ContainSubstring("packer-e2e-provisioner-ok"))
+		// Expect the provisioners ran in the guest. The marker must not contain the SSH password,
+		// which Packer masks in its output.
+		Expect(string(cmdOut)).To(ContainSubstring("e2e-provisioners-ok"))
 		// Expect the source VM exists after the command completes.
 		sourceName := packerCmdOpts.TemplateVariables["source_name"]
 		vm, err := utils.GetVirtualMachine(ctx, k8sClient, input.WCPNamespaceName, sourceName)

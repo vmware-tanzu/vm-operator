@@ -115,7 +115,7 @@ build {
 
   # Upload a file to verify the file provisioner works.
   provisioner "file" {
-    destination = "/tmp/packer-upload.txt"
+    destination = "/tmp/e2e-upload.txt"
     content     = "Hello from the Packer file provisioner!"
   }
 
@@ -123,8 +123,8 @@ build {
     inline = [
       "echo 'Hello from Packer!' > ./hello-packer.txt",
       # Fail the build unless the uploaded file arrived intact.
-      "[ \"$(cat /tmp/packer-upload.txt)\" = 'Hello from the Packer file provisioner!' ]",
-      "echo 'packer-e2e-provisioner-ok'",
+      "[ \"$(cat /tmp/e2e-upload.txt)\" = 'Hello from the Packer file provisioner!' ]",
+      "echo 'e2e-provisioners-ok'",
     ]
   }
 }

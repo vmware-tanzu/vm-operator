@@ -488,7 +488,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(json.Unmarshal(body, spoke)).To(Succeed())
 				Expect(spoke.ConvertTo(&restored)).To(Succeed())
-				Expect(restored.Spec.CPUAdvanced.HotRemoveEnabled).To(Equal(vmopv1.FixedClassBool(false)))
+				Expect(restored.Spec.CPUAdvanced.HotRemoveEnabled).To(Equal(vmopv1.LegacyClassBool(false)))
 				Expect(restored.Spec.CPUAdvanced.IOMMUEnabled).To(Equal(hub.Spec.CPUAdvanced.IOMMUEnabled))
 				Expect(restored.Spec.Resources).To(Equal(hub.Spec.Resources))
 			})
@@ -502,49 +502,38 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"latencySensitivity":{"level":"low"},"virtualNuma":{"coresPerNumaNode":3}}`))
 			})
 
-			It("promotes a ConfigSpec memory allocation from MB to bytes when resources do not set memory", func() {
-				spoke := version.newSpoke()
-				Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"cpus":2,"memory":"4Gi"},"configSpec":{"_typeName":"VirtualMachineConfigSpec","annotation":"keep","memoryAllocation":{"_typeName":"ResourceAllocationInfo","reservation":1024,"limit":2048,"shares":{"level":"normal","shares":0}}}}}`), spoke)).To(Succeed())
-				var hub vmopv1.VirtualMachineClass
-				Expect(spoke.ConvertTo(&hub)).To(Succeed())
-				Expect(apiequality.Semantic.DeepEqual(hub.Spec.Resources.Requests.Memory, vmopv1.FixedClassResource(resource.MustParse("1Gi")))).To(BeTrue())
-				Expect(apiequality.Semantic.DeepEqual(hub.Spec.Resources.Limits.Memory, vmopv1.FixedClassResource(resource.MustParse("2Gi")))).To(BeTrue())
-				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep"}`))
-			})
-
-			It("promotes an unlimited ConfigSpec memory allocation without a limit", func() {
-				spoke := version.newSpoke()
-				Expect(json.Unmarshal([]byte(`{"spec":{"configSpec":{"_typeName":"VirtualMachineConfigSpec","annotation":"keep","memoryAllocation":{"reservation":512,"limit":-1}}}}`), spoke)).To(Succeed())
-				var hub vmopv1.VirtualMachineClass
-				Expect(spoke.ConvertTo(&hub)).To(Succeed())
-				Expect(apiequality.Semantic.DeepEqual(hub.Spec.Resources.Requests.Memory, vmopv1.FixedClassResource(resource.MustParse("512Mi")))).To(BeTrue())
-				Expect(hub.Spec.Resources.Limits.Memory).To(BeNil())
-				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep"}`))
-			})
-
-			It("keeps a ConfigSpec memory allocation that conversion cannot represent", func() {
+			It("leaves a ConfigSpec memory allocation raw and does not move it into resources", func() {
 				for _, raw := range []string{
+					`{"limit":2048,"reservation":1024,"shares":{"level":"normal","shares":0}}`,
+					`{"limit":-1,"reservation":512}`,
+					`{"limit":512,"reservation":1024}`,
 					`{"reservation":1024,"shares":{"level":"high"}}`,
-					`{"reservation":1024,"expandableReservation":true}`,
-					`{"reservation":1024,"future":1}`,
-					`{"reservation":1024,"limit":0}`,
 				} {
 					spoke := version.newSpoke()
-					Expect(json.Unmarshal([]byte(`{"spec":{"configSpec":{"memoryAllocation":`+raw+`}}}`), spoke)).To(Succeed())
+					Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"cpus":2,"memory":"4Gi"},"configSpec":{"memoryAllocation":`+raw+`}}}`), spoke)).To(Succeed())
 					var hub vmopv1.VirtualMachineClass
 					Expect(spoke.ConvertTo(&hub)).To(Succeed(), raw)
 					Expect(hub.Spec.Resources.Requests.Memory).To(BeNil(), raw)
+					Expect(hub.Spec.Resources.Limits.Memory).To(BeNil(), raw)
 					Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"memoryAllocation":`+raw+`}`), raw)
+
+					older := version.newSpoke()
+					Expect(older.ConvertFrom(&hub)).To(Succeed())
+					var again vmopv1.VirtualMachineClass
+					Expect(older.ConvertTo(&again)).To(Succeed())
+					Expect(apiequality.Semantic.DeepEqual(again.Spec, hub.Spec)).To(BeTrue(), raw)
 				}
 			})
 
-			It("keeps a ConfigSpec memory allocation when resources already set memory", func() {
+			It("promotes raw-only presets as policies a VM value can override", func() {
 				spoke := version.newSpoke()
-				Expect(json.Unmarshal([]byte(`{"spec":{"policies":{"resources":{"requests":{"memory":"2Gi"}}},"configSpec":{"memoryAllocation":{"reservation":1024}}}}`), spoke)).To(Succeed())
+				Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"cpus":4,"memory":"4Gi"},"configSpec":{"cpuHotAddEnabled":true,"nestedHVEnabled":false,"numCoresPerSocket":2}}}`), spoke)).To(Succeed())
 				var hub vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&hub)).To(Succeed())
-				Expect(apiequality.Semantic.DeepEqual(hub.Spec.Resources.Requests.Memory, vmopv1.FixedClassResource(resource.MustParse("2Gi")))).To(BeTrue())
-				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"memoryAllocation":{"reservation":1024}}`))
+				Expect(hub.Spec.CPUAdvanced.HotAddEnabled.AllowOverride).To(HaveValue(BeTrue()))
+				Expect(hub.Spec.CPUAdvanced.NestedHardwareVirtualizationEnabled.AllowOverride).To(HaveValue(BeTrue()))
+				Expect(hub.Spec.CPUAdvanced.Topology.CoresPerSocket.Min).To(BeNil())
+				Expect(hub.Spec.CPUAdvanced.Topology.CoresPerSocket.Max).To(BeNil())
 			})
 
 			It("keeps a class whose configSpec holds promotable keys but no typed policy through a no-op older write", func() {

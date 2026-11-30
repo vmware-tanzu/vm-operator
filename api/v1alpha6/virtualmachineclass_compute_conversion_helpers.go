@@ -5,12 +5,12 @@
 package v1alpha6
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
-	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 type classComputeBoolField struct {
@@ -65,7 +65,7 @@ func promoteClassCompute(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDocu
 	for _, field := range classComputeBoolFields(spec) {
 		var value bool
 		if ok, err := doc.Get(field.path, &value); err == nil && ok {
-			*field.policy = FixedClassBool(value)
+			*field.policy = LegacyClassBool(value)
 			if err := doc.Delete(field.path); err != nil {
 				return err
 			}
@@ -74,93 +74,13 @@ func promoteClassCompute(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDocu
 	if err := promoteClassCPUTopology(spec, doc); err != nil {
 		return err
 	}
-	if err := promoteClassLatency(spec, doc); err != nil {
-		return err
-	}
-	return promoteClassMemoryAllocation(spec, doc)
-}
-
-// classMemoryAllocationKeys are the fields of a ConfigSpec memory allocation
-// that conversion understands. An allocation with any other field stays in
-// ConfigSpec, where the provider keeps applying it unchanged.
-var classMemoryAllocationKeys = map[string]struct{}{
-	"_typeName":             {},
-	"reservation":           {},
-	"limit":                 {},
-	"expandableReservation": {},
-	"shares":                {},
-}
-
-// promoteClassMemoryAllocation moves a ConfigSpec memory allocation, which is
-// in MB, into resources.requests.memory and resources.limits.memory, which are
-// in bytes. The provider applies a ConfigSpec allocation only when the typed
-// resources do not set memory, so the allocation is promoted only then. An
-// allocation that conversion cannot represent without a behavior change, such
-// as one with non-default shares, stays in ConfigSpec.
-func promoteClassMemoryAllocation(
-	spec *VirtualMachineClassSpec, doc *ClassConfigSpecDocument) error {
-
-	if spec.Resources.Requests.Memory != nil || spec.Resources.Limits.Memory != nil {
-		return nil
-	}
-
-	var fields map[string]json.RawMessage
-	if ok, err := doc.Get("memoryAllocation", &fields); err != nil || !ok {
-		return nil //nolint:nilerr // An unreadable allocation stays raw.
-	}
-	for key := range fields {
-		if _, ok := classMemoryAllocationKeys[key]; !ok {
-			return nil
-		}
-	}
-
-	var allocation struct {
-		Reservation           *int64 `json:"reservation"`
-		Limit                 *int64 `json:"limit"`
-		ExpandableReservation *bool  `json:"expandableReservation"`
-		Shares                *struct {
-			Level string `json:"level"`
-		} `json:"shares"`
-	}
-	if ok, err := doc.Get("memoryAllocation", &allocation); err != nil || !ok {
-		return nil //nolint:nilerr // An unreadable allocation stays raw.
-	}
-	if allocation.ExpandableReservation != nil && *allocation.ExpandableReservation {
-		return nil
-	}
-	if allocation.Shares != nil && allocation.Shares.Level != "normal" {
-		return nil
-	}
-
-	const maxMB = math.MaxInt64 >> 20
-	reservation, limit := int64(0), int64(-1)
-	if allocation.Reservation != nil {
-		reservation = *allocation.Reservation
-	}
-	if allocation.Limit != nil {
-		limit = *allocation.Limit
-	}
-	// A zero limit has no meaning to the provider's unlimited encoding, so
-	// leave it for the provider to read as written.
-	if reservation < 0 || reservation > maxMB || limit == 0 || limit < -1 || limit > maxMB {
-		return nil
-	}
-
-	if reservation > 0 {
-		spec.Resources.Requests.Memory = FixedClassResource(
-			*resource.NewQuantity(reservation<<20, resource.BinarySI))
-	}
-	if limit > 0 {
-		spec.Resources.Limits.Memory = FixedClassResource(
-			*resource.NewQuantity(limit<<20, resource.BinarySI))
-	}
-	return doc.Delete("memoryAllocation")
+	return promoteClassLatency(spec, doc)
 }
 
 func promoteClassCPUTopology(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDocument) error {
 	var cores int32
 	if ok, err := doc.Get("numCoresPerSocket", &cores); err == nil && ok && cores >= 0 {
-		spec.CPUAdvanced.Topology.CoresPerSocket = FixedClassInt(cores)
+		spec.CPUAdvanced.Topology.CoresPerSocket = LegacyClassInt(cores)
 		if err := doc.Delete("numCoresPerSocket"); err != nil {
 			return err
 		}
@@ -181,7 +101,7 @@ func promoteClassCPUTopology(spec *VirtualMachineClassSpec, doc *ClassConfigSpec
 			}
 		}
 		if count != nil {
-			spec.CPUAdvanced.Topology.VNUMANodeCount = FixedClassInt(*count)
+			spec.CPUAdvanced.Topology.VNUMANodeCount = LegacyClassInt(*count)
 			if err := doc.Delete("virtualNuma.coresPerNumaNode"); err != nil {
 				return err
 			}
@@ -210,9 +130,7 @@ func promoteClassLatency(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDocu
 		}
 
 		if selected != "" {
-			allowed := []string{selected}
-			required := true
-			spec.CPUAdvanced.LatencySensitivity = &EnumPolicy{Default: &selected, Allowed: &allowed, Required: &required}
+			spec.CPUAdvanced.LatencySensitivity = &EnumPolicy{Default: &selected}
 			if err := doc.Delete("latencySensitivity.level"); err != nil {
 				return err
 			}
@@ -303,45 +221,41 @@ func projectClassLatency(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDocu
 	return nil
 }
 
-// classComputeConfigSpecKeys are the top-level ConfigSpec keys that conversion
-// promotes to typed fields or rewrites.
-var classComputeConfigSpecKeys = []string{
-	"cpuHotAddEnabled", "cpuHotRemoveEnabled", "flags", "nestedHVEnabled",
-	"vPMCEnabled", "memoryHotAddEnabled", "memoryReservationLockedToMax",
-	"numCoresPerSocket", "virtualNuma", "latencySensitivity",
-	"simultaneousThreads", "memoryAllocation",
-}
+// classConfigSpecEmpty is stored in the conversion annotation when a class had
+// no ConfigSpec but conversion created one, so that restore can tell it from a
+// ConfigSpec that was never stored.
+const classConfigSpecEmpty = "{}"
 
-// classHasComputeState reports whether conversion rewrites the class's
-// ConfigSpec: the class has typed compute policies, or its ConfigSpec holds a
-// key that conversion would promote. The residual ConfigSpec must then be
-// preserved, so that an unchanged older write restores the class exactly,
-// including a promotable key that has no typed policy.
-func classHasComputeState(spec *VirtualMachineClassSpec) bool {
-	if spec.CPUAdvanced != nil || spec.MemoryAdvanced != nil {
-		return true
-	}
-	if len(spec.ConfigSpec) == 0 {
+// conversionRewritesConfigSpec reports whether converting the class to an older
+// API and back would change its ConfigSpec bytes: typed presets render into it
+// and promotion moves them out again, or it holds a promotable key. Only then
+// does the residual ConfigSpec need to be preserved for an unchanged older
+// write to restore it exactly.
+func conversionRewritesConfigSpec(spec *VirtualMachineClassSpec) bool {
+	if len(spec.ConfigSpec) == 0 && spec.CPUAdvanced == nil && spec.MemoryAdvanced == nil {
 		return false
 	}
-	var root map[string]json.RawMessage
-	if err := json.Unmarshal(spec.ConfigSpec, &root); err != nil {
+	raw, err := ProjectClassConfigSpec(spec)
+	if err != nil {
 		return false
 	}
-	for _, key := range classComputeConfigSpecKeys {
-		if _, ok := root[key]; ok {
-			return true
-		}
+	out := spec.DeepCopy()
+	out.ConfigSpec = raw
+	if err := PromoteClassConfigSpec(out); err != nil {
+		return false
 	}
-	return false
+	return !bytes.Equal(out.ConfigSpec, spec.ConfigSpec)
 }
 
 // preserveClassCompute stores the compute policies an older API cannot
 // represent, and the residual ConfigSpec when conversion rewrites it.
 func preserveClassCompute(data, in *VirtualMachineClassSpec) {
 	data.CPUAdvanced, data.MemoryAdvanced = in.CPUAdvanced, in.MemoryAdvanced
-	if classHasComputeState(in) {
+	if conversionRewritesConfigSpec(in) {
 		data.ConfigSpec = in.ConfigSpec
+		if len(data.ConfigSpec) == 0 {
+			data.ConfigSpec = json.RawMessage(classConfigSpecEmpty)
+		}
 	}
 }
 
@@ -386,7 +300,11 @@ func restoreClassCompute(dst, preserved, projected *VirtualMachineClassSpec) {
 	if apiequality.Semantic.DeepEqual(dstMemory, projected.MemoryAdvanced) {
 		dst.MemoryAdvanced = preserved.MemoryAdvanced.DeepCopy()
 	}
-	if classHasComputeState(preserved) {
-		restoreUnchangedClassPolicy(&dst.ConfigSpec, preserved.ConfigSpec, projected.ConfigSpec)
+	if len(preserved.ConfigSpec) > 0 {
+		want := preserved.ConfigSpec
+		if string(want) == classConfigSpecEmpty {
+			want = nil
+		}
+		restoreUnchangedClassPolicy(&dst.ConfigSpec, want, projected.ConfigSpec)
 	}
 }

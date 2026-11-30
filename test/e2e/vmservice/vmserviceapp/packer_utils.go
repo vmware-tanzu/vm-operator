@@ -1,4 +1,5 @@
-// Copyright (c) 2023 Broadcom. All Rights Reserved.
+// © Broadcom. All Rights Reserved.
+// The term "Broadcom" refers to Broadcom Inc. and/or its subsidiaries.
 // SPDX-License-Identifier: Apache-2.0
 
 package vmserviceapp
@@ -10,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -73,6 +75,13 @@ func RunPackerBuildCmd(ctx context.Context, opts PackerBuildCmdOpts) ([]byte, er
 	e2eframework.Logf("Running command: %s (in %s)", redact.RedactSensitiveFlags(cmd.String()), cmd.Dir)
 
 	out, err := cmd.Output()
+
+	// Output only captures stderr in the ExitError, so add it to the returned error.
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && len(exitErr.Stderr) > 0 {
+		err = fmt.Errorf("%w: stderr: %s", err, strings.TrimSpace(string(exitErr.Stderr)))
+	}
+
 	if err != nil && ctx.Err() != nil {
 		return out, fmt.Errorf("packer build did not finish (timeout %s): %w: %w", opts.Timeout, ctx.Err(), err)
 	}

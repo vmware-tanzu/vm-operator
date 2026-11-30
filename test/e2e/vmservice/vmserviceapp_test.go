@@ -1,4 +1,5 @@
-// Copyright (c) 2023 Broadcom. All Rights Reserved.
+// © Broadcom. All Rights Reserved.
+// The term "Broadcom" refers to Broadcom Inc. and/or its subsidiaries.
 // SPDX-License-Identifier: Apache-2.0
 
 package vmservicee2e
@@ -11,7 +12,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmserviceapp"
 )
 
-var _ = Describe("Testing VM Services App Workloads", Label("packer"), Label("vmserviceapp"), func() {
+var _ = Describe("Packer vsphere-supervisor builder", Label("packer"), Label("vmserviceapp"), func() {
 	ctx := context.TODO()
 	specInputFunc := func() vmserviceapp.SpecInput {
 		return vmserviceapp.SpecInput{
@@ -24,7 +25,7 @@ var _ = Describe("Testing VM Services App Workloads", Label("packer"), Label("vm
 		}
 	}
 
-	Context("PACKER", func() {
+	Context("Packer", func() {
 		vmserviceapp.PackerSpec(ctx, specInputFunc)
 	})
 })

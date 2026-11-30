@@ -1,4 +1,5 @@
-# A Packer template to deploy and publish a VM-Service VM using the vsphere-supervisor builder.
+# A Packer template to deploy a VM-Service VM, and optionally publish it, using the vsphere-supervisor builder.
+# It uploads a file and runs a shell command to verify the provisioners work in the deployed VM.
 
 # VM-Service source VM configs.
 variable "image_name" {

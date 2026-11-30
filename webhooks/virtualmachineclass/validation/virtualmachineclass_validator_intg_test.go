@@ -189,6 +189,10 @@ func intgTestsValidateCreate() {
 			class.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("3"))
 			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(1), VNUMANodeCount: vmopv1.FixedClassInt(2)}}
 		}, true),
+		Entry("rejects multiple allowed latency levels without a default", func(class *vmopv1.VirtualMachineClass) {
+			values := []string{"Normal", "High"}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{LatencySensitivity: &vmopv1.EnumPolicy{Allowed: &values}}
+		}, true),
 		Entry("rejects unsupported allowed latency levels", func(class *vmopv1.VirtualMachineClass) {
 			values := []string{"Normal", "Low"}
 			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Normal"), Allowed: &values}}

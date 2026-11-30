@@ -29,6 +29,7 @@ type VirtualMachineClassCPUAdvancedSpec struct {
 	// LatencySensitivity selects Normal, High or HighWithHyperthreading.
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="!has(self.default) || self.default in ['Normal', 'High', 'HighWithHyperthreading']",message="unsupported latency sensitivity default"
+	// +kubebuilder:validation:XValidation:rule="!has(self.allowed) || size(self.allowed) <= 1 || has(self.default)",message="multiple allowed values require a default"
 	LatencySensitivity *EnumPolicy `json:"latencySensitivity,omitempty"`
 	// HotAddEnabled controls the cpuHotAddEnabled setting.
 	// +optional

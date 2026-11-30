@@ -627,14 +627,20 @@ spec:
                     description: LatencySensitivity selects Normal, High or HighWithHyperthreading.
                     properties:
                       allowed:
-                        description: Allowed contains the permitted values; omission
-                          differs from an empty list.
+                        description: |-
+                          Allowed contains the permitted values; omission differs from an empty list.
+                          The list and its items are bounded so the CEL rules that range over them
+                          have a fixed worst-case cost. Values are names of namespaced objects, so
+                          253 (a DNS subdomain) covers any name.
                         items:
+                          maxLength: 253
                           type: string
+                        maxItems: 64
                         type: array
                         x-kubernetes-list-type: set
                       default:
                         description: Default is the value supplied by this class.
+                        maxLength: 253
                         type: string
                       required:
                         description: Required disallows an empty value after defaulting.

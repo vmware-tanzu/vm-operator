@@ -163,11 +163,28 @@ func isRequestLimitValid(request, limit resource.Quantity) bool {
 
 func validateComputePolicies(class *vmopv1.VirtualMachineClass) field.ErrorList {
 	cpu := class.Spec.CPUAdvanced
-	if cpu == nil {
+	if cpu == nil && class.Spec.MemoryAdvanced == nil {
 		return nil
 	}
-	errors := validateCPUTopology(class)
-	errors = append(errors, validateLatencyThreads(class)...)
+
+	var errors field.ErrorList
+	if cpu != nil {
+		errors = append(errors, validateCPUTopology(class)...)
+		errors = append(errors, validateLatencyThreads(class)...)
+	}
+
+	// The provider renders the typed presets into the ConfigSpec with strict
+	// projection, so a class it cannot render would fail every VM of the class.
+	if len(errors) == 0 {
+		if _, err := vmopv1.ProjectClassConfigSpec(&class.Spec); err != nil {
+			errors = append(errors, field.Invalid(
+				field.NewPath("spec", "configSpec"), string(class.Spec.ConfigSpec),
+				"the typed CPU and memory presets cannot be rendered into it: "+err.Error()))
+		}
+	}
+	if cpu == nil {
+		return errors
+	}
 	if cpu.LatencySensitivity == nil || cpu.LatencySensitivity.Allowed == nil {
 		return errors
 	}
@@ -211,7 +228,7 @@ func validateCPUTopology(class *vmopv1.VirtualMachineClass) field.ErrorList {
 	perNode := count / int64(*nodes)
 	if perNode%int64(*cores) != 0 && int64(*cores)%perNode != 0 {
 		return field.ErrorList{field.Invalid(path, *nodes,
-			"a positive vnumaNodeCount default requires a divisible CPU size default")}
+			"the cores per NUMA node, the CPU size divided by vnumaNodeCount, must be a multiple or divisor of the coresPerSocket default")}
 	}
 	return nil
 }

@@ -720,6 +720,12 @@ func getSwapCapacity(ctx *pkgctx.WebhookRequestContext, k8sClient client.Client,
 		return nil, fmt.Errorf("failed to get VM class: %w", err)
 	}
 
+	// Conversion can leave a class without a raw ConfigSpec when it promoted
+	// every key; there is then no memory allocation to account for.
+	if len(vmClass.Spec.ConfigSpec) == 0 {
+		return nil, nil
+	}
+
 	configSpec, err := util.UnmarshalConfigSpecFromJSON(vmClass.Spec.ConfigSpec)
 	if err != nil {
 		return nil, fmt.Errorf("failed to unmarshal ConfigSpec for VM class %s with error: %w; raw spec.configSpec: %s", vm.Spec.ClassName, err, vmClass.Spec.ConfigSpec)

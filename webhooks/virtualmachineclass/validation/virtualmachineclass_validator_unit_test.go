@@ -134,6 +134,40 @@ func unitTestsValidateCreate() {
 	reqPath := field.NewPath("spec", "resources", "requests")
 	invalidCPUField := field.Invalid(reqPath.Child("cpu"), "2Gi", "CPU request must not be larger than the CPU limit")
 	invalidMemField := field.Invalid(reqPath.Child("memory"), "2Gi", "memory request must not be larger than the memory limit")
+	When("typed presets cannot be rendered into the raw configSpec", func() {
+		It("denies a class the provider could not render", func() {
+			ctx.vmClass.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","flags":1}`)
+			ctx.vmClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+				IOMMUEnabled: vmopv1.FixedClassBool(true),
+			}
+			obj, err := builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.Obj = obj
+			response := ctx.ValidateCreate(&ctx.WebhookRequestContext)
+			Expect(response.Allowed).To(BeFalse())
+			Expect(string(response.Result.Reason)).To(ContainSubstring("cannot be rendered"))
+		})
+
+		It("denies a memory preset the provider could not render", func() {
+			ctx.vmClass.Spec.ConfigSpec = []byte(`[1]`)
+			ctx.vmClass.Spec.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvancedSpec{
+				HotAddEnabled: vmopv1.FixedClassBool(true),
+			}
+			obj, err := builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.Obj = obj
+			Expect(ctx.ValidateCreate(&ctx.WebhookRequestContext).Allowed).To(BeFalse())
+		})
+
+		It("allows the same configSpec without typed presets", func() {
+			ctx.vmClass.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","flags":1}`)
+			obj, err := builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.Obj = obj
+			Expect(ctx.ValidateCreate(&ctx.WebhookRequestContext).Allowed).To(BeTrue())
+		})
+	})
+
 	When("a typed latency default depends on the raw configSpec", func() {
 		create := func(configSpec string, typed bool) bool {
 			if typed {
@@ -282,6 +316,19 @@ func unitTestsValidateUpdate() {
 			ctx.WebhookRequestContext.OldObj, err = builder.ToUnstructured(ctx.oldVMClass)
 			Expect(err).ToNot(HaveOccurred())
 			ctx.vmClass.Spec.CPUAdvanced = invalidLatency()
+		})
+
+		It("allows a description-only update of a class the provider could not render", func() {
+			bad := []byte(`{"_typeName":"VirtualMachineConfigSpec","flags":1}`)
+			ctx.oldVMClass.Spec.ConfigSpec = bad
+			ctx.oldVMClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{IOMMUEnabled: vmopv1.FixedClassBool(true)}
+			var err error
+			ctx.WebhookRequestContext.OldObj, err = builder.ToUnstructured(ctx.oldVMClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.vmClass.Spec.ConfigSpec = bad
+			ctx.vmClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{IOMMUEnabled: vmopv1.FixedClassBool(true)}
+			ctx.vmClass.Spec.Description = "changed"
+			Expect(update().Allowed).To(BeTrue())
 		})
 
 		It("allows a description-only update", func() {

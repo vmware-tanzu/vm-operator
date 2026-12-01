@@ -378,11 +378,13 @@ func (vs *vSphereVMProvider) syncVirtualMachineImageFastDeployVM(
 			Value: vmMoID,
 		})
 
+	// UpdateVmiWithVirtualMachine reads only config, and layoutEx for the disk
+	// capacity, so do not fetch other properties.
 	var moVM mo.VirtualMachine
 	if err := vm.Properties(
 		ctx,
 		vm.Reference(),
-		[]string{"config", "guest", "layoutEx", "summary"},
+		[]string{"config", "layoutEx"},
 		&moVM); err != nil {
 
 		return fmt.Errorf("failed to get properties for image vm: %w", err)

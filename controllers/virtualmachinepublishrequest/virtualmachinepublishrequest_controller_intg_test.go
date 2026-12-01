@@ -7,6 +7,7 @@ package virtualmachinepublishrequest_test
 import (
 	"context"
 	"fmt"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -208,20 +209,6 @@ func intgTestsReconcile() {
 					}
 					intgFakeVMProvider.Unlock()
 
-					By("Simulate ContentLibrary and VM Image reconcile", func() {
-						clItem := utils.DummyContentLibraryItem("dummy-clitem", ctx.Namespace)
-						Expect(ctx.Client.Create(ctx, clItem)).To(Succeed())
-
-						vmi := builder.DummyVirtualMachineImage("dummy-image")
-						vmi.Namespace = ctx.Namespace
-						Expect(ctx.Client.Create(ctx, vmi)).To(Succeed())
-						targetName := vmPubReq.Spec.Target.Item.Name
-						Expect(targetName).ToNot(BeEmpty())
-						vmi.Status.Name = targetName
-						vmi.Status.ProviderItemID = itemID
-						Expect(ctx.Client.Status().Update(ctx, vmi)).To(Succeed())
-					})
-
 					// Force trigger a reconcile.
 					_, err := controllerutil.CreateOrPatch(ctx, ctx.Client, vmPubReq, func() error {
 						vmPubReq.Annotations = map[string]string{"dummy": "dummy-3"}
@@ -232,12 +219,37 @@ func intgTestsReconcile() {
 					Eventually(func(g Gomega) {
 						req := getVirtualMachinePublishRequest(ctx, client.ObjectKeyFromObject(vmPubReq))
 						g.Expect(req).ToNot(BeNil())
+						g.Expect(conditions.IsTrue(req, vmopv1.VirtualMachinePublishRequestConditionUploaded)).To(BeTrue())
+						g.Expect(conditions.IsTrue(req, vmopv1.VirtualMachinePublishRequestConditionImageAvailable)).To(BeFalse())
+					}).Should(Succeed())
+				})
+
+				By("Simulate ContentLibrary and VM Image reconcile", func() {
+					clItem := utils.DummyContentLibraryItem("dummy-clitem", ctx.Namespace)
+					Expect(ctx.Client.Create(ctx, clItem)).To(Succeed())
+
+					vmi := builder.DummyVirtualMachineImage("dummy-image")
+					vmi.Namespace = ctx.Namespace
+					Expect(ctx.Client.Create(ctx, vmi)).To(Succeed())
+					targetName := vmPubReq.Spec.Target.Item.Name
+					Expect(targetName).ToNot(BeEmpty())
+					vmi.Status.Name = targetName
+					vmi.Status.ProviderItemID = itemID
+					Expect(ctx.Client.Status().Update(ctx, vmi)).To(Succeed())
+				})
+
+				By("Image is found by the requeue poll, without a watch or a forced reconcile", func() {
+					// The controller requeues after 10 seconds while the item
+					// is uploaded but the image is not available.
+					Eventually(func(g Gomega) {
+						req := getVirtualMachinePublishRequest(ctx, client.ObjectKeyFromObject(vmPubReq))
+						g.Expect(req).ToNot(BeNil())
 
 						g.Expect(conditions.IsTrue(req, vmopv1.VirtualMachinePublishRequestConditionComplete)).To(BeTrue())
 						g.Expect(req.Status.Ready).To(BeTrue())
 						g.Expect(req.Status.ImageName).To(Equal("dummy-image"))
 						g.Expect(req.Status.CompletionTime).NotTo(BeZero())
-					}).Should(Succeed())
+					}, 30*time.Second).Should(Succeed())
 				})
 			})
 		})

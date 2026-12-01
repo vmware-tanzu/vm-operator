@@ -107,19 +107,20 @@ func ResolveImageName(
 	var obj client.Object
 
 	// Check if a single namespace scope image exists by the status name.
-	var vmiList vmopv1.VirtualMachineImageList
-	if err := k8sClient.List(ctx, &vmiList, client.InNamespace(namespace),
-		client.MatchingFields{
-			"status.name": imgName,
-		},
-	); err != nil {
+	vmis, err := ListVirtualMachineImagesByField(
+		ctx,
+		k8sClient,
+		namespace,
+		VirtualMachineImageStatusNameField,
+		imgName)
+	if err != nil {
 		return nil, err
 	}
-	switch len(vmiList.Items) {
+	switch len(vmis) {
 	case 0:
 		break
 	case 1:
-		obj = &vmiList.Items[0]
+		obj = &vmis[0]
 	default:
 		return nil, fmt.Errorf(
 			"multiple VM images exist for %q in namespace scope", imgName)

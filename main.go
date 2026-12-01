@@ -182,6 +182,7 @@ func initCRDs() {
 	c, err := client.New(ctrl.GetConfigOrDie(), client.Options{Scheme: scheme})
 	if err != nil {
 		setupLog.Error(err, "Failed to create client for installing/updating CRDs")
+		return
 	}
 
 	if err := pkgcrd.Install(ctx, c, nil); err != nil {
@@ -190,6 +191,8 @@ func initCRDs() {
 }
 
 func initMemStats() {
+	mem.SetLimit(ctrl.Log, mem.CgroupRoot, mem.DefaultLimitRatio)
+
 	mem.Start(
 		ctrl.Log,
 		defaultConfig.MemStatsPeriod,

@@ -1238,3 +1238,114 @@ var _ = Describe("VirtualMachineImageCacheToItemMapper", func() {
 		})
 	})
 })
+
+var _ = Describe("ListVirtualMachineImagesByField", func() {
+	const namespace = "my-namespace"
+
+	var (
+		ctx            context.Context
+		k8sClient      ctrlclient.Client
+		listErr        error
+		fieldSelectors int
+		lists          int
+	)
+
+	newVMI := func(name, displayName, itemID string) *vmopv1.VirtualMachineImage {
+		return &vmopv1.VirtualMachineImage{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: namespace,
+			},
+			Status: vmopv1.VirtualMachineImageStatus{
+				Name:           displayName,
+				ProviderItemID: itemID,
+			},
+		}
+	}
+
+	BeforeEach(func() {
+		ctx = context.Background()
+		listErr = nil
+		fieldSelectors = 0
+		lists = 0
+
+		k8sClient = builder.NewFakeClientWithInterceptors(
+			interceptor.Funcs{
+				List: func(
+					ctx context.Context,
+					c ctrlclient.WithWatch,
+					list ctrlclient.ObjectList,
+					opts ...ctrlclient.ListOption) error {
+
+					lists++
+					var lo ctrlclient.ListOptions
+					lo.ApplyOptions(opts)
+					if lo.FieldSelector != nil && !lo.FieldSelector.Empty() {
+						fieldSelectors++
+					}
+					if listErr != nil {
+						return listErr
+					}
+					return c.List(ctx, list, opts...)
+				},
+			},
+			newVMI("vmi-1", "photon", "item-1"),
+			newVMI("vmi-2", "ubuntu", "item-2"),
+			newVMI("vmi-3", "ubuntu", "item-3"),
+		)
+	})
+
+	names := func(items []vmopv1.VirtualMachineImage) []string {
+		s := make([]string, len(items))
+		for i := range items {
+			s[i] = items[i].Name
+		}
+		return s
+	}
+
+	It("should return an error for an unsupported field", func() {
+		_, err := vmopv1util.ListVirtualMachineImagesByField(
+			ctx, k8sClient, namespace, "status.type", "OVF")
+		Expect(err).To(MatchError(ContainSubstring("unsupported")))
+		Expect(lists).To(BeZero())
+	})
+
+	DescribeTable("should send a field selector to the API server",
+		func(field, value string, expNames ...string) {
+			items, err := vmopv1util.ListVirtualMachineImagesByField(
+				ctx, k8sClient, namespace, field, value)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(names(items)).To(ConsistOf(expNames))
+			Expect(fieldSelectors).To(Equal(1))
+		},
+		Entry("status.name",
+			vmopv1util.VirtualMachineImageStatusNameField, "ubuntu",
+			"vmi-2", "vmi-3"),
+		Entry("status.providerItemID",
+			vmopv1util.VirtualMachineImageProviderItemIDField, "item-1",
+			"vmi-1"),
+	)
+
+	It("should return an empty result when nothing matches", func() {
+		items, err := vmopv1util.ListVirtualMachineImagesByField(
+			ctx, k8sClient, namespace,
+			vmopv1util.VirtualMachineImageStatusNameField, "centos")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(items).To(BeEmpty())
+	})
+
+	When("the list fails", func() {
+		BeforeEach(func() {
+			listErr = apierrors.NewBadRequest(
+				"field label not supported: status.name")
+		})
+
+		It("should return the error", func() {
+			_, err := vmopv1util.ListVirtualMachineImagesByField(
+				ctx, k8sClient, namespace,
+				vmopv1util.VirtualMachineImageStatusNameField, "ubuntu")
+			Expect(err).To(MatchError(ContainSubstring("field label not supported")))
+			Expect(lists).To(Equal(1))
+		})
+	})
+})

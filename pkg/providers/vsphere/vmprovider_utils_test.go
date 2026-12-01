@@ -1506,6 +1506,15 @@ var _ = Describe("Utils", func() {
 			Expect(configSpec).To(Equal(expected))
 		})
 
+		It("returns an error for a preset it cannot render, as other ConfigSpec errors", func() {
+			spec := &vmopv1.VirtualMachineClassSpec{
+				ConfigSpec:  []byte(`{"_typeName":"VirtualMachineConfigSpec","flags":1}`),
+				CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{IOMMUEnabled: vmopv1.FixedClassBool(true)},
+			}
+			_, err := vsphere.GetProjectedVMClassConfigSpec(vmCtx, spec)
+			Expect(err).To(MatchError(ContainSubstring("failed to project class presets")))
+		})
+
 		It("returns an empty ConfigSpec for a class with neither", func() {
 			configSpec, err := vsphere.GetProjectedVMClassConfigSpec(vmCtx, &vmopv1.VirtualMachineClassSpec{})
 			Expect(err).ToNot(HaveOccurred())

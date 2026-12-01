@@ -652,6 +652,113 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(hub.Spec.ConfigSpec).To(BeEmpty())
 			})
 
+			// rawOnlyClass is a class stored at v1alpha6 with raw-only presets, read
+			// through the older version, which carries the raw configSpec in the
+			// conversion annotation.
+			rawOnlyClass := func() *vmopv1.VirtualMachineClass {
+				hub := classWithPolicies()
+				hub.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("2"))
+				hub.Spec.CPUAdvanced = nil
+				hub.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","cpuHotAddEnabled":false,"numCPUs":2,"numCoresPerSocket":2}`)
+				return hub
+			}
+			// expectOneCopy checks that each setting is typed or raw, never both
+			// and never neither.
+			expectOneCopy := func(spec vmopv1.VirtualMachineClassSpec, hotAdd *bool, coresPerSocket *int32) {
+				GinkgoHelper()
+				var raw map[string]any
+				if len(spec.ConfigSpec) > 0 {
+					Expect(json.Unmarshal(spec.ConfigSpec, &raw)).To(Succeed())
+				}
+				typedHotAdd := spec.CPUAdvanced != nil && vmopv1.ClassBoolDefault(spec.CPUAdvanced.HotAddEnabled) != nil
+				typedCores := spec.CPUAdvanced != nil && spec.CPUAdvanced.Topology != nil &&
+					vmopv1.ClassIntDefault(spec.CPUAdvanced.Topology.CoresPerSocket) != nil
+				if hotAdd == nil {
+					Expect(typedHotAdd).To(BeFalse())
+					Expect(raw).NotTo(HaveKey("cpuHotAddEnabled"))
+				} else if typedHotAdd {
+					Expect(*vmopv1.ClassBoolDefault(spec.CPUAdvanced.HotAddEnabled)).To(Equal(*hotAdd))
+					Expect(raw).NotTo(HaveKey("cpuHotAddEnabled"), "hot add is both typed and raw")
+				} else {
+					Expect(raw).To(HaveKeyWithValue("cpuHotAddEnabled", *hotAdd), "hot add is in neither")
+				}
+				if coresPerSocket == nil {
+					Expect(typedCores).To(BeFalse())
+					Expect(raw).NotTo(HaveKey("numCoresPerSocket"))
+				} else if typedCores {
+					Expect(*vmopv1.ClassIntDefault(spec.CPUAdvanced.Topology.CoresPerSocket)).To(Equal(*coresPerSocket))
+					Expect(raw).NotTo(HaveKey("numCoresPerSocket"), "cores per socket is both typed and raw")
+				} else {
+					Expect(raw).To(HaveKeyWithValue("numCoresPerSocket", BeEquivalentTo(*coresPerSocket)), "cores per socket is in neither")
+				}
+			}
+
+			It("keeps raw-only presets when an older client changes the CPU count", func() {
+				hub := rawOnlyClass()
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+
+				edited := editSpoke(spoke, func(spec map[string]any) {
+					spec["hardware"].(map[string]any)["cpus"] = 4
+					editConfigSpec(spec, func(cs map[string]any) { cs["numCPUs"] = 4 })
+				})
+				var restored vmopv1.VirtualMachineClass
+				Expect(edited.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.CPU.Default.Value()).To(BeEquivalentTo(4))
+				expectOneCopy(restored.Spec, ptrTo(false), ptrTo(int32(2)))
+				Expect(string(restored.Spec.ConfigSpec)).To(ContainSubstring(`"numCPUs":4`))
+			})
+
+			It("does not leave two copies when an older client flips a promoted value", func() {
+				hub := rawOnlyClass()
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+
+				edited := editSpoke(spoke, func(spec map[string]any) {
+					editConfigSpec(spec, func(cs map[string]any) { cs["cpuHotAddEnabled"] = true })
+				})
+				var restored vmopv1.VirtualMachineClass
+				Expect(edited.ConvertTo(&restored)).To(Succeed())
+				expectOneCopy(restored.Spec, ptrTo(true), ptrTo(int32(2)))
+			})
+
+			It("does not bring back a promoted value an older client removed", func() {
+				hub := rawOnlyClass()
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+
+				edited := editSpoke(spoke, func(spec map[string]any) {
+					editConfigSpec(spec, func(cs map[string]any) { delete(cs, "cpuHotAddEnabled") })
+				})
+				var restored vmopv1.VirtualMachineClass
+				Expect(edited.ConvertTo(&restored)).To(Succeed())
+				expectOneCopy(restored.Spec, nil, ptrTo(int32(2)))
+			})
+
+			It("keeps raw-only presets when an older client edits an unrelated key", func() {
+				hub := rawOnlyClass()
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+
+				edited := editSpoke(spoke, func(spec map[string]any) {
+					editConfigSpec(spec, func(cs map[string]any) { cs["annotation"] = "edited" })
+				})
+				var restored vmopv1.VirtualMachineClass
+				Expect(edited.ConvertTo(&restored)).To(Succeed())
+				expectOneCopy(restored.Spec, ptrTo(false), ptrTo(int32(2)))
+				Expect(string(restored.Spec.ConfigSpec)).To(ContainSubstring(`"annotation":"edited"`))
+			})
+
+			It("restores raw-only presets unchanged after a no-op older write", func() {
+				hub := rawOnlyClass()
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				var restored vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.CPUAdvanced).To(BeNil())
+				Expect(apiequality.Semantic.DeepEqual(restored.Spec, hub.Spec)).To(BeTrue())
+			})
+
 			It("accepts a configSpec that is not a JSON object without promoting anything", func() {
 				for _, raw := range []string{`null`, `[1]`, `"text"`, `5`, `true`} {
 					spoke := version.newSpoke()
@@ -1263,3 +1370,5 @@ var _ = Describe("Class ConfigSpec projection errors", Label("api"), func() {
 		Expect(older.ConvertTo(&restored)).To(Succeed())
 	})
 })
+
+func ptrTo[T any](v T) *T { return &v }

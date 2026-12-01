@@ -3300,6 +3300,21 @@ var _ = Describe("Class vNUMA for the VM's CPU count", Label(testlabels.API), fu
 		Expect(coresPerNode()).To(BeNil())
 	})
 
+	It("leaves vNUMA to vSphere when the cores per node do not fit the cores per socket", func() {
+		// Class cpu 4, two cores per socket, two nodes; the VM's six CPUs give
+		// three cores per node, which neither divides nor is divided by two.
+		setVMCPU("6")
+		Expect(coresPerNode()).To(BeNil())
+	})
+
+	It("uses the VM's own cores per socket when it sets one", func() {
+		setVMCPU("6")
+		vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
+			Topology: &vmopv1.VirtualMachineCPUTopologySpec{CoresPerSocket: ptr.To(int32(3))},
+		}
+		Expect(coresPerNode()).To(HaveValue(BeEquivalentTo(3)))
+	})
+
 	It("does not touch a VM that sets its own node count", func() {
 		setVMCPU("8")
 		vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
@@ -3312,5 +3327,30 @@ var _ = Describe("Class vNUMA for the VM's CPU count", Label(testlabels.API), fu
 		pkgcfg.SetContext(vmCtx, func(c *pkgcfg.Config) { c.Features.VMServiceClasslessVM = false })
 		setVMCPU("8")
 		Expect(coresPerNode()).To(HaveValue(BeEquivalentTo(2)))
+	})
+})
+
+var _ = Describe("Class hardware devices with typed presets", Label(testlabels.API), func() {
+	devices := vmopv1.VirtualDevices{
+		VGPUDevices: []vmopv1.VGPUDevice{{ProfileName: "profile-a"}},
+	}
+
+	It("does not add class devices once typed presets give the class a ConfigSpec", func() {
+		spec := &vmopv1.VirtualMachineClassSpec{
+			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)},
+		}
+		spec.Hardware.Devices = devices
+		actual, err := virtualmachine.ClassConfigSpecFromClassSpec(context.Background(), spec)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(actual.CpuHotAddEnabled).To(Equal(ptr.To(true)))
+		Expect(actual.DeviceChange).To(BeEmpty())
+	})
+
+	It("adds class devices when the class has no ConfigSpec content", func() {
+		spec := &vmopv1.VirtualMachineClassSpec{}
+		spec.Hardware.Devices = devices
+		actual, err := virtualmachine.ClassConfigSpecFromClassSpec(context.Background(), spec)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(actual.DeviceChange).NotTo(BeEmpty())
 	})
 })

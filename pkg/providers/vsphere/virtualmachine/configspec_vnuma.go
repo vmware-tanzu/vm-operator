@@ -69,6 +69,38 @@ func adjustClassVNUMA(
 		return
 	}
 
-	cores := int32(vmCPU / int64(*nodes)) //nolint:gosec // bounded by the check above
+	perNode := vmCPU / int64(*nodes)
+
+	// The cores per node must also fit the cores per socket in effect: the
+	// VM's own value, otherwise the class's.
+	if cps := effectiveCoresPerSocket(vmCtx, cpuAdv); cps > 0 &&
+		perNode%int64(cps) != 0 && int64(cps)%perNode != 0 {
+
+		pkglog.FromContextOrDefault(vmCtx).V(4).Info(
+			"Leaving vNUMA to vSphere: cores per NUMA node do not fit cores per socket",
+			"cpus", vmCPU, "vnumaNodeCount", *nodes, "coresPerSocket", cps)
+		configSpec.VirtualNuma.CoresPerNumaNode = nil
+		return
+	}
+
+	cores := int32(perNode) //nolint:gosec // bounded by the check above
 	configSpec.VirtualNuma.CoresPerNumaNode = &cores
+}
+
+// effectiveCoresPerSocket returns the VM's cores per socket, otherwise the
+// class's default, or zero when neither is set.
+func effectiveCoresPerSocket(
+	vmCtx pkgctx.VirtualMachineContext,
+	classCPU *vmopv1.VirtualMachineClassCPUAdvancedSpec) int32 {
+
+	if vmAdv := vmCtx.VM.Spec.CPUAdvanced; vmAdv != nil &&
+		vmAdv.Topology != nil && vmAdv.Topology.CoresPerSocket != nil &&
+		*vmAdv.Topology.CoresPerSocket > 0 {
+
+		return *vmAdv.Topology.CoresPerSocket
+	}
+	if v := vmopv1.ClassIntDefault(classCPU.Topology.CoresPerSocket); v != nil {
+		return *v
+	}
+	return 0
 }

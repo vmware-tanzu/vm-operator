@@ -37,11 +37,6 @@ func ClassConfigSpecFromClassSpec(
 			return vimtypes.VirtualMachineConfigSpec{}, err
 		}
 		util.SanitizeVMClassConfigSpec(ctx, &configSpec)
-		// Projecting a typed preset creates ConfigSpec JSON even when the class
-		// had none. Its typed devices still apply in that case.
-		if len(spec.ConfigSpec) == 0 {
-			configSpec.DeviceChange = append(configSpec.DeviceChange, ConfigSpecFromVMClassDevices(spec).DeviceChange...)
-		}
 		return configSpec, nil
 	}
 

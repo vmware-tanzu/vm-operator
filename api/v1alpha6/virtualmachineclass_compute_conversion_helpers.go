@@ -356,10 +356,10 @@ func restoreClassCompute(dst, preserved, projected *VirtualMachineClassSpec) {
 		}
 		dst.CPUAdvanced.Topology = pTopology.DeepCopy()
 	}
-	if apiequality.Semantic.DeepEqual(dstCPU, projected.CPUAdvanced) && !(r.keepPromoted && preserved.CPUAdvanced == nil) {
+	if apiequality.Semantic.DeepEqual(dstCPU, projected.CPUAdvanced) && (!r.keepPromoted || preserved.CPUAdvanced != nil) {
 		dst.CPUAdvanced = preserved.CPUAdvanced.DeepCopy()
 	}
-	if apiequality.Semantic.DeepEqual(dstMemory, projected.MemoryAdvanced) && !(r.keepPromoted && preserved.MemoryAdvanced == nil) {
+	if apiequality.Semantic.DeepEqual(dstMemory, projected.MemoryAdvanced) && (!r.keepPromoted || preserved.MemoryAdvanced != nil) {
 		dst.MemoryAdvanced = preserved.MemoryAdvanced.DeepCopy()
 	}
 
@@ -399,7 +399,7 @@ func dropClassConfigSpecKeys(raw json.RawMessage, keys []string) json.RawMessage
 // governance (allowOverride) stays and only the default is taken.
 func restoreBoolPolicy(dst **BoolPolicy, preserved, projected *BoolPolicy, keepPromoted bool) {
 	if apiequality.Semantic.DeepEqual(*dst, projected) {
-		if !(keepPromoted && preserved == nil) {
+		if !keepPromoted || preserved != nil {
 			*dst = preserved.DeepCopy()
 		}
 		return
@@ -417,7 +417,7 @@ func restoreBoolPolicy(dst **BoolPolicy, preserved, projected *BoolPolicy, keepP
 // value, as an edited resource does.
 func restoreIntRange(dst **IntRange, preserved, projected *IntRange, keepPromoted bool) {
 	if apiequality.Semantic.DeepEqual(*dst, projected) {
-		if !(keepPromoted && preserved == nil) {
+		if !keepPromoted || preserved != nil {
 			*dst = preserved.DeepCopy()
 		}
 		return
@@ -436,7 +436,7 @@ func restoreIntRange(dst **IntRange, preserved, projected *IntRange, keepPromote
 // preserved allowed values replaces the policy with the older writer's value.
 func restoreEnumPolicy(dst **EnumPolicy, preserved, projected *EnumPolicy, keepPromoted bool) {
 	if apiequality.Semantic.DeepEqual(*dst, projected) {
-		if !(keepPromoted && preserved == nil) {
+		if !keepPromoted || preserved != nil {
 			*dst = preserved.DeepCopy()
 		}
 		return

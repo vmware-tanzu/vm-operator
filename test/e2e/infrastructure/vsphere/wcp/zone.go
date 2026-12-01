@@ -123,7 +123,7 @@ func WaitUpdateZoneBindingsSupervisorReady(wcpClient WorkloadManagementAPI, supe
 }
 
 // UpdateNamespaceWithZones binds provided Zones for a WCP kubernetes namespace object.
-func UpdateNamespaceWithZones(ctx context.Context, input BindZonesForNamespaceInput) (*topologyv1.ZoneList, context.CancelFunc) {
+func UpdateNamespaceWithZones(ctx context.Context, input BindZonesForNamespaceInput) *topologyv1.ZoneList {
 	testNamespace := input.Namespace
 	wcpClient := input.WCPClient
 	svKubeConfig := input.Kubeconfig
@@ -141,12 +141,11 @@ func UpdateNamespaceWithZones(ctx context.Context, input BindZonesForNamespaceIn
 	Expect(err).NotTo(HaveOccurred())
 	WaitUpdateNamespaceWithZonesReady(input.SvClusterClient, testNamespace, input.Zones)
 
-	_, cancelWatches := context.WithCancel(ctx)
 	retZoneList, err := ListZonesByNamespace(ctx, input.SvClusterClient, input.Namespace)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(len(retZoneList.Items)).To(BeNumerically(">=", 2))
 
-	return retZoneList, cancelWatches
+	return retZoneList
 }
 
 // DeleteZonesFromNamespace deletes specified Zones for a WCP kubernetes namespace object.

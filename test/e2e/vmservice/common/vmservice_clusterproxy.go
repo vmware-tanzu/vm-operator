@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"strings"
 	"time"
 
 	. "github.com/onsi/gomega"
@@ -45,11 +44,6 @@ func isRetryableKubectlError(stdout, stderr []byte, err error) bool {
 // another, since kubectl folds all documents' stderr together and this only
 // checks that ANY of it matches.
 type alreadySucceededFunc func(stdout, stderr []byte) bool
-
-func kubectlDeleteAlreadySucceeded(_, stderr []byte) bool {
-	s := string(stderr)
-	return strings.Contains(s, "NotFound") || strings.Contains(s, "not found")
-}
 
 // retryKubectlOnTransientError runs fn, retrying every
 // framework.TransientRetryInterval for up to framework.TransientRetryTimeout,
@@ -134,33 +128,6 @@ func NewVMServiceClusterProxy(name string, kubeconfigPath string, scheme *runtim
 	}
 
 	return proxy
-}
-
-// Delete wraps `kubectl delete` and prints the output so we can see what gets deleted from the cluster.
-// Overrides the embedded WCPClusterProxy.Delete so this also gets the retry behavior of DeleteWithArgs.
-func (p *VMServiceClusterProxy) Delete(ctx context.Context, resources []byte) error {
-	return p.DeleteWithArgs(ctx, resources)
-}
-
-// DeleteWithArgs wraps `kubectl delete ...` and prints the output so we can see what gets deleted from
-// the cluster. It retries on transient connectivity errors (e.g. the conversion webhook being briefly
-// unreachable); see retryKubectlOnTransientError for the retry and classification rules.
-func (p *VMServiceClusterProxy) DeleteWithArgs(ctx context.Context, resources []byte, args ...string) error {
-	Expect(ctx).NotTo(BeNil(), "ctx is required for Delete")
-	Expect(resources).NotTo(BeEmpty(), "resources is required for Delete")
-
-	stdout, stderr, err := retryKubectlOnTransientError(ctx, "delete", kubectlDeleteAlreadySucceeded,
-		func() ([]byte, []byte, error) {
-			return framework.KubectlRawWithArgs(ctx, p.GetKubeconfigPath(), "delete", resources, p.args(args)...)
-		})
-	if err != nil {
-		fmt.Println(string(stderr))
-		return fmt.Errorf("%w: %s", err, string(stderr))
-	}
-
-	fmt.Println(string(stdout))
-
-	return nil
 }
 
 // ApplyWithArgs wraps `kubectl apply ...` and prints the output so we can see what gets applied to the

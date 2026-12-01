@@ -20,7 +20,7 @@ import (
 	vmopv1a2 "github.com/vmware-tanzu/vm-operator/api/v1alpha2"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
-	"github.com/vmware-tanzu/vm-operator/test/e2e/utils"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
 	e2eConfig "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/config"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/lib/vmoperator"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/skipper"
@@ -81,7 +81,7 @@ func VMMultipleClusterSpec(ctx context.Context, inputGetter func() VMMultipleClu
 	Context("When there are multiple clusters", func() {
 		When("Create a VM with a zone assigned", func() {
 			It("Should create successfully and be assigned to the correct zone", Label("smoke"), func() {
-				zoneList, err := utils.ListZonesByNamespace(ctx, input.ClusterProxy.GetClient(), input.WCPNamespaceName)
+				zoneList, err := wcp.ListZonesByNamespace(ctx, input.ClusterProxy.GetClient(), input.WCPNamespaceName)
 				Expect(err).NotTo(HaveOccurred())
 
 				var bound bool

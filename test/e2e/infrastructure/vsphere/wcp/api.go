@@ -206,11 +206,6 @@ type WorkloadManagementAPI interface {
 	UpdateClusterProxyConfig(clusterMoid string, proxyConfig ClusterProxyConfig) error
 	GetClusterProxyConfig(clusterMoid string) (ClusterProxyConfig, error)
 
-	// CRUD APIs for configuring container image registries
-	CreateContainerImageRegistry(supervisorID string, registry ContainerImageRegistry) (ContainerImageRegistryInfo, error)
-	GetContainerImageRegistry(supervisorID, registryName string) (ContainerImageRegistryInfo, error)
-	DeleteContainerImageRegistry(supervisorID, registryID string) error
-
 	// CRUD APIs for configuring Key Providers
 	CreateKeyProvider(provider string) error
 	DeleteKeyProvider(provider string) error

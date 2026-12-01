@@ -11,6 +11,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/vmware/govmomi/vim25/mo"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -24,6 +25,7 @@ import (
 	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
+	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/contentlibrary"
 	"github.com/vmware-tanzu/vm-operator/pkg/util"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
@@ -70,6 +72,62 @@ var _ = Describe("SyncVirtualMachineImage", func() {
 			var vmi vmopv1.VirtualMachineImage
 			Expect(vmProvider.SyncVirtualMachineImage(ctx, isoItem, &vmi)).To(Succeed())
 			Expect(vmi.Status).To(Equal(vmopv1.VirtualMachineImageStatus{}))
+		})
+	})
+
+	When("content library item is a VM type and FSS WCP_VMService_FastDeploy is enabled", func() {
+		It("should update VM Image status the same as a sync that fetches all VM properties", func() {
+			pkgcfg.UpdateContext(ctx, func(config *pkgcfg.Config) {
+				config.Features.FastDeploy = true
+				config.Features.InventoryContentLibrary = true
+			})
+
+			vcVM, err := ctx.Finder.VirtualMachine(ctx, "DC0_C0_RP0_VM0")
+			Expect(err).ToNot(HaveOccurred())
+			itemID := vcVM.Reference().Value
+
+			vmic := vmopv1.VirtualMachineImageCache{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: pkgcfg.FromContext(ctx).PodNamespace,
+					Name:      util.VMIName(itemID),
+				},
+			}
+			Expect(ctx.Client.Create(ctx, &vmic)).To(Succeed())
+			vmic.Status.Conditions = []metav1.Condition{
+				{
+					Type:               vmopv1.VirtualMachineImageCacheConditionHardwareReady,
+					Status:             metav1.ConditionTrue,
+					Reason:             string(metav1.ConditionTrue),
+					LastTransitionTime: metav1.Now(),
+				},
+			}
+			Expect(ctx.Client.Status().Update(ctx, &vmic)).To(Succeed())
+
+			cli := imgregv1a1.ContentLibraryItem{
+				Spec: imgregv1a1.ContentLibraryItemSpec{
+					UUID: types.UID(itemID),
+				},
+				Status: imgregv1a1.ContentLibraryItemStatus{
+					ContentVersion: "v1",
+					Type:           imgregv1a1.ContentLibraryItemType("VM"),
+				},
+			}
+			var vmi vmopv1.VirtualMachineImage
+			Expect(vmProvider.SyncVirtualMachineImage(ctx, &cli, &vmi)).To(Succeed())
+
+			// The sync no longer fetches guest and summary. Build the status
+			// from the properties it fetched before, and expect no change.
+			var moVM mo.VirtualMachine
+			Expect(vcVM.Properties(
+				ctx,
+				vcVM.Reference(),
+				[]string{"config", "guest", "layoutEx", "summary"},
+				&moVM)).To(Succeed())
+			var expVMI vmopv1.VirtualMachineImage
+			contentlibrary.UpdateVmiWithVirtualMachine(ctx, &expVMI, moVM)
+
+			Expect(vmi.Status.Firmware).ToNot(BeEmpty())
+			Expect(vmi.Status).To(Equal(expVMI.Status))
 		})
 	})
 

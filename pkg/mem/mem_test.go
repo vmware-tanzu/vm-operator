@@ -5,6 +5,9 @@
 package mem_test
 
 import (
+	"os"
+	"path/filepath"
+	"runtime/debug"
 	"sync/atomic"
 	"time"
 
@@ -35,6 +38,84 @@ var _ = Describe("Start", func() {
 			g.Expect(err).ToNot(HaveOccurred())
 			g.Expect(mf).To(HaveLen(26))
 		}, time.Second*20).Should(Succeed())
+	})
+})
+
+var _ = Describe("GetCgroupLimit", func() {
+	var root string
+
+	BeforeEach(func() {
+		root = GinkgoT().TempDir()
+	})
+
+	write := func(rel, content string) {
+		p := filepath.Join(root, rel)
+		Expect(os.MkdirAll(filepath.Dir(p), 0o755)).To(Succeed())
+		Expect(os.WriteFile(p, []byte(content), 0o600)).To(Succeed())
+	}
+
+	It("returns false when no file exists", func() {
+		_, ok := mem.GetCgroupLimit(root)
+		Expect(ok).To(BeFalse())
+	})
+	It("reads cgroup v2", func() {
+		write("memory.max", "1887436800\n")
+		n, ok := mem.GetCgroupLimit(root)
+		Expect(ok).To(BeTrue())
+		Expect(n).To(Equal(int64(1887436800)))
+	})
+	It("reads cgroup v1", func() {
+		write("memory/memory.limit_in_bytes", "1887436800\n")
+		n, ok := mem.GetCgroupLimit(root)
+		Expect(ok).To(BeTrue())
+		Expect(n).To(Equal(int64(1887436800)))
+	})
+	It("treats max as no limit", func() {
+		write("memory.max", "max\n")
+		_, ok := mem.GetCgroupLimit(root)
+		Expect(ok).To(BeFalse())
+	})
+	It("treats the cgroup v1 unlimited value as no limit", func() {
+		write("memory/memory.limit_in_bytes", "9223372036854771712\n")
+		_, ok := mem.GetCgroupLimit(root)
+		Expect(ok).To(BeFalse())
+	})
+	It("returns false for garbage", func() {
+		write("memory.max", "abc")
+		_, ok := mem.GetCgroupLimit(root)
+		Expect(ok).To(BeFalse())
+	})
+})
+
+var _ = Describe("SetLimit", func() {
+	var (
+		root string
+		prev int64
+	)
+
+	BeforeEach(func() {
+		root = GinkgoT().TempDir()
+		prev = debug.SetMemoryLimit(-1)
+		GinkgoT().Setenv("GOMEMLIMIT", "")
+	})
+	AfterEach(func() {
+		debug.SetMemoryLimit(prev)
+	})
+
+	It("sets the limit to the ratio of the container limit", func() {
+		Expect(os.WriteFile(filepath.Join(root, "memory.max"), []byte("1000000"), 0o600)).To(Succeed())
+		Expect(mem.SetLimit(logr.Discard(), root, 0.85)).To(Equal(int64(850000)))
+		Expect(debug.SetMemoryLimit(-1)).To(Equal(int64(850000)))
+	})
+	It("does nothing when there is no container limit", func() {
+		Expect(mem.SetLimit(logr.Discard(), root, 0.85)).To(BeZero())
+		Expect(debug.SetMemoryLimit(-1)).To(Equal(prev))
+	})
+	It("does nothing when GOMEMLIMIT is set", func() {
+		GinkgoT().Setenv("GOMEMLIMIT", "100MiB")
+		Expect(os.WriteFile(filepath.Join(root, "memory.max"), []byte("1000000"), 0o600)).To(Succeed())
+		Expect(mem.SetLimit(logr.Discard(), root, 0.85)).To(BeZero())
+		Expect(debug.SetMemoryLimit(-1)).To(Equal(prev))
 	})
 })
 

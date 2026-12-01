@@ -24,6 +24,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	vspherepolv1 "github.com/vmware-tanzu/vm-operator/external/vsphere-policy/api/v1alpha1"
+
+	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	pkgcrd "github.com/vmware-tanzu/vm-operator/pkg/crd"
@@ -32,6 +34,8 @@ import (
 
 const (
 	storagePoliciesCRD = "storagepolicies.infra.vmware.com"
+	vmiCRD             = "virtualmachineimages.vmoperator.vmware.com"
+	cvmiCRD            = "clustervirtualmachineimages.vmoperator.vmware.com"
 )
 
 var (
@@ -2009,3 +2013,105 @@ var _ = Describe("Flex VM API schema", Ordered, Label(testlabels.API, testlabels
 		}, true),
 	)
 })
+
+// The fake client does not evaluate field selectors, so only a real API server
+// can show that the selectable field markers on the image CRDs work.
+var _ = Describe(
+	"VirtualMachineImage selectable fields",
+	Label(testlabels.EnvTest),
+	func() {
+
+		var (
+			ctx       context.Context
+			client    ctrlclient.Client
+			namespace string
+		)
+
+		BeforeEach(func() {
+			ctx = pkgcfg.NewContextWithDefaultConfig()
+			Expect(pkgcrd.Install(ctx, envTestClient, nil)).To(Succeed())
+
+			for _, crdName := range []string{vmiCRD, cvmiCRD} {
+				Eventually(func(g Gomega) {
+					crd := &apiextensionsv1.CustomResourceDefinition{}
+					g.Expect(envTestClient.Get(
+						ctx,
+						ctrlclient.ObjectKey{Name: crdName},
+						crd)).To(Succeed())
+
+					established := false
+					for _, cond := range crd.Status.Conditions {
+						if cond.Type == apiextensionsv1.Established &&
+							cond.Status == apiextensionsv1.ConditionTrue {
+							established = true
+						}
+					}
+					g.Expect(established).To(BeTrue())
+				}).Should(Succeed())
+			}
+
+			scheme := runtime.NewScheme()
+			Expect(vmopv1.AddToScheme(scheme)).To(Succeed())
+			Expect(corev1.AddToScheme(scheme)).To(Succeed())
+
+			var err error
+			client, err = ctrlclient.New(envTestEnv.Config, ctrlclient.Options{Scheme: scheme})
+			Expect(err).ToNot(HaveOccurred())
+
+			ns := &corev1.Namespace{
+				ObjectMeta: metav1.ObjectMeta{GenerateName: "vmi-fields-test-"},
+			}
+			Expect(client.Create(ctx, ns)).To(Succeed())
+			namespace = ns.Name
+
+			for _, s := range []struct{ name, displayName, itemID string }{
+				{"vmi-1", "photon", "item-1"},
+				{"vmi-2", "ubuntu", "item-2"},
+			} {
+				vmi := &vmopv1.VirtualMachineImage{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      s.name,
+						Namespace: namespace,
+					},
+				}
+				Expect(client.Create(ctx, vmi)).To(Succeed())
+				vmi.Status.Name = s.displayName
+				vmi.Status.ProviderItemID = s.itemID
+				Expect(client.Status().Update(ctx, vmi)).To(Succeed())
+			}
+		})
+
+		DescribeTable("should filter by a declared field",
+			func(field, value, expName string) {
+				var list vmopv1.VirtualMachineImageList
+				Expect(client.List(
+					ctx,
+					&list,
+					ctrlclient.InNamespace(namespace),
+					ctrlclient.MatchingFields{field: value})).To(Succeed())
+				Expect(list.Items).To(HaveLen(1))
+				Expect(list.Items[0].Name).To(Equal(expName))
+			},
+			Entry("status.name", "status.name", "ubuntu", "vmi-2"),
+			Entry("status.providerItemID", "status.providerItemID", "item-1", "vmi-1"),
+		)
+
+		It("should accept status.name for ClusterVirtualMachineImage", func() {
+			var list vmopv1.ClusterVirtualMachineImageList
+			Expect(client.List(
+				ctx,
+				&list,
+				ctrlclient.MatchingFields{"status.name": "photon"})).To(Succeed())
+		})
+
+		It("should reject an undeclared field", func() {
+			var list vmopv1.VirtualMachineImageList
+			err := client.List(
+				ctx,
+				&list,
+				ctrlclient.InNamespace(namespace),
+				ctrlclient.MatchingFields{"status.type": "OVF"})
+			Expect(apierrors.IsBadRequest(err)).To(BeTrue())
+			Expect(err).To(MatchError(ContainSubstring("field label not supported")))
+		})
+	})

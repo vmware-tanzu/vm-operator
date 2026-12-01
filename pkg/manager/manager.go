@@ -44,6 +44,7 @@ import (
 	vspherepolv1 "github.com/vmware-tanzu/vm-operator/external/vsphere-policy/api/v1alpha1"
 
 	vmopapi "github.com/vmware-tanzu/vm-operator/api"
+	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
@@ -140,6 +141,16 @@ func New(ctx context.Context, opts Options) (Manager, error) {
 					// reason to cache Deployment resources as nothing else in
 					// VM Operator gets them.
 					&appsv1.Deployment{},
+
+					// Namespace-scoped VirtualMachineImage resources are not
+					// cached. There can be a very large number of them (one per
+					// content library item per namespace), and caching them
+					// can result in VM Operator being terminated due to an
+					// out-of-memory error. Lookups by status.name and
+					// status.providerItemID use the selectable fields declared
+					// on the CRD instead of a cache field index.
+					// ClusterVirtualMachineImage resources remain cached.
+					&vmopv1.VirtualMachineImage{},
 				},
 			},
 		},

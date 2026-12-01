@@ -81,6 +81,21 @@ func NewFakeClientWithInterceptors(
 			&vmopv1.VirtualMachine{},
 			kubeutil.VMLabelKeyValueIndexKey,
 			kubeutil.VMLabelKeyValueIndexerFunc).
+		// Emulate the status.name and status.providerItemID selectable
+		// fields on the VirtualMachineImage CRD, which the API server
+		// evaluates for field selectors on list requests.
+		WithIndex(
+			&vmopv1.VirtualMachineImage{},
+			"status.name",
+			func(obj client.Object) []string {
+				return []string{obj.(*vmopv1.VirtualMachineImage).Status.Name}
+			}).
+		WithIndex(
+			&vmopv1.VirtualMachineImage{},
+			"status.providerItemID",
+			func(obj client.Object) []string {
+				return []string{obj.(*vmopv1.VirtualMachineImage).Status.ProviderItemID}
+			}).
 		Build()
 }
 

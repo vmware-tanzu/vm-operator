@@ -118,6 +118,12 @@ func promoteClassLatency(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDocu
 		var threads int32
 		threadsSet, err := doc.Get("simultaneousThreads", &threads)
 		// Invalid raw leaf types are not representable presets; keep them raw.
+		//
+		// A raw simultaneousThreads of 1 is left in the raw ConfigSpec rather
+		// than deleted: projecting Normal or High does not render it, so
+		// leaving it keeps the ConfigSpec sent to vSphere equal to what main
+		// sent for the same class. Only a value of 2, which HighWithHyperthreading
+		// renders, is owned by the typed policy.
 		switch {
 		case err == nil && level == "normal" && (!threadsSet || threads == 1):
 			selected = string(VirtualMachineLatencySensitivityNormal)
@@ -383,6 +389,13 @@ func dropClassConfigSpecKeys(raw json.RawMessage, keys []string) json.RawMessage
 		return raw
 	}
 	for _, key := range keys {
+		// A raw simultaneousThreads of 1 is not owned by the latency policy.
+		if key == "simultaneousThreads" {
+			var threads int32
+			if ok, err := doc.Get(key, &threads); err == nil && ok && threads == 1 {
+				continue
+			}
+		}
 		if err := doc.Delete(key); err != nil {
 			return raw
 		}

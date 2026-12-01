@@ -759,6 +759,40 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(apiequality.Semantic.DeepEqual(restored.Spec, hub.Spec)).To(BeTrue())
 			})
 
+			It("leaves a raw simultaneousThreads of 1 raw and does not own it on restore", func() {
+				hub := classWithPolicies()
+				hub.Spec.CPUAdvanced = nil
+				hub.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","latencySensitivity":{"level":"high"},"simultaneousThreads":1}`)
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+
+				// A no-op write restores the class as stored.
+				var restored vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(apiequality.Semantic.DeepEqual(restored.Spec, hub.Spec)).To(BeTrue())
+
+				// Promotion keeps the raw 1, so what reaches vSphere is what main sent.
+				fromSpoke := editSpoke(spoke, func(spec map[string]any) {
+					editConfigSpec(spec, func(cs map[string]any) { cs["annotation"] = "edited" })
+				})
+				Expect(fromSpoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.CPUAdvanced.LatencySensitivity.Default).To(HaveValue(Equal("High")))
+				Expect(string(restored.Spec.ConfigSpec)).To(ContainSubstring(`"simultaneousThreads":1`))
+				Expect(string(restored.Spec.ConfigSpec)).NotTo(ContainSubstring("latencySensitivity"))
+
+				// An older writer that changes the level takes it out of the
+				// restored raw, and the raw 1 stays.
+				flipped := editSpoke(spoke, func(spec map[string]any) {
+					editConfigSpec(spec, func(cs map[string]any) {
+						cs["latencySensitivity"] = map[string]any{"level": "normal"}
+					})
+				})
+				Expect(flipped.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.CPUAdvanced.LatencySensitivity.Default).To(HaveValue(Equal("Normal")))
+				Expect(string(restored.Spec.ConfigSpec)).To(ContainSubstring(`"simultaneousThreads":1`))
+				Expect(string(restored.Spec.ConfigSpec)).NotTo(ContainSubstring("latencySensitivity"))
+			})
+
 			It("accepts a configSpec that is not a JSON object without promoting anything", func() {
 				for _, raw := range []string{`null`, `[1]`, `"text"`, `5`, `true`} {
 					spoke := version.newSpoke()

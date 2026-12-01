@@ -42,6 +42,7 @@ func CreateConfigSpec(
 	if q := vmopv1.ClassResourceDefaultOrNil(vmClassSpec.Memory); q != nil {
 		configSpec.MemoryMB = MemoryQuantityToMb(*q)
 	}
+	adjustClassVNUMA(vmCtx, vmClassSpec, &configSpec)
 	configSpec.ManagedBy = &vimtypes.ManagedByInfo{
 		ExtensionKey: vmopv1.ManagedByExtensionKey,
 		Type:         vmopv1.ManagedByExtensionType,

@@ -652,6 +652,51 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(hub.Spec.ConfigSpec).To(BeEmpty())
 			})
 
+			It("accepts a configSpec that is not a JSON object without promoting anything", func() {
+				for _, raw := range []string{`null`, `[1]`, `"text"`, `5`, `true`} {
+					spoke := version.newSpoke()
+					Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"cpus":2,"memory":"1Gi"},"configSpec":`+raw+`}}`), spoke)).To(Succeed(), raw)
+					var hub vmopv1.VirtualMachineClass
+					Expect(spoke.ConvertTo(&hub)).To(Succeed(), raw)
+					Expect(hub.Spec.CPUAdvanced).To(BeNil(), raw)
+					Expect(string(hub.Spec.ConfigSpec)).To(Equal(raw), raw)
+
+					older := version.newSpoke()
+					Expect(older.ConvertFrom(&hub)).To(Succeed(), raw)
+					var again vmopv1.VirtualMachineClass
+					Expect(older.ConvertTo(&again)).To(Succeed(), raw)
+					Expect(string(again.Spec.ConfigSpec)).To(Equal(raw), raw)
+				}
+			})
+
+			It("keeps a ConfigSpec that is exactly {} byte stable", func() {
+				for _, withPreset := range []bool{false, true} {
+					hub := classWithPolicies()
+					hub.Spec.ConfigSpec = []byte(`{}`)
+					if withPreset {
+						hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)}
+					}
+					spoke := version.newSpoke()
+					Expect(spoke.ConvertFrom(hub)).To(Succeed())
+					var restored vmopv1.VirtualMachineClass
+					Expect(spoke.ConvertTo(&restored)).To(Succeed())
+					Expect(string(restored.Spec.ConfigSpec)).To(Equal(`{}`))
+					Expect(apiequality.Semantic.DeepEqual(restored.Spec, hub.Spec)).To(BeTrue())
+				}
+			})
+
+			It("restores a class with no ConfigSpec that conversion gave one", func() {
+				hub := classWithPolicies()
+				hub.Spec.ConfigSpec = nil
+				hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)}
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				var restored vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.ConfigSpec).To(BeEmpty())
+				Expect(apiequality.Semantic.DeepEqual(restored.Spec, hub.Spec)).To(BeTrue())
+			})
+
 			It("keeps a ConfigSpec that is exactly a type name byte stable", func() {
 				const typeOnly = `{"_typeName":"VirtualMachineConfigSpec"}`
 				for _, withPreset := range []bool{false, true} {

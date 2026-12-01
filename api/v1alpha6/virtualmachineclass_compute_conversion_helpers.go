@@ -234,10 +234,11 @@ func (p classProjection) projectLatency(spec *VirtualMachineClassSpec) error {
 	return p.set("latencySensitivity.level", level)
 }
 
-// classConfigSpecEmpty is stored in the conversion annotation when a class had
-// no ConfigSpec but conversion created one, so that restore can tell it from a
-// ConfigSpec that was never stored.
-const classConfigSpecEmpty = "{}"
+// classConfigSpecCreated is stored in the conversion annotation in place of a
+// ConfigSpec when a class had none but conversion created one, so that restore
+// can tell it from a ConfigSpec that was never stored. A JSON string cannot be
+// a ConfigSpec, which is an object, so it cannot collide with a real `{}`.
+const classConfigSpecCreated = `"vmoperator.vmware.com/class-configspec-created"`
 
 // conversionRewritesConfigSpec reports whether converting the class to an older
 // API and back would change its ConfigSpec bytes: typed presets render into it
@@ -263,7 +264,7 @@ func preserveClassCompute(data, in *VirtualMachineClassSpec) {
 	if conversionRewritesConfigSpec(in) {
 		data.ConfigSpec = in.ConfigSpec
 		if len(data.ConfigSpec) == 0 {
-			data.ConfigSpec = json.RawMessage(classConfigSpecEmpty)
+			data.ConfigSpec = json.RawMessage(classConfigSpecCreated)
 		}
 	}
 }
@@ -314,7 +315,7 @@ func restoreClassCompute(dst, preserved, projected *VirtualMachineClassSpec) {
 	}
 	if len(preserved.ConfigSpec) > 0 {
 		want := preserved.ConfigSpec
-		if string(want) == classConfigSpecEmpty {
+		if string(want) == classConfigSpecCreated {
 			want = nil
 		}
 		restoreUnchangedClassPolicy(&dst.ConfigSpec, want, projected.ConfigSpec)

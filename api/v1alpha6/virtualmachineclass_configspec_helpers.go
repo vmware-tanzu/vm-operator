@@ -141,16 +141,32 @@ func (d *ClassConfigSpecDocument) Marshal() (json.RawMessage, error) {
 
 // PromoteClassConfigSpec moves supported legacy ConfigSpec presets into typed
 // policies. Each category adds one explicit mapping in this dispatcher.
+//
+// Up-conversion must accept whatever an older API accepts, so a ConfigSpec that
+// is not a JSON object, or that a mapping cannot edit, is left as it is and
+// nothing is promoted. It never returns an error.
 func PromoteClassConfigSpec(spec *VirtualMachineClassSpec) error {
-	doc, err := ParseClassConfigSpec(spec.ConfigSpec)
+	original := spec.ConfigSpec
+	leaveUnpromoted := func() error {
+		// Start from the old wire's values, as a successful promotion does.
+		spec.ConfigSpec = original
+		spec.CPUAdvanced, spec.MemoryAdvanced = nil, nil
+		return nil
+	}
+
+	doc, err := ParseClassConfigSpec(original)
 	if err != nil {
-		return err
+		return leaveUnpromoted()
 	}
 	if err := promoteClassCompute(spec, doc); err != nil {
-		return err
+		return leaveUnpromoted()
 	}
-	spec.ConfigSpec, err = doc.Marshal()
-	return err
+	raw, err := doc.Marshal()
+	if err != nil {
+		return leaveUnpromoted()
+	}
+	spec.ConfigSpec = raw
+	return nil
 }
 
 // ProjectClassConfigSpec writes typed defaults into a ConfigSpec. It returns an

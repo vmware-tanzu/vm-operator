@@ -170,7 +170,9 @@ An older writer that changes a promoted value keeps the preserved governance (`a
 
 Restoring an older write keeps each compute setting in exactly one place, the typed policy or the raw `configSpec` key, never both and never neither. The preserved raw `configSpec` and the preserved nil policies go back together, as a unit, and only when the writer left the rest of the raw `configSpec` as projected; the writer's edit of a promoted value or removal of its key is never undone by the restored raw. Otherwise the policies that promotion produced stay and the raw `configSpec` stays as written. So a no-op write restores a raw-only class as stored, and a write that changes anything else in the `configSpec` (the CPU count in `numCPUs`, an unrelated key) promotes the presets.
 
-Create takes class hardware devices only when the class has no `configSpec` content at all, including typed presets, as update and resize do; a class whose raw `configSpec` was emptied by promotion behaves as it did on main.
+Create takes class `hardware.devices` when the class has no raw `configSpec`, with typed presets applied on top; a class with a raw `configSpec` uses the projection alone, as on main. Update and resize use the projection alone, as on main. The class webhook rejects typed presets that strict projection cannot render (for example a raw `"flags": 1` with `iommuEnabled`), because every VM of such a class would fail. Code that reads a class's raw `configSpec` (the storage quota webhook, the vTPM check) treats an empty one as an empty spec, since promotion can leave none.
+
+Known limitation: down-conversion renders typed presets into the raw `configSpec` through a JSON map, which reorders its keys. That affects only classes a v1alpha6 writer gave typed presets; legacy classes stay byte-stable.
 
 Enforcement of a typed policy is not part of PR B. A policy with `allowOverride: false` (or a fixed or bounded range) is not enforced against a VM value: `OverwriteSpecComputeConfig` always applies the VM's own value over the class's. Enforcement belongs to admission defaulting and the VM validation pair, tracked by T400 and its validation task.
 

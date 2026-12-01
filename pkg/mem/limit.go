@@ -36,7 +36,7 @@ func GetCgroupLimit(root string) (int64, bool) {
 		filepath.Join(root, "memory.max"),
 		filepath.Join(root, "memory", "memory.limit_in_bytes"),
 	} {
-		data, err := os.ReadFile(p)
+		data, err := os.ReadFile(filepath.Clean(p))
 		if err != nil {
 			continue
 		}

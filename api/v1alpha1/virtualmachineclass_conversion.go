@@ -81,9 +81,8 @@ func Convert_v1alpha6_VirtualMachineClassSpec_To_v1alpha1_VirtualMachineClassSpe
 	if err := Convert_v1alpha6_VirtualMachineClassResources_To_v1alpha1_VirtualMachineClassResources(&in.Resources, &out.Policies.Resources, s); err != nil {
 		return err
 	}
-	var err error
-	out.ConfigSpec, err = vmopv1.ProjectClassConfigSpec(in)
-	return err
+	out.ConfigSpec = vmopv1.ProjectClassConfigSpecForOlderAPI(in)
+	return nil
 }
 
 // Convert_v1alpha1_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClassHardware converts hardware presets; resources are moved by the spec conversion.

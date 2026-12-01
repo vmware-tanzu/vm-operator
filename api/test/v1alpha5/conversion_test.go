@@ -600,7 +600,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(restored.Spec.CPUAdvanced.HotAddEnabled).To(Equal(hub.Spec.CPUAdvanced.HotAddEnabled))
 			})
 
-			It("keeps the preserved node count when an older writer only changes the CPU count", func() {
+			It("derives the node count from the raw cores per NUMA node and the new CPU count", func() {
 				hub := classWithPolicies()
 				hub.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("4"))
 				hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
@@ -612,14 +612,61 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				spoke := version.newSpoke()
 				Expect(spoke.ConvertFrom(hub)).To(Succeed())
 
-				edited := editSpoke(spoke, func(spec map[string]any) {
-					spec["hardware"].(map[string]any)["cpus"] = 8
-				})
-				var restored vmopv1.VirtualMachineClass
-				Expect(edited.ConvertTo(&restored)).To(Succeed())
-				Expect(restored.Spec.CPU.Default.Value()).To(BeEquivalentTo(8))
-				Expect(restored.Spec.CPUAdvanced.Topology.VNUMANodeCount).To(Equal(hub.Spec.CPUAdvanced.Topology.VNUMANodeCount))
-				Expect(restored.Spec.CPUAdvanced.Topology.CoresPerSocket).To(Equal(hub.Spec.CPUAdvanced.Topology.CoresPerSocket))
+				for _, tc := range []struct{ cpus, nodes int32 }{{6, 3}, {8, 4}} {
+					edited := editSpoke(spoke, func(spec map[string]any) {
+						spec["hardware"].(map[string]any)["cpus"] = tc.cpus
+					})
+					var restored vmopv1.VirtualMachineClass
+					Expect(edited.ConvertTo(&restored)).To(Succeed())
+					Expect(restored.Spec.CPU.Default.Value()).To(BeEquivalentTo(tc.cpus))
+					// The preserved bounds stay, and the derived count is the default.
+					Expect(restored.Spec.CPUAdvanced.Topology.VNUMANodeCount).To(Equal(
+						&vmopv1.IntRange{Min: i32(1), Max: i32(4), Default: i32(tc.nodes)}))
+					Expect(restored.Spec.CPUAdvanced.Topology.CoresPerSocket).To(Equal(hub.Spec.CPUAdvanced.Topology.CoresPerSocket))
+
+					// The older view reads back the cores per NUMA node the writer kept.
+					older := version.newSpoke()
+					Expect(older.ConvertFrom(&restored)).To(Succeed())
+					body, err := json.Marshal(older)
+					Expect(err).NotTo(HaveOccurred())
+					var view struct {
+						Spec struct {
+							ConfigSpec struct {
+								VirtualNuma struct {
+									CoresPerNumaNode int32 `json:"coresPerNumaNode"`
+								} `json:"virtualNuma"`
+							} `json:"configSpec"`
+						} `json:"spec"`
+					}
+					Expect(json.Unmarshal(body, &view)).To(Succeed())
+					Expect(view.Spec.ConfigSpec.VirtualNuma.CoresPerNumaNode).To(Equal(int32(2)))
+				}
+			})
+
+			It("up-converts a ConfigSpec left with only a type name to no ConfigSpec", func() {
+				spoke := version.newSpoke()
+				Expect(json.Unmarshal([]byte(`{"spec":{"configSpec":{"_typeName":"VirtualMachineConfigSpec","cpuHotAddEnabled":true}}}`), spoke)).To(Succeed())
+				var hub vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&hub)).To(Succeed())
+				Expect(hub.Spec.CPUAdvanced.HotAddEnabled.Default).To(HaveValue(BeTrue()))
+				Expect(hub.Spec.ConfigSpec).To(BeEmpty())
+			})
+
+			It("keeps a ConfigSpec that is exactly a type name byte stable", func() {
+				const typeOnly = `{"_typeName":"VirtualMachineConfigSpec"}`
+				for _, withPreset := range []bool{false, true} {
+					hub := classWithPolicies()
+					hub.Spec.ConfigSpec = []byte(typeOnly)
+					if withPreset {
+						hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)}
+					}
+					spoke := version.newSpoke()
+					Expect(spoke.ConvertFrom(hub)).To(Succeed())
+					var restored vmopv1.VirtualMachineClass
+					Expect(spoke.ConvertTo(&restored)).To(Succeed())
+					Expect(string(restored.Spec.ConfigSpec)).To(Equal(typeOnly))
+					Expect(apiequality.Semantic.DeepEqual(restored.Spec, hub.Spec)).To(BeTrue())
+				}
 			})
 
 			It("keeps a class whose configSpec holds promotable keys but no typed policy through a no-op older write", func() {
@@ -1132,3 +1179,42 @@ var _ = Describe("VMClassInstance down-conversion", Label("api"), func() {
 })
 
 func i32(v int32) *int32 { return &v }
+
+var _ = Describe("Class ConfigSpec projection errors", Label("api"), func() {
+	// A typed IOMMU default renders into flags.vvtdEnabled, which a raw
+	// "flags": 1 makes impossible.
+	badClass := func() *vmopv1.VirtualMachineClass {
+		class := &vmopv1.VirtualMachineClass{}
+		class.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","flags":1}`)
+		class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+			IOMMUEnabled: vmopv1.FixedClassBool(true),
+		}
+		return class
+	}
+
+	It("returns the error to the provider and the hash", func() {
+		_, err := vmopv1.ProjectClassConfigSpec(&badClass().Spec)
+		Expect(err).To(HaveOccurred())
+	})
+
+	It("returns an error for a vNUMA node count the CPU size cannot divide", func() {
+		class := &vmopv1.VirtualMachineClass{}
+		class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+			Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+				CoresPerSocket: vmopv1.FixedClassInt(2),
+				VNUMANodeCount: vmopv1.FixedClassInt(2),
+			},
+		}
+		_, err := vmopv1.ProjectClassConfigSpec(&class.Spec)
+		Expect(err).To(HaveOccurred())
+	})
+
+	It("still converts the same class down to an older version", func() {
+		older := &vmopv1a5.VirtualMachineClass{}
+		Expect(older.ConvertFrom(badClass())).To(Succeed())
+		Expect(string(older.Spec.ConfigSpec)).To(Equal(`{"_typeName":"VirtualMachineConfigSpec","flags":1}`))
+
+		var restored vmopv1.VirtualMachineClass
+		Expect(older.ConvertTo(&restored)).To(Succeed())
+	})
+})

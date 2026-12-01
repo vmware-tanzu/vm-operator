@@ -111,7 +111,7 @@ func editClassConfigSpecField(object map[string]json.RawMessage, path []string, 
 	if err := editClassConfigSpecField(child, path[1:], value, remove); err != nil {
 		return err
 	}
-	if remove && len(child) == 0 {
+	if remove && classConfigSpecObjectEmpty(child) {
 		delete(object, path[0])
 		return nil
 	}
@@ -129,7 +129,7 @@ func (d *ClassConfigSpecDocument) Marshal() (json.RawMessage, error) {
 	if !d.dirty {
 		return append(json.RawMessage(nil), d.original...), nil
 	}
-	if len(d.root) == 0 {
+	if classConfigSpecObjectEmpty(d.root) {
 		return nil, nil
 	}
 	raw, err := json.Marshal(d.root)
@@ -153,16 +153,44 @@ func PromoteClassConfigSpec(spec *VirtualMachineClassSpec) error {
 	return err
 }
 
-// ProjectClassConfigSpec writes typed defaults into an older API's ConfigSpec.
+// ProjectClassConfigSpec writes typed defaults into a ConfigSpec. It returns an
+// error for a ConfigSpec it cannot read or a preset it cannot render, which the
+// provider and the class hash report like any other ConfigSpec error.
 func ProjectClassConfigSpec(spec *VirtualMachineClassSpec) (json.RawMessage, error) {
 	doc, err := ParseClassConfigSpec(spec.ConfigSpec)
 	if err != nil {
-		// Keep an unreadable ConfigSpec as it is, so down-conversion never
-		// fails and the class stays readable through older versions.
-		return spec.ConfigSpec, nil //nolint:nilerr
+		return nil, err
 	}
-	if err := projectClassCompute(spec, doc); err != nil {
-		return spec.ConfigSpec, nil //nolint:nilerr
+	if err := projectClassCompute(spec, doc, false); err != nil {
+		return nil, err
 	}
 	return doc.Marshal()
+}
+
+// ProjectClassConfigSpecForOlderAPI is ProjectClassConfigSpec for
+// down-conversion, which must not fail: a preset that cannot be rendered is
+// left out and an unreadable ConfigSpec is returned as it is. The conversion
+// annotation keeps what the older view cannot show.
+func ProjectClassConfigSpecForOlderAPI(spec *VirtualMachineClassSpec) json.RawMessage {
+	doc, err := ParseClassConfigSpec(spec.ConfigSpec)
+	if err != nil {
+		return spec.ConfigSpec
+	}
+	_ = projectClassCompute(spec, doc, true)
+	raw, err := doc.Marshal()
+	if err != nil {
+		return spec.ConfigSpec
+	}
+	return raw
+}
+
+// classConfigSpecObjectEmpty reports whether an object holds nothing but its
+// _typeName discriminator, which carries no setting.
+func classConfigSpecObjectEmpty(object map[string]json.RawMessage) bool {
+	for key := range object {
+		if key != "_typeName" {
+			return false
+		}
+	}
+	return true
 }

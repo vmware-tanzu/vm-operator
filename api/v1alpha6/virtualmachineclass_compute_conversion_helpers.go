@@ -7,6 +7,7 @@ package v1alpha6
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"math"
 	"slices"
 
@@ -139,80 +140,98 @@ func promoteClassLatency(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDocu
 	return nil
 }
 
-func projectClassCompute(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDocument) error {
+// classProjection renders typed compute defaults into a ConfigSpec document.
+// Strict projection reports a preset it cannot render, which the provider and
+// the class hash treat as a ConfigSpec error. Lenient projection, used for
+// down-conversion, leaves such a preset out and carries on, so a class stays
+// readable through older API versions; the conversion annotation keeps it.
+type classProjection struct {
+	doc     *ClassConfigSpecDocument
+	lenient bool
+}
+
+func (p classProjection) set(path string, value any) error {
+	if err := p.doc.Set(path, value); err != nil && !p.lenient {
+		return err
+	}
+	return nil
+}
+
+// skip reports an unrepresentable preset: an error when strict, otherwise nil.
+func (p classProjection) skip(format string, args ...any) error {
+	if p.lenient {
+		return nil
+	}
+	return fmt.Errorf(format, args...)
+}
+
+func projectClassCompute(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDocument, lenient bool) error {
+	p := classProjection{doc: doc, lenient: lenient}
 	projected := spec.DeepCopy()
 	initClassCompute(projected)
 	for _, field := range classComputeBoolFields(projected) {
 		if value := ClassBoolDefault(*field.policy); value != nil {
-			if err := doc.Set(field.path, *value); err != nil {
+			if err := p.set(field.path, *value); err != nil {
 				return err
 			}
 		}
 	}
-	if err := projectClassCPUTopology(projected, doc); err != nil {
+	if err := p.projectCPUTopology(projected); err != nil {
 		return err
 	}
-	return projectClassLatency(projected, doc)
+	return p.projectLatency(projected)
 }
 
-func projectClassCPUTopology(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDocument) error {
+func (p classProjection) projectCPUTopology(spec *VirtualMachineClassSpec) error {
 	if value := ClassIntDefault(spec.CPUAdvanced.Topology.CoresPerSocket); value != nil {
-		if err := doc.Set("numCoresPerSocket", *value); err != nil {
+		if err := p.set("numCoresPerSocket", *value); err != nil {
 			return err
 		}
 	}
-	if value := ClassIntDefault(spec.CPUAdvanced.Topology.VNUMANodeCount); value != nil {
-		var cores int32
-		if *value == 0 {
-			cores = 0
-		} else {
-			cpu := ClassResourceDefault(spec.CPU)
-			cpuCount, cpuWhole := cpu.AsInt64()
-			// A node count that cannot be derived from the CPU size is left
-			// out of the older view rather than failing the conversion; the
-			// conversion annotation still keeps the policy.
-			if *value < 0 || !cpuWhole || cpuCount <= 0 || cpuCount > math.MaxInt32 || cpuCount%int64(*value) != 0 {
-				return nil
-			}
-			quotient := cpuCount / int64(*value)
-			if quotient < 0 || quotient > math.MaxInt32 {
-				return nil
-			}
-			cores = int32(quotient)
-			cps := ClassIntDefault(spec.CPUAdvanced.Topology.CoresPerSocket)
-			if cps == nil || *cps <= 0 || (cores%*cps != 0 && *cps%cores != 0) {
-				return nil
-			}
+	value := ClassIntDefault(spec.CPUAdvanced.Topology.VNUMANodeCount)
+	if value == nil {
+		return nil
+	}
+	var cores int32
+	if *value != 0 {
+		cpu := ClassResourceDefault(spec.CPU)
+		cpuCount, cpuWhole := cpu.AsInt64()
+		if *value < 0 || !cpuWhole || cpuCount <= 0 || cpuCount > math.MaxInt32 || cpuCount%int64(*value) != 0 {
+			return p.skip("class vnumaNodeCount requires a divisible CPU size default")
 		}
-		if err := doc.Set("virtualNuma.coresPerNumaNode", cores); err != nil {
-			return err
+		quotient := cpuCount / int64(*value)
+		if quotient > math.MaxInt32 {
+			return p.skip("class vNUMA cores per node exceeds int32")
+		}
+		cores = int32(quotient)
+		cps := ClassIntDefault(spec.CPUAdvanced.Topology.CoresPerSocket)
+		if cps == nil || *cps <= 0 || (cores%*cps != 0 && *cps%cores != 0) {
+			return p.skip("class vnumaNodeCount requires compatible coresPerSocket default")
 		}
 	}
-	return nil
+	return p.set("virtualNuma.coresPerNumaNode", cores)
 }
 
-func projectClassLatency(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDocument) error {
-	if value := ClassEnumDefault(spec.CPUAdvanced.LatencySensitivity); value != nil {
-		var level string
-		switch VirtualMachineLatencySensitivityLevel(*value) {
-		case VirtualMachineLatencySensitivityNormal:
-			level = "normal"
-		case VirtualMachineLatencySensitivityHigh:
-			level = "high"
-		case VirtualMachineLatencySensitivityHighWithHyperthreading:
-			level = "high"
-			if err := doc.Set("simultaneousThreads", int32(2)); err != nil {
-				return err
-			}
-		default:
-			// An unsupported level is left out of the older view.
-			return nil
-		}
-		if err := doc.Set("latencySensitivity.level", level); err != nil {
+func (p classProjection) projectLatency(spec *VirtualMachineClassSpec) error {
+	value := ClassEnumDefault(spec.CPUAdvanced.LatencySensitivity)
+	if value == nil {
+		return nil
+	}
+	var level string
+	switch VirtualMachineLatencySensitivityLevel(*value) {
+	case VirtualMachineLatencySensitivityNormal:
+		level = "normal"
+	case VirtualMachineLatencySensitivityHigh:
+		level = "high"
+	case VirtualMachineLatencySensitivityHighWithHyperthreading:
+		level = "high"
+		if err := p.set("simultaneousThreads", int32(2)); err != nil {
 			return err
 		}
+	default:
+		return p.skip("unsupported class latencySensitivity %q", *value)
 	}
-	return nil
+	return p.set("latencySensitivity.level", level)
 }
 
 // classConfigSpecEmpty is stored in the conversion annotation when a class had
@@ -229,12 +248,8 @@ func conversionRewritesConfigSpec(spec *VirtualMachineClassSpec) bool {
 	if len(spec.ConfigSpec) == 0 && spec.CPUAdvanced == nil && spec.MemoryAdvanced == nil {
 		return false
 	}
-	raw, err := ProjectClassConfigSpec(spec)
-	if err != nil {
-		return false
-	}
 	out := spec.DeepCopy()
-	out.ConfigSpec = raw
+	out.ConfigSpec = ProjectClassConfigSpecForOlderAPI(spec)
 	if err := PromoteClassConfigSpec(out); err != nil {
 		return false
 	}
@@ -278,18 +293,10 @@ func restoreClassCompute(dst, preserved, projected *VirtualMachineClassSpec) {
 	}
 	restoreEnumPolicy(&dst.CPUAdvanced.LatencySensitivity, p.CPUAdvanced.LatencySensitivity, j.CPUAdvanced.LatencySensitivity)
 	restoreIntRange(&dst.CPUAdvanced.Topology.CoresPerSocket, p.CPUAdvanced.Topology.CoresPerSocket, j.CPUAdvanced.Topology.CoresPerSocket)
-	dstNodes := dst.CPUAdvanced.Topology.VNUMANodeCount
+	// An older writer sees and writes coresPerNumaNode, so the node count it
+	// means is the one derived from that value and the new CPU count, which
+	// promotion already put in dst. The usual rule then applies to it.
 	restoreIntRange(&dst.CPUAdvanced.Topology.VNUMANodeCount, p.CPUAdvanced.Topology.VNUMANodeCount, j.CPUAdvanced.Topology.VNUMANodeCount)
-	// An older writer that changes only the CPU count leaves the raw cores per
-	// NUMA node as projected, which moves the derived node count. The writer
-	// did not touch the node count, so keep the preserved one.
-	if !apiequality.Semantic.DeepEqual(dstNodes, j.CPUAdvanced.Topology.VNUMANodeCount) &&
-		p.CPUAdvanced.Topology.VNUMANodeCount != nil &&
-		coresPerNode(dst.CPU, dstNodes) != 0 &&
-		coresPerNode(dst.CPU, dstNodes) == coresPerNode(projected.CPU, j.CPUAdvanced.Topology.VNUMANodeCount) {
-
-		dst.CPUAdvanced.Topology.VNUMANodeCount = p.CPUAdvanced.Topology.VNUMANodeCount.DeepCopy()
-	}
 	trimClassCompute(dst)
 
 	// An empty container survives only when nothing inside it changed.
@@ -312,18 +319,6 @@ func restoreClassCompute(dst, preserved, projected *VirtualMachineClassSpec) {
 		}
 		restoreUnchangedClassPolicy(&dst.ConfigSpec, want, projected.ConfigSpec)
 	}
-}
-
-// coresPerNode returns the CPU default divided by the node count default, or
-// zero when either is missing or not whole.
-func coresPerNode(cpu *ResourceQuantityRange, nodes *IntRange) int64 {
-	q := ClassResourceDefault(cpu)
-	count, whole := q.AsInt64()
-	n := ClassIntDefault(nodes)
-	if !whole || n == nil || *n <= 0 || count <= 0 || count%int64(*n) != 0 {
-		return 0
-	}
-	return count / int64(*n)
 }
 
 // restoreBoolPolicy restores the preserved policy when an older writer left the

@@ -3377,6 +3377,22 @@ var _ = Describe("Class hardware devices with typed presets", Label(testlabels.A
 		Expect(actual.DeviceChange).To(BeEmpty())
 	})
 
+	It("adds class devices to a legacy class whose raw ConfigSpec held only promotable keys", func() {
+		// A class like this was stored as {"cpuHotAddEnabled": true} with
+		// hardware.devices. Main ignored the devices, because the raw ConfigSpec
+		// was not empty; once an older write promotes the key, the raw ConfigSpec
+		// is empty and the devices are added. This pins that edge case.
+		spec := &vmopv1.VirtualMachineClassSpec{
+			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.LegacyClassBool(true)},
+		}
+		spec.Hardware.Devices = devices
+		Expect(spec.ConfigSpec).To(BeEmpty())
+		actual, err := virtualmachine.ClassConfigSpecFromClassSpec(context.Background(), spec)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(actual.CpuHotAddEnabled).To(Equal(ptr.To(true)))
+		Expect(actual.DeviceChange).NotTo(BeEmpty())
+	})
+
 	It("adds class devices when the class has no ConfigSpec content", func() {
 		spec := &vmopv1.VirtualMachineClassSpec{}
 		spec.Hardware.Devices = devices

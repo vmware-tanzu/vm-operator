@@ -12,7 +12,7 @@ import (
 	"github.com/vmware/govmomi/property"
 	"github.com/vmware/govmomi/vim25"
 	"github.com/vmware/govmomi/vim25/mo"
-	"github.com/vmware/govmomi/vim25/types"
+	vimtypes "github.com/vmware/govmomi/vim25/types"
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
@@ -44,11 +44,11 @@ func getComputeSnapshot(ctx context.Context, vimClient *vim25.Client, moID strin
 	ginkgo.GinkgoHelper()
 
 	var vmMO mo.VirtualMachine
-	ref := types.ManagedObjectReference{Type: "VirtualMachine", Value: moID}
+	ref := vimtypes.ManagedObjectReference{Type: "VirtualMachine", Value: moID}
 	Expect(property.DefaultCollector(vimClient).RetrieveOne(ctx, ref, []string{"config"}, &vmMO)).To(Succeed(), "failed to retrieve config of VM %s", moID)
 	Expect(vmMO.Config).NotTo(BeNil(), "VM %s has no config", moID)
 
-	alloc := func(a *types.ResourceAllocationInfo) (reservation, limit int64) {
+	alloc := func(a *vimtypes.ResourceAllocationInfo) (reservation, limit int64) {
 		limit = -1
 		if a == nil {
 			return

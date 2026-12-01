@@ -14,7 +14,7 @@ import (
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/vmware/govmomi/vim25"
-	"github.com/vmware/govmomi/vim25/types"
+	vimtypes "github.com/vmware/govmomi/vim25/types"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -121,14 +121,16 @@ var legacyCases = []legacyCase{
 		// class is stored at v1alpha6 without typed policies, so a plain read
 		// after the upgrade still shows the raw keys, and the provider
 		// applies them when it creates a VM. An older-API write, here the VI
-		// admin edit, converts the class and promotes them to typed policies.
+		// admin edit, converts the class: it promotes them to typed policies if
+		// the edit changes anything else in the ConfigSpec, and restores the
+		// class as stored if it does not.
 		// Explicit false values and a topology avoid host-specific CPU
 		// feature prerequisites.
 		Suffix: "cp",
 		Build: func(className string) wcp.VMClassSpec {
 			return wcp.VMClassSpec{
 				ID: className, CPUCount: new(2), MemoryMB: new(2048),
-				ConfigSpec: &types.VirtualMachineConfigSpec{
+				ConfigSpec: &vimtypes.VirtualMachineConfigSpec{
 					NumCoresPerSocket:   ptr.To(int32(2)),
 					CpuHotAddEnabled:    ptr.To(false),
 					CpuHotRemoveEnabled: ptr.To(false),
@@ -150,7 +152,7 @@ var legacyCases = []legacyCase{
 			expectComputePresetRaw(class)
 		},
 		VerifyEdited: func(class *vmopv1.VirtualMachineClass, _ legacyRecord, _ wcp.VMClassSpec) {
-			expectComputePresetClass(class)
+			expectComputePresetOneCopy(class)
 		},
 	},
 }
@@ -167,21 +169,63 @@ func expectComputePresetRaw(class *vmopv1.VirtualMachineClass) {
 	}
 }
 
-// expectComputePresetClass checks the typed policies promoted from the "cp"
-// legacy case's ConfigSpec, by an older-API write, and that the promoted keys
-// left the raw ConfigSpec.
-func expectComputePresetClass(class *vmopv1.VirtualMachineClass) {
+// expectComputePresetOneCopy checks the "cp" legacy case after an older-API
+// write. The write promotes the raw keys to typed policies when it changes
+// anything else in the ConfigSpec, and the class is restored as stored when it
+// does not, so either form is right. What must hold is that each setting is in
+// exactly one of them, with its original value: never both, never neither.
+func expectComputePresetOneCopy(class *vmopv1.VirtualMachineClass) {
 	ginkgo.GinkgoHelper()
-	Expect(class.Spec.CPUAdvanced).NotTo(BeNil())
-	Expect(class.Spec.CPUAdvanced.Topology).NotTo(BeNil())
-	Expect(vmopv1.ClassIntDefault(class.Spec.CPUAdvanced.Topology.CoresPerSocket)).To(HaveValue(BeEquivalentTo(2)))
-	Expect(vmopv1.ClassBoolDefault(class.Spec.CPUAdvanced.HotAddEnabled)).To(HaveValue(BeFalse()))
-	Expect(vmopv1.ClassBoolDefault(class.Spec.CPUAdvanced.HotRemoveEnabled)).To(HaveValue(BeFalse()))
-	Expect(class.Spec.MemoryAdvanced).NotTo(BeNil())
-	Expect(vmopv1.ClassBoolDefault(class.Spec.MemoryAdvanced.HotAddEnabled)).To(HaveValue(BeFalse()))
-	// Conversion promoted the keys, so they are gone from the raw configSpec.
-	for _, key := range []string{"numCoresPerSocket", "cpuHotAddEnabled", "cpuHotRemoveEnabled", "memoryHotAddEnabled"} {
-		Expect(string(class.Spec.ConfigSpec)).NotTo(ContainSubstring(key))
+
+	var raw map[string]any
+	if len(class.Spec.ConfigSpec) > 0 {
+		Expect(json.Unmarshal(class.Spec.ConfigSpec, &raw)).To(Succeed())
+	}
+	cpu, memory := class.Spec.CPUAdvanced, class.Spec.MemoryAdvanced
+
+	var (
+		hotAdd, hotRemove, memoryHotAdd *bool
+		coresPerSocket                  *int32
+	)
+	if cpu != nil {
+		hotAdd = vmopv1.ClassBoolDefault(cpu.HotAddEnabled)
+		hotRemove = vmopv1.ClassBoolDefault(cpu.HotRemoveEnabled)
+		if cpu.Topology != nil {
+			coresPerSocket = vmopv1.ClassIntDefault(cpu.Topology.CoresPerSocket)
+		}
+	}
+	if memory != nil {
+		memoryHotAdd = vmopv1.ClassBoolDefault(memory.HotAddEnabled)
+	}
+
+	for _, setting := range []struct {
+		key   string
+		typed bool
+		want  any
+	}{
+		{"cpuHotAddEnabled", hotAdd != nil, false},
+		{"cpuHotRemoveEnabled", hotRemove != nil, false},
+		{"memoryHotAddEnabled", memoryHotAdd != nil, false},
+		{"numCoresPerSocket", coresPerSocket != nil, float64(2)},
+	} {
+		_, inRaw := raw[setting.key]
+		Expect(setting.typed || inRaw).To(BeTrue(), "%s is in neither the typed policies nor the configSpec", setting.key)
+		Expect(setting.typed && inRaw).To(BeFalse(), "%s is both a typed policy and a configSpec key", setting.key)
+		if inRaw {
+			Expect(raw[setting.key]).To(Equal(setting.want), setting.key)
+		}
+	}
+	if hotAdd != nil {
+		Expect(*hotAdd).To(BeFalse())
+	}
+	if hotRemove != nil {
+		Expect(*hotRemove).To(BeFalse())
+	}
+	if memoryHotAdd != nil {
+		Expect(*memoryHotAdd).To(BeFalse())
+	}
+	if coresPerSocket != nil {
+		Expect(*coresPerSocket).To(BeEquivalentTo(2))
 	}
 }
 

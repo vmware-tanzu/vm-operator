@@ -418,7 +418,11 @@ func WaitOnVirtualMachineCondition(
 	config *config.E2EConfig,
 	client ctrlclient.Client,
 	ns, vmName string,
-	expectedCondition metav1.Condition) {
+	expectedCondition metav1.Condition,
+	intervals ...any) {
+	if len(intervals) == 0 {
+		intervals = config.GetIntervals("default", "wait-virtual-machine-creation")
+	}
 	Eventually(func(g Gomega) {
 		vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
 		g.Expect(err).ToNot(HaveOccurred())
@@ -431,7 +435,7 @@ func WaitOnVirtualMachineCondition(
 		if actualCondition.Status == metav1.ConditionFalse {
 			g.Expect(actualCondition.Reason).Should(Equal(expectedCondition.Reason))
 		}
-	}, config.GetIntervals("default", "wait-virtual-machine-creation")...).Should(Succeed(), "Timed out waiting for Condition: %+v on VirtualMachine: %s", expectedCondition, vmName)
+	}, intervals...).Should(Succeed(), "Timed out waiting for Condition: %+v on VirtualMachine: %s", expectedCondition, vmName)
 }
 
 // findBootDiskVolume returns the volume at ControllerBusNumber 0, UnitNumber 0

@@ -65,6 +65,11 @@ intervals:
   default/wait-virtual-machine-restart-mode-update: ["2m", "3s"]
   default/wait-virtual-machine-vmip: ["5m", "3s"]
   default/wait-virtual-machine-disk-promotion: ["5m", "3s"]
+  # The vm-hardware "creating multiple implicit PVCs" spec attaches 65 PVCs
+  # (66 disks). Online promotion only starts after the VM is powered on and
+  # guest customization completes, and promoting that many disks took over a
+  # minute, so the default 5m is too tight.
+  default/wait-vm-hardware-implicit-pvcs-disk-promotion: ["10m", "3s"]
   default/wait-virtual-machine-service-endpoints: ["2m", "5s"]
   default/wait-virtual-machine-image-creation: ["10m", "5s"]
   default/consistent-virtual-machine-condition: ["30s", "5s"]

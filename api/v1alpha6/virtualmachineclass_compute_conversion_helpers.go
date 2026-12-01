@@ -354,18 +354,20 @@ func restoreClassCompute(dst, preserved, projected *VirtualMachineClassSpec) {
 		&dst.CPUAdvanced.Topology.VNUMANodeCount, p.CPUAdvanced.Topology.VNUMANodeCount, j.CPUAdvanced.Topology.VNUMANodeCount)
 	trimClassCompute(dst)
 
-	// An empty container survives only when nothing inside it changed, and a
-	// nil one only when the raw ConfigSpec that holds its settings goes back.
-	if apiequality.Semantic.DeepEqual(dstTopology, jTopology) && pTopology != nil {
+	// An empty container survives only when nothing inside it changed. When the
+	// preserved raw ConfigSpec is not restored, the per-field restores above
+	// already merged the preserved typed policies with the promoted ones, and a
+	// container-level restore would drop the promoted ones.
+	if !r.keepPromoted && apiequality.Semantic.DeepEqual(dstTopology, jTopology) && pTopology != nil {
 		if dst.CPUAdvanced == nil {
 			dst.CPUAdvanced = &VirtualMachineClassCPUAdvancedSpec{}
 		}
 		dst.CPUAdvanced.Topology = pTopology.DeepCopy()
 	}
-	if apiequality.Semantic.DeepEqual(dstCPU, projected.CPUAdvanced) && (!r.keepPromoted || preserved.CPUAdvanced != nil) {
+	if !r.keepPromoted && apiequality.Semantic.DeepEqual(dstCPU, projected.CPUAdvanced) {
 		dst.CPUAdvanced = preserved.CPUAdvanced.DeepCopy()
 	}
-	if apiequality.Semantic.DeepEqual(dstMemory, projected.MemoryAdvanced) && (!r.keepPromoted || preserved.MemoryAdvanced != nil) {
+	if !r.keepPromoted && apiequality.Semantic.DeepEqual(dstMemory, projected.MemoryAdvanced) {
 		dst.MemoryAdvanced = preserved.MemoryAdvanced.DeepCopy()
 	}
 

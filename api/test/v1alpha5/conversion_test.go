@@ -793,6 +793,74 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(string(restored.Spec.ConfigSpec)).NotTo(ContainSubstring("latencySensitivity"))
 			})
 
+			// Typed policies the preserved class holds, next to a raw-only preset,
+			// must both survive an older write that changes another raw key.
+			It("keeps preserved typed presets and promotes raw-only ones when an older client edits numCPUs", func() {
+				for _, tc := range []struct {
+					name   string
+					typed  func(spec *vmopv1.VirtualMachineClassSpec)
+					assert func(spec vmopv1.VirtualMachineClassSpec)
+				}{
+					{
+						name: "cpu flag",
+						typed: func(spec *vmopv1.VirtualMachineClassSpec) {
+							spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)}
+						},
+						assert: func(spec vmopv1.VirtualMachineClassSpec) {
+							Expect(vmopv1.ClassBoolDefault(spec.CPUAdvanced.HotAddEnabled)).To(HaveValue(BeTrue()))
+							Expect(spec.CPUAdvanced.HotAddEnabled.AllowOverride).To(HaveValue(BeFalse()), "the preserved policy is kept")
+						},
+					},
+					{
+						name: "topology",
+						typed: func(spec *vmopv1.VirtualMachineClassSpec) {
+							spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+								Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(2)},
+							}
+						},
+						assert: func(spec vmopv1.VirtualMachineClassSpec) {
+							Expect(spec.CPUAdvanced.Topology).NotTo(BeNil())
+							Expect(vmopv1.ClassIntDefault(spec.CPUAdvanced.Topology.CoresPerSocket)).To(HaveValue(BeEquivalentTo(2)))
+							Expect(spec.CPUAdvanced.Topology.CoresPerSocket.Min).NotTo(BeNil(), "the preserved range is kept")
+						},
+					},
+					{
+						name: "memory flag",
+						typed: func(spec *vmopv1.VirtualMachineClassSpec) {
+							spec.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)}
+						},
+						assert: func(spec vmopv1.VirtualMachineClassSpec) {
+							Expect(spec.MemoryAdvanced).NotTo(BeNil())
+							Expect(vmopv1.ClassBoolDefault(spec.MemoryAdvanced.HotAddEnabled)).To(HaveValue(BeTrue()))
+							Expect(spec.MemoryAdvanced.HotAddEnabled.AllowOverride).To(HaveValue(BeFalse()), "the preserved policy is kept")
+						},
+					},
+				} {
+					hub := classWithPolicies()
+					hub.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("2"))
+					tc.typed(&hub.Spec)
+					hub.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","nestedHVEnabled":true,"numCPUs":2}`)
+					spoke := version.newSpoke()
+					Expect(spoke.ConvertFrom(hub)).To(Succeed(), tc.name)
+
+					edited := editSpoke(spoke, func(spec map[string]any) {
+						editConfigSpec(spec, func(cs map[string]any) { cs["numCPUs"] = 4 })
+					})
+					var restored vmopv1.VirtualMachineClass
+					Expect(edited.ConvertTo(&restored)).To(Succeed(), tc.name)
+
+					Expect(restored.Spec.CPUAdvanced).NotTo(BeNil(), tc.name)
+					tc.assert(restored.Spec)
+
+					// The raw-only preset is typed, not raw and not dropped.
+					Expect(vmopv1.ClassBoolDefault(restored.Spec.CPUAdvanced.NestedHardwareVirtualizationEnabled)).To(HaveValue(BeTrue()), tc.name)
+					var raw map[string]any
+					Expect(json.Unmarshal(restored.Spec.ConfigSpec, &raw)).To(Succeed(), tc.name)
+					Expect(raw).NotTo(HaveKey("nestedHVEnabled"), tc.name)
+					Expect(raw).To(HaveKeyWithValue("numCPUs", BeEquivalentTo(4)), tc.name)
+				}
+			})
+
 			It("accepts a configSpec that is not a JSON object without promoting anything", func() {
 				for _, raw := range []string{`null`, `[1]`, `"text"`, `5`, `true`} {
 					spoke := version.newSpoke()

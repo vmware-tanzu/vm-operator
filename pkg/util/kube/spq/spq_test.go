@@ -22,7 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	spqv1 "github.com/vmware-tanzu/vm-operator/external/storage-policy-quota/api/v1alpha2"
+	spqv1 "github.com/vmware-tanzu/vm-operator/external/storage-policy-quota/api/v1alpha3"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	spqutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube/spq"
@@ -837,5 +837,277 @@ var _ = Describe("ValidatingWebhookConfigurationToStoragePolicyQuotaMapper", fun
 	When("listing quotas fails", func() {
 		BeforeEach(func() { listError = errors.New("quota list failed") })
 		It("does not enqueue incomplete requests", func() { Expect(requests).To(BeEmpty()) })
+	})
+})
+
+var _ = DescribeTable("StoragePolicyUsageNameForVMVAC",
+	func(s string, expected string) {
+		Ω(spqutil.StoragePolicyUsageNameForVMVAC(s)).Should(Equal(expected))
+	},
+	Entry("empty input", "", "vac--vm-usage"),
+	Entry("non-empty-input", "my-class", "vac-my-class-vm-usage"),
+)
+
+var _ = Describe("GetVolumeAttributesClassesForPolicyQuota", func() {
+	const policyID = "my-policy-id"
+
+	var (
+		withObjects []ctrlclient.Object
+		withFuncs   interceptor.Funcs
+		quota       *spqv1.StoragePolicyQuota
+		vacs        []storagev1.VolumeAttributesClass
+		err         error
+	)
+
+	BeforeEach(func() {
+		withFuncs = interceptor.Funcs{}
+		withObjects = []ctrlclient.Object{
+			&storagev1.VolumeAttributesClass{
+				ObjectMeta: metav1.ObjectMeta{Name: "vac-1"},
+				DriverName: "fake",
+				Parameters: map[string]string{"storagePolicyID": policyID},
+			},
+			&storagev1.VolumeAttributesClass{
+				ObjectMeta: metav1.ObjectMeta{Name: "vac-2"},
+				DriverName: "fake",
+				Parameters: map[string]string{"storagePolicyID": policyID},
+			},
+			&storagev1.VolumeAttributesClass{
+				ObjectMeta: metav1.ObjectMeta{Name: "vac-other-policy"},
+				DriverName: "fake",
+				Parameters: map[string]string{"storagePolicyID": "other-policy"},
+			},
+			&storagev1.VolumeAttributesClass{
+				ObjectMeta: metav1.ObjectMeta{Name: "vac-without-policy"},
+				DriverName: "fake",
+			},
+			// A StorageClass that uses the policy must not be returned.
+			&storagev1.StorageClass{
+				ObjectMeta: metav1.ObjectMeta{Name: "my-sc"},
+				Parameters: map[string]string{"storagePolicyID": policyID},
+			},
+		}
+		quota = &spqv1.StoragePolicyQuota{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "my-ns", Name: "my-quota"},
+			Spec:       spqv1.StoragePolicyQuotaSpec{StoragePolicyId: policyID},
+		}
+	})
+
+	JustBeforeEach(func() {
+		vacs, err = spqutil.GetVolumeAttributesClassesForPolicyQuota(
+			context.Background(),
+			builder.NewFakeClientWithInterceptors(withFuncs, withObjects...),
+			quota)
+	})
+
+	When("listing volume attributes classes returns an error", func() {
+		BeforeEach(func() {
+			withFuncs.List = func(
+				ctx context.Context,
+				c ctrlclient.WithWatch,
+				list ctrlclient.ObjectList,
+				opts ...ctrlclient.ListOption) error {
+
+				if _, ok := list.(*storagev1.VolumeAttributesClassList); ok {
+					return errors.New("fake")
+				}
+				return c.List(ctx, list, opts...)
+			}
+		})
+		It("returns the error", func() {
+			Expect(err).To(MatchError("fake"))
+			Expect(vacs).To(BeEmpty())
+		})
+	})
+
+	When("volume attributes classes use the policy of the quota", func() {
+		It("returns only those classes", func() {
+			Expect(err).ToNot(HaveOccurred())
+			names := make([]string, len(vacs))
+			for i := range vacs {
+				names[i] = vacs[i].Name
+			}
+			Expect(names).To(ConsistOf("vac-1", "vac-2"))
+		})
+	})
+
+	When("no volume attributes class uses the policy of the quota", func() {
+		BeforeEach(func() {
+			quota.Spec.StoragePolicyId = "some-other-policy-id"
+		})
+		It("returns no classes", func() {
+			Expect(err).ToNot(HaveOccurred())
+			Expect(vacs).To(BeEmpty())
+		})
+	})
+})
+
+var _ = Describe("VolumeAttributesClassToStoragePolicyQuotaMapper", func() {
+	const policyID = "my-policy-id"
+
+	var (
+		ctx       context.Context
+		objects   []ctrlclient.Object
+		vac       ctrlclient.Object
+		listError error
+		requests  []reconcile.Request
+	)
+
+	BeforeEach(func() {
+		ctx = pkgcfg.NewContextWithDefaultConfig()
+		listError = nil
+		vac = &storagev1.VolumeAttributesClass{
+			ObjectMeta: metav1.ObjectMeta{Name: "my-vac"},
+			DriverName: "fake",
+			Parameters: map[string]string{"storagePolicyID": policyID},
+		}
+		// Include the same quota name in different namespaces to verify the
+		// keys retain their scope.
+		objects = []ctrlclient.Object{
+			&spqv1.StoragePolicyQuota{
+				ObjectMeta: metav1.ObjectMeta{Name: "quota", Namespace: "namespace-a"},
+				Spec:       spqv1.StoragePolicyQuotaSpec{StoragePolicyId: policyID},
+			},
+			&spqv1.StoragePolicyQuota{
+				ObjectMeta: metav1.ObjectMeta{Name: "quota", Namespace: "namespace-b"},
+				Spec:       spqv1.StoragePolicyQuotaSpec{StoragePolicyId: policyID},
+			},
+			&spqv1.StoragePolicyQuota{
+				ObjectMeta: metav1.ObjectMeta{Name: "other-policy", Namespace: "namespace-b"},
+				Spec:       spqv1.StoragePolicyQuotaSpec{StoragePolicyId: "other-policy-id"},
+			},
+		}
+	})
+
+	JustBeforeEach(func() {
+		client := builder.NewFakeClientWithInterceptors(interceptor.Funcs{
+			List: func(ctx context.Context, c ctrlclient.WithWatch, list ctrlclient.ObjectList,
+				opts ...ctrlclient.ListOption) error {
+				if listError != nil {
+					return listError
+				}
+				return c.List(ctx, list, opts...)
+			},
+		}, objects...)
+		requests = spqutil.VolumeAttributesClassToStoragePolicyQuotaMapper(client)(ctx, vac)
+	})
+
+	It("enqueues only the quotas that use the policy of the class", func() {
+		Expect(requests).To(ConsistOf(
+			reconcile.Request{NamespacedName: ctrlclient.ObjectKey{Name: "quota", Namespace: "namespace-a"}},
+			reconcile.Request{NamespacedName: ctrlclient.ObjectKey{Name: "quota", Namespace: "namespace-b"}},
+		))
+	})
+
+	When("the class does not have a policy", func() {
+		BeforeEach(func() {
+			vac.(*storagev1.VolumeAttributesClass).Parameters = nil
+		})
+		It("does not enqueue requests", func() {
+			Expect(requests).To(BeEmpty())
+		})
+	})
+
+	When("the object is not a volume attributes class", func() {
+		BeforeEach(func() {
+			vac = &storagev1.StorageClass{
+				ObjectMeta: metav1.ObjectMeta{Name: "my-sc"},
+				Parameters: map[string]string{"storagePolicyID": policyID},
+			}
+		})
+		It("does not enqueue requests", func() {
+			Expect(requests).To(BeEmpty())
+		})
+	})
+
+	When("no quota uses the policy of the class", func() {
+		BeforeEach(func() {
+			vac.(*storagev1.VolumeAttributesClass).Parameters["storagePolicyID"] = "unused-policy"
+		})
+		It("does not enqueue requests", func() {
+			Expect(requests).To(BeEmpty())
+		})
+	})
+
+	When("listing quotas fails", func() {
+		BeforeEach(func() {
+			listError = errors.New("quota list failed")
+		})
+		It("does not enqueue incomplete requests", func() {
+			Expect(requests).To(BeEmpty())
+		})
+	})
+})
+
+var _ = Describe("SyncRequest", func() {
+	scRequest := func(name string) spqutil.SyncRequest {
+		return spqutil.SyncRequest{
+			Namespace: "my-namespace",
+			Kind:      spqutil.StorageClassKind,
+			Name:      name,
+		}
+	}
+	vacRequest := func(name string) spqutil.SyncRequest {
+		return spqutil.SyncRequest{
+			Namespace: "my-namespace",
+			Kind:      spqutil.VolumeAttributesClassKind,
+			Name:      name,
+		}
+	}
+	usage := func(sc, vac string) *spqv1.StoragePolicyUsage {
+		return &spqv1.StoragePolicyUsage{
+			Spec: spqv1.StoragePolicyUsageSpec{
+				StorageClassName:          sc,
+				VolumeAttributesClassName: vac,
+			},
+		}
+	}
+
+	DescribeTable("VMUsageName",
+		func(req spqutil.SyncRequest, expected string) {
+			Expect(req.VMUsageName()).To(Equal(expected))
+		},
+		Entry("StorageClass", scRequest("gold"), "gold-vm-usage"),
+		Entry("VolumeAttributesClass", vacRequest("gold"), "vac-gold-vm-usage"),
+		Entry("an unknown kind is treated as a StorageClass",
+			spqutil.SyncRequest{Kind: "Unknown", Name: "gold"}, "gold-vm-usage"),
+	)
+
+	DescribeTable("IsKeyOf",
+		func(req spqutil.SyncRequest, spu *spqv1.StoragePolicyUsage, expected bool) {
+			Expect(req.IsKeyOf(spu)).To(Equal(expected))
+		},
+		Entry("StorageClass, usage keyed by the StorageClass",
+			scRequest("gold"), usage("gold", ""), true),
+		Entry("StorageClass, usage keyed by another StorageClass",
+			scRequest("gold"), usage("silver", ""), false),
+		Entry("StorageClass, usage keyed by a VolumeAttributesClass",
+			scRequest("gold"), usage("", "gold"), false),
+		Entry("StorageClass, usage keyed by neither",
+			scRequest("gold"), usage("", ""), false),
+		Entry("VolumeAttributesClass, usage keyed by the VolumeAttributesClass",
+			vacRequest("gold"), usage("", "gold"), true),
+		Entry("VolumeAttributesClass, usage keyed by another VolumeAttributesClass",
+			vacRequest("gold"), usage("", "silver"), false),
+		Entry("VolumeAttributesClass, usage keyed by a StorageClass",
+			vacRequest("gold"), usage("gold", ""), false),
+		Entry("VolumeAttributesClass, usage keyed by neither",
+			vacRequest("gold"), usage("", ""), false),
+		Entry("an unknown kind is treated as a StorageClass",
+			spqutil.SyncRequest{Kind: "Unknown", Name: "gold"}, usage("gold", ""), true),
+	)
+
+	Specify("a StorageClass and a VolumeAttributesClass can be named the same, but are not each other's key", func() {
+		// The StorageClass vac-gold and the VolumeAttributesClass gold.
+		sc, vac := scRequest("vac-gold"), vacRequest("gold")
+		Expect(sc.VMUsageName()).To(Equal(vac.VMUsageName()))
+
+		scUsage, vacUsage := usage("vac-gold", ""), usage("", "gold")
+
+		Expect(sc.IsKeyOf(scUsage)).To(BeTrue())
+		Expect(sc.IsKeyOf(vacUsage)).To(BeFalse())
+
+		Expect(vac.IsKeyOf(vacUsage)).To(BeTrue())
+		Expect(vac.IsKeyOf(scUsage)).To(BeFalse())
 	})
 })

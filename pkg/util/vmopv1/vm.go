@@ -15,10 +15,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -254,27 +252,63 @@ func ImageRefsEqual(ref1, ref2 *vmopv1.VirtualMachineImageRef) bool {
 	return false
 }
 
-// SyncStorageUsageForNamespace updates the StoragePolicyUsage resource for
-// the given namespace and storage class with the reported usage information
-// for VMs in that namespace that use the specified storage class.
-func SyncStorageUsageForNamespace(
+// SyncStorageUsageForVM updates the StoragePolicyUsage resources that report
+// the usage of the provided VM.
+//
+// The usage of the VM's StorageClass is always synced. When the
+// StoragePolicyMutability capability is enabled and the VM has a
+// VolumeAttributesClass, the usage of the VolumeAttributesClass is synced too,
+// since the VM is reported there instead of to its StorageClass.
+//
+// This does not sync the usage that the VM used to be reported to when it moves
+// to or between VolumeAttributesClasses. That is the responsibility of the
+// watch on VMs that the StoragePolicyUsage controller registers, which learns
+// the old VolumeAttributesClass from the update event.
+func SyncStorageUsageForVM(
+	ctx context.Context,
+	vm *vmopv1.VirtualMachine) {
+
+	// Always sync the StorageClass, for VM deletion and snapshots.
+	syncStorageUsage(
+		ctx,
+		vm.Namespace,
+		spqutil.StorageClassKind,
+		vm.Spec.StorageClass)
+
+	if vm.Spec.VolumeAttributesClassName != "" &&
+		pkgcfg.FromContext(ctx).Features.StoragePolicyMutability {
+
+		syncStorageUsage(
+			ctx,
+			vm.Namespace,
+			spqutil.VolumeAttributesClassKind,
+			vm.Spec.VolumeAttributesClassName)
+	}
+}
+
+// SyncStorageUsageForStorageClass updates the StoragePolicyUsage resources that
+// are keyed by the named StorageClass in the provided namespace.
+//
+// This is for callers that only know the name of a StorageClass, such as the
+// VirtualMachineSnapshot controller, which reports the usage of snapshots per
+// StorageClass, including the StorageClass of a PersistentVolumeClaim. Callers
+// that have a VM should use SyncStorageUsageForVM instead.
+func SyncStorageUsageForStorageClass(
 	ctx context.Context,
 	namespace, storageClass string) {
 
+	syncStorageUsage(ctx, namespace, spqutil.StorageClassKind, storageClass)
+}
+
+func syncStorageUsage(
+	ctx context.Context,
+	namespace, kind, name string) {
+
 	go func() {
-		if namespace == "" || storageClass == "" {
+		if namespace == "" || name == "" {
 			return
 		}
-		spqutil.FromContext(ctx) <- event.GenericEvent{
-			Object: &unstructured.Unstructured{
-				Object: map[string]any{
-					"metadata": map[string]any{
-						"namespace": namespace,
-						"name":      storageClass,
-					},
-				},
-			},
-		}
+		spqutil.FromContext(ctx) <- spqutil.NewSyncEvent(namespace, kind, name)
 	}()
 }
 

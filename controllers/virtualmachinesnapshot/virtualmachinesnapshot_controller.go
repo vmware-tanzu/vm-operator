@@ -138,7 +138,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 
 	defer func() {
 		for _, sc := range vmSnapshotCtx.StorageClassesToSync.UnsortedList() {
-			vmopv1util.SyncStorageUsageForNamespace(
+			vmopv1util.SyncStorageUsageForStorageClass(
 				ctx,
 				vmSnapshot.Namespace,
 				sc)

@@ -482,10 +482,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 	}
 
 	defer func() {
-		vmopv1util.SyncStorageUsageForNamespace(
-			ctx,
-			vm.Namespace,
-			vm.Spec.StorageClass)
+		vmopv1util.SyncStorageUsageForVM(ctx, vm)
 		if err := patchHelper.Patch(ctx, vm, patch.WithStatusOptimisticLock{}); err != nil {
 			if reterr == nil {
 				reterr = err

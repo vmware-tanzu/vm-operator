@@ -7,7 +7,6 @@ package virtualmachine
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -37,6 +36,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/lib/vmoperator"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/skipper"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/flexvmclasses"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/wcpframework"
 )
 
@@ -369,8 +369,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 		Label("core-functional", "experimental"), func() {
 
 			// The staged upgrade fixture owns the namespace's VMs while it runs.
-			if phase := os.Getenv("FLEX_UPGRADE_PHASE"); phase != "" {
-				Skip("FLEX_UPGRADE_PHASE=" + phase + " selects the staged upgrade specs only")
+			if phase := flexvmclasses.StagedUpgradePhase(); phase != "" {
+				Skip(flexvmclasses.UpgradePhaseEnv + "=" + phase + " selects the staged upgrade specs only")
 			}
 
 			vmName := fmt.Sprintf("cc-hot-remove-%s", capiutil.RandomString(4))

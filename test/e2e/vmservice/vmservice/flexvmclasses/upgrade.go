@@ -35,14 +35,16 @@ import (
 )
 
 const (
-	upgradePhaseEnv      = "FLEX_UPGRADE_PHASE"
+	// UpgradePhaseEnv selects the staged upgrade phase. Specs outside the
+	// staged upgrade skip while it is set.
+	UpgradePhaseEnv      = "FLEX_UPGRADE_PHASE"
 	upgradeRunIDEnv      = "FLEX_UPGRADE_RUN_ID"
 	upgradeCheckpointPre = "flex-"
 )
 
-// stagedUpgradePhase returns the staged upgrade phase, or "" when the staged
+// StagedUpgradePhase returns the staged upgrade phase, or "" when the staged
 // upgrade is not being run.
-func stagedUpgradePhase() string { return os.Getenv(upgradePhaseEnv) }
+func StagedUpgradePhase() string { return os.Getenv(UpgradePhaseEnv) }
 
 // legacyCase is a legacy class fixture. Later stories (devices, instance
 // storage, reserved classes, shares) add entries to legacyCases. The generic
@@ -241,9 +243,9 @@ func UpgradeSpec(ctx context.Context, inputGetter func() SpecInput) {
 	vmName := func(c legacyCase) string { return "flex-vm-" + c.Suffix + "-" + checkpoint.RunID }
 
 	ginkgo.BeforeEach(func() {
-		phase := stagedUpgradePhase()
+		phase := StagedUpgradePhase()
 		if phase == "" {
-			ginkgo.Skip("set " + upgradePhaseEnv + " to run the staged upgrade fixture")
+			ginkgo.Skip("set " + UpgradePhaseEnv + " to run the staged upgrade fixture")
 		}
 		input = inputGetter()
 		Expect(input.Config).NotTo(BeNil())
@@ -254,7 +256,7 @@ func UpgradeSpec(ctx context.Context, inputGetter func() SpecInput) {
 		checkpoint.RunID = os.Getenv(upgradeRunIDEnv)
 		Expect(validation.IsDNS1123Label(checkpoint.RunID)).To(BeEmpty(), "%s must be a DNS label", upgradeRunIDEnv)
 		Expect(len(checkpoint.RunID)).To(BeNumerically("<=", 31), "%s must be at most 31 characters", upgradeRunIDEnv)
-		Expect([]string{"prepare", "verify"}).To(ContainElement(phase), "%s must be prepare or verify", upgradePhaseEnv)
+		Expect([]string{"prepare", "verify"}).To(ContainElement(phase), "%s must be prepare or verify", UpgradePhaseEnv)
 		checkpoint.Namespace = input.WCPNamespaceName
 		checkpointKey = ctrlclient.ObjectKey{Namespace: input.WCPNamespaceName, Name: upgradeCheckpointPre + checkpoint.RunID}
 		proxy = input.ClusterProxy.(*common.VMServiceClusterProxy)
@@ -264,8 +266,8 @@ func UpgradeSpec(ctx context.Context, inputGetter func() SpecInput) {
 	})
 
 	ginkgo.It("prepares legacy Flex VM Classes fixtures for an operator upgrade", ginkgo.Label(FeatureLabel, "core-functional", "experimental"), func() {
-		if stagedUpgradePhase() != "prepare" {
-			ginkgo.Skip("set " + upgradePhaseEnv + "=prepare to create the pre-upgrade fixtures")
+		if StagedUpgradePhase() != "prepare" {
+			ginkgo.Skip("set " + UpgradePhaseEnv + "=prepare to create the pre-upgrade fixtures")
 		}
 
 		ginkgo.By("recording the namespace's pre-existing class access list")
@@ -318,8 +320,8 @@ func UpgradeSpec(ctx context.Context, inputGetter func() SpecInput) {
 	})
 
 	ginkgo.It("verifies legacy Flex VM Classes fixtures after an operator upgrade", ginkgo.Label(FeatureLabel, "core-functional", "experimental"), func() {
-		if stagedUpgradePhase() != "verify" {
-			ginkgo.Skip("set " + upgradePhaseEnv + "=verify after deploying the candidate operator")
+		if StagedUpgradePhase() != "verify" {
+			ginkgo.Skip("set " + UpgradePhaseEnv + "=verify after deploying the candidate operator")
 		}
 
 		ginkgo.By("loading the pre-upgrade checkpoint")

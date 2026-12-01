@@ -41,7 +41,7 @@ These are call counts from reading the code. They are not measured. Possible lat
 
 ## Fast-deploy property fetch
 
-`syncVirtualMachineImageFastDeployVM` (`pkg/providers/vsphere/vmprovider.go`) fetches `config, guest, layoutEx, summary`. `UpdateVmiWithVirtualMachine` reads only `vm.Config` fields (firmware, guest ID, version, vApp config, hardware devices, extra config). Callers other than this one are not yet checked.
+`syncVirtualMachineImageFastDeployVM` (`pkg/providers/vsphere/vmprovider.go`) fetches `config, guest, layoutEx, summary`. It has one caller. `UpdateVmiWithVirtualMachine` reads `vm.Config` fields (firmware, guest ID, version, vApp config, hardware devices, extra config). For disk capacity it calls govmomi `vmdk.GetVirtualDiskInfoByUUID` with the fetched object, and that function returns no capacity when `layoutEx` is nil (`vmdk/disk_info.go`). So only `guest` and `summary` can be dropped. A vcsim test that fetched `config` only got 0 for the disk `Limit` and `Requested`.
 
 ## Memory limit
 

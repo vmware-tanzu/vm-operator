@@ -49,19 +49,18 @@ The goal is an interim 2x–3x reduction in peak memory. A permanent design is o
 - Starting the manager with no `GOMEMLIMIT` and a container memory limit sets a Go soft memory limit below that container limit. Setting `GOMEMLIMIT` overrides it. Starting with no container limit sets no soft limit.
 - Fast-deploy image sync still fills the image status fields from the VM configuration.
 - A field selector on `status.name` or `status.providerItemID` of `VirtualMachineImage`, and on `status.name` of `ClusterVirtualMachineImage`, is accepted by the API server.
-- If the API server does not support the selectable fields, the manager logs a warning at startup and keeps working. The `status.name` and `status.providerItemID` lookups then use a namespace list filtered in memory, and return the same results.
+- If the API server does not support the selectable fields, `VirtualMachineImage` lookups by `status.name` or `status.providerItemID` fail. There is no fallback, because every supported Supervisor has Kubernetes 1.32 or newer (see below).
 
 ## Behavior differences
 
 - Each read of a `VirtualMachineImage` is now a call to the API server. Create-time paths make one call per VM create. Update-path callers make one call per reconcile: the policy reconciler when `VSpherePolicies` is on, the CD-ROM reconciler for image-backed CD-ROMs, the storage policy usage controller, and every content library item reconcile.
 - Image-available detection in a publish request can take up to 10 seconds longer.
-- The change needs selectable fields on the CRD. These need Kubernetes 1.31 or newer (beta, on by default), or 1.30 with the `CustomResourceFieldSelectors` feature gate turned on.
+- The change needs selectable fields on the CRD. These need Kubernetes 1.31 or newer (beta, on by default; GA in 1.32). On 1.30 the `CustomResourceFieldSelectors` feature gate is alpha and off by default.
+- The change is not backported to 9.1 or older releases. Those releases support Supervisors on Kubernetes 1.30 or older. Releases from 9.1.1 on support only Kubernetes 1.32 or newer (WIKI page 617379297).
 - Field selectors work only on API version `v1alpha6`.
-- Without selectable field support, each `status.name` or `status.providerItemID` lookup lists all images in the namespace. This costs more per call, but the results are the same.
 
 ## Open questions
 
-- [NEEDS CLARIFICATION: Which Kubernetes version does Supervisor ship? Selectable fields need 1.31 or newer. Owner: platform team. This blocks the cache change.]
 - [NEEDS CLARIFICATION: The heap profile shows the per-image metrics, but `main` has no such metrics. Which build was profiled? Owner: spec author.]
 - TODO: For release branches, #1989 (remove the per-image metrics) also reduces the memory footprint. Consider it for each release branch that still has the per-image metrics.
 - [NEEDS CLARIFICATION: What fraction of the container limit is right for the soft memory limit? The plan proposes 85%.]

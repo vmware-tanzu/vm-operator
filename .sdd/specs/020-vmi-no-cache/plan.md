@@ -29,11 +29,11 @@ File: `api/v1alpha6/virtualmachineimage_types.go`
 - Regenerate `config/crd/bases/vmoperator.vmware.com_virtualmachineimages.yaml` and `config/crd/bases/vmoperator.vmware.com_clustervirtualmachineimages.yaml`.
 - The manager installs and updates its own CRDs at startup (`initCRDs` in `main.go` calls `pkgcrd.Install`, and `VirtualMachineImage` uses the `default` branch in `pkg/crd/crd.go`). So the new CRD is applied before the manager starts its controllers. No separate rollout step is needed.
 
-### 1a. Startup check for selectable fields
-Files: `main.go`, `pkg/crd/crd.go`
-- `initCRDs` only logs an install failure and continues. An API server without the feature probably drops `selectableFields` from the CRD without an error (not yet verified). In both cases, `ResolveImageName` fails at runtime with "field label not supported".
-- After `initCRDs`, read back the `VirtualMachineImage` and `ClusterVirtualMachineImage` CRDs and check that version `v1alpha6` has the expected selectable fields. Log the result.
-- When the check fails, fall back to a namespace list filtered in memory for the `status.name` and `status.providerItemID` lookups, and log a warning once. The manager does not exit.
+### 1a. Image lookup helper
+File: `pkg/util/vmopv1/image_fields.go`
+- Both `VirtualMachineImage` lookups (`ResolveImageName` and the publish request controller) call one helper, `vmopv1util.ListVirtualMachineImagesByField`. It accepts only the declared selectable fields and sends the field selector to the API server.
+- There is no fallback to a namespace list filtered in memory. Every Supervisor that this change ships to has Kubernetes 1.32 or newer, where selectable fields are GA. If the API server rejects the field selector, the helper returns the error.
+- `ClusterVirtualMachineImage` stays cached and indexed, so its lookup does not use the API server and is not checked.
 
 ### 2. Stop caching `VirtualMachineImage`
 File: `pkg/manager/manager.go`
@@ -43,12 +43,12 @@ File: `pkg/manager/manager.go`
 ### 3. Remove the `VirtualMachineImage` field index
 File: `webhooks/virtualmachine/mutation/virtualmachine_mutator.go`
 - Remove the `IndexField` call for `VirtualMachineImage` and `status.name`. Keep the one for `ClusterVirtualMachineImage`.
-- `ResolveImageName` in `pkg/util/vmopv1/vm.go` does not change. Its `MatchingFields{"status.name": …}` list now goes to the API server and uses the selectable field.
+- `ResolveImageName` in `pkg/util/vmopv1/vm.go` uses the helper from change 1a for the `status.name` list, which now goes to the API server and uses the selectable field.
 
 ### 4. Remove the `VirtualMachineImage` watch from the publish request controller
 File: `controllers/virtualmachinepublishrequest/virtualmachinepublishrequest_controller.go`
 - Remove the `Watches(&vmopv1.VirtualMachineImage{}, …)` call and its mapper.
-- Find the published image with `MatchingFields{"status.providerItemID": <item ID>}`.
+- Find the published image by `status.providerItemID` with the helper from change 1a.
 - No requeue change is needed. When the image is missing, `Uploaded` is true, so the existing `requeueResult()` already returns a 10 second requeue. Only the lookup changes.
 
 ### 5. Fake client index for tests
@@ -65,10 +65,11 @@ New file: `pkg/mem/limit.go`, in the existing `pkg/mem` package. `main.go` calls
 - Why in-process and not a static environment variable: the 1800Mi limit is not set in this repository (`config/manager/manager.yaml` has 200Mi, and the Supervisor changes it). A static `GOMEMLIMIT` in `config/default/` would not match the real limit. Reading the cgroup keeps the two values together.
 - A soft limit is not a hard limit. The garbage collector runs more often near the limit, and this costs CPU. It cannot reduce live memory. It only reduces garbage that has not been collected yet. This is the reason the other changes are still needed.
 
-### 7. Fetch only `config` in fast-deploy sync
+### 7. Do not fetch `guest` and `summary` in fast-deploy sync
 File: `pkg/providers/vsphere/vmprovider.go` (`syncVirtualMachineImageFastDeployVM`)
-- Change the property list from `config, guest, layoutEx, summary` to `config`.
-- First check every caller of `syncVirtualMachineImageFastDeployVM` and of `contentlibrary.UpdateVmiWithVirtualMachine` in `pkg/providers/vsphere/contentlibrary/content_library_utils.go`, to confirm that nothing reads the other three properties. The heap profile shows 107 MB for this fetch.
+- Change the property list from `config, guest, layoutEx, summary` to `config, layoutEx`.
+- `syncVirtualMachineImageFastDeployVM` has one caller, and `contentlibrary.UpdateVmiWithVirtualMachine` reads only `vm.Config`. It also calls govmomi `vmdk.GetVirtualDiskInfoByUUID` for the disk capacity, and that function needs `config` and `layoutEx` (it returns no capacity when `layoutEx` is nil). So `layoutEx` must stay. The vcsim test caught this: with `config` only, the disk `Limit` and `Requested` were 0.
+- The heap profile shows 107 MB for this fetch. How much of it is `layoutEx` is not measured.
 
 ### 8. Image metrics cardinality
 No change on `main`. The per-image metrics were removed by #1989. Before that change, the content library item controller deleted the series when an item was deleted, so the 50 MB was the live series count and not a leak. TODO: For release branches, #1989 is also useful to reduce the memory footprint.
@@ -96,18 +97,18 @@ No new RBAC: the manager already has `get;list;watch` on `virtualmachineimages`.
   - Publish request suite: image-available state is reached by polling, with no watch.
   - `ResolveImageName`: friendly name and `vmi-…` name, against envtest so the real selectable field is used.
   - A test that a field selector on a declared field filters correctly, and one on an undeclared field is rejected, to guard the CRD markers.
-  - The startup check and the fallback path.
+  - The lookup helper: each declared field, an unsupported field, and a list error.
   - Fake client tests keep working with the new index.
-- **Unit** for the memory limit helper (`pkg/mem/limit_test.go`): `GOMEMLIMIT` set, no cgroup limit, v1 and v2 files, value "max", ratio math. Read the cgroup path through a parameter so that tests can use a temp directory.
-- **Unit** for the fast-deploy sync: the image status is the same with the smaller property list (vcsim).
+- **Unit** for the memory limit helper (`pkg/mem/mem_test.go`, the one test file of the package): `GOMEMLIMIT` set, no cgroup limit, v1 and v2 files, value "max", ratio math. Read the cgroup path through a parameter so that tests can use a temp directory.
+- **Unit** for the fast-deploy sync: the image status is the same as a status built from all four properties (vcsim).
 - **E2E** (`test/e2e/`, per [`e2e-sync-with-changes.md`](../../memory/e2e-sync-with-changes.md)): create a VM by friendly image name, and check that a publish request reaches the image-available state.
 - **Scale check** (not a CI test): on the scale testbed, take heap profiles before and after each change, and a goroutine profile in the OOM window.
 
 ## Rollout and migration
 
 - No feature flag. The cache change is on for all installs.
-- Needs Kubernetes 1.31 or newer on the Supervisor (or 1.30 with the `CustomResourceFieldSelectors` feature gate turned on). This must be confirmed before merge.
-- The manager updates the CRD itself at startup (see change 1). The startup check in change 1a covers an install failure or an API server that drops the selectable fields.
+- Needs Kubernetes 1.31 or newer on the Supervisor. Releases from 9.1.1 on support only Kubernetes 1.32 or newer (WIKI page 617379297). Do not backport to 9.1 or older.
+- The manager updates the CRD itself at startup (see change 1).
 - Release note: say that image reads now use the API server, that publish request detection can take up to 10 seconds longer, and that Kubernetes 1.31 or newer is needed.
 
 ## Risks
@@ -115,7 +116,7 @@ No new RBAC: the manager already has `get;list;watch` on `virtualmachineimages`.
 | Risk | Mitigation |
 |------|------------|
 | Live GETs increase API server load, mostly from content library item resyncs | Measure; lower concurrency (change 9) |
-| Selectable fields missing (old Kubernetes or failed CRD install) | Version check before merge; startup check and fallback (change 1a); envtest guard |
+| Selectable fields missing (old Kubernetes or failed CRD install) | No backport to 9.1 or older; envtest guard |
 | Soft memory limit raises CPU use near the limit | Log the value; allow `GOMEMLIMIT` override |
 
 ## Complexity tracking

@@ -1481,6 +1481,16 @@ var _ = Describe("Utils", func() {
 		})
 	})
 
+	Context("GetVMClassConfigSpec", func() {
+		It("treats a nil or empty class ConfigSpec as an empty spec", func() {
+			for _, raw := range [][]byte{nil, {}} {
+				configSpec, err := vsphere.GetVMClassConfigSpec(vmCtx, raw)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(configSpec).To(Equal(vimtypes.VirtualMachineConfigSpec{}))
+			}
+		})
+	})
+
 	Context("GetProjectedVMClassConfigSpec", func() {
 		It("renders typed compute presets into the update and resize ConfigSpec", func() {
 			spec := &vmopv1.VirtualMachineClassSpec{

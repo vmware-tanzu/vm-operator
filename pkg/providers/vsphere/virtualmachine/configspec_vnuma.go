@@ -51,40 +51,39 @@ func adjustClassVNUMA(
 		return
 	}
 
+	cores := int64(*configSpec.VirtualNuma.CoresPerNumaNode)
+
+	// A VM that sets its own CPU size gets cores per node that follow it.
 	res := vmCtx.VM.Spec.Resources
-	if res == nil || res.Size == nil || res.Size.CPU == nil {
-		return
-	}
-	vmCPU := res.Size.CPU.Value()
-	classCPU := vmopv1.ClassResourceDefault(vmClassSpec.CPU)
-	if classCPU.Value() == vmCPU {
-		return
-	}
-
-	if vmCPU <= 0 || vmCPU > math.MaxInt32 || vmCPU%int64(*nodes) != 0 {
-		pkglog.FromContextOrDefault(vmCtx).V(4).Info(
-			"Leaving vNUMA to vSphere: VM CPU count does not divide by the class node count",
-			"cpus", vmCPU, "vnumaNodeCount", *nodes)
-		configSpec.VirtualNuma.CoresPerNumaNode = nil
-		return
+	if res != nil && res.Size != nil && res.Size.CPU != nil {
+		vmCPU := res.Size.CPU.Value()
+		classCPU := vmopv1.ClassResourceDefault(vmClassSpec.CPU)
+		if classCPU.Value() != vmCPU {
+			if vmCPU <= 0 || vmCPU > math.MaxInt32 || vmCPU%int64(*nodes) != 0 {
+				pkglog.FromContextOrDefault(vmCtx).V(4).Info(
+					"Leaving vNUMA to vSphere: VM CPU count does not divide by the class node count",
+					"cpus", vmCPU, "vnumaNodeCount", *nodes)
+				configSpec.VirtualNuma.CoresPerNumaNode = nil
+				return
+			}
+			cores = vmCPU / int64(*nodes)
+		}
 	}
 
-	perNode := vmCPU / int64(*nodes)
-
-	// The cores per node must also fit the cores per socket in effect: the
-	// VM's own value, otherwise the class's.
-	if cps := effectiveCoresPerSocket(vmCtx, cpuAdv); cps > 0 &&
-		perNode%int64(cps) != 0 && int64(cps)%perNode != 0 {
+	// Whatever the cores per node, they must fit the cores per socket in
+	// effect: the VM's own value, otherwise the class's.
+	if cps := effectiveCoresPerSocket(vmCtx, cpuAdv); cores > 0 && cps > 0 &&
+		cores%int64(cps) != 0 && int64(cps)%cores != 0 {
 
 		pkglog.FromContextOrDefault(vmCtx).V(4).Info(
 			"Leaving vNUMA to vSphere: cores per NUMA node do not fit cores per socket",
-			"cpus", vmCPU, "vnumaNodeCount", *nodes, "coresPerSocket", cps)
+			"coresPerNumaNode", cores, "vnumaNodeCount", *nodes, "coresPerSocket", cps)
 		configSpec.VirtualNuma.CoresPerNumaNode = nil
 		return
 	}
 
-	cores := int32(perNode) //nolint:gosec // bounded by the check above
-	configSpec.VirtualNuma.CoresPerNumaNode = &cores
+	out := int32(cores) //nolint:gosec // bounded by the class projection and the VM size check
+	configSpec.VirtualNuma.CoresPerNumaNode = &out
 }
 
 // effectiveCoresPerSocket returns the VM's cores per socket, otherwise the

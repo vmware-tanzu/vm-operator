@@ -37,6 +37,12 @@ func ClassConfigSpecFromClassSpec(
 			return vimtypes.VirtualMachineConfigSpec{}, err
 		}
 		util.SanitizeVMClassConfigSpec(ctx, &configSpec)
+		// A class with no raw ConfigSpec gets its devices from hardware.devices,
+		// as on main, with any typed presets applied on top. A class with a raw
+		// ConfigSpec uses it alone.
+		if len(spec.ConfigSpec) == 0 {
+			configSpec.DeviceChange = append(configSpec.DeviceChange, ConfigSpecFromVMClassDevices(spec).DeviceChange...)
+		}
 		return configSpec, nil
 	}
 

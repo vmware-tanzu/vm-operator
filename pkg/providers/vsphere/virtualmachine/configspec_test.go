@@ -3307,6 +3307,25 @@ var _ = Describe("Class vNUMA for the VM's CPU count", Label(testlabels.API), fu
 		Expect(coresPerNode()).To(BeNil())
 	})
 
+	It("checks the VM's own cores per socket even when its CPU count is the class's", func() {
+		// Class cpu 8 with two nodes gives four cores per node; a VM that keeps
+		// cpu 8 but sets three cores per socket cannot use it.
+		spec.CPU = vmopv1.FixedClassResource(resource.MustParse("8"))
+		setVMCPU("8")
+		vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
+			Topology: &vmopv1.VirtualMachineCPUTopologySpec{CoresPerSocket: ptr.To(int32(3))},
+		}
+		Expect(coresPerNode()).To(BeNil())
+	})
+
+	It("checks the VM's own cores per socket when the VM sets no CPU count", func() {
+		spec.CPU = vmopv1.FixedClassResource(resource.MustParse("8"))
+		vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
+			Topology: &vmopv1.VirtualMachineCPUTopologySpec{CoresPerSocket: ptr.To(int32(3))},
+		}
+		Expect(coresPerNode()).To(BeNil())
+	})
+
 	It("uses the VM's own cores per socket when it sets one", func() {
 		setVMCPU("6")
 		vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
@@ -3335,8 +3354,20 @@ var _ = Describe("Class hardware devices with typed presets", Label(testlabels.A
 		VGPUDevices: []vmopv1.VGPUDevice{{ProfileName: "profile-a"}},
 	}
 
-	It("does not add class devices once typed presets give the class a ConfigSpec", func() {
+	It("adds class devices and applies typed presets when the class has no raw ConfigSpec", func() {
 		spec := &vmopv1.VirtualMachineClassSpec{
+			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)},
+		}
+		spec.Hardware.Devices = devices
+		actual, err := virtualmachine.ClassConfigSpecFromClassSpec(context.Background(), spec)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(actual.CpuHotAddEnabled).To(Equal(ptr.To(true)))
+		Expect(actual.DeviceChange).NotTo(BeEmpty())
+	})
+
+	It("does not add class devices when the class has a raw ConfigSpec", func() {
+		spec := &vmopv1.VirtualMachineClassSpec{
+			ConfigSpec:  []byte(`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep"}`),
 			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)},
 		}
 		spec.Hardware.Devices = devices

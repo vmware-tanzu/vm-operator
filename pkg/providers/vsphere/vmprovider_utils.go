@@ -601,6 +601,12 @@ func GetVMClassConfigSpec(
 	ctx context.Context,
 	raw json.RawMessage) (vimtypes.VirtualMachineConfigSpec, error) {
 
+	// A class can have no raw ConfigSpec, for example when conversion promoted
+	// every key to a typed preset.
+	if len(raw) == 0 {
+		return vimtypes.VirtualMachineConfigSpec{}, nil
+	}
+
 	configSpec, err := util.UnmarshalConfigSpecFromJSON(raw)
 	if err != nil {
 		return vimtypes.VirtualMachineConfigSpec{}, err

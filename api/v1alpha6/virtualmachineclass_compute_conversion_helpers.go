@@ -200,7 +200,7 @@ func (p classProjection) projectCPUTopology(spec *VirtualMachineClassSpec) error
 			return p.skip("class vnumaNodeCount requires a divisible CPU size default")
 		}
 		quotient := cpuCount / int64(*value)
-		if quotient > math.MaxInt32 {
+		if quotient < 0 || quotient > math.MaxInt32 {
 			return p.skip("class vNUMA cores per node exceeds int32")
 		}
 		cores = int32(quotient)

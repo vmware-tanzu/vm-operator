@@ -11,17 +11,14 @@ spec:
     kind: LifecycleStages
     listKind: LifecycleStagesList
     plural: lifecyclestages
+    shortNames:
+    - ls
     singular: lifecyclestages
   scope: Cluster
   versions:
   - additionalPrinterColumns:
-    - description: Target group
-      jsonPath: .spec.target.group
-      name: Group
-      type: string
-    - description: Target kind
-      jsonPath: .spec.target.kind
-      name: Kind
+    - jsonPath: .spec.target.kind
+      name: Target
       type: string
     - description: Time since creation
       jsonPath: .metadata.creationTimestamp
@@ -76,6 +73,7 @@ spec:
                       description: |-
                         ConditionName is the condition on the target that reflects the stage's
                         hook status.
+                      minLength: 1
                       type: string
                     description:
                       description: Description is a human-readable summary of what
@@ -85,19 +83,28 @@ spec:
                       description: |-
                         EventName is the Event the target emits after the stage's action, if
                         any.
+                      minLength: 1
                       type: string
                     name:
                       description: |-
                         Name is the stage name referenced by LifecycleHook.spec.stage and
                         LifecycleState.spec.stages[].name.
+                      maxLength: 63
                       minLength: 1
+                      pattern: ^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$
                       type: string
                     type:
                       description: Type is how often the stage is reached for one
                         target, ex. Reentrant.
+                      enum:
+                      - Reentrant
+                      - Single
                       type: string
                   required:
+                  - blocking
+                  - conditionName
                   - name
+                  - type
                   type: object
                 minItems: 1
                 type: array
@@ -116,10 +123,26 @@ spec:
                 - group
                 - kind
                 type: object
+                x-kubernetes-validations:
+                - message: target is immutable
+                  rule: self == oldSelf
+                - message: group and kind must be nonempty
+                  rule: has(self.group) && size(self.group) > 0 && size(self.kind)
+                    > 0
+                - message: spec.target.group must be a nonempty Kubernetes label value
+                    of at most 63 characters
+                  rule: has(self.group) && size(self.group) > 0 && size(self.group)
+                    <= 63 && self.group.matches('^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$')
+                - message: spec.target.kind must be a nonempty Kubernetes label value
+                    of at most 63 characters
+                  rule: has(self.kind) && size(self.kind) > 0 && size(self.kind) <=
+                    63 && self.kind.matches('^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$')
             required:
             - stages
             - target
             type: object
+        required:
+        - spec
         type: object
     served: true
     storage: true

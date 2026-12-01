@@ -9,10 +9,10 @@ import (
 	"fmt"
 	"time"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/util/wait"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	lifecyclev1 "github.com/vmware-tanzu/vm-operator/external/lifecycle/api/v1alpha1"
 
@@ -25,8 +25,6 @@ const (
 	// StagesName is the name of the cluster-scoped LifecycleStages instance
 	// VM Operator publishes for VirtualMachine.
 	StagesName = "vmoperator-stages"
-
-	stageTypeReentrant = "Reentrant"
 )
 
 // publishBackoff bounds the retries of PublishStages so that a failing API
@@ -49,7 +47,7 @@ func desiredStages() lifecyclev1.LifecycleStagesSpec {
 			{
 				Name:          StageCreate,
 				Description:   "Before the VM is created in vSphere.",
-				Type:          stageTypeReentrant,
+				Type:          lifecyclev1.LifecycleStageTypeReentrant,
 				Blocking:      true,
 				EventName:     "CreateSuccess",
 				ConditionName: vmopv1.VirtualMachineConditionLifecycleHookReady,
@@ -57,7 +55,7 @@ func desiredStages() lifecyclev1.LifecycleStagesSpec {
 			{
 				Name:          StagePowerStateChange,
 				Description:   "Before a power operation (on, off, suspend, restart) is applied.",
-				Type:          stageTypeReentrant,
+				Type:          lifecyclev1.LifecycleStageTypeReentrant,
 				Blocking:      true,
 				EventName:     "UpdateSuccess",
 				ConditionName: vmopv1.VirtualMachineConditionLifecycleHookReady,
@@ -65,7 +63,7 @@ func desiredStages() lifecyclev1.LifecycleStagesSpec {
 			{
 				Name:          StageDelete,
 				Description:   "Before the VM is deleted from vSphere.",
-				Type:          stageTypeReentrant,
+				Type:          lifecyclev1.LifecycleStageTypeReentrant,
 				Blocking:      true,
 				EventName:     "DeleteSuccess",
 				ConditionName: vmopv1.VirtualMachineConditionLifecycleHookReady,
@@ -73,7 +71,7 @@ func desiredStages() lifecyclev1.LifecycleStagesSpec {
 			{
 				Name:          StageResourceDelete,
 				Description:   "Before the VM's Kubernetes finalizer is removed.",
-				Type:          stageTypeReentrant,
+				Type:          lifecyclev1.LifecycleStageTypeReentrant,
 				Blocking:      true,
 				ConditionName: vmopv1.VirtualMachineConditionLifecycleHookReady,
 			},
@@ -88,11 +86,15 @@ func desiredStages() lifecyclev1.LifecycleStagesSpec {
 // if absent and otherwise overwrites its spec, and does not write an unchanged
 // object. It does nothing when the capability is off, and never deletes.
 //
+// The existing object is read through apiReader, not the manager's cache, so
+// that no informer is started for LifecycleStages; nothing watches that type.
+//
 // Failures are retried with a short bounded backoff. The caller logs the
 // returned error and continues: a failed publish must never block startup.
 func PublishStages(
 	ctx context.Context,
-	k8sClient ctrlclient.Client) error {
+	k8sClient ctrlclient.Client,
+	apiReader ctrlclient.Reader) error {
 
 	if !pkgcfg.FromContext(ctx).Features.LifecycleHooks {
 		return nil
@@ -103,23 +105,13 @@ func PublishStages(
 		ctx,
 		publishBackoff,
 		func(ctx context.Context) (bool, error) {
-			stages := &lifecyclev1.LifecycleStages{
-				ObjectMeta: metav1.ObjectMeta{Name: StagesName},
-			}
-			res, err := controllerutil.CreateOrPatch(
-				ctx, k8sClient, stages, func() error {
-					stages.Spec = desiredStages()
-					return nil
-				})
-			if err != nil {
+			if err := publishStages(ctx, k8sClient, apiReader); err != nil {
 				lastErr = err
-				pkglog.FromContextOrDefault(ctx).Error(
-					err, "Failed to publish LifecycleStages, will retry",
-					"name", StagesName)
+				pkglog.FromContextOrDefault(ctx).V(4).Info(
+					"Failed to publish LifecycleStages, will retry",
+					"name", StagesName, "error", err.Error())
 				return false, nil
 			}
-			pkglog.FromContextOrDefault(ctx).V(4).Info(
-				"Published LifecycleStages", "name", StagesName, "result", res)
 			return true, nil
 		})
 	if err != nil {
@@ -128,5 +120,46 @@ func PublishStages(
 		}
 		return fmt.Errorf("failed to publish LifecycleStages %s: %w", StagesName, err)
 	}
+	return nil
+}
+
+// publishStages creates or updates the LifecycleStages instance to match
+// desiredStages. It writes nothing when the spec already matches.
+func publishStages(
+	ctx context.Context,
+	k8sClient ctrlclient.Client,
+	apiReader ctrlclient.Reader) error {
+
+	desired := desiredStages()
+	logger := pkglog.FromContextOrDefault(ctx)
+
+	stages := &lifecyclev1.LifecycleStages{}
+	err := apiReader.Get(ctx, ctrlclient.ObjectKey{Name: StagesName}, stages)
+	switch {
+	case apierrors.IsNotFound(err):
+		stages.Name = StagesName
+		stages.Spec = desired
+		if err := k8sClient.Create(ctx, stages); err != nil {
+			return fmt.Errorf("failed to create LifecycleStages: %w", err)
+		}
+		logger.V(4).Info("Created LifecycleStages", "name", StagesName)
+		return nil
+	case err != nil:
+		return fmt.Errorf("failed to get LifecycleStages: %w", err)
+	}
+
+	if apiequality.Semantic.DeepEqual(stages.Spec, desired) {
+		logger.V(4).Info("LifecycleStages is up to date", "name", StagesName)
+		return nil
+	}
+
+	base := stages.DeepCopy()
+	stages.Spec = desired
+	if err := k8sClient.Patch(
+		ctx, stages, ctrlclient.MergeFrom(base)); err != nil {
+
+		return fmt.Errorf("failed to patch LifecycleStages: %w", err)
+	}
+	logger.V(4).Info("Updated LifecycleStages", "name", StagesName)
 	return nil
 }

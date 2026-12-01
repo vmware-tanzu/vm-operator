@@ -55,14 +55,14 @@ var _ = Describe("PublishStages", Label(testlabels.Controller), func() {
 	})
 
 	It("makes no API call when the capability is off", func() {
-		Expect(lifecycle.PublishStages(ctxOff(), c)).To(Succeed())
+		Expect(lifecycle.PublishStages(ctxOff(), c, c)).To(Succeed())
 		Expect(cnt.get.Load()).To(BeZero())
 		Expect(cnt.create.Load()).To(BeZero())
 		Expect(cnt.patch.Load()).To(BeZero())
 	})
 
 	It("creates the instance with the four blocking, reentrant stages", func() {
-		Expect(lifecycle.PublishStages(ctx, c)).To(Succeed())
+		Expect(lifecycle.PublishStages(ctx, c, c)).To(Succeed())
 
 		s := getStages()
 		Expect(s.Spec.Target).To(Equal(lifecyclev1.LifecycleStagesTarget{
@@ -74,7 +74,7 @@ var _ = Describe("PublishStages", Label(testlabels.Controller), func() {
 		names := []string{}
 		for _, st := range s.Spec.Stages {
 			names = append(names, st.Name)
-			Expect(st.Type).To(Equal("Reentrant"))
+			Expect(st.Type).To(Equal(lifecyclev1.LifecycleStageTypeReentrant))
 			Expect(st.Blocking).To(BeTrue())
 			Expect(st.ConditionName).To(Equal("LifecycleHookReady"))
 		}
@@ -96,7 +96,7 @@ var _ = Describe("PublishStages", Label(testlabels.Controller), func() {
 		})
 
 		It("overwrites its spec", func() {
-			Expect(lifecycle.PublishStages(ctx, c)).To(Succeed())
+			Expect(lifecycle.PublishStages(ctx, c, c)).To(Succeed())
 			s := getStages()
 			Expect(s.Spec.Target.Kind).To(Equal("VirtualMachine"))
 			Expect(s.Spec.Stages).To(HaveLen(4))
@@ -105,11 +105,11 @@ var _ = Describe("PublishStages", Label(testlabels.Controller), func() {
 	})
 
 	It("does not write an unchanged instance", func() {
-		Expect(lifecycle.PublishStages(ctx, c)).To(Succeed())
+		Expect(lifecycle.PublishStages(ctx, c, c)).To(Succeed())
 		cnt.create.Store(0)
 		cnt.patch.Store(0)
 
-		Expect(lifecycle.PublishStages(ctx, c)).To(Succeed())
+		Expect(lifecycle.PublishStages(ctx, c, c)).To(Succeed())
 		Expect(cnt.create.Load()).To(BeZero())
 		Expect(cnt.patch.Load()).To(BeZero())
 	})
@@ -128,7 +128,7 @@ var _ = Describe("PublishStages", Label(testlabels.Controller), func() {
 		})
 
 		It("retries a bounded number of times, then returns the error", func() {
-			err := lifecycle.PublishStages(ctx, c)
+			err := lifecycle.PublishStages(ctx, c, c)
 			Expect(err).To(MatchError(ContainSubstring("boom")))
 			Expect(cnt.get.Load()).To(BeNumerically(">", 1))
 			Expect(cnt.get.Load()).To(BeNumerically("<=", 10))
@@ -154,7 +154,7 @@ var _ = Describe("PublishStages", Label(testlabels.Controller), func() {
 		})
 
 		It("succeeds on retry", func() {
-			Expect(lifecycle.PublishStages(ctx, c)).To(Succeed())
+			Expect(lifecycle.PublishStages(ctx, c, c)).To(Succeed())
 			Expect(getStages().Spec.Stages).To(HaveLen(4))
 		})
 	})

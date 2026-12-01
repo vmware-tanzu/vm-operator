@@ -219,7 +219,9 @@ func validateCPUTopology(class *vmopv1.VirtualMachineClass) field.ErrorList {
 // validateLatencyThreads rejects a Normal or High latency default next to a raw
 // simultaneousThreads other than 1, which would mean hyperthreading. Conversion
 // and the provider do not rewrite the raw value, so the contradiction must not
-// be written; HighWithHyperthreading is the typed way to ask for it.
+// be written; HighWithHyperthreading is the typed way to ask for it. It only
+// applies when a typed latency default is set, so a class that does not use the
+// typed field keeps whatever ConfigSpec it had.
 func validateLatencyThreads(class *vmopv1.VirtualMachineClass) field.ErrorList {
 	policy := class.Spec.CPUAdvanced.LatencySensitivity
 	value := vmopv1.ClassEnumDefault(policy)
@@ -229,15 +231,21 @@ func validateLatencyThreads(class *vmopv1.VirtualMachineClass) field.ErrorList {
 
 		return nil
 	}
+	path := field.NewPath("spec", "cpuAdvanced", "latencySensitivity")
 	doc, err := vmopv1.ParseClassConfigSpec(class.Spec.ConfigSpec)
 	if err != nil {
-		return nil
+		return field.ErrorList{field.Invalid(path, *value,
+			"spec.configSpec must be a JSON object to check simultaneousThreads: "+err.Error())}
 	}
 	var threads int32
-	if ok, err := doc.Get("simultaneousThreads", &threads); err != nil || !ok || threads == 1 {
+	ok, err := doc.Get("simultaneousThreads", &threads)
+	if err != nil {
+		return field.ErrorList{field.Invalid(path, *value,
+			"spec.configSpec.simultaneousThreads must be an integer: "+err.Error())}
+	}
+	if !ok || threads == 1 {
 		return nil
 	}
-	return field.ErrorList{field.Invalid(
-		field.NewPath("spec", "cpuAdvanced", "latencySensitivity"), *value,
+	return field.ErrorList{field.Invalid(path, *value,
 		"must be HighWithHyperthreading when spec.configSpec.simultaneousThreads is not 1")}
 }

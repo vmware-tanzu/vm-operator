@@ -134,6 +134,35 @@ func unitTestsValidateCreate() {
 	reqPath := field.NewPath("spec", "resources", "requests")
 	invalidCPUField := field.Invalid(reqPath.Child("cpu"), "2Gi", "CPU request must not be larger than the CPU limit")
 	invalidMemField := field.Invalid(reqPath.Child("memory"), "2Gi", "memory request must not be larger than the memory limit")
+	When("a typed latency default depends on the raw configSpec", func() {
+		create := func(configSpec string, typed bool) bool {
+			if typed {
+				ctx.vmClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+					LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Normal")},
+				}
+			}
+			ctx.vmClass.Spec.ConfigSpec = []byte(configSpec)
+			obj, err := builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.Obj = obj
+			return ctx.ValidateCreate(&ctx.WebhookRequestContext).Allowed
+		}
+
+		It("denies a configSpec that is not an object", func() {
+			Expect(create(`[1]`, true)).To(BeFalse())
+		})
+		It("denies a simultaneousThreads of the wrong type", func() {
+			Expect(create(`{"simultaneousThreads":"two"}`, true)).To(BeFalse())
+		})
+		It("denies a hyperthreading value with Normal latency", func() {
+			Expect(create(`{"simultaneousThreads":2}`, true)).To(BeFalse())
+		})
+		It("allows the same configSpec without a typed latency default", func() {
+			Expect(create(`[1]`, false)).To(BeTrue())
+			Expect(create(`{"simultaneousThreads":"two"}`, false)).To(BeTrue())
+		})
+	})
+
 	DescribeTable("create table", validateCreate,
 		Entry("should allow valid", createArgs{}, true, nil, nil),
 		Entry("should allow no cpu limit", createArgs{noCPULimit: true}, true, nil, nil),

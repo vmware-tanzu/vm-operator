@@ -41,12 +41,12 @@ const (
 	vmSSHUsername = "packer"
 	vmSSHPassword = "packer"
 
-	// packerBuildTimeout bounds each packer build run. A build takes about a
-	// minute, and Packer gives up waiting for SSH after 5 minutes. The limit
-	// is above the template's watch_source_timeout_sec so Packer can report
-	// its own timeout error first, and it keeps a hung build from consuming
-	// the suite timeout.
-	packerBuildTimeout = 15 * time.Minute
+	// packerBuildTimeout bounds each packer build run. A build takes one to
+	// five minutes depending on the testbed, and Packer gives up waiting for
+	// SSH after 5 minutes. The limit is above the template's
+	// watch_source_timeout_sec so Packer can report its own timeout error
+	// first, and it keeps a hung build from consuming the suite timeout.
+	packerBuildTimeout = 20 * time.Minute
 )
 
 // SpecInput is the input for the Packer spec.

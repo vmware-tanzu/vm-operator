@@ -790,6 +790,11 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 
 			allDisksArePVCapabilityEnabled = config.SupervisorCapabilities[consts.AllDisksArePVCapabilityName]
 
+			// vCenterClient is shared with the specs in this container, and several of
+			// them reassign it with their own client. This client is only used in this
+			// BeforeAll. Its logout is registered with the client value captured here,
+			// so it still logs out correctly after the variable is overwritten, but the
+			// session stays open until the container finishes rather than ending here.
 			vCenterClient = vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, kubeconfigPath)
 
 			By("Creating EZT storage policy for multi-writer PVCs")

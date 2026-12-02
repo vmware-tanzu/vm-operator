@@ -64,8 +64,7 @@ func ClassResourcesSpec(ctx context.Context, inputGetter func() SpecInput) {
 		storage = resources.StorageClassName
 		imageName = vmoperator.WaitForVirtualMachineImageName(ctx, &input.Config.Config, client, input.WCPNamespaceName, vmservice.GetDefaultImageDisplayName(resources))
 
-		vimClient = vcenter.NewVimClientFromKubeconfig(ctx, proxy.GetKubeconfigPath())
-		ginkgo.DeferCleanup(func(context.Context) { vcenter.LogoutVimClient(vimClient) })
+		vimClient = vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, proxy.GetKubeconfigPath())
 	})
 
 	// Specs for classes with min/max ranges are added with the v2 class API

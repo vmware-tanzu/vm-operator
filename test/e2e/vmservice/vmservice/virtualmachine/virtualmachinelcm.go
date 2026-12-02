@@ -111,9 +111,8 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 		cancelPodWatches := framework.WatchPodLogsAndEventsInNamespaces(ctx, []string{config.GetVariable("VMOPNamespace")}, clusterProxy.GetRESTConfig(), filepath.Join(input.ArtifactFolder, specName))
 		DeferCleanup(cancelPodWatches)
 
-		vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
+		vCenterClient = vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, clusterProxy.GetKubeconfigPath())
 		DeferCleanup(func(context.Context) {
-			vcenter.LogoutVimClient(vCenterClient)
 		})
 		propCollector = property.DefaultCollector(vCenterClient)
 

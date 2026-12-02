@@ -210,8 +210,7 @@ func VMVPCSpec(ctx context.Context, inputGetter func() VMVPCSpecInput) {
 				Type:  "VirtualMachine",
 				Value: vmoperator.WaitForVirtualMachineMOID(ctx, config, svClusterClient, input.WCPNamespaceName, vm1Name),
 			}
-			vCenterClient := vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-			DeferCleanup(vcenter.LogoutVimClient, vCenterClient)
+			vCenterClient := vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, clusterProxy.GetKubeconfigPath())
 			propCollector := property.DefaultCollector(vCenterClient)
 
 			By("Verifying the CloudInit network metadata sent to the guest")

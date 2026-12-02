@@ -722,8 +722,7 @@ func VMGOSCSpec(ctx context.Context, inputGetter func() VMGOSCSpecInput) {
 
 			// Verify that the vAppConfig properties are actually applied to the VM
 			vmmoid := vmoperator.GetVirtualMachineMOID(ctx, svClusterClient, input.WCPNamespaceName, vmName)
-			vCenterClient := vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-			DeferCleanup(vcenter.LogoutVimClient, vCenterClient)
+			vCenterClient := vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, clusterProxy.GetKubeconfigPath())
 			expectedProperties := v1a2VM.Spec.Bootstrap.VAppConfig.Properties
 			verifyVAppConfigs(ctx, vCenterClient, vmmoid, expectedProperties)
 
@@ -852,8 +851,7 @@ func VMGOSCSpec(ctx context.Context, inputGetter func() VMGOSCSpecInput) {
 
 				// Verify that the vAppConfig properties are actually applied to the VM
 				vmmoid := vmoperator.GetVirtualMachineMOID(ctx, svClusterClient, input.WCPNamespaceName, vmName)
-				vCenterClient := vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-				DeferCleanup(vcenter.LogoutVimClient, vCenterClient)
+				vCenterClient := vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, clusterProxy.GetKubeconfigPath())
 
 				// Get the expected properties from the VM fixture.
 				expectedProperties := v1a2VM.Spec.Bootstrap.VAppConfig.Properties
@@ -921,8 +919,7 @@ func VMGOSCSpec(ctx context.Context, inputGetter func() VMGOSCSpecInput) {
 				vm := buildVAppConfigVM(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, clusterResources, properties, true)
 				vmmoid := createAndVerifyVAppConfigVM(ctx, config, clusterProxy, input.WCPNamespaceName, vmName, vm)
 
-				vCenterClient := vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-				DeferCleanup(vcenter.LogoutVimClient, vCenterClient)
+				vCenterClient := vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, clusterProxy.GetKubeconfigPath())
 				verifyV1alpha6TemplateFunctionProperties(ctx, vCenterClient, vmmoid)
 			})
 
@@ -940,8 +937,7 @@ func VMGOSCSpec(ctx context.Context, inputGetter func() VMGOSCSpecInput) {
 				vm := buildVAppConfigVM(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, clusterResources, properties, true)
 				vmmoid := createAndVerifyVAppConfigVM(ctx, config, clusterProxy, input.WCPNamespaceName, vmName, vm)
 
-				vCenterClient := vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-				DeferCleanup(vcenter.LogoutVimClient, vCenterClient)
+				vCenterClient := vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, clusterProxy.GetKubeconfigPath())
 				verifyV1alpha6RemainingTemplateFunctionsRoundB(ctx, vCenterClient, vmmoid)
 			})
 
@@ -959,8 +955,7 @@ func VMGOSCSpec(ctx context.Context, inputGetter func() VMGOSCSpecInput) {
 				vm := buildVAppConfigVM(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, clusterResources, properties, false)
 				vmmoid := createAndVerifyVAppConfigVM(ctx, config, clusterProxy, input.WCPNamespaceName, vmName, vm)
 
-				vCenterClient := vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-				DeferCleanup(vcenter.LogoutVimClient, vCenterClient)
+				vCenterClient := vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, clusterProxy.GetKubeconfigPath())
 				verifyV1alpha6RemainingTemplateFunctionsRoundC(ctx, vCenterClient, vmmoid)
 			})
 		})

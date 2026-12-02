@@ -16,7 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	spqv1 "github.com/vmware-tanzu/vm-operator/external/storage-policy-quota/api/v1alpha2"
+	spqv1 "github.com/vmware-tanzu/vm-operator/external/storage-policy-quota/api/v1alpha3"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
@@ -57,12 +57,64 @@ const (
 
 	// VirtualMachineSnapshotKind is the name of the VirtualMachineSnapshot kind.
 	VirtualMachineSnapshotKind = "VirtualMachineSnapshot"
+
+	// StorageClassKind is the name of the StorageClass kind. It identifies a
+	// storage policy source that is a StorageClass.
+	StorageClassKind = internal.StorageClassKind
+
+	// VolumeAttributesClassKind is the name of the VolumeAttributesClass kind.
+	// It identifies a storage policy source that is a VolumeAttributesClass.
+	VolumeAttributesClassKind = internal.VolumeAttributesClassKind
+
+	// vacUsageNamePrefix is the prefix of the name of every
+	// StoragePolicyUsage resource that is keyed by a VolumeAttributesClass
+	// instead of a StorageClass. The prefix matches the naming used by the
+	// vSphere CSI driver for the usage of PersistentVolumeClaims.
+	vacUsageNamePrefix = "vac-"
 )
 
 // StoragePolicyUsageNameForVM returns the name of the StoragePolicyUsage
 // resource with a given StorageClass name for VirtualMachine resources.
 func StoragePolicyUsageNameForVM(storageClassName string) string {
 	return storageClassName + "-vm-usage"
+}
+
+// StoragePolicyUsageNameForVMVAC returns the name of the StoragePolicyUsage
+// resource with a given VolumeAttributesClass name for VirtualMachine
+// resources.
+func StoragePolicyUsageNameForVMVAC(vacName string) string {
+	return vacUsageNamePrefix + vacName + "-vm-usage"
+}
+
+// VMUsageName returns the name of the StoragePolicyUsage that reports the usage
+// of the VirtualMachines that use the request's StorageClass or
+// VolumeAttributesClass.
+func (r SyncRequest) VMUsageName() string {
+	if r.Kind == VolumeAttributesClassKind {
+		return StoragePolicyUsageNameForVMVAC(r.Name)
+	}
+	return StoragePolicyUsageNameForVM(r.Name)
+}
+
+// IsKeyOf returns true if the StoragePolicyUsage is keyed by the request's
+// StorageClass or VolumeAttributesClass, and not only named like the one that
+// is, as described by the StoragePolicyUsage type: a StoragePolicyUsage keyed by
+// a StorageClass has a storageClassName, and one keyed by a
+// VolumeAttributesClass has an empty storageClassName and a
+// volumeAttributesClassName.
+//
+// The name of the former is <storageClass>-vm-usage and the name of the latter
+// is vac-<volumeAttributesClass>-vm-usage, so a StorageClass named vac-<name>
+// and a VolumeAttributesClass named <name> are named the same. Reporting the
+// usage of the VMs to a StoragePolicyUsage that is not keyed by the request
+// would report them to the wrong one.
+func (r SyncRequest) IsKeyOf(spu *spqv1.StoragePolicyUsage) bool {
+	if r.Kind == VolumeAttributesClassKind {
+		return spu.Spec.StorageClassName == "" &&
+			spu.Spec.VolumeAttributesClassName == r.Name
+	}
+	return spu.Spec.StorageClassName == r.Name &&
+		spu.Spec.VolumeAttributesClassName == ""
 }
 
 // StoragePolicyUsageNameForVMSnapshot returns the name of the StoragePolicyUsage
@@ -119,6 +171,30 @@ func GetStorageClassesForPolicyQuota(
 	}
 
 	var matches []storagev1.StorageClass
+	for i := range obj.Items {
+		o := obj.Items[i]
+		if spq.Spec.StoragePolicyId == o.Parameters[internal.StoragePolicyIDParameter] {
+			matches = append(matches, o)
+		}
+	}
+
+	return matches, nil
+}
+
+// GetVolumeAttributesClassesForPolicyQuota returns the VolumeAttributesClass
+// resources that reference the storage policy of the provided
+// StoragePolicyQuota.
+func GetVolumeAttributesClassesForPolicyQuota(
+	ctx context.Context,
+	k8sClient client.Client,
+	spq *spqv1.StoragePolicyQuota) ([]storagev1.VolumeAttributesClass, error) {
+
+	var obj storagev1.VolumeAttributesClassList
+	if err := k8sClient.List(ctx, &obj); err != nil {
+		return nil, err
+	}
+
+	var matches []storagev1.VolumeAttributesClass
 	for i := range obj.Items {
 		o := obj.Items[i]
 		if spq.Spec.StoragePolicyId == o.Parameters[internal.StoragePolicyIDParameter] {
@@ -297,6 +373,44 @@ func ValidatingWebhookConfigurationToStoragePolicyQuotaMapper(k8sClient client.R
 		for i := range quotas.Items {
 			requests[i] = reconcile.Request{
 				NamespacedName: client.ObjectKeyFromObject(&quotas.Items[i]),
+			}
+		}
+		return requests
+	}
+}
+
+// VolumeAttributesClassToStoragePolicyQuotaMapper enqueues every
+// StoragePolicyQuota, in any namespace, that uses the storage policy of the
+// provided VolumeAttributesClass. The quota reconciler then creates the usage
+// resources that are keyed by the VolumeAttributesClass.
+func VolumeAttributesClassToStoragePolicyQuotaMapper(k8sClient client.Reader) handler.MapFunc {
+	return func(ctx context.Context, obj client.Object) []reconcile.Request {
+		vac, ok := obj.(*storagev1.VolumeAttributesClass)
+		if !ok {
+			return nil
+		}
+
+		policyID := vac.Parameters[internal.StoragePolicyIDParameter]
+		if policyID == "" {
+			return nil
+		}
+
+		var quotas spqv1.StoragePolicyQuotaList
+		// Only read the spec's policy ID, namespaces and names; avoid copying
+		// quota specs and status.
+		if err := k8sClient.List(ctx, &quotas, client.UnsafeDisableDeepCopy); err != nil {
+			pkglog.FromContextOrDefault(ctx).Error(err,
+				"Failed to list storage policy quotas for volume attributes class",
+				"volumeAttributesClass", vac.Name)
+			return nil
+		}
+
+		var requests []reconcile.Request
+		for i := range quotas.Items {
+			if quotas.Items[i].Spec.StoragePolicyId == policyID {
+				requests = append(requests, reconcile.Request{
+					NamespacedName: client.ObjectKeyFromObject(&quotas.Items[i]),
+				})
 			}
 		}
 		return requests

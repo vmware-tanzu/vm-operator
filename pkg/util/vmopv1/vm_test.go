@@ -583,7 +583,7 @@ var _ = DescribeTable("ImageRefsEqual",
 	),
 )
 
-var _ = Describe("SyncStorageUsageForNamespace", func() {
+var _ = Describe("SyncStorageUsageForStorageClass", func() {
 	var (
 		ctx          context.Context
 		namespace    string
@@ -597,7 +597,7 @@ var _ = Describe("SyncStorageUsageForNamespace", func() {
 		chanEvent = spqutil.FromContext(ctx)
 	})
 	JustBeforeEach(func() {
-		vmopv1util.SyncStorageUsageForNamespace(ctx, namespace, storageClass)
+		vmopv1util.SyncStorageUsageForStorageClass(ctx, namespace, storageClass)
 	})
 	When("namespace is empty", func() {
 		BeforeEach(func() {
@@ -616,12 +616,144 @@ var _ = Describe("SyncStorageUsageForNamespace", func() {
 		})
 	})
 	When("namespace and storageClassName are both non-empty", func() {
-		Specify("an event should be received", func() {
+		Specify("an event for the StorageClass should be received", func() {
 			e := <-chanEvent
 			Expect(e).ToNot(BeNil())
 			Expect(e.Object).ToNot(BeNil())
 			Expect(e.Object.GetNamespace()).To(Equal(namespace))
 			Expect(e.Object.GetName()).To(Equal(storageClass))
+			Expect(e.Object.GetObjectKind().GroupVersionKind().Kind).To(
+				Equal(spqutil.StorageClassKind))
+		})
+	})
+})
+
+var _ = Describe("SyncStorageUsageForVM", func() {
+	type syncEvent struct {
+		namespace string
+		kind      string
+		name      string
+	}
+
+	var (
+		ctx        context.Context
+		vm         *vmopv1.VirtualMachine
+		mutability bool
+		chanEvent  chan event.GenericEvent
+	)
+
+	BeforeEach(func() {
+		mutability = false
+		vm = &vmopv1.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: "my-namespace",
+				Name:      "my-vm",
+			},
+			Spec: vmopv1.VirtualMachineSpec{
+				StorageClass:              "my-storage-class",
+				VolumeAttributesClassName: "my-vac",
+			},
+		}
+	})
+
+	JustBeforeEach(func() {
+		ctx = pkgcfg.WithContext(cource.NewContext(), pkgcfg.Default())
+		pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+			config.Features.StoragePolicyMutability = mutability
+		})
+		chanEvent = spqutil.FromContext(ctx)
+		vmopv1util.SyncStorageUsageForVM(ctx, vm)
+	})
+
+	// receive waits for the expected number of events and then asserts no
+	// more events are sent.
+	receive := func(expected int) []syncEvent {
+		var events []syncEvent
+		for range expected {
+			var e event.GenericEvent
+			Eventually(chanEvent).Should(Receive(&e))
+			events = append(events, syncEvent{
+				namespace: e.Object.GetNamespace(),
+				kind:      e.Object.GetObjectKind().GroupVersionKind().Kind,
+				name:      e.Object.GetName(),
+			})
+		}
+		Consistently(chanEvent).ShouldNot(Receive())
+		return events
+	}
+
+	storageClassEvent := syncEvent{
+		namespace: "my-namespace",
+		kind:      spqutil.StorageClassKind,
+		name:      "my-storage-class",
+	}
+	vacEvent := syncEvent{
+		namespace: "my-namespace",
+		kind:      spqutil.VolumeAttributesClassKind,
+		name:      "my-vac",
+	}
+
+	When("the StoragePolicyMutability capability is disabled", func() {
+		It("syncs only the StorageClass, even if the VM has a VolumeAttributesClass", func() {
+			Expect(receive(1)).To(ConsistOf(storageClassEvent))
+		})
+
+		When("the VM does not have a VolumeAttributesClass", func() {
+			BeforeEach(func() {
+				vm.Spec.VolumeAttributesClassName = ""
+			})
+			It("syncs only the StorageClass", func() {
+				Expect(receive(1)).To(ConsistOf(storageClassEvent))
+			})
+		})
+	})
+
+	When("the StoragePolicyMutability capability is enabled", func() {
+		BeforeEach(func() {
+			mutability = true
+		})
+
+		When("the VM has a StorageClass and a VolumeAttributesClass", func() {
+			It("syncs both, the StorageClass for VM deletion and snapshots", func() {
+				Expect(receive(2)).To(ConsistOf(storageClassEvent, vacEvent))
+			})
+		})
+
+		When("the VM does not have a VolumeAttributesClass", func() {
+			BeforeEach(func() {
+				vm.Spec.VolumeAttributesClassName = ""
+			})
+			It("syncs only the StorageClass", func() {
+				Expect(receive(1)).To(ConsistOf(storageClassEvent))
+			})
+		})
+
+		When("the VM does not have a StorageClass", func() {
+			BeforeEach(func() {
+				vm.Spec.StorageClass = ""
+			})
+			It("syncs only the VolumeAttributesClass", func() {
+				Expect(receive(1)).To(ConsistOf(vacEvent))
+			})
+		})
+
+		When("the VM has neither a StorageClass nor a VolumeAttributesClass", func() {
+			BeforeEach(func() {
+				vm.Spec.StorageClass = ""
+				vm.Spec.VolumeAttributesClassName = ""
+			})
+			It("does not sync anything", func() {
+				Expect(receive(0)).To(BeEmpty())
+			})
+		})
+
+		When("the VM does not have a namespace", func() {
+			BeforeEach(func() {
+				vm.Namespace = ""
+			})
+			It("does not sync anything", func() {
+				Expect(receive(0)).To(BeEmpty())
+			})
 		})
 	})
 })

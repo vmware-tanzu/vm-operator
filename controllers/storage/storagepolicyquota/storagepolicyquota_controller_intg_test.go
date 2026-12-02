@@ -18,7 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
-	spqv1 "github.com/vmware-tanzu/vm-operator/external/storage-policy-quota/api/v1alpha2"
+	spqv1 "github.com/vmware-tanzu/vm-operator/external/storage-policy-quota/api/v1alpha3"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
@@ -341,6 +341,62 @@ func intgTestsReconcile() {
 				}, &usage)).To(Succeed())
 				g.Expect(usage.Spec.CABundle).To(Equal([]byte("recreated-ca")))
 			}).Should(Succeed())
+		})
+
+		It("creates a StoragePolicyUsage for each VolumeAttributesClass of the policy, even if created after the quota", func() {
+			const (
+				vacName      = "my-vac"
+				otherVACName = "my-other-vac"
+			)
+
+			createVAC := func(name, policyID string) {
+				vac := &storagev1.VolumeAttributesClass{
+					ObjectMeta: metav1.ObjectMeta{Name: name},
+					DriverName: "fake",
+					Parameters: map[string]string{"storagePolicyID": policyID},
+				}
+				Expect(ctx.Client.Create(ctx, vac)).To(Succeed())
+				DeferCleanup(func() {
+					Expect(ctx.Client.Delete(ctx, vac)).To(Succeed())
+				})
+			}
+
+			// The quota already exists. Only the class that uses the policy of
+			// the quota may result in a usage.
+			createVAC(otherVACName, "another-storage-policy")
+			createVAC(vacName, storagePolicyID)
+
+			Eventually(func(g Gomega) {
+				var obj spqv1.StoragePolicyUsage
+				g.Expect(ctx.Client.Get(ctx, client.ObjectKey{
+					Namespace: ctx.Namespace,
+					Name:      spqutil.StoragePolicyUsageNameForVMVAC(vacName),
+				}, &obj)).To(Succeed())
+
+				g.Expect(obj.OwnerReferences).To(Equal([]metav1.OwnerReference{
+					{
+						APIVersion:         spqv1.GroupVersion.String(),
+						Kind:               spqutil.StoragePolicyQuotaKind,
+						Name:               storageQuotaName,
+						UID:                storageQuotaUID,
+						Controller:         ptr.To(true),
+						BlockOwnerDeletion: ptr.To(true),
+					},
+				}))
+				g.Expect(obj.Spec.StoragePolicyId).To(Equal(storagePolicyID))
+				g.Expect(obj.Spec.StorageClassName).To(BeEmpty())
+				g.Expect(obj.Spec.VolumeAttributesClassName).To(Equal(vacName))
+				g.Expect(obj.Spec.ResourceAPIgroup).To(Equal(ptr.To(vmopv1.GroupVersion.Group)))
+				g.Expect(obj.Spec.ResourceKind).To(Equal(spqutil.VirtualMachineKind))
+				g.Expect(obj.Spec.ResourceExtensionName).To(Equal(spqutil.StoragePolicyQuotaVMExtensionName))
+				g.Expect(obj.Spec.ResourceExtensionNamespace).To(Equal(ctx.PodNamespace))
+				g.Expect(obj.Spec.CABundle).To(Equal([]byte("fake-ca-bundle")))
+			}).Should(Succeed())
+
+			Expect(apierrors.IsNotFound(ctx.Client.Get(ctx, client.ObjectKey{
+				Namespace: ctx.Namespace,
+				Name:      spqutil.StoragePolicyUsageNameForVMVAC(otherVACName),
+			}, &spqv1.StoragePolicyUsage{}))).To(BeTrue())
 		})
 	})
 }

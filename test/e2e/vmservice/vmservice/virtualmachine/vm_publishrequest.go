@@ -353,8 +353,7 @@ func VMPublishRequestSpec(ctx context.Context, inputGetter func() VMPublishReque
 
 				By("Verifying the deployed VM inherited the vAppConfig property from the published image")
 				vmmoid := vmoperator.GetVirtualMachineMOID(ctx, svClusterClient, input.WCPNamespaceName, deployedVMName)
-				vCenterClient := vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-				DeferCleanup(vcenter.LogoutVimClient, vCenterClient)
+				vCenterClient := vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, clusterProxy.GetKubeconfigPath())
 				verifyVAppConfigs(ctx, vCenterClient, vmmoid, expectedVAppProperties)
 			})
 		})

@@ -92,9 +92,8 @@ func VMEncryptionSpec(ctx context.Context, inputGetter func() VMEncryptionInput)
 		cancelPodWatches := framework.WatchPodLogsAndEventsInNamespaces(ctx, []string{config.GetVariable("VMOPNamespace")}, input.ClusterProxy.GetRESTConfig(), filepath.Join(input.ArtifactFolder, specName))
 		DeferCleanup(cancelPodWatches)
 
-		vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
+		vCenterClient = vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, clusterProxy.GetKubeconfigPath())
 		DeferCleanup(func(context.Context) {
-			vcenter.LogoutVimClient(vCenterClient)
 		})
 
 		cryptoManager = crypto.NewManagerKmip(vCenterClient)

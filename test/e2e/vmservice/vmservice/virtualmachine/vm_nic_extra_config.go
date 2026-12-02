@@ -355,13 +355,6 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 		)
 		DeferCleanup(cancelPodWatches)
 
-		vCenterClient := vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-		DeferCleanup(func() {
-			if vCenterClient != nil {
-				vcenter.LogoutVimClient(vCenterClient)
-			}
-		})
-
 		linuxImageDisplayName := vmservice.GetDefaultImageDisplayName(clusterResources)
 		linuxVMIName = vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, svClusterClient, vmNamespace, linuxImageDisplayName)
 	})
@@ -784,8 +777,7 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 			moid := vmoperator.GetVirtualMachineMOID(ctx, svClusterClient, vmNamespace, vmNameB)
 			Expect(moid).NotTo(BeEmpty(), "failed to resolve MoRef for %s", vmNameB)
 
-			vcClient := vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-			defer vcenter.LogoutVimClient(vcClient)
+			vcClient := vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, clusterProxy.GetKubeconfigPath())
 			propCollector := property.DefaultCollector(vcClient)
 			moRef := vimtypes.ManagedObjectReference{Type: "VirtualMachine", Value: moid}
 			var vmMO mo.VirtualMachine

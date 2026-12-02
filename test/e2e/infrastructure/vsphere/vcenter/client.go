@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/antchfx/htmlquery"
+	"github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	vapirest "github.com/vmware/govmomi/vapi/rest"
 	"github.com/vmware/govmomi/vim25"
@@ -38,6 +39,17 @@ const (
 //	administrator user to determine the vCenter instance and setup an authenticated vim client.
 func NewVimClientFromKubeconfig(ctx context.Context, path string) *vim25.Client {
 	return NewVimClientFromKubeconfigFile(ctx, path)
+}
+
+// NewVimClientFromKubeconfigWithCleanup is NewVimClientFromKubeconfig that also
+// registers a DeferCleanup which logs the client out when the enclosing spec or
+// setup node finishes, regardless of assertion failures. Use it from spec bodies,
+// BeforeEach/BeforeAll blocks, and helpers called from them. Do not use it at
+// tree-construction time or in suite-level setup.
+func NewVimClientFromKubeconfigWithCleanup(ctx context.Context, path string) *vim25.Client {
+	client := NewVimClientFromKubeconfig(ctx, path)
+	ginkgo.DeferCleanup(LogoutVimClient, client)
+	return client
 }
 
 func NewVimClientFromKubeconfigFile(ctx context.Context, path string) *vim25.Client {

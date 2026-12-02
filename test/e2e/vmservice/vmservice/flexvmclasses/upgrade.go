@@ -234,8 +234,7 @@ func UpgradeSpec(ctx context.Context, inputGetter func() SpecInput) {
 		writeCheckpoint()
 		Expect(client.Create(ctx, checkpointConfigMap)).To(Succeed(), "checkpoint already exists; use a new %s", upgradeRunIDEnv)
 
-		vimClient := vcenter.NewVimClientFromKubeconfig(ctx, proxy.GetKubeconfigPath())
-		ginkgo.DeferCleanup(func(context.Context) { vcenter.LogoutVimClient(vimClient) })
+		vimClient := vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, proxy.GetKubeconfigPath())
 
 		for _, c := range legacyCases {
 			rec := prepareLegacyCase(ctx, input, client, vimClient, checkpoint, c, className(c), vmName(c))
@@ -283,8 +282,7 @@ func UpgradeSpec(ctx context.Context, inputGetter func() SpecInput) {
 			Expect(client.Delete(cleanupCtx, checkpointConfigMap)).To(Succeed())
 		})
 
-		vimClient := vcenter.NewVimClientFromKubeconfig(ctx, proxy.GetKubeconfigPath())
-		ginkgo.DeferCleanup(func(context.Context) { vcenter.LogoutVimClient(vimClient) })
+		vimClient := vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, proxy.GetKubeconfigPath())
 
 		for _, c := range legacyCases {
 			ginkgo.By(fmt.Sprintf("verifying legacy case %q", c.Suffix))

@@ -326,8 +326,7 @@ func VIAdminRegisterVMSpec(ctx context.Context, inputGetter func() VIAdminRegist
 
 			defer vcenter.LogoutVimClient(vmopvCenterClient)
 
-			vCenterClient := vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-			defer vcenter.LogoutVimClient(vCenterClient)
+			vCenterClient := vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, clusterProxy.GetKubeconfigPath())
 
 			// Create a new VM
 			vmNamespace := input.WCPNamespaceName

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/antchfx/htmlquery"
 	. "github.com/onsi/gomega"
@@ -26,6 +27,9 @@ import (
 const (
 	h5LoginURLFormat  = "https://%s/ui/login"
 	ssoLoginURLFormat = "https://%s/ui/saml/websso/sso"
+
+	vimClientLoginTimeout  = 2 * time.Minute
+	vimClientLoginInterval = 5 * time.Second
 
 	castleAuthorizationKey    = "CastleAuthorization"
 	castleAuthorizationFormat = "Basic %s"
@@ -49,8 +53,17 @@ func NewVimClientFromKubeconfigFile(ctx context.Context, path string) *vim25.Cli
 	vCenterAdminUser := testbed.AdminUsername
 	vCenterAdminPassword := testbed.AdminPassword
 
-	vimClient, err := NewVimClient(vCenterHostname, vCenterAdminUser, vCenterAdminPassword)
-	Expect(err).NotTo(HaveOccurred())
+	// vCenter can transiently drop the connection (e.g. "Post /sdk: EOF")
+	// while it is busy, so retry the login rather than failing the spec.
+	var vimClient *vim25.Client
+
+	Eventually(func(g Gomega) {
+		c, err := NewVimClient(vCenterHostname, vCenterAdminUser, vCenterAdminPassword)
+		g.Expect(err).NotTo(HaveOccurred())
+
+		vimClient = c
+	}, vimClientLoginTimeout, vimClientLoginInterval).Should(Succeed(),
+		"failed to log in to vCenter %s", vCenterHostname)
 
 	return vimClient
 }

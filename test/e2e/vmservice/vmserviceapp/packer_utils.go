@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path"
@@ -74,8 +75,7 @@ func RunPackerBuildCmd(ctx context.Context, opts PackerBuildCmdOpts) ([]byte, er
 	out, err := cmd.Output()
 
 	// Output only captures stderr in the ExitError, so add it to the returned error.
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && len(exitErr.Stderr) > 0 {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && len(exitErr.Stderr) > 0 {
 		err = fmt.Errorf("%w: stderr: %s", err, strings.TrimSpace(string(exitErr.Stderr)))
 	}
 
@@ -100,6 +100,56 @@ func WriteTemplateToDir(dir, templateName string) (string, error) {
 	}
 
 	return templatePath, nil
+}
+
+// BastionEndpoint returns the host and port Packer must use to reach the SSH
+// bastion (the gateway VM), plus a function that releases any resources
+// created for that.
+//
+// Packer's SSH communicator dials the bastion with a plain TCP connection and
+// ignores ALL_PROXY, and it does not combine ssh_proxy_host with a bastion.
+// On an isolated testbed the gateway VM is only reachable through the jumphost
+// tunnel that setup-testbed-env.sh opens, so a local port is forwarded over
+// that tunnel's ControlMaster to the gateway's SSH port and Packer is pointed
+// at it. Outside an isolated testbed, the gateway is used directly.
+func BastionEndpoint(gatewayIP string) (string, int, func(), error) {
+	noop := func() {}
+
+	stateDir := os.Getenv("E2E_ISOLATED_STATE_DIR")
+	if stateDir == "" {
+		return gatewayIP, 22, noop, nil
+	}
+
+	ctl := filepath.Join(stateDir, "ctl")
+	if _, err := os.Stat(ctl); err != nil {
+		return "", 0, noop, fmt.Errorf("isolated tunnel control socket %s is not accessible: %w", ctl, err)
+	}
+
+	// The control-socket commands only use the socket, but need a destination.
+	target := "jumphost"
+	if b, err := os.ReadFile(filepath.Join(stateDir, "jump")); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+		target = strings.TrimSpace(string(b))
+	}
+
+	var lastOut []byte
+
+	for range 5 {
+		port := 20000 + rand.IntN(40000) //nolint:gosec // Not security sensitive.
+		spec := fmt.Sprintf("127.0.0.1:%d:%s:22", port, gatewayIP)
+
+		out, err := exec.Command("ssh", "-S", ctl, "-O", "forward", "-L", spec, target).CombinedOutput() //nolint:gosec
+		if err == nil {
+			e2eframework.Logf("Forwarding 127.0.0.1:%d to the gateway VM %s:22 over the isolated tunnel", port, gatewayIP)
+			cancel := func() {
+				_ = exec.Command("ssh", "-S", ctl, "-O", "cancel", "-L", spec, target).Run() //nolint:gosec
+			}
+			return "127.0.0.1", port, cancel, nil
+		}
+
+		lastOut = out
+	}
+
+	return "", 0, noop, fmt.Errorf("failed to forward a local port to the gateway VM over the isolated tunnel: %s", strings.TrimSpace(string(lastOut)))
 }
 
 // VerifyTCPForwarding checks the TCP forwarding config on the given gateway VM.

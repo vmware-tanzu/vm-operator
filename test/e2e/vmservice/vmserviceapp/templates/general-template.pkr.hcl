@@ -52,6 +52,10 @@ variable "ssh_bastion_host" {
   type = string
   default = null
 }
+variable "ssh_bastion_port" {
+  type = number
+  default = 22
+}
 variable "ssh_bastion_username" {
   type = string
   default = null
@@ -101,6 +105,7 @@ source "vsphere-supervisor" "vm" {
   ssh_username = "${var.ssh_username}"
   ssh_password = "${var.ssh_password}"
   ssh_bastion_host = "${var.ssh_bastion_host}"
+  ssh_bastion_port = "${var.ssh_bastion_port}"
   ssh_bastion_username = "${var.ssh_bastion_username}"
   ssh_bastion_password = "${var.ssh_bastion_password}"
   keep_input_artifact = "${var.keep_input_artifact}"

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -169,6 +170,13 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 	ensureSSHAccess := func() {
 		By("Ensure the gateway VM has TCP forwarding enabled to allow SSH access")
 		Expect(VerifyTCPForwarding(gatewayIP, gatewayUsername, gatewayPassword)).To(Succeed())
+
+		// Packer dials the bastion directly, so on an isolated testbed it must go through a local forward.
+		host, port, cancel, err := BastionEndpoint(gatewayIP)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(cancel)
+		packerCmdOpts.TemplateVariables["ssh_bastion_host"] = host
+		packerCmdOpts.TemplateVariables["ssh_bastion_port"] = strconv.Itoa(port)
 	}
 
 	It("Packer command to build and deploy a VM from a view only access SSO user", func() {
@@ -230,7 +238,7 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 
 		// We have multiple packer command runs in this single It to avoid setting up
 		// the similar environment (ns, cl, etc.) from calling the BeforeEach every time.
-		// Once we upgrade to ginkgo v2, we can considering having multiple Its with BeforeAll.
+		// Once we upgrade to ginkgo v2, we can consider having multiple Its with BeforeAll.
 		By("Publishing to a non-existing content library", func() {
 			packerCmdOpts.TemplateVariables["publish_location_name"] = "non-existing-content-library"
 			cmdOut, err := RunPackerBuildCmd(ctx, packerCmdOpts)

@@ -85,7 +85,7 @@ variable "publish_image_name" {
 # Watch timeout related configs.
 variable "watch_source_timeout_sec" {
   type = number
-  default = 1800
+  default = 600
 }
 variable "watch_publish_timeout_sec" {
   type = number

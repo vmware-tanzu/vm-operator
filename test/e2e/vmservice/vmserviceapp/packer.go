@@ -7,6 +7,7 @@ package vmserviceapp
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -71,21 +72,16 @@ const (
 // against a Supervisor cluster.
 func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 	var (
-		input            SpecInput
-		config           *e2eConfig.E2EConfig
-		wcpClient        wcp.WorkloadManagementAPI
-		k8sClient        ctrlclient.Client
-		clusterResources *e2eConfig.Resources
-		kubeconfigPath   string
-		vmName           string
-		vmiName          string
-		gatewayIP        string
-		gatewayUsername  string
-		gatewayPassword  string
-		templateFilePath string
+		input          SpecInput
+		config         *e2eConfig.E2EConfig
+		wcpClient      wcp.WorkloadManagementAPI
+		k8sClient      ctrlclient.Client
+		kubeconfigPath string
+		vmName         string
+		// baseTemplateVars and templatePath are built once; each spec gets its own copy in packerCmdOpts.
+		baseTemplateVars map[string]string
+		templatePath     string
 		packerCmdOpts    PackerBuildCmdOpts
-		bastionHost      string
-		bastionPort      int
 	)
 
 	// The setup that does not differ between specs runs once. Each spec gets its own source VM.
@@ -104,42 +100,59 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 		wcpClient = input.WCPClient
 		k8sClient = input.ClusterProxy.GetClient()
 		kubeconfigPath = input.ClusterProxy.GetKubeconfigPath()
-		clusterResources = config.InfraConfig.ManagementClusterConfig.Resources
+		clusterResources := config.InfraConfig.ManagementClusterConfig.Resources
 
 		cancelPodWatches := framework.WatchPodLogsAndEventsInNamespaces(ctx,
 			[]string{config.GetVariable("VMOPNamespace")},
 			input.ClusterProxy.GetRESTConfig(), filepath.Join(input.ArtifactFolder, packerSpecName))
 		DeferCleanup(cancelPodWatches)
 
-		vmiName = vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, k8sClient, input.WCPNamespaceName, ubuntuImageName)
+		vmiName := vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, k8sClient, input.WCPNamespaceName, ubuntuImageName)
 
 		By("Write the embedded packer template file to a temporary directory")
 
 		templateDir, err := os.MkdirTemp("", "packer-templates-")
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(os.RemoveAll, templateDir)
-		templateFilePath, err = WriteTemplateToDir(templateDir, packerSpecTemplateName)
+		templatePath, err = WriteTemplateToDir(templateDir, packerSpecTemplateName)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(templateFilePath).NotTo(BeEmpty())
+		Expect(templatePath).NotTo(BeEmpty())
 
 		By("Ensure the gateway VM has TCP forwarding enabled to allow SSH access")
 
-		gatewayIP = os.Getenv("GATEWAY_IP")
+		gatewayIP := os.Getenv("GATEWAY_IP")
 		Expect(gatewayIP).NotTo(BeEmpty(), "GATEWAY_IP environment variable is not set")
 
-		gatewayUsername = os.Getenv("GATEWAY_VM_USERNAME")
+		gatewayUsername := os.Getenv("GATEWAY_VM_USERNAME")
 		Expect(gatewayUsername).NotTo(BeEmpty(), "GATEWAY_VM_USERNAME environment variable is not set")
 
-		gatewayPassword = os.Getenv("GATEWAY_VM_PASSWORD")
+		gatewayPassword := os.Getenv("GATEWAY_VM_PASSWORD")
 		Expect(gatewayPassword).NotTo(BeEmpty(), "GATEWAY_VM_PASSWORD environment variable is not set")
 
 		Expect(VerifyTCPForwarding(gatewayIP, gatewayUsername, gatewayPassword)).To(Succeed())
 
 		// Packer dials the bastion directly, so on an isolated testbed it must go through a local forward.
-		var cancelBastion func()
-		bastionHost, bastionPort, cancelBastion, err = BastionEndpoint(gatewayIP)
+		bastionHost, bastionPort, cancelBastion, err := BastionEndpoint(gatewayIP)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(cancelBastion)
+
+		// Populate all variables to avoid unset errors in running the packer build command.
+		baseTemplateVars = map[string]string{
+			"keep_input_artifact":   "true",
+			"kubeconfig_path":       kubeconfigPath,
+			"supervisor_namespace":  input.WCPNamespaceName,
+			"class_name":            clusterResources.VMClassName,
+			"image_name":            vmiName,
+			"storage_class":         clusterResources.StorageClassName,
+			"ssh_username":          vmSSHUsername,
+			"ssh_password":          vmSSHPassword,
+			"ssh_bastion_host":      bastionHost,
+			"ssh_bastion_port":      strconv.Itoa(bastionPort),
+			"ssh_bastion_username":  gatewayUsername,
+			"ssh_bastion_password":  gatewayPassword,
+			"publish_location_name": "",
+			"publish_image_name":    "",
+		}
 	})
 
 	BeforeEach(func() {
@@ -155,27 +168,13 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 			vmoperator.DeleteVirtualMachineAndWait(ctx, config, k8sClient, input.WCPNamespaceName, vmName)
 		}, vmoperator.DescribeResource(kubeconfigPath, "vm", input.WCPNamespaceName, vmName))
 
-		// Populate all variables to avoid unset errors in running the packer build command.
+		// Copy the shared variables so a spec can change them without affecting the others.
+		templateVars := maps.Clone(baseTemplateVars)
+		templateVars["source_name"] = vmName
 		packerCmdOpts = PackerBuildCmdOpts{
-			TemplateFilePath: templateFilePath,
-			Timeout:          packerBuildTimeout,
-			TemplateVariables: map[string]string{
-				"keep_input_artifact":   "true",
-				"kubeconfig_path":       kubeconfigPath,
-				"supervisor_namespace":  input.WCPNamespaceName,
-				"class_name":            clusterResources.VMClassName,
-				"image_name":            vmiName,
-				"source_name":           vmName,
-				"storage_class":         clusterResources.StorageClassName,
-				"ssh_username":          vmSSHUsername,
-				"ssh_password":          vmSSHPassword,
-				"ssh_bastion_host":      bastionHost,
-				"ssh_bastion_port":      strconv.Itoa(bastionPort),
-				"ssh_bastion_username":  gatewayUsername,
-				"ssh_bastion_password":  gatewayPassword,
-				"publish_location_name": "",
-				"publish_image_name":    "",
-			},
+			TemplateFilePath:  templatePath,
+			Timeout:           packerBuildTimeout,
+			TemplateVariables: templateVars,
 		}
 	})
 

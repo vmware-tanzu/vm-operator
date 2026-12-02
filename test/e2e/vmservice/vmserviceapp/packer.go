@@ -38,9 +38,8 @@ import (
 
 // Package specific constants.
 const (
-	ubuntuImageName = "ubuntu-2004-cloud-init-21.4-kube-v1.20.10"
-	vmSSHUsername   = "packer"
-	vmSSHPassword   = "packer"
+	vmSSHUsername = "packer"
+	vmSSHPassword = "packer"
 
 	// packerBuildTimeout bounds each packer build run. It is above the
 	// template's watch_source_timeout_sec so Packer can report its own
@@ -78,6 +77,8 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 		k8sClient      ctrlclient.Client
 		kubeconfigPath string
 		vmName         string
+		// imageDisplayName is the display name of the default Linux image the source VM is deployed from.
+		imageDisplayName string
 		// baseTemplateVars and templatePath are built once; each spec gets its own copy in packerCmdOpts.
 		baseTemplateVars map[string]string
 		templatePath     string
@@ -107,7 +108,8 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 			input.ClusterProxy.GetRESTConfig(), filepath.Join(input.ArtifactFolder, packerSpecName))
 		DeferCleanup(cancelPodWatches)
 
-		vmiName := vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, k8sClient, input.WCPNamespaceName, ubuntuImageName)
+		imageDisplayName = vmservice.GetDefaultImageDisplayName(clusterResources)
+		vmiName := vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, k8sClient, input.WCPNamespaceName, imageDisplayName)
 
 		By("Write the embedded packer template file to a temporary directory")
 
@@ -230,8 +232,8 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 		clusterMoID := vcenter.GetClusterMoIDFromKubeconfig(ctx, kubeconfigPath)
 		err := wcpClient.AssociateContentLibrariesToCluster(clusterMoID, wcp.ClusterContentLibrarySpec{ContentLibrary: vmserviceCLID})
 		Expect(err).NotTo(HaveOccurred(), "failed to attach content library %s to cluster", vmserviceCLID)
-		cvmiName, err := vmoperator.WaitForClusterVirtualMachineImageName(ctx, &config.Config, k8sClient, ubuntuImageName)
-		Expect(err).NotTo(HaveOccurred(), "failed to get the CVMI with display name: %s", ubuntuImageName)
+		cvmiName, err := vmoperator.WaitForClusterVirtualMachineImageName(ctx, &config.Config, k8sClient, imageDisplayName)
+		Expect(err).NotTo(HaveOccurred(), "failed to get the CVMI with display name: %s", imageDisplayName)
 
 		// We are switching to CVMI here as VMI is already verified in the above test spec.
 		packerCmdOpts.TemplateVariables["image_name"] = cvmiName

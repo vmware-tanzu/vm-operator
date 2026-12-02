@@ -112,8 +112,6 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 		DeferCleanup(cancelPodWatches)
 
 		vCenterClient = vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, clusterProxy.GetKubeconfigPath())
-		DeferCleanup(func(context.Context) {
-		})
 		propCollector = property.DefaultCollector(vCenterClient)
 
 		tmpNamespaceCtx = wcpframework.NamespaceContext{}

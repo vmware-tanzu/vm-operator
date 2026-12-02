@@ -467,7 +467,7 @@ func VMSnapshotSpec(ctx context.Context, inputGetter func() VMSnapshotSpecInput)
 
 			var err error
 
-			vCenterAdminClient, err = vcenter.NewVimClient(vCenterHostname, testbed.AdminUsername, testbed.AdminPassword)
+			vCenterAdminClient, err = vcenter.NewVimClientWithCleanup(vCenterHostname, testbed.AdminUsername, testbed.AdminPassword)
 			Expect(err).ToNot(HaveOccurred(), "Failed to create vCenter admin client")
 
 			brownfieldVMName = fmt.Sprintf("brownfield-vm-snapshot-%s", randomString)
@@ -492,8 +492,6 @@ func VMSnapshotSpec(ctx context.Context, inputGetter func() VMSnapshotSpecInput)
 					Namespace: vmSvcNamespace,
 					Name:      vmSnapshot1Name,
 				})
-
-			vcenter.LogoutVimClient(vCenterAdminClient)
 		})
 
 		It("snapshot on an imported brownfield VM should succeed and quota should be calculated correctly",

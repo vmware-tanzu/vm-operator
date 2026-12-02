@@ -373,7 +373,7 @@ func VMPublishRequestSpec(ctx context.Context, inputGetter func() VMPublishReque
 				var err error
 
 				vCenterHostname := vcenter.GetVCPNIDFromKubeconfig(ctx, kubeConfig)
-				vimClient, err = vcenter.NewVimClient(
+				vimClient, err = vcenter.NewVimClientWithCleanup(
 					vCenterHostname,
 					testbed.AdminUsername,
 					testbed.AdminPassword,
@@ -500,7 +500,7 @@ func VMPublishRequestSpec(ctx context.Context, inputGetter func() VMPublishReque
 				var err error
 
 				vCenterHostname := vcenter.GetVCPNIDFromKubeconfig(ctx, kubeConfig)
-				vimClient, err = vcenter.NewVimClient(
+				vimClient, err = vcenter.NewVimClientWithCleanup(
 					vCenterHostname,
 					testbed.AdminUsername,
 					testbed.AdminPassword,

@@ -77,6 +77,8 @@ spec:
             required:
             - stages
             type: object
+        required:
+        - spec
         type: object
     served: true
     storage: true

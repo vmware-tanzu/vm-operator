@@ -166,6 +166,12 @@ const (
 	// VirtualMachineConditionLifecycleHookReady reason when the
 	// ResourceDelete stage was the last one evaluated.
 	VirtualMachineLifecycleHookReadyResourceDeleteStageReason = "ResourceDeleteStage"
+
+	// VirtualMachineConditionInfraMigrationReady is the mirror of the Ready
+	// condition of the VM's VirtualMachineInfraMigration, which is the resource
+	// with the same namespace and name as the VM, and indicates whether the
+	// migration has converged on its target infrastructure.
+	VirtualMachineConditionInfraMigrationReady = "VirtualMachineInfraMigrationReady"
 )
 
 const (
@@ -845,6 +851,17 @@ const (
 // VirtualMachineSpec defines the desired state of a VirtualMachine.
 type VirtualMachineSpec struct {
 	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$`
+
+	// ReservedProfileName identifies a VirtualMachineReservedProfile in this
+	// namespace. Omission inherits the class default; an explicit empty string
+	// selects no profile. A non-empty value must be a DNS-1123 subdomain. A
+	// selected profile must match the VM's CPU, memory and passthrough device
+	// configuration.
+	ReservedProfileName *string `json:"reservedProfileName,omitempty"`
+
+	// +optional
 
 	// Image describes the reference to the VirtualMachineImage or
 	// ClusterVirtualMachineImage resource used to deploy this VM.
@@ -964,6 +981,24 @@ type VirtualMachineSpec struct {
 	//
 	// Please see https://kubernetes.io/docs/concepts/storage/volume-attributes-classes/
 	// for more information on Kubernetes volume attribute classes.
+	//
+	// The storage policy that the VolumeAttributesClass refers to takes
+	// precedence over the one that spec.storageClass refers to.
+	//
+	// Please note this field is only supported when the storage policy
+	// mutability capability is enabled. A request that sets this field, or
+	// changes it to another value, while the capability is disabled is
+	// rejected. Leaving the field unchanged is always allowed.
+	//
+	// Once set, this field cannot be removed. The storage policy of the
+	// VolumeAttributesClass takes precedence over the one of the
+	// StorageClass, so removing the field would silently change the VM's
+	// effective storage policy.
+	//
+	// Changing this field on an existing VM requests a storage migration to
+	// the storage policy of the new VolumeAttributesClass. Once the migration
+	// is complete, the observed value is reported in
+	// status.volumeAttributesClassName.
 	VolumeAttributesClassName string `json:"volumeAttributesClassName,omitempty"`
 
 	// +optional
@@ -1554,6 +1589,29 @@ type VirtualMachineStatus struct {
 
 	// Storage describes the observed state of the VirtualMachine's storage.
 	Storage *VirtualMachineStorageStatus `json:"storage,omitempty"`
+
+	// +optional
+
+	// VolumeAttributesClassName describes the observed name of the Kubernetes
+	// VolumeAttributesClass resource (also known as the storage profile name)
+	// that the VirtualMachine is configured to.
+	//
+	// Please see VirtualMachineSpec.VolumeAttributesClassName for the desired
+	// value.
+	//
+	// This field is only reported when the storage policy mutability
+	// capability is enabled. It is set after the VM's
+	// VirtualMachineInfraMigration, the resource with the same namespace and
+	// name as the VM, has completed, which is also when its
+	// VirtualMachineInfraMigrationReady condition becomes True. The value is
+	// the VolumeAttributesClass that refers to the storage policy the VM was
+	// migrated to, provided it is the one in
+	// spec.volumeAttributesClassName.
+	//
+	// Please note the VirtualMachineInfraMigration may be deleted after it
+	// completes. This field is not cleared when that happens, since it
+	// describes what the VM is configured to, not the migration.
+	VolumeAttributesClassName string `json:"volumeAttributesClassName,omitempty"`
 
 	// +optional
 

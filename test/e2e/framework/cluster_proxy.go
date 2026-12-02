@@ -19,24 +19,13 @@ package framework
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	. "github.com/onsi/gomega"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-
-	e2eframework "k8s.io/kubernetes/test/e2e/framework"
-)
-
-const (
-	maxRetries      = 5
-	initialDuration = 1 * time.Minute
-	retryFactor     = 2
-	jitterFactor    = 0.1
 )
 
 // https://github.com/kubernetes-sigs/cluster-api/blob/master/test/framework/cluster_proxy.go
@@ -60,13 +49,6 @@ type ClusterProxyInterface interface {
 
 	// GetRESTConfig returns the REST config for direct use with client-go if needed.
 	GetRESTConfig() *rest.Config
-
-	// Apply applies YAML to the Kubernetes cluster, `kubectl apply`.
-	// Optional noRetryPatterns: if provided, doesn't retry on errors matching these patterns.
-	Apply(context.Context, []byte, ...string) error
-
-	// Delete to delete YAML to the Kubernetes cluster, `kubectl delete`.
-	Delete(context.Context, []byte) error
 
 	// Dispose proxy's internal resources (the operation does not affect the Kubernetes cluster).
 	// This should be implemented as a synchronous function.
@@ -137,48 +119,6 @@ func (p *clusterProxy) GetClient() client.Client {
 	}, 5*time.Minute, 10*time.Second).ShouldNot(BeNil(), "Failed to get controller-runtime client")
 
 	return NewRetryableClient(c)
-}
-
-// Apply wraps `kubectl apply` and prints the output so we can see what gets applied to the cluster.
-// Optional noRetryPatterns: if provided, doesn't retry on errors matching these patterns.
-func (p *clusterProxy) Apply(ctx context.Context, resources []byte, noRetryPatterns ...string) error {
-	Expect(ctx).NotTo(BeNil(), "ctx is required for Apply")
-	Expect(resources).NotTo(BeNil(), "resources is required for Apply")
-
-	backoff := wait.Backoff{
-		Steps:    maxRetries,
-		Duration: initialDuration,
-		Factor:   retryFactor,
-		Jitter:   jitterFactor,
-	}
-
-	return wait.ExponentialBackoffWithContext(ctx, backoff, func(ctx context.Context) (bool, error) {
-		err := KubectlApply(ctx, p.kubeconfigPath, resources)
-		if err != nil {
-			e2eframework.Logf("KubectlApply error: '%s'", err.Error())
-
-			// Check if error matches any no-retry patterns
-			errMsg := strings.ToLower(err.Error())
-			for _, pattern := range noRetryPatterns {
-				if strings.Contains(errMsg, strings.ToLower(pattern)) {
-					e2eframework.Logf("No-retry pattern '%s' matched, failing immediately without retry", pattern)
-					return false, err // Return error immediately, don't retry
-				}
-			}
-
-			return false, nil // Retry on other errors
-		}
-
-		return true, nil // Success, stop retrying
-	})
-}
-
-// Delete wraps `kubectl delete` and prints the output so we can see what gets deleted.
-func (p *clusterProxy) Delete(ctx context.Context, resources []byte) error {
-	Expect(ctx).NotTo(BeNil(), "ctx is required for Delete")
-	Expect(resources).NotTo(BeNil(), "resources is required for Delete")
-
-	return KubectlDelete(ctx, p.kubeconfigPath, resources)
 }
 
 // GetRESTConfig loads the proxy's kubeconfig using the same explicit-path loading

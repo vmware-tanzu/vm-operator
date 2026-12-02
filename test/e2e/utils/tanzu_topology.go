@@ -32,19 +32,6 @@ func ListAvailabilityZones(ctx context.Context, client ctrlclient.Client) (*topo
 	return availabilityZoneList, nil
 }
 
-func ListZonesByNamespace(ctx context.Context, client ctrlclient.Client, ns string) (*topologyv1.ZoneList, error) {
-	listOptions := &ctrlclient.ListOptions{Namespace: ns}
-
-	zoneList := &topologyv1.ZoneList{}
-
-	err := client.List(ctx, zoneList, listOptions)
-	if err != nil {
-		return nil, err
-	}
-
-	return zoneList, nil
-}
-
 // GetHostsPerZone returns accurate mapping of zone names to their associated host IDs.
 func GetHostsPerZone(ctx context.Context, k8sClient ctrlclient.Client, kubeconfigPath string) ([]ZoneHostInfo, error) {
 	// Get all availability zones (cluster-scoped)

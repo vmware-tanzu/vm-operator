@@ -149,7 +149,7 @@ func VirtualMachineServiceSpec(ctx context.Context, inputGetter func() SpecInput
 			Expect(svClusterClient.Create(ctx, vm)).To(Succeed(), "failed to create VirtualMachine %q", vmName)
 		}
 
-		By("Waiting for both VMs to be created, powered on, and have an IP assigned")
+		By("Waiting for both VMs to exist in the API")
 		for _, vmName := range vmNames {
 			vmoperator.WaitForVirtualMachineCreation(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 		}

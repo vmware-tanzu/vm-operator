@@ -5,6 +5,7 @@
 package validation
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -76,6 +77,7 @@ const (
 	addingNewCdromNotAllowedWhenPowerOn                         = "adding new CD-ROMs is not allowed when VM is powered on"
 	removingCdromNotAllowedWhenPowerOn                          = "removing CD-ROMs is not allowed when VM is powered on"
 	removingBackfilledVolumeNotAllowed                          = "removing volume backfilled from classic disk is not allowed"
+	removingVolumeAttributesClassNotAllowed                     = "removing the volume attributes class is not allowed once it is set"
 	storagePolicyNotAssociatedOnNSFmt                           = "Storage policy is not associated with the namespace %s by object %s"
 	vSphereVolumeSizeNotMBMultiple                              = "value must be a multiple of MB"
 	addingModifyingInstanceVolumesNotAllowed                    = "adding or modifying instance storage volume claim(s) is not allowed"
@@ -305,6 +307,11 @@ func (v validator) validateImageOnUpdate(ctx *pkgctx.WebhookRequestContext, vm, 
 //   - ResourcePolicyName
 //   - Minimum VM Hardware Version
 //
+// VolumeAttributesClassName cannot be removed once it has been set. Setting it
+// or changing it to another value requires the StoragePolicyMutability
+// capability to be enabled and the new class to be valid for the VM's
+// namespace. Leaving it unchanged is always allowed.
+//
 // Following fields can only be changed when the VM is powered off.
 //   - GuestID
 //   - CD-ROM (updating connection state is allowed regardless of power state)
@@ -340,6 +347,7 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 	// Validations for allowed updates. Return validation responses here for conditional updates regardless
 	// of whether the update is allowed or not.
 	fieldErrs = append(fieldErrs, v.validateCrypto(ctx, vm)...)
+	fieldErrs = append(fieldErrs, v.validateStorageFieldsOnUpdate(ctx, vm, oldVM)...)
 	fieldErrs = append(fieldErrs, v.validateAvailabilityZone(ctx, vm, oldVM)...)
 	fieldErrs = append(fieldErrs, v.validateBootstrapProviderImmutable(ctx, vm, oldVM)...)
 	fieldErrs = append(fieldErrs, v.validateBootstrap(ctx, vm)...)
@@ -756,6 +764,31 @@ func (v validator) validateClassOnUpdate(ctx *pkgctx.WebhookRequestContext, vm, 
 	}
 
 	return allErrs
+}
+
+// validateStorageFieldsOnUpdate validates the storage fields when the
+// VolumeAttributesClass changes. Unlike spec.storageClass, which is immutable,
+// the VolumeAttributesClass can be set or changed after create, but it cannot
+// be removed once it is set. The VolumeAttributesClass policy ID takes
+// precedence over the StorageClass policy ID, so removing the field would
+// silently change the VM's effective storage policy.
+func (v validator) validateStorageFieldsOnUpdate(
+	ctx *pkgctx.WebhookRequestContext,
+	vm, oldVM *vmopv1.VirtualMachine) field.ErrorList {
+
+	if vm.Spec.VolumeAttributesClassName == oldVM.Spec.VolumeAttributesClassName {
+		return nil
+	}
+
+	if vm.Spec.VolumeAttributesClassName == "" {
+		return field.ErrorList{
+			field.Forbidden(
+				field.NewPath("spec", "volumeAttributesClassName"),
+				removingVolumeAttributesClassNotAllowed),
+		}
+	}
+
+	return v.validateStorageFields(ctx, vm)
 }
 
 func (v validator) validateStorageFields(
@@ -1342,7 +1375,7 @@ func (v validator) validateNetworkInterfaceSpec(
 				"dhcp4 cannot be used with IPv4 addresses in addresses field"))
 		}
 
-		if gw := interfaceSpec.Gateway4; gw != "" {
+		if gw := interfaceSpec.Gateway4; gw != "" && gw != "None" {
 			p := interfacePath.Child("gateway4")
 			allErrs = append(allErrs, field.Invalid(p, gw, "gateway4 is mutually exclusive with dhcp4"))
 		}
@@ -1355,7 +1388,7 @@ func (v validator) validateNetworkInterfaceSpec(
 				"dhcp6 cannot be used with IPv6 addresses in addresses field"))
 		}
 
-		if gw := interfaceSpec.Gateway6; gw != "" {
+		if gw := interfaceSpec.Gateway6; gw != "" && gw != "None" {
 			p := interfacePath.Child("gateway6")
 			allErrs = append(allErrs, field.Invalid(p, gw, "gateway6 is mutually exclusive with dhcp6"))
 		}
@@ -1640,7 +1673,64 @@ func (v validator) validateNetworkInterfaceSpecWithBootstrap(
 		}
 	}
 
+	dhcp4 := ptr.DerefWithDefault(interfaceSpec.DHCP4, false)
+	dhcp6 := ptr.DerefWithDefault(interfaceSpec.DHCP6, false)
+	ignoreRoutes4 := interfaceSpec.Gateway4 == "None"
+	ignoreRoutes6 := interfaceSpec.Gateway6 == "None"
+
+	if cloudInit != nil {
+		if dhcp4 && dhcp6 && ignoreRoutes4 != ignoreRoutes6 {
+			// Point at the gateway that is set to None, since that is the
+			// one that differs from the default.
+			fieldName, value := "gateway4", interfaceSpec.Gateway4
+			if ignoreRoutes6 {
+				fieldName, value = "gateway6", interfaceSpec.Gateway6
+			}
+			allErrs = append(allErrs, field.Invalid(
+				interfacePath.Child(fieldName),
+				value,
+				"dual-stack DHCP requires identical DHCP overrides; "+
+					"set both gateway4 and gateway6 to None to ignore DHCP "+
+					"routes, or omit both"))
+		}
+	} else {
+		if dhcp4 && ignoreRoutes4 {
+			allErrs = append(allErrs, field.Invalid(interfacePath.Child("gateway4"),
+				interfaceSpec.Gateway4, "gateway4 is mutually exclusive with dhcp4"))
+		}
+		if dhcp6 && ignoreRoutes6 {
+			allErrs = append(allErrs, field.Invalid(interfacePath.Child("gateway6"),
+				interfaceSpec.Gateway6, "gateway6 is mutually exclusive with dhcp6"))
+		}
+	}
+
 	return allErrs
+}
+
+// sharedVolumeChecksEnabled returns true if the feature gates that enable the
+// shared volume and controller checks are on.
+func sharedVolumeChecksEnabled(ctx context.Context) bool {
+	features := pkgcfg.FromContext(ctx).Features
+	return features.VMSharedDisks || features.AllDisksArePVCs
+}
+
+// hardwareChange reports whether spec.hardware differs between the old and new
+// VM. The comparison runs at most once per admission request, and only if a
+// volume check needs it.
+type hardwareChange struct {
+	oldVM, vm *vmopv1.VirtualMachine
+	evaluated bool
+	changed   bool
+}
+
+// Changed returns true if this is a create request or spec.hardware changed.
+func (h *hardwareChange) Changed() bool {
+	if !h.evaluated {
+		h.changed = h.oldVM == nil ||
+			!equality.Semantic.DeepEqual(h.oldVM.Spec.Hardware, h.vm.Spec.Hardware)
+		h.evaluated = true
+	}
+	return h.changed
 }
 
 func (v validator) validateVolumes(
@@ -1668,17 +1758,21 @@ func (v validator) validateVolumes(
 		volumePVCNamesSet = sets.New[string]()
 		oldVolumesMap     = map[string]*vmopv1.VirtualMachineVolume{}
 		newVolumesMap     = map[string]*vmopv1.VirtualMachineVolume{}
+		hwChange          = hardwareChange{oldVM: oldVM, vm: vm}
 	)
 
-	for _, v := range vm.Spec.Volumes {
-		if v.Name != "" {
-			newVolumesMap[v.Name] = &v
+	for i := range vm.Spec.Volumes {
+		vol := &vm.Spec.Volumes[i]
+		if vol.Name != "" {
+			newVolumesMap[vol.Name] = vol
 		}
 	}
+
 	if oldVM != nil {
-		for _, v := range oldVM.Spec.Volumes {
-			if v.Name != "" {
-				oldVolumesMap[v.Name] = &v
+		for i := range oldVM.Spec.Volumes {
+			vol := &oldVM.Spec.Volumes[i]
+			if vol.Name != "" {
+				oldVolumesMap[vol.Name] = vol
 			}
 		}
 
@@ -1740,6 +1834,7 @@ func (v validator) validateVolumes(
 				vm,
 				oldVolumesMap[vol.Name],
 				vol,
+				&hwChange,
 				volPath)...)
 
 	}
@@ -1789,7 +1884,7 @@ func (v validator) validateControllerFields(
 }
 
 func (v validator) validateApplicationFields(
-	vm *vmopv1.VirtualMachine,
+	hardware *vmopv1.VirtualMachineHardwareSpec,
 	vol vmopv1.VirtualMachineVolume,
 	volPath field.Path,
 ) field.ErrorList {
@@ -1824,9 +1919,10 @@ func (v validator) validateApplicationFields(
 		// Validate that the controller sharing mode is Physical for MicrosoftWSFC volumes
 		// if a controller is specified.
 		if vol.ControllerBusNumber != nil && vol.ControllerType != "" {
-			controllerSpecs := vmopv1util.NewControllerSpecs(*vm)
-			if controller, ok := controllerSpecs.Get(vol.ControllerType, *vol.ControllerBusNumber); ok {
-				if vmopv1util.GetControllerSharingMode(controller) != vmopv1util.MicrosoftWSFCControllerSharingMode {
+			if sharingMode, ok := vmopv1util.GetControllerSharingModeForBus(
+				hardware, vol.ControllerType, *vol.ControllerBusNumber); ok {
+
+				if sharingMode != vmopv1util.MicrosoftWSFCControllerSharingMode {
 					allErrs = append(allErrs, field.Invalid(
 						volPath.Child("applicationType"),
 						vol.ApplicationType,
@@ -1845,6 +1941,7 @@ func (v validator) validateVolume(
 	oldVM, vm *vmopv1.VirtualMachine,
 	oldVol *vmopv1.VirtualMachineVolume,
 	vol vmopv1.VirtualMachineVolume,
+	hwChange *hardwareChange,
 	volPath *field.Path) field.ErrorList {
 
 	var (
@@ -1863,9 +1960,7 @@ func (v validator) validateVolume(
 		}
 	}
 
-	if !pkgcfg.FromContext(ctx).Features.VMSharedDisks &&
-		!pkgcfg.FromContext(ctx).Features.AllDisksArePVCs {
-
+	if !sharedVolumeChecksEnabled(ctx) {
 		return allErrs
 	}
 
@@ -1876,33 +1971,20 @@ func (v validator) validateVolume(
 	}
 
 	allErrs = append(allErrs,
-		v.validateApplicationFields(vm, vol, *volPath)...,
+		v.validateApplicationFields(vm.Spec.Hardware, vol, *volPath)...,
 	)
 
 	// Validate access mode, sharing mode, and controller combinations if VM is
 	// being created or volume is being updated.
 	// Skip the validation if the volume is not being updated to avoid rejecting
 	// an update caused by an external state change.
-	var (
-		volumeChanged   bool
-		hardwareChanged bool
-	)
+	volumeChanged := oldVol == nil || !equality.Semantic.DeepEqual(*oldVol, vol)
 
-	if oldVol == nil || !equality.Semantic.DeepEqual(*oldVol, vol) {
-		volumeChanged = true
-	}
-
-	if oldVol == nil || vm == nil ||
-		!equality.Semantic.DeepEqual(oldVM.Spec.Hardware, vm.Spec.Hardware) {
-
-		hardwareChanged = true
-	}
-
-	if volumeChanged || hardwareChanged {
+	if volumeChanged || hwChange.Changed() {
 		allErrs = append(allErrs,
 			v.validateSharedVolumesOrControllers(
 				ctx,
-				*vm,
+				vm,
 				vol,
 				volPath, pvcPath,
 			)...,
@@ -1912,7 +1994,7 @@ func (v validator) validateVolume(
 			"Skipping volume access mode and sharing mode validation",
 			"volume", vol.Name,
 			"volumeChanged", volumeChanged,
-			"hardwareChanged", hardwareChanged,
+			"hardwareChanged", false,
 		)
 	}
 
@@ -1968,7 +2050,7 @@ func (v validator) validateVolumeImmutableFields(
 // - That a disk cannot be encrypted if it is shared or if the controller is shared.
 func (v validator) validateSharedVolumesOrControllers(
 	ctx *pkgctx.WebhookRequestContext,
-	vm vmopv1.VirtualMachine,
+	vm *vmopv1.VirtualMachine,
 	vol vmopv1.VirtualMachineVolume,
 	volPath, pvcPath *field.Path) field.ErrorList {
 
@@ -2031,7 +2113,7 @@ func (v validator) validateSharedVolumesOrControllers(
 
 	// Get the controller sharing mode for the specified controller
 	controllerSharingMode := v.getControllerSharingMode(
-		vm,
+		vm.Spec.Hardware,
 		vol,
 	)
 	controllerShared = vol.ControllerType == vmopv1.VirtualControllerTypeSCSI &&
@@ -2119,7 +2201,7 @@ func (v validator) validateSharedVolumesOrControllers(
 // sharing mode, otherwise returns the default sharing mode for the volume
 // based on the application type.
 func (v validator) getControllerSharingMode(
-	vm vmopv1.VirtualMachine,
+	hardware *vmopv1.VirtualMachineHardwareSpec,
 	vol vmopv1.VirtualMachineVolume,
 ) vmopv1.VirtualControllerSharingMode {
 
@@ -2127,9 +2209,10 @@ func (v validator) getControllerSharingMode(
 	controllerBusNumber := vol.ControllerBusNumber
 
 	if controllerType != "" && controllerBusNumber != nil {
-		controllerSpecs := vmopv1util.NewControllerSpecs(vm)
-		if controller, ok := controllerSpecs.Get(controllerType, *controllerBusNumber); ok {
-			return vmopv1util.GetControllerSharingMode(controller)
+		if sharingMode, ok := vmopv1util.GetControllerSharingModeForBus(
+			hardware, controllerType, *controllerBusNumber); ok {
+
+			return sharingMode
 		}
 	}
 
@@ -2596,6 +2679,7 @@ func (v validator) validateHardware(
 
 	allErrs = append(allErrs, v.validateCdrom(ctx, newVM, oldVM)...)
 	allErrs = append(allErrs, v.validateControllers(ctx, newVM, oldVM)...)
+	allErrs = append(allErrs, v.validateFlexFields(ctx, newVM, oldVM)...)
 
 	return allErrs
 }
@@ -3666,7 +3750,7 @@ func (v validator) validateVMAffinityOnUpdate(
 // - vm.Spec.Bootstrap.CloudInit.InstanceID (immutable if set)
 // - vm.Spec.Hardware.*Controllers
 // - vm.Spec.Advanced.{vmx-tagged first-class fields} (VMServiceClasslessVM)
-// - vm.Spec.Network.Interfaces[i].{Type,VMXNet3,VNUMANodeID} (VMServiceClasslessVM)
+// - vm.Spec.Network.Interfaces[i] (VMServiceClasslessVM or VMNetworkUnitNumbers)
 // Fields that are immutable will not be validated.
 func (v validator) validateFieldsDuringSchemaUpgrade(
 	ctx *pkgctx.WebhookRequestContext,
@@ -3687,9 +3771,16 @@ func (v validator) validateFieldsDuringSchemaUpgrade(
 		allErrs = append(allErrs,
 			validateAdvancedVMXFieldsNotChanged(specPath, vm.Spec.Advanced, oldVM.Spec.Advanced)...)
 		allErrs = append(allErrs,
-			validateNICBackfilledFieldsNotChanged(specPath, vm, oldVM)...)
-		allErrs = append(allErrs,
 			validateComputeConfigBackfilledFieldsNotChanged(specPath, vm, oldVM)...)
+	}
+
+	// The schema upgrade records a VM's observed NIC unit numbers into
+	// spec.network.interfaces when VMNetworkUnitNumbers is enabled, so the
+	// interfaces guard applies under that capability too (G16), not only
+	// under VMServiceClasslessVM, which backfills the same fields.
+	if features := pkgcfg.FromContext(ctx).Features; features.VMServiceClasslessVM || features.VMNetworkUnitNumbers {
+		allErrs = append(allErrs,
+			validateNICBackfilledFieldsNotChanged(specPath, vm, oldVM)...)
 	}
 
 	if !pkgcfg.FromContext(ctx).Features.VMSharedDisks {

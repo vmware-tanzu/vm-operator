@@ -28,7 +28,6 @@ import (
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/testbed"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
-	"github.com/vmware-tanzu/vm-operator/test/e2e/utils"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/common"
 	e2eConfig "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/config"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/consts"
@@ -214,7 +213,7 @@ func VMSetResourcePolicySpec(ctx context.Context, inputGetter func() VMSetResour
 			supervisorZones, err := setup.clusterProxy.GetZonesBoundWithSupervisor(supervisorID)
 			Expect(err).ToNot(HaveOccurred(), "failed to get Zones bound with Supervisor")
 
-			namespaceZones, err := utils.ListZonesByNamespace(ctx, setup.svClusterClient, setup.nsName)
+			namespaceZones, err := wcp.ListZonesByNamespace(ctx, setup.svClusterClient, setup.nsName)
 			Expect(err).ToNot(HaveOccurred(), "failed to list Zones for namespace %s", setup.nsName)
 
 			boundZones := make(map[string]struct{}, len(namespaceZones.Items))
@@ -236,7 +235,7 @@ func VMSetResourcePolicySpec(ctx context.Context, inputGetter func() VMSetResour
 
 			// A Zone other than the default must be bound to the namespace so
 			// it can be decommissioned in the spec below.
-			namespaceZones, err = utils.ListZonesByNamespace(ctx, setup.svClusterClient, setup.nsName)
+			namespaceZones, err = wcp.ListZonesByNamespace(ctx, setup.svClusterClient, setup.nsName)
 			Expect(err).ToNot(HaveOccurred(), "failed to list Zones for namespace %s", setup.nsName)
 
 			var hasRemovableZone bool
@@ -252,7 +251,7 @@ func VMSetResourcePolicySpec(ctx context.Context, inputGetter func() VMSetResour
 		})
 
 		It("Should remove the cluster modules of a decommissioned Zone", Label("core-functional", "experimental"), func() {
-			namespaceZones, err := utils.ListZonesByNamespace(ctx, setup.svClusterClient, setup.nsName)
+			namespaceZones, err := wcp.ListZonesByNamespace(ctx, setup.svClusterClient, setup.nsName)
 			Expect(err).ToNot(HaveOccurred(), "failed to list Zones for namespace %s", setup.nsName)
 
 			var removedZone topologyv1.Zone
@@ -428,7 +427,7 @@ func namespaceVSphereEntities(
 	client ctrlclient.Client,
 	namespace string,
 ) (folderMoID string, poolMoIDs, clusterMoIDs []string) {
-	zones, err := utils.ListZonesByNamespace(ctx, client, namespace)
+	zones, err := wcp.ListZonesByNamespace(ctx, client, namespace)
 	Expect(err).ToNot(HaveOccurred(), "failed to list Zones for namespace %s", namespace)
 
 	for _, zone := range zones.Items {

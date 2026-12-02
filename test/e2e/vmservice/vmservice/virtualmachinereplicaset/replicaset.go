@@ -21,7 +21,6 @@ import (
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
-	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/utils"
 	e2eConfig "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/config"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/consts"
@@ -40,11 +39,8 @@ const replicaSetSelectorLabelKey = "vmoperator.vmware.com/e2e-test-replicaset"
 type SpecInput struct {
 	ClusterProxy     wcpframework.WCPClusterProxyInterface
 	Config           *e2eConfig.E2EConfig
-	WCPClient        wcp.WorkloadManagementAPI
 	ArtifactFolder   string
-	SkipCleanup      bool
 	WCPNamespaceName string
-	LinuxVMName      string
 }
 
 // Spec exercises a thin, real-vCenter/WCP-only smoke pass over

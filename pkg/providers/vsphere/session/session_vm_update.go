@@ -51,6 +51,7 @@ import (
 	vmconfnetworkextraconfig "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/networkextraconfig"
 	vmconfpolicy "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/policy"
 	vmconfvirtualcontroller "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/virtualcontroller"
+	vmconfvmtags "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/vmtags"
 	vmconfunmanagedvolsreg "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/volumes/unmanaged/register"
 )
 
@@ -642,11 +643,15 @@ func UpdateHardwareConfigSpec(
 	configSpec *vimtypes.VirtualMachineConfigSpec,
 	vmClassSpec *vmopv1.VirtualMachineClassSpec) {
 
-	if nCPUs := int32(vmClassSpec.Hardware.Cpus); config.Hardware.NumCPU != nCPUs { //nolint:gosec // disable G115
-		configSpec.NumCPUs = nCPUs
+	if q := vmopv1.ClassResourceDefaultOrNil(vmClassSpec.CPU); q != nil {
+		if nCPUs := int32(q.Value()); config.Hardware.NumCPU != nCPUs { //nolint:gosec // validated as an int32 vCPU count
+			configSpec.NumCPUs = nCPUs
+		}
 	}
-	if memMB := virtualmachine.MemoryQuantityToMb(vmClassSpec.Hardware.Memory); int64(config.Hardware.MemoryMB) != memMB {
-		configSpec.MemoryMB = memMB
+	if q := vmopv1.ClassResourceDefaultOrNil(vmClassSpec.Memory); q != nil {
+		if memMB := virtualmachine.MemoryQuantityToMb(*q); int64(config.Hardware.MemoryMB) != memMB {
+			configSpec.MemoryMB = memMB
+		}
 	}
 }
 
@@ -1494,8 +1499,10 @@ func reconcileNetworkExtraConfig(
 		configSpec)
 }
 
+// reconcileAffinity reconciles the VM's affinity policies and tags.
 func reconcileAffinity(
 	ctx context.Context,
+	k8sClient ctrlclient.Client,
 	vm *vmopv1.VirtualMachine,
 	moVM mo.VirtualMachine,
 	configSpec *vimtypes.VirtualMachineConfigSpec) error {
@@ -1504,7 +1511,21 @@ func reconcileAffinity(
 		return nil
 	}
 
-	return virtualmachine.UpdateConfigSpecAffinity(ctx, vm, moVM.Config, configSpec)
+	var labelTags *virtualmachine.LabelDerivedTags
+	if pkgcfg.FromContext(ctx).Features.TaggingAPI {
+		pkglog.FromContextOrDefault(ctx).V(4).Info("Reconciling VM Tag resources")
+		ownedTags, err := vmconfvmtags.ReconcileTagCRs(ctx, k8sClient, vm)
+		if err != nil {
+			return err
+		}
+		labelTags = &virtualmachine.LabelDerivedTags{
+			Client:    k8sClient,
+			OwnedTags: ownedTags,
+		}
+	}
+
+	return virtualmachine.UpdateConfigSpecAffinity(
+		ctx, vm, moVM.Config, configSpec, labelTags)
 }
 
 func doReconfigure(
@@ -1627,7 +1648,7 @@ func doReconfigure(
 	}
 
 	if features.VMHardAffinityDuringExecution {
-		if err := reconcileAffinity(ctx, vm, moVM, &configSpec); err != nil {
+		if err := reconcileAffinity(ctx, k8sClient, vm, moVM, &configSpec); err != nil {
 			return err
 		}
 	}

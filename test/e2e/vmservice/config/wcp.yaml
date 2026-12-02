@@ -69,6 +69,7 @@ intervals:
   default/wait-virtual-machine-image-creation: ["10m", "5s"]
   default/consistent-virtual-machine-condition: ["30s", "5s"]
   default/consistent-virtual-machine-network-interface: ["10s", "2s"]
+  default/consistent-vm-nic-unit-numbers: ["45s", "5s"]
   default/wait-virtual-machine-annotation-update: ["30s", "5s"]
   default/wait-virtual-machine-group-deletion: [ "60s", "5s" ]
   default/wait-virtual-machine-group-condition-update: [ "6m", "5s" ]
@@ -133,4 +134,5 @@ intervals:
   # 5.5-6 minutes, but it can take ~10 minutes when online disk promotion
   # runs concurrently (UBMWM-13549), so this spec needs a little more room.
   windows-sysprep/wait-virtual-machine-vmip: ["12m", "3s"]
-  windows-sysprep/wait-virtual-machine-image-creation: ["20m", "5s"]
+  # The large Windows image takes a long time to download
+  windows-sysprep/wait-virtual-machine-image-creation: ["45m", "5s"]

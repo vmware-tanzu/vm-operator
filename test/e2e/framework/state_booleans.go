@@ -23,10 +23,6 @@ func InfraIs(configInfra string, testReqInfra ...string) bool {
 	return StateIs(configInfra, testReqInfra...)
 }
 
-func CNIIs(configCNI string, testReqCNI ...string) bool {
-	return StateIs(configCNI, testReqCNI...)
-}
-
 func NetworkTopologyIs(configNetworking string, testReqNetworking ...string) bool {
 	return StateIs(configNetworking, testReqNetworking...)
 }

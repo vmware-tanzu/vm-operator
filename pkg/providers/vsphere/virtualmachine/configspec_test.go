@@ -5,12 +5,14 @@
 package virtualmachine_test
 
 import (
+	"context"
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/google/uuid"
@@ -22,6 +24,7 @@ import (
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine"
+	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
 	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
@@ -96,7 +99,7 @@ var _ = Describe("CreateConfigSpec", func() {
 				Expect(configSpec.Name).To(Equal(vmName))
 				Expect(configSpec.Version).To(BeEmpty())
 				Expect(configSpec.Annotation).ToNot(BeEmpty())
-				Expect(configSpec.NumCPUs).To(BeEquivalentTo(vmClassSpec.Hardware.Cpus))
+				Expect(configSpec.NumCPUs).To(BeEquivalentTo(vmClassSpec.CPU.Default.Value()))
 				Expect(configSpec.MemoryMB).To(BeEquivalentTo(4 * 1024))
 				Expect(configSpec.CpuAllocation.Shares).ToNot(BeNil())
 				Expect(configSpec.CpuAllocation.Shares.Level).To(Equal(vimtypes.SharesLevelNormal))
@@ -111,7 +114,8 @@ var _ = Describe("CreateConfigSpec", func() {
 
 			Context("VM Class has no requests/limits (best effort)", func() {
 				BeforeEach(func() {
-					vmClassSpec.Policies = vmopv1.VirtualMachineClassPolicies{}
+					vmClassSpec.Resources.Requests = vmopv1.VirtualMachineClassResourceSpec{}
+					vmClassSpec.Resources.Limits = vmopv1.VirtualMachineClassResourceSpec{}
 				})
 
 				It("returns expected config spec", func() {
@@ -126,9 +130,25 @@ var _ = Describe("CreateConfigSpec", func() {
 				})
 			})
 
+			Context("VM Class has limits with no default", func() {
+				BeforeEach(func() {
+					vmClassSpec.Resources.Limits = vmopv1.VirtualMachineClassResourceSpec{
+						CPU:    &vmopv1.ResourceQuantityRange{},
+						Memory: &vmopv1.ResourceQuantityRange{},
+					}
+				})
+
+				It("returns unlimited limits", func() {
+					Expect(configSpec.CpuAllocation.Limit).To(HaveValue(BeEquivalentTo(-1)))
+					Expect(configSpec.CpuAllocation.Reservation).To(HaveValue(BeEquivalentTo(2684354560000)))
+					Expect(configSpec.MemoryAllocation.Limit).To(HaveValue(BeEquivalentTo(-1)))
+					Expect(configSpec.MemoryAllocation.Reservation).To(HaveValue(BeEquivalentTo(2048)))
+				})
+			})
+
 			Context("VM Class has request but no limits", func() {
 				BeforeEach(func() {
-					vmClassSpec.Policies.Resources.Limits = vmopv1.VirtualMachineResourceSpec{}
+					vmClassSpec.Resources.Limits = vmopv1.VirtualMachineClassResourceSpec{}
 				})
 
 				It("returns expected config spec", func() {
@@ -292,7 +312,7 @@ var _ = Describe("CreateConfigSpec", func() {
 			Expect(configSpec.Name).To(Equal(vmName))
 			Expect(configSpec.Version).To(BeEmpty())
 			Expect(configSpec.Annotation).To(Equal("test-annotation"))
-			Expect(configSpec.NumCPUs).To(BeEquivalentTo(vmClassSpec.Hardware.Cpus))
+			Expect(configSpec.NumCPUs).To(BeEquivalentTo(vmClassSpec.CPU.Default.Value()))
 			Expect(configSpec.MemoryMB).To(BeEquivalentTo(4 * 1024))
 			Expect(configSpec.CpuAllocation).ToNot(BeNil())
 			Expect(configSpec.CpuAllocation.Shares).ToNot(BeNil())
@@ -504,13 +524,31 @@ var _ = Describe("CreateConfigSpec", func() {
 
 		When("VM Class has reservations", func() {
 			BeforeEach(func() {
-				vmClassSpec.Policies = vmopv1.VirtualMachineClassPolicies{}
+				vmClassSpec.Resources.Requests = vmopv1.VirtualMachineClassResourceSpec{}
+				vmClassSpec.Resources.Limits = vmopv1.VirtualMachineClassResourceSpec{}
 				classConfigSpec.CpuAllocation = &vimtypes.ResourceAllocationInfo{
 					Reservation: ptr.To[int64](200),
 				}
 				classConfigSpec.MemoryAllocation = &vimtypes.ResourceAllocationInfo{
 					Reservation: ptr.To[int64](200),
 				}
+			})
+			Context("with explicit zero allocation defaults", func() {
+				BeforeEach(func() {
+					zero := vmopv1.FixedClassResource(resource.MustParse("0"))
+					vmClassSpec.Resources.Requests.CPU = zero.DeepCopy()
+					vmClassSpec.Resources.Requests.Memory = zero.DeepCopy()
+					vmClassSpec.Resources.Limits.CPU = zero.DeepCopy()
+					vmClassSpec.Resources.Limits.Memory = zero.DeepCopy()
+					classConfigSpec.CpuAllocation.Limit = ptr.To[int64](300)
+					classConfigSpec.MemoryAllocation.Limit = ptr.To[int64](400)
+				})
+				It("preserves the legacy raw allocation precedence", func() {
+					Expect(*configSpec.CpuAllocation.Reservation).To(Equal(int64(200)))
+					Expect(*configSpec.CpuAllocation.Limit).To(Equal(int64(300)))
+					Expect(*configSpec.MemoryAllocation.Reservation).To(Equal(int64(200)))
+					Expect(*configSpec.MemoryAllocation.Limit).To(Equal(int64(400)))
+				})
 			})
 			Specify("configSpec should have the allocation defaults", func() {
 				Expect(configSpec.CpuAllocation).ToNot(BeNil())
@@ -542,7 +580,7 @@ var _ = Describe("CreateConfigSpec", func() {
 		JustBeforeEach(func() {
 			Expect(configSpec.VmPlacementPolicies).To(BeEmpty())
 			Expect(configSpec.TagSpecs).To(BeEmpty())
-			Expect(virtualmachine.AddAffinityPoliciesToConfigSpec(vmCtx.Context, vmCtx.VM, &configSpec, false)).To(Succeed())
+			Expect(virtualmachine.AddAffinityPoliciesToConfigSpec(vmCtx.Context, vmCtx.VM, &configSpec, false, nil)).To(Succeed())
 		})
 
 		When("VM spec has affinity policies set", func() {
@@ -916,7 +954,8 @@ var _ = Describe("CreateConfigSpecForPlacement", func() {
 		configSpec, err = virtualmachine.CreateConfigSpecForPlacement(
 			vmCtx,
 			baseConfigSpec,
-			storageClassesToIDs)
+			storageClassesToIDs,
+			nil)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(configSpec).ToNot(BeNil())
 	})
@@ -2633,6 +2672,44 @@ var _ = Describe("ConfigSpecFromVMClassDevices", func() {
 	})
 })
 
+var _ = Describe("ClassConfigSpecFromClassSpec", func() {
+	It("preserves raw ConfigSpec device precedence over typed defaults", func() {
+		classConfig := vimtypes.VirtualMachineConfigSpec{
+			Annotation: "class annotation",
+			DeviceChange: []vimtypes.BaseVirtualDeviceConfigSpec{
+				&vimtypes.VirtualDeviceConfigSpec{
+					Operation: vimtypes.VirtualDeviceConfigSpecOperationAdd,
+					Device: &vimtypes.VirtualPCIPassthrough{
+						VirtualDevice: vimtypes.VirtualDevice{
+							Key:     -100,
+							Backing: &vimtypes.VirtualPCIPassthroughVmiopBackingInfo{Vgpu: "raw-profile"},
+						},
+					},
+				},
+			},
+		}
+		raw, err := pkgutil.MarshalConfigSpecToJSON(classConfig)
+		Expect(err).ToNot(HaveOccurred())
+
+		vgpuDefault := []vmopv1.VGPUDevice{{ProfileName: "profile"}}
+		ddpioDefault := []vmopv1.DynamicDirectPathIODevice{{VendorID: 20, DeviceID: 30}}
+		classSpec := vmopv1.VirtualMachineClassSpec{
+			ConfigSpec: raw,
+			Hardware: vmopv1.VirtualMachineClassHardware{
+				Devices: vmopv1.VirtualDevices{
+					VGPUDevices:                vgpuDefault,
+					DynamicDirectPathIODevices: ddpioDefault,
+				},
+			},
+		}
+
+		got, err := virtualmachine.ClassConfigSpecFromClassSpec(context.Background(), &classSpec)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(got.Annotation).To(Equal(classConfig.Annotation))
+		Expect(got.DeviceChange).To(Equal(classConfig.DeviceChange))
+	})
+})
+
 var _ = Describe("CalculateAffinityOpts", func() {
 	var (
 		vm    *vmopv1.VirtualMachine
@@ -2658,7 +2735,7 @@ var _ = Describe("CalculateAffinityOpts", func() {
 					config.Features.VMAffinityDuringExecution = false
 				})
 
-				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true)
+				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true, nil)
 				Expect(constraints.ConfigureHostRules).To(BeFalse())
 				Expect(constraints.ConfigureZoneRules).To(BeFalse())
 			})
@@ -2671,7 +2748,7 @@ var _ = Describe("CalculateAffinityOpts", func() {
 					config.Features.VMAffinityDuringExecution = false
 				})
 
-				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true)
+				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true, nil)
 				Expect(constraints.ConfigureHostRules).To(BeFalse())
 				Expect(constraints.ConfigureZoneRules).To(BeTrue())
 			})
@@ -2684,7 +2761,7 @@ var _ = Describe("CalculateAffinityOpts", func() {
 					config.Features.VMAffinityDuringExecution = true
 				})
 
-				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true)
+				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true, nil)
 				Expect(constraints.ConfigureHostRules).To(BeTrue())
 				Expect(constraints.ConfigureZoneRules).To(BeFalse())
 			})
@@ -2697,7 +2774,7 @@ var _ = Describe("CalculateAffinityOpts", func() {
 					config.Features.VMAffinityDuringExecution = true
 				})
 
-				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true)
+				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true, nil)
 				Expect(constraints.ConfigureHostRules).To(BeTrue())
 				Expect(constraints.ConfigureZoneRules).To(BeTrue())
 			})
@@ -2719,7 +2796,7 @@ var _ = Describe("CalculateAffinityOpts", func() {
 					config.Features.VMAffinityDuringExecution = true
 				})
 
-				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true)
+				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true, nil)
 				Expect(constraints.ConfigureHostRules).To(BeFalse(), "VKS node VMs should disable host rules")
 				Expect(constraints.ConfigureZoneRules).To(BeTrue(), "VKS node VMs without a zone label are not yet zone-constrained")
 			})
@@ -2730,7 +2807,7 @@ var _ = Describe("CalculateAffinityOpts", func() {
 					config.Features.VMAffinityDuringExecution = false
 				})
 
-				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true)
+				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true, nil)
 				Expect(constraints.ConfigureHostRules).To(BeFalse())
 				Expect(constraints.ConfigureZoneRules).To(BeTrue(), "VKS node VMs without a zone label are not yet zone-constrained")
 			})
@@ -2746,7 +2823,7 @@ var _ = Describe("CalculateAffinityOpts", func() {
 						config.Features.VMAffinityDuringExecution = true
 					})
 
-					constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true)
+					constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true, nil)
 					Expect(constraints.ConfigureHostRules).To(BeFalse(), "VKS node VMs should disable host rules")
 					Expect(constraints.ConfigureZoneRules).To(BeFalse(), "zone-labeled VKS node VMs are already zone-constrained")
 				})
@@ -2757,7 +2834,7 @@ var _ = Describe("CalculateAffinityOpts", func() {
 						config.Features.VMAffinityDuringExecution = false
 					})
 
-					constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true)
+					constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true, nil)
 					Expect(constraints.ConfigureHostRules).To(BeFalse())
 					Expect(constraints.ConfigureZoneRules).To(BeFalse(), "zone-labeled VKS node VMs are already zone-constrained")
 				})
@@ -2777,7 +2854,7 @@ var _ = Describe("CalculateAffinityOpts", func() {
 					config.Features.VMAffinityDuringExecution = true
 				})
 
-				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true)
+				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true, nil)
 				Expect(constraints.ConfigureHostRules).To(BeTrue(), "Regular VMs should allow host rules")
 				Expect(constraints.ConfigureZoneRules).To(BeTrue())
 			})
@@ -2794,7 +2871,7 @@ var _ = Describe("CalculateAffinityOpts", func() {
 
 		When("isPlacement is false (creation workflow)", func() {
 			It("should disable zone rules regardless of feature flags", func() {
-				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, false)
+				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, false, nil)
 				Expect(constraints.ConfigureHostRules).To(BeTrue(), "Host rules should still be enabled during creation")
 				Expect(constraints.ConfigureZoneRules).To(BeFalse(), "Zone rules should be disabled during VM creation")
 			})
@@ -2802,7 +2879,7 @@ var _ = Describe("CalculateAffinityOpts", func() {
 
 		When("isPlacement is true (placement workflow)", func() {
 			It("should allow zone rules when VMPlacementPolicies is enabled", func() {
-				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true)
+				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true, nil)
 				Expect(constraints.ConfigureHostRules).To(BeTrue())
 				Expect(constraints.ConfigureZoneRules).To(BeTrue(), "Zone rules should be enabled during placement")
 			})
@@ -2820,7 +2897,7 @@ var _ = Describe("CalculateAffinityOpts", func() {
 
 		DescribeTable("should enable required-during-execution terms, hashed tags, and tag prefix",
 			func(isPlacement bool) {
-				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, isPlacement)
+				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, isPlacement, nil)
 				Expect(constraints.ConfigureRequiredDuringExecution).To(BeTrue())
 				Expect(constraints.ConfigureHashedTags).To(BeTrue())
 				Expect(constraints.ConfigureTagPrefix).To(BeTrue())
@@ -2833,27 +2910,27 @@ var _ = Describe("CalculateAffinityOpts", func() {
 			pkgcfg.SetContext(vmCtx, func(config *pkgcfg.Config) {
 				config.Features.VMHardAffinityDuringExecution = false
 			})
-			constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true)
+			constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true, nil)
 			Expect(constraints.ConfigureRequiredDuringExecution).To(BeFalse())
 			Expect(constraints.ConfigureHashedTags).To(BeFalse())
 			Expect(constraints.ConfigureTagPrefix).To(BeFalse())
 		})
 
 		It("should allow zone rules during creation", func() {
-			constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, false)
+			constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, false, nil)
 			Expect(constraints.ConfigureHostRules).To(BeTrue())
 			Expect(constraints.ConfigureZoneRules).To(BeTrue())
 		})
 
 		It("should allow zone rules during placement", func() {
-			constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true)
+			constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true, nil)
 			Expect(constraints.ConfigureHostRules).To(BeTrue())
 			Expect(constraints.ConfigureZoneRules).To(BeTrue())
 		})
 
 		It("should keep zone rules for a VM with a zone label", func() {
 			vm.Labels = map[string]string{corev1.LabelTopologyZone: "zone-a"}
-			constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true)
+			constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true, nil)
 			Expect(constraints.ConfigureHostRules).To(BeTrue())
 			Expect(constraints.ConfigureZoneRules).To(BeTrue())
 		})
@@ -2862,7 +2939,7 @@ var _ = Describe("CalculateAffinityOpts", func() {
 			pkgcfg.SetContext(vmCtx, func(config *pkgcfg.Config) {
 				config.Features.VMPlacementPolicies = false
 			})
-			constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, false)
+			constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, false, nil)
 			Expect(constraints.ConfigureZoneRules).To(BeFalse())
 		})
 
@@ -2872,7 +2949,7 @@ var _ = Describe("CalculateAffinityOpts", func() {
 				if hasZoneLabel {
 					vm.Labels[corev1.LabelTopologyZone] = "zone-a"
 				}
-				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, isPlacement)
+				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, isPlacement, nil)
 				Expect(constraints.ConfigureHostRules).To(BeTrue())
 				Expect(constraints.ConfigureZoneRules).To(BeTrue())
 			},
@@ -2890,7 +2967,7 @@ var _ = Describe("CalculateAffinityOpts", func() {
 				config.Features.VMPlacementPolicies = false
 				config.Features.VMAffinityDuringExecution = false
 			})
-			constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true)
+			constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true, nil)
 			Expect(constraints.ConfigureHostRules).To(BeFalse())
 			Expect(constraints.ConfigureZoneRules).To(BeFalse())
 		})
@@ -2909,7 +2986,7 @@ var _ = Describe("CalculateAffinityOpts", func() {
 			})
 
 			It("should disable both host and zone rules", func() {
-				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, false)
+				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, false, nil)
 				Expect(constraints.ConfigureHostRules).To(BeFalse(), "VKS nodes should disable host rules")
 				Expect(constraints.ConfigureZoneRules).To(BeFalse(), "Creation workflow should disable zone rules")
 			})
@@ -2927,7 +3004,7 @@ var _ = Describe("CalculateAffinityOpts", func() {
 			})
 
 			It("should disable host rules but allow zone rules when it has no zone label", func() {
-				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true)
+				constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true, nil)
 				Expect(constraints.ConfigureHostRules).To(BeFalse(), "VKS nodes should disable host rules")
 				Expect(constraints.ConfigureZoneRules).To(BeTrue(), "VKS nodes without a zone label are not yet zone-constrained")
 			})
@@ -2938,7 +3015,7 @@ var _ = Describe("CalculateAffinityOpts", func() {
 				})
 
 				It("should disable both host and zone rules", func() {
-					constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true)
+					constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true, nil)
 					Expect(constraints.ConfigureHostRules).To(BeFalse(), "VKS nodes should disable host rules")
 					Expect(constraints.ConfigureZoneRules).To(BeFalse(), "zone-labeled VKS nodes are already zone-constrained")
 				})
@@ -2973,7 +3050,7 @@ var _ = Describe("CalculateAffinityOpts", func() {
 							config.Features.VMAffinityDuringExecution = tc.vmAffinity
 						})
 
-						constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true)
+						constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true, nil)
 						Expect(constraints.ConfigureHostRules).To(Equal(tc.expectedHost),
 							"Host rules mismatch for case: %s", tc.description)
 						Expect(constraints.ConfigureZoneRules).To(Equal(tc.expectedZone),
@@ -3000,7 +3077,7 @@ var _ = Describe("CalculateAffinityOpts", func() {
 							config.Features.VMAffinityDuringExecution = tc.vmAffinity
 						})
 
-						constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, false)
+						constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, false, nil)
 						Expect(constraints.ConfigureHostRules).To(Equal(tc.expectedHost),
 							"Host rules mismatch for case: %s", tc.description)
 						Expect(constraints.ConfigureZoneRules).To(BeFalse(),
@@ -3037,7 +3114,7 @@ var _ = Describe("CalculateAffinityOpts", func() {
 							config.Features.VMAffinityDuringExecution = tc.vmAffinity
 						})
 
-						constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true)
+						constraints := virtualmachine.CalculateAffinityOpts(vmCtx.Context, vmCtx.VM, true, nil)
 						Expect(constraints.ConfigureHostRules).To(Equal(tc.expectedHost),
 							"Host rules mismatch for case: %s", tc.description)
 						Expect(constraints.ConfigureZoneRules).To(Equal(tc.expectedZone),

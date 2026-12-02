@@ -186,7 +186,10 @@ func (r *Reconciler) ReconcileNormal(
 		return nil
 	}
 
-	ctx.Logger.Info("Reconciling VirtualMachineGroup")
+	ctx.Logger.Info("Reconciling VirtualMachineGroup",
+		"resourceVersion", ctx.VMGroup.ResourceVersion,
+		"requestTime", ctx.VMGroup.Annotations[constants.LastUpdatedPowerStateTimeAnnotation],
+		"lastUpdatedPowerStateTime", formatTime(ctx.VMGroup.Status.LastUpdatedPowerStateTime))
 
 	defer func(beforeVMGroupStatus *vmopv1.VirtualMachineGroupStatus) {
 		if !apiequality.Semantic.DeepEqual(beforeVMGroupStatus, &ctx.VMGroup.Status) {
@@ -274,7 +277,7 @@ func (r *Reconciler) reconcileMembers(
 		existingStatuses[key] = ms
 	}
 
-	updatePowerState, _, err := shouldUpdatePowerState(ctx)
+	updatePowerState, requestTime, err := r.shouldUpdatePowerState(ctx)
 	if err != nil {
 		return err
 	}
@@ -365,9 +368,8 @@ func (r *Reconciler) reconcileMembers(
 			ctx.Logger.Info("All boot order groups reached the group power state",
 				"powerState", ctx.VMGroup.Spec.PowerState)
 		}
-		ctx.VMGroup.Status.LastUpdatedPowerStateTime = &metav1.Time{
-			Time: time.Now().UTC(),
-		}
+		completed := vmopv1util.PowerStateRequestCompletionTime(requestTime)
+		ctx.VMGroup.Status.LastUpdatedPowerStateTime = &completed
 	}
 
 	ctx.VMGroup.Status.Members = memberStatuses
@@ -649,16 +651,23 @@ func (r *Reconciler) reconcileMember(
 			goto patchMember
 		}
 
-		if vmStatusPowerState == ctx.VMGroup.Spec.PowerState {
+		vmSpecMatchGroup := vm.Spec.PowerState == ctx.VMGroup.Spec.PowerState
+		applyPowerState := op.action == memberPowerSync ||
+			op.action == memberPowerRelease
+
+		switch {
+		case vmStatusPowerState == ctx.VMGroup.Spec.PowerState:
 			conditions.MarkTrue(
 				ms,
 				vmopv1.VirtualMachineGroupMemberConditionPowerStateSynced,
 			)
-			goto patchMember
-		}
-
-		vmSpecMatchGroup := vm.Spec.PowerState == ctx.VMGroup.Spec.PowerState
-		switch {
+			// The VM's observed power state matches the group's, but its
+			// desired power state may not, for example when it was released
+			// for an earlier request and has not changed power state yet. Set
+			// its desired power state too, or it changes power state again.
+			if !applyPowerState || vmSpecMatchGroup {
+				goto patchMember
+			}
 		case op.action == memberPowerQueued && !vmSpecMatchGroup:
 			// VM waits for an earlier boot order group to reach the group's
 			// power state.
@@ -830,8 +839,14 @@ func reopenPowerStateRequest(group *vmopv1.VirtualMachineGroup) bool {
 	if group.Annotations == nil {
 		group.Annotations = make(map[string]string)
 	}
+	// The status may be up to a second ahead of now, see
+	// PowerStateRequestCompletionTime. The new request must not be before it.
+	requestTime := time.Now().UTC()
+	if closed.After(requestTime) {
+		requestTime = closed.UTC()
+	}
 	group.Annotations[constants.LastUpdatedPowerStateTimeAnnotation] =
-		time.Now().UTC().Format(time.RFC3339Nano)
+		requestTime.Format(time.RFC3339Nano)
 
 	return true
 }
@@ -1114,10 +1129,29 @@ func findMemberStatus(
 	return -1, nil
 }
 
+// formatTime returns the time in RFC3339 format with nanoseconds, or an empty
+// string if the time is nil. It is safe to use as a log value.
+func formatTime(t *metav1.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.Format(time.RFC3339Nano)
+}
+
+// isPowerStateRequestClosed returns true if the last updated power state time
+// in the status is after the time of the request in the annotation.
+func isPowerStateRequestClosed(
+	lastUpdated *metav1.Time, requestTime time.Time) bool {
+
+	return lastUpdated != nil && lastUpdated.After(requestTime)
+}
+
 // shouldUpdatePowerState returns true if the group's power state is set and
 // the last updated power state time in annotation is after the status.
 // It also returns the last updated power state time of the group in annotation.
-func shouldUpdatePowerState(
+// When the cached group shows the request as open, the group is read again
+// from the API server before the request is reported as open.
+func (r *Reconciler) shouldUpdatePowerState(
 	ctx *pkgctx.VirtualMachineGroupContext) (bool, time.Time, error) {
 
 	if ctx.VMGroup.Spec.PowerState == "" {
@@ -1140,14 +1174,60 @@ func shouldUpdatePowerState(
 		}
 	}
 
-	if t := ctx.VMGroup.Status.LastUpdatedPowerStateTime; t != nil &&
-		t.After(lastUpdateAnnotation) {
+	if isPowerStateRequestClosed(
+		ctx.VMGroup.Status.LastUpdatedPowerStateTime, lastUpdateAnnotation) {
 		ctx.Logger.V(4).Info(
 			"Last updated time in status is after the annotation, skipping")
 		return false, lastUpdateAnnotation, nil
 	}
 
-	return true, lastUpdateAnnotation, nil
+	// The cached group can lag behind this controller's own writes. Confirm
+	// the request is still open before any member is changed.
+	open, err := r.isRequestStillOpen(ctx, lastUpdateAnnotation)
+	if err != nil {
+		return false, time.Time{}, err
+	}
+
+	return open, lastUpdateAnnotation, nil
+}
+
+// isRequestStillOpen reads the group from the API server, bypassing the cache,
+// and returns true if the power state request made at requestTime, which the
+// cached group shows as open, is still open. The cache can lag behind the
+// status write that closed the request, and acting on the stale group would
+// reset members that were changed directly after the request closed. Only the
+// request time annotation and the last updated power state time in the status
+// are used from the group that was read. If the annotation differs from the
+// cached one, a newer request exists, and the update event for it starts
+// another reconcile, so this returns false.
+func (r *Reconciler) isRequestStillOpen(
+	ctx *pkgctx.VirtualMachineGroupContext,
+	requestTime time.Time) (bool, error) {
+
+	fresh := &vmopv1.VirtualMachineGroup{}
+	if err := r.APIReader.Get(ctx, client.ObjectKeyFromObject(ctx.VMGroup), fresh); err != nil {
+		return false, client.IgnoreNotFound(
+			fmt.Errorf("failed to get group from API reader: %w", err))
+	}
+
+	if fresh.Annotations[constants.LastUpdatedPowerStateTimeAnnotation] !=
+		ctx.VMGroup.Annotations[constants.LastUpdatedPowerStateTimeAnnotation] {
+
+		ctx.Logger.V(4).Info(
+			"Power state request changed since the cached read, skipping")
+		return false, nil
+	}
+
+	if isPowerStateRequestClosed(fresh.Status.LastUpdatedPowerStateTime, requestTime) {
+		ctx.Logger.Info(
+			"Power state request is closed on the API server, but not in the cache, skipping",
+			"cachedResourceVersion", ctx.VMGroup.ResourceVersion,
+			"resourceVersion", fresh.ResourceVersion,
+			"lastUpdatedPowerStateTime", formatTime(fresh.Status.LastUpdatedPowerStateTime))
+		return false, nil
+	}
+
+	return true, nil
 }
 
 // releaseMemberPowerState updates the power state fields on a member released

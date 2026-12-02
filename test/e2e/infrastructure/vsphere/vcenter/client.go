@@ -15,11 +15,13 @@ import (
 	"github.com/antchfx/htmlquery"
 	"github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/vmware/govmomi/fault"
 	vapirest "github.com/vmware/govmomi/vapi/rest"
 	"github.com/vmware/govmomi/vim25"
 	"github.com/vmware/govmomi/vim25/methods"
 	"github.com/vmware/govmomi/vim25/soap"
 	"github.com/vmware/govmomi/vim25/types"
+	e2eframework "k8s.io/kubernetes/test/e2e/framework"
 
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/testbed"
 )
@@ -110,6 +112,12 @@ func NewVimClientWithCleanup(vCenterHost string, username string, password strin
 }
 
 // LogoutVimClient sends a logout request using the given client.
+//
+// A session that vCenter has already terminated — for example one that
+// idle-expired while its spec or Ordered container ran — reports
+// NotAuthenticated on logout. That is exactly what this cleanup wants to be
+// true, so it is logged and treated as success rather than failing the
+// enclosing spec from DeferCleanup. Any other error still fails the spec.
 func LogoutVimClient(client *vim25.Client) {
 	if client == nil || client.RoundTripper == nil {
 		return
@@ -119,6 +127,10 @@ func LogoutVimClient(client *vim25.Client) {
 		This: *client.ServiceContent.SessionManager,
 	}
 	_, err := methods.Logout(context.Background(), client.RoundTripper, &logoutRequest)
+	if err != nil && fault.Is(err, &types.NotAuthenticated{}) {
+		e2eframework.Logf("vCenter session was already terminated before logout: %v", err)
+		return
+	}
 	Expect(err).NotTo(HaveOccurred())
 }
 

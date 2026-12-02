@@ -2157,19 +2157,18 @@ func (v validator) validateSharedVolumesOrControllers(
 	)
 
 	if pvc := vol.PersistentVolumeClaim; pvc != nil && needPVC {
-
 		// Fetch the PVC to get its access modes
 		obj := &corev1.PersistentVolumeClaim{}
 		if err := v.client.Get(ctx, ctrlclient.ObjectKey{
 			Namespace: vm.Namespace,
 			Name:      pvc.ClaimName,
 		}, obj); err != nil {
-			// If the PVC doesn't exist, skip validation
-			// The PVC existence will be validated elsewhere or at runtime
+			// If the PVC doesn't exist, skip validation. It will be validated
+			// elsewhere or at runtime.
 			if apierrors.IsNotFound(err) {
 				ctx.Logger.V(4).Info("PVC not found, skipping validation",
 					"volume", vol.Name,
-					"claimName", vol.PersistentVolumeClaim.ClaimName,
+					"claimName", pvc.ClaimName,
 					"namespace", ctx.Namespace,
 					"error", err.Error(),
 				)
@@ -2178,11 +2177,11 @@ func (v validator) validateSharedVolumesOrControllers(
 			// For other errors, return the error
 			allErrs = append(allErrs, field.Invalid(
 				volPath.Child("persistentVolumeClaim", "claimName"),
-				vol.PersistentVolumeClaim.ClaimName, err.Error()))
+				pvc.ClaimName, err.Error()))
 			return allErrs
 		}
-		pvcShared = slices.Contains(obj.Spec.AccessModes, corev1.ReadWriteMany)
 
+		pvcShared = slices.Contains(obj.Spec.AccessModes, corev1.ReadWriteMany)
 		pvcStorageClassName := obj.Spec.StorageClassName
 		if pvcStorageClassName != nil && needPVCEncrypted {
 			var err error
@@ -2194,7 +2193,7 @@ func (v validator) validateSharedVolumesOrControllers(
 				ctx.Logger.Error(err,
 					"failed to check PVC encryption. Assuming PVC is not encrypted.",
 					"volume", vol.Name,
-					"claimName", vol.PersistentVolumeClaim.ClaimName,
+					"claimName", pvc.ClaimName,
 					"namespace", ctx.Namespace,
 					"storageClassName", *pvcStorageClassName,
 				)

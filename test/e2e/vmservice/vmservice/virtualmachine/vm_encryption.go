@@ -93,8 +93,6 @@ func VMEncryptionSpec(ctx context.Context, inputGetter func() VMEncryptionInput)
 		DeferCleanup(cancelPodWatches)
 
 		vCenterClient = vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, clusterProxy.GetKubeconfigPath())
-		DeferCleanup(func(context.Context) {
-		})
 
 		cryptoManager = crypto.NewManagerKmip(vCenterClient)
 		defaultKeyProviderID, err := cryptoManager.GetDefaultKmsClusterID(ctx, nil, true)

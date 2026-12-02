@@ -170,14 +170,18 @@ func BastionEndpoint(gatewayIP string) (string, int, func(), error) {
 	var lastOut []byte
 
 	for range 5 {
-		port := 20000 + rand.IntN(40000) //nolint:gosec // Not security sensitive.
+		port := 20000 + rand.IntN(40000)
 		spec := fmt.Sprintf("127.0.0.1:%d:%s:22", port, gatewayIP)
 
-		out, err := exec.Command("ssh", "-S", ctl, "-O", "forward", "-L", spec, target).CombinedOutput() //nolint:gosec
+		fctx, fcancel := context.WithTimeout(context.Background(), 30*time.Second)
+		out, err := exec.CommandContext(fctx, "ssh", "-S", ctl, "-O", "forward", "-L", spec, target).CombinedOutput()
+		fcancel()
 		if err == nil {
 			e2eframework.Logf("Forwarding 127.0.0.1:%d to the gateway VM %s:22 over the isolated tunnel", port, gatewayIP)
 			cancel := func() {
-				_ = exec.Command("ssh", "-S", ctl, "-O", "cancel", "-L", spec, target).Run() //nolint:gosec
+				cctx, ccancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer ccancel()
+				_ = exec.CommandContext(cctx, "ssh", "-S", ctl, "-O", "cancel", "-L", spec, target).Run()
 			}
 			return "127.0.0.1", port, cancel, nil
 		}

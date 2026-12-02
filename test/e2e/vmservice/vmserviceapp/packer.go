@@ -84,9 +84,12 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 		gatewayPassword  string
 		templateFilePath string
 		packerCmdOpts    PackerBuildCmdOpts
+		bastionHost      string
+		bastionPort      int
 	)
 
-	BeforeEach(func() {
+	// The setup that does not differ between specs runs once. Each spec gets its own source VM.
+	BeforeAll(func() {
 		input = inputGetter()
 		Expect(input.Config).NotTo(BeNil(), "Invalid argument. input.Config can't be nil when calling %s spec", packerSpecName)
 		Expect(input.Config.InfraConfig).ToNot(BeNil(), "Invalid argument. input.E2EConfig.InfraConfig can't be nil when calling %s spec", packerSpecName)
@@ -108,6 +111,38 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 			input.ClusterProxy.GetRESTConfig(), filepath.Join(input.ArtifactFolder, packerSpecName))
 		DeferCleanup(cancelPodWatches)
 
+		vmiName = vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, k8sClient, input.WCPNamespaceName, ubuntuImageName)
+
+		By("Write the embedded packer template file to a temporary directory")
+
+		templateDir, err := os.MkdirTemp("", "packer-templates-")
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(os.RemoveAll, templateDir)
+		templateFilePath, err = WriteTemplateToDir(templateDir, packerSpecTemplateName)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(templateFilePath).NotTo(BeEmpty())
+
+		By("Ensure the gateway VM has TCP forwarding enabled to allow SSH access")
+
+		gatewayIP = os.Getenv("GATEWAY_IP")
+		Expect(gatewayIP).NotTo(BeEmpty(), "GATEWAY_IP environment variable is not set")
+
+		gatewayUsername = os.Getenv("GATEWAY_VM_USERNAME")
+		Expect(gatewayUsername).NotTo(BeEmpty(), "GATEWAY_VM_USERNAME environment variable is not set")
+
+		gatewayPassword = os.Getenv("GATEWAY_VM_PASSWORD")
+		Expect(gatewayPassword).NotTo(BeEmpty(), "GATEWAY_VM_PASSWORD environment variable is not set")
+
+		Expect(VerifyTCPForwarding(gatewayIP, gatewayUsername, gatewayPassword)).To(Succeed())
+
+		// Packer dials the bastion directly, so on an isolated testbed it must go through a local forward.
+		var cancelBastion func()
+		bastionHost, bastionPort, cancelBastion, err = BastionEndpoint(gatewayIP)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(cancelBastion)
+	})
+
+	BeforeEach(func() {
 		vmName = fmt.Sprintf("source-%s", capiutil.RandomString(4))
 		// The runs set keep_input_artifact, so Packer leaves the source objects behind. Delete them here.
 		vmoperator.DeferCleanupWithDumpOnFailure(func(ctx context.Context) {
@@ -120,27 +155,6 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 			vmoperator.DeleteVirtualMachineAndWait(ctx, config, k8sClient, input.WCPNamespaceName, vmName)
 		}, vmoperator.DescribeResource(kubeconfigPath, "vm", input.WCPNamespaceName, vmName))
 
-		vmiObjName := vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, k8sClient, input.WCPNamespaceName, ubuntuImageName)
-		vmiName = vmiObjName
-		By("Read the gateway VM settings used as the SSH bastion")
-
-		gatewayIP = os.Getenv("GATEWAY_IP")
-		Expect(gatewayIP).NotTo(BeEmpty(), "GATEWAY_IP environment variable is not set")
-
-		gatewayUsername = os.Getenv("GATEWAY_VM_USERNAME")
-		Expect(gatewayUsername).NotTo(BeEmpty(), "GATEWAY_VM_USERNAME environment variable is not set")
-
-		gatewayPassword = os.Getenv("GATEWAY_VM_PASSWORD")
-		Expect(gatewayPassword).NotTo(BeEmpty(), "GATEWAY_VM_PASSWORD environment variable is not set")
-
-		By("Write the embedded packer template file to a temporary directory")
-
-		templateDir, err := os.MkdirTemp("", "packer-templates-")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(os.RemoveAll, templateDir)
-		templateFilePath, err = WriteTemplateToDir(templateDir, packerSpecTemplateName)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(templateFilePath).NotTo(BeEmpty())
 		// Populate all variables to avoid unset errors in running the packer build command.
 		packerCmdOpts = PackerBuildCmdOpts{
 			TemplateFilePath: templateFilePath,
@@ -155,7 +169,8 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 				"storage_class":         clusterResources.StorageClassName,
 				"ssh_username":          vmSSHUsername,
 				"ssh_password":          vmSSHPassword,
-				"ssh_bastion_host":      gatewayIP,
+				"ssh_bastion_host":      bastionHost,
+				"ssh_bastion_port":      strconv.Itoa(bastionPort),
 				"ssh_bastion_username":  gatewayUsername,
 				"ssh_bastion_password":  gatewayPassword,
 				"publish_location_name": "",
@@ -163,19 +178,6 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 			},
 		}
 	})
-
-	// ensureSSHAccess makes sure Packer can SSH to the source VM through the gateway VM.
-	ensureSSHAccess := func() {
-		By("Ensure the gateway VM has TCP forwarding enabled to allow SSH access")
-		Expect(VerifyTCPForwarding(gatewayIP, gatewayUsername, gatewayPassword)).To(Succeed())
-
-		// Packer dials the bastion directly, so on an isolated testbed it must go through a local forward.
-		host, port, cancel, err := BastionEndpoint(gatewayIP)
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(cancel)
-		packerCmdOpts.TemplateVariables["ssh_bastion_host"] = host
-		packerCmdOpts.TemplateVariables["ssh_bastion_port"] = strconv.Itoa(port)
-	}
 
 	It("Packer command to build and deploy a VM from a view only access SSO user", func() {
 		// Create SSO user and associate to the namespace with view only access.
@@ -209,8 +211,6 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 
 	It("Packer command to build and deploy a VM from VMI with valid configs and keep_input_artifact set to true", func() {
 		// This spec uses a VMI; the publish spec below uses a CVMI.
-		ensureSSHAccess()
-
 		cmdOut, err := RunPackerBuildCmd(ctx, packerCmdOpts)
 		Expect(err).ToNot(HaveOccurred(), "failed to run packer build command, output: %s", string(cmdOut))
 		Expect(string(cmdOut)).To(ContainSubstring("Build 'vsphere-supervisor' finished successfully"))
@@ -225,8 +225,6 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 	})
 
 	It("Packer command to build, deploy, and publish a VM from CVMI", func() {
-		ensureSSHAccess()
-
 		By("Attaching content library to cluster")
 
 		vmserviceCLID := vmservice.GetContentLibraryUUIDByName(consts.VMServiceCLName, wcpClient)
@@ -239,9 +237,8 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 		// We are switching to CVMI here as VMI is already verified in the above test spec.
 		packerCmdOpts.TemplateVariables["image_name"] = cvmiName
 
-		// We have multiple packer command runs in this single It to avoid setting up
-		// the similar environment (ns, cl, etc.) from calling the BeforeEach every time.
-		// Once we upgrade to ginkgo v2, we can consider having multiple Its with BeforeAll.
+		// The publish scenarios run in this single It to share the CVMI lookup and the publish content
+		// library, and to avoid repeating the setup for each one.
 		By("Publishing to a non-existing content library", func() {
 			packerCmdOpts.TemplateVariables["publish_location_name"] = "non-existing-content-library"
 			cmdOut, err := RunPackerBuildCmd(ctx, packerCmdOpts)

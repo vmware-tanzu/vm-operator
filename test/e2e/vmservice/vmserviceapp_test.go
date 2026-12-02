@@ -25,7 +25,9 @@ var _ = Describe("Packer vsphere-supervisor builder", Label("packer"), Label("vm
 		}
 	}
 
-	Context("Packer", func() {
+	// The specs share their setup in a BeforeAll, so they must run in order. ContinueOnFailure keeps a
+	// failing spec from skipping the others.
+	Context("Packer", Ordered, ContinueOnFailure, func() {
 		vmserviceapp.PackerSpec(ctx, specInputFunc)
 	})
 })

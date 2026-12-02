@@ -16,10 +16,14 @@ import (
 	"strings"
 	"time"
 
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
 	"golang.org/x/crypto/ssh"
 	e2eframework "k8s.io/kubernetes/test/e2e/framework"
 
 	e2essh "github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/ssh"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/redact"
 )
 
@@ -100,6 +104,38 @@ func WriteTemplateToDir(dir, templateName string) (string, error) {
 	}
 
 	return templatePath, nil
+}
+
+// attachContentLibraryToNamespace associates the content library with the
+// namespace and registers a cleanup that detaches it. The returned function
+// detaches it early and is safe to call more than once, including by the
+// registered cleanup afterwards.
+func attachContentLibraryToNamespace(
+	wcpClient wcp.WorkloadManagementAPI,
+	namespace, contentLibraryID string,
+	writable bool) func() {
+
+	GinkgoHelper()
+
+	Expect(wcpClient.AssociateImageRegistryContentLibrariesToNamespace(namespace, wcp.ContentLibrarySpec{
+		ContentLibrary: contentLibraryID,
+		Writable:       writable,
+	})).To(Succeed(), "failed to attach content library %s (writable: %t) to namespace %s", contentLibraryID, writable, namespace)
+
+	attached := true
+	detach := func() {
+		GinkgoHelper()
+
+		if !attached {
+			return
+		}
+		attached = false
+		Expect(wcpClient.DisassociateImageRegistryContentLibrariesFromNamespace(namespace, contentLibraryID)).To(Succeed(),
+			"failed to detach content library %s from namespace %s", contentLibraryID, namespace)
+	}
+	DeferCleanup(detach)
+
+	return detach
 }
 
 // BastionEndpoint returns the host and port Packer must use to reach the SSH

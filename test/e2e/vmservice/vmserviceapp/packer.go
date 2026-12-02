@@ -87,8 +87,6 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 	)
 
 	BeforeEach(func() {
-		By("Set up infrastructure related configs")
-
 		input = inputGetter()
 		Expect(input.Config).NotTo(BeNil(), "Invalid argument. input.Config can't be nil when calling %s spec", packerSpecName)
 		Expect(input.Config.InfraConfig).ToNot(BeNil(), "Invalid argument. input.E2EConfig.InfraConfig can't be nil when calling %s spec", packerSpecName)
@@ -187,17 +185,21 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 		vCenterAdminCreds := dcli.VCenterUserCredentials{Username: testbed.AdminUsername, Password: testbed.AdminPassword}
 		nonAdminUser := vcenter.NewUser(randomSSOUserName, randomSSOUserPassword).WithAdminCreds(vCenterAdminCreds).WithSSHCommandRunner(sshCommandRunner)
 		kubectlPlugin := testutils.CreateUserAndLogin(nonAdminUser, supervisorClusterIP, "", "")
-		testutils.SetUserPermissionsOnNamespace(wcpClient, nonAdminUser, wcp.ViewAccessType, input.WCPNamespaceName)
 
+		// Register the cleanups right after the user is created so a later failure does not leak them.
+		kubeconfigAbsPath, err := filepath.Abs(kubectlPlugin.KubeconfigPath())
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(func() {
+			// Logging in writes the kubeconfig to the working directory.
+			_ = os.Remove(kubeconfigAbsPath)
+		})
 		DeferCleanup(func() {
 			if !input.SkipCleanup {
 				vcenter.DeleteUserOrFail(nonAdminUser)
 			}
 		})
 
-		// Get the SSO user's kubeconfig path and set in the packer command variables.
-		kubeconfigAbsPath, err := filepath.Abs(kubectlPlugin.KubeconfigPath())
-		Expect(err).ToNot(HaveOccurred())
+		testutils.SetUserPermissionsOnNamespace(wcpClient, nonAdminUser, wcp.ViewAccessType, input.WCPNamespaceName)
 
 		packerCmdOpts.TemplateVariables["kubeconfig_path"] = kubeconfigAbsPath
 		cmdOut, err := RunPackerBuildCmd(ctx, packerCmdOpts)
@@ -208,6 +210,7 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 	It("Packer command to build and deploy a VM from VMI with valid configs and keep_input_artifact set to true", func() {
 		// This spec uses a VMI; the publish spec below uses a CVMI.
 		ensureSSHAccess()
+
 		cmdOut, err := RunPackerBuildCmd(ctx, packerCmdOpts)
 		Expect(err).ToNot(HaveOccurred(), "failed to run packer build command, output: %s", string(cmdOut))
 		Expect(string(cmdOut)).To(ContainSubstring("Build 'vsphere-supervisor' finished successfully"))
@@ -249,12 +252,13 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 		// Create a new content library used for the following packer command runs.
 		publishCLName := fmt.Sprintf("%s-%s-%s", packerSpecName, "content-library", capiutil.RandomString(4))
 		publishCLID := vmservice.CreateLocalContentLibrary(publishCLName, wcpClient)
+		// Registered before the attach cleanups below, so it runs after they detach the library.
+		DeferCleanup(func() {
+			Expect(wcpClient.DeleteLocalContentLibrary(publishCLID)).To(Succeed(), "failed to delete the publish content library, CL ID: %s", publishCLID)
+		})
 
 		By("Publishing to a non-writable content library", func() {
-			Expect(wcpClient.AssociateImageRegistryContentLibrariesToNamespace(input.WCPNamespaceName, wcp.ContentLibrarySpec{
-				ContentLibrary: publishCLID,
-				Writable:       false,
-			})).To(Succeed(), "failed to attach a non-writable content library to namespace, CL ID: %s", publishCLID)
+			detach := attachContentLibraryToNamespace(wcpClient, input.WCPNamespaceName, publishCLID, false)
 
 			k8sContentLibraryName, err := vmservice.GetK8sContentLibraryNameByUUID(ctx, config, k8sClient, input.WCPNamespaceName, publishCLID)
 			Expect(err).NotTo(HaveOccurred())
@@ -264,14 +268,11 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 			Expect(err).To(HaveOccurred())
 			Expect(string(cmdOut)).To(ContainSubstring("not writable"), "packer build error: %s", err.Error())
 
-			Expect(wcpClient.DisassociateImageRegistryContentLibrariesFromNamespace(input.WCPNamespaceName, publishCLID)).To(Succeed())
+			detach()
 		})
 
 		By("Publishing to a writable content library", func() {
-			Expect(wcpClient.AssociateImageRegistryContentLibrariesToNamespace(input.WCPNamespaceName, wcp.ContentLibrarySpec{
-				ContentLibrary: publishCLID,
-				Writable:       true,
-			})).To(Succeed(), "failed to attach a writable content library to namespace, CL ID: %s", publishCLID)
+			attachContentLibraryToNamespace(wcpClient, input.WCPNamespaceName, publishCLID, true)
 
 			k8sContentLibraryName, err := vmservice.GetK8sContentLibraryNameByUUID(ctx, config, k8sClient, input.WCPNamespaceName, publishCLID)
 			Expect(err).NotTo(HaveOccurred())
@@ -285,10 +286,6 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 			// Ensure the published image is available with expected display name under the namespace.
 			publishedImageCRName := vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, k8sClient, input.WCPNamespaceName, publishImageDisplayName)
 			Expect(publishedImageCRName).NotTo(BeEmpty(), "published VM Image resource name is empty")
-
-			Expect(wcpClient.DisassociateImageRegistryContentLibrariesFromNamespace(input.WCPNamespaceName, publishCLID)).To(Succeed())
 		})
-
-		Expect(wcpClient.DeleteLocalContentLibrary(publishCLID)).To(Succeed(), "failed to delete the publish content library, CL ID: %s", publishCLID)
 	})
 }

@@ -82,7 +82,7 @@ func VMGroupPublishRequestSpec(ctx context.Context, inputGetter func() VMGroupPu
 		kubeConfig := vmSvcClusterProxy.GetKubeconfigPath()
 
 		vCenterHostname := vcenter.GetVCPNIDFromKubeconfig(ctx, kubeConfig)
-		vimClient, err := vcenter.NewVimClient(
+		vimClient, err := vcenter.NewVimClientWithCleanup(
 			vCenterHostname,
 			testbed.AdminUsername,
 			testbed.AdminPassword,

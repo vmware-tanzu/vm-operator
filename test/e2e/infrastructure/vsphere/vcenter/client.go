@@ -96,6 +96,19 @@ func NewVimClient(vCenterHost string, username string, password string) (*vim25.
 	return client, nil
 }
 
+// NewVimClientWithCleanup is NewVimClient that registers a DeferCleanup which
+// logs the client out when the enclosing spec or setup node finishes. It has
+// the same tree-construction and suite-level restrictions as
+// NewVimClientFromKubeconfigWithCleanup.
+func NewVimClientWithCleanup(vCenterHost string, username string, password string) (*vim25.Client, error) {
+	client, err := NewVimClient(vCenterHost, username, password)
+	if err != nil {
+		return nil, err
+	}
+	ginkgo.DeferCleanup(LogoutVimClient, client)
+	return client, nil
+}
+
 // LogoutVimClient sends a logout request using the given client.
 func LogoutVimClient(client *vim25.Client) {
 	if client == nil || client.RoundTripper == nil {

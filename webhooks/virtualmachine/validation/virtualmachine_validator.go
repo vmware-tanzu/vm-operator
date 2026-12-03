@@ -1871,7 +1871,7 @@ func (v validator) validateVolumes(
 }
 
 func (v validator) validateControllerFields(
-	vol vmopv1.VirtualMachineVolume,
+	vol *vmopv1.VirtualMachineVolume,
 	oldVM *vmopv1.VirtualMachine,
 	volPath *field.Path,
 ) field.ErrorList {
@@ -1910,7 +1910,7 @@ func (v validator) validateControllerFields(
 
 func (v validator) validateApplicationFields(
 	hardware *vmopv1.VirtualMachineHardwareSpec,
-	vol vmopv1.VirtualMachineVolume,
+	vol *vmopv1.VirtualMachineVolume,
 	volPath *field.Path,
 ) field.ErrorList {
 	var allErrs field.ErrorList
@@ -1990,12 +1990,12 @@ func (v validator) validateVolume(
 
 	if oldVol != nil && oldVol.Name == vol.Name {
 		allErrs = append(allErrs,
-			v.validateVolumeImmutableFields(*vol, oldVol, volPath)...,
+			v.validateVolumeImmutableFields(vol, oldVol, volPath)...,
 		)
 	}
 
 	allErrs = append(allErrs,
-		v.validateApplicationFields(vm.Spec.Hardware, *vol, volPath)...,
+		v.validateApplicationFields(vm.Spec.Hardware, vol, volPath)...,
 	)
 
 	// Validate access mode, sharing mode, and controller combinations if VM is
@@ -2009,7 +2009,7 @@ func (v validator) validateVolume(
 			v.validateSharedVolumesOrControllers(
 				ctx,
 				vm,
-				*vol,
+				vol,
 				scEncryption,
 				volPath,
 			)...,
@@ -2024,14 +2024,14 @@ func (v validator) validateVolume(
 	}
 
 	allErrs = append(allErrs,
-		v.validateControllerFields(*vol, oldVM, volPath)...,
+		v.validateControllerFields(vol, oldVM, volPath)...,
 	)
 
 	return allErrs
 }
 
 func (v validator) validateVolumeImmutableFields(
-	vol vmopv1.VirtualMachineVolume,
+	vol *vmopv1.VirtualMachineVolume,
 	oldVol *vmopv1.VirtualMachineVolume,
 	volPath *field.Path) field.ErrorList {
 
@@ -2079,7 +2079,7 @@ func (v validator) validateVolumeImmutableFields(
 func (v validator) validateSharedVolumesOrControllers(
 	ctx *pkgctx.WebhookRequestContext,
 	vm *vmopv1.VirtualMachine,
-	vol vmopv1.VirtualMachineVolume,
+	vol *vmopv1.VirtualMachineVolume,
 	scEncryption storageClassEncryption,
 	volPath *field.Path) field.ErrorList {
 
@@ -2247,7 +2247,7 @@ func (v validator) validateSharedVolumesOrControllers(
 // based on the application type.
 func (v validator) getControllerSharingMode(
 	hardware *vmopv1.VirtualMachineHardwareSpec,
-	vol vmopv1.VirtualMachineVolume,
+	vol *vmopv1.VirtualMachineVolume,
 ) vmopv1.VirtualControllerSharingMode {
 
 	controllerType := vol.ControllerType
@@ -2261,7 +2261,7 @@ func (v validator) getControllerSharingMode(
 		}
 	}
 
-	return vmopv1util.DefaultControllerSharingMode(vol)
+	return vmopv1util.DefaultControllerSharingMode(*vol)
 }
 
 // validateInstanceStorageVolumes validates if instance storage volumes are added/modified.

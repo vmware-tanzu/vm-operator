@@ -111,7 +111,7 @@ Personas are those in [`constitution.md`](../../memory/constitution.md). Everyth
 
 **Acceptance scenarios**:
 
-1. **Given** a VM of class `A`, **when** `spec.className` changes to `B` (allowed where resize is allowed today), **then** the mutation webhook writes `B`'s `default` into `spec.cpu` and `spec.memory` when `B` has one; when `B` has no default for one of them (`{}` or unset), the VM keeps its current value, because both are required on a VM. A kept value must fit `B`'s bounds, otherwise the change is rejected, naming the field. Requests, limits and shares follow the 9.1 release: written from `B`, and reset to the vSphere default (no reservation, unlimited, `Normal` shares) when `B` doesn't set them (research.md, Finding 14). [NEEDS CLARIFICATION: the limit-only nuance from the defaults parity table; the 9.1 release leaves the reservation untouched when a class sets a limit but no request.]
+1. **Given** a VM of class `A`, **when** `spec.className` changes to `B` (allowed where resize is allowed today), **then** the mutation webhook writes `B`'s `default` into `spec.cpu` and `spec.memory` when `B` has one; when `B` has no default for one of them (`{}` or unset), the VM keeps its current value, because both are required on a VM. A kept value must fit `B`'s bounds, otherwise the change is rejected, naming the field. Requests, limits and shares follow the 9.1 release: written from `B`, and reset to the vSphere default (no reservation, unlimited, `Normal` shares) only when `B` sets neither a request nor a limit for that resource; when `B` sets a limit but no request, the VM's reservation is left unchanged, as in 9.1 (research.md, Finding 14; "Defaults parity"). [NEEDS CLARIFICATION: whether vCenter rejects a reservation above the limit on a VM reconfigure is unverified.]
 2. **Given** that change, **when** it is validated, **then** every other field of the VM spec is untouched, `B`'s other defaults (for example a default vGPU) are not added, and the whole VM spec is validated against `B`; an incompatible spec is rejected with an error naming the field (for example a vGPU `B` doesn't allow), and the user fixes it in the same update.
 3. **Given** the same update also changes a field `B`'s values would rewrite (for example CPU), **when** it is admitted, **then** the user's value is kept and must fit `B`.
 4. **Given** a powered-on VM, **when** its class changes, **then** the spec is written at once and vm-operator applies it at the next power-off, as a resize today; `VirtualMachineClassConfigurationSynced` is `False` with reason `ClassNameChanged` until then.
@@ -231,7 +231,7 @@ A class lists one parent in `spec.parentClassRefs`; it can only narrow its paren
 **Acceptance scenarios**:
 
 1. **Given** a class with `hardware.version: {min: 20, max: 22, default: 21}`, **when** a VM that sets no minimum is created, **then** it gets vmx-21; **when** a VM sets `minHardwareVersion: 23`, **then** it is rejected.
-2. **Given** a device or an image that needs a higher version than the class default, **when** the VM is created, **then** it gets that version if it is ≤ `max`, and is rejected otherwise, naming the image's or the device's version.
+2. **Given** a device that needs a higher version than the class default, **when** the VM is created, **then** it gets that version if it is ≤ `max`, and is rejected otherwise, naming the device's version. [NEEDS CLARIFICATION: whether an image that needs a higher version also counts for classes written through v1alpha6; for converted classes the image counts only through the device floors, as in 9.1 ("Hardware version").]
 3. **Given** an existing VM below a raised `min`, **when** it reconciles, **then** it reports `ClassCompliant=False` and is not upgraded; **when** the user raises its `minHardwareVersion`, **then** it is upgraded at the next power-off and becomes compliant.
 4. **Given** a class write that lowers `max` below a version some VMs already have, **when** it is written, **then** it is accepted with a warning, and those VMs report `ClassCompliant=False`.
 5. **Given** a v1alpha5 class with `configSpec.version: vmx-21`, **when** it is read as v1alpha6, **then** it has `hardware.version: {min: 21, default: 21}` and no `max`.
@@ -310,15 +310,42 @@ vm-operator runs on a Supervisor whose provider supplies the pieces below. vm-op
 
 Defaults and conversion output keep 9.1 behavior, verified by test (Goals; T049 spike; T101a).
 
-[NEEDS CLARIFICATION: parity table pending; it is filled from the defaults parity report (Field, 9.1, main, v1alpha6, Agree).]
+"9.1" is `release/vc-9.1.0`; "main" is the code on main with the capability on. Agree: **9.1** (v1alpha6 matches 9.1), **main**, **both**, or **neither** (with the reason). Source: the defaults parity report; unverified items are marked.
 
 | Field | 9.1 | main | v1alpha6 | Agree |
 |---|---|---|---|---|
-| [pending] | [pending] | [pending] | [pending] | [pending] |
+| `cpu`, `memory` | Always written from the class at create and resize | Written from the class default when there is one; otherwise the VM keeps its value | Range; a class change writes the default, or keeps the VM's value when there is none (US4.1); legacy zero or absent size converts to `{}` | both (9.1 had no "no default" case) |
+| `requests.cpu`, `limits.cpu` | Class `policies.resources` replaces the allocation wholesale; unset leaves the `configSpec` one with nil members filled (0, -1, `Normal`); cores to MHz at create and resize with the then-current minimum host frequency | Same from class defaults; the VM is in MHz and unset = 0 and -1 | MHz on class and VM; unset = no reservation, unlimited | neither: legacy cores to MHz differs until T022 is decided |
+| `requests.memory`, `limits.memory` | Same structure; a limit-only class leaves the reservation nil, so a resize keeps the VM's reservation | Same; lock-aware | Reset on class change only when the new class sets neither request nor limit; limit-only keeps the reservation (US4.1) | 9.1 |
+| `resources.shares` | `Normal` whenever the class sets a request or limit for that resource; otherwise the `configSpec` shares | No VM field; `Normal` hard-coded | T027: same as 9.1; VM unset = `Normal` | 9.1 |
+| `reservedProfileName` | Profile ID extraConfig written at create only; a class change leaves a stale key | Same | VM field; the key is written and removed; a class change sets or clears it | neither: a deliberate fix of a stale key; needs the live-ID backfill first (T110) |
+| `hardware.version` | Class version wins over the image; with no class version, device floors only; otherwise nothing is sent and vpxd decides | Identical | max(VM minimum, class default, device floors); image counts only through device floors for converted classes; empty sends nothing ("Hardware version" below) | 9.1 for converted classes |
+| `bootOptions.firmware` | VM > image > class, at create | Same | Class default written into the VM at admission | [NEEDS CLARIFICATION: parity depends on whether the VM webhook writes the class default into the VM spec; if it does, the VM outranks the image]. The webhook must not write a firmware default when the image declares one |
+| `bootOptions.{efiSecureBoot,bootRetry}` | VM CRD defaults override the class once the VM has `bootOptions` | Same | Class default written into the VM, but CRD defaults fill first | both (a design gap, not a parity gap: class defaults are unreachable) |
+| `bootOptions.networkBootProtocol` | Overwritten from the VM (`IP4`); class value discarded | Same | `allowed` only, no class default | both |
+| Hot-add, nested virtualization, performance counters, IOMMU, memory hot-add | Class `configSpec` key at create; never reapplied | A VM field that is unset is enforced as `false` on every power-off reconcile, after a once-per-VM backfill | Class `BoolPolicy`; the VM gets the default at admission | main (documented decision); 9.1 differs for out-of-band edits |
+| `memoryAdvanced.reservationLockedToMax` | Create only; not in the resize set | Overlay writes it every reconcile; a class change copies it | Not a listed resize field | main; [NEEDS CLARIFICATION: whether the lock is a resize field] |
+| `cpuAdvanced.latencySensitivity`, `topology.coresPerSocket`, `topology.vnumaNodeCount` | Class `configSpec` at create only | Unset VM = `Normal`, auto cores per socket and derived vNUMA, enforced every reconcile | Typed policies | main; vNUMA: neither when a class value doesn't divide its CPU (stays raw) |
+| `hardware.{vGPUs,dynamicDirectPathIODevices}` | From `configSpec.deviceChange` (or `hardware.devices`), create only | Same until the device PR | `default` only on converted classes; `count` and `allowed` stay open | 9.1 at create; neither for what a VM may do afterwards (accepted, T048) |
+| `network.interfaces` | The VM decides the count; default `eth0` if omitted; class cards matched by position at create | Same | `count` and `default` (T044); legacy cards stay in `configSpec` (T024) | 9.1 for VMXNET3 and count; unknown for non-VMXNET3 cards |
+| `advanced.extraConfig` | Class keys at create; class values beat global keys; never reapplied; out-of-band keys survive | Only bag keys it previously managed are cleared; out-of-band keys survive | Class `ListPolicy`; the default is copied into the VM when omitted | 9.1 in practice (unset keys are not cleared in general) |
+| Typed `advanced.{preferHt,hugePages1G,timeTrackerLowLatency,cpuAffinityExclusiveNoStats,vmxSwap}`, `pnumaNodeAffinity` | Create-only extraConfig keys | First-class keys that are nil or zero in the spec are cleared if present | Typed VM fields with the same keys | main; differs from 9.1 for a key set out of band |
+| `advanced.changeBlockTracking` | VM value, else class, else vpxd; reapplied only when the VM sets it | Same | `BoolPolicy` default written at admission | both; an unset VM field never resets |
+| Class change timing | Only at power-off; waits with `ClassNameChanged` | Same trigger; hot-pluggable fields apply while powered on | Webhook rewrites the VM spec; the reconciler applies | neither on timing: decide whether to wait for power-off or document the hot apply |
+| Same-class resize | Follows every edit once annotated | Same | Same (US3.5) | both |
+| `instanceStorage`, `description`, `externalID`, `zones`, `unlistedFieldPolicy`, `reservedSlots` | No effect on resize | Same | Preset and identity fields | 9.1 |
+
+Unverified: the shipped values of the resize flags in 9.1; vpxd defaults (cores per socket, nested virtualization, hot add) and how vCenter treats a memory lock with reservation 0; whether vCenter rejects a CPU or memory reservation above its limit on a VM reconfigure (govmomi documents the rule only for DVS and NIC allocation, and vcsim doesn't check it).
+
+### Limit-only class
+
+When the new class sets a limit but no request for a resource, a resize leaves the VM's reservation unchanged (9.1 skips a nil member, `pkg/util/resize/configspec.go`). This is 9.1 behavior, not a bug, and v1alpha6 keeps it: the "reset to the vSphere default" rule of US4.1 applies per resource only when the new class sets neither request nor limit for it. [NEEDS CLARIFICATION: whether vCenter rejects a VM reconfigure whose reservation exceeds its limit is unverified; the 9.1 class webhook and the v1alpha6 CEL both call it invalid.]
 
 ### Hardware version
 
-[NEEDS CLARIFICATION: hardware version parity result pending.]
+- Today, on both the 9.1 release and main, `DetermineHardwareVersion` sends no version when the class, the VM and the device floors are all absent, and vpxd then uses its default configuration option (the cluster or datacenter default, else the latest). The device floors are PCI passthrough vmx-17, PVC vmx-15 and vTPM vmx-14; the image counts only through those floors.
+- **Rule.** The effective version at create is max(VM `minHardwareVersion`, class `default`, device floors). For converted classes the image counts only through the device floors, as in 9.1. If the result is empty, nothing is sent and vpxd decides. [NEEDS CLARIFICATION: whether the image version also counts for classes written through v1alpha6 (the design §3.2 image rule, US15.2), and how it is told apart from a converted class.]
+- For a v1alpha6 class with no `default` version, validation and display use the zone's default hardware version, not the zone minimum: `ConfigTarget` status has `defaultHardwareVersion` and `maxHardwareVersion` (`external/vim/api/v1alpha1/config_target_types.go`). The minimum is only the bottom of the valid range for validating `min`.
 
 ## Divergences from 9.1
 

@@ -78,7 +78,7 @@ type DynamicDirectPathIODevice struct {
 	DeviceID int64 `json:"deviceID"`
 
 	// CustomLabel selects a device backing. It is passed through to the
-	// device and is neither a key nor governed by the class.
+	// device and is neither a key nor bounded by the class.
 	// +optional
 	CustomLabel string `json:"customLabel,omitempty"`
 }
@@ -98,7 +98,7 @@ type VGPUDeviceAllowed struct {
 	// +optional
 	VGPUDeviceMatcher `json:",inline"`
 
-	// Count bounds how many devices this entry governs. Not yet enforced: the
+	// Count bounds how many devices this entry matches. Not yet enforced: the
 	// class stores and validates its shape, and VM device lists and the checks
 	// against them are later changes.
 	// +optional
@@ -127,7 +127,7 @@ type DynamicDirectPathIODeviceAllowed struct {
 	// +optional
 	DynamicDirectPathIODeviceMatcher `json:",inline"`
 
-	// Count bounds how many devices this entry governs. Not yet enforced: the
+	// Count bounds how many devices this entry matches. Not yet enforced: the
 	// class stores and validates its shape, and VM device lists and the checks
 	// against them are later changes.
 	// +optional
@@ -153,7 +153,7 @@ type VGPUDeviceListPolicy struct {
 	Default []VGPUDevice `json:"default,omitempty"`
 
 	// Allowed lists the devices a VM may have. The first entry that matches a
-	// device governs it. When set, a device that no entry matches is
+	// device applies to it. When set, a device that no entry matches is
 	// rejected; when unset, any device is allowed. Not yet enforced against VMs:
 	// the class stores and validates its shape, and VM device lists and the
 	// checks against them are later changes.
@@ -188,7 +188,7 @@ type DynamicDirectPathIODeviceListPolicy struct {
 	Default []DynamicDirectPathIODevice `json:"default,omitempty"`
 
 	// Allowed lists the devices a VM may have. The first entry that matches a
-	// device governs it. When set, a device that no entry matches is
+	// device applies to it. When set, a device that no entry matches is
 	// rejected; when unset, any device is allowed. Not yet enforced against VMs:
 	// the class stores and validates its shape, and VM device lists and the
 	// checks against them are later changes.

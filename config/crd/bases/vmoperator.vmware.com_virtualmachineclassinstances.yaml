@@ -599,7 +599,7 @@ spec:
                       allowed:
                         description: |-
                           Allowed lists the devices a VM may have. The first entry that matches a
-                          device governs it. When set, a device that no entry matches is
+                          device applies to it. When set, a device that no entry matches is
                           rejected; when unset, any device is allowed. Not yet enforced against VMs:
                           the class stores and validates its shape, and VM device lists and the
                           checks against them are later changes.
@@ -610,7 +610,7 @@ spec:
                           properties:
                             count:
                               description: |-
-                                Count bounds how many devices this entry governs. Not yet enforced: the
+                                Count bounds how many devices this entry matches. Not yet enforced: the
                                 class stores and validates its shape, and VM device lists and the checks
                                 against them are later changes.
                               properties:
@@ -676,7 +676,7 @@ spec:
                             customLabel:
                               description: |-
                                 CustomLabel selects a device backing. It is passed through to the
-                                device and is neither a key nor governed by the class.
+                                device and is neither a key nor bounded by the class.
                               type: string
                             deviceID:
                               description: DeviceID identifies the device model.
@@ -781,7 +781,7 @@ spec:
                       allowed:
                         description: |-
                           Allowed lists the devices a VM may have. The first entry that matches a
-                          device governs it. When set, a device that no entry matches is
+                          device applies to it. When set, a device that no entry matches is
                           rejected; when unset, any device is allowed. Not yet enforced against VMs:
                           the class stores and validates its shape, and VM device lists and the
                           checks against them are later changes.
@@ -791,7 +791,7 @@ spec:
                           properties:
                             count:
                               description: |-
-                                Count bounds how many devices this entry governs. Not yet enforced: the
+                                Count bounds how many devices this entry matches. Not yet enforced: the
                                 class stores and validates its shape, and VM device lists and the checks
                                 against them are later changes.
                               properties:

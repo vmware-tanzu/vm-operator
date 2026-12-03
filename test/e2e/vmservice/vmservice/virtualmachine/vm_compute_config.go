@@ -1295,7 +1295,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 				"expected condition to mention hardware version requirement")
 		})
 
-	It("sets latency sensitivity High with full CPU and memory reservation",
+	// TODO: Re-enable this test once the underlying DRS issue is resolved.
+	XIt("sets latency sensitivity High with full CPU and memory reservation",
 		Label("extended-functional", "experimental"), func() {
 
 			if vimClient == nil {

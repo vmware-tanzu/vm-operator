@@ -3,6 +3,7 @@
 - **Feature branch**: `faisal/vmop-4034-flex-vm-classes-spec`; amended by `faisal/vmop-4034-vmclass-v2-no-classless`
 - **Created**: 2026-10-08
 - **Amended**: 2026-11-25 — VMs must name a class (no classless VMs for DevOps users) and `governs` is removed; a VM edits its fields within its class's bounds; fields a class doesn't list are closed unless the class allows them (research.md, Finding 13)
+- **Amended**: 2026-12-03 — design-review decisions: network is `count` plus one `default` list in phase 1; `SetPolicy` is removed; a class change keeps a VM's CPU and memory when the new class has no default; same-class edits keep the 9.1 behavior; CPU requests and limits are in MHz; a class `configSpec` never holds a field that has a typed counterpart; VM admission reads the class; deferred items move to a follow-up spec (research.md, Finding 15)
 - **Status**: In Progress (Milestone 1 specified and scheduled; Milestone 2 designed, scheduled after Milestone 1)
 - **Epic**: vmop-4034 (design). Implementation epics: vmop-4038, vmop-4039, vmop-4201, vmop-4040, vmop-4041 (Milestone 1) and vmop-4312 (Milestone 2). The epic split and order are in [`plan.md`](plan.md).
 - **Design**: WIKI page 3119061398 — "One Pager: VM Service: Flex VM Classes"; WIKI page 3118085463 — "Design: VM Service: Flex VM Classes" (Kubernetes side, authoritative), with its child pages for the full schema, the vAPI, reserved capacity and the Supervisor models. Summaries and pointers are in [`research.md`](research.md); the API surface is in [`model.md`](model.md).
@@ -16,13 +17,13 @@
 
 `VirtualMachineClass` stays the object a VM names, and its fields become ranges instead of fixed values:
 
-1. Every configuration field a class can bound has a typed value shape: number (`min`, `max`, `default`), enum, boolean or list. A fixed size is `min == max == default`, so one class can offer one size or a range. CPU requests and limits stay in vCPUs, as in today's class. A list policy bounds how many items a VM list holds and which ones, and the first matching entry applies to an item; each device type has its own list, and NICs have one list with per-type policies.
+1. Every configuration field a class can bound has a typed value shape: number (`min`, `max`, `default`), enum, boolean or list. A fixed size is `min == max == default`, so one class can offer one size or a range. CPU requests and limits are in MHz on both the class and the VM, as in today's VM. A list policy bounds how many items a VM list holds and which ones, and the first matching entry applies to an item; each device type has its own list, and NICs have a `count` and one `default` list (typed per-field NIC policies are deferred to a follow-up spec).
 2. A VM names a class, as today. It inherits the class's defaults at admission and may set or change any field within the class's bounds. Only privileged accounts can create a VM without a class, as today (import, restore, failover).
 3. A field a class doesn't list is closed: a VM that names the class can't set it. `spec.unlistedFieldPolicy: Allow` opens every unlisted field, bounded by the hardware (or by a parent class in Milestone 2), for a class that exposes the hardware without listing each field.
-4. A class change rewrites what a class change resizes today (CPU count, memory, CPU and memory requests, limits and shares) and keeps the rest of the VM spec, which must fit the new class. A class edit never changes existing VMs; a VM that no longer fits reports it and keeps running.
+4. A class change writes the new class's `default` into the VM's CPU count and memory when it has one (otherwise the VM keeps its value), writes requests, limits and shares from the new class as in the 9.1 release, and keeps the rest of the VM spec, which must fit the new class. A class edit changes an existing VM only when the VM has the same-class resize annotation, as in the 9.1 release; a VM that no longer fits reports it and keeps running.
 5. Classes are zonal: `spec.zones` says where a class is available.
 6. `spec.externalID` holds the client's identity for the class, separate from the Kubernetes name.
-7. `configSpec` keeps only pass-through fields that have no typed field.
+7. `configSpec` keeps only pass-through fields that have no typed field: a setting is typed or raw, never both.
 8. Classes live in each Supervisor's `vmware-system-vmop` namespace and are copied into namespaces; they are written through the provider's class APIs, and vm-operator's webhooks validate every write.
 9. Reserved capacity follows the VM: a class offers reserved profiles as a bounded field, the VM carries the profile it uses and must match its shape, and the profiles themselves are read from `VirtualMachineReservedProfile` objects that the provider publishes.
 10. `VirtualMachineConfigPolicy` is removed.
@@ -37,7 +38,9 @@ Milestone 1 (provider classes) ships all of the above behind the `supports_vm_se
 - A VM **MUST** name a class; only privileged accounts can create a VM without one, as today.
 - A VM **MUST** get its unset fields from its class's defaults at admission, and **MAY** set or change any field within its class's bounds. A VM is checked against the one class it names; classes are never merged.
 - A field a class doesn't list **MUST** be closed to the VM unless the class sets `unlistedFieldPolicy: Allow`.
-- A class edit **MUST NOT** change existing VMs. A VM that no longer fits its class **MUST** report it and keep running.
+- A class edit **MUST NOT** change an existing VM unless the VM has the `vmoperator.vmware.com/same-vm-class-resize` annotation, as in the 9.1 release. A VM that no longer fits its class **MUST** report it and keep running.
+- Defaults, and the output of conversion, **MUST** keep 9.1 behavior: a converted class gives a VM the values it gets in the 9.1 release, and every default this spec introduces equals the default the same field has in vCenter. Verified by test (see "Defaults parity" and the Phase 0 spike, T049).
+- After conversion and on every v1alpha6 write, a class's `configSpec` **MUST NOT** contain a field that has a typed counterpart; a setting is typed or raw, never both. The remaining exceptions are enumerated in model.md, "Typed or raw, never both".
 - The VM spec **MUST** be the intended state and the VM status what the platform has applied; `VirtualMachineClassConfigurationSynced` reports the gap until vm-operator applies the spec. This matters more as `configSpec` settings move into typed VM fields.
 - Hardware compatibility **MUST** be reported per zone on the class, asynchronously; a class **MUST NOT** be rejected for hardware.
 - A namespace user **MUST NOT** be able to read more about hardware or other classes than they could obtain.
@@ -55,6 +58,7 @@ Milestone 1 (provider classes) ships all of the above behind the `supports_vm_se
 - Moving the vCenter UI to the v2 API (a later milestone).
 - Implementing the class and namespace APIs, publishing reserved profiles, or advertising the capability; these are the provider's (see "Provider contract").
 - Enforcing reserved slot counts; the platform owns slots.
+- Typed NIC policies beyond `count` and `default`, class status resolved limits, VM-against-class validation stories not yet built, and Milestone 2: deferred to a follow-up spec ("Deferred to a follow-up spec").
 
 ---
 
@@ -67,11 +71,11 @@ Personas are those in [`constitution.md`](../../memory/constitution.md). Everyth
 **Acceptance scenarios**:
 
 1. **Given** a class with `cpu: {min: 2, max: 16, default: 4}`, **when** a VM names it without setting CPU, **then** the VM spec gets 4 CPUs at admission.
-2. **Given** a class that sets `min` or `max` for a number field, **when** it is written without `default`, **then** it is rejected because `default` is required.
+2. **Given** a class that sets `min` or `max` for a number field, **when** it is written without `default`, **then** it is rejected because `default` is required. [NEEDS CLARIFICATION: whether `default` stays required for `cpu` and `memory` when `min` or `max` is set. Requiring it means a class can't say "the VM picks CPU between 2 and 16"; the alternative is no default with the VM required to set the value (US2.9).]
 3. **Given** a class that sets only `min` and `default`, **when** it is stored, **then** `max` stays unset and is bounded only by the hardware (or by a parent class in Milestone 2).
 4. **Given** a fixed size, **when** it is written, **then** it is expressed as `min == max == default`; the class mutating webhook does not fill missing bounds.
 5. **Given** an existing v1alpha5 class, **when** it is read as v1alpha6, **then** each scalar field is `{min: v, max: v, default: v}` and the class behaves exactly as before (US17).
-6. **Given** a class or a VM, **when** CPU requests or limits are written, **then** they are in cores (millicores allowed) on both, an unset limit means unlimited, and the provider converts cores to MHz with the cluster's minimum host frequency; there is no percentage form.
+6. **Given** a class or a VM, **when** CPU requests or limits are written, **then** they are in MHz on both, an unset limit means unlimited, and there is no percentage form and no conversion between class and VM; **given** `requests.cpu` above `cpu` × the zone's minimum host MHz, **then** the VM is rejected, naming the fields (model.md, "Size, requests and limits"). How a v1alpha5 class's CPU in cores becomes MHz is an open question (US17.5, T022).
 7. **Given** a VM whose effective requests exceed its limits, or whose memory request exceeds its memory size, **when** it is written, **then** it is rejected, naming the fields; **given** a class whose defaults break those rules or whose bounds can't be met (`requests.min` above `limits.max`), **then** the class is rejected.
 8. **Given** an existing class with `hardware.instanceStorage`, **when** it is read as v1alpha6, **then** instance storage is kept as a preset value and VMs that name the class get it as today.
 
@@ -87,6 +91,8 @@ Personas are those in [`constitution.md`](../../memory/constitution.md). Everyth
 6. **Given** a class with `unlistedFieldPolicy: Deny` that doesn't list `cpu` or `memory`, **when** it is written, **then** it is rejected: a VM must have CPU and memory and couldn't set them; **given** `{}` for them, **then** a VM of the class must set them. **Given** a class with `unlistedFieldPolicy: Allow` that doesn't list them, **then** it is accepted and a VM of the class must set them.
 7. **Given** a DevOps user, **when** they create a VM without `spec.className`, **then** it is rejected, as today; **given** a privileged account creating an imported, restored or failed-over VM without a class, **then** it is admitted as today, is not checked against a class, and reports `ClassCompliant=False`; like any VM that doesn't fit a class, it can't change hardware or resources until it is fixed (US6.2), here by setting a class that its whole spec fits.
 8. **Given** an admin who doesn't want a field set in a namespace, **when** they configure it, **then** they restrict the field in every class assigned to the namespace; there is no policy above the classes.
+9. **Given** a class with no CPU or memory `default` (`{}`, or an `Allow` class that doesn't list them), **when** a VM of the class omits `spec.cpu` or `spec.memory`, **then** it is rejected at create, naming the field.
+10. **Given** a class with `cpu: {}`, **when** a VM of the class sets any CPU count up to the zone's hardware maximum (`ConfigTarget` per-host limits, not the cluster totals), **then** it is admitted; a larger count is rejected, naming the field.
 
 ### US3 — DevOps user: a VM inherits its class's defaults and edits within its bounds (P1)
 
@@ -95,8 +101,8 @@ Personas are those in [`constitution.md`](../../memory/constitution.md). Everyth
 1. **Given** a VM created with `spec.className: large`, **when** it is admitted, **then** every default `large` sets is written into the VM spec for fields the VM leaves unset; fields the VM sets are kept and checked against `large`.
 2. **Given** that VM, **when** an update changes a field within `large`'s bounds, **then** it is admitted once the field's whole group (for example CPU, memory, requests, limits and the reserved profile together) fits `large`, with the same checks as at create (T036); vm-operator applies it as it applies a resize today, and `VirtualMachineClassConfigurationSynced` is `False` until it is applied. [NEEDS CLARIFICATION: the condition's reason for an edit that isn't a class change (T039).]
 3. **Given** that VM, **when** an update sets a value outside `large`'s bounds, **then** it is rejected, naming the field and the bounds.
-4. **Given** `large` is edited, **when** VMs of `large` reconcile, **then** their specs are unchanged; a VM that no longer fits reports `ClassCompliant=False` (US6).
-5. **Given** a VM of `large`, **when** the same-class resize annotation is added or its value changes, **then** the mutation webhook rewrites the fields a class change rewrites (US4.1) from `large`'s current values, once; a later edit of `large` doesn't reach the VM until the annotation changes again. In the 9.1 release, the annotation made the VM follow every later edit of the class.
+4. **Given** `large` is edited, **when** VMs of `large` reconcile, **then** their specs are unchanged unless a VM has the same-class resize annotation (scenario 5); a VM that no longer fits reports `ClassCompliant=False` (US6).
+5. **Given** a VM of `large` with the `vmoperator.vmware.com/same-vm-class-resize` annotation, **when** `large` is edited or the annotation is added or changed, **then** the VM gets the resize fields (US4.1) from `large`'s current values, and follows every later edit of `large` for as long as it has the annotation, as in the 9.1 release (`ResizeNeeded`, `pkg/util/vmopv1/resize.go`); the reconciler keeps reading the class to decide the resize (T401). The keep-if-no-default rule of US4.1 applies: an edit that removes `large`'s memory default keeps the VM's memory. [NEEDS CLARIFICATION: with the VM spec now storing `cpu` and `memory`, how an annotated VM's spec is updated when its class is edited: a controller writes the VM spec (a "controllers modify status only" deviation, plan.md "Complexity tracking"), or class-derived values are surfaced in status.]
 6. **Given** a class edit that changes a typed field that shapes a VM, **when** the class controller reconciles, **then** the class's `ClassInstance` hash changes. The hash covers the typed fields that shape a VM and excludes availability, bounds and hierarchy (`zones`, `unlistedFieldPolicy`, `parentClassRefs`) and metadata (`description`, `externalID`) (T122).
 7. **Given** the immutable VM classes capability is on, **when** a VM is resized within the same class, **then** it is done by setting `spec.class` to the new active instance; with the capability off, the same-class resize annotation (scenario 5) applies (T122).
 8. **Given** a DevOps user, **when** an update removes `spec.className`, **then** it is rejected, as today.
@@ -105,12 +111,13 @@ Personas are those in [`constitution.md`](../../memory/constitution.md). Everyth
 
 **Acceptance scenarios**:
 
-1. **Given** a VM of class `A`, **when** `spec.className` changes to `B` (allowed where resize is allowed today), **then** the mutation webhook writes `B`'s values for CPU count, memory, and CPU and memory requests, limits and shares; one that `B` doesn't set is cleared, so the VM gets the vSphere default (no reservation, unlimited, `Normal` shares), as in the 9.1 release (research.md, Finding 14).
-2. **Given** that change, **when** it is validated, **then** every other field of the VM spec is kept, `B`'s other defaults (for example a default vGPU) are not added, and the whole spec must fit `B`; a field that doesn't (for example a vGPU `B` doesn't allow) is rejected, naming it, and the user fixes it in the same update.
+1. **Given** a VM of class `A`, **when** `spec.className` changes to `B` (allowed where resize is allowed today), **then** the mutation webhook writes `B`'s `default` into `spec.cpu` and `spec.memory` when `B` has one; when `B` has no default for one of them (`{}` or unset), the VM keeps its current value, because both are required on a VM. A kept value must fit `B`'s bounds, otherwise the change is rejected, naming the field. Requests, limits and shares follow the 9.1 release: written from `B`, and reset to the vSphere default (no reservation, unlimited, `Normal` shares) when `B` doesn't set them (research.md, Finding 14). [NEEDS CLARIFICATION: the limit-only nuance from the defaults parity table; the 9.1 release leaves the reservation untouched when a class sets a limit but no request.]
+2. **Given** that change, **when** it is validated, **then** every other field of the VM spec is untouched, `B`'s other defaults (for example a default vGPU) are not added, and the whole VM spec is validated against `B`; an incompatible spec is rejected with an error naming the field (for example a vGPU `B` doesn't allow), and the user fixes it in the same update.
 3. **Given** the same update also changes a field `B`'s values would rewrite (for example CPU), **when** it is admitted, **then** the user's value is kept and must fit `B`.
 4. **Given** a powered-on VM, **when** its class changes, **then** the spec is written at once and vm-operator applies it at the next power-off, as a resize today; `VirtualMachineClassConfigurationSynced` is `False` with reason `ClassNameChanged` until then.
 5. **Given** `B` isn't available in the VM's zone, or is `HardwareCompatible=False` there, **when** the class changes, **then** it is rejected, naming the zone's reason.
 6. **Given** a VM with a reserved profile, **when** its class changes, **then** US10.9 and US10.10 apply.
+7. **Given** a VM with `cpu: 4` of class `A`, **when** its class changes to `B` with `cpu: {}`, **then** the VM keeps 4, checked against the hardware maximum; **given** `B` with `cpu: {default: 8}`, **then** the VM gets 8; **given** `B` with `cpu: {min: 8, max: 16, default: 8}`, **then** the VM gets 8.
 
 ### US5 — DevOps user: a VM without a zone is placed where its class fits (P1)
 
@@ -140,7 +147,7 @@ Personas are those in [`constitution.md`](../../memory/constitution.md). Everyth
 4. **Given** a namespace user, **when** they read the class status or a rejection message, **then** they see per-VM limits and what the class permits, never pool totals or devices the class doesn't allow.
 5. **Given** a DevOps user, **when** they read `ConfigTarget`, `VirtualMachineConfigOptions` or `VirtualMachineGuestOptions`, **then** the request is forbidden; only admins and vm-operator can read them.
 6. **Given** a resync with no cluster change, **when** the environment-browser controllers reconcile, **then** vCenter is not queried again; a cluster change triggers a new query.
-7. **Given** a class, **when** the class controller reconciles, **then** `status.zones[]` lists, for every field a VM of the class can set, the values a VM can get in that zone: what the environment browser reports, within the class (and the parent in Milestone 2), with the entry's display fields. With `unlistedFieldPolicy: Allow`, an unlisted field is limited by the environment browser alone; with `Deny`, it is not listed. A form renders its options from this status, or, for a new class with nothing above it, from the environment-browser objects an admin can read; it never combines restrictions itself. [NEEDS CLARIFICATION: status size and write rate at scale (T029).]
+7. **Deferred to a follow-up spec.** **Given** a class, **when** the class controller reconciles, **then** `status.zones[]` lists, for every field a VM of the class can set, the values a VM can get in that zone: what the environment browser reports, within the class (and the parent in Milestone 2), with the entry's display fields. With `unlistedFieldPolicy: Allow`, an unlisted field is limited by the environment browser alone; with `Deny`, it is not listed. A form renders its options from this status, or, for a new class with nothing above it, from the environment-browser objects an admin can read; it never combines restrictions itself. [NEEDS CLARIFICATION: status size and write rate at scale (T029).]
 
 ### US8 — Admin: a VM with a passthrough device has its memory fully reserved (P1)
 
@@ -179,6 +186,8 @@ Personas are those in [`constitution.md`](../../memory/constitution.md). Everyth
 11. **Given** an existing VM of a reserved class, **when** it is upgraded, **then** `spec.reservedProfileName` is filled from its class, and vm-operator sets the VM's reservation from the VM field, falling back to the class while the field is unset.
 12. **Given** a class with VMs holding an allocated profile, **when** it is edited through v1alpha6, **then** only changes that alter the profile's shape or make the class's default VM invalid for it are rejected. (The provider's older class API keeps today's block on update and delete while capacity is assigned; see "Provider contract".)
 13. **Given** a class with `reservedSlots`, **when** it is converted or copied into a namespace, **then** the value, including zero, is kept and never replaced with observed totals.
+14. **Given** a class whose `reservedProfileName` has `required: true`, **when** it is written, **then** it is rejected unless it has a non-empty `default` or exactly one non-empty `allowed` profile; otherwise a VM of the class could never select a profile.
+15. **Given** a class whose `reservedProfileName.allowed` has more than 64 items, or an item longer than 253 characters, **when** it is written, **then** it is rejected; the bounds keep the CEL cost bounded, and profile names are DNS subdomains (reserved profile policy, PR #2193).
 
 ### US11 — Platform engineer: `VirtualMachineConfigPolicy` is removed (P2)
 
@@ -209,9 +218,13 @@ A class lists one parent in `spec.parentClassRefs`; it can only narrow its paren
 4. **Given** a class `hardware.vGPUs.default` and a VM that omits `hardware.vGPUs`, **when** it is admitted, **then** the default items are filled in; **given** a VM that sets the list, including `[]`, **then** its list is validated as supplied and nothing is merged.
 5. **Given** a class whose `default` exceeds its `count`, **when** it is written, **then** it is rejected by CEL; **given** a `default` item that is denied, matched by no `allowed` entry, or exceeds its entry's `count`, **then** the class webhook rejects it; **given** a malformed glob, **then** it is rejected.
 6. **Given** `count` unset at the list or entry level, **when** VMs are validated, **then** the class sets no count limit and only the platform's limits apply.
-7. **Given** a class with `network.interfaces: {count: {min: 1, max: 4}, type: {allowed: [VMXNet3]}, vmxnet3: {ctxPerDev: {allowed: [PerQueue], default: PerQueue}}}`, **when** a VM omits `ctxPerDev` on a VMXNET3 NIC, **then** it gets `PerQueue`; **when** a VM has five NICs or an SR-IOV NIC, **then** it is rejected.
-8. **Given** a class with an ordered `network.interfaces.default`, **when** a VM omits `interfaces`, **then** it gets those NICs in that order.
+7. **Given** a class with `network.interfaces: {count: {min: 1, max: 4}}`, **when** a VM has five NICs, **then** it is rejected, naming `network.interfaces`; `count` is checked on the VM's resulting list, including the `eth0` default NIC. Typed per-field NIC policies (`type`, type keys such as `vmxnet3`, `pnicFeatures`) are deferred to a follow-up spec.
+8. **Given** a class with an ordered `network.interfaces.default`, **when** a VM omits `network.interfaces`, **then** it gets those NICs in that order, at create only; **given** a class without a `default`, **then** the VM gets today's default, one `eth0` on the namespace's default network (model.md, "Network interfaces").
 9. **Given** a device `allowed` entry that matches nothing a zone has, **when** the class controller reconciles, **then** that zone reports `DevicePolicyResolved=False`, and nothing is rejected.
+10. **Given** a VM that sets `network.interfaces`, **when** it is admitted, **then** its list replaces the class default entirely and nothing is merged; **given** `network.disabled: true` or the v1alpha1 no-default-nic annotation, **then** the class default is not applied, as `eth0` isn't.
+11. **Given** a class default NIC item with `network.name` and optionally `network.kind` and no `apiVersion`, **when** a VM gets it, **then** the mutation webhook fills in `apiVersion` and a missing `kind` from the namespace's network provider, as it does today; **given** a `kind` the namespace's provider doesn't support (VPC supports `Subnet` and `SubnetSet`), **then** VM admission rejects it.
+12. **Given** a class default NIC item that sets `externalRef` or a per-VM field (MAC address, static addresses, gateways, nameservers, search domains, DHCP or IPAM settings), **when** the class is written, **then** it is rejected.
+13. **Given** a class edit or a class change, **when** it is applied to a VM, **then** it never adds, removes or rewrites the VM's NICs.
 
 ### US15 — CSP admin: a class bounds the hardware version (P1)
 
@@ -239,8 +252,9 @@ A class lists one parent in `spec.parentClassRefs`; it can only narrow its paren
 
 1. **Given** an existing v1alpha5 class, **when** it is read as v1alpha6, **then** it has `unlistedFieldPolicy: Deny`; every value the class sets is fixed to that value, unless a v1alpha5 VM could already set the field; and every field a v1alpha5 VM could set while naming a class is listed as open, with the class's value as its default when it has one (model.md, "Conversion").
 2. **Given** a v1alpha5 client such as VKS, **when** it creates or updates a VM that names a converted class, setting the fields it sets today (for example network interfaces, `minHardwareVersion` or boot options), **then** the VM is admitted as in the 9.1 release.
-3. **Given** a converted class whose `configSpec` attaches a vGPU, **when** a VM of that class changes the vGPU profile or adds a device, **then** it is rejected, as the 9.1 release gives the VM no way to do it.
+3. **Given** a converted class whose `configSpec` attaches a vGPU, **when** it is read as v1alpha6, **then** the device list has only a `default`; `count` and `allowed` stay open because the class never restricted device count before. Once VM device lists ship (T108a), a VM of a converted class can change or add devices, which the 9.1 release never allowed; this is accepted (model.md, "Conversion").
 4. **Given** an existing VM, **when** it first reconciles after upgrade, **then** the schema upgrade fills its CPU count, memory, CPU and memory requests and limits, shares and device lists from vSphere, as the telco backfill does today; **given** its class changed and the resize hasn't been applied yet (the last-resized annotation differs from `spec.className`), **then** the resize fields are filled from the class instead, so the pending resize isn't lost.
+5. **Given** a v1alpha5 class whose `configSpec.cpuAllocation` or `memoryAllocation` sets a reservation or limit, **when** it is read as v1alpha6, **then** the values are in `resources.requests` and `resources.limits` (CPU in MHz, memory in bytes) and are cleared from `configSpec`, with today's precedence: `policies.resources` wins over `configSpec` for a resource it sets (T023). [NEEDS CLARIFICATION: converting `policies.resources` CPU, which is in cores, to MHz. Option (a): keep the cores value in a legacy field on converted classes, so the provider converts with the current minimum host frequency at each create and resize, as the 9.1 release does. Option (b): fix MHz at conversion using vm-operator's cached minimum host frequency (T022).]
 
 ---
 
@@ -282,16 +296,60 @@ vm-operator runs on a Supervisor whose provider supplies the pieces below. vm-op
 
 ---
 
+## Behavior changes
+
+- **VM admission reads the class.** With the capability on, VM create and spec updates read the named class at admission. Today the VM webhooks never read the class object (they resolve `spec.className` only to set annotations), and the reconciler reads it lazily. With the capability on, a missing class is rejected at admission, with a reason naming the class; today the VM is admitted and fails at reconcile.
+- **Capability off.** Unchanged: VMs behave as with v1alpha5 classes today (US12.1).
+- **Privileged accounts.** Imports, restores and failovers without a class are admitted as today (US2.7); a privileged VM that names a class that doesn't exist is rejected like any other.
+- **Cache misses.** The check reads from the informer cache only. [NEEDS CLARIFICATION: what happens on a cache miss for a class that exists but is not yet cached: one retry after a short wait, or a transient admission error that the client retries.]
+- **VMs whose class was deleted.** Updates that change only fields the class doesn't bound (metadata, power state, volumes) are admitted; updates to bounded fields are rejected until the VM names a class that exists and fits (US6.2, US6.3).
+- **Release notes and docs.** A release-note line and a doc task (T506) say that VM create and update now require the class to exist in the namespace.
+- [NEEDS CLARIFICATION: for the VKS team: does any VKS flow create VMs before their class exists in the namespace, and does rejecting at admission break its automation? (T904)]
+
+## Defaults parity
+
+Defaults and conversion output keep 9.1 behavior, verified by test (Goals; T049 spike; T101a).
+
+[NEEDS CLARIFICATION: parity table pending; it is filled from the defaults parity report (Field, 9.1, main, v1alpha6, Agree).]
+
+| Field | 9.1 | main | v1alpha6 | Agree |
+|---|---|---|---|---|
+| [pending] | [pending] | [pending] | [pending] | [pending] |
+
+### Hardware version
+
+[NEEDS CLARIFICATION: hardware version parity result pending.]
+
+## Divergences from 9.1
+
+Only deliberate, signed-off divergences are listed here; anything else is a bug against the Goals.
+
+| Divergence | 9.1 | This spec | Decision |
+|---|---|---|---|
+| VM admission reads the class | The VM webhooks never read the class; a missing class fails at reconcile | A missing class is rejected at admission (capability on) | "Behavior changes" above; release note; T506 |
+| A class change with no default for CPU or memory | The class always had a value | The VM keeps its value, checked against the new class's bounds | US4.1 |
+
+## Deferred to a follow-up spec
+
+The behavior in this spec is the contract; the following are built from a follow-up spec. Their task IDs stay in `tasks.md`, marked deferred.
+
+- Typed NIC policies beyond `count` and `default`: the `type` policy, type keys (`vmxnet3`), per-field NIC policies and `pnicFeatures` (T009h, T104, T202).
+- Class status resolved limits (US7.7, T029, T202, T202a).
+- VM-against-class validation stories still to be built (T200, T403, T404, T407, T407a; T036 field-group validation).
+- Milestone 2 (US13, T600-T607, `parentClassRefs`, `cpuFeatureMask` shape).
+
+---
+
 ## Edge cases
 
 - A client that drops `[]` turns "no zones" into "all zones"; for availability this fails open. Mitigated by pointer types, a three-state round-trip test and an E2E test.
 - A class edit between admission and placement can leave a VM in a zone where it no longer fits; it reports `ClassCompliant=False` like any VM that no longer fits.
-- An elevated field arriving in `configSpec` from an older writer is moved to the typed field; from a writer on the version where the field is typed, it is rejected.
+- An elevated field arriving in `configSpec` from an older writer is moved to the typed field and removed from `configSpec`; from a v1alpha6 writer, it is rejected (model.md, "Typed or raw, never both").
 - The platform checks a VM against its reserved profile only when it is placed and powered on, and rejects a mismatch with no fallback. The VM webhook enforces the profile's shape so the same failure surfaces at admission instead. [NEEDS CLARIFICATION: what happens to a powered-on VM's slot after a resize; tracked in the provider's spec.]
 - A VM moved to an unreserved class must lose its extraConfig profile ID; vm-operator writes or removes it from `spec.reservedProfileName`.
 - A VM whose class changed in the 9.1 release while powered on still has its resize pending at upgrade; the schema upgrade fills the resize fields from the class, not from vSphere (US17.4).
 - A converted v1alpha5 VM whose device came from its old class's `configSpec` has the device in its spec after the backfill; a class change to a class that doesn't allow it is rejected, naming the device (US4.2).
-- A VM that sets the same-class resize annotation through a v1alpha5 client expects the 9.1 behavior (following every class edit); it gets one rewrite per annotation change (US3.5). Release notes say so.
+- A VM that sets the same-class resize annotation through a v1alpha5 client gets the 9.1 behavior: it follows every later edit of its class for as long as it has the annotation (US3.5).
 - A class whose `unlistedFieldPolicy` changes from `Allow` to `Deny` leaves VMs that set unlisted fields non-compliant; they keep running (US6.1).
 
 ---
@@ -304,9 +362,11 @@ vm-operator runs on a Supervisor whose provider supplies the pieces below. vm-op
 - [NEEDS CLARIFICATION: Reserved capacity: RP3 profiles not tied to a class and how VCFA discovers them; RP8 read access to reservations for a later per-zone status.] Findings in WIKI page 3118085468.
 - [NEEDS CLARIFICATION: Number fields where a bound has no meaningful default (shares `value`, NIC `vnumaNodeID`): whether their `Range` makes `default` optional, against the number rule (T002). Decided when T104 and T120 are implemented (T021).]
 - Provider-side open items (platform behavior on a changed profile or a resize, profile naming across Supervisors, external readers of `reservedSlots`, the class API generator, namespace-copy sign-off, default classes, the vpxd config field drift check) are tracked in the provider's spec; vm-operator tasks that depend on them say so.
-- [NEEDS CLARIFICATION: CPU cores to MHz (research.md, Finding 12): which frequency the provider uses and when it resolves, so a frequency change doesn't reconfigure existing VMs. Decided when vmop-4481 is implemented (T022). It also decides whether a v1alpha5 class's `configSpec` CPU allocation in MHz can be elevated into `resources.requests/limits.cpu` (T023).]
+- [NEEDS CLARIFICATION: converting a v1alpha5 class's `policies.resources` CPU (cores) to MHz (research.md, Findings 12 and 15). (a) Keep the cores value in a legacy field on converted classes; the provider converts with the current minimum host frequency at each create and resize, as in the 9.1 release. (b) Fix MHz at conversion using vm-operator's cached minimum host frequency. Decided when T022 is implemented.]
 - [NEEDS CLARIFICATION: the name of `unlistedFieldPolicy` (T034).]
-- [NEEDS CLARIFICATION: whether a class edit must reach existing VMs without the same-class resize annotation, a requirement the 9.1 release doesn't have (T043).]
+- [NEEDS CLARIFICATION: class vGPU item `type`: optional, enum `Nvidia`, default `Nvidia`, to match the VM item. Recommended, because adding a field after v1alpha6 ships needs a version bump (T108a).]
+- [NEEDS CLARIFICATION: whether telco NIC fields (`type`, `vnumaNodeID`, `vmxnet3.*`, `advancedProperties`) may appear on a class default NIC item in phase 1 (model.md, "Network interfaces").]
+- [NEEDS CLARIFICATION: how an annotated VM's spec is updated when its class is edited (US3.5, T043).]
 - [NEEDS CLARIFICATION: the `VirtualMachineClassConfigurationSynced` reason for an edit within bounds (T039).]
 - [NEEDS CLARIFICATION: class status size and write rate at scale, and how to bound them (T029).]
 - [NEEDS CLARIFICATION: Milestone 2: a child whose parent is narrowed below it (T042).]
@@ -318,10 +378,11 @@ vm-operator runs on a Supervisor whose provider supplies the pieces below. vm-op
 - [ ] Every user story has Given/When/Then scenarios that can be tested independently.
 - [ ] Upgrade with no manual step, and no behavior change for v1alpha5 clients, is specified (US1.5, US9.4, US10.1, US10.11, US11, US17).
 - [ ] Defaults, edits within bounds and the unlisted-field rule are specified (US2, US3).
-- [ ] The class change and the same-class resize are specified, matching the 9.1 release (US3.5, US4).
+- [ ] The class change and the same-class resize are specified, matching the 9.1 release, including the keep-if-no-default rule (US3.5, US4).
 - [ ] Compliance without enforcement is specified (US6).
 - [ ] The zone rule for VMs without a zone is specified (US5).
 - [ ] Hardware compatibility is asynchronous and never rejects a class (US7).
 - [ ] Visibility limits are specified (US7.4, US7.5).
 - [ ] List policies (counts, first match, defaults only for an omitted list), hardware version and shares are specified (US14–US16).
 - [ ] Every open question is mirrored as a blocked task in `tasks.md`.
+- [ ] Defaults parity, divergences from 9.1 and the typed-or-raw rule are specified and tested (Goals, T049).

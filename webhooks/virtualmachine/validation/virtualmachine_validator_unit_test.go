@@ -12858,7 +12858,6 @@ func commonCreateAndUpdateValidations(
 						)
 					},
 					validate: func(response admission.Response) {
-						GinkgoHelper()
 						expectVolumeErrors(response, 5, 1, 3)
 						Expect(storageClassGets).To(HaveKeyWithValue(nonEncryptedStorageClass, 1))
 						Expect(storageClassGets).To(HaveKeyWithValue(encryptedStorageClass, 1))
@@ -12875,7 +12874,6 @@ func commonCreateAndUpdateValidations(
 						)
 					},
 					validate: func(response admission.Response) {
-						GinkgoHelper()
 						expectVolumeErrors(response, 4, 3)
 					},
 				},
@@ -12891,7 +12889,6 @@ func commonCreateAndUpdateValidations(
 						)
 					},
 					validate: func(admission.Response) {
-						GinkgoHelper()
 						Expect(storageClassGets).To(HaveKeyWithValue(nonEncryptedStorageClass, 1))
 					},
 					expectAllowed: true,
@@ -12908,7 +12905,6 @@ func commonCreateAndUpdateValidations(
 						)
 					},
 					validate: func(response admission.Response) {
-						GinkgoHelper()
 						expectVolumeErrors(response, 4, 2)
 						Expect(storageClassGets).To(HaveKeyWithValue("missing-storage-class", 1))
 					},
@@ -12925,7 +12921,6 @@ func commonCreateAndUpdateValidations(
 						)
 					},
 					validate: func(response admission.Response) {
-						GinkgoHelper()
 						expectVolumeErrors(response, 4, 2)
 						Expect(storageClassGets).To(HaveKeyWithValue(failingStorageClass, 3))
 					},

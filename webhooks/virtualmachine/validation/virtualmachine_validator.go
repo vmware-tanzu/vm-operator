@@ -1778,8 +1778,8 @@ func (h *hardwareChange) Changed() bool {
 // still observes and logs its own error.
 type storageClassEncryption map[string]bool
 
-// IsEncrypted returns true if the named StorageClass is encrypted.
-func (s storageClassEncryption) IsEncrypted(
+// isEncrypted returns true if the named StorageClass is encrypted.
+func (s storageClassEncryption) isEncrypted(
 	ctx context.Context,
 	k8sClient ctrlclient.Client,
 	name string) (bool, error) {
@@ -2185,7 +2185,7 @@ func (v validator) validateSharedVolumesOrControllers(
 		pvcStorageClassName := obj.Spec.StorageClassName
 		if pvcStorageClassName != nil && needPVCEncrypted {
 			var err error
-			pvcEncrypted, err = scEncryption.IsEncrypted(
+			pvcEncrypted, err = scEncryption.isEncrypted(
 				ctx,
 				v.client,
 				*pvcStorageClassName)

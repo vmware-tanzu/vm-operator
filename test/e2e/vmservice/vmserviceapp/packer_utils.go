@@ -148,6 +148,11 @@ func attachContentLibraryToNamespace(
 // tunnel that setup-testbed-env.sh opens, so a local port is forwarded over
 // that tunnel's ControlMaster to the gateway's SSH port and Packer is pointed
 // at it. Outside an isolated testbed, the gateway is used directly.
+//
+// The forward is also recorded in the tunnel's forwards file so the tunnel
+// supervisor re-adds it after a jumphost reconnect, matching the helper in
+// hack/e2e/isolated.sh. The entry is left in place on cancel, as the shell
+// helper does; the file goes away when the tunnel is stopped.
 func BastionEndpoint(gatewayIP string) (string, int, func(), error) {
 	noop := func() {}
 
@@ -177,6 +182,11 @@ func BastionEndpoint(gatewayIP string) (string, int, func(), error) {
 		out, err := exec.CommandContext(fctx, "ssh", "-S", ctl, "-O", "forward", "-L", spec, target).CombinedOutput()
 		fcancel()
 		if err == nil {
+			// Record the forward so the tunnel supervisor re-adds it after a reconnect.
+			// Non-fatal: the forward works now; only the reconnect restore is lost.
+			if err := recordForward(filepath.Join(stateDir, "forwards"), spec); err != nil {
+				e2eframework.Logf("WARNING: failed to record forward %s for tunnel reconnects: %v", spec, err)
+			}
 			e2eframework.Logf("Forwarding 127.0.0.1:%d to the gateway VM %s:22 over the isolated tunnel", port, gatewayIP)
 			cancel := func() {
 				cctx, ccancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -190,6 +200,20 @@ func BastionEndpoint(gatewayIP string) (string, int, func(), error) {
 	}
 
 	return "", 0, noop, fmt.Errorf("failed to forward a local port to the gateway VM over the isolated tunnel: %s", strings.TrimSpace(string(lastOut)))
+}
+
+// recordForward appends a forward spec, e.g. "127.0.0.1:20123:10.0.0.5:22",
+// to the isolated tunnel's forwards file so the supervisor in
+// hack/e2e/isolated.sh re-adds the forward when it relaunches the master.
+func recordForward(forwardsFile, spec string) error {
+	f, err := os.OpenFile(forwardsFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+
+	_, err = fmt.Fprintln(f, spec)
+	return err
 }
 
 // VerifyTCPForwarding checks the TCP forwarding config on the given gateway VM.

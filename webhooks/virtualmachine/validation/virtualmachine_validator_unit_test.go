@@ -12459,8 +12459,10 @@ func commonCreateAndUpdateValidations(
 			return vols
 		}
 
-		// expectVolumeErrors asserts that the response mentions the
-		// MultiWriter encryption error for exactly the volumes at wantIdx.
+		// expectVolumeErrors asserts that the response denies exactly
+		// the volumes at wantIdx with the MultiWriter encryption error.
+		// Each assertion pins the complete error string, so a different
+		// rule failing on the same path cannot satisfy it.
 		expectVolumeErrors := func(
 			response admission.Response, total int, wantIdx ...int) {
 
@@ -12468,11 +12470,14 @@ func commonCreateAndUpdateValidations(
 
 			reasons := string(response.Result.Reason)
 			for i := range total {
-				path := fmt.Sprintf("spec.volumes[%d].sharingMode", i)
+				expectedErr := fmt.Sprintf(
+					"spec.volumes[%d].sharingMode: Invalid value: \"MultiWriter\": "+
+						"MultiWriter disk sharing is not supported for encrypted volumes",
+					i)
 				if slices.Contains(wantIdx, i) {
-					Expect(reasons).To(ContainSubstring(path))
+					Expect(reasons).To(ContainSubstring(expectedErr))
 				} else {
-					Expect(reasons).ToNot(ContainSubstring(path))
+					Expect(reasons).ToNot(ContainSubstring(expectedErr))
 				}
 			}
 		}

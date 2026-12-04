@@ -71,7 +71,7 @@ Personas are those in [`constitution.md`](../../memory/constitution.md). Everyth
 **Acceptance scenarios**:
 
 1. **Given** a class with `cpu: {min: 2, max: 16, default: 4}`, **when** a VM names it without setting CPU, **then** the VM spec gets 4 CPUs at admission.
-2. **Given** a class that sets `min` or `max` for a number field, **when** it is written without `default`, **then** it is rejected because `default` is required. [NEEDS CLARIFICATION: whether `default` stays required for `cpu` and `memory` when `min` or `max` is set. Requiring it means a class can't say "the VM picks CPU between 2 and 16"; the alternative is no default with the VM required to set the value (US2.9).]
+2. **Given** a class that sets `min` or `max` for a number field, **when** it is written without `default`, **then** it is rejected because `default` is required. This applies to `cpu` and `memory` too (decided): a class can't say "the VM picks CPU between 2 and 16"; a class with no bounds and no default (`{}`) is how a class makes the VM choose the value (US2.9).
 3. **Given** a class that sets only `min` and `default`, **when** it is stored, **then** `max` stays unset and is bounded only by the hardware (or by a parent class in Milestone 2).
 4. **Given** a fixed size, **when** it is written, **then** it is expressed as `min == max == default`; the class mutating webhook does not fill missing bounds.
 5. **Given** an existing v1alpha5 class, **when** it is read as v1alpha6, **then** each scalar field is `{min: v, max: v, default: v}` and the class behaves exactly as before (US17).

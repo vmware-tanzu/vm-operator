@@ -442,8 +442,8 @@ var _ = Describe("Reconcile", Label(testlabels.V1Alpha5), func() {
 									CompleteTime: ptr.To(time.Now()),
 								}})
 							})
-							It("waits for updated backings before reporting synced", func() {
-								Expect(err).ToNot(HaveOccurred())
+							It("does not report synced and promotes the remaining chain again", func() {
+								Expect(err).To(MatchError(diskpromo.ErrPromoteDisks))
 								Expect(conditions.IsFalse(vm, vmopv1.VirtualMachineDiskPromotionSynced)).To(BeTrue())
 							})
 						})
@@ -538,42 +538,27 @@ var _ = Describe("Reconcile", Label(testlabels.V1Alpha5), func() {
 					})
 
 					When("the promote disks task succeeded", func() {
-						var completeTime time.Time
-
 						BeforeEach(func() {
-							// Nested BeforeEach blocks may adjust completeTime
-							// before the outer JustBeforeEach reconciles.
-							completeTime = time.Now()
 							ctx = pkgctx.WithVMRecentTasks(ctx, []vimtypes.TaskInfo{
 								{
 									State:         vimtypes.TaskInfoStateSuccess,
 									DescriptionId: diskpromo.PromoteDisksTaskKey,
-									CompleteTime:  &completeTime,
+									CompleteTime:  ptr.To(time.Now()),
 								},
 							})
 						})
 
 						When("the disk backings still show child disks", func() {
-							It("should not mark disk promotion synced as true", func() {
-								Expect(err).ToNot(HaveOccurred())
+							// The backings may predate the task, or a disk may have
+							// been added after it ran. Either way, promoting again
+							// is safe because a promotion with no work succeeds.
+							It("should not mark disk promotion synced and should promote the remaining disks", func() {
+								Expect(err).To(MatchError(diskpromo.ErrPromoteDisks))
 								c := conditions.Get(vm, vmopv1.VirtualMachineDiskPromotionSynced)
 								Expect(c).ToNot(BeNil())
 								Expect(c.Status).To(Equal(metav1.ConditionFalse))
 								Expect(c.Reason).To(Equal(diskpromo.ReasonRunning))
-								Expect(c.Message).To(Equal("Promotion completed, pending updated disk backings"))
-							})
-
-							When("the task completed a while ago", func() {
-								BeforeEach(func() {
-									completeTime = time.Now().Add(-time.Minute)
-								})
-								It("should promote the remaining disks", func() {
-									Expect(err).To(MatchError(diskpromo.ErrPromoteDisks))
-									c := conditions.Get(vm, vmopv1.VirtualMachineDiskPromotionSynced)
-									Expect(c).ToNot(BeNil())
-									Expect(c.Reason).To(Equal(diskpromo.ReasonRunning))
-									Expect(c.Message).To(Equal("Promotion is running"))
-								})
+								Expect(c.Message).To(Equal("Promotion is running"))
 							})
 
 							When("promotion is then disabled", func() {
@@ -588,8 +573,6 @@ var _ = Describe("Reconcile", Label(testlabels.V1Alpha5), func() {
 
 							DescribeTable("an errored promote disks task is also present",
 								func(errAge time.Duration, errFirst bool, superseded bool) {
-									// The success completed a minute ago, so it does
-									// not hold the condition for stale backings.
 									completeTime := time.Now().Add(-time.Minute)
 									errTime := completeTime.Add(-errAge)
 									tasks := []vimtypes.TaskInfo{

@@ -6,7 +6,7 @@
 
 ## Approach
 
-Retain the backing-state check after promotion task success, but only for a short window (30 seconds) after the task completed. After that, fall through so remaining child disks are promoted again, or the condition is removed when promotion is disabled. This keeps a stale task from blocking promotion until it ages out of the recent task list.
+Retain the backing-state check after promotion task success. If child disks remain, fall through so they are promoted again, or the condition is removed when promotion is disabled. A promotion with no work completes successfully, so resubmitting after stale backings costs at most one no-op task. This keeps a stale task from blocking promotion until it ages out of the recent task list, without comparing the operator's clock to vCenter task times.
 
 In the unmanaged volume registration reconciler, decide whether promotion is pending with the disk promotion reconciler's own child-disk selection (`diskpromo.GetChildDisks`), so both reconcilers agree on which disks will be promoted. Exclude snapshot deltas from registration but compute their pending state separately: existing claims must be bound; unclaimed disks block unless promotion is disabled. The pending condition message names the disk and states that deleting the VM's snapshots allows registration. Inspect PVC state directly, not a prior VM condition. Continue checking outstanding CnsRegisterVolumes before reporting registration complete.
 

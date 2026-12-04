@@ -7,7 +7,6 @@ package diskpromo
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/vmware/govmomi/fault"
 	"github.com/vmware/govmomi/object"
@@ -37,10 +36,6 @@ const (
 	ReasonRunning            = "DiskPromotionRunning"
 
 	PromoteDisksTaskKey = "VirtualMachine.promoteDisks"
-
-	// staleBackingsWindow is how long after a successful promotion task the
-	// VM's disk backings may still predate the promotion.
-	staleBackingsWindow = 30 * time.Second
 )
 
 // New returns a new Reconciler for a VM's disk promotion state.
@@ -137,13 +132,15 @@ func (r reconciler) Reconcile(
 				continue
 
 			case vimtypes.TaskInfoStateSuccess:
-				if handleSucceededPromotion(vm, moVM, t) {
+				if handleSucceededPromotion(vm, moVM) {
 					return nil
 				}
-				// The task completed a while ago and child disks remain, e.g.
-				// a disk was added after the task ran. Keep checking the other
-				// tasks, then fall through so the remaining disks are promoted
-				// or, if promotion is disabled, the condition is removed.
+				// Child disks remain, either because moVM predates the
+				// promotion or because a disk was added after the task ran.
+				// Keep checking the other tasks, then fall through so the
+				// remaining disks are promoted or, if promotion is disabled,
+				// the condition is removed. Promoting disks that were already
+				// promoted completes without doing any work.
 				continue
 			default:
 				// Other task states require no handling here.
@@ -312,8 +309,7 @@ func (r reconciler) Reconcile(
 // task, or false if child disks remain that the task does not account for.
 func handleSucceededPromotion(
 	vm *vmopv1.VirtualMachine,
-	moVM mo.VirtualMachine,
-	t vimtypes.TaskInfo) bool {
+	moVM mo.VirtualMachine) bool {
 
 	// Only report the promotion as synced once the backings show no remaining
 	// child disks. Otherwise downstream consumers (e.g. unmanaged disk
@@ -325,24 +321,6 @@ func handleSucceededPromotion(
 			vmopv1.VirtualMachineDiskPromotionSynced)
 		return true
 	}
-
-	// The VM's properties and its recent tasks are fetched with separate
-	// calls, so a task that only just completed may report success while the
-	// disk backings in moVM still predate the promotion. Wait for the updated
-	// backings, unless promotion is no longer requested.
-	if vm.Spec.PromoteDisksMode != vmopv1.VirtualMachinePromoteDisksModeDisabled &&
-		t.CompleteTime != nil &&
-		time.Since(*t.CompleteTime) < staleBackingsWindow {
-
-		pkgcond.MarkFalse(
-			vm,
-			vmopv1.VirtualMachineDiskPromotionSynced,
-			ReasonRunning,
-			"%s",
-			"Promotion completed, pending updated disk backings")
-		return true
-	}
-
 	return false
 }
 

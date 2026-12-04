@@ -163,15 +163,6 @@ func (r reconciler) Reconcile(
 	// Filter any linked clones / FCDs from registration.
 	info.Disks = pkgvol.FilterOutFCDs(info.Disks...)
 
-	// Linked clones are not registered, but if they are going to be promoted
-	// then they will need to be registered once promotion completes. Until
-	// then the condition must not report True, otherwise operations gated on
-	// it (e.g. snapshot creation) may run before the promoted disks are
-	// registered.
-	// The same disks the disk promotion reconciler promotes are used here, so
-	// the condition cannot wait on a disk that will never be promoted.
-	pendingPromotion := hasDisksPendingPromotion(vm, moVM)
-
 	info.Disks = pkgvol.FilterOutLinkedClones(info.Disks...)
 	info.Disks = pkgvol.FilterOutEmptyUUIDOrFilename(info.Disks...)
 
@@ -298,8 +289,15 @@ func (r reconciler) Reconcile(
 	// Clean up the VM status.
 	cleanupVolumeStatus(vm)
 
+	// Linked clones are not registered, but if they are going to be promoted
+	// then they will need to be registered once promotion completes. Until
+	// then the condition must not report True, otherwise operations gated on
+	// it (e.g. snapshot creation) may run before the promoted disks are
+	// registered. The same disks the disk promotion reconciler promotes are
+	// used here, so the condition cannot wait on a disk that will never be
+	// promoted.
 	switch {
-	case pendingPromotion:
+	case hasDisksPendingPromotion(vm, moVM):
 		pkgcond.MarkFalse(
 			vm,
 			Condition,

@@ -140,7 +140,7 @@ func VMSnapshotSpec(ctx context.Context, inputGetter func() VMSnapshotSpecInput)
 		}, dumps...)
 	})
 
-	DescribeTable("snapshot disk registration lifecycle", Label("experimental"), func(mode vmopv1.VirtualMachinePromoteDisksMode) {
+	DescribeTable("snapshot disk registration lifecycle", func(mode vmopv1.VirtualMachinePromoteDisksMode) {
 		skipper.SkipUnlessSupervisorCapabilityEnabled(vmSvcE2EConfig.SupervisorCapabilities, consts.AllDisksArePVCapabilityName)
 		imageName := vmoperator.WaitForVirtualMachineImageName(ctx, &vmSvcE2EConfig.Config,
 			svClusterClient, vmSvcNamespace, vmservice.GetDefaultImageDisplayName(vmSvcClusterResources))

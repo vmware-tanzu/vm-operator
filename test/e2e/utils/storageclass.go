@@ -61,6 +61,20 @@ func EnsureE2EEncryptionStorageInNamespace(
 	e2eframework.Logf("Encryption storage policy ID: %s",
 		encryptionStoragePolicyID)
 
+	return EnsureStoragePolicyInNamespace(ctx, wcpClient, svClusterClient, cfg,
+		namespace, encryptionStoragePolicyID, E2EEncryptionStorageClassName)
+}
+
+// EnsureStoragePolicyInNamespace associates the storage policy with the given
+// WCP namespace if needed, and waits until the policy's StorageClass is visible
+// in that namespace.
+func EnsureStoragePolicyInNamespace(
+	ctx context.Context,
+	wcpClient wcp.WorkloadManagementAPI,
+	svClusterClient ctrlclient.Client,
+	cfg config.E2EConfig,
+	namespace, storagePolicyID, storageClassName string,
+) error {
 	details, err := wcpClient.GetNamespace(namespace)
 	if err != nil {
 		return fmt.Errorf("get namespace %q: %w", namespace, err)
@@ -68,14 +82,14 @@ func EnsureE2EEncryptionStorageInNamespace(
 
 	policyExists := slices.ContainsFunc(details.VMStorageSpec,
 		func(spec wcp.StorageSpec) bool {
-			return spec.Policy == encryptionStoragePolicyID
+			return spec.Policy == storagePolicyID
 		},
 	)
 
 	if !policyExists {
 
 		details.VMStorageSpec = append(details.VMStorageSpec,
-			wcp.StorageSpec{Policy: encryptionStoragePolicyID})
+			wcp.StorageSpec{Policy: storagePolicyID})
 
 		if err := wcpClient.SetNamespaceStorageSpecs(namespace,
 			details.VMStorageSpec); err != nil {
@@ -85,11 +99,11 @@ func EnsureE2EEncryptionStorageInNamespace(
 		}
 
 		wcp.WaitForNamespaceReady(wcpClient, namespace)
-		e2eframework.Logf("Encryption storage policy added to namespace %s",
+		e2eframework.Logf("Storage policy added to namespace %s",
 			namespace)
 	} else {
 		e2eframework.Logf(
-			"Encryption storage policy already exists in namespace %s", namespace)
+			"Storage policy already exists in namespace %s", namespace)
 	}
 
 	podVMOnStretchedSupervisorEnabled := IsFssEnabled(ctx, svClusterClient,
@@ -99,8 +113,35 @@ func EnsureE2EEncryptionStorageInNamespace(
 		cfg.GetVariable("EnvFSSPodVMOnStretchedSupervisor"))
 
 	EnsureStorageClassInNamespace(ctx, svClusterClient, namespace,
-		E2EEncryptionStorageClassName, podVMOnStretchedSupervisorEnabled, cfg)
+		storageClassName, podVMOnStretchedSupervisorEnabled, cfg)
 
+	return nil
+}
+
+// RemoveStoragePolicyFromNamespace disassociates the storage policy from the
+// given WCP namespace if it is associated.
+func RemoveStoragePolicyFromNamespace(
+	wcpClient wcp.WorkloadManagementAPI,
+	namespace, storagePolicyID string,
+) error {
+	details, err := wcpClient.GetNamespace(namespace)
+	if err != nil {
+		return fmt.Errorf("get namespace %q: %w", namespace, err)
+	}
+
+	specs := slices.DeleteFunc(slices.Clone(details.VMStorageSpec),
+		func(spec wcp.StorageSpec) bool {
+			return spec.Policy == storagePolicyID
+		})
+	if len(specs) == len(details.VMStorageSpec) {
+		return nil
+	}
+
+	if err := wcpClient.SetNamespaceStorageSpecs(namespace, specs); err != nil {
+		return fmt.Errorf("set storage specs for namespace %q: %w", namespace, err)
+	}
+
+	wcp.WaitForNamespaceReady(wcpClient, namespace)
 	return nil
 }
 

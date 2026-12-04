@@ -1076,6 +1076,142 @@ var _ = Describe("CreateConfigSpecForPlacement", func() {
 		})
 	})
 
+	Context("VirtualDisk has a backing file", func() {
+		var (
+			diskSpec *vimtypes.VirtualDeviceConfigSpec
+			dsRef    vimtypes.ManagedObjectReference
+		)
+
+		BeforeEach(func() {
+			dsRef = vimtypes.ManagedObjectReference{
+				Type: "Datastore", Value: "datastore-42"}
+
+			diskSpec = &vimtypes.VirtualDeviceConfigSpec{
+				Operation: vimtypes.VirtualDeviceConfigSpecOperationAdd,
+				Device: &vimtypes.VirtualDisk{
+					CapacityInBytes: 42,
+					VirtualDevice: vimtypes.VirtualDevice{
+						Key: 100,
+						Backing: &vimtypes.VirtualDiskFlatVer2BackingInfo{
+							VirtualDeviceFileBackingInfo: vimtypes.VirtualDeviceFileBackingInfo{
+								FileName:  "[src-ds] src-vm/src-vm.vmdk",
+								Datastore: &dsRef,
+							},
+							Parent: &vimtypes.VirtualDiskFlatVer2BackingInfo{
+								VirtualDeviceFileBackingInfo: vimtypes.VirtualDeviceFileBackingInfo{
+									FileName: "[src-ds] src-vm/parent.vmdk",
+								},
+							},
+						},
+					},
+				},
+			}
+			baseConfigSpec.DeviceChange = []vimtypes.BaseVirtualDeviceConfigSpec{diskSpec}
+		})
+
+		It("clears the file, datastore, and parent from the placement disk without modifying the original", func() {
+			var placementSpec *vimtypes.VirtualDeviceConfigSpec
+			for _, dc := range configSpec.DeviceChange {
+				if s := dc.GetVirtualDeviceConfigSpec(); s != nil {
+					if _, ok := s.Device.(*vimtypes.VirtualDisk); ok {
+						placementSpec = s
+					}
+				}
+			}
+			Expect(placementSpec).ToNot(BeNil())
+			Expect(placementSpec.FileOperation).To(Equal(vimtypes.VirtualDeviceConfigSpecFileOperationCreate))
+
+			disk := placementSpec.Device.(*vimtypes.VirtualDisk)
+			Expect(disk.CapacityInBytes).To(BeEquivalentTo(42))
+			Expect(disk.Key).To(BeEquivalentTo(100))
+
+			b := disk.Backing.(*vimtypes.VirtualDiskFlatVer2BackingInfo)
+			Expect(b.FileName).To(BeEmpty())
+			Expect(b.Datastore).To(BeNil())
+			Expect(b.Parent).To(BeNil())
+
+			// The input must be untouched since fast deploy uses its file
+			// name to find the cached disk.
+			Expect(diskSpec.FileOperation).To(BeEmpty())
+			ob := diskSpec.Device.(*vimtypes.VirtualDisk).Backing.(*vimtypes.VirtualDiskFlatVer2BackingInfo)
+			Expect(ob.FileName).To(Equal("[src-ds] src-vm/src-vm.vmdk"))
+			Expect(ob.Datastore).To(Equal(&dsRef))
+			Expect(ob.Parent).ToNot(BeNil())
+		})
+
+		When("the disk is a raw disk mapping", func() {
+			BeforeEach(func() {
+				diskSpec.Device.(*vimtypes.VirtualDisk).Backing = &vimtypes.VirtualDiskRawDiskMappingVer1BackingInfo{
+					VirtualDeviceFileBackingInfo: vimtypes.VirtualDeviceFileBackingInfo{
+						FileName:  "[src-ds] src-vm/src-vm-rdm.vmdk",
+						Datastore: &dsRef,
+					},
+					LunUuid: "lun-1",
+				}
+			})
+
+			It("clears the file name and datastore from the placement disk without modifying the original", func() {
+				placementSpec := configSpec.DeviceChange[0].GetVirtualDeviceConfigSpec()
+				Expect(placementSpec.FileOperation).To(Equal(vimtypes.VirtualDeviceConfigSpecFileOperationCreate))
+
+				b := placementSpec.Device.(*vimtypes.VirtualDisk).Backing.(*vimtypes.VirtualDiskRawDiskMappingVer1BackingInfo)
+				Expect(b.FileName).To(BeEmpty())
+				Expect(b.Datastore).To(BeNil())
+				Expect(b.LunUuid).To(Equal("lun-1"))
+
+				ob := diskSpec.Device.(*vimtypes.VirtualDisk).Backing.(*vimtypes.VirtualDiskRawDiskMappingVer1BackingInfo)
+				Expect(ob.FileName).To(Equal("[src-ds] src-vm/src-vm-rdm.vmdk"))
+				Expect(ob.Datastore).To(Equal(&dsRef))
+			})
+		})
+
+		When("the disk is a raw disk with a descriptor file", func() {
+			BeforeEach(func() {
+				diskSpec.Device.(*vimtypes.VirtualDisk).Backing = &vimtypes.VirtualDiskRawDiskVer2BackingInfo{
+					DescriptorFileName: "[src-ds] src-vm/src-vm-raw.vmdk",
+				}
+			})
+
+			It("leaves the disk spec as is", func() {
+				Expect(configSpec.DeviceChange[0]).To(BeIdenticalTo(baseConfigSpec.DeviceChange[0]))
+			})
+		})
+
+		When("the disk is an FCD", func() {
+			BeforeEach(func() {
+				diskSpec.Device.(*vimtypes.VirtualDisk).VDiskId = &vimtypes.ID{Id: "fcd-1"}
+			})
+
+			It("clears the file name as before", func() {
+				disk := configSpec.DeviceChange[0].GetVirtualDeviceConfigSpec().Device.(*vimtypes.VirtualDisk)
+				Expect(disk.Backing.(*vimtypes.VirtualDiskFlatVer2BackingInfo).FileName).To(BeEmpty())
+			})
+		})
+	})
+
+	Context("VirtualDisk has no backing file", func() {
+		BeforeEach(func() {
+			baseConfigSpec.DeviceChange = []vimtypes.BaseVirtualDeviceConfigSpec{
+				&vimtypes.VirtualDeviceConfigSpec{
+					Operation: vimtypes.VirtualDeviceConfigSpecOperationAdd,
+					Device: &vimtypes.VirtualDisk{
+						CapacityInBytes: 42,
+						VirtualDevice: vimtypes.VirtualDevice{
+							Backing: &vimtypes.VirtualDiskFlatVer2BackingInfo{
+								ThinProvisioned: ptr.To(true),
+							},
+						},
+					},
+				},
+			}
+		})
+
+		It("leaves the disk spec as is", func() {
+			Expect(configSpec.DeviceChange[0]).To(BeIdenticalTo(baseConfigSpec.DeviceChange[0]))
+			Expect(configSpec.DeviceChange[0].GetVirtualDeviceConfigSpec().FileOperation).To(BeEmpty())
+		})
+	})
+
 	Context("vAppConfig Cleanup", func() {
 		Context("ConfigSpec has VAppConfig", func() {
 			BeforeEach(func() {

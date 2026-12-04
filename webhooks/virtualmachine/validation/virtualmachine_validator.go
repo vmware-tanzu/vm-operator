@@ -1733,6 +1733,30 @@ func (h *hardwareChange) Changed() bool {
 	return h.changed
 }
 
+// storageClassEncryption memoizes whether a StorageClass is encrypted for the
+// duration of one admission request. Many volumes typically share a handful of
+// StorageClasses, and each uncached check costs a StorageClass and a
+// StoragePolicy read. Failed lookups are not memoized so that every volume
+// still observes and logs its own error.
+type storageClassEncryption map[string]bool
+
+// isEncrypted returns true if the named StorageClass is encrypted.
+func (s storageClassEncryption) isEncrypted(
+	ctx context.Context,
+	k8sClient ctrlclient.Client,
+	name string) (bool, error) {
+
+	if encrypted, ok := s[name]; ok {
+		return encrypted, nil
+	}
+	encrypted, _, err := kubeutil.IsEncryptedStorageClass(ctx, k8sClient, name)
+	if err != nil {
+		return false, err
+	}
+	s[name] = encrypted
+	return encrypted, nil
+}
+
 func (v validator) validateVolumes(
 	ctx *pkgctx.WebhookRequestContext,
 	vm, oldVM *vmopv1.VirtualMachine) field.ErrorList {
@@ -1759,6 +1783,7 @@ func (v validator) validateVolumes(
 		oldVolumesMap     = map[string]*vmopv1.VirtualMachineVolume{}
 		newVolumesMap     = map[string]*vmopv1.VirtualMachineVolume{}
 		hwChange          = hardwareChange{oldVM: oldVM, vm: vm}
+		scEncryption      = storageClassEncryption{}
 	)
 
 	for i := range vm.Spec.Volumes {
@@ -1778,12 +1803,11 @@ func (v validator) validateVolumes(
 
 		// Prevent non-removable volumes from being removed.
 		for i, oldVol := range oldVM.Spec.Volumes {
-			volPath := volumesPath.Index(i)
 			if volName := oldVol.Name; volName != "" {
 				if _, ok := newVolumesMap[volName]; !ok {
 					if oldVol.Removable != nil && !*oldVol.Removable {
-						allErrs = append(allErrs,
-							field.Forbidden(volPath, forbiddenRemovableVolume))
+						allErrs = append(allErrs, field.Forbidden(
+							volumesPath.Index(i), forbiddenRemovableVolume))
 					}
 				}
 			}
@@ -1833,8 +1857,9 @@ func (v validator) validateVolumes(
 				oldVM,
 				vm,
 				oldVolumesMap[vol.Name],
-				vol,
+				&vm.Spec.Volumes[i],
 				&hwChange,
+				scEncryption,
 				volPath)...)
 
 	}
@@ -1846,9 +1871,9 @@ func (v validator) validateVolumes(
 }
 
 func (v validator) validateControllerFields(
-	vol vmopv1.VirtualMachineVolume,
+	vol *vmopv1.VirtualMachineVolume,
 	oldVM *vmopv1.VirtualMachine,
-	volPath field.Path,
+	volPath *field.Path,
 ) field.ErrorList {
 	var allErrs field.ErrorList
 
@@ -1885,8 +1910,8 @@ func (v validator) validateControllerFields(
 
 func (v validator) validateApplicationFields(
 	hardware *vmopv1.VirtualMachineHardwareSpec,
-	vol vmopv1.VirtualMachineVolume,
-	volPath field.Path,
+	vol *vmopv1.VirtualMachineVolume,
+	volPath *field.Path,
 ) field.ErrorList {
 	var allErrs field.ErrorList
 
@@ -1940,23 +1965,22 @@ func (v validator) validateVolume(
 	ctx *pkgctx.WebhookRequestContext,
 	oldVM, vm *vmopv1.VirtualMachine,
 	oldVol *vmopv1.VirtualMachineVolume,
-	vol vmopv1.VirtualMachineVolume,
+	vol *vmopv1.VirtualMachineVolume,
 	hwChange *hardwareChange,
+	scEncryption storageClassEncryption,
 	volPath *field.Path) field.ErrorList {
 
-	var (
-		allErrs field.ErrorList
-		pvcPath = volPath.Child("persistentVolumeClaim")
-	)
+	var allErrs field.ErrorList
 
 	if pvc := vol.PersistentVolumeClaim; pvc != nil {
 		if pvc.ReadOnly {
 			allErrs = append(allErrs, field.NotSupported(
-				pvcPath.Child("readOnly"), true, []string{"false"}))
+				volPath.Child("persistentVolumeClaim", "readOnly"),
+				true, []string{"false"}))
 		}
 		if pvc.ClaimName == "" {
 			allErrs = append(allErrs, field.Required(
-				pvcPath.Child("claimName"), ""))
+				volPath.Child("persistentVolumeClaim", "claimName"), ""))
 		}
 	}
 
@@ -1966,19 +1990,19 @@ func (v validator) validateVolume(
 
 	if oldVol != nil && oldVol.Name == vol.Name {
 		allErrs = append(allErrs,
-			v.validateVolumeImmutableFields(vol, oldVol, *volPath)...,
+			v.validateVolumeImmutableFields(vol, oldVol, volPath)...,
 		)
 	}
 
 	allErrs = append(allErrs,
-		v.validateApplicationFields(vm.Spec.Hardware, vol, *volPath)...,
+		v.validateApplicationFields(vm.Spec.Hardware, vol, volPath)...,
 	)
 
 	// Validate access mode, sharing mode, and controller combinations if VM is
 	// being created or volume is being updated.
 	// Skip the validation if the volume is not being updated to avoid rejecting
 	// an update caused by an external state change.
-	volumeChanged := oldVol == nil || !equality.Semantic.DeepEqual(*oldVol, vol)
+	volumeChanged := oldVol == nil || !equality.Semantic.DeepEqual(oldVol, vol)
 
 	if volumeChanged || hwChange.Changed() {
 		allErrs = append(allErrs,
@@ -1986,7 +2010,8 @@ func (v validator) validateVolume(
 				ctx,
 				vm,
 				vol,
-				volPath, pvcPath,
+				scEncryption,
+				volPath,
 			)...,
 		)
 	} else {
@@ -1999,47 +2024,50 @@ func (v validator) validateVolume(
 	}
 
 	allErrs = append(allErrs,
-		v.validateControllerFields(vol, oldVM, *volPath)...,
+		v.validateControllerFields(vol, oldVM, volPath)...,
 	)
 
 	return allErrs
 }
 
 func (v validator) validateVolumeImmutableFields(
-	vol vmopv1.VirtualMachineVolume,
+	vol *vmopv1.VirtualMachineVolume,
 	oldVol *vmopv1.VirtualMachineVolume,
-	volPath field.Path) field.ErrorList {
+	volPath *field.Path) field.ErrorList {
 
+	// Compare the typed values directly so that nothing is allocated unless a
+	// field changed. The errors match validation.ValidateImmutableField.
 	var allErrs field.ErrorList
-	allErrs = append(allErrs, validation.ValidateImmutableField(
-		vol.ApplicationType,
-		oldVol.ApplicationType,
-		volPath.Child("applicationType"))...)
-
-	allErrs = append(allErrs, validation.ValidateImmutableField(
-		vol.ControllerBusNumber,
-		oldVol.ControllerBusNumber,
-		volPath.Child("controllerBusNumber"))...)
-
-	allErrs = append(allErrs, validation.ValidateImmutableField(
-		vol.ControllerType,
-		oldVol.ControllerType,
-		volPath.Child("controllerType"))...)
-
-	allErrs = append(allErrs, validation.ValidateImmutableField(
-		vol.DiskMode,
-		oldVol.DiskMode,
-		volPath.Child("diskMode"))...)
-
-	allErrs = append(allErrs, validation.ValidateImmutableField(
-		vol.SharingMode,
-		oldVol.SharingMode,
-		volPath.Child("sharingMode"))...)
-
-	allErrs = append(allErrs, validation.ValidateImmutableField(
-		vol.UnitNumber,
-		oldVol.UnitNumber,
-		volPath.Child("unitNumber"))...)
+	if vol.ApplicationType != oldVol.ApplicationType {
+		allErrs = append(allErrs, field.Invalid(
+			volPath.Child("applicationType"),
+			vol.ApplicationType, validation.FieldImmutableErrorMsg))
+	}
+	if !ptr.Equal(vol.ControllerBusNumber, oldVol.ControllerBusNumber) {
+		allErrs = append(allErrs, field.Invalid(
+			volPath.Child("controllerBusNumber"),
+			vol.ControllerBusNumber, validation.FieldImmutableErrorMsg))
+	}
+	if vol.ControllerType != oldVol.ControllerType {
+		allErrs = append(allErrs, field.Invalid(
+			volPath.Child("controllerType"),
+			vol.ControllerType, validation.FieldImmutableErrorMsg))
+	}
+	if vol.DiskMode != oldVol.DiskMode {
+		allErrs = append(allErrs, field.Invalid(
+			volPath.Child("diskMode"),
+			vol.DiskMode, validation.FieldImmutableErrorMsg))
+	}
+	if vol.SharingMode != oldVol.SharingMode {
+		allErrs = append(allErrs, field.Invalid(
+			volPath.Child("sharingMode"),
+			vol.SharingMode, validation.FieldImmutableErrorMsg))
+	}
+	if !ptr.Equal(vol.UnitNumber, oldVol.UnitNumber) {
+		allErrs = append(allErrs, field.Invalid(
+			volPath.Child("unitNumber"),
+			vol.UnitNumber, validation.FieldImmutableErrorMsg))
+	}
 
 	return allErrs
 }
@@ -2051,8 +2079,9 @@ func (v validator) validateVolumeImmutableFields(
 func (v validator) validateSharedVolumesOrControllers(
 	ctx *pkgctx.WebhookRequestContext,
 	vm *vmopv1.VirtualMachine,
-	vol vmopv1.VirtualMachineVolume,
-	volPath, pvcPath *field.Path) field.ErrorList {
+	vol *vmopv1.VirtualMachineVolume,
+	scEncryption storageClassEncryption,
+	volPath *field.Path) field.ErrorList {
 
 	var (
 		allErrs          field.ErrorList
@@ -2066,52 +2095,7 @@ func (v validator) validateSharedVolumesOrControllers(
 		volShared = vol.SharingMode == vmopv1.VolumeSharingModeMultiWriter
 	}
 
-	if pvc := vol.PersistentVolumeClaim; pvc != nil {
-
-		// Fetch the PVC to get its access modes
-		obj := &corev1.PersistentVolumeClaim{}
-		if err := v.client.Get(ctx, ctrlclient.ObjectKey{
-			Namespace: vm.Namespace,
-			Name:      pvc.ClaimName,
-		}, obj); err != nil {
-			// If the PVC doesn't exist, skip validation
-			// The PVC existence will be validated elsewhere or at runtime
-			if apierrors.IsNotFound(err) {
-				ctx.Logger.V(4).Info("PVC not found, skipping validation",
-					"volume", vol.Name,
-					"claimName", vol.PersistentVolumeClaim.ClaimName,
-					"namespace", ctx.Namespace,
-					"error", err.Error(),
-				)
-				return allErrs
-			}
-			// For other errors, return the error
-			allErrs = append(allErrs, field.Invalid(pvcPath.Child("claimName"),
-				vol.PersistentVolumeClaim.ClaimName, err.Error()))
-			return allErrs
-		}
-		pvcShared = slices.Contains(obj.Spec.AccessModes, corev1.ReadWriteMany)
-
-		pvcStorageClassName := obj.Spec.StorageClassName
-		if pvcStorageClassName != nil {
-			var err error
-			pvcEncrypted, _, err = kubeutil.IsEncryptedStorageClass(
-				ctx,
-				v.client,
-				*pvcStorageClassName)
-			if err != nil {
-				ctx.Logger.Error(err,
-					"failed to check PVC encryption. Assuming PVC is not encrypted.",
-					"volume", vol.Name,
-					"claimName", vol.PersistentVolumeClaim.ClaimName,
-					"namespace", ctx.Namespace,
-					"storageClassName", *pvcStorageClassName,
-				)
-			}
-		}
-	}
-
-	// Get the controller sharing mode for the specified controller
+	// Get the controller sharing mode for the specified controller.
 	controllerSharingMode := v.getControllerSharingMode(
 		vm.Spec.Hardware,
 		vol,
@@ -2123,6 +2107,61 @@ func (v validator) validateSharedVolumesOrControllers(
 		vol.ControllerBusNumber != nil &&
 		(controllerSharingMode == vmopv1.VirtualControllerSharingModePhysical ||
 			controllerSharingMode == vmopv1.VirtualControllerSharingModeVirtual)
+
+	// The PVC's access modes and encryption are only consulted when the
+	// volume or controller is shared, or for the application types validated
+	// below. Skip the API lookups for all other volumes.
+	var (
+		needPVCEncrypted = volShared || controllerShared
+		needPVC          = needPVCEncrypted ||
+			vol.ApplicationType == vmopv1.VolumeApplicationTypeOracleRAC ||
+			vol.ApplicationType == vmopv1.VolumeApplicationTypeMicrosoftWSFC
+	)
+
+	if pvc := vol.PersistentVolumeClaim; pvc != nil && needPVC {
+		// Fetch the PVC to get its access modes
+		obj := &corev1.PersistentVolumeClaim{}
+		if err := v.client.Get(ctx, ctrlclient.ObjectKey{
+			Namespace: vm.Namespace,
+			Name:      pvc.ClaimName,
+		}, obj); err != nil {
+			// If the PVC doesn't exist, skip validation. It will be validated
+			// elsewhere or at runtime.
+			if apierrors.IsNotFound(err) {
+				ctx.Logger.V(4).Info("PVC not found, skipping validation",
+					"volume", vol.Name,
+					"claimName", pvc.ClaimName,
+					"namespace", ctx.Namespace,
+					"error", err.Error(),
+				)
+				return allErrs
+			}
+			// For other errors, return the error
+			allErrs = append(allErrs, field.Invalid(
+				volPath.Child("persistentVolumeClaim", "claimName"),
+				pvc.ClaimName, err.Error()))
+			return allErrs
+		}
+
+		pvcShared = slices.Contains(obj.Spec.AccessModes, corev1.ReadWriteMany)
+		pvcStorageClassName := obj.Spec.StorageClassName
+		if pvcStorageClassName != nil && needPVCEncrypted {
+			var err error
+			pvcEncrypted, err = scEncryption.isEncrypted(
+				ctx,
+				v.client,
+				*pvcStorageClassName)
+			if err != nil {
+				ctx.Logger.Error(err,
+					"failed to check PVC encryption. Assuming PVC is not encrypted.",
+					"volume", vol.Name,
+					"claimName", pvc.ClaimName,
+					"namespace", ctx.Namespace,
+					"storageClassName", *pvcStorageClassName,
+				)
+			}
+		}
+	}
 
 	// MultiWriter volumes or shared controllers (Physical/Virtual) cannot be encrypted.
 	if pvcEncrypted {
@@ -2208,7 +2247,7 @@ func (v validator) validateSharedVolumesOrControllers(
 // based on the application type.
 func (v validator) getControllerSharingMode(
 	hardware *vmopv1.VirtualMachineHardwareSpec,
-	vol vmopv1.VirtualMachineVolume,
+	vol *vmopv1.VirtualMachineVolume,
 ) vmopv1.VirtualControllerSharingMode {
 
 	controllerType := vol.ControllerType
@@ -2222,7 +2261,7 @@ func (v validator) getControllerSharingMode(
 		}
 	}
 
-	return vmopv1util.DefaultControllerSharingMode(vol)
+	return vmopv1util.DefaultControllerSharingMode(*vol)
 }
 
 // validateInstanceStorageVolumes validates if instance storage volumes are added/modified.

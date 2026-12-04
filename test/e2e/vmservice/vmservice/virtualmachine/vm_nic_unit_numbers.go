@@ -321,7 +321,7 @@ func VMNICUnitNumbersSpec(ctx context.Context, inputGetter func() VMNICUnitNumbe
 		)
 		DeferCleanup(cancelPodWatches)
 
-		vCenterClient := vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, input.ClusterProxy.GetKubeconfigPath())
+		vCenterClient := vcenter.NewVimClientFromKubeconfigWithLogout(ctx, input.ClusterProxy.GetKubeconfigPath())
 
 		linuxImageDisplayName := vmservice.GetDefaultImageDisplayName(
 			config.InfraConfig.ManagementClusterConfig.Resources)

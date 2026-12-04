@@ -354,7 +354,7 @@ func VMPublishRequestSpec(ctx context.Context, inputGetter func() VMPublishReque
 
 				By("Verifying the deployed VM inherited the vAppConfig property from the published image")
 				vmmoid := vmoperator.GetVirtualMachineMOID(ctx, svClusterClient, input.WCPNamespaceName, deployedVMName)
-				vCenterClient := vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, clusterProxy.GetKubeconfigPath())
+				vCenterClient := vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 				verifyVAppConfigs(ctx, vCenterClient, vmmoid, expectedVAppProperties)
 			})
 		})
@@ -374,7 +374,7 @@ func VMPublishRequestSpec(ctx context.Context, inputGetter func() VMPublishReque
 				var err error
 
 				vCenterHostname := vcenter.GetVCPNIDFromKubeconfig(ctx, kubeConfig)
-				vimClient, err = vcenter.NewVimClientWithCleanup(
+				vimClient, err = vcenter.NewVimClientWithLogout(
 					vCenterHostname,
 					testbed.AdminUsername,
 					testbed.AdminPassword,
@@ -617,7 +617,7 @@ func VMPublishRequestSpec(ctx context.Context, inputGetter func() VMPublishReque
 				var err error
 
 				vCenterHostname := vcenter.GetVCPNIDFromKubeconfig(ctx, kubeConfig)
-				vimClient, err = vcenter.NewVimClientWithCleanup(
+				vimClient, err = vcenter.NewVimClientWithLogout(
 					vCenterHostname,
 					testbed.AdminUsername,
 					testbed.AdminPassword,

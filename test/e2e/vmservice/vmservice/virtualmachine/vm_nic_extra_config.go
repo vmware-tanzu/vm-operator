@@ -777,7 +777,7 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 			moid := vmoperator.GetVirtualMachineMOID(ctx, svClusterClient, vmNamespace, vmNameB)
 			Expect(moid).NotTo(BeEmpty(), "failed to resolve MoRef for %s", vmNameB)
 
-			vcClient := vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, clusterProxy.GetKubeconfigPath())
+			vcClient := vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 			propCollector := property.DefaultCollector(vcClient)
 			moRef := vimtypes.ManagedObjectReference{Type: "VirtualMachine", Value: moid}
 			var vmMO mo.VirtualMachine

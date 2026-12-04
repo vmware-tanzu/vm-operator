@@ -43,12 +43,12 @@ func NewVimClientFromKubeconfig(ctx context.Context, path string) *vim25.Client 
 	return NewVimClientFromKubeconfigFile(ctx, path)
 }
 
-// NewVimClientFromKubeconfigWithCleanup is NewVimClientFromKubeconfig that also
+// NewVimClientFromKubeconfigWithLogout is NewVimClientFromKubeconfig that also
 // registers a DeferCleanup which logs the client out when the enclosing spec or
 // setup node finishes, regardless of assertion failures. Use it from spec bodies,
 // BeforeEach/BeforeAll blocks, and helpers called from them. Do not use it at
 // tree-construction time or in suite-level setup.
-func NewVimClientFromKubeconfigWithCleanup(ctx context.Context, path string) *vim25.Client {
+func NewVimClientFromKubeconfigWithLogout(ctx context.Context, path string) *vim25.Client {
 	client := NewVimClientFromKubeconfig(ctx, path)
 	ginkgo.DeferCleanup(LogoutVimClient, client)
 	return client
@@ -98,11 +98,11 @@ func NewVimClient(vCenterHost string, username string, password string) (*vim25.
 	return client, nil
 }
 
-// NewVimClientWithCleanup is NewVimClient that registers a DeferCleanup which
+// NewVimClientWithLogout is NewVimClient that registers a DeferCleanup which
 // logs the client out when the enclosing spec or setup node finishes. It has
 // the same tree-construction and suite-level restrictions as
-// NewVimClientFromKubeconfigWithCleanup.
-func NewVimClientWithCleanup(vCenterHost string, username string, password string) (*vim25.Client, error) {
+// NewVimClientFromKubeconfigWithLogout.
+func NewVimClientWithLogout(vCenterHost string, username string, password string) (*vim25.Client, error) {
 	client, err := NewVimClient(vCenterHost, username, password)
 	if err != nil {
 		return nil, err

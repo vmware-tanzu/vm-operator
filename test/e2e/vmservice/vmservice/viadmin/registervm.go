@@ -209,7 +209,7 @@ func VIAdminRegisterVMSpec(ctx context.Context, inputGetter func() VIAdminRegist
 			Expect(err).NotTo(HaveOccurred())
 			// Registered last so the client is closed before the user is deleted.
 			DeferCleanup(func() { _ = authTestWCPClient.Close() })
-			vimClient, err := vcenter.NewVimClientWithCleanup(vCenterHostname, testbed.AdminUsername, testbed.AdminPassword)
+			vimClient, err := vcenter.NewVimClientWithLogout(vCenterHostname, testbed.AdminUsername, testbed.AdminPassword)
 			Expect(err).NotTo(HaveOccurred())
 			err = vcenter.AddToGroup(ctx, vimClient, testUserWithoutPrivilege, "ReadOnlyUsers")
 			Expect(err).NotTo(HaveOccurred())
@@ -321,10 +321,10 @@ func VIAdminRegisterVMSpec(ctx context.Context, inputGetter func() VIAdminRegist
 			Expect(err).ToNot(HaveOccurred())
 			vmopSecret, err := utils.GetSecret(ctx, adminClient, "vmware-system-vmop", "wcp-vmop-sa-vc-auth")
 			Expect(err).ToNot(HaveOccurred())
-			vmopvCenterClient, err := vcenter.NewVimClientWithCleanup(vCenterHostname, string(vmopSecret.Data["username"]), string(vmopSecret.Data["password"]))
+			vmopvCenterClient, err := vcenter.NewVimClientWithLogout(vCenterHostname, string(vmopSecret.Data["username"]), string(vmopSecret.Data["password"]))
 			Expect(err).ToNot(HaveOccurred())
 
-			vCenterClient := vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, clusterProxy.GetKubeconfigPath())
+			vCenterClient := vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 			// Create a new VM
 			vmNamespace := input.WCPNamespaceName

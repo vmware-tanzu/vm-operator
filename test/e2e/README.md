@@ -305,10 +305,10 @@ vmoperator.SuspendVirtualMachineAndWait(
 Avoid introducing `VirtualMachineYaml` just to rename API fields, and set bootstrap configuration with typed API literals rather than inline YAML. The typed `VirtualMachineA5` constructor builds only the VM; build its PVCs with `PersistentVolumeClaims` and create them separately. Use `manifestbuilders.ToYAML` when a test specifically needs a YAML document, such as a kubectl validation test.
 
 #### Infrastructure Access (`infrastructure/vsphere`)
-Use `vcenter.NewVimClientFromKubeconfigWithCleanup` from spec bodies and `BeforeEach`/`BeforeAll` blocks. It registers a `DeferCleanup` that logs the session out, so do not add a logout yourself. Use the plain `NewVimClientFromKubeconfig` only where the caller manages the session lifetime, such as suite setup.
+Use `vcenter.NewVimClientFromKubeconfigWithLogout` from spec bodies and `BeforeEach`/`BeforeAll` blocks. It registers a `DeferCleanup` that logs the session out, so do not add a logout yourself. Use the plain `NewVimClientFromKubeconfig` only where the caller manages the session lifetime, such as suite setup.
 
 ```go
-vcClient := vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, kubeconfigPath)
+vcClient := vcenter.NewVimClientFromKubeconfigWithLogout(ctx, kubeconfigPath)
 ```
 
 ### Debug Mode

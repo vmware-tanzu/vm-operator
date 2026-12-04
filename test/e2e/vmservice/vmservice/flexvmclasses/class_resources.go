@@ -64,7 +64,7 @@ func ClassResourcesSpec(ctx context.Context, inputGetter func() SpecInput) {
 		storage = resources.StorageClassName
 		imageName = vmoperator.WaitForVirtualMachineImageName(ctx, &input.Config.Config, client, input.WCPNamespaceName, vmservice.GetDefaultImageDisplayName(resources))
 
-		vimClient = vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, proxy.GetKubeconfigPath())
+		vimClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, proxy.GetKubeconfigPath())
 	})
 
 	// Specs for classes with min/max ranges are added with the v2 class API

@@ -391,7 +391,7 @@ func setupVMSetRPSpec(ctx context.Context, input VMSetResourcePolicySpecInput, s
 	setup.adminClient, err = adminProxy.GetAdminClient()
 	Expect(err).ToNot(HaveOccurred(), "failed to get admin client")
 
-	setup.vCenterClient = vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, setup.clusterProxy.GetKubeconfigPath())
+	setup.vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, setup.clusterProxy.GetKubeconfigPath())
 	setup.clusterModuleManager = newClusterModuleManager(ctx, setup.vCenterClient)
 
 	By("Creating a temporary namespace")

@@ -81,7 +81,7 @@ func VIAdminNamespaceRoleSpec(ctx context.Context, inputGetter func() VIAdminNam
 				To(Succeed(), "failed to list zones for namespace %s", ns.Name)
 			Expect(zoneList.Items).NotTo(BeEmpty(), "expected at least one zone in namespace %s", ns.Name)
 
-			vimClient := vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, config.InfraConfig.KubeconfigPath)
+			vimClient := vcenter.NewVimClientFromKubeconfigWithLogout(ctx, config.InfraConfig.KubeconfigPath)
 
 			authzManager := object.NewAuthorizationManager(vimClient)
 

@@ -146,7 +146,7 @@ func VeeamBackupRestoreSpec(ctx context.Context, inputGetter func() SpecInput) {
 		})
 
 		It("Should raise the RegisterVM alarm on failure and clear it on success", Label("experimental"), func() {
-			vimClient := vcenter.NewVimClientFromKubeconfigWithCleanup(ctx, clusterProxy.GetKubeconfigPath())
+			vimClient := vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 			// Check for the alarm first so a vCenter without it does not pay for
 			// a backup and restore.

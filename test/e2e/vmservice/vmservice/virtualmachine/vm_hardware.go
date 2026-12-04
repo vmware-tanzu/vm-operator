@@ -547,13 +547,17 @@ func (b *bootDiskCapacityVM) setDesiredCapacity(ctx context.Context) {
 	GinkgoHelper()
 
 	By("Setting spec.advanced.bootDiskCapacity")
-	// The callback replaces the whole spec.advanced map, which could race the
-	// schema-upgrade backfill that populates spec.advanced.extraConfig; the
-	// optimistic-lock precondition makes that a retry instead of a lost update.
+	// Only set the scalar field in place. Replacing spec.advanced wholesale
+	// would make the merge patch delete sibling fields such as
+	// spec.advanced.extraConfig, which the schema-upgrade backfill populates.
+	// A scalar-only patch needs no optimistic lock.
 	Expect(vmoperator.PatchVirtualMachineWithRetry(ctx, b.client, b.namespace, b.name, func(vm *vmopv1.VirtualMachine) error {
-		vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{BootDiskCapacity: &b.desiredCapacity}
+		if vm.Spec.Advanced == nil {
+			vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{}
+		}
+		vm.Spec.Advanced.BootDiskCapacity = &b.desiredCapacity
 		return nil
-	}, ctrlclient.MergeFromWithOptimisticLock{})).To(Succeed())
+	})).To(Succeed())
 }
 
 // powerOnWithPromoteDisksMode sets the disk promotion mode and powers on the

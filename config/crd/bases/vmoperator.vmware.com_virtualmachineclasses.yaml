@@ -1397,7 +1397,7 @@ spec:
                       type: string
                     maxItems: 64
                     type: array
-                    x-kubernetes-list-type: set
+                    x-kubernetes-list-type: atomic
                   default:
                     description: Default is the value supplied by this class.
                     maxLength: 253
@@ -1423,6 +1423,9 @@ spec:
                 - message: default must be allowed
                   rule: '!has(self.default) || !has(self.allowed) || self.default
                     in self.allowed'
+                - message: allowed values must be unique
+                  rule: '!has(self.allowed) || self.allowed.all(x, self.allowed.exists_one(y,
+                    y == x))'
               reservedSlots:
                 description: |-
                   ReservedSlots describes the number of slots reserved for VMs that use

@@ -25,6 +25,7 @@ type ResourceQuantityRange struct {
 
 // EnumPolicy describes a default and the permitted scalar values.
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.allowed) || self.default in self.allowed",message="default must be allowed"
+// +kubebuilder:validation:XValidation:rule="!has(self.allowed) || self.allowed.all(x, self.allowed.exists_one(y, y == x))",message="allowed values must be unique"
 type EnumPolicy struct {
 	// Default is the value supplied by this class.
 	// +optional
@@ -35,7 +36,7 @@ type EnumPolicy struct {
 	// have a fixed worst-case cost. Values are names of namespaced objects, so
 	// 253 (a DNS subdomain) covers any name.
 	// +optional
-	// +listType=set
+	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=64
 	// +kubebuilder:validation:items:MaxLength=253
 	Allowed *[]string `json:"allowed,omitempty"`

@@ -380,19 +380,25 @@ VirtualMachineClass supports resource reservation profiles for guaranteed capaci
 
 ```yaml
 spec:
-  hardware:
-    cpus: 4
-    memory: 16Gi
-  reservedProfileID: "gold-tier-profile"
+  cpu:
+    default: 4
+  memory:
+    default: 16Gi
+  reservedProfileName:
+    default: gold-tier-profile
+    allowed:
+    - gold-tier-profile
+    required: true
   reservedSlots: 10
-  policies:
-    resources:
-      requests:
-        cpu: 4000m
-        memory: 16Gi
+  resources:
+    requests:
+      cpu:
+        default: 4
+      memory:
+        default: 16Gi
 ```
 
-This configuration reserves 10 slots of the specified resources under the "gold-tier-profile" reservation profile.
+This configuration reserves 10 slots of the specified resources under the "gold-tier-profile" reservation profile. `reservedProfileName` is a policy: `default` is the profile a class selects, `allowed` lists the profile names that may be selected (required when `default` is set), and `required: true` rejects an empty selection once the VM `reservedProfileName` field ships; today the class only validates that a required policy has a non-empty default (or a single allowed profile). Older API versions express the same class as `reservedProfileID: gold-tier-profile`, which converts to this policy. `reservedSlots` is deprecated and is kept for compatibility with older namespace writers.
 
 ## JSON Discriminators and Encoding
 
@@ -494,7 +500,7 @@ kubectl get vmclass <class-name> -o jsonpath='{.spec.controllerName}'
 
 - **Requests ≤ Limits**: Resource requests cannot exceed limits
 - **Valid Quantities**: CPU and memory must be valid Kubernetes quantities
-- **Reservation Profiles**: ReservedSlots requires ReservedProfileID
+- **Reservation Profiles**: `reservedSlots` is only meaningful together with `reservedProfileName`. This is guidance, not enforced: older namespace writers may write slots without a profile, and v1alpha6 is the storage version, so a rule would reject their writes.
 
 ### ConfigSpec Constraints
 

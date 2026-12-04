@@ -318,8 +318,10 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(hub.Spec.Resources.Requests.Memory.Default.String()).To(Equal("1Gi"))
 				Expect(hub.Spec.Resources.Limits.CPU.Default.String()).To(Equal("4"))
 				Expect(hub.Spec.Resources.Limits.Memory.Default.String()).To(Equal("8Gi"))
-				Expect(hub.Spec.ReservedProfileID).To(Equal("profile-a"))
-				Expect(hub.Spec.ReservedSlots).To(BeZero())
+				Expect(*hub.Spec.ReservedProfileName.Default).To(Equal("profile-a"))
+				Expect(*hub.Spec.ReservedProfileName.Allowed).To(Equal([]string{"profile-a"}))
+				Expect(*hub.Spec.ReservedProfileName.Required).To(BeTrue())
+				Expect(hub.Spec.ReservedSlots).To(BeZero()) //nolint:staticcheck // Deprecated field must round trip.
 				Expect(hub.Spec.Hardware.Devices.VGPUDevices).To(Equal([]vmopv1.VGPUDevice{{ProfileName: "gpu-a"}}))
 				Expect(hub.Spec.Hardware.Devices.DynamicDirectPathIODevices).To(Equal([]vmopv1.DynamicDirectPathIODevice{
 					{VendorID: 1, DeviceID: 2, CustomLabel: "a"}, {VendorID: 1, DeviceID: 2, CustomLabel: "b"},
@@ -470,8 +472,10 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(restored.Spec.CPU.Max.String()).To(Equal("8"))
 				Expect(restored.Spec.Memory).To(Equal(hub.Spec.Memory))
 				Expect(restored.Spec.Hardware.Devices).To(Equal(hub.Spec.Hardware.Devices))
-				Expect(restored.Spec.ReservedProfileID).To(Equal("profile-b"))
-				Expect(restored.Spec.ReservedSlots).To(BeZero())
+				Expect(*restored.Spec.ReservedProfileName.Default).To(Equal("profile-b"))
+				Expect(*restored.Spec.ReservedProfileName.Allowed).To(Equal([]string{"profile-b"}))
+				Expect(*restored.Spec.ReservedProfileName.Required).To(BeTrue())
+				Expect(restored.Spec.ReservedSlots).To(BeZero()) //nolint:staticcheck // Deprecated field must round trip.
 			})
 
 			It("converts zero or empty legacy requests and limits to unset ranges and back", func() {
@@ -508,6 +512,34 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(spoke.ConvertTo(&restored)).To(Succeed())
 				Expect(restored.Spec.Resources.Requests).To(Equal(vmopv1.VirtualMachineClassResourceSpec{}))
 				Expect(restored.Spec.Resources.Limits).To(Equal(vmopv1.VirtualMachineClassResourceSpec{}))
+			})
+
+			DescribeTable("preserves profile selection states through older clients",
+				func(policy *vmopv1.EnumPolicy) {
+					hub := classWithPolicies()
+					hub.Spec.ReservedProfileName = policy
+					spoke := version.newSpoke()
+					Expect(spoke.ConvertFrom(hub)).To(Succeed())
+					var restored vmopv1.VirtualMachineClass
+					Expect(spoke.ConvertTo(&restored)).To(Succeed())
+					Expect(restored.Spec).To(Equal(hub.Spec))
+				},
+				Entry("omitted policy", (*vmopv1.EnumPolicy)(nil)),
+				Entry("empty allowed list", &vmopv1.EnumPolicy{Allowed: &[]string{}}),
+				Entry("implicit single allowed profile", &vmopv1.EnumPolicy{Allowed: &[]string{"profile-a"}}),
+			)
+
+			It("honors an older writer clearing the profile without losing resource ranges", func() {
+				hub := classWithPolicies()
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				Expect(json.Unmarshal([]byte(`{"spec":{"reservedProfileID":""}}`), spoke)).To(Succeed())
+				var restored vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.ReservedProfileName).To(BeNil())
+				expected := hub.Spec.DeepCopy()
+				expected.ReservedProfileName = nil
+				Expect(restored.Spec).To(Equal(*expected))
 			})
 
 			It("preserves nil, explicit zero and empty list policy values", func() {
@@ -592,6 +624,33 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(data["spec"]).NotTo(HaveKey("reservedProfileID"))
 				Expect(spoke.(metav1.Object).GetAnnotations()[utilconversion.AnnotationKey]).NotTo(ContainSubstring("gpu-a"))
 			})
+			It("preserves a multi-value profile policy in the annotation and restores it when unchanged", func() {
+				hub := &vmopv1.VirtualMachineClassInstance{
+					Spec: vmopv1.VirtualMachineClassInstanceSpec{VirtualMachineClassSpec: classWithPolicies().Spec},
+				}
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				var data map[string]map[string]json.RawMessage
+				Expect(json.Unmarshal([]byte(spoke.(metav1.Object).GetAnnotations()[utilconversion.AnnotationKey]), &data)).To(Succeed())
+				Expect(data["spec"]).To(HaveKey("reservedProfileName"))
+				var restored vmopv1.VirtualMachineClassInstance
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.ReservedProfileName).To(Equal(hub.Spec.ReservedProfileName))
+				Expect(restored.Spec.ReservedProfileName.Allowed).To(Equal(&[]string{"profile-a", "profile-b"}))
+			})
+			It("resets the profile policy when an older writer changes reservedProfileID", func() {
+				hub := &vmopv1.VirtualMachineClassInstance{
+					Spec: vmopv1.VirtualMachineClassInstanceSpec{VirtualMachineClassSpec: classWithPolicies().Spec},
+				}
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				Expect(json.Unmarshal([]byte(`{"spec":{"reservedProfileID":"profile-z"}}`), spoke)).To(Succeed())
+				var restored vmopv1.VirtualMachineClassInstance
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.ReservedProfileName).To(Equal(vmopv1.FixedClassProfile("profile-z")))
+				Expect(restored.Spec.Resources).To(Equal(hub.Spec.Resources))
+				Expect(restored.Spec.ReservedSlots).To(Equal(hub.Spec.ReservedSlots)) //nolint:staticcheck // Deprecated field must round trip.
+			})
 			It("returns malformed annotations without changing source metadata", func() {
 				spoke := version.newSpoke()
 				spoke.(metav1.Object).SetAnnotations(map[string]string{utilconversion.AnnotationKey: "{", "user": "keep"})
@@ -663,15 +722,18 @@ var _ = Describe("VMClass allocation conversions", Label("api"), func() {
 func classWithPolicies() *vmopv1.VirtualMachineClass {
 	minimum, maximum, def := resource.MustParse("2"), resource.MustParse("16"), resource.MustParse("4")
 	memory := resource.MustParse("4Gi")
+	profile := "profile-a"
+	profiles := []string{"profile-a", "profile-b"}
+	required := true
 	devices := []vmopv1.VGPUDevice{{ProfileName: "gpu-a"}}
 	return &vmopv1.VirtualMachineClass{
 		ObjectMeta: metav1.ObjectMeta{Name: "class", Namespace: "tenant"},
 		Spec: vmopv1.VirtualMachineClassSpec{
-			CPU:               &vmopv1.ResourceQuantityRange{Min: &minimum, Max: &maximum, Default: &def},
-			Memory:            &vmopv1.ResourceQuantityRange{Default: &memory},
-			Hardware:          vmopv1.VirtualMachineClassHardware{Devices: vmopv1.VirtualDevices{VGPUDevices: devices}},
-			ReservedProfileID: "profile-a",
-			ReservedSlots:     4,
+			CPU:                 &vmopv1.ResourceQuantityRange{Min: &minimum, Max: &maximum, Default: &def},
+			Memory:              &vmopv1.ResourceQuantityRange{Default: &memory},
+			Hardware:            vmopv1.VirtualMachineClassHardware{Devices: vmopv1.VirtualDevices{VGPUDevices: devices}},
+			ReservedProfileName: &vmopv1.EnumPolicy{Default: &profile, Allowed: &profiles, Required: &required},
+			ReservedSlots:       4, //nolint:staticcheck // Deprecated field must round trip.
 		},
 	}
 }

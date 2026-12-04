@@ -120,6 +120,29 @@ func ClassResourcePairDefaults(in VirtualMachineClassResourceSpec) (cpu, memory 
 	return ClassResourceDefault(in.CPU), ClassResourceDefault(in.Memory)
 }
 
+// FixedClassProfile converts a legacy reserved profile ID to a policy.
+func FixedClassProfile(value string) *EnumPolicy {
+	if value == "" {
+		return nil
+	}
+	allowed, required := []string{value}, true
+	return &EnumPolicy{Default: &value, Allowed: &allowed, Required: &required}
+}
+
+// ClassProfileDefault returns the selected class profile for an older API.
+func ClassProfileDefault(value *EnumPolicy) string {
+	if value == nil {
+		return ""
+	}
+	if value.Default != nil {
+		return *value.Default
+	}
+	if value.Allowed != nil && len(*value.Allowed) == 1 {
+		return (*value.Allowed)[0]
+	}
+	return ""
+}
+
 // RestoreClassPolicies restores fields an older API cannot represent unless
 // that API's writer changed their projected value. Projected is the preserved
 // class converted down and back up without its conversion annotation.
@@ -135,6 +158,7 @@ func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
 		restoreUnchangedClassPolicy(&group.dst.CPU, group.preserved.CPU, group.projected.CPU)
 		restoreUnchangedClassPolicy(&group.dst.Memory, group.preserved.Memory, group.projected.Memory)
 	}
+	restoreUnchangedClassPolicy(&dst.ReservedProfileName, preserved.ReservedProfileName, projected.ReservedProfileName)
 }
 
 func restoreUnchangedClassPolicy[T any](dst *T, preserved, projected T) {
@@ -185,6 +209,7 @@ func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.Object
 	data := &VirtualMachineClass{}
 	data.Spec.CPU, data.Spec.Memory = in.Spec.CPU, in.Spec.Memory
 	data.Spec.Resources = in.Spec.Resources
+	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClass")
 }
 
@@ -194,6 +219,7 @@ func PreserveClassInstanceConversionData(in *VirtualMachineClassInstance, outMet
 	data := &VirtualMachineClassInstance{}
 	data.Spec.CPU, data.Spec.Memory = in.Spec.CPU, in.Spec.Memory
 	data.Spec.Resources = in.Spec.Resources
+	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClassInstance")
 }
 

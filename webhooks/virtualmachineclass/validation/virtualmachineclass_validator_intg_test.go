@@ -5,6 +5,9 @@
 package validation_test
 
 import (
+	"fmt"
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -166,6 +169,64 @@ func intgTestsValidateCreate() {
 			class.Spec.Memory = &vmopv1.ResourceQuantityRange{
 				Min: ptr.To(resource.MustParse("-1Gi")), Default: ptr.To(resource.MustParse("2Gi")),
 			}
+		}, true),
+		Entry("accepts enum default in allowed values", func(class *vmopv1.VirtualMachineClass) {
+			allowed := []string{"gold", "silver"}
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold"), Allowed: &allowed}
+		}, false),
+		Entry("rejects enum default outside allowed values", func(class *vmopv1.VirtualMachineClass) {
+			allowed := []string{"silver"}
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold"), Allowed: &allowed}
+		}, true),
+		Entry("rejects a reserved profile default without allowed values", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold")}
+		}, true),
+		Entry("rejects multiple allowed profiles without a default", func(class *vmopv1.VirtualMachineClass) {
+			allowed := []string{"gold", "silver"}
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Allowed: &allowed}
+		}, true),
+		Entry("accepts a single allowed profile without an explicit default", func(class *vmopv1.VirtualMachineClass) {
+			allowed := []string{"gold"}
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Allowed: &allowed}
+		}, false),
+		Entry("rejects a required profile with an empty allowed list", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Allowed: &[]string{}, Required: ptr.To(true)}
+		}, true),
+		Entry("rejects a required profile with no default and no allowed list", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Required: ptr.To(true)}
+		}, true),
+		Entry("rejects a required profile whose default is empty", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To(""), Allowed: &[]string{""}, Required: ptr.To(true)}
+		}, true),
+		Entry("accepts an empty-default policy that is not required", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To(""), Allowed: &[]string{""}}
+		}, false),
+		Entry("accepts a required profile with a single allowed profile and no default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Allowed: &[]string{"gold"}, Required: ptr.To(true)}
+		}, false),
+		Entry("accepts a required profile with a default among several allowed", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold"), Allowed: &[]string{"gold", "silver"}, Required: ptr.To(true)}
+		}, false),
+		Entry("rejects more than 64 allowed profiles", func(class *vmopv1.VirtualMachineClass) {
+			allowed := make([]string, 65)
+			for i := range allowed {
+				allowed[i] = fmt.Sprintf("profile-%d", i)
+			}
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: &allowed[0], Allowed: &allowed}
+		}, true),
+		Entry("rejects duplicate allowed profiles", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold"), Allowed: &[]string{"gold", "silver", "gold"}}
+		}, true),
+		Entry("accepts 64 unique allowed profiles", func(class *vmopv1.VirtualMachineClass) {
+			allowed := make([]string, 64)
+			for i := range allowed {
+				allowed[i] = fmt.Sprintf("profile-%d", i)
+			}
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: &allowed[0], Allowed: &allowed}
+		}, false),
+		Entry("rejects an allowed profile name longer than 253 characters", func(class *vmopv1.VirtualMachineClass) {
+			allowed := []string{strings.Repeat("a", 254)}
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Allowed: &allowed}
 		}, true),
 	)
 

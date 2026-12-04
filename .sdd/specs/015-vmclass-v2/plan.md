@@ -151,7 +151,7 @@ Tracked in the provider's spec and listed in tasks.md as dependency tasks T910â€
 | Deviation | Why | Simpler alternative rejected |
 |---|---|---|
 | `*[]string` zone lists distinguish unset from `[]` | "No zones" and "all zones" must not collapse | A plain list: dropping `[]` would make a class available everywhere |
-| The VM schema upgrade writes VM spec | New VM fields must hold the live values so the reconciler doesn't reset existing VMs; precedent `vm_schema_upgrade.go`. Every other VM spec write is in the mutation webhook | No backfill: unset fields are treated as the vSphere default and reset existing VMs (research.md, Finding 12) |
+| The VM schema upgrade writes VM spec | New VM fields must hold the live values so the reconciler doesn't reset existing VMs; precedent `vm_schema_upgrade.go`. Every other VM spec write is in the mutation webhook | No backfill: unset fields are treated as the vSphere default and reset existing VMs (research.md, Finding 12). Superseded 2026-12-04: unset on the VM means do not touch, and the compute overlay's resets are removed (spec.md, "What an update writes"; T110b) |
 
 ## VM API foundation (vmop-4317)
 

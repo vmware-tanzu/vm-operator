@@ -583,6 +583,43 @@ spec:
                   is not related to virtual hardware or infrastructure policy. This field
                   is used to address remaining specs about this VirtualMachineClass.
                 type: string
+              governs:
+                description: |-
+                  Governs describes the zones and enforcement policies this class governs.
+                  Omission means the class does not govern any zone.
+                properties:
+                  enforcement:
+                    description: |-
+                      Enforcement controls admission of configurations outside this class's
+                      constraints. Deny is the only supported value. Defaulting an unset value
+                      is applied by a later change, not by this schema.
+                    enum:
+                    - Deny
+                    type: string
+                  existingVMs:
+                    description: |-
+                      ExistingVMs controls how violations affect existing VMs: AllowOnViolation
+                      permits power-on despite violations and DenyPowerOn withholds it. Requiring
+                      a value on a governing class is applied by a later change, not by this
+                      schema.
+                    enum:
+                    - AllowOnViolation
+                    - DenyPowerOn
+                    type: string
+                  zones:
+                    description: |-
+                      Zones limits governance to these zones. Omission inherits the class's
+                      available zones. An empty list means this class governs no zones.
+                      When both lists are specified, these zones must be a subset of spec.zones.
+                      Each entry is a Zone name.
+                    items:
+                      maxLength: 253
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: set
+                type: object
               hardware:
                 description: |-
                   Hardware describes the configuration of the VirtualMachineClass
@@ -893,7 +930,23 @@ spec:
                   rule: '!self.?requests.?memory.?default.hasValue() || !self.?limits.?memory.?default.hasValue()
                     || quantity(string(self.requests.memory.default)).compareTo(quantity(string(self.limits.memory.default)))
                     <= 0'
+              zones:
+                description: |-
+                  Zones describes where this class is available. Omission includes every
+                  zone in the namespace, including zones added later. An empty list makes
+                  the class unavailable in every zone. Each entry is a Zone name.
+                items:
+                  maxLength: 253
+                  minLength: 1
+                  pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                  type: string
+                type: array
+                x-kubernetes-list-type: set
             type: object
+            x-kubernetes-validations:
+            - message: governs.zones must be a subset of zones
+              rule: '!has(self.zones) || !has(self.governs) || !has(self.governs.zones)
+                || self.zones == self.zones + self.governs.zones'
           status:
             description: VirtualMachineClassInstanceStatus defines the observed state
               of VirtualMachineClassInstance.

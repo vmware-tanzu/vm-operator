@@ -5,6 +5,8 @@
 package validation_test
 
 import (
+	"encoding/json"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -141,6 +143,89 @@ func unitTestsValidateCreate() {
 		Entry("should deny invalid cpu request", createArgs{invalidCPURequest: true}, false, invalidCPUField.Error(), nil),
 		Entry("should deny invalid memory request", createArgs{invalidMemoryRequest: true}, false, invalidMemField.Error(), nil),
 	)
+
+	// The older API versions skip the v1alpha6 schema, so the webhook checks
+	// the converted object.
+	DescribeTable("zones and governance", append([]any{func(mutate func(*vmopv1.VirtualMachineClassSpec), expectedErr string) {
+		mutate(&ctx.vmClass.Spec)
+		var err error
+		ctx.WebhookRequestContext.Obj, err = toUnstructuredJSON(ctx.vmClass)
+		Expect(err).ToNot(HaveOccurred())
+		response := ctx.ValidateCreate(&ctx.WebhookRequestContext)
+		if expectedErr == "" {
+			Expect(response.Allowed).To(BeTrue(), "%v", response.Result)
+		} else {
+			Expect(response.Allowed).To(BeFalse())
+			Expect(string(response.Result.Reason)).To(ContainSubstring(expectedErr))
+		}
+	}}, zoneEntries()...)...)
+}
+
+// toUnstructuredJSON converts through JSON, as an admission request does, so an
+// explicitly empty list is kept; the default converter drops it.
+func toUnstructuredJSON(obj any) (*unstructured.Unstructured, error) {
+	data, err := json.Marshal(obj)
+	if err != nil {
+		return nil, err
+	}
+	u := &unstructured.Unstructured{}
+	if err := json.Unmarshal(data, &u.Object); err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+func zoneEntries() []any {
+	zones := func(z ...string) *[]string {
+		z = append([]string{}, z...)
+		return &z
+	}
+	return []any{
+		Entry("unset zones and governance", func(*vmopv1.VirtualMachineClassSpec) {}, ""),
+		Entry("unset zones with governing zones", func(s *vmopv1.VirtualMachineClassSpec) {
+			s.Governs = &vmopv1.VirtualMachineClassGovernance{Zones: zones("a")}
+		}, ""),
+		Entry("governing zones are a subset", func(s *vmopv1.VirtualMachineClassSpec) {
+			s.Zones = zones("a", "b")
+			s.Governs = &vmopv1.VirtualMachineClassGovernance{Zones: zones("b")}
+		}, ""),
+		Entry("empty governing zones within empty zones", func(s *vmopv1.VirtualMachineClassSpec) {
+			s.Zones = zones()
+			s.Governs = &vmopv1.VirtualMachineClassGovernance{Zones: zones()}
+		}, ""),
+		Entry("governing zones outside zones", func(s *vmopv1.VirtualMachineClassSpec) {
+			s.Zones = zones("a")
+			s.Governs = &vmopv1.VirtualMachineClassGovernance{Zones: zones("a", "b")}
+		}, "governs.zones must be a subset of zones"),
+		Entry("governing zones outside empty zones", func(s *vmopv1.VirtualMachineClassSpec) {
+			s.Zones = zones()
+			s.Governs = &vmopv1.VirtualMachineClassGovernance{Zones: zones("a")}
+		}, "governs.zones must be a subset of zones"),
+		Entry("duplicate zones", func(s *vmopv1.VirtualMachineClassSpec) {
+			s.Zones = zones("a", "a")
+		}, "Duplicate value"),
+		Entry("duplicate governing zones", func(s *vmopv1.VirtualMachineClassSpec) {
+			s.Governs = &vmopv1.VirtualMachineClassGovernance{Zones: zones("a", "a")}
+		}, "Duplicate value"),
+		Entry("empty zone name", func(s *vmopv1.VirtualMachineClassSpec) {
+			s.Zones = zones("")
+		}, "spec.zones[0]"),
+		Entry("invalid governing zone name", func(s *vmopv1.VirtualMachineClassSpec) {
+			s.Governs = &vmopv1.VirtualMachineClassGovernance{Zones: zones("Zone_A")}
+		}, "spec.governs.zones[0]"),
+		Entry("valid enums", func(s *vmopv1.VirtualMachineClassSpec) {
+			s.Governs = &vmopv1.VirtualMachineClassGovernance{
+				Enforcement: vmopv1.VirtualMachineClassEnforcementDeny,
+				ExistingVMs: vmopv1.VirtualMachineClassExistingVMsDenyPowerOn,
+			}
+		}, ""),
+		Entry("invalid enforcement", func(s *vmopv1.VirtualMachineClassSpec) {
+			s.Governs = &vmopv1.VirtualMachineClassGovernance{Enforcement: "Allow"}
+		}, "spec.governs.enforcement"),
+		Entry("invalid existing VM policy", func(s *vmopv1.VirtualMachineClassSpec) {
+			s.Governs = &vmopv1.VirtualMachineClassGovernance{ExistingVMs: "PowerOff"}
+		}, "spec.governs.existingVMs"),
+	}
 }
 
 func unitTestsValidateUpdate() {
@@ -230,6 +315,50 @@ func unitTestsValidateUpdate() {
 		Entry("should deny a memory request raised above its limit", updateArgs{invalidMemoryRequest: true}, false, invalidMemField.Error(), nil),
 		Entry("should allow an update that leaves an existing invalid request unchanged", updateArgs{oldInvalidCPURequest: true, changeHwMemory: true}, true, nil, nil),
 		Entry("should deny an existing invalid request when resources change", updateArgs{oldInvalidCPURequest: true, invalidMemoryRequest: true}, false, nil, nil),
+	)
+
+	DescribeTable("update zones and governance", func(mutate func(*vmopv1.VirtualMachineClassSpec), oldBad bool, expectedErr string) {
+		if oldBad {
+			// The stored class already violates the rules, as one written by an
+			// older API version could.
+			mutate(&ctx.oldVMClass.Spec)
+			var err error
+			ctx.WebhookRequestContext.OldObj, err = toUnstructuredJSON(ctx.oldVMClass)
+			Expect(err).ToNot(HaveOccurred())
+			mutate(&ctx.vmClass.Spec)
+			ctx.vmClass.Spec.Description = "changed"
+		} else {
+			mutate(&ctx.vmClass.Spec)
+		}
+		var err error
+		ctx.WebhookRequestContext.Obj, err = toUnstructuredJSON(ctx.vmClass)
+		Expect(err).ToNot(HaveOccurred())
+		response := ctx.ValidateUpdate(&ctx.WebhookRequestContext)
+		if expectedErr == "" {
+			Expect(response.Allowed).To(BeTrue(), "%v", response.Result)
+		} else {
+			Expect(response.Allowed).To(BeFalse())
+			Expect(string(response.Result.Reason)).To(ContainSubstring(expectedErr))
+		}
+	},
+		Entry("allows a valid change", func(s *vmopv1.VirtualMachineClassSpec) {
+			s.Zones = &[]string{"a", "b"}
+			s.Governs = &vmopv1.VirtualMachineClassGovernance{Zones: &[]string{"a"}}
+		}, false, ""),
+		Entry("denies governing zones outside zones", func(s *vmopv1.VirtualMachineClassSpec) {
+			s.Zones = &[]string{"a"}
+			s.Governs = &vmopv1.VirtualMachineClassGovernance{Zones: &[]string{"b"}}
+		}, false, "governs.zones must be a subset of zones"),
+		Entry("denies duplicate zones", func(s *vmopv1.VirtualMachineClassSpec) {
+			s.Zones = &[]string{"a", "a"}
+		}, false, "Duplicate value"),
+		Entry("denies an invalid enum", func(s *vmopv1.VirtualMachineClassSpec) {
+			s.Governs = &vmopv1.VirtualMachineClassGovernance{Enforcement: "Allow"}
+		}, false, "spec.governs.enforcement"),
+		Entry("allows an unrelated update of a class that already violates the rules", func(s *vmopv1.VirtualMachineClassSpec) {
+			s.Zones = &[]string{"a"}
+			s.Governs = &vmopv1.VirtualMachineClassGovernance{Zones: &[]string{"b"}}
+		}, true, ""),
 	)
 
 	When("the update is performed while object deletion", func() {

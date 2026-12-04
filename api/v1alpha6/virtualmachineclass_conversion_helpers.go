@@ -6,6 +6,7 @@ package v1alpha6
 
 import (
 	"fmt"
+	"slices"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -124,6 +125,14 @@ func ClassResourcePairDefaults(in VirtualMachineClassResourceSpec) (cpu, memory 
 // that API's writer changed their projected value. Projected is the preserved
 // class converted down and back up without its conversion annotation.
 func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
+	// Older versions have no representation of governance or zone availability.
+	// Restore these independently of edits to the older API's resource fields.
+	dst.Zones = nil
+	if preserved.Zones != nil {
+		zones := slices.Clone(*preserved.Zones)
+		dst.Zones = &zones
+	}
+	dst.Governs = preserved.Governs.DeepCopy()
 	restoreUnchangedClassPolicy(&dst.CPU, preserved.CPU, projected.CPU)
 	restoreUnchangedClassPolicy(&dst.Memory, preserved.Memory, projected.Memory)
 	for _, group := range []struct {
@@ -180,20 +189,22 @@ func RestoreClassInstanceConversionData[S any](
 
 // PreserveClassConversionData preserves policies missing from an older API and
 // copies metadata before adding the conversion annotation. Only the resources
-// that restore reads are stored, which keeps the annotation small.
+// and zone settings that restore reads are stored, which keeps the annotation small.
 func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.ObjectMeta) error {
 	data := &VirtualMachineClass{}
 	data.Spec.CPU, data.Spec.Memory = in.Spec.CPU, in.Spec.Memory
 	data.Spec.Resources = in.Spec.Resources
+	data.Spec.Zones, data.Spec.Governs = in.Spec.Zones, in.Spec.Governs
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClass")
 }
 
-// PreserveClassInstanceConversionData preserves the resources of the immutable
-// class snapshot for an older API without modifying the source metadata.
+// PreserveClassInstanceConversionData preserves the resources and zone settings of the
+// immutable class snapshot for an older API without modifying the source metadata.
 func PreserveClassInstanceConversionData(in *VirtualMachineClassInstance, outMeta *metav1.ObjectMeta) error {
 	data := &VirtualMachineClassInstance{}
 	data.Spec.CPU, data.Spec.Memory = in.Spec.CPU, in.Spec.Memory
 	data.Spec.Resources = in.Spec.Resources
+	data.Spec.Zones, data.Spec.Governs = in.Spec.Zones, in.Spec.Governs
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClassInstance")
 }
 

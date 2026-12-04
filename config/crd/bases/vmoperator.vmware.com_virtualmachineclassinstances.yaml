@@ -862,6 +862,14 @@ spec:
                               description: ProfileName identifies the vGPU profile.
                               minLength: 1
                               type: string
+                            type:
+                              default: Nvidia
+                              description: |-
+                                Type identifies the vGPU vendor plugin. Only Nvidia is supported. It
+                                matches the type of the vGPU devices of a VM.
+                              enum:
+                              - Nvidia
+                              type: string
                           required:
                           - name
                           - profileName

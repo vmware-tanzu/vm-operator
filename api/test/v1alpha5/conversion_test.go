@@ -485,6 +485,25 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(restored.Spec.ReservedSlots).To(BeZero())
 			})
 
+			It("leaves the vGPU type unset from a legacy list and restores it on the way back", func() {
+				spoke := version.newSpoke()
+				Expect(json.Unmarshal([]byte(`{
+					"metadata":{"name":"legacy","namespace":"tenant"},
+					"spec":{"hardware":{"cpus":4,"memory":"4Gi","devices":{
+						"vgpuDevices":[{"profileName":"gpu-a"}]}}}}`), spoke)).To(Succeed())
+				var legacy vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&legacy)).To(Succeed())
+				Expect(legacy.Spec.Hardware.VGPUs.Default[0].Type).To(BeEmpty())
+
+				hub := classWithPolicies()
+				hub.Spec.Hardware.VGPUs.Default[0].Type = vmopv1.VirtualMachineVGPUTypeNVIDIA
+				down := version.newSpoke()
+				Expect(down.ConvertFrom(hub)).To(Succeed())
+				var restored vmopv1.VirtualMachineClass
+				Expect(down.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.Hardware.VGPUs.Default[0].Type).To(Equal(vmopv1.VirtualMachineVGPUTypeNVIDIA))
+			})
+
 			It("names legacy devices by position and keeps same-identity devices as separate items", func() {
 				spoke := version.newSpoke()
 				Expect(json.Unmarshal([]byte(`{

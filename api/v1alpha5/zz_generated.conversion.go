@@ -2161,6 +2161,7 @@ func Convert_v1alpha5_VGPUDevice_To_v1alpha6_VGPUDevice(in *VGPUDevice, out *v1a
 func autoConvert_v1alpha6_VGPUDevice_To_v1alpha5_VGPUDevice(in *v1alpha6.VGPUDevice, out *VGPUDevice, s conversion.Scope) error {
 	// WARNING: in.Name requires manual conversion: does not exist in peer-type
 	out.ProfileName = in.ProfileName
+	// WARNING: in.Type requires manual conversion: does not exist in peer-type
 	return nil
 }
 

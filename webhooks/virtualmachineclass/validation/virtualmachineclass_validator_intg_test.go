@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
@@ -381,7 +382,27 @@ func intgTestsValidateCreate() {
 				Denied: []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To("")}},
 			}
 		}, "spec.hardware.vGPUs.denied[0].profileName"),
+		Entry("accepts the Nvidia vGPU type", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "p", Type: vmopv1.VirtualMachineVGPUTypeNVIDIA}},
+			}
+		}, ""),
+		Entry("rejects an unsupported vGPU type", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "p", Type: "Amd"}},
+			}
+		}, "spec.hardware.vGPUs.default[0].type"),
 	)
+
+	It("defaults the vGPU type to Nvidia", func() {
+		ctx.vmClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+			Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "p"}},
+		}
+		Expect(ctx.Client.Create(ctx, ctx.vmClass)).To(Succeed())
+		got := &vmopv1.VirtualMachineClass{}
+		Expect(ctx.Client.Get(ctx, ctrlclient.ObjectKeyFromObject(ctx.vmClass), got)).To(Succeed())
+		Expect(got.Spec.Hardware.VGPUs.Default[0].Type).To(Equal(vmopv1.VirtualMachineVGPUTypeNVIDIA))
+	})
 
 	// An empty allowed list would mean "no devices", but a Go client drops an
 	// empty list with omitempty, which turns it into "any device". The schema

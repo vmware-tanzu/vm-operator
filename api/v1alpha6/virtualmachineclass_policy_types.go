@@ -53,6 +53,13 @@ type VGPUDevice struct {
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	ProfileName string `json:"profileName"`
+
+	// Type identifies the vGPU vendor plugin. Only Nvidia is supported. It
+	// matches the type of the vGPU devices of a VM.
+	// +optional
+	// +kubebuilder:default=Nvidia
+	// +kubebuilder:validation:Enum=Nvidia
+	Type VirtualMachineVGPUType `json:"type,omitempty"`
 }
 
 // DynamicDirectPathIODevice is one Dynamic DirectPath I/O device a class

@@ -763,16 +763,11 @@ func (d *wcpDcliClient) ServicePrecheck(serviceID, version, supervisor string) e
 	return d.runVoid(cmd)
 }
 
-// NewClientUsingKubeconfig uses a kubeconfig pointed at a supervisor cluster context with an
-//
-//	administrator user to return a WCP client that points at the VC corresponding to that
-//	supervisor cluster.
+// NewClientUsingKubeconfig uses a kubeconfig file pointed at a supervisor
+// cluster context with an administrator user to return a WCP client that
+// points at the VC corresponding to that supervisor cluster.
 func NewClientUsingKubeconfig(ctx context.Context, kubeconfig string) WorkloadManagementAPI {
-	return NewClientUsingKubeconfigFile(ctx, kubeconfig)
-}
-
-func NewClientUsingKubeconfigFile(ctx context.Context, path string) WorkloadManagementAPI {
-	vCenterHostname := vcenter.GetVCPNIDFromKubeconfigFile(ctx, path)
+	vCenterHostname := vcenter.GetVCPNIDFromKubeconfigFile(ctx, kubeconfig)
 	Expect(vCenterHostname).NotTo(Equal(""), "Unable to determine VC PNID")
 
 	// TODO (GCM-3023) Figure out how to get these from E2E test config.

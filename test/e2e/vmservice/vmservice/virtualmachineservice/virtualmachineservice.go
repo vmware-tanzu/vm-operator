@@ -158,14 +158,10 @@ func VirtualMachineServiceSpec(ctx context.Context, inputGetter func() SpecInput
 		vmoperator.WaitForVirtualMachineServiceEndpointsVMs(ctx, config, svClusterClient, input.WCPNamespaceName, vmServiceName, vmNames)
 
 		By("Removing the selector label from the first VM")
-		Eventually(func(g Gomega) {
-			vm := &vmopv1.VirtualMachine{}
-			err := svClusterClient.Get(ctx, ctrlclient.ObjectKey{Namespace: input.WCPNamespaceName, Name: vmNames[0]}, vm)
-			g.Expect(err).NotTo(HaveOccurred(), "failed to get VirtualMachine %q", vmNames[0])
+		Expect(vmoperator.PatchVirtualMachineWithRetry(ctx, svClusterClient, input.WCPNamespaceName, vmNames[0], func(vm *vmopv1.VirtualMachine) error {
 			delete(vm.Labels, selectorKey)
-			g.Expect(svClusterClient.Update(ctx, vm)).To(Succeed(), "failed to update VirtualMachine %q", vmNames[0])
-		}, config.GetIntervals("default", "wait-virtual-machine-annotation-update")...).Should(Succeed(),
-			"Timed out removing selector label from VirtualMachine %q", vmNames[0])
+			return nil
+		}, ctrlclient.MergeFromWithOptimisticLock{})).To(Succeed(), "failed to remove selector label from VirtualMachine %q", vmNames[0])
 
 		By("Verifying the first VM is promptly removed from the VirtualMachineService Endpoints, leaving only the second VM")
 		vmoperator.WaitForVirtualMachineServiceEndpointsVMs(ctx, config, svClusterClient, input.WCPNamespaceName, vmServiceName, vmNames[1:])

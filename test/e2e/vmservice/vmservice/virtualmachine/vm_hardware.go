@@ -547,13 +547,17 @@ func (b *bootDiskCapacityVM) setDesiredCapacity(ctx context.Context) {
 	GinkgoHelper()
 
 	By("Setting spec.advanced.bootDiskCapacity")
-	Eventually(func(g Gomega) {
-		vm, err := utils.GetVirtualMachine(ctx, b.client, b.namespace, b.name)
-		g.Expect(err).NotTo(HaveOccurred())
-
-		vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{BootDiskCapacity: &b.desiredCapacity}
-		g.Expect(b.client.Update(ctx, vm)).To(Succeed())
-	}, b.config.GetIntervals("default", "wait-virtual-machine-condition-update")...).Should(Succeed())
+	// Only set the scalar field in place. Replacing spec.advanced wholesale
+	// would make the merge patch delete sibling fields such as
+	// spec.advanced.extraConfig, which the schema-upgrade backfill populates.
+	// A scalar-only patch needs no optimistic lock.
+	Expect(vmoperator.PatchVirtualMachineWithRetry(ctx, b.client, b.namespace, b.name, func(vm *vmopv1.VirtualMachine) error {
+		if vm.Spec.Advanced == nil {
+			vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{}
+		}
+		vm.Spec.Advanced.BootDiskCapacity = &b.desiredCapacity
+		return nil
+	})).To(Succeed())
 }
 
 // powerOnWithPromoteDisksMode sets the disk promotion mode and powers on the
@@ -565,14 +569,11 @@ func (b *bootDiskCapacityVM) powerOnWithPromoteDisksMode(
 	GinkgoHelper()
 
 	By("Powering on the Virtual Machine with promoteDisksMode " + string(mode))
-	Eventually(func(g Gomega) {
-		vm, err := utils.GetVirtualMachine(ctx, b.client, b.namespace, b.name)
-		g.Expect(err).NotTo(HaveOccurred())
-
+	Expect(vmoperator.PatchVirtualMachineWithRetry(ctx, b.client, b.namespace, b.name, func(vm *vmopv1.VirtualMachine) error {
 		vm.Spec.PromoteDisksMode = mode
 		vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
-		g.Expect(b.client.Update(ctx, vm)).To(Succeed())
-	}, b.config.GetIntervals("default", "wait-virtual-machine-powerstate")...).Should(Succeed())
+		return nil
+	})).To(Succeed())
 }
 
 // vCenterBootDisk returns the first disk of the VM in vCenter.
@@ -2248,13 +2249,10 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 				By("Raising spec.advanced.bootDiskCapacity")
 				raised := bootDiskVM.desiredCapacity.DeepCopy()
 				raised.Add(resource.MustParse("1Gi"))
-				Eventually(func(g Gomega) {
-					vm, err := utils.GetVirtualMachine(ctx, svClusterClient, vmSvcNamespace, vmName)
-					g.Expect(err).NotTo(HaveOccurred())
-
+				Expect(vmoperator.PatchVirtualMachineWithRetry(ctx, svClusterClient, vmSvcNamespace, vmName, func(vm *vmopv1.VirtualMachine) error {
 					vm.Spec.Advanced.BootDiskCapacity = &raised
-					g.Expect(svClusterClient.Update(ctx, vm)).To(Succeed())
-				}, config.GetIntervals("default", "wait-virtual-machine-condition-update")...).Should(Succeed())
+					return nil
+				})).To(Succeed())
 
 				By("Verifying the boot disk PVC request does not change")
 				Consistently(func(g Gomega) {

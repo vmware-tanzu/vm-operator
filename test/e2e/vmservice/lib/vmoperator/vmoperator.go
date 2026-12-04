@@ -30,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/client-go/util/retry"
 	e2eframework "k8s.io/kubernetes/test/e2e/framework"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -131,14 +132,16 @@ func WaitForVirtualMachineStatusClassUpdated(ctx context.Context, config *config
 	}, config.GetIntervals("default", "wait-virtual-machine-resize")...).Should(Succeed(), "Timed out waiting for VirtualMachines %s Status.Class to be updated to %s", vmName, className)
 }
 
+// UpdateVirtualMachineClassName sets the VM's class name. The config parameter
+// is retained for callers but is no longer consulted: the patch retries on its
+// own bounded backoff rather than on the spec's wait intervals.
 func UpdateVirtualMachineClassName(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName, className string) {
-	Eventually(func(g Gomega) {
-		vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
-		g.Expect(err).NotTo(HaveOccurred())
-
-		vm.Spec.ClassName = className
-		g.Expect(client.Update(ctx, vm)).To(Succeed())
-	}, config.GetIntervals("default", "wait-virtual-machine-resize")...).Should(Succeed(), "Timed out updating VirtualMachines %s ClassName to %s", vmName, className)
+	Expect(PatchVirtualMachineWithRetry(ctx, client, ns, vmName,
+		func(vm *vmopv1.VirtualMachine) error {
+			vm.Spec.ClassName = className
+			return nil
+		})).To(Succeed(),
+		"failed to update VirtualMachine %s ClassName to %s", vmName, className)
 }
 
 // CheckVirtualMachinesConditionConsistent asserts that the named conditions on
@@ -570,7 +573,8 @@ func WaitForVirtualMachineZone(ctx context.Context, config *config.E2EConfig, cl
 // changes to its spec or metadata. It never creates a VM. The callback must not
 // change the VM's name or namespace. By default, it uses a plain merge patch.
 // Pass ctrlclient.MergeFromWithOptimisticLock{} to reject concurrent changes.
-// Callers that retry must invoke this helper again to fetch the latest VM.
+// Callers that retry should use PatchVirtualMachineWithRetry, which re-fetches
+// and re-applies the mutation on retryable errors.
 func PatchVirtualMachine(
 	ctx context.Context,
 	client ctrlclient.Client,
@@ -600,17 +604,55 @@ func PatchVirtualMachine(
 	return nil
 }
 
+// patchRetryBackoff bounds PatchVirtualMachineWithRetry: ~10 retries over
+// roughly 10 seconds, enough to ride out a controller write storm without
+// eating into the spec's own wait intervals.
+var patchRetryBackoff = wait.Backoff{
+	Steps:    10,
+	Duration: 100 * time.Millisecond,
+	Factor:   1.5,
+	Jitter:   0.3,
+}
+
+// PatchVirtualMachineWithRetry behaves like PatchVirtualMachine but, similar
+// to the mutate loops in controller-runtime's CreateOrPatch helpers, re-fetches
+// the latest VM and re-applies mutateFn while the patch fails with a conflict
+// (only produced when the caller passes
+// ctrlclient.MergeFromWithOptimisticLock{}). Any other error, e.g. a webhook
+// rejection, is returned immediately without retrying. Transient connectivity
+// errors are deliberately not retried here: every e2e client is wrapped by
+// framework.NewRetryableClient, which already re-issues calls that fail
+// transiently, so classifying them here too would only nest a second retry
+// budget on top of that one. mutateFn may be invoked more than once against
+// freshly fetched VMs and must be idempotent — e.g. an append-style mutation
+// should first check whether the entry is already there.
+func PatchVirtualMachineWithRetry(
+	ctx context.Context,
+	client ctrlclient.Client,
+	ns, vmName string,
+	mutateFn func(*vmopv1.VirtualMachine) error,
+	opts ...ctrlclient.MergeFromOption) error {
+
+	return retry.OnError(patchRetryBackoff, func(err error) bool {
+		return apierrors.IsConflict(err)
+	}, func() error {
+		return PatchVirtualMachine(ctx, client, ns, vmName, mutateFn, opts...)
+	})
+}
+
 // UpdateVirtualMachinePowerState patches the desired power state of an existing
-// VM using optimistic locking, retrying with the latest VM until the patch succeeds.
+// VM, re-applying the change with the latest VM on conflict. Power state is a
+// scalar the controllers never write for an ungrouped VM, so the patch needs no
+// optimistic-lock precondition, which would only add conflicts against the
+// status churn of a reconciling VM.
 func UpdateVirtualMachinePowerState(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName string, powerState vmopv1.VirtualMachinePowerState) {
 	GinkgoHelper()
-	Eventually(func() error {
-		return PatchVirtualMachine(ctx, client, ns, vmName, func(vm *vmopv1.VirtualMachine) error {
+	Expect(PatchVirtualMachineWithRetry(ctx, client, ns, vmName,
+		func(vm *vmopv1.VirtualMachine) error {
 			vm.Spec.PowerState = powerState
 			return nil
-		}, ctrlclient.MergeFromWithOptimisticLock{})
-	}, config.GetIntervals("default", "wait-virtual-machine-powerstate")...).WithContext(ctx).Should(Succeed(),
-		"Timed out updating VirtualMachine %s/%s PowerState to %s", ns, vmName, powerState)
+		})).To(Succeed(),
+		"failed to update VirtualMachine %s/%s PowerState to %s", ns, vmName, powerState)
 }
 
 // UpdateVirtualMachinePowerStateAndWait patches the desired power state of an
@@ -643,14 +685,13 @@ func SuspendVirtualMachineAndWait(
 	suspendMode vmopv1.VirtualMachinePowerOpMode) {
 
 	GinkgoHelper()
-	Eventually(func() error {
-		return PatchVirtualMachine(ctx, client, ns, vmName, func(vm *vmopv1.VirtualMachine) error {
+	Expect(PatchVirtualMachineWithRetry(ctx, client, ns, vmName,
+		func(vm *vmopv1.VirtualMachine) error {
 			vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateSuspended
 			vm.Spec.SuspendMode = suspendMode
 			return nil
-		}, ctrlclient.MergeFromWithOptimisticLock{})
-	}, config.GetIntervals("default", "wait-virtual-machine-powerstate")...).WithContext(ctx).Should(Succeed(),
-		"Timed out suspending VirtualMachine %s/%s using %s suspend mode", ns, vmName, suspendMode)
+		})).To(Succeed(),
+		"failed to suspend VirtualMachine %s/%s using %s suspend mode", ns, vmName, suspendMode)
 	WaitForVirtualMachinePowerState(ctx, config, client, ns, vmName, vmopv1.VirtualMachinePowerStateSuspended)
 }
 

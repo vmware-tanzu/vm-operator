@@ -17,7 +17,6 @@ import (
 	"github.com/vmware/govmomi/vim25/types"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	e2eframework "k8s.io/kubernetes/test/e2e/framework"
 	capiutil "sigs.k8s.io/cluster-api/util"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -114,30 +113,33 @@ func VMNetworkSpec(ctx context.Context, inputGetter func() VMNetworkSpecInput) {
 
 		By("Add second network interface to VM Spec")
 
-		key := ctrlclient.ObjectKey{Name: vmName, Namespace: input.WCPNamespaceName}
-		Eventually(func() bool {
-			vm := &vmopv1.VirtualMachine{}
+		Expect(vmoperator.PatchVirtualMachineWithRetry(ctx, svClusterClient, input.WCPNamespaceName, vmName,
+			func(vm *vmopv1.VirtualMachine) error {
+				if vm.Spec.Network == nil {
+					return fmt.Errorf("VM should have a network spec")
+				}
 
-			err := svClusterClient.Get(ctx, key, vm)
-			if err != nil {
-				e2eframework.Logf("retry due to: %v", err)
-				return false
-			}
+				// The patch may be retried against a freshly fetched VM, so
+				// adding the interface has to be idempotent.
+				for _, iface := range vm.Spec.Network.Interfaces {
+					if iface.Name == "eth1" {
+						return nil
+					}
+				}
 
-			Expect(vm.Spec.Network).ToNot(BeNil())
-			Expect(vm.Spec.Network.Interfaces).To(HaveLen(1))
-			vm.Spec.Network.Interfaces = append(vm.Spec.Network.Interfaces, vmopv1.VirtualMachineNetworkInterfaceSpec{
-				Name: "eth1",
-			})
+				if len(vm.Spec.Network.Interfaces) != 1 {
+					return fmt.Errorf("VM should have one network interface, got %d",
+						len(vm.Spec.Network.Interfaces))
+				}
 
-			err = svClusterClient.Update(ctx, vm)
-			if err != nil {
-				e2eframework.Logf("retry due to: %v", err)
-				return false
-			}
-
-			return true
-		}, config.GetIntervals("default", "wait-virtual-machine-resize")...).Should(BeTrue(), "Timed out updating VirtualMachine %s to add second network interface", vmName)
+				vm.Spec.Network.Interfaces = append(vm.Spec.Network.Interfaces,
+					vmopv1.VirtualMachineNetworkInterfaceSpec{
+						Name: "eth1",
+					})
+				return nil
+			},
+			ctrlclient.MergeFromWithOptimisticLock{})).To(Succeed(),
+			"failed to update VirtualMachine %s to add second network interface", vmName)
 
 		By("Wait for VM to be reconfigured with second EthernetCard")
 		Eventually(func(g Gomega) {
@@ -208,32 +210,25 @@ func VMNetworkSpec(ctx context.Context, inputGetter func() VMNetworkSpecInput) {
 
 		By("Change network interface to a different subnet")
 
-		key := ctrlclient.ObjectKey{Name: vmName, Namespace: input.WCPNamespaceName}
-		Eventually(func() bool {
-			vm := &vmopv1.VirtualMachine{}
+		Expect(vmoperator.PatchVirtualMachineWithRetry(ctx, svClusterClient, input.WCPNamespaceName, vmName,
+			func(vm *vmopv1.VirtualMachine) error {
+				if vm.Spec.Network == nil {
+					return fmt.Errorf("VM should have a network spec")
+				}
+				if len(vm.Spec.Network.Interfaces) != 1 {
+					return fmt.Errorf("VM should have one network interface, got %d",
+						len(vm.Spec.Network.Interfaces))
+				}
 
-			err := svClusterClient.Get(ctx, key, vm)
-			if err != nil {
-				e2eframework.Logf("retry due to: %v", err)
-				return false
-			}
+				// Change the network name to the custom SubnetSet
+				vm.Spec.Network.Interfaces[0].Network.Name = subnetSetName
+				vm.Spec.Network.Interfaces[0].Network.Kind = utils.SubnetSetKind
+				vm.Spec.Network.Interfaces[0].Network.APIVersion = "crd.nsx.vmware.com/v1alpha1"
 
-			Expect(vm.Spec.Network).ToNot(BeNil())
-			Expect(vm.Spec.Network.Interfaces).To(HaveLen(1))
-
-			// Change the network name to the custom SubnetSet
-			vm.Spec.Network.Interfaces[0].Network.Name = subnetSetName
-			vm.Spec.Network.Interfaces[0].Network.Kind = utils.SubnetSetKind
-			vm.Spec.Network.Interfaces[0].Network.APIVersion = "crd.nsx.vmware.com/v1alpha1"
-
-			err = svClusterClient.Update(ctx, vm)
-			if err != nil {
-				e2eframework.Logf("retry due to: %v", err)
-				return false
-			}
-
-			return true
-		}, config.GetIntervals("default", "wait-virtual-machine-resize")...).Should(BeTrue(), "Timed out updating VirtualMachine %s to change subnet", vmName)
+				return nil
+			},
+			ctrlclient.MergeFromWithOptimisticLock{})).To(Succeed(),
+			"failed to update VirtualMachine %s to change subnet", vmName)
 
 		By("Wait for VM to be reconfigured with updated EthernetCard")
 		Eventually(func(g Gomega) {
@@ -340,22 +335,30 @@ func VMNetworkSpec(ctx context.Context, inputGetter func() VMNetworkSpecInput) {
 			expectEthCards(ctx, config, propCollector, moRef, false)
 
 			By("Add external network interface to VM Spec as a privileged user")
-			Eventually(func() error {
-				return vmoperator.PatchVirtualMachine(ctx, adminClient, input.WCPNamespaceName, vmName,
-					func(vm *vmopv1.VirtualMachine) error {
-						if vm.Spec.Network == nil {
-							return fmt.Errorf("VM should have a network spec")
+			Expect(vmoperator.PatchVirtualMachineWithRetry(ctx, adminClient, input.WCPNamespaceName, vmName,
+				func(vm *vmopv1.VirtualMachine) error {
+					if vm.Spec.Network == nil {
+						return fmt.Errorf("VM should have a network spec")
+					}
+
+					// The patch may be retried against a freshly fetched VM,
+					// so the interface must not be added twice.
+					for _, iface := range vm.Spec.Network.Interfaces {
+						if iface.Name == "eth1" ||
+							(iface.ExternalRef != nil && ref != nil && *iface.ExternalRef == *ref) {
+							return nil
 						}
-						vm.Spec.Network.Interfaces = append(vm.Spec.Network.Interfaces,
-							vmopv1.VirtualMachineNetworkInterfaceSpec{
-								Name:        "eth1",
-								ExternalRef: ref,
-							},
-						)
-						return nil
-					},
-					ctrlclient.MergeFromWithOptimisticLock{})
-			}, config.GetIntervals("default", "wait-virtual-machine-resize")...).Should(Succeed(),
+					}
+
+					vm.Spec.Network.Interfaces = append(vm.Spec.Network.Interfaces,
+						vmopv1.VirtualMachineNetworkInterfaceSpec{
+							Name:        "eth1",
+							ExternalRef: ref,
+						},
+					)
+					return nil
+				},
+				ctrlclient.MergeFromWithOptimisticLock{})).To(Succeed(),
 				"failed to add external network interface to VirtualMachine %s", vmName)
 
 			By("Second EthernetCard should be backed by the external network interface, not a new managed one")
@@ -466,17 +469,23 @@ func VMNetworkSpec(ctx context.Context, inputGetter func() VMNetworkSpecInput) {
 			moRef, netIf := createVMWithExternalInterface()
 
 			By("Remove external network interface from VM Spec")
-			Eventually(func() error {
-				return vmoperator.PatchVirtualMachine(ctx, svClusterClient, input.WCPNamespaceName, vmName,
-					func(vm *vmopv1.VirtualMachine) error {
-						if vm.Spec.Network == nil || len(vm.Spec.Network.Interfaces) != 2 {
-							return fmt.Errorf("VM should have two network interfaces")
-						}
-						vm.Spec.Network.Interfaces = vm.Spec.Network.Interfaces[:1]
+			Expect(vmoperator.PatchVirtualMachineWithRetry(ctx, svClusterClient, input.WCPNamespaceName, vmName,
+				func(vm *vmopv1.VirtualMachine) error {
+					// The patch may be retried against a freshly fetched VM, so a
+					// removal that already committed must be a no-op.
+					if vm.Spec.Network == nil {
+						return fmt.Errorf("VM should have a network spec")
+					}
+					if len(vm.Spec.Network.Interfaces) == 1 && vm.Spec.Network.Interfaces[0].Name == "eth0" {
 						return nil
-					},
-					ctrlclient.MergeFromWithOptimisticLock{})
-			}, config.GetIntervals("default", "wait-virtual-machine-resize")...).Should(Succeed(),
+					}
+					if len(vm.Spec.Network.Interfaces) != 2 {
+						return fmt.Errorf("VM should have two network interfaces, got %d", len(vm.Spec.Network.Interfaces))
+					}
+					vm.Spec.Network.Interfaces = vm.Spec.Network.Interfaces[:1]
+					return nil
+				},
+				ctrlclient.MergeFromWithOptimisticLock{})).To(Succeed(),
 				"failed to remove external network interface from VirtualMachine %s", vmName)
 
 			By("VM should be reconfigured with one EthernetCard")

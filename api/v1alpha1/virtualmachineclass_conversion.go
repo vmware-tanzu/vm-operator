@@ -76,14 +76,45 @@ func Convert_v1alpha6_VirtualMachineClassSpec_To_v1alpha1_VirtualMachineClassSpe
 	return Convert_v1alpha6_VirtualMachineClassResources_To_v1alpha1_VirtualMachineClassResources(&in.Resources, &out.Policies.Resources, s)
 }
 
-// Convert_v1alpha1_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClassHardware converts hardware presets; resources are moved by the spec conversion.
+// Convert_v1alpha1_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClassHardware converts hardware presets; resources are moved by the spec conversion, and the legacy device lists become the default of the device policies.
 func Convert_v1alpha1_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClassHardware(in *VirtualMachineClassHardware, out *vmopv1.VirtualMachineClassHardware, s apiconversion.Scope) error {
-	return autoConvert_v1alpha1_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClassHardware(in, out, s)
+	if err := autoConvert_v1alpha1_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClassHardware(in, out, s); err != nil {
+		return err
+	}
+	vgpus, err := vmopv1.ConvertClassDevices(in.Devices.VGPUDevices, s, Convert_v1alpha1_VGPUDevice_To_v1alpha6_VGPUDevice)
+	if err != nil {
+		return err
+	}
+	out.VGPUs = vmopv1.ClassVGPUPolicy(vgpus)
+	ddpio, err := vmopv1.ConvertClassDevices(in.Devices.DynamicDirectPathIODevices, s, Convert_v1alpha1_DynamicDirectPathIODevice_To_v1alpha6_DynamicDirectPathIODevice)
+	if err != nil {
+		return err
+	}
+	out.DynamicDirectPathIODevices = vmopv1.ClassDynamicDirectPathIOPolicy(ddpio)
+	return nil
 }
 
-// Convert_v1alpha6_VirtualMachineClassHardware_To_v1alpha1_VirtualMachineClassHardware converts hardware presets; resources are restored by the spec conversion.
+// Convert_v1alpha6_VirtualMachineClassHardware_To_v1alpha1_VirtualMachineClassHardware converts hardware presets; resources are restored by the spec conversion, and the default of the device policies becomes the legacy device lists.
 func Convert_v1alpha6_VirtualMachineClassHardware_To_v1alpha1_VirtualMachineClassHardware(in *vmopv1.VirtualMachineClassHardware, out *VirtualMachineClassHardware, s apiconversion.Scope) error {
-	return autoConvert_v1alpha6_VirtualMachineClassHardware_To_v1alpha1_VirtualMachineClassHardware(in, out, s)
+	if err := autoConvert_v1alpha6_VirtualMachineClassHardware_To_v1alpha1_VirtualMachineClassHardware(in, out, s); err != nil {
+		return err
+	}
+	var err error
+	if out.Devices.VGPUDevices, err = vmopv1.ConvertClassDevices(in.VGPUs.GetDefault(), s, Convert_v1alpha6_VGPUDevice_To_v1alpha1_VGPUDevice); err != nil {
+		return err
+	}
+	out.Devices.DynamicDirectPathIODevices, err = vmopv1.ConvertClassDevices(in.DynamicDirectPathIODevices.GetDefault(), s, Convert_v1alpha6_DynamicDirectPathIODevice_To_v1alpha1_DynamicDirectPathIODevice)
+	return err
+}
+
+// Convert_v1alpha6_VGPUDevice_To_v1alpha1_VGPUDevice drops the device name, which this API cannot express.
+func Convert_v1alpha6_VGPUDevice_To_v1alpha1_VGPUDevice(in *vmopv1.VGPUDevice, out *VGPUDevice, s apiconversion.Scope) error {
+	return autoConvert_v1alpha6_VGPUDevice_To_v1alpha1_VGPUDevice(in, out, s)
+}
+
+// Convert_v1alpha6_DynamicDirectPathIODevice_To_v1alpha1_DynamicDirectPathIODevice drops the device name, which this API cannot express.
+func Convert_v1alpha6_DynamicDirectPathIODevice_To_v1alpha1_DynamicDirectPathIODevice(in *vmopv1.DynamicDirectPathIODevice, out *DynamicDirectPathIODevice, s apiconversion.Scope) error {
+	return autoConvert_v1alpha6_DynamicDirectPathIODevice_To_v1alpha1_DynamicDirectPathIODevice(in, out, s)
 }
 
 // Convert_v1alpha1_VirtualMachineClassResources_To_v1alpha6_VirtualMachineClassResources converts legacy allocation quantities.

@@ -2768,19 +2768,89 @@ var _ = Describe("ConfigSpecFromVMClassDevices", func() {
 		BeforeEach(func() {
 			vmClassSpec = &vmopv1.VirtualMachineClassSpec{}
 
-			vmClassSpec.Hardware.Devices.VGPUDevices = []vmopv1.VGPUDevice{{
-				ProfileName: "createplacementspec-profile",
-			}}
+			vmClassSpec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Default: []vmopv1.VGPUDevice{{
+					Name:        "gpu0",
+					ProfileName: "createplacementspec-profile",
+				}},
+			}
 
-			vmClassSpec.Hardware.Devices.DynamicDirectPathIODevices = []vmopv1.DynamicDirectPathIODevice{{
-				VendorID:    20,
-				DeviceID:    30,
-				CustomLabel: "createplacementspec-label",
-			}}
+			vmClassSpec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Default: []vmopv1.DynamicDirectPathIODevice{{
+					Name:        "ddpio0",
+					VendorID:    20,
+					DeviceID:    30,
+					CustomLabel: "createplacementspec-label",
+				}},
+			}
 		})
 
 		JustBeforeEach(func() {
 			configSpec = virtualmachine.ConfigSpecFromVMClassDevices(vmClassSpec)
+		})
+
+		When("the class has no device policies", func() {
+			BeforeEach(func() {
+				vmClassSpec.Hardware.VGPUs = nil
+				vmClassSpec.Hardware.DynamicDirectPathIODevices = nil
+			})
+
+			It("Returns an empty ConfigSpec", func() {
+				Expect(configSpec.DeviceChange).To(BeEmpty())
+			})
+		})
+
+		When("the class has constraints but no default devices", func() {
+			BeforeEach(func() {
+				vmClassSpec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+					Count:   &vmopv1.CountRange{Min: ptr.To[int32](1)},
+					Allowed: []vmopv1.VGPUDeviceAllowed{{VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("*")}}},
+					Denied:  []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To("denied")}},
+				}
+				vmClassSpec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+					Allowed: []vmopv1.DynamicDirectPathIODeviceAllowed{{
+						DynamicDirectPathIODeviceMatcher: vmopv1.DynamicDirectPathIODeviceMatcher{VendorID: ptr.To[int64](20)},
+					}},
+				}
+			})
+
+			It("Adds no devices", func() {
+				Expect(configSpec.DeviceChange).To(BeEmpty())
+			})
+		})
+
+		When("the class has several devices of one identity", func() {
+			BeforeEach(func() {
+				vmClassSpec.Hardware.VGPUs.Default = []vmopv1.VGPUDevice{
+					{Name: "gpu0", ProfileName: "same-profile"},
+					{Name: "gpu1", ProfileName: "same-profile"},
+				}
+				vmClassSpec.Hardware.DynamicDirectPathIODevices.Default = []vmopv1.DynamicDirectPathIODevice{
+					{Name: "ddpio0", VendorID: 20, DeviceID: 30},
+					{Name: "ddpio1", VendorID: 20, DeviceID: 30},
+					{Name: "ddpio2", VendorID: 20, DeviceID: 30, CustomLabel: "other-label"},
+				}
+			})
+
+			It("Adds one device for each item with distinct keys", func() {
+				Expect(configSpec.DeviceChange).To(HaveLen(5))
+
+				keys := map[int32]struct{}{}
+				var vgpus, labels []string
+				for _, change := range configSpec.DeviceChange {
+					dev := change.GetVirtualDeviceConfigSpec().Device.GetVirtualDevice()
+					keys[dev.Key] = struct{}{}
+					switch backing := dev.Backing.(type) {
+					case *vimtypes.VirtualPCIPassthroughVmiopBackingInfo:
+						vgpus = append(vgpus, backing.Vgpu)
+					case *vimtypes.VirtualPCIPassthroughDynamicBackingInfo:
+						labels = append(labels, backing.CustomLabel)
+					}
+				}
+				Expect(keys).To(HaveLen(5))
+				Expect(vgpus).To(Equal([]string{"same-profile", "same-profile"}))
+				Expect(labels).To(Equal([]string{"", "", "other-label"}))
+			})
 		})
 
 		It("Returns expected ConfigSpec", func() {
@@ -2793,7 +2863,7 @@ var _ = Describe("ConfigSpecFromVMClassDevices", func() {
 			pciDev1 := dev1.GetVirtualDevice()
 			pciBacking1, ok1 := pciDev1.Backing.(*vimtypes.VirtualPCIPassthroughVmiopBackingInfo)
 			Expect(ok1).To(BeTrue())
-			Expect(pciBacking1.Vgpu).To(Equal(vmClassSpec.Hardware.Devices.VGPUDevices[0].ProfileName))
+			Expect(pciBacking1.Vgpu).To(Equal(vmClassSpec.Hardware.VGPUs.Default[0].ProfileName))
 
 			dSpec2 := configSpec.DeviceChange[1].GetVirtualDeviceConfigSpec()
 			dev2, ok2 := dSpec2.Device.(*vimtypes.VirtualPCIPassthrough)
@@ -2801,9 +2871,9 @@ var _ = Describe("ConfigSpecFromVMClassDevices", func() {
 			pciDev2 := dev2.GetVirtualDevice()
 			pciBacking2, ok2 := pciDev2.Backing.(*vimtypes.VirtualPCIPassthroughDynamicBackingInfo)
 			Expect(ok2).To(BeTrue())
-			Expect(pciBacking2.AllowedDevice[0].DeviceId).To(BeEquivalentTo(vmClassSpec.Hardware.Devices.DynamicDirectPathIODevices[0].DeviceID))
-			Expect(pciBacking2.AllowedDevice[0].VendorId).To(BeEquivalentTo(vmClassSpec.Hardware.Devices.DynamicDirectPathIODevices[0].VendorID))
-			Expect(pciBacking2.CustomLabel).To(Equal(vmClassSpec.Hardware.Devices.DynamicDirectPathIODevices[0].CustomLabel))
+			Expect(pciBacking2.AllowedDevice[0].DeviceId).To(BeEquivalentTo(vmClassSpec.Hardware.DynamicDirectPathIODevices.Default[0].DeviceID))
+			Expect(pciBacking2.AllowedDevice[0].VendorId).To(BeEquivalentTo(vmClassSpec.Hardware.DynamicDirectPathIODevices.Default[0].VendorID))
+			Expect(pciBacking2.CustomLabel).To(Equal(vmClassSpec.Hardware.DynamicDirectPathIODevices.Default[0].CustomLabel))
 		})
 	})
 })
@@ -2827,15 +2897,13 @@ var _ = Describe("ClassConfigSpecFromClassSpec", func() {
 		raw, err := pkgutil.MarshalConfigSpecToJSON(classConfig)
 		Expect(err).ToNot(HaveOccurred())
 
-		vgpuDefault := []vmopv1.VGPUDevice{{ProfileName: "profile"}}
-		ddpioDefault := []vmopv1.DynamicDirectPathIODevice{{VendorID: 20, DeviceID: 30}}
+		vgpuDefault := []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "profile"}}
+		ddpioDefault := []vmopv1.DynamicDirectPathIODevice{{Name: "ddpio0", VendorID: 20, DeviceID: 30}}
 		classSpec := vmopv1.VirtualMachineClassSpec{
 			ConfigSpec: raw,
 			Hardware: vmopv1.VirtualMachineClassHardware{
-				Devices: vmopv1.VirtualDevices{
-					VGPUDevices:                vgpuDefault,
-					DynamicDirectPathIODevices: ddpioDefault,
-				},
+				VGPUs:                      &vmopv1.VGPUDeviceListPolicy{Default: vgpuDefault},
+				DynamicDirectPathIODevices: &vmopv1.DynamicDirectPathIODeviceListPolicy{Default: ddpioDefault},
 			},
 		}
 

@@ -96,6 +96,11 @@ type testSpec struct {
 	// referenced PVC as not-yet-existing and skip PVC-dependent validation
 	// (e.g. ReadWriteMany sharing checks).
 	precreatePVCs bool
+
+	// promotionIntervals, when set, overrides the default Eventually
+	// timeout/polling interval used to wait for disk promotion. Specs that
+	// attach a very large number of disks need longer than the default.
+	promotionIntervals []any
 }
 
 // createHardwareVMWithPVCs preserves the fixture's admission ordering: some
@@ -216,6 +221,8 @@ func waitForVMAndBatchAttach(
 
 // getBackfilledVolumes returns a list of backfilled volume names when the "all disks are PVCs"
 // capability is enabled. If the capability is not enabled, it returns an empty list.
+// The optional promotionIntervals override the timeout and polling interval used
+// to wait for disk promotion only.
 func getBackfilledVolumes(
 	ctx context.Context,
 	config *e2eConfig.E2EConfig,
@@ -223,6 +230,7 @@ func getBackfilledVolumes(
 	vmSvcNamespace,
 	vmName string,
 	allDisksArePVCapabilityEnabled bool,
+	promotionIntervals ...any,
 ) []string {
 	if !allDisksArePVCapabilityEnabled {
 		return []string{}
@@ -244,7 +252,11 @@ func getBackfilledVolumes(
 		},
 	}
 	for _, condition := range conditions {
-		vmoperator.WaitOnVirtualMachineCondition(ctx, config, svClusterClient, vmSvcNamespace, vmName, condition)
+		var intervals []any
+		if condition.Type == string(vmopv1.VirtualMachineDiskPromotionSynced) {
+			intervals = promotionIntervals
+		}
+		vmoperator.WaitOnVirtualMachineCondition(ctx, config, svClusterClient, vmSvcNamespace, vmName, condition, intervals...)
 	}
 
 	// Get the VM and extract backfilled volumes
@@ -874,7 +886,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					volumeNames[i] = pvc.VolumeName
 				}
 				// Get backfilled volumes and add them to volumeNames
-				backfilledVolumes := getBackfilledVolumes(ctx, config, svClusterClient, vmSvcNamespace, vmName, allDisksArePVCapabilityEnabled)
+				backfilledVolumes := getBackfilledVolumes(ctx, config, svClusterClient, vmSvcNamespace, vmName, allDisksArePVCapabilityEnabled, spec.promotionIntervals...)
 				volumeNames = append(volumeNames, backfilledVolumes...)
 				vm := waitForVMAndBatchAttach(ctx, config, svClusterClient, vmSvcNamespace, vmName, volumeNames)
 
@@ -1289,6 +1301,10 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 
 				return testSpec{
 					pvcs: pvcs,
+					// Promoting 66 disks on a freshly powered-on VM can
+					// exceed the default 5m wait.
+					promotionIntervals: config.GetIntervals(
+						"default", "wait-vm-hardware-implicit-pvcs-disk-promotion"),
 				}
 			}),
 			Entry("create a virtual machine with a MicrosoftWSFC volume and no explicit controller",

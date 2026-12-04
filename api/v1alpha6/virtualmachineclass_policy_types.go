@@ -51,6 +51,7 @@ type VGPUDevice struct {
 
 	// ProfileName identifies the vGPU profile.
 	// +required
+	// +kubebuilder:validation:MinLength=1
 	ProfileName string `json:"profileName"`
 }
 
@@ -90,6 +91,7 @@ type VGPUDeviceMatcher struct {
 	// of the characters *, ? and [ matches exactly, and \* matches a literal
 	// asterisk.
 	// +optional
+	// +kubebuilder:validation:MinLength=1
 	ProfileName *string `json:"profileName,omitempty"`
 }
 
@@ -154,11 +156,12 @@ type VGPUDeviceListPolicy struct {
 
 	// Allowed lists the devices a VM may have. The first entry that matches a
 	// device applies to it. When set, a device that no entry matches is
-	// rejected; when unset, any device is allowed. Not yet enforced against VMs:
+	// rejected; when unset, any device is allowed. It is never empty: count.max: 0 allows no devices. Not yet enforced against VMs:
 	// the class stores and validates its shape, and VM device lists and the
 	// checks against them are later changes.
 	// +optional
 	// +listType=atomic
+	// +kubebuilder:validation:MinItems=1
 	Allowed []VGPUDeviceAllowed `json:"allowed,omitempty"`
 
 	// Denied lists the devices a VM may not have. It is checked before
@@ -189,11 +192,12 @@ type DynamicDirectPathIODeviceListPolicy struct {
 
 	// Allowed lists the devices a VM may have. The first entry that matches a
 	// device applies to it. When set, a device that no entry matches is
-	// rejected; when unset, any device is allowed. Not yet enforced against VMs:
+	// rejected; when unset, any device is allowed. It is never empty: count.max: 0 allows no devices. Not yet enforced against VMs:
 	// the class stores and validates its shape, and VM device lists and the
 	// checks against them are later changes.
 	// +optional
 	// +listType=atomic
+	// +kubebuilder:validation:MinItems=1
 	Allowed []DynamicDirectPathIODeviceAllowed `json:"allowed,omitempty"`
 
 	// Denied lists the devices a VM may not have. It is checked before

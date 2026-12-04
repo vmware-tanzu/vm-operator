@@ -536,6 +536,9 @@ func editClass(
 	edited := c.Edit(c.Build(rec.ClassName))
 	Expect(input.WCPClient.UpdateVMClass(edited)).To(Succeed())
 	Eventually(func(g Gomega) {
+		// A fresh object each time: decoding into a populated one keeps
+		// fields the response omits, such as a cleared device list.
+		*class = vmopv1.VirtualMachineClass{}
 		g.Expect(client.Get(ctx, classKey, class)).To(Succeed())
 		g.Expect(class.Spec.CPU).NotTo(BeNil())
 		g.Expect(class.Spec.Memory).NotTo(BeNil())
@@ -547,6 +550,7 @@ func editClass(
 	Expect(string(class.UID)).To(Equal(rec.ClassUID))
 	if c.VerifyEdited != nil {
 		Eventually(func(g Gomega) {
+			*class = vmopv1.VirtualMachineClass{}
 			g.Expect(client.Get(ctx, classKey, class)).To(Succeed())
 			c.VerifyEdited(g, class, rec, edited)
 		}, 5*time.Minute, 5*time.Second).Should(Succeed(), "the VI admin edit must be reflected in the v1alpha6 view")

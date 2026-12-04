@@ -12,6 +12,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
@@ -370,7 +371,57 @@ func intgTestsValidateCreate() {
 				Denied: []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To("nvidia-[a100")}},
 			}
 		}, "syntax error in pattern"),
+		Entry("rejects an empty default vGPU profile name", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: ""}},
+			}
+		}, "spec.hardware.vGPUs.default[0].profileName"),
+		Entry("rejects an empty vGPU profile name matcher", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Denied: []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To("")}},
+			}
+		}, "spec.hardware.vGPUs.denied[0].profileName"),
 	)
+
+	// An empty allowed list would mean "no devices", but a Go client drops an
+	// empty list with omitempty, which turns it into "any device". The schema
+	// rejects it, so it can only be written as unstructured JSON.
+	DescribeTable("rejects an empty allowed list",
+		func(list string) {
+			obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			class := &unstructured.Unstructured{Object: obj}
+			class.SetAPIVersion(vmopv1.GroupVersion.String())
+			class.SetKind("VirtualMachineClass")
+			class.SetName("")
+			class.SetGenerateName("empty-allowed-")
+			class.SetResourceVersion("")
+			Expect(unstructured.SetNestedSlice(class.Object, []any{}, "spec", "hardware", list, "allowed")).To(Succeed())
+			Expect(ctx.Client.Create(ctx, class)).To(MatchError(ContainSubstring(
+				"spec.hardware." + list + ".allowed: Invalid value")))
+		},
+		Entry("for vGPUs", "vGPUs"),
+		Entry("for Dynamic DirectPath I/O devices", "dynamicDirectPathIODevices"),
+	)
+
+	// The webhook skips device checks when the policy is semantically
+	// unchanged, and apiequality.Semantic treats a nil and an empty default
+	// alike. The schema still checks an explicit empty default against
+	// count.min, so the skip opens no gap.
+	It("rejects an update from no default to an empty default below count.min", func() {
+		ctx.vmClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+			Count: &vmopv1.CountRange{Min: ptr.To[int32](1)},
+		}
+		Expect(ctx.Client.Create(ctx, ctx.vmClass)).To(Succeed())
+		obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(ctx.vmClass)
+		Expect(err).ToNot(HaveOccurred())
+		class := &unstructured.Unstructured{Object: obj}
+		class.SetAPIVersion(vmopv1.GroupVersion.String())
+		class.SetKind("VirtualMachineClass")
+		Expect(unstructured.SetNestedSlice(class.Object, []any{}, "spec", "hardware", "vGPUs", "default")).To(Succeed())
+		Expect(ctx.Client.Update(ctx, class)).To(MatchError(ContainSubstring(
+			"the default list must have at least count.min devices")))
+	})
 
 	// A v1alpha6 class may list two vGPUs of one profile, but the older API
 	// versions key their vGPU list by profile name. The API server enforces

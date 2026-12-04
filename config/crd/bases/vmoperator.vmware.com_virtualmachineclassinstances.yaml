@@ -600,7 +600,7 @@ spec:
                         description: |-
                           Allowed lists the devices a VM may have. The first entry that matches a
                           device applies to it. When set, a device that no entry matches is
-                          rejected; when unset, any device is allowed. Not yet enforced against VMs:
+                          rejected; when unset, any device is allowed. It is never empty: count.max: 0 allows no devices. Not yet enforced against VMs:
                           the class stores and validates its shape, and VM device lists and the
                           checks against them are later changes.
                         items:
@@ -642,6 +642,7 @@ spec:
                               minimum: 0
                               type: integer
                           type: object
+                        minItems: 1
                         type: array
                         x-kubernetes-list-type: atomic
                       count:
@@ -782,7 +783,7 @@ spec:
                         description: |-
                           Allowed lists the devices a VM may have. The first entry that matches a
                           device applies to it. When set, a device that no entry matches is
-                          rejected; when unset, any device is allowed. Not yet enforced against VMs:
+                          rejected; when unset, any device is allowed. It is never empty: count.max: 0 allows no devices. Not yet enforced against VMs:
                           the class stores and validates its shape, and VM device lists and the
                           checks against them are later changes.
                         items:
@@ -815,8 +816,10 @@ spec:
                                 ProfileName is a pattern with path.Match semantics. A name without any
                                 of the characters *, ? and [ matches exactly, and \* matches a literal
                                 asterisk.
+                              minLength: 1
                               type: string
                           type: object
+                        minItems: 1
                         type: array
                         x-kubernetes-list-type: atomic
                       count:
@@ -857,6 +860,7 @@ spec:
                               type: string
                             profileName:
                               description: ProfileName identifies the vGPU profile.
+                              minLength: 1
                               type: string
                           required:
                           - name
@@ -881,6 +885,7 @@ spec:
                                 ProfileName is a pattern with path.Match semantics. A name without any
                                 of the characters *, ? and [ matches exactly, and \* matches a literal
                                 asterisk.
+                              minLength: 1
                               type: string
                           type: object
                         type: array

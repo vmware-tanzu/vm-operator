@@ -138,7 +138,9 @@ func ClassDevicesSpec(ctx context.Context, inputGetter func() SpecInput) {
 		Expect(a6.Spec.Hardware.VGPUs.Count).To(BeNil())
 		Expect(a6.Spec.Hardware.VGPUs.Allowed).To(BeEmpty())
 		Expect(a6.Spec.Hardware.VGPUs.Denied).To(BeEmpty())
+		Expect(a6.Spec.Hardware.DynamicDirectPathIODevices.Count).To(BeNil())
 		Expect(a6.Spec.Hardware.DynamicDirectPathIODevices.Allowed).To(BeEmpty())
+		Expect(a6.Spec.Hardware.DynamicDirectPathIODevices.Denied).To(BeEmpty())
 
 		ginkgo.By("editing the devices through the VI admin API as a not-yet-upgraded vCenter would")
 		edited := created
@@ -150,11 +152,15 @@ func ClassDevicesSpec(ctx context.Context, inputGetter func() SpecInput) {
 		}
 		Expect(input.WCPClient.UpdateVMClass(edited)).To(Succeed())
 		Eventually(func(g Gomega) {
+			// A fresh object each time: decoding into a populated one keeps
+			// fields the response omits, such as a cleared device list.
+			a6 = &vmopv1.VirtualMachineClass{}
 			g.Expect(client.Get(ctx, classKey, a6)).To(Succeed())
 			g.Expect(a6.Spec.Hardware.VGPUs.GetDefault()).To(HaveLen(1))
 			g.Expect(a6.Spec.Hardware.VGPUs.GetDefault()[0].ProfileName).To(Equal("mockup-vmiop-edited"))
 		}, 5*time.Minute, 5*time.Second).Should(Succeed(), "the VI admin edit must be reflected in the v1alpha6 view")
 
+		a5 = &vmopv1a5.VirtualMachineClass{}
 		Expect(client.Get(ctx, classKey, a5)).To(Succeed())
 		Expect(a5.Spec.Hardware.Devices.VGPUDevices).To(Equal([]vmopv1a5.VGPUDevice{{ProfileName: "mockup-vmiop-edited"}}))
 		Expect(a5.Spec.Hardware.Devices.DynamicDirectPathIODevices).To(BeEmpty())

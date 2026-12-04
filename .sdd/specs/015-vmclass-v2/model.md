@@ -13,13 +13,13 @@ Every field a class can bound has one shape. Each shape is a concrete, named Go 
 
 | Shape | Fields | Rules |
 |---|---|---|
-| Number (`Range`) | `min`, `max`, `default` | `min` and `max` are inclusive. `default` is required when `min` or `max` is set, and must be within them. An unset bound is open: limited by the hardware, or by a parent class in Milestone 2. A fixed value is `min == max == default`. `{}` allows any value and has no default. A wholly absent struct follows `unlistedFieldPolicy` ("Unlisted fields"). Go types are concrete per value type: `IntRange` and `LongRange` for integers, and `ResourceQuantityRange` for resource quantities (`cpu`, `memory`, `resources.requests` and `resources.limits`). |
+| Number (`Range`) | `min`, `max`, `default` | `min` and `max` are inclusive. `default` is required when `min` or `max` is set, and must be within them. An unset bound is open: limited by the hardware, or by a parent class in Milestone 2. A fixed value is `min == max == default`. `{}` allows any value and has no default. A wholly absent struct follows `unlistedFieldPolicy` ("Unlisted fields"). Go types are concrete per value type: `IntRange` and `LongRange` for integers, and `ResourceQuantityRange` for resource quantities (`cpu`, `memory`, `resources.requests` and `resources.limits`; CPU requests and limits are in MHz). `{}` for `cpu` or `memory` admits any value up to the zone's hardware maximum (`ConfigTarget` per-host limits, not the cluster totals). |
 | `CountRange` | `min`, `max` | How many items a list, or an entry of it, may hold. No `default`: the default count is the length of the list's `default`. Every field is optional; an unset `count`, `min` or `max` sets no class limit, and the platform's limits still apply. |
 | `EnumPolicy` | `allowed`, `default`, `required` | Unset `allowed` = all values; `[]` = none. `default` is required when `allowed` has more than one value; with one value, that value is the default. A set `default` must be in `allowed`. A VM that omits the field inherits `default`; `required: true` rejects an empty value after defaulting. An explicit `""` is not a value unless the field defines one; only `reservedProfileName` does (`""` = no profile), and its VM field is a pointer so `""` stays distinct from unset. Every other planned enum has an explicit value for "off" (`Normal`, `Disabled`, `PerVM`) or always has a value (NIC `type`, shares `level`). |
 | `StringPolicy` | `allowed`, `denied`, `default`, `required` | A free-form string. `allowed` and `denied` are lists of string matchers (below); `denied` is checked first. A set `default` must pass both. `default` and `required` behave as in `EnumPolicy`. |
 | `BoolPolicy` | `allowOverride`, `default` | `allowOverride: false` fixes the value and needs a `default`. Otherwise an unset `default` leaves the value to vpxd. |
-| `ListPolicy` | `count`, `default`, `allowed`, `denied` | See "List policies". |
-| `SetPolicy` | `default`, `allowed`, `required` | The value is one set. `default` is a set; `allowed` is a list of approved sets; sets compare with unique members and order ignored; no matchers and no `denied`. Unset `allowed` = any set of valid members; `required: true` rejects an empty set. Members' type and domain come from the field. Each `allowed` entry is `{members: [...]}`, with `members` a set list (`+listType=set`). Go types are concrete per member type (`Int32SetPolicy`), as with `IntRange` and `LongRange`. |
+| `ListPolicy` | `count`, `default`, `allowed`, `denied` | See "List policies", including the keyless variant for lists of scalar values. |
+| ~~`SetPolicy`~~ | Removed (2026-12-03) | A collection that is one setting is a keyless `ListPolicy` of scalar values ("List policies"). The loss of "approved combinations" is accepted: a list policy can't say "exactly {0,1} or exactly {2,3}". |
 
 `{}` is the same for every shape: the field is listed, any value the hardware allows is admitted, and the class supplies no default.
 
@@ -51,7 +51,9 @@ A `ListPolicy` bounds a VM list of independent items.
 
 Field policies sit where the matching happens: on `allowed` entries for lists whose items have a key field the class matches on (devices, extraConfig, `advancedProperties`); an extraConfig entry's `value` policy bounds the value of the keys it matches. NIC types have no such key field, so NIC policies sit on a type key instead ("Network interfaces").
 
-A collection field's shape follows what its value is. A collection of independent items, each of which can be added or removed on its own, is a `ListPolicy` (`advanced.extraConfig`, devices). A collection that is one setting, whose meaning changes when any member changes, is a `SetPolicy`. The admin chooses the approved sets.
+**Keyless variant (lists of scalar values).** A list whose items are scalar values with no key field (`advanced.pnumaNodeAffinity`, a list of `int32` node IDs) is a `ListPolicy` whose item is the value itself, one concrete Go type per value type (`Int32ListPolicy`). The list is a set (`+listType=set`, unique values). `count` bounds the number of values; `default` is a list of values and fills only an omitted list; `allowed` and `denied` are lists of values, matched exactly (a numeric value) or as a string matcher (a string value), with no per-entry `count` or field policies. `denied` is checked first, then each value must be in `allowed` when `allowed` is set. An unset `allowed` allows any valid value. Example: `{count: {min: 1, max: 2}, default: [0, 1], allowed: [0, 1, 2, 3]}`. A list policy can't express approved combinations (exactly `{0,1}` or exactly `{2,3}`); that loss is accepted.
+
+A collection field's shape follows what its value is. Every collection is a `ListPolicy`: a keyed list for independent items (`advanced.extraConfig`, devices) and a keyless list for scalar values (`advanced.pnumaNodeAffinity`).
 
 | Collection | Shape | Milestone |
 |---|---|---|
@@ -59,8 +61,8 @@ A collection field's shape follows what its value is. A collection of independen
 | `hardware.vGPUs` | `ListPolicy`; key `profileName`; entry field policies: `enableUVM` (`BoolPolicy`) | 1 |
 | `hardware.dynamicDirectPathIODevices` | `ListPolicy`; key `vendorID` + `deviceID`. `customLabel` is passed through to the device backing; it is not a key and not bounded. | 1 |
 | `hardware.pciDeviceGroups` | `ListPolicy`; key `vendorGroupName` | Deferred (vmop-4485) |
-| `network.interfaces` | Typed list (see "Network interfaces") | 1 |
-| `advanced.pnumaNodeAffinity` | `Int32SetPolicy` of node IDs, e.g. `{default: [0,1], allowed: [{members: [0,1]}, {members: [2,3]}], required: true}`. Unset `allowed` = any set of valid node IDs; `required: false` permits an explicit `[]` (no pinning). Each node ID is checked against `ConfigTarget.numNumaNodes`. | 1 |
+| `network.interfaces` | `count` and `default` only (see "Network interfaces"); typed per-field policies are deferred to a follow-up spec | 1 (`count`, `default`); deferred (the rest) |
+| `advanced.pnumaNodeAffinity` | Keyless `Int32ListPolicy` of node IDs, e.g. `{count: {min: 1, max: 2}, default: [0, 1], allowed: [0, 1, 2, 3]}`. Unset `allowed` = any valid node ID; `count.min: 0` (or an unset `count`) permits an explicit `[]` (no pinning). Each node ID is checked against `ConfigTarget.numNumaNodes`. The earlier `SetPolicy` of approved sets is removed; approved combinations can't be expressed (accepted). | 1 |
 | `hardware.cpuFeatureMask` | Preset of the top class only in Milestone 1 (no VM field, so nothing on the VM to bound); checked against config options `cpuFeatureMaskSupported`. [NEEDS CLARIFICATION: shape for Milestone 2 child classes. Each CPUID leaf's mask is one setting, but the leaves are independent items.] | 2 |
 
 There is no total across device types: no use case needs one.
@@ -71,38 +73,55 @@ One VM list per device type, each item one device with a required, unique `name`
 
 ### Network interfaces
 
-`network.interfaces` mirrors the VM's one `network.interfaces[]` list (all NIC types, keyed by `name`):
+Phase 1 bounds NICs with two fields. Everything else is deferred to a follow-up spec (research.md, Finding 9): the `type` policy, type keys (`vmxnet3`), all per-field NIC policies (`vnumaNodeID`, `network.name`, `advancedProperties`, the `vmxnet3.*` fields) and `pnicFeatures`.
+
+`network.interfaces` mirrors the VM's one `network.interfaces[]` list:
 
 | Field | Shape | Bounds |
 |---|---|---|
-| `count` | `CountRange` | how many NICs; the VM API caps it at 10 |
-| `type` | `EnumPolicy`, `allowed` only, no `default` | `interfaces[].type`. The VM's `type` is optional: it stays unset at create, so a v1alpha5 class's ethernet card still applies by position, and the mutation webhook sets `VMXNet3` after the schema upgrade (T024). SR-IOV doesn't ship in Milestone 1 |
-| `default` | one ordered list of VM-shaped NIC items | the VM's NICs when it omits `interfaces` |
-| `vmxnet3` | type key | every NIC whose `type` is `VMXNet3` |
+| `count` | `CountRange` | how many NICs the VM's resulting list holds, including the `eth0` default NIC; the VM API caps it at 10 |
+| `default` | one ordered list of VM-shaped NIC items (see below) | the VM's NICs when it omits `network.interfaces` |
 
-The class `default` is applied before the VM webhook's own default NIC, which is added only when `interfaces` is still empty; NIC items with no network get the namespace's default network as today. `default` is one list, not one per type: it matches the VM's list and the vCenter and VCFA adapter tables, needs no rule to keep names unique across lists or to interleave them, and its shape can't change after it ships. Order matters only for the NIC's virtual PCI slot, which vSphere assigns in creation order, until the VM can pin it (`pciSlotNumber`, vmop-3576; a VM-only field the class doesn't bound). Pairing spec NICs with devices, `ethernetN.*` keys and guest customization don't depend on order when `MutableNetworks` is on (research.md, Finding 9).
+Rules:
 
-A type key holds `count` (`CountRange`, NICs of that type) and field policies, flattened, for the common interface fields and for that type's sub-struct. A policy named after a common field bounds `interfaces[].<field>`; one named after a sub-struct field bounds `interfaces[].<type>.<field>`. The two name sets must not collide (schema test).
+- **Omitted list.** A VM that omits `network.interfaces` gets the class `default` when it is set. Otherwise it gets today's default: one `eth0` on the namespace's default network.
+- **Replaces entirely.** A VM-supplied list replaces the class default entirely; the two are never merged, and an explicit `[]` keeps the "omitted" behavior of the VM list (a non-pointer slice), so a VM opts out with `network.disabled: true`.
+- **Create only.** The class default applies at create. A class change, a class edit and the same-class resize never add, remove or rewrite NICs.
+- **Suppression.** `network.disabled: true` and the v1alpha1 no-default-nic annotation suppress the class default, as they do `eth0`.
+- **`count`.** Checked on the VM's resulting list, including the `eth0` default.
+- **Order.** `default` is one list, not one per type: it matches the VM's list and the vCenter and VCFA adapter tables and needs no rule to keep names unique across lists. Order matters only for the NIC's virtual PCI slot, which vSphere assigns in creation order, until the VM can pin it (`pciSlotNumber`, vmop-3576). Pairing spec NICs with devices, `ethernetN.*` keys and guest customization don't depend on order when `MutableNetworks` is on (research.md, Finding 9).
 
-| `vmxnet3` policy | Shape | VM field |
-|---|---|---|
-| `vnumaNodeID` | Number [NEEDS CLARIFICATION: a bound forces a default node for every NIC (T021)] | `interfaces[].vnumaNodeID` |
-| `network.name` | `StringPolicy` | `interfaces[].network.name` |
-| `advancedProperties` | `ListPolicy`, key `key` | `interfaces[].advancedProperties` |
-| `uptv2Enabled`, `rssOffloadEnabled`, `udpRssEnabled` | `BoolPolicy` | `interfaces[].vmxnet3.*` |
-| `ctxPerDev`, `coalescingScheme` | `EnumPolicy` | `interfaces[].vmxnet3.*` |
-| `pnicFeatures` | `SetPolicy` | `interfaces[].vmxnet3.pnicFeatures` |
-| `coalescingParams` | `StringPolicy` | `interfaces[].vmxnet3.coalescingParams` |
+**Class default NIC items** have the VM item's shape with these limits:
 
-Every other interface field is a per-VM input and not bounded: `name`, `guestDeviceName`, `macAddr`, `mtu`, the IP and DNS fields and `ipamModes`. SR-IOV has no type key in this spec; the plan for one is in research.md, Finding 9.
+- They may set `name` and `network.name`, and optionally `network.kind`. They must not set `network.apiVersion`: the VM mutation webhook fills in `apiVersion` and a missing `kind` from the namespace's network provider, as it does today. VM admission rejects a `kind` the namespace's provider doesn't support; the VPC provider supports both `Subnet` and `SubnetSet` (`webhooks/virtualmachine/validation/virtualmachine_validator.go`, `networkProviderValidations`).
+- They must not set `externalRef` or any per-VM field: `macAddr`, `addresses` (static IPs), `gateway4`, `gateway6`, `nameservers`, `searchDomains`, `routes`, `dhcp4`, `dhcp6`, `ipamModes`, `mtu`, `guestDeviceName` and `unitNumber`. The class webhook rejects them.
+- [NEEDS CLARIFICATION: whether the typed telco fields (`type`, `vnumaNodeID`, `vmxnet3.*`, `advancedProperties`) may appear on a default item in phase 1, with no policy to bound them. Recommended: not until the typed policies ship.]
+
+**Legacy exception.** The v1alpha5 per-position ethernet cards in a class's `configSpec` (T024) stay in `configSpec` as the one named legacy NIC exception, as in the 9.1 release: they apply only to converted classes, at create, and are the only case where a class value fills a VM NIC field.
+
+**Today's admission defaulting (main).** `AddDefaultNetworkInterface` and `getDefaultNetworkRef` in `webhooks/virtualmachine/mutation/virtualmachine_mutator.go`:
+
+| Provider | Default `eth0` network |
+|---|---|
+| VDS | `Network` (`netoperator.vmware.com`) |
+| NSX-T | `VirtualNetwork` (`vmware.com` NCP) |
+| VPC | `SubnetSet` |
+| Named | the name from the provider ConfigMap, or the built-in default |
+
+- With the per-namespace network provider capability, the provider comes from the namespace's `NetworkSettings`; a missing `NetworkSettings` is an admission error.
+- The default NIC is added only when `interfaces` is empty and neither `network.disabled` nor the no-default-nic annotation is set.
+- On create and on update, the network reference is backfilled on interfaces that lack one (`kind` and `apiVersion`, or the name for a Named provider).
+- The class `default` is applied before this defaulting; items with no network get the namespace's default network through the backfill.
 
 **Matching names.** An item's key fields have the same names in the environment-browser entry, the class entry and the VM item, so choosing an option copies the entry's key fields. Environment-browser entries may carry extra display fields (`vendorName`, `deviceName`, `customLabel`).
 
 | Item | Environment-browser entry | Class entry key | VM item |
 |---|---|---|---|
-| Dynamic DirectPath I/O | ConfigTarget `dynamicPassthroughDevices[]`: `vendorID`, `deviceID` (+ `vendorName`, `deviceName`, `customLabel`) | `vendorID`, `deviceID` | `name`, `vendorID`, `deviceID`, `customLabel`, per-device fields |
+| Dynamic DirectPath I/O | ConfigTarget `dynamicPassthroughDevices[]`: `vendorID`, `deviceID` (+ `vendorName`, `deviceName`, `customLabel`) | `vendorID`, `deviceID` (both required) | `name`, `vendorID` and `deviceID` (both required), `customLabel`, per-device fields |
 | vGPU | ConfigTarget `vgpuProfile[]`: `profileName` (+ display fields) | `profileName` | `name`, `profileName`, `enableUVM`, per-device fields |
 | Device group (deferred, vmop-4485) | config options `deviceGroupTypes`: `vendorGroupName` | `vendorGroupName` | `name`, `vendorGroupName` |
+
+`vendorID` and `deviceID` are required on both the class item and the VM item, because vpxd's `VirtualPCIPassthroughAllowedDevice` requires both (T108d, vmop-3791). A vGPU class item carries `type` as the VM item does. [NEEDS CLARIFICATION: class vGPU item `type`: optional, enum `Nvidia`, default `Nvidia`, to match the VM item. Recommended, because adding a field after v1alpha6 ships needs a version bump.]
 | pNUMA node | ConfigTarget `numNumaNodes` (IDs 0..n-1) | node ID | `pnumaNodeAffinity []int32` |
 
 **Mapping to VM fields.** Each class policy bounds the VM field at the same path, with two named exceptions: the flattened fields under a NIC type key (above), and `hardware.version`, which bounds the VM's actual hardware version rather than its `spec.minHardwareVersion` ("Hardware version"). One reflection-based evaluator applies every policy; a schema test pairs each class policy with exactly one VM field and reserves `count`, `default`, `allowed`, `denied` and `type`.
@@ -116,10 +135,10 @@ Every other interface field is a per-VM input and not bounded: `name`, `guestDev
 | `zones` | `*[]string` | Availability. Unset = every zone of the namespace, including later ones; `[]` = none; a list = only those. |
 | `unlistedFieldPolicy` | enum | `Deny` or `Allow`; the mutating webhook sets `Deny` when unset. See "Unlisted fields". [NEEDS CLARIFICATION: the field name (T034).] |
 | `parentClassRefs` | list of `{name}` | Milestone 2. Rejected in Milestone 1. One entry; the parent is resolved in `vmware-system-vmop`, also for a namespace copy of the child. |
-| `cpu`, `memory` | Number | Guest size, at the VM's `spec.cpu` and `spec.memory` paths. CPU is a whole vCPU count of at least 1; memory in bytes, a multiple of 4 MiB and at least 4 MiB, as the VI admin API requires (CEL). The class webhook's other VI admin API parity rules are T301b. Required in a `Deny` class ("Unlisted fields"). |
-| `resources.{requests,limits}.{cpu,memory}` | Number | Absolute only; no percentage form. CPU in cores, millicores allowed (`"2"`, `"1500m"`), as in v1alpha5; resolved to MHz as cores × the cluster's minimum host frequency. Memory in bytes. Requests are not negative and limits are above 0 (CEL). A request `default` is above 0 (CEL): for no reservation from the class, leave the request unset, so it has one spelling; a `min` of 0 is valid and lets a VM reserve anything from nothing up to `max`. The class has no zero limit because the provider would read it as unlimited. A request `default` is not above the limit `default` (CEL; the class webhook checks the same for older-version writes). An unset limit, or one with no `default` (`{}`), is unlimited (`-1` in vSphere), as today; a limit with no `max` lets a VM choose any limit, including unlimited. The class has no `-1` value: an older version's zero limit converts to an unset limit and its `-1` limit to `{}`, so each reads back unchanged. The VM keeps `-1` in `spec.resources.limits` as its explicit unlimited value, which is above any class `max`. Same unit as the VM's `spec.resources`. See "Size, requests and limits". |
+| `cpu`, `memory` | Number | Guest size, at the VM's `spec.cpu` and `spec.memory` paths. CPU is a whole vCPU count of at least 1; memory in bytes, a multiple of 4 MiB and at least 4 MiB, as the VI admin API requires (CEL). The class webhook's other VI admin API parity rules are T301b. Required in a `Deny` class ("Unlisted fields"). With no `default` (`{}`, or an `Allow` class that doesn't list them), a VM of the class that omits `spec.cpu` or `spec.memory` is rejected at create, naming the field; `cpu: {}` admits any count up to the zone's hardware maximum (`ConfigTarget` per-host limits). The Number rule applies unchanged (decided): `default` is required when `min` or `max` is set, so a class can't say "the VM picks CPU in 2..16"; use `{}` for "the VM picks". |
+| `resources.{requests,limits}.{cpu,memory}` | Number | Absolute only; no percentage form. CPU in MHz on both the class and the VM (no conversion between them; this reverses T000). Memory in bytes. How a v1alpha5 class's CPU in cores becomes MHz is an open question (T022). Requests are not negative and limits are above 0 (CEL). A request `default` is above 0 (CEL): for no reservation from the class, leave the request unset, so it has one spelling; a `min` of 0 is valid and lets a VM reserve anything from nothing up to `max`. The class has no zero limit because the provider would read it as unlimited. A request `default` is not above the limit `default` (CEL; the class webhook checks the same for older-version writes). An unset limit, or one with no `default` (`{}`), is unlimited (`-1` in vSphere), as today; a limit with no `max` lets a VM choose any limit, including unlimited. The class has no `-1` value: an older version's zero limit converts to an unset limit and its `-1` limit to `{}`, so each reads back unchanged. The VM keeps `-1` in `spec.resources.limits` as its explicit unlimited value, which is above any class `max`. Same unit as the VM's `spec.resources`. See "Size, requests and limits". |
 | `resources.shares.{cpu,memory}` | `{level: EnumPolicy, value: Number}` | Same path and shape as the VM's `spec.resources.shares`. `level` is `Low`, `Normal`, `High` or `Custom`; `value` is the custom share count, allowed only when `level` can be `Custom` (CEL on the class defaults and on the VM). [NEEDS CLARIFICATION: the number rule requires a `default` whenever `value` has a bound, so a class can't default to `Normal` while bounding custom values (T021).] Milestone 1 checks `value > 0` and leaves the upper bound to vCenter (`ResourcePool.QueryResourceConfigOption`, not in the environment-browser objects). |
-| `cpuAdvanced.*`, `memoryAdvanced.*`, `bootOptions.*`, `advanced.*` | per field | Same paths as `VirtualMachine.spec`, for fields the VM spec has. `bootOptions.firmware`: an image that declares firmware wins over the class default, as today, and must be in `allowed`; a VM value still wins over the image. `bootOptions.networkBootProtocol`: `allowed` only, no class default, because the VM API defaults it to `IP4`. `enterBootSetup` is a one-time request and not a class setting. `cpuAdvanced.topology.exposeVnumaOnCpuHotadd` stays in `configSpec` until the VM has the field [NEEDS CLARIFICATION: whether the observed value is the setting or the effective state]. |
+| `cpuAdvanced.*`, `memoryAdvanced.*`, `bootOptions.*`, `advanced.*` | per field | Same paths as `VirtualMachine.spec`, for fields the VM spec has. `bootOptions.firmware`: an image that declares firmware wins over the class default, as today, and must be in `allowed`; a VM value still wins over the image. To keep 9.1's order (VM > image > class) the mutation webhook never writes a class firmware default into the VM spec, because a written default would outrank the image (a UI-created class always carries a firmware value); the provider resolves the order at create only, and the VM webhook checks only an explicit VM value against `allowed` (spec.md, "Boot options and firmware rules"). `bootOptions.networkBootProtocol`: `allowed` only, no class default, because 9.1 always overwrites the class value from the VM and the VM API defaults it to `IP4`. `bootOptions.{efiSecureBoot,bootRetry}`: the VM CRD defaults (`Disabled`) make a class default unreachable once the VM has a `bootOptions` object [NEEDS CLARIFICATION: drop the v1alpha6 CRD defaults; spec.md, "Boot options and firmware rules"]. `enterBootSetup` is a one-time request and not a class setting. `cpuAdvanced.topology.exposeVnumaOnCpuHotadd` stays in `configSpec` until the VM has the field (a named exception, "Typed or raw, never both") [NEEDS CLARIFICATION: whether the observed value is the setting or the effective state]. |
 | `advanced.extraConfig` | `ListPolicy` | At the VM's path. |
 | `hardware.{vGPUs,dynamicDirectPathIODevices}` | `ListPolicy` | At the VM's paths. See "Devices"; device groups are deferred (vmop-4485). |
 | `network.interfaces` | typed list | At the VM's path. See "Network interfaces". |
@@ -128,29 +147,43 @@ Every other interface field is a per-VM input and not bounded: `name`, `guestDev
 | `hardware.instanceStorage` | as today | Preset only. |
 | `reservedProfileName` | `EnumPolicy` of profile names | Same path as the VM's `spec.reservedProfileName`. Every name must resolve to a `VirtualMachineReservedProfile` in the namespace. Unset `allowed` is not "all profiles": `allowed` is required when `default` is set. See "Reserved capacity". |
 | `reservedSlots` | int32 | Deprecated. Same name and meaning as today: the namespace's desired slot total across zones. Preserved through conversion and the namespace copy, including zero; never overwritten with observed totals. |
-| `configSpec` | `VirtualMachineConfigSpec` | Pass-through settings with no typed field; presets only, never checked against a VM. An elevated path is moved for older writers and rejected for v1alpha6 writers. Only the top class of a chain may set it. |
+| `configSpec` | `VirtualMachineConfigSpec` | Pass-through settings with no typed field; presets only, never checked against a VM. Typed or raw, never both: it holds no field that has a typed counterpart ("Typed or raw, never both"). Only the top class of a chain may set it. |
 
 Label: the schema-version label records the last CRD version that wrote the class. Writes through older CRD versions are accepted and converted (T025). The provider's older class API reads the label and rejects edits of a class last written through v1alpha6; it shows the class as read-only `schemaVersion`.
+
+### Typed or raw, never both
+
+Normative rule: after conversion and on every v1alpha6 write, a class's `configSpec` contains no field that has a typed counterpart. A setting is either a typed class field or a raw `configSpec` field, never both.
+
+- **Older API versions** keep accepting such fields in `configSpec` (v1alpha1 through v1alpha5 have no typed counterpart). Conversion moves each one to the typed field and removes it from `configSpec`, so the stored v1alpha6 class has it only in the typed field.
+- **A v1alpha6 write** with an elevated path in `configSpec` is rejected by the class validating webhook, naming the path.
+- **Down-conversion** renders the typed values back into `configSpec` for older readers (T025). That is a read view for older clients, not "both": the stored v1alpha6 object has each setting once.
+- **Exceptions**, enumerated and removed by named tasks:
+  - the v1alpha5 per-position ethernet cards (T024), which have no position-keyed typed counterpart;
+  - `cpuAdvanced.topology.exposeVnumaOnCpuHotadd` until the VM has the field;
+  - the allocation members with no typed counterpart, `expandableReservation` and `overheadLimit` in `cpuAllocation` and `memoryAllocation` (a leaf-path exception, see "Conversion").
+- **Test.** A schema test asserts that no JSON path is both a typed class field and a raw `configSpec` path outside the exceptions (T308a).
+
 
 ### Hardware version
 
 `hardware.version: {min, max, default}` is an `int32` number, as the VM's `spec.minHardwareVersion` and `status.hardwareVersion` are; a form shows `vmx-N`. It bounds the VM's actual hardware version, not its minimum, so it is not at the VM's path.
 
-- **At create**, the version is the highest of the VM's `minHardwareVersion`, the class `default`, the image's hardware version and the minimum any configured device needs; it must be ≤ `max`. A VM whose `minHardwareVersion` is above `max` is rejected, like any other value outside a policy, and so is an image whose version is above `max`, naming the image's value (the image rule, design §3.2). Today `DetermineHardwareVersion` ignores the image when the class sets a version; the class `default` no longer overrides an image that needs a higher one.
+- **At create**, the effective version is max(the VM's `minHardwareVersion`, the class `default`, the device floors: PCI passthrough vmx-17, PVC vmx-15, vTPM vmx-14); it must be ≤ `max`. For converted classes the image counts only through the device floors, as in the 9.1 release (class vmx-17 with a vmx-21 image gives 17). If the result is empty, nothing is sent and vpxd applies its default configuration option (the cluster or datacenter default, else the latest). A VM whose `minHardwareVersion` is above `max` is rejected, like any other value outside a policy. [NEEDS CLARIFICATION: whether an image whose version is above the class default or `max` also counts, or is rejected naming the image's value (the design §3.2 image rule), for classes written through v1alpha6; today `DetermineHardwareVersion` ignores the image when the class sets a version.]
 - **Existing VMs** are checked like any other field: a VM outside `[min, max]` reports `ClassCompliant=False` and keeps running. vm-operator never upgrades a VM on its own. A VM below `min` comes back into compliance when the user raises `spec.minHardwareVersion`, which upgrades it at the next power-off (as today). A VM above a lowered `max` can't: vSphere doesn't downgrade, so it stays non-compliant until it is recreated, and the class webhook warns when a write lowers `max`.
-- **Compatibility** per zone compares `max` (and the effective default) with `ConfigTarget`'s maximum hardware version, parsed with `vimtypes.ParseHardwareVersion`.
-- **Conversion**: a v1alpha5 `configSpec.version: vmx-N` becomes `{min: N, default: N}` with `max` unset, so the class behaves as today (the higher of the class and the VM's minimum). A v1alpha5 class with no version becomes `hardware.version: {}`, because a v1alpha5 VM could set `minHardwareVersion` freely.
+- **Compatibility** per zone compares `max` (and the effective default) with `ConfigTarget`'s `maxHardwareVersion`, parsed with `vimtypes.ParseHardwareVersion`. A class with no `default` has the zone's `defaultHardwareVersion` (also in the `ConfigTarget` status) as its effective default, not the zone minimum.
+- **Conversion**: a v1alpha5 `configSpec.version: vmx-N` becomes `{default: N}` with no `min` and no `max` (decided), so the class behaves as today (the higher of the class and the VM's minimum) and a VM created before the class version was raised stays compliant and keeps its day-2 edits. A v1alpha5 class with no version becomes `hardware.version: {}`, because a v1alpha5 VM could set `minHardwareVersion` freely.
 
 ### Size, requests and limits
 
-`cpu` and `memory` are what the guest sees (vCPU count, memory). `requests` is the host reservation and `limits` the host ceiling. The class and the VM use the same units, so the check compares them directly with no host frequency; only the provider converts CPU cores to MHz when it builds the `ConfigSpec`.
+`cpu` and `memory` are what the guest sees (vCPU count, memory). `requests` is the host reservation and `limits` the host ceiling. The class and the VM use the same units (CPU in MHz, memory in bytes), so the check compares them directly and the provider writes them to the `ConfigSpec` without converting. The one conversion is for a legacy class's CPU in cores at upgrade (open, T022).
 
 | Field | Unit | `ConfigSpec` |
 |---|---|---|
 | `cpu` | whole vCPU count | `NumCPUs` |
 | `memory` | bytes | `MemoryMB` |
-| `requests.cpu` | cores (millicores allowed) | `CpuAllocation.Reservation` = ceil(cores × minimum host MHz) |
-| `limits.cpu` | cores (millicores allowed), above 0; unset or no `default` = unlimited | `CpuAllocation.Limit`; unlimited = `-1` |
+| `requests.cpu` | MHz | `CpuAllocation.Reservation` |
+| `limits.cpu` | MHz, above 0; unset or no `default` = unlimited | `CpuAllocation.Limit`; unlimited = `-1` |
 | `requests.memory` | bytes | `MemoryAllocation.Reservation` (MB) |
 | `limits.memory` | bytes, above 0; unset or no `default` = unlimited | `MemoryAllocation.Limit` (MB); unlimited = `-1` |
 
@@ -158,7 +191,7 @@ Relation rules, checked on the effective values (after defaulting):
 
 - **VM**: `requests.cpu ≤ limits.cpu` and `requests.memory ≤ limits.memory` when the limit is set; `requests.memory ≤ memory`. A limit above size is allowed and has no effect. `reservationLockedToMax: true` and an explicit `requests.memory` other than `memory` are rejected together.
 - **Class**: the defaults satisfy the VM rules (`requests.default ≤ limits.default`, `requests.memory.default ≤ memory.default`), and the bounds can be met: `requests.min ≤ limits.max` and `requests.memory.min ≤ memory.max`.
-- [NEEDS CLARIFICATION: whether vCenter rejects a CPU reservation above `cpu` × host MHz; if it does, add `requests.cpu ≤ cpu`.]
+- **CPU request against the host**: `requests.cpu ≤ cpu × the zone's minimum host CPU MHz`. The VM webhook rejects a VM that breaks it, naming the fields, in the VM's zone. A class can't be checked without a zone, so a class whose `requests.cpu` bound (or default) exceeds `cpu` × that minimum reports `HardwareCompatible=False` for the zone instead of being rejected. The minimum is published per zone in the `ConfigTarget` status (T115a).
 
 ## `VirtualMachineClass.status`
 
@@ -166,7 +199,7 @@ Relation rules, checked on the effective values (after defaulting):
 |---|---|
 | `zones[].name` | Covers `spec.zones`; when `spec.zones` is unset, every current zone of the namespace, including zones added later. |
 | `zones[].conditions` | `HardwareCompatible`, and the informational `DevicePolicyResolved`: `False` when a device `allowed` entry matches nothing in the zone's inventory (likely a typo, or hardware not there yet). It never rejects; a `default` device missing from the zone makes `HardwareCompatible=False`. |
-| `zones[]` resolved limits | Per-VM limits and options a VM of the class can obtain in that zone, for every field a VM of the class can set: the class (within its parent in Milestone 2), within what the environment browser reports for the zone. Ranges as `{min, max}`; enums, sets and device lists as the available values, with the entry's display fields. With `unlistedFieldPolicy: Allow`, an unlisted field is limited by the environment browser alone; with `Deny`, it isn't listed. Fields without a finite domain (extraConfig) carry their effective `allowed` and `denied`. Updated when the environment-browser objects change. Never pool totals, never what the class doesn't allow. `pnumaNodeAffinity` options are the class's approved sets when set, otherwise the node IDs from `numNumaNodes`; a per-VM limit, not a pool total. [NEEDS CLARIFICATION: size and write rate at scale (T029).] |
+| `zones[]` resolved limits | **Deferred to a follow-up spec (US7.7, T029, T202).** Per-VM limits and options a VM of the class can obtain in that zone, for every field a VM of the class can set: the class (within its parent in Milestone 2), within what the environment browser reports for the zone. Ranges as `{min, max}`; enums, lists and device lists as the available values, with the entry's display fields. With `unlistedFieldPolicy: Allow`, an unlisted field is limited by the environment browser alone; with `Deny`, it isn't listed. Fields without a finite domain (extraConfig) carry their effective `allowed` and `denied`. Updated when the environment-browser objects change. Never pool totals, never what the class doesn't allow. `pnumaNodeAffinity` options are the class's `allowed` node IDs when set, otherwise the node IDs from `numNumaNodes`; a per-VM limit, not a pool total. [NEEDS CLARIFICATION: size and write rate at scale (T029).] |
 | `observedGeneration`, `conditions[Ready]` | As required for every controller. |
 
 ## `VirtualMachine`
@@ -174,7 +207,7 @@ Relation rules, checked on the effective values (after defaulting):
 | Field | Rules |
 |---|---|
 | `spec.className` | Required, as today; only privileged accounts can create or leave a VM without one (import, restore, failover; `VMImportNewNet`). Changing it is allowed where resize is allowed today and rewrites the resize fields ("Class change"). |
-| `spec.cpu`, `spec.memory`, `spec.resources.{requests,limits}` | Same units and relation rules as the class ("Size, requests and limits"). `spec.resources.size.{cpu,memory}` moves to `spec.cpu` and `spec.memory`, the class paths (separate PR). `requests.cpu` and `limits.cpu` change from MHz to cores (millicores allowed) and the CEL rule rejecting the `m` suffix is removed; v1alpha6 has not shipped, so no conversion is needed. |
+| `spec.cpu`, `spec.memory`, `spec.resources.{requests,limits}` | Same units and relation rules as the class ("Size, requests and limits"). `spec.resources.size.{cpu,memory}` moves to `spec.cpu` and `spec.memory`, the class paths (separate PR). `requests.cpu` and `limits.cpu` stay in MHz, as on main, and the CEL rule rejecting the `m` suffix stays. A VM with no class CPU or memory default must set `spec.cpu` and `spec.memory`; omitting them is rejected at create. |
 | `spec.reservedProfileName` | Optional string (`*string` in Go): nil is omitted; a pointer to `""` explicitly selects no profile. Schema: MaxLength 253 and a pattern that accepts a DNS-1123 subdomain or the empty string. The webhook rejects a set value on create and on a changing update with "not supported yet" (removed when implemented) and "requires the VMServiceClasslessVM capability" (permanent). Filled by the mutation webhook from the class's `reservedProfileName.default`, like any other default; explicit `""` = no profile. Must be in `allowed`. Can't change from one set value to another while the VM is powered on; vm-operator may set it from unset (schema upgrade). When set, the VM's CPU count, CPU reservation and limit, memory reservation and limit, and passthrough devices (one item per device, counted by profile name for vGPUs and by vendor and device ID for DirectPath I/O) must equal the profile's; overhead is not compared. vm-operator writes the vCenter profile ID from this field and removes it when the field is empty. |
 | `conditions[ClassCompliant]` | `True` when the VM's spec and observed configuration fit its class in its zone; `False` otherwise, naming the fields, including when the class is deleted and for a privileged VM without a class. Informational only: nothing is withheld. The condition and its reasons ship with T500 (vmop-4335), not the vmop-4317 API PR. |
 | `conditions[VirtualMachineClassConfigurationSynced]` | As today: `False` with `ClassNameChanged` or `SameClassResize` until the rewritten fields are applied. [NEEDS CLARIFICATION: the reason for an edit within bounds (T039).] |
@@ -194,10 +227,10 @@ The VM API foundation (T108) adds schema and conversion support. These definitio
 ### Defaults, edits and checks
 
 - **Create.** The mutation webhook writes the class's defaults into every field the VM leaves unset; then the VM is checked against its class in its zone.
-- **Update.** The VM may change a field within its class's bounds. Validation runs by field group (T036): fields that depend on each other (CPU, memory, requests, limits, shares and the memory lock; the reserved profile and everything its shape covers; passthrough devices and the memory they require) are checked together, with the create rules, whenever any field of the group changes. A VM that doesn't fit its class, or a privileged VM without a class, may change fields the class doesn't bound; day-2 changes to bounded fields stay blocked until the VM is fixed (its whole spec fits its class, a class it fits is set, or the class is widened).
-- **Class change.** The mutation webhook writes the new class's values for the resize fields: `cpu`, `memory`, `resources.{requests,limits}.{cpu,memory}` and `resources.shares.{cpu,memory}`; a resize field the new class doesn't set is cleared (vSphere default: no reservation, unlimited, `Normal`), as in the 9.1 release (research.md, Finding 14). A resize field the same request also changes keeps the user's value. `spec.reservedProfileName` is set from the new class's default or cleared. Every other field is kept, and the whole spec is checked against the new class; the new class's other defaults are not added.
-- **Same-class resize.** Adding or changing the `vmoperator.vmware.com/same-vm-class-resize` annotation makes the mutation webhook rewrite the resize fields from the class's current values, once. A class edit alone never changes a VM. With the immutable VM classes capability on, a same-class resize sets `spec.class` to the class's new active instance instead (T122). [NEEDS CLARIFICATION: whether a class edit must reach VMs without the annotation (T043).]
-- **Apply.** The VM spec is the intended state and the status what the platform has applied. vm-operator applies the rewritten fields as it applies a resize today, and reports `VirtualMachineClassConfigurationSynced=False` until then. Only the schema upgrade writes VM spec from a controller.
+- **Update.** The VM may change a field within its class's bounds. Validation runs by field group (T036): fields that depend on each other (CPU, memory, requests, limits, shares and the memory lock; the reserved profile and everything its shape covers; passthrough devices and the memory they require) are checked together, with the create rules, whenever any field of the group changes. Groups an update doesn't touch aren't re-validated (ratchet), so a VM that doesn't fit its class, or a privileged VM without a class, can still make edits in other groups; a class change validates the whole VM spec against the new class [NEEDS CLARIFICATION: confirm this rule; US6.2, T036].
+- **Class change.** The mutation webhook writes the new class's values for the resize fields (`cpu`, `memory`, `resources.{requests,limits}.{cpu,memory}`, `resources.shares.{cpu,memory}`) as follows. `cpu` and `memory`: written from the new class's `default` when it has one; when the new class has no default (`{}` or unset), the VM keeps its current value, because both are required on the VM, and a kept value must fit the new class's bounds or the change is rejected, naming the field. Requests, limits and shares: written from the new class, and reset to the vSphere default (no reservation, unlimited, `Normal`) when the new class sets none of them for that resource, as in the 9.1 release (research.md, Finding 14). The reset applies per resource only when the new class sets neither a request nor a limit for it; when it sets a limit but no request, the VM's reservation is left unchanged, as in 9.1 (`pkg/util/resize/configspec.go` skips a nil member). A reservation above the limit is invalid (decided): a kept reservation that exceeds the new class's limit makes the VM invalid (US1.7), so the class change is rejected at admission, naming the fields. A resize field the same request also changes keeps the user's value. `spec.reservedProfileName` is set from the new class's default or cleared. Every other VM field is untouched by the class change; the whole VM spec is then validated against the new class, and an incompatible spec is rejected with an error. The new class's other defaults are not added.
+- **Same-class resize.** As in the 9.1 release, an edit of a class reaches a VM only when the VM has the `vmoperator.vmware.com/same-vm-class-resize` annotation, and the VM then follows every later edit of the class for as long as it has the annotation (`ResizeNeeded`, `pkg/util/vmopv1/resize.go`); the reconciler keeps reading the class to decide the resize (T401). The keep-if-no-default rule of the class change applies: an edit that removes the memory default keeps the VM's memory. With the immutable VM classes capability on, a same-class resize sets `spec.class` to the class's new active instance instead (T122). [NEEDS CLARIFICATION: with the VM spec now storing `cpu` and `memory`, how an annotated VM's spec is updated when its class is edited: a controller writes the VM spec (a "controllers modify status only" deviation), or class-derived values are surfaced in status (T043).]
+- **Apply.** The VM spec is the intended state and the status what the platform has applied. vm-operator applies the rewritten fields as it applies a resize today, and reports `VirtualMachineClassConfigurationSynced=False` until then. Only the schema upgrade writes VM spec from a controller, unless the annotated-VM question above is answered that way.
 - **Upgrade.** The schema upgrade fills the new VM fields from vSphere once per VM, as the telco backfill does today (research.md, Finding 12); a VM with a pending class change gets the resize fields from its class instead.
 
 ## Reserved capacity
@@ -218,11 +251,24 @@ Rule: a converted class lets a VM do exactly what it could do before. A value th
 | (none) | `unlistedFieldPolicy: Deny` |
 | scalar field `v` | `{min: v, max: v, default: v}` |
 | `hardware.{cpus,memory}` | `cpu`, `memory` |
-| `configSpec.version: vmx-N` | `hardware.version: {min: N, default: N}`; no version: `hardware.version: {}` |
+| `configSpec.version: vmx-N` | `hardware.version: {default: N}`; no version: `hardware.version: {}` |
 | `configSpec` CPU and memory allocation shares | `resources.shares.{cpu,memory}`: `Normal` for a resource that `policies.resources` sets, as today; otherwise the `configSpec` shares (T027) |
-| `policies.resources.{requests,limits}` | `resources.{requests,limits}`, fixed; a zero request or limit converts to unset and a `-1` limit to `{}` |
-| `configSpec` path that has a typed field | that typed field, fixed to its value, except a `configSpec` CPU allocation in MHz (T023) and NIC settings that differ by position (T024), which stay in `configSpec` as today |
-| `hardware.devices` and `configSpec.deviceChange` vGPU and DDPIO entries | the device list's `default`, with `allowed` entries that match only those devices and a fixed `count`, so a VM can't change or add devices |
+| `configSpec.cpuAllocation` and `memoryAllocation` reservation and limit | `resources.requests` and `resources.limits` (CPU in MHz, memory in bytes), cleared from `configSpec`, with today's precedence: `policies.resources` wins over `configSpec` for a resource it sets (T023, T103f). [NEEDS CLARIFICATION: precedence details from the parity table (limit-only classes, zero limits, `expandableReservation`, `overheadLimit`).] |
+
+**Allocation move rules.** Conversion keeps today's wholesale, per-resource precedence (CPU and memory are independent):
+
+- If `policies.resources` sets any non-zero request or limit for a resource, the `configSpec` allocation for that resource is dropped and replaced: shares `Normal`, the reservation (nil if only a limit is set) and the limit (`-1` if none). A mixed case (`policies.resources` request, `configSpec` limit) therefore drops the `configSpec` limit and shares, as 9.1 does; it is not merged field by field.
+- Otherwise the `configSpec` allocation is promoted into the typed fields, with nil members filled (reservation 0, limit `-1`, shares `Normal`).
+- Cases where the move would change the resulting `ConfigSpec`, each needing a decision:
+  - `limit: 0` in `configSpec`: 9.1 passes it through, and the typed model has no zero limit, so it would become unlimited (`-1`). [NEEDS CLARIFICATION: accept as a documented divergence, or keep a zero limit raw as a named exception.]
+  - `expandableReservation` and `overheadLimit` have no typed counterpart, so they stay raw in `configSpec.cpuAllocation` and `memoryAllocation` (decided). That is not a typed-or-raw conflict, because the rule only covers fields that have a typed counterpart; the schema test and the class webhook check leaf paths inside the allocations, not the whole struct. 9.1 sends them whenever `policies.resources` doesn't set that resource (it fills only the nil members of the `configSpec` allocation), so the provider overlays them on the typed values; when `policies.resources` sets the resource, 9.1 replaces the whole allocation and drops them, so conversion drops them too. govmomi says `expandableReservation` is invalid for VMs and vCenter throws if `overheadLimit` is set; a VM-captured class carries `expandableReservation: false`. The class webhook rejects a set `overheadLimit` on a v1alpha6 write (ratcheted: only when the field changes), because no working 9.1 class has it. How vCenter treats `expandableReservation: true` is unverified.
+  - Custom shares (decided): conversion writes `level: Custom` and `value: N` together or neither, and a count that comes with a `normal`, `low` or `high` level (vCenter exports `{shares: 1000, level: normal}`) is dropped. Whether a class can bound `value` without a `value.default` stays open (T021).
+  - A `configSpec` reservation above its limit, which 9.1 accepted, fails the typed CEL and the class webhook on the class's next write. Request above limit is invalid (decided), as in 9.1: the 9.1 class webhook rejects it for `policies.resources` (`isRequestLimitValid`, create only), and `ResourceAllocationInfo` documents that a configured limit "must be greater than or equal to the reservation", so a legacy `configSpec` allocation with a reservation above its limit was already invalid. Conversion keeps the values as written and never fails; the class rules ratchet, so an existing class is rejected only when a write changes the fields they check.
+  - Legacy `policies.resources` CPU in cores has no frequency at conversion (T022); only `configSpec` MHz converts exactly.
+- Down-conversion renders the typed values back into `configSpec` and keeps the 9.1 precedence for older readers (T025).
+| `policies.resources.{requests,limits}` | `resources.{requests,limits}`, fixed; a zero request or limit converts to unset and a `-1` limit to `{}`. CPU is in cores in v1alpha5 and MHz in v1alpha6. [NEEDS CLARIFICATION: Decided: a v1alpha5 class's `policies.resources` CPU in cores is converted to MHz. Open (mechanism, T022): (a) conversion keeps the legacy cores value and the provider resolves MHz at each create and resize with the current minimum host frequency, as the 9.1 release does (exact parity); or (b) conversion fixes MHz once with vm-operator's cached minimum host frequency, which differs from 9.1 whenever the cluster minimum later differs and needs a frequency inside a conversion that cannot call vSphere (T106).] |
+| `configSpec` path that has a typed field | that typed field, fixed to its value, and removed from `configSpec` ("Typed or raw, never both"); the only paths that stay raw are the named exceptions: the per-position NIC cards (T024) and `exposeVnumaOnCpuHotadd` |
+| `hardware.devices` and `configSpec.deviceChange` vGPU and DDPIO entries | the device list's `default` only. `count` and `allowed` stay open, because the class never restricted device count before. Once VM device lists ship (T108a), a VM of a converted class can change or add devices; this is accepted |
 | `configSpec.extraConfig` keys | `advanced.extraConfig.default`, with `allowed` entries that fix each key's value |
 | a VM field a v1alpha5 VM can set and the class can bound (for example `bootOptions.*`, `advanced.changeBlockTracking`, `network.interfaces`, `minHardwareVersion` through `hardware.version`) | `{}`, or `{default: v}` when the class sets `v`. The list is derived by a schema test, not maintained by hand (T035) |
 | (none) | `externalID` = name; `zones` unset |
@@ -297,21 +343,16 @@ spec:
     reservationLockedToMax: {allowOverride: false, default: true}
 ```
 
-A NIC class: one to four NICs, VMXNET3 only, two by default:
+A NIC class: one to four NICs, two by default:
 
 ```yaml
 spec:
   network:
     interfaces:
       count: {min: 1, max: 4}
-      type: {allowed: [VMXNet3]}
       default:
-      - {name: eth0, type: VMXNet3, network: {name: mgmt}}
-      - {name: eth1, type: VMXNet3, network: {name: data}}
-      vmxnet3:
-        ctxPerDev: {allowed: [PerQueue], default: PerQueue}
-        uptv2Enabled: {default: true}
-        vnumaNodeID: {min: 0, max: 1, default: 0}
+      - {name: eth0, network: {name: mgmt}}
+      - {name: eth1, network: {name: data, kind: SubnetSet}}
 ```
 
 A reserved GPU class:

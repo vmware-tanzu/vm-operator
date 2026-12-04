@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/vmware/govmomi/object"
+	"github.com/vmware/govmomi/vapi/tags"
 	"github.com/vmware/govmomi/vim25/mo"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 	apiEquality "k8s.io/apimachinery/pkg/api/equality"
@@ -1521,6 +1522,20 @@ func reconcileAffinity(
 		labelTags = &virtualmachine.LabelDerivedTags{
 			Client:    k8sClient,
 			OwnedTags: ownedTags,
+		}
+	}
+
+	// Detach legacy affinity tags from VMs that predate the tag receipts.
+	if rc := pkgctx.GetRestClient(ctx); rc != nil {
+		if err := virtualmachine.ReconcileLegacyAffinityTagsDuringVMUpdate(
+			ctx,
+			tags.NewManager(rc),
+			vm,
+			moVM.Config,
+			configSpec,
+			pkgctx.GetVMTags(ctx)); err != nil {
+
+			return err
 		}
 	}
 

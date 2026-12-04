@@ -35,6 +35,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/vmlifecycle"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
 	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 	vmconfunmanagedvolsfil "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/volumes/unmanaged/backfill"
 	vmconfunmanagedvolsreg "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/volumes/unmanaged/register"
@@ -734,9 +735,34 @@ func getVMYamlFromSnapshotFromSynthesizedSpec(
 			len(vNICs))
 
 		for i := range vNICs {
-			interfaces[i] = vmopv1.VirtualMachineNetworkInterfaceSpec{
+			iface := vmopv1.VirtualMachineNetworkInterfaceSpec{
 				Name: fmt.Sprintf("eth%d", i),
 			}
+
+			// Record the observed PCI unit number so the reverted VM's spec
+			// matches its hardware immediately (I29). Leaving it nil would let
+			// the mutation webhook invent a slot for the interface on the next
+			// admission, and under the unit-number identity model an invented
+			// slot can cost the interface its device. Like every other
+			// unitNumber write path, this is gated on the feature flag so the
+			// field does not appear while the feature is disabled.
+			// An SR-IOV card's unit number sits outside the range the webhook
+			// admits, so instead of a unit number the interface is typed
+			// SRIOV: the webhook does not assign a unit number to an
+			// SRIOV-typed interface, and every matcher treats it as
+			// un-numbered, as the schema-upgrade backfill does. A unit number
+			// outside the ethernet band is likewise not recorded (defensive:
+			// the CRD would reject it and fail the revert).
+			if pkgcfg.FromContext(vmCtx).Features.VMNetworkUnitNumbers {
+				if _, isSRIOV := vNICs[i].(*vimtypes.VirtualSriovEthernetCard); isSRIOV {
+					iface.Type = vmopv1.VirtualMachineNetworkInterfaceTypeSRIOV
+				} else if u := vNICs[i].GetVirtualDevice().UnitNumber; u != nil &&
+					*u >= vmopv1util.NICUnitNumberFirst && *u <= vmopv1util.NICUnitNumberMax {
+					iface.UnitNumber = ptr.To(*u)
+				}
+			}
+
+			interfaces[i] = iface
 		}
 		vm.Spec.Network.Interfaces = interfaces
 	}

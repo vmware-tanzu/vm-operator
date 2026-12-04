@@ -1287,10 +1287,28 @@ func (vs *vSphereVMProvider) reconcileStatus(
 
 	vmCtx.Logger.V(4).Info("Reconciling status")
 
-	var networkDeviceKeysToSpecIdx map[int32]int
+	var (
+		networkDeviceKeysToSpecIdxNaming map[int32]int
+		networkDeviceKeysToUnitNumber    map[int32]int32
+	)
 	if vmCtx.MoVM.Config != nil {
-		networkDeviceKeysToSpecIdx = network.MapEthernetDevicesToSpecIdx(
+		_, networkDeviceKeysToSpecIdxNaming = network.MapEthernetDevicesToSpecIdx(
 			vmCtx, vs.k8sClient, vmCtx.MoVM)
+
+		// Observed NIC unit numbers, keyed by device key, for the status
+		// path. Gated on the capability: when disabled the map stays nil and
+		// status.network.interfaces[i].unitNumber is never written.
+		if pkgcfg.FromContext(vmCtx).Features.VMNetworkUnitNumbers {
+			networkDeviceKeysToUnitNumber = make(map[int32]int32)
+			for _, dev := range vmCtx.MoVM.Config.Hardware.Device {
+				if !pkgutil.IsEthernetCard(dev) {
+					continue
+				}
+				if u := dev.GetVirtualDevice().UnitNumber; u != nil {
+					networkDeviceKeysToUnitNumber[dev.GetVirtualDevice().Key] = *u
+				}
+			}
+		}
 	}
 
 	return vmlifecycle.ReconcileStatus(
@@ -1298,7 +1316,8 @@ func (vs *vSphereVMProvider) reconcileStatus(
 		vs.k8sClient,
 		vcVM,
 		vmlifecycle.ReconcileStatusData{
-			NetworkDeviceKeysToSpecIdx: networkDeviceKeysToSpecIdx,
+			NetworkDeviceKeysToSpecIdxNaming: networkDeviceKeysToSpecIdxNaming,
+			NetworkDeviceKeysToUnitNumber:    networkDeviceKeysToUnitNumber,
 		})
 }
 
@@ -3304,7 +3323,20 @@ func (vs *vSphereVMProvider) vmCreateGenConfigSpecZipNetworkInterfaces(
 			dev := createArgs.NetworkDevices[devIdx]
 			interfaceSpec := vmCtx.VM.Spec.Network.Interfaces[devIdx]
 
-			if interfaceSpec.Type == "" {
+			_, isSRIOV := spec.Device.(*vimtypes.VirtualSriovEthernetCard)
+
+			// An SRIOV-typed interface keeps a class SR-IOV card: the
+			// replacement below would be built as vmxnet3, because
+			// CreateVirtualEthernetCard cannot build an SR-IOV card yet.
+			if interfaceSpec.Type == "" ||
+				(isSRIOV && interfaceSpec.Type == vmopv1.VirtualMachineNetworkInterfaceTypeSRIOV) {
+
+				if isSRIOV {
+					// SR-IOV stop-gap, until full SR-IOV support lands: SR-IOV
+					// cards sit outside the ethernet unit-number band, so do
+					// not stamp the interface's unit number onto one.
+					dev.UnitNumber = nil
+				}
 				ethCard := spec.Device.(vimtypes.BaseVirtualEthernetCard).GetVirtualEthernetCard()
 				if err := network.UpdateVMClassEthCardFromDevice(vmCtx, dev, ethCard); err != nil {
 					return err
@@ -3313,6 +3345,13 @@ func (vs *vSphereVMProvider) vmCreateGenConfigSpecZipNetworkInterfaces(
 				ethCard, err := network.CreateVirtualEthernetCard(vmCtx, dev, interfaceSpec)
 				if err != nil {
 					return err
+				}
+				// The class device is replaced by a freshly built one, so carry
+				// the interface's explicit unit number onto it, as the fallback
+				// branch below does. Only populated when VMNetworkUnitNumbers is
+				// enabled.
+				if u := dev.UnitNumber; u != nil {
+					ethCard.GetVirtualDevice().UnitNumber = new(*u)
 				}
 				spec.Device = ethCard
 			}
@@ -3347,6 +3386,15 @@ func (vs *vSphereVMProvider) vmCreateGenConfigSpecZipNetworkInterfaces(
 		ethCard, err := network.CreateVirtualEthernetCard(vmCtx, createArgs.NetworkDevices[i], interfaceSpec)
 		if err != nil {
 			return err
+		}
+
+		// Carry the interface's explicit unit number onto the device (T001:
+		// vSphere honors it on create; only user-pinned values exist at
+		// create time). NetworkDevices' UnitNumber is populated only when
+		// VMNetworkUnitNumbers is enabled, so nothing is stamped when the
+		// feature is off.
+		if u := createArgs.NetworkDevices[i].UnitNumber; u != nil {
+			ethCard.GetVirtualDevice().UnitNumber = new(*u)
 		}
 
 		createArgs.ConfigSpec.DeviceChange = append(createArgs.ConfigSpec.DeviceChange, &vimtypes.VirtualDeviceConfigSpec{

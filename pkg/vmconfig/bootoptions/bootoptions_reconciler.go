@@ -15,11 +15,13 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/network"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/resize"
+	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 	"github.com/vmware-tanzu/vm-operator/pkg/vmconfig"
 )
 
@@ -231,8 +233,11 @@ func reconcileBootOrder(
 				VM:      vm,
 			}
 
-			// Get map which maps device keys to index in vm.spec.network.interfaces
-			networkDeviceKeysToSpecIdx := network.MapEthernetDevicesToSpecIdx(vmCtx, k8sClient, moVM)
+			// Get map which maps device keys to index in vm.spec.network.interfaces.
+			// Boot-order device selection must use the authoritative exact-only map
+			// only: the second (name-resolution) return may carry relaxed fallback
+			// entries for numbered interfaces and must never point boot at hardware.
+			networkDeviceKeysToSpecIdx, _ := network.MapEthernetDevicesToSpecIdx(vmCtx, k8sClient, moVM)
 
 			// Search map for index matching the one found above. If found, then we
 			// have our target deviceKey. We can then append the correct
@@ -248,6 +253,38 @@ func reconcileBootOrder(
 			}
 
 			if bed == nil {
+				// G13/I15: an interface carrying a unit number (feature enabled)
+				// resolves only at its declared slot (MapEthernetDevicesToSpecIdx
+				// is exact-only for numbered interfaces), so a miss means the
+				// declared slot holds no device yet. That happens for an
+				// interface added while the VM is powered on (admitted, but its
+				// device is not added until the next power-off), during the
+				// powered-off reconcile that adds or renumbers the device (this
+				// runs against the pre-Reconfigure hardware), and for a numbered
+				// interface backed by an SR-IOV card (outside the unit-number
+				// band until SR-IOV support lands): treat it as not-yet-converged by
+				// skipping this boot-order entry — leaving the rest of the boot
+				// order intact — rather than failing every reconcile for the
+				// whole window. The steady-state divergence is already surfaced
+				// by the T036 VirtualMachineHardwareNICsVerified condition; no
+				// boot-options-specific Event or condition is added here.
+				//
+				// An UN-numbered interface's miss is not explainable by an
+				// in-flight unitNumber change (it resolves via CR/zip fallback
+				// exactly as before this feature), so it remains a hard error:
+				// its device should exist, and booting an entry that cannot be
+				// located is a real configuration problem.
+				if u := vmopv1util.NICInterfaceUnitNumber(
+					&vm.Spec.Network.Interfaces[ifaceIdx],
+					pkgcfg.FromContext(ctx).Features.VMNetworkUnitNumbers); u != nil {
+
+					pkglog.FromContextOrDefault(ctx).V(4).Info(
+						"Skipping boot order entry: no device at the interface's declared unit number yet",
+						"interface", bd.Name,
+						"unitNumber", *u)
+					continue
+				}
+
 				return nil, fmt.Errorf("unable to locate network interface matching name %q", bd.Name)
 			}
 			bootOrder = append(bootOrder, bed)

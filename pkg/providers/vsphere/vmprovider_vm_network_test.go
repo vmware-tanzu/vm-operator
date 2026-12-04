@@ -176,8 +176,8 @@ func vmNetworkTests() {
 			// device is simply dropped, not handed to eth1). eth1 has no
 			// Type, so it is zipped with its own class device at position 1.
 			// The class device types (PCNet32, E1000e) are intentionally
-			// different from the VMXNet3 default CreateVirtualEthernetCard
-			// creates, so the resulting devices can be told apart.
+			// different from the card type eth0 asks for (E1000), so the
+			// resulting devices can be told apart.
 			configSpec := vimtypes.VirtualMachineConfigSpec{
 				DeviceChange: []vimtypes.BaseVirtualDeviceConfigSpec{
 					&vimtypes.VirtualDeviceConfigSpec{
@@ -197,7 +197,7 @@ func vmNetworkTests() {
 			vm.Spec.Network.Interfaces = []vmopv1.VirtualMachineNetworkInterfaceSpec{
 				{
 					Name:    "eth0",
-					Type:    vmopv1.VirtualMachineNetworkInterfaceTypeE1000, // TODO: Will be vmxnet3 until honor Type
+					Type:    vmopv1.VirtualMachineNetworkInterfaceTypeE1000,
 					Network: &vmopv1common.PartialObjectRef{Name: "VM Network"},
 				},
 				{
@@ -223,8 +223,8 @@ func vmNetworkTests() {
 			// (PCNet32) is dropped, not reassigned to eth1.
 			Expect(l).To(HaveLen(2))
 
-			By("eth0 gets a newly created card, not its own class device", func() {
-				_, ok := l[0].(*vimtypes.VirtualVmxnet3)
+			By("eth0 gets a newly created card of its type, not its own class device", func() {
+				_, ok := l[0].(*vimtypes.VirtualE1000)
 				Expect(ok).To(BeTrue())
 				backing, ok := l[0].GetVirtualDevice().Backing.(*vimtypes.VirtualEthernetCardNetworkBackingInfo)
 				Expect(ok).To(BeTrue())

@@ -237,6 +237,30 @@ func pvcDumps(
 	}
 }
 
+// claimDumpIfUnreferenced returns a DumpFunc that describes the claim only
+// when the VM does not reference it. vmClaimDumps already describes every
+// claim the VM references when the dump runs, so this avoids describing a claim
+// twice, while still covering a claim the VM no longer references, such as the
+// original boot disk claim after it is replaced. If the VM cannot be read, the
+// claim is described so it is not missed.
+func claimDumpIfUnreferenced(
+	clusterProxy framework.ClusterProxyInterface,
+	ns, vmName, claimName string) vmoperator.DumpFunc {
+
+	return func(ctx context.Context) {
+		vm := &vmopv1.VirtualMachine{}
+		key := ctrlclient.ObjectKey{Namespace: ns, Name: vmName}
+		if err := clusterProxy.GetClient().Get(ctx, key, vm); err == nil {
+			for _, vol := range vm.Spec.Volumes {
+				if vol.PersistentVolumeClaim != nil && vol.PersistentVolumeClaim.ClaimName == claimName {
+					return
+				}
+			}
+		}
+		vmoperator.DescribeResources(clusterProxy.GetKubeconfigPath(), "pvc", ns, claimName)(ctx)
+	}
+}
+
 func waitForVMAndBatchAttach(
 	ctx context.Context,
 	config *e2eConfig.E2EConfig,
@@ -2474,10 +2498,16 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 				waitForVMAndBatchAttach(ctx, config, svClusterClient, vmSvcNamespace, vmName, []string{})
 
 				bootDiskVolName, currentVM := vmoperator.WaitForBootDiskPVC(ctx, config, svClusterClient, vmSvcNamespace, vmName, nil)
-				// The boot disk PVC is created by VM Operator, so it is not in the
-				// params above. Dump it here, once its name is known.
+				var bootDiskClaimName string
+				for _, vol := range currentVM.Spec.Volumes {
+					if vol.Name == bootDiskVolName && vol.PersistentVolumeClaim != nil {
+						bootDiskClaimName = vol.PersistentVolumeClaim.ClaimName
+					}
+				}
+				Expect(bootDiskClaimName).ToNot(BeEmpty(), "boot disk volume %q has no PVC claim", bootDiskVolName)
+				// VM Operator creates the boot disk PVC, so it is not in params above.
 				vmoperator.DeferCleanupWithDumpOnFailure(nil,
-					vmoperator.DescribeResources(clusterProxy.GetKubeconfigPath(), "pvc", vmSvcNamespace, bootDiskVolName))
+					claimDumpIfUnreferenced(clusterProxy, vmSvcNamespace, vmName, bootDiskClaimName))
 				volumeNames := make([]string, 0, len(currentVM.Spec.Volumes))
 				for _, vol := range currentVM.Spec.Volumes {
 					volumeNames = append(volumeNames, vol.Name)
@@ -2572,7 +2602,8 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 						StorageClassName: ptr.To(eztStorageProfileName),
 					},
 				}
-				vmoperator.DeferCleanupWithDumpOnFailure(nil, pvcDumps(clusterProxy, newBootDiskPVC)...)
+				vmoperator.DeferCleanupWithDumpOnFailure(nil,
+					claimDumpIfUnreferenced(clusterProxy, vmSvcNamespace, vmName, newBootDiskPVCName))
 				Expect(svClusterClient.Create(ctx, newBootDiskPVC)).
 					To(Succeed(), "failed to create new boot disk PVC with different storage class")
 

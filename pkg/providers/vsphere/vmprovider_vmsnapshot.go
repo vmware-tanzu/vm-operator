@@ -1046,10 +1046,10 @@ func ReconcileCurrentSnapshot(
 	// check in the register reconciler keeps the condition False when a CRV
 	// exists but its disk has been skipped because its current backing is a
 	// snapshot delta (i.e. after a snapshot converted the backing to a delta
-	// chain). Checking
-	// VolumeTypeClassic entries directly would block snapshots permanently on
-	// VMs where promoteDiskMode is disabled, because those disks are always
-	// linked clones and their Classic status entries are never cleaned up.
+	// chain). Checking VolumeTypeClassic entries directly would block
+	// snapshots permanently on VMs where promoteDiskMode is disabled, because
+	// those disks are always linked clones and their Classic status entries
+	// are never cleaned up.
 	if pkgcfg.FromContext(vmCtx).Features.AllDisksArePVCs {
 		if !pkgcond.IsTrue(vmCtx.VM, vmconfunmanagedvolsreg.Condition) {
 			logger.Info("Waiting for disk registration before creating snapshot",

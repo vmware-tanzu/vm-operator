@@ -9,7 +9,8 @@
 - [x] T004 [vmop-4398] Run package tests and compile the E2E suite; record results here.
 - [x] T006 [vmop-4258] Extend `test/e2e/vmservice/vmservice/virtualmachine/vm_snapshot.go` to cover queued snapshots with Online and Offline promotion and bound claims after snapshot deletion.
 - [x] T007 [vmop-4258] Cover inherited multi-level backings in `pkg/vmconfig/diskpromo/diskpromo_reconciler_test.go` and document the API contract in `research.md`.
-- [x] T008 [vmop-4398] Address review findings: share `diskpromo.GetChildDisks` with registration, block unclaimed snapshot-backed disks unless promotion is disabled, add an actionable `PendingSnapshotConsolidation` message, and stop a stale successful promotion task from blocking resubmission past a 30-second window, let a later successful promotion task supersede an older errored one, treat a disk with an empty `VDiskId` as a non-FCD in disk promotion, defer snapshot-disk PVC reads until after the registration early returns, and skip the E2E scenario when the VM is not deployed as a linked clone.
+- [x] T008 [vmop-4398] Address review findings: share `diskpromo.GetChildDisks` with registration, block unclaimed snapshot-backed disks unless promotion is disabled, add an actionable `PendingSnapshotConsolidation` message, and stop a stale successful promotion task from blocking resubmission, let a later successful promotion task supersede an older errored one, treat a disk with an empty `VDiskId` as a non-FCD in disk promotion, defer snapshot-disk PVC reads until after the registration early returns, and skip the E2E scenario when the VM is not deployed as a linked clone.
+- [x] T009 [vmop-4398] Address PR review: resubmit promotion immediately when a successful task leaves child disks instead of waiting 30 seconds, so no operator time is compared with vCenter task times; compute pending promotion only where the registration condition is set; reflow the snapshot wait comment.
 - [ ] T005 [vmop-4398] Validate on WCP, remove the scenario's experimental label, and resolve the owning epic in `spec.md` and `plan.md` before merge.
 
 ## Validation results (2026-10-30)
@@ -34,6 +35,12 @@
 - `go test ./pkg/providers/vsphere/... ./pkg/vmconfig/... ./pkg/util/volumes/... ./controllers/virtualmachine/... ./controllers/virtualmachinesnapshot/...`: all 36 packages passed.
 - The superseded-error cases fail when the fix is disabled, so they cover the regression.
 - From `test/e2e`: `go vet ./vmservice/vmservice/virtualmachine/`: passed. The E2E scenario has not been re-run since these changes.
+
+## Validation results (2026-12-03, PR review fixes)
+
+- `GOTOOLCHAIN=auto make lint-go`: 0 issues.
+- `go test ./pkg/providers/vsphere/... ./pkg/vmconfig/... ./pkg/util/volumes/... ./controllers/virtualmachine/... ./controllers/virtualmachinesnapshot/...`: all 36 packages passed.
+- The E2E scenario has not been re-run since these changes.
 
 ## Follow-up
 

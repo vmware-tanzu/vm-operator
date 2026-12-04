@@ -471,8 +471,16 @@ func VMNetworkSpec(ctx context.Context, inputGetter func() VMNetworkSpecInput) {
 			By("Remove external network interface from VM Spec")
 			Expect(vmoperator.PatchVirtualMachineWithRetry(ctx, svClusterClient, input.WCPNamespaceName, vmName,
 				func(vm *vmopv1.VirtualMachine) error {
-					if vm.Spec.Network == nil || len(vm.Spec.Network.Interfaces) != 2 {
-						return fmt.Errorf("VM should have two network interfaces")
+					// The patch may be retried against a freshly fetched VM, so a
+					// removal that already committed must be a no-op.
+					if vm.Spec.Network == nil {
+						return fmt.Errorf("VM should have a network spec")
+					}
+					if len(vm.Spec.Network.Interfaces) == 1 && vm.Spec.Network.Interfaces[0].Name == "eth0" {
+						return nil
+					}
+					if len(vm.Spec.Network.Interfaces) != 2 {
+						return fmt.Errorf("VM should have two network interfaces, got %d", len(vm.Spec.Network.Interfaces))
 					}
 					vm.Spec.Network.Interfaces = vm.Spec.Network.Interfaces[:1]
 					return nil

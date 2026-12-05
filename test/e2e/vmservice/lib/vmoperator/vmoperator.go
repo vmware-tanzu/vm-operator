@@ -663,12 +663,81 @@ func WaitForVirtualMachinePowerState(
 	ns, vmName string,
 	expectedPowerState vmopv1.VirtualMachinePowerState) {
 	GinkgoHelper()
+	WaitForVirtualMachinePowerStateWithGomega(Default, ctx, config, client, ns, vmName, expectedPowerState)
+}
+
+// WaitForVirtualMachinePowerStateWithGomega is WaitForVirtualMachinePowerState
+// that reports a timeout to the given Gomega, so that the caller can handle
+// it.
+func WaitForVirtualMachinePowerStateWithGomega(
+	gm Gomega,
+	ctx context.Context,
+	config *config.E2EConfig,
+	client ctrlclient.Client,
+	ns, vmName string,
+	expectedPowerState vmopv1.VirtualMachinePowerState) {
+	GinkgoHelper()
 	By(fmt.Sprintf("Waiting for VM %s/%s power state to reach %s", ns, vmName, expectedPowerState))
-	Eventually(func(g Gomega) {
+	gm.Eventually(func(g Gomega) {
 		vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(vm.Status.PowerState).To(Equal(expectedPowerState))
 	}, config.GetIntervals("default", "wait-virtual-machine-powerstate")...).WithContext(ctx).Should(Succeed(), "Timed out waiting for VirtualMachines %s PowerState to be updated to %s", vmName, expectedPowerState)
+}
+
+// diskPromotionAbsentTimeout is how long the DiskPromotionSynced condition must
+// stay absent before WaitForVirtualMachineDiskPromotion skips the wait.
+const diskPromotionAbsentTimeout = time.Minute
+
+// WaitForVirtualMachineDiskPromotion waits for the VM to finish disk
+// promotion, which is DiskPromotionSynced=True. When the supervisor supports
+// AllDisksArePVCs, it also waits for UnmanagedVolumesRegistered=True, because
+// the registration of a promoted disk starts only after the promotion.
+//
+// The promotion wait is skipped at once for PromoteDisksMode Disabled. It is
+// also skipped when the VM has no DiskPromotionSynced condition for
+// diskPromotionAbsentTimeout without a break. Only the disk promotion
+// reconciler sets it, and it runs only when FastDeploy is enabled. A test cannot
+// always tell if FastDeploy applies to a VM, and the VM controller writes the
+// power state to etcd before the conditions. Thus, one read without the
+// condition is not sufficient to skip the wait.
+//
+// VM Operator does not change the power state of a VM while a promotion task
+// runs, and the registration that follows blocks it too. Call this after the
+// VM is first powered on and before a test changes its power state, so the
+// power state change is not delayed by minutes.
+func WaitForVirtualMachineDiskPromotion(
+	ctx context.Context,
+	config *config.E2EConfig,
+	client ctrlclient.Client,
+	ns, vmName string) {
+	GinkgoHelper()
+	By(fmt.Sprintf("Waiting for VM %s/%s to finish disk promotion", ns, vmName))
+	registration := config.SupervisorCapabilities[consts.AllDisksArePVCapabilityName]
+	var absentSince time.Time
+	Eventually(func(g Gomega) {
+		vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
+		g.Expect(err).NotTo(HaveOccurred())
+		if vm.Spec.PromoteDisksMode == vmopv1.VirtualMachinePromoteDisksModeDisabled {
+			// The disk promotion reconciler does not promote disks and
+			// removes the condition.
+		} else if c := meta.FindStatusCondition(vm.GetConditions(), vmopv1.VirtualMachineDiskPromotionSynced); c != nil {
+			absentSince = time.Time{}
+			g.Expect(c.Status).To(Equal(metav1.ConditionTrue),
+				"disk promotion has not finished: %s: %s", c.Reason, c.Message)
+		} else {
+			if absentSince.IsZero() {
+				absentSince = time.Now()
+			}
+			g.Expect(time.Since(absentSince)).To(BeNumerically(">=", diskPromotionAbsentTimeout),
+				"condition %s is not set yet", vmopv1.VirtualMachineDiskPromotionSynced)
+		}
+		if registration {
+			g.Expect(meta.FindStatusCondition(vm.GetConditions(), consts.VMUnmanagedVolumesRegisteredCondition)).To(
+				HaveField("Status", metav1.ConditionTrue), "unmanaged volumes are not registered")
+		}
+	}, config.GetIntervals("default", "wait-virtual-machine-disk-promotion")...).WithContext(ctx).Should(Succeed(),
+		"Timed out waiting for VirtualMachine %s/%s to finish disk promotion", ns, vmName)
 }
 
 func WaitForLinuxPrepCustomizeNextPowerOnFalse(

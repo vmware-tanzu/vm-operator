@@ -763,19 +763,18 @@ func (d *wcpDcliClient) ServicePrecheck(serviceID, version, supervisor string) e
 	return d.runVoid(cmd)
 }
 
-// NewClientUsingKubeconfig uses a kubeconfig file pointed at a supervisor
+// NewWCPAPIClientFromKubeconfigFile uses a kubeconfig file pointed at a supervisor
 // cluster context with an administrator user to return a WCP client that
 // points at the VC corresponding to that supervisor cluster.
-func NewClientUsingKubeconfig(ctx context.Context, kubeconfig string) WorkloadManagementAPI {
+func NewWCPAPIClientFromKubeconfigFile(ctx context.Context, kubeconfig string) WorkloadManagementAPI {
 	vCenterHostname := vcenter.GetVCPNIDFromKubeconfigFile(ctx, kubeconfig)
-	Expect(vCenterHostname).NotTo(Equal(""), "Unable to determine VC PNID")
+	Expect(vCenterHostname).NotTo(BeEmpty(), "Unable to determine VC PNID")
 
-	// TODO (GCM-3023) Figure out how to get these from E2E test config.
-	//  Hardcoding is a short term fix until then.
 	vCenterAdminUser := testbed.AdminUsername
 	vCenterAdminPassword := testbed.AdminPassword
 
-	wcpClient, err := NewWCPAPIClient(vCenterHostname, vCenterAdminUser, vCenterAdminPassword, testbed.RootUsername, testbed.RootPassword)
+	wcpClient, err := NewWCPAPIClient(vCenterHostname, vCenterAdminUser, vCenterAdminPassword,
+		testbed.RootUsername, testbed.RootPassword)
 	Expect(err).NotTo(HaveOccurred())
 
 	return wcpClient

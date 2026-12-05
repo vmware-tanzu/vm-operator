@@ -294,6 +294,11 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 				}
 			}
 
+			// The group is powered off below.
+			for _, name := range vmMemberNames {
+				vmoperator.WaitForVirtualMachineDiskPromotion(ctx, config, svClusterClient, input.WCPNamespaceName, name)
+			}
+
 			By("Creating a new standalone VM4 with spec.groupName unset and spec.powerState set to PoweredOn")
 
 			vm4 := &vmopv1a5.VirtualMachine{
@@ -313,6 +318,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			By("Waiting for VM4 to be created and powered on")
 			vmoperator.WaitForVirtualMachineToExist(ctx, config, svClusterClient, input.WCPNamespaceName, vm4Name)
 			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm4Name, vmopv1.VirtualMachinePowerStateOn)
+			vmoperator.WaitForVirtualMachineDiskPromotion(ctx, config, svClusterClient, input.WCPNamespaceName, vm4Name)
 
 			By("Setting VM4 spec.groupName to the VirtualMachineGroup")
 
@@ -501,25 +507,29 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			rootGroup = vmgRoot
 			Expect(svClusterClient.Create(ctx, vmgRoot)).To(Succeed(), "failed to create VirtualMachineGroup")
 
-			By("Creating powered off VMs with spec.groupName pointing to the VirtualMachineGroup")
+			By("Creating a powered on vm1 and a powered off vm2 with spec.groupName pointing to the VirtualMachineGroup")
 
-			for _, vmName := range vmMemberNames {
-				vm := &vmopv1a5.VirtualMachine{
-					ObjectMeta: metav1.ObjectMeta{
-						Namespace: input.WCPNamespaceName,
-						Name:      vmName,
-					},
-					Spec: vmopv1a5.VirtualMachineSpec{
-						GroupName:    vmgRootName,
-						ImageName:    linuxVMIName,
-						ClassName:    clusterResources.VMClassName,
-						StorageClass: clusterResources.StorageClassName,
-						PowerState:   vmopv1a5.VirtualMachinePowerStateOff,
-					},
-				}
-				Expect(svClusterClient.Create(ctx, vm)).To(Succeed(), "failed to create VirtualMachine %s", vm.Name)
-				deferDeleteVM(svClusterClient, vm)
+			// vm1 is created powered on, so that its disk promotion finishes
+			// before the request. A vm1 that the request powers on starts
+			// its disk promotion then, and the promotion can delay its power
+			// off past the end of the waits below. The request still releases
+			// vm2 with its delay after vm1, which is already on.
+			vmTemplate := &vmopv1a5.VirtualMachine{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: input.WCPNamespaceName,
+				},
+				Spec: vmopv1a5.VirtualMachineSpec{
+					GroupName:    vmgRootName,
+					ImageName:    linuxVMIName,
+					ClassName:    clusterResources.VMClassName,
+					StorageClass: clusterResources.StorageClassName,
+					PowerState:   vmopv1a5.VirtualMachinePowerStateOn,
+				},
 			}
+			createPoweredOnVMs(ctx, config, svClusterClient, vmTemplate, []string{vm1Name})
+			vm2 := newPoweredOffVM(vmTemplate, vm2Name, vmgRootName)
+			Expect(svClusterClient.Create(ctx, vm2)).To(Succeed(), "failed to create VirtualMachine %s", vm2.Name)
+			deferDeleteVM(svClusterClient, vm2)
 
 			groupLinkedTrueCondition := metav1.Condition{
 				Type:   vmopv1.VirtualMachineGroupMemberConditionGroupLinked,
@@ -539,7 +549,6 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Waiting for vm2 to be released for power-on while it is still off")
 
-			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm1Name, "PoweredOn")
 			Eventually(func(g Gomega) {
 				vm2, err := utils.GetVirtualMachine(ctx, svClusterClient, input.WCPNamespaceName, vm2Name)
 				g.Expect(err).NotTo(HaveOccurred())
@@ -646,6 +655,9 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			for _, vmName := range vmMemberNames {
 				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, vmopv1.VirtualMachinePowerStateOn)
+			}
+			for _, name := range vmMemberNames {
+				vmoperator.WaitForVirtualMachineDiskPromotion(ctx, config, svClusterClient, input.WCPNamespaceName, name)
 			}
 
 			By("Waiting for all VMs to have group linked condition set to true")
@@ -1615,6 +1627,8 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Powering off vm1 directly after the request is closed")
 
+			// vm1 was first powered on by the request.
+			vmoperator.WaitForVirtualMachineDiskPromotion(ctx, config, svClusterClient, input.WCPNamespaceName, vm1Name)
 			vm1Closed, err := utils.GetVirtualMachine(ctx, svClusterClient, input.WCPNamespaceName, vm1Name)
 			Expect(err).NotTo(HaveOccurred())
 			vm1ClosedPatch := vm1Closed.DeepCopy()
@@ -2025,6 +2039,10 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			expectGap(vm2OnTime.Sub(vm1OnTime), 30*time.Second, "VM2 on after VM1")
 			expectDelayIgnored(vm2OnTime.Sub(vm1OnTime), 30*time.Second, time.Minute, "VM2 on after VM1")
 
+			for _, name := range vmMemberNames {
+				vmoperator.WaitForVirtualMachineDiskPromotion(ctx, config, svClusterClient, input.WCPNamespaceName, name)
+			}
+
 			By("Changing root VirtualMachineGroup spec.powerState to PoweredOff")
 
 			patchVMGroup(ctx, svClusterClient, ctrlclient.ObjectKey{Namespace: input.WCPNamespaceName, Name: vmgRootName}, &vmopv1a5.VirtualMachineGroup{}, func(g *vmopv1a5.VirtualMachineGroup) {
@@ -2135,6 +2153,9 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			vmoperator.WaitOnVirtualMachineGroupCondition(ctx, config, svClusterClient, input.WCPNamespaceName, vmgRootName,
 				metav1.Condition{Type: vmopv1.ReadyConditionType, Status: metav1.ConditionTrue})
+			for _, name := range vmMemberNames {
+				vmoperator.WaitForVirtualMachineDiskPromotion(ctx, config, svClusterClient, input.WCPNamespaceName, name)
+			}
 
 			By("Adding a missing member to vm1's boot order group, and setting root spec.powerState to PoweredOff with Hard power off mode")
 
@@ -4944,7 +4965,8 @@ func deferDeleteVM(c ctrlclient.Client, vm *vmopv1a5.VirtualMachine) {
 }
 
 // createPoweredOnVMs creates a powered on VM from the template for each of
-// the given names, and waits for them to be powered on.
+// the given names, and waits for them to be powered on and for their disk
+// promotion to finish.
 func createPoweredOnVMs(
 	ctx context.Context,
 	config *e2eConfig.E2EConfig,
@@ -4963,6 +4985,10 @@ func createPoweredOnVMs(
 
 	for _, name := range names {
 		vmoperator.WaitForVirtualMachinePowerState(ctx, config, c, template.Namespace, name, "PoweredOn")
+	}
+
+	for _, name := range names {
+		vmoperator.WaitForVirtualMachineDiskPromotion(ctx, config, c, template.Namespace, name)
 	}
 }
 

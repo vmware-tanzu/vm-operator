@@ -17,21 +17,13 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
-    - description: Target group
-      jsonPath: .spec.target.group
-      name: Target Group
-      type: string
-    - description: Target kind
+    - description: The target kind
       jsonPath: .spec.target.kind
-      name: Target Kind
+      name: Target
       type: string
-    - description: Stage name
+    - description: The lifecycle stage
       jsonPath: .spec.stage
       name: Stage
-      type: string
-    - description: Hook executor
-      jsonPath: .spec.executor.name
-      name: Executor
       type: string
     - description: Time since creation
       jsonPath: .metadata.creationTimestamp
@@ -70,17 +62,15 @@ spec:
           metadata:
             type: object
           spec:
-            description: LifecycleHookSpec is the declared intent of a LifecycleHook.
+            description: |-
+              LifecycleHookSpec is the desired state of a LifecycleHook. Target, Stage
+              and TimeoutPolicy are immutable after the hook is admitted. Only the hook
+              owner, the identity in the created-by annotation, may change Timeout.
             properties:
-              executor:
-                description: LifecycleHookExecutor identifies who executes the hook.
-                properties:
-                  name:
-                    type: string
-                required:
-                - name
-                type: object
               stage:
+                maxLength: 63
+                minLength: 1
+                pattern: ^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$
                 type: string
               target:
                 description: LifecycleHookTarget identifies a (group, kind) pair that
@@ -94,19 +84,44 @@ spec:
                 - group
                 - kind
                 type: object
+                x-kubernetes-validations:
+                - message: spec.target.group must be a nonempty Kubernetes label value
+                    of at most 63 characters
+                  rule: has(self.group) && size(self.group) > 0 && size(self.group)
+                    <= 63 && self.group.matches('^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$')
+                - message: spec.target.kind must be a nonempty Kubernetes label value
+                    of at most 63 characters
+                  rule: has(self.kind) && size(self.kind) > 0 && size(self.kind) <=
+                    63 && self.kind.matches('^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$')
+              timeout:
+                default: 24h
+                description: |-
+                  Timeout is elapsed time from the snapshot time, in whole seconds.
+                  Only the hook owner may change it after creation, under the same rules
+                  as at creation; removing it applies the default again. A change applies
+                  to snapshots initialized afterward: an initialized snapshot keeps the
+                  expiresAt it recorded.
+                maxLength: 32
+                type: string
+                x-kubernetes-validations:
+                - message: spec.timeout must be a positive whole number of seconds
+                  rule: duration(self) > duration('0s') && duration(self).getMilliseconds()
+                    % 1000 == 0
               timeoutPolicy:
-                description: LifecycleHookTimeoutPolicy specifies the timeout for
-                  a hook.
-                properties:
-                  duration:
-                    type: string
-                  policy:
-                    type: string
-                type: object
+                default: Fail
+                description: |-
+                  TimeoutPolicy is the outcome recorded when a snapshot entry reaches
+                  its expiresAt. Immutable after creation.
+                enum:
+                - Fail
+                - Succeed
+                type: string
             required:
             - stage
             - target
             type: object
+        required:
+        - spec
         type: object
     served: true
     storage: true

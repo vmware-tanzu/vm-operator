@@ -57,13 +57,7 @@ func VIAdminStoragePolicySpec(ctx context.Context, inputGetter func() VIAdminSto
 		clusterProxy := input.ClusterProxy
 		svClient = clusterProxy.GetClient()
 		kubeconfigPath = clusterProxy.GetKubeconfigPath()
-		vimClient = vcenter.NewVimClientFromKubeconfig(ctx, kubeconfigPath)
-		DeferCleanup(func() {
-			if vimClient != nil {
-				vcenter.LogoutVimClient(vimClient)
-				vimClient = nil
-			}
-		})
+		vimClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, kubeconfigPath)
 	})
 
 	It("should report only vSAN datastores as compatible with the vSAN default storage policy", Label("core-functional"), func() {

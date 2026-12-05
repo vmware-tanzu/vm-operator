@@ -132,10 +132,7 @@ func VMFastDeployDisksSpec(ctx context.Context, inputGetter func() VMFastDeployD
 		)
 		DeferCleanup(cancelPodWatches)
 
-		vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-		DeferCleanup(func() {
-			vcenter.LogoutVimClient(vCenterClient)
-		})
+		vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 		clusterResources := config.InfraConfig.ManagementClusterConfig.Resources
 		vmClassName = clusterResources.VMClassName

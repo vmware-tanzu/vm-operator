@@ -81,7 +81,7 @@ func GetControlPlaneVMConnectionDetails(ctx context.Context, path string, apiSer
 	e2eframework.Logf("VC: %s", vCenterHostname)
 
 	// Correlate the kubeconfig cluster IP with the API server management endpoint, which is what wcpsvc uses internally.
-	dcliClient := wcp.NewClientUsingKubeconfig(ctx, path)
+	dcliClient := wcp.NewWCPAPIClientFromKubeconfigFile(ctx, path)
 	defer func() { _ = dcliClient.Close() }()
 
 	clusters, err := dcliClient.ListClusters()

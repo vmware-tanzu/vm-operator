@@ -47,7 +47,7 @@ type WCPClusterProxy struct {
 // Instantiate a wcp cluster proxy object.
 func NewWCPClusterProxy(name string, kubeconfigPath string, scheme *runtime.Scheme) *WCPClusterProxy {
 	kubeClusterProxy := framework.NewClusterProxy(name, kubeconfigPath, scheme)
-	wcpAPI := wcp.NewClientUsingKubeconfig(context.TODO(), kubeconfigPath)
+	wcpAPI := wcp.NewWCPAPIClientFromKubeconfigFile(context.TODO(), kubeconfigPath)
 
 	return &WCPClusterProxy{
 		ClusterProxyInterface: kubeClusterProxy,

@@ -58,8 +58,6 @@ func NewVimClientFromKubeconfigFile(ctx context.Context, path string) *vim25.Cli
 	vCenterHostname := GetVCPNIDFromKubeconfigFile(ctx, path)
 	Expect(vCenterHostname).NotTo(Equal(""), "Unable to determine VC PNID")
 
-	// TODO (GCM-3023) Figure out how to get these from E2E test config.
-	//  Hardcoding is a short term fix until then.
 	vCenterAdminUser := testbed.AdminUsername
 	vCenterAdminPassword := testbed.AdminPassword
 

@@ -452,6 +452,8 @@ func (r *reconciler) cacheFiles(
 		[]vmopv1.VirtualMachineImageCacheFileStatus, len(cachedFiles))
 
 	for i := range cachedFiles {
+		cachedFileStatuses[i].Name = cachedFiles[i].OriginalName
+
 		if v := cachedFiles[i].Path; v != "" {
 			cachedFileStatuses[i].ID = v
 			if strings.EqualFold(".vmdk", path.Ext(v)) {
@@ -666,7 +668,8 @@ func getSourceFilePathsForOVF(
 			s := is.StorageURIs[j]
 			if includeItemFile(s) {
 				srcFiles = append(srcFiles, clsutil.SourceFile{
-					Path: s,
+					OriginalName: is.Name,
+					Path:         s,
 				})
 			}
 		}
@@ -715,17 +718,10 @@ func getSourceFilePathsForVM(
 				sf.VDiskID = disk.VDiskId.Id
 			}
 
-			switch tb := disk.Backing.(type) {
-			case *vimtypes.VirtualDiskFlatVer1BackingInfo:
-				sf.Path = tb.FileName
-			case *vimtypes.VirtualDiskFlatVer2BackingInfo:
-				sf.Path = tb.FileName
-			case *vimtypes.VirtualDiskSeSparseBackingInfo:
-				sf.Path = tb.FileName
-			case *vimtypes.VirtualDiskSparseVer1BackingInfo:
-				sf.Path = tb.FileName
-			case *vimtypes.VirtualDiskSparseVer2BackingInfo:
-				sf.Path = tb.FileName
+			if bfb, ok := disk.Backing.(vimtypes.BaseVirtualDeviceFileBackingInfo); ok {
+				fb := bfb.GetVirtualDeviceFileBackingInfo()
+				sf.Path = fb.FileName
+				sf.OriginalName = fb.FileName
 			}
 
 			if sf.Path != "" {
@@ -739,7 +735,8 @@ func getSourceFilePathsForVM(
 		f := moVM.LayoutEx.File[i]
 		if strings.EqualFold(path.Ext(f.Name), ".nvram") {
 			srcFiles = append(srcFiles, clsutil.SourceFile{
-				Path: f.Name,
+				Path:         f.Name,
+				OriginalName: f.Name,
 			})
 		}
 	}

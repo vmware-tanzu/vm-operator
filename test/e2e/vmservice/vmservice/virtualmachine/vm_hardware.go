@@ -862,8 +862,12 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 
 			allDisksArePVCapabilityEnabled = config.SupervisorCapabilities[consts.AllDisksArePVCapabilityName]
 
-			vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, kubeconfigPath)
-			defer vcenter.LogoutVimClient(vCenterClient)
+			// vCenterClient is shared with the specs in this container, and several of
+			// them reassign it with their own client. This client is only used in this
+			// BeforeAll. Its logout is registered with the client value captured here,
+			// so it still logs out correctly after the variable is overwritten, but the
+			// session stays open until the container finishes rather than ending here.
+			vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, kubeconfigPath)
 
 			By("Creating EZT storage policy for multi-writer PVCs")
 			// Get the base WCP storage class to extract its policy ID.
@@ -1209,8 +1213,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 				// validation webhook skips PVC-dependent checks (e.g. the
 				// ReadWriteMany/MultiWriter sharing-mode combinations and the
 				// OracleRAC/MicrosoftWSFC application-type checks below).
-				vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-				defer vcenter.LogoutVimClient(vCenterClient)
+				vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 				isVSANEnabled, err := vcenter.IsVSANEnabledCluster(ctx, vCenterClient, clusterProxy.GetKubeconfigPath())
 				Expect(err).ToNot(HaveOccurred())
@@ -1369,8 +1372,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					// that a valid slot is assigned to the volume.
 					// Note that PVC must exist before we create the VM otherwise the
 					// validation webhook simply skips the validation.
-					vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-					defer vcenter.LogoutVimClient(vCenterClient)
+					vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 					isVSANEnabled, err := vcenter.IsVSANEnabledCluster(ctx, vCenterClient, clusterProxy.GetKubeconfigPath())
 					Expect(err).ToNot(HaveOccurred())
@@ -1593,8 +1595,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 			numberOfVMs := 3
 
 			It("VMs should power on successfully", func() {
-				vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-				defer vcenter.LogoutVimClient(vCenterClient)
+				vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 				isVSANEnabled, err := vcenter.IsVSANEnabledCluster(ctx, vCenterClient, clusterProxy.GetKubeconfigPath())
 				Expect(err).ToNot(HaveOccurred())
@@ -2213,8 +2214,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 			BeforeEach(func() {
 				vmoperator.WaitForVirtualMachineImageStatusDisks(ctx, &config.Config, svClusterClient, vmSvcNamespace, linuxVMIName)
 
-				vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-				DeferCleanup(vcenter.LogoutVimClient, vCenterClient)
+				vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 				bootDiskVM = &bootDiskCapacityVM{
 					config:           config,
@@ -2567,8 +2567,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					Should(Succeed(), "Timed out waiting for boot disk to become managed PVC")
 
 				By("Creating a new PVC with a different storage class and larger size")
-				vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-				defer vcenter.LogoutVimClient(vCenterClient)
+				vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 				isVSANEnabled, err := vcenter.IsVSANEnabledCluster(ctx, vCenterClient, clusterProxy.GetKubeconfigPath())
 				Expect(err).ToNot(HaveOccurred())
@@ -3158,8 +3157,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 			It("Import brownfield VM with shared SCSI controller and shared disk should succeed", Label("experimental"), func() {
 				skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.MultiWriterDiskVMotionCapabilityName)
 
-				vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-				defer vcenter.LogoutVimClient(vCenterClient)
+				vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 				isVSANEnabled, err := vcenter.IsVSANEnabledCluster(ctx, vCenterClient, clusterProxy.GetKubeconfigPath())
 				Expect(err).ToNot(HaveOccurred())
@@ -3302,8 +3300,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 		Describe("Multi-Writer and Encryption Validation Webhook", Label("extended-functional"), func() {
 			BeforeAll(func() {
 				By("Ensuring encryption storage policy and class in test namespace (shared with VMEncryptionSpec)")
-				vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-				DeferCleanup(vcenter.LogoutVimClient, vCenterClient)
+				vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 				Expect(utils.EnsureE2EEncryptionStorageInNamespace(ctx, vCenterClient, wcpClient,
 					svClusterClient, *config,
@@ -3430,8 +3427,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 			})
 
 			It("should allow a non-encrypted VM with a physical-sharing SCSI controller", func() {
-				vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-				defer vcenter.LogoutVimClient(vCenterClient)
+				vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 				isVSANEnabled, err := vcenter.IsVSANEnabledCluster(ctx, vCenterClient, clusterProxy.GetKubeconfigPath())
 				Expect(err).ToNot(HaveOccurred())

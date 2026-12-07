@@ -244,7 +244,9 @@ func vmResizeTests() {
 				newVMClass.Spec.Memory = resourceRange(resource.MustParse("1024Mi"))
 				newVMClass.Spec.Resources.Requests = vmopv1.VirtualMachineClassResourceSpec{}
 				newVMClass.Spec.Resources.Limits = vmopv1.VirtualMachineClassResourceSpec{}
-				newVMClass.Spec.Hardware.Devices.VGPUDevices = []vmopv1.VGPUDevice{{ProfileName: "test-profile"}}
+				newVMClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+					Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "test-profile"}},
+				}
 				Expect(ctx.Client.Create(ctx, newVMClass)).To(Succeed())
 				vm.Spec.ClassName = newVMClass.Name
 

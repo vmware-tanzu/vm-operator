@@ -123,8 +123,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 		}
 
 		svClusterClient = clusterProxy.GetClient()
-		vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-		DeferCleanup(func() { vcenter.LogoutVimClient(vCenterClient) })
+		vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 		linuxImageDisplayName = vmservice.GetDefaultImageDisplayName(clusterResources)
 

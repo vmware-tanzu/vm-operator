@@ -5,6 +5,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	e2eframework "k8s.io/kubernetes/test/e2e/framework"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
@@ -46,7 +47,7 @@ type WCPClusterProxy struct {
 // Instantiate a wcp cluster proxy object.
 func NewWCPClusterProxy(name string, kubeconfigPath string, scheme *runtime.Scheme) *WCPClusterProxy {
 	kubeClusterProxy := framework.NewClusterProxy(name, kubeconfigPath, scheme)
-	wcpAPI := wcp.NewClientUsingKubeconfig(context.TODO(), kubeconfigPath)
+	wcpAPI := wcp.NewWCPAPIClientFromKubeconfigFile(context.TODO(), kubeconfigPath)
 
 	return &WCPClusterProxy{
 		ClusterProxyInterface: kubeClusterProxy,
@@ -57,6 +58,21 @@ func NewWCPClusterProxy(name string, kubeconfigPath string, scheme *runtime.Sche
 // GetWorkloadManagementAPI returns the WCP API associated with the supervisor cluster.
 func (w *WCPClusterProxy) GetWorkloadManagementAPI() wcp.WorkloadManagementAPI {
 	return w.wcpAPI
+}
+
+// Dispose releases the resources held by the proxy, including the DCLI-over-SSH
+// session backing the WCP API client. Without this, every proxy (notably the
+// per-spec admin proxies) leaks one vCenter SSH session, and vCenter caps
+// concurrent sessions, so leaked sessions can fail unrelated later specs.
+func (w *WCPClusterProxy) Dispose(ctx context.Context) {
+	if w.wcpAPI != nil {
+		if err := w.wcpAPI.Close(); err != nil {
+			e2eframework.Logf("failed to close WCP API client for cluster %q: %v", w.GetName(), err)
+		}
+		w.wcpAPI = nil
+	}
+
+	w.ClusterProxyInterface.Dispose(ctx)
 }
 
 // CreateWCPNamespace applies wcp api to create a namespace in wcp cluster with the given specs.

@@ -41,10 +41,28 @@ spec:
   hardware:
     cpus: 4
     memory: 16Gi
-    devices:
-      vgpuDevices:
-        - profileName: "grid_v100d-2q"
-        - profileName: "grid_v100d-4q"
+    vGPUs:
+      default:
+        - name: gpu0
+          profileName: "grid_v100d-2q"
+        - name: gpu1
+          profileName: "grid_v100d-4q"
+```
+
+Each item is one device, so two devices of one profile are two items. Item names are required and unique within the list. The optional `type` names the vGPU vendor plugin. Only `Nvidia` is supported and it is the default. When it creates a VM from the class, the provider adds the `default` devices.
+
+A class can also describe the devices a VM may have. Only `default` takes effect today. A `default` is already checked against the list-level `count` when the class is written; `allowed` and `denied` are stored and checked for shape (for example, that a pattern parses) but are not yet checked against `default` or enforced against VMs. An `allowed` list is never empty: use `count.max: 0` to allow no devices. A `profileName` is matched with `path.Match` semantics, `denied` entries are checked first, and the first matching `allowed` entry applies to a device:
+
+```yaml
+spec:
+  hardware:
+    vGPUs:
+      count: {max: 4}
+      allowed:
+        - profileName: "grid_v100d-*"
+          count: {max: 2}
+      denied:
+        - profileName: "grid_v100d-1q"
 ```
 
 #### Dynamic DirectPath I/O Devices
@@ -54,12 +72,14 @@ spec:
   hardware:
     cpus: 8
     memory: 32Gi
-    devices:
-      dynamicDirectPathIODevices:
-        - vendorID: 0x10de  # NVIDIA
+    dynamicDirectPathIODevices:
+      default:
+        - name: gpu0
+          vendorID: 0x10de  # NVIDIA
           deviceID: 0x1db4  # V100
           customLabel: "GPU-0"
-        - vendorID: 0x8086  # Intel
+        - name: nic0
+          vendorID: 0x8086  # Intel
           deviceID: 0x0d58  # Network Controller
           customLabel: "NIC-0"
 ```
@@ -322,9 +342,10 @@ spec:
   hardware:
     cpus: 16
     memory: 64Gi
-    devices:
-      vgpuDevices:
-        - profileName: "grid_v100d-8q"
+    vGPUs:
+      default:
+        - name: gpu0
+          profileName: "grid_v100d-8q"
     instanceStorage:
       storageClass: "fast-ssd"
       volumes:

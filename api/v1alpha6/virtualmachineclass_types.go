@@ -11,22 +11,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// VGPUDevice contains the configuration corresponding to a vGPU device.
-type VGPUDevice struct {
-	ProfileName string `json:"profileName"`
-}
-
-// DynamicDirectPathIODevice contains the configuration corresponding to a
-// Dynamic DirectPath I/O device.
-type DynamicDirectPathIODevice struct {
-	VendorID int64 `json:"vendorID"`
-	DeviceID int64 `json:"deviceID"`
-
-	// +optional
-
-	CustomLabel string `json:"customLabel,omitempty"`
-}
-
 // InstanceStorage provides information used to configure instance
 // storage volumes for a VirtualMachine.
 type InstanceStorage struct {
@@ -49,23 +33,20 @@ type InstanceStorageVolume struct {
 	Size resource.Quantity `json:"size"`
 }
 
-// VirtualDevices contains information about the virtual devices associated
-// with a VirtualMachineClass.
-type VirtualDevices struct {
-	// +optional
-	// +listType=map
-	// +listMapKey=profileName
-	VGPUDevices []VGPUDevice `json:"vgpuDevices,omitempty"`
-
-	// +optional
-	DynamicDirectPathIODevices []DynamicDirectPathIODevice `json:"dynamicDirectPathIODevices,omitempty"`
-}
-
-// VirtualMachineClassHardware describes hardware presets for a class.
+// VirtualMachineClassHardware describes hardware presets and constraints for a
+// class.
 type VirtualMachineClassHardware struct {
-	// Devices describes the class's device configuration.
+	// VGPUs describes the vGPU devices a VM gets by default and the vGPU
+	// devices a VM may have. The devices are one list at the same path as the
+	// VM's, with one item for each device.
 	// +optional
-	Devices VirtualDevices `json:"devices,omitempty"`
+	VGPUs *VGPUDeviceListPolicy `json:"vGPUs,omitempty"`
+
+	// DynamicDirectPathIODevices describes the Dynamic DirectPath I/O devices a
+	// VM gets by default and the devices a VM may have. The devices are one list
+	// at the same path as the VM's, with one item for each device.
+	// +optional
+	DynamicDirectPathIODevices *DynamicDirectPathIODeviceListPolicy `json:"dynamicDirectPathIODevices,omitempty"`
 
 	// InstanceStorage describes instance storage volumes.
 	// +optional

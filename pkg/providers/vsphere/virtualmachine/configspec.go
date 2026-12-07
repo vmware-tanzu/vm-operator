@@ -415,7 +415,7 @@ func cleanupConfigSpecForPlacement(configSpec *vimtypes.VirtualMachineConfigSpec
 // the VMClass if any. This ConfigSpec will be used as the class ConfigSpec to CreateConfigSpec, with
 // the rest of the class fields - like CPU count - applied on top.
 func ConfigSpecFromVMClassDevices(vmClassSpec *vmopv1.VirtualMachineClassSpec) vimtypes.VirtualMachineConfigSpec {
-	devsFromClass := CreatePCIDevicesFromVMClass(vmClassSpec.Hardware.Devices)
+	devsFromClass := CreatePCIDevicesFromVMClass(vmClassSpec.Hardware)
 	if len(devsFromClass) == 0 {
 		return vimtypes.VirtualMachineConfigSpec{}
 	}

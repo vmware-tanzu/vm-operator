@@ -156,8 +156,7 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 				Expect(svClusterClient.List(ctx, &ctList)).To(Succeed())
 				Expect(ctList.Items).ToNot(BeEmpty(), "expected at least one ConfigTarget in the cluster")
 
-				vCenterClient := vcenter.NewVimClientFromKubeconfig(ctx, svClusterProxy.GetKubeconfigPath())
-				defer vcenter.LogoutVimClient(vCenterClient)
+				vCenterClient := vcenter.NewVimClientFromKubeconfigWithLogout(ctx, svClusterProxy.GetKubeconfigPath())
 
 				categories := configTargetDeviceCategories()
 

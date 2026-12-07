@@ -54,7 +54,8 @@ type VMHostLocalStorageSpecInput struct {
 // the host that can reach its volumes, both when it is placed on its own and
 // when it is placed with a VirtualMachineGroup. Both go through
 // PlaceVmsXCluster, which keeps a disk named by its existing datastore path
-// in place and only recommends hosts that can reach it (CRM-4964).
+// in place and only recommends hosts that can reach it (vCenter 9.2 and
+// later).
 func VMHostLocalStorageSpec(ctx context.Context, inputGetter func() VMHostLocalStorageSpecInput) {
 	const (
 		specName = "vm-hostlocal"
@@ -102,7 +103,7 @@ func VMHostLocalStorageSpec(ctx context.Context, inputGetter func() VMHostLocalS
 			skipper.SkipIfEmpty(clusterResources.HostLocalImmediateStorageClassName, "HOST_LOCAL_IMMEDIATE_STORAGE_CLASS")
 		})
 
-		It("Should place a VM on the host of its Bound host-local PVC", Label("extended-functional"), func() {
+		It("Should place a VM on the host of its Bound host-local PVC", Label("experimental"), func() {
 			vmName := namePrefix + "-vm"
 			pvc := hostLocalPVC(input.WCPNamespaceName, vmName, clusterResources.HostLocalImmediateStorageClassName)
 
@@ -131,7 +132,7 @@ func VMHostLocalStorageSpec(ctx context.Context, inputGetter func() VMHostLocalS
 			vmgName = namePrefix + "-vmg"
 		})
 
-		It("Should place each member on the host of its own Bound host-local PVC", Label("extended-functional"), func() {
+		It("Should place each member on the host of its own Bound host-local PVC", Label("experimental"), func() {
 			skipper.SkipIfEmpty(clusterResources.HostLocalImmediateStorageClassName, "HOST_LOCAL_IMMEDIATE_STORAGE_CLASS")
 
 			vmNames := []string{namePrefix + "-vm1", namePrefix + "-vm2", namePrefix + "-vm3"}
@@ -165,7 +166,7 @@ func VMHostLocalStorageSpec(ctx context.Context, inputGetter func() VMHostLocalS
 			}
 		})
 
-		It("Should provision a member's WaitForFirstConsumer host-local PVC on the member's host", Label("extended-functional"), func() {
+		It("Should provision a member's WaitForFirstConsumer host-local PVC on the member's host", Label("experimental"), func() {
 			skipper.SkipIfEmpty(clusterResources.HostLocalStorageClassName, "HOST_LOCAL_STORAGE_CLASS")
 
 			vmName := namePrefix + "-vm1"

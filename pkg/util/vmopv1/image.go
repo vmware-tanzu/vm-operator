@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/go-logr/logr"
-	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -322,11 +321,14 @@ func EnsureImageCacheLocation(
 			}
 
 			base := obj.DeepCopy()
+			providerChanged := obj.Spec.ProviderID != providerID ||
+				obj.Spec.ProviderVersion != providerVersion
 			obj.Spec.ProviderID = providerID
 			obj.Spec.ProviderVersion = providerVersion
-			obj.AddLocation(datacenterID, datastoreID, profileID)
 
-			if apiequality.Semantic.DeepEqual(base.Spec, obj.Spec) {
+			if !obj.AddLocation(datacenterID, datastoreID, profileID) &&
+				!providerChanged {
+
 				return nil
 			}
 

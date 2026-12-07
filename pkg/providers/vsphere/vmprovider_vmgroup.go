@@ -304,6 +304,8 @@ func (vs *vSphereVMProvider) vmGroupGetVMPlacementConfigSpec(
 			// This only checks that no host-local PVC is waiting to bind to a
 			// host it was already given. Group placement always asks for a
 			// host recommendation, so whether one is needed does not matter.
+			// The VirtualMachineGroup controller does not watch PVCs, so the
+			// error is returned as is and the group is retried with backoff.
 			if _, err := hostLocalPlacementNeeded(
 				vmCtx, vs.k8sClient, createArgs.Storage); err != nil {
 				return nil, err
@@ -312,7 +314,7 @@ func (vs *vSphereVMProvider) vmGroupGetVMPlacementConfigSpec(
 
 		// The same ConfigSpec as for a VM placed on its own. PlaceVmsXCluster
 		// keeps a disk named by its existing datastore path where it is and
-		// only recommends hosts that can reach it (CRM-4964).
+		// only recommends hosts that can reach it.
 		placementConfigSpec, err := vs.vmCreatePlacementConfigSpec(
 			vmCtx, vcClient, createArgs)
 		if err != nil {

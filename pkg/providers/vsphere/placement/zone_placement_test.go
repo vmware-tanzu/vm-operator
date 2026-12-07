@@ -42,7 +42,7 @@ type placementSpy struct {
 
 	// Which API was called. Host-local placement uses PlaceVmsXCluster, which
 	// keeps a disk named by its existing datastore path in place and only
-	// recommends hosts that can reach it (CRM-4964). Only instance storage
+	// recommends hosts that can reach it. Only instance storage
 	// still uses PlaceVm.
 	placeVMCalls  int
 	xClusterCalls int

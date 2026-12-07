@@ -11,6 +11,9 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/vmware/govmomi/simulator"
+	"github.com/vmware/govmomi/vim25"
+	"github.com/vmware/govmomi/vim25/methods"
+	"github.com/vmware/govmomi/vim25/soap"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -26,6 +29,56 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
+
+// placementSpy records what was actually asked of DRS, which is not otherwise
+// observable from the placement Result.
+type placementSpy struct {
+	soap.RoundTripper
+
+	// Recorded from the PlaceVmsXCluster request.
+	hostRecommRequired      *bool
+	datastoreRecommRequired *bool
+	xClusterConfigSpecs     []vimtypes.VirtualMachineConfigSpec
+
+	// Which API was called. Host-local placement uses PlaceVmsXCluster, which
+	// keeps a disk named by its existing datastore path in place and only
+	// recommends hosts that can reach it (CRM-4964). Only instance storage
+	// still uses PlaceVm.
+	placeVMCalls  int
+	xClusterCalls int
+}
+
+func (s *placementSpy) RoundTrip(
+	ctx context.Context, req, res soap.HasFault) error {
+
+	if b, ok := req.(*methods.PlaceVmsXClusterBody); ok && b.Req != nil {
+		s.xClusterCalls++
+		s.hostRecommRequired = b.Req.PlacementSpec.HostRecommRequired
+		s.datastoreRecommRequired = b.Req.PlacementSpec.DatastoreRecommRequired
+		s.xClusterConfigSpecs = nil
+		for _, vps := range b.Req.PlacementSpec.VmPlacementSpecs {
+			s.xClusterConfigSpecs = append(s.xClusterConfigSpecs, vps.ConfigSpec)
+		}
+	}
+	if b, ok := req.(*methods.PlaceVmBody); ok && b.Req != nil {
+		s.placeVMCalls++
+	}
+
+	if err := s.RoundTripper.RoundTrip(ctx, req, res); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// withSpy returns a shallow copy of the vcsim client whose RoundTripper is the
+// given spy, so the shared client is left untouched.
+func withSpy(c *vim25.Client, spy *placementSpy) *vim25.Client {
+	spy.RoundTripper = c.RoundTripper
+	copied := *c
+	copied.RoundTripper = spy
+	return &copied
+}
 
 func vcSimPlacement() {
 
@@ -273,8 +326,16 @@ func vcSimPlacement() {
 				})
 
 				It("returns success", func() {
-					result, err := placement.Placement(vmCtx, ctx.Client, ctx.VCClient.Client, ctx.Finder, configSpec, constraints)
+					spy := &placementSpy{}
+					vimClient := withSpy(ctx.VCClient.Client, spy)
+
+					result, err := placement.Placement(vmCtx, ctx.Client, vimClient, ctx.Finder, configSpec, constraints)
 					Expect(err).ToNot(HaveOccurred())
+
+					// PlaceVmsXCluster does not support the instance storage
+					// disk ID, so instance storage still uses PlaceVm.
+					Expect(spy.placeVMCalls).To(BeNumerically(">", 0))
+					Expect(spy.xClusterCalls).To(Equal(0))
 
 					Expect(result.ZoneName).ToNot(BeEmpty())
 
@@ -332,6 +393,88 @@ func vcSimPlacement() {
 					result, err := placement.Placement(vmCtx, ctx.Client, ctx.VCClient.Client, ctx.Finder, configSpec, constraints)
 					Expect(err).To(HaveOccurred())
 					Expect(result).To(BeNil())
+				})
+			})
+
+			Context("Host Local Placement", func() {
+
+				BeforeEach(func() {
+					pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
+						config.Features.HostLocalStorage = true
+					})
+
+					constraints.NeedHostLocalPlacement = true
+				})
+
+				// Placement is never told which host. The VM's host-local disks
+				// are in the placement ConfigSpec and DRS derives the host from
+				// them: a provisioned volume carries its real datastore path,
+				// which only the hosts that can reach it may be chosen for, and
+				// an unprovisioned one carries only its storage policy.
+				It("returns a DRS-recommended host", func() {
+					result, err := placement.Placement(vmCtx, ctx.Client, ctx.VCClient.Client, ctx.Finder, configSpec, constraints)
+					Expect(err).ToNot(HaveOccurred())
+
+					Expect(result.HostLocalPlacement).To(BeTrue())
+					Expect(result.HostMoRef).ToNot(BeNil())
+					Expect(result.HostMoRef.Value).ToNot(BeEmpty())
+				})
+
+				It("asks PlaceVmsXCluster for a host rather than using PlaceVm", func() {
+					spy := &placementSpy{}
+					vimClient := withSpy(ctx.VCClient.Client, spy)
+
+					_, err := placement.Placement(vmCtx, ctx.Client, vimClient, ctx.Finder, configSpec, constraints)
+					Expect(err).ToNot(HaveOccurred())
+
+					Expect(spy.xClusterCalls).To(Equal(1))
+					Expect(spy.placeVMCalls).To(Equal(0))
+					Expect(spy.hostRecommRequired).To(HaveValue(BeTrue()))
+				})
+
+				When("a disk names its existing datastore path", func() {
+					const diskPath = "[LocalDS_0] fcd/existing.vmdk"
+
+					BeforeEach(func() {
+						configSpec.DeviceChange = append(configSpec.DeviceChange,
+							&vimtypes.VirtualDeviceConfigSpec{
+								Operation: vimtypes.VirtualDeviceConfigSpecOperationAdd,
+								Device: &vimtypes.VirtualDisk{
+									CapacityInBytes: 1024 * 1024,
+									VirtualDevice: vimtypes.VirtualDevice{
+										Key: -1042,
+										Backing: &vimtypes.VirtualDiskFlatVer2BackingInfo{
+											FileName: diskPath,
+										},
+									},
+								},
+							})
+					})
+
+					It("sends the path to DRS as an existing disk", func() {
+						spy := &placementSpy{}
+						vimClient := withSpy(ctx.VCClient.Client, spy)
+
+						_, err := placement.Placement(vmCtx, ctx.Client, vimClient, ctx.Finder, configSpec, constraints)
+						Expect(err).ToNot(HaveOccurred())
+
+						Expect(spy.xClusterConfigSpecs).To(HaveLen(1))
+
+						var found bool
+						for _, bdc := range spy.xClusterConfigSpecs[0].DeviceChange {
+							dc := bdc.GetVirtualDeviceConfigSpec()
+							disk, ok := dc.Device.(*vimtypes.VirtualDisk)
+							if !ok || disk.Key != -1042 {
+								continue
+							}
+							found = true
+							backing := disk.Backing.(*vimtypes.VirtualDiskFlatVer2BackingInfo)
+							Expect(backing.FileName).To(Equal(diskPath))
+							// A disk that already exists must not be created.
+							Expect(dc.FileOperation).To(BeEmpty())
+						}
+						Expect(found).To(BeTrue())
+					})
 				})
 			})
 		})
@@ -517,6 +660,31 @@ func vcSimPlacement() {
 					Expect(childRP).ToNot(BeNil())
 					Expect(result.PoolMoRef.Value).To(Equal(childRP.Reference().Value))
 				})
+			})
+		})
+
+		Context("Host Local Placement", func() {
+			BeforeEach(func() {
+				pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
+					config.Features.HostLocalStorage = true
+				})
+
+				constraints.NeedHostLocalPlacement = true
+			})
+
+			It("returns a DRS-recommended host from PlaceVmsXCluster", func() {
+				spy := &placementSpy{}
+				vimClient := withSpy(ctx.VCClient.Client, spy)
+
+				result, err := placement.Placement(vmCtx, ctx.Client, vimClient, ctx.Finder, configSpec, constraints)
+				Expect(err).ToNot(HaveOccurred())
+
+				Expect(result.HostLocalPlacement).To(BeTrue())
+				Expect(result.HostMoRef).ToNot(BeNil())
+				Expect(result.HostMoRef.Value).ToNot(BeEmpty())
+
+				Expect(spy.xClusterCalls).To(Equal(1))
+				Expect(spy.placeVMCalls).To(Equal(0))
 			})
 		})
 	})

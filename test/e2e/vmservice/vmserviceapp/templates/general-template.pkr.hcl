@@ -1,4 +1,5 @@
-# A Packer template to deploy and publish a VM-Service VM using the vsphere-supervisor builder.
+# A Packer template to deploy a VM-Service VM, and optionally publish it, using the vsphere-supervisor builder.
+# It uploads a file and runs a shell command to verify the provisioners work in the deployed VM.
 
 # VM-Service source VM configs.
 variable "image_name" {
@@ -51,6 +52,10 @@ variable "ssh_bastion_host" {
   type = string
   default = null
 }
+variable "ssh_bastion_port" {
+  type = number
+  default = 22
+}
 variable "ssh_bastion_username" {
   type = string
   default = null
@@ -80,7 +85,7 @@ variable "publish_image_name" {
 # Watch timeout related configs.
 variable "watch_source_timeout_sec" {
   type = number
-  default = 1800
+  default = 600
 }
 variable "watch_publish_timeout_sec" {
   type = number
@@ -100,6 +105,7 @@ source "vsphere-supervisor" "vm" {
   ssh_username = "${var.ssh_username}"
   ssh_password = "${var.ssh_password}"
   ssh_bastion_host = "${var.ssh_bastion_host}"
+  ssh_bastion_port = "${var.ssh_bastion_port}"
   ssh_bastion_username = "${var.ssh_bastion_username}"
   ssh_bastion_password = "${var.ssh_bastion_password}"
   keep_input_artifact = "${var.keep_input_artifact}"
@@ -111,9 +117,19 @@ source "vsphere-supervisor" "vm" {
 
 build {
   sources = ["source.vsphere-supervisor.vm"]
+
+  # Upload a file to verify the file provisioner works.
+  provisioner "file" {
+    destination = "/tmp/e2e-upload.txt"
+    content     = "Hello from the Packer file provisioner!"
+  }
+
   provisioner "shell" {
     inline = [
       "echo 'Hello from Packer!' > ./hello-packer.txt",
+      # Fail the build unless the uploaded file arrived intact.
+      "[ \"$(cat /tmp/e2e-upload.txt)\" = 'Hello from the Packer file provisioner!' ]",
+      "echo 'e2e-provisioners-ok'",
     ]
   }
 }

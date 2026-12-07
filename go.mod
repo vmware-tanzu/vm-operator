@@ -51,7 +51,7 @@ require (
 	github.com/vmware-tanzu/vm-operator/external/vsphere-policy v0.0.0-00010101000000-000000000000
 	github.com/vmware-tanzu/vm-operator/pkg/backup/api v0.0.0-00010101000000-000000000000
 	github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels v0.0.0-00010101000000-000000000000
-	github.com/vmware/govmomi v0.57.0-alpha.0.0.20261030193052-f04ca79c0aa2
+	github.com/vmware/govmomi v0.57.0-alpha.0.0.20261201194335-b4cceb2318ea
 	golang.org/x/exp v0.0.0-20261011100332-faecfb24eb49
 	golang.org/x/text v0.43.0
 	golang.org/x/tools v0.52.0

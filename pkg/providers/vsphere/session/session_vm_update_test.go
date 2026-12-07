@@ -944,6 +944,77 @@ var _ = Describe("UpdateVirtualMachine", func() {
 		Entry("running task", true, false, "running task"),
 	)
 
+	Context("legacy affinity tag upgrade", func() {
+		var (
+			tagManager *tags.Manager
+			legacyID   string
+		)
+
+		JustBeforeEach(func() {
+			pkgcfg.SetContext(vmCtx, func(cfg *pkgcfg.Config) {
+				cfg.Features.TaggingAPI = false
+				cfg.Features.VMAffinityDuringExecution = true
+				cfg.Features.VMHardAffinityDuringExecution = true
+			})
+			vm.UID = "legacy-affinity-vm"
+			vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+			vm.Spec.Affinity = nil
+
+			// vcsim does not provision affinity tags, so create and attach a
+			// legacy "key:value" tag in the namespace category.
+			tagManager = tags.NewManager(ctx.RestClient)
+			category, err := tagManager.CreateCategory(ctx, &tags.Category{
+				Name:            vm.Namespace,
+				Cardinality:     "MULTIPLE",
+				AssociableTypes: []string{"VirtualMachine"},
+			})
+			Expect(err).ToNot(HaveOccurred())
+			legacyID, err = tagManager.CreateTag(ctx, &tags.Tag{
+				Name:       "app:nginx",
+				CategoryID: category,
+			})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(tagManager.AttachTag(ctx, legacyID, vcVM.Reference())).To(Succeed())
+			vmCtx.Context = pkgctx.WithVMTags(vmCtx.Context, []string{legacyID})
+		})
+
+		update := func() {
+			GinkgoHelper()
+
+			err := sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)
+			Expect(err == nil || errors.Is(err, session.ErrReconfigure)).To(BeTrue(), "update returned %v", err)
+			Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+		}
+
+		versionOf := func() string {
+			v, _ := object.OptionValueList(vmCtx.MoVM.Config.ExtraConfig).GetString(
+				virtualmachine.ExtraConfigAffinityTagsVersionKey)
+			return v
+		}
+
+		It("detaches the legacy tag and stamps a VM created at v1alpha5 with v2", func() {
+			metav1.SetMetaDataAnnotation(&vm.ObjectMeta, pkgconst.CreatedAtSchemaVersionAnnotationKey, "v1alpha5")
+
+			update()
+
+			Expect(versionOf()).To(Equal(virtualmachine.AffinityTagsVersion2))
+			attached, err := tagManager.GetAttachedTags(ctx, vcVM.Reference())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(attached).To(BeEmpty())
+		})
+
+		It("leaves a VM not created at v1alpha5 untouched", func() {
+			metav1.SetMetaDataAnnotation(&vm.ObjectMeta, pkgconst.CreatedAtSchemaVersionAnnotationKey, "v1alpha6")
+
+			update()
+
+			Expect(versionOf()).To(BeEmpty())
+			attached, err := tagManager.GetAttachedTags(ctx, vcVM.Reference())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(attached).To(HaveLen(1))
+		})
+	})
+
 	Context("affinity Tag resources", func() {
 		var (
 			tagCreates int

@@ -202,6 +202,11 @@ func vmConfigSpecTests() {
 			Expect(created.VmPlacementPolicies).To(HaveLen(1))
 			var current mo.VirtualMachine
 			Expect(vcVM.Properties(ctx, vcVM.Reference(), []string{"config"}, &current)).To(Succeed())
+			version, hasVersion := object.OptionValueList(current.Config.ExtraConfig).GetString(virtualmachine.ExtraConfigAffinityTagsVersionKey)
+			Expect(hasVersion).To(Equal(mutable))
+			if mutable {
+				Expect(version).To(Equal(virtualmachine.AffinityTagsVersion2))
+			}
 			record, ok := object.OptionValueList(current.Config.ExtraConfig).GetString(virtualmachine.ExtraConfigPlacementPoliciesKey)
 			if mutable {
 				Expect(virtualmachine.GetVMTagsFromExtraConfig(current.Config)).To(ConsistOf(expected))
@@ -213,6 +218,29 @@ func vmConfigSpecTests() {
 			}
 		}, Entry("AF", false, true), Entry("grouped AAF", true, true),
 			Entry("legacy AF", false, false), Entry("legacy AAF", true, false))
+
+		DescribeTable("stamps the affinity tags version on create regardless of affinity", func(mutable bool) {
+			pkgcfg.SetContext(ctx, func(c *pkgcfg.Config) {
+				c.Features.TaggingAPI = false
+				c.Features.VMAffinityDuringExecution = true
+				c.Features.VMHardAffinityDuringExecution = mutable
+			})
+			vm.Spec.Affinity = nil
+
+			var err error
+			vcVM, err = createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+			Expect(err).NotTo(HaveOccurred())
+
+			var current mo.VirtualMachine
+			Expect(vcVM.Properties(ctx, vcVM.Reference(), []string{"config"}, &current)).To(Succeed())
+			version, ok := object.OptionValueList(current.Config.ExtraConfig).GetString(virtualmachine.ExtraConfigAffinityTagsVersionKey)
+			Expect(ok).To(Equal(mutable))
+			if mutable {
+				Expect(version).To(Equal(virtualmachine.AffinityTagsVersion2))
+			}
+		},
+			Entry("new tag scheme enabled", true),
+			Entry("new tag scheme disabled", false))
 	})
 
 	Context("FSS_WCP_MOBILITY_VM_IMPORT_NEW_NET", func() {

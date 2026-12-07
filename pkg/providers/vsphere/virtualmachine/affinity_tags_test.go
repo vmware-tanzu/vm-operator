@@ -13,6 +13,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/vmware/govmomi/object"
+	"github.com/vmware/govmomi/vapi/tags"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	corev1 "k8s.io/api/core/v1"
@@ -25,10 +26,13 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
+	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine"
 	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
+	pkgclient "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/client"
+	"github.com/vmware-tanzu/vm-operator/pkg/vmconfig/policy"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
 
@@ -478,7 +482,12 @@ var _ = Describe("Local mutable affinity", Label(testlabels.Controller), func() 
 		vmCtx.VM.Labels = map[string]string{"app": "other"}
 		Expect(create().TagSpecs).To(BeEmpty())
 		vmCtx.VM.Spec.Affinity = nil
-		Expect(create()).To(Equal(vimtypes.VirtualMachineConfigSpec{}))
+		Expect(create()).To(Equal(vimtypes.VirtualMachineConfigSpec{
+			ExtraConfig: []vimtypes.BaseOptionValue{&vimtypes.OptionValue{
+				Key:   virtualmachine.ExtraConfigAffinityTagsVersionKey,
+				Value: virtualmachine.AffinityTagsVersion2,
+			}},
+		}))
 	})
 	It("changes policy independently from unchanged tags and retries from persisted state", func() {
 		// A grouped policy remains desired while a nonparticipating label changes.
@@ -540,7 +549,16 @@ var _ = Describe("Local mutable affinity", Label(testlabels.Controller), func() 
 			spec := vimtypes.VirtualMachineConfigSpec{VmPlacementPolicies: []vimtypes.BaseVmPlacementPolicy{classPolicy}}
 			Expect(virtualmachine.AddAffinityPoliciesToConfigSpec(vmCtx.Context, vmCtx.VM, &spec, isPlacement, nil)).To(Succeed())
 			Expect(spec.VmPlacementPolicies).To(Equal([]vimtypes.BaseVmPlacementPolicy{classPolicy}))
-			Expect(spec.ExtraConfig).To(BeEmpty(), "class policies must not acquire a managed affinity receipt")
+			// The affinity tags version key is the only ExtraConfig key that
+			// may be present.
+			var keys []string
+			for _, o := range spec.ExtraConfig {
+				keys = append(keys, o.GetOptionValue().Key)
+			}
+			Expect(keys).To(SatisfyAny(
+				BeEmpty(),
+				ConsistOf(virtualmachine.ExtraConfigAffinityTagsVersionKey)),
+				"class policies must not acquire a managed affinity receipt")
 		}
 	}, Entry("mutable without affinity", true, true), Entry("legacy ineligible affinity", false, false))
 	DescribeTable("preserves outgoing class policies during affinity updates", func(operation string) {
@@ -1701,4 +1719,184 @@ func toIfaces(in []string) []any {
 		out[i] = in[i]
 	}
 	return out
+}
+
+func upgradeCtx(hardAffinity bool) context.Context {
+	ctx := pkgcfg.NewContextWithDefaultConfig()
+	pkgcfg.SetContext(ctx, func(c *pkgcfg.Config) {
+		c.Features.VMHardAffinityDuringExecution = hardAffinity
+	})
+	return ctx
+}
+
+func affinityUpgradeTests() {
+	var (
+		ctx    *builder.TestContextForVCSim
+		mgr    *tags.Manager
+		vm     *vmopv1.VirtualMachine
+		config *vimtypes.VirtualMachineConfigInfo
+		spec   *vimtypes.VirtualMachineConfigSpec
+
+		nsCategory, otherCategory string
+		attached                  []string
+		legacyID, policyID        string
+	)
+
+	createTag := func(name, category string) string {
+		id, err := mgr.CreateTag(ctx, &tags.Tag{Name: name, CategoryID: category})
+		ExpectWithOffset(1, err).ToNot(HaveOccurred())
+		return id
+	}
+
+	removed := func() []string {
+		var names []string
+		for _, t := range spec.TagSpecs {
+			Expect(t.Operation).To(Equal(vimtypes.ArrayUpdateOperationRemove))
+			names = append(names, t.Id.NameId.Tag)
+			Expect(t.Id.NameId.Category).To(Equal(vm.Namespace))
+		}
+		return names
+	}
+
+	hasMarker := func() bool {
+		for _, o := range spec.ExtraConfig {
+			ov := o.GetOptionValue()
+			if ov.Key == virtualmachine.ExtraConfigAffinityTagsVersionKey {
+				return ov.Value == virtualmachine.AffinityTagsVersion2
+			}
+		}
+		return false
+	}
+
+	hardAffinity := true
+	reconcile := func() error {
+		return virtualmachine.ReconcileLegacyAffinityTagsDuringVMUpdate(
+			upgradeCtx(hardAffinity), mgr, vm, config, spec, attached)
+	}
+
+	BeforeEach(func() {
+		ctx = suite.NewTestContextForVCSim(builder.VCSimTestConfig{})
+		vcClient, err := pkgclient.NewClient(ctx, ctx.VCClientConfig)
+		Expect(err).ToNot(HaveOccurred())
+		mgr = tags.NewManager(vcClient.RestClient())
+
+		hardAffinity = true
+		vm = builder.DummyBasicVirtualMachine("vm", "ns-upgrade")
+		vm.Annotations = map[string]string{
+			pkgconst.CreatedAtSchemaVersionAnnotationKey: "v1alpha5",
+		}
+		config = &vimtypes.VirtualMachineConfigInfo{}
+		spec = &vimtypes.VirtualMachineConfigSpec{}
+
+		create := func(name string) string {
+			id, err := mgr.CreateCategory(ctx, &tags.Category{
+				Name: name, Cardinality: "MULTIPLE",
+				AssociableTypes: []string{"VirtualMachine"},
+			})
+			Expect(err).ToNot(HaveOccurred())
+			return id
+		}
+		nsCategory = create(vm.Namespace)
+		otherCategory = create("other")
+
+		legacyID = createTag("app:nginx", nsCategory)
+		policyID = createTag("policy-tag", nsCategory)
+		attached = []string{
+			legacyID,
+			policyID,
+			createTag("vmoperator:app:nginx", nsCategory),
+			createTag("app:nginx", otherCategory),
+		}
+		config.ExtraConfig = []vimtypes.BaseOptionValue{
+			&vimtypes.OptionValue{
+				Key: policy.ExtraConfigPolicyTagsKey, Value: policyID,
+			},
+		}
+	})
+
+	AfterEach(func() {
+		ctx.AfterEach()
+	})
+
+	It("removes only unprefixed namespace tags that are not policy tags and marks the VM", func() {
+		Expect(reconcile()).To(Succeed())
+		Expect(removed()).To(ConsistOf("app:nginx"))
+		Expect(hasMarker()).To(BeTrue())
+	})
+
+	DescribeTable("is a no-op when the VM was not created at v1alpha5",
+		func(annotations map[string]string) {
+			vm.Annotations = annotations
+			Expect(reconcile()).To(Succeed())
+			Expect(spec).To(Equal(&vimtypes.VirtualMachineConfigSpec{}))
+		},
+		Entry("empty created-at schema version", map[string]string{
+			pkgconst.CreatedAtSchemaVersionAnnotationKey: "",
+		}),
+		Entry("created at v1alpha6", map[string]string{
+			pkgconst.CreatedAtSchemaVersionAnnotationKey: "v1alpha6",
+		}),
+	)
+
+	It("is a no-op when the VM has the upgraded marker", func() {
+		config.ExtraConfig = append(config.ExtraConfig, &vimtypes.OptionValue{
+			Key: virtualmachine.ExtraConfigAffinityTagsVersionKey, Value: virtualmachine.AffinityTagsVersion2,
+		})
+		Expect(reconcile()).To(Succeed())
+		Expect(spec).To(Equal(&vimtypes.VirtualMachineConfigSpec{}))
+	})
+
+	It("is a no-op when the capability is disabled", func() {
+		hardAffinity = false
+		Expect(reconcile()).To(Succeed())
+		Expect(spec).To(Equal(&vimtypes.VirtualMachineConfigSpec{}))
+	})
+
+	It("only marks the VM when it has the tag receipt, even if empty", func() {
+		config.ExtraConfig = append(config.ExtraConfig, &vimtypes.OptionValue{
+			Key: virtualmachine.ExtraConfigVMTagsKey, Value: "",
+		})
+		Expect(reconcile()).To(Succeed())
+		Expect(spec.TagSpecs).To(BeEmpty())
+		Expect(hasMarker()).To(BeTrue())
+	})
+
+	It("only marks the VM when it has no attached tags", func() {
+		attached = nil
+		Expect(reconcile()).To(Succeed())
+		Expect(spec.TagSpecs).To(BeEmpty())
+		Expect(hasMarker()).To(BeTrue())
+	})
+
+	It("only marks the VM when the namespace category does not exist", func() {
+		vm.Namespace = "no-such-category"
+		Expect(reconcile()).To(Succeed())
+		Expect(spec.TagSpecs).To(BeEmpty())
+		Expect(hasMarker()).To(BeTrue())
+	})
+
+	It("does not duplicate an existing removal", func() {
+		spec.TagSpecs = []vimtypes.TagSpec{{
+			ArrayUpdateSpec: vimtypes.ArrayUpdateSpec{
+				Operation: vimtypes.ArrayUpdateOperationRemove,
+			},
+			Id: vimtypes.TagId{NameId: &vimtypes.TagIdNameId{
+				Tag: "app:nginx", Category: vm.Namespace,
+			}},
+		}}
+		Expect(reconcile()).To(Succeed())
+		Expect(spec.TagSpecs).To(HaveLen(1))
+	})
+
+	It("is a no-op without a config", func() {
+		config = nil
+		Expect(reconcile()).To(Succeed())
+		Expect(spec).To(Equal(&vimtypes.VirtualMachineConfigSpec{}))
+	})
+
+	It("is a no-op without a manager", func() {
+		Expect(virtualmachine.ReconcileLegacyAffinityTagsDuringVMUpdate(
+			upgradeCtx(hardAffinity), nil, vm, config, spec, attached)).To(Succeed())
+		Expect(spec).To(Equal(&vimtypes.VirtualMachineConfigSpec{}))
+	})
 }

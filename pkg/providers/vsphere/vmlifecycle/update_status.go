@@ -576,12 +576,21 @@ func reconcileStatusNodeName(
 
 	var errs []error
 
-	nodeName, err := getRuntimeHostHostname(
-		vmCtx, vcVM, vmCtx.MoVM.Summary.Runtime.Host)
+	host := vmCtx.MoVM.Summary.Runtime.Host
+
+	nodeName, err := getRuntimeHostHostname(vmCtx, vcVM, host)
 	if err != nil {
 		errs = append(errs, err)
 	} else {
 		vmCtx.VM.Status.NodeName = nodeName
+	}
+
+	// The host's managed object ID is what the volume controllers map back to
+	// the Supervisor Node a host-local PVC must be provisioned on.
+	if host != nil {
+		vmCtx.VM.Status.HostID = host.Value
+	} else {
+		vmCtx.VM.Status.HostID = ""
 	}
 
 	return errs

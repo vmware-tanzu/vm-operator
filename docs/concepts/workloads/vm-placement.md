@@ -190,7 +190,9 @@ already provisioned, its datastore is what determines the host, and only one
 host can reach a host-local datastore. For a volume that is not provisioned yet,
 DRS chooses a host whose storage satisfies the `StorageClass`'s policy, and once
 the VM has been created there, VM Operator stamps that host onto the PVC's
-`volume.kubernetes.io/selected-node` so CSI provisions the volume on it.
+`volume.kubernetes.io/selected-node` so CSI provisions the volume on it. The
+host is taken from the VM's `status.hostID`, the managed object ID of the ESXi
+host the VM runs on, and mapped to the Supervisor node for that host.
 
 Placement goes through the `PlaceVmsXCluster` API with a host recommendation required, for a VM placed on its own and for the members of a `VirtualMachineGroup` alike. Each provisioned volume is sent by its real datastore path, which DRS keeps in place, recommending only hosts that can reach it. This requires vCenter 9.2 or later, the release that introduces host-local storage support. VMs linked by a VM-VM affinity policy are placed together, so affine group members whose host-local volumes are on different hosts cannot be placed; likewise for anti-affine members whose volumes are on the same host-local datastore.
 

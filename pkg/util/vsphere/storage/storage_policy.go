@@ -150,7 +150,7 @@ func GetStoragePolicyStatus(
 	// Determine if the policy requires host-local storage. This is a distinct
 	// capability from the disk format and provisioning mode read above, so it
 	// is evaluated separately rather than folded into parseConstraints.
-	status.HostLocal = IsHostLocalStorageCapabilityPolicy(c)
+	status.HostLocal = new(IsHostLocalStorageCapabilityPolicy(c))
 
 	// Determine if the policy supports encryption.
 	if err := supportsEncryption(

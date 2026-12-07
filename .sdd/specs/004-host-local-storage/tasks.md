@@ -28,9 +28,9 @@ DRS derives the host itself. Each `Bound` PVC's real datastore path is put in th
 - [x] T008 [US1] Add `addPVCPlacementDisks` in `pkg/providers/vsphere/virtualmachine/configspec.go` — one placement-only disk per PVC carrying that PVC's storage policy, called from `CreateConfigSpecForPlacement` and closing that function's pre-existing `TODO: PVC volumes`. PVCs whose data source is the VM itself are skipped, since `vmCreateGenConfigSpecImagePVCDataSourceRefs` already put those disks in the ConfigSpec with their policy and size; counting them again would double-count the same storage. The shared predicate `kubeutil.HasVirtualMachineDataSourceRef` states that rule once, replacing the inline check in `GetPVCZoneConstraints`
 - [x] T009 [US1] Add `pvcDiskPaths` in `pkg/providers/vsphere/vmprovider_vm_pvc_placement.go` to resolve each `Bound` PVC's real datastore path — the PV's `volumeHandle` is the FCD ID, and `CnsQueryVolume` returns the backing disk path — and set it as the `FileName` of that PVC's placement disk. Applied to **every** bound PVC, host-local or shared: a shared volume's path constrains nothing, so there is no reason to branch
 - [x] T010 [US1] Resolve the disk paths in `vmCreateDoPlacement` (`pkg/providers/vsphere/vmprovider_vm.go`) and pass them into `CreateConfigSpecForPlacement`. This is done for every PVC regardless of the capability, per PR review; only the host-local check (`hostLocalPlacementNeeded`) is behind the capability, checked at the call site per the project pattern
-- [x] T011 [US1] Route host-local placement through `PlaceVm` in `pkg/providers/vsphere/placement/zone_placement.go`. `PlaceVmsXCluster` was measured to return the same host regardless of the ConfigSpec's disks, so it cannot honor this constraint. **Superseded by T045** once `CRM-4964` was fixed
+- [x] T011 [US1] Route host-local placement through `PlaceVm` in `pkg/providers/vsphere/placement/zone_placement.go`. `PlaceVmsXCluster` was measured to return the same host regardless of the ConfigSpec's disks, so it could not honor this constraint before vCenter 9.2. **Superseded by T045**
 - [x] T012 [P] [US1] Add placement tests asserting host-local placement uses `PlaceVm` and returns a host, in `pkg/providers/vsphere/placement/zone_placement_test.go`. **Superseded by T050**
-- [x] T013 [P] [US1] Add tests for the placement-disk construction — file operation, policy, disk path, device keys, and the self-referential-PVC exclusion — in `pkg/providers/vsphere/virtualmachine/configspec_test.go`, plus vcsim coverage in `pkg/providers/vsphere/vmprovider_vm_hostlocal_storage_test.go`
+- [x] T013 [P] [US1] Add tests for the placement-disk construction — file operation, policy, disk path, and the self-referential-PVC exclusion — in `pkg/providers/vsphere/virtualmachine/configspec_test.go`, plus vcsim coverage in `pkg/providers/vsphere/vmprovider_vm_hostlocal_storage_test.go`
 
 ## Phase 4 — User Story 2: a pending `WaitForFirstConsumer` host-local volume is provisioned on the host the VM lands on
 
@@ -38,12 +38,12 @@ With no volume yet, there is no disk path and nothing to constrain. DRS picks th
 
 - [x] T014 [US2] Add `hostLocalPlacementNeeded` — requests a host recommendation when the VM has an unprovisioned host-local PVC. It only needs to know *that* a host is required, not which one
 - [x] T015 [US2] Add `NeedHostLocalPlacement` to `placement.Constraints` and `HostLocalPlacement` to `Result`, and honor them in `doesVMNeedPlacement`
-- [x] T016 [US2] Add the `reconcileHostLocalStorage` update step: map the host the VM actually runs on back to its Supervisor node via `getNodeNameForESXHostMoID`, and stamp `selected-node` plus `selected-node-is-zone=false` on the VM's unprovisioned host-local PVCs. It runs every reconcile, which makes it self-correcting. The reverse lookup reads the same Node annotation as the placement side, so it is guaranteed to agree with `kubernetes.io/hostname`
-- [x] T017 [US2] Wait for a bind rather than racing it: a PVC already stamped with a `selected-node` but not yet `Bound` returns `pkgerr.RequeueError`, so DRS is not asked to choose a host that could differ from the one CSI is provisioning on
-- [x] T018 [US2] Skip the zone stamp for host-local PVCs in `handlePVCWithWFFC` in `controllers/virtualmachine/volume/volume_controller.go`. Without this, a `Pending` host-local PVC is stamped with a zone, and CSI can act on that before the provider stamps the host — putting the volume on the wrong host
+- [x] T016 [US2] Publish the host the VM actually runs on to its unprovisioned host-local PVCs: map it back to its Supervisor node through the Node's `vmware-system-esxi-node-moid` annotation, and stamp `selected-node` plus `selected-node-is-zone=false`. **Moved to the volume reconcilers by T062**
+- [x] T017 [US2] Wait for a bind rather than racing it: a PVC already stamped with a `selected-node` but not yet `Bound` makes placement wait (T063), so DRS is not asked to choose a host that could differ from the one CSI is provisioning on
+- [x] T018 [US2] Skip the zone stamp for host-local PVCs in `handlePVCWithWFFC` in `controllers/virtualmachine/volume/volume_controller.go`. Without this, a `Pending` host-local PVC is stamped with a zone, and CSI can act on that before the host is stamped — putting the volume on the wrong host. **The host stamp itself moved here in T062**
 - [x] T019 [US2] Apply the same guard in `controllers/virtualmachine/volumebatch/volumebatch_controller.go`, so there is exactly one writer of a host-local PVC's selected node
 - [x] T020 [P] [US2] Add unit tests for both reconcilers' guard (host-local / not host-local / feature off)
-- [x] T021 [P] [US2] Add a per-test `NumClusterHosts` override to `builder.VCSimTestConfig`. Needed because govmomi's simulator indexes `hosts[rand.Intn(len(c.Host))]` in `PlaceVm`. File the simulator bug upstream and drop the override on the next govmomi bump
+- [x] T021 [P] [US2] Add a per-test `NumClusterHosts` override to `builder.VCSimTestConfig`. Needed because govmomi's simulator indexes `hosts[rand.Intn(len(c.Host))]` in `PlaceVm`. **Removed by T058**
 - [ ] T022 [P] [US2] Add a vcsim test covering the create flow end to end — pending WFFC PVC → DRS-chosen host → PVC stamped. The mechanism is covered at the unit level (T015, T016) and verified on a real cluster (T024), but no automated test exercises the two together
 
 ## Phase 5 — RBAC
@@ -69,12 +69,11 @@ With no volume yet, there is no disk path and nothing to constrain. DRS picks th
 
 Addresses the second round of code-owner review on the ConfigSpec-driven design.
 
-- [x] T031 Panic on invalid arguments in `IsHostLocalStorageProfile` rather than
-      returning `false` for an empty profile ID. Every caller already resolves a
-      non-empty ID, so the branch was unreachable — and `false` is the one
-      answer that must never be guessed, since misreporting a host-local policy
-      as ordinary storage is the misplacement the function exists to prevent.
-      Matches `GetStoragePolicyStatus` in the same package family
+- [x] T031 Do not return `false` for an empty profile ID in
+      `IsHostLocalStorageProfile`: `false` is the one answer that must never be
+      guessed, since misreporting a host-local policy as ordinary storage is the
+      misplacement the function exists to prevent. **Revised by T065**: an empty
+      ID is returned as an error rather than a panic
 - [x] T032 Correct the error strings: lead with `failed to`, and quote the
       profile ID with `%q`
 - [x] T033 Correct the `HasVirtualMachineDataSourceRef` doc comment, which
@@ -86,11 +85,8 @@ Addresses the second round of code-owner review on the ConfigSpec-driven design.
       `storageLocalityValueIsHostLocal` by recursing on the discrete-set
       pointer. Added the unit tests the package was missing entirely
 - [x] T035 Derive the placement disks' starting device key from the lowest key
-      already in the ConfigSpec instead of a fixed `-1000`, mirroring
-      `EnsureDisksHaveControllers`. No fixed range is safe: the ConfigSpec
-      carries devices from the VM class, whose keys come from outside this
-      repository, and `CreateConfigSpecForPlacement` itself already assigns PCI
-      keys from `-28200` downward
+      already in the ConfigSpec instead of a fixed `-1000`. **Superseded by
+      T066**: disks need no device key at all
 - [x] T036 Move `addPVCPlacementDisks` into `CreateConfigSpecForPlacement`,
       which already ends with the `EnsureDisksHaveControllers` call it needed,
       and resolve that function's `TODO: PVC volumes`. Adding the disks before
@@ -109,7 +105,7 @@ Addresses the second round of code-owner review on the ConfigSpec-driven design.
       guarantee and is unsupported
 - [x] T039 Verify the group-placement limitation against real DRS with the
       actual multi-VM batch call `GroupPlacement` sends, rather than
-      extrapolating from the single-VM measurement in T065. A real
+      extrapolating from the single-VM measurement. A real
       `PlaceVmsXCluster` call with three `VmPlacementSpecs` (matching
       `getGroupPlacementRecommendations`'s shape, including
       `HostRecommRequired: true`) and three VMs each carrying a distinct
@@ -118,26 +114,6 @@ Addresses the second round of code-owner review on the ConfigSpec-driven design.
       any of their real volumes. Deterministic across three trials. Confirms
       the limitation as measured fact rather than inference from the
       single-VM case
-- [x] T040 File the DRS RFE for `PlaceVmsXCluster` honoring ConfigSpec disk
-      backings (or accepting a per-VM host constraint). Filed as `CRM-4964`
-      against the DRS team's own tracker — not this repo's `vmop` project, so
-      referenced by its real ID rather than the usual prefix substitution.
-      Substituted for the `vmop-NNNN` placeholders in `zone_placement.go`,
-      `vmprovider_vmgroup.go`, `architecture.md` §11.2, and `spec.md`. The
-      group-placement limitation is an observed property
-      of that API, not a statement from the DRS team
-- [x] T042 Strengthen the DRS ticket's evidence before filing: run `PlaceVm`
-      against the identical `ConfigSpec`s used for the `PlaceVmsXCluster`
-      batch call, as a control. Every volume got its correct host, datastore,
-      and disk path back — proving the defect is specific to
-      `PlaceVmsXCluster`, not an ambiguity in what a disk backing means to
-      either API. Also re-ran the batch test against three fresh, real PVCs
-      created directly in the namespace under review rather than only
-      independently-created FCDs, including one volume whose real host
-      happened to be the same host `PlaceVmsXCluster` always substitutes —
-      its disk backing was *still* rewritten to a different datastore,
-      showing the substitution is unconditional rather than coincidentally
-      correct for that one volume
 - [x] T041 Correct T038's "is not supported" wording after it read as a
       blanket rejection rather than the narrow migration race it actually
       describes. Two real VMs on the deployed build (`vm-9n8y`,
@@ -163,36 +139,46 @@ Addresses the second round of code-owner review on the ConfigSpec-driven design.
       host-local step to the body of `updateVirtualMachine` left the godoc
       above it listing 12 steps with everything after step 1 off by one;
       `.sdd/memory/operator-best-practices.md` was separately already stale
-      at 11, omitting both this step and `Reconcile location`, and
-      `AGENTS.md` hardcoded the count. All three now agree on 13. Also
+      at 11, omitting `Reconcile location`, and `AGENTS.md` hardcoded the
+      count. With the host-local step moved out (T062), all three agree on 12. Also
       recorded in `architecture.md` §11.4 why `ControlledRebalancingPolicy`
       (`disable_drs_vmotion`) and the WCP `vm_host_affinity` capability were
       each evaluated and rejected as fixes for the migration race, so the
       next reader does not repeat the investigation
 
-## Phase 7 — Adopt the `CRM-4964` `PlaceVmsXCluster` fix
+## Phase 9 — Place host-local VMs and groups with `PlaceVmsXCluster`
 
-DRS fixed `PlaceVmsXCluster` to treat a disk whose backing names a full `[ds] path` as an existing disk: it stays on that datastore, and only hosts that can reach it are recommended (tera `2511688511ad` for `createAndPowerOn`, `f638c10f4d6f` for `reconfigure` and `relocate`). The fix ships in vCenter 9.2 alongside `HostLocalStorageSupport`, so `supports_host_local_storage` remains the only gate. Review comments on the DRS one-pager (WIKI page 3064688364) set two further constraints: `PlaceVm` may serve single-VM host-local placement only for an interim that does not cross a release, and there must be no `PlaceVm` fallback for groups.
+In vCenter 9.2 and later, `PlaceVmsXCluster` treats a disk whose backing names a full `[ds] path` as an existing disk: it stays on that datastore, and only hosts that can reach it are recommended. vCenter 9.2 also introduces `HostLocalStorageSupport`, so `supports_host_local_storage` remains the only gate. There is no `PlaceVm` fallback for groups.
 
 - [x] T045 [US1] Route single-VM host-local placement through `PlaceVmsXCluster` with `HostRecommRequired=true` in `pkg/providers/vsphere/placement/zone_placement.go`. `PlaceVm` is kept only for instance storage, whose magic disk ID `PlaceVmsXCluster` does not support
 - [x] T046 [US1] Resolve each group member's bound volume paths with `pvcDiskPaths` in `vmGroupGetVMPlacementConfigSpec` (`pkg/providers/vsphere/vmprovider_vmgroup.go`) and apply the same "selected node but not Bound" wait via `hostLocalPlacementNeeded` when the capability is on. Disk paths are resolved regardless of the capability (T059)
 - [x] T047 [US1] Set `Result.HostLocalPlacement` in `vmCreateDoPlacementByGroup` (`pkg/providers/vsphere/vmprovider_vm.go`), so a group-placed host-local VM whose member placement has no host fails rather than being created anywhere
-- [x] T048 [US1] Keep the VM's home on a datastore that complies with the VM's own policy. Reading the tera `main` code (`FillConfigSpecWithSdrsResult`, `GetPrimaryDatastoreName`, `AddPlacementRecommendations`) shows DRS sets `vmPathName` from the first disk it places itself, in `deviceChange` order; pinned disks come last and `vmProfile` is not used, contrary to the DRS reply on the one-pager. `CreateConfigSpecForPlacement` now adds its VM-policy placement-only disk whenever the VM has no disks of its own, ahead of the PVC disks, instead of letting PVC disks suppress it
+- [x] T048 [US1] Keep the VM's home on a datastore that complies with the VM's own policy. DRS sets `vmPathName` from the first disk it places itself, in `deviceChange` order; pinned disks come last and `vmProfile` is not used. `CreateConfigSpecForPlacement` now adds its VM-policy placement-only disk whenever the VM has no disks of its own, ahead of the PVC disks, instead of letting PVC disks suppress it
 - [x] T049 [P] [US1] Unit tests for T048 in `pkg/providers/vsphere/virtualmachine/configspec_test.go`: the VM-policy disk leads when the VM has no disks of its own, image disks lead otherwise, and `VmProfile` is not set
 - [x] T050 [P] [US1] Placement tests in `pkg/providers/vsphere/placement/zone_placement_test.go`: host-local uses `PlaceVmsXCluster` with `HostRecommRequired=true`, an existing disk's path reaches DRS with no file operation, and instance storage still uses `PlaceVm`
 - [x] T051 [P] [US1] vcsim tests in `pkg/providers/vsphere/vmprovider_vm_hostlocal_storage_test.go` for group placement (host recommended, selected-node wait) and for creating a member from its group's placement (created on the recommended host, missing host fails, selected-node wait)
 - [x] T052 [P] Lock in that existing-disk faults keep their VM, disk, and host details in `PlaceVMsXClusterErrors.ErrorForVM` (`pkg/providers/vsphere/placement/cluster_placement_test.go`)
-- [x] T053 E2E: add the `VM-HOSTLOCAL-STORAGE` spec (`test/e2e/vmservice/vmservice/virtualmachine/vm_hostlocal_storage.go`), skipped unless `supports_host_local_storage` is active and `HOST_LOCAL_STORAGE_CLASS` / `HOST_LOCAL_IMMEDIATE_STORAGE_CLASS` are set. Labeled `experimental` until validated on hardware; now labeled `extended-functional` (T054)
-- [x] T054 Validate T053 on a Supervisor and drop the `experimental` label. All three scenarios passed on a Supervisor whose vCenter has the `CRM-5309` fix, which is the one that matters here: VM Operator only uses `createAndPowerOn`, and the `CRM-5310` fix covers reconfigure and relocate. The specs are now labeled `extended-functional`
+- [x] T053 E2E: add the `VM-HOSTLOCAL-STORAGE` spec (`test/e2e/vmservice/vmservice/virtualmachine/vm_hostlocal_storage.go`), skipped unless `supports_host_local_storage` is active and `HOST_LOCAL_STORAGE_CLASS` / `HOST_LOCAL_IMMEDIATE_STORAGE_CLASS` are set. Labeled `experimental`
+- [x] T054 Validate T053 on a Supervisor running vCenter 9.2. All three scenarios passed. Per review, the specs stay labeled `experimental` to start with
 - [ ] T055 Add an E2E case for an ISO VM (no image disks) with a shared storage class and a bound host-local PVC, asserting its home lands on a shared datastore (T048). Covered at the unit level only for now
-- [ ] T056 Follow up with DRS on the one-pager thread: their reply says the VM's home is checked against `vmProfile`, but the merged code uses the first placed disk. T048 stays until DRS places the home by `vmProfile`. The arbitrary `files.vmPathName` when the VM's disks span several datastores (T060) was reported and fixed as `CRM-5357` (T061)
 - [x] T057 Sync `spec.md`, `architecture.md`, `plan.md`, and `docs/concepts/workloads/vm-placement.md` with T045–T048
-- [ ] T058 Remove the now-unused `NumClusterHosts` override from `builder.VCSimTestConfig` (T021); no test sets it since host-local placement stopped using `PlaceVm`
+- [x] T058 Remove the now-unused `NumClusterHosts` override from `builder.VCSimTestConfig` (T021); no test sets it since host-local placement stopped using `PlaceVm`
 - [x] T059 [US1] Build the placement ConfigSpec for a VM placed on its own and for a group member with one helper, `vmCreatePlacementConfigSpec` (`pkg/providers/vsphere/vmprovider_vm_pvc_placement.go`), so a group member's provisioned volumes are named by their disk paths regardless of the capability, as for a VM placed on its own. Previously the group path resolved them only with the capability on, contrary to PR review comment `3676269951` (placement disks are for _all_ PVCs in the VM spec). vcsim test in `pkg/providers/vsphere/vmprovider_vm_hostlocal_storage_test.go`
-- [x] T060 [US1] Take the VM's home from the datastore DRS recommended for the first disk it placed itself (`recommendedHomeDatastore` in `pkg/providers/vsphere/placement/cluster_placement.go`), falling back to `files.vmPathName` only when every disk is pinned. On a Supervisor (vCenter changeset `db77ff448c75`), VMs with a shared storage class and a host-local PVC got their home on the host-local datastore, although DRS placed their image disk on a shared one: `CaptureXdrsClusterPlacementResult` regroups the recommendation by `DatastoreMo*` before `FillConfigSpecWithSdrsResult` reads its first entry. Since every PVC is now in the placement ConfigSpec (T008, T059), this applies to any VM whose PVCs are on another datastore, not only host-local ones. vcsim tests in `pkg/providers/vsphere/placement/zone_placement_test.go`. Superseded by T061 once `CRM-5357` was fixed
-- [x] T061 [US1] `CRM-5357` (tera `7357d0ed3579`, vCenter 9.2) makes `CaptureXdrsClusterPlacementResult` keep the recommendation's order, so `files.vmPathName` names the datastore of the first disk DRS placed itself. Remove the T060 workaround (`recommendedHomeDatastore`) and its vcsim tests, and take the VM's home from `files.vmPathName` again. T048 stays, since DRS still puts the home on the first disk it places
+- [x] T060 [US1] Take the VM's home from the datastore DRS recommended for the first disk it placed itself (`recommendedHomeDatastore` in `pkg/providers/vsphere/placement/cluster_placement.go`), falling back to `files.vmPathName` only when every disk is pinned. On a Supervisor running a vCenter 9.2 pre-release build, VMs with a shared storage class and a host-local PVC got their home on the host-local datastore, although DRS placed their image disk on a shared one, since `files.vmPathName` could name any of the VM's datastores. Since every PVC is now in the placement ConfigSpec (T008, T059), this applies to any VM whose PVCs are on another datastore, not only host-local ones. vcsim tests in `pkg/providers/vsphere/placement/zone_placement_test.go`. Superseded by T061
+- [x] T061 [US1] In vCenter 9.2 `files.vmPathName` names the datastore of the first disk DRS placed itself. Remove the T060 workaround (`recommendedHomeDatastore`) and its vcsim tests, and take the VM's home from `files.vmPathName` again. T048 stays, since DRS still puts the home on the first disk it places
+
+## Phase 10 — Code review rework, third round
+
+- [x] T062 Move the host handoff out of `updateVirtualMachine`, where it ran ahead of steps such as schema upgrade. The provider records the managed object ID of the host the VM runs on in the new `VirtualMachineStatus.HostID` (`api/v1alpha6`), next to `NodeName`, which is the host's vCenter name rather than its Supervisor node name. `handlePVCWithWFFC` in both volume reconcilers maps it to the Supervisor node with `kubeutil.GetNodeNameForESXHostMoID` and stamps the node on an unbound host-local `WaitForFirstConsumer` PVC, so they are the only writer of a PVC's selected node. Until `status.hostID` is set they return a `NoRequeueError`, since an update to the VM reconciles it again
+- [x] T063 A host-local PVC that has a selected node but is not Bound makes VM placement return a `NoRequeueError` rather than a timed `RequeueError`, since the VirtualMachine controller watches PVCs. Group placement returns an ordinary error instead, since the VirtualMachineGroup controller does not watch PVCs
+- [x] T064 `StoragePolicyStatus.HostLocal` becomes a `*bool` that is unset until the policy has been reconciled, and `StoragePolicyStatus.ObservedGeneration` is added. `IsHostLocalStorageProfile` returns an error while `HostLocal` is unset
+- [x] T065 `IsHostLocalStorageProfile` no longer panics on nil arguments, and returns an error for an empty profile ID
+- [x] T066 The PVC placement disks no longer carry a device key. Only controllers need one, so that their child devices can name them
+- [x] T067 `VirtualMachineImageCache.AddLocation` returns whether it added the location, and `EnsureImageCacheLocation` uses that instead of comparing the specs
+- [x] T068 The vcsim test context creates a Supervisor Node for each ESXi host and exposes `NodeNameForHost`, and the host-local provider tests use the shared VM test setup and the StoragePolicy the test context already creates
+- [x] T069 The `VM-HOSTLOCAL-STORAGE` E2E specs are labeled `experimental` again
 
 ## Known limitations
 
-- [x] T029 **Resolved by T046 and T047 after `CRM-4964`.** Originally: host-local placement is not honored for VMs placed via a `VirtualMachineGroup`. `vmCreateDoPlacementByGroup` computes a batch, multi-VM, cross-cluster recommendation that has no notion of a per-VM host constraint — confirmed against real DRS in T039, not just inferred. The per-PVC placement disks from T008 *do* apply to group placement, so storage policies are still accounted for; only the host constraint is missing. Documented as unsupported in `spec.md`, with an RFE tracked in T040
+- [x] T029 **Resolved by T046 and T047 on vCenter 9.2.** Originally: host-local placement is not honored for VMs placed via a `VirtualMachineGroup`. `vmCreateDoPlacementByGroup` computes a batch, multi-VM, cross-cluster recommendation that has no notion of a per-VM host constraint — confirmed against real DRS in T039, not just inferred. The per-PVC placement disks from T008 *do* apply to group placement, so storage policies are still accounted for; only the host constraint is missing. Documented as unsupported in `spec.md` at the time
 - [ ] T030 A host recommendation is requested only when a feature needs one — instance storage or host-local — rather than always. Making it unconditional is not self-contained: `processPlacementResult` copies any recommended host into `createArgs.HostMoID`, and a non-empty `HostMoID` *pins the create*, so an unconditional request would pin every VM in the system to a specific host. It needs "a host was recommended" separated from "the VM must be created there", as its own change with its own testing. A `TODO` at the call site in `zone_placement.go` records this

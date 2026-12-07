@@ -253,7 +253,7 @@ Rule: a converted class lets a VM do exactly what it could do before. A value th
 | `hardware.{cpus,memory}` | `cpu`, `memory` |
 | `configSpec.version: vmx-N` | `hardware.version: {default: N}`; no version: `hardware.version: {}` |
 | `configSpec` CPU and memory allocation shares | `resources.shares.{cpu,memory}`: `Normal` for a resource that `policies.resources` sets, as today; otherwise the `configSpec` shares (T027) |
-| `configSpec.cpuAllocation` and `memoryAllocation` reservation and limit | `resources.requests` and `resources.limits` (CPU in MHz, memory in bytes), cleared from `configSpec`, with today's precedence: `policies.resources` wins over `configSpec` for a resource it sets (T023, T103f). [NEEDS CLARIFICATION: precedence details from the parity table (limit-only classes, zero limits, `expandableReservation`, `overheadLimit`).] |
+| `configSpec.cpuAllocation` and `memoryAllocation` reservation and limit | `resources.requests` and `resources.limits` (CPU in MHz, memory in bytes), cleared from `configSpec`, with today's precedence: `policies.resources` wins over `configSpec` for a resource it sets (T023, T103f). The precedence details (limit-only classes, zero limits, `expandableReservation`, `overheadLimit`) are decided in "Allocation move rules" below. |
 
 **Allocation move rules.** Conversion keeps today's wholesale, per-resource precedence (CPU and memory are independent):
 

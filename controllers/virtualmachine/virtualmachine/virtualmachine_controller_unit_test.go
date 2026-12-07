@@ -810,6 +810,36 @@ func unitTestsReconcile() {
 			})
 		})
 
+		When("the Delete stage was just released", func() {
+			var released bool
+
+			BeforeEach(func() {
+				released = true
+			})
+
+			JustBeforeEach(func() {
+				fakeVMProvider.DeleteVirtualMachineFn = func(ctx context.Context, vm *vmopv1.VirtualMachine) error {
+					if released {
+						return vsphere.ErrDelete
+					}
+					return nil
+				}
+			})
+
+			It("requeues, keeps the finalizers and emits no event, then emits one DeleteSuccess on the next pass", func() {
+				err := reconciler.ReconcileDelete(vmCtx)
+				var requeue pkgerr.RequeueError
+				Expect(errors.As(err, &requeue)).To(BeTrue())
+				Expect(vm.GetFinalizers()).To(ContainElement(finalizer))
+				Consistently(ctx.Events).ShouldNot(Receive())
+
+				released = false
+				Expect(reconciler.ReconcileDelete(vmCtx)).To(Succeed())
+				Expect(vm.GetFinalizers()).ToNot(ContainElement(finalizer))
+				expectEvents(ctx, "DeleteSuccess")
+			})
+		})
+
 		It("emits DeleteFailure for an unsupported connection state", func() {
 			fakeVMProvider.DeleteVirtualMachineFn = func(ctx context.Context, vm *vmopv1.VirtualMachine) error {
 				return fmt.Errorf("failed to delete vm: %w", pkgerr.NoRequeueError{
@@ -1227,6 +1257,55 @@ func unitTestsReconcile() {
 						deleteBlocked = false
 						Expect(reconciler.ReconcileDelete(vmCtx)).To(Succeed())
 						Expect(stageSpec().WorkflowPaused).To(BeTrue())
+						Expect(vm.Finalizers).To(ContainElement(finalizer))
+					})
+				})
+
+				It("persists the Delete condition and pauses ResourceDelete on the next pass after Delete is released", func() {
+					deleteReleased := true
+					fakeVMProvider.DeleteVirtualMachineFn = func(
+						_ context.Context, vm *vmopv1.VirtualMachine) error {
+
+						if deleteReleased {
+							// The provider's Delete gate sets this on release.
+							pkgcond.Set(vm, &metav1.Condition{
+								Type:   vmopv1.VirtualMachineConditionLifecycleHookReady,
+								Status: metav1.ConditionTrue,
+								Reason: vmopv1.VirtualMachineLifecycleHookReadyDeleteStageReason,
+							})
+							return vsphere.ErrDelete
+						}
+						return nil
+					}
+
+					By("Delete being released", func() {
+						err := reconciler.ReconcileDelete(vmCtx)
+						var requeue pkgerr.RequeueError
+						Expect(errors.As(err, &requeue)).To(BeTrue())
+
+						// ResourceDelete was not evaluated, so the Delete
+						// condition is intact.
+						Expect(stageSpec()).To(Equal(lifecyclev1.StageSpec{Name: stage}))
+						Expect(stateWrites.Load()).To(BeZero())
+						c := pkgcond.Get(
+							vm, vmopv1.VirtualMachineConditionLifecycleHookReady)
+						Expect(c).ToNot(BeNil())
+						Expect(c.Status).To(Equal(metav1.ConditionTrue))
+						Expect(c.Reason).To(Equal(
+							vmopv1.VirtualMachineLifecycleHookReadyDeleteStageReason))
+						Expect(vm.Finalizers).To(ContainElement(finalizer))
+					})
+
+					By("the next pass", func() {
+						deleteReleased = false
+						Expect(reconciler.ReconcileDelete(vmCtx)).To(Succeed())
+						Expect(stageSpec().WorkflowPaused).To(BeTrue())
+						c := pkgcond.Get(
+							vm, vmopv1.VirtualMachineConditionLifecycleHookReady)
+						Expect(c).ToNot(BeNil())
+						Expect(c.Status).To(Equal(metav1.ConditionFalse))
+						Expect(c.Reason).To(Equal(
+							vmopv1.VirtualMachineLifecycleHookReadyResourceDeleteStageReason))
 						Expect(vm.Finalizers).To(ContainElement(finalizer))
 					})
 				})

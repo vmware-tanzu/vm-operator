@@ -694,7 +694,15 @@ func (r *Reconciler) ReconcileDelete(ctx *pkgctx.VirtualMachineContext) (reterr 
 		// hooksBlocked is set while the Delete or ResourceDelete stage is held
 		// on hooks. A held delete is neither a success nor a failure, so no
 		// Delete event is emitted until the VM is actually gone or fails.
+		//
+		// deleteReleased is set when the Delete stage was just released and
+		// the vSphere VM destroyed. The pass then ends early, before the
+		// ResourceDelete stage, with a requeue, so the Delete stage condition
+		// is persisted. That requeue is not a failure and not yet the end of
+		// the delete, so no Delete event is emitted until the pass that
+		// finishes it.
 		hooksBlocked := false
+		deleteReleased := false
 
 		_, skip := ctx.VM.Annotations[pkgconst.SkipDeletePlatformResourceKey]
 		if skip {
@@ -716,14 +724,17 @@ func (r *Reconciler) ReconcileDelete(ctx *pkgctx.VirtualMachineContext) (reterr 
 			ctx.Logger.V(4).Info("Successfully sanitized vCenter VM before unregistering")
 		} else {
 			defer func() {
-				if !hooksBlocked {
+				if !hooksBlocked && !deleteReleased {
 					r.Recorder.EmitEvent(ctx.VM, "Delete", reterr, false)
 				}
 			}()
 
 			if err := r.VMProvider.DeleteVirtualMachine(ctx, ctx.VM); err != nil {
-				hooksBlocked = lifecycle.IsHooksBlocked(err)
-				return err
+				if !errors.Is(err, vsphere.ErrDelete) {
+					hooksBlocked = lifecycle.IsHooksBlocked(err)
+					return err
+				}
+				deleteReleased = true
 			}
 		}
 
@@ -736,6 +747,14 @@ func (r *Reconciler) ReconcileDelete(ctx *pkgctx.VirtualMachineContext) (reterr 
 		// cascade-delete risk exists either way.
 		if err := kubeutil.RemoveStaleVMOwnerRefFromPVCs(ctx, r.Client, ctx.VM); err != nil {
 			return fmt.Errorf("failed to remove stale pvc owner refs: %w", err)
+		}
+
+		// The Delete stage was just released. Stop before ResourceDelete so the
+		// deferred patch persists LifecycleHookReady=True/DeleteStage; the
+		// ResourceDelete stage would otherwise overwrite it in this same pass.
+		// The next pass finds no vSphere VM and evaluates ResourceDelete.
+		if deleteReleased {
+			return pkgerr.RequeueError{}
 		}
 
 		// Hold the VM finalizers until the ResourceDelete stage hooks resolve.

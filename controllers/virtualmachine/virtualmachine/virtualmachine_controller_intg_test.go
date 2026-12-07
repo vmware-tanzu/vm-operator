@@ -42,6 +42,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/lifecycle"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers"
 	providerfake "github.com/vmware-tanzu/vm-operator/pkg/providers/fake"
+	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/kube/cource"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ovfcache"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
@@ -613,10 +614,26 @@ func intgTestsReconcile() {
 					if vSphereDeleted.Load() {
 						return nil
 					}
-					if err := gate(pctx, vm, lifecycle.StageDelete); err != nil {
+					state, err := lifecycle.GetOrCreateLifecycleState(
+						pctx, ctx.Client, vm)
+					if err != nil {
 						return err
 					}
+					res, err := lifecycle.ReconcileStage(
+						pctx, ctx.Client, vm, state, lifecycle.StageDelete)
+					if err != nil {
+						return err
+					}
+					if !res.Proceed {
+						return lifecycle.ErrHooksBlocked
+					}
 					vSphereDeleted.Store(true)
+
+					// Like the vSphere provider, tell the controller when a
+					// released hold destroyed the vSphere VM.
+					if res.Released {
+						return vsphere.ErrDelete
+					}
 					return nil
 				}
 				intgFakeVMProvider.Unlock()

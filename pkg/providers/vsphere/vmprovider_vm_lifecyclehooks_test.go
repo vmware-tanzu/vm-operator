@@ -623,9 +623,14 @@ func vmDeleteHookTests() {
 		By("deleting the vSphere VM once the hooks are ready")
 		ready := metav1.ConditionTrue
 		h.setHooksReady(&ready)
-		Expect(vmProvider.DeleteVirtualMachine(ctx, vm)).To(Succeed())
+		err = vmProvider.DeleteVirtualMachine(ctx, vm)
+		Expect(errors.Is(err, vsphere.ErrDelete)).To(BeTrue())
 		Expect(ctx.GetVMFromMoID(uniqueID)).To(BeNil())
 		Expect(stagePaused()).To(BeFalse())
+		c = hookReadyCondition()
+		Expect(c).ToNot(BeNil())
+		Expect(c.Status).To(Equal(metav1.ConditionTrue))
+		Expect(c.Reason).To(Equal(vmopv1.VirtualMachineLifecycleHookReadyDeleteStageReason))
 	})
 
 	When("the vSphere VM does not exist", func() {

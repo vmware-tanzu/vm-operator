@@ -6,6 +6,7 @@ package v1alpha6
 
 import (
 	"fmt"
+	"slices"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -124,6 +125,7 @@ func ClassResourcePairDefaults(in VirtualMachineClassResourceSpec) (cpu, memory 
 // that API's writer changed their projected value. Projected is the preserved
 // class converted down and back up without its conversion annotation.
 func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
+	restoreClassDevices(&dst.Hardware, &preserved.Hardware, &projected.Hardware)
 	restoreUnchangedClassPolicy(&dst.CPU, preserved.CPU, projected.CPU)
 	restoreUnchangedClassPolicy(&dst.Memory, preserved.Memory, projected.Memory)
 	for _, group := range []struct {
@@ -180,20 +182,25 @@ func RestoreClassInstanceConversionData[S any](
 
 // PreserveClassConversionData preserves policies missing from an older API and
 // copies metadata before adding the conversion annotation. Only the resources
-// that restore reads are stored, which keeps the annotation small.
+// and device policies that restore reads are stored, which keeps the
+// annotation small.
 func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.ObjectMeta) error {
 	data := &VirtualMachineClass{}
 	data.Spec.CPU, data.Spec.Memory = in.Spec.CPU, in.Spec.Memory
 	data.Spec.Resources = in.Spec.Resources
+	data.Spec.Hardware.VGPUs = in.Spec.Hardware.VGPUs
+	data.Spec.Hardware.DynamicDirectPathIODevices = in.Spec.Hardware.DynamicDirectPathIODevices
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClass")
 }
 
-// PreserveClassInstanceConversionData preserves the resources of the immutable
-// class snapshot for an older API without modifying the source metadata.
+// PreserveClassInstanceConversionData preserves the resources and device
+// policies of the immutable class snapshot for an older API without modifying the source metadata.
 func PreserveClassInstanceConversionData(in *VirtualMachineClassInstance, outMeta *metav1.ObjectMeta) error {
 	data := &VirtualMachineClassInstance{}
 	data.Spec.CPU, data.Spec.Memory = in.Spec.CPU, in.Spec.Memory
 	data.Spec.Resources = in.Spec.Resources
+	data.Spec.Hardware.VGPUs = in.Spec.Hardware.VGPUs
+	data.Spec.Hardware.DynamicDirectPathIODevices = in.Spec.Hardware.DynamicDirectPathIODevices
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClassInstance")
 }
 
@@ -233,4 +240,183 @@ func restoreClassSpec[S any](
 	}
 	RestoreClassPolicies(out, preserved, &projected)
 	return nil
+}
+
+// ClassVGPUPolicy returns a vGPU list policy whose default is a copy of the
+// given devices, each named by its position ("vgpu-0", "vgpu-1", ...). Names are
+// derived from the position so that converting the same legacy list twice
+// yields the same names. A nil list has no policy; an empty list has a policy
+// with no default devices.
+func ClassVGPUPolicy(devices []VGPUDevice) *VGPUDeviceListPolicy {
+	if devices == nil {
+		return nil
+	}
+	devices = slices.Clone(devices)
+	for i := range devices {
+		devices[i].Name = fmt.Sprintf("vgpu-%d", i)
+	}
+	return &VGPUDeviceListPolicy{Default: devices}
+}
+
+// ClassDynamicDirectPathIOPolicy returns a Dynamic DirectPath I/O list policy
+// whose default is the given devices, each named by its position
+// ("ddpio-0", "ddpio-1", ...). See ClassVGPUPolicy.
+func ClassDynamicDirectPathIOPolicy(devices []DynamicDirectPathIODevice) *DynamicDirectPathIODeviceListPolicy {
+	if devices == nil {
+		return nil
+	}
+	devices = slices.Clone(devices)
+	for i := range devices {
+		devices[i].Name = fmt.Sprintf("ddpio-%d", i)
+	}
+	return &DynamicDirectPathIODeviceListPolicy{Default: devices}
+}
+
+// GetDefault returns the default vGPU devices, or nil when the policy or its
+// default is unset.
+func (p *VGPUDeviceListPolicy) GetDefault() []VGPUDevice {
+	if p == nil {
+		return nil
+	}
+	return p.Default
+}
+
+// GetDefault returns the default Dynamic DirectPath I/O devices, or nil when
+// the policy or its default is unset.
+func (p *DynamicDirectPathIODeviceListPolicy) GetDefault() []DynamicDirectPathIODevice {
+	if p == nil {
+		return nil
+	}
+	return p.Default
+}
+
+// ConvertClassDevices converts a list of legacy devices one item at a time. A
+// nil list converts to nil and an empty list to an empty list.
+func ConvertClassDevices[S, D any](
+	in []S,
+	s apiconversion.Scope,
+	convert func(*S, *D, apiconversion.Scope) error) ([]D, error) {
+
+	if in == nil {
+		return nil, nil
+	}
+	out := make([]D, len(in))
+	for i := range in {
+		if err := convert(&in[i], &out[i], s); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// restoreClassDevices restores the device policies an older API cannot
+// represent. An older API holds only the default devices, so an older writer
+// can change nothing else: count, allowed and denied are restored, except that
+// a count the writer's changed default doesn't satisfy is dropped (the writer's
+// list wins). The default is restored too, unless the older writer changed it;
+// the writer's devices then replace it. Projected is the preserved hardware converted down
+// and back up without its conversion annotation.
+func restoreClassDevices(dst, preserved, projected *VirtualMachineClassHardware) {
+	if p := preserved.VGPUs; p != nil {
+		restored := p.DeepCopy()
+		if !apiequality.Semantic.DeepEqual(dst.VGPUs.GetDefault(), projected.VGPUs.GetDefault()) {
+			restored.Default = keepDeviceNames(
+				dst.VGPUs.GetDefault(), p.Default, "vgpu",
+				[]func(VGPUDevice) any{func(d VGPUDevice) any { return d.ProfileName }},
+				func(d *VGPUDevice) *string { return &d.Name })
+			dropCountOutside(&restored.Count, len(restored.Default))
+		}
+		dst.VGPUs = restored
+	}
+	if p := preserved.DynamicDirectPathIODevices; p != nil {
+		restored := p.DeepCopy()
+		if !apiequality.Semantic.DeepEqual(
+			dst.DynamicDirectPathIODevices.GetDefault(),
+			projected.DynamicDirectPathIODevices.GetDefault()) {
+
+			restored.Default = keepDeviceNames(
+				dst.DynamicDirectPathIODevices.GetDefault(), p.Default, "ddpio",
+				[]func(DynamicDirectPathIODevice) any{
+					func(d DynamicDirectPathIODevice) any { return [3]any{d.VendorID, d.DeviceID, d.CustomLabel} },
+					func(d DynamicDirectPathIODevice) any { return [2]any{d.VendorID, d.DeviceID} },
+				},
+				func(d *DynamicDirectPathIODevice) *string { return &d.Name })
+			dropCountOutside(&restored.Count, len(restored.Default))
+		}
+		dst.DynamicDirectPathIODevices = restored
+	}
+}
+
+// keepDeviceNames gives each device an older writer put in the default the name
+// of the preserved device with the same identity. The identities are tried in
+// order, from the full identity to a looser one, so a change to a field that is
+// only in the full identity keeps the name. A preserved device is matched at
+// most once, in order. A device with no match keeps its positional name
+// unless a kept name already uses it, in which case it takes the next free
+// positional name.
+func keepDeviceNames[D any](
+	devices, preserved []D,
+	prefix string,
+	identities []func(D) any,
+	name func(*D) *string) []D {
+
+	if devices == nil {
+		return nil
+	}
+
+	var (
+		out     = make([]D, len(devices))
+		matched = make([]bool, len(devices))
+		taken   = map[string]struct{}{}
+		used    = make([]bool, len(preserved))
+	)
+	copy(out, devices)
+
+	for _, identity := range identities {
+		for i := range out {
+			if matched[i] {
+				continue
+			}
+			for j := range preserved {
+				if used[j] || identity(preserved[j]) != identity(out[i]) {
+					continue
+				}
+				used[j], matched[i] = true, true
+				*name(&out[i]) = *name(&preserved[j])
+				taken[*name(&out[i])] = struct{}{}
+				break
+			}
+		}
+	}
+
+	next := 0
+	for i := range out {
+		if matched[i] {
+			continue
+		}
+		candidate := *name(&out[i])
+		for _, collides := taken[candidate]; collides; _, collides = taken[candidate] {
+			candidate = fmt.Sprintf("%s-%d", prefix, next)
+			next++
+		}
+		*name(&out[i]) = candidate
+		taken[candidate] = struct{}{}
+	}
+
+	return out
+}
+
+// dropCountOutside drops a preserved count that the default an older writer
+// chose doesn't satisfy. An older API version can't see the count, so it can't
+// have chosen the default with it in mind, and the class webhook rejects a
+// default outside the count: keeping the count would lock the writer, and later
+// writers of the class, out of every write.
+func dropCountOutside(count **CountRange, n int) {
+	c := *count
+	if c == nil {
+		return
+	}
+	if (c.Min != nil && int64(n) < int64(*c.Min)) || (c.Max != nil && int64(n) > int64(*c.Max)) {
+		*count = nil
+	}
 }

@@ -187,3 +187,15 @@ func classCRDVersion(ctx context.Context, client ctrlclient.Client, name, versio
 	ginkgo.Fail("CRD " + name + " does not serve " + version)
 	return nil
 }
+
+// classHardwareProperties returns the schema properties of the class's
+// spec.hardware in one served version of the installed class CRD.
+func classHardwareProperties(ctx context.Context, client ctrlclient.Client, version string) map[string]any {
+	ginkgo.GinkgoHelper()
+	crdVersion := classCRDVersion(ctx, client, "virtualmachineclasses.vmoperator.vmware.com", version)
+	properties, found, err := unstructured.NestedMap(crdVersion,
+		"schema", "openAPIV3Schema", "properties", "spec", "properties", "hardware", "properties")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(found).To(BeTrue(), "the %s class has no hardware properties", version)
+	return properties
+}

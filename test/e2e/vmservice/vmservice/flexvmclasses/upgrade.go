@@ -49,6 +49,10 @@ func stagedUpgradePhase() string { return os.Getenv(upgradePhaseEnv) }
 type legacyCase struct {
 	// Suffix is part of the class and VM names; keep it short and DNS safe.
 	Suffix string
+	// SkipVM creates no VM from the class. Use it for a class whose VM can't
+	// be realized on the testbed, such as one with devices that need hardware
+	// the testbed doesn't have; the class is still converted and edited.
+	SkipVM bool
 	// Build returns the VI admin API spec the legacy class is created with.
 	Build func(className string) wcp.VMClassSpec
 	// Edit returns the VI admin API spec used after the upgrade to edit the
@@ -58,8 +62,10 @@ type legacyCase struct {
 	VerifyPrepared func(rec legacyRecord)
 	// VerifyConverted checks the converted v1alpha6 class after the upgrade.
 	VerifyConverted func(class *vmopv1.VirtualMachineClass, rec legacyRecord)
-	// VerifyEdited checks the v1alpha6 class after Edit was applied.
-	VerifyEdited func(class *vmopv1.VirtualMachineClass, rec legacyRecord, edited wcp.VMClassSpec)
+	// VerifyEdited checks the v1alpha6 class after Edit was applied. It is
+	// retried until it passes, because the class is synced from vCenter, so
+	// it must check what Edit changes and use g for every assertion.
+	VerifyEdited func(g Gomega, class *vmopv1.VirtualMachineClass, rec legacyRecord, edited wcp.VMClassSpec)
 }
 
 var legacyCases = []legacyCase{
@@ -80,9 +86,9 @@ var legacyCases = []legacyCase{
 			Expect(class.Spec.Resources.Requests.CPU).To(BeNil())
 			Expect(class.Spec.Resources.Requests.Memory).To(BeNil())
 		},
-		VerifyEdited: func(class *vmopv1.VirtualMachineClass, _ legacyRecord, _ wcp.VMClassSpec) {
-			Expect(class.Spec.Resources.Requests.CPU).To(BeNil())
-			Expect(class.Spec.Resources.Requests.Memory).To(BeNil())
+		VerifyEdited: func(g Gomega, class *vmopv1.VirtualMachineClass, _ legacyRecord, _ wcp.VMClassSpec) {
+			g.Expect(class.Spec.Resources.Requests.CPU).To(BeNil())
+			g.Expect(class.Spec.Resources.Requests.Memory).To(BeNil())
 		},
 	},
 	{
@@ -107,10 +113,53 @@ var legacyCases = []legacyCase{
 			Expect(class.Spec.Resources.Requests.Memory).NotTo(BeNil())
 			Expect(class.Spec.Resources.Requests.Memory.Default.Value()).To(BeEquivalentTo(rec.Compute.MemoryReservation * mib))
 		},
-		VerifyEdited: func(class *vmopv1.VirtualMachineClass, _ legacyRecord, edited wcp.VMClassSpec) {
-			Expect(class.Spec.Resources.Requests.Memory).NotTo(BeNil())
-			Expect(class.Spec.Resources.Requests.Memory.Default.Value()).To(BeEquivalentTo(int64(*edited.MemoryMB) * mib / 2))
+		VerifyEdited: func(g Gomega, class *vmopv1.VirtualMachineClass, _ legacyRecord, edited wcp.VMClassSpec) {
+			g.Expect(class.Spec.Resources.Requests.Memory).NotTo(BeNil())
+			g.Expect(class.Spec.Resources.Requests.Memory.Default.Value()).To(BeEquivalentTo(int64(*edited.MemoryMB) * mib / 2))
 		},
+	},
+	deviceLegacyCase,
+}
+
+var deviceLegacyCase = legacyCase{
+	Suffix: "dv",
+	SkipVM: true,
+	Build: func(className string) wcp.VMClassSpec {
+		return wcp.VMClassSpec{
+			ID: className, CPUCount: new(2), MemoryMB: new(2048),
+			Devices: wcp.VirtualDevices{
+				// Two vGPUs of one profile are safe: vCenter's wcpsvc writes
+				// classes through v1alpha1 (vmclass_kube.go builds a
+				// v1alpha1.VirtualMachineClass and writes it with
+				// controllerutil.CreateOrUpdate), and v1alpha1 has no
+				// listType=map on vgpuDevices, so the duplicate is accepted.
+				VGPUDevices: []wcp.VGPUDevice{{ProfileName: "mockup-vmiop"}, {ProfileName: "mockup-vmiop"}},
+				DynamicDirectPathIODevices: []wcp.DynamicDirectPathIODevice{
+					{VendorID: 4318, DeviceID: 7632, CustomLabel: "gpu"},
+					{VendorID: 4318, DeviceID: 7632, CustomLabel: "gpu"},
+				},
+			},
+		}
+	},
+	Edit: func(created wcp.VMClassSpec) wcp.VMClassSpec {
+		// An empty, non-nil list clears the list; a nil list leaves it unchanged.
+		created.Devices = wcp.VirtualDevices{
+			VGPUDevices:                []wcp.VGPUDevice{{ProfileName: "mockup-vmiop-edited"}},
+			DynamicDirectPathIODevices: []wcp.DynamicDirectPathIODevice{},
+		}
+		return created
+	},
+	VerifyPrepared: func(rec legacyRecord) {
+		Expect(rec.Devices.VGPUDevices).To(HaveLen(2))
+		Expect(rec.Devices.DynamicDirectPathIODevices).To(HaveLen(2))
+	},
+	VerifyConverted: func(class *vmopv1.VirtualMachineClass, rec legacyRecord) {
+		expectClassDevices(class, rec.Devices)
+	},
+	VerifyEdited: func(g Gomega, class *vmopv1.VirtualMachineClass, _ legacyRecord, _ wcp.VMClassSpec) {
+		g.Expect(class.Spec.Hardware.VGPUs.GetDefault()).To(HaveLen(1))
+		g.Expect(class.Spec.Hardware.VGPUs.GetDefault()[0].ProfileName).To(Equal("mockup-vmiop-edited"))
+		g.Expect(class.Spec.Hardware.DynamicDirectPathIODevices.GetDefault()).To(BeEmpty())
 	},
 }
 
@@ -125,12 +174,13 @@ type legacyRecord struct {
 	PowerState string `json:"powerState"`
 
 	// Legacy v1alpha5 view of the class.
-	CPUs          int64             `json:"cpus"`
-	Memory        resource.Quantity `json:"memory"`
-	CPURequest    resource.Quantity `json:"cpuRequest"`
-	MemoryRequest resource.Quantity `json:"memoryRequest"`
-	CPULimit      resource.Quantity `json:"cpuLimit"`
-	MemoryLimit   resource.Quantity `json:"memoryLimit"`
+	CPUs          int64                   `json:"cpus"`
+	Memory        resource.Quantity       `json:"memory"`
+	CPURequest    resource.Quantity       `json:"cpuRequest"`
+	MemoryRequest resource.Quantity       `json:"memoryRequest"`
+	CPULimit      resource.Quantity       `json:"cpuLimit"`
+	MemoryLimit   resource.Quantity       `json:"memoryLimit"`
+	Devices       vmopv1a5.VirtualDevices `json:"devices"`
 
 	// Compute is the realized configuration of the powered-on VM.
 	Compute computeSnapshot `json:"compute"`
@@ -268,6 +318,9 @@ func UpgradeSpec(ctx context.Context, inputGetter func() SpecInput) {
 			}
 			ginkgo.By("deleting the candidate VMs and the VMs preserved through upgrade")
 			for _, c := range legacyCases {
+				if c.SkipVM {
+					continue
+				}
 				vmoperator.DeleteVirtualMachineAndWait(cleanupCtx, input.Config, client, checkpoint.Namespace, vmName(c)+"-post")
 				vmoperator.DeleteVirtualMachineAndWait(cleanupCtx, input.Config, client, checkpoint.Namespace, vmName(c))
 			}
@@ -325,6 +378,14 @@ func prepareLegacyCase(
 	rec.MemoryRequest = legacyClass.Spec.Policies.Resources.Requests.Memory
 	rec.CPULimit = legacyClass.Spec.Policies.Resources.Limits.Cpu
 	rec.MemoryLimit = legacyClass.Spec.Policies.Resources.Limits.Memory
+	rec.Devices = legacyClass.Spec.Hardware.Devices
+
+	if c.SkipVM {
+		if c.VerifyPrepared != nil {
+			c.VerifyPrepared(rec)
+		}
+		return rec
+	}
 
 	ginkgo.By("creating a powered-on v1alpha5 VirtualMachine")
 	vmObj := manifestbuilders.VirtualMachineA5(manifestbuilders.VirtualMachineYaml{
@@ -381,6 +442,7 @@ func verifyLegacyCase(
 	expectLegacyAllocation(class.Spec.Resources.Requests.Memory, rec.MemoryRequest, "requests memory")
 	expectLegacyAllocation(class.Spec.Resources.Limits.CPU, rec.CPULimit, "limits cpu")
 	expectLegacyAllocation(class.Spec.Resources.Limits.Memory, rec.MemoryLimit, "limits memory")
+	expectClassDevicesOrNone(class, rec.Devices)
 	if c.VerifyConverted != nil {
 		c.VerifyConverted(class, rec)
 	}
@@ -395,6 +457,28 @@ func verifyLegacyCase(
 	Expect(legacy.Spec.Policies.Resources.Requests.Memory.Cmp(rec.MemoryRequest)).To(BeZero())
 	Expect(legacy.Spec.Policies.Resources.Limits.Cpu.Cmp(rec.CPULimit)).To(BeZero())
 	Expect(legacy.Spec.Policies.Resources.Limits.Memory.Cmp(rec.MemoryLimit)).To(BeZero())
+	Expect(legacy.Spec.Hardware.Devices).To(Equal(rec.Devices))
+
+	if !c.SkipVM {
+		verifyLegacyVM(ctx, input, client, proxy, vimClient, checkpoint, rec)
+	}
+
+	ginkgo.By("editing the class through the VI admin API as a not-yet-upgraded vCenter would")
+	editClass(ctx, input, client, checkpoint, c, rec, class)
+}
+
+// verifyLegacyVM checks the VM created before the upgrade and a new VM from
+// the upgraded class.
+func verifyLegacyVM(
+	ctx context.Context,
+	input SpecInput,
+	client ctrlclient.Client,
+	proxy *common.VMServiceClusterProxy,
+	vimClient *vim25.Client,
+	checkpoint upgradeCheckpoint,
+	rec legacyRecord) {
+
+	ginkgo.GinkgoHelper()
 
 	ginkgo.By("checking the original VM identity and power state")
 	vm := &vmopv1.VirtualMachine{}
@@ -428,13 +512,31 @@ func verifyLegacyCase(
 		postVM = got
 	}, 10*time.Minute, 10*time.Second).Should(Succeed())
 	Expect(getComputeSnapshot(ctx, vimClient, postVM.Status.UniqueID)).To(Equal(rec.Compute), "a new VM must realize the same compute settings as before the upgrade")
+}
 
-	ginkgo.By("editing the class through the VI admin API as a not-yet-upgraded vCenter would")
+// editClass edits the legacy class through the VI admin API and checks the
+// v1alpha6 view.
+func editClass(
+	ctx context.Context,
+	input SpecInput,
+	client ctrlclient.Client,
+	checkpoint upgradeCheckpoint,
+	c legacyCase,
+	rec legacyRecord,
+	class *vmopv1.VirtualMachineClass) {
+
+	ginkgo.GinkgoHelper()
+
+	classKey := ctrlclient.ObjectKey{Namespace: checkpoint.Namespace, Name: rec.ClassName}
+
 	// Build is called again so the edit starts from the spec the class was
 	// created with.
 	edited := c.Edit(c.Build(rec.ClassName))
 	Expect(input.WCPClient.UpdateVMClass(edited)).To(Succeed())
 	Eventually(func(g Gomega) {
+		// A fresh object each time: decoding into a populated one keeps
+		// fields the response omits, such as a cleared device list.
+		*class = vmopv1.VirtualMachineClass{}
 		g.Expect(client.Get(ctx, classKey, class)).To(Succeed())
 		g.Expect(class.Spec.CPU).NotTo(BeNil())
 		g.Expect(class.Spec.Memory).NotTo(BeNil())
@@ -445,6 +547,26 @@ func verifyLegacyCase(
 	expectFixedRange(class.Spec.Memory, *resource.NewQuantity(int64(*edited.MemoryMB)*mib, resource.BinarySI), "edited size memory")
 	Expect(string(class.UID)).To(Equal(rec.ClassUID))
 	if c.VerifyEdited != nil {
-		c.VerifyEdited(class, rec, edited)
+		Eventually(func(g Gomega) {
+			*class = vmopv1.VirtualMachineClass{}
+			g.Expect(client.Get(ctx, classKey, class)).To(Succeed())
+			c.VerifyEdited(g, class, rec, edited)
+		}, 5*time.Minute, 5*time.Second).Should(Succeed(), "the VI admin edit must be reflected in the v1alpha6 view")
+	}
+}
+
+// expectClassDevicesOrNone asserts the device policies of a converted class:
+// one default item for each legacy device, or no policy when there were none.
+func expectClassDevicesOrNone(class *vmopv1.VirtualMachineClass, legacy vmopv1a5.VirtualDevices) {
+	ginkgo.GinkgoHelper()
+
+	if len(legacy.VGPUDevices) == 0 {
+		Expect(class.Spec.Hardware.VGPUs.GetDefault()).To(BeEmpty())
+	}
+	if len(legacy.DynamicDirectPathIODevices) == 0 {
+		Expect(class.Spec.Hardware.DynamicDirectPathIODevices.GetDefault()).To(BeEmpty())
+	}
+	if len(legacy.VGPUDevices)+len(legacy.DynamicDirectPathIODevices) > 0 {
+		expectClassDevices(class, legacy)
 	}
 }

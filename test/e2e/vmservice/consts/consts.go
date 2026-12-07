@@ -94,4 +94,13 @@ const (
 
 	// MutableNetworksCapabilityName gates changes to existing VM interfaces.
 	MutableNetworksCapabilityName = "supports_VM_service_mutable_networks"
+
+	// LifecycleHooksCapabilityName gates the blocking lifecycle hooks
+	// checkpoints and VM Operator publishing its LifecycleStages; must match
+	// pkg/config/capabilities.CapabilityKeyLifecycleHooks.
+	LifecycleHooksCapabilityName = "supports_vm_service_lifecycle_hooks"
+
+	// LifecycleHooksLabel decorates the specs that need the Lifecycle Operator
+	// installed on the Supervisor.
+	LifecycleHooksLabel = "lifecycle-hooks"
 )

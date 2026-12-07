@@ -369,6 +369,19 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 				}
 			})
 		})
+
+		Context("VM-LIFECYCLE-HOOKS", func() {
+			virtualmachine.VMLifecycleHooksSpec(context.TODO(), func() virtualmachine.VMLifecycleHooksSpecInput {
+				return virtualmachine.VMLifecycleHooksSpecInput{
+					ClusterProxy:     svClusterProxy,
+					WCPClient:        wcpClient,
+					Config:           config,
+					ArtifactFolder:   artifactFolder,
+					SkipCleanup:      skipCleanup,
+					WCPNamespaceName: wcpNamespaceName,
+				}
+			})
+		})
 	})
 
 	Context("VIRTUAL-MACHINE-REPLICASET", func() {

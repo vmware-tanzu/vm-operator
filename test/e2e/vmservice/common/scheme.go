@@ -22,6 +22,7 @@ import (
 	imageregistryv1alpha1 "github.com/vmware-tanzu/vm-operator/external/image-registry-operator/api/v1alpha1"
 	imageregistryv1alpha2 "github.com/vmware-tanzu/vm-operator/external/image-registry-operator/api/v1alpha2"
 	infrav1 "github.com/vmware-tanzu/vm-operator/external/infra/api/v1alpha1"
+	lifecyclev1 "github.com/vmware-tanzu/vm-operator/external/lifecycle/api/v1alpha1"
 	mopv1alpha2 "github.com/vmware-tanzu/vm-operator/external/mobility-operator/api/v1alpha2"
 	ncpv1alpha1 "github.com/vmware-tanzu/vm-operator/external/ncp/api/v1alpha1"
 	spqv1 "github.com/vmware-tanzu/vm-operator/external/storage-policy-quota/api/v1alpha1"
@@ -59,6 +60,7 @@ func addSchemes(sc *runtime.Scheme) {
 	Expect(imageregistryv1alpha1.AddToScheme(sc)).To(Succeed(), "unable to add Image Registry APIs to scheme")
 	Expect(imageregistryv1alpha2.AddToScheme(sc)).To(Succeed(), "unable to add Image Registry APIs to scheme")
 	Expect(infrav1.AddToScheme(sc)).To(Succeed(), "unable to add infra v1alpha1 APIs to scheme")
+	Expect(lifecyclev1.AddToScheme(sc)).To(Succeed(), "unable to add lifecycle v1alpha1 APIs to scheme")
 	Expect(mopv1alpha2.AddToScheme(sc)).To(Succeed(), "unable add v1alpha2 Mobility Operator APIs to scheme")
 	Expect(ncpv1alpha1.AddToScheme(sc)).To(Succeed(), "unable add ncp v1alpha1 to scheme")
 	Expect(netopv1alpha1.AddToScheme(sc)).To(Succeed(), "unable add net-operator v1alpha1 to scheme")

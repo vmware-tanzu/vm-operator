@@ -128,6 +128,14 @@ intervals:
   default/wait-vm-extraconfig-synced:    ["5m", "10s"]
   default/wait-vm-nic-extra-config-synced: ["5m", "10s"]
 
+  # Lifecycle hooks: how long to wait for the Lifecycle Operator to fan hooks
+  # out, for a stage to block or release, and for VM Operator to restart.
+  default/wait-event-service-enabled:     ["10m", "10s"]
+  default/wait-lifecycle-hook-registered: ["3m", "3s"]
+  default/wait-lifecycle-stage-blocked:   ["3m", "3s"]
+  default/wait-lifecycle-stage-released:  ["5m", "3s"]
+  default/wait-vmop-restart:              ["5m", "5s"]
+
   # windows-sysprep overrides apply only to the Windows Sysprep spec.
   # Empirically, Sysprep GOSC on this image usually reports an IP in
   # 5.5-6 minutes, but it can take ~10 minutes when online disk promotion

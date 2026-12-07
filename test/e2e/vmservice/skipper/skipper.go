@@ -53,6 +53,16 @@ func SkipUnlessSupervisorCapabilityEnabled(capabilities map[string]bool, capabil
 	}
 }
 
+// SkipUnlessSupervisorCapabilityDisabled checks the snapshot loaded during
+// suite setup and skips when the capability is enabled. It is for specs that
+// verify behavior with a capability off, which the suite cannot toggle.
+func SkipUnlessSupervisorCapabilityDisabled(capabilities map[string]bool, capabilityName string) {
+	Expect(capabilities).NotTo(BeNil(), "Supervisor capabilities must be loaded during suite setup")
+	if capabilities[capabilityName] {
+		framework.SkipInternalf(1, "skip the test due to Supervisor capability %q is enabled", capabilityName)
+	}
+}
+
 func SkipUnlessSupervisorHasAtleastOneZoneWithHostCount(ctx context.Context, vmSvcClusterProxy framework.ClusterProxyInterface, minHostCount int) {
 	zoneHostInfos, err := utils.GetHostsPerZone(ctx, vmSvcClusterProxy.GetClient(), vmSvcClusterProxy.GetKubeconfigPath())
 	Expect(err).NotTo(HaveOccurred(), "failed to list zones with hosts")

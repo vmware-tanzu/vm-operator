@@ -137,6 +137,9 @@ Tests are organized using Ginkgo labels for easy filtering:
 - `backup-restore` - Backup/restore tests that need an external backup server. Run only by `make e2e-backup-restore` (and the matching CI suite); excluded from the smoke, core, and extended targets. While these tests also carry `experimental`, the `backup-restore` filter still selects them so they can be validated in their own suite.
 - `veeam` - The `backup-restore` tests that use Veeam Backup & Replication. They run in order and share one Veeam connection and vCenter registration.
 - `boot-disk-capacity` - The tests for `spec.advanced.bootDiskCapacity`. Run them with `make test-e2e LABEL_FILTER="boot-disk-capacity"`.
+- `lifecycle-hooks` - The blocking lifecycle hooks tests (`VM-LIFECYCLE-HOOKS`). They need the Lifecycle Operator's CRDs on the Supervisor and are skipped without them. The specs run serially because a hook applies to every VM in the namespace. Run them with `make test-e2e LABEL_FILTER="lifecycle-hooks"`.
+  - The tests only play the end user's hook. The Lifecycle Operator does the fan-out and computes `HooksReady`. Each spec creates a temporary `ServiceAccount`, `Role` and `RoleBinding` (removed afterwards) and, as that identity, registers `LifecycleHook`s and reports their results in the VM's `LifecycleState` status (`lib/lifecycle`).
+  - The "capability disabled" spec runs only on a Supervisor where `supports_vm_service_lifecycle_hooks` is already off; the suite does not toggle capabilities.
 
 ## Configuration
 
@@ -151,6 +154,7 @@ The primary configuration is in `vmservice/config/wcp.yaml`:
 | `NETWORK` | Networking topology (vds/nsx) | `vds` | ❌ |
 | `STORAGE_CLASS` | Storage class for VMs | `wcpglobal-storage-profile` | ❌ |
 | `E2E_KUBECONFIG_PATH` | Supervisor kubeconfig path (set by `setup-testbed-env.sh --e2e`; a unique file per invocation avoids concurrent local runs stomping on each other) | `~/.kube/wcp-config` | ❌ |
+| `EVENT_SERVICE_YAML` | Path to the Event Service Carvel Supervisor Service YAML. Only read by the `lifecycle-hooks` specs, and only when the Lifecycle Operator CRDs are not yet installed; it is then registered, activated and enabled on the Supervisor | Unset | ❌ |
 | `E2E_NAMESPACE` | Fixed namespace for tests | Random namespace | ✅ |
 | `TEST_FOCUS` | Ginkgo focus pattern | All tests | ✅ |
 | `TEST_SKIP` | Ginkgo skip pattern | No skips | ✅ |

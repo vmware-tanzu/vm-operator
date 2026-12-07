@@ -1,7 +1,7 @@
 # Integration and E2E Test Plan: Flex VM Classes
 
 - **Status**: Draft; implementation and execution remain outstanding.
-- **Design**: [tds.md](tds.md), scenarios F01–F70 (70 IDs, all active; F07 covers T122 and is pending #2153; F53–F70 are the upgrade parity rows of tds.md section 9).
+- **Design**: [tds.md](tds.md), scenarios F01–F71 (71 IDs, all active; F07 covers T122 and is pending #2153; F53–F71 are the upgrade parity rows of tds.md section 9).
 - **Acceptance criteria**: [spec.md](spec.md); delivery tickets and dependencies: [tasks.md](tasks.md).
 - **Epic**: vmop-4034; Milestone 1 implementation: vmop-4038/4039/4201/4040/4041; Milestone 2: vmop-4312.
 
@@ -38,7 +38,7 @@ Use the `flex-vm-classes` feature label, document it in the E2E README, and add 
 | Multi-zone extended | At least two usable zones; fixtures for same, distinct and missing governors; known compatibility differences | F04, F15–F16, F21–F22, F42, F45 zone maximum. Assert namespace/placement eligibility and actual VM zone. |
 | Devices extended | Available vGPU and DirectPath devices, zone-specific profile inventory, supported observed fields | F20–F21, F25, F38, F52 (blocked on T020). Compare real device configuration and reservation, not just admission success. |
 | Reserved/provider extended | Provider profile publication, real reserved allocations, v2/legacy class APIs and namespace association support | F27–F32. Preserve real copies and backend profile ID evidence; do not substitute directly written namespace CRs for provider-copy cases. |
-| Upgrade extended | Supported pre-upgrade Supervisor with legacy fixed/instance-storage/reserved classes and live VMs, then upgrade to candidate build | F03–F04, F31, F34, F47 (existing High or Custom shares survive), F51 conversion slice, F53–F70 (one `legacyCases` entry per legacy shape, the widened state snapshot of tds.md section 9, edits through v1alpha5 and v1alpha6, no new reconfigure task on any legacy VM). Capture before/after IDs/specs/power state and exercise post-upgrade lifecycle; creating an old-version CR on the new release is only a conversion test. |
+| Upgrade extended | Supported pre-upgrade Supervisor with legacy fixed/instance-storage/reserved classes and live VMs, then upgrade to candidate build | F03–F04, F31, F34, F47 (existing High or Custom shares survive), F51 conversion slice, F53–F71 (one `legacyCases` entry per legacy shape, the widened state snapshot of tds.md section 9, edits through v1alpha5 and v1alpha6, no new reconfigure task on any legacy VM). Capture before/after IDs/specs/power state and exercise post-upgrade lifecycle; creating an old-version CR on the new release is only a conversion test. |
 | Capability extended | Dedicated testbed with authorized capability control | F33 off/on/off without pod restart. Check pod UID/restart count and fresh behavior after each transition. Restore original capability even after failure. |
 | Tenant extended, M2 only | Both capabilities, provider parent-reference support and approved family design | F35–F37. Keep separate from Milestone 1 pass-rate and enablement. |
 
@@ -52,7 +52,7 @@ These batches refine existing tasks, not new completion claims or replacement ti
 
 | Batch | Existing owner / task range | Scenario families | Exit evidence |
 |---|---|---|---|
-| 1. Harness, shared gate, schema and conversion | vmop-4313–4319, vmop-4479 (shares), vmop-4481 (VM CPU in cores), vmop-4428 (vmx-23 CPU fields, blocked on a vSphere/govmomi release); T100–T121 | F01–F05, F24, F26, F33–F34, F45–F47, F49–F70 | Real schema/CEL/conversion tests, including shares (T120, T121); pipeline demonstrably selects new specs; upgrade and off/on test fixtures prepared; the 9.1 goldens and the staged upgrade cases of F53–F70 are built here, so every later story extends them instead of adding its own upgrade test. F49 and the T022 variants wait for vmop-4481; the vmx-23 variant of F45 waits for vmop-4428; F52 VM-side variants wait for T020. |
+| 1. Harness, shared gate, schema and conversion | vmop-4313–4319, vmop-4479 (shares), vmop-4481 (VM CPU in cores), vmop-4428 (vmx-23 CPU fields, blocked on a vSphere/govmomi release); T100–T121 | F01–F05, F24, F26, F33–F34, F45–F47, F49–F71 | Real schema/CEL/conversion tests, including shares (T120, T121); pipeline demonstrably selects new specs; upgrade and off/on test fixtures prepared; the 9.1 goldens and the staged upgrade cases of F53–F71 are built here, so every later story extends them instead of adding its own upgrade test. F49 and the T022 variants wait for vmop-4481; the vmx-23 variant of F45 waits for vmop-4428; F52 VM-side variants wait for T020. |
 | 2. Governance and class status | vmop-4320–4323; T200–T205a (T205 superseded by T122, pending #2153) | F02, F07, F11, F15–F16, F21–F24, F42, F45 | Engine boundaries plus manager/watch integration; per-zone E2E status checks. Consumer E2E follows its implementing batch below. |
 | 3. Class admission and schema mapping | vmop-4324–4326; T300–T308 | F01–F06, F08, F25, F28, F38–F41, F48 | Combined mutation/validation API tests and class E2E; mapping/schema negative checks. |
 | 4. VM admission, resize and reservation | vmop-4330–4334; T400–T411 | F09–F15, F25, F27–F31, F38–F41, F43, F46 | Admission, vcsim configuration and corresponding real VM flows. Reserved cases depend on T910, not fabricated publication. |
@@ -87,7 +87,7 @@ For each F-ID and parameter variant record implementation PR/commit, package or 
 
 ## 5. Completion criteria
 
-- Every applicable Milestone 1 row (F01–F34 and F38–F70) has traceable implemented variants and passing integration checks; required E2E lanes have actual execution evidence, including negative tests and cleanup.
+- Every applicable Milestone 1 row (F01–F34 and F38–F71) has traceable implemented variants and passing integration checks; required E2E lanes have actual execution evidence, including negative tests and cleanup.
 - The schema and shared gate are tested independently; capability off/on/off, upgrade and both resize feature flags are covered.
 - Hardware-dependent and provider-dependent results are backed by their real lanes. Remaining blocked spec variants have an explicit decision/owner and disposition before enabling affected behavior; skips and retries are reported separately from passes.
 - Production-facing tests ship with their stories. Real WCP validation precedes removing experimental labels; vmop-4337 removes quarantine only after the full M1 sweep and provider prerequisites are satisfied.

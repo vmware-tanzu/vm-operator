@@ -5,8 +5,9 @@
 package v1alpha1
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
-	"hash/fnv"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/types"
@@ -23,11 +24,12 @@ func LifecycleStateName(kind string, uid types.UID) string {
 
 // SubscribedStagesName returns the canonical name of the
 // LifecycleSubscribedStages object for one (target group, target kind) pair
-// in a namespace. It is a short, deterministic hash of the pair so the name
-// fits Kubernetes object-name limits regardless of group/kind length.
+// in a namespace. It is "lss-" plus the first 16 lowercase hexadecimal
+// characters of the SHA-256 of group + "/" + kind, preserving input case, so
+// the name fits Kubernetes object-name limits regardless of group/kind length.
+// The Lifecycle Operator derives the same name.
 func SubscribedStagesName(group, kind string) string {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(group + "/" + kind))
+	sum := sha256.Sum256([]byte(group + "/" + kind))
 
-	return fmt.Sprintf("lss-%016x", h.Sum64())
+	return "lss-" + hex.EncodeToString(sum[:])[:16]
 }

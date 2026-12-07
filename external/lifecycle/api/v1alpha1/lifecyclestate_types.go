@@ -19,8 +19,8 @@ import (
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:shortName=lstate
-// +kubebuilder:printcolumn:name="Target",type="string",JSONPath=".metadata.labels['lifecycle\\.vcfa\\.vmware\\.com/target-kind']",description="Target kind from labels"
-// +kubebuilder:printcolumn:name="Stages",type="string",JSONPath=".status.stages[*].name",description="Names of stages tracked in status",priority=1
+// +kubebuilder:printcolumn:name="Kind",type="string",JSONPath=".metadata.ownerReferences[?(@.controller==true)].kind"
+// +kubebuilder:printcolumn:name="Target",type="string",JSONPath=".metadata.ownerReferences[?(@.controller==true)].name"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp",description="Time since creation"
 type LifecycleState struct {
 	metav1.TypeMeta   `json:",inline"`
@@ -40,46 +40,24 @@ type LifecycleStateSpec struct {
 	Stages []StageSpec `json:"stages,omitempty"`
 }
 
-// StageSpec captures user-controlled intent for a single stage in the
-// workflow: the hook set (indirectly, via LifecycleHook resources that
-// target this stage) and the pause/resume switches honored by the
-// LifecycleState controller.
-//
-// WorkflowPaused and WorkflowResumed encode a two-step handshake that
-// allows a user to resume a paused workflow without racing the
-// controller. Legal steady-state combinations are:
-//
-//   - {Paused=false, Resumed=false}: default; the stage is advancing or
-//     has not yet been reached. This is the ONLY legal combination at
-//     the moment a stage is introduced into spec.stages (CREATE of the
-//     LifecycleState, or a stage added to spec.stages at UPDATE).
-//     WorkflowPaused is controller-managed; WorkflowResumed is only
-//     meaningful as an acknowledgement of an existing pause, so neither
-//     may be pre-set at introduction.
-//   - {Paused=true,  Resumed=false}: controller has paused at this
-//     stage; the user has not yet acknowledged.
-//   - {Paused=false, Resumed=true}:  user requests resume. This is the
-//     handshake step: the user clears Paused and sets Resumed. It is
-//     only valid as a transition from {Paused=true, Resumed=false} (or
-//     idempotent re-apply from the same {false, true}); introducing a
-//     stage in this combination is rejected.
-//   - {Paused=true,  Resumed=true}:  invalid and rejected by the
-//     validating webhook.
-//
-// Clearing Paused=true -> false directly (without also setting
-// Resumed=true) is only allowed when HooksReady=True; otherwise the
-// pause-cancel guard rejects the transition to prevent silent unblock.
-// The full validation lives in v1alpha1.ValidateStageHandshake.
+// StageSpec records resource-operator pause and release intent.
+// New stages start false/false; pause sets true/false; release sets false/true.
+// A later pause clears the release marker in the same request.
 type StageSpec struct {
 	// +kubebuilder:validation:Required
-	Name            string `json:"name"`
-	WorkflowPaused  bool   `json:"workflowPaused"`
-	WorkflowResumed bool   `json:"workflowResumed"`
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name"`
+
+	// +optional
+	WorkflowPaused bool `json:"workflowPaused,omitempty"`
+
+	// +optional
+	WorkflowResumed bool `json:"workflowResumed,omitempty"`
 }
 
 // LifecycleStateStatus is the controller-maintained view of the
-// workflow. It is written exclusively by the LifecycleState controller
-// via the status subresource.
+// workflow. The framework owns snapshots and conditions; participants report
+// their own outcomes through the status subresource.
 type LifecycleStateStatus struct {
 	// +optional
 	// +listType=map
@@ -88,7 +66,7 @@ type LifecycleStateStatus struct {
 }
 
 // StageStatus summarizes progress for a single stage: the aggregate
-// Conditions (WorkflowPaused, HooksReady) and the per-hook state map.
+// Conditions (HooksReady) and the per-hook state map.
 type StageStatus struct {
 	Name string `json:"name"`
 
@@ -143,10 +121,27 @@ type HookStatus struct {
 	State HookState `json:"state"`
 
 	// +optional
+	// +kubebuilder:validation:MaxLength=1024
 	Message string `json:"message,omitempty"`
 
 	// +kubebuilder:validation:Required
 	LastTransitionTime metav1.Time `json:"lastTransitionTime"`
+
+	// +kubebuilder:validation:Required
+	ExpiresAt metav1.Time `json:"expiresAt"`
+
+	// TimeoutPolicy describes how the LifecycleState controller resolves
+	// a hook that exceeds its Timeout.
+	// +kubebuilder:validation:Required
+	TimeoutPolicy LifecycleHookTimeoutPolicy `json:"timeoutPolicy"`
+
+	// TraceID is a W3C Trace Context trace-id (32 lowercase hex characters,
+	// not all zeros) minted by the framework when the entry is created.
+	// Blocking services use it to correlate their work for this entry.
+	// Immutable after set; absent on entries created before it was introduced.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9a-f]{32}$`
+	TraceID string `json:"traceId,omitempty"`
 }
 
 // LifecycleStateList contains a list of LifecycleState.

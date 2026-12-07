@@ -309,7 +309,7 @@ vm-operator runs on a Supervisor whose provider supplies the pieces below. vm-op
 
 ## Defaults parity
 
-Defaults and conversion output keep 9.1 behavior, verified by test (Goals; T049 spike; T101a; the upgrade scenarios F53 to F70 in the test design).
+Defaults and conversion output keep 9.1 behavior, verified by test (Goals; T049 spike; T101a; the upgrade scenarios F53 to F71 in the test design).
 
 "9.1" is `release/vc-9.1.0`; "main" is the code on main with the capability on. v1alpha6 has not shipped, so the v1alpha6 VM and class schemas can still change, while the v1alpha5 schemas (and their CRD defaults) are fixed. A class that exists before the upgrade is a stored v1alpha5 object converted on every read until something writes it, and it may reach the provider promoted (typed fields) or raw (a `configSpec` conversion could not edit); both forms **MUST** render the same ConfigSpec as 9.1.
 

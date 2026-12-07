@@ -3417,15 +3417,15 @@ var _ = Describe("CreateConfigSpecForPlacement PVC disks", func() {
 	// no disks of its own.
 	const dummyDiskKey = int32(-42)
 
-	// pvcDiskChanges returns the device changes the PVC placement added, i.e.
-	// every disk whose key is below the lowest key the base ConfigSpec had.
+	// pvcDiskChanges returns the device changes the PVC placement added. Those
+	// disks carry no device key, since a disk does not need one: keys are only
+	// needed so that a child device can name the controller it belongs to.
 	pvcDiskChanges := func(
-		spec vimtypes.VirtualMachineConfigSpec,
-		below int32) []*vimtypes.VirtualDeviceConfigSpec {
+		spec vimtypes.VirtualMachineConfigSpec) []*vimtypes.VirtualDeviceConfigSpec {
 
 		var out []*vimtypes.VirtualDeviceConfigSpec
 		for _, dc := range findVirtualDiskDeviceChanges(spec) {
-			if dc.Device.(*vimtypes.VirtualDisk).Key < below {
+			if dc.Device.(*vimtypes.VirtualDisk).Key == 0 {
 				out = append(out, dc)
 			}
 		}
@@ -3473,7 +3473,7 @@ var _ = Describe("CreateConfigSpecForPlacement PVC disks", func() {
 
 	When("the PVC is not provisioned", func() {
 		It("adds a disk that is created, carrying the PVC's policy", func() {
-			changes := pvcDiskChanges(configSpec, dummyDiskKey)
+			changes := pvcDiskChanges(configSpec)
 			Expect(changes).To(HaveLen(1))
 
 			disk := changes[0].Device.(*vimtypes.VirtualDisk)
@@ -3495,7 +3495,7 @@ var _ = Describe("CreateConfigSpecForPlacement PVC disks", func() {
 		})
 
 		It("names the disk by its path and does not create it", func() {
-			changes := pvcDiskChanges(configSpec, dummyDiskKey)
+			changes := pvcDiskChanges(configSpec)
 			Expect(changes).To(HaveLen(1))
 
 			disk := changes[0].Device.(*vimtypes.VirtualDisk)
@@ -3505,33 +3505,6 @@ var _ = Describe("CreateConfigSpecForPlacement PVC disks", func() {
 
 			// The file already exists, so it must not be created.
 			Expect(changes[0].FileOperation).To(BeEmpty())
-		})
-	})
-
-	When("the ConfigSpec already contains a very low device key", func() {
-		BeforeEach(func() {
-			// The PCI passthrough range starts far below the disk ranges, so a
-			// fixed starting key cannot be assumed free.
-			baseConfigSpec.DeviceChange = append(baseConfigSpec.DeviceChange,
-				&vimtypes.VirtualDeviceConfigSpec{
-					Operation: vimtypes.VirtualDeviceConfigSpecOperationAdd,
-					Device: &vimtypes.VirtualDisk{
-						CapacityInBytes: 1024,
-						VirtualDevice: vimtypes.VirtualDevice{
-							Key: -28200,
-							Backing: &vimtypes.VirtualDiskFlatVer2BackingInfo{
-								ThinProvisioned: ptr.To(true),
-							},
-						},
-					},
-				})
-		})
-
-		It("starts the PVC disks below every existing key", func() {
-			changes := pvcDiskChanges(configSpec, -28200)
-			Expect(changes).To(HaveLen(1))
-			Expect(changes[0].Device.(*vimtypes.VirtualDisk).Key).
-				To(BeNumerically("<", -28200))
 		})
 	})
 
@@ -3546,7 +3519,7 @@ var _ = Describe("CreateConfigSpecForPlacement PVC disks", func() {
 
 		It("adds no PVC disk, since that disk is already in the ConfigSpec", func() {
 			// Only the dummy disk the placement API requires is present.
-			Expect(pvcDiskChanges(configSpec, -1000)).To(BeEmpty())
+			Expect(pvcDiskChanges(configSpec)).To(BeEmpty())
 		})
 	})
 
@@ -3569,7 +3542,7 @@ var _ = Describe("CreateConfigSpecForPlacement PVC disks", func() {
 			Expect(first.Profile[0].(*vimtypes.VirtualMachineDefinedProfileSpec).
 				ProfileId).To(Equal("vm-policy-id"))
 
-			Expect(pvcDiskChanges(configSpec, dummyDiskKey)).
+			Expect(pvcDiskChanges(configSpec)).
 				To(HaveLen(len(disks) - 1))
 		}
 

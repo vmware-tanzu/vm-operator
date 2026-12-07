@@ -70,8 +70,8 @@ VirtualMachine + PersistentVolumeClaim(s) on a host-local StorageClass
                                           recorded about the host on the VM
                                                                       │
                                                                       ▼
-                              (next reconcile) reconcileHostLocalStorage maps the host the
-                              VM actually runs on back to its Supervisor node and stamps
+                              the provider records the VM's host in status.hostID; the
+                              volume controllers map it back to its Supervisor node and stamp
                               PVC.selected-node = node, selected-node-is-zone = "false"
 ```
 
@@ -205,8 +205,8 @@ and `cns.vmware.com/selected-node-is-zone: "false"`.
   and no datastore is passed to placement, and nothing about the host is
   derived, recorded, or made immutable — a VM whose create fails is free to be
   placed elsewhere on the next attempt. Host-local placement is issued through
-  `PlaceVmsXCluster` with `HostRecommRequired=true`. Since `CRM-4964`, it treats a disk whose backing names a full `[ds] path` as an existing disk: the disk stays on that datastore, and only hosts that can reach it are recommended. `PlaceVm` is now used only for instance storage, whose magic disk ID `PlaceVmsXCluster` does not support. This depends on the DRS fix (`CRM-5309`), which ships in vCenter 9.2 alongside `HostLocalStorageSupport`, so the `supports_host_local_storage` capability is the only gate.
-- **The VM's home stays on a datastore that complies with the VM's own policy.** DRS puts the VM's home on the datastore of the first disk in the ConfigSpec's `deviceChange` that it places itself, and returns it in `files.vmPathName`; a pinned (existing) disk does not count unless every disk is pinned, and `ConfigSpec.vmProfile` plays no part. Before the DRS fix for `CRM-5357`, which ships in vCenter 9.2, `files.vmPathName` could name any of the VM's datastores when its disks spanned several. A VM with image disks already leads with them. A VM without any (an ISO VM, for example) gets a small placement-only disk carrying the VM's storage class policy ahead of its PVC disks, so a VM with a shared storage class does not end up with its home on a host-local datastore.
+  `PlaceVmsXCluster` with `HostRecommRequired=true`. In vCenter 9.2 and later, it treats a disk whose backing names a full `[ds] path` as an existing disk: the disk stays on that datastore, and only hosts that can reach it are recommended. `PlaceVm` is now used only for instance storage, whose magic disk ID `PlaceVmsXCluster` does not support. vCenter 9.2 is also the release that introduces `HostLocalStorageSupport`, so the `supports_host_local_storage` capability is the only gate.
+- **The VM's home stays on a datastore that complies with the VM's own policy.** DRS puts the VM's home on the datastore of the first disk in the ConfigSpec's `deviceChange` that it places itself, and returns it in `files.vmPathName`; a pinned (existing) disk does not count unless every disk is pinned, and `ConfigSpec.vmProfile` plays no part. Before vCenter 9.2, `files.vmPathName` could name any of the VM's datastores when its disks spanned several. A VM with image disks already leads with them. A VM without any (an ISO VM, for example) gets a small placement-only disk carrying the VM's storage class policy ahead of its PVC disks, so a VM with a shared storage class does not end up with its home on a host-local datastore.
 - **Every PVC contributes a placement disk, not only host-local ones.** A
   placement-only disk carrying the PVC's storage policy is added for each of
   the VM's PVCs, so the recommendation accounts for all of the VM's storage
@@ -225,19 +225,20 @@ and `cns.vmware.com/selected-node-is-zone: "false"`.
   provisions there, the same mechanism a host-local storage class uses. **The
   gap is narrower than "unsupported":** nothing pins the VM to that host
   afterward, so if DRS migrates it — for load balancing or host maintenance —
-  in the window between power-on and the volume finishing its bind, the VM can
-  end up unable to reach a volume CNS already committed elsewhere. While the
-  volume is still unprovisioned this self-corrects, since the stamped host is
-  re-published from wherever the VM currently is on every reconcile; only a
-  migration that lands after CNS commits the volume causes a problem, and
-  nothing in this feature detects or guards against that specific race.
-- **VM Groups** are supported. Group placement sends each member's ConfigSpec, with its bound volumes named by their real paths, in one `PlaceVmsXCluster` call, so each member is limited to the hosts that can reach its own volumes. Before `CRM-4964` that call ignored disk backings and gave every member the same substituted host. A member whose host-local PVC was already given a host but is not Bound yet holds up the group's placement until the PVC binds, the same as for a VM placed on its own.
+  after its host has been stamped onto the PVC and before the volume is
+  attached, the VM can end up unable to reach the volume. The selected node is
+  stamped only once, since CSI does not support changing it, and nothing in
+  this feature detects or guards against that race.
+- **VM Groups** are supported. Group placement sends each member's ConfigSpec, with its bound volumes named by their real paths, in one `PlaceVmsXCluster` call, so each member is limited to the hosts that can reach its own volumes. A member whose host-local PVC was already given a host but is not Bound yet holds up the group's placement until the PVC binds, the same as for a VM placed on its own.
 - **VM-VM affinity limits group placement.** DRS places VMs linked by a VM-VM policy together, all or nothing. Members with a VM-VM affinity policy whose host-local volumes are on different hosts cannot be placed, and neither can members with a VM-VM anti-affinity policy whose existing disks are on the same single-host datastore. Both fail with `NoCompatibleHost`. Members without a VM-VM policy are placed independently.
 - **Placement faults are all or nothing.** `PlaceVmsXCluster` stops at the first VM it cannot place and returns only that VM's faults, which name the VM, the disk and its datastore (for example `ExistingDiskProfileMismatch`, or `NoCompatibleHost` with `ExistingDiskDatastoreNotAccessible`). The failing member's `PlacementReady` condition shows them, and the other members report that another member could not be placed.
-- `VirtualMachineStatus.NodeName` (`api/v1alpha6`) already exists but serves a
-  different purpose (VKS node identity) and is not reused by this feature. The
-  host a pending volume must be provisioned on is published to the PVC, and no
-  annotation is written on the VirtualMachine at all.
+- `VirtualMachineStatus.NodeName` (`api/v1alpha6`) already exists but is the
+  host's name in vCenter, not the Supervisor node's name, so it is not reused by
+  this feature. `VirtualMachineStatus.HostID` is added instead: the observed
+  managed object ID of the host the VM runs on. The volume controllers map it
+  to the Supervisor node through the node's `vmware-system-esxi-node-moid`
+  annotation and publish that node to the pending PVC. No annotation is
+  written on the VirtualMachine.
 
 ---
 

@@ -3673,6 +3673,7 @@ func autoConvert_v1alpha2_VirtualMachineStatus_To_v1alpha6_VirtualMachineStatus(
 func autoConvert_v1alpha6_VirtualMachineStatus_To_v1alpha2_VirtualMachineStatus(in *v1alpha6.VirtualMachineStatus, out *VirtualMachineStatus, s conversion.Scope) error {
 	out.Class = (*v1alpha2common.LocalObjectRef)(unsafe.Pointer(in.Class))
 	// WARNING: in.NodeName requires manual conversion: does not exist in peer-type
+	// WARNING: in.HostID requires manual conversion: does not exist in peer-type
 	out.PowerState = VirtualMachinePowerState(in.PowerState)
 	out.Conditions = *(*[]v1.Condition)(unsafe.Pointer(&in.Conditions))
 	// WARNING: in.Crypto requires manual conversion: does not exist in peer-type

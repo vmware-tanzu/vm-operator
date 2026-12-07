@@ -299,9 +299,9 @@ func CreateConfigSpecForPlacement(
 		// The dummy disk is added even when the VM has PVCs, and it must come
 		// before their placement disks below. DRS puts the VM's home on the
 		// datastore of the first disk in DeviceChange that it places itself,
-		// and returns it in files.vmPathName (CRM-5357), and a PVC disk named
-		// by its existing datastore path is pinned rather than placed
-		// (CRM-4964). Leading with a disk that carries the VM's own
+		// and returns it in files.vmPathName, and a PVC disk named by its
+		// existing datastore path is pinned rather than placed (vCenter 9.2
+		// and later). Leading with a disk that carries the VM's own
 		// storage policy keeps the VM's home on a datastore that complies with
 		// that policy, rather than on the datastore of one of its volumes --
 		// for example a host-local datastore when the VM's storage class is a
@@ -587,8 +587,6 @@ func addPVCPlacementDisks(
 		return
 	}
 
-	deviceKey := pvcPlacementStartDeviceKey(configSpec)
-
 	for _, pvc := range pvcs {
 		capacity, ok := pvc.Status.Capacity[corev1.ResourceStorage]
 		if !ok {
@@ -601,7 +599,7 @@ func addPVCPlacementDisks(
 		}
 
 		backing := &vimtypes.VirtualDiskFlatVer2BackingInfo{
-			ThinProvisioned: ptr.To(false),
+			ThinProvisioned: new(false),
 		}
 
 		// A volume that already exists is named by its path, so it is not
@@ -625,7 +623,6 @@ func addPVCPlacementDisks(
 				Device: &vimtypes.VirtualDisk{
 					CapacityInBytes: capacity.Value(),
 					VirtualDevice: vimtypes.VirtualDevice{
-						Key:     deviceKey,
 						Backing: backing,
 					},
 				},
@@ -635,30 +632,5 @@ func addPVCPlacementDisks(
 					},
 				},
 			})
-
-		deviceKey--
 	}
-}
-
-// pvcPlacementStartDeviceKey returns the first device key to use for the
-// placement-only PVC disks, below every key already in the ConfigSpec. This
-// mirrors what EnsureDisksHaveControllers does for the controllers it adds,
-// rather than assuming a fixed range is free.
-func pvcPlacementStartDeviceKey(
-	configSpec *vimtypes.VirtualMachineConfigSpec) int32 {
-
-	// Device keys in a ConfigSpec are negative, so the lowest key is the most
-	// negative one. Starting at zero keeps the result negative even when the
-	// ConfigSpec holds no devices, or only ones with positive keys.
-	minKey := int32(0)
-
-	for _, bdc := range configSpec.DeviceChange {
-		if dc := bdc.GetVirtualDeviceConfigSpec(); dc != nil && dc.Device != nil {
-			if key := dc.Device.GetVirtualDevice().Key; key < minKey {
-				minKey = key
-			}
-		}
-	}
-
-	return minKey - pvcPlacementDeviceKeyOffset
 }

@@ -1508,6 +1508,12 @@ type VirtualMachineStatus struct {
 
 	// +optional
 
+	// HostID describes the observed managed object ID of the ESXi host on
+	// which the VirtualMachine is scheduled.
+	HostID string `json:"hostID,omitempty"`
+
+	// +optional
+
 	// PowerState describes the observed power state of the VirtualMachine.
 	PowerState VirtualMachinePowerState `json:"powerState,omitempty"`
 

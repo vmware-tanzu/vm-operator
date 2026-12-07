@@ -124,6 +124,7 @@ func (r *Reconciler) ReconcileNormal(
 		return err
 	}
 
+	status.ObservedGeneration = obj.Generation
 	obj.Status = status
 	return nil
 }

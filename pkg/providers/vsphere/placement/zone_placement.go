@@ -373,7 +373,7 @@ func getPlacementRecommendation(
 		// must land on a host that can reach its volumes. PlaceVmsXCluster
 		// treats each disk whose backing names a full datastore path as an
 		// existing disk that stays where it is, and only recommends hosts that
-		// can reach all of them (CRM-4964).
+		// can reach all of them (vCenter 9.2 and later).
 		//
 		// TODO: requesting a host recommendation only when a specific feature
 		// needs one has been called out as a false optimization, and this

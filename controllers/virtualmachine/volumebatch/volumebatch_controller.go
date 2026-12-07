@@ -949,10 +949,10 @@ func (r *Reconciler) handlePVCWithWFFC(
 			return err
 		}
 		if hostLocal {
-			// A host-local PVC's selected node is a host rather than a zone,
-			// and it is published by the vSphere provider once the VM has
-			// actually been created on that host. Leave it alone here.
-			return nil
+			// A host-local volume can only be reached from a single host, so
+			// it must be provisioned on the host the VM was created on rather
+			// than anywhere in the VM's zone.
+			return r.setHostLocalSelectedNode(ctx, &pvc)
 		}
 	}
 
@@ -961,7 +961,8 @@ func (r *Reconciler) handlePVCWithWFFC(
 		// Fallback to the label value if Status hasn't been updated yet.
 		zoneName = ctx.VM.Labels[corev1.LabelTopologyZone]
 		if zoneName == "" {
-			return errors.New("VM does not have Zone set")
+			// The VM is reconciled again once its zone is set.
+			return pkgerr.NoRequeueNoErr("VM does not have Zone set")
 		}
 	}
 
@@ -972,6 +973,46 @@ func (r *Reconciler) handlePVCWithWFFC(
 	pvc.Annotations[storagehelpers.AnnSelectedNode] = zoneName
 
 	if err := r.Client.Update(ctx, &pvc); err != nil {
+		return fmt.Errorf("cannot update PVC to add selected-node annotation: %w", err)
+	}
+
+	return nil
+}
+
+// setHostLocalSelectedNode sets the selected-node annotation on an unbound
+// host-local PVC to the Supervisor Node of the ESXi host the VM runs on, so
+// that CSI provisions the volume on a datastore that host can reach.
+//
+// The host is taken from where the VM actually is, rather than from the host
+// placement recommended, so nothing is committed to before the VM exists.
+func (r *Reconciler) setHostLocalSelectedNode(
+	ctx *pkgctx.VolumeContext,
+	pvc *corev1.PersistentVolumeClaim) error {
+
+	if kubeutil.HasVirtualMachineDataSourceRef(*pvc) {
+		// The PVC describes one of the VM's own disks, which already exists
+		// wherever the VM does, so there is no host to hand off.
+		return nil
+	}
+
+	hostID := ctx.VM.Status.HostID
+	if hostID == "" {
+		// The VM is reconciled again once its status names its host.
+		return pkgerr.NoRequeueNoErr("VM does not have a host set")
+	}
+
+	nodeName, err := kubeutil.GetNodeNameForESXHostMoID(ctx, r.Client, hostID)
+	if err != nil {
+		return fmt.Errorf("failed to resolve node for host %s: %w", hostID, err)
+	}
+
+	if pvc.Annotations == nil {
+		pvc.Annotations = map[string]string{}
+	}
+	pvc.Annotations[constants.CNSSelectedNodeIsZoneAnnotationKey] = "false"
+	pvc.Annotations[storagehelpers.AnnSelectedNode] = nodeName
+
+	if err := r.Client.Update(ctx, pvc); err != nil {
 		return fmt.Errorf("cannot update PVC to add selected-node annotation: %w", err)
 	}
 

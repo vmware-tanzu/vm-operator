@@ -55,7 +55,7 @@ are provisioned there.
 | Term | Meaning |
 |---|---|
 | Host-local datastore | Direct attached VMFS datastore mounted on a single ESXi host. |
-| Host-local `StorageClass` | A `StorageClass` whose SPBM policy declares the `StorageLocality` capability, so it is satisfied only by host-local datastores. Observed on `StoragePolicy.status.hostLocal`. |
+| Host-local `StorageClass` | A `StorageClass` whose SPBM policy declares the `StorageLocality` capability, so it is satisfied only by host-local datastores. Observed on `StoragePolicy.status.hostLocal`, which is unset until the policy has been reconciled. |
 | Supervisor node | A Kubernetes `Node` representing an ESXi host. Carries `vmware-system-esxi-node-moid` and `topology.kubernetes.io/zone`. |
 | Selected node | `volume.kubernetes.io/selected-node` on a PVC, naming the node CNS must provision on. Paired with `cns.vmware.com/selected-node-is-zone=false` for a host. |
 | Disk path | A volume's real datastore path, e.g. `[local-1] fcd/<id>.vmdk`, obtained from CNS. Naming it in the placement ConfigSpec is what lets DRS work out the host. |
@@ -119,12 +119,13 @@ flowchart LR
 | Component | Responsibility |
 |---|---|
 | `pkg/config/capabilities` | Maps the `supports_host_local_storage` capability to `pkgcfg.Features.HostLocalStorage`. |
-| `pkg/util/kube` | `IsHostLocalStorageProfile`, `HasVirtualMachineDataSourceRef`. |
-| `pkg/providers/vsphere/vmprovider_vm_hostlocal_storage.go` | Resolves each bound volume's disk path from CNS, adds the per-PVC placement disks, and publishes the host to the PVCs after create. |
+| `pkg/util/kube` | `IsHostLocalStorageProfile`, `HasVirtualMachineDataSourceRef`, `GetNodeNameForESXHostMoID`. |
+| `pkg/providers/vsphere/vmprovider_vm_hostlocal_storage.go`, `vmprovider_vm_pvc_placement.go` | Resolves each bound volume's disk path from CNS, adds the per-PVC placement disks, and decides whether placement must return a host. |
+| `pkg/providers/vsphere/vmlifecycle` | Records the managed object ID of the host the VM runs on in `status.hostID`. |
 | `pkg/providers/vsphere/placement` | Requests a DRS host recommendation via `PlaceVmsXCluster` (`HostRecommRequired=true`) when the VM has host-local storage. `PlaceVm` remains only for instance storage. |
 | `pkg/providers/vsphere/vmprovider_vmgroup.go` | Resolves each group member's bound volume paths for the group's single `PlaceVmsXCluster` call, so each member is limited to the hosts that can reach its own volumes. |
 | `pkg/providers/vsphere/virtualmachine` | Expresses storage-policy requirements to DRS via a placement-only disk. |
-| `controllers/virtualmachine/volume`, `.../volumebatch` | Publishes the resolved host to CNS/CSI on the PVC. |
+| `controllers/virtualmachine/volume`, `.../volumebatch` | Maps the VM's `status.hostID` to its Supervisor node and publishes that node to CNS/CSI on the PVC. |
 
 ### 3.2 API surface
 
@@ -233,8 +234,8 @@ Two properties of the vSphere placement APIs shape this design:
 - **SPBM compliance is only evaluated when a datastore recommendation is
   requested.** Host-local placement therefore always requests one, so that the
   recommended host is guaranteed to have a policy-compliant datastore.
-- **`PlaceVmsXCluster` pins existing disks (`CRM-4964`).** A disk whose backing names a full `[ds] path` is an existing disk: it stays on that datastore, and only hosts that can reach every existing-disk datastore of the VM (or of the VMs linked to it by a VM-VM policy) are candidates. Before that fix the cross-cluster API ignored disk backings and returned the same host whatever disks the ConfigSpec named, which is why this feature first used `PlaceVm`. Both single-VM and group placement now use `PlaceVmsXCluster`; `PlaceVm` remains only for instance storage.
-- **The VM's home follows the first disk DRS places itself.** DRS lists the disks it places, in `deviceChange` order, before the pinned ones, and sets `files.vmPathName` from the first of them. Before `CRM-5357` (tera `7357d0ed3579`, vCenter 9.2), `CaptureXdrsClusterPlacementResult` rebuilt the recommendation grouped by datastore in pointer order before `FillConfigSpecWithSdrsResult` read it, so when the VM's disks spanned several datastores `files.vmPathName` named an arbitrary one of them. The fix keeps the recommendation's order, and VM Operator takes the VM's home from `files.vmPathName`. There is no separate entry for the VM's home, and `ConfigSpec.vmProfile` does not influence it. The placement ConfigSpec therefore always leads with a disk carrying the VM's own storage policy: the image's disks when there are any, otherwise a small placement-only disk added ahead of the PVC disks. Without it, a VM with no image disks and a bound host-local PVC would get its home on the host-local datastore even when its own storage class is shared.
+- **`PlaceVmsXCluster` pins existing disks (vCenter 9.2 and later).** A disk whose backing names a full `[ds] path` is an existing disk: it stays on that datastore, and only hosts that can reach every existing-disk datastore of the VM (or of the VMs linked to it by a VM-VM policy) are candidates. Earlier releases ignored disk backings in the cross-cluster API and returned the same host whatever disks the ConfigSpec named, which is why this feature first used `PlaceVm`. Both single-VM and group placement now use `PlaceVmsXCluster`; `PlaceVm` remains only for instance storage.
+- **The VM's home follows the first disk DRS places itself.** DRS lists the disks it places, in `deviceChange` order, before the pinned ones, and sets `files.vmPathName` from the first of them. Before vCenter 9.2, when the VM's disks spanned several datastores, `files.vmPathName` could name an arbitrary one of them. vCenter 9.2 keeps the recommendation's order, and VM Operator takes the VM's home from `files.vmPathName`. There is no separate entry for the VM's home, and `ConfigSpec.vmProfile` does not influence it. The placement ConfigSpec therefore always leads with a disk carrying the VM's own storage policy: the image's disks when there are any, otherwise a small placement-only disk added ahead of the PVC disks. Without it, a VM with no image disks and a bound host-local PVC would get its home on the host-local datastore even when its own storage class is shared.
 
 ### 5.2 Datastore placement on create
 
@@ -374,27 +375,31 @@ sequenceDiagram
 
 For a pending volume, the host decision must reach CNS before provisioning.
 Because a host-local volume cannot be moved once provisioned, the decision is
-published only **after** the VM has actually been created — the provider reads
-the host the VM really runs on, maps it back to its Supervisor node, and stamps
-that node on the VM's unprovisioned host-local PVCs.
+published only **after** the VM has actually been created. The provider records
+the managed object ID of the host the VM really runs on in `status.hostID`,
+next to `status.nodeName`. The volume reconcilers, which already stamp a zone
+onto ordinary `WaitForFirstConsumer` PVCs, map that ID back to its Supervisor
+node through the node's `vmware-system-esxi-node-moid` annotation and stamp
+the node onto the VM's unprovisioned host-local PVCs instead of a zone. They
+are the only writer of a PVC's selected node.
 
-Running this on every reconcile makes it self-correcting: a failed attempt is
-simply retried, and once the volume is provisioned there is nothing left to do.
+The volume reconcilers are triggered by changes to the VM, so the handoff
+happens as soon as the VM's status names its host. Until then they return a
+`NoRequeueError` rather than polling. A failed attempt is retried, and once the
+volume is provisioned there is nothing left to do.
 
 ```mermaid
 flowchart TD
-    A[Reconcile of an existing VM] --> B{VM assigned to a host?}
+    A[Volume reconcile of a created VM] --> B{Unbound WFFC PVC<br/>without a selected node?}
     B -- no --> Z[Nothing to do]
-    B -- yes --> C{Any host-local PVC<br/>still unprovisioned<br/>and carrying no host?}
-    C -- no --> Z
-    C -- yes --> D[Map the VM's host MoID<br/>back to its Supervisor node]
-    D --> E["Stamp each PVC:<br/>selected-node = node<br/>selected-node-is-zone = false"]
-    E --> F[CNS provisions the volume<br/>on that host]
+    B -- yes --> C{Host-local policy?}
+    C -- no --> Y["Stamp the VM's zone<br/>(unchanged)"]
+    C -- yes --> D{status.hostID set?}
+    D -- no --> W[Wait for the VM update]
+    D -- yes --> E[Map the host MoID<br/>to its Supervisor node]
+    E --> F["Stamp the PVC:<br/>selected-node = node<br/>selected-node-is-zone = false"]
+    F --> G[CNS provisions the volume<br/>on that host]
 ```
-
-The zone handoff for non-host-local WFFC PVCs is unchanged and remains in the
-volume reconcilers; they deliberately leave host-local PVCs alone so that there
-is exactly one writer of a host-local PVC's selected node.
 
 ---
 
@@ -444,6 +449,7 @@ sequenceDiagram
     participant VMC as VirtualMachine controller
     participant Prov as vSphere provider
     participant VC as vCenter / DRS
+    participant VolC as Volume controller
     participant CSI as CNS / CSI
 
     Client->>VMC: Create VirtualMachine and a pending PVC
@@ -454,13 +460,14 @@ sequenceDiagram
     VC-->>Prov: Host H whose datastore satisfies the policy
     Prov->>VC: Create the VM on H with its files on that datastore
     Note over Prov: Nothing recorded yet; H is only a candidate until now
-    VMC->>Prov: Next reconcile
     Prov->>VC: Read the host the VM actually runs on
     VC-->>Prov: Host H
-    Prov->>CSI: Stamp the PVC: selected-node = H, selected-node-is-zone false
+    Prov-->>VMC: status.hostID = H
+    VMC-->>VolC: VM updated
+    VolC->>CSI: Stamp the PVC: selected-node = H's node, selected-node-is-zone false
     CSI->>CSI: Provision the volume on H's host-local datastore
-    CSI-->>Prov: Bound
-    Note over Prov,CSI: The volume follows the VM to H
+    CSI-->>VolC: Bound
+    Note over VolC,CSI: The volume follows the VM to H
 ```
 
 ---
@@ -472,7 +479,7 @@ sequenceDiagram
 | Fast deploy | **Required.** Provides explicit datastore placement on create, as described in §5.2. |
 | Zones | A resolved host implies a zone; the zone label is set from the node's zone and must remain consistent with it. |
 | Instance storage | Not supported together. Both features determine the host, and their requirements can conflict; the conflict surfaces as the invariant in §5.5.1 rather than a mis-placed VM. |
-| VM Groups | Supported. Each member's placement ConfigSpec is built the same way as for a VM placed on its own, so its PVCs are included and its provisioned volumes are named by their disk paths, and `PlaceVmsXCluster` only recommends hosts that can reach them (`CRM-4964`). |
+| VM Groups | Supported. Each member's placement ConfigSpec is built the same way as for a VM placed on its own, so its PVCs are included and its provisioned volumes are named by their disk paths, and `PlaceVmsXCluster` only recommends hosts that can reach them. |
 | Zone constraints from PVCs | Unchanged. Existing zone-level constraint derivation continues to apply and is complementary. The two mechanisms also share a failure mode at their respective granularities: several `Immediate`-bound PVCs may be provisioned into domains that do not intersect, and the VM is rejected (§11 item 5). |
 
 ---
@@ -484,7 +491,7 @@ sequenceDiagram
 | Volumes on different hosts | Reject; the request is unsatisfiable. |
 | Placement returns a host other than the known one | Fail the operation; never substitute silently. |
 | A PVC names a Supervisor node that does not exist or lacks a host MoID | Fail placement; the VM is not created. |
-| The VM's host cannot be mapped back to a Supervisor node | Fail that reconcile step and retry; the PVC is left unstamped rather than stamped with a name CNS cannot match. |
+| The VM's host cannot be mapped back to a Supervisor node | The volume reconcile fails and is retried; the PVC is left unstamped rather than stamped with a name CNS cannot match. |
 | Known host's zone is outside the zones the VM's PVCs allow | Reject; the request is unsatisfiable. |
 | No host has a policy-compliant datastore | Surfaces as a placement failure with no candidates. |
 | Pending host-local PVC on an `Immediate` class | Placement waits for the bind, then adopts the host CNS chose (§5.4). |
@@ -514,8 +521,8 @@ binding modes:
 
 ## 11. Scope limitations and follow-on work
 
-1. **End-to-end suite coverage.** The `VM-HOSTLOCAL-STORAGE` spec (`test/e2e/vmservice/vmservice/virtualmachine/vm_hostlocal_storage.go`) covers single-VM and group placement on bound host-local PVCs and a group member's `WaitForFirstConsumer` PVC. It is skipped unless the capability is active and the host-local storage classes are configured, and it is labeled `extended-functional`. It has been validated on a Supervisor whose vCenter has the `CRM-4964` fix.
-2. **VM Groups.** Supported since `CRM-4964`. Before that fix, a real 3-VM `PlaceVmsXCluster` batch of exactly the shape group placement sends gave every VM the same substituted host and datastore regardless of its volumes, while the same ConfigSpecs sent through `PlaceVm` were placed correctly. DRS now pins each existing disk and only recommends hosts that can reach it (tera `2511688511ad`, `f638c10f4d6f`). The remaining limits come from how DRS groups VMs: VMs linked by a VM-VM policy are placed together, all or nothing, so affine members whose volumes are on different hosts, or anti-affine members whose volumes share a single-host datastore, fail with `NoCompatibleHost`. The call also stops at the first VM it cannot place and reports only that VM's faults.
+1. **End-to-end suite coverage.** The `VM-HOSTLOCAL-STORAGE` spec (`test/e2e/vmservice/vmservice/virtualmachine/vm_hostlocal_storage.go`) covers single-VM and group placement on bound host-local PVCs and a group member's `WaitForFirstConsumer` PVC. It is skipped unless the capability is active and the host-local storage classes are configured, and it is labeled `experimental`. It has passed on a Supervisor running vCenter 9.2.
+2. **VM Groups.** Supported on vCenter 9.2 and later, where `PlaceVmsXCluster` pins each existing disk and only recommends hosts that can reach it. On earlier releases, a 3-VM `PlaceVmsXCluster` batch of exactly the shape group placement sends gave every VM the same substituted host and datastore regardless of its volumes. The remaining limits come from how DRS groups VMs: VMs linked by a VM-VM policy are placed together, all or nothing, so affine members whose volumes are on different hosts, or anti-affine members whose volumes share a single-host datastore, fail with `NoCompatibleHost`. The call also stops at the first VM it cannot place and reports only that VM's faults.
 3. **Self-referential volumes.** Volumes whose data source is the VM itself are
    derived from the VM's own placement and need not participate in host
    resolution; excluding them keeps the conflict check strictly about
@@ -533,13 +540,12 @@ binding modes:
      stamped onto the PVC, and CSI provisions there. What this shape lacks is
      a guarantee that the VM *stays* on that host. Nothing pins it there,
      because until the volume is bound and attached the VM has no host-local
-     disk holding it in place. While the PVC is still unprovisioned this
-     self-corrects: the selected node is re-published from the VM's *current*
-     host on every reconcile. The gap is narrow and specific: only a DRS
-     migration that lands *after* CNS has committed the volume causes a
-     problem, since the volume cannot then follow — the VM fails to attach it,
-     with no recovery short of deleting the PVC. Nothing in this feature
-     detects or guards against that specific race.
+     disk holding it in place. The selected node is stamped only once, since
+     CSI does not support changing it, so a DRS migration that lands after the
+     node is stamped and before the volume is attached causes a problem: the
+     volume cannot then follow, and the VM fails to attach it, with no recovery
+     short of deleting the PVC. Nothing in this feature detects or guards
+     against that race.
 
    Closing that gap would need a DRS VM-Host rule, or placing the VM's home on
    the same host-local datastore. Two candidate mechanisms were evaluated and

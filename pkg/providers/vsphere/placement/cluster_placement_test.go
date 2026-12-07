@@ -88,7 +88,7 @@ var _ = Describe("PlaceVMsXClusterErrors", func() {
 	})
 
 	// DRS names the VM, the disk and its datastore in the faults for existing
-	// disks (CRM-4964). Group placement shows those messages on the failing
+	// disks. Group placement shows those messages on the failing
 	// member's PlacementReady condition, so the user can tell which volume is
 	// at fault.
 	It("keeps the disk and host details of existing-disk faults", func() {

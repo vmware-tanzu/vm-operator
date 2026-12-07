@@ -997,20 +997,17 @@ func errOrReconcileErr(reconcileErr, err error) error {
 // updateVirtualMachine performs the following operations in the stated order:
 //
 //  1. Fetch properties
-//  2. Reconcile host-local storage
-//  3. Fetch recent tasks
-//  4. Fetch attached tags
-//  5. Fetch volume info
-//  6. Reconcile status
-//  7. Reconcile location
-//  8. Reconcile schema upgrade
-//  9. Reconcile backup state
-//  10. Reconcile snapshot revert
-//  11. Reconcile config
-//  12. Reconcile power state
-//  13. Reconcile snapshot create
-//
-//nolint:gocyclo
+//  2. Fetch recent tasks
+//  3. Fetch attached tags
+//  4. Fetch volume info
+//  5. Reconcile status
+//  6. Reconcile location
+//  7. Reconcile schema upgrade
+//  8. Reconcile backup state
+//  9. Reconcile snapshot revert
+//  10. Reconcile config
+//  11. Reconcile power state
+//  12. Reconcile snapshot create
 func (vs *vSphereVMProvider) updateVirtualMachine(
 	vmCtx pkgctx.VirtualMachineContext,
 	vcVM *object.VirtualMachine,
@@ -1033,34 +1030,7 @@ func (vs *vSphereVMProvider) updateVirtualMachine(
 	}
 
 	//
-	// 2. Reconcile host-local storage
-	//
-	//    This publishes the host the VM was actually created on to any of its
-	//    host-local PVCs that are not yet provisioned, so that CNS provisions
-	//    their volumes on that same host.
-	//
-	//    It runs this early, immediately after the VM's host is known, because
-	//    later steps depend on those volumes existing. Reconciling config, in
-	//    particular, fails while a PVC is still pending, and publishing after
-	//    that point would never be reached: the volume would wait for a host
-	//    that the VM would never get around to telling it.
-	//
-	//    It deliberately does not happen during placement either, since the
-	//    host must not be committed to anywhere until the VM really exists on
-	//    it. Running every reconcile makes it recover on its own if an earlier
-	//    attempt failed.
-	//
-	if pkgcfg.FromContext(vmCtx).Features.HostLocalStorage {
-		if err := vs.reconcileHostLocalStorage(vmCtx); err != nil {
-			if pkgerr.IsNoRequeueError(err) {
-				return errOrReconcileErr(reconcileErr, err)
-			}
-			reconcileErr = getReconcileErr("host-local storage", reconcileErr, err)
-		}
-	}
-
-	//
-	// 3. Get the recent tasks.
+	// 2. Get the recent tasks.
 	//
 	ctxWithRecentTaskInfo, err := vs.getRecentTaskInfo(vmCtx, vcClient)
 	if err != nil {
@@ -1069,7 +1039,7 @@ func (vs *vSphereVMProvider) updateVirtualMachine(
 	vmCtx.Context = ctxWithRecentTaskInfo
 
 	//
-	// 4. Get the attached tags.
+	// 3. Get the attached tags.
 	//
 	ctxWithAttachedTags, err := vs.getTags(vmCtx, vcClient)
 	if err != nil {
@@ -1078,7 +1048,7 @@ func (vs *vSphereVMProvider) updateVirtualMachine(
 	vmCtx.Context = ctxWithAttachedTags
 
 	//
-	// 5. Get the volume info.
+	// 4. Get the volume info.
 	//
 	ctxWithVolumeInfo, err := vs.getVolumeInfo(vmCtx, vcClient)
 	if err != nil {
@@ -1087,7 +1057,7 @@ func (vs *vSphereVMProvider) updateVirtualMachine(
 	vmCtx.Context = ctxWithVolumeInfo
 
 	//
-	// 6. Reconcile status
+	// 5. Reconcile status
 	//
 	if err := vs.reconcileStatus(vmCtx, vcVM, vcClient); err != nil {
 		if pkgerr.IsNoRequeueError(err) {
@@ -1097,7 +1067,7 @@ func (vs *vSphereVMProvider) updateVirtualMachine(
 	}
 
 	//
-	// 7. Reconcile location
+	// 6. Reconcile location
 	//
 	if err := vs.reconcileLocation(vmCtx, vcClient); err != nil {
 		if pkgerr.IsNoRequeueError(err) {
@@ -1107,7 +1077,7 @@ func (vs *vSphereVMProvider) updateVirtualMachine(
 	}
 
 	//
-	// 8. Reconcile schema upgrade
+	// 7. Reconcile schema upgrade
 	//
 	//    It is important that this step occurs *after* the status is
 	//    reconciled. This is because reconciling the status builds information
@@ -1121,7 +1091,7 @@ func (vs *vSphereVMProvider) updateVirtualMachine(
 	}
 
 	//
-	// 9. Reconcile backup state (VKS nodes excluded)
+	// 8. Reconcile backup state (VKS nodes excluded)
 	//
 	if err := vs.reconcileBackupState(vmCtx, vcVM); err != nil {
 		if pkgerr.IsNoRequeueError(err) {
@@ -1131,7 +1101,7 @@ func (vs *vSphereVMProvider) updateVirtualMachine(
 	}
 
 	//
-	// 10. Reconcile snapshot revert
+	// 9. Reconcile snapshot revert
 	//
 	if pkgcfg.FromContext(vmCtx).Features.VMSnapshots {
 		if err := vs.reconcileSnapshotRevert(vmCtx, vcVM); err != nil {
@@ -1143,7 +1113,7 @@ func (vs *vSphereVMProvider) updateVirtualMachine(
 	}
 
 	//
-	// 11. Reconcile config
+	// 10. Reconcile config
 	//
 	if err := vs.reconcileConfig(vmCtx, vcVM, vcClient); err != nil {
 		if pkgerr.IsNoRequeueError(err) {
@@ -1173,7 +1143,7 @@ func (vs *vSphereVMProvider) updateVirtualMachine(
 	}
 
 	//
-	// 12. Reconcile power state
+	// 11. Reconcile power state
 	//
 	if err := vs.reconcilePowerState(vmCtx, vcVM); err != nil {
 		if pkgerr.IsNoRequeueError(err) {
@@ -1183,7 +1153,7 @@ func (vs *vSphereVMProvider) updateVirtualMachine(
 	}
 
 	//
-	// 13. Reconcile snapshot create
+	// 12. Reconcile snapshot create
 	//
 	if pkgcfg.FromContext(vmCtx).Features.VMSnapshots {
 		if err := vs.reconcileCurrentSnapshot(vmCtx, vcVM); err != nil {
@@ -1942,7 +1912,8 @@ func (vs *vSphereVMProvider) vmCreateDoPlacement(
 		need, err := hostLocalPlacementNeeded(
 			vmCtx, vs.k8sClient, createArgs.Storage)
 		if err != nil {
-			return err
+			// The VM is reconciled again when its PVCs change.
+			return pkgerr.NoRequeueNoErr(err.Error())
 		}
 		needHostLocalPlacement = need
 	}
@@ -2097,7 +2068,8 @@ func (vs *vSphereVMProvider) vmCreateDoPlacementByGroup(
 		need, err := hostLocalPlacementNeeded(
 			vmCtx, vs.k8sClient, createArgs.Storage)
 		if err != nil {
-			return err
+			// The VM is reconciled again when its PVCs change.
+			return pkgerr.NoRequeueNoErr(err.Error())
 		}
 		result.HostLocalPlacement = need
 	}

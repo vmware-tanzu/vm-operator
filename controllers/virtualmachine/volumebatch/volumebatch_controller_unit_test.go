@@ -34,6 +34,7 @@ import (
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
+	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
 	"github.com/vmware-tanzu/vm-operator/pkg/patch"
 	providerfake "github.com/vmware-tanzu/vm-operator/pkg/providers/fake"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/constants"
@@ -1382,10 +1383,11 @@ func unitTestsReconcile() {
 					vm.Status.Zone = ""
 				})
 
-				It("returns error", func() {
+				It("returns a NoRequeueError, since an update to the VM reconciles it again", func() {
 					err := reconciler.ReconcileNormal(volCtx)
 					Expect(err).To(HaveOccurred())
 					Expect(err.Error()).To(ContainSubstring("VM does not have Zone set"))
+					Expect(pkgerr.IsNoRequeueError(err)).To(BeTrue())
 				})
 			})
 
@@ -1421,22 +1423,47 @@ func unitTestsReconcile() {
 						Spec: infrav1.StoragePolicySpec{ID: policyID},
 					}
 					Expect(ctx.Client.Create(ctx, sp)).To(Succeed())
-					sp.Status.HostLocal = true
+					sp.Status.HostLocal = new(true)
 					Expect(ctx.Client.Status().Update(ctx, sp)).To(Succeed())
 				})
 
-				// A host-local PVC's selected node is a host rather than a
-				// zone, and it is published by the vSphere provider once the
-				// VM has actually been created on that host, so this
-				// controller must not stamp a zone onto it.
-				It("leaves the selected node to the provider", func() {
-					err := reconciler.ReconcileNormal(volCtx)
-					Expect(err).ToNot(HaveOccurred())
+				// A host-local volume can only be reached from one host, so
+				// the selected node is the Node of the host the VM runs on
+				// rather than the VM's zone.
+				When("the VM's status names its host", func() {
+					JustBeforeEach(func() {
+						Expect(ctx.Client.Create(ctx, &corev1.Node{
+							ObjectMeta: metav1.ObjectMeta{
+								Name: "esx-host-42.example.com",
+								Annotations: map[string]string{
+									kubeutil.ESXHostMoIDNodeAnnotationKey: "host-42",
+								},
+							},
+						})).To(Succeed())
+						volCtx.VM.Status.HostID = "host-42"
+					})
 
-					pvc := &corev1.PersistentVolumeClaim{}
-					Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(wffcPVC), pvc)).To(Succeed())
-					Expect(pvc.Annotations).ToNot(HaveKey(storagehelpers.AnnSelectedNode))
-					Expect(pvc.Annotations).ToNot(HaveKey(constants.CNSSelectedNodeIsZoneAnnotationKey))
+					It("sets the selected node to the host's Node", func() {
+						err := reconciler.ReconcileNormal(volCtx)
+						Expect(err).ToNot(HaveOccurred())
+
+						pvc := &corev1.PersistentVolumeClaim{}
+						Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(wffcPVC), pvc)).To(Succeed())
+						Expect(pvc.Annotations).To(HaveKeyWithValue(storagehelpers.AnnSelectedNode, "esx-host-42.example.com"))
+						Expect(pvc.Annotations).To(HaveKeyWithValue(constants.CNSSelectedNodeIsZoneAnnotationKey, "false"))
+					})
+				})
+
+				When("the VM's status does not name its host yet", func() {
+					It("does not set the selected node, and waits for the VM to be updated", func() {
+						err := reconciler.ReconcileNormal(volCtx)
+						Expect(err).To(MatchError(ContainSubstring("VM does not have a host set")))
+						Expect(pkgerr.IsNoRequeueError(err)).To(BeTrue())
+
+						pvc := &corev1.PersistentVolumeClaim{}
+						Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(wffcPVC), pvc)).To(Succeed())
+						Expect(pvc.Annotations).ToNot(HaveKey(storagehelpers.AnnSelectedNode))
+					})
 				})
 
 				When("the HostLocalStorage feature is disabled", func() {

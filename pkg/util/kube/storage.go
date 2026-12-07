@@ -7,6 +7,7 @@ package kube
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -67,36 +68,22 @@ func getPVCAccessibleZones(pvc corev1.PersistentVolumeClaim) sets.Set[string] {
 // on a single ESXi host.
 //
 // This reads the observed SPBM capability from the profile's StoragePolicy
-// object rather than trusting an annotation on the StorageClass. A missing or
-// unreadable StoragePolicy is returned as an error rather than as false,
-// because falsely reporting a host-local policy as ordinary storage would let
-// the VM be placed on a host that cannot reach its disks — the exact failure
-// this is meant to prevent. Callers should propagate the error and retry.
-//
-// The profile ID must not be empty. Callers resolve it from a StorageClass, so
-// an empty value means the caller skipped that step rather than that the policy
-// is not host-local.
+// object rather than trusting an annotation on the StorageClass. A missing
+// StoragePolicy, or one whose status has not been reconciled yet, is returned
+// as an error rather than as false, because falsely reporting a host-local
+// policy as ordinary storage would let the VM be placed on a host that cannot
+// reach its disks — the exact failure this is meant to prevent. Callers should
+// propagate the error and retry.
 func IsHostLocalStorageProfile(
 	ctx context.Context,
 	k8sClient ctrlclient.Client,
 	profileID string) (bool, error) {
 
-	if ctx == nil {
-		panic("ctx is nil")
-	}
-	if k8sClient == nil {
-		panic("k8sClient is nil")
-	}
 	if profileID == "" {
-		panic("profileID is empty")
+		return false, errors.New("storage policy profile ID is empty")
 	}
 
 	name := GetStoragePolicyObjectName(profileID)
-	if name == "" {
-		return false, fmt.Errorf(
-			"failed to construct storage policy name for profile ID %q",
-			profileID)
-	}
 
 	var obj infrav1.StoragePolicy
 	if err := k8sClient.Get(
@@ -112,7 +99,13 @@ func IsHostLocalStorageProfile(
 			name, profileID, err)
 	}
 
-	return obj.Status.HostLocal, nil
+	if obj.Status.HostLocal == nil {
+		return false, fmt.Errorf(
+			"StoragePolicy %q for profile ID %q has not been reconciled yet",
+			name, profileID)
+	}
+
+	return *obj.Status.HostLocal, nil
 }
 
 // HasVirtualMachineDataSourceRef returns true if the given PVC's data source is

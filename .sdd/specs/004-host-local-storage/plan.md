@@ -104,17 +104,20 @@ pkg/providers/vsphere/virtualmachine/configspec.go      MODIFY — phantom disk 
                                                                    CreateConfigSpecForPlacement
 pkg/providers/vsphere/virtualmachine/configspec_test.go MODIFY
 
-pkg/providers/vsphere/vmprovider_vm_hostlocal_storage.go NEW   — resolveHostLocalStorage,
-                                                                 AddPVCPlacementDisks,
-                                                                 reconcileHostLocalStorage
+pkg/providers/vsphere/vmprovider_vm_hostlocal_storage.go NEW   — hostLocalPlacementNeeded,
+                                                                 hostLocalPVCsForVM
+pkg/providers/vsphere/vmlifecycle/update_status.go      MODIFY — status.hostID
+pkg/util/kube/node.go                                   NEW    — GetNodeNameForESXHostMoID
 pkg/providers/vsphere/vmprovider_vm_hostlocal_test.go   NEW    — vcsim end-to-end coverage
 pkg/providers/vsphere/vmprovider_vm.go                  MODIFY — call site in vmCreateDoPlacement,
                                                                    new branch in processPlacementResult
 pkg/providers/vsphere/vmprovider_vmgroup.go             MODIFY — thread new CreateConfigSpecForPlacement param
 
-controllers/virtualmachine/volume/volume_controller.go            MODIFY — handlePVCWithWFFC
+api/v1alpha6/virtualmachine_types.go                              MODIFY — VirtualMachineStatus.HostID
+
+controllers/virtualmachine/volume/volume_controller.go            MODIFY — handlePVCWithWFFC, setHostLocalSelectedNode
 controllers/virtualmachine/volume/volume_controller_unit_test.go  MODIFY
-controllers/virtualmachine/volumebatch/volumebatch_controller.go            MODIFY — handlePVCWithWFFC
+controllers/virtualmachine/volumebatch/volumebatch_controller.go            MODIFY — handlePVCWithWFFC, setHostLocalSelectedNode
 controllers/virtualmachine/volumebatch/volumebatch_controller_unit_test.go  MODIFY
 
 controllers/virtualmachine/virtualmachine/virtualmachine_controller.go  MODIFY — +kubebuilder:rbac nodes marker
@@ -219,11 +222,11 @@ required; Phase 6 above only adds a documentation marker.
 | Risk | Mitigation |
 |------|-----------|
 | DRS recommends a host that cannot reach a provisioned volume | The volume's real datastore path is in the placement ConfigSpec, and DRS validates every disk against the host it picks, so an unreachable host yields no recommendation rather than a wrong one |
-| `PlaceVmsXCluster` ignores the disks in the ConfigSpec | Fixed by DRS in `CRM-4964` (tera `2511688511ad`, `f638c10f4d6f`), which ships in vCenter 9.2 alongside `HostLocalStorageSupport`. Single-VM and group host-local placement both use `PlaceVmsXCluster`; `PlaceVm` remains only for instance storage |
-| DRS means to put the VM's home on the first disk it places, not by `vmProfile` (DRS's one-pager reply says otherwise; tera `main` code does not), and its returned `files.vmPathName` named an arbitrary one of the VM's datastores when its disks spanned several | The placement ConfigSpec always leads with a disk carrying the VM's own policy: the image's disks, or a small placement-only disk ahead of the PVC disks. Follow up with DRS on the one-pager thread. The arbitrary `files.vmPathName` was fixed by DRS in `CRM-5357` (tera `7357d0ed3579`), which ships in vCenter 9.2 |
+| `PlaceVmsXCluster` ignores the disks in the ConfigSpec | Before vCenter 9.2 it did. vCenter 9.2, which also introduces `HostLocalStorageSupport`, keeps an existing disk in place, so single-VM and group host-local placement both use `PlaceVmsXCluster`; `PlaceVm` remains only for instance storage |
+| DRS puts the VM's home on the first disk it places, not by `vmProfile` | The placement ConfigSpec always leads with a disk carrying the VM's own policy: the image's disks, or a small placement-only disk ahead of the PVC disks. Before vCenter 9.2, `files.vmPathName` could name an arbitrary one of the VM's datastores when its disks spanned several |
 | VM-VM affinity or anti-affinity conflicts with where group members' volumes are | DRS fails the linked VMs with `NoCompatibleHost`; documented as a limitation in `spec.md` |
 | A volume told which host to use but not yet bound | It has no datastore for the ConfigSpec, so placement waits for it to bind rather than letting DRS pick a different host |
-| A tentative DRS host choice becoming permanently stuck on the VM | Nothing about the host is recorded on the VM; it is derived afresh each reconcile and only published to the PVC once the VM exists |
+| A tentative DRS host choice becoming permanently stuck on the VM | Nothing about the host is recorded on the VM's spec or annotations; the host is only observed in `status.hostID` once the VM exists, and only then published to the PVC |
 
 **Disable path**: set `supports_host_local_storage` to `false` on the
 Supervisor. All new code paths become no-ops; VMs revert to zone-only

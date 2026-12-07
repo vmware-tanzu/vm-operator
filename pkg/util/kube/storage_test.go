@@ -1625,7 +1625,7 @@ var _ = Describe("IsHostLocalStorageProfile", func() {
 				Name:      kubeutil.GetStoragePolicyObjectName(profileID),
 			},
 			Spec:   infrav1.StoragePolicySpec{ID: profileID},
-			Status: infrav1.StoragePolicyStatus{HostLocal: true},
+			Status: infrav1.StoragePolicyStatus{HostLocal: new(true)},
 		}
 		withObjs = []ctrlclient.Object{&storageClass, &storagePolicy}
 	})
@@ -1650,7 +1650,7 @@ var _ = Describe("IsHostLocalStorageProfile", func() {
 
 	When("the policy does not declare host-local storage", func() {
 		BeforeEach(func() {
-			storagePolicy.Status.HostLocal = false
+			storagePolicy.Status.HostLocal = new(false)
 		})
 
 		It("reports false", func() {
@@ -1673,32 +1673,21 @@ var _ = Describe("IsHostLocalStorageProfile", func() {
 		})
 	})
 
+	When("the StoragePolicy status has not been reconciled yet", func() {
+		BeforeEach(func() {
+			storagePolicy.Status.HostLocal = nil
+		})
+
+		It("returns an error rather than false, so callers retry", func() {
+			_, err := kubeutil.IsHostLocalStorageProfile(ctx, client, profileID)
+			Expect(err).To(MatchError(ContainSubstring("has not been reconciled yet")))
+		})
+	})
+
 	When("the profile ID is empty", func() {
-		It("panics, since a caller that skipped resolving the profile ID must "+
-			"not be told the policy is not host-local", func() {
-
-			fn := func() {
-				_, _ = kubeutil.IsHostLocalStorageProfile(ctx, client, "")
-			}
-			Expect(fn).To(PanicWith("profileID is empty"))
-		})
-	})
-
-	When("the context is nil", func() {
-		It("panics", func() {
-			fn := func() {
-				_, _ = kubeutil.IsHostLocalStorageProfile(nil, client, profileID) //nolint:staticcheck // testing the nil guard
-			}
-			Expect(fn).To(PanicWith("ctx is nil"))
-		})
-	})
-
-	When("the client is nil", func() {
-		It("panics", func() {
-			fn := func() {
-				_, _ = kubeutil.IsHostLocalStorageProfile(ctx, nil, profileID)
-			}
-			Expect(fn).To(PanicWith("k8sClient is nil"))
+		It("returns an error", func() {
+			_, err := kubeutil.IsHostLocalStorageProfile(ctx, client, "")
+			Expect(err).To(MatchError("storage policy profile ID is empty"))
 		})
 	})
 

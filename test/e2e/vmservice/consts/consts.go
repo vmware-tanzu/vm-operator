@@ -65,6 +65,7 @@ const (
 	VMServiceClasslessVMCapabilityName      = "supports_vm_service_classless_vm"
 	WorkloadIPv6CapabilityName              = "supports_workload_ipv6"
 	CSIBackupAPICapabilityName              = "supports_CSI_Backup_API"
+	CDROMPlacementCapabilityName            = "supports_vm_service_cdrom_placement"
 
 	// VMNetworkInterfaceUnitNumbersCapabilityName gates the
 	// spec.network.interfaces[].unitNumber field, its schema-upgrade backfill,

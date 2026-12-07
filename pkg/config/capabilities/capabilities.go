@@ -173,6 +173,10 @@ const (
 
 	// CapabilityKeyBringYourOwnNetworkInterface enables externally owned interfaces.
 	CapabilityKeyBringYourOwnNetworkInterface = "supports_vm_service_byo_network_interface"
+
+	// CapabilityKeyCDROMPlacement is the Supervisor capability key for including
+	// ISO-backed CD-ROMs and their controllers in VM placement and creation.
+	CapabilityKeyCDROMPlacement = "supports_vm_service_cdrom_placement"
 )
 
 var (
@@ -367,6 +371,8 @@ func updateCapabilitiesFeaturesFromCRD(
 			fs.BringYourOwnNetworkInterface = capStatus.Activated
 		case CapabilityKeyLifecycleHooks:
 			fs.LifecycleHooks = capStatus.Activated
+		case CapabilityKeyCDROMPlacement:
+			fs.CDROMPlacement = capStatus.Activated
 		}
 	}
 	return fs

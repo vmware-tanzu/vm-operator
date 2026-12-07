@@ -234,6 +234,7 @@ type FeatureStates struct {
 	CSIBackupAPI                  bool
 	BringYourOwnNetworkInterface  bool
 	LifecycleHooks                bool
+	CDROMPlacement                bool
 }
 
 type InstanceStorage struct {

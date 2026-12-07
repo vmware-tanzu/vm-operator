@@ -169,7 +169,7 @@ func (v validator) validateVGPUs(policy *vmopv1.VGPUDeviceListPolicy) (field.Err
 		p        = field.NewPath("spec", "hardware", "vGPUs")
 	)
 
-	for i, entry := range policy.Allowed {
+	for i, entry := range policy.GetAllowed() {
 		allErrs = append(allErrs, validateProfileNamePattern(
 			p.Child("allowed").Index(i).Child("profileName"), entry.ProfileName)...)
 	}

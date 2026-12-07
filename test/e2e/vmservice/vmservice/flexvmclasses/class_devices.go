@@ -136,10 +136,10 @@ func ClassDevicesSpec(ctx context.Context, inputGetter func() SpecInput) {
 		Expect(client.Get(ctx, classKey, a6)).To(Succeed())
 		expectClassDevices(a6, a5.Spec.Hardware.Devices)
 		Expect(a6.Spec.Hardware.VGPUs.Count).To(BeNil())
-		Expect(a6.Spec.Hardware.VGPUs.Allowed).To(BeEmpty())
+		Expect(a6.Spec.Hardware.VGPUs.Allowed).To(BeNil())
 		Expect(a6.Spec.Hardware.VGPUs.Denied).To(BeEmpty())
 		Expect(a6.Spec.Hardware.DynamicDirectPathIODevices.Count).To(BeNil())
-		Expect(a6.Spec.Hardware.DynamicDirectPathIODevices.Allowed).To(BeEmpty())
+		Expect(a6.Spec.Hardware.DynamicDirectPathIODevices.Allowed).To(BeNil())
 		Expect(a6.Spec.Hardware.DynamicDirectPathIODevices.Denied).To(BeEmpty())
 
 		ginkgo.By("editing the devices through the VI admin API as a not-yet-upgraded vCenter would")

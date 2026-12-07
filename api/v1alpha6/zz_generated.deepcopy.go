@@ -178,9 +178,13 @@ func (in *DynamicDirectPathIODeviceListPolicy) DeepCopyInto(out *DynamicDirectPa
 	}
 	if in.Allowed != nil {
 		in, out := &in.Allowed, &out.Allowed
-		*out = make([]DynamicDirectPathIODeviceAllowed, len(*in))
-		for i := range *in {
-			(*in)[i].DeepCopyInto(&(*out)[i])
+		*out = new([]DynamicDirectPathIODeviceAllowed)
+		if **in != nil {
+			in, out := *in, *out
+			*out = make([]DynamicDirectPathIODeviceAllowed, len(*in))
+			for i := range *in {
+				(*in)[i].DeepCopyInto(&(*out)[i])
+			}
 		}
 	}
 	if in.Denied != nil {
@@ -728,9 +732,13 @@ func (in *VGPUDeviceListPolicy) DeepCopyInto(out *VGPUDeviceListPolicy) {
 	}
 	if in.Allowed != nil {
 		in, out := &in.Allowed, &out.Allowed
-		*out = make([]VGPUDeviceAllowed, len(*in))
-		for i := range *in {
-			(*in)[i].DeepCopyInto(&(*out)[i])
+		*out = new([]VGPUDeviceAllowed)
+		if **in != nil {
+			in, out := *in, *out
+			*out = make([]VGPUDeviceAllowed, len(*in))
+			for i := range *in {
+				(*in)[i].DeepCopyInto(&(*out)[i])
+			}
 		}
 	}
 	if in.Denied != nil {

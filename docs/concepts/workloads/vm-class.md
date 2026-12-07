@@ -51,7 +51,7 @@ spec:
 
 Each item is one device, so two devices of one profile are two items. Item names are required and unique within the list. The optional `type` names the vGPU vendor plugin. Only `Nvidia` is supported and it is the default. When it creates a VM from the class, the provider adds the `default` devices.
 
-A class can also describe the devices a VM may have. Only `default` takes effect today. A `default` is already checked against the list-level `count` when the class is written; `allowed` and `denied` are stored and checked for shape (for example, that a pattern parses) but are not yet checked against `default` or enforced against VMs. An `allowed` list is never empty: use `count.max: 0` to allow no devices. A `profileName` is matched with `path.Match` semantics, `denied` entries are checked first, and the first matching `allowed` entry applies to a device:
+A class can also describe the devices a VM may have. Only `default` takes effect today. A `default` is already checked against the list-level `count` when the class is written; `allowed` and `denied` are stored and checked for shape (for example, that a pattern parses) but are not yet checked against `default` or enforced against VMs. An unset `allowed` allows any device; an empty `allowed: []` allows none. A `profileName` is matched with `path.Match` semantics, `denied` entries are checked first, and the first matching `allowed` entry applies to a device:
 
 ```yaml
 spec:
@@ -419,7 +419,7 @@ spec:
         default: 16Gi
 ```
 
-This configuration reserves 10 slots of the specified resources under the "gold-tier-profile" reservation profile. `reservedProfileName` is a policy: `default` is the profile a class selects, `allowed` lists the profile names that may be selected (required when `default` is set), and `required: true` rejects an empty selection once the VM `reservedProfileName` field ships; today the class only validates that a required policy has a non-empty default (or a single allowed profile). Older API versions express the same class as `reservedProfileID: gold-tier-profile`, which converts to this policy. `reservedSlots` is deprecated and is kept for compatibility with older namespace writers.
+This configuration reserves 10 slots of the specified resources under the "gold-tier-profile" reservation profile. `reservedProfileName` is a policy: `default` is the profile a class selects, `allowed` lists the profile names that may be selected (required when `default` is set, and a non-empty `allowed` requires a `default`), and `required: true` rejects an empty selection once the VM `reservedProfileName` field ships. Only the default is supplied to a VM; `default: ""` supplies no profile while letting a VM choose one of `allowed`. A required policy needs a non-empty default and may not allow `""`. Older API versions express the same class as `reservedProfileID: gold-tier-profile`, which converts to this policy. `reservedSlots` is deprecated and is kept for compatibility with older namespace writers.
 
 ## JSON Discriminators and Encoding
 

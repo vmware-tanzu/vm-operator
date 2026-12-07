@@ -578,15 +578,17 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(restored.Spec.Hardware.VGPUs).To(Equal(hub.Spec.Hardware.VGPUs))
 			})
 
-			It("keeps unset and empty device lists distinct", func() {
+			// An empty policy would list the field with no bounds, opening it
+			// in a class whose unlisted-field policy closes unlisted fields, so
+			// an empty legacy list converts to no policy, like an unset one.
+			It("converts an empty legacy device list to no policy", func() {
 				spoke := version.newSpoke()
 				Expect(json.Unmarshal([]byte(`{
 					"metadata":{"name":"legacy","namespace":"tenant"},
 					"spec":{"hardware":{"cpus":4,"memory":"4Gi","devices":{"vgpuDevices":[]}}}}`), spoke)).To(Succeed())
 				var hub vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&hub)).To(Succeed())
-				Expect(hub.Spec.Hardware.VGPUs).NotTo(BeNil())
-				Expect(hub.Spec.Hardware.VGPUs.Default).To(BeEmpty())
+				Expect(hub.Spec.Hardware.VGPUs).To(BeNil())
 				Expect(hub.Spec.Hardware.DynamicDirectPathIODevices).To(BeNil())
 			})
 
@@ -804,8 +806,44 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				},
 				Entry("omitted policy", (*vmopv1.EnumPolicy)(nil)),
 				Entry("empty allowed list", &vmopv1.EnumPolicy{Allowed: &[]string{}}),
-				Entry("implicit single allowed profile", &vmopv1.EnumPolicy{Allowed: &[]string{"profile-a"}}),
+				Entry("no profile by default among allowed profiles", &vmopv1.EnumPolicy{Default: ptrTo(""), Allowed: &[]string{"", "profile-a"}}),
 			)
+
+			It("projects no reserved profile ID when the class's default is no profile", func() {
+				hub := classWithPolicies()
+				hub.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptrTo(""), Allowed: &[]string{"", "profile-a"}}
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				raw, err := json.Marshal(spoke)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(string(raw)).ToNot(ContainSubstring(`"reservedProfileID":"profile-a"`))
+			})
+
+			It("drops a device policy left empty when an older writer clears its devices", func() {
+				hub := classWithPolicies()
+				hub.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+					Default: []vmopv1.DynamicDirectPathIODevice{{Name: "ddpio-0", VendorID: 1, DeviceID: 2}},
+					Count:   &vmopv1.CountRange{Min: ptrTo[int32](1)},
+				}
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"devices":{"dynamicDirectPathIODevices":null}}}}`), spoke)).To(Succeed())
+				var restored vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.Hardware.DynamicDirectPathIODevices).To(BeNil())
+			})
+
+			It("keeps an empty allowed device list through older clients", func() {
+				hub := classWithPolicies()
+				hub.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+					Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{},
+				}
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				var restored vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.Hardware.DynamicDirectPathIODevices).To(Equal(hub.Spec.Hardware.DynamicDirectPathIODevices))
+			})
 
 			It("honors an older writer clearing the profile without losing resource ranges", func() {
 				hub := classWithPolicies()
@@ -1015,7 +1053,7 @@ func classWithPolicies() *vmopv1.VirtualMachineClass {
 				VGPUs: &vmopv1.VGPUDeviceListPolicy{
 					Count:   &count,
 					Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "gpu-a"}},
-					Allowed: []vmopv1.VGPUDeviceAllowed{
+					Allowed: &[]vmopv1.VGPUDeviceAllowed{
 						{
 							VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptrTo("gpu-*")},
 							Count:             &vmopv1.CountRange{Max: ptrTo[int32](2)},
@@ -1028,7 +1066,7 @@ func classWithPolicies() *vmopv1.VirtualMachineClass {
 						{Name: "nic0", VendorID: 1, DeviceID: 2, CustomLabel: "x"},
 						{Name: "nic1", VendorID: 1, DeviceID: 2, CustomLabel: "y"},
 					},
-					Allowed: []vmopv1.DynamicDirectPathIODeviceAllowed{{
+					Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{{
 						DynamicDirectPathIODeviceMatcher: vmopv1.DynamicDirectPathIODeviceMatcher{VendorID: ptrTo[int64](1)},
 					}},
 				},

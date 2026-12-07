@@ -130,18 +130,14 @@ func FixedClassProfile(value string) *EnumPolicy {
 	return &EnumPolicy{Default: &value, Allowed: &allowed, Required: &required}
 }
 
-// ClassProfileDefault returns the selected class profile for an older API.
+// ClassProfileDefault returns the reserved profile a class supplies to its
+// VMs: the policy's default, or "" when it has none. An allowed profile that
+// is not the default is never supplied; it is only a profile a VM may choose.
 func ClassProfileDefault(value *EnumPolicy) string {
-	if value == nil {
+	if value == nil || value.Default == nil {
 		return ""
 	}
-	if value.Default != nil {
-		return *value.Default
-	}
-	if value.Allowed != nil && len(*value.Allowed) == 1 {
-		return (*value.Allowed)[0]
-	}
-	return ""
+	return *value.Default
 }
 
 // RestoreClassPolicies restores fields an older API cannot represent unless
@@ -271,10 +267,11 @@ func restoreClassSpec[S any](
 // ClassVGPUPolicy returns a vGPU list policy whose default is a copy of the
 // given devices, each named by its position ("vgpu-0", "vgpu-1", ...). Names are
 // derived from the position so that converting the same legacy list twice
-// yields the same names. A nil list has no policy; an empty list has a policy
-// with no default devices.
+// yields the same names. An empty list has no policy: an absent policy leaves
+// the field to the class's unlisted-field policy, whereas an empty policy would
+// list it with no bounds.
 func ClassVGPUPolicy(devices []VGPUDevice) *VGPUDeviceListPolicy {
-	if devices == nil {
+	if len(devices) == 0 {
 		return nil
 	}
 	devices = slices.Clone(devices)
@@ -288,7 +285,7 @@ func ClassVGPUPolicy(devices []VGPUDevice) *VGPUDeviceListPolicy {
 // whose default is the given devices, each named by its position
 // ("ddpio-0", "ddpio-1", ...). See ClassVGPUPolicy.
 func ClassDynamicDirectPathIOPolicy(devices []DynamicDirectPathIODevice) *DynamicDirectPathIODeviceListPolicy {
-	if devices == nil {
+	if len(devices) == 0 {
 		return nil
 	}
 	devices = slices.Clone(devices)
@@ -305,6 +302,25 @@ func (p *VGPUDeviceListPolicy) GetDefault() []VGPUDevice {
 		return nil
 	}
 	return p.Default
+}
+
+// GetAllowed returns the allowed vGPU entries, or nil when the policy or its
+// allowed list is unset. It does not tell an unset list from an empty one; use
+// the Allowed field for that.
+func (p *VGPUDeviceListPolicy) GetAllowed() []VGPUDeviceAllowed {
+	if p == nil || p.Allowed == nil {
+		return nil
+	}
+	return *p.Allowed
+}
+
+// GetAllowed returns the allowed Dynamic DirectPath I/O entries, or nil when
+// the policy or its allowed list is unset. See VGPUDeviceListPolicy.GetAllowed.
+func (p *DynamicDirectPathIODeviceListPolicy) GetAllowed() []DynamicDirectPathIODeviceAllowed {
+	if p == nil || p.Allowed == nil {
+		return nil
+	}
+	return *p.Allowed
 }
 
 // GetDefault returns the default Dynamic DirectPath I/O devices, or nil when
@@ -351,6 +367,15 @@ func restoreClassDevices(dst, preserved, projected *VirtualMachineClassHardware)
 				[]func(VGPUDevice) any{func(d VGPUDevice) any { return d.ProfileName }},
 				func(d *VGPUDevice) *string { return &d.Name })
 			dropCountOutside(&restored.Count, len(restored.Default))
+			// An older writer that clears the devices of a policy with
+			// nothing else in it removes the policy rather than leaving {}:
+			// {} lists the field with no bounds, which opens it in a class
+			// whose unlisted-field policy would otherwise close it. A {}
+			// written through v1alpha6 is left as is.
+			if restored.Count == nil && len(restored.Default) == 0 &&
+				restored.Allowed == nil && len(restored.Denied) == 0 {
+				restored = nil
+			}
 		}
 		dst.VGPUs = restored
 	}
@@ -368,6 +393,10 @@ func restoreClassDevices(dst, preserved, projected *VirtualMachineClassHardware)
 				},
 				func(d *DynamicDirectPathIODevice) *string { return &d.Name })
 			dropCountOutside(&restored.Count, len(restored.Default))
+			if restored.Count == nil && len(restored.Default) == 0 &&
+				restored.Allowed == nil && len(restored.Denied) == 0 {
+				restored = nil
+			}
 		}
 		dst.DynamicDirectPathIODevices = restored
 	}

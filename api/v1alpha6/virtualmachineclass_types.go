@@ -153,9 +153,9 @@ type VirtualMachineClassSpec struct {
 	// ReservedProfileName selects the reservation profile for the class.
 	// A default requires an explicit list of allowed profile names.
 	// +kubebuilder:validation:XValidation:rule="!has(self.default) || has(self.allowed)",message="a reserved profile default requires allowed profiles"
-	// +kubebuilder:validation:XValidation:rule="!has(self.allowed) || size(self.allowed) <= 1 || has(self.default)",message="multiple allowed reserved profiles require a default"
 	// +kubebuilder:validation:XValidation:rule="!has(self.required) || !self.required || !has(self.allowed) || size(self.allowed) > 0",message="a required reserved profile cannot have an empty allowed list"
-	// +kubebuilder:validation:XValidation:rule="!has(self.required) || !self.required || (has(self.default) ? self.default != '' : (has(self.allowed) && size(self.allowed) == 1 && self.allowed[0] != ''))",message="a required reserved profile needs a non-empty default or a single non-empty allowed profile"
+	// +kubebuilder:validation:XValidation:rule="!has(self.required) || !self.required || (has(self.default) && self.default != '')",message="a required reserved profile needs a non-empty default"
+	// +kubebuilder:validation:XValidation:rule="!has(self.required) || !self.required || !has(self.allowed) || !('' in self.allowed)",message="a required reserved profile cannot allow an empty profile"
 	ReservedProfileName *EnumPolicy `json:"reservedProfileName,omitempty"`
 
 	// +optional

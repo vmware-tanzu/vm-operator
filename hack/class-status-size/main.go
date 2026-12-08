@@ -67,7 +67,7 @@ func vcenterURL(rawURL, testbed string) (*url.URL, error) {
 		u.User = url.UserPassword(os.Getenv("GOVC_USERNAME"), os.Getenv("GOVC_PASSWORD"))
 		return u, nil
 	}
-	b, err := os.ReadFile(testbed)
+	b, err := os.ReadFile(filepath.Clean(testbed))
 	if err != nil {
 		return nil, err
 	}
@@ -130,6 +130,7 @@ func run(ctx context.Context, u *url.URL, outDir string) error {
 			return err
 		}
 		p := filepath.Join(outDir, "configtarget-"+cl.Name()+".json")
+		//nolint:gosec // G703: the output directory is a developer-supplied flag.
 		if err := os.WriteFile(p, b, 0o600); err != nil {
 			return err
 		}

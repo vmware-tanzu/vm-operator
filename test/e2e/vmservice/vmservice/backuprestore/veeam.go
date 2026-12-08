@@ -827,7 +827,7 @@ func runGuestCmd(
 
 	switch config.InfraConfig.NetworkingTopology {
 	case consts.NSX:
-		vmservice.WaitForPodReady(ctx, config, clusterProxy.GetClient(), ns, consts.JumpboxPodName)
+		vmservice.WaitForJumpboxPodReady(ctx, config, clusterProxy.GetClient(), ns)
 		vmservice.VerifyLoginAndRunCmdsInNSXSetup(ctx, config, clusterProxy, ns, consts.JumpboxPodName, vmIP, []string{cmd}, []string{want})
 	default:
 		vmservice.VerifyLoginAndRunCmdsInVDSSetup(config, vmIP, []string{cmd}, []string{want})

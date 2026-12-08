@@ -24,20 +24,18 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
 	"github.com/vmware/govmomi/object"
 	"github.com/vmware/govmomi/property"
 	"github.com/vmware/govmomi/vapi/tags"
 	"github.com/vmware/govmomi/vim25/mo"
 	"github.com/vmware/govmomi/vim25/types"
 	"golang.org/x/crypto/ssh"
-	corev1 "k8s.io/api/core/v1"
+
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-
 	"k8s.io/kubernetes/test/e2e/framework"
-
-	e2eframework "github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 
 	capiutil "sigs.k8s.io/cluster-api/util"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -45,6 +43,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	cnsv1alpha1 "github.com/vmware-tanzu/vm-operator/external/vsphere-csi-driver/api/v1alpha1"
+	e2eframework "github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 	e2essh "github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/ssh"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/testbed"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
@@ -647,28 +646,6 @@ func GetContentLibraryUUIDByName(clName string, wcpClient wcp.WorkloadManagement
 	Expect(vmserviceCLID).NotTo(BeEmpty())
 
 	return vmserviceCLID
-}
-
-// Wait for a max of 2 minutes for the given pod to be ready else return an error.
-func WaitForPodReady(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, name string) {
-	Eventually(func() bool {
-		pod, err := utils.GetPod(ctx, client, ns, name)
-		if err != nil {
-			framework.Logf("retry due to: %v", err)
-			return false
-		}
-
-		for i := range pod.Status.Conditions {
-			if pod.Status.Conditions[i].Type == corev1.PodReady {
-				if pod.Status.Conditions[i].Status == corev1.ConditionTrue {
-					framework.Logf("Pod: %s, ready state: %v", pod.Name, corev1.PodReady)
-					return true
-				}
-			}
-		}
-
-		return false
-	}, config.GetIntervals("default", "wait-pod-ready")...).Should(BeTrue(), "Timed out waiting for Pod %s/%s to be ready", ns, name)
 }
 
 // VerifyLoginAndRunCmdsInNSXSetup verifies ssh login to a given VM's Ip address and run commands with

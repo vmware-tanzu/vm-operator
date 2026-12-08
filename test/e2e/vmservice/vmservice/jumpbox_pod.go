@@ -7,14 +7,19 @@ package vmservice
 import (
 	"context"
 
+	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
+
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/manifestbuilders"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/utils"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/common"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/config"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/consts"
 )
 
@@ -68,4 +73,26 @@ func jumpboxPod(name, namespace string) *corev1.Pod {
 			},
 		},
 	}
+}
+
+// WaitForJumpboxPodReady waits until the jumpbox Pod in namespace reports the
+// Ready condition. The timeout comes from the wait-pod-ready interval.
+func WaitForJumpboxPodReady(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, namespace string) {
+	GinkgoHelper()
+	Eventually(func(g Gomega) {
+		pod, err := utils.GetPod(ctx, client, namespace, consts.JumpboxPodName)
+		g.Expect(err).ToNot(HaveOccurred(), "failed to get jumpbox pod")
+		g.Expect(isPodReady(pod)).To(BeTrue(), "jumpbox pod is not ready")
+	}, config.GetIntervals("default", "wait-pod-ready")...).Should(Succeed(),
+		"Timed out waiting for jumpbox pod %s/%s to be ready", namespace, consts.JumpboxPodName)
+}
+
+// isPodReady reports whether pod has the Ready condition set to True.
+func isPodReady(pod *corev1.Pod) bool {
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodReady {
+			return c.Status == corev1.ConditionTrue
+		}
+	}
+	return false
 }

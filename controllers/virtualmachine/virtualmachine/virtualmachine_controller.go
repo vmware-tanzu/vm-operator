@@ -731,9 +731,8 @@ func (r *Reconciler) ReconcileDelete(ctx *pkgctx.VirtualMachineContext) (reterr 
 		}
 
 		// Release the LifecycleState only after everything above has
-		// succeeded. It reads the existing object, never creating one, and
-		// runs with the capability off as well so that an object created while
-		// it was on never strands the VM.
+		// succeeded. It reads the existing object, never creating one. With
+		// the capability off it does nothing.
 		//
 		// TODO: The Delete and ResourceDelete gate PR evaluates those stages
 		// before this release.

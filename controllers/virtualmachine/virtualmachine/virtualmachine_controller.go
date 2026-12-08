@@ -108,7 +108,6 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 		mgr.GetClient(),
 		ctrl.Log.WithName("controllers").WithName(controlledTypeName),
 		record.New(mgr.GetEventRecorder(controllerNameShort)),
-		mgr.GetAPIReader(),
 		ctx.VMProvider,
 		proberManager)
 
@@ -352,7 +351,6 @@ func NewReconciler(
 	client client.Client,
 	logger logr.Logger,
 	recorder record.Recorder,
-	apiReader client.Reader,
 	vmProvider providers.VirtualMachineProviderInterface,
 	prober prober.Manager) *Reconciler {
 
@@ -360,7 +358,6 @@ func NewReconciler(
 		Context:    ctx,
 		Client:     client,
 		Logger:     logger,
-		APIReader:  apiReader,
 		Recorder:   &vmRecorderWrapper{Recorder: recorder},
 		VMProvider: vmProvider,
 		Prober:     prober,
@@ -392,7 +389,6 @@ type Reconciler struct {
 	client.Client
 	Context    context.Context
 	Logger     logr.Logger
-	APIReader  client.Reader
 	Recorder   record.Recorder
 	VMProvider providers.VirtualMachineProviderInterface
 	Prober     prober.Manager
@@ -742,7 +738,7 @@ func (r *Reconciler) ReconcileDelete(ctx *pkgctx.VirtualMachineContext) (reterr 
 		// TODO: The Delete and ResourceDelete gate PR evaluates those stages
 		// before this release.
 		if err := lifecycle.ReleaseLifecycleState(
-			ctx, r.Client, r.APIReader, ctx.VM, nil); err != nil {
+			ctx, r.Client, ctx.VM, nil); err != nil {
 
 			return err
 		}

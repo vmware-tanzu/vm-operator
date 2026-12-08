@@ -197,7 +197,7 @@ func intgTestsReconcile() {
 					}).Should(Succeed())
 				})
 
-				By("VM Operator's own spec write does not requeue the VM", func() {
+				By("VM Operator's own finalizer write does not requeue the VM", func() {
 					// Wait for the reconcile that adopted the object to finish.
 					last := int32(-1)
 					Eventually(func() bool {
@@ -221,7 +221,7 @@ func intgTestsReconcile() {
 						Conditions: []metav1.Condition{{
 							Type:               lifecycle.HooksReadyConditionType,
 							Status:             metav1.ConditionTrue,
-							Reason:             "AllHooksDone",
+							Reason:             "AllHooksSucceeded",
 							LastTransitionTime: metav1.Now(),
 						}},
 					}}

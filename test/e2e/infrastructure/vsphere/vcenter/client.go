@@ -6,6 +6,7 @@ package vcenter
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,8 +29,8 @@ const (
 	h5LoginURLFormat  = "https://%s/ui/login"
 	ssoLoginURLFormat = "https://%s/ui/saml/websso/sso"
 
-	vimClientLoginTimeout  = 2 * time.Minute
-	vimClientLoginInterval = 5 * time.Second
+	vimClientRetryAttempts = 5
+	vimClientRetryDelay    = 5 * time.Second
 
 	castleAuthorizationKey    = "CastleAuthorization"
 	castleAuthorizationFormat = "Basic %s"
@@ -53,17 +54,8 @@ func NewVimClientFromKubeconfigFile(ctx context.Context, path string) *vim25.Cli
 	vCenterAdminUser := testbed.AdminUsername
 	vCenterAdminPassword := testbed.AdminPassword
 
-	// vCenter can transiently drop the connection (e.g. "Post /sdk: EOF")
-	// while it is busy, so retry the login rather than failing the spec.
-	var vimClient *vim25.Client
-
-	Eventually(func(g Gomega) {
-		c, err := NewVimClient(vCenterHostname, vCenterAdminUser, vCenterAdminPassword)
-		g.Expect(err).NotTo(HaveOccurred())
-
-		vimClient = c
-	}, vimClientLoginTimeout, vimClientLoginInterval).Should(Succeed(),
-		"failed to log in to vCenter %s", vCenterHostname)
+	vimClient, err := NewVimClient(vCenterHostname, vCenterAdminUser, vCenterAdminPassword)
+	Expect(err).NotTo(HaveOccurred())
 
 	return vimClient
 }
@@ -78,7 +70,14 @@ func NewVimClient(vCenterHost string, username string, password string) (*vim25.
 	ctx := context.Background()
 	sc := soap.NewClient(&clientURL, true)
 
-	client, err := vim25.NewClient(ctx, sc)
+	// vCenter can transiently drop the connection (e.g. "Post /sdk: EOF")
+	// while it is busy. Retry such errors, including the initial service
+	// content request and the login, so a blip does not fail the whole spec.
+	// SOAP faults, such as an invalid login, are returned unchanged so we do
+	// not hammer vCenter with bad credentials and lock out the account.
+	rt := vim25.Retry(sc, retryTransientVimError, vimClientRetryAttempts)
+
+	client, err := vim25.NewClient(ctx, rt)
 	if err != nil {
 		return nil, err
 	}
@@ -89,12 +88,25 @@ func NewVimClient(vCenterHost string, username string, password string) (*vim25.
 		Password: password,
 	}
 
-	_, err = methods.Login(ctx, sc, &loginRequest)
+	_, err = methods.Login(ctx, rt, &loginRequest)
 	if err != nil {
 		return nil, err
 	}
 
 	return client, nil
+}
+
+// retryTransientVimError retries temporary network errors as well as io.EOF
+// and io.ErrUnexpectedEOF, which vCenter connections can return when the
+// connection is dropped mid-call.
+func retryTransientVimError(err error) (bool, time.Duration) {
+	if retry, _ := vim25.RetryTemporaryNetworkError(err); retry ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+
+		return true, vimClientRetryDelay
+	}
+
+	return false, 0
 }
 
 // LogoutVimClient sends a logout request using the given client.

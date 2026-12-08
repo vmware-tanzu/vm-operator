@@ -134,10 +134,10 @@ func FixedClassProfile(value string) *EnumPolicy {
 // VMs: the policy's default, or "" when it has none. An allowed profile that
 // is not the default is never supplied; it is only a profile a VM may choose.
 func ClassProfileDefault(value *EnumPolicy) string {
-	if value := ClassEnumDefault(value); value != nil {
-		return *value
+	if value == nil || value.Default == nil {
+		return ""
 	}
-	return ""
+	return *value.Default
 }
 
 // LegacyClassBool converts a preset that only a legacy ConfigSpec held into a

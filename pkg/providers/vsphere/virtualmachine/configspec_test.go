@@ -3564,15 +3564,15 @@ var _ = Describe("Class vNUMA for the VM's CPU count", Label(testlabels.API), fu
 })
 
 var _ = Describe("Class hardware devices with typed presets", Label(testlabels.API), func() {
-	devices := vmopv1.VirtualDevices{
-		VGPUDevices: []vmopv1.VGPUDevice{{ProfileName: "profile-a"}},
+	vGPUs := &vmopv1.VGPUDeviceListPolicy{
+		Default: []vmopv1.VGPUDevice{{Name: "vgpu-0", ProfileName: "profile-a"}},
 	}
 
 	It("adds class devices and applies typed presets when the class has no raw ConfigSpec", func() {
 		spec := &vmopv1.VirtualMachineClassSpec{
 			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)},
 		}
-		spec.Hardware.Devices = devices
+		spec.Hardware.VGPUs = vGPUs.DeepCopy()
 		actual, err := virtualmachine.ClassConfigSpecFromClassSpec(context.Background(), spec)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(actual.CpuHotAddEnabled).To(Equal(ptr.To(true)))
@@ -3584,7 +3584,7 @@ var _ = Describe("Class hardware devices with typed presets", Label(testlabels.A
 			ConfigSpec:  []byte(`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep"}`),
 			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)},
 		}
-		spec.Hardware.Devices = devices
+		spec.Hardware.VGPUs = vGPUs.DeepCopy()
 		actual, err := virtualmachine.ClassConfigSpecFromClassSpec(context.Background(), spec)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(actual.CpuHotAddEnabled).To(Equal(ptr.To(true)))
@@ -3599,7 +3599,7 @@ var _ = Describe("Class hardware devices with typed presets", Label(testlabels.A
 		spec := &vmopv1.VirtualMachineClassSpec{
 			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.LegacyClassBool(true)},
 		}
-		spec.Hardware.Devices = devices
+		spec.Hardware.VGPUs = vGPUs.DeepCopy()
 		Expect(spec.ConfigSpec).To(BeEmpty())
 		actual, err := virtualmachine.ClassConfigSpecFromClassSpec(context.Background(), spec)
 		Expect(err).NotTo(HaveOccurred())
@@ -3609,7 +3609,7 @@ var _ = Describe("Class hardware devices with typed presets", Label(testlabels.A
 
 	It("adds class devices when the class has no ConfigSpec content", func() {
 		spec := &vmopv1.VirtualMachineClassSpec{}
-		spec.Hardware.Devices = devices
+		spec.Hardware.VGPUs = vGPUs.DeepCopy()
 		actual, err := virtualmachine.ClassConfigSpecFromClassSpec(context.Background(), spec)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(actual.DeviceChange).NotTo(BeEmpty())

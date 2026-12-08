@@ -98,6 +98,9 @@ func ClassDevicesSpec(ctx context.Context, inputGetter func() SpecInput) {
 		// listType=map on vgpuDevices.
 		created := wcp.VMClassSpec{
 			ID: className, CPUCount: new(2), MemoryMB: new(2048),
+			// vCenter requires a full memory reservation for a class with
+			// vGPU or passthrough devices.
+			MemoryReservation: new(100),
 			Devices: wcp.VirtualDevices{
 				VGPUDevices: []wcp.VGPUDevice{
 					{ProfileName: "mockup-vmiop"},

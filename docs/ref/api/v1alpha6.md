@@ -5374,17 +5374,20 @@ Please see VirtualMachineSpec.VolumeAttributesClassName for the desired
 value.
 
 This field is only reported when the storage policy mutability
-capability is enabled. It is set after the VM's
+capability is enabled and spec.volumeAttributesClassName is set. It is
+reconciled from the storage policy that vCenter reports for the VM's home
+directory, which is mapped to a VolumeAttributesClass that refers to that
+policy, so it also reflects the outcome of the VM's
 VirtualMachineInfraMigration, the resource with the same namespace and
-name as the VM, has completed, which is also when its
-VirtualMachineInfraMigrationReady condition becomes True. The value is
-the VolumeAttributesClass that refers to the storage policy the VM was
-migrated to, provided it is the one in
-spec.volumeAttributesClassName.
+name as the VM. Since more than one VolumeAttributesClass may refer to
+the same storage policy, the one in spec.volumeAttributesClassName is
+preferred, followed by the one this field already holds.
 
-Please note the VirtualMachineInfraMigration may be deleted after it
-completes. This field is not cleared when that happens, since it
-describes what the VM is configured to, not the migration. |
+Once the field holds a different value than the spec, it is only
+updated while the VM's VirtualMachineInfraMigrationReady condition is
+True. It is not cleared once set, even if the
+VirtualMachineInfraMigration is deleted, since it describes what the VM
+is configured to, not the migration. |
 | `provider` _[VirtualMachineProviderStatus](#virtualmachineproviderstatus)_ | Provider describes the observed state of the VirtualMachine from
 the underlying infrastructure provider (vSphere/vCenter). |
 | `currentSnapshot` _[VirtualMachineSnapshotReference](#virtualmachinesnapshotreference)_ | CurrentSnapshot describes the observed working snapshot of the VirtualMachine.

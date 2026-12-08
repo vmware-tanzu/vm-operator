@@ -1317,6 +1317,12 @@ func (vs *vSphereVMProvider) reconcileStatus(
 			vcClient.RestClient())
 	}
 
+	var homeStoragePolicyQuerier vmlifecycle.HomeStoragePolicyQuerier
+	if pkgcfg.FromContext(vmCtx).Features.StoragePolicyMutability {
+		homeStoragePolicyQuerier = vmlifecycle.NewHomeStoragePolicyQuerier(
+			vcClient.PbmClient())
+	}
+
 	return vmlifecycle.ReconcileStatus(
 		vmCtx,
 		vs.k8sClient,
@@ -1324,6 +1330,7 @@ func (vs *vSphereVMProvider) reconcileStatus(
 		vmlifecycle.ReconcileStatusData{
 			NetworkDeviceKeysToSpecIdx: networkDeviceKeysToSpecIdx,
 			ComputePolicyQuerier:       computePolicyQuerier,
+			HomeStoragePolicyQuerier:   homeStoragePolicyQuerier,
 		})
 }
 

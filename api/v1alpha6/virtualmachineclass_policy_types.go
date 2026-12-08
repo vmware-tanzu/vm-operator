@@ -23,6 +23,33 @@ type ResourceQuantityRange struct {
 	Default *resource.Quantity `json:"default,omitempty"`
 }
 
+// EnumPolicy describes a default and the permitted scalar values. An unset
+// allowed list permits any value and an empty one permits none. A non-empty
+// allowed list requires an explicit default, so no value is supplied to VMs
+// unless the class names it.
+// +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.allowed) || self.default in self.allowed",message="default must be allowed"
+// +kubebuilder:validation:XValidation:rule="!has(self.allowed) || size(self.allowed) == 0 || has(self.default)",message="a non-empty allowed list requires a default"
+// +kubebuilder:validation:XValidation:rule="!has(self.allowed) || self.allowed.all(x, self.allowed.exists_one(y, y == x))",message="allowed values must be unique"
+type EnumPolicy struct {
+	// Default is the value supplied by this class.
+	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	Default *string `json:"default,omitempty"`
+	// Allowed contains the permitted values. Unset permits any value; an empty
+	// list permits none.
+	// The list and its items are bounded so the CEL rules that range over them
+	// have a fixed worst-case cost. Values are names of namespaced objects, so
+	// 253 (a DNS subdomain) covers any name.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MaxLength=253
+	Allowed *[]string `json:"allowed,omitempty"`
+	// Required disallows an empty value after defaulting.
+	// +optional
+	Required *bool `json:"required,omitempty"`
+}
+
 // CountRange bounds how many items a list, or an entry of a list, may hold.
 // It has no default: the default count is the length of the list's default.
 // An unset bound sets no class limit.
@@ -163,13 +190,13 @@ type VGPUDeviceListPolicy struct {
 
 	// Allowed lists the devices a VM may have. The first entry that matches a
 	// device applies to it. When set, a device that no entry matches is
-	// rejected; when unset, any device is allowed. It is never empty: count.max: 0 allows no devices. Not yet enforced against VMs:
+	// rejected; when unset, any device is allowed; when empty, no device is
+	// allowed. Not yet enforced against VMs:
 	// the class stores and validates its shape, and VM device lists and the
 	// checks against them are later changes.
 	// +optional
 	// +listType=atomic
-	// +kubebuilder:validation:MinItems=1
-	Allowed []VGPUDeviceAllowed `json:"allowed,omitempty"`
+	Allowed *[]VGPUDeviceAllowed `json:"allowed,omitempty"`
 
 	// Denied lists the devices a VM may not have. It is checked before
 	// Allowed. Not yet enforced against VMs: the class stores and validates its
@@ -199,13 +226,13 @@ type DynamicDirectPathIODeviceListPolicy struct {
 
 	// Allowed lists the devices a VM may have. The first entry that matches a
 	// device applies to it. When set, a device that no entry matches is
-	// rejected; when unset, any device is allowed. It is never empty: count.max: 0 allows no devices. Not yet enforced against VMs:
+	// rejected; when unset, any device is allowed; when empty, no device is
+	// allowed. Not yet enforced against VMs:
 	// the class stores and validates its shape, and VM device lists and the
 	// checks against them are later changes.
 	// +optional
 	// +listType=atomic
-	// +kubebuilder:validation:MinItems=1
-	Allowed []DynamicDirectPathIODeviceAllowed `json:"allowed,omitempty"`
+	Allowed *[]DynamicDirectPathIODeviceAllowed `json:"allowed,omitempty"`
 
 	// Denied lists the devices a VM may not have. It is checked before
 	// Allowed. Not yet enforced against VMs: the class stores and validates its

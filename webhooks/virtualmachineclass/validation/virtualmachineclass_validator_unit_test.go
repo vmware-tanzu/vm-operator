@@ -240,10 +240,14 @@ func unitTestsValidateCreate() {
 
 func vGPUPolicy(allowed, denied []string) *vmopv1.VGPUDeviceListPolicy {
 	policy := &vmopv1.VGPUDeviceListPolicy{}
-	for _, pattern := range allowed {
-		policy.Allowed = append(policy.Allowed, vmopv1.VGPUDeviceAllowed{
-			VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To(pattern)},
-		})
+	if allowed != nil {
+		entries := make([]vmopv1.VGPUDeviceAllowed, 0, len(allowed))
+		for _, pattern := range allowed {
+			entries = append(entries, vmopv1.VGPUDeviceAllowed{
+				VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To(pattern)},
+			})
+		}
+		policy.Allowed = &entries
 	}
 	for _, pattern := range denied {
 		policy.Denied = append(policy.Denied, vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To(pattern)})

@@ -297,6 +297,9 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 			Context("CLASS-RESOURCES", func() {
 				flexvmclasses.ClassResourcesSpec(context.TODO(), input)
 			})
+			Context("CLASS-SCHEMA", func() {
+				flexvmclasses.ClassSchemaSpec(context.TODO(), input)
+			})
 			Context("CLASS-DEVICES", func() {
 				flexvmclasses.ClassDevicesSpec(context.TODO(), input)
 			})

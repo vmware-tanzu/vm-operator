@@ -121,6 +121,25 @@ func ClassResourcePairDefaults(in VirtualMachineClassResourceSpec) (cpu, memory 
 	return ClassResourceDefault(in.CPU), ClassResourceDefault(in.Memory)
 }
 
+// FixedClassProfile converts a legacy reserved profile ID to a policy.
+func FixedClassProfile(value string) *EnumPolicy {
+	if value == "" {
+		return nil
+	}
+	allowed, required := []string{value}, true
+	return &EnumPolicy{Default: &value, Allowed: &allowed, Required: &required}
+}
+
+// ClassProfileDefault returns the reserved profile a class supplies to its
+// VMs: the policy's default, or "" when it has none. An allowed profile that
+// is not the default is never supplied; it is only a profile a VM may choose.
+func ClassProfileDefault(value *EnumPolicy) string {
+	if value == nil || value.Default == nil {
+		return ""
+	}
+	return *value.Default
+}
+
 // RestoreClassPolicies restores fields an older API cannot represent unless
 // that API's writer changed their projected value. Projected is the preserved
 // class converted down and back up without its conversion annotation.
@@ -137,6 +156,7 @@ func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
 		restoreUnchangedClassPolicy(&group.dst.CPU, group.preserved.CPU, group.projected.CPU)
 		restoreUnchangedClassPolicy(&group.dst.Memory, group.preserved.Memory, group.projected.Memory)
 	}
+	restoreUnchangedClassPolicy(&dst.ReservedProfileName, preserved.ReservedProfileName, projected.ReservedProfileName)
 }
 
 func restoreUnchangedClassPolicy[T any](dst *T, preserved, projected T) {
@@ -188,6 +208,7 @@ func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.Object
 	data := &VirtualMachineClass{}
 	data.Spec.CPU, data.Spec.Memory = in.Spec.CPU, in.Spec.Memory
 	data.Spec.Resources = in.Spec.Resources
+	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName
 	data.Spec.Hardware.VGPUs = in.Spec.Hardware.VGPUs
 	data.Spec.Hardware.DynamicDirectPathIODevices = in.Spec.Hardware.DynamicDirectPathIODevices
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClass")
@@ -199,6 +220,7 @@ func PreserveClassInstanceConversionData(in *VirtualMachineClassInstance, outMet
 	data := &VirtualMachineClassInstance{}
 	data.Spec.CPU, data.Spec.Memory = in.Spec.CPU, in.Spec.Memory
 	data.Spec.Resources = in.Spec.Resources
+	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName
 	data.Spec.Hardware.VGPUs = in.Spec.Hardware.VGPUs
 	data.Spec.Hardware.DynamicDirectPathIODevices = in.Spec.Hardware.DynamicDirectPathIODevices
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClassInstance")
@@ -245,10 +267,11 @@ func restoreClassSpec[S any](
 // ClassVGPUPolicy returns a vGPU list policy whose default is a copy of the
 // given devices, each named by its position ("vgpu-0", "vgpu-1", ...). Names are
 // derived from the position so that converting the same legacy list twice
-// yields the same names. A nil list has no policy; an empty list has a policy
-// with no default devices.
+// yields the same names. An empty list has no policy: an absent policy leaves
+// the field to the class's unlisted-field policy, whereas an empty policy would
+// list it with no bounds.
 func ClassVGPUPolicy(devices []VGPUDevice) *VGPUDeviceListPolicy {
-	if devices == nil {
+	if len(devices) == 0 {
 		return nil
 	}
 	devices = slices.Clone(devices)
@@ -262,7 +285,7 @@ func ClassVGPUPolicy(devices []VGPUDevice) *VGPUDeviceListPolicy {
 // whose default is the given devices, each named by its position
 // ("ddpio-0", "ddpio-1", ...). See ClassVGPUPolicy.
 func ClassDynamicDirectPathIOPolicy(devices []DynamicDirectPathIODevice) *DynamicDirectPathIODeviceListPolicy {
-	if devices == nil {
+	if len(devices) == 0 {
 		return nil
 	}
 	devices = slices.Clone(devices)
@@ -279,6 +302,25 @@ func (p *VGPUDeviceListPolicy) GetDefault() []VGPUDevice {
 		return nil
 	}
 	return p.Default
+}
+
+// GetAllowed returns the allowed vGPU entries, or nil when the policy or its
+// allowed list is unset. It does not tell an unset list from an empty one; use
+// the Allowed field for that.
+func (p *VGPUDeviceListPolicy) GetAllowed() []VGPUDeviceAllowed {
+	if p == nil || p.Allowed == nil {
+		return nil
+	}
+	return *p.Allowed
+}
+
+// GetAllowed returns the allowed Dynamic DirectPath I/O entries, or nil when
+// the policy or its allowed list is unset. See VGPUDeviceListPolicy.GetAllowed.
+func (p *DynamicDirectPathIODeviceListPolicy) GetAllowed() []DynamicDirectPathIODeviceAllowed {
+	if p == nil || p.Allowed == nil {
+		return nil
+	}
+	return *p.Allowed
 }
 
 // GetDefault returns the default Dynamic DirectPath I/O devices, or nil when
@@ -325,6 +367,15 @@ func restoreClassDevices(dst, preserved, projected *VirtualMachineClassHardware)
 				[]func(VGPUDevice) any{func(d VGPUDevice) any { return d.ProfileName }},
 				func(d *VGPUDevice) *string { return &d.Name })
 			dropCountOutside(&restored.Count, len(restored.Default))
+			// An older writer that clears the devices of a policy with
+			// nothing else in it removes the policy rather than leaving {}:
+			// {} lists the field with no bounds, which opens it in a class
+			// whose unlisted-field policy would otherwise close it. A {}
+			// written through v1alpha6 is left as is.
+			if restored.Count == nil && len(restored.Default) == 0 &&
+				restored.Allowed == nil && len(restored.Denied) == 0 {
+				restored = nil
+			}
 		}
 		dst.VGPUs = restored
 	}
@@ -342,6 +393,10 @@ func restoreClassDevices(dst, preserved, projected *VirtualMachineClassHardware)
 				},
 				func(d *DynamicDirectPathIODevice) *string { return &d.Name })
 			dropCountOutside(&restored.Count, len(restored.Default))
+			if restored.Count == nil && len(restored.Default) == 0 &&
+				restored.Allowed == nil && len(restored.Denied) == 0 {
+				restored = nil
+			}
 		}
 		dst.DynamicDirectPathIODevices = restored
 	}

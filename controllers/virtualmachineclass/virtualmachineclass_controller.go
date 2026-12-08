@@ -164,7 +164,7 @@ func vmClassHash(ctx *pkgctx.VirtualMachineClassContext, class *vmopv1.VirtualMa
 		Reserved bool                              `json:"reserved"`
 		Spec     vimtypes.VirtualMachineConfigSpec `json:"spec"`
 	}{
-		class.Spec.ReservedProfileID != "",
+		vmopv1.ClassProfileDefault(class.Spec.ReservedProfileName) != "",
 		spec,
 	}
 

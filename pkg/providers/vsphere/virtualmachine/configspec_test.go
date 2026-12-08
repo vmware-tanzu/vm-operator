@@ -505,20 +505,60 @@ var _ = Describe("CreateConfigSpec", func() {
 			})
 		})
 
+		When("only raw ConfigSpec supplies a reserved profile", func() {
+			BeforeEach(func() {
+				vmClassSpec.ReservedProfileName = nil
+				classConfigSpec.ExtraConfig = []vimtypes.BaseOptionValue{
+					&vimtypes.OptionValue{Key: constants.ExtraConfigReservedProfileID, Value: "legacy-raw-profile"},
+				}
+			})
+
+			It("preserves the legacy reservation", func() {
+				profileID, ok := object.OptionValueList(configSpec.ExtraConfig).Get(constants.ExtraConfigReservedProfileID)
+				Expect(ok).To(BeTrue())
+				Expect(profileID).To(Equal("legacy-raw-profile"))
+			})
+		})
+
 		When("VM Class has reserved profile ID", func() {
 			BeforeEach(func() {
-				vmClassSpec.ReservedProfileID = "my-profile-id"
+				vmClassSpec.ReservedProfileName = vmopv1.FixedClassProfile("my-profile-id")
 			})
 			Specify("configSpec should have the expected ExtraConfig value", func() {
-				profileID, _ := object.OptionValueList(
-					configSpec.ExtraConfig).GetString(
+				profileID, ok := object.OptionValueList(configSpec.ExtraConfig).Get(
 					constants.ExtraConfigReservedProfileID)
-				Expect(profileID).To(Equal(vmClassSpec.ReservedProfileID))
+				Expect(ok).To(BeTrue())
+				Expect(profileID).To(BeAssignableToTypeOf(""))
+				Expect(profileID).To(Equal(*vmClassSpec.ReservedProfileName.Default))
 
 				namespacedName, _ := object.OptionValueList(
 					configSpec.ExtraConfig).GetString(
 					constants.ExtraConfigVMServiceNamespacedName)
 				Expect(namespacedName).To(Equal(vm.NamespacedName()))
+			})
+		})
+
+		When("VM Class allows reserved profiles but its default is no profile", func() {
+			BeforeEach(func() {
+				allowed := []string{"", "only-profile"}
+				vmClassSpec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To(""), Allowed: &allowed}
+			})
+			It("does not supply an allowed profile that is not the default", func() {
+				_, ok := object.OptionValueList(configSpec.ExtraConfig).Get(
+					constants.ExtraConfigReservedProfileID)
+				Expect(ok).To(BeFalse())
+			})
+		})
+
+		When("VM Class allows one reserved profile without a default", func() {
+			BeforeEach(func() {
+				allowed := []string{"only-profile"}
+				vmClassSpec.ReservedProfileName = &vmopv1.EnumPolicy{Allowed: &allowed}
+			})
+			It("does not supply the allowed profile", func() {
+				_, ok := object.OptionValueList(configSpec.ExtraConfig).Get(
+					constants.ExtraConfigReservedProfileID)
+				Expect(ok).To(BeFalse())
 			})
 		})
 
@@ -2804,11 +2844,11 @@ var _ = Describe("ConfigSpecFromVMClassDevices", func() {
 			BeforeEach(func() {
 				vmClassSpec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
 					Count:   &vmopv1.CountRange{Min: ptr.To[int32](1)},
-					Allowed: []vmopv1.VGPUDeviceAllowed{{VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("*")}}},
+					Allowed: &[]vmopv1.VGPUDeviceAllowed{{VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("*")}}},
 					Denied:  []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To("denied")}},
 				}
 				vmClassSpec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
-					Allowed: []vmopv1.DynamicDirectPathIODeviceAllowed{{
+					Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{{
 						DynamicDirectPathIODeviceMatcher: vmopv1.DynamicDirectPathIODeviceMatcher{VendorID: ptr.To[int64](20)},
 					}},
 				}

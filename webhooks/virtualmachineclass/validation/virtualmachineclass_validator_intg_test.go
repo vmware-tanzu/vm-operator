@@ -6,6 +6,7 @@ package validation_test
 
 import (
 	"fmt"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -172,6 +173,73 @@ func intgTestsValidateCreate() {
 				Min: ptr.To(resource.MustParse("-1Gi")), Default: ptr.To(resource.MustParse("2Gi")),
 			}
 		}, true),
+		Entry("accepts enum default in allowed values", func(class *vmopv1.VirtualMachineClass) {
+			allowed := []string{"gold", "silver"}
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold"), Allowed: &allowed}
+		}, false),
+		Entry("rejects enum default outside allowed values", func(class *vmopv1.VirtualMachineClass) {
+			allowed := []string{"silver"}
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold"), Allowed: &allowed}
+		}, true),
+		Entry("rejects a reserved profile default without allowed values", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold")}
+		}, true),
+		Entry("rejects multiple allowed profiles without a default", func(class *vmopv1.VirtualMachineClass) {
+			allowed := []string{"gold", "silver"}
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Allowed: &allowed}
+		}, true),
+		Entry("rejects a single allowed profile without an explicit default", func(class *vmopv1.VirtualMachineClass) {
+			allowed := []string{"gold"}
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Allowed: &allowed}
+		}, true),
+		Entry("accepts no profile by default with profiles a VM may choose", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To(""), Allowed: &[]string{"", "gold", "silver"}}
+		}, false),
+		Entry("accepts an empty allowed list without a default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Allowed: &[]string{}}
+		}, false),
+		Entry("rejects a required profile that allows no profile", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold"), Allowed: &[]string{"", "gold"}, Required: ptr.To(true)}
+		}, true),
+		Entry("rejects a required profile with an empty allowed list", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Allowed: &[]string{}, Required: ptr.To(true)}
+		}, true),
+		Entry("rejects a required profile with no default and no allowed list", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Required: ptr.To(true)}
+		}, true),
+		Entry("rejects a required profile whose default is empty", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To(""), Allowed: &[]string{""}, Required: ptr.To(true)}
+		}, true),
+		Entry("accepts an empty-default policy that is not required", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To(""), Allowed: &[]string{""}}
+		}, false),
+		Entry("rejects a required profile with a single allowed profile and no default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Allowed: &[]string{"gold"}, Required: ptr.To(true)}
+		}, true),
+		Entry("accepts a required profile with a default among several allowed", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold"), Allowed: &[]string{"gold", "silver"}, Required: ptr.To(true)}
+		}, false),
+		Entry("rejects more than 64 allowed profiles", func(class *vmopv1.VirtualMachineClass) {
+			allowed := make([]string, 65)
+			for i := range allowed {
+				allowed[i] = fmt.Sprintf("profile-%d", i)
+			}
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: &allowed[0], Allowed: &allowed}
+		}, true),
+		Entry("rejects duplicate allowed profiles", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold"), Allowed: &[]string{"gold", "silver", "gold"}}
+		}, true),
+		Entry("accepts 64 unique allowed profiles", func(class *vmopv1.VirtualMachineClass) {
+			allowed := make([]string, 64)
+			for i := range allowed {
+				allowed[i] = fmt.Sprintf("profile-%d", i)
+			}
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: &allowed[0], Allowed: &allowed}
+		}, false),
+		Entry("rejects an allowed profile name longer than 253 characters", func(class *vmopv1.VirtualMachineClass) {
+			allowed := []string{"a", strings.Repeat("a", 254)}
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("a"), Allowed: &allowed}
+		}, true),
 	)
 
 	quantityRange := func(minimum, maximum, def string) *vmopv1.ResourceQuantityRange {
@@ -291,11 +359,11 @@ func intgTestsValidateCreate() {
 		Entry("accepts constraints with no default devices", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
 				Count:   &vmopv1.CountRange{Min: ptr.To[int32](1), Max: ptr.To[int32](4)},
-				Allowed: []vmopv1.VGPUDeviceAllowed{{VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("nvidia-a100-*")}, Count: &vmopv1.CountRange{Max: ptr.To[int32](1)}}},
+				Allowed: &[]vmopv1.VGPUDeviceAllowed{{VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("nvidia-a100-*")}, Count: &vmopv1.CountRange{Max: ptr.To[int32](1)}}},
 				Denied:  []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To("nvidia-a100-10c")}},
 			}
 			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
-				Allowed: []vmopv1.DynamicDirectPathIODeviceAllowed{{
+				Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{{
 					DynamicDirectPathIODeviceMatcher: vmopv1.DynamicDirectPathIODeviceMatcher{VendorID: ptr.To[int64](0x8086), DeviceID: ptr.To[int64](0x1593)},
 					Count:                            &vmopv1.CountRange{Max: ptr.To[int32](1)},
 				}},
@@ -326,7 +394,7 @@ func intgTestsValidateCreate() {
 		}, "min must not exceed max"),
 		Entry("rejects a negative entry count", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
-				Allowed: []vmopv1.VGPUDeviceAllowed{{Count: &vmopv1.CountRange{Min: ptr.To[int32](-1)}}},
+				Allowed: &[]vmopv1.VGPUDeviceAllowed{{Count: &vmopv1.CountRange{Min: ptr.To[int32](-1)}}},
 			}
 		}, "spec.hardware.vGPUs.allowed[0].count.min"),
 		Entry("rejects duplicate device names", func(class *vmopv1.VirtualMachineClass) {
@@ -347,7 +415,7 @@ func intgTestsValidateCreate() {
 		Entry("accepts DirectPath I/O IDs up to 65535", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
 				Default: []vmopv1.DynamicDirectPathIODevice{{Name: "ddpio0", VendorID: 65535, DeviceID: 0}},
-				Allowed: []vmopv1.DynamicDirectPathIODeviceAllowed{{
+				Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{{
 					DynamicDirectPathIODeviceMatcher: vmopv1.DynamicDirectPathIODeviceMatcher{VendorID: ptr.To[int64](65535)},
 				}},
 			}
@@ -404,26 +472,22 @@ func intgTestsValidateCreate() {
 		Expect(got.Spec.Hardware.VGPUs.Default[0].Type).To(Equal(vmopv1.VirtualMachineVGPUTypeNVIDIA))
 	})
 
-	// An empty allowed list would mean "no devices", but a Go client drops an
-	// empty list with omitempty, which turns it into "any device". The schema
-	// rejects it, so it can only be written as unstructured JSON.
-	DescribeTable("rejects an empty allowed list",
-		func(list string) {
-			obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(ctx.vmClass)
-			Expect(err).ToNot(HaveOccurred())
-			class := &unstructured.Unstructured{Object: obj}
-			class.SetAPIVersion(vmopv1.GroupVersion.String())
-			class.SetKind("VirtualMachineClass")
-			class.SetName("")
-			class.SetGenerateName("empty-allowed-")
-			class.SetResourceVersion("")
-			Expect(unstructured.SetNestedSlice(class.Object, []any{}, "spec", "hardware", list, "allowed")).To(Succeed())
-			Expect(ctx.Client.Create(ctx, class)).To(MatchError(ContainSubstring(
-				"spec.hardware." + list + ".allowed: Invalid value")))
-		},
-		Entry("for vGPUs", "vGPUs"),
-		Entry("for Dynamic DirectPath I/O devices", "dynamicDirectPathIODevices"),
-	)
+	// An unset allowed list allows any device and an empty one allows none, so
+	// the two must stay apart through the API server and a Go client.
+	It("keeps an empty allowed list apart from an unset one", func() {
+		ctx.vmClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+			Allowed: &[]vmopv1.VGPUDeviceAllowed{},
+		}
+		ctx.vmClass.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+			Denied: []vmopv1.DynamicDirectPathIODeviceMatcher{{VendorID: ptr.To[int64](1)}},
+		}
+		Expect(ctx.Client.Create(ctx, ctx.vmClass)).To(Succeed())
+		got := &vmopv1.VirtualMachineClass{}
+		Expect(ctx.Client.Get(ctx, ctrlclient.ObjectKeyFromObject(ctx.vmClass), got)).To(Succeed())
+		Expect(got.Spec.Hardware.VGPUs.Allowed).ToNot(BeNil())
+		Expect(*got.Spec.Hardware.VGPUs.Allowed).To(BeEmpty())
+		Expect(got.Spec.Hardware.DynamicDirectPathIODevices.Allowed).To(BeNil())
+	})
 
 	// The webhook skips device checks when the policy is semantically
 	// unchanged, and apiequality.Semantic treats a nil and an empty default

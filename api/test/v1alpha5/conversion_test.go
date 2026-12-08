@@ -318,8 +318,10 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(hub.Spec.Resources.Requests.Memory.Default.String()).To(Equal("1Gi"))
 				Expect(hub.Spec.Resources.Limits.CPU.Default.String()).To(Equal("4"))
 				Expect(hub.Spec.Resources.Limits.Memory.Default.String()).To(Equal("8Gi"))
-				Expect(hub.Spec.ReservedProfileID).To(Equal("profile-a"))
-				Expect(hub.Spec.ReservedSlots).To(BeZero())
+				Expect(*hub.Spec.ReservedProfileName.Default).To(Equal("profile-a"))
+				Expect(*hub.Spec.ReservedProfileName.Allowed).To(Equal([]string{"profile-a"}))
+				Expect(*hub.Spec.ReservedProfileName.Required).To(BeTrue())
+				Expect(hub.Spec.ReservedSlots).To(BeZero()) //nolint:staticcheck // Deprecated field must round trip.
 				Expect(hub.Spec.Hardware.VGPUs).To(Equal(&vmopv1.VGPUDeviceListPolicy{
 					Default: []vmopv1.VGPUDevice{{Name: "vgpu-0", ProfileName: "gpu-a"}},
 				}))
@@ -481,8 +483,10 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(restored.Spec.Memory).To(Equal(hub.Spec.Memory))
 				Expect(restored.Spec.Hardware.VGPUs).To(Equal(hub.Spec.Hardware.VGPUs))
 				Expect(restored.Spec.Hardware.DynamicDirectPathIODevices).To(Equal(hub.Spec.Hardware.DynamicDirectPathIODevices))
-				Expect(restored.Spec.ReservedProfileID).To(Equal("profile-b"))
-				Expect(restored.Spec.ReservedSlots).To(BeZero())
+				Expect(*restored.Spec.ReservedProfileName.Default).To(Equal("profile-b"))
+				Expect(*restored.Spec.ReservedProfileName.Allowed).To(Equal([]string{"profile-b"}))
+				Expect(*restored.Spec.ReservedProfileName.Required).To(BeTrue())
+				Expect(restored.Spec.ReservedSlots).To(BeZero()) //nolint:staticcheck // Deprecated field must round trip.
 			})
 
 			It("leaves the vGPU type unset from a legacy list and restores it on the way back", func() {
@@ -574,15 +578,17 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(restored.Spec.Hardware.VGPUs).To(Equal(hub.Spec.Hardware.VGPUs))
 			})
 
-			It("keeps unset and empty device lists distinct", func() {
+			// An empty policy would list the field with no bounds, opening it
+			// in a class whose unlisted-field policy closes unlisted fields, so
+			// an empty legacy list converts to no policy, like an unset one.
+			It("converts an empty legacy device list to no policy", func() {
 				spoke := version.newSpoke()
 				Expect(json.Unmarshal([]byte(`{
 					"metadata":{"name":"legacy","namespace":"tenant"},
 					"spec":{"hardware":{"cpus":4,"memory":"4Gi","devices":{"vgpuDevices":[]}}}}`), spoke)).To(Succeed())
 				var hub vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&hub)).To(Succeed())
-				Expect(hub.Spec.Hardware.VGPUs).NotTo(BeNil())
-				Expect(hub.Spec.Hardware.VGPUs.Default).To(BeEmpty())
+				Expect(hub.Spec.Hardware.VGPUs).To(BeNil())
 				Expect(hub.Spec.Hardware.DynamicDirectPathIODevices).To(BeNil())
 			})
 
@@ -788,6 +794,70 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(restored.Spec.Resources.Limits).To(Equal(vmopv1.VirtualMachineClassResourceSpec{}))
 			})
 
+			DescribeTable("preserves profile selection states through older clients",
+				func(policy *vmopv1.EnumPolicy) {
+					hub := classWithPolicies()
+					hub.Spec.ReservedProfileName = policy
+					spoke := version.newSpoke()
+					Expect(spoke.ConvertFrom(hub)).To(Succeed())
+					var restored vmopv1.VirtualMachineClass
+					Expect(spoke.ConvertTo(&restored)).To(Succeed())
+					Expect(restored.Spec).To(Equal(hub.Spec))
+				},
+				Entry("omitted policy", (*vmopv1.EnumPolicy)(nil)),
+				Entry("empty allowed list", &vmopv1.EnumPolicy{Allowed: &[]string{}}),
+				Entry("no profile by default among allowed profiles", &vmopv1.EnumPolicy{Default: ptrTo(""), Allowed: &[]string{"", "profile-a"}}),
+			)
+
+			It("projects no reserved profile ID when the class's default is no profile", func() {
+				hub := classWithPolicies()
+				hub.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptrTo(""), Allowed: &[]string{"", "profile-a"}}
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				raw, err := json.Marshal(spoke)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(string(raw)).ToNot(ContainSubstring(`"reservedProfileID":"profile-a"`))
+			})
+
+			It("drops a device policy left empty when an older writer clears its devices", func() {
+				hub := classWithPolicies()
+				hub.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+					Default: []vmopv1.DynamicDirectPathIODevice{{Name: "ddpio-0", VendorID: 1, DeviceID: 2}},
+					Count:   &vmopv1.CountRange{Min: ptrTo[int32](1)},
+				}
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"devices":{"dynamicDirectPathIODevices":null}}}}`), spoke)).To(Succeed())
+				var restored vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.Hardware.DynamicDirectPathIODevices).To(BeNil())
+			})
+
+			It("keeps an empty allowed device list through older clients", func() {
+				hub := classWithPolicies()
+				hub.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+					Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{},
+				}
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				var restored vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.Hardware.DynamicDirectPathIODevices).To(Equal(hub.Spec.Hardware.DynamicDirectPathIODevices))
+			})
+
+			It("honors an older writer clearing the profile without losing resource ranges", func() {
+				hub := classWithPolicies()
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				Expect(json.Unmarshal([]byte(`{"spec":{"reservedProfileID":""}}`), spoke)).To(Succeed())
+				var restored vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.ReservedProfileName).To(BeNil())
+				expected := hub.Spec.DeepCopy()
+				expected.ReservedProfileName = nil
+				Expect(restored.Spec).To(Equal(*expected))
+			})
+
 			It("preserves nil, explicit zero and empty list policy values", func() {
 				zero := resource.MustParse("0")
 				hub := &vmopv1.VirtualMachineClass{Spec: vmopv1.VirtualMachineClassSpec{
@@ -872,6 +942,33 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(data["spec"]).To(HaveKey("hardware"))
 				Expect(data["spec"]).NotTo(HaveKey("reservedProfileID"))
 			})
+			It("preserves a multi-value profile policy in the annotation and restores it when unchanged", func() {
+				hub := &vmopv1.VirtualMachineClassInstance{
+					Spec: vmopv1.VirtualMachineClassInstanceSpec{VirtualMachineClassSpec: classWithPolicies().Spec},
+				}
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				var data map[string]map[string]json.RawMessage
+				Expect(json.Unmarshal([]byte(spoke.(metav1.Object).GetAnnotations()[utilconversion.AnnotationKey]), &data)).To(Succeed())
+				Expect(data["spec"]).To(HaveKey("reservedProfileName"))
+				var restored vmopv1.VirtualMachineClassInstance
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.ReservedProfileName).To(Equal(hub.Spec.ReservedProfileName))
+				Expect(restored.Spec.ReservedProfileName.Allowed).To(Equal(&[]string{"profile-a", "profile-b"}))
+			})
+			It("resets the profile policy when an older writer changes reservedProfileID", func() {
+				hub := &vmopv1.VirtualMachineClassInstance{
+					Spec: vmopv1.VirtualMachineClassInstanceSpec{VirtualMachineClassSpec: classWithPolicies().Spec},
+				}
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				Expect(json.Unmarshal([]byte(`{"spec":{"reservedProfileID":"profile-z"}}`), spoke)).To(Succeed())
+				var restored vmopv1.VirtualMachineClassInstance
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.ReservedProfileName).To(Equal(vmopv1.FixedClassProfile("profile-z")))
+				Expect(restored.Spec.Resources).To(Equal(hub.Spec.Resources))
+				Expect(restored.Spec.ReservedSlots).To(Equal(hub.Spec.ReservedSlots)) //nolint:staticcheck // Deprecated field must round trip.
+			})
 			It("returns malformed annotations without changing source metadata", func() {
 				spoke := version.newSpoke()
 				spoke.(metav1.Object).SetAnnotations(map[string]string{utilconversion.AnnotationKey: "{", "user": "keep"})
@@ -943,6 +1040,9 @@ var _ = Describe("VMClass allocation conversions", Label("api"), func() {
 func classWithPolicies() *vmopv1.VirtualMachineClass {
 	minimum, maximum, def := resource.MustParse("2"), resource.MustParse("16"), resource.MustParse("4")
 	memory := resource.MustParse("4Gi")
+	profile := "profile-a"
+	profiles := []string{"profile-a", "profile-b"}
+	required := true
 	count := vmopv1.CountRange{Min: ptrTo[int32](1), Max: ptrTo[int32](4)}
 	return &vmopv1.VirtualMachineClass{
 		ObjectMeta: metav1.ObjectMeta{Name: "class", Namespace: "tenant"},
@@ -953,7 +1053,7 @@ func classWithPolicies() *vmopv1.VirtualMachineClass {
 				VGPUs: &vmopv1.VGPUDeviceListPolicy{
 					Count:   &count,
 					Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "gpu-a"}},
-					Allowed: []vmopv1.VGPUDeviceAllowed{
+					Allowed: &[]vmopv1.VGPUDeviceAllowed{
 						{
 							VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptrTo("gpu-*")},
 							Count:             &vmopv1.CountRange{Max: ptrTo[int32](2)},
@@ -966,13 +1066,13 @@ func classWithPolicies() *vmopv1.VirtualMachineClass {
 						{Name: "nic0", VendorID: 1, DeviceID: 2, CustomLabel: "x"},
 						{Name: "nic1", VendorID: 1, DeviceID: 2, CustomLabel: "y"},
 					},
-					Allowed: []vmopv1.DynamicDirectPathIODeviceAllowed{{
+					Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{{
 						DynamicDirectPathIODeviceMatcher: vmopv1.DynamicDirectPathIODeviceMatcher{VendorID: ptrTo[int64](1)},
 					}},
 				},
 			},
-			ReservedProfileID: "profile-a",
-			ReservedSlots:     4,
+			ReservedProfileName: &vmopv1.EnumPolicy{Default: &profile, Allowed: &profiles, Required: &required},
+			ReservedSlots:       4, //nolint:staticcheck // Deprecated field must round trip.
 		},
 	}
 }

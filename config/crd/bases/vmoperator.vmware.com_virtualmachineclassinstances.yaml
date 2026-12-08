@@ -600,7 +600,8 @@ spec:
                         description: |-
                           Allowed lists the devices a VM may have. The first entry that matches a
                           device applies to it. When set, a device that no entry matches is
-                          rejected; when unset, any device is allowed. It is never empty: count.max: 0 allows no devices. Not yet enforced against VMs:
+                          rejected; when unset, any device is allowed; when empty, no device is
+                          allowed. Not yet enforced against VMs:
                           the class stores and validates its shape, and VM device lists and the
                           checks against them are later changes.
                         items:
@@ -642,7 +643,6 @@ spec:
                               minimum: 0
                               type: integer
                           type: object
-                        minItems: 1
                         type: array
                         x-kubernetes-list-type: atomic
                       count:
@@ -783,7 +783,8 @@ spec:
                         description: |-
                           Allowed lists the devices a VM may have. The first entry that matches a
                           device applies to it. When set, a device that no entry matches is
-                          rejected; when unset, any device is allowed. It is never empty: count.max: 0 allows no devices. Not yet enforced against VMs:
+                          rejected; when unset, any device is allowed; when empty, no device is
+                          allowed. Not yet enforced against VMs:
                           the class stores and validates its shape, and VM device lists and the
                           checks against them are later changes.
                         items:
@@ -819,7 +820,6 @@ spec:
                               minLength: 1
                               type: string
                           type: object
-                        minItems: 1
                         type: array
                         x-kubernetes-list-type: atomic
                       count:
@@ -947,16 +947,60 @@ spec:
                 - message: default must not exceed max
                   rule: '!has(self.max) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.max)))
                     <= 0'
-              reservedProfileID:
+              reservedProfileName:
                 description: |-
-                  ReservedProfileID describes the reservation profile associated with
-                  the namespace-scoped VirtualMachineClass object.
-                type: string
+                  ReservedProfileName selects the reservation profile for the class.
+                  A default requires an explicit list of allowed profile names.
+                properties:
+                  allowed:
+                    description: |-
+                      Allowed contains the permitted values. Unset permits any value; an empty
+                      list permits none.
+                      The list and its items are bounded so the CEL rules that range over them
+                      have a fixed worst-case cost. Values are names of namespaced objects, so
+                      253 (a DNS subdomain) covers any name.
+                    items:
+                      maxLength: 253
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  default:
+                    description: Default is the value supplied by this class.
+                    maxLength: 253
+                    type: string
+                  required:
+                    description: Required disallows an empty value after defaulting.
+                    type: boolean
+                type: object
+                x-kubernetes-validations:
+                - message: a reserved profile default requires allowed profiles
+                  rule: '!has(self.default) || has(self.allowed)'
+                - message: a required reserved profile cannot have an empty allowed
+                    list
+                  rule: '!has(self.required) || !self.required || !has(self.allowed)
+                    || size(self.allowed) > 0'
+                - message: a required reserved profile needs a non-empty default
+                  rule: '!has(self.required) || !self.required || (has(self.default)
+                    && self.default != '''')'
+                - message: a required reserved profile cannot allow an empty profile
+                  rule: '!has(self.required) || !self.required || !has(self.allowed)
+                    || !('''' in self.allowed)'
+                - message: default must be allowed
+                  rule: '!has(self.default) || !has(self.allowed) || self.default
+                    in self.allowed'
+                - message: a non-empty allowed list requires a default
+                  rule: '!has(self.allowed) || size(self.allowed) == 0 || has(self.default)'
+                - message: allowed values must be unique
+                  rule: '!has(self.allowed) || self.allowed.all(x, self.allowed.exists_one(y,
+                    y == x))'
               reservedSlots:
                 description: |-
                   ReservedSlots describes the number of slots reserved for VMs that use
                   this VirtualMachineClass.
-                  This field is only valid in conjunction with reservedProfileID.
+                  This field is only valid in conjunction with reservedProfileName.
+
+                  Deprecated: retained for compatibility with older namespace writers.
                 format: int32
                 minimum: 0
                 type: integer

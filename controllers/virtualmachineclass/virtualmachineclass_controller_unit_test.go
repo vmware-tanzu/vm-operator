@@ -51,7 +51,7 @@ func unitTestsReconcile() {
 				Annotations: make(map[string]string),
 			},
 			Spec: vmopv1.VirtualMachineClassSpec{
-				ReservedProfileID: "dummy-profile",
+				ReservedProfileName: vmopv1.FixedClassProfile("dummy-profile"),
 			},
 		}
 		setConfigSpec(vmClass)

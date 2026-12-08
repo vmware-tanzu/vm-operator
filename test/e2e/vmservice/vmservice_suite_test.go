@@ -283,7 +283,7 @@ var _ = SynchronizedBeforeSuite(func() []byte {
 	}
 
 	// Deploy a jumpbox Pod in the WCP namespace to be used across multiple tests in NSX setup.
-	if config.InfraConfig.NetworkingTopology == consts.NSX {
+	if framework.NetworkTopologyIs(config.InfraConfig.NetworkingTopology, consts.NSX) {
 		By("Deploying a jumpbox Pod in the WCP namespace")
 		vmservice.DeployJumpboxPod(ctx, svClusterProxy.(*common.VMServiceClusterProxy), wcpNamespaceName)
 	}

@@ -1752,7 +1752,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 				vmoperator.WaitForVirtualMachineIP(ctx, config, svClusterClient, input.WCPNamespaceName, vm2Name)
 				vm2IP := vmoperator.GetVirtualMachineIP(ctx, svClusterClient, input.WCPNamespaceName, vm2Name)
 				// systemctl exits with status 1 for a masked unit, so the command ends with true.
-				verifyGuestCmds(ctx, config, clusterProxy, svClusterClient, input.WCPNamespaceName, vm2IP,
+				vmservice.VerifyLoginAndRunCmds(ctx, config, clusterProxy, input.WCPNamespaceName, vm2IP,
 					[]string{"systemctl is-enabled poweroff.target; true"}, []string{"masked"})
 
 				By("Creating a VirtualMachineGroup with vm2 powering off before vm1")
@@ -5013,29 +5013,6 @@ func shutdownBlockedCloudConfig(secretName string) *vmopv1a5cloudinit.CloudConfi
 			},
 		},
 		RunCmd: json.RawMessage(`[["systemctl", "mask", "poweroff.target", "halt.target"]]`),
-	}
-}
-
-// verifyGuestCmds logs in to the VM with the given IP and verifies the output
-// of each command contains the expected output.
-func verifyGuestCmds(
-	ctx context.Context,
-	config *e2eConfig.E2EConfig,
-	clusterProxy *common.VMServiceClusterProxy,
-	c ctrlclient.Client,
-	namespace, vmIP string,
-	cmds, expectedOutput []string) {
-
-	GinkgoHelper()
-
-	switch config.InfraConfig.NetworkingTopology {
-	case consts.NSX:
-		vmservice.WaitForJumpboxPodReady(ctx, config, c, namespace)
-		vmservice.VerifyLoginAndRunCmdsInNSXSetup(ctx, config, clusterProxy, namespace, vmIP, cmds, expectedOutput)
-	case consts.VDS:
-		vmservice.VerifyLoginAndRunCmdsInVDSSetup(config, vmIP, cmds, expectedOutput)
-	default:
-		Fail(fmt.Sprintf("Unsupported NetworkingTopology: %v", config.InfraConfig.NetworkingTopology))
 	}
 }
 

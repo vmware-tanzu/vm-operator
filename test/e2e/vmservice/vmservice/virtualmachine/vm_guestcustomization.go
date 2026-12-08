@@ -472,16 +472,6 @@ func VMGOSCSpec(ctx context.Context, inputGetter func() VMGOSCSpecInput) {
 		vmoperator.WaitForVirtualMachineCreation(ctx, config, svClusterClient, vm.GetNamespace(), vm.GetName())
 	}
 
-	verifyLoginAndRunCmds := func(ctx context.Context, vmIp string, cmds []string, expectedOutput []string) {
-		switch config.InfraConfig.NetworkingTopology {
-		case consts.NSX:
-			vmservice.WaitForJumpboxPodReady(ctx, config, svClusterClient, input.WCPNamespaceName)
-			vmservice.VerifyLoginAndRunCmdsInNSXSetup(ctx, config, clusterProxy, input.WCPNamespaceName, vmIp, cmds, expectedOutput)
-		case consts.VDS:
-			vmservice.VerifyLoginAndRunCmdsInVDSSetup(config, vmIp, cmds, expectedOutput)
-		}
-	}
-
 	BeforeEach(func() {
 		input = inputGetter()
 		Expect(input.Config).ToNot(BeNil(), "Invalid argument. input.E2EConfig can't be nil when calling %s spec", specName)
@@ -568,7 +558,7 @@ func VMGOSCSpec(ctx context.Context, inputGetter func() VMGOSCSpecInput) {
 				vmIp := vmoperator.GetVirtualMachineIP(ctx, svClusterClient, input.WCPNamespaceName, vmName)
 				cmds := []string{"cat /helloworld"}
 				expectedOutput := []string{"Hello World"}
-				verifyLoginAndRunCmds(ctx, vmIp, cmds, expectedOutput)
+				vmservice.VerifyLoginAndRunCmds(ctx, config, clusterProxy, input.WCPNamespaceName, vmIp, cmds, expectedOutput)
 
 				if vmServiceBackupRestoreEnabled {
 					vmservice.VerifyRegisterVMOnlyClassicDisk(ctx, vm.Name, vm.Namespace, bootstrapResource, clusterProxy, config, svClusterClient, wcpClient)
@@ -590,7 +580,7 @@ func VMGOSCSpec(ctx context.Context, inputGetter func() VMGOSCSpecInput) {
 				vmIp := vmoperator.GetVirtualMachineIP(ctx, svClusterClient, input.WCPNamespaceName, vmName)
 				cmds := []string{"cat /helloworld"}
 				expectedOutput := []string{"Hello World"}
-				verifyLoginAndRunCmds(ctx, vmIp, cmds, expectedOutput)
+				vmservice.VerifyLoginAndRunCmds(ctx, config, clusterProxy, input.WCPNamespaceName, vmIp, cmds, expectedOutput)
 
 				if vmServiceBackupRestoreEnabled {
 					vmservice.VerifyRegisterVMOnlyClassicDisk(ctx, v1a2VM.Name, v1a2VM.Namespace, bootstrapResource, clusterProxy, config, svClusterClient, wcpClient)
@@ -638,7 +628,7 @@ func VMGOSCSpec(ctx context.Context, inputGetter func() VMGOSCSpecInput) {
 				vmIp := vmoperator.GetVirtualMachineIP(ctx, svClusterClient, input.WCPNamespaceName, vmName)
 				cmds := []string{"cat /etc/my-plaintext"}
 				expectedOutput := []string{"Hello World"}
-				verifyLoginAndRunCmds(ctx, vmIp, cmds, expectedOutput)
+				vmservice.VerifyLoginAndRunCmds(ctx, config, clusterProxy, input.WCPNamespaceName, vmIp, cmds, expectedOutput)
 
 				if vmServiceBackupRestoreEnabled {
 					vmservice.VerifyRegisterVMOnlyClassicDisk(ctx, v1a2VM.Name, v1a2VM.Namespace, bootstrapResource, clusterProxy, config, svClusterClient, wcpClient)

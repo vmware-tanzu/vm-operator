@@ -648,6 +648,29 @@ func GetContentLibraryUUIDByName(clName string, wcpClient wcp.WorkloadManagement
 	return vmserviceCLID
 }
 
+// VerifyLoginAndRunCmds verifies ssh login to a given VM's IP address and runs
+// commands with corresponding expected outputs, using the connection method
+// that matches the networking topology of the testbed.
+func VerifyLoginAndRunCmds(
+	ctx context.Context,
+	config *config.E2EConfig,
+	clusterProxy *common.VMServiceClusterProxy,
+	namespace, vmIP string,
+	cmds, expectedOutput []string) {
+
+	GinkgoHelper()
+
+	switch {
+	case e2eframework.NetworkTopologyIs(config.InfraConfig.NetworkingTopology, consts.NSX):
+		WaitForJumpboxPodReady(ctx, config, clusterProxy.GetClient(), namespace)
+		VerifyLoginAndRunCmdsInNSXSetup(ctx, config, clusterProxy, namespace, vmIP, cmds, expectedOutput)
+	case e2eframework.NetworkTopologyIs(config.InfraConfig.NetworkingTopology, consts.VDS):
+		VerifyLoginAndRunCmdsInVDSSetup(config, vmIP, cmds, expectedOutput)
+	default:
+		Fail(fmt.Sprintf("Unsupported NetworkingTopology: %v", config.InfraConfig.NetworkingTopology))
+	}
+}
+
 // VerifyLoginAndRunCmdsInNSXSetup verifies ssh login to a given VM's Ip address and run commands with
 // corresponding expected outputs.
 // For NSX setup, VMs will be inaccessible directly. NSX-t setup uses a Pod as a jumpbox to create connection with VM.

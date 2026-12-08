@@ -2425,7 +2425,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 		Context("when spec.cpu is nil (no backfill)", func() {
 
 			BeforeEach(func() {
-				vm.Spec.Resources = nil
+				vm.Spec.CPU = nil
 			})
 
 			It("applies the class CPU count", func() {

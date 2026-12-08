@@ -161,6 +161,24 @@ var _ = Describe(
 						validate:      doValidateWithMsg("spec.cpu: Invalid value", "must be a whole number of vCPUs"),
 					},
 				),
+				Entry("spec.cpu = 1.9999 → rejected (rounds up to 2)",
+					testParams{
+						setup: func(ctx *unitValidatingWebhookContext) {
+							ctx.vm.Spec.CPU = q("1.9999")
+						},
+						expectAllowed: false,
+						validate:      doValidateWithMsg("spec.cpu: Invalid value", "must be a whole number of vCPUs"),
+					},
+				),
+				Entry("spec.cpu = 1999900u → rejected (rounds up to 2)",
+					testParams{
+						setup: func(ctx *unitValidatingWebhookContext) {
+							ctx.vm.Spec.CPU = q("1999900u")
+						},
+						expectAllowed: false,
+						validate:      doValidateWithMsg("spec.cpu: Invalid value", "must be a whole number of vCPUs"),
+					},
+				),
 				Entry("spec.cpu = 2 → allowed",
 					testParams{
 						setup: func(ctx *unitValidatingWebhookContext) {

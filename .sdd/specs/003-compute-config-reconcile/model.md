@@ -55,15 +55,15 @@ Two rules are structural enough to enforce as CEL directly on the CRD schema rat
 
 ### Cross-field validation not tied to a single field
 
-- A VM MUST NOT set latencySensitivity to High/HighWithHyperthreading unless the VM satisfies full CPU reservation (`requests.cpu == spec.cpu (in Mhz)`) AND full memory reservation (`requests.memory == spec.memory`, or `memoryAdvanced.reservationLockedToMax=true`).
+- A VM MUST NOT set latencySensitivity to High/HighWithHyperthreading unless the VM satisfies full CPU reservation (`requests.cpu` set to 100% of the VM's vCPU capacity in MHz) AND full memory reservation (`requests.memory == spec.memory`, or `memoryAdvanced.reservationLockedToMax=true`).
 - A VM network interface MUST NOT set `spec.network.interfaces[].vmxnet3.uptv2Enabled=true` unless the VM satisfies full guest memory reservation (the same memory rule used for `latencySensitivity` above).
-- All validation for this API surface, including the `supports_vm_service_classless_vm` gate, is cross-field depends on spec state outside these three fields.
+- All validation for this API surface, including the `supports_vm_service_classless_vm` gate, is cross-field and depends on spec state outside these five fields.
 
 ## Status conditions
 
 ### `VirtualMachineConditionComputeConfigSynced` (`VirtualMachineComputeConfigSynced`)
 
-This condition reflects whether `spec.resources` / `spec.cpuAdvanced` / `spec.memoryAdvanced` are fully applied to the live vSphere configuration. It should be recomputed on every reconcile by dry-running the same field-by-field diff/apply logic used for the real reconfigure, regardless of whether a reconfigure actually happened this cycle. Exactly one of the following four outcomes applies per reconcile, evaluated in this precedence order — first match wins:
+This condition reflects whether `spec.cpu` / `spec.memory` / `spec.resources` / `spec.cpuAdvanced` / `spec.memoryAdvanced` are fully applied to the live vSphere configuration. It should be recomputed on every reconcile by dry-running the same field-by-field diff/apply logic used for the real reconfigure, regardless of whether a reconfigure actually happened this cycle. Exactly one of the following four outcomes applies per reconcile, evaluated in this precedence order — first match wins:
 
 | Order | Reason | Status | Trigger | Message |
 |-------|--------|--------|---------|---------|
@@ -82,7 +82,7 @@ For a VM that predates this feature, `spec.cpu`, `spec.memory`, `spec.resources`
 
 ## Conversion strategy
 
-`spec.resources`, `spec.cpuAdvanced`, and `spec.memoryAdvanced` are defined only on `v1alpha6`. Older API versions (`v1alpha1`-`v1alpha5`) MUST NOT carry any equivalent representation of these fields, but the values MUST survive a down-convert/up-convert round trip, same as every other `v1alpha6`-only field:
+`spec.cpu`, `spec.memory`, `spec.resources`, `spec.cpuAdvanced`, and `spec.memoryAdvanced` are defined only on `v1alpha6`. Older API versions (`v1alpha1`-`v1alpha5`) MUST NOT carry any equivalent representation of these fields, but the values MUST survive a down-convert/up-convert round trip, same as every other `v1alpha6`-only field:
 - Down-converting (`ConvertFrom`, hub → spoke) MUST drop these fields from the visible spoke spec (the older type has no field to hold them), but MUST preserve them by having `utilconversion.MarshalData` encode the full hub object into an annotation on the spoke object.
 - Up-converting (`ConvertTo`, spoke → hub) MUST restore them from that annotation via `restore_v1alpha6_VirtualMachineResources`, `restore_v1alpha6_VirtualMachineCPUAdvanced`, and `restore_v1alpha6_VirtualMachineMemoryAdvanced`, following the same `MarshalData`/`UnmarshalData` + `restore_*` pattern used for other hub-only fields (e.g. `Spec.Bootstrap.Disabled`, `Spec.VolumeAttributesClassName`, `Spec.Network.VLANs`).
 - No new conversion webhook logic is needed beyond wiring those three `restore_*` functions into each spoke version's `ConvertTo` (`v1alpha1` through `v1alpha5`) — the existing hub-spoke round-trip machinery covers the rest.
@@ -114,8 +114,9 @@ spec:
 
 ```yaml
 # DevOps user: latency-sensitive VNF workload. High latency sensitivity
-# requires full CPU + memory reservation (requests == spec.cpu/spec.memory, or
-# reservationLockedToMax for memory).
+# requires full CPU + memory reservation (requests.cpu at the vCPUs' full capacity in
+# MHz and requests.memory == spec.memory, or reservationLockedToMax for
+# memory).
 apiVersion: vmoperator.vmware.com/v1alpha6
 kind: VirtualMachine
 metadata:

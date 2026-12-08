@@ -16,7 +16,7 @@ VM Operator introduces a compute configuration surface — `spec.cpu`, `spec.mem
 
 The feature:
 
-1. Reconciles `spec.resources`, `spec.cpuAdvanced`, and `spec.memoryAdvanced` to the live vSphere configuration through one consistent reconciliation path, applied the same way regardless of whether the change originates from a direct spec edit, a full class-based resize, or a narrow CPU/memory-only resize.
+1. Reconciles `spec.cpu`, `spec.memory`, `spec.resources`, `spec.cpuAdvanced`, and `spec.memoryAdvanced` to the live vSphere configuration through one consistent reconciliation path, applied the same way regardless of whether the change originates from a direct spec edit, a full class-based resize, or a narrow CPU/memory-only resize.
 2. Applies every compatible field immediately when the VM is powered off, and applies only currently hot-pluggable fields when it is powered on, surfacing — never silently dropping — whatever it cannot apply this cycle.
 3. Reports which fields are blocked, and why, via a new `VirtualMachineConditionComputeConfigSynced` status condition.
 4. Preserves existing class-based resize behavior: when a VM's class changes, the new `VirtualMachineClass` is authoritative for the compute fields it defines, overriding stale or backfilled spec values, exactly as it does today for backward compatibility.
@@ -57,7 +57,7 @@ A DevOps user sets CPU/memory sizing, reservation and limits, and advanced CPU/m
 
 **Why P0**: This is the primary capability the epic exists to deliver — Classless VM workloads such as Telco VNF workloads MUST need this feature.
 
-**Independent test**: Setting a field in `spec.resources`, `spec.cpuAdvanced`, or `spec.memoryAdvanced` on a `VirtualMachine` with `supports_vm_service_classless_vm` enabled results in the live vSphere `ConfigSpec` converging to the requested value, observable via `kubectl get vm -o yaml` status and a vCenter-side check of the live config.
+**Independent test**: Setting a field in `spec.cpu`, `spec.memory`, `spec.resources`, `spec.cpuAdvanced`, or `spec.memoryAdvanced` on a `VirtualMachine` with `supports_vm_service_classless_vm` enabled results in the live vSphere `ConfigSpec` converging to the requested value, observable via `kubectl get vm -o yaml` status and a vCenter-side check of the live config.
 
 **Acceptance scenarios**:
 
@@ -65,7 +65,7 @@ A DevOps user sets CPU/memory sizing, reservation and limits, and advanced CPU/m
 2. **Given** a powered-on VM with `cpuAdvanced.hotAddEnabled` already `true` on the live config, **when** the DevOps user increases `spec.cpu`, **then** VM Operator applies the change immediately, without requiring a power cycle.
 3. **Given** a powered-on VM, **when** the DevOps user decreases `spec.cpu` (or increases it without hot-add enabled), **then** VM Operator defers the change until the VM is next powered off, and the condition reports `PowerOffRequired`, naming the field.
 4. **Given** a VM below the hardware version a field requires (e.g. `cpuAdvanced.hotAddEnabled` needs vmx-11), **when** the DevOps user sets that field, **then** VM Operator leaves the field unapplied on the live VM, retains the requested value in spec, and reports `PrerequisiteNotMet`, naming the field and the required hardware version.
-5. **Given** the `supports_vm_service_classless_vm` capability is disabled, **when** the DevOps user attempts to set any of `spec.resources`, `spec.cpuAdvanced`, or `spec.memoryAdvanced`, **then** the admission webhook rejects the request.
+5. **Given** the `supports_vm_service_classless_vm` capability is disabled, **when** the DevOps user attempts to set any of `spec.cpu`, `spec.memory`, `spec.resources`, `spec.cpuAdvanced`, or `spec.memoryAdvanced`, **then** the admission webhook rejects the request.
 
 ---
 
@@ -109,11 +109,11 @@ A Supervisor can run with the compute-config feature fully disabled, and enablin
 
 **Why P2**: Operational safety; allows phased rollout of a feature this broad in scope.
 
-**Independent test**: With `supports_vm_service_classless_vm` disabled, no VM can set `spec.resources`, `spec.cpuAdvanced`, or `spec.memoryAdvanced`, and reconcile behavior for VMs that never set them is unchanged.
+**Independent test**: With `supports_vm_service_classless_vm` disabled, no VM can set `spec.cpu`, `spec.memory`, `spec.resources`, `spec.cpuAdvanced`, or `spec.memoryAdvanced`, and reconcile behavior for VMs that never set them is unchanged.
 
 **Acceptance scenarios**:
 
-1. **Given** the `supports_vm_service_classless_vm` capability is `false`, **when** a VM is admitted, **then** the webhook rejects any request that sets `spec.resources`, `spec.cpuAdvanced`, or `spec.memoryAdvanced`.
+1. **Given** the `supports_vm_service_classless_vm` capability is `false`, **when** a VM is admitted, **then** the webhook rejects any request that sets `spec.cpu`, `spec.memory`, `spec.resources`, `spec.cpuAdvanced`, or `spec.memoryAdvanced`.
 2. **Given** the capability is disabled, **when** an existing VM (created before this feature existed) reconciles, **then** its behavior is unchanged — the schema-upgrade backfill does not run, and no new condition is set.
 3. **Given** the capability is re-enabled after being disabled, **when** the VM's next reconcile completes, **then** the backfill runs once (if not already recorded for that VM) and normal compute-config reconciliation begins.
 
@@ -223,12 +223,12 @@ flowchart TD
 
 ## Edge cases
 
-- `spec.resources`, `spec.cpuAdvanced`, and `spec.memoryAdvanced` cannot be changed as a whole while a VM is mid schema-upgrade (before the one-time backfill populates them from the live vSphere config); the validating webhook rejects any change to any of the three top-level fields during that window.
+- `spec.cpu`, `spec.memory`, `spec.resources`, `spec.cpuAdvanced`, and `spec.memoryAdvanced` cannot be changed as a whole while a VM is mid schema-upgrade (before the one-time backfill populates them from the live vSphere config); the validating webhook rejects any change to any of the five top-level fields during that window.
 - `spec.resources.limits.{cpu,memory}` accept exactly one negative value, `-1`, meaning "no ceiling," semantically identical to leaving the field `nil`; any other negative value (e.g. `-2`) is rejected. The `requests`-vs-`limits` and `reservationLockedToMax`-vs-`limits` ordering checks treat `-1` as unlimited rather than comparing it numerically — a naive comparison against `-1` would otherwise reject any positive `requests` value.
 - `spec.resources.requests.{cpu,memory}` MUST reject a negative value directly, the same way `spec.cpu` and `spec.memory` do, independent of the `requests`-vs-`spec.memory`/`limits` ordering checks — a negative request MUST NOT be admitted even when there is no `spec.memory` or `limits` set to compare it against.
 - When both a hardware-version/prerequisite block and a power-off-required block exist on the same reconcile, `PrerequisiteNotMet` takes full precedence in the condition's reason and message; the power-off-required fields are not separately listed until the prerequisite is resolved.
 - `PowerCyclePending` is a reason reserved for changes that need a guest power cycle after being applied; it is not used by `VirtualMachineComputeConfigSynced` today — only by other conditions (e.g. network extra config).
-- `spec.resources`, `spec.cpuAdvanced`, and `spec.memoryAdvanced` are `v1alpha6`-only; on down-conversion to an older API version they are preserved via an annotation (`utilconversion.MarshalData`) and restored on up-conversion (see `model.md` "Conversion strategy") — a client that strips unknown annotations on the older version would lose them.
+- `spec.cpu`, `spec.memory`, `spec.resources`, `spec.cpuAdvanced`, and `spec.memoryAdvanced` are `v1alpha6`-only; on down-conversion to an older API version they are preserved via an annotation (`utilconversion.MarshalData`) and restored on up-conversion (see `model.md` "Conversion strategy") — a client that strips unknown annotations on the older version would lose them.
 - `VMResize` and `VMResizeCPUMemory` are mutually exclusive by construction: when both are enabled, `VMResize`'s full resize path is used and `VMResizeCPUMemory`'s narrower sync never runs.
 
 ---

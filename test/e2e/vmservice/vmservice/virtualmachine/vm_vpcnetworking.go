@@ -501,5 +501,5 @@ func verifyLoginAndPingVM(ctx context.Context, config *e2eConfig.E2EConfig, clus
 	cmds := []string{fmt.Sprintf("timeout 5 bash -c 'echo > /dev/tcp/%s/22' && echo 'VM communication successful'", vm2IP)}
 	// Expect successful output for VM communication testing
 	expectedOutput := []string{"VM communication successful"}
-	vmservice.VerifyLoginAndRunCmdsInNSXSetup(ctx, config, clusterProxy, wcpNamespace, consts.JumpboxPodName, vm1IP, cmds, expectedOutput)
+	vmservice.VerifyLoginAndRunCmdsInNSXSetup(ctx, config, clusterProxy, wcpNamespace, vm1IP, cmds, expectedOutput)
 }

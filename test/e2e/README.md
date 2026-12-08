@@ -27,7 +27,6 @@ test/e2e/
 │   └── vsphere/          # vSphere-specific clients and utilities
 ├── manifestbuilders/      # Test manifest generation utilities
 ├── utils/                 # General test utilities
-├── fixtures/              # Test data and YAML fixtures
 └── testutils/            # Additional testing utilities
 ```
 

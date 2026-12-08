@@ -24,18 +24,19 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-
 	"github.com/vmware/govmomi/object"
 	"github.com/vmware/govmomi/property"
 	"github.com/vmware/govmomi/vapi/tags"
 	"github.com/vmware/govmomi/vim25/mo"
 	"github.com/vmware/govmomi/vim25/types"
 	"golang.org/x/crypto/ssh"
-
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"k8s.io/kubernetes/test/e2e/framework"
+
+	e2eframework "github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 
 	capiutil "sigs.k8s.io/cluster-api/util"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -43,7 +44,6 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	cnsv1alpha1 "github.com/vmware-tanzu/vm-operator/external/vsphere-csi-driver/api/v1alpha1"
-	e2eframework "github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 	e2essh "github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/ssh"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/testbed"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
@@ -655,16 +655,16 @@ func VerifyLoginAndRunCmdsInNSXSetup(
 	ctx context.Context,
 	config *config.E2EConfig,
 	clusterProxy *common.VMServiceClusterProxy,
-	namespace, podName, vmIP string, cmds []string, expectedOutput []string) {
+	namespace, vmIP string, cmds []string, expectedOutput []string) {
 
 	framework.Logf("Will attempt to ssh into %s using jumpbox pod", vmIP)
 
 	Eventually(func() error {
-		_, err := clusterProxy.Exec(ctx, "-it", podName, "-n", namespace, "--", "sshpass", "-V")
+		_, err := clusterProxy.Exec(ctx, "-it", consts.JumpboxPodName, "-n", namespace, "--", "sshpass", "-V")
 		if err != nil {
 			// The Exec function will output an error message on each failure.
 			// Add a log here to clarify that retries are expected behavior.
-			framework.Logf("sshpass not yet installed on jumpbox pod, retrying...")
+			framework.Logf("sshpass not yet available on jumpbox pod, retrying: %v", err)
 		}
 		return err
 	}, config.GetIntervals("default", "wait-jumpbox-sshpass-ready")...).Should(Succeed(), "Timed out waiting for sshpass installation on jumpbox pod")
@@ -672,9 +672,9 @@ func VerifyLoginAndRunCmdsInNSXSetup(
 	framework.Logf("sshpass installed on jumpbox pod: verifying ssh login to VM with 'ip addr' command")
 	sshHostField := fmt.Sprintf("%s@%s", consts.DefaultVMUserName, vmIP)
 	Eventually(func(g Gomega) bool {
-		_, err := clusterProxy.Exec(ctx, "-it", podName, "-n", namespace, "--", "rm", "-rf", "/root/.ssh/known_hosts")
+		_, err := clusterProxy.Exec(ctx, "-it", consts.JumpboxPodName, "-n", namespace, "--", "rm", "-rf", "/root/.ssh/known_hosts")
 		g.Expect(err).NotTo(HaveOccurred(), "failed to remove SSH known_hosts file in jumpbox pod")
-		stdout, err := clusterProxy.Exec(ctx, "-it", podName, "-n", namespace, "--", "sshpass", "-p", consts.DefaultVMPassword, "ssh", "-o", "StrictHostKeyChecking=no", sshHostField, "ip", "addr")
+		stdout, err := clusterProxy.Exec(ctx, "-it", consts.JumpboxPodName, "-n", namespace, "--", "sshpass", "-p", consts.DefaultVMPassword, "ssh", "-o", "StrictHostKeyChecking=no", sshHostField, "ip", "addr")
 		g.Expect(err).NotTo(HaveOccurred(), "failed to SSH into VM to run 'ip addr' command")
 
 		if strings.Contains(string(stdout), vmIP) {
@@ -691,9 +691,9 @@ func VerifyLoginAndRunCmdsInNSXSetup(
 	for i, cmd := range cmds {
 		framework.Logf("running cmd %q via jumpbox pod", cmd)
 		Eventually(func(g Gomega) {
-			_, err := clusterProxy.Exec(ctx, "-it", podName, "-n", namespace, "--", "rm", "-rf", "/root/.ssh/known_hosts")
+			_, err := clusterProxy.Exec(ctx, "-it", consts.JumpboxPodName, "-n", namespace, "--", "rm", "-rf", "/root/.ssh/known_hosts")
 			g.Expect(err).NotTo(HaveOccurred())
-			stdout, err := clusterProxy.Exec(ctx, "-it", podName, "-n", namespace, "--", "sshpass", "-p", consts.DefaultVMPassword, "ssh", "-o", "StrictHostKeyChecking=no", sshHostField, cmd)
+			stdout, err := clusterProxy.Exec(ctx, "-it", consts.JumpboxPodName, "-n", namespace, "--", "sshpass", "-p", consts.DefaultVMPassword, "ssh", "-o", "StrictHostKeyChecking=no", sshHostField, cmd)
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(string(stdout)).To(ContainSubstring(expectedOutput[i]))
 		}, config.GetIntervals("default", "login-retry-timeout")...).Should(Succeed(), "failed to run cmd %q or expected output %q not found from cmdOut", cmd, expectedOutput[i])

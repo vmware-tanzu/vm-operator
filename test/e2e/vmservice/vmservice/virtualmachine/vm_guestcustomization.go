@@ -476,7 +476,7 @@ func VMGOSCSpec(ctx context.Context, inputGetter func() VMGOSCSpecInput) {
 		switch config.InfraConfig.NetworkingTopology {
 		case consts.NSX:
 			vmservice.WaitForJumpboxPodReady(ctx, config, svClusterClient, input.WCPNamespaceName)
-			vmservice.VerifyLoginAndRunCmdsInNSXSetup(ctx, config, clusterProxy, input.WCPNamespaceName, consts.JumpboxPodName, vmIp, cmds, expectedOutput)
+			vmservice.VerifyLoginAndRunCmdsInNSXSetup(ctx, config, clusterProxy, input.WCPNamespaceName, vmIp, cmds, expectedOutput)
 		case consts.VDS:
 			vmservice.VerifyLoginAndRunCmdsInVDSSetup(config, vmIp, cmds, expectedOutput)
 		}

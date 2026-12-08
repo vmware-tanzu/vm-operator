@@ -12,10 +12,8 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/manifestbuilders"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/utils"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/common"
@@ -23,26 +21,14 @@ import (
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/consts"
 )
 
-const (
-	jumpboxPodImage = "dockerhub.packages.vcfd.broadcom.net/library/photon:5.0"
-
-	// jumpboxPodScript prepares the Photon container to act as a jumpbox and
-	// then keeps it running. Only the extras repo is removed so the base and
-	// updates repos remain available to tdnf.
-	jumpboxPodScript = `set -ex
-rm -f /etc/yum.repos.d/photon-extras.repo
-tdnf install -y openssh-clients sshpass
-mkdir -p /root/.ssh
-while true; do sleep 30; done
-`
-)
+const jumpboxPodImage = "dockerhub.packages.vcfd.broadcom.net/library/photon:5.0"
 
 // DeployJumpboxPod creates a jumpbox Pod named consts.JumpboxPodName in
 // the given namespace. The jumpbox reaches VM Service VMs that are not directly
 // reachable from the test runner.
 func DeployJumpboxPod(ctx context.Context, clusterProxy *common.VMServiceClusterProxy, namespace string) {
 	podYAML := jumpboxPodYAML(consts.JumpboxPodName, namespace)
-	Expect(clusterProxy.ApplyWithArgs(ctx, podYAML)).To(Succeed(), "failed to create jumpbox Pod")
+	Expect(clusterProxy.ApplyWithArgs(ctx, podYAML)).To(Succeed(), "failed to create jumpbox pod")
 }
 
 // jumpboxPodYAML returns the manifest for a jumpbox Pod with the given name
@@ -63,11 +49,28 @@ func jumpboxPod(name, namespace string) *corev1.Pod {
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{
-					Name:    name,
-					Image:   jumpboxPodImage,
-					Command: []string{"/bin/bash", "-c", jumpboxPodScript},
+					Name:  name,
+					Image: jumpboxPodImage,
+					// Prepare the container to act as a jumpbox and keep it
+					// running. Only the extras repo is removed so the base and
+					// updates repos remain available to tdnf.
+					Command: []string{"/bin/bash", "-c", `set -ex
+rm -f /etc/yum.repos.d/photon-extras.repo
+tdnf install -y openssh-clients sshpass
+mkdir -p /root/.ssh
+while true; do sleep 30; done
+`},
+					// Ready only once the SSH tools are installed.
+					ReadinessProbe: &corev1.Probe{
+						ProbeHandler: corev1.ProbeHandler{
+							Exec: &corev1.ExecAction{
+								Command: []string{"/bin/bash", "-c", "sshpass -V && ssh -V"},
+							},
+						},
+						PeriodSeconds: 5,
+					},
 					SecurityContext: &corev1.SecurityContext{
-						RunAsUser: ptr.To(int64(0)),
+						RunAsUser: new(int64(0)),
 					},
 				},
 			},

@@ -24,7 +24,8 @@ type LifecycleSubscribedStages struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	Spec LifecycleSubscribedStagesSpec `json:"spec,omitempty"`
+	// +kubebuilder:validation:Required
+	Spec LifecycleSubscribedStagesSpec `json:"spec"`
 }
 
 // LifecycleSubscribedStagesSpec is the framework-computed set of subscribed stages.

@@ -22,6 +22,7 @@ func vcSimTests() {
 	Describe("CD-ROM", Label(testlabels.VCSim), cdromTests)
 	Describe("Snapshot", Label(testlabels.VCSim), snapShotTests)
 	Describe("ExtraConfig", Label(testlabels.VCSim), extraConfigTests)
+	Describe("AffinityUpgrade", Label(testlabels.VCSim), affinityUpgradeTests)
 	Describe("CleanupOnDelete", Label(testlabels.VCSim), cleanupOnDeleteTests)
 }
 

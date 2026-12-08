@@ -1061,10 +1061,12 @@ func DeleteVMResource(
 		g.Expect(err).ToNot(HaveOccurred())
 		g.Expect(vm.DeletionTimestamp.IsZero()).To(BeFalse(),
 			"VM %s/%s does not have deletion timestamp set", vmNamespace, vmName)
-		controllerutil.RemoveFinalizer(vm, VMFinalizerName)
-		// Also remove the deprecated finalizer if it exists to ensure backward compatibility.
-		controllerutil.RemoveFinalizer(vm, VMFinalizerNameDeprecated)
-		g.Expect(svClusterClient.Update(ctx, vm)).To(Succeed())
+		g.Expect(vmoperator.PatchVirtualMachine(ctx, svClusterClient, vmNamespace, vmName, func(vm *vmopv1.VirtualMachine) error {
+			controllerutil.RemoveFinalizer(vm, VMFinalizerName)
+			// Also remove the deprecated finalizer if it exists to ensure backward compatibility.
+			controllerutil.RemoveFinalizer(vm, VMFinalizerNameDeprecated)
+			return nil
+		}, ctrlclient.MergeFromWithOptimisticLock{})).To(Succeed())
 	}, 30*time.Second, 3*time.Second).Should(Succeed(),
 		"failed to remove finalizer from VM '%s/%s'", vmNamespace, vmName)
 

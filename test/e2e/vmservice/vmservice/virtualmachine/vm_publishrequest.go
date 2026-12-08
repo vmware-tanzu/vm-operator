@@ -15,6 +15,7 @@ import (
 	"github.com/vmware/govmomi/find"
 	"github.com/vmware/govmomi/object"
 	"github.com/vmware/govmomi/property"
+	"github.com/vmware/govmomi/vapi/tags"
 	"github.com/vmware/govmomi/vim25"
 	"github.com/vmware/govmomi/vim25/mo"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
@@ -353,7 +354,7 @@ func VMPublishRequestSpec(ctx context.Context, inputGetter func() VMPublishReque
 
 				By("Verifying the deployed VM inherited the vAppConfig property from the published image")
 				vmmoid := vmoperator.GetVirtualMachineMOID(ctx, svClusterClient, input.WCPNamespaceName, deployedVMName)
-				vCenterClient := vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
+				vCenterClient := vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 				verifyVAppConfigs(ctx, vCenterClient, vmmoid, expectedVAppProperties)
 			})
 		})
@@ -373,7 +374,7 @@ func VMPublishRequestSpec(ctx context.Context, inputGetter func() VMPublishReque
 				var err error
 
 				vCenterHostname := vcenter.GetVCPNIDFromKubeconfig(ctx, kubeConfig)
-				vimClient, err = vcenter.NewVimClient(
+				vimClient, err = vcenter.NewVimClientWithLogout(
 					vCenterHostname,
 					testbed.AdminUsername,
 					testbed.AdminPassword,
@@ -479,6 +480,122 @@ func VMPublishRequestSpec(ctx context.Context, inputGetter func() VMPublishReque
 					Reason: vmopv1.TargetItemAlreadyExistsReason,
 				})
 			})
+
+			// Regression test for placement being pinned to the source disk. The placement ConfigSpec for a
+			// VM-backed image used to carry the file name of the source VM's
+			// disk. DRS treats a file name as an existing disk that must stay
+			// on its datastore, so placement failed when the VM's storage
+			// policy was not compatible with that datastore. The published
+			// VM, and so the source disk, lives on a shared datastore. Deploy
+			// with a policy compatible only with a host-local datastore to
+			// ensure placement is not pinned to the source disk's datastore.
+			It("should deploy from the published image using a storage policy that only matches a host-local datastore", Label("core-functional"), func() {
+				By("Finding a host-local datastore in a cluster the namespace can place VMs on")
+				workloadDomainIsolation := utils.IsFssEnabled(ctx, svClusterClient,
+					config.GetVariable("VMOPNamespace"),
+					config.GetVariable("VMOPDeploymentName"),
+					config.GetVariable("VMOPManagerCommand"),
+					config.GetVariable("EnvWorkloadIsolation"))
+				clusterMoIDs, err := utils.GetNamespaceCandidateClusterMoIDs(
+					ctx, svClusterClient, vimClient, input.WCPNamespaceName, workloadDomainIsolation)
+				Expect(err).ToNot(HaveOccurred(), "failed to get the namespace's candidate clusters")
+				e2eframework.Logf("Namespace %s candidate clusters: %v", input.WCPNamespaceName, clusterMoIDs)
+
+				localDS, err := vcenter.FindHostLocalDatastore(ctx, vimClient, clusterMoIDs)
+				Expect(err).ToNot(HaveOccurred(), "failed to look for a host-local datastore")
+				if localDS == nil {
+					Skip(fmt.Sprintf("no host-local datastore is available in the namespace's clusters %v", clusterMoIDs))
+				}
+				e2eframework.Logf("Using host-local datastore %s (%s)", localDS.Name, localDS.Reference().Value)
+
+				suffix := capiutil.RandomString(4)
+				categoryName := fmt.Sprintf("vmsvc-e2e-local-ds-cat-%s", suffix)
+				tagName := fmt.Sprintf("vmsvc-e2e-local-ds-tag-%s", suffix)
+				policyName := fmt.Sprintf("vmsvc-e2e-local-ds-%s", suffix)
+
+				By("Tagging only the host-local datastore")
+				restClient, err := vcenter.NewRestClient(ctx, vimClient, testbed.AdminUsername, testbed.AdminPassword)
+				Expect(err).ToNot(HaveOccurred(), "failed to create rest client")
+				tagManager := tags.NewManager(restClient)
+
+				categoryID, err := tagManager.CreateCategory(ctx, &tags.Category{
+					Name:            categoryName,
+					Cardinality:     "MULTIPLE",
+					AssociableTypes: []string{"Datastore"},
+				})
+				Expect(err).ToNot(HaveOccurred(), "failed to create tag category")
+				DeferCleanup(func() {
+					Expect(tagManager.DeleteCategory(ctx, &tags.Category{ID: categoryID})).To(Succeed(), "failed to delete tag category")
+				})
+
+				tagID, err := tagManager.CreateTag(ctx, &tags.Tag{Name: tagName, CategoryID: categoryID})
+				Expect(err).ToNot(HaveOccurred(), "failed to create tag")
+				DeferCleanup(func() {
+					// Deleting the tag also detaches it from the datastore.
+					Expect(tagManager.DeleteTag(ctx, &tags.Tag{ID: tagID})).To(Succeed(), "failed to delete tag")
+				})
+
+				Expect(tagManager.AttachTag(ctx, tagID, localDS.Reference())).To(Succeed(), "failed to attach tag to the host-local datastore")
+
+				By("Creating a storage policy that only matches the tagged datastore")
+				policyID, err := vcenter.GetOrCreateTagStoragePolicy(ctx, vimClient, policyName, categoryName, tagName)
+				Expect(err).ToNot(HaveOccurred(), "failed to create storage policy")
+				Expect(policyID).ToNot(BeEmpty())
+				DeferCleanup(func() {
+					Expect(vcenter.DeleteStoragePolicy(ctx, vimClient, policyID)).To(Succeed(), "failed to delete storage policy")
+				})
+
+				By("Adding the storage policy to the namespace")
+				Expect(utils.EnsureStoragePolicyInNamespace(
+					ctx, wcpClient, svClusterClient, *config,
+					input.WCPNamespaceName, policyID, policyName,
+				)).To(Succeed(), "failed to add storage policy to namespace")
+				DeferCleanup(func() {
+					Expect(utils.RemoveStoragePolicyFromNamespace(
+						wcpClient, input.WCPNamespaceName, policyID,
+					)).To(Succeed(), "failed to remove storage policy from namespace")
+				})
+
+				By("Publishing the VM to the inventory library")
+				vmPubReqBuilder := generateVMPublishRequestBuilder(input.WCPNamespaceName, vmPublishRequestName, input.LinuxVMName, targetItemName, inventoryCL.Name)
+				createVMPublishRequest(ctx, *config, clusterProxy, vmPubReqBuilder)
+				vmoperator.WaitForVirtualMachinePublishRequestUploaded(ctx, config, svClusterClient, input.WCPNamespaceName, vmPublishRequestName)
+				vmoperator.VerifyVirtualMachinePublishRequestCondition(ctx, config, svClusterClient, input.WCPNamespaceName, vmPublishRequestName, metav1.Condition{
+					Type:   vmopv1.VirtualMachinePublishRequestConditionComplete,
+					Status: metav1.ConditionTrue,
+				})
+
+				publishedImageCRName := vmoperator.GetVirtualMachinePublishRequestImageName(ctx, config, svClusterClient, input.WCPNamespaceName, vmPublishRequestName)
+				expectPublishedImageType(ctx, svClusterClient, input.WCPNamespaceName, publishedImageCRName, imgregv1a2.ContentLibraryItemTypeVM)
+				vmoperator.WaitForVirtualMachineImageStatusDisks(ctx, &config.Config, svClusterClient, input.WCPNamespaceName, publishedImageCRName)
+
+				By("Deploying from the published image with the host-local storage policy")
+				newVmName := fmt.Sprintf("%s-%s", vmPubSpecName+"-local-ds-vm", capiutil.RandomString(4))
+				vm := buildVMWithPromotionDisabled(input.WCPNamespaceName, newVmName, publishedImageCRName, *clusterResources, nil)
+				vm.Spec.StorageClass = policyName
+				vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vm, false)
+				// The VM must be deleted before the policy is removed from
+				// the namespace, and cleanups run in reverse order.
+				DeferCleanup(func() {
+					vmoperator.DeleteVirtualMachineAndWait(ctx, config, svClusterClient, input.WCPNamespaceName, newVmName)
+				})
+
+				vmoperator.WaitForVirtualMachineToExist(ctx, config, svClusterClient, input.WCPNamespaceName, newVmName)
+				vmoperator.WaitForVirtualMachineImageCacheReady(ctx, config, svClusterClient, input.WCPNamespaceName, newVmName)
+				vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, input.WCPNamespaceName, newVmName)
+				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, newVmName, vmopv1.VirtualMachinePowerStateOn)
+
+				By("Verifying the VM was placed on the host-local datastore")
+				moID := vmoperator.WaitForVirtualMachineMOID(ctx, config, svClusterClient, input.WCPNamespaceName, newVmName)
+				var moVM mo.VirtualMachine
+				Expect(property.DefaultCollector(vimClient).RetrieveOne(
+					ctx,
+					vimtypes.ManagedObjectReference{Type: "VirtualMachine", Value: moID},
+					[]string{"datastore"},
+					&moVM,
+				)).To(Succeed(), "failed to retrieve the VM's datastores")
+				Expect(moVM.Datastore).To(ConsistOf(localDS.Reference()))
+			})
 		})
 
 		// This context creates its own Inventory-type ContentLibrary with the admin
@@ -500,7 +617,7 @@ func VMPublishRequestSpec(ctx context.Context, inputGetter func() VMPublishReque
 				var err error
 
 				vCenterHostname := vcenter.GetVCPNIDFromKubeconfig(ctx, kubeConfig)
-				vimClient, err = vcenter.NewVimClient(
+				vimClient, err = vcenter.NewVimClientWithLogout(
 					vCenterHostname,
 					testbed.AdminUsername,
 					testbed.AdminPassword,

@@ -123,8 +123,7 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 		adminClient, err = adminProxy.GetAdminClient()
 		Expect(err).ToNot(HaveOccurred(), "failed to get admin client")
 
-		vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-		DeferCleanup(func() { vcenter.LogoutVimClient(vCenterClient) })
+		vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 		restClient, err := vcenter.NewRestClient(ctx, vCenterClient, testbed.AdminUsername, testbed.AdminPassword)
 		Expect(err).ToNot(HaveOccurred(), "failed to create rest client")

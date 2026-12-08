@@ -5,6 +5,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	e2eframework "k8s.io/kubernetes/test/e2e/framework"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
@@ -46,18 +47,7 @@ type WCPClusterProxy struct {
 // Instantiate a wcp cluster proxy object.
 func NewWCPClusterProxy(name string, kubeconfigPath string, scheme *runtime.Scheme) *WCPClusterProxy {
 	kubeClusterProxy := framework.NewClusterProxy(name, kubeconfigPath, scheme)
-	wcpAPI := wcp.NewClientUsingKubeconfig(context.TODO(), kubeconfigPath)
-
-	return &WCPClusterProxy{
-		ClusterProxyInterface: kubeClusterProxy,
-		wcpAPI:                wcpAPI,
-	}
-}
-
-// Instantiate a wcp cluster proxy object with provided credentials.
-func NewWCPClusterProxyWithCredentials(name string, kubeconfigPath string, user string, password string, scheme *runtime.Scheme) *WCPClusterProxy {
-	kubeClusterProxy := framework.NewClusterProxy(name, kubeconfigPath, scheme)
-	wcpAPI := wcp.NewClientUsingKubeconfigWithCredentials(context.TODO(), kubeconfigPath, user, password)
+	wcpAPI := wcp.NewWCPAPIClientFromKubeconfigFile(context.TODO(), kubeconfigPath)
 
 	return &WCPClusterProxy{
 		ClusterProxyInterface: kubeClusterProxy,
@@ -70,6 +60,21 @@ func (w *WCPClusterProxy) GetWorkloadManagementAPI() wcp.WorkloadManagementAPI {
 	return w.wcpAPI
 }
 
+// Dispose releases the resources held by the proxy, including the DCLI-over-SSH
+// session backing the WCP API client. Without this, every proxy (notably the
+// per-spec admin proxies) leaks one vCenter SSH session, and vCenter caps
+// concurrent sessions, so leaked sessions can fail unrelated later specs.
+func (w *WCPClusterProxy) Dispose(ctx context.Context) {
+	if w.wcpAPI != nil {
+		if err := w.wcpAPI.Close(); err != nil {
+			e2eframework.Logf("failed to close WCP API client for cluster %q: %v", w.GetName(), err)
+		}
+		w.wcpAPI = nil
+	}
+
+	w.ClusterProxyInterface.Dispose(ctx)
+}
+
 // CreateWCPNamespace applies wcp api to create a namespace in wcp cluster with the given specs.
 func (w *WCPClusterProxy) CreateWCPNamespace(ctx context.Context, config framework.ConfigInterface,
 	vmsvcSpecs wcp.VMServiceSpecDetails,
@@ -77,7 +82,7 @@ func (w *WCPClusterProxy) CreateWCPNamespace(ctx context.Context, config framewo
 	// we need to create namespace with vm class and bind it
 	// the CR of vm class will get deleted if the namespace owning it gets deleted
 	// we can assume that vcenter has default vm classes names present
-	namespace, cancelNsWatches := wcp.CreateNamespace(ctx, wcp.NamespaceCreateInput{
+	namespace := wcp.CreateNamespace(ctx, wcp.NamespaceCreateInput{
 		SpecName:         nsName,
 		Client:           w.ClusterProxyInterface.GetClient(),
 		Kubeconfig:       w.ClusterProxyInterface.GetKubeconfigPath(),
@@ -88,33 +93,8 @@ func (w *WCPClusterProxy) CreateWCPNamespace(ctx context.Context, config framewo
 	})
 
 	return NamespaceContext{
-		namespace:       namespace,
-		cancelNsWatches: cancelNsWatches,
+		namespace: namespace,
 	}, nil
-}
-
-// CreatePrivateRegistry creates a container image registry for the supervisor cluster.
-func (w *WCPClusterProxy) CreatePrivateRegistry(ctx context.Context, registryName, hostname string, port int, username, password, certificateChain string, defaultRegistry bool) wcp.ContainerImageRegistryInfo {
-	return wcp.CreatePrivateRegistry(ctx, wcp.PrivateRegistryInput{
-		Kubeconfig:       w.ClusterProxyInterface.GetKubeconfigPath(),
-		WCPClient:        w.wcpAPI,
-		RegistryName:     registryName,
-		Hostname:         hostname,
-		Port:             port,
-		Username:         username,
-		Password:         password,
-		CertificateChain: certificateChain,
-		DefaultRegistry:  defaultRegistry,
-	})
-}
-
-// DeletePrivateRegistry deletes a container image registry for the supervisor cluster.
-func (w *WCPClusterProxy) DeletePrivateRegistry(ctx context.Context, registryName string) error {
-	return wcp.DeletePrivateRegistry(ctx, wcp.PrivateRegistryInput{
-		Kubeconfig:   w.ClusterProxyInterface.GetKubeconfigPath(),
-		WCPClient:    w.wcpAPI,
-		RegistryName: registryName,
-	})
 }
 
 func (w *WCPClusterProxy) GetZonesBoundWithSupervisor(supervisorID string) (wcp.ZoneList, error) {
@@ -182,7 +162,7 @@ func (w *WCPClusterProxy) DeleteZoneBindingsWithSupervisor(supervisorID string, 
 
 // UpdateNamespaceWithZones updates namespace with specified zones.
 func (w *WCPClusterProxy) UpdateNamespaceWithZones(ctx context.Context, nsName string, zones []string, svClusterClient ctrlclient.Client) (ZoneContext, error) {
-	zoneList, cancelZoneWatches := wcp.UpdateNamespaceWithZones(ctx, wcp.BindZonesForNamespaceInput{
+	zoneList := wcp.UpdateNamespaceWithZones(ctx, wcp.BindZonesForNamespaceInput{
 		Namespace:       nsName,
 		Zones:           zones,
 		SvClusterClient: svClusterClient,
@@ -191,8 +171,7 @@ func (w *WCPClusterProxy) UpdateNamespaceWithZones(ctx context.Context, nsName s
 	})
 
 	return ZoneContext{
-		zoneList:          zoneList,
-		cancelZoneWatches: cancelZoneWatches,
+		zoneList: zoneList,
 	}, nil
 }
 
@@ -214,7 +193,7 @@ func (w *WCPClusterProxy) CreateWCPNamespaceWithNetwork(ctx context.Context, con
 	// we need to create namespace with vm class and bind it
 	// the CR of vm class will get deleted if the namespace owning it gets deleted
 	// we can assume that vcenter has default vm classes names present
-	namespace, cancelNsWatches := wcp.CreateNamespace(ctx, wcp.NamespaceCreateInput{
+	namespace := wcp.CreateNamespace(ctx, wcp.NamespaceCreateInput{
 		SpecName:         nsName,
 		Client:           w.ClusterProxyInterface.GetClient(),
 		Kubeconfig:       w.ClusterProxyInterface.GetKubeconfigPath(),
@@ -226,8 +205,7 @@ func (w *WCPClusterProxy) CreateWCPNamespaceWithNetwork(ctx context.Context, con
 	})
 
 	return NamespaceContext{
-		namespace:       namespace,
-		cancelNsWatches: cancelNsWatches,
+		namespace: namespace,
 	}, nil
 }
 
@@ -237,7 +215,7 @@ func (w *WCPClusterProxy) CreateWCPNamespaceWithVMReservation(
 	nsName, scName, zone, supervisorID string,
 	vmsvcSpecs wcp.VMServiceSpecDetails,
 	vmClassNameToReservedCount map[string]int) (NamespaceContext, error) {
-	namespace, cancelNsWatches := wcp.CreateNamespace(ctx, wcp.NamespaceCreateInput{
+	namespace := wcp.CreateNamespace(ctx, wcp.NamespaceCreateInput{
 		SpecName:               nsName,
 		WCPClient:              w.wcpAPI,
 		Kubeconfig:             w.ClusterProxyInterface.GetKubeconfigPath(),
@@ -250,36 +228,28 @@ func (w *WCPClusterProxy) CreateWCPNamespaceWithVMReservation(
 	})
 
 	return NamespaceContext{
-		namespace:       namespace,
-		cancelNsWatches: cancelNsWatches,
+		namespace: namespace,
 	}, nil
 }
 
 // DeleteWCPNamespace in WCPClusterProxy type applies wcp api to delete a namespace in wcp cluster.
 func (w *WCPClusterProxy) DeleteWCPNamespace(nsCtx NamespaceContext) {
 	wcp.DeleteNamespace(wcp.NamespaceDeleteInput{
-		Namespace:     nsCtx.namespace,
-		WCPClient:     w.wcpAPI,
-		CancelWatches: nsCtx.cancelNsWatches,
+		Namespace: nsCtx.namespace,
+		WCPClient: w.wcpAPI,
 	})
 }
 
 type NamespaceContext struct {
-	namespace       *corev1.Namespace
-	cancelNsWatches context.CancelFunc
+	namespace *corev1.Namespace
 }
 
 func (n *NamespaceContext) GetNamespace() *corev1.Namespace {
 	return n.namespace
 }
 
-func (n *NamespaceContext) GetCancelNsWatches() context.CancelFunc {
-	return n.cancelNsWatches
-}
-
 type ZoneContext struct {
-	zoneList          *topologyv1.ZoneList
-	cancelZoneWatches context.CancelFunc
+	zoneList *topologyv1.ZoneList
 }
 
 func (z *ZoneContext) GetZoneList() *topologyv1.ZoneList {

@@ -15644,6 +15644,46 @@ spec:
                     x-kubernetes-list-map-keys:
                     - name
                     x-kubernetes-list-type: map
+                  dynamicDirectPathIODevices:
+                    description: |-
+                      DynamicDirectPathIODevices describes the desired Dynamic DirectPath I/O
+                      devices attached to the VM. Each item is one device.
+                    items:
+                      description: |-
+                        VirtualMachineDynamicDirectPathIODevice describes one desired Dynamic
+                        DirectPath I/O device.
+                      properties:
+                        customLabel:
+                          description: CustomLabel selects the device backing.
+                          type: string
+                        deviceID:
+                          description: DeviceID is the PCI device ID, matching the
+                            environment-browser entry.
+                          format: int64
+                          maximum: 65535
+                          minimum: 0
+                          type: integer
+                        name:
+                          description: |-
+                            Name uniquely identifies the device within the VM's Dynamic DirectPath
+                            I/O device list. It must be a DNS-1123 label.
+                          maxLength: 63
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                          type: string
+                        vendorID:
+                          description: VendorID is the PCI vendor ID, matching the
+                            environment-browser entry.
+                          format: int64
+                          maximum: 65535
+                          minimum: 0
+                          type: integer
+                      required:
+                      - name
+                      type: object
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
                   ideControllers:
                     description: |-
                       IDEControllers describes the desired list of IDE controllers for the VM.
@@ -15763,6 +15803,47 @@ spec:
                     type: array
                     x-kubernetes-list-map-keys:
                     - busNumber
+                    x-kubernetes-list-type: map
+                  vGPUs:
+                    description: |-
+                      VGPUs describes the desired vGPU devices attached to the VM. Each item
+                      is one device; two GPUs of the same profile are two items.
+                    items:
+                      description: VirtualMachineVGPUDevice describes one desired
+                        vGPU device.
+                      properties:
+                        enableUVM:
+                          description: |-
+                            EnableUVM controls whether Unified Virtual Memory is enabled for the
+                            device. A change is applied only while the VM is powered off.
+                          type: boolean
+                        name:
+                          description: |-
+                            Name uniquely identifies the device within the VM's vGPU list. It must be
+                            a DNS-1123 label.
+                          maxLength: 63
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                          type: string
+                        profileName:
+                          description: ProfileName identifies the vGPU profile in
+                            the environment browser.
+                          minLength: 1
+                          type: string
+                        type:
+                          default: Nvidia
+                          description: |-
+                            Type identifies the vGPU vendor plugin. Only Nvidia is supported. It
+                            matches status.hardware.vGPUs[].type.
+                          enum:
+                          - Nvidia
+                          type: string
+                      required:
+                      - name
+                      - profileName
+                      type: object
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
                     x-kubernetes-list-type: map
                 type: object
               image:
@@ -16800,6 +16881,16 @@ spec:
                   resourcePolicyName:
                     type: string
                 type: object
+              reservedProfileName:
+                description: |-
+                  ReservedProfileName identifies a VirtualMachineReservedProfile in this
+                  namespace. Omission inherits the class default; an explicit empty string
+                  selects no profile. A non-empty value must be a DNS-1123 subdomain. A
+                  selected profile must match the VM's CPU, memory and passthrough device
+                  configuration.
+                maxLength: 253
+                pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$
+                type: string
               resources:
                 description: |-
                   Resources describes the desired compute resource allocation for this VM.
@@ -17250,6 +17341,94 @@ spec:
             description: VirtualMachineStatus defines the observed state of a VirtualMachine
               instance.
             properties:
+              affinity:
+                description: |-
+                  Affinity describes the VM Operator affinity policies that apply to
+                  this VM and the VM's compliance with each.
+                properties:
+                  policies:
+                    description: |-
+                      Policies describes each VM Operator affinity policy that applies to the
+                      VM and the VM's compliance with it.
+                    items:
+                      description: |-
+                        VirtualMachineAffinityPolicyStatus describes one VM Operator affinity
+                        policy that applies to the VM.
+                      properties:
+                        compliance:
+                          description: |-
+                            Compliance is the most recent compliance state that vCenter recorded
+                            for the VM, or Pending if the policy ID is not yet known.
+                          enum:
+                          - Pending
+                          - Compliant
+                          - NotCompliant
+                          - NotApplicable
+                          - Unknown
+                          type: string
+                        origin:
+                          description: |-
+                            Origin describes why the policy applies to the VM: Self when the VM's
+                            own spec.affinity requests it, or Peer when another VM's spec.affinity
+                            requests it and this VM carries the target labels.
+                          enum:
+                          - Self
+                          - Peer
+                          type: string
+                        policyID:
+                          description: |-
+                            PolicyID is the vCenter compute policy ID. It is empty while the
+                            compliance is Pending.
+                          type: string
+                        strictness:
+                          description: Strictness describes how strictly the policy
+                            is enforced.
+                          enum:
+                          - RequiredDuringSchedulingRequiredDuringExecution
+                          - RequiredDuringSchedulingPreferredDuringExecution
+                          - PreferredDuringSchedulingPreferredDuringExecution
+                          type: string
+                        targets:
+                          description: |-
+                            Targets are the label pairs the policy targets, sorted by key, then
+                            value, with no duplicates.
+                          items:
+                            description: VirtualMachineAffinityLabel is a resolved
+                              target label pair of a policy.
+                            properties:
+                              key:
+                                description: Key is the label key.
+                                type: string
+                              value:
+                                description: Value is the label value.
+                                type: string
+                            required:
+                            - key
+                            - value
+                            type: object
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        topologyKey:
+                          description: |-
+                            TopologyKey is the topology at which the policy applies, either
+                            kubernetes.io/hostname or topology.kubernetes.io/zone.
+                          type: string
+                        type:
+                          description: Type is the kind of the policy.
+                          enum:
+                          - Affinity
+                          - AntiAffinity
+                          type: string
+                      required:
+                      - compliance
+                      - origin
+                      - strictness
+                      - topologyKey
+                      - type
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                type: object
               biosUUID:
                 description: |-
                   BiosUUID describes a unique identifier provided by the underlying
@@ -17520,8 +17699,8 @@ spec:
                           Maps to VirtualMachineConfigInfo.cpuHotAddEnabled.
                         type: boolean
                       hotRemoveEnabled:
-                        description: HotRemoveEnabled reports the observed CPU hot-remove
-                          capability.
+                        description: HotRemoveEnabled reports whether CPU hot-remove
+                          is enabled.
                         type: boolean
                       iommuEnabled:
                         description: |-
@@ -17589,6 +17768,12 @@ spec:
                             type: integer
                         type: object
                     type: object
+                  firmware:
+                    description: Firmware describes the observed VM firmware.
+                    enum:
+                    - bios
+                    - efi
+                    type: string
                   memory:
                     description: Memory describes the observed memory allocation of
                       the VM.
@@ -17629,6 +17814,22 @@ spec:
                         pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                         x-kubernetes-int-or-string: true
                     type: object
+                  sevEnabled:
+                    description: SEVEnabled reports whether AMD Secure Encrypted Virtualization
+                      is enabled.
+                    type: boolean
+                  sevSnpEnabled:
+                    description: SEVSNPEnabled reports whether AMD SEV Secure Nested
+                      Paging is enabled.
+                    type: boolean
+                  smcPresent:
+                    description: SMCPresent reports whether the virtual System Management
+                      Controller is present.
+                    type: boolean
+                  tdxEnabled:
+                    description: TDXEnabled reports whether Intel Trust Domain Extensions
+                      is enabled.
+                    type: boolean
                   vGPUs:
                     description: VGPUs describes the observed vGPUs used by this VM.
                     items:

@@ -1161,3 +1161,64 @@ func TestVirtualMachineConversion(t *testing.T) {
 		g.Expect(hubAfter.Spec.Network.Interfaces[1].Network).To(BeNil())
 	})
 }
+
+func TestVirtualMachineConversionStatusAffinity(t *testing.T) {
+	newHub := func() *vmopv1.VirtualMachine {
+		return &vmopv1.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{Name: "vm", Namespace: "ns"},
+			Status: vmopv1.VirtualMachineStatus{
+				Affinity: &vmopv1.VirtualMachineAffinityStatus{
+					Policies: []vmopv1.VirtualMachineAffinityPolicyStatus{
+						{
+							Type: vmopv1.VirtualMachineAffinityPolicyTypeAffinity,
+							Strictness: vmopv1.
+								VirtualMachineAffinityPolicyStrictnessRequiredDuringSchedulingRequiredDuringExecution,
+							TopologyKey: "topology.kubernetes.io/zone",
+							Targets: []vmopv1.VirtualMachineAffinityLabel{
+								{Key: "app", Value: "db"},
+								{Key: "tier", Value: "backend"},
+							},
+							PolicyID:   "policy-1",
+							Compliance: vmopv1.VirtualMachineAffinityComplianceCompliant,
+							Origin:     vmopv1.VirtualMachineAffinityPolicyOriginSelf,
+						},
+						{
+							Type: vmopv1.VirtualMachineAffinityPolicyTypeAntiAffinity,
+							Strictness: vmopv1.
+								VirtualMachineAffinityPolicyStrictnessPreferredDuringSchedulingPreferredDuringExecution,
+							TopologyKey: "kubernetes.io/hostname",
+							Compliance:  vmopv1.VirtualMachineAffinityCompliancePending,
+							Origin:      vmopv1.VirtualMachineAffinityPolicyOriginPeer,
+						},
+					},
+				},
+			},
+		}
+	}
+
+	t.Run("status.affinity is restored from the annotation", func(t *testing.T) {
+		g := NewWithT(t)
+		hub := newHub()
+
+		spoke := &vmopv1a3.VirtualMachine{}
+		g.Expect(spoke.ConvertFrom(hub)).To(Succeed())
+
+		after := &vmopv1.VirtualMachine{}
+		g.Expect(spoke.ConvertTo(after)).To(Succeed())
+		g.Expect(apiequality.Semantic.DeepEqual(hub.Status.Affinity, after.Status.Affinity)).
+			To(BeTrue(), cmp.Diff(hub.Status.Affinity, after.Status.Affinity))
+	})
+
+	t.Run("status.affinity nil stays nil", func(t *testing.T) {
+		g := NewWithT(t)
+		hub := newHub()
+		hub.Status.Affinity = nil
+
+		spoke := &vmopv1a3.VirtualMachine{}
+		g.Expect(spoke.ConvertFrom(hub)).To(Succeed())
+
+		after := &vmopv1.VirtualMachine{}
+		g.Expect(spoke.ConvertTo(after)).To(Succeed())
+		g.Expect(after.Status.Affinity).To(BeNil())
+	})
+}

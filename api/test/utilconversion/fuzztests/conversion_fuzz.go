@@ -205,5 +205,13 @@ func ClassPolicyFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 				panic(err)
 			}
 		},
+		// Only the Nvidia vGPU type exists, and an older version has no type.
+		func(in *vmopv1.VGPUDevice, c randfill.Continue) {
+			c.FillNoCustom(in)
+			in.Type = ""
+			if c.Bool() {
+				in.Type = vmopv1.VirtualMachineVGPUTypeNVIDIA
+			}
+		},
 	}
 }

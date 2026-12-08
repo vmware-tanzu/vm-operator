@@ -34,7 +34,6 @@ import (
 	vmopv1a2common "github.com/vmware-tanzu/vm-operator/api/v1alpha2/common"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
-	"github.com/vmware-tanzu/vm-operator/test/e2e/appple2e/lib"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/dcli"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/testbed"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
@@ -52,6 +51,14 @@ import (
 )
 
 const trueString = "true"
+
+// Substrings of the vAPI error responses returned by the WCP VM Service
+// DCLI commands when a RegisterVM call fails.
+const (
+	vapiNotFoundErrMsg              = "Server error: com.vmware.vapi.std.errors.NotFound"
+	vapiUnauthorizedErrMsg          = "Server error: com.vmware.vapi.std.errors.Unauthorized"
+	vapiAlreadyInDesiredStateErrMsg = "Server error: com.vmware.vapi.std.errors.AlreadyInDesiredState"
+)
 
 // deleteSecretOrIgnore deletes the named Secret, ignoring a not-found error.
 func deleteSecretOrIgnore(ctx context.Context, c ctrlclient.Client, namespace, name string) {
@@ -202,7 +209,7 @@ func VIAdminRegisterVMSpec(ctx context.Context, inputGetter func() VIAdminRegist
 			Expect(err).NotTo(HaveOccurred())
 			// Registered last so the client is closed before the user is deleted.
 			DeferCleanup(func() { _ = authTestWCPClient.Close() })
-			vimClient, err := vcenter.NewVimClient(vCenterHostname, testbed.AdminUsername, testbed.AdminPassword)
+			vimClient, err := vcenter.NewVimClientWithLogout(vCenterHostname, testbed.AdminUsername, testbed.AdminPassword)
 			Expect(err).NotTo(HaveOccurred())
 			err = vcenter.AddToGroup(ctx, vimClient, testUserWithoutPrivilege, "ReadOnlyUsers")
 			Expect(err).NotTo(HaveOccurred())
@@ -221,7 +228,7 @@ func VIAdminRegisterVMSpec(ctx context.Context, inputGetter func() VIAdminRegist
 
 			var dcliErr wcp.DcliError
 			Expect(errors.As(err, &dcliErr)).Should(BeTrue())
-			Expect(dcliErr.Response()).Should(ContainSubstring(lib.VapiUnauthorizedErrMsg))
+			Expect(dcliErr.Response()).Should(ContainSubstring(vapiUnauthorizedErrMsg))
 		})
 	})
 
@@ -238,7 +245,7 @@ func VIAdminRegisterVMSpec(ctx context.Context, inputGetter func() VIAdminRegist
 
 			var dcliErr wcp.DcliError
 			Expect(errors.As(err, &dcliErr)).Should(BeTrue())
-			Expect(dcliErr.Response()).Should(ContainSubstring(lib.VapiNotFoundErrMsg))
+			Expect(dcliErr.Response()).Should(ContainSubstring(vapiNotFoundErrMsg))
 			Expect(taskID).To(BeEmpty())
 		})
 
@@ -254,7 +261,7 @@ func VIAdminRegisterVMSpec(ctx context.Context, inputGetter func() VIAdminRegist
 
 			var dcliErr wcp.DcliError
 			Expect(errors.As(err, &dcliErr)).Should(BeTrue())
-			Expect(dcliErr.Response()).Should(ContainSubstring(lib.VapiNotFoundErrMsg))
+			Expect(dcliErr.Response()).Should(ContainSubstring(vapiNotFoundErrMsg))
 			Expect(taskID).To(BeEmpty())
 		})
 
@@ -285,7 +292,7 @@ func VIAdminRegisterVMSpec(ctx context.Context, inputGetter func() VIAdminRegist
 
 			var dcliErr wcp.DcliError
 			Expect(errors.As(err, &dcliErr)).Should(BeTrue())
-			Expect(dcliErr.Response()).Should(ContainSubstring(lib.VapiAlreadyInDesiredStateErrMsg))
+			Expect(dcliErr.Response()).Should(ContainSubstring(vapiAlreadyInDesiredStateErrMsg))
 			Expect(taskID).To(BeEmpty())
 		})
 	})
@@ -314,13 +321,10 @@ func VIAdminRegisterVMSpec(ctx context.Context, inputGetter func() VIAdminRegist
 			Expect(err).ToNot(HaveOccurred())
 			vmopSecret, err := utils.GetSecret(ctx, adminClient, "vmware-system-vmop", "wcp-vmop-sa-vc-auth")
 			Expect(err).ToNot(HaveOccurred())
-			vmopvCenterClient, err := vcenter.NewVimClient(vCenterHostname, string(vmopSecret.Data["username"]), string(vmopSecret.Data["password"]))
+			vmopvCenterClient, err := vcenter.NewVimClientWithLogout(vCenterHostname, string(vmopSecret.Data["username"]), string(vmopSecret.Data["password"]))
 			Expect(err).ToNot(HaveOccurred())
 
-			defer vcenter.LogoutVimClient(vmopvCenterClient)
-
-			vCenterClient := vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-			defer vcenter.LogoutVimClient(vCenterClient)
+			vCenterClient := vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 			// Create a new VM
 			vmNamespace := input.WCPNamespaceName

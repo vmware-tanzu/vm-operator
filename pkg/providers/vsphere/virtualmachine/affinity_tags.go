@@ -31,6 +31,16 @@ import (
 // ExtraConfigVMTagsKey records managed tag names in the VM namespace category.
 const ExtraConfigVMTagsKey = "vmservice.placementpolicies.tags"
 
+// ExtraConfigAffinityTagsVersionKey is the ExtraConfig key that records the
+// version of the affinity tag scheme a VM has been upgraded to. It is distinct
+// from ExtraConfigVMTagsKey since the latter is not written when a VM has no
+// managed tags.
+const ExtraConfigAffinityTagsVersionKey = "vmservice.placementpolicies.tags.version"
+
+// AffinityTagsVersion2 is the version of the affinity tag scheme in which the
+// legacy "key:value" affinity tags have been removed from the VM.
+const AffinityTagsVersion2 = "v2"
+
 // AffinityTagPrefix identifies tags generated for VM Operator affinity policies.
 const AffinityTagPrefix = "vmoperator:"
 

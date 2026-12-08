@@ -264,6 +264,16 @@ func CreateConfigSpecForPlacement(
 						case *vimtypes.VirtualDiskPartitionedRawDiskVer2BackingInfo:
 							tb.DescriptorFileName = ""
 						}
+					} else {
+						// Disks that are not FCDs may still carry a backing that points at
+						// an existing file, ex. the source VM's disk when deploying from a
+						// VM-backed (inventory) image. DRS treats a file name as an existing
+						// disk that must stay on its datastore, which fails placement when
+						// the VM's storage policy is not compatible with that datastore. Use
+						// a shallow copy of the device so the original ConfigSpec, which
+						// fast deploy needs to map the file name to its cached disk, is not
+						// modified.
+						devChange = placementDiskWithoutBackingFile(spec, d)
 					}
 				}
 			}
@@ -406,7 +416,7 @@ func cleanupConfigSpecForPlacement(configSpec *vimtypes.VirtualMachineConfigSpec
 // the VMClass if any. This ConfigSpec will be used as the class ConfigSpec to CreateConfigSpec, with
 // the rest of the class fields - like CPU count - applied on top.
 func ConfigSpecFromVMClassDevices(vmClassSpec *vmopv1.VirtualMachineClassSpec) vimtypes.VirtualMachineConfigSpec {
-	devsFromClass := CreatePCIDevicesFromVMClass(vmClassSpec.Hardware.Devices)
+	devsFromClass := CreatePCIDevicesFromVMClass(vmClassSpec.Hardware)
 	if len(devsFromClass) == 0 {
 		return vimtypes.VirtualMachineConfigSpec{}
 	}
@@ -444,4 +454,78 @@ func initResourceAllocation(ap **vimtypes.ResourceAllocationInfo) {
 	if a.Limit == nil {
 		a.Limit = ptr.To[int64](-1)
 	}
+}
+
+// placementDiskWithoutBackingFile returns a shallow copy of the disk's device
+// config spec whose backing no longer references an existing file, parent disk,
+// or datastore. Only the spec, disk, and backing structs are copied, so the
+// copy still shares pointers with the input (ex. the spec's Profile and the
+// disk's Connectable and StorageIOAllocation), and those must not be modified
+// through the copy. The input spec and disk are never modified. If the disk's
+// backing references neither a file nor a datastore, the input spec is
+// returned as is.
+func placementDiskWithoutBackingFile(
+	spec *vimtypes.VirtualDeviceConfigSpec,
+	disk *vimtypes.VirtualDisk) vimtypes.BaseVirtualDeviceConfigSpec {
+
+	var backing vimtypes.BaseVirtualDeviceBackingInfo
+
+	switch tb := disk.Backing.(type) {
+	case *vimtypes.VirtualDiskFlatVer1BackingInfo:
+		c := *tb
+		c.FileName, c.Datastore, c.Parent = "", nil, nil
+		backing = &c
+	case *vimtypes.VirtualDiskFlatVer2BackingInfo:
+		c := *tb
+		c.FileName, c.Datastore, c.Parent = "", nil, nil
+		backing = &c
+	case *vimtypes.VirtualDiskSeSparseBackingInfo:
+		c := *tb
+		c.FileName, c.Datastore, c.Parent = "", nil, nil
+		backing = &c
+	case *vimtypes.VirtualDiskSparseVer1BackingInfo:
+		c := *tb
+		c.FileName, c.Datastore, c.Parent = "", nil, nil
+		backing = &c
+	case *vimtypes.VirtualDiskSparseVer2BackingInfo:
+		c := *tb
+		c.FileName, c.Datastore, c.Parent = "", nil, nil
+		backing = &c
+	case *vimtypes.VirtualDiskLocalPMemBackingInfo:
+		c := *tb
+		c.FileName, c.Datastore = "", nil
+		backing = &c
+	case *vimtypes.VirtualDiskRawDiskMappingVer1BackingInfo:
+		c := *tb
+		c.FileName, c.Datastore, c.Parent = "", nil, nil
+		backing = &c
+	default:
+		// TODO: VirtualDiskRawDiskVer2BackingInfo and
+		// VirtualDiskPartitionedRawDiskVer2BackingInfo reference an existing
+		// disk via DescriptorFileName rather than FileName, so they are
+		// passed to placement unchanged. Determine whether DRS also pins
+		// those disks and clear DescriptorFileName in a follow-up if so.
+		return spec
+	}
+
+	// A disk without a file name is a new disk, so ensure the operation is
+	// a create only when the original referenced a file. Otherwise leave the
+	// original operation intact.
+	var hadFile bool
+	if bfb, ok := disk.Backing.(vimtypes.BaseVirtualDeviceFileBackingInfo); ok {
+		fb := bfb.GetVirtualDeviceFileBackingInfo()
+		hadFile = fb.FileName != "" || fb.Datastore != nil
+	}
+	if !hadFile {
+		return spec
+	}
+
+	diskCopy := *disk
+	diskCopy.Backing = backing
+
+	specCopy := *spec
+	specCopy.Device = &diskCopy
+	specCopy.FileOperation = vimtypes.VirtualDeviceConfigSpecFileOperationCreate
+
+	return &specCopy
 }

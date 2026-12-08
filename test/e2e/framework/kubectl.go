@@ -37,91 +37,9 @@ func KubectlRawWithArgs(ctx context.Context, kubeconfigPath, oper string, resour
 	return applyCmd.Run(ctx)
 }
 
-// TODO: Remove this usage of kubectl and replace with a function from apply.go using the controller-runtime client.
-func KubectlApply(ctx context.Context, kubeconfigPath string, resources []byte) error {
-	return KubectlApplyWithArgs(ctx, kubeconfigPath, resources)
-}
-
-// Example:
-// ApplyWithArgs(ctx, workloadClusterTemplate, "--selector", "kcp-adoption.step1").
-func KubectlApplyWithArgs(ctx context.Context, kubeconfigPath string, resources []byte, args ...string) error {
-	stdout, stderr, err := KubectlApplyRawWithArgs(ctx, kubeconfigPath, resources, args...)
-	if err != nil {
-		// Check if stderr is not empty and append it to the error message
-		if len(stderr) > 0 {
-			err = fmt.Errorf("%w: %s", err, string(stderr))
-		}
-
-		fmt.Println(string(stderr))
-
-		return err
-	}
-
-	fmt.Println(string(stdout))
-
-	return nil
-}
-
 // KubectlApplyRawWithArgs applies the given yaml in bytes and arguments and return the kubectl command stdout, stderr and the error if there is any.
 func KubectlApplyRawWithArgs(ctx context.Context, kubeconfigPath string, resources []byte, args ...string) ([]byte, []byte, error) {
 	return KubectlRawWithArgs(ctx, kubeconfigPath, "apply", resources, args...)
-}
-
-func KubectlDelete(ctx context.Context, kubeconfigPath string, resources []byte) error {
-	return KubectlDeleteWithArgs(ctx, kubeconfigPath, resources)
-}
-
-func KubectlDeleteWithNamespacedName(ctx context.Context, kubeconfigPath, resource, ns, name string) error {
-	aargs := append([]string{"--kubeconfig", kubeconfigPath, "delete"}, resource, "-n", ns, name)
-
-	applyCmd := NewCommand(
-		WithCommand("kubectl"),
-		WithArgs(aargs...),
-	)
-
-	_, stderr, err := applyCmd.Run(ctx)
-	if err != nil {
-		fmt.Println(string(stderr))
-		return err
-	}
-
-	return nil
-}
-
-func KubectlDeleteWithArgs(ctx context.Context, kubeconfigPath string, resources []byte, args ...string) error {
-	aargs := append([]string{"delete", "--kubeconfig", kubeconfigPath, "-f", "-"}, args...)
-	rbytes := bytes.NewReader(resources)
-	applyCmd := NewCommand(
-		WithCommand("kubectl"),
-		WithArgs(aargs...),
-		WithStdin(rbytes),
-	)
-
-	stdout, stderr, err := applyCmd.Run(ctx)
-	if err != nil {
-		fmt.Println(string(stderr))
-		return err
-	}
-
-	fmt.Println(string(stdout))
-
-	return nil
-}
-
-func KubectlWait(ctx context.Context, kubeconfigPath string, args ...string) error {
-	wargs := append([]string{"wait", "--kubeconfig", kubeconfigPath}, args...)
-	wait := NewCommand(
-		WithCommand("kubectl"),
-		WithArgs(wargs...),
-	)
-
-	_, stderr, err := wait.Run(ctx)
-	if err != nil {
-		fmt.Println(string(stderr))
-		return err
-	}
-
-	return nil
 }
 
 func KubectlGet(ctx context.Context, kubeconfigPath string, args ...string) ([]byte, error) {
@@ -217,6 +135,18 @@ func KubectlLabel(ctx context.Context, kubeconfigPath string, args ...string) er
 
 func KubectlDescribeWithNamespacedName(ctx context.Context, kubeconfigPath, resource, ns, name string) ([]byte, []byte, error) {
 	aargs := append([]string{"--kubeconfig", kubeconfigPath, "describe"}, resource, "-n", ns, name)
+	applyCmd := NewCommand(
+		WithCommand("kubectl"),
+		WithArgs(aargs...),
+	)
+
+	return applyCmd.Run(ctx)
+}
+
+// KubectlDescribeWithNamespacedNames runs a single `kubectl describe` for all
+// the given names of one resource type in a namespace.
+func KubectlDescribeWithNamespacedNames(ctx context.Context, kubeconfigPath, resource, ns string, names ...string) ([]byte, []byte, error) {
+	aargs := append([]string{"--kubeconfig", kubeconfigPath, "describe", resource, "-n", ns}, names...)
 	applyCmd := NewCommand(
 		WithCommand("kubectl"),
 		WithArgs(aargs...),

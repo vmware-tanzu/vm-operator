@@ -12,7 +12,6 @@ import (
 )
 
 const (
-	vpcAPIVersion = "crd.nsx.vmware.com/v1alpha1"
 	SubnetKind    = "Subnet"
 	SubnetSetKind = "SubnetSet"
 	DHCPConfig    = "DHCP"
@@ -99,20 +98,4 @@ func CreateSecurityPolicyYaml(name, ns string) (sYaml []byte) {
 	sYaml = manifestbuilders.GetSecurityPolicyYaml(s)
 
 	return
-}
-
-func GetSubnetConnectionBindingMap(ctx context.Context, client ctrlclient.Client, ns, name string) (*vpcv1alpha1.SubnetConnectionBindingMap, error) {
-	bindingMap := &vpcv1alpha1.SubnetConnectionBindingMap{}
-
-	key := types.NamespacedName{
-		Namespace: ns,
-		Name:      name,
-	}
-
-	err := client.Get(ctx, key, bindingMap)
-	if err != nil {
-		return nil, err
-	}
-
-	return bindingMap, nil
 }

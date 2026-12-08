@@ -211,7 +211,14 @@ try_collect_bundle() {
     dl_rc=$?
     read -r dl_http_code dl_size <<< "${dl_meta}"
     # The last Content-Length header wins if redirects produced several.
-    dl_length=$(tr -d '\r' < "${dl_hdr}" | awk 'tolower($1) == "content-length:" {v = $2} END {print v}')
+    dl_length=""
+    while IFS= read -r hdr_line; do
+        hdr_line="${hdr_line%$'\r'}"
+        if [[ "${hdr_line,,}" == content-length:* ]]; then
+            dl_length="${hdr_line#*:}"
+            dl_length="${dl_length//[[:space:]]/}"
+        fi
+    done < "${dl_hdr}"
     rm -f "${dl_hdr}"
 
     if [[ ! -s "${dl_tmp}" ]]; then

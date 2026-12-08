@@ -55,9 +55,3 @@ func ErrInvalidArg(format string, args ...any) error {
 func ErrEmptyArg(argName string) error {
 	return ErrInvalidArg("%s is empty", argName)
 }
-
-// SetVariable sets a variable in the loaded e2e config.
-// Use it with caution as it will not be persisted to the config file.
-func (c *Config) SetVariable(varName string, value string) {
-	c.Variables[varName] = value
-}

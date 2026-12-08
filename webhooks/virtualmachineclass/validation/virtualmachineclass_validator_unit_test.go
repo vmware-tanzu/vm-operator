@@ -5,6 +5,8 @@
 package validation_test
 
 import (
+	"path"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -91,6 +93,8 @@ func unitTestsValidateCreate() {
 		invalidMemoryRequest bool
 		noCPULimit           bool
 		noMemoryLimit        bool
+		vGPUPatterns         []string
+		deniedVGPUPatterns   []string
 	}
 
 	validateCreate := func(args createArgs, expectedAllowed bool, expectedReason string, expectedErr error) {
@@ -109,6 +113,10 @@ func unitTestsValidateCreate() {
 		}
 		if args.noMemoryLimit {
 			ctx.vmClass.Spec.Resources.Limits.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("0"))}
+		}
+
+		if len(args.vGPUPatterns)+len(args.deniedVGPUPatterns) > 0 {
+			ctx.vmClass.Spec.Hardware.VGPUs = vGPUPolicy(args.vGPUPatterns, args.deniedVGPUPatterns)
 		}
 
 		ctx.WebhookRequestContext.Obj, err = builder.ToUnstructured(ctx.vmClass)
@@ -204,6 +212,110 @@ func unitTestsValidateCreate() {
 		Entry("should deny invalid cpu request", createArgs{invalidCPURequest: true}, false, invalidCPUField.Error(), nil),
 		Entry("should deny invalid memory request", createArgs{invalidMemoryRequest: true}, false, invalidMemField.Error(), nil),
 	)
+
+	vGPUPath := field.NewPath("spec", "hardware", "vGPUs")
+	DescribeTable("create vGPU patterns", validateCreate,
+		Entry("should allow exact and wildcard patterns",
+			createArgs{vGPUPatterns: []string{"nvidia-a100-80c", "nvidia-a100-*", "nvidia-a100-[48]0c", `literal\*`}, deniedVGPUPatterns: []string{"nvidia-a100-10c"}},
+			true, nil, nil),
+		Entry("should deny a malformed allowed pattern",
+			createArgs{vGPUPatterns: []string{"ok", "nvidia-[a100"}},
+			false, field.Invalid(vGPUPath.Child("allowed").Index(1).Child("profileName"), "nvidia-[a100", path.ErrBadPattern.Error()).Error(), nil),
+		Entry("should deny a malformed denied pattern",
+			createArgs{deniedVGPUPatterns: []string{`trailing\`}},
+			false, field.Invalid(vGPUPath.Child("denied").Index(0).Child("profileName"), `trailing\`, path.ErrBadPattern.Error()).Error(), nil),
+	)
+
+	Context("device default count", func() {
+		create := func() (allowed bool, message string, warnings []string) {
+			var err error
+			ctx.WebhookRequestContext.Obj, err = builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			response := ctx.ValidateCreate(&ctx.WebhookRequestContext)
+			if response.Result != nil {
+				message = response.Result.Message + string(response.Result.Reason)
+			}
+			return response.Allowed, message, response.Warnings
+		}
+
+		// An older API version carries only the default devices, so a write
+		// through it can replace the default with a list that the preserved
+		// count doesn't allow. The v1alpha6 CEL rules don't run for it.
+		It("denies a vGPU default above the count max", func() {
+			ctx.vmClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Count:   &vmopv1.CountRange{Max: ptr.To[int32](1)},
+				Default: []vmopv1.VGPUDevice{{Name: "a", ProfileName: "p"}, {Name: "b", ProfileName: "q"}},
+			}
+			allowed, message, _ := create()
+			Expect(allowed).To(BeFalse())
+			Expect(message).To(ContainSubstring("spec.hardware.vGPUs.default"))
+			Expect(message).To(ContainSubstring("at most count.max devices (1)"))
+		})
+		It("denies a vGPU default below the count min", func() {
+			ctx.vmClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Count:   &vmopv1.CountRange{Min: ptr.To[int32](2)},
+				Default: []vmopv1.VGPUDevice{{Name: "a", ProfileName: "p"}},
+			}
+			allowed, message, _ := create()
+			Expect(allowed).To(BeFalse())
+			Expect(message).To(ContainSubstring("at least count.min devices (2)"))
+		})
+		It("allows a count min with no default", func() {
+			ctx.vmClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Count: &vmopv1.CountRange{Min: ptr.To[int32](1)},
+			}
+			ctx.vmClass.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Count: &vmopv1.CountRange{Min: ptr.To[int32](1)},
+			}
+			allowed, _, _ := create()
+			Expect(allowed).To(BeTrue())
+		})
+		It("denies a DirectPath I/O default outside the count", func() {
+			ctx.vmClass.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Count:   &vmopv1.CountRange{Max: ptr.To[int32](1)},
+				Default: []vmopv1.DynamicDirectPathIODevice{{Name: "a", VendorID: 1, DeviceID: 2}, {Name: "b", VendorID: 1, DeviceID: 2}},
+			}
+			allowed, message, _ := create()
+			Expect(allowed).To(BeFalse())
+			Expect(message).To(ContainSubstring("spec.hardware.dynamicDirectPathIODevices.default"))
+		})
+		It("allows defaults within the count", func() {
+			ctx.vmClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Count:   &vmopv1.CountRange{Min: ptr.To[int32](1), Max: ptr.To[int32](2)},
+				Default: []vmopv1.VGPUDevice{{Name: "a", ProfileName: "p"}},
+			}
+			allowed, _, warnings := create()
+			Expect(allowed).To(BeTrue())
+			Expect(warnings).To(BeEmpty())
+		})
+		It("warns, but allows, a vGPU default with two devices of one profile", func() {
+			ctx.vmClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Default: []vmopv1.VGPUDevice{{Name: "a", ProfileName: "p"}, {Name: "b", ProfileName: "p"}},
+			}
+			allowed, _, warnings := create()
+			Expect(allowed).To(BeTrue())
+			Expect(warnings).To(HaveLen(1))
+			Expect(warnings[0]).To(ContainSubstring(`profile "p"`))
+			Expect(warnings[0]).To(ContainSubstring("v1alpha2 to v1alpha5"))
+		})
+	})
+}
+
+func vGPUPolicy(allowed, denied []string) *vmopv1.VGPUDeviceListPolicy {
+	policy := &vmopv1.VGPUDeviceListPolicy{}
+	if allowed != nil {
+		entries := make([]vmopv1.VGPUDeviceAllowed, 0, len(allowed))
+		for _, pattern := range allowed {
+			entries = append(entries, vmopv1.VGPUDeviceAllowed{
+				VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To(pattern)},
+			})
+		}
+		policy.Allowed = &entries
+	}
+	for _, pattern := range denied {
+		policy.Denied = append(policy.Denied, vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To(pattern)})
+	}
+	return policy
 }
 
 func unitTestsValidateUpdate() {
@@ -221,6 +333,9 @@ func unitTestsValidateUpdate() {
 		invalidCPURequest    bool
 		invalidMemoryRequest bool
 		oldInvalidCPURequest bool
+
+		oldVGPUPatterns []string
+		vGPUPatterns    []string
 	}
 
 	validateUpdate := func(args updateArgs, expectedAllowed bool, expectedReason string, expectedErr error) {
@@ -233,6 +348,16 @@ func unitTestsValidateUpdate() {
 			ctx.WebhookRequestContext.OldObj, err = builder.ToUnstructured(ctx.oldVMClass)
 			Expect(err).ToNot(HaveOccurred())
 			ctx.vmClass.Spec.Resources = *ctx.oldVMClass.Spec.Resources.DeepCopy()
+		}
+		if len(args.oldVGPUPatterns) > 0 {
+			// The stored class already has a malformed pattern.
+			ctx.oldVMClass.Spec.Hardware.VGPUs = vGPUPolicy(args.oldVGPUPatterns, nil)
+			ctx.WebhookRequestContext.OldObj, err = builder.ToUnstructured(ctx.oldVMClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.vmClass.Spec.Hardware.VGPUs = ctx.oldVMClass.Spec.Hardware.VGPUs.DeepCopy()
+		}
+		if len(args.vGPUPatterns) > 0 {
+			ctx.vmClass.Spec.Hardware.VGPUs = vGPUPolicy(args.vGPUPatterns, nil)
 		}
 		if args.invalidCPURequest {
 			ctx.vmClass.Spec.Resources.Requests.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("2"))}
@@ -294,6 +419,86 @@ func unitTestsValidateUpdate() {
 		Entry("should allow an update that leaves an existing invalid request unchanged", updateArgs{oldInvalidCPURequest: true, changeHwMemory: true}, true, nil, nil),
 		Entry("should deny an existing invalid request when resources change", updateArgs{oldInvalidCPURequest: true, invalidMemoryRequest: true}, false, nil, nil),
 	)
+
+	vGPUPath := field.NewPath("spec", "hardware", "vGPUs")
+	DescribeTable("update vGPU patterns", validateUpdate,
+		Entry("should allow a valid pattern", updateArgs{vGPUPatterns: []string{"nvidia-*"}}, true, nil, nil),
+		Entry("should deny a malformed pattern",
+			updateArgs{vGPUPatterns: []string{"nvidia-["}},
+			false, field.Invalid(vGPUPath.Child("allowed").Index(0).Child("profileName"), "nvidia-[", path.ErrBadPattern.Error()).Error(), nil),
+		Entry("should allow an update that leaves an existing malformed pattern unchanged",
+			updateArgs{oldVGPUPatterns: []string{"nvidia-["}, changeHwMemory: true}, true, nil, nil),
+	)
+
+	Context("device policies", func() {
+		update := func() (allowed bool, warnings []string) {
+			var err error
+			ctx.WebhookRequestContext.OldObj, err = builder.ToUnstructured(ctx.oldVMClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.Obj, err = builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			response := ctx.ValidateUpdate(&ctx.WebhookRequestContext)
+			return response.Allowed, response.Warnings
+		}
+
+		It("allows a DirectPath I/O only edit when a malformed vGPU pattern is already stored", func() {
+			ctx.oldVMClass.Spec.Hardware.VGPUs = vGPUPolicy([]string{"nvidia-["}, nil)
+			ctx.vmClass.Spec.Hardware.VGPUs = vGPUPolicy([]string{"nvidia-["}, nil)
+			ctx.vmClass.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Default: []vmopv1.DynamicDirectPathIODevice{{Name: "a", VendorID: 1, DeviceID: 2}},
+			}
+			allowed, _ := update()
+			Expect(allowed).To(BeTrue())
+		})
+
+		It("allows a vGPU only edit when a DirectPath I/O default outside its count is already stored", func() {
+			stored := &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Count:   &vmopv1.CountRange{Max: ptr.To[int32](0)},
+				Default: []vmopv1.DynamicDirectPathIODevice{{Name: "a", VendorID: 1, DeviceID: 2}},
+			}
+			ctx.oldVMClass.Spec.Hardware.DynamicDirectPathIODevices = stored
+			ctx.vmClass.Spec.Hardware.DynamicDirectPathIODevices = stored.DeepCopy()
+			ctx.vmClass.Spec.Hardware.VGPUs = vGPUPolicy([]string{"nvidia-*"}, nil)
+			allowed, _ := update()
+			Expect(allowed).To(BeTrue())
+		})
+
+		It("denies a v1alpha6 write whose changed default breaks the count", func() {
+			count := &vmopv1.CountRange{Max: ptr.To[int32](1)}
+			ctx.oldVMClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Count:   count,
+				Default: []vmopv1.VGPUDevice{{Name: "vgpu-0", ProfileName: "p"}},
+			}
+			// An older write whose default breaks the count has its count
+			// dropped by the conversion, so only a v1alpha6 write reaches this.
+			ctx.vmClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Count:   count.DeepCopy(),
+				Default: []vmopv1.VGPUDevice{{Name: "vgpu-0", ProfileName: "p"}, {Name: "vgpu-1", ProfileName: "q"}},
+			}
+			allowed, _ := update()
+			Expect(allowed).To(BeFalse())
+		})
+
+		It("warns when the vGPU default changes to two devices of one profile", func() {
+			ctx.vmClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Default: []vmopv1.VGPUDevice{{Name: "a", ProfileName: "p"}, {Name: "b", ProfileName: "p"}},
+			}
+			allowed, warnings := update()
+			Expect(allowed).To(BeTrue())
+			Expect(warnings).To(HaveLen(1))
+		})
+
+		It("does not warn when the vGPUs do not change", func() {
+			policy := &vmopv1.VGPUDeviceListPolicy{
+				Default: []vmopv1.VGPUDevice{{Name: "a", ProfileName: "p"}, {Name: "b", ProfileName: "p"}},
+			}
+			ctx.oldVMClass.Spec.Hardware.VGPUs = policy
+			ctx.vmClass.Spec.Hardware.VGPUs = policy.DeepCopy()
+			allowed, warnings := update()
+			Expect(allowed).To(BeTrue())
+			Expect(warnings).To(BeEmpty())
+		})
+	})
 
 	When("the class has compute policies that fail the new checks", func() {
 		var invalidLatency = func() *vmopv1.VirtualMachineClassCPUAdvancedSpec {

@@ -9,12 +9,16 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	ctrlbuilder "sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -44,6 +48,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/prober"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
+	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine"
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
 	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/kube/cource"
@@ -226,11 +231,16 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 		if err := kubeutil.RegisterVMTagsIndexes(ctx, mgr.GetFieldIndexer()); err != nil {
 			return fmt.Errorf("failed to register VM Tag field indexes: %w", err)
 		}
+		if virtualmachine.AffinityStatusEnabled(ctx) {
+			if err := kubeutil.RegisterTagPolicyIDIndex(ctx, mgr.GetFieldIndexer()); err != nil {
+				return fmt.Errorf("failed to register Tag policy ID field index: %w", err)
+			}
+		}
 		builder = builder.Watches(
 			&vspherepolv1.Tag{},
 			handler.EnqueueRequestsFromMapFunc(
 				kubeutil.TagToVirtualMachineMapper(ctx, r.Client)),
-			ctrlbuilder.WithPredicates(kubeutil.TagFanOutPredicate()),
+			ctrlbuilder.WithPredicates(kubeutil.TagFanOutPredicate(ctx)),
 		)
 	}
 
@@ -338,6 +348,9 @@ func NewReconciler(
 		Recorder:   &vmRecorderWrapper{Recorder: recorder},
 		VMProvider: vmProvider,
 		Prober:     prober,
+
+		affinityBackoff: workqueue.NewTypedItemExponentialFailureRateLimiter[types.NamespacedName](
+			1, affinityRetryMaxMultiplier),
 	}
 }
 
@@ -366,6 +379,42 @@ type Reconciler struct {
 	Recorder   record.Recorder
 	VMProvider providers.VirtualMachineProviderInterface
 	Prober     prober.Manager
+
+	// affinityBackoff tracks, per VM, the number of consecutive reconciles
+	// that were requeued because the affinity status could not be resolved.
+	// It is used only to compute the requeue delay and is not wired into the
+	// controller's work queue. Its "delays" are unitless multipliers (1ns is
+	// 1x); the real delay is the multiplier times the configured base delay.
+	affinityBackoff workqueue.TypedRateLimiter[types.NamespacedName]
+}
+
+const (
+	// affinityRetryMaxMultiplier caps the affinity retry delay at this many
+	// times AffinityStatusPendingRequeueDelay.
+	affinityRetryMaxMultiplier = 16
+)
+
+// affinityRetryDelay records the outcome of the reconcile for the VM and
+// returns the backoff delay to use when an affinity status retry is needed.
+// The delay doubles with each consecutive retry, up to
+// affinityRetryMaxMultiplier times the base delay. It returns zero and
+// resets the backoff when no retry is needed.
+func (r *Reconciler) affinityRetryDelay(
+	ctx *pkgctx.VirtualMachineContext) time.Duration {
+
+	key := client.ObjectKeyFromObject(ctx.VM)
+
+	if !virtualmachine.IsAffinityStatusRetry(ctx) {
+		r.affinityBackoff.Forget(key)
+		return 0
+	}
+
+	// When returns 1, 2, 4, 8, 16, 16, ... as a Duration of that many
+	// nanoseconds, which is used here as a multiplier.
+	multiplier := r.affinityBackoff.When(key)
+
+	return time.Duration(multiplier.Nanoseconds()) *
+		pkgcfg.FromContext(ctx).AffinityStatusPendingRequeueDelay
 }
 
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachines,verbs=get;list;watch;create;update;patch;delete
@@ -405,11 +454,16 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 	}
 
 	ctx = ctxop.WithContext(ctx)
+	ctx = virtualmachine.WithAffinityStatusRetryContext(ctx)
 	ctx = ovfcache.JoinContext(ctx, r.Context)
 	ctx = record.WithContext(ctx, r.Recorder)
 
 	vm := &vmopv1.VirtualMachine{}
 	if err := r.Get(ctx, req.NamespacedName, vm); err != nil {
+		if apierrors.IsNotFound(err) {
+			// The VM is gone, so drop any retry state that was left behind.
+			r.affinityBackoff.Forget(req.NamespacedName)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
@@ -482,10 +536,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 	}
 
 	defer func() {
-		vmopv1util.SyncStorageUsageForNamespace(
-			ctx,
-			vm.Namespace,
-			vm.Spec.StorageClass)
+		vmopv1util.SyncStorageUsageForVM(ctx, vm)
 		if err := patchHelper.Patch(ctx, vm, patch.WithStatusOptimisticLock{}); err != nil {
 			if reterr == nil {
 				reterr = err
@@ -495,16 +546,25 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 	}()
 
 	if !vm.DeletionTimestamp.IsZero() {
+		r.affinityBackoff.Forget(client.ObjectKeyFromObject(vm))
 		return pkgerr.ResultFromError(r.ReconcileDelete(vmCtx))
 	}
 
 	err = r.ReconcileNormal(vmCtx)
+
+	// Update the affinity retry state on every outcome so that a reconcile
+	// that fails before the affinity status is resolved does not leave a
+	// stale counter behind.
+	affinityRetryDelay := r.affinityRetryDelay(vmCtx)
+
 	if err != nil && !ignoredCreateErr(err) {
 		return pkgerr.ResultFromError(err)
 	}
 
 	// Requeue after N amount of time according to the state of the VM.
-	return ctrl.Result{RequeueAfter: requeueDelay(vmCtx, err)}, nil
+	return ctrl.Result{
+		RequeueAfter: requeueDelay(vmCtx, err, affinityRetryDelay),
+	}, nil
 }
 
 // Determine if we should request a non-zero requeue delay in order to trigger a
@@ -521,7 +581,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 // making this determination here and will have to refactor at some later date.
 func requeueDelay(
 	ctx *pkgctx.VirtualMachineContext,
-	err error) time.Duration {
+	err error,
+	affinityRetryDelay time.Duration) time.Duration {
 
 	// Do not requeue if the VMI cache object is not ready. Instead allow the
 	// watcher to trigger the reconcile when the cache object is updated.
@@ -539,9 +600,28 @@ func requeueDelay(
 		return pkgcfg.FromContext(ctx).CreateVMRequeueDelay
 	}
 
-	// Do not requeue for the IP address if async signal is enabled.
+	// Requeue when an error prevented the affinity status from being fully
+	// resolved. No watch event is guaranteed to follow such an error.
+	// The delay backs off exponentially across consecutive retries.
+	affinityRetry := affinityRetryDelay > 0
+
+	// Otherwise, do not requeue for the IP address or a Pending affinity
+	// policy if async signal is enabled. The property collector reports the
+	// VM's computePolicies changes and the Tag watch covers the Kubernetes
+	// side.
 	if pkgcfg.FromContext(ctx).AsyncSignalEnabled {
+		if affinityRetry {
+			return affinityRetryDelay
+		}
 		return 0
+	}
+
+	// Without the watcher, also requeue while an affinity policy is Pending.
+	var pendingDelay time.Duration
+	if affinityRetry {
+		pendingDelay = affinityRetryDelay
+	} else if hasPendingAffinityPolicyStatus(ctx) {
+		pendingDelay = pkgcfg.FromContext(ctx).AffinityStatusPendingRequeueDelay
 	}
 
 	if ctx.VM.Status.PowerState == vmopv1.VirtualMachinePowerStateOn {
@@ -549,12 +629,29 @@ func requeueDelay(
 		if networkSpec != nil && !networkSpec.Disabled {
 			networkStatus := ctx.VM.Status.Network
 			if networkStatus == nil || (networkStatus.PrimaryIP4 == "" && networkStatus.PrimaryIP6 == "") {
-				return pkgcfg.FromContext(ctx).PoweredOnVMHasIPRequeueDelay
+				ipDelay := pkgcfg.FromContext(ctx).PoweredOnVMHasIPRequeueDelay
+				if pendingDelay > 0 && pendingDelay < ipDelay {
+					return pendingDelay
+				}
+				return ipDelay
 			}
 		}
 	}
 
-	return 0
+	return pendingDelay
+}
+
+// hasPendingAffinityPolicyStatus returns true when the affinity status feature is
+// enabled and any status.affinity entry is Pending.
+func hasPendingAffinityPolicyStatus(ctx *pkgctx.VirtualMachineContext) bool {
+	if !virtualmachine.AffinityStatusEnabled(ctx) || ctx.VM.Status.Affinity == nil {
+		return false
+	}
+	return slices.ContainsFunc(
+		ctx.VM.Status.Affinity.Policies,
+		func(p vmopv1.VirtualMachineAffinityPolicyStatus) bool {
+			return p.Compliance == vmopv1.VirtualMachineAffinityCompliancePending
+		})
 }
 
 func (r *Reconciler) ReconcileDelete(ctx *pkgctx.VirtualMachineContext) (reterr error) {

@@ -539,17 +539,27 @@ var _ = Describe("CreateConfigSpec", func() {
 			})
 		})
 
-		When("VM Class allows one reserved profile without an explicit default", func() {
+		When("VM Class allows reserved profiles but its default is no profile", func() {
+			BeforeEach(func() {
+				allowed := []string{"", "only-profile"}
+				vmClassSpec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To(""), Allowed: &allowed}
+			})
+			It("does not supply an allowed profile that is not the default", func() {
+				_, ok := object.OptionValueList(configSpec.ExtraConfig).Get(
+					constants.ExtraConfigReservedProfileID)
+				Expect(ok).To(BeFalse())
+			})
+		})
+
+		When("VM Class allows one reserved profile without a default", func() {
 			BeforeEach(func() {
 				allowed := []string{"only-profile"}
 				vmClassSpec.ReservedProfileName = &vmopv1.EnumPolicy{Allowed: &allowed}
 			})
-			It("uses the sole allowed profile as a string value", func() {
-				profileID, ok := object.OptionValueList(configSpec.ExtraConfig).Get(
+			It("does not supply the allowed profile", func() {
+				_, ok := object.OptionValueList(configSpec.ExtraConfig).Get(
 					constants.ExtraConfigReservedProfileID)
-				Expect(ok).To(BeTrue())
-				Expect(profileID).To(BeAssignableToTypeOf(""))
-				Expect(profileID).To(Equal("only-profile"))
+				Expect(ok).To(BeFalse())
 			})
 		})
 
@@ -1104,6 +1114,142 @@ var _ = Describe("CreateConfigSpecForPlacement", func() {
 				_, ok = dSpec3.Device.(*vimtypes.ParaVirtualSCSIController)
 				Expect(ok).To(BeTrue())
 			})
+		})
+	})
+
+	Context("VirtualDisk has a backing file", func() {
+		var (
+			diskSpec *vimtypes.VirtualDeviceConfigSpec
+			dsRef    vimtypes.ManagedObjectReference
+		)
+
+		BeforeEach(func() {
+			dsRef = vimtypes.ManagedObjectReference{
+				Type: "Datastore", Value: "datastore-42"}
+
+			diskSpec = &vimtypes.VirtualDeviceConfigSpec{
+				Operation: vimtypes.VirtualDeviceConfigSpecOperationAdd,
+				Device: &vimtypes.VirtualDisk{
+					CapacityInBytes: 42,
+					VirtualDevice: vimtypes.VirtualDevice{
+						Key: 100,
+						Backing: &vimtypes.VirtualDiskFlatVer2BackingInfo{
+							VirtualDeviceFileBackingInfo: vimtypes.VirtualDeviceFileBackingInfo{
+								FileName:  "[src-ds] src-vm/src-vm.vmdk",
+								Datastore: &dsRef,
+							},
+							Parent: &vimtypes.VirtualDiskFlatVer2BackingInfo{
+								VirtualDeviceFileBackingInfo: vimtypes.VirtualDeviceFileBackingInfo{
+									FileName: "[src-ds] src-vm/parent.vmdk",
+								},
+							},
+						},
+					},
+				},
+			}
+			baseConfigSpec.DeviceChange = []vimtypes.BaseVirtualDeviceConfigSpec{diskSpec}
+		})
+
+		It("clears the file, datastore, and parent from the placement disk without modifying the original", func() {
+			var placementSpec *vimtypes.VirtualDeviceConfigSpec
+			for _, dc := range configSpec.DeviceChange {
+				if s := dc.GetVirtualDeviceConfigSpec(); s != nil {
+					if _, ok := s.Device.(*vimtypes.VirtualDisk); ok {
+						placementSpec = s
+					}
+				}
+			}
+			Expect(placementSpec).ToNot(BeNil())
+			Expect(placementSpec.FileOperation).To(Equal(vimtypes.VirtualDeviceConfigSpecFileOperationCreate))
+
+			disk := placementSpec.Device.(*vimtypes.VirtualDisk)
+			Expect(disk.CapacityInBytes).To(BeEquivalentTo(42))
+			Expect(disk.Key).To(BeEquivalentTo(100))
+
+			b := disk.Backing.(*vimtypes.VirtualDiskFlatVer2BackingInfo)
+			Expect(b.FileName).To(BeEmpty())
+			Expect(b.Datastore).To(BeNil())
+			Expect(b.Parent).To(BeNil())
+
+			// The input must be untouched since fast deploy uses its file
+			// name to find the cached disk.
+			Expect(diskSpec.FileOperation).To(BeEmpty())
+			ob := diskSpec.Device.(*vimtypes.VirtualDisk).Backing.(*vimtypes.VirtualDiskFlatVer2BackingInfo)
+			Expect(ob.FileName).To(Equal("[src-ds] src-vm/src-vm.vmdk"))
+			Expect(ob.Datastore).To(Equal(&dsRef))
+			Expect(ob.Parent).ToNot(BeNil())
+		})
+
+		When("the disk is a raw disk mapping", func() {
+			BeforeEach(func() {
+				diskSpec.Device.(*vimtypes.VirtualDisk).Backing = &vimtypes.VirtualDiskRawDiskMappingVer1BackingInfo{
+					VirtualDeviceFileBackingInfo: vimtypes.VirtualDeviceFileBackingInfo{
+						FileName:  "[src-ds] src-vm/src-vm-rdm.vmdk",
+						Datastore: &dsRef,
+					},
+					LunUuid: "lun-1",
+				}
+			})
+
+			It("clears the file name and datastore from the placement disk without modifying the original", func() {
+				placementSpec := configSpec.DeviceChange[0].GetVirtualDeviceConfigSpec()
+				Expect(placementSpec.FileOperation).To(Equal(vimtypes.VirtualDeviceConfigSpecFileOperationCreate))
+
+				b := placementSpec.Device.(*vimtypes.VirtualDisk).Backing.(*vimtypes.VirtualDiskRawDiskMappingVer1BackingInfo)
+				Expect(b.FileName).To(BeEmpty())
+				Expect(b.Datastore).To(BeNil())
+				Expect(b.LunUuid).To(Equal("lun-1"))
+
+				ob := diskSpec.Device.(*vimtypes.VirtualDisk).Backing.(*vimtypes.VirtualDiskRawDiskMappingVer1BackingInfo)
+				Expect(ob.FileName).To(Equal("[src-ds] src-vm/src-vm-rdm.vmdk"))
+				Expect(ob.Datastore).To(Equal(&dsRef))
+			})
+		})
+
+		When("the disk is a raw disk with a descriptor file", func() {
+			BeforeEach(func() {
+				diskSpec.Device.(*vimtypes.VirtualDisk).Backing = &vimtypes.VirtualDiskRawDiskVer2BackingInfo{
+					DescriptorFileName: "[src-ds] src-vm/src-vm-raw.vmdk",
+				}
+			})
+
+			It("leaves the disk spec as is", func() {
+				Expect(configSpec.DeviceChange[0]).To(BeIdenticalTo(baseConfigSpec.DeviceChange[0]))
+			})
+		})
+
+		When("the disk is an FCD", func() {
+			BeforeEach(func() {
+				diskSpec.Device.(*vimtypes.VirtualDisk).VDiskId = &vimtypes.ID{Id: "fcd-1"}
+			})
+
+			It("clears the file name as before", func() {
+				disk := configSpec.DeviceChange[0].GetVirtualDeviceConfigSpec().Device.(*vimtypes.VirtualDisk)
+				Expect(disk.Backing.(*vimtypes.VirtualDiskFlatVer2BackingInfo).FileName).To(BeEmpty())
+			})
+		})
+	})
+
+	Context("VirtualDisk has no backing file", func() {
+		BeforeEach(func() {
+			baseConfigSpec.DeviceChange = []vimtypes.BaseVirtualDeviceConfigSpec{
+				&vimtypes.VirtualDeviceConfigSpec{
+					Operation: vimtypes.VirtualDeviceConfigSpecOperationAdd,
+					Device: &vimtypes.VirtualDisk{
+						CapacityInBytes: 42,
+						VirtualDevice: vimtypes.VirtualDevice{
+							Backing: &vimtypes.VirtualDiskFlatVer2BackingInfo{
+								ThinProvisioned: ptr.To(true),
+							},
+						},
+					},
+				},
+			}
+		})
+
+		It("leaves the disk spec as is", func() {
+			Expect(configSpec.DeviceChange[0]).To(BeIdenticalTo(baseConfigSpec.DeviceChange[0]))
+			Expect(configSpec.DeviceChange[0].GetVirtualDeviceConfigSpec().FileOperation).To(BeEmpty())
 		})
 	})
 
@@ -2663,19 +2809,89 @@ var _ = Describe("ConfigSpecFromVMClassDevices", func() {
 		BeforeEach(func() {
 			vmClassSpec = &vmopv1.VirtualMachineClassSpec{}
 
-			vmClassSpec.Hardware.Devices.VGPUDevices = []vmopv1.VGPUDevice{{
-				ProfileName: "createplacementspec-profile",
-			}}
+			vmClassSpec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Default: []vmopv1.VGPUDevice{{
+					Name:        "gpu0",
+					ProfileName: "createplacementspec-profile",
+				}},
+			}
 
-			vmClassSpec.Hardware.Devices.DynamicDirectPathIODevices = []vmopv1.DynamicDirectPathIODevice{{
-				VendorID:    20,
-				DeviceID:    30,
-				CustomLabel: "createplacementspec-label",
-			}}
+			vmClassSpec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Default: []vmopv1.DynamicDirectPathIODevice{{
+					Name:        "ddpio0",
+					VendorID:    20,
+					DeviceID:    30,
+					CustomLabel: "createplacementspec-label",
+				}},
+			}
 		})
 
 		JustBeforeEach(func() {
 			configSpec = virtualmachine.ConfigSpecFromVMClassDevices(vmClassSpec)
+		})
+
+		When("the class has no device policies", func() {
+			BeforeEach(func() {
+				vmClassSpec.Hardware.VGPUs = nil
+				vmClassSpec.Hardware.DynamicDirectPathIODevices = nil
+			})
+
+			It("Returns an empty ConfigSpec", func() {
+				Expect(configSpec.DeviceChange).To(BeEmpty())
+			})
+		})
+
+		When("the class has constraints but no default devices", func() {
+			BeforeEach(func() {
+				vmClassSpec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+					Count:   &vmopv1.CountRange{Min: ptr.To[int32](1)},
+					Allowed: &[]vmopv1.VGPUDeviceAllowed{{VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("*")}}},
+					Denied:  []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To("denied")}},
+				}
+				vmClassSpec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+					Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{{
+						DynamicDirectPathIODeviceMatcher: vmopv1.DynamicDirectPathIODeviceMatcher{VendorID: ptr.To[int64](20)},
+					}},
+				}
+			})
+
+			It("Adds no devices", func() {
+				Expect(configSpec.DeviceChange).To(BeEmpty())
+			})
+		})
+
+		When("the class has several devices of one identity", func() {
+			BeforeEach(func() {
+				vmClassSpec.Hardware.VGPUs.Default = []vmopv1.VGPUDevice{
+					{Name: "gpu0", ProfileName: "same-profile"},
+					{Name: "gpu1", ProfileName: "same-profile"},
+				}
+				vmClassSpec.Hardware.DynamicDirectPathIODevices.Default = []vmopv1.DynamicDirectPathIODevice{
+					{Name: "ddpio0", VendorID: 20, DeviceID: 30},
+					{Name: "ddpio1", VendorID: 20, DeviceID: 30},
+					{Name: "ddpio2", VendorID: 20, DeviceID: 30, CustomLabel: "other-label"},
+				}
+			})
+
+			It("Adds one device for each item with distinct keys", func() {
+				Expect(configSpec.DeviceChange).To(HaveLen(5))
+
+				keys := map[int32]struct{}{}
+				var vgpus, labels []string
+				for _, change := range configSpec.DeviceChange {
+					dev := change.GetVirtualDeviceConfigSpec().Device.GetVirtualDevice()
+					keys[dev.Key] = struct{}{}
+					switch backing := dev.Backing.(type) {
+					case *vimtypes.VirtualPCIPassthroughVmiopBackingInfo:
+						vgpus = append(vgpus, backing.Vgpu)
+					case *vimtypes.VirtualPCIPassthroughDynamicBackingInfo:
+						labels = append(labels, backing.CustomLabel)
+					}
+				}
+				Expect(keys).To(HaveLen(5))
+				Expect(vgpus).To(Equal([]string{"same-profile", "same-profile"}))
+				Expect(labels).To(Equal([]string{"", "", "other-label"}))
+			})
 		})
 
 		It("Returns expected ConfigSpec", func() {
@@ -2688,7 +2904,7 @@ var _ = Describe("ConfigSpecFromVMClassDevices", func() {
 			pciDev1 := dev1.GetVirtualDevice()
 			pciBacking1, ok1 := pciDev1.Backing.(*vimtypes.VirtualPCIPassthroughVmiopBackingInfo)
 			Expect(ok1).To(BeTrue())
-			Expect(pciBacking1.Vgpu).To(Equal(vmClassSpec.Hardware.Devices.VGPUDevices[0].ProfileName))
+			Expect(pciBacking1.Vgpu).To(Equal(vmClassSpec.Hardware.VGPUs.Default[0].ProfileName))
 
 			dSpec2 := configSpec.DeviceChange[1].GetVirtualDeviceConfigSpec()
 			dev2, ok2 := dSpec2.Device.(*vimtypes.VirtualPCIPassthrough)
@@ -2696,9 +2912,9 @@ var _ = Describe("ConfigSpecFromVMClassDevices", func() {
 			pciDev2 := dev2.GetVirtualDevice()
 			pciBacking2, ok2 := pciDev2.Backing.(*vimtypes.VirtualPCIPassthroughDynamicBackingInfo)
 			Expect(ok2).To(BeTrue())
-			Expect(pciBacking2.AllowedDevice[0].DeviceId).To(BeEquivalentTo(vmClassSpec.Hardware.Devices.DynamicDirectPathIODevices[0].DeviceID))
-			Expect(pciBacking2.AllowedDevice[0].VendorId).To(BeEquivalentTo(vmClassSpec.Hardware.Devices.DynamicDirectPathIODevices[0].VendorID))
-			Expect(pciBacking2.CustomLabel).To(Equal(vmClassSpec.Hardware.Devices.DynamicDirectPathIODevices[0].CustomLabel))
+			Expect(pciBacking2.AllowedDevice[0].DeviceId).To(BeEquivalentTo(vmClassSpec.Hardware.DynamicDirectPathIODevices.Default[0].DeviceID))
+			Expect(pciBacking2.AllowedDevice[0].VendorId).To(BeEquivalentTo(vmClassSpec.Hardware.DynamicDirectPathIODevices.Default[0].VendorID))
+			Expect(pciBacking2.CustomLabel).To(Equal(vmClassSpec.Hardware.DynamicDirectPathIODevices.Default[0].CustomLabel))
 		})
 	})
 })
@@ -2722,15 +2938,13 @@ var _ = Describe("ClassConfigSpecFromClassSpec", func() {
 		raw, err := pkgutil.MarshalConfigSpecToJSON(classConfig)
 		Expect(err).ToNot(HaveOccurred())
 
-		vgpuDefault := []vmopv1.VGPUDevice{{ProfileName: "profile"}}
-		ddpioDefault := []vmopv1.DynamicDirectPathIODevice{{VendorID: 20, DeviceID: 30}}
+		vgpuDefault := []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "profile"}}
+		ddpioDefault := []vmopv1.DynamicDirectPathIODevice{{Name: "ddpio0", VendorID: 20, DeviceID: 30}}
 		classSpec := vmopv1.VirtualMachineClassSpec{
 			ConfigSpec: raw,
 			Hardware: vmopv1.VirtualMachineClassHardware{
-				Devices: vmopv1.VirtualDevices{
-					VGPUDevices:                vgpuDefault,
-					DynamicDirectPathIODevices: ddpioDefault,
-				},
+				VGPUs:                      &vmopv1.VGPUDeviceListPolicy{Default: vgpuDefault},
+				DynamicDirectPathIODevices: &vmopv1.DynamicDirectPathIODeviceListPolicy{Default: ddpioDefault},
 			},
 		}
 

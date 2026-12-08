@@ -5,6 +5,7 @@
 package validation
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -1706,6 +1707,32 @@ func (v validator) validateNetworkInterfaceSpecWithBootstrap(
 	return allErrs
 }
 
+// sharedVolumeChecksEnabled returns true if the feature gates that enable the
+// shared volume and controller checks are on.
+func sharedVolumeChecksEnabled(ctx context.Context) bool {
+	features := pkgcfg.FromContext(ctx).Features
+	return features.VMSharedDisks || features.AllDisksArePVCs
+}
+
+// hardwareChange reports whether spec.hardware differs between the old and new
+// VM. The comparison runs at most once per admission request, and only if a
+// volume check needs it.
+type hardwareChange struct {
+	oldVM, vm *vmopv1.VirtualMachine
+	evaluated bool
+	changed   bool
+}
+
+// Changed returns true if this is a create request or spec.hardware changed.
+func (h *hardwareChange) Changed() bool {
+	if !h.evaluated {
+		h.changed = h.oldVM == nil ||
+			!equality.Semantic.DeepEqual(h.oldVM.Spec.Hardware, h.vm.Spec.Hardware)
+		h.evaluated = true
+	}
+	return h.changed
+}
+
 func (v validator) validateVolumes(
 	ctx *pkgctx.WebhookRequestContext,
 	vm, oldVM *vmopv1.VirtualMachine) field.ErrorList {
@@ -1731,17 +1758,21 @@ func (v validator) validateVolumes(
 		volumePVCNamesSet = sets.New[string]()
 		oldVolumesMap     = map[string]*vmopv1.VirtualMachineVolume{}
 		newVolumesMap     = map[string]*vmopv1.VirtualMachineVolume{}
+		hwChange          = hardwareChange{oldVM: oldVM, vm: vm}
 	)
 
-	for _, v := range vm.Spec.Volumes {
-		if v.Name != "" {
-			newVolumesMap[v.Name] = &v
+	for i := range vm.Spec.Volumes {
+		vol := &vm.Spec.Volumes[i]
+		if vol.Name != "" {
+			newVolumesMap[vol.Name] = vol
 		}
 	}
+
 	if oldVM != nil {
-		for _, v := range oldVM.Spec.Volumes {
-			if v.Name != "" {
-				oldVolumesMap[v.Name] = &v
+		for i := range oldVM.Spec.Volumes {
+			vol := &oldVM.Spec.Volumes[i]
+			if vol.Name != "" {
+				oldVolumesMap[vol.Name] = vol
 			}
 		}
 
@@ -1803,6 +1834,7 @@ func (v validator) validateVolumes(
 				vm,
 				oldVolumesMap[vol.Name],
 				vol,
+				&hwChange,
 				volPath)...)
 
 	}
@@ -1852,7 +1884,7 @@ func (v validator) validateControllerFields(
 }
 
 func (v validator) validateApplicationFields(
-	vm *vmopv1.VirtualMachine,
+	hardware *vmopv1.VirtualMachineHardwareSpec,
 	vol vmopv1.VirtualMachineVolume,
 	volPath field.Path,
 ) field.ErrorList {
@@ -1887,9 +1919,10 @@ func (v validator) validateApplicationFields(
 		// Validate that the controller sharing mode is Physical for MicrosoftWSFC volumes
 		// if a controller is specified.
 		if vol.ControllerBusNumber != nil && vol.ControllerType != "" {
-			controllerSpecs := vmopv1util.NewControllerSpecs(*vm)
-			if controller, ok := controllerSpecs.Get(vol.ControllerType, *vol.ControllerBusNumber); ok {
-				if vmopv1util.GetControllerSharingMode(controller) != vmopv1util.MicrosoftWSFCControllerSharingMode {
+			if sharingMode, ok := vmopv1util.GetControllerSharingModeForBus(
+				hardware, vol.ControllerType, *vol.ControllerBusNumber); ok {
+
+				if sharingMode != vmopv1util.MicrosoftWSFCControllerSharingMode {
 					allErrs = append(allErrs, field.Invalid(
 						volPath.Child("applicationType"),
 						vol.ApplicationType,
@@ -1908,6 +1941,7 @@ func (v validator) validateVolume(
 	oldVM, vm *vmopv1.VirtualMachine,
 	oldVol *vmopv1.VirtualMachineVolume,
 	vol vmopv1.VirtualMachineVolume,
+	hwChange *hardwareChange,
 	volPath *field.Path) field.ErrorList {
 
 	var (
@@ -1926,9 +1960,7 @@ func (v validator) validateVolume(
 		}
 	}
 
-	if !pkgcfg.FromContext(ctx).Features.VMSharedDisks &&
-		!pkgcfg.FromContext(ctx).Features.AllDisksArePVCs {
-
+	if !sharedVolumeChecksEnabled(ctx) {
 		return allErrs
 	}
 
@@ -1939,33 +1971,20 @@ func (v validator) validateVolume(
 	}
 
 	allErrs = append(allErrs,
-		v.validateApplicationFields(vm, vol, *volPath)...,
+		v.validateApplicationFields(vm.Spec.Hardware, vol, *volPath)...,
 	)
 
 	// Validate access mode, sharing mode, and controller combinations if VM is
 	// being created or volume is being updated.
 	// Skip the validation if the volume is not being updated to avoid rejecting
 	// an update caused by an external state change.
-	var (
-		volumeChanged   bool
-		hardwareChanged bool
-	)
+	volumeChanged := oldVol == nil || !equality.Semantic.DeepEqual(*oldVol, vol)
 
-	if oldVol == nil || !equality.Semantic.DeepEqual(*oldVol, vol) {
-		volumeChanged = true
-	}
-
-	if oldVol == nil || vm == nil ||
-		!equality.Semantic.DeepEqual(oldVM.Spec.Hardware, vm.Spec.Hardware) {
-
-		hardwareChanged = true
-	}
-
-	if volumeChanged || hardwareChanged {
+	if volumeChanged || hwChange.Changed() {
 		allErrs = append(allErrs,
 			v.validateSharedVolumesOrControllers(
 				ctx,
-				*vm,
+				vm,
 				vol,
 				volPath, pvcPath,
 			)...,
@@ -1975,7 +1994,7 @@ func (v validator) validateVolume(
 			"Skipping volume access mode and sharing mode validation",
 			"volume", vol.Name,
 			"volumeChanged", volumeChanged,
-			"hardwareChanged", hardwareChanged,
+			"hardwareChanged", false,
 		)
 	}
 
@@ -2031,7 +2050,7 @@ func (v validator) validateVolumeImmutableFields(
 // - That a disk cannot be encrypted if it is shared or if the controller is shared.
 func (v validator) validateSharedVolumesOrControllers(
 	ctx *pkgctx.WebhookRequestContext,
-	vm vmopv1.VirtualMachine,
+	vm *vmopv1.VirtualMachine,
 	vol vmopv1.VirtualMachineVolume,
 	volPath, pvcPath *field.Path) field.ErrorList {
 
@@ -2094,10 +2113,14 @@ func (v validator) validateSharedVolumesOrControllers(
 
 	// Get the controller sharing mode for the specified controller
 	controllerSharingMode := v.getControllerSharingMode(
-		vm,
+		vm.Spec.Hardware,
 		vol,
 	)
+	// A controller without a bus number has not been assigned yet, so it
+	// cannot be shared. validateControllerFields reports the missing bus
+	// number.
 	controllerShared = vol.ControllerType == vmopv1.VirtualControllerTypeSCSI &&
+		vol.ControllerBusNumber != nil &&
 		(controllerSharingMode == vmopv1.VirtualControllerSharingModePhysical ||
 			controllerSharingMode == vmopv1.VirtualControllerSharingModeVirtual)
 
@@ -2156,14 +2179,16 @@ func (v validator) validateSharedVolumesOrControllers(
 	//           shared.
 	//
 	// Skip this check until a controller has actually been assigned to the
-	// volume (vol.ControllerType != ""). Controller placement is computed
-	// by the mutation webhook only after schema-upgrade backfill has
-	// populated spec.hardware.*Controllers from the VM's real,
-	// already-created state, so an unset ControllerType means placement is
-	// still pending, not invalid. Once a controller has been assigned,
-	// this rule still applies -- e.g. the user explicitly referenced an
-	// existing, non-shared controller.
-	if pvcShared && !volShared && vol.ControllerType != "" && !controllerShared {
+	// volume (vol.ControllerType != "" and vol.ControllerBusNumber != nil).
+	// Controller placement is computed by the mutation webhook only after
+	// schema-upgrade backfill has populated spec.hardware.*Controllers from
+	// the VM's real, already-created state, so an unset ControllerType or
+	// ControllerBusNumber means placement is still pending, not invalid.
+	// Once a controller has been assigned, this rule still applies -- e.g.
+	// the user explicitly referenced an existing, non-shared controller.
+	if pvcShared && !volShared && vol.ControllerType != "" &&
+		vol.ControllerBusNumber != nil && !controllerShared {
+
 		allErrs = append(allErrs,
 			field.Invalid(
 				volPath.Child("sharingMode"),
@@ -2182,7 +2207,7 @@ func (v validator) validateSharedVolumesOrControllers(
 // sharing mode, otherwise returns the default sharing mode for the volume
 // based on the application type.
 func (v validator) getControllerSharingMode(
-	vm vmopv1.VirtualMachine,
+	hardware *vmopv1.VirtualMachineHardwareSpec,
 	vol vmopv1.VirtualMachineVolume,
 ) vmopv1.VirtualControllerSharingMode {
 
@@ -2190,9 +2215,10 @@ func (v validator) getControllerSharingMode(
 	controllerBusNumber := vol.ControllerBusNumber
 
 	if controllerType != "" && controllerBusNumber != nil {
-		controllerSpecs := vmopv1util.NewControllerSpecs(vm)
-		if controller, ok := controllerSpecs.Get(controllerType, *controllerBusNumber); ok {
-			return vmopv1util.GetControllerSharingMode(controller)
+		if sharingMode, ok := vmopv1util.GetControllerSharingModeForBus(
+			hardware, controllerType, *controllerBusNumber); ok {
+
+			return sharingMode
 		}
 	}
 
@@ -2659,6 +2685,7 @@ func (v validator) validateHardware(
 
 	allErrs = append(allErrs, v.validateCdrom(ctx, newVM, oldVM)...)
 	allErrs = append(allErrs, v.validateControllers(ctx, newVM, oldVM)...)
+	allErrs = append(allErrs, v.validateFlexFields(ctx, newVM, oldVM)...)
 
 	return allErrs
 }

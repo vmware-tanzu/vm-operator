@@ -294,27 +294,113 @@ _Appears in:_
 - [VirtualMachineNetworkInterfaceVMXNet3Spec](#virtualmachinenetworkinterfacevmxnet3spec)
 
 
+### CountRange
+
+
+
+CountRange bounds how many items a list, or an entry of a list, may hold.
+It has no default: the default count is the length of the list's default.
+An unset bound sets no class limit.
+
+_Appears in:_
+- [DynamicDirectPathIODeviceAllowed](#dynamicdirectpathiodeviceallowed)
+- [DynamicDirectPathIODeviceListPolicy](#dynamicdirectpathiodevicelistpolicy)
+- [VGPUDeviceAllowed](#vgpudeviceallowed)
+- [VGPUDeviceListPolicy](#vgpudevicelistpolicy)
+
+| Field | Description |
+| --- | --- |
+| `min` _integer_ | Min is the inclusive lower bound. |
+| `max` _integer_ | Max is the inclusive upper bound. |
+
 ### DynamicDirectPathIODevice
 
 
 
-DynamicDirectPathIODevice contains the configuration corresponding to a
-Dynamic DirectPath I/O device.
+DynamicDirectPathIODevice is one Dynamic DirectPath I/O device a class
+supplies to a VM.
 
 _Appears in:_
-- [VirtualDevices](#virtualdevices)
+- [DynamicDirectPathIODeviceListPolicy](#dynamicdirectpathiodevicelistpolicy)
 
 | Field | Description |
 | --- | --- |
-| `vendorID` _integer_ |  |
-| `deviceID` _integer_ |  |
-| `customLabel` _string_ |  |
+| `name` _string_ | Name identifies the device. It is unique among the devices of this
+list. |
+| `vendorID` _integer_ | VendorID identifies the device vendor. |
+| `deviceID` _integer_ | DeviceID identifies the device model. |
+| `customLabel` _string_ | CustomLabel selects a device backing. It is passed through to the
+device and is neither a key nor bounded by the class. |
+
+### DynamicDirectPathIODeviceAllowed
+
+
+
+DynamicDirectPathIODeviceAllowed permits the Dynamic DirectPath I/O devices
+its key fields match.
+
+_Appears in:_
+- [DynamicDirectPathIODeviceListPolicy](#dynamicdirectpathiodevicelistpolicy)
+
+| Field | Description |
+| --- | --- |
+| `vendorID` _integer_ | VendorID matches the vendor exactly. |
+| `deviceID` _integer_ | DeviceID matches the device model exactly. |
+| `count` _[CountRange](#countrange)_ | Count bounds how many devices this entry matches. Not yet enforced: the
+class stores and validates its shape, and VM device lists and the checks
+against them are later changes. |
+
+### DynamicDirectPathIODeviceListPolicy
+
+
+
+DynamicDirectPathIODeviceListPolicy describes the Dynamic DirectPath I/O
+devices of a class. Entries match devices by vendorID and deviceID.
+
+_Appears in:_
+- [VirtualMachineClassHardware](#virtualmachineclasshardware)
+
+| Field | Description |
+| --- | --- |
+| `count` _[CountRange](#countrange)_ | Count bounds how many devices a VM may have. Not yet enforced against
+VMs: the class stores and validates its shape, and VM device lists and the
+checks against them are later changes. |
+| `default` _[DynamicDirectPathIODevice](#dynamicdirectpathiodevice) array_ | Default is the list a VM gets when it omits the list. An explicit list
+is never merged with it. |
+| `allowed` _[DynamicDirectPathIODeviceAllowed](#dynamicdirectpathiodeviceallowed)_ | Allowed lists the devices a VM may have. The first entry that matches a
+device applies to it. When set, a device that no entry matches is
+rejected; when unset, any device is allowed; when empty, no device is
+allowed. Not yet enforced against VMs:
+the class stores and validates its shape, and VM device lists and the
+checks against them are later changes. |
+| `denied` _[DynamicDirectPathIODeviceMatcher](#dynamicdirectpathiodevicematcher) array_ | Denied lists the devices a VM may not have. It is checked before
+Allowed. Not yet enforced against VMs: the class stores and validates its
+shape, and VM device lists and the checks against them are later changes. |
+
+### DynamicDirectPathIODeviceMatcher
+
+
+
+DynamicDirectPathIODeviceMatcher matches Dynamic DirectPath I/O devices by
+their key fields. An unset key field matches any device.
+
+_Appears in:_
+- [DynamicDirectPathIODeviceAllowed](#dynamicdirectpathiodeviceallowed)
+- [DynamicDirectPathIODeviceListPolicy](#dynamicdirectpathiodevicelistpolicy)
+
+| Field | Description |
+| --- | --- |
+| `vendorID` _integer_ | VendorID matches the vendor exactly. |
+| `deviceID` _integer_ | DeviceID matches the device model exactly. |
 
 ### EnumPolicy
 
 
 
-EnumPolicy describes a default and the permitted scalar values.
+EnumPolicy describes a default and the permitted scalar values. An unset
+allowed list permits any value and an empty one permits none. A non-empty
+allowed list requires an explicit default, so no value is supplied to VMs
+unless the class names it.
 
 _Appears in:_
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
@@ -323,7 +409,8 @@ _Appears in:_
 | Field | Description |
 | --- | --- |
 | `default` _string_ | Default is the value supplied by this class. |
-| `allowed` _string_ | Allowed contains the permitted values; omission differs from an empty list.
+| `allowed` _string_ | Allowed contains the permitted values. Unset permits any value; an empty
+list permits none.
 The list and its items are bounded so the CEL rules that range over them
 have a fixed worst-case cost. Values are names of namespaced objects, so
 253 (a DNS subdomain) covers any name. |
@@ -788,14 +875,80 @@ _Appears in:_
 
 
 
-VGPUDevice contains the configuration corresponding to a vGPU device.
+VGPUDevice is one vGPU device a class supplies to a VM.
 
 _Appears in:_
-- [VirtualDevices](#virtualdevices)
+- [VGPUDeviceListPolicy](#vgpudevicelistpolicy)
 
 | Field | Description |
 | --- | --- |
-| `profileName` _string_ |  |
+| `name` _string_ | Name identifies the device. It is unique among the devices of this
+list. |
+| `profileName` _string_ | ProfileName identifies the vGPU profile. |
+| `type` _[VirtualMachineVGPUType](#virtualmachinevgputype)_ | Type identifies the vGPU vendor plugin. Only Nvidia is supported. It
+matches the type of the vGPU devices of a VM. |
+
+### VGPUDeviceAllowed
+
+
+
+VGPUDeviceAllowed permits the vGPU devices its key fields match.
+
+_Appears in:_
+- [VGPUDeviceListPolicy](#vgpudevicelistpolicy)
+
+| Field | Description |
+| --- | --- |
+| `profileName` _string_ | ProfileName is a pattern with path.Match semantics. A name without any
+of the characters *, ? and [ matches exactly, and \* matches a literal
+asterisk. |
+| `count` _[CountRange](#countrange)_ | Count bounds how many devices this entry matches. Not yet enforced: the
+class stores and validates its shape, and VM device lists and the checks
+against them are later changes. |
+
+### VGPUDeviceListPolicy
+
+
+
+VGPUDeviceListPolicy describes the vGPU devices of a class. Entries match
+devices by profileName.
+
+_Appears in:_
+- [VirtualMachineClassHardware](#virtualmachineclasshardware)
+
+| Field | Description |
+| --- | --- |
+| `count` _[CountRange](#countrange)_ | Count bounds how many devices a VM may have. Not yet enforced against
+VMs: the class stores and validates its shape, and VM device lists and the
+checks against them are later changes. |
+| `default` _[VGPUDevice](#vgpudevice) array_ | Default is the list a VM gets when it omits the list. An explicit list
+is never merged with it. |
+| `allowed` _[VGPUDeviceAllowed](#vgpudeviceallowed)_ | Allowed lists the devices a VM may have. The first entry that matches a
+device applies to it. When set, a device that no entry matches is
+rejected; when unset, any device is allowed; when empty, no device is
+allowed. Not yet enforced against VMs:
+the class stores and validates its shape, and VM device lists and the
+checks against them are later changes. |
+| `denied` _[VGPUDeviceMatcher](#vgpudevicematcher) array_ | Denied lists the devices a VM may not have. It is checked before
+Allowed. Not yet enforced against VMs: the class stores and validates its
+shape, and VM device lists and the checks against them are later changes. |
+
+### VGPUDeviceMatcher
+
+
+
+VGPUDeviceMatcher matches vGPU devices by their key field. An unset key
+field matches any device.
+
+_Appears in:_
+- [VGPUDeviceAllowed](#vgpudeviceallowed)
+- [VGPUDeviceListPolicy](#vgpudevicelistpolicy)
+
+| Field | Description |
+| --- | --- |
+| `profileName` _string_ | ProfileName is a pattern with path.Match semantics. A name without any
+of the characters *, ? and [ matches exactly, and \* matches a literal
+asterisk. |
 
 ### VMAffinitySpec
 
@@ -991,21 +1144,6 @@ _Appears in:_
 - [VirtualDeviceStatus](#virtualdevicestatus)
 
 
-### VirtualDevices
-
-
-
-VirtualDevices contains information about the virtual devices associated
-with a VirtualMachineClass.
-
-_Appears in:_
-- [VirtualMachineClassHardware](#virtualmachineclasshardware)
-
-| Field | Description |
-| --- | --- |
-| `vgpuDevices` _[VGPUDevice](#vgpudevice) array_ |  |
-| `dynamicDirectPathIODevices` _[DynamicDirectPathIODevice](#dynamicdirectpathiodevice) array_ |  |
-
 ### VirtualMachineAdvancedSpec
 
 
@@ -1074,6 +1212,103 @@ first-class fields above. Keys with reserved prefixes (vmservice., vmtools.,
 etc.) are denied by the admission webhook. Device-specific properties
 (ethernetX.*) must use spec.network.interfaces[].vmxnet3 for first-class
 VMXNet3 fields, or spec.network.interfaces[].advancedProperties for other keys. |
+
+### VirtualMachineAffinityCompliance
+
+_Underlying type:_ `string`
+
+VirtualMachineAffinityCompliance is the VM's compliance with a policy.
+
+_Appears in:_
+- [VirtualMachineAffinityPolicyStatus](#virtualmachineaffinitypolicystatus)
+
+
+### VirtualMachineAffinityLabel
+
+
+
+VirtualMachineAffinityLabel is a resolved target label pair of a policy.
+
+_Appears in:_
+- [VirtualMachineAffinityPolicyStatus](#virtualmachineaffinitypolicystatus)
+
+| Field | Description |
+| --- | --- |
+| `key` _string_ | Key is the label key. |
+| `value` _string_ | Value is the label value. |
+
+### VirtualMachineAffinityPolicyOrigin
+
+_Underlying type:_ `string`
+
+VirtualMachineAffinityPolicyOrigin describes why a policy applies to the VM.
+
+_Appears in:_
+- [VirtualMachineAffinityPolicyStatus](#virtualmachineaffinitypolicystatus)
+
+
+### VirtualMachineAffinityPolicyStatus
+
+
+
+VirtualMachineAffinityPolicyStatus describes one VM Operator affinity
+policy that applies to the VM.
+
+_Appears in:_
+- [VirtualMachineAffinityStatus](#virtualmachineaffinitystatus)
+
+| Field | Description |
+| --- | --- |
+| `type` _[VirtualMachineAffinityPolicyType](#virtualmachineaffinitypolicytype)_ | Type is the kind of the policy. |
+| `strictness` _[VirtualMachineAffinityPolicyStrictness](#virtualmachineaffinitypolicystrictness)_ | Strictness describes how strictly the policy is enforced. |
+| `topologyKey` _string_ | TopologyKey is the topology at which the policy applies, either
+kubernetes.io/hostname or topology.kubernetes.io/zone. |
+| `targets` _[VirtualMachineAffinityLabel](#virtualmachineaffinitylabel) array_ | Targets are the label pairs the policy targets, sorted by key, then
+value, with no duplicates. |
+| `policyID` _string_ | PolicyID is the vCenter compute policy ID. It is empty while the
+compliance is Pending. |
+| `compliance` _[VirtualMachineAffinityCompliance](#virtualmachineaffinitycompliance)_ | Compliance is the most recent compliance state that vCenter recorded
+for the VM, or Pending if the policy ID is not yet known. |
+| `origin` _[VirtualMachineAffinityPolicyOrigin](#virtualmachineaffinitypolicyorigin)_ | Origin describes why the policy applies to the VM: Self when the VM's
+own spec.affinity requests it, or Peer when another VM's spec.affinity
+requests it and this VM carries the target labels. |
+
+### VirtualMachineAffinityPolicyStrictness
+
+_Underlying type:_ `string`
+
+VirtualMachineAffinityPolicyStrictness describes how strictly a policy is
+enforced. The values match the names of the spec.affinity term lists.
+
+_Appears in:_
+- [VirtualMachineAffinityPolicyStatus](#virtualmachineaffinitypolicystatus)
+
+
+### VirtualMachineAffinityPolicyType
+
+_Underlying type:_ `string`
+
+VirtualMachineAffinityPolicyType is the kind of a VM Operator affinity
+placement policy.
+
+_Appears in:_
+- [VirtualMachineAffinityPolicyStatus](#virtualmachineaffinitypolicystatus)
+
+
+### VirtualMachineAffinityStatus
+
+
+
+VirtualMachineAffinityStatus reports the VM Operator affinity policies
+that apply to the VM.
+
+_Appears in:_
+- [VirtualMachineStatus](#virtualmachinestatus)
+
+| Field | Description |
+| --- | --- |
+| `policies` _[VirtualMachineAffinityPolicyStatus](#virtualmachineaffinitypolicystatus) array_ | Policies describes each VM Operator affinity policy that applies to the
+VM and the VM's compliance with it. |
 
 ### VirtualMachineBootOptions
 
@@ -1202,6 +1437,7 @@ VirtualMachineBootOptionsFirmwareType represents the firmware to use.
 
 _Appears in:_
 - [VirtualMachineBootOptions](#virtualmachinebootoptions)
+- [VirtualMachineHardwareStatus](#virtualmachinehardwarestatus)
 
 
 
@@ -1500,6 +1736,7 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
+| `hotRemoveEnabled` _boolean_ | HotRemoveEnabled reports whether CPU hot-remove is enabled. |
 | `total` _integer_ | Total describes the observed number of processors. |
 | `reservation` _integer_ | Reservation describes the observed CPU reservation in MHz. |
 | `limit` _integer_ | Limit describes the observed CPU limit in MHz. A nil value indicates
@@ -1640,7 +1877,8 @@ Defaults to true if omitted. |
 
 
 
-VirtualMachineClassHardware describes hardware presets for a class.
+VirtualMachineClassHardware describes hardware presets and constraints for a
+class.
 
 _Appears in:_
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
@@ -1648,7 +1886,12 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `devices` _[VirtualDevices](#virtualdevices)_ | Devices describes the class's device configuration. |
+| `vGPUs` _[VGPUDeviceListPolicy](#vgpudevicelistpolicy)_ | VGPUs describes the vGPU devices a VM gets by default and the vGPU
+devices a VM may have. The devices are one list at the same path as the
+VM's, with one item for each device. |
+| `dynamicDirectPathIODevices` _[DynamicDirectPathIODeviceListPolicy](#dynamicdirectpathiodevicelistpolicy)_ | DynamicDirectPathIODevices describes the Dynamic DirectPath I/O devices a
+VM gets by default and the devices a VM may have. The devices are one list
+at the same path as the VM's, with one item for each device. |
 | `instanceStorage` _[InstanceStorage](#instancestorage)_ | InstanceStorage describes instance storage volumes. |
 
 ### VirtualMachineClassInstanceSpec
@@ -1911,6 +2154,24 @@ _Appears in:_
 - [VirtualMachineCryptoSpec](#virtualmachinecryptospec)
 
 
+
+### VirtualMachineDynamicDirectPathIODevice
+
+
+
+VirtualMachineDynamicDirectPathIODevice describes one desired Dynamic
+DirectPath I/O device.
+
+_Appears in:_
+- [VirtualMachineHardwareSpec](#virtualmachinehardwarespec)
+
+| Field | Description |
+| --- | --- |
+| `name` _string_ | Name uniquely identifies the device within the VM's Dynamic DirectPath
+I/O device list. It must be a DNS-1123 label. |
+| `vendorID` _integer_ | VendorID is the PCI vendor ID, matching the environment-browser entry. |
+| `deviceID` _integer_ | DeviceID is the PCI device ID, matching the environment-browser entry. |
+| `customLabel` _string_ | CustomLabel selects the device backing. |
 
 ### VirtualMachineEncryptionType
 
@@ -2231,6 +2492,10 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
+| `vGPUs` _[VirtualMachineVGPUDevice](#virtualmachinevgpudevice) array_ | VGPUs describes the desired vGPU devices attached to the VM. Each item
+is one device; two GPUs of the same profile are two items. |
+| `dynamicDirectPathIODevices` _[VirtualMachineDynamicDirectPathIODevice](#virtualmachinedynamicdirectpathiodevice) array_ | DynamicDirectPathIODevices describes the desired Dynamic DirectPath I/O
+devices attached to the VM. Each item is one device. |
 | `cdrom` _[VirtualMachineCdromSpec](#virtualmachinecdromspec) array_ | Cdrom describes the desired state of the VM's CD-ROM devices.
 
 Each CD-ROM device requires a reference to an ISO-type
@@ -2266,6 +2531,11 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
+| `firmware` _[VirtualMachineBootOptionsFirmwareType](#virtualmachinebootoptionsfirmwaretype)_ | Firmware describes the observed VM firmware. |
+| `sevEnabled` _boolean_ | SEVEnabled reports whether AMD Secure Encrypted Virtualization is enabled. |
+| `sevSnpEnabled` _boolean_ | SEVSNPEnabled reports whether AMD SEV Secure Nested Paging is enabled. |
+| `tdxEnabled` _boolean_ | TDXEnabled reports whether Intel Trust Domain Extensions is enabled. |
+| `smcPresent` _boolean_ | SMCPresent reports whether the virtual System Management Controller is present. |
 | `controllers` _[VirtualControllerStatus](#virtualcontrollerstatus) array_ | Controllers describes the observed list of virtual controllers for the
 VM. |
 | `cpu` _[VirtualMachineCPUAllocationStatus](#virtualmachinecpuallocationstatus)_ | CPU describes the observed CPU allocation of the VM. |
@@ -4274,6 +4544,11 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
+| `reservedProfileName` _string_ | ReservedProfileName identifies a VirtualMachineReservedProfile in this
+namespace. Omission inherits the class default; an explicit empty string
+selects no profile. A non-empty value must be a DNS-1123 subdomain. A
+selected profile must match the VM's CPU, memory and passthrough device
+configuration. |
 | `image` _[VirtualMachineImageRef](#virtualmachineimageref)_ | Image describes the reference to the VirtualMachineImage or
 ClusterVirtualMachineImage resource used to deploy this VM.
 
@@ -4668,6 +4943,8 @@ machine. |
 merged from all sources: VM Image, VM Class, spec.network.interfaces[]
 advanced properties, and spec.advanced.extraConfig.
 This denotes the current configuration of the VM. |
+| `affinity` _[VirtualMachineAffinityStatus](#virtualmachineaffinitystatus)_ | Affinity describes the VM Operator affinity policies that apply to
+this VM and the VM's compliance with each. |
 
 ### VirtualMachineStorageStatus
 
@@ -4754,6 +5031,25 @@ _Appears in:_
 | `metadata` _[ObjectMeta](#objectmeta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |
 | `spec` _[VirtualMachineSpec](#virtualmachinespec)_ | Specification of the desired behavior of each replica virtual machine. |
 
+### VirtualMachineVGPUDevice
+
+
+
+VirtualMachineVGPUDevice describes one desired vGPU device.
+
+_Appears in:_
+- [VirtualMachineHardwareSpec](#virtualmachinehardwarespec)
+
+| Field | Description |
+| --- | --- |
+| `name` _string_ | Name uniquely identifies the device within the VM's vGPU list. It must be
+a DNS-1123 label. |
+| `profileName` _string_ | ProfileName identifies the vGPU profile in the environment browser. |
+| `type` _[VirtualMachineVGPUType](#virtualmachinevgputype)_ | Type identifies the vGPU vendor plugin. Only Nvidia is supported. It
+matches status.hardware.vGPUs[].type. |
+| `enableUVM` _boolean_ | EnableUVM controls whether Unified Virtual Memory is enabled for the
+device. A change is applied only while the VM is powered off. |
+
 ### VirtualMachineVGPUMigrationType
 
 _Underlying type:_ `string`
@@ -4771,7 +5067,9 @@ _Underlying type:_ `string`
 
 
 _Appears in:_
+- [VGPUDevice](#vgpudevice)
 - [VirtualMachineHardwareVGPUStatus](#virtualmachinehardwarevgpustatus)
+- [VirtualMachineVGPUDevice](#virtualmachinevgpudevice)
 
 
 ### VirtualMachineVNUMATopologyStatus

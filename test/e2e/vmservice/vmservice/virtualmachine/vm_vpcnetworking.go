@@ -490,10 +490,10 @@ func VMVPCSpec(ctx context.Context, inputGetter func() VMVPCSpecInput) {
 	})
 }
 
-// verifyLoginAndPingVM creates a jumpbox PodVM and exec inside the PodVM.
+// verifyLoginAndPingVM creates a jumpbox Pod and exec inside the Pod.
 // From there, it SSH into vm1IP and use /dev/tcp to verify vm2IP is reachable.
 func verifyLoginAndPingVM(ctx context.Context, config *e2eConfig.E2EConfig, clusterProxy *common.VMServiceClusterProxy, svClusterClient ctrlclient.Client, wcpNamespace, vm1IP, vm2IP string) {
-	vmservice.WaitForPodReady(ctx, config, svClusterClient, wcpNamespace, consts.JumpboxPodVMName)
+	vmservice.WaitForPodReady(ctx, config, svClusterClient, wcpNamespace, consts.JumpboxPodName)
 
 	// Photon5 VM has ICMP (ping) traffic blocked by default.
 	// To verify VM communication, use the built-in /dev/tcp to open a TCP
@@ -501,5 +501,5 @@ func verifyLoginAndPingVM(ctx context.Context, config *e2eConfig.E2EConfig, clus
 	cmds := []string{fmt.Sprintf("timeout 5 bash -c 'echo > /dev/tcp/%s/22' && echo 'VM communication successful'", vm2IP)}
 	// Expect successful output for VM communication testing
 	expectedOutput := []string{"VM communication successful"}
-	vmservice.VerifyLoginAndRunCmdsInNSXSetup(ctx, config, clusterProxy, wcpNamespace, consts.JumpboxPodVMName, vm1IP, cmds, expectedOutput)
+	vmservice.VerifyLoginAndRunCmdsInNSXSetup(ctx, config, clusterProxy, wcpNamespace, consts.JumpboxPodName, vm1IP, cmds, expectedOutput)
 }

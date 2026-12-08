@@ -5030,8 +5030,8 @@ func verifyGuestCmds(
 
 	switch config.InfraConfig.NetworkingTopology {
 	case consts.NSX:
-		vmservice.WaitForPodReady(ctx, config, c, namespace, consts.JumpboxPodVMName)
-		vmservice.VerifyLoginAndRunCmdsInNSXSetup(ctx, config, clusterProxy, namespace, consts.JumpboxPodVMName, vmIP, cmds, expectedOutput)
+		vmservice.WaitForPodReady(ctx, config, c, namespace, consts.JumpboxPodName)
+		vmservice.VerifyLoginAndRunCmdsInNSXSetup(ctx, config, clusterProxy, namespace, consts.JumpboxPodName, vmIP, cmds, expectedOutput)
 	case consts.VDS:
 		vmservice.VerifyLoginAndRunCmdsInVDSSetup(config, vmIP, cmds, expectedOutput)
 	default:

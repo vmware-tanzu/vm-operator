@@ -673,30 +673,31 @@ func WaitForPodReady(ctx context.Context, config *config.E2EConfig, client ctrlc
 
 // VerifyLoginAndRunCmdsInNSXSetup verifies ssh login to a given VM's Ip address and run commands with
 // corresponding expected outputs.
-// For NSX setup, VMs will be inaccessible directly. NSX-t setup uses a PodVM as a jumpbox to create connection with VM.
-func VerifyLoginAndRunCmdsInNSXSetup(ctx context.Context, config *config.E2EConfig, clusterProxy *common.VMServiceClusterProxy,
-	namespace string, podVMName string, vmIP string, cmds []string, expectedOutput []string) {
-	framework.Logf("will attempt to ssh into %s using jumpbox podvm", vmIP)
+// For NSX setup, VMs will be inaccessible directly. NSX-t setup uses a Pod as a jumpbox to create connection with VM.
+func VerifyLoginAndRunCmdsInNSXSetup(
+	ctx context.Context,
+	config *config.E2EConfig,
+	clusterProxy *common.VMServiceClusterProxy,
+	namespace, podName, vmIP string, cmds []string, expectedOutput []string) {
 
-	Eventually(func() bool {
-		stdout, err := clusterProxy.Exec(ctx, "-it", "jumpbox", "-n", namespace, "--", "sshpass", "-V")
-		if err == nil && stdout != nil {
-			return true
+	framework.Logf("Will attempt to ssh into %s using jumpbox pod", vmIP)
+
+	Eventually(func() error {
+		_, err := clusterProxy.Exec(ctx, "-it", podName, "-n", namespace, "--", "sshpass", "-V")
+		if err != nil {
+			// The Exec function will output an error message on each failure.
+			// Add a log here to clarify that retries are expected behavior.
+			framework.Logf("sshpass not yet installed on jumpbox pod, retrying...")
 		}
-		// The Exec function will output an error message on each failure.
-		// Add a log here to clarify that retries are expected behavior.
-		framework.Logf("sshpass not yet installed on jumpbox PodVM, retrying...")
+		return err
+	}, config.GetIntervals("default", "wait-jumpbox-sshpass-ready")...).Should(Succeed(), "Timed out waiting for sshpass installation on jumpbox pod")
 
-		return false
-	}, config.GetIntervals("default", "wait-jumpbox-sshpass-ready")...).Should(BeTrue(), "Timed out waiting for sshpass installation on jumpbox PodVM")
-
-	framework.Logf("sshpass installed on jumpbox PodVM; verifying ssh login to VM with 'ip addr' command")
-
+	framework.Logf("sshpass installed on jumpbox pod: verifying ssh login to VM with 'ip addr' command")
 	sshHostField := fmt.Sprintf("%s@%s", consts.DefaultVMUserName, vmIP)
 	Eventually(func(g Gomega) bool {
-		_, err := clusterProxy.Exec(ctx, "-it", podVMName, "-n", namespace, "--", "rm", "-rf", "/root/.ssh/known_hosts")
-		g.Expect(err).NotTo(HaveOccurred(), "failed to remove SSH known_hosts file in jumpbox PodVM")
-		stdout, err := clusterProxy.Exec(ctx, "-it", podVMName, "-n", namespace, "--", "sshpass", "-p", consts.DefaultVMPassword, "ssh", "-o", "StrictHostKeyChecking no", sshHostField, "ip", "addr")
+		_, err := clusterProxy.Exec(ctx, "-it", podName, "-n", namespace, "--", "rm", "-rf", "/root/.ssh/known_hosts")
+		g.Expect(err).NotTo(HaveOccurred(), "failed to remove SSH known_hosts file in jumpbox pod")
+		stdout, err := clusterProxy.Exec(ctx, "-it", podName, "-n", namespace, "--", "sshpass", "-p", consts.DefaultVMPassword, "ssh", "-o", "StrictHostKeyChecking=no", sshHostField, "ip", "addr")
 		g.Expect(err).NotTo(HaveOccurred(), "failed to SSH into VM to run 'ip addr' command")
 
 		if strings.Contains(string(stdout), vmIP) {
@@ -711,11 +712,11 @@ func VerifyLoginAndRunCmdsInNSXSetup(ctx context.Context, config *config.E2EConf
 	Expect(cmds).To(HaveLen(len(expectedOutput)), "number of commands and expected outputs must be the same")
 
 	for i, cmd := range cmds {
-		framework.Logf("running cmd %q via jumpbox PodVM", cmd)
+		framework.Logf("running cmd %q via jumpbox pod", cmd)
 		Eventually(func(g Gomega) {
-			_, err := clusterProxy.Exec(ctx, "-it", podVMName, "-n", namespace, "--", "rm", "-rf", "~/.ssh/known_hosts")
+			_, err := clusterProxy.Exec(ctx, "-it", podName, "-n", namespace, "--", "rm", "-rf", "/root/.ssh/known_hosts")
 			g.Expect(err).NotTo(HaveOccurred())
-			stdout, err := clusterProxy.Exec(ctx, "-it", podVMName, "-n", namespace, "--", "sshpass", "-p", consts.DefaultVMPassword, "ssh", "-o", "StrictHostKeyChecking no", sshHostField, cmd)
+			stdout, err := clusterProxy.Exec(ctx, "-it", podName, "-n", namespace, "--", "sshpass", "-p", consts.DefaultVMPassword, "ssh", "-o", "StrictHostKeyChecking=no", sshHostField, cmd)
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(string(stdout)).To(ContainSubstring(expectedOutput[i]))
 		}, config.GetIntervals("default", "login-retry-timeout")...).Should(Succeed(), "failed to run cmd %q or expected output %q not found from cmdOut", cmd, expectedOutput[i])

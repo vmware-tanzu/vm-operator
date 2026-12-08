@@ -2441,7 +2441,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 
 		Context("when spec.cpu is backfilled to the current live value", func() {
 
-			BeforeEach(func() {
+			JustBeforeEach(func() {
 				// Simulate backfill: spec.cpu matches the live CPU count.
 				// SyncClassSizeAndAllocationToSpec (called from resizeVMWhenPoweredStateOff
 				// else-branch) overwrites this with the class CPU count so that

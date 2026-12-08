@@ -67,16 +67,21 @@ const (
 	VirtualMachineLatencySensitivityNormal VirtualMachineLatencySensitivityLevel = "Normal"
 
 	// VirtualMachineLatencySensitivityHigh minimizes scheduling latency at
-	// the cost of throughput. Requires full CPU and memory reservation
-	// (requests = spec.cpu and spec.memory). Recommended for latency-sensitive Telco VNF
-	// workloads.
+	// the cost of throughput. Requires full CPU and memory reservation:
+	// spec.resources.requests.cpu must be set to the full capacity of the
+	// vCPUs in MHz, and spec.resources.requests.memory must equal
+	// spec.memory unless spec.memoryAdvanced.reservationLockedToMax is true.
+	// Recommended for latency-sensitive Telco VNF workloads.
 	VirtualMachineLatencySensitivityHigh VirtualMachineLatencySensitivityLevel = "High"
 
 	// VirtualMachineLatencySensitivityHighWithHyperthreading combines High
 	// latency sensitivity with simultaneous multi-threading (HT). Sets
 	// ConfigSpec.LatencySensitivity.Level=High and
 	// ConfigSpec.SimultaneousThreads=2. Requires full CPU and memory
-	// reservation (requests = spec.cpu and spec.memory).
+	// reservation: spec.resources.requests.cpu must be set to the full
+	// capacity of the vCPUs in MHz, and spec.resources.requests.memory must
+	// equal spec.memory unless spec.memoryAdvanced.reservationLockedToMax is
+	// true.
 	VirtualMachineLatencySensitivityHighWithHyperthreading VirtualMachineLatencySensitivityLevel = "HighWithHyperthreading"
 )
 
@@ -122,8 +127,11 @@ type VirtualMachineCPUAdvancedSpec struct {
 	// LatencySensitivity sets the vSphere CPU scheduler latency sensitivity
 	// level. Maps to ConfigSpec.LatencySensitivity.Level and
 	// ConfigSpec.SimultaneousThreads (for HighWithHyperthreading).
-	// Requires full CPU and memory reservation (requests = spec.cpu and spec.memory)
-	// when set to High or HighWithHyperthreading.
+	// Requires full CPU and memory reservation when set to High or
+	// HighWithHyperthreading: spec.resources.requests.cpu must be set to the
+	// full capacity of the vCPUs in MHz, and spec.resources.requests.memory
+	// must equal spec.memory unless spec.memoryAdvanced.reservationLockedToMax
+	// is true.
 	// When unset, the setting is cleared, reverting to the vSphere default.
 	// Can be reconfigured while the VM is powered on.
 	LatencySensitivity *VirtualMachineLatencySensitivityLevel `json:"latencySensitivity,omitempty"`

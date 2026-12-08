@@ -115,11 +115,11 @@ var _ = Describe(
 		})
 
 		// ------------------------------------------------------------------ //
-		// Size field validations
+		// spec.cpu and spec.memory validations
 		// ------------------------------------------------------------------ //
 
-		Context("size field validations", func() {
-			DescribeTable("size.{cpu,memory} must be > 0 when set",
+		Context("spec.cpu and spec.memory validations", func() {
+			DescribeTable("spec.cpu and spec.memory must be > 0 when set",
 				doTest,
 				Entry("spec.cpu = 0 → rejected",
 					testParams{
@@ -137,6 +137,36 @@ var _ = Describe(
 						},
 						expectAllowed: false,
 						validate:      doValidateWithMsg("spec.memory: Invalid value", "must be greater than 0 when set"),
+					},
+				),
+			)
+
+			DescribeTable("spec.cpu must be a whole number of vCPUs",
+				doTest,
+				Entry("spec.cpu = 1.5 → rejected",
+					testParams{
+						setup: func(ctx *unitValidatingWebhookContext) {
+							ctx.vm.Spec.CPU = q("1.5")
+						},
+						expectAllowed: false,
+						validate:      doValidateWithMsg("spec.cpu: Invalid value", "must be a whole number of vCPUs"),
+					},
+				),
+				Entry("spec.cpu = 0.5 → rejected",
+					testParams{
+						setup: func(ctx *unitValidatingWebhookContext) {
+							ctx.vm.Spec.CPU = q("0.5")
+						},
+						expectAllowed: false,
+						validate:      doValidateWithMsg("spec.cpu: Invalid value", "must be a whole number of vCPUs"),
+					},
+				),
+				Entry("spec.cpu = 2 → allowed",
+					testParams{
+						setup: func(ctx *unitValidatingWebhookContext) {
+							ctx.vm.Spec.CPU = q("2")
+						},
+						expectAllowed: true,
 					},
 				),
 			)

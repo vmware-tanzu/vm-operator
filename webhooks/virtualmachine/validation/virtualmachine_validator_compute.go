@@ -144,6 +144,10 @@ func validateComputeSize(specPath *field.Path, vm *vmopv1.VirtualMachine) field.
 			allErrs = append(allErrs, field.Invalid(
 				specPath.Child("cpu"), cpu.String(),
 				fmt.Sprintf("must not exceed %d", math.MaxInt32)))
+		case cpu.MilliValue()%1000 != 0:
+			allErrs = append(allErrs, field.Invalid(
+				specPath.Child("cpu"), cpu.String(),
+				"must be a whole number of vCPUs"))
 		}
 	}
 	if mem := vm.Spec.Memory; mem != nil && (mem.IsZero() || mem.Value() < 0) {

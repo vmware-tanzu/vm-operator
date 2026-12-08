@@ -9569,8 +9569,11 @@ spec:
                               LatencySensitivity sets the vSphere CPU scheduler latency sensitivity
                               level. Maps to ConfigSpec.LatencySensitivity.Level and
                               ConfigSpec.SimultaneousThreads (for HighWithHyperthreading).
-                              Requires full CPU and memory reservation (requests = spec.cpu and spec.memory)
-                              when set to High or HighWithHyperthreading.
+                              Requires full CPU and memory reservation when set to High or
+                              HighWithHyperthreading: spec.resources.requests.cpu must be set to the
+                              full capacity of the vCPUs in MHz, and spec.resources.requests.memory
+                              must equal spec.memory unless spec.memoryAdvanced.reservationLockedToMax
+                              is true.
                               When unset, the setting is cleared, reverting to the vSphere default.
                               Can be reconfigured while the VM is powered on.
                             enum:

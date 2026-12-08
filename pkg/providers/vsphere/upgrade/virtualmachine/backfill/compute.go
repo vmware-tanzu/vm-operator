@@ -15,8 +15,9 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
 
-// ComputeConfigFromMoVM populates spec.resources, spec.cpuAdvanced, and
-// spec.memoryAdvanced from the live vSphere VM ConfigInfo.
+// ComputeConfigFromMoVM populates spec.cpu, spec.memory, spec.resources,
+// spec.cpuAdvanced, and spec.memoryAdvanced from the live vSphere VM
+// ConfigInfo.
 //
 // Spec wins: only nil spec fields are written; existing non-nil values are
 // left unchanged so that any intentional pre-upgrade user setting is

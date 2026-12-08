@@ -1691,8 +1691,11 @@ _Appears in:_
 | `latencySensitivity` _[VirtualMachineLatencySensitivityLevel](#virtualmachinelatencysensitivitylevel)_ | LatencySensitivity sets the vSphere CPU scheduler latency sensitivity
 level. Maps to ConfigSpec.LatencySensitivity.Level and
 ConfigSpec.SimultaneousThreads (for HighWithHyperthreading).
-Requires full CPU and memory reservation (requests = size)
-when set to High or HighWithHyperthreading.
+Requires full CPU and memory reservation when set to High or
+HighWithHyperthreading: spec.resources.requests.cpu must be set to the
+full capacity of the vCPUs in MHz, and spec.resources.requests.memory
+must equal spec.memory unless spec.memoryAdvanced.reservationLockedToMax
+is true.
 When unset, the setting is cleared, reverting to the vSphere default.
 Can be reconfigured while the VM is powered on. |
 | `topology` _[VirtualMachineCPUTopologySpec](#virtualmachinecputopologyspec)_ | Topology describes CPU topology configuration (cores per socket,
@@ -4162,8 +4165,8 @@ _Appears in:_
 
 
 VirtualMachineResourceQuantity holds a pair of CPU and memory resource
-quantities. It is used for spec.resources.size, spec.resources.requests,
-and spec.resources.limits.
+quantities. It is used for spec.resources.requests and
+spec.resources.limits.
 
 _Appears in:_
 - [VirtualMachineResourcesSpec](#virtualmachineresourcesspec)
@@ -4172,31 +4175,14 @@ _Appears in:_
 | --- | --- |
 | `cpu` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | CPU is a CPU resource quantity.
 
-For spec.resources.size, the value represents the guest-visible vCPU
-count and must be a whole number (e.g. "4"). Maps to
-ConfigSpec.NumCPUs.
-
-For spec.resources.requests and spec.resources.limits, the value
-represents a host-level CPU allocation in MHz (e.g. "2000" for
-2 GHz). Maps to CpuAllocation.Reservation and CpuAllocation.Limit
-respectively.
-
-For spec.resources.size, an increase can be applied while the VM is
-powered on when cpuAdvanced.hotAddEnabled is already enabled on the
-live VM; a decrease always requires power-off. |
+The value represents a host-level CPU allocation in MHz (e.g. "2000"
+for 2 GHz). For spec.resources.requests and spec.resources.limits, it
+maps to CpuAllocation.Reservation and CpuAllocation.Limit
+respectively. |
 | `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Memory is a memory resource quantity in bytes (e.g. "8Gi").
 
-For spec.resources.size, maps to ConfigSpec.MemoryMB (guest-visible).
 For spec.resources.requests and spec.resources.limits, maps to
-MemoryAllocation.Reservation and MemoryAllocation.Limit respectively.
-
-For spec.resources.size, an increase can be applied while the VM is
-powered on when memoryAdvanced.hotAddEnabled is already enabled on the
-live VM; a decrease always requires power-off. Note that enabling
-memoryAdvanced.hotAddEnabled at the vSphere level is a necessary but
-not sufficient condition: the guest OS and its drivers must also
-support memory hot-add for the guest to recognize the additional
-memory. Not all guest operating systems support this capability. |
+MemoryAllocation.Reservation and MemoryAllocation.Limit respectively. |
 
 ### VirtualMachineResourceSpec
 
@@ -4225,10 +4211,6 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `size` _[VirtualMachineResourceQuantity](#virtualmachineresourcequantity)_ | Size is the guest-visible compute allocation.
-size.cpu is the vCPU count; size.memory is the guest RAM.
-Maps to ConfigSpec.NumCPUs and ConfigSpec.MemoryMB.
-When set, overrides the corresponding VMClass hardware values. |
 | `requests` _[VirtualMachineResourceQuantity](#virtualmachineresourcequantity)_ | Requests is the host-level resource reservation (host guarantee).
 requests.cpu is in MHz (e.g. "2000"); requests.memory is in bytes
 (e.g. "8Gi").
@@ -4857,6 +4839,26 @@ type=Optional may be applied explicitly to a VM.
 
 Valid policy types are: ComputePolicy, AutomaticVMEvictionPolicy,
 BestEffortRestartPolicy, ControlledRebalancingPolicy. |
+| `cpu` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | CPU is the guest-visible vCPU count and must be a whole number
+(e.g. "4"). Maps to ConfigSpec.NumCPUs.
+When set, overrides the corresponding VirtualMachineClass hardware
+value.
+
+An increase can be applied while the VM is powered on when
+cpuAdvanced.hotAddEnabled is already enabled on the live VM; a
+decrease always requires power-off. |
+| `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Memory is the guest-visible memory in bytes (e.g. "8Gi"). Maps to
+ConfigSpec.MemoryMB.
+When set, overrides the corresponding VirtualMachineClass hardware
+value.
+
+An increase can be applied while the VM is powered on when
+memoryAdvanced.hotAddEnabled is already enabled on the live VM; a
+decrease always requires power-off. Note that enabling
+memoryAdvanced.hotAddEnabled at the vSphere level is a necessary but
+not sufficient condition: the guest OS and its drivers must also
+support memory hot-add for the guest to recognize the additional
+memory. Not all guest operating systems support this capability. |
 | `resources` _[VirtualMachineResourcesSpec](#virtualmachineresourcesspec)_ | Resources describes the desired compute resource allocation for this VM.
 When set, these values override the corresponding fields from the
 VirtualMachineClass via field-level merge. |

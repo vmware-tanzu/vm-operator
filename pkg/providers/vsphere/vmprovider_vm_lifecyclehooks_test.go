@@ -26,6 +26,8 @@ import (
 	lifecyclev1 "github.com/vmware-tanzu/vm-operator/external/lifecycle/api/v1alpha1"
 	"github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
+	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
+	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
 	"github.com/vmware-tanzu/vm-operator/pkg/lifecycle"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
@@ -132,7 +134,7 @@ func vmPowerStateChangeHookTests() {
 	// setHooksReady simulates the Lifecycle Operator reporting the hooks'
 	// outcome. A nil status clears the stage's entry, as the Lifecycle Operator
 	// does once a stage has been resumed.
-	setHooksReady := func(status *metav1.ConditionStatus) {
+	setHooksReadyReason := func(status *metav1.ConditionStatus, reason string) {
 		state := getVMState()
 		state.Status.Stages = nil
 		if status != nil {
@@ -141,12 +143,16 @@ func vmPowerStateChangeHookTests() {
 				Conditions: []metav1.Condition{{
 					Type:               lifecycle.HooksReadyConditionType,
 					Status:             *status,
-					Reason:             "AllHooksSucceeded",
+					Reason:             reason,
 					LastTransitionTime: metav1.Now(),
 				}},
 			}}
 		}
 		ExpectWithOffset(1, ctx.Client.Status().Update(ctx, state)).To(Succeed())
+	}
+
+	setHooksReady := func(status *metav1.ConditionStatus) {
+		setHooksReadyReason(status, "AllHooksSucceeded")
 	}
 
 	hookReadyCondition := func() *metav1.Condition {
@@ -176,6 +182,23 @@ func vmPowerStateChangeHookTests() {
 	}
 
 	ready := metav1.ConditionTrue
+
+	// transition moves the VM to the desired power state through a held and
+	// then released PowerStateChange stage, and leaves the stage's status
+	// entry cleared, as the Lifecycle Operator does once a stage is resumed.
+	transition := func(
+		to vmopv1.VirtualMachinePowerState,
+		expected vimtypes.VirtualMachinePowerState) {
+
+		vm.Spec.PowerState = to
+		ExpectWithOffset(1, createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+		ExpectWithOffset(1, stagePaused()).To(BeTrue())
+		setHooksReady(&ready)
+		ExpectWithOffset(1, isSetPowerState(
+			createOrUpdateVM(ctx, vmProvider, vm))).To(BeTrue())
+		expectVCPowerState(expected)
+		setHooksReady(nil)
+	}
 
 	It("does not create a LifecycleState when no power change is wanted", func() {
 		Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
@@ -300,6 +323,98 @@ func vmPowerStateChangeHookTests() {
 			expectVCPowerState(vimtypes.VirtualMachinePowerStatePoweredOn)
 		})
 
+		It("releases the hold without powering off when a hook failed", func() {
+			Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+			Expect(stagePaused()).To(BeTrue())
+
+			By("the hooks finishing with a failure")
+			setHooksReadyReason(&ready, lifecycle.HooksReadyReasonHookFailed)
+
+			By("releasing the hold without running the power-off")
+			Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+			expectVCPowerState(vimtypes.VirtualMachinePowerStatePoweredOn)
+			Expect(stagePaused()).To(BeFalse())
+			Expect(stageResumed()).To(BeTrue())
+			c := hookReadyCondition()
+			Expect(c).ToNot(BeNil())
+			Expect(c.Status).To(Equal(metav1.ConditionFalse))
+			Expect(c.Reason).To(Equal(vmopv1.VirtualMachineLifecycleHookReadyPowerStateChangeStageReason))
+			Expect(c.Message).To(ContainSubstring("PowerStateChange hook failed"))
+
+			By("pausing again once the Lifecycle Operator clears the status entry")
+			setHooksReady(nil)
+			Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+			Expect(stagePaused()).To(BeTrue())
+			expectVCPowerState(vimtypes.VirtualMachinePowerStatePoweredOn)
+		})
+
+		It("keeps the power-off held when the hooks cannot be evaluated", func() {
+			Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+			Expect(stagePaused()).To(BeTrue())
+
+			By("unbinding the LifecycleState from the VM")
+			state := getVMState()
+			state.Labels = nil
+			Expect(ctx.Client.Update(ctx, state)).To(Succeed())
+
+			Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(HaveOccurred())
+			expectVCPowerState(vimtypes.VirtualMachinePowerStatePoweredOn)
+			c := hookReadyCondition()
+			Expect(c).ToNot(BeNil())
+			Expect(c.Status).To(Equal(metav1.ConditionUnknown))
+			Expect(c.Reason).To(Equal(vmopv1.VirtualMachineLifecycleHookReadyPowerStateChangeStageReason))
+			Expect(c.Message).To(ContainSubstring("Could not evaluate PowerStateChange hooks"))
+		})
+
+		When("the VM has an apply power state time annotation", func() {
+			JustBeforeEach(func() {
+				pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+					config.Features.VMGroups = true
+				})
+			})
+
+			When("the time is in the future", func() {
+				JustBeforeEach(func() {
+					vm.Annotations = map[string]string{
+						pkgconst.ApplyPowerStateTimeAnnotation: time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano),
+					}
+				})
+
+				It("requeues before the gate without creating or pausing the stage", func() {
+					err := createOrUpdateVM(ctx, vmProvider, vm)
+					var requeueErr pkgerr.RequeueError
+					Expect(errors.As(err, &requeueErr)).To(BeTrue())
+					expectVCPowerState(vimtypes.VirtualMachinePowerStatePoweredOn)
+					Expect(hookReadyCondition()).To(BeNil())
+
+					err = ctx.Client.Get(ctx, client.ObjectKey{
+						Namespace: vm.Namespace,
+						Name:      lifecyclev1.LifecycleStateName(lifecycle.TargetKind, vm.UID),
+					}, &lifecyclev1.LifecycleState{})
+					Expect(apierrors.IsNotFound(err)).To(BeTrue())
+				})
+			})
+
+			When("the time has arrived", func() {
+				JustBeforeEach(func() {
+					vm.Annotations = map[string]string{
+						pkgconst.ApplyPowerStateTimeAnnotation: time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano),
+					}
+				})
+
+				It("evaluates the hook and holds only this VM", func() {
+					Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+					Expect(vm.Annotations).ToNot(HaveKey(pkgconst.ApplyPowerStateTimeAnnotation))
+					Expect(stagePaused()).To(BeTrue())
+					expectVCPowerState(vimtypes.VirtualMachinePowerStatePoweredOn)
+
+					setHooksReady(&ready)
+					Expect(isSetPowerState(createOrUpdateVM(ctx, vmProvider, vm))).To(BeTrue())
+					expectVCPowerState(vimtypes.VirtualMachinePowerStatePoweredOff)
+				})
+			})
+		})
+
 		When("the capability is off", func() {
 			JustBeforeEach(func() {
 				pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
@@ -312,6 +427,77 @@ func vmPowerStateChangeHookTests() {
 				expectVCPowerState(vimtypes.VirtualMachinePowerStatePoweredOff)
 				Expect(hookReadyCondition()).To(BeNil())
 			})
+		})
+	})
+
+	When("a power-on is deferred by a check annotation", func() {
+		const annotation = vmopv1.CheckAnnotationPowerOn + "/test"
+
+		It("keeps the hold until the annotation is removed", func() {
+			transition(
+				vmopv1.VirtualMachinePowerStateOff,
+				vimtypes.VirtualMachinePowerStatePoweredOff)
+
+			By("holding the power-on")
+			vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
+			Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+			Expect(stagePaused()).To(BeTrue())
+
+			By("skipping the power-on without abandoning the hold")
+			vm.Annotations = map[string]string{annotation: "true"}
+			Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+			Expect(stagePaused()).To(BeTrue())
+			expectVCPowerState(vimtypes.VirtualMachinePowerStatePoweredOff)
+
+			By("powering on once the annotation is removed and the hooks are ready")
+			delete(vm.Annotations, annotation)
+			setHooksReady(&ready)
+			Expect(isSetPowerState(createOrUpdateVM(ctx, vmProvider, vm))).To(BeTrue())
+			expectVCPowerState(vimtypes.VirtualMachinePowerStatePoweredOn)
+		})
+	})
+
+	When("resuming a suspended VM", func() {
+		It("holds the power-on until the hooks resolve", func() {
+			transition(
+				vmopv1.VirtualMachinePowerStateSuspended,
+				vimtypes.VirtualMachinePowerStateSuspended)
+			transition(
+				vmopv1.VirtualMachinePowerStateOn,
+				vimtypes.VirtualMachinePowerStatePoweredOn)
+		})
+	})
+
+	When("powering off a suspended VM", func() {
+		It("holds the power-off until the hooks resolve", func() {
+			transition(
+				vmopv1.VirtualMachinePowerStateSuspended,
+				vimtypes.VirtualMachinePowerStateSuspended)
+
+			vm.Spec.PowerOffMode = vmopv1.VirtualMachinePowerOpModeHard
+			transition(
+				vmopv1.VirtualMachinePowerStateOff,
+				vimtypes.VirtualMachinePowerStatePoweredOff)
+		})
+	})
+
+	When("the guest shuts itself down", func() {
+		It("holds the corrective power-on until the hooks resolve", func() {
+			By("powering off the VM out of band")
+			task, err := vcVM.PowerOff(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(task.Wait(ctx)).To(Succeed())
+			expectVCPowerState(vimtypes.VirtualMachinePowerStatePoweredOff)
+
+			By("holding the corrective power-on")
+			Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+			Expect(stagePaused()).To(BeTrue())
+			expectVCPowerState(vimtypes.VirtualMachinePowerStatePoweredOff)
+
+			By("powering on once the hooks are ready")
+			setHooksReady(&ready)
+			Expect(isSetPowerState(createOrUpdateVM(ctx, vmProvider, vm))).To(BeTrue())
+			expectVCPowerState(vimtypes.VirtualMachinePowerStatePoweredOn)
 		})
 	})
 
@@ -354,6 +540,37 @@ func vmPowerStateChangeHookTests() {
 				Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
 				Expect(lastRestartTime()).ToNot(Equal(oldLastRestartTime))
 				Expect(stagePaused()).To(BeFalse())
+			})
+
+			It("abandons the hold when spec.nextRestartTime is cleared", func() {
+				Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+				Expect(stagePaused()).To(BeTrue())
+
+				vm.Spec.NextRestartTime = ""
+				Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+				Expect(stagePaused()).To(BeFalse())
+				Expect(stageResumed()).To(BeTrue())
+				Expect(hookReadyCondition().Status).To(Equal(metav1.ConditionTrue))
+				Expect(lastRestartTime()).To(Equal(oldLastRestartTime))
+
+				By("pausing afresh on the next due restart")
+				setHooksReady(nil)
+				vm.Spec.NextRestartTime = time.Now().UTC().Format(time.RFC3339Nano)
+				Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+				Expect(stagePaused()).To(BeTrue())
+				Expect(lastRestartTime()).To(Equal(oldLastRestartTime))
+			})
+
+			It("abandons the hold when the restart is no longer due", func() {
+				Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+				Expect(stagePaused()).To(BeTrue())
+
+				vm.Spec.NextRestartTime = time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano)
+				Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+				Expect(stagePaused()).To(BeFalse())
+				Expect(stageResumed()).To(BeTrue())
+				Expect(hookReadyCondition().Status).To(Equal(metav1.ConditionTrue))
+				Expect(lastRestartTime()).To(Equal(oldLastRestartTime))
 			})
 		})
 

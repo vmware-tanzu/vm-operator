@@ -6,6 +6,7 @@ package utils
 
 import (
 	"context"
+	"fmt"
 
 	"k8s.io/apimachinery/pkg/types"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -23,19 +24,19 @@ const (
 )
 
 func GetSecurityPolicy(ctx context.Context, client ctrlclient.Client, ns, name string) (*vpcv1alpha1.SecurityPolicy, error) {
-	securitypolicy := &vpcv1alpha1.SecurityPolicy{}
+	securityPolicy := &vpcv1alpha1.SecurityPolicy{}
 
 	key := types.NamespacedName{
 		Namespace: ns,
 		Name:      name,
 	}
 
-	err := client.Get(ctx, key, securitypolicy)
+	err := client.Get(ctx, key, securityPolicy)
 	if err != nil {
 		return nil, err
 	}
 
-	return securitypolicy, nil
+	return securityPolicy, nil
 }
 
 func GetSubnet(ctx context.Context, client ctrlclient.Client, ns, name string) (*vpcv1alpha1.Subnet, error) {
@@ -70,36 +71,42 @@ func GetSubnetSet(ctx context.Context, client ctrlclient.Client, ns, name string
 	return subnetSet, nil
 }
 
-func CreateSubnetOrSubnetSetYaml(kind, name, ns, networkConfigType string, private bool) (sYaml []byte) {
+// CreateSubnetOrSubnetSetObject returns the Subnet or SubnetSet to create, with
+// only the fields that were set.
+func CreateSubnetOrSubnetSetObject(kind, name, ns, networkConfigType string, private bool) (ctrlclient.Object, error) {
 	s := manifestbuilders.SubnetOrSubnetSet{
 		Namespace: ns,
 		Name:      name,
+		Kind:      kind,
 	}
 
-	switch kind {
-	case SubnetKind:
-		s.Kind = SubnetKind
-	case SubnetSetKind:
-		s.Kind = SubnetSetKind
-	}
+	var (
+		obj ctrlclient.Object
+		err error
+	)
 
 	switch networkConfigType {
 	case CIDRConfig:
-		sYaml = manifestbuilders.GetCIDRSubnetOrSubnetSetYaml(s, private)
+		obj, err = manifestbuilders.CIDRSubnetOrSubnetSet(s, private)
 	case DHCPConfig:
-		sYaml = manifestbuilders.GetDHCPSubnetOrSubnetSetYaml(s, private)
+		obj, err = manifestbuilders.DHCPSubnetOrSubnetSet(s, private)
+	default:
+		return nil, fmt.Errorf("invalid network config type %q: must be %s or %s",
+			networkConfigType, CIDRConfig, DHCPConfig)
 	}
 
-	return
+	if err != nil {
+		return nil, err
+	}
+
+	return manifestbuilders.SubnetToUnstructured(obj), nil
 }
 
-func CreateSecurityPolicyYaml(name, ns string) (sYaml []byte) {
-	s := manifestbuilders.SecurityPolicy{
+// CreateSecurityPolicyObject returns the SecurityPolicy that allows ingress
+// to VMs labeled role=allow-ingress.
+func CreateSecurityPolicyObject(name, ns string) *vpcv1alpha1.SecurityPolicy {
+	return manifestbuilders.VPCSecurityPolicy(manifestbuilders.SecurityPolicy{
 		Namespace: ns,
 		Name:      name,
-	}
-
-	sYaml = manifestbuilders.GetSecurityPolicyYaml(s)
-
-	return
+	})
 }

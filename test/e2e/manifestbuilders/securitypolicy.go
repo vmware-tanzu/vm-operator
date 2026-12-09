@@ -17,10 +17,16 @@ type SecurityPolicy struct {
 	Name      string `json:"name,omitempty"`
 }
 
-// GetSecurityPolicyYaml returns a SecurityPolicy that allows ingress traffic
-// to VMs labeled role=allow-ingress.
+// GetSecurityPolicyYaml returns the manifest for the SecurityPolicy built by
+// VPCSecurityPolicy.
 func GetSecurityPolicyYaml(securitypolicy SecurityPolicy) []byte {
-	return ToYAML(&vpcv1alpha1.SecurityPolicy{
+	return ToYAML(VPCSecurityPolicy(securitypolicy))
+}
+
+// VPCSecurityPolicy returns a SecurityPolicy that allows ingress traffic to
+// VMs labeled role=allow-ingress.
+func VPCSecurityPolicy(securitypolicy SecurityPolicy) *vpcv1alpha1.SecurityPolicy {
+	return &vpcv1alpha1.SecurityPolicy{
 		TypeMeta: typeMeta(vpcv1alpha1.GroupVersion.String(), "SecurityPolicy"),
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      securitypolicy.Name,
@@ -42,5 +48,5 @@ func GetSecurityPolicyYaml(securitypolicy SecurityPolicy) []byte {
 				},
 			},
 		},
-	})
+	}
 }

@@ -56,7 +56,7 @@ type VMVPCSpecInput struct {
 // connectivity errors and registers diagnostics and cleanup. Subnet,
 // SubnetSet, and SecurityPolicy creates keep an explicit Eventually because
 // NSX admission can reject them while their dependencies finish realizing.
-// Those retried creates use ApplyWithArgs so they remain idempotent if a
+// Those retried creates tolerate AlreadyExists so they remain idempotent if a
 // write succeeds but its response is lost between outer attempts.
 func VMVPCSpec(ctx context.Context, inputGetter func() VMVPCSpecInput) {
 	const (
@@ -92,9 +92,10 @@ func VMVPCSpec(ctx context.Context, inputGetter func() VMVPCSpecInput) {
 	createSubnetOrSubnetSet := func(kind, name, ns, networkConfigType string, private bool) {
 		GinkgoHelper()
 
-		subnetYaml := utils.CreateSubnetOrSubnetSetYaml(kind, name, ns, networkConfigType, private)
 		Eventually(func(g Gomega) {
-			g.Expect(clusterProxy.ApplyWithArgs(ctx, subnetYaml)).To(Succeed(), "failed to create the %s %s/%s: %s", kind, ns, name, string(subnetYaml))
+			subnet, err := utils.CreateSubnetOrSubnetSetObject(kind, name, ns, networkConfigType, private)
+			g.Expect(err).ToNot(HaveOccurred(), "failed to build the %s %s/%s", kind, ns, name)
+			g.Expect(ctrlclient.IgnoreAlreadyExists(svClusterClient.Create(ctx, subnet))).To(Succeed(), "failed to create the %s %s/%s", kind, ns, name)
 		}, config.GetIntervals("default", "wait-subnet-creation")...).Should(Succeed(), "Timed out in creating %s %s/%s", kind, ns, name)
 	}
 
@@ -471,10 +472,10 @@ func VMVPCSpec(ctx context.Context, inputGetter func() VMVPCSpecInput) {
 			Expect(vmservice.LabelVM(ctx, clusterProxy, vm2Name, secondNamespaceName, "role", "allow-ingress")).To(Succeed())
 
 			securityPolicyName := "allow-all-ingress"
-			securityPolicyYaml := utils.CreateSecurityPolicyYaml(securityPolicyName, secondNamespaceName)
+			securityPolicy := utils.CreateSecurityPolicyObject(securityPolicyName, secondNamespaceName)
 
 			Eventually(func(g Gomega) {
-				g.Expect(clusterProxy.ApplyWithArgs(ctx, securityPolicyYaml)).To(Succeed(), "failed to create SecurityPolicy: %s", string(securityPolicyYaml))
+				g.Expect(ctrlclient.IgnoreAlreadyExists(svClusterClient.Create(ctx, securityPolicy.DeepCopy()))).To(Succeed(), "failed to create SecurityPolicy %s/%s", secondNamespaceName, securityPolicyName)
 			}, config.GetIntervals("default", "wait-security-policy-creation")...).Should(Succeed(), "Timed out in creating SecurityPolicy")
 			vmservice.VerifySecurityPolicyCreation(ctx, config, svClusterClient, secondNamespaceName, securityPolicyName)
 

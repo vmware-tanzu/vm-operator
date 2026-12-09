@@ -109,13 +109,20 @@ func subnetOrSubnetSet(
 // the same as an absent one to the API server, which applies CRD defaults to
 // it, so these are removed to send only the fields that were set.
 func subnetToYAML(obj ctrlclient.Object) []byte {
+	return ToYAML(SubnetToUnstructured(obj))
+}
+
+// SubnetToUnstructured returns obj as an unstructured object with its empty
+// objects removed, for the reason given on subnetToYAML. Create it, rather than
+// the typed object, to send only the fields that were set.
+func SubnetToUnstructured(obj ctrlclient.Object) *unstructured.Unstructured {
 	GinkgoHelper()
 	u, err := runtime.DefaultUnstructuredConverter.ToUnstructured(obj)
 	Expect(err).ToNot(HaveOccurred(), "Failed to convert %T to unstructured", obj)
 	if spec, ok := u["spec"].(map[string]any); ok {
 		removeEmptyObjects(spec)
 	}
-	return ToYAML(&unstructured.Unstructured{Object: u})
+	return &unstructured.Unstructured{Object: u}
 }
 
 // removeEmptyObjects removes from m every nested object that is empty or

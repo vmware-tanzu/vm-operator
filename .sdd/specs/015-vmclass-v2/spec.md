@@ -208,7 +208,17 @@ Personas are those in [`constitution.md`](../../memory/constitution.md). Everyth
 
 ### US13 — Tenant admin: a class that narrows another class (Milestone 2, P2)
 
-A class lists one parent in `spec.parentClassRefs`; it can only narrow its parent: a child that exceeds its parent is rejected, fields it doesn't list come from the chain, and a referenced parent can't be deleted. A child's `unlistedFieldPolicy: Allow` opens its unlisted fields only as far as the parent allows them. Only the top class of a chain may set `configSpec`. Parent and child live in `vmware-system-vmop`, and vm-operator resolves the parent there, so a namespace copy of a child works whether or not its parent is copied into the namespace. Which classes reach a namespace is the provider's choice; a child narrows what a DevOps user can do only when its parent isn't also copied into the namespace. [NEEDS CLARIFICATION: what happens when a parent is narrowed below a child: reject the parent edit, or accept it and make the child, and VMs of it that violate the parent, non-compliant until the child's owner narrows the child (T042).] Designed in the design page §8; behind its own capability, which depends on the Milestone 1 capability.
+A class lists one parent in `spec.parentClassRefs`; it can only narrow its parent: a child that exceeds its parent is rejected, fields it doesn't list come from the chain, and a referenced parent can't be deleted. A child's `unlistedFieldPolicy: Allow` opens its unlisted fields only as far as the parent allows them. Only the top class of a chain may set `configSpec`. Parent and child live in `vmware-system-vmop`, and vm-operator resolves the parent there, so a namespace copy of a child works whether or not its parent is copied into the namespace. Which classes reach a namespace is the provider's choice; a child narrows what a DevOps user can do only when its parent isn't also copied into the namespace. A parent edit that narrows the parent below a child is accepted; the child reports `ExceedsParent` and its VMs that break the parent report `ClassCompliant=False` (decided, T042 option 2). A child is checked against its parent's evaluated policy. In this release, behind its own capability, which depends on the Milestone 1 capability. The rules are in model.md, "Class hierarchy (Milestone 2)".
+
+**Acceptance scenarios**:
+
+1. **Given** a parent with `cpu: {min: 1, max: 8, default: 2}`, **when** a child with `cpu: {min: 1, max: 16, default: 4}` is written, **then** it is rejected, naming only the child's `cpu`.
+2. **Given** a child that doesn't list `memory`, **when** its `unlistedFieldPolicy` is `Deny`, **then** a VM of the child can't set `memory`; **when** it is `Allow`, **then** the VM's `memory` is checked against the parent's evaluated policy.
+3. **Given** a parent narrowed below its child, **when** the edit is written, **then** it is accepted, the child reports `ExceedsParent`, and VMs of the child that break the parent report `ClassCompliant=False`; a new VM of the child is checked against every class in the chain that declares the field.
+4. **Given** a parent with `hardware.vGPUs.allowed: [{profileName: "nvidia-a100-*"}]` in a zone that has `nvidia-a100-40c` and `nvidia-a100-80c`, **when** a child allows `nvidia-a100-40c`, **then** it is accepted; **when** a child allows `"nvidia-*"`, **then** it is rejected if it matches a profile in the parent's evaluated list that the parent doesn't allow.
+5. **Given** a referenced parent, **when** it is deleted, **then** the delete is rejected; **given** a parent that disappears anyway, **then** new VMs of the child are denied and the child reports the reason.
+6. **Given** a child with `configSpec`, or a class with `configSpec` that gains a parent, **when** it is written, **then** it is rejected.
+7. **Given** a namespace that has only the child copied, **when** a VM of the child is admitted, **then** the parent is resolved in `vmware-system-vmop`.
 
 ### US14 — CSP admin: a class bounds device and NIC lists (P1)
 
@@ -420,7 +430,7 @@ One spec, one release (decided 2026-12-08). Everything in this spec ships in thi
 - [NEEDS CLARIFICATION: the name of `unlistedFieldPolicy` (T034).]
 - [NEEDS CLARIFICATION: the `VirtualMachineClassConfigurationSynced` reason for an edit within bounds (T039).]
 - [NEEDS CLARIFICATION: class status size and write rate at scale, and how to bound them (T029).]
-- [NEEDS CLARIFICATION: Milestone 2: a child whose parent is narrowed below it (T042).]
+- [NEEDS CLARIFICATION: the Tenant VM Classes capability key (T600).]
 
 ---
 

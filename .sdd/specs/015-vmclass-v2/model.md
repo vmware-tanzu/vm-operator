@@ -35,7 +35,7 @@ Every field a class can bound has one shape. Each shape is a concrete, named Go 
 | `Allow` | The VM may set it, within what the zone's environment-browser objects report, and within the parent class's effective policy in Milestone 2. The class supplies no default. |
 
 - A field the class lists always follows its own policy; the flag never changes it.
-- A child class's `Allow` means its unlisted fields follow its parent's effective policy; a child can't open what its parent closes. A child's `Deny` closes them.
+- A child class's `Allow` means its unlisted fields follow its parent's evaluated policy; a child can't open what its parent closes. A child's `Deny` closes them ("Class hierarchy (Milestone 2)").
 - A VM must have CPU and memory, so a `Deny` class must list `cpu` and `memory` (`{}` lets the VM choose); the class webhook rejects one that doesn't. An `Allow` class that doesn't list them requires every VM of the class to set them.
 - A field added in a later release is closed in every `Deny` class until an admin lists it, and open in every `Allow` class.
 
@@ -296,6 +296,41 @@ Rule: a converted class lets a VM do exactly what it could do before. A value th
 `reservedProfileID` is removed in v1alpha6 and exists only in v1alpha5 and older. Back to v1alpha5, `reservedProfileID` = `reservedProfileName.default`. Up again, if `reservedProfileID` differs from the default stored in the conversion annotation (an older-API writer changed it), the field is reset to `{default: Y, allowed: [Y], required: true}`; otherwise it is restored from the annotation.
 
 Fields with no v1alpha5 home round-trip through the conversion annotation.
+
+## Class hierarchy (Milestone 2)
+
+In this release, behind the Tenant VM Classes capability (vmop-4339) [NEEDS CLARIFICATION: capability key; no key exists in `pkg/config/capabilities` yet (T600)], which requires `supports_vm_service_classless_vm`. With the capability off, the class webhook rejects `parentClassRefs`. Carried over from the old Design §8 (WIKI page 3118085463), without `governs`, same-namespace classes and `existingVMs`, which were removed on 2026-11-25.
+
+**Shape.**
+
+- `spec.parentClassRefs` is a list of `{name}` structs, not strings, so an entry can gain a field later without a breaking change.
+- One parent. The cap of one entry is enforced by the class validating webhook, not by the schema, so it can be lifted later with no API change. Two parents that disagree on a field would need a merge rule, which the design rejects.
+
+**Resolution.**
+
+- The parent is resolved in `vmware-system-vmop`, also for a namespace copy of the child, so the parent doesn't have to be copied into the namespace.
+- The walk is live and per field, with no depth limit: C → B → A is a chain of single-entry lists. It is never cached in status; a status mirror, if added, is display only, like every other class status.
+- The class webhook rejects cycles: walking the chain from the class being written must never revisit it.
+- **Evaluated policy.** Each class has an evaluated policy: for a top class, its own policy within what the environment browser reports; for a child, its own policy within its parent's evaluated policy. A child is checked against its parent's evaluated policy in the same way a top class is checked against the environment-browser data.
+- **Finite domains.** For fields whose environment-browser domain is a finite list (vGPU profiles, DirectPath I/O devices), the child's globs are matched against the concrete evaluated list of the parent: a child entry is within its parent when every item it matches in that list is allowed by the parent.
+- **Keys with no finite list.** extraConfig keys have no finite list, so the child's key globs are checked against the parent's with a literal-text glob check: a child pattern is within the parent when the parent's `allowed` patterns cover it as text and none of the parent's `denied` patterns can match a string it matches. The class webhook rejects a pattern it can't prove is within the parent.
+- **Unlisted fields.** A field the child doesn't list follows the child's `unlistedFieldPolicy`: with `Deny` the field is closed for VMs of the child; with `Allow` it follows the parent's evaluated policy. A child can't open what its parent closes.
+- **VM admission.** A VM of a child is checked, field by field, against every class in the chain that declares the field, not only the nearest: after a parent is narrowed below a child (T042), the parent's bound still applies to new VMs and edits.
+
+**Writes.**
+
+- Only the top class of a chain may set `configSpec`. Creating a child with a `configSpec` is rejected, and so is adding a parent to a class that has one. A parent may gain or change its `configSpec` at any time, and VMs of any class in the chain get the top class's `configSpec`. `hardware.cpuFeatureMask` follows the same rule.
+- A child that exceeds its parent's evaluated policy is rejected when the child is written. The error names only the author's own out-of-range fields, never the parent's values.
+- A parent edit that narrows the parent below a child is accepted (T042, option 2). The child reports a class condition with reason `ExceedsParent`, naming its fields that exceed the parent; the child's owner narrows the child to clear it. VMs of the child that break the parent report `ClassCompliant=False` and fall under the day-2 rule.
+
+**Delete and failure.**
+
+- Deleting a class that another class lists in `parentClassRefs` is rejected by the class validating webhook's delete check. There is no finalizer, so nothing has to be removed after an interrupted delete.
+- Namespace deletion still completes: the namespace controller keeps retrying, classes nobody references are deleted first, and their parents succeed on a later pass.
+- A rejected platform-driven delete is visible as a condition on the class, naming the classes that reference it (the provider reports it on its side, T914).
+- A missing parent (restore, bypassed webhook, deletion order) fails closed: the child is not treated as unbounded, new VMs of it are denied, existing VMs report `ClassCompliant=False` and fall under the day-2 rule, and the child reports a condition with the reason.
+
+**ClassInstance.** `parentClassRefs` is excluded from the `ClassInstance` hash (T122). A VM-shaping change in a parent changes the VMs of the child only through their own class's fields: the child's instance pins the child's own values, and bounds come from the live chain.
 
 ## Priority
 

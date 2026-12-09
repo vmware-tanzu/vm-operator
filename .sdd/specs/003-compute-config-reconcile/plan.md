@@ -11,7 +11,7 @@
 
 ## Summary
 
-Implement the compute configuration surface described in `spec.md` within the `github.com/vmware-tanzu/vm-operator` codebase: three new `v1alpha6` spec fields (`spec.resources`, `spec.cpuAdvanced`, `spec.memoryAdvanced`), a single table-driven reconcile function that both a direct spec edit and a class-based resize funnel through, and a new `VirtualMachineConditionComputeConfigSynced` status condition. All per-field behavior — hardware-version gates, runtime prerequisites, hot-pluggability — is centralized in one function table so no call site duplicates that logic.
+Implement the compute configuration surface described in `spec.md` within the `github.com/vmware-tanzu/vm-operator` codebase: five new `v1alpha6` spec fields (`spec.cpu`, `spec.memory`, `spec.resources`, `spec.cpuAdvanced`, `spec.memoryAdvanced`), a single table-driven reconcile function that both a direct spec edit and a class-based resize funnel through, and a new `VirtualMachineConditionComputeConfigSynced` status condition. All per-field behavior — hardware-version gates, runtime prerequisites, hot-pluggability — is centralized in one function table so no call site duplicates that logic.
 
 ---
 
@@ -30,7 +30,7 @@ Implement the compute configuration surface described in `spec.md` within the `g
 
 Three independent boolean flags interact here:
 
-- `pkgcfg.Features.VMServiceClasslessVM` gates the entire compute surface — whether `OverwriteSpecComputeConfig` runs at all, and whether the webhook accepts `spec.resources`/`cpuAdvanced`/`memoryAdvanced` in the first place. Externally this is the `supports_vm_service_classless_vm` Supervisor capability.
+- `pkgcfg.Features.VMServiceClasslessVM` gates the entire compute surface — whether `OverwriteSpecComputeConfig` runs at all, and whether the webhook accepts `spec.cpu`/`memory`/`resources`/`cpuAdvanced`/`memoryAdvanced` in the first place. Externally this is the `supports_vm_service_classless_vm` Supervisor capability.
 - `pkgcfg.Features.VMResize` gates the *full* class-resize path (device changes included). When enabled, it takes precedence over `VMResizeCPUMemory` at every call site in `session_vm_update.go` — the two are mutually exclusive by construction (`if VMResize {...} else {... checks VMResizeCPUMemory ...}`), not independently combinable.
 - `pkgcfg.Features.VMResizeCPUMemory` gates the *narrow* CPU/memory-only resize path, and only takes effect when `VMResize` is disabled.
 - Regardless of which resize flag (if any) is active, `VMServiceClasslessVM` independently decides whether the compute-specific sync/overwrite calls run within that path.
@@ -43,7 +43,7 @@ Three independent boolean flags interact here:
 - [x] `OverwriteSpecComputeConfig` operates only on `vimtypes.VirtualMachineConfigInfo`/`ConfigSpec` values passed in by the session/provider layer; it is never called from `controllers/`.
 - [x] `reconcileComputeConfigSynced` runs during "Reconcile status," strictly before "Reconcile config" applies the real change, per the VM Update Reconcile Order in `operator-best-practices.md`.
 - [x] `VirtualMachineConditionComputeConfigSynced` is a pure read-only signal; no code path branches on it to decide whether to reconcile.
-- [x] `spec.resources`, `spec.cpuAdvanced`, and `spec.memoryAdvanced` are new, wholly optional `v1alpha6` fields — no existing field is renamed, retyped, or removed.
+- [x] `spec.cpu`, `spec.memory`, `spec.resources`, `spec.cpuAdvanced`, and `spec.memoryAdvanced` are new, wholly optional `v1alpha6` fields — no existing field is renamed, retyped, or removed.
 - [x] No new `RequeueError`/`NoRequeueError` is needed; this feature relies on the existing `updateVirtualMachine` flow's `ErrReconfigure`/requeue handling for the actual vSphere task.
 - [x] Test files use the single `_test.go` + `Label()` convention (`testlabels.Controller`, `testlabels.EnvTest`, etc.), not the retired `_unit_test.go`/`_intg_test.go` split.
 
@@ -108,13 +108,13 @@ test/e2e/vmservice/vmservice/virtualmachine/
 
 ### Phase 1 — API surface (Foundations)
 
-1. Add `spec.resources`, `spec.cpuAdvanced`, and `spec.memoryAdvanced` to `VirtualMachineSpec`, each optional and rejected outright by the webhook when `supports_vm_service_classless_vm` is disabled.
+1. Add `spec.cpu`, `spec.memory`, `spec.resources`, `spec.cpuAdvanced`, and `spec.memoryAdvanced` to `VirtualMachineSpec`, each optional and rejected outright by the webhook when `supports_vm_service_classless_vm` is disabled.
 2. Add `VirtualMachineConditionComputeConfigSynced`. Of its three reasons, only `ComputeConfigMismatch` is new — `PrerequisiteNotMet` and `PowerOffRequired` are pre-existing, generic "used on synced conditions" reason constants already shared by other conditions (e.g. `pkg/vmconfig/networkextraconfig`). Reuse the existing declarations; do not redeclare them.
 3. Regenerate deepcopy and CRD manifests.
 
 ### Phase 2 — Reconcile core
 
-1. Implement the `computeFieldDef` table and `OverwriteSpecComputeConfig`, covering every field in `spec.resources`/`cpuAdvanced`/`memoryAdvanced` behind one shared diff/apply loop (see Diagrams A and B in `spec.md`).
+1. Implement the `computeFieldDef` table and `OverwriteSpecComputeConfig`, covering every field in `spec.cpu`/`memory`/`resources`/`cpuAdvanced`/`memoryAdvanced` behind one shared diff/apply loop (see Diagrams A and B in `spec.md`).
 
    **Key contract**:
    ```go
@@ -168,7 +168,7 @@ Unit, integration, and E2E coverage per the Testing strategy table below; see `t
 
 | Spec field | vSphere `ConfigSpec` path |
 |------------|---------------------------|
-| `resources.size.{cpu,memory}` | `NumCPUs`, `MemoryMB` |
+| `cpu`, `memory` | `NumCPUs`, `MemoryMB` |
 | `resources.requests.{cpu,memory}` | `CpuAllocation.Reservation`, `MemoryAllocation.Reservation` |
 | `resources.limits.{cpu,memory}` | `CpuAllocation.Limit`, `MemoryAllocation.Limit` (`-1` = unlimited) |
 | `cpuAdvanced.latencySensitivity` | `LatencySensitivity.Level`, `SimultaneousThreads` (for `HighWithHyperthreading`) |
@@ -214,4 +214,4 @@ Condition precedence (`PrerequisiteNotMet` > `PowerOffRequired` > `ComputeConfig
 | `VMResize` and `VMResizeCPUMemory` both enabled unexpectedly | Mutually exclusive by construction — `VMResize` always takes precedence, so behavior is deterministic even if both flags are set |
 | CRD schema drift between hand-written doc comments and generated manifests | `make generate-manifests` is run after every type/doc-comment change; manifests are never hand-edited |
 
-**Disable path**: set `supports_vm_service_classless_vm` to `false` on the Supervisor. The webhook reverts to rejecting `spec.resources`/`cpuAdvanced`/`memoryAdvanced` outright; the schema-upgrade backfill stops running for VMs that haven't already been backfilled; existing values already written to a VM's spec are preserved but no longer reconciled against the live config until the capability is re-enabled.
+**Disable path**: set `supports_vm_service_classless_vm` to `false` on the Supervisor. The webhook reverts to rejecting `spec.cpu`/`memory`/`resources`/`cpuAdvanced`/`memoryAdvanced` outright; the schema-upgrade backfill stops running for VMs that haven't already been backfilled; existing values already written to a VM's spec are preserved but no longer reconciled against the live config until the capability is re-enabled.

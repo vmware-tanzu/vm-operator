@@ -568,16 +568,23 @@ type VirtualMachineCryptoSpec struct {
 	// selected, the files in the VM's home directory and non-PVC virtual disks
 	// will be encrypted
 	//
+	// If there is a default key provider and a VolumeAttributesClass with an
+	// encryption storage policy is selected, the files in the VM's home
+	// directory will be encrypted. For an existing VM, a virtual disk that is
+	// not backed by a PVC is not encrypted because of that storage policy.
+	//
 	// If there is a default key provider and a VM Class with a virtual, trusted
 	// platform module (vTPM) is selected, the files in the VM's home directory,
 	// minus any virtual disks, will be encrypted.
 	//
 	// If the underlying vSphere platform does not have a default key provider,
-	// then this field is required when specifying an encryption storage class
-	// and/or a VM Class with a vTPM.
+	// then this field is required when specifying an encryption storage class,
+	// a VolumeAttributesClass with an encryption storage policy, and/or a VM
+	// Class with a vTPM.
 	//
-	// If this field is set, spec.storageClass must use an encryption-enabled
-	// storage class.
+	// If this field is set, the VM's storage policy must be encryption-enabled.
+	// That is the storage policy of spec.volumeAttributesClassName when it is
+	// set, otherwise the storage policy of spec.storageClass.
 	EncryptionClassName string `json:"encryptionClassName,omitempty"`
 
 	// +optional
@@ -1293,6 +1300,35 @@ type VirtualMachineSpec struct {
 	// Valid policy types are: ComputePolicy, AutomaticVMEvictionPolicy,
 	// BestEffortRestartPolicy, ControlledRebalancingPolicy.
 	Policies []PolicySpec `json:"policies,omitempty"`
+
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="type(self) != string || !self.endsWith('m')",message="CPU must be a whole number of vCPUs (e.g. '4'). The 'm' (milli) suffix is not supported."
+
+	// CPU is the guest-visible vCPU count and must be a whole number
+	// (e.g. "4"). Maps to ConfigSpec.NumCPUs.
+	// When set, overrides the corresponding VirtualMachineClass hardware
+	// value.
+	//
+	// An increase can be applied while the VM is powered on when
+	// cpuAdvanced.hotAddEnabled is already enabled on the live VM; a
+	// decrease always requires power-off.
+	CPU *resource.Quantity `json:"cpu,omitempty"`
+
+	// +optional
+
+	// Memory is the guest-visible memory in bytes (e.g. "8Gi"). Maps to
+	// ConfigSpec.MemoryMB.
+	// When set, overrides the corresponding VirtualMachineClass hardware
+	// value.
+	//
+	// An increase can be applied while the VM is powered on when
+	// memoryAdvanced.hotAddEnabled is already enabled on the live VM; a
+	// decrease always requires power-off. Note that enabling
+	// memoryAdvanced.hotAddEnabled at the vSphere level is a necessary but
+	// not sufficient condition: the guest OS and its drivers must also
+	// support memory hot-add for the guest to recognize the additional
+	// memory. Not all guest operating systems support this capability.
+	Memory *resource.Quantity `json:"memory,omitempty"`
 
 	// +optional
 

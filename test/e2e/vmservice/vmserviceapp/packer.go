@@ -169,7 +169,13 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 				ObjectMeta: metav1.ObjectMeta{Name: vmName, Namespace: input.WCPNamespaceName},
 			}))).To(Succeed(), "failed to delete VirtualMachineService %s", vmName)
 			vmoperator.DeleteVirtualMachineAndWait(ctx, config, k8sClient, input.WCPNamespaceName, vmName)
-		}, vmoperator.DescribeResource(kubeconfigPath, "vm", input.WCPNamespaceName, vmName))
+		},
+			vmoperator.DescribeResource(kubeconfigPath, "vm", input.WCPNamespaceName, vmName),
+			// Packer reaches the source VM over SSH through this service's ingress IP.
+			vmoperator.DescribeResource(kubeconfigPath, "virtualmachineservice", input.WCPNamespaceName, vmName),
+			// The VirtualMachineService is realized as a Service and Endpoints of the same name.
+			vmoperator.DescribeResource(kubeconfigPath, "service", input.WCPNamespaceName, vmName),
+			vmoperator.DescribeResource(kubeconfigPath, "endpoints", input.WCPNamespaceName, vmName))
 
 		// Copy the shared variables so a spec can change them without affecting the others.
 		templateVars := maps.Clone(baseTemplateVars)

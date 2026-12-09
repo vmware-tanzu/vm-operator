@@ -116,7 +116,7 @@ intervals:
 
   default/wait-config-map-creation: ["3m", "10s"]
   default/wait-secret-creation: ["3m", "10s"]
-  default/wait-pod-ready: ["2m", "10s"]
+  default/wait-pod-ready: ["4m", "10s"]
   default/login-retry-timeout: ["5m", "10s"]
   default/wait-subnet-creation: ["2m", "10s"]
   default/wait-subnet-deletion: ["6m", "10s"]

@@ -662,7 +662,7 @@ func VerifyLoginAndRunCmds(
 
 	switch {
 	case e2eframework.NetworkTopologyIs(config.InfraConfig.NetworkingTopology, consts.NSX):
-		WaitForJumpboxPodReady(ctx, config, clusterProxy.GetClient(), namespace)
+		WaitForJumpboxPodReady(ctx, config, clusterProxy, namespace)
 		VerifyLoginAndRunCmdsInNSXSetup(ctx, config, clusterProxy, namespace, vmIP, cmds, expectedOutput)
 	case e2eframework.NetworkTopologyIs(config.InfraConfig.NetworkingTopology, consts.VDS):
 		VerifyLoginAndRunCmdsInVDSSetup(config, vmIP, cmds, expectedOutput)
@@ -671,9 +671,9 @@ func VerifyLoginAndRunCmds(
 	}
 }
 
-// VerifyLoginAndRunCmdsInNSXSetup verifies ssh login to a given VM's Ip address and run commands with
-// corresponding expected outputs.
-// For NSX setup, VMs will be inaccessible directly. NSX-t setup uses a Pod as a jumpbox to create connection with VM.
+// VerifyLoginAndRunCmdsInNSXSetup verifies ssh login to a given VM's IP address and run
+// commands with corresponding expected outputs. In NSXT/VPC, VMs will be inaccessible
+// directly so a pod jumphost is used.
 func VerifyLoginAndRunCmdsInNSXSetup(
 	ctx context.Context,
 	config *config.E2EConfig,
@@ -682,17 +682,7 @@ func VerifyLoginAndRunCmdsInNSXSetup(
 
 	framework.Logf("Will attempt to ssh into %s using jumpbox pod", vmIP)
 
-	Eventually(func() error {
-		_, err := clusterProxy.Exec(ctx, "-it", consts.JumpboxPodName, "-n", namespace, "--", "sshpass", "-V")
-		if err != nil {
-			// The Exec function will output an error message on each failure.
-			// Add a log here to clarify that retries are expected behavior.
-			framework.Logf("sshpass not yet available on jumpbox pod, retrying: %v", err)
-		}
-		return err
-	}, config.GetIntervals("default", "wait-jumpbox-sshpass-ready")...).Should(Succeed(), "Timed out waiting for sshpass installation on jumpbox pod")
-
-	framework.Logf("sshpass installed on jumpbox pod: verifying ssh login to VM with 'ip addr' command")
+	framework.Logf("verifying ssh login to VM with 'ip addr' command")
 	sshHostField := fmt.Sprintf("%s@%s", consts.DefaultVMUserName, vmIP)
 	Eventually(func(g Gomega) bool {
 		_, err := clusterProxy.Exec(ctx, "-it", consts.JumpboxPodName, "-n", namespace, "--", "rm", "-rf", "/root/.ssh/known_hosts")

@@ -674,6 +674,10 @@ func VerifyLoginAndRunCmds(
 // VerifyLoginAndRunCmdsInNSXSetup verifies ssh login to a given VM's IP address and run
 // commands with corresponding expected outputs. In NSXT/VPC, VMs will be inaccessible
 // directly so a pod jumphost is used.
+//
+// This does not wait for the jumpbox Pod. Callers must call
+// WaitForJumpboxPodReady first, otherwise the SSH attempts can run while the
+// Pod is still installing sshpass and surface as confusing SSH errors.
 func VerifyLoginAndRunCmdsInNSXSetup(
 	ctx context.Context,
 	config *config.E2EConfig,

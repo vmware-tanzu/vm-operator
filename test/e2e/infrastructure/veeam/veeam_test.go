@@ -5,15 +5,27 @@
 package veeam_test
 
 import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/veeam"
 )
@@ -142,6 +154,24 @@ func (f *fakeVBR) serve(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"data": []map[string]any{
 			{"id": "repo-1", "name": "Default Backup Repository"},
 			{"id": "repo-2", "name": "Other"},
+		}})
+	case path == "/api/v1/jobs" && r.Method == http.MethodGet:
+		writeJSON(w, http.StatusOK, map[string]any{"data": []map[string]any{
+			// Wrapped with its size, as newer API versions list VMs.
+			{"id": "job-stale", "name": "vmop-e2e-old-vm1", "virtualMachines": map[string]any{"includes": []map[string]any{
+				{"inventoryObject": map[string]any{"type": "VirtualMachine", "name": "vm1", "hostName": "VC.example.com"}, "size": "1 GB"},
+			}}},
+			// A plain inventory object, as older API versions list VMs.
+			{"id": "job-stale-2", "name": "vmop-e2e-old-vm2", "virtualMachines": map[string]any{"includes": []map[string]any{
+				{"type": "VirtualMachine", "name": "vm2", "hostName": "vc.example.com"},
+			}}},
+			{"id": "job-other-vc", "name": "vmop-e2e-old-vm3", "virtualMachines": map[string]any{"includes": []map[string]any{
+				{"type": "VirtualMachine", "name": "vm3", "hostName": "other.example.com"},
+			}}},
+			// The name filter is a pattern match; only the prefix counts.
+			{"id": "job-not-suite", "name": "nightly-vmop-e2e-vm4", "virtualMachines": map[string]any{"includes": []map[string]any{
+				{"type": "VirtualMachine", "name": "vm4", "hostName": "vc.example.com"},
+			}}},
 		}})
 	case path == "/api/v1/jobs" && r.Method == http.MethodPost:
 		writeJSON(w, http.StatusCreated, map[string]any{"id": "job-1", "name": "n"})
@@ -602,8 +632,12 @@ func TestRegisterAndUnregisterVCenter(t *testing.T) {
 
 	body := f.bodies["POST /api/v1/backupInfrastructure/managedServers"]
 	if body["type"] != "ViHost" || body["name"] != "vc.example.com" || body["credentialsId"] != "cred-1" ||
-		body["certificateThumbprint"] != "1FFB549DC6C6CFF4DA8923F3E640F88925D11704" {
+		body["certificateThumbprint"] != "1FFB549DC6C6CFF4DA8923F3E640F88925D11704" || body["port"] != float64(veeam.DefaultVCenterPort) {
 		t.Errorf("unexpected managed server body %v", body)
+	}
+
+	if body := f.bodies["POST /api/v1/connectionCertificate"]; body["port"] != float64(veeam.DefaultVCenterPort) {
+		t.Errorf("unexpected connection certificate body %v", body)
 	}
 
 	if err := c.UnregisterVCenter(ctx, server, fastWait); err != nil {
@@ -625,6 +659,24 @@ func TestRegisterAndUnregisterVCenter(t *testing.T) {
 	}
 }
 
+func TestRegisterVCenterCustomPort(t *testing.T) {
+	f, srv := newFakeVBR(t, "1.3-rev2")
+	c := mustConnect(t, srv)
+
+	if _, err := c.RegisterVCenter(t.Context(), veeam.VCenterSpec{
+		Name: "vc.nimbus.internal", Username: "admin", Password: "secret", Port: 10443,
+	}, fastWait); err != nil {
+		t.Fatalf("RegisterVCenter: %v", err)
+	}
+
+	// Both the certificate probe and the registration use the port.
+	for _, req := range []string{"POST /api/v1/connectionCertificate", "POST /api/v1/backupInfrastructure/managedServers"} {
+		if body := f.bodies[req]; body["port"] != float64(10443) {
+			t.Errorf("%s body = %v, want port 10443", req, body)
+		}
+	}
+}
+
 func TestRegisterVCenterFailureRemovesCredentials(t *testing.T) {
 	f, srv := newFakeVBR(t, "1.3-rev2")
 	f.failAddServer = true
@@ -638,4 +690,621 @@ func TestRegisterVCenterFailureRemovesCredentials(t *testing.T) {
 	if !f.saw("DELETE /api/v1/credentials/cred-1") {
 		t.Error("the credentials created for a failed registration were not removed")
 	}
+}
+
+func TestSuiteJobsForVCenter(t *testing.T) {
+	_, srv := newFakeVBR(t, "1.3-rev2")
+	c := mustConnect(t, srv)
+
+	jobs, err := c.SuiteJobsForVCenter(t.Context(), "vc.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var ids []string
+	for _, j := range jobs {
+		ids = append(ids, j.ID)
+	}
+
+	if got, want := strings.Join(ids, ","), "job-stale,job-stale-2"; got != want {
+		t.Errorf("SuiteJobsForVCenter = %s, want %s", got, want)
+	}
+}
+
+func TestServerHost(t *testing.T) {
+	for in, want := range map[string]string{
+		"vbr.example.com":               "vbr.example.com",
+		"vbr.example.com:9419":          "vbr.example.com",
+		"https://10.0.0.5:9419":         "10.0.0.5",
+		"https://vbr.example.com:9419/": "vbr.example.com",
+	} {
+		if got := veeam.ServerHost(in); got != want {
+			t.Errorf("ServerHost(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// fakeSSHHost is a minimal SSH server standing in for the Windows VBR host.
+// It serves remote forwards on real loopback listeners, so an occupied port
+// is refused as sshd refuses it, and records the relay scripts it is asked to
+// run. Connections to a remote forward's port stand in for Windows port
+// proxy.
+type fakeSSHHost struct {
+	t    *testing.T
+	addr string
+
+	mu       sync.Mutex
+	commands []string
+	modes    []string
+	params   []map[string]any
+	// failMode makes the relay script fail in that mode.
+	failMode string
+	// owner is what the "owner" mode prints.
+	owner string
+}
+
+var relayParamsPattern = regexp.MustCompile(`FromBase64String\('([^']*)'\)`)
+
+func newFakeSSHHost(t *testing.T) *fakeSSHHost {
+	t.Helper()
+
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	signer, err := ssh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	config := &ssh.ServerConfig{
+		PasswordCallback: func(c ssh.ConnMetadata, pw []byte) (*ssh.Permissions, error) {
+			if c.User() == "admin" && string(pw) == "pw" {
+				return nil, nil
+			}
+
+			return nil, errors.New("denied")
+		},
+	}
+	config.AddHostKey(signer)
+
+	l, err := listen(t, "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := &fakeSSHHost{t: t, addr: l.Addr().String()}
+
+	t.Cleanup(func() { _ = l.Close() })
+
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+
+			go h.serveConn(conn, config)
+		}
+	}()
+
+	return h
+}
+
+func (h *fakeSSHHost) serveConn(conn net.Conn, config *ssh.ServerConfig) {
+	sc, chans, reqs, err := ssh.NewServerConn(conn, config)
+	if err != nil {
+		return
+	}
+	defer func() { _ = sc.Close() }()
+
+	var (
+		mu        sync.Mutex
+		listeners = map[string]net.Listener{}
+	)
+
+	// Like sshd, drop a connection's remote forwards when it goes away.
+	defer func() {
+		mu.Lock()
+		defer mu.Unlock()
+
+		for _, l := range listeners {
+			_ = l.Close()
+		}
+	}()
+
+	go func() {
+		for req := range reqs {
+			switch req.Type {
+			case "tcpip-forward":
+				var p struct {
+					Addr string
+					Port uint32
+				}
+				if ssh.Unmarshal(req.Payload, &p) != nil {
+					_ = req.Reply(false, nil)
+					continue
+				}
+
+				l, err := listen(h.t, net.JoinHostPort(p.Addr, strconv.Itoa(int(p.Port))))
+				if err != nil {
+					_ = req.Reply(false, nil)
+					continue
+				}
+
+				port := uint32(l.Addr().(*net.TCPAddr).Port)
+
+				mu.Lock()
+				listeners[fmt.Sprintf("%s:%d", p.Addr, port)] = l
+				mu.Unlock()
+
+				_ = req.Reply(true, ssh.Marshal(struct{ Port uint32 }{port}))
+
+				go h.forward(sc, l, p.Addr, port)
+			case "cancel-tcpip-forward":
+				_ = req.Reply(true, nil)
+			default:
+				if req.WantReply {
+					_ = req.Reply(false, nil)
+				}
+			}
+		}
+	}()
+
+	for nc := range chans {
+		if nc.ChannelType() != "session" {
+			_ = nc.Reject(ssh.UnknownChannelType, "unsupported")
+			continue
+		}
+
+		ch, chReqs, err := nc.Accept()
+		if err != nil {
+			continue
+		}
+
+		go h.serveSession(ch, chReqs)
+	}
+}
+
+func (h *fakeSSHHost) forward(sc *ssh.ServerConn, l net.Listener, addr string, port uint32) {
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+
+		origin := c.RemoteAddr().(*net.TCPAddr)
+		payload := ssh.Marshal(struct {
+			Addr       string
+			Port       uint32
+			OriginAddr string
+			OriginPort uint32
+		}{addr, port, origin.IP.String(), uint32(origin.Port)})
+
+		ch, reqs, err := sc.OpenChannel("forwarded-tcpip", payload)
+		if err != nil {
+			_ = c.Close()
+			continue
+		}
+
+		go ssh.DiscardRequests(reqs)
+
+		go func() {
+			defer func() { _ = c.Close() }()
+			defer func() { _ = ch.Close() }()
+
+			done := make(chan struct{}, 2)
+
+			go func() { _, _ = io.Copy(ch, c); _ = ch.CloseWrite(); done <- struct{}{} }()
+			go func() { _, _ = io.Copy(c, ch); done <- struct{}{} }()
+
+			<-done
+			<-done
+		}()
+	}
+}
+
+func (h *fakeSSHHost) serveSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
+	defer func() { _ = ch.Close() }()
+
+	for req := range reqs {
+		if req.Type != "exec" {
+			_ = req.Reply(false, nil)
+			continue
+		}
+
+		var p struct{ Command string }
+		_ = ssh.Unmarshal(req.Payload, &p)
+		_ = req.Reply(true, nil)
+
+		script, _ := io.ReadAll(ch)
+
+		status := h.run(ch, p.Command, string(script))
+
+		_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))
+
+		return
+	}
+}
+
+func (h *fakeSSHHost) run(out io.Writer, command, script string) uint32 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	h.commands = append(h.commands, command)
+
+	m := relayParamsPattern.FindStringSubmatch(script)
+	if m == nil {
+		h.t.Errorf("relay script has no parameters: %q", script)
+		return 1
+	}
+
+	raw, err := base64.StdEncoding.DecodeString(m[1])
+	if err != nil {
+		h.t.Errorf("relay parameters are not base64: %v", err)
+		return 1
+	}
+
+	var params map[string]any
+	if err := json.Unmarshal(raw, &params); err != nil {
+		h.t.Errorf("relay parameters are not JSON: %v", err)
+		return 1
+	}
+
+	mode, _ := params["mode"].(string)
+	h.modes = append(h.modes, mode)
+	h.params = append(h.params, params)
+
+	if mode == "owner" {
+		_, _ = io.WriteString(out, h.owner+"\r\n")
+	}
+
+	if mode == h.failMode {
+		_, _ = io.WriteString(out, "boom")
+		return 1
+	}
+
+	return 0
+}
+
+func (h *fakeSSHHost) recorded() ([]string, []map[string]any, []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	return append([]string(nil), h.modes...), append([]map[string]any(nil), h.params...), append([]string(nil), h.commands...)
+}
+
+// newEchoTarget is a testbed endpoint that echoes what it receives.
+func newEchoTarget(t *testing.T) int {
+	t.Helper()
+
+	l, err := listen(t, "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = l.Close() })
+
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+
+			go func() {
+				defer func() { _ = c.Close() }()
+				_, _ = io.Copy(c, c)
+			}()
+		}
+	}()
+
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+// listen listens on a loopback address.
+func listen(t *testing.T, addr string) (net.Listener, error) {
+	t.Helper()
+
+	var lc net.ListenConfig
+
+	return lc.Listen(t.Context(), "tcp", addr)
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+
+	l, err := listen(t, "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+func relayConfig(h *fakeSSHHost, lockPort int, targets ...veeam.RelayTarget) veeam.RelayConfig {
+	var d net.Dialer
+
+	return veeam.RelayConfig{
+		Address:      h.addr,
+		Username:     "admin",
+		Password:     "pw",
+		Targets:      targets,
+		HostNames:    map[string]string{"vc.nimbus.internal": "127.0.0.1"},
+		Owner:        "run test",
+		LockPort:     lockPort,
+		LockTimeout:  time.Second,
+		LockInterval: 50 * time.Millisecond,
+		Dial:         d.DialContext,
+	}
+}
+
+func TestRelayForwardsAndCleansUp(t *testing.T) {
+	h := newFakeSSHHost(t)
+	target := newEchoTarget(t)
+
+	r, err := veeam.StartRelay(t.Context(), relayConfig(h, freePort(t), veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	modes, params, commands := h.recorded()
+	if strings.Join(modes, ",") != "apply" {
+		t.Fatalf("modes = %v, want [apply]", modes)
+	}
+
+	// The command line is a short bootstrap that reads the script from
+	// standard input, so it fits in cmd.exe and survives either shell.
+	const prefix = "powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "
+	if !strings.HasPrefix(commands[0], prefix) {
+		t.Fatalf("command = %q", commands[0])
+	}
+
+	if got := decodePowerShell(t, strings.TrimPrefix(commands[0], prefix)); !strings.Contains(got, "[Console]::In.ReadToEnd()") {
+		t.Errorf("bootstrap = %q", got)
+	}
+
+	p := params[0]
+	if p["adapter"] != veeam.DefaultLoopbackAdapter || p["owner"] != "run test" {
+		t.Errorf("params = %v", p)
+	}
+
+	if hosts := fmt.Sprint(p["hosts"]); hosts != "[map[ip:127.0.0.1 name:vc.nimbus.internal]]" {
+		t.Errorf("hosts = %s", hosts)
+	}
+
+	forwards, _ := p["forwards"].([]any)
+	if len(forwards) != 1 {
+		t.Fatalf("forwards = %v", p["forwards"])
+	}
+
+	f, _ := forwards[0].(map[string]any)
+	if f["listenAddress"] != "127.0.0.1" || f["listenPort"] != float64(target) {
+		t.Errorf("forward = %v", f)
+	}
+
+	connectPort, _ := f["connectPort"].(float64)
+
+	// A connection to the remote forward, as port proxy makes for VBR,
+	// reaches the testbed endpoint through the runner.
+	var d net.Dialer
+
+	c, err := d.DialContext(t.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(connectPort))))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+
+	if _, err := io.WriteString(c, "hello"); err != nil {
+		t.Fatal(err)
+	}
+
+	buf := make([]byte, 5)
+	if _, err := io.ReadFull(c, buf); err != nil || string(buf) != "hello" {
+		t.Fatalf("echo = %q, %v", buf, err)
+	}
+
+	_ = c.Close()
+
+	if err := r.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if modes, _, _ := h.recorded(); strings.Join(modes, ",") != "apply,cleanup" {
+		t.Errorf("modes = %v, want [apply cleanup]", modes)
+	}
+
+	if err := r.Close(t.Context()); err != nil {
+		t.Errorf("second Close: %v", err)
+	}
+}
+
+func TestRelayListenPort(t *testing.T) {
+	h := newFakeSSHHost(t)
+	target := newEchoTarget(t)
+	listen := freePort(t)
+
+	r, err := veeam.StartRelay(t.Context(), relayConfig(h, freePort(t), veeam.RelayTarget{
+		IP: "127.0.0.1", Ports: []int{target}, ListenPorts: map[int]int{target: listen},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = r.Close(t.Context()) }()
+
+	_, params, _ := h.recorded()
+	forwards, _ := params[0]["forwards"].([]any)
+	f, _ := forwards[0].(map[string]any)
+
+	// VBR connects to the listen port; the runner dials the target port.
+	if f["listenPort"] != float64(listen) {
+		t.Fatalf("forward = %v, want listenPort %d", f, listen)
+	}
+
+	connectPort, _ := f["connectPort"].(float64)
+
+	var d net.Dialer
+
+	c, err := d.DialContext(t.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(connectPort))))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = c.Close() }()
+
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+
+	if _, err := io.WriteString(c, "ping"); err != nil {
+		t.Fatal(err)
+	}
+
+	buf := make([]byte, 4)
+	if _, err := io.ReadFull(c, buf); err != nil || string(buf) != "ping" {
+		t.Fatalf("echo = %q, %v", buf, err)
+	}
+}
+
+func TestRelayLockSerializesRuns(t *testing.T) {
+	h := newFakeSSHHost(t)
+	h.owner = "run first"
+	target := newEchoTarget(t)
+	lockPort := freePort(t)
+	tgt := veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}}
+
+	first, err := veeam.StartRelay(t.Context(), relayConfig(h, lockPort, tgt))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := relayConfig(h, lockPort, tgt)
+	cfg.LockTimeout = 200 * time.Millisecond
+
+	var logs []string
+
+	cfg.Logf = func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
+
+	if _, err := veeam.StartRelay(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "another run held the relay") ||
+		!strings.Contains(err.Error(), "run first") {
+		t.Fatalf("expected a lock timeout naming the holder, got %v", err)
+	}
+
+	if len(logs) == 0 || !strings.Contains(logs[0], "waiting") {
+		t.Errorf("logs = %v", logs)
+	}
+
+	// The run that timed out only asked who holds the lock.
+	modes, _, _ := h.recorded()
+	if modes[0] != "apply" || len(modes) < 2 {
+		t.Errorf("modes = %v", modes)
+	}
+
+	for _, m := range modes[1:] {
+		if m != "owner" {
+			t.Errorf("modes = %v; the waiting run changed the host", modes)
+		}
+	}
+
+	// A run waiting for the lock gets it once the holder goes away.
+	cfg.LockTimeout = 5 * time.Second
+	cfg.Logf = nil
+
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		_ = first.Close(context.Background())
+	}()
+
+	second, err := veeam.StartRelay(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = second.Close(t.Context())
+}
+
+func TestRelaySetupFailureCleansUpAndReleasesLock(t *testing.T) {
+	h := newFakeSSHHost(t)
+	h.failMode = "apply"
+	target := newEchoTarget(t)
+	lockPort := freePort(t)
+	tgt := veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}}
+
+	if _, err := veeam.StartRelay(t.Context(), relayConfig(h, lockPort, tgt)); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("expected the setup error, got %v", err)
+	}
+
+	if modes, _, _ := h.recorded(); strings.Join(modes, ",") != "apply,cleanup" {
+		t.Errorf("modes = %v, want [apply cleanup]", modes)
+	}
+
+	h.mu.Lock()
+	h.failMode = ""
+	h.mu.Unlock()
+
+	cfg := relayConfig(h, lockPort, tgt)
+	cfg.LockTimeout = 0
+
+	r, err := veeam.StartRelay(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("the lock was not released: %v", err)
+	}
+
+	_ = r.Close(t.Context())
+}
+
+func TestRelayUnreachableTarget(t *testing.T) {
+	h := newFakeSSHHost(t)
+
+	_, err := veeam.StartRelay(t.Context(), relayConfig(h, freePort(t), veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{freePort(t)}}))
+	if err == nil || !strings.Contains(err.Error(), "cannot reach") {
+		t.Fatalf("expected an unreachable-target error, got %v", err)
+	}
+
+	// Nothing was set up, so there is nothing to clean up.
+	if modes, _, _ := h.recorded(); len(modes) != 0 {
+		t.Errorf("modes = %v, want none", modes)
+	}
+}
+
+func TestRelayRejectsBadConfig(t *testing.T) {
+	h := newFakeSSHHost(t)
+	target := newEchoTarget(t)
+
+	cfg := relayConfig(h, freePort(t), veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}})
+	cfg.HostNames = map[string]string{"esx.nimbus.internal": "10.9.9.9"}
+
+	if _, err := veeam.StartRelay(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "not relayed") {
+		t.Errorf("expected an unrelayed host name error, got %v", err)
+	}
+
+	cfg = relayConfig(h, freePort(t), veeam.RelayTarget{IP: "::1", Ports: []int{target}})
+	if _, err := veeam.StartRelay(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "not an IPv4 address") {
+		t.Errorf("expected an IPv4 error, got %v", err)
+	}
+
+	cfg = relayConfig(h, freePort(t), veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}})
+	cfg.Password = "wrong"
+
+	if _, err := veeam.StartRelay(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "failed to log in") {
+		t.Errorf("expected a login error, got %v", err)
+	}
+}
+
+func decodePowerShell(t *testing.T, s string) string {
+	t.Helper()
+
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil || len(b)%2 != 0 {
+		t.Fatalf("not an encoded command: %q", s)
+	}
+
+	u := make([]uint16, len(b)/2)
+	for i := range u {
+		u[i] = binary.LittleEndian.Uint16(b[2*i:])
+	}
+
+	return string(utf16.Decode(u))
 }

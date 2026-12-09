@@ -45,6 +45,22 @@ type VeeamConfig struct {
 	// that concurrent runs against a shared server do not collide and leaked
 	// jobs can be traced back to their run. A random ID is used when empty.
 	RunID string `json:"runID,omitempty"`
+
+	// Relay controls the relay that lets VBR reach an isolated testbed's
+	// vCenter and ESXi hosts: "auto" (or empty) turns it on when the jumphost
+	// tunnel is up, "true" always, and "false" never.
+	Relay string `json:"relay,omitempty"`
+	// SSHAddress is "host" or "host:port" of the SSH server on the VBR host.
+	// It defaults to the host of Server, port 22.
+	SSHAddress string `json:"sshAddress,omitempty"`
+	// SSHUsername and SSHPassword log in to the VBR host as an
+	// administrator. They default to Username and Password.
+	SSHUsername string `json:"sshUsername,omitempty"`
+	SSHPassword string `json:"sshPassword,omitempty"`
+	// LoopbackAdapter is the dedicated loopback adapter on the VBR host
+	// the relay adds testbed addresses to. It defaults to
+	// "vmop-e2e-loopback".
+	LoopbackAdapter string `json:"loopbackAdapter,omitempty"`
 }
 
 type InfraConfig struct {

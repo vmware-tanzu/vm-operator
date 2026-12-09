@@ -86,6 +86,7 @@ Background on the current mimicry, the VBR REST API, and prior art referenced wh
 - If Veeam backup job creation succeeds but the backup run itself never starts (e.g., backup proxy exhaustion), the test must fail with a clear "backup run did not start" signal rather than hanging until the outer test-framework timeout.
 - Cleanup of the Veeam backup job must be attempted even when an assertion earlier in the test fails.
 - If the Veeam server is reachable but authentication fails (expired credentials, revoked API key), tests must skip or fail with a message that distinguishes "Veeam auth failure" from "Veeam unreachable" from "restore logic failure," so CI triage isn't spent chasing the wrong layer.
+- **Added:** on an isolated Nimbus testbed, the appliance cannot reach the vCenter or ESXi hosts, which sit behind a per-testbed jumphost, and the vCenter PNID resolves only inside the testbed. The suite must still run there, without root on the jumphost. Isolated testbeds reuse addresses and PNIDs, so runs against the shared appliance must not see each other's vCenter, and a run that died must not break later ones. See [`plan.md`](./plan.md) "Isolated testbeds".
 
 ---
 

@@ -229,6 +229,12 @@ var _ = SynchronizedBeforeSuite(func() []byte {
 	By("Ensure encryption key providers are configured for encryption tests")
 	vmserviceutils.EnsureEncryptionKeyProviders(ctx, svClusterProxy)
 
+	// Deploy a jumpbox Pod in the WCP namespace to be used across multiple tests in NSX setup.
+	if framework.NetworkTopologyIs(config.InfraConfig.NetworkingTopology, consts.NSX) {
+		By("Deploying a jumpbox Pod in the WCP namespace")
+		vmservice.DeployJumpboxPod(ctx, svClusterProxy.(*common.VMServiceClusterProxy), wcpNamespaceName)
+	}
+
 	if os.Getenv("RUN_CANONICAL_TEST") == runCanonicalTestEnvValue {
 		// Deploy an Ubuntu VM for verifying Canonical image
 		By("Ensure the Canonical Ubuntu image is available in the WCP namespace")
@@ -280,12 +286,6 @@ var _ = SynchronizedBeforeSuite(func() []byte {
 			windowsInlineServerVMName = fmt.Sprintf("%s-%s", "windows2", capiutil.RandomString(4))
 			deployWindowsVMWithInlineSysprep(ctx, wcpNamespaceName, windowsInlineServerVMName, windowsVMIName)
 		}
-	}
-
-	// Deploy a jumpbox Pod in the WCP namespace to be used across multiple tests in NSX setup.
-	if framework.NetworkTopologyIs(config.InfraConfig.NetworkingTopology, consts.NSX) {
-		By("Deploying a jumpbox Pod in the WCP namespace")
-		vmservice.DeployJumpboxPod(ctx, svClusterProxy.(*common.VMServiceClusterProxy), wcpNamespaceName)
 	}
 
 	// If this is a stretch supervisor cluster and namespace scoped zone is introduced (>= VC 9.0), bind zones with supervisor.

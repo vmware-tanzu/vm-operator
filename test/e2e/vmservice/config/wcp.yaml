@@ -107,7 +107,10 @@ intervals:
   default/wait-namespace-ready: ["5m", "10s"]
   default/wait-kms-cluster-ready: ["2m", "5s"]
   default/wait-backup-to-complete: ["10m", "5s"]
-  default/wait-veeam-session: ["20m", "10s"]
+  # How long one Veeam backup or restore may run. Relayed (isolated) runs
+  # move disk data through the runner, so they can need much longer,
+  # especially from a laptop on VPN.
+  default/wait-veeam-session: ["${VEEAM_SESSION_TIMEOUT:-20m}", "10s"]
   default/wait-veeam-session-start: ["5m", "10s"]
   # Keep well under GINKGO_TIMEOUT (2h): a run waits this long for another
   # isolated run's relay on the Veeam host before its own specs start.

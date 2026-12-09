@@ -100,7 +100,7 @@ Before the first test the suite logs in to the Veeam host over SSH and, as an ad
 2. Removes whatever an earlier relay left behind, adds the vCenter and ESXi addresses as `/32` addresses on a dedicated loopback adapter, adds hosts-file entries for the PNID (and for ESXi hosts vCenter knows by name), and forwards the vCenter and every ESXi host on 902 with Windows port proxy to SSH remote forwards. The runner dials the real address through the jumphost tunnel, so Veeam talks to the testbed by its real names and addresses. The vCenter is offered on port `10443`, not 443, and registered with that port: on Veeam Backup & Replication 13 the Veeam Reverse Proxy Service, the server's gateway for consoles, sign-in, and Enterprise Manager, holds 443 exclusively on every address of the Veeam host. ESXi 443 is not relayed, since Veeam does not use it for hosts it manages through vCenter.
 3. Removes a vCenter registration the suite added in an earlier run for the same PNID, and that run's `vmop-e2e-*` jobs and backups: with the lock held, it can only belong to a run that died, and it points at a vCenter that is gone.
 
-After the last test the relay removes everything it added and releases the lock. Backup data flows Veeam host → runner → jumphost → ESXi, so backups are slower than on a routed testbed. A dropped SSH connection to the Veeam host is not re-established; the remaining Veeam operations fail.
+After the last test the relay removes everything it added and releases the lock. Backup data flows Veeam host → runner → jumphost → ESXi, so backups and restores are slower than on a routed testbed. From a laptop on VPN a restore of the suite's VM moved about 0.5 MB/s and took about 30 minutes: set `VEEAM_SESSION_TIMEOUT` (for example `60m`), and keep the laptop from sleeping (`caffeinate -i make …`), since sleep drops the relay's SSH connection. A dropped SSH connection to the Veeam host is not re-established; the remaining Veeam operations fail.
 
 One-time setup of the Veeam host (as an administrator):
 
@@ -223,6 +223,7 @@ The primary configuration is in `vmservice/config/wcp.yaml`:
 | `VEEAM_USERNAME` / `VEEAM_PASSWORD` | Veeam B&R credentials | Unset | ❌ |
 | `VEEAM_REPOSITORY` | Name of the backup repository the tests' jobs write to | First repository | ❌ |
 | `E2E_RUN_ID` | ID folded into the names of Veeam jobs (`vmop-e2e-<run-id>-<vm>`) so runs sharing a server don't collide | Random | ❌ |
+| `VEEAM_SESSION_TIMEOUT` | How long one Veeam backup or restore may run (Go duration) | `20m` | ❌ |
 | `VEEAM_RELAY` | `auto`, `true`, or `false`: relay an isolated testbed to the Veeam host (see "Backup/restore on isolated testbeds") | `auto` (on when the jumphost tunnel is up) | ❌ |
 | `VEEAM_SSH_ADDRESS` | SSH server of the Veeam host for the relay: `host` or `host:port` | `VEEAM_SERVER`'s host, port `22` | ❌ |
 | `VEEAM_SSH_USERNAME` / `VEEAM_SSH_PASSWORD` | Administrator of the Veeam host for the relay | `VEEAM_USERNAME` / `VEEAM_PASSWORD` | ❌ |

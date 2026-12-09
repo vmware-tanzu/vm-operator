@@ -66,6 +66,13 @@ variable "ssh_bastion_password" {
   sensitive = true
 }
 
+# How long Packer waits for SSH to become available on the source VM.
+# Packer's default is 5m, which is too short on slower testbeds.
+variable "ssh_timeout" {
+  type = string
+  default = "10m"
+}
+
 # Whether to keep the created source VM after the build.
 variable "keep_input_artifact" {
   type = bool
@@ -108,6 +115,7 @@ source "vsphere-supervisor" "vm" {
   ssh_bastion_port = "${var.ssh_bastion_port}"
   ssh_bastion_username = "${var.ssh_bastion_username}"
   ssh_bastion_password = "${var.ssh_bastion_password}"
+  ssh_timeout = "${var.ssh_timeout}"
   keep_input_artifact = "${var.keep_input_artifact}"
   publish_location_name = "${var.publish_location_name}"
   publish_image_name = "${var.publish_image_name}"

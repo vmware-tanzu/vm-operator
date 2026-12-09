@@ -114,25 +114,6 @@ func KubectlAuth(ctx context.Context, kubeconfigPath string, args ...string) ([]
 	return stdout, nil
 }
 
-func KubectlLabel(ctx context.Context, kubeconfigPath string, args ...string) error {
-	aargs := append([]string{"--kubeconfig", kubeconfigPath, "label"}, args...)
-
-	applyCmd := NewCommand(
-		WithCommand("kubectl"),
-		WithArgs(aargs...),
-	)
-
-	stdout, stderr, err := applyCmd.Run(ctx)
-	if err != nil {
-		fmt.Println(string(stderr))
-		return err
-	}
-
-	fmt.Println(string(stdout))
-
-	return nil
-}
-
 func KubectlDescribeWithNamespacedName(ctx context.Context, kubeconfigPath, resource, ns, name string) ([]byte, []byte, error) {
 	aargs := append([]string{"--kubeconfig", kubeconfigPath, "describe"}, resource, "-n", ns, name)
 	applyCmd := NewCommand(

@@ -1202,12 +1202,17 @@ func fromVmodl1ID(id string) string {
 	return id
 }
 
-func LabelVM(ctx context.Context, config *config.E2EConfig, clusterProxy *common.VMServiceClusterProxy, vmName, namespace, labelKey, labelVal string) error {
+func LabelVM(ctx context.Context, clusterProxy *common.VMServiceClusterProxy, vmName, namespace, labelKey, labelVal string) error {
 	framework.Logf("Labeling VM %s with %s=%s", vmName, labelKey, labelVal)
 
-	label := fmt.Sprintf("%s=%s", labelKey, labelVal)
-
-	err := clusterProxy.Label(ctx, "vm", vmName, "-n", namespace, label)
+	err := vmoperator.PatchVirtualMachineWithRetry(ctx, clusterProxy.GetClient(), namespace, vmName,
+		func(vm *vmopv1.VirtualMachine) error {
+			if vm.Labels == nil {
+				vm.Labels = map[string]string{}
+			}
+			vm.Labels[labelKey] = labelVal
+			return nil
+		})
 	if err != nil {
 		return fmt.Errorf("failed to label VM %s: %w", vmName, err)
 	}

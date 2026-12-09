@@ -468,7 +468,7 @@ func VMVPCSpec(ctx context.Context, inputGetter func() VMVPCSpecInput) {
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vm2Parameters, false)
 
 			By("Label VM2 and apply Security Policy that allows ingress")
-			Expect(vmservice.LabelVM(ctx, config, clusterProxy, vm2Name, secondNamespaceName, "role", "allow-ingress")).To(Succeed())
+			Expect(vmservice.LabelVM(ctx, clusterProxy, vm2Name, secondNamespaceName, "role", "allow-ingress")).To(Succeed())
 
 			securityPolicyName := "allow-all-ingress"
 			securityPolicyYaml := utils.CreateSecurityPolicyYaml(securityPolicyName, secondNamespaceName)

@@ -159,13 +159,6 @@ func (p *VMServiceClusterProxy) Exec(ctx context.Context, args ...string) ([]byt
 	return framework.KubectlExec(ctx, p.GetKubeconfigPath(), args...)
 }
 
-// Label wraps `kubectl label ...` and prints the output so we can see what gets applied to the cluster.
-func (p *VMServiceClusterProxy) Label(ctx context.Context, args ...string) error {
-	Expect(ctx).NotTo(BeNil(), "ctx is required for Label")
-
-	return framework.KubectlLabel(ctx, p.GetKubeconfigPath(), args...)
-}
-
 func getAPIServerAdminConf(ctx context.Context, svKubeConfig string) (string, error) {
 	apiServerSSHCommandRunner, err := supervisor.GetAPIServerCommandRunner(ctx, svKubeConfig)
 	if err != nil {

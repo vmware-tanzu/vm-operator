@@ -3,7 +3,6 @@ package common
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"io"
 	"net/url"
 	"os"
@@ -58,6 +57,8 @@ type alreadySucceededFunc func(stdout, stderr []byte) bool
 // connection reporting the failure dropped. On the first attempt, that same
 // signal is a real failure (e.g. a delete target that never existed) and is
 // not suppressed.
+//
+//nolint:unused // Kept for the next retried kubectl write; no caller yet.
 func retryKubectlOnTransientError(
 	ctx context.Context,
 	op string,
@@ -128,28 +129,6 @@ func NewVMServiceClusterProxy(name string, kubeconfigPath string, scheme *runtim
 	}
 
 	return proxy
-}
-
-// ApplyWithArgs wraps `kubectl apply ...` and prints the output so we can see what gets applied to the
-// cluster. It retries on transient connectivity errors (e.g. the conversion webhook being briefly
-// unreachable); see retryKubectlOnTransientError for the retry and classification rules. Apply is
-// naturally idempotent, so no "already succeeded" check is needed.
-func (p *VMServiceClusterProxy) ApplyWithArgs(ctx context.Context, resources []byte, args ...string) error {
-	Expect(ctx).NotTo(BeNil(), "ctx is required for Apply")
-	Expect(resources).NotTo(BeEmpty(), "resources is required for Apply")
-
-	stdout, stderr, err := retryKubectlOnTransientError(ctx, "apply", nil,
-		func() ([]byte, []byte, error) {
-			return framework.KubectlApplyRawWithArgs(ctx, p.GetKubeconfigPath(), resources, p.args(args)...)
-		})
-	if err != nil {
-		fmt.Println(string(stderr))
-		return fmt.Errorf("%w: %s", err, string(stderr))
-	}
-
-	fmt.Println(string(stdout))
-
-	return nil
 }
 
 // Exec performs kubectl exec with following flags.
@@ -243,12 +222,4 @@ func (p *VMServiceClusterProxy) Dispose(ctx context.Context) {
 	}
 
 	p.WCPClusterProxy.Dispose(ctx)
-}
-
-func (p *VMServiceClusterProxy) args(args []string) []string {
-	if p.adminConfPath != "" {
-		args = append(args, "--insecure-skip-tls-verify")
-	}
-
-	return args
 }

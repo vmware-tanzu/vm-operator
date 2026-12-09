@@ -149,7 +149,7 @@ Rules:
 | `reservedSlots` | int32 | Deprecated. Same name and meaning as today: the namespace's desired slot total across zones. Preserved through conversion and the namespace copy, including zero; never overwritten with observed totals. |
 | `configSpec` | `VirtualMachineConfigSpec` | Pass-through settings with no typed field; presets only, never checked against a VM. Typed or raw, never both: it holds no field that has a typed counterpart ("Typed or raw, never both"). Only the top class of a chain may set it. |
 
-Label: the schema-version label records the last CRD version that wrote the class. Writes through older CRD versions are accepted and converted (T025). The provider's older class API reads the label and rejects edits of a class last written through v1alpha6; it shows the class as read-only `schemaVersion`.
+Label: the schema-version label records the last CRD version that wrote the class (key open, "Per-field reference"). Writes through older CRD versions are accepted and converted (T025). The provider's older class API reads the label and rejects edits of a class last written through v1alpha6; it shows the class as read-only `schemaVersion`.
 
 ### Typed or raw, never both
 
@@ -199,13 +199,13 @@ Relation rules, checked on the effective values (after defaulting):
 
 - **VM**: `requests.cpu ≤ limits.cpu` and `requests.memory ≤ limits.memory` when the limit is set; `requests.memory ≤ memory`. A limit above size is allowed and has no effect. `memoryAdvanced.reservationLockedToMax: true` and an explicit `requests.memory` other than `memory` are rejected together. `cpuAdvanced.reservationLockedToMax: true` (vmx-23) and any `requests.cpu` are rejected together, including one filled from the class default: vCenter computes the locked CPU reservation from the placed host's core frequency, so a request in MHz can't be checked against it.
 - **Class**: the defaults satisfy the VM rules (`requests.default ≤ limits.default`, `requests.memory.default ≤ memory.default`), and the bounds can be met: `requests.min ≤ limits.max` and `requests.memory.min ≤ memory.max`.
-- **CPU request against the host**: `requests.cpu ≤ cpu × the zone's minimum host CPU MHz`. The VM webhook rejects a VM that breaks it, naming the fields, in the VM's zone. A class can't be checked without a zone, so a class whose `requests.cpu` bound (or default) exceeds `cpu` × that minimum reports `HardwareCompatible=False` for the zone instead of being rejected. The minimum is published per zone in the `ConfigTarget` status (T115a).
+- **CPU request against the host**: `requests.cpu ≤ cpu × the zone's minimum host CPU MHz`. The VM webhook rejects a VM that breaks it, naming the fields, in the VM's zone. A class can't be checked without a zone, so a class whose `requests.cpu` bound (or default) exceeds `cpu` × that minimum reports `HardwareCompatible=False` for the zone instead of being rejected. The minimum is published in the `ConfigTarget` status, computed from the hosts' `summary.hardware.cpuMhz` because the environment browser has no CPU speed; the zone's minimum is the lowest across its clusters (proposed field `minHostCPUMHz`, "Per-field reference"; T115a).
 
 ## `VirtualMachineClass.status`
 
 | Field | Meaning |
 |---|---|
-| `zones[].name` | Covers `spec.zones`; when `spec.zones` is unset, every current zone of the namespace, including zones added later. |
+| `zones[].name` | Covers `spec.zones`; an association zone outside the namespace or the class is listed with reason `ZoneNotInNamespace` or `ZoneNotInClass` (T010; condition type open, "Per-field reference"); when `spec.zones` is unset, every current zone of the namespace, including zones added later. |
 | `zones[].conditions` | Display only: admission and placement never read them and compute zone fit live from the class spec and the environment-browser objects. `HardwareCompatible`, and the informational `DevicePolicyResolved`: `False` when a device `allowed` entry matches nothing in the zone's inventory (likely a typo, or hardware not there yet). It never rejects; a `default` device missing from the zone makes `HardwareCompatible=False`. |
 | `zones[]` resolved limits | **In this release, display only (US7.7, T029, T202).** The final shape is set after the T029 performance test. Admission and placement never read it; they compute zone limits live from the class spec and the environment-browser objects. Per-VM limits and options a VM of the class can obtain in that zone, for every field a VM of the class can set: the class (within its parent in Milestone 2), within what the environment browser reports for the zone. Ranges as `{min, max}`; enums, lists and device lists as the available values, with the entry's display fields. With `unlistedFieldPolicy: Allow`, an unlisted field is limited by the environment browser alone; with `Deny`, it isn't listed. Fields without a finite domain (extraConfig) carry their effective `allowed` and `denied`. Updated when the environment-browser objects change. Never pool totals, never what the class doesn't allow. `pnumaNodeAffinity` options are the class's `allowed` node IDs when set, otherwise the node IDs from `numNumaNodes`; a per-VM limit, not a pool total. [NEEDS CLARIFICATION: size and write rate at scale (T029).] |
 | `observedGeneration`, `conditions[Ready]` | As required for every controller. |
@@ -214,6 +214,8 @@ Relation rules, checked on the effective values (after defaulting):
 
 | Field | Rules |
 |---|---|
+| `spec.class` | Optional reference to a `VirtualMachineClassInstance`, as today; with the immutable VM classes capability, a same-class resize sets it to the class's new active instance (T122). |
+| `conditions[VirtualMachineClassReady]` | As today: `False` with reason `NotFound`, `Forbidden`, `Invalid`, `InternalError` or `GetError` when the reconcile can't read the class; a create with a missing class is admitted and fails here ("Missing class"). |
 | `spec.className` | Required, as today; only privileged accounts can create or leave a VM without one (import, restore, failover; `VMImportNewNet`). Changing it is allowed where resize is allowed today and rewrites the resize fields ("Class change"). |
 | `spec.cpu`, `spec.memory`, `spec.resources.{requests,limits}` | Same units and relation rules as the class ("Size, requests and limits", "CPU frequency"). `spec.resources.size.{cpu,memory}` moves to `spec.cpu` and `spec.memory`, the class paths (T108f). A limit of 0 is accepted, as on the class (T108g; main's VM validation rejects it today); what vpxd does with it is open (T101h). `requests.cpu` and `limits.cpu` become `CPUFrequency` strings with a required `MHz` or `GHz` unit, replacing main's `resource.Quantity` and its CEL rule against the `m` suffix (T103m); a bare integer is rejected. A VM with no class CPU or memory default must set `spec.cpu` and `spec.memory`; omitting them is rejected at create. |
 | `spec.reservedProfileName` | Optional string (`*string` in Go): nil is omitted; a pointer to `""` explicitly selects no profile. Schema: MaxLength 253 and a pattern that accepts a DNS-1123 subdomain or the empty string. The webhook rejects a set value on create and on a changing update with "not supported yet" (removed when implemented) and "requires the VMServiceClasslessVM capability" (permanent). Filled by the mutation webhook from the class's `reservedProfileName.default`, like any other default; explicit `""` = no profile. Must be in `allowed`. Can't change from one set value to another while the VM is powered on; vm-operator may set it from unset (schema upgrade). When set, the VM's CPU count, CPU reservation and limit, memory reservation and limit, and passthrough devices (one item per device, counted by profile name for vGPUs and by vendor and device ID for DirectPath I/O) must equal the profile's; overhead is not compared. vm-operator writes the vCenter profile ID from this field and removes it when the field is empty. |
@@ -294,6 +296,71 @@ Rule: a converted class lets a VM do exactly what it could do before. A value th
 `reservedProfileID` is removed in v1alpha6 and exists only in v1alpha5 and older. Back to v1alpha5, `reservedProfileID` = `reservedProfileName.default`. Up again, if `reservedProfileID` differs from the default stored in the conversion annotation (an older-API writer changed it), the field is reset to `{default: Y, allowed: [Y], required: true}`; otherwise it is restored from the annotation.
 
 Fields with no v1alpha5 home round-trip through the conversion annotation.
+
+## Priority
+
+- **P1:** every class field that bounds a field in the VM spec, and every field in the telco field reference (the v1alpha6 VM telco fields). These block the release.
+- **P3 (nice-to-have):** the rest of the `configSpec` worklist with no VM field, such as `hardware.cpuFeatureMask`, `tools`, `flags` and `swapPlacement`. They are in this release but don't block it; until each is typed, it stays in `configSpec` as a pass-through preset.
+
+## Per-field reference
+
+One row per planned class field. The class path is the same as the VM path unless noted. "Floor" is the lowest hardware version or the firmware the field needs; "Power-off" says whether vSphere needs the VM off to change it (from the `vmxmode` struct tags in `api/v1alpha6/virtualmachine_types.go` where they exist, otherwise from the telco field reference's power-off table: `poweroff` = only while off, `powercycle` = written live and applied at the next power cycle, `live` = applied at once). Sources: the telco field reference ("VirtualMachine v1alpha6 — New Schema Fields Reference") and the VM types in `api/v1alpha6`. Where the reference's spelling differs from the code, the code's JSON name is used and the difference is noted.
+
+| Class path | Class policy shape | VM path | vSphere mapping | Floor | Power-off | Priority | Status |
+|---|---|---|---|---|---|---|---|
+| `cpu` | Number (`ResourceQuantityRange`, whole vCPUs) | `spec.cpu` (was `spec.resources.size.cpu`; T108f) | `NumCPUs` | — | Yes | P1 | This release |
+| `memory` | Number (`ResourceQuantityRange`, bytes) | `spec.memory` (was `spec.resources.size.memory`; T108f) | `MemoryMB` | — | Yes | P1 | This release |
+| `resources.requests.cpu` | Number (`CPUFrequencyRange`) | `spec.resources.requests.cpu` | `CpuAllocation.Reservation` (MHz) | — | Live | P1 | This release |
+| `resources.limits.cpu` | Number (`CPUFrequencyRange`) | `spec.resources.limits.cpu` | `CpuAllocation.Limit` (MHz; `-1` unlimited) | — | Live | P1 | This release |
+| `resources.requests.memory` | Number (`ResourceQuantityRange`) | `spec.resources.requests.memory` | `MemoryAllocation.Reservation` (MB) | — | Live | P1 | This release |
+| `resources.limits.memory` | Number (`ResourceQuantityRange`) | `spec.resources.limits.memory` | `MemoryAllocation.Limit` (MB; `-1` unlimited) | — | Live | P1 | This release |
+| `resources.shares.{cpu,memory}` | `{level: EnumPolicy, value: Number}` | `spec.resources.shares.{cpu,memory}` (`{level, value}`; the reference shows a string) | `CpuAllocation.Shares`, `MemoryAllocation.Shares` | — | Live | P1 | This release (vmop-4479) |
+| `cpuAdvanced.latencySensitivity` | `EnumPolicy` (`Normal`, `High`, `HighWithHyperthreading`) | `spec.cpuAdvanced.latencySensitivity` (the code's enum has no `Low`, unlike the reference) | `LatencySensitivity.Level`, `SimultaneousThreads` (2 for `HighWithHyperthreading`) | — | Yes | P1 | This release |
+| `cpuAdvanced.topology.coresPerSocket` | Number (`IntRange`) | `spec.cpuAdvanced.topology.coresPerSocket` | `NumCoresPerSocket` | — | Yes | P1 | This release |
+| `cpuAdvanced.topology.vnumaNodeCount` | Number (`IntRange`) | `spec.cpuAdvanced.topology.vnumaNodeCount` | `VirtualNuma.CoresPerNumaNode` (= `cpu` / count) | vmx-20 | Yes | P1 | This release |
+| `cpuAdvanced.hotAddEnabled` | `BoolPolicy` | `spec.cpuAdvanced.hotAddEnabled` | `CpuHotAddEnabled` | vmx-20 | Yes | P1 | This release |
+| `cpuAdvanced.iommuEnabled` | `BoolPolicy` | `spec.cpuAdvanced.iommuEnabled` | `Flags.VvtdEnabled` | EFI firmware | Yes | P1 | This release |
+| `cpuAdvanced.reservationLockedToMax` | `BoolPolicy` | `spec.cpuAdvanced.reservationLockedToMax` (the reference says `cpuReservationLockedToMax`) | `CpuReservationLockedToMax` | vmx-23 | Yes | P1 | This release (vmop-4428; blocked on vSphere and govmomi) |
+| `cpuAdvanced.numaFixedAutoAffinityEnabled` | `BoolPolicy` | `spec.cpuAdvanced.numaFixedAutoAffinityEnabled` | `NumaFixedAutoAffinityEnabled` | vmx-23 | Yes | P1 | This release (vmop-4428; blocked on vSphere and govmomi) |
+| `memoryAdvanced.hotAddEnabled` | `BoolPolicy` | `spec.memoryAdvanced.hotAddEnabled` | `MemoryHotAddEnabled` | vmx-20 | Yes | P1 | This release |
+| `memoryAdvanced.reservationLockedToMax` | `BoolPolicy` | `spec.memoryAdvanced.reservationLockedToMax` | `MemoryReservationLockedToMax` | — | Yes | P1 | This release |
+| `advanced.preferHtEnabled` | `BoolPolicy` | `spec.advanced.preferHtEnabled` (the reference says `preferHTEnabled`) | extraConfig `numa.vcpu.preferHT` | — | `powercycle` | P1 | This release |
+| `advanced.hugePages1GEnabled` | `BoolPolicy` | `spec.advanced.hugePages1GEnabled` | extraConfig `sched.mem.lpage.enable1GPage` | — | `poweroff` | P1 | This release |
+| `advanced.timeTrackerLowLatencyEnabled` | `BoolPolicy` | `spec.advanced.timeTrackerLowLatencyEnabled` | extraConfig `timeTracker.lowLatency` | — | `powercycle` | P1 | This release |
+| `advanced.cpuAffinityExclusiveNoStatsEnabled` | `BoolPolicy` | `spec.advanced.cpuAffinityExclusiveNoStatsEnabled` | extraConfig `sched.cpu.affinity.exclusiveNoStats` | — | `powercycle` | P1 | This release |
+| `advanced.vmxSwapEnabled` | `BoolPolicy` | `spec.advanced.vmxSwapEnabled` | extraConfig `sched.swap.vmxSwapEnabled` | — | `powercycle` | P1 | This release |
+| `advanced.pnumaNodeAffinity` | Keyless `Int32ListPolicy` | `spec.advanced.pnumaNodeAffinity` (the reference says `pNUMANodeAffinity`) | extraConfig `numa.nodeAffinity` | — | `powercycle` | P1 | This release |
+| `advanced.extraConfig` | `ListPolicy` keyed by `key`, entry `value` `StringPolicy` | `spec.advanced.extraConfig` | `ExtraConfig` | depends on the key | depends on the key | P1 | This release |
+| `advanced.changeBlockTracking` | `BoolPolicy` | `spec.advanced.changeBlockTracking` | `ChangeTrackingEnabled` | — | Yes | P1 | This release |
+| `bootOptions.*` (`firmware`, `efiSecureBoot`, `bootDelay`, `bootRetry`, `bootRetryDelay`, `networkBootProtocol`) | `EnumPolicy`, `Number` per field ("Boot options and firmware rules", spec.md) | `spec.bootOptions.*` | `Firmware`, `BootOptions` | `efiSecureBoot` needs EFI | Yes | P1 | This release |
+| `hardware.version` | Number (`int32`) | the VM's actual version (`spec.minHardwareVersion`, `status.hardwareVersion`); not the same path | `Version` (`vmx-N`) | — | Upgrade at power-off | P1 | This release |
+| `hardware.instanceStorage` | As today (preset) | — (volumes are created from it) | instance-storage disks | — | Create only | P1 | This release |
+| `reservedProfileName` | `EnumPolicy` of profile names | `spec.reservedProfileName` | extraConfig `resourcepool.vmResourceProfileId` | — | Can't change from one set value to another while on | P1 | This release |
+| `hardware.vGPUs` | `ListPolicy` keyed by `profileName`; entry `enableUVM` `BoolPolicy` | `spec.hardware.vGPUs` (the reference shows one `pciDevices[].vgpu` union) | `VirtualPCIPassthrough` with `VmiopBackingInfo`; `pciPassthru%d.cfg.enable_uvm` | vmx-17 | `poweroff` | P1 | This release |
+| `hardware.dynamicDirectPathIODevices` | `ListPolicy` keyed by `vendorID` + `deviceID` | `spec.hardware.dynamicDirectPathIODevices` | `VirtualPCIPassthrough` with `DynamicBackingInfo` | vmx-17 | Yes | P1 | This release |
+| `network.interfaces.count` | `CountRange` | `spec.network.interfaces` (length) | ethernet cards | — | Yes | P1 | This release |
+| `network.interfaces.default` | List of `VirtualMachineNetworkInterfaceTemplate` (`type`) | `spec.network.interfaces` (when omitted) | ethernet cards | — | Create only | P1 | This release |
+| `network.interfaces` `type` policy | — | `spec.network.interfaces[].type` | ethernet device type | — | Yes | P1 | Not in this version |
+| `network.interfaces` `vnumaNodeID` policy | — | `spec.network.interfaces[].vnumaNodeID` (the reference says `vNUMANodeID`) | `VirtualDevice.NumaNode` | vmx-20 | Yes | P1 | Not in this version |
+| `network.interfaces` `vmxnet3.*` policies (`uptv2Enabled`, `ctxPerDev`, `rssOffloadEnabled`, `udpRssEnabled`, `coalescingScheme`, `coalescingParams`) | — | `spec.network.interfaces[].vmxnet3.*` (the reference says `udpRSSEnabled`) | `VirtualVmxnet3.Uptv2Enabled`, extraConfig `ethernetN.*` | — | `powercycle` or `live` per tag | P1 | Not in this version |
+| `network.interfaces` `vmxnet3.pnicFeatures` policy | — | `spec.network.interfaces[].vmxnet3.pnicFeatures` | extraConfig `ethernetN.pnicFeatures` | — | `powercycle` | P1 | Not in this version |
+| `network.interfaces` `advancedProperties` policy | — | `spec.network.interfaces[].advancedProperties` | extraConfig `ethernetN.<key>` | — | `powercycle` | P1 | Not in this version |
+| SR-IOV policies (`sriov.autoSelectPF`, `sriov.dvx`, `sriov.allowGuestOSMTUChange`) | — | `spec.network.interfaces[].sriov.*` | `VirtualSriovEthernetCard` | — | Yes | P1 | Not in this version |
+| `hardware.cpuFeatureMask` | Top-class-only preset | — | `CpuFeatureMask` | — | Yes | P3 | This release, nice-to-have |
+| `configSpec` worklist fields with no VM field (`tools`, `flags`, `swapPlacement`, ...) | Presets, typed as they are added | — | `ConfigSpec` | per field | per field | P3 | This release, nice-to-have |
+
+Other API surface named by this spec:
+
+| Item | Where | Notes |
+|---|---|---|
+| `spec.class` | VM | `LocalObjectRef` to a `VirtualMachineClassInstance`; with the immutable VM classes capability a same-class resize sets it to the new active instance (T122). Must refer to the same class as `spec.className`. |
+| `VirtualMachineClassReady` | VM condition | `False` when the class can't be read at reconcile, with reason `NotFound` (missing or not yet cached), `Forbidden`, `Invalid`, `InternalError` or `GetError` (`errToConditionReasonAndMessage`, `pkg/providers/vsphere/vmprovider_utils.go`); `True` once read ("Missing class"). |
+| `vmoperator.vmware.com/same-vm-class-resize` | VM annotation | The VM follows every later edit of its class (US3.5). |
+| `vmoperator.vmware.com/last-resized-vm-class`, `vmoperator.vmware.com/last-resized-vm-class-instance` | VM annotations | The class (and instance) last applied; a pending class change is when they differ from `spec.className` (`pkg/util/vmopv1/resize.go`). |
+| `ZoneNotInNamespace`, `ZoneNotInClass` | Class `status.zones[].conditions` reasons | An association zone outside the namespace or the class; the class is not available there (T010, T305). Proposed condition type `ZoneAvailable` (`False` with one of these reasons). [NEEDS CLARIFICATION: the condition type for these reasons (T305).] |
+| Schema-version label | Class label | Records the last CRD version that wrote the class (T304). No key exists in code; the VM's `vmoperator.vmware.com/created-at-schema-version` and `upgraded-to-schema-version` annotations are different and are not reused. Proposed: `vmoperator.vmware.com/schema-version`. [NEEDS CLARIFICATION: the label key (T304).] |
+| `ClassInstance` hash | Class instance | Covers the fields that shape a VM; excludes `zones`, `unlistedFieldPolicy`, `parentClassRefs`, `description` and `externalID` (T122, US3.6). |
+| Minimum host CPU MHz | `ConfigTarget` status | Proposed `minHostCPUMHz` (int64): the lowest `summary.hardware.cpuMhz` across the cluster's hosts, because the environment browser has no CPU speed. A `ConfigTarget` is per cluster, so a zone's minimum is the lowest across its clusters (T115a). |
 
 ## Not in this version
 

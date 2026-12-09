@@ -1,6 +1,6 @@
 module github.com/vmware-tanzu/vm-operator
 
-go 1.27.4
+go 1.27.5
 
 // All replaced modules should be listed below.
 replace (

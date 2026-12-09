@@ -5,7 +5,7 @@
 package v1alpha6
 
 // VirtualMachineClassCPUTopologySpec describes permitted guest CPU topology.
-// +kubebuilder:validation:XValidation:rule="!has(self.vnumaNodeCount) || !has(self.vnumaNodeCount.default) || self.vnumaNodeCount.default == 0 || (has(self.coresPerSocket) && has(self.coresPerSocket.default) && self.coresPerSocket.default > 0)",message="a positive vnumaNodeCount default requires positive coresPerSocket default"
+// +kubebuilder:validation:XValidation:rule="!has(self.vnumaNodeCount) || !has(self.vnumaNodeCount.default) || self.vnumaNodeCount.default <= 0 || (has(self.coresPerSocket) && has(self.coresPerSocket.default) && self.coresPerSocket.default > 0)",message="a positive vnumaNodeCount default requires positive coresPerSocket default"
 type VirtualMachineClassCPUTopologySpec struct {
 	// CoresPerSocket is the number of cores per virtual socket; zero means auto.
 	// +optional
@@ -28,7 +28,7 @@ type VirtualMachineClassCPUAdvancedSpec struct {
 	Topology *VirtualMachineClassCPUTopologySpec `json:"topology,omitempty"`
 	// LatencySensitivity selects Normal, High or HighWithHyperthreading.
 	// +optional
-	// +kubebuilder:validation:XValidation:rule="!has(self.default) || self.default in ['Normal', 'High', 'HighWithHyperthreading']",message="unsupported latency sensitivity default"
+	// +kubebuilder:validation:XValidation:rule="!has(self.default) || self.default in ['Normal', 'High', 'HighWithHyperthreading']",message="latencySensitivity default must be one of Normal, High, or HighWithHyperthreading"
 	// +kubebuilder:validation:XValidation:rule="!has(self.allowed) || size(self.allowed) <= 1 || has(self.default)",message="multiple allowed values require a default"
 	LatencySensitivity *EnumPolicy `json:"latencySensitivity,omitempty"`
 	// HotAddEnabled controls the cpuHotAddEnabled setting.

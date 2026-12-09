@@ -223,21 +223,33 @@ func (p classProjection) projectLatency(spec *VirtualMachineClassSpec) error {
 	if value == nil {
 		return nil
 	}
-	var level string
+	var (
+		level   string
+		threads bool
+	)
 	switch VirtualMachineLatencySensitivityLevel(*value) {
 	case VirtualMachineLatencySensitivityNormal:
 		level = "normal"
 	case VirtualMachineLatencySensitivityHigh:
 		level = "high"
 	case VirtualMachineLatencySensitivityHighWithHyperthreading:
-		level = "high"
-		if err := p.set("simultaneousThreads", int32(2)); err != nil {
-			return err
-		}
+		level, threads = "high", true
 	default:
 		return p.skip("unsupported class latencySensitivity %q", *value)
 	}
-	return p.set("latencySensitivity.level", level)
+	// The level goes first. When it cannot be rendered, for example because the
+	// raw latencySensitivity is not an object, lenient projection leaves the
+	// whole preset out rather than an orphaned simultaneousThreads.
+	if err := p.doc.Set("latencySensitivity.level", level); err != nil {
+		if p.lenient {
+			return nil
+		}
+		return err
+	}
+	if threads {
+		return p.set("simultaneousThreads", int32(2))
+	}
+	return nil
 }
 
 // classConfigSpecCreated is stored in the conversion annotation in place of a
@@ -294,22 +306,26 @@ type computeRestore struct {
 	dropKeys []string
 }
 
+// A key the older writer changed or removed must not come back with the
+// preserved raw ConfigSpec, whether the preserved policy is nil or only governs
+// (has no default of its own) next to a raw key. A preserved policy that has a
+// default renders over the raw key, so the raw key is stale then too.
 func (r *computeRestore) boolPolicy(path string, dst **BoolPolicy, preserved, projected *BoolPolicy) {
-	if preserved == nil && !apiequality.Semantic.DeepEqual(*dst, projected) {
+	if !apiequality.Semantic.DeepEqual(*dst, projected) {
 		r.dropKeys = append(r.dropKeys, path)
 	}
 	restoreBoolPolicy(dst, preserved, projected, r.keepPromoted)
 }
 
 func (r *computeRestore) intRange(path string, dst **IntRange, preserved, projected *IntRange) {
-	if preserved == nil && !apiequality.Semantic.DeepEqual(*dst, projected) {
+	if !apiequality.Semantic.DeepEqual(*dst, projected) {
 		r.dropKeys = append(r.dropKeys, path)
 	}
 	restoreIntRange(dst, preserved, projected, r.keepPromoted)
 }
 
 func (r *computeRestore) enumPolicy(paths []string, dst **EnumPolicy, preserved, projected *EnumPolicy) {
-	if preserved == nil && !apiequality.Semantic.DeepEqual(*dst, projected) {
+	if !apiequality.Semantic.DeepEqual(*dst, projected) {
 		r.dropKeys = append(r.dropKeys, paths...)
 	}
 	restoreEnumPolicy(dst, preserved, projected, r.keepPromoted)
@@ -336,6 +352,8 @@ func restoreClassCompute(dst, preserved, projected *VirtualMachineClassSpec) {
 	}
 
 	initClassCompute(dst)
+	// Promotion produced this cores per socket from the raw numCoresPerSocket.
+	promotedCoresPerSocket := dst.CPUAdvanced.Topology.CoresPerSocket.DeepCopy()
 	p, j := preserved.DeepCopy(), projected.DeepCopy()
 	initClassCompute(p)
 	initClassCompute(j)
@@ -352,6 +370,19 @@ func restoreClassCompute(dst, preserved, projected *VirtualMachineClassSpec) {
 	// promotion already put in dst. The usual rule then applies to it.
 	r.intRange("virtualNuma.coresPerNumaNode",
 		&dst.CPUAdvanced.Topology.VNUMANodeCount, p.CPUAdvanced.Topology.VNUMANodeCount, j.CPUAdvanced.Topology.VNUMANodeCount)
+
+	// A typed node count is derived from the typed cores per socket, and the
+	// class is not valid without it. When the node count stays typed because
+	// the writer changed it, or the CPU count it follows, cores per socket stays
+	// typed too, even though the writer left numCoresPerSocket itself alone and
+	// the preserved nil policy would otherwise move it back to the raw
+	// ConfigSpec.
+	topology := dst.CPUAdvanced.Topology
+	if nodes := ClassIntDefault(topology.VNUMANodeCount); nodes != nil && *nodes > 0 &&
+		ClassIntDefault(topology.CoresPerSocket) == nil && promotedCoresPerSocket != nil {
+		topology.CoresPerSocket = promotedCoresPerSocket
+		r.dropKeys = append(r.dropKeys, "numCoresPerSocket")
+	}
 	trimClassCompute(dst)
 
 	// An empty container survives only when nothing inside it changed. When the
@@ -413,7 +444,13 @@ func dropClassConfigSpecKeys(raw json.RawMessage, keys []string) json.RawMessage
 // projected default alone. When the writer changed the default, the preserved
 // governance (allowOverride) stays and only the default is taken.
 func restoreBoolPolicy(dst **BoolPolicy, preserved, projected *BoolPolicy, keepPromoted bool) {
-	if apiequality.Semantic.DeepEqual(*dst, projected) {
+	// A preserved policy that only governs (no default) sits next to a raw key
+	// promotion turned into the default in dst. When the preserved raw
+	// ConfigSpec is not restored, that default must be merged into the preserved
+	// policy, not replaced by it, or the setting is lost from both places.
+	takesPromoted := keepPromoted && preserved != nil && preserved.Default == nil &&
+		*dst != nil && (*dst).Default != nil
+	if apiequality.Semantic.DeepEqual(*dst, projected) && !takesPromoted {
 		if !keepPromoted || preserved != nil {
 			*dst = preserved.DeepCopy()
 		}
@@ -431,7 +468,13 @@ func restoreBoolPolicy(dst **BoolPolicy, preserved, projected *BoolPolicy, keepP
 // outside the preserved bounds replaces the policy with the older writer's
 // value, as an edited resource does.
 func restoreIntRange(dst **IntRange, preserved, projected *IntRange, keepPromoted bool) {
-	if apiequality.Semantic.DeepEqual(*dst, projected) {
+	// A preserved policy that only governs (no default) sits next to a raw key
+	// promotion turned into the default in dst. When the preserved raw
+	// ConfigSpec is not restored, that default must be merged into the preserved
+	// policy, not replaced by it, or the setting is lost from both places.
+	takesPromoted := keepPromoted && preserved != nil && preserved.Default == nil &&
+		*dst != nil && (*dst).Default != nil
+	if apiequality.Semantic.DeepEqual(*dst, projected) && !takesPromoted {
 		if !keepPromoted || preserved != nil {
 			*dst = preserved.DeepCopy()
 		}
@@ -450,7 +493,13 @@ func restoreIntRange(dst **IntRange, preserved, projected *IntRange, keepPromote
 // restoreEnumPolicy is restoreBoolPolicy for enums. A new default outside the
 // preserved allowed values replaces the policy with the older writer's value.
 func restoreEnumPolicy(dst **EnumPolicy, preserved, projected *EnumPolicy, keepPromoted bool) {
-	if apiequality.Semantic.DeepEqual(*dst, projected) {
+	// A preserved policy that only governs (no default) sits next to a raw key
+	// promotion turned into the default in dst. When the preserved raw
+	// ConfigSpec is not restored, that default must be merged into the preserved
+	// policy, not replaced by it, or the setting is lost from both places.
+	takesPromoted := keepPromoted && preserved != nil && preserved.Default == nil &&
+		*dst != nil && (*dst).Default != nil
+	if apiequality.Semantic.DeepEqual(*dst, projected) && !takesPromoted {
 		if !keepPromoted || preserved != nil {
 			*dst = preserved.DeepCopy()
 		}

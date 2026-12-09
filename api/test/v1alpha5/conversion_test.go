@@ -6,6 +6,7 @@ package v1alpha5_test
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/vmware-tanzu/vm-operator/api/utilconversion"
 	vmopv1a1 "github.com/vmware-tanzu/vm-operator/api/v1alpha1"
@@ -703,6 +704,366 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				}
 			}
 
+			// The older-writer matrix. A class that holds its compute presets in
+			// the raw ConfigSpec (or typed governance next to raw keys) is read
+			// through this version, edited the ways an older client can, and
+			// written back. Whatever the edit, the result must be a class the
+			// provider can render, the writer's edit is what an older client
+			// reads afterwards, and no setting is both a typed policy and a raw
+			// key.
+			type computeKey struct {
+				path []string
+				flip func(old any) any
+				// typed reports whether the class holds the setting as a typed
+				// policy.
+				typed func(spec vmopv1.VirtualMachineClassSpec) bool
+			}
+			flipBool := func(old any) any { return !old.(bool) }
+			halve := func(old any) any {
+				if v := old.(float64); v > 1 {
+					return v / 2
+				}
+				return old.(float64) + 1
+			}
+			cpuTyped := func(f func(c *vmopv1.VirtualMachineClassCPUAdvancedSpec) bool) func(vmopv1.VirtualMachineClassSpec) bool {
+				return func(s vmopv1.VirtualMachineClassSpec) bool { return s.CPUAdvanced != nil && f(s.CPUAdvanced) }
+			}
+			topologyTyped := func(f func(t *vmopv1.VirtualMachineClassCPUTopologySpec) bool) func(vmopv1.VirtualMachineClassSpec) bool {
+				return cpuTyped(func(c *vmopv1.VirtualMachineClassCPUAdvancedSpec) bool { return c.Topology != nil && f(c.Topology) })
+			}
+			computeKeys := []computeKey{
+				{[]string{"cpuHotAddEnabled"}, flipBool, cpuTyped(func(c *vmopv1.VirtualMachineClassCPUAdvancedSpec) bool {
+					return vmopv1.ClassBoolDefault(c.HotAddEnabled) != nil
+				})},
+				{[]string{"cpuHotRemoveEnabled"}, flipBool, cpuTyped(func(c *vmopv1.VirtualMachineClassCPUAdvancedSpec) bool {
+					return vmopv1.ClassBoolDefault(c.HotRemoveEnabled) != nil
+				})},
+				{[]string{"flags", "vvtdEnabled"}, flipBool, cpuTyped(func(c *vmopv1.VirtualMachineClassCPUAdvancedSpec) bool {
+					return vmopv1.ClassBoolDefault(c.IOMMUEnabled) != nil
+				})},
+				{[]string{"nestedHVEnabled"}, flipBool, cpuTyped(func(c *vmopv1.VirtualMachineClassCPUAdvancedSpec) bool {
+					return vmopv1.ClassBoolDefault(c.NestedHardwareVirtualizationEnabled) != nil
+				})},
+				{[]string{"vPMCEnabled"}, flipBool, cpuTyped(func(c *vmopv1.VirtualMachineClassCPUAdvancedSpec) bool {
+					return vmopv1.ClassBoolDefault(c.PerformanceCountersEnabled) != nil
+				})},
+				{[]string{"memoryHotAddEnabled"}, flipBool, func(s vmopv1.VirtualMachineClassSpec) bool {
+					return s.MemoryAdvanced != nil && vmopv1.ClassBoolDefault(s.MemoryAdvanced.HotAddEnabled) != nil
+				}},
+				{[]string{"numCoresPerSocket"}, halve, topologyTyped(func(t *vmopv1.VirtualMachineClassCPUTopologySpec) bool {
+					return vmopv1.ClassIntDefault(t.CoresPerSocket) != nil
+				})},
+				{[]string{"virtualNuma", "coresPerNumaNode"}, halve, topologyTyped(func(t *vmopv1.VirtualMachineClassCPUTopologySpec) bool {
+					return vmopv1.ClassIntDefault(t.VNUMANodeCount) != nil
+				})},
+				{[]string{"latencySensitivity", "level"}, func(old any) any {
+					if old == "high" {
+						return "normal"
+					}
+					return "high"
+				}, cpuTyped(func(c *vmopv1.VirtualMachineClassCPUAdvancedSpec) bool {
+					return vmopv1.ClassEnumDefault(c.LatencySensitivity) != nil
+				})},
+			}
+			getPath := func(m map[string]any, path []string) (any, bool) {
+				for i, p := range path {
+					v, ok := m[p]
+					if !ok {
+						return nil, false
+					}
+					if i == len(path)-1 {
+						return v, true
+					}
+					if m, ok = v.(map[string]any); !ok {
+						return nil, false
+					}
+				}
+				return nil, false
+			}
+			setPath := func(m map[string]any, path []string, value any) {
+				for _, p := range path[:len(path)-1] {
+					child, ok := m[p].(map[string]any)
+					if !ok {
+						child = map[string]any{}
+						m[p] = child
+					}
+					m = child
+				}
+				m[path[len(path)-1]] = value
+			}
+			deletePath := func(m map[string]any, path []string) {
+				if len(path) == 1 {
+					delete(m, path[0])
+					return
+				}
+				if child, ok := m[path[0]].(map[string]any); ok {
+					delete(child, path[1])
+					if len(child) == 0 {
+						delete(m, path[0])
+					}
+				}
+			}
+			// olderView is the ConfigSpec and CPU count an older client reads
+			// from a v1alpha6 class.
+			olderView := func(hub *vmopv1.VirtualMachineClass) (map[string]any, float64) {
+				GinkgoHelper()
+				view := version.newSpoke()
+				Expect(view.ConvertFrom(hub)).To(Succeed())
+				body, err := json.Marshal(view)
+				Expect(err).NotTo(HaveOccurred())
+				var obj map[string]any
+				Expect(json.Unmarshal(body, &obj)).To(Succeed())
+				spec := obj["spec"].(map[string]any)
+				cs, _ := spec["configSpec"].(map[string]any)
+				if cs == nil {
+					cs = map[string]any{}
+				}
+				cpus, _ := spec["hardware"].(map[string]any)["cpus"].(float64)
+				return cs, cpus
+			}
+			expectComputeInvariants := func(out *vmopv1.VirtualMachineClass, edited ctrlconversion.Convertible) {
+				GinkgoHelper()
+
+				// The provider and the class hash can render the class.
+				_, err := vmopv1.ProjectClassConfigSpec(&out.Spec)
+				Expect(err).NotTo(HaveOccurred(), "the converted class cannot be projected")
+				if cpu := out.Spec.CPUAdvanced; cpu != nil && cpu.Topology != nil {
+					if nodes := vmopv1.ClassIntDefault(cpu.Topology.VNUMANodeCount); nodes != nil && *nodes > 0 {
+						cores := vmopv1.ClassIntDefault(cpu.Topology.CoresPerSocket)
+						Expect(cores).NotTo(BeNil(), "a positive vnumaNodeCount default needs a coresPerSocket default")
+						Expect(*cores).To(BeNumerically(">", 0))
+					}
+				}
+
+				// What the writer sent is what an older client reads next.
+				body, err := json.Marshal(edited)
+				Expect(err).NotTo(HaveOccurred())
+				var obj map[string]any
+				Expect(json.Unmarshal(body, &obj)).To(Succeed())
+				want, _ := obj["spec"].(map[string]any)["configSpec"].(map[string]any)
+				if want == nil {
+					want = map[string]any{}
+				}
+				wantCPUs, _ := obj["spec"].(map[string]any)["hardware"].(map[string]any)["cpus"].(float64)
+				got, gotCPUs := olderView(out)
+				Expect(gotCPUs).To(Equal(wantCPUs))
+				var raw map[string]any
+				if len(out.Spec.ConfigSpec) > 0 {
+					Expect(json.Unmarshal(out.Spec.ConfigSpec, &raw)).To(Succeed())
+				}
+				for _, key := range computeKeys {
+					name := strings.Join(key.path, ".")
+					wantValue, wantOK := getPath(want, key.path)
+					gotValue, gotOK := getPath(got, key.path)
+					Expect(gotOK).To(Equal(wantOK), name+" presence in the older view")
+					if wantOK {
+						Expect(gotValue).To(Equal(wantValue), name+" in the older view")
+					}
+					// A setting is typed or raw, never both.
+					if _, inRaw := getPath(raw, key.path); inRaw {
+						Expect(key.typed(out.Spec)).To(BeFalse(), name+" is both a typed policy and a raw ConfigSpec key")
+					}
+				}
+			}
+			computeBase := func(cs string) *vmopv1.VirtualMachineClass {
+				hub := classWithPolicies()
+				hub.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("8"))
+				hub.Spec.CPUAdvanced = nil
+				hub.Spec.ConfigSpec = []byte(cs)
+				return hub
+			}
+			governanceOnly := func() *vmopv1.VirtualMachineClass {
+				allow := true
+				hub := computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"annotation":"a","cpuHotAddEnabled":true,"nestedHVEnabled":false}`)
+				hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+					HotAddEnabled:                       &vmopv1.BoolPolicy{AllowOverride: &allow},
+					NestedHardwareVirtualizationEnabled: &vmopv1.BoolPolicy{},
+				}
+				return hub
+			}
+			for _, base := range []struct {
+				name string
+				hub  func() *vmopv1.VirtualMachineClass
+			}{
+				{"booleans", func() *vmopv1.VirtualMachineClass {
+					return computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"annotation":"a","cpuHotAddEnabled":true,"cpuHotRemoveEnabled":false,"flags":{"vvtdEnabled":false},"nestedHVEnabled":true,"vPMCEnabled":false,"memoryHotAddEnabled":true}`)
+				}},
+				{"topology", func() *vmopv1.VirtualMachineClass {
+					return computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"annotation":"a","numCoresPerSocket":2,"virtualNuma":{"coresPerNumaNode":4}}`)
+				}},
+				{"cores per socket only", func() *vmopv1.VirtualMachineClass {
+					return computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"annotation":"a","numCoresPerSocket":4}`)
+				}},
+				{"latency with hyperthreading", func() *vmopv1.VirtualMachineClass {
+					return computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"annotation":"a","latencySensitivity":{"level":"high"},"simultaneousThreads":2}`)
+				}},
+				{"latency normal", func() *vmopv1.VirtualMachineClass {
+					return computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"annotation":"a","latencySensitivity":{"level":"normal"}}`)
+				}},
+				{"everything", func() *vmopv1.VirtualMachineClass {
+					return computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"annotation":"a","cpuHotAddEnabled":true,"cpuHotRemoveEnabled":false,"flags":{"vvtdEnabled":false},"nestedHVEnabled":true,"vPMCEnabled":false,"memoryHotAddEnabled":true,"numCoresPerSocket":2,"virtualNuma":{"coresPerNumaNode":4},"latencySensitivity":{"level":"high"},"simultaneousThreads":2}`)
+				}},
+				{"governance next to raw keys", governanceOnly},
+			} {
+				// Each edit is applied to the older client's view of the class.
+				type computeEdit struct {
+					name string
+					do   func(spec map[string]any)
+				}
+				edits := []computeEdit{
+					{"no edit", nil},
+					{"an unrelated key", func(spec map[string]any) {
+						editConfigSpec(spec, func(cs map[string]any) { cs["annotation"] = "edited" })
+					}},
+					{"the CPU count", func(spec map[string]any) {
+						spec["hardware"].(map[string]any)["cpus"] = 16
+						editConfigSpec(spec, func(cs map[string]any) { cs["numCPUs"] = 16 })
+					}},
+					{"the CPU count and nothing in the ConfigSpec", func(spec map[string]any) {
+						spec["hardware"].(map[string]any)["cpus"] = 16
+					}},
+					{"the CPU count to one that no longer divides", func(spec map[string]any) {
+						spec["hardware"].(map[string]any)["cpus"] = 6
+						editConfigSpec(spec, func(cs map[string]any) { cs["numCPUs"] = 6 })
+					}},
+					{"every compute key", func(spec map[string]any) {
+						editConfigSpec(spec, func(cs map[string]any) {
+							for _, key := range computeKeys {
+								if old, ok := getPath(cs, key.path); ok {
+									setPath(cs, key.path, key.flip(old))
+								}
+							}
+						})
+					}},
+					{"every compute key and an unrelated key", func(spec map[string]any) {
+						editConfigSpec(spec, func(cs map[string]any) {
+							cs["annotation"] = "edited"
+							for _, key := range computeKeys {
+								if old, ok := getPath(cs, key.path); ok {
+									setPath(cs, key.path, key.flip(old))
+								}
+							}
+						})
+					}},
+					{"every compute key removed", func(spec map[string]any) {
+						editConfigSpec(spec, func(cs map[string]any) {
+							for _, key := range computeKeys {
+								deletePath(cs, key.path)
+							}
+						})
+					}},
+				}
+				for _, key := range computeKeys {
+					edits = append(edits,
+						computeEdit{"changing " + strings.Join(key.path, "."), func(spec map[string]any) {
+							editConfigSpec(spec, func(cs map[string]any) {
+								if old, ok := getPath(cs, key.path); ok {
+									setPath(cs, key.path, key.flip(old))
+								}
+							})
+						}},
+						computeEdit{"changing " + strings.Join(key.path, ".") + " and the CPU count", func(spec map[string]any) {
+							spec["hardware"].(map[string]any)["cpus"] = 16
+							editConfigSpec(spec, func(cs map[string]any) {
+								cs["numCPUs"] = 16
+								if old, ok := getPath(cs, key.path); ok {
+									setPath(cs, key.path, key.flip(old))
+								}
+							})
+						}},
+						computeEdit{"removing " + strings.Join(key.path, "."), func(spec map[string]any) {
+							editConfigSpec(spec, func(cs map[string]any) { deletePath(cs, key.path) })
+						}},
+					)
+				}
+				for _, edit := range edits {
+					It("keeps the writer's edit and one copy of each setting: "+base.name+", "+edit.name, func() {
+						hub := base.hub()
+						spoke := version.newSpoke()
+						Expect(spoke.ConvertFrom(hub)).To(Succeed())
+						edited := spoke
+						if edit.do != nil {
+							edited = editSpoke(spoke, edit.do)
+						}
+						var out vmopv1.VirtualMachineClass
+						Expect(edited.ConvertTo(&out)).To(Succeed())
+						expectComputeInvariants(&out, edited)
+						if edit.do == nil {
+							// The annotation round trip sorts the raw keys, which is a
+							// known limitation, so compare the ConfigSpec as JSON.
+							gotSpec, wantSpec := out.Spec.DeepCopy(), hub.Spec.DeepCopy()
+							Expect(string(gotSpec.ConfigSpec)).To(MatchJSON(string(wantSpec.ConfigSpec)))
+							gotSpec.ConfigSpec, wantSpec.ConfigSpec = nil, nil
+							Expect(apiequality.Semantic.DeepEqual(gotSpec, wantSpec)).To(BeTrue(), "a no-op write must restore the class as stored")
+						}
+					})
+				}
+			}
+
+			// A raw-only class with both cores per socket and cores per NUMA
+			// node must stay projectable after an older client changes either
+			// the node size or the CPU count: a typed node count needs a typed
+			// cores per socket.
+			It("keeps cores per socket typed when an older client changes cores per NUMA node", func() {
+				hub := computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"numCoresPerSocket":2,"virtualNuma":{"coresPerNumaNode":4}}`)
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				edited := editSpoke(spoke, func(spec map[string]any) {
+					editConfigSpec(spec, func(cs map[string]any) { cs["virtualNuma"] = map[string]any{"coresPerNumaNode": 2} })
+				})
+				var out vmopv1.VirtualMachineClass
+				Expect(edited.ConvertTo(&out)).To(Succeed())
+				Expect(vmopv1.ClassIntDefault(out.Spec.CPUAdvanced.Topology.CoresPerSocket)).To(HaveValue(BeEquivalentTo(2)))
+				Expect(vmopv1.ClassIntDefault(out.Spec.CPUAdvanced.Topology.VNUMANodeCount)).To(HaveValue(BeEquivalentTo(4)))
+				Expect(string(out.Spec.ConfigSpec)).NotTo(ContainSubstring("numCoresPerSocket"))
+				_, err := vmopv1.ProjectClassConfigSpec(&out.Spec)
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("keeps cores per socket typed when an older client changes the CPU count of a NUMA class", func() {
+				hub := computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"numCoresPerSocket":2,"virtualNuma":{"coresPerNumaNode":4}}`)
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				edited := editSpoke(spoke, func(spec map[string]any) {
+					spec["hardware"].(map[string]any)["cpus"] = 16
+					editConfigSpec(spec, func(cs map[string]any) { cs["numCPUs"] = 16 })
+				})
+				var out vmopv1.VirtualMachineClass
+				Expect(edited.ConvertTo(&out)).To(Succeed())
+				Expect(vmopv1.ClassIntDefault(out.Spec.CPUAdvanced.Topology.CoresPerSocket)).To(HaveValue(BeEquivalentTo(2)))
+				Expect(vmopv1.ClassIntDefault(out.Spec.CPUAdvanced.Topology.VNUMANodeCount)).To(HaveValue(BeEquivalentTo(4)))
+				_, err := vmopv1.ProjectClassConfigSpec(&out.Spec)
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			// A typed policy that has no default of its own (governance only)
+			// can sit next to a raw key for the same setting.
+			It("drops the stale raw key when an older client edits it next to a governance-only policy", func() {
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(governanceOnly())).To(Succeed())
+				edited := editSpoke(spoke, func(spec map[string]any) {
+					editConfigSpec(spec, func(cs map[string]any) { cs["cpuHotAddEnabled"] = false })
+				})
+				var out vmopv1.VirtualMachineClass
+				Expect(edited.ConvertTo(&out)).To(Succeed())
+				Expect(vmopv1.ClassBoolDefault(out.Spec.CPUAdvanced.HotAddEnabled)).To(HaveValue(BeFalse()))
+				Expect(out.Spec.CPUAdvanced.HotAddEnabled.AllowOverride).To(HaveValue(BeTrue()), "the preserved governance stays")
+				Expect(string(out.Spec.ConfigSpec)).NotTo(ContainSubstring("cpuHotAddEnabled"))
+			})
+
+			It("keeps a raw preset next to a governance-only policy when an older client edits an unrelated key", func() {
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(governanceOnly())).To(Succeed())
+				edited := editSpoke(spoke, func(spec map[string]any) {
+					editConfigSpec(spec, func(cs map[string]any) { cs["annotation"] = "edited" })
+				})
+				var out vmopv1.VirtualMachineClass
+				Expect(edited.ConvertTo(&out)).To(Succeed())
+				Expect(vmopv1.ClassBoolDefault(out.Spec.CPUAdvanced.HotAddEnabled)).To(HaveValue(BeTrue()))
+				Expect(out.Spec.CPUAdvanced.HotAddEnabled.AllowOverride).To(HaveValue(BeTrue()))
+				Expect(string(out.Spec.ConfigSpec)).To(ContainSubstring(`"annotation":"edited"`))
+			})
+
 			It("keeps raw-only presets when an older client changes the CPU count", func() {
 				hub := rawOnlyClass()
 				spoke := version.newSpoke()
@@ -945,7 +1306,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(apiequality.Semantic.DeepEqual(restored.Spec, hub.Spec)).To(BeTrue())
 			})
 
-			It("round trips a promoted memory allocation as a stable class", func() {
+			It("round trips a raw-only memory allocation as a stable class", func() {
 				spoke := version.newSpoke()
 				Expect(json.Unmarshal([]byte(`{"spec":{"configSpec":{"memoryAllocation":{"reservation":1024,"limit":2048}}}}`), spoke)).To(Succeed())
 				var hub vmopv1.VirtualMachineClass
@@ -1716,6 +2077,60 @@ var _ = Describe("Typed compute projection precedence", Label("api"), func() {
 		raw, err := vmopv1.ProjectClassConfigSpec(&spec)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(raw).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec","latencySensitivity":{"level":"high"},"simultaneousThreads":2}`))
+	})
+})
+
+var _ = Describe("Raw ConfigSpec document edits", Label("api"), func() {
+	It("leaves the document byte-for-byte unchanged when deleting a missing key", func() {
+		for _, in := range []string{
+			`{"z":1,"flags":{},"a":null,"cpuAdvanced":{"_typeName":"X"}}`,
+			`{"flags":null,"b":2,"a":1}`,
+			`{"flags":{"other":true},"b":2}`,
+		} {
+			doc, err := vmopv1.ParseClassConfigSpec(json.RawMessage(in))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(doc.Delete("flags.vvtdEnabled")).To(Succeed())
+			Expect(doc.Delete("absent.nested.key")).To(Succeed())
+			out, err := doc.Marshal()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(out)).To(Equal(in))
+		}
+	})
+
+	It("treats a null ConfigSpec as an empty one", func() {
+		// An older API cannot tell null from empty, so a typed preset is
+		// rendered into a new object rather than rejected.
+		hot := true
+		spec := vmopv1.VirtualMachineClassSpec{
+			ConfigSpec:     json.RawMessage(`null`),
+			MemoryAdvanced: &vmopv1.VirtualMachineClassMemoryAdvancedSpec{HotAddEnabled: &vmopv1.BoolPolicy{Default: &hot}},
+		}
+		raw, err := vmopv1.ProjectClassConfigSpec(&spec)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(raw).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec","memoryHotAddEnabled":true}`))
+	})
+
+	It("does not leave simultaneousThreads behind when the lenient projection cannot set the latency level", func() {
+		level := "HighWithHyperthreading"
+		spec := vmopv1.VirtualMachineClassSpec{
+			ConfigSpec:  json.RawMessage(`{"latencySensitivity":5}`),
+			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{LatencySensitivity: &vmopv1.EnumPolicy{Default: &level}},
+		}
+		raw := vmopv1.ProjectClassConfigSpecForOlderAPI(&spec)
+		Expect(raw).To(MatchJSON(`{"latencySensitivity":5}`))
+	})
+
+	It("returns a copy of the ConfigSpec when the lenient projection falls back", func() {
+		hot := true
+		src := json.RawMessage(`[1]`)
+		spec := vmopv1.VirtualMachineClassSpec{
+			ConfigSpec:     src,
+			MemoryAdvanced: &vmopv1.VirtualMachineClassMemoryAdvancedSpec{HotAddEnabled: &vmopv1.BoolPolicy{Default: &hot}},
+		}
+		raw := vmopv1.ProjectClassConfigSpecForOlderAPI(&spec)
+		Expect(raw).To(Equal(src))
+		raw[1] = '2'
+		Expect(string(src)).To(Equal(`[1]`))
 	})
 })
 

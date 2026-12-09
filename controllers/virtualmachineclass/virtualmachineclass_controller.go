@@ -156,7 +156,7 @@ func vmClassHash(ctx *pkgctx.VirtualMachineClassContext, class *vmopv1.VirtualMa
 	// exactly as before, so it keeps its hash and gets no new instance.
 	raw, err := vmopv1.ProjectClassConfigSpec(&class.Spec)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("failed to project class %s presets: %w", class.Name, err)
 	}
 	if len(raw) == 0 {
 		// wcpsvc is expected to always set configSpec when creating a VM class.

@@ -201,10 +201,10 @@ var computeLegacyCase = legacyCase{
 		Expect(rec.Compute.MemoryHotAdd).To(BeFalse())
 	},
 	VerifyConverted: func(class *vmopv1.VirtualMachineClass, _ legacyRecord) {
-		expectComputePresetOneCopy(class)
+		expectComputePresetOneCopy(Default, class)
 	},
-	VerifyEdited: func(_ Gomega, class *vmopv1.VirtualMachineClass, _ legacyRecord, _ wcp.VMClassSpec) {
-		expectComputePresetOneCopy(class)
+	VerifyEdited: func(g Gomega, class *vmopv1.VirtualMachineClass, _ legacyRecord, _ wcp.VMClassSpec) {
+		expectComputePresetOneCopy(g, class)
 	},
 }
 
@@ -214,12 +214,10 @@ var computeLegacyCase = legacyCase{
 // as stored when it does not, so either form is right. What must hold is that
 // each setting is in exactly one of them, with its original value: never
 // both, never neither.
-func expectComputePresetOneCopy(class *vmopv1.VirtualMachineClass) {
-	ginkgo.GinkgoHelper()
-
+func expectComputePresetOneCopy(g Gomega, class *vmopv1.VirtualMachineClass) {
 	var raw map[string]any
 	if len(class.Spec.ConfigSpec) > 0 {
-		Expect(json.Unmarshal(class.Spec.ConfigSpec, &raw)).To(Succeed())
+		g.Expect(json.Unmarshal(class.Spec.ConfigSpec, &raw)).To(Succeed())
 	}
 	cpu, memory := class.Spec.CPUAdvanced, class.Spec.MemoryAdvanced
 
@@ -249,23 +247,23 @@ func expectComputePresetOneCopy(class *vmopv1.VirtualMachineClass) {
 		{"numCoresPerSocket", coresPerSocket != nil, float64(2)},
 	} {
 		_, inRaw := raw[setting.key]
-		Expect(setting.typed || inRaw).To(BeTrue(), "%s is in neither the typed policies nor the configSpec", setting.key)
-		Expect(setting.typed && inRaw).To(BeFalse(), "%s is both a typed policy and a configSpec key", setting.key)
+		g.Expect(setting.typed || inRaw).To(BeTrue(), "%s is in neither the typed policies nor the configSpec", setting.key)
+		g.Expect(setting.typed && inRaw).To(BeFalse(), "%s is both a typed policy and a configSpec key", setting.key)
 		if inRaw {
-			Expect(raw[setting.key]).To(Equal(setting.want), setting.key)
+			g.Expect(raw[setting.key]).To(Equal(setting.want), setting.key)
 		}
 	}
 	if hotAdd != nil {
-		Expect(*hotAdd).To(BeFalse())
+		g.Expect(*hotAdd).To(BeFalse())
 	}
 	if hotRemove != nil {
-		Expect(*hotRemove).To(BeFalse())
+		g.Expect(*hotRemove).To(BeFalse())
 	}
 	if memoryHotAdd != nil {
-		Expect(*memoryHotAdd).To(BeFalse())
+		g.Expect(*memoryHotAdd).To(BeFalse())
 	}
 	if coresPerSocket != nil {
-		Expect(*coresPerSocket).To(BeEquivalentTo(2))
+		g.Expect(*coresPerSocket).To(BeEquivalentTo(2))
 	}
 }
 

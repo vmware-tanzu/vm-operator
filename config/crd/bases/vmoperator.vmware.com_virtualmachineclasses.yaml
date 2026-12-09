@@ -1329,7 +1329,8 @@ spec:
                         type: boolean
                     type: object
                     x-kubernetes-validations:
-                    - message: unsupported latency sensitivity default
+                    - message: latencySensitivity default must be one of Normal, High,
+                        or HighWithHyperthreading
                       rule: '!has(self.default) || self.default in [''Normal'', ''High'',
                         ''HighWithHyperthreading'']'
                     - message: multiple allowed values require a default
@@ -1444,7 +1445,7 @@ spec:
                     - message: a positive vnumaNodeCount default requires positive
                         coresPerSocket default
                       rule: '!has(self.vnumaNodeCount) || !has(self.vnumaNodeCount.default)
-                        || self.vnumaNodeCount.default == 0 || (has(self.coresPerSocket)
+                        || self.vnumaNodeCount.default <= 0 || (has(self.coresPerSocket)
                         && has(self.coresPerSocket.default) && self.coresPerSocket.default
                         > 0)'
                 type: object
@@ -2098,7 +2099,15 @@ spec:
                 || self.cpuAdvanced.topology.vnumaNodeCount.default <= 0 || (has(self.cpu)
                 && has(self.cpu.default) && quantity(string(self.cpu.default)).isInteger()
                 && quantity(string(self.cpu.default)).asInteger() > 0 && quantity(string(self.cpu.default)).asInteger()
-                % self.cpuAdvanced.topology.vnumaNodeCount.default == 0 && has(self.cpuAdvanced.topology.coresPerSocket)
+                % self.cpuAdvanced.topology.vnumaNodeCount.default == 0)'
+            - message: a positive vnumaNodeCount default requires a positive coresPerSocket
+                default compatible with the cores per NUMA node
+              rule: '!has(self.cpuAdvanced) || !has(self.cpuAdvanced.topology) ||
+                !has(self.cpuAdvanced.topology.vnumaNodeCount) || !has(self.cpuAdvanced.topology.vnumaNodeCount.default)
+                || self.cpuAdvanced.topology.vnumaNodeCount.default <= 0 || !(has(self.cpu)
+                && has(self.cpu.default) && quantity(string(self.cpu.default)).isInteger()
+                && quantity(string(self.cpu.default)).asInteger() > 0 && quantity(string(self.cpu.default)).asInteger()
+                % self.cpuAdvanced.topology.vnumaNodeCount.default == 0) || (has(self.cpuAdvanced.topology.coresPerSocket)
                 && has(self.cpuAdvanced.topology.coresPerSocket.default) && self.cpuAdvanced.topology.coresPerSocket.default
                 > 0 && ((quantity(string(self.cpu.default)).asInteger() / self.cpuAdvanced.topology.vnumaNodeCount.default)
                 % self.cpuAdvanced.topology.coresPerSocket.default == 0 || self.cpuAdvanced.topology.coresPerSocket.default

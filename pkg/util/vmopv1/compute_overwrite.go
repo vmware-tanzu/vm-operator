@@ -527,7 +527,7 @@ func cpuHotRemoveFlagField() computeFieldDef {
 			if vm.Spec.CPUAdvanced == nil || vm.Spec.CPUAdvanced.HotRemoveEnabled == nil {
 				return false
 			}
-			desired := vm.Spec.CPUAdvanced != nil && ptr.DerefWithDefault(vm.Spec.CPUAdvanced.HotRemoveEnabled, false)
+			desired := *vm.Spec.CPUAdvanced.HotRemoveEnabled
 			return desired != ptr.DerefWithDefault(ci.CpuHotRemoveEnabled, false) || (cs.CpuHotRemoveEnabled != nil && desired != *cs.CpuHotRemoveEnabled)
 		},
 		apply: func(vm vmopv1.VirtualMachine, _ vimtypes.VirtualMachineConfigInfo, cs *vimtypes.VirtualMachineConfigSpec) {

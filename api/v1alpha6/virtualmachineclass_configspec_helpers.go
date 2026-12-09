@@ -67,7 +67,7 @@ func (d *ClassConfigSpecDocument) Set(path string, value any) error {
 	if err != nil {
 		return fmt.Errorf("encode class ConfigSpec %s: %w", path, err)
 	}
-	if err := d.edit(strings.Split(path, "."), raw, false); err != nil {
+	if _, err := d.edit(strings.Split(path, "."), raw, false); err != nil {
 		return err
 	}
 	if _, ok := d.root["_typeName"]; !ok {
@@ -77,50 +77,65 @@ func (d *ClassConfigSpecDocument) Set(path string, value any) error {
 	return nil
 }
 
-// Delete removes one field and any parent object left wholly empty.
+// Delete removes one field and any parent object left wholly empty. Deleting a
+// field that is not there changes nothing, so the document keeps its original
+// bytes: an untouched document is never rewritten, reordered or pruned.
 func (d *ClassConfigSpecDocument) Delete(path string) error {
-	if err := d.edit(strings.Split(path, "."), nil, true); err != nil {
+	changed, err := d.edit(strings.Split(path, "."), nil, true)
+	if err != nil {
 		return err
 	}
-	d.dirty = true
+	if changed {
+		d.dirty = true
+	}
 	return nil
 }
 
-func (d *ClassConfigSpecDocument) edit(path []string, value json.RawMessage, remove bool) error {
+func (d *ClassConfigSpecDocument) edit(path []string, value json.RawMessage, remove bool) (bool, error) {
 	return editClassConfigSpecField(d.root, path, value, remove)
 }
 
-func editClassConfigSpecField(object map[string]json.RawMessage, path []string, value json.RawMessage, remove bool) error {
+// editClassConfigSpecField sets or removes one field, reporting whether the
+// object changed. Removing a field that does not exist, or that sits under a
+// parent that is absent or null, changes nothing.
+func editClassConfigSpecField(object map[string]json.RawMessage, path []string, value json.RawMessage, remove bool) (bool, error) {
 	if len(path) == 1 {
 		if remove {
+			_, ok := object[path[0]]
 			delete(object, path[0])
-		} else {
-			object[path[0]] = value
+			return ok, nil
 		}
-		return nil
+		object[path[0]] = value
+		return true, nil
 	}
 	child := map[string]json.RawMessage{}
 	if raw, ok := object[path[0]]; ok {
-		if err := json.Unmarshal(raw, &child); err != nil {
-			return fmt.Errorf("decode class ConfigSpec object %s: %w", path[0], err)
+		if remove && bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			return false, nil
 		}
+		if err := json.Unmarshal(raw, &child); err != nil {
+			return false, fmt.Errorf("decode class ConfigSpec object %s: %w", path[0], err)
+		}
+	} else if remove {
+		return false, nil
 	}
 	if child == nil {
 		child = map[string]json.RawMessage{}
 	}
-	if err := editClassConfigSpecField(child, path[1:], value, remove); err != nil {
-		return err
+	changed, err := editClassConfigSpecField(child, path[1:], value, remove)
+	if err != nil || !changed {
+		return false, err
 	}
 	if remove && classConfigSpecObjectEmpty(child) {
 		delete(object, path[0])
-		return nil
+		return true, nil
 	}
 	raw, err := json.Marshal(child)
 	if err != nil {
-		return fmt.Errorf("encode class ConfigSpec object %s: %w", path[0], err)
+		return false, fmt.Errorf("encode class ConfigSpec object %s: %w", path[0], err)
 	}
 	object[path[0]] = raw
-	return nil
+	return true, nil
 }
 
 // Marshal returns an isolated representation, preserving untouched documents
@@ -190,12 +205,12 @@ func ProjectClassConfigSpec(spec *VirtualMachineClassSpec) (json.RawMessage, err
 func ProjectClassConfigSpecForOlderAPI(spec *VirtualMachineClassSpec) json.RawMessage {
 	doc, err := ParseClassConfigSpec(spec.ConfigSpec)
 	if err != nil {
-		return spec.ConfigSpec
+		return append(json.RawMessage(nil), spec.ConfigSpec...)
 	}
 	_ = projectClassCompute(spec, doc, true)
 	raw, err := doc.Marshal()
 	if err != nil {
-		return spec.ConfigSpec
+		return append(json.RawMessage(nil), spec.ConfigSpec...)
 	}
 	return raw
 }

@@ -42,6 +42,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
+	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	cnsv1alpha1 "github.com/vmware-tanzu/vm-operator/external/vsphere-csi-driver/api/v1alpha1"
 	e2essh "github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/ssh"
@@ -1267,9 +1268,16 @@ func UpdateVMGroupPub(
 	ctx context.Context,
 	vmSvcClusterProxy *common.VMServiceClusterProxy,
 	params manifestbuilders.VirtualMachineGroupPublishRequestYaml) {
-	vmGroupPubYaml := manifestbuilders.GetVirtualMachineGroupPublishRequestYaml(params)
-	framework.Logf("Update VirtualMachineGroupPublishRequest:\n%s", string(vmGroupPubYaml))
-	Expect(vmSvcClusterProxy.ApplyWithArgs(ctx, vmGroupPubYaml)).To(Succeed())
+	desired := manifestbuilders.VirtualMachineGroupPublishRequestA5(params)
+	framework.Logf("Update VirtualMachineGroupPublishRequest: %s/%s", params.Namespace, params.Name)
+
+	c := vmSvcClusterProxy.GetClient()
+	current := &vmopv1a5.VirtualMachineGroupPublishRequest{}
+	Expect(c.Get(ctx, ctrlclient.ObjectKeyFromObject(desired), current)).To(Succeed())
+
+	base := current.DeepCopy()
+	current.Spec = desired.Spec
+	Expect(c.Patch(ctx, current, ctrlclient.MergeFrom(base))).To(Succeed())
 }
 
 func CreateVMSnapshot(
@@ -1341,10 +1349,21 @@ func UpdateVMSnapshot(
 	vmSvcE2EConfig *config.E2EConfig,
 	params manifestbuilders.VirtualMachineSnapshotYaml,
 ) {
-	vmSnapshotYaml := manifestbuilders.GetVirtualMachineSnapshotYaml(params)
-	framework.Logf("Update VirtualMachineSnapshot:\n%s", string(vmSnapshotYaml))
+	desired, err := manifestbuilders.VirtualMachineSnapshotA5(params)
+	Expect(err).ToNot(HaveOccurred())
+	framework.Logf("Update VirtualMachineSnapshot: %s/%s", params.Namespace, params.Name)
+
+	c := vmSvcClusterProxy.GetClient()
 	Eventually(func() error {
-		return vmSvcClusterProxy.ApplyWithArgs(ctx, vmSnapshotYaml)
+		current := &vmopv1a5.VirtualMachineSnapshot{}
+		if err := c.Get(ctx, ctrlclient.ObjectKeyFromObject(desired), current); err != nil {
+			return err
+		}
+
+		base := current.DeepCopy()
+		current.Spec = desired.Spec
+
+		return c.Patch(ctx, current, ctrlclient.MergeFrom(base))
 	}, vmSvcE2EConfig.GetIntervals("default", "wait-virtual-machine-snapshot-update")...).Should(Succeed())
 }
 

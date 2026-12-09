@@ -3326,8 +3326,9 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 				pvcSpec := pvcs[0]
 
 				By("Creating the encrypted PVC before the VM")
-				Expect(clusterProxy.ApplyWithArgs(ctx, manifestbuilders.GetPersistentVolumeClaimYaml(pvcSpec))).
-					To(Succeed(), "failed to create encrypted PVC %s", pvcSpec.ClaimName)
+				pvc, pvcErr := manifestbuilders.PersistentVolumeClaim(pvcSpec)
+				Expect(pvcErr).ToNot(HaveOccurred(), "failed to build encrypted PVC %s", pvcSpec.ClaimName)
+				Expect(svClusterClient.Create(ctx, pvc)).To(Succeed(), "failed to create encrypted PVC %s", pvcSpec.ClaimName)
 				DeferCleanup(func() {
 					_ = svClusterClient.Delete(ctx, &corev1.PersistentVolumeClaim{
 						ObjectMeta: metav1.ObjectMeta{
@@ -3381,8 +3382,9 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 				pvcSpec := pvcs[0]
 
 				By("Creating the encrypted PVC before the VM")
-				Expect(clusterProxy.ApplyWithArgs(ctx, manifestbuilders.GetPersistentVolumeClaimYaml(pvcSpec))).
-					To(Succeed(), "failed to create encrypted PVC %s", pvcSpec.ClaimName)
+				pvc, pvcErr := manifestbuilders.PersistentVolumeClaim(pvcSpec)
+				Expect(pvcErr).ToNot(HaveOccurred(), "failed to build encrypted PVC %s", pvcSpec.ClaimName)
+				Expect(svClusterClient.Create(ctx, pvc)).To(Succeed(), "failed to create encrypted PVC %s", pvcSpec.ClaimName)
 				DeferCleanup(func() {
 					_ = svClusterClient.Delete(ctx, &corev1.PersistentVolumeClaim{
 						ObjectMeta: metav1.ObjectMeta{

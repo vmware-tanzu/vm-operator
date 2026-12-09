@@ -87,6 +87,10 @@ func createPvcsFromSpec(
 	return pvcs
 }
 
+// hardwareSpecDir is the directory the vm-hardware spec saves its artifacts in,
+// such as vm-support bundles. It is set once in the spec's BeforeAll.
+var hardwareSpecDir string
+
 type testSpec struct {
 	pvcs     []manifestbuilders.PVC
 	hardware vmopv1.VirtualMachineHardwareSpec
@@ -172,6 +176,7 @@ func hardwareVMDumps(
 
 	return append([]vmoperator.DumpFunc{
 		vmoperator.DescribeResource(clusterProxy.GetKubeconfigPath(), "batchattach", ns, vmName),
+		vmoperator.CollectVMSupportBundle(clusterProxy, hardwareSpecDir, ns, vmName),
 	}, vmClaimDumps(clusterProxy, ns, vmName, dumpedClaims...)...)
 }
 
@@ -521,7 +526,7 @@ type bootDiskCapacityVM struct {
 	client           ctrlclient.Client
 	vimClient        *vim25.Client
 	clusterResources *e2eConfig.Resources
-	kubeconfigPath   string
+	clusterProxy     framework.ClusterProxyInterface
 	namespace        string
 	name             string
 	imageName        string
@@ -553,7 +558,8 @@ func (b *bootDiskCapacityVM) createPoweredOnVM(ctx context.Context) {
 	}
 
 	By("Creating the Virtual Machine")
-	vmoperator.DeferCleanupVirtualMachine(b.config, b.client, b.kubeconfigPath, b.namespace, b.name, b.skipCleanup)
+	vmoperator.DeferCleanupVirtualMachine(b.config, b.client, b.clusterProxy.GetKubeconfigPath(), b.namespace, b.name, b.skipCleanup,
+		vmoperator.CollectVMSupportBundle(b.clusterProxy, hardwareSpecDir, b.namespace, b.name))
 	Expect(b.client.Create(ctx, vm)).To(Succeed(), "failed to create VM %s", b.name)
 }
 
@@ -578,7 +584,8 @@ func (b *bootDiskCapacityVM) createPoweredOffVM(
 	}
 
 	By("Creating the powered off Virtual Machine without spec.advanced.bootDiskCapacity")
-	vmoperator.DeferCleanupVirtualMachine(b.config, b.client, b.kubeconfigPath, b.namespace, b.name, b.skipCleanup)
+	vmoperator.DeferCleanupVirtualMachine(b.config, b.client, b.clusterProxy.GetKubeconfigPath(), b.namespace, b.name, b.skipCleanup,
+		vmoperator.CollectVMSupportBundle(b.clusterProxy, hardwareSpecDir, b.namespace, b.name))
 	Expect(b.client.Create(ctx, vm)).To(Succeed(), "failed to create VM %s", b.name)
 	vmoperator.WaitForVirtualMachineToExist(ctx, b.config, b.client, b.namespace, b.name)
 	vmoperator.WaitForVirtualMachineConditionCreated(ctx, b.config, b.client, b.namespace, b.name)
@@ -605,7 +612,8 @@ func (b *bootDiskCapacityVM) createPoweredOffVMWithCapacity(ctx context.Context)
 	}
 
 	By("Creating the powered off Virtual Machine with spec.advanced.bootDiskCapacity")
-	vmoperator.DeferCleanupVirtualMachine(b.config, b.client, b.kubeconfigPath, b.namespace, b.name, b.skipCleanup)
+	vmoperator.DeferCleanupVirtualMachine(b.config, b.client, b.clusterProxy.GetKubeconfigPath(), b.namespace, b.name, b.skipCleanup,
+		vmoperator.CollectVMSupportBundle(b.clusterProxy, hardwareSpecDir, b.namespace, b.name))
 	Expect(b.client.Create(ctx, vm)).To(Succeed(), "failed to create VM %s", b.name)
 	vmoperator.WaitForVirtualMachineToExist(ctx, b.config, b.client, b.namespace, b.name)
 	vmoperator.WaitForVirtualMachineConditionCreated(ctx, b.config, b.client, b.namespace, b.name)
@@ -829,6 +837,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 
 			Expect(os.MkdirAll(input.ArtifactFolder, 0755)).To(Succeed(),
 				"Invalid argument. input.ArtifactFolder can't be created for %s spec", specName)
+			hardwareSpecDir = filepath.Join(input.ArtifactFolder, specName)
 
 			Expect(input.ClusterProxy).ToNot(BeNil(),
 				"Invalid argument. input.SVClusterProxy can't be nil when calling %s spec", specName)
@@ -1490,6 +1499,8 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 							vmopv1.VirtualControllerTypeNVME: len(vmPatch.Spec.Hardware.NVMEControllers),
 							vmopv1.VirtualControllerTypeIDE:  2,
 						})
+					Expect(vm).To(BeNil(), "Simulated VirtualMachine is nil")
+
 				},
 				Entry("while VM is powered on", vmopv1.VirtualMachinePowerStateOn),
 				Entry("while VM is powered off", vmopv1.VirtualMachinePowerStateOff),
@@ -2221,7 +2232,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					client:           svClusterClient,
 					vimClient:        vCenterClient,
 					clusterResources: clusterResources,
-					kubeconfigPath:   clusterProxy.GetKubeconfigPath(),
+					clusterProxy:     clusterProxy,
 					namespace:        vmSvcNamespace,
 					name:             vmName,
 					imageName:        linuxVMIName,

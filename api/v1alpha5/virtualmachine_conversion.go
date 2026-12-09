@@ -114,6 +114,7 @@ func restore_v1alpha6_VirtualMachineAdvanced(dst, src *vmopv1.VirtualMachine) {
 	dst.Spec.Advanced.VMXSwapEnabled = adv.VMXSwapEnabled
 	dst.Spec.Advanced.PNUMANodeAffinity = adv.PNUMANodeAffinity
 	dst.Spec.Advanced.ExtraConfig = adv.ExtraConfig
+	dst.Spec.Advanced.DirectBoot = adv.DirectBoot
 }
 
 func restore_v1alpha6_VirtualMachineNetworkInterfaces(dst, src *vmopv1.VirtualMachine) {

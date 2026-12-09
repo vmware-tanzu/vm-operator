@@ -13586,6 +13586,85 @@ spec:
                     - Thick
                     - ThickEagerZero
                     type: string
+                  directBoot:
+                    description: |-
+                      DirectBoot configures the VM to boot a Linux kernel and initial ramdisks
+                      directly, without an OS disk or firmware boot.
+
+                      Please note the following:
+
+                      - This field is create-only. Adding, changing, or removing it after the
+                        VM is created is rejected.
+                      - Only privileged users may set this field.
+                      - It requires the PodVM v2 Supervisor capability, fast deploy, hardware
+                        version 23 or later (which may come from the VM class or from
+                        spec.minHardwareVersion), and a blob-type spec.image.
+                      - Set spec.guestID, since a blob-type image carries no guest OS
+                        information.
+                    properties:
+                      cmdline:
+                        description: |-
+                          Cmdline is the list of kernel command-line arguments.
+
+                          Please note these values are visible in logs and the VM's configuration,
+                          so they must not carry secrets.
+                        items:
+                          type: string
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      initargs:
+                        description: |-
+                          Initargs is the list of arguments passed to the init process.
+
+                          Please note these values are visible in logs and the VM's configuration,
+                          so they must not carry secrets.
+                        items:
+                          type: string
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      initrdPagesShared:
+                        description: |-
+                          InitrdPagesShared indicates whether the initial ramdisk pages are shared
+                          between VMs.
+
+                          When omitted, the effective value is false.
+                        type: boolean
+                      initrds:
+                        description: Initrds is the ordered list of initial ramdisks
+                          to load.
+                        items:
+                          description: VirtualMachineAdvancedDirectBootImage refers
+                            to a file in the VM's image.
+                          properties:
+                            name:
+                              description: |-
+                                Name is the name of a file in the VM's image (spec.image), which must be
+                                a blob-type image.
+                              minLength: 1
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      linuxImage:
+                        description: LinuxImage is the Linux kernel image to boot.
+                        properties:
+                          name:
+                            description: |-
+                              Name is the name of a file in the VM's image (spec.image), which must be
+                              a blob-type image.
+                            minLength: 1
+                            type: string
+                        required:
+                        - name
+                        type: object
+                    required:
+                    - linuxImage
+                    type: object
+                    x-kubernetes-validations:
+                    - message: directBoot is immutable
+                      rule: self == oldSelf
                   extraConfig:
                     description: |-
                       ExtraConfig is a fallback for VM-level VMX properties not yet promoted to

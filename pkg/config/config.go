@@ -234,6 +234,7 @@ type FeatureStates struct {
 	CSIBackupAPI                  bool
 	BringYourOwnNetworkInterface  bool
 	LifecycleHooks                bool
+	PodVMV2                       bool
 }
 
 type InstanceStorage struct {

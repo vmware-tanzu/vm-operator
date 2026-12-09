@@ -132,6 +132,11 @@ const (
 	// LifecycleState integration.
 	CapabilityKeyLifecycleHooks = "supports_vm_service_lifecycle_hooks"
 
+	// CapabilityKeyPodVMV2 is the name of the capability key defined in the
+	// Supervisor capabilities CRD for PodVM v2 support. It gates
+	// spec.advanced.directBoot.
+	CapabilityKeyPodVMV2 = "supports_podvm_v2"
+
 	// CapabilityKeyExtensionCompatConstraint is the name of the capability key
 	// defined in the Supervisor capabilities CRD for the vpxd Safety Rails
 	// extension compatibility constraint mechanism. It gates VM Operator
@@ -367,6 +372,8 @@ func updateCapabilitiesFeaturesFromCRD(
 			fs.BringYourOwnNetworkInterface = capStatus.Activated
 		case CapabilityKeyLifecycleHooks:
 			fs.LifecycleHooks = capStatus.Activated
+		case CapabilityKeyPodVMV2:
+			fs.PodVMV2 = capStatus.Activated
 		}
 	}
 	return fs

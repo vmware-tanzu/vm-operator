@@ -96,6 +96,17 @@ func intgTests() {
 		),
 		intgTestsValidatePortSettingNameExternalRef,
 	)
+	Describe(
+		"CEL: directBoot immutability",
+		Label(
+			testlabels.Update,
+			testlabels.EnvTest,
+			testlabels.API,
+			testlabels.Validation,
+			testlabels.Webhook,
+		),
+		intgTestsValidateDirectBootImmutability,
+	)
 }
 
 type intgValidatingWebhookContext struct {
@@ -781,4 +792,115 @@ func intgTestsMutableAffinity() {
 		Expect(ctx.Client.Get(ctx, key, ctx.vm)).To(Succeed())
 		Expect(ctx.vm.Spec.Affinity).To(BeNil())
 	}, Entry("powered on", vmopv1.VirtualMachinePowerStateOn), Entry("powered off", vmopv1.VirtualMachinePowerStateOff))
+}
+
+const directBootImmutableMsg = "directBoot is immutable"
+
+func intgTestsValidateDirectBootImmutability() {
+	var (
+		ctx *intgValidatingWebhookContext
+	)
+
+	BeforeEach(func() {
+		ctx = newIntgValidatingWebhookContext()
+		ctx.vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+			DirectBoot: &vmopv1.VirtualMachineAdvancedDirectBootSpec{
+				LinuxImage: vmopv1.VirtualMachineAdvancedDirectBootImage{
+					Name: "vmlinuz",
+				},
+				Initrds: []vmopv1.VirtualMachineAdvancedDirectBootImage{
+					{Name: "initrd.img"},
+					{Name: "initrd2.img"},
+				},
+				Cmdline:  []string{"console=ttyS0", "quiet"},
+				Initargs: []string{"--debug", "--verbose"},
+			},
+		}
+		Expect(ctx.Client.Create(ctx, ctx.vm)).To(Succeed())
+	})
+
+	AfterEach(func() {
+		ctx.AfterEach()
+		ctx = nil
+	})
+
+	It("rejects changing the linux image", func() {
+		ctx.vm.Spec.Advanced.DirectBoot.LinuxImage.Name = "other"
+		updateErr := ctx.Client.Update(ctx, ctx.vm)
+		Expect(apierrors.IsInvalid(updateErr)).To(BeTrue())
+		Expect(updateErr.Error()).To(ContainSubstring(directBootImmutableMsg))
+	})
+
+	It("rejects changing the initrds", func() {
+		ctx.vm.Spec.Advanced.DirectBoot.Initrds = append(
+			ctx.vm.Spec.Advanced.DirectBoot.Initrds,
+			vmopv1.VirtualMachineAdvancedDirectBootImage{Name: "extra"})
+		updateErr := ctx.Client.Update(ctx, ctx.vm)
+		Expect(apierrors.IsInvalid(updateErr)).To(BeTrue())
+		Expect(updateErr.Error()).To(ContainSubstring(directBootImmutableMsg))
+	})
+
+	It("rejects changing cmdline", func() {
+		ctx.vm.Spec.Advanced.DirectBoot.Cmdline = []string{"quiet"}
+		updateErr := ctx.Client.Update(ctx, ctx.vm)
+		Expect(apierrors.IsInvalid(updateErr)).To(BeTrue())
+		Expect(updateErr.Error()).To(ContainSubstring(directBootImmutableMsg))
+	})
+
+	It("rejects reordering the initrds", func() {
+		initrds := ctx.vm.Spec.Advanced.DirectBoot.Initrds
+		initrds[0], initrds[1] = initrds[1], initrds[0]
+		updateErr := ctx.Client.Update(ctx, ctx.vm)
+		Expect(apierrors.IsInvalid(updateErr)).To(BeTrue())
+		Expect(updateErr.Error()).To(ContainSubstring(directBootImmutableMsg))
+	})
+
+	It("rejects reordering cmdline", func() {
+		cmdline := ctx.vm.Spec.Advanced.DirectBoot.Cmdline
+		cmdline[0], cmdline[1] = cmdline[1], cmdline[0]
+		updateErr := ctx.Client.Update(ctx, ctx.vm)
+		Expect(apierrors.IsInvalid(updateErr)).To(BeTrue())
+		Expect(updateErr.Error()).To(ContainSubstring(directBootImmutableMsg))
+	})
+
+	It("rejects changing initargs", func() {
+		ctx.vm.Spec.Advanced.DirectBoot.Initargs = []string{"--other"}
+		updateErr := ctx.Client.Update(ctx, ctx.vm)
+		Expect(apierrors.IsInvalid(updateErr)).To(BeTrue())
+		Expect(updateErr.Error()).To(ContainSubstring(directBootImmutableMsg))
+	})
+
+	It("rejects reordering initargs", func() {
+		initargs := ctx.vm.Spec.Advanced.DirectBoot.Initargs
+		initargs[0], initargs[1] = initargs[1], initargs[0]
+		updateErr := ctx.Client.Update(ctx, ctx.vm)
+		Expect(apierrors.IsInvalid(updateErr)).To(BeTrue())
+		Expect(updateErr.Error()).To(ContainSubstring(directBootImmutableMsg))
+	})
+
+	It("rejects clearing initargs", func() {
+		ctx.vm.Spec.Advanced.DirectBoot.Initargs = nil
+		updateErr := ctx.Client.Update(ctx, ctx.vm)
+		Expect(apierrors.IsInvalid(updateErr)).To(BeTrue())
+		Expect(updateErr.Error()).To(ContainSubstring(directBootImmutableMsg))
+	})
+
+	It("rejects clearing directBoot", func() {
+		ctx.vm.Spec.Advanced.DirectBoot = nil
+		updateErr := ctx.Client.Update(ctx, ctx.vm)
+		Expect(apierrors.IsInvalid(updateErr)).To(BeTrue())
+		Expect(updateErr.Error()).To(ContainSubstring(directBootImmutableMsg))
+	})
+
+	It("rejects changing initrdPagesShared", func() {
+		ctx.vm.Spec.Advanced.DirectBoot.InitrdPagesShared = ptr.To(true)
+		updateErr := ctx.Client.Update(ctx, ctx.vm)
+		Expect(apierrors.IsInvalid(updateErr)).To(BeTrue())
+		Expect(updateErr.Error()).To(ContainSubstring(directBootImmutableMsg))
+	})
+
+	It("allows an update that leaves directBoot unchanged", func() {
+		ctx.vm.Spec.Advanced.ChangeBlockTracking = ptr.To(true)
+		Expect(ctx.Client.Update(ctx, ctx.vm)).To(Succeed())
+	})
 }

@@ -243,6 +243,7 @@ func (v validator) ValidateCreate(ctx *pkgctx.WebhookRequestContext) admission.R
 	fieldErrs = append(fieldErrs, probeFieldErrs...)
 
 	fieldErrs = append(fieldErrs, v.validateAdvanced(ctx, vm)...)
+	fieldErrs = append(fieldErrs, v.validateDirectBootCapability(ctx, vm)...)
 	fieldErrs = append(fieldErrs, v.validateComputeConfig(ctx, vm)...)
 	fieldErrs = append(fieldErrs, v.validatePowerStateOnCreate(ctx, vm)...)
 	fieldErrs = append(fieldErrs, v.validateNextRestartTimeOnCreate(ctx, vm)...)
@@ -368,6 +369,7 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 	fieldErrs = append(fieldErrs, probeFieldErrs...)
 
 	fieldErrs = append(fieldErrs, v.validateAdvanced(ctx, vm)...)
+	fieldErrs = append(fieldErrs, v.validateDirectBootOnUpdate(vm, oldVM)...)
 	fieldErrs = append(fieldErrs, v.validateComputeConfig(ctx, vm)...)
 	fieldErrs = append(fieldErrs, v.validateNextRestartTimeOnUpdate(ctx, vm, oldVM)...)
 	fieldErrs = append(fieldErrs, v.validateAnnotation(ctx, vm, oldVM)...)
@@ -2432,6 +2434,51 @@ func (v validator) validateAdvanced(
 	}
 
 	return allErrs
+}
+
+// validateDirectBootCapability rejects spec.advanced.directBoot on create when
+// the PodVM v2 capability (supports_podvm_v2) is not enabled. It is not
+// checked on update so that disabling the capability later does not block
+// updates to existing VMs; adding directBoot on update is rejected by
+// validateDirectBootOnUpdate.
+func (v validator) validateDirectBootCapability(
+	ctx *pkgctx.WebhookRequestContext,
+	vm *vmopv1.VirtualMachine) field.ErrorList {
+
+	if vm.Spec.Advanced == nil || vm.Spec.Advanced.DirectBoot == nil {
+		return nil
+	}
+	if pkgcfg.FromContext(ctx).Features.PodVMV2 {
+		return nil
+	}
+
+	return field.ErrorList{field.Forbidden(
+		field.NewPath("spec", "advanced", "directBoot"),
+		"directBoot requires the supports_podvm_v2 capability to be enabled")}
+}
+
+// validateDirectBootOnUpdate rejects adding or removing
+// spec.advanced.directBoot. The CEL transition rule on the field enforces
+// immutability only when the field is present in both the old and new object,
+// so this covers the cases where it is set or cleared.
+func (v validator) validateDirectBootOnUpdate(
+	vm, oldVM *vmopv1.VirtualMachine) field.ErrorList {
+
+	var oldDB, newDB *vmopv1.VirtualMachineAdvancedDirectBootSpec
+	if a := oldVM.Spec.Advanced; a != nil {
+		oldDB = a.DirectBoot
+	}
+	if a := vm.Spec.Advanced; a != nil {
+		newDB = a.DirectBoot
+	}
+
+	if (oldDB == nil) == (newDB == nil) {
+		return nil
+	}
+
+	return field.ErrorList{field.Forbidden(
+		field.NewPath("spec", "advanced", "directBoot"),
+		"directBoot is immutable")}
 }
 
 // validateAdvancedExtraConfig validates spec.advanced.extraConfig keys.

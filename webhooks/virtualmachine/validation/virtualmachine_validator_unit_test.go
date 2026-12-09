@@ -5338,6 +5338,56 @@ func unitTestsValidateCreate() {
 		)
 	})
 
+	Context("DirectBoot", func() {
+		var directBootPath = field.NewPath("spec", "advanced", "directBoot")
+
+		DescribeTable("validateDirectBootCapability", doTest,
+			Entry("disallow spec.advanced.directBoot on create when PodVM v2 is disabled",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+							DirectBoot: &vmopv1.VirtualMachineAdvancedDirectBootSpec{
+								LinuxImage: vmopv1.VirtualMachineAdvancedDirectBootImage{Name: "vmlinuz"},
+							},
+						}
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.PodVMV2 = false
+						})
+					},
+					validate: doValidateWithMsg(field.Forbidden(
+						directBootPath,
+						"directBoot requires the supports_podvm_v2 capability to be enabled").Error()),
+					expectAllowed: false,
+				},
+			),
+			Entry("allow spec.advanced.directBoot on create when PodVM v2 is enabled",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+							DirectBoot: &vmopv1.VirtualMachineAdvancedDirectBootSpec{
+								LinuxImage: vmopv1.VirtualMachineAdvancedDirectBootImage{Name: "vmlinuz"},
+							},
+						}
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.PodVMV2 = true
+						})
+					},
+					expectAllowed: true,
+				},
+			),
+			Entry("allow a VM without directBoot when PodVM v2 is disabled",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.PodVMV2 = false
+						})
+					},
+					expectAllowed: true,
+				},
+			),
+		)
+	})
+
 	Context("Affinity", func() {
 		BeforeEach(func() {
 			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {

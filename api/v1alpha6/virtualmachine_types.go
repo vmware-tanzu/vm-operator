@@ -1461,6 +1461,76 @@ type VirtualMachineAdvancedSpec struct {
 	// (ethernetX.*) must use spec.network.interfaces[].vmxnet3 for first-class
 	// VMXNet3 fields, or spec.network.interfaces[].advancedProperties for other keys.
 	ExtraConfig []vmopv1common.KeyValuePair `json:"extraConfig,omitempty"`
+
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="directBoot is immutable"
+
+	// DirectBoot configures the VM to boot a Linux kernel and initial ramdisks
+	// directly, without an OS disk or firmware boot.
+	//
+	// Please note the following:
+	//
+	// - This field is create-only. Adding, changing, or removing it after the
+	//   VM is created is rejected.
+	// - Only privileged users may set this field.
+	// - It requires the PodVM v2 Supervisor capability, fast deploy, hardware
+	//   version 23 or later (which may come from the VM class or from
+	//   spec.minHardwareVersion), and a blob-type spec.image.
+	// - Set spec.guestID, since a blob-type image carries no guest OS
+	//   information.
+	DirectBoot *VirtualMachineAdvancedDirectBootSpec `json:"directBoot,omitempty"`
+}
+
+// VirtualMachineAdvancedDirectBootSpec describes the kernel, initial ramdisks,
+// and arguments used to direct boot a VM. The kernel and ramdisks are files in
+// the VM's blob-type image (spec.image).
+type VirtualMachineAdvancedDirectBootSpec struct {
+	// +required
+
+	// LinuxImage is the Linux kernel image to boot.
+	LinuxImage VirtualMachineAdvancedDirectBootImage `json:"linuxImage"`
+
+	// +optional
+	// +listType=atomic
+
+	// Initrds is the ordered list of initial ramdisks to load.
+	Initrds []VirtualMachineAdvancedDirectBootImage `json:"initrds,omitempty"`
+
+	// +optional
+
+	// InitrdPagesShared indicates whether the initial ramdisk pages are shared
+	// between VMs.
+	//
+	// When omitted, the effective value is false.
+	InitrdPagesShared *bool `json:"initrdPagesShared,omitempty"`
+
+	// +optional
+	// +listType=atomic
+
+	// Cmdline is the list of kernel command-line arguments.
+	//
+	// Please note these values are visible in logs and the VM's configuration,
+	// so they must not carry secrets.
+	Cmdline []string `json:"cmdline,omitempty"`
+
+	// +optional
+	// +listType=atomic
+
+	// Initargs is the list of arguments passed to the init process.
+	//
+	// Please note these values are visible in logs and the VM's configuration,
+	// so they must not carry secrets.
+	Initargs []string `json:"initargs,omitempty"`
+}
+
+// VirtualMachineAdvancedDirectBootImage refers to a file in the VM's image.
+type VirtualMachineAdvancedDirectBootImage struct {
+	// +required
+	// +kubebuilder:validation:MinLength=1
+
+	// Name is the name of a file in the VM's image (spec.image), which must be
+	// a blob-type image.
+	Name string `json:"name"`
 }
 
 type VirtualMachineEncryptionType string

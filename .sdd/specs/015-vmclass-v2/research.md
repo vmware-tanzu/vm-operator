@@ -62,7 +62,7 @@ The provider generates its v2 class API definition from the v1alpha6 class's Ope
 - **Counts.** `count` is a `CountRange {min, max}` without `default`, because the number rule (T002) would otherwise require a default count that is really the length of `default`. Each item counts 1. There is no total across device types: no use case asks for one. The NIC total stays (telco "Number of vNICs").
 - **Defaults.** A list's `default` fills only an omitted list, as the Full Schema page already says; an explicit list is validated as supplied.
 - **Scalar lists, no sets (2026-12-03).** `SetPolicy` was removed: a list of scalar values (`pnumaNodeAffinity`) is a keyless `ListPolicy` with `count`, `default` and `allowed`/`denied` values. The loss of "approved combinations" is accepted (Finding 15).
-- **Where field policies sit.** On `allowed` entries when items have a key field the class matches on (a vGPU's UVM support depends on its profile); on a type key when they don't (NICs). Per-network NIC field policies (different VMXNET3 settings per network) were considered and dropped because no requirement asks for them. Network names in a class (`network.name`, `default` items) only work where the namespaces the class is copied into use the same network names.
+- **Where field policies sit.** On `allowed` entries when items have a key field the class matches on (a vGPU's UVM support depends on its profile); on a type key when they don't (NICs; superseded 2026-12-08: NIC field policies and type keys are not in this version). Per-network NIC field policies (different VMXNET3 settings per network) were considered and dropped because no requirement asks for them. Network names in a class (`network.name`, `default` items) only work where the namespaces the class is copied into use the same network names (superseded 2026-12-07: default items carry no network).
 
 ## Finding 8: one VM list per device type
 
@@ -77,9 +77,9 @@ Per-type lists remove the type-key level from the class, show a type's fields in
 
 ## Finding 9: NICs
 
-- **Shape (phase 1, 2026-12-03).** The class has `network.interfaces.count` and `network.interfaces.default` only. The VM's typed telco NIC fields (`type`, `vnumaNodeID`, `vmxnet3.*`, `advancedProperties`) are not bounded by the class in phase 1; the `type` policy, type keys and per-field NIC policies are deferred to a follow-up spec (Finding 15).
+- **Shape (phase 1, 2026-12-03).** The class has `network.interfaces.count` and `network.interfaces.default` only. The VM's typed telco NIC fields (`type`, `vnumaNodeID`, `vmxnet3.*`, `advancedProperties`) are not bounded by the class in phase 1; the `type` policy, type keys and per-field NIC policies are not in this version (model.md, "Not in this version"; Finding 17).
 - **Why one `default`.** With `MutableNetworks` on, spec NICs pair with devices by identity (`pkg/providers/vsphere/network/devices.go`), per-NIC `ethernetN.*` keys use the matched device's own index (`pkg/vmconfig/networkextraconfig/nic_matcher.go`), and guest customization maps NICs by MAC (`pkg/providers/vsphere/network/gosc.go`). Only the NIC's virtual PCI slot still follows creation order, which matters to guests that name NICs by PCI order and to DPDK workloads bound to a PCI address. `pciSlotNumber` (vmop-3576) removes that. Even then one list is better: it is the VM's own shape, matches the vCenter and VCFA adapter tables, needs no cross-list name or interleaving rule, and can't change shape after it ships.
-- **SR-IOV, plan only.** Deferred with the other typed NIC policies. When SR-IOV is built end to end, its class policy is a type key under the same rules as `vmxnet3` (follow-up spec); until then a class can only bound NIC count and supply a default list.
+- **SR-IOV, plan only.** Not in this version, with the other typed NIC policies (model.md, "Not in this version"); a class can only bound NIC count and supply a default list.
 
 ## Finding 10: hardware version and shares
 
@@ -95,9 +95,9 @@ Against the telco gap analysis and the v1alpha6 telco field reference:
 | Hardware version | `hardware.version` |
 | Number of vNICs | `network.interfaces.count` |
 | NIC to network | Not on the class (decided 2026-12-07): default items carry no network, so a VM gets the namespace's default network unless it names one |
-| pnicFeatures, ctxPerDev, RSS offload, UDP RSS, coalescing, UPTv2 | Deferred (follow-up spec): typed NIC policies |
-| NIC vNUMA affinity | Deferred (follow-up spec) |
-| VMXNET3 and SR-IOV NIC types | Deferred (follow-up spec): `network.interfaces.type` |
+| pnicFeatures, ctxPerDev, RSS offload, UDP RSS, coalescing, UPTv2 | Not in this version (model.md): typed NIC policies |
+| NIC vNUMA affinity | Not in this version (model.md) |
+| VMXNET3 and SR-IOV NIC types | Not in this version (model.md): a `network.interfaces.type` policy |
 | vGPU count and UVM | `hardware.vGPUs` counts and `enableUVM` |
 | Latency sensitivity `HighWithHyperthreading` | The VM enum already has it |
 | Shares | `resources.shares` (vmop-4479) |
@@ -152,11 +152,16 @@ v1alpha6 keeps what and the reset for requests, limits and shares, and the recon
 - **Typed or raw, never both.** A class's `configSpec` holds no field with a typed counterpart after conversion and on every v1alpha6 write; the exceptions are the per-position NIC cards (T024) and `exposeVnumaOnCpuHotadd`. Down-conversion render-back is a read view.
 - **Admission reads the class.** Today the VM webhooks never read the class; it is read lazily at reconcile. With the capability on, a missing or uncached class is still admitted (backward compatible) and the reconcile fails the VM with the class condition; the class checks apply when the class is found (spec.md, "Behavior changes").
 - **Devices.** Converted classes get `default` only; `count` and `allowed` stay open because the class never restricted device count before, so VMs of converted classes can change devices once the VM device lists ship (accepted).
-- **Deferred.** Typed NIC policies, class status resolved limits, VM-against-class validation stories still to be built, and Milestone 2 go to a follow-up spec.
+- **Deferred.** Typed NIC policies, class status resolved limits, VM-against-class validation stories still to be built, and Milestone 2 go to a follow-up spec. Superseded 2026-12-08 (Finding 17): all but the typed NIC policies are in this release.
 
 ## Finding 16: design-review decisions (2026-12-07)
 
-- **Class default NICs.** Items use `VirtualMachineNetworkInterfaceTemplate`, a type the VM NIC type embeds inline, so the VM's JSON doesn't change. REST clients build forms from the CRD schema, so the class must not show fields a class can't set. A field belongs on the class only if it is generic: not unique to one VM and not specific to one namespace or subnet. Phase 1 holds only `type`. Not on the class: `name` (generated `eth0`, `eth1`, ...), `network` (a name exists in one namespace; without a name, a `kind` either repeats what the webhook fills in from the namespace's provider (`setDefaultNetworkInterfaceNetwork`, `webhooks/virtualmachine/mutation/virtualmachine_mutator.go`) or is rejected in a namespace with another provider; the only real choice, VPC `Subnet` versus `SubnetSet`, needs a name), and `vmxnet3` tuning, deferred.
+- **Class default NICs.** Items use `VirtualMachineNetworkInterfaceTemplate`, a type the VM NIC type embeds inline, so the VM's JSON doesn't change. REST clients build forms from the CRD schema, so the class must not show fields a class can't set. A field belongs on the class only if it is generic: not unique to one VM and not specific to one namespace or subnet. Phase 1 holds only `type`. Not on the class: `name` (generated `eth0`, `eth1`, ...), `network` (a name exists in one namespace; without a name, a `kind` either repeats what the webhook fills in from the namespace's provider (`setDefaultNetworkInterfaceNetwork`, `webhooks/virtualmachine/mutation/virtualmachine_mutator.go`) or is rejected in a namespace with another provider; the only real choice, VPC `Subnet` versus `SubnetSet`, needs a name), and `vmxnet3` tuning, not in this version (model.md, "Not in this version").
 - **Who writes the resize fields.** A class edit is not a VM admission request, so a webhook can't propagate it to an annotated VM; the VM reconciler writes the resize fields into the spec when it applies the resize, as main's `SyncClassSizeAndAllocationToSpec` (#1644) does. Its stated requirement: "class-based resize continues to be authoritative: when a resize is triggered the class overrides all affected spec fields". The class change wins over a value the same update sets.
 - **Memory lock.** 9.1 never writes the lock on a class change (`CreateResizeCPUMemoryConfigSpec`, `release/vc-9.1.0`; the lock compare from vmop-1959 is only in the full resize behind the disabled `WCP_VMService_Resize`). Requests are reset when the new class doesn't set them (`initResourceAllocation`), so the lock follows the same rule: written from the new class, reset to `false` when unset. Main copies it only when the class sets it. The VM field is new in v1alpha6; the behavior on a class change is a divergence (approved).
 - **CPU lock path.** `cpuAdvanced.reservationLockedToMax`, mirroring the memory lock (vmop-4428).
+
+## Finding 17: one spec, one release (2026-12-08)
+
+- **Scope.** Class status resolved limits, VM-against-class validation with the day-2 rule (T200, T403, T404, T407, T407a) and Milestone 2 (US13, now P2; T600–T607; `parentClassRefs` accepted when the Tenant VM Classes capability is on) are in this release. Earlier "Deferred (follow-up spec)" wording in Findings 9, 11 and 15 is superseded. Genuinely future items (NIC `type` policy, `vmxnet3` tuning, per-field NIC policies, `pnicFeatures`, SR-IOV) are listed in model.md, "Not in this version".
+- **Status is display only.** Admission and placement compute zone limits live from the class spec and the environment-browser objects; they never read class status. A cached status would lag the class and the hardware by several cache hops (the old Design §8.3 argument).

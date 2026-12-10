@@ -7,8 +7,11 @@ package lifecycle
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -22,6 +25,7 @@ import (
 
 	lifecyclev1 "github.com/vmware-tanzu/vm-operator/external/lifecycle/api/v1alpha1"
 
+	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
 	e2eConfig "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/config"
 )
@@ -81,42 +85,77 @@ func EnableEventService(
 	serviceID, version, err := parseEventServiceYAML(carvelYAML)
 	Expect(err).ToNot(HaveOccurred(), "parse %s", path)
 
-	clusters, err := wcpClient.ListClusters()
-	Expect(err).ToNot(HaveOccurred(), "list WCP clusters")
-	Expect(clusters).To(HaveLen(1),
-		"expected exactly one Supervisor cluster to enable %s on", serviceID)
-	cluster := clusters[0].MoID
+	// A multi-zone or multi-Supervisor deployment has several Supervisors. The
+	// service goes on the one the kubeconfig points at, which is where the
+	// specs run.
+	supervisor := vcenter.GetSupervisorIDFromKubeconfig(ctx, config.InfraConfig.KubeconfigPath)
+	Expect(supervisor).ToNot(BeEmpty(),
+		"could not find the Supervisor ID for kubeconfig %s", config.InfraConfig.KubeconfigPath)
 
-	// Registering fails when the service or version is already registered, so
-	// a failure is logged and the next step decides if it mattered.
+	// Each step below runs only until it reaches a state that already holds,
+	// so a rerun after a partial earlier run, or against a Supervisor where the
+	// service is registered but not enabled, goes on to the next step.
+	//
+	// Registering a service also registers its first version, and fails if the
+	// service is already there. Then try the version alone, which fails if that
+	// exists too. Any other failure is a real one.
 	if err := wcpClient.RegisterCarvelService(carvelYAML); err != nil {
-		framework.Logf("register service %s failed, trying to add version %s: %v", serviceID, version, err)
+		Expect(dcliResponseContains(err, "already exists")).To(BeTrue(),
+			"register Supervisor Service %s: %v", serviceID, err)
+		framework.Logf("Supervisor Service %s is registered, adding version %s", serviceID, version)
 
 		if err := wcpClient.RegisterCarvelServiceVersion(serviceID, carvelYAML); err != nil {
-			framework.Logf("register version %s of %s failed, assuming it exists: %v", version, serviceID, err)
+			Expect(dcliResponseContains(err, "already exists")).To(BeTrue(),
+				"register version %s of Supervisor Service %s: %v", version, serviceID, err)
+			framework.Logf("Supervisor Service %s version %s is already registered", serviceID, version)
 		}
 	}
 
-	Expect(wcpClient.ActivateSupervisorService(serviceID)).To(Succeed(),
-		"activate Supervisor Service %s", serviceID)
-
-	// Create fails if the service is already on the cluster, for instance
-	// while it is still installing; Set then reconciles it to the version.
-	if createErr := wcpClient.CreateOrSetClusterSupervisorService(
-		wcp.Create, cluster, serviceID, version, nil); createErr != nil {
-
-		framework.Logf("create of %s %s on %s failed, trying set: %v",
-			serviceID, version, cluster, createErr)
-		Expect(wcpClient.CreateOrSetClusterSupervisorService(
-			wcp.Set, cluster, serviceID, version, nil)).To(Succeed(),
-			"enable %s %s on %s (create failed with: %v)", serviceID, version, cluster, createErr)
+	// A newly registered service can already be active, and activating an
+	// active service is an error.
+	if err := wcpClient.ActivateSupervisorService(serviceID); err != nil {
+		Expect(dcliResponseContains(err, "already active")).To(BeTrue(),
+			"activate Supervisor Service %s: %v", serviceID, err)
+		framework.Logf("Supervisor Service %s is already active", serviceID)
 	}
+
+	installOnSupervisor(wcpClient, supervisor, serviceID, version)
 
 	Eventually(func() bool {
 		return lifecycleCRDInstalled(ctx, client)
 	}, config.GetIntervals("default", "wait-event-service-enabled")...).
 		WithContext(ctx).Should(BeTrue(),
 		"timed out waiting for CRD %s after enabling %s %s", lifecycleHookCRDName, serviceID, version)
+}
+
+// installOnSupervisor installs the service version on one Supervisor and
+// accepts unverified images, which the suite's Event Service build needs and
+// which only the supervisor-scoped API can do. The install can fail while the
+// platform operators behind it are not ready, so it is retried. An install that
+// already exists counts as done.
+func installOnSupervisor(wcpClient wcp.WorkloadManagementAPI, supervisor, serviceID, version string) {
+	GinkgoHelper()
+
+	Eventually(func(g Gomega) {
+		err := wcpClient.InstallSupervisorService(supervisor, serviceID, version, true)
+		if err != nil && dcliResponseContains(err, "already exists") {
+			framework.Logf("Supervisor Service %s %s is already installed on Supervisor %s",
+				serviceID, version, supervisor)
+
+			return
+		}
+		g.Expect(err).ToNot(HaveOccurred())
+	}, 2*time.Minute, 20*time.Second).Should(Succeed(),
+		"install %s %s on Supervisor %s", serviceID, version, supervisor)
+}
+
+// dcliResponseContains reports whether err is a dcli error whose response
+// contains substr. The wcp error text is the exit status, so the reason is only
+// in the response.
+func dcliResponseContains(err error, substr string) bool {
+	var dcliErr wcp.DcliError
+
+	return errors.As(err, &dcliErr) && strings.Contains(dcliErr.Response(), substr)
 }
 
 // parseEventServiceYAML returns the Supervisor Service ID and version from a

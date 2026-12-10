@@ -659,6 +659,18 @@ func (d *wcpDcliClient) CreateOrSetClusterSupervisorServiceWithYamlConfig(op Dcl
 	return d.retry(cmd, svcInstallInterval, svcInstallTimeout)
 }
 
+// InstallSupervisorService installs the Supervisor Service version on one
+// Supervisor with the supervisor-scoped create API. Unlike the deprecated
+// cluster-scoped API, it can accept a service whose images are not signed or
+// trusted. It makes one attempt; the caller decides whether to retry.
+func (d *wcpDcliClient) InstallSupervisorService(supervisor, serviceID, version string, acceptUnverified bool) error {
+	cmd := fmt.Sprintf(
+		"%s +show-unreleased-apis supervisors supervisorservices create --supervisor %s --supervisor-service %s --version %s --accept-unverified-service %t",
+		namespaceManagement, shellQuote(supervisor), shellQuote(serviceID), shellQuote(version), acceptUnverified)
+
+	return d.runVoid(cmd)
+}
+
 // EnableV1SupervisorService enables PSP supervisor service in the cluster using v1 "set" API.
 func (d *wcpDcliClient) EnableV1SupervisorService(cluster, serviceID string, version *string, serviceConfig map[string]string) error {
 	return d.setV1SupervisorService(true, cluster, serviceID, version, serviceConfig)

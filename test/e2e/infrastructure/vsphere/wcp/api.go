@@ -69,6 +69,12 @@ type WorkloadManagementAPI interface {
 	CreateOrSetClusterSupervisorService(op DcliOperationType, cluster, serviceID, version string, serviceConfig map[string]string) error
 	CreateOrSetClusterSupervisorServiceWithYamlConfig(op DcliOperationType, cluster, serviceID, version, yamlServiceConfig string) error
 
+	// InstallSupervisorService installs the specified, activated Supervisor
+	// Service version on one Supervisor, using the supervisor-scoped API that
+	// replaces the deprecated cluster-scoped one. Only this API can accept a
+	// service whose images are not signed or trusted.
+	InstallSupervisorService(supervisor, serviceID, version string, acceptUnverified bool) error
+
 	// Enables/Disables PSP supervisor service in the cluster using v1 "set" API.
 	EnableV1SupervisorService(cluster, serviceID string, version *string, serviceConfig map[string]string) error
 	DisableV1SupervisorService(cluster, serviceID string, version *string, serviceConfig map[string]string) error

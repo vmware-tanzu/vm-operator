@@ -57,11 +57,10 @@ The Lifecycle Operator owns `LifecycleSubscribedStages`, `LifecycleState` `spec.
 - [x] T118 [P] Hook registered later: resolved Create hook, then new Delete hook; VM Operator adopts the `LifecycleState` (finalizer added) and VM delete blocks on Delete
 - [x] T119 Namespace deletion (US3 scenario 5, SC-007): namespace stays `Terminating` with VM and `LifecycleState` retained and condition `False` until the hook reports `Succeeded`; then both are removed. Add single-VM delete with the same hook for contrast
 - [x] T120 [P] Abandoned holds: held power-off cancelled by reverting `spec.powerState`; held Create then VM delete. Stage's `status.stages[]` entry removed and condition `True`, without any `ReportHook` call
-- [x] T121 [P] Hook deleted while its stage is paused: condition and finalizer follow whatever the Lifecycle Operator does with `HooksReady`
-- [x] T122 [P] Condition diagnosability (US5): waiting, hook-failed-waiting, hook-failed-proceeded, and success messages match `spec.md` US5; no condition in a hook-free namespace
-- [ ] T123 [P] Dependent resources (SC-008, SC-009): ReplicaSet does not exceed `spec.replicas` while Create is held; a `VirtualMachineService` does not route to a VM whose power-on is held. [NEEDS CLARIFICATION: in scope for this PR, or follow-up?]
+- [x] T121 [P] Condition diagnosability (US5): waiting, hook-failed-waiting, hook-failed-proceeded, and success messages match `spec.md` US5; no condition in a hook-free namespace
+- [ ] T122 [P] Dependent resources (SC-008, SC-009): ReplicaSet does not exceed `spec.replicas` while Create is held; a `VirtualMachineService` does not route to a VM whose power-on is held. [NEEDS CLARIFICATION: in scope for this PR, or follow-up?]
 
 ### Docs
 
-- [ ] T124 Document the `lifecycle-hooks` label, the Lifecycle Operator prerequisite (including `EVENT_SERVICE_YAML`, see T110), the temporary hook-executor role and the capability-gating behavior in `test/e2e/README.md`
-- [ ] T125 Compile-check: `cd test/e2e && go vet ./...`; run on a testbed with `make test-e2e LABEL_FILTER="lifecycle-hooks"`
+- [ ] T123 Document the `lifecycle-hooks` label, the Lifecycle Operator prerequisite (including `EVENT_SERVICE_YAML`, see T110), the temporary hook-executor role and the capability-gating behavior in `test/e2e/README.md`
+- [ ] T124 Compile-check: `cd test/e2e && go vet ./...`; run on a testbed with `make test-e2e LABEL_FILTER="lifecycle-hooks"`

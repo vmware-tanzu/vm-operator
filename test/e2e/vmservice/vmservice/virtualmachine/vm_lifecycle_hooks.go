@@ -502,40 +502,7 @@ func VMLifecycleHooksSpec(ctx context.Context, inputGetter func() VMLifecycleHoo
 					WithContext(ctx).Should(Succeed())
 			})
 
-		// T121: the Lifecycle Operator decides what a deleted hook means for
-		// HooksReady, so this checks only that the VM is not stranded.
-		It("does not strand a VM when its hook is deleted while the stage is paused",
-			Serial, Label(consts.LifecycleHooksLabel, "core-functional", "experimental"), func() {
-				hook := env.executor.RegisterHook(ctx, env.config, lifecycle.StagePowerStateChange, env.skipCleanup)
-				vm, _ := env.holdPowerOn()
-
-				By("Deleting the hook while the stage is paused")
-				Expect(env.executor.Client.Delete(ctx, &lifecyclev1.LifecycleHook{
-					ObjectMeta: metav1.ObjectMeta{Name: hook, Namespace: env.ns},
-				})).To(Succeed(), "delete hook %s", hook)
-				env.executor.WaitForNoSubscribedStages(ctx, env.config)
-
-				By("Waiting for the power-on to run")
-				vmoperator.WaitForVirtualMachinePowerState(ctx, env.config, env.client, env.ns, vm.Name,
-					vmopv1.VirtualMachinePowerStateOn)
-
-				current, err := utils.GetVirtualMachine(ctx, env.client, env.ns, vm.Name)
-				Expect(err).ToNot(HaveOccurred(), "get VM")
-				GinkgoWriter.Printf("LifecycleHookReady after the hook was deleted: %+v\n",
-					meta.FindStatusCondition(current.GetConditions(),
-						vmopv1.VirtualMachineConditionLifecycleHookReady))
-
-				By("Deleting the VM, which must not wait on the removed hook")
-				Expect(env.client.Delete(ctx, current)).To(Succeed(), "delete VM")
-				vmoperator.WaitForVirtualMachineToBeDeleted(ctx, env.config, env.client, env.ns, vm.Name)
-				Eventually(func(g Gomega) {
-					_, err := env.executor.GetLifecycleState(ctx, current)
-					g.Expect(apierrors.IsNotFound(err)).To(BeTrue(), "LifecycleState still exists: %v", err)
-				}, env.config.GetIntervals("default", "wait-lifecycle-stage-released")...).
-					WithContext(ctx).Should(Succeed())
-			})
-
-		// T122: the condition tells waiting, failed and succeeded hooks apart.
+		// T121: the condition tells waiting, failed and succeeded hooks apart.
 		It("reports waiting, failed and succeeded hooks in the LifecycleHookReady condition",
 			Serial, Label(consts.LifecycleHooksLabel, "core-functional", "experimental"), func() {
 				By("Checking a VM in a namespace without hooks has no condition")

@@ -176,6 +176,44 @@ func unitTestsValidateCreate() {
 		})
 	})
 
+	DescribeTable("vNUMA topology against the CPU size",
+		func(cpu *int, nodes, cores *int32, expectedAllowed bool, expectedReason string) {
+			if cpu == nil {
+				ctx.vmClass.Spec.CPU = nil
+			} else {
+				ctx.vmClass.Spec.CPU = vmopv1.FixedClassResource(*resource.NewQuantity(int64(*cpu), resource.DecimalSI))
+			}
+			topology := &vmopv1.VirtualMachineClassCPUTopologySpec{}
+			if nodes != nil {
+				topology.VNUMANodeCount = vmopv1.FixedClassInt(*nodes)
+			}
+			if cores != nil {
+				topology.CoresPerSocket = vmopv1.FixedClassInt(*cores)
+			}
+			ctx.vmClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{Topology: topology}
+			obj, err := builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.Obj = obj
+
+			response := ctx.ValidateCreate(&ctx.WebhookRequestContext)
+			Expect(response.Allowed).To(Equal(expectedAllowed))
+			if expectedReason != "" {
+				Expect(string(response.Result.Reason)).To(ContainSubstring(expectedReason))
+			}
+		},
+		Entry("allows no node count", ptr.To(8), nil, ptr.To(int32(2)), true, ""),
+		Entry("allows a zero node count without cores per socket", ptr.To(8), ptr.To(int32(0)), nil, true, ""),
+		Entry("allows a CPU size that divides into the nodes and sockets", ptr.To(8), ptr.To(int32(2)), ptr.To(int32(2)), true, ""),
+		Entry("allows cores per socket equal to the cores per node", ptr.To(8), ptr.To(int32(2)), ptr.To(int32(4)), true, ""),
+		Entry("allows cores per socket that divide the cores per node", ptr.To(8), ptr.To(int32(2)), ptr.To(int32(1)), true, ""),
+		Entry("allows cores per socket that are a multiple of the cores per node", ptr.To(8), ptr.To(int32(4)), ptr.To(int32(4)), true, ""),
+		Entry("denies nodes without cores per socket", ptr.To(8), ptr.To(int32(2)), nil, false, "requires positive coresPerSocket"),
+		Entry("denies nodes with a zero cores per socket", ptr.To(8), ptr.To(int32(2)), ptr.To(int32(0)), false, "requires positive coresPerSocket"),
+		Entry("denies nodes without a CPU size", nil, ptr.To(int32(2)), ptr.To(int32(2)), false, "divisible CPU size"),
+		Entry("denies a CPU size the nodes do not divide", ptr.To(7), ptr.To(int32(2)), ptr.To(int32(1)), false, "divisible CPU size"),
+		Entry("denies cores per socket unrelated to the cores per node", ptr.To(12), ptr.To(int32(2)), ptr.To(int32(4)), false, "multiple or divisor"),
+	)
+
 	When("the raw configSpec holds a key a typed field covers", func() {
 		create := func(configSpec string, typed *vmopv1.VirtualMachineClassCPUAdvancedSpec) admission.Response {
 			ctx.vmClass.Spec.CPUAdvanced = typed

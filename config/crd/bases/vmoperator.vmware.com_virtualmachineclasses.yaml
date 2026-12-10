@@ -1195,7 +1195,10 @@ spec:
           metadata:
             type: object
           spec:
-            description: VirtualMachineClassSpec defines the desired state of VirtualMachineClass.
+            description: |-
+              VirtualMachineClassSpec defines the desired state of VirtualMachineClass.
+              The class webhook, not CEL, checks the vNUMA node count against the CPU size
+              and the cores per socket, for every API version.
             properties:
               configSpec:
                 description: |-
@@ -2091,28 +2094,6 @@ spec:
                     || quantity(string(self.requests.memory.default)).compareTo(quantity(string(self.limits.memory.default)))
                     <= 0'
             type: object
-            x-kubernetes-validations:
-            - message: a positive vnumaNodeCount default requires a divisible CPU
-                size default
-              rule: '!has(self.cpuAdvanced) || !has(self.cpuAdvanced.topology) ||
-                !has(self.cpuAdvanced.topology.vnumaNodeCount) || !has(self.cpuAdvanced.topology.vnumaNodeCount.default)
-                || self.cpuAdvanced.topology.vnumaNodeCount.default <= 0 || (has(self.cpu)
-                && has(self.cpu.default) && quantity(string(self.cpu.default)).isInteger()
-                && quantity(string(self.cpu.default)).asInteger() > 0 && quantity(string(self.cpu.default)).asInteger()
-                % self.cpuAdvanced.topology.vnumaNodeCount.default == 0)'
-            - message: a positive vnumaNodeCount default requires a positive coresPerSocket
-                default compatible with the cores per NUMA node
-              rule: '!has(self.cpuAdvanced) || !has(self.cpuAdvanced.topology) ||
-                !has(self.cpuAdvanced.topology.vnumaNodeCount) || !has(self.cpuAdvanced.topology.vnumaNodeCount.default)
-                || self.cpuAdvanced.topology.vnumaNodeCount.default <= 0 || !(has(self.cpu)
-                && has(self.cpu.default) && quantity(string(self.cpu.default)).isInteger()
-                && quantity(string(self.cpu.default)).asInteger() > 0 && quantity(string(self.cpu.default)).asInteger()
-                % self.cpuAdvanced.topology.vnumaNodeCount.default == 0) || (has(self.cpuAdvanced.topology.coresPerSocket)
-                && has(self.cpuAdvanced.topology.coresPerSocket.default) && self.cpuAdvanced.topology.coresPerSocket.default
-                > 0 && ((quantity(string(self.cpu.default)).asInteger() / self.cpuAdvanced.topology.vnumaNodeCount.default)
-                % self.cpuAdvanced.topology.coresPerSocket.default == 0 || self.cpuAdvanced.topology.coresPerSocket.default
-                % (quantity(string(self.cpu.default)).asInteger() / self.cpuAdvanced.topology.vnumaNodeCount.default)
-                == 0))'
           status:
             description: VirtualMachineClassStatus defines the observed state of VirtualMachineClass.
             type: object

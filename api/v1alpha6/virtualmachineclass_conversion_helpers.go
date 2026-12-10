@@ -7,6 +7,7 @@ package v1alpha6
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -264,12 +265,18 @@ func restoreClassSpec[S any](
 	return nil
 }
 
-// ClassVGPUPolicy returns a vGPU list policy whose default is a copy of the
-// given devices, each named by its position ("vgpu-0", "vgpu-1", ...). Names are
-// derived from the position so that converting the same legacy list twice
-// yields the same names. An empty list has no policy: an absent policy leaves
-// the field to the class's unlisted-field policy, whereas an empty policy would
-// list it with no bounds.
+// ClassVGPUPolicy returns a fixed vGPU list policy for the given legacy
+// devices. Its default is a copy of the devices, each named by its position
+// ("vgpu-0", "vgpu-1", ...); names are derived from the position so that
+// converting the same legacy list twice yields the same names.
+//
+// An older API version has no device list on a VM, so the class is the only
+// source of devices and a VM cannot change what it supplies. The policy keeps
+// that true once VMs can list devices: count is exactly the number of devices,
+// and allowed has one entry per distinct profile, counting the devices that
+// use it. An empty list has no policy: an absent policy leaves the field to the
+// class's unlisted-field policy, whereas an empty policy would list it with no
+// bounds.
 func ClassVGPUPolicy(devices []VGPUDevice) *VGPUDeviceListPolicy {
 	if len(devices) == 0 {
 		return nil
@@ -278,12 +285,45 @@ func ClassVGPUPolicy(devices []VGPUDevice) *VGPUDeviceListPolicy {
 	for i := range devices {
 		devices[i].Name = fmt.Sprintf("vgpu-%d", i)
 	}
-	return &VGPUDeviceListPolicy{Default: devices}
+	return fixedVGPUPolicy(devices)
 }
 
-// ClassDynamicDirectPathIOPolicy returns a Dynamic DirectPath I/O list policy
-// whose default is the given devices, each named by its position
-// ("ddpio-0", "ddpio-1", ...). See ClassVGPUPolicy.
+// fixedVGPUPolicy returns the fixed policy for devices that already have their
+// names, or nil for an empty list. Devices of one profile share an allowed
+// entry because the first matching entry applies to a device.
+func fixedVGPUPolicy(devices []VGPUDevice) *VGPUDeviceListPolicy {
+	if len(devices) == 0 {
+		return nil
+	}
+	var (
+		allowed = []VGPUDeviceAllowed{}
+		index   = map[string]int{}
+	)
+	for _, d := range devices {
+		i, ok := index[d.ProfileName]
+		if !ok {
+			i = len(allowed)
+			index[d.ProfileName] = i
+			allowed = append(allowed, VGPUDeviceAllowed{
+				VGPUDeviceMatcher: VGPUDeviceMatcher{ProfileName: ptrTo(escapeMatchPattern(d.ProfileName))},
+				Count:             fixedCount(0),
+			})
+		}
+		*allowed[i].Count.Min++
+		*allowed[i].Count.Max++
+	}
+	return &VGPUDeviceListPolicy{
+		Count:   fixedCount(int32(len(devices))), //nolint:gosec // Device lists are small.
+		Default: devices,
+		Allowed: &allowed,
+	}
+}
+
+// ClassDynamicDirectPathIOPolicy returns a fixed Dynamic DirectPath I/O list
+// policy for the given legacy devices, each named by its position ("ddpio-0",
+// "ddpio-1", ...). Allowed has one entry per distinct vendorID and deviceID
+// pair, counting the devices that use it; the custom label is not a key. See
+// ClassVGPUPolicy.
 func ClassDynamicDirectPathIOPolicy(devices []DynamicDirectPathIODevice) *DynamicDirectPathIODeviceListPolicy {
 	if len(devices) == 0 {
 		return nil
@@ -292,7 +332,60 @@ func ClassDynamicDirectPathIOPolicy(devices []DynamicDirectPathIODevice) *Dynami
 	for i := range devices {
 		devices[i].Name = fmt.Sprintf("ddpio-%d", i)
 	}
-	return &DynamicDirectPathIODeviceListPolicy{Default: devices}
+	return fixedDynamicDirectPathIOPolicy(devices)
+}
+
+// fixedDynamicDirectPathIOPolicy returns the fixed policy for devices that
+// already have their names, or nil for an empty list.
+func fixedDynamicDirectPathIOPolicy(devices []DynamicDirectPathIODevice) *DynamicDirectPathIODeviceListPolicy {
+	if len(devices) == 0 {
+		return nil
+	}
+	var (
+		allowed = []DynamicDirectPathIODeviceAllowed{}
+		index   = map[[2]int64]int{}
+	)
+	for _, d := range devices {
+		key := [2]int64{d.VendorID, d.DeviceID}
+		i, ok := index[key]
+		if !ok {
+			i = len(allowed)
+			index[key] = i
+			allowed = append(allowed, DynamicDirectPathIODeviceAllowed{
+				DynamicDirectPathIODeviceMatcher: DynamicDirectPathIODeviceMatcher{
+					VendorID: ptrTo(d.VendorID),
+					DeviceID: ptrTo(d.DeviceID),
+				},
+				Count: fixedCount(0),
+			})
+		}
+		*allowed[i].Count.Min++
+		*allowed[i].Count.Max++
+	}
+	return &DynamicDirectPathIODeviceListPolicy{
+		Count:   fixedCount(int32(len(devices))), //nolint:gosec // Device lists are small.
+		Default: devices,
+		Allowed: &allowed,
+	}
+}
+
+func fixedCount(n int32) *CountRange {
+	return &CountRange{Min: ptrTo(n), Max: ptrTo(n)}
+}
+
+func ptrTo[T any](v T) *T { return &v }
+
+// escapeMatchPattern escapes the characters of a profile name that a
+// path.Match pattern treats as special, so the pattern matches only that name.
+func escapeMatchPattern(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		if strings.ContainsRune(`\*?[`, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // GetDefault returns the default vGPU devices, or nil when the policy or its
@@ -356,8 +449,11 @@ func ConvertClassDevices[S, D any](
 // can change nothing else: count, allowed and denied are restored, except that
 // a count the writer's changed default doesn't satisfy is dropped (the writer's
 // list wins). The default is restored too, unless the older writer changed it;
-// the writer's devices then replace it. Projected is the preserved hardware converted down
-// and back up without its conversion annotation.
+// the writer's devices then replace it. A preserved policy that has the fixed
+// shape of a converted class is rebuilt for the writer's devices instead, so it
+// stays fixed to the new list rather than to the old one. Projected is the
+// preserved hardware converted down and back up without its conversion
+// annotation.
 func restoreClassDevices(dst, preserved, projected *VirtualMachineClassHardware) {
 	if p := preserved.VGPUs; p != nil {
 		restored := p.DeepCopy()
@@ -366,15 +462,20 @@ func restoreClassDevices(dst, preserved, projected *VirtualMachineClassHardware)
 				dst.VGPUs.GetDefault(), p.Default, "vgpu",
 				[]func(VGPUDevice) any{func(d VGPUDevice) any { return d.ProfileName }},
 				func(d *VGPUDevice) *string { return &d.Name })
-			dropCountOutside(&restored.Count, len(restored.Default))
-			// An older writer that clears the devices of a policy with
-			// nothing else in it removes the policy rather than leaving {}:
-			// {} lists the field with no bounds, which opens it in a class
-			// whose unlisted-field policy would otherwise close it. A {}
-			// written through v1alpha6 is left as is.
-			if restored.Count == nil && len(restored.Default) == 0 &&
-				restored.Allowed == nil && len(restored.Denied) == 0 {
-				restored = nil
+			if apiequality.Semantic.DeepEqual(p, fixedVGPUPolicy(p.Default)) {
+				// A converted class stays fixed, now to the writer's list.
+				restored = fixedVGPUPolicy(restored.Default)
+			} else {
+				dropCountOutside(&restored.Count, len(restored.Default))
+				// An older writer that clears the devices of a policy with
+				// nothing else in it removes the policy rather than leaving {}:
+				// {} lists the field with no bounds, which opens it in a class
+				// whose unlisted-field policy would otherwise close it. A {}
+				// written through v1alpha6 is left as is.
+				if restored.Count == nil && len(restored.Default) == 0 &&
+					restored.Allowed == nil && len(restored.Denied) == 0 {
+					restored = nil
+				}
 			}
 		}
 		dst.VGPUs = restored
@@ -392,10 +493,14 @@ func restoreClassDevices(dst, preserved, projected *VirtualMachineClassHardware)
 					func(d DynamicDirectPathIODevice) any { return [2]any{d.VendorID, d.DeviceID} },
 				},
 				func(d *DynamicDirectPathIODevice) *string { return &d.Name })
-			dropCountOutside(&restored.Count, len(restored.Default))
-			if restored.Count == nil && len(restored.Default) == 0 &&
-				restored.Allowed == nil && len(restored.Denied) == 0 {
-				restored = nil
+			if apiequality.Semantic.DeepEqual(p, fixedDynamicDirectPathIOPolicy(p.Default)) {
+				restored = fixedDynamicDirectPathIOPolicy(restored.Default)
+			} else {
+				dropCountOutside(&restored.Count, len(restored.Default))
+				if restored.Count == nil && len(restored.Default) == 0 &&
+					restored.Allowed == nil && len(restored.Denied) == 0 {
+					restored = nil
+				}
 			}
 		}
 		dst.DynamicDirectPathIODevices = restored

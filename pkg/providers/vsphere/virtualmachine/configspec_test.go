@@ -3487,9 +3487,7 @@ var _ = Describe("Class vNUMA for the VM's CPU count", Label(testlabels.API), fu
 
 	setVMCPU := func(cpu string) {
 		q := resource.MustParse(cpu)
-		vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
-			Size: &vmopv1.VirtualMachineResourceQuantity{CPU: &q},
-		}
+		vm.Spec.CPU = &q
 	}
 
 	It("keeps the class cores per node when the VM sets no CPU count", func() {
@@ -3597,7 +3595,7 @@ var _ = Describe("Class hardware devices with typed presets", Label(testlabels.A
 		// was not empty; once an older write promotes the key, the raw ConfigSpec
 		// is empty and the devices are added. This pins that edge case.
 		spec := &vmopv1.VirtualMachineClassSpec{
-			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.LegacyClassBool(true)},
+			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)},
 		}
 		spec.Hardware.VGPUs = vGPUs.DeepCopy()
 		Expect(spec.ConfigSpec).To(BeEmpty())

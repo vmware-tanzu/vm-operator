@@ -54,9 +54,8 @@ func adjustClassVNUMA(
 	cores := int64(*configSpec.VirtualNuma.CoresPerNumaNode)
 
 	// A VM that sets its own CPU size gets cores per node that follow it.
-	res := vmCtx.VM.Spec.Resources
-	if res != nil && res.Size != nil && res.Size.CPU != nil {
-		vmCPU := res.Size.CPU.Value()
+	if vmCtx.VM.Spec.CPU != nil {
+		vmCPU := vmCtx.VM.Spec.CPU.Value()
 		classCPU := vmopv1.ClassResourceDefault(vmClassSpec.CPU)
 		if classCPU.Value() != vmCPU {
 			if vmCPU <= 0 || vmCPU > math.MaxInt32 || vmCPU%int64(*nodes) != 0 {

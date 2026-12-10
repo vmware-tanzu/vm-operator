@@ -140,21 +140,9 @@ func ClassProfileDefault(value *EnumPolicy) string {
 	return *value.Default
 }
 
-// LegacyClassBool converts a preset that only a legacy ConfigSpec held into a
-// boolean policy that fills an unset VM field but never replaces a VM's value,
-// as the VM's own spec has always taken precedence over the class ConfigSpec.
-func LegacyClassBool(value bool) *BoolPolicy {
-	allowOverride := true
-	return &BoolPolicy{Default: &value, AllowOverride: &allowOverride}
-}
-
-// LegacyClassInt converts a preset that only a legacy ConfigSpec held into an
-// unbounded range with a default. See LegacyClassBool.
-func LegacyClassInt(value int32) *IntRange {
-	return &IntRange{Default: &value}
-}
-
-// FixedClassBool converts a legacy preset into a fixed boolean policy.
+// FixedClassBool converts a legacy preset into a fixed boolean policy. An
+// upgraded class keeps supplying what it supplied before, and a VM, which had
+// no such field in the older API, cannot change it.
 func FixedClassBool(value bool) *BoolPolicy {
 	allowOverride := false
 	return &BoolPolicy{Default: &value, AllowOverride: &allowOverride}
@@ -194,6 +182,13 @@ func ClassLongDefault(policy *LongRange) *int64 {
 		return nil
 	}
 	return classScalarCopy(policy.Default)
+}
+
+// FixedClassEnum converts a legacy preset into a fixed enum policy: the one
+// allowed value is the default.
+func FixedClassEnum(value string) *EnumPolicy {
+	allowed := []string{value}
+	return &EnumPolicy{Default: &value, Allowed: &allowed}
 }
 
 // ClassEnumDefault returns the explicit or sole allowed scalar default.

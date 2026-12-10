@@ -499,7 +499,8 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(json.Unmarshal(body, spoke)).To(Succeed())
 				Expect(spoke.ConvertTo(&restored)).To(Succeed())
-				Expect(restored.Spec.CPUAdvanced.HotRemoveEnabled).To(Equal(vmopv1.LegacyClassBool(false)))
+				// The writer's value is taken and the preserved governance stays.
+				Expect(restored.Spec.CPUAdvanced.HotRemoveEnabled).To(Equal(&vmopv1.BoolPolicy{Default: ptrTo(false), AllowOverride: &override}))
 				Expect(restored.Spec.CPUAdvanced.IOMMUEnabled).To(Equal(hub.Spec.CPUAdvanced.IOMMUEnabled))
 				Expect(restored.Spec.Resources).To(Equal(hub.Spec.Resources))
 			})
@@ -536,15 +537,20 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				}
 			})
 
-			It("promotes raw-only presets as policies a VM value can override", func() {
+			// A v1alpha5 VM has none of these fields, so the class was the only
+			// source of a value and a VM of an upgraded class cannot change it.
+			It("promotes raw-only presets as fixed policies a VM value cannot override", func() {
 				spoke := version.newSpoke()
-				Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"cpus":4,"memory":"4Gi"},"configSpec":{"cpuHotAddEnabled":true,"nestedHVEnabled":false,"numCoresPerSocket":2}}}`), spoke)).To(Succeed())
+				Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"cpus":4,"memory":"4Gi"},"configSpec":{"cpuHotAddEnabled":true,"nestedHVEnabled":false,"numCoresPerSocket":2,"latencySensitivity":{"level":"high"},"simultaneousThreads":2}}}`), spoke)).To(Succeed())
 				var hub vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&hub)).To(Succeed())
-				Expect(hub.Spec.CPUAdvanced.HotAddEnabled.AllowOverride).To(HaveValue(BeTrue()))
-				Expect(hub.Spec.CPUAdvanced.NestedHardwareVirtualizationEnabled.AllowOverride).To(HaveValue(BeTrue()))
-				Expect(hub.Spec.CPUAdvanced.Topology.CoresPerSocket.Min).To(BeNil())
-				Expect(hub.Spec.CPUAdvanced.Topology.CoresPerSocket.Max).To(BeNil())
+				Expect(hub.Spec.CPUAdvanced.HotAddEnabled).To(Equal(&vmopv1.BoolPolicy{Default: ptrTo(true), AllowOverride: ptrTo(false)}))
+				Expect(hub.Spec.CPUAdvanced.NestedHardwareVirtualizationEnabled).To(Equal(&vmopv1.BoolPolicy{Default: ptrTo(false), AllowOverride: ptrTo(false)}))
+				Expect(hub.Spec.CPUAdvanced.Topology.CoresPerSocket).To(Equal(&vmopv1.IntRange{Min: i32(2), Max: i32(2), Default: i32(2)}))
+				Expect(hub.Spec.CPUAdvanced.LatencySensitivity).To(Equal(&vmopv1.EnumPolicy{
+					Default: ptrTo("HighWithHyperthreading"),
+					Allowed: &[]string{"HighWithHyperthreading"},
+				}))
 			})
 
 			// editSpoke applies an older writer's edit to the spoke's JSON.
@@ -607,7 +613,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 					editConfigSpec(spec, func(cs map[string]any) { cs["numCoresPerSocket"] = 8 })
 				})
 				Expect(edited.ConvertTo(&restored)).To(Succeed())
-				Expect(restored.Spec.CPUAdvanced.Topology.CoresPerSocket).To(Equal(vmopv1.LegacyClassInt(8)))
+				Expect(restored.Spec.CPUAdvanced.Topology.CoresPerSocket).To(Equal(vmopv1.FixedClassInt(8)))
 				Expect(restored.Spec.CPUAdvanced.HotAddEnabled).To(Equal(hub.Spec.CPUAdvanced.HotAddEnabled))
 			})
 
@@ -872,9 +878,20 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				hub.Spec.ConfigSpec = []byte(cs)
 				return hub
 			}
+			// upgrade is what up-conversion stores for a legacy class: the older
+			// API's raw presets promoted to fixed typed policies.
+			upgrade := func(legacy *vmopv1.VirtualMachineClass) *vmopv1.VirtualMachineClass {
+				GinkgoHelper()
+				old := version.newSpoke()
+				Expect(old.ConvertFrom(legacy)).To(Succeed())
+				stored := &vmopv1.VirtualMachineClass{}
+				Expect(old.ConvertTo(stored)).To(Succeed())
+				return stored
+			}
+			// governanceOnly holds typed policies that have no default of their own.
 			governanceOnly := func() *vmopv1.VirtualMachineClass {
 				allow := true
-				hub := computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"annotation":"a","cpuHotAddEnabled":true,"nestedHVEnabled":false}`)
+				hub := computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"annotation":"a"}`)
 				hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
 					HotAddEnabled:                       &vmopv1.BoolPolicy{AllowOverride: &allow},
 					NestedHardwareVirtualizationEnabled: &vmopv1.BoolPolicy{},
@@ -886,24 +903,24 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				hub  func() *vmopv1.VirtualMachineClass
 			}{
 				{"booleans", func() *vmopv1.VirtualMachineClass {
-					return computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"annotation":"a","cpuHotAddEnabled":true,"cpuHotRemoveEnabled":false,"flags":{"vvtdEnabled":false},"nestedHVEnabled":true,"vPMCEnabled":false,"memoryHotAddEnabled":true}`)
+					return upgrade(computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"annotation":"a","cpuHotAddEnabled":true,"cpuHotRemoveEnabled":false,"flags":{"vvtdEnabled":false},"nestedHVEnabled":true,"vPMCEnabled":false,"memoryHotAddEnabled":true}`))
 				}},
 				{"topology", func() *vmopv1.VirtualMachineClass {
-					return computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"annotation":"a","numCoresPerSocket":2,"virtualNuma":{"coresPerNumaNode":4}}`)
+					return upgrade(computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"annotation":"a","numCoresPerSocket":2,"virtualNuma":{"coresPerNumaNode":4}}`))
 				}},
 				{"cores per socket only", func() *vmopv1.VirtualMachineClass {
-					return computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"annotation":"a","numCoresPerSocket":4}`)
+					return upgrade(computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"annotation":"a","numCoresPerSocket":4}`))
 				}},
 				{"latency with hyperthreading", func() *vmopv1.VirtualMachineClass {
-					return computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"annotation":"a","latencySensitivity":{"level":"high"},"simultaneousThreads":2}`)
+					return upgrade(computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"annotation":"a","latencySensitivity":{"level":"high"},"simultaneousThreads":2}`))
 				}},
 				{"latency normal", func() *vmopv1.VirtualMachineClass {
-					return computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"annotation":"a","latencySensitivity":{"level":"normal"}}`)
+					return upgrade(computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"annotation":"a","latencySensitivity":{"level":"normal"}}`))
 				}},
 				{"everything", func() *vmopv1.VirtualMachineClass {
-					return computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"annotation":"a","cpuHotAddEnabled":true,"cpuHotRemoveEnabled":false,"flags":{"vvtdEnabled":false},"nestedHVEnabled":true,"vPMCEnabled":false,"memoryHotAddEnabled":true,"numCoresPerSocket":2,"virtualNuma":{"coresPerNumaNode":4},"latencySensitivity":{"level":"high"},"simultaneousThreads":2}`)
+					return upgrade(computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"annotation":"a","cpuHotAddEnabled":true,"cpuHotRemoveEnabled":false,"flags":{"vvtdEnabled":false},"nestedHVEnabled":true,"vPMCEnabled":false,"memoryHotAddEnabled":true,"numCoresPerSocket":2,"virtualNuma":{"coresPerNumaNode":4},"latencySensitivity":{"level":"high"},"simultaneousThreads":2}`))
 				}},
-				{"governance next to raw keys", governanceOnly},
+				{"governance only", governanceOnly},
 			} {
 				// Each edit is applied to the older client's view of the class.
 				type computeEdit struct {
@@ -989,10 +1006,13 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 						Expect(edited.ConvertTo(&out)).To(Succeed())
 						expectComputeInvariants(&out, edited)
 						if edit.do == nil {
-							// The annotation round trip sorts the raw keys, which is a
-							// known limitation, so compare the ConfigSpec as JSON.
+							// A no-op write must give back the class as stored.
 							gotSpec, wantSpec := out.Spec.DeepCopy(), hub.Spec.DeepCopy()
-							Expect(string(gotSpec.ConfigSpec)).To(MatchJSON(string(wantSpec.ConfigSpec)))
+							if len(wantSpec.ConfigSpec) == 0 {
+								Expect(gotSpec.ConfigSpec).To(BeEmpty())
+							} else {
+								Expect(string(gotSpec.ConfigSpec)).To(MatchJSON(string(wantSpec.ConfigSpec)))
+							}
 							gotSpec.ConfigSpec, wantSpec.ConfigSpec = nil, nil
 							Expect(apiequality.Semantic.DeepEqual(gotSpec, wantSpec)).To(BeTrue(), "a no-op write must restore the class as stored")
 						}
@@ -1036,9 +1056,9 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(err).NotTo(HaveOccurred())
 			})
 
-			// A typed policy that has no default of its own (governance only)
-			// can sit next to a raw key for the same setting.
-			It("drops the stale raw key when an older client edits it next to a governance-only policy", func() {
+			// A typed policy that has no default of its own (governance only) gets
+			// the default an older writer adds as a raw key, and keeps its governance.
+			It("takes the default an older client adds next to a governance-only policy", func() {
 				spoke := version.newSpoke()
 				Expect(spoke.ConvertFrom(governanceOnly())).To(Succeed())
 				edited := editSpoke(spoke, func(spec map[string]any) {
@@ -1051,16 +1071,16 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(string(out.Spec.ConfigSpec)).NotTo(ContainSubstring("cpuHotAddEnabled"))
 			})
 
-			It("keeps a raw preset next to a governance-only policy when an older client edits an unrelated key", func() {
+			It("keeps a governance-only policy when an older client edits an unrelated key", func() {
+				hub := governanceOnly()
 				spoke := version.newSpoke()
-				Expect(spoke.ConvertFrom(governanceOnly())).To(Succeed())
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
 				edited := editSpoke(spoke, func(spec map[string]any) {
 					editConfigSpec(spec, func(cs map[string]any) { cs["annotation"] = "edited" })
 				})
 				var out vmopv1.VirtualMachineClass
 				Expect(edited.ConvertTo(&out)).To(Succeed())
-				Expect(vmopv1.ClassBoolDefault(out.Spec.CPUAdvanced.HotAddEnabled)).To(HaveValue(BeTrue()))
-				Expect(out.Spec.CPUAdvanced.HotAddEnabled.AllowOverride).To(HaveValue(BeTrue()))
+				Expect(out.Spec.CPUAdvanced).To(Equal(hub.Spec.CPUAdvanced))
 				Expect(string(out.Spec.ConfigSpec)).To(ContainSubstring(`"annotation":"edited"`))
 			})
 
@@ -1120,14 +1140,15 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(string(restored.Spec.ConfigSpec)).To(ContainSubstring(`"annotation":"edited"`))
 			})
 
-			It("restores raw-only presets unchanged after a no-op older write", func() {
+			It("promotes raw-only presets, and only them, on a no-op older write", func() {
 				hub := rawOnlyClass()
 				spoke := version.newSpoke()
 				Expect(spoke.ConvertFrom(hub)).To(Succeed())
 				var restored vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&restored)).To(Succeed())
-				Expect(restored.Spec.CPUAdvanced).To(BeNil())
-				Expect(apiequality.Semantic.DeepEqual(restored.Spec, hub.Spec)).To(BeTrue())
+				expectOneCopy(restored.Spec, ptrTo(false), ptrTo(int32(2)))
+				Expect(restored.Spec.CPUAdvanced.HotAddEnabled).To(Equal(vmopv1.FixedClassBool(false)))
+				Expect(restored.Spec.ConfigSpec).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":2}`))
 			})
 
 			It("leaves a raw simultaneousThreads of 1 raw and does not own it on restore", func() {
@@ -1137,10 +1158,12 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				spoke := version.newSpoke()
 				Expect(spoke.ConvertFrom(hub)).To(Succeed())
 
-				// A no-op write restores the class as stored.
+				// A no-op write promotes the level and leaves the raw 1 alone.
 				var restored vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&restored)).To(Succeed())
-				Expect(apiequality.Semantic.DeepEqual(restored.Spec, hub.Spec)).To(BeTrue())
+				Expect(restored.Spec.CPUAdvanced.LatencySensitivity.Default).To(HaveValue(Equal("High")))
+				Expect(string(restored.Spec.ConfigSpec)).To(ContainSubstring(`"simultaneousThreads":1`))
+				Expect(string(restored.Spec.ConfigSpec)).NotTo(ContainSubstring("latencySensitivity"))
 
 				// Promotion keeps the raw 1, so what reaches vSphere is what main sent.
 				fromSpoke := editSpoke(spoke, func(spec map[string]any) {
@@ -1294,16 +1317,26 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				}
 			})
 
-			It("keeps a class whose configSpec holds promotable keys but no typed policy through a no-op older write", func() {
+			It("promotes the promotable keys of a legacy class on a no-op older write and keeps the rest", func() {
 				hub := classWithPolicies()
 				hub.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep","cpuHotAddEnabled":true,"numCoresPerSocket":2}`)
 				spoke := version.newSpoke()
 				Expect(spoke.ConvertFrom(hub)).To(Succeed())
 				var restored vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&restored)).To(Succeed())
-				Expect(restored.Spec.CPUAdvanced).To(BeNil())
-				Expect(restored.Spec.ConfigSpec).To(MatchJSON(string(hub.Spec.ConfigSpec)))
-				Expect(apiequality.Semantic.DeepEqual(restored.Spec, hub.Spec)).To(BeTrue())
+				Expect(restored.Spec.CPUAdvanced.HotAddEnabled).To(Equal(vmopv1.FixedClassBool(true)))
+				Expect(restored.Spec.CPUAdvanced.Topology.CoresPerSocket).To(Equal(vmopv1.FixedClassInt(2)))
+				Expect(restored.Spec.ConfigSpec).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep"}`))
+
+				// A second no-op write, now of a class that holds the policies,
+				// gives it back unchanged.
+				again := version.newSpoke()
+				Expect(again.ConvertFrom(&restored)).To(Succeed())
+				var twice vmopv1.VirtualMachineClass
+				Expect(again.ConvertTo(&twice)).To(Succeed())
+				Expect(twice.Spec.ConfigSpec).To(MatchJSON(string(restored.Spec.ConfigSpec)))
+				twice.Spec.ConfigSpec, restored.Spec.ConfigSpec = nil, nil
+				Expect(apiequality.Semantic.DeepEqual(twice.Spec, restored.Spec)).To(BeTrue())
 			})
 
 			It("round trips a raw-only memory allocation as a stable class", func() {

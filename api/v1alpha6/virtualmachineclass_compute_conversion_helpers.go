@@ -5,7 +5,6 @@
 package v1alpha6
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -66,7 +65,7 @@ func promoteClassCompute(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDocu
 	for _, field := range classComputeBoolFields(spec) {
 		var value bool
 		if ok, err := doc.Get(field.path, &value); err == nil && ok {
-			*field.policy = LegacyClassBool(value)
+			*field.policy = FixedClassBool(value)
 			if err := doc.Delete(field.path); err != nil {
 				return err
 			}
@@ -81,7 +80,7 @@ func promoteClassCompute(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDocu
 func promoteClassCPUTopology(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDocument) error {
 	var cores int32
 	if ok, err := doc.Get("numCoresPerSocket", &cores); err == nil && ok && cores >= 0 {
-		spec.CPUAdvanced.Topology.CoresPerSocket = LegacyClassInt(cores)
+		spec.CPUAdvanced.Topology.CoresPerSocket = FixedClassInt(cores)
 		if err := doc.Delete("numCoresPerSocket"); err != nil {
 			return err
 		}
@@ -102,7 +101,7 @@ func promoteClassCPUTopology(spec *VirtualMachineClassSpec, doc *ClassConfigSpec
 			}
 		}
 		if count != nil {
-			spec.CPUAdvanced.Topology.VNUMANodeCount = LegacyClassInt(*count)
+			spec.CPUAdvanced.Topology.VNUMANodeCount = FixedClassInt(*count)
 			if err := doc.Delete("virtualNuma.coresPerNumaNode"); err != nil {
 				return err
 			}
@@ -137,7 +136,7 @@ func promoteClassLatency(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDocu
 		}
 
 		if selected != "" {
-			spec.CPUAdvanced.LatencySensitivity = &EnumPolicy{Default: &selected}
+			spec.CPUAdvanced.LatencySensitivity = FixedClassEnum(selected)
 			if err := doc.Delete("latencySensitivity.level"); err != nil {
 				return err
 			}
@@ -258,85 +257,38 @@ func (p classProjection) projectLatency(spec *VirtualMachineClassSpec) error {
 // a ConfigSpec, which is an object, so it cannot collide with a real `{}`.
 const classConfigSpecCreated = `"vmoperator.vmware.com/class-configspec-created"`
 
-// conversionRewritesConfigSpec reports whether converting the class to an older
-// API and back would change its ConfigSpec bytes: typed presets render into it
-// and promotion moves them out again, or it holds a promotable key. Only then
-// does the residual ConfigSpec need to be preserved for an unchanged older
-// write to restore it exactly.
-func conversionRewritesConfigSpec(spec *VirtualMachineClassSpec) bool {
-	if len(spec.ConfigSpec) == 0 && spec.CPUAdvanced == nil && spec.MemoryAdvanced == nil {
-		return false
-	}
-	out := spec.DeepCopy()
-	out.ConfigSpec = ProjectClassConfigSpecForOlderAPI(spec)
-	if err := PromoteClassConfigSpec(out); err != nil {
-		return false
-	}
-	return !bytes.Equal(out.ConfigSpec, spec.ConfigSpec)
-}
-
 // preserveClassCompute stores the compute policies an older API cannot
-// represent, and the residual ConfigSpec when conversion rewrites it.
+// represent. Conversion renders the presets into the ConfigSpec and promotion
+// takes them out again, which leaves nothing but a type name behind, and an
+// emptied ConfigSpec is omitted. A class with no ConfigSpec, or one that holds
+// no setting, is stored so that restore can put it back as it was: a marker
+// when there was none.
 func preserveClassCompute(data, in *VirtualMachineClassSpec) {
 	data.CPUAdvanced, data.MemoryAdvanced = in.CPUAdvanced, in.MemoryAdvanced
-	if conversionRewritesConfigSpec(in) {
+	if in.CPUAdvanced == nil && in.MemoryAdvanced == nil {
+		return
+	}
+	switch {
+	case len(in.ConfigSpec) == 0:
+		data.ConfigSpec = json.RawMessage(classConfigSpecCreated)
+	case classConfigSpecHoldsNothing(in.ConfigSpec):
 		data.ConfigSpec = in.ConfigSpec
-		if len(data.ConfigSpec) == 0 {
-			data.ConfigSpec = json.RawMessage(classConfigSpecCreated)
-		}
 	}
 }
 
-// computeRestore tracks how an older write is restored across the typed
-// compute policies and the raw ConfigSpec, which hold the same settings.
-//
-// A setting must be in exactly one of them: a promoted policy and the raw key it
-// came from must not both survive, and neither must both be dropped. The
-// preserved raw ConfigSpec and the preserved nil policies therefore go back
-// together, as a unit, and only when the older writer left the rest of the raw
-// ConfigSpec alone. Otherwise the policies that promotion produced stay, and the
-// raw ConfigSpec stays as the writer wrote it.
-type computeRestore struct {
-	// keepPromoted is set when the preserved raw ConfigSpec is not restored, so
-	// a preserved nil policy must not replace a policy promoted from the raw
-	// value the writer sent.
-	keepPromoted bool
-	// dropKeys are raw keys the writer changed or removed. They must not come
-	// back with the preserved raw ConfigSpec.
-	dropKeys []string
+// classConfigSpecHoldsNothing reports whether a ConfigSpec is an object with no
+// setting, such as `{}` or one with only its type name.
+func classConfigSpecHoldsNothing(raw json.RawMessage) bool {
+	doc, err := ParseClassConfigSpec(raw)
+	return err == nil && classConfigSpecObjectEmpty(doc.root)
 }
 
-// A key the older writer changed or removed must not come back with the
-// preserved raw ConfigSpec, whether the preserved policy is nil or only governs
-// (has no default of its own) next to a raw key. A preserved policy that has a
-// default renders over the raw key, so the raw key is stale then too.
-func (r *computeRestore) boolPolicy(path string, dst **BoolPolicy, preserved, projected *BoolPolicy) {
-	if !apiequality.Semantic.DeepEqual(*dst, projected) {
-		r.dropKeys = append(r.dropKeys, path)
-	}
-	restoreBoolPolicy(dst, preserved, projected, r.keepPromoted)
-}
-
-func (r *computeRestore) intRange(path string, dst **IntRange, preserved, projected *IntRange) {
-	if !apiequality.Semantic.DeepEqual(*dst, projected) {
-		r.dropKeys = append(r.dropKeys, path)
-	}
-	restoreIntRange(dst, preserved, projected, r.keepPromoted)
-}
-
-func (r *computeRestore) enumPolicy(paths []string, dst **EnumPolicy, preserved, projected *EnumPolicy) {
-	if !apiequality.Semantic.DeepEqual(*dst, projected) {
-		r.dropKeys = append(r.dropKeys, paths...)
-	}
-	restoreEnumPolicy(dst, preserved, projected, r.keepPromoted)
-}
-
+// restoreClassCompute restores the typed compute policies an older writer did
+// not change. A setting is in exactly one of the typed policy and the raw
+// ConfigSpec: up-conversion always promotes a raw key the typed field can
+// express, so the restore only has to decide, per policy, between the preserved
+// policy and the one promotion produced from the older writer's value.
 func restoreClassCompute(dst, preserved, projected *VirtualMachineClassSpec) {
-	rawStored := len(preserved.ConfigSpec) > 0
-	// The raw ConfigSpec is restored only when the writer left it as projected.
-	unit := rawStored && apiequality.Semantic.DeepEqual(dst.ConfigSpec, projected.ConfigSpec)
-	r := &computeRestore{keepPromoted: rawStored && !unit}
-
 	// Container-level comparisons use dst as the older API's write produced
 	// it, before any field below is restored.
 	dstCPU, dstMemory := dst.CPUAdvanced.DeepCopy(), dst.MemoryAdvanced.DeepCopy()
@@ -352,108 +304,57 @@ func restoreClassCompute(dst, preserved, projected *VirtualMachineClassSpec) {
 	}
 
 	initClassCompute(dst)
-	// Promotion produced this cores per socket from the raw numCoresPerSocket.
-	promotedCoresPerSocket := dst.CPUAdvanced.Topology.CoresPerSocket.DeepCopy()
 	p, j := preserved.DeepCopy(), projected.DeepCopy()
 	initClassCompute(p)
 	initClassCompute(j)
 	dstFields, pFields, jFields := classComputeBoolFields(dst), classComputeBoolFields(p), classComputeBoolFields(j)
 	for i := range dstFields {
-		r.boolPolicy(dstFields[i].path, dstFields[i].policy, *pFields[i].policy, *jFields[i].policy)
+		restoreBoolPolicy(dstFields[i].policy, *pFields[i].policy, *jFields[i].policy)
 	}
-	r.enumPolicy([]string{"latencySensitivity.level", "simultaneousThreads"},
-		&dst.CPUAdvanced.LatencySensitivity, p.CPUAdvanced.LatencySensitivity, j.CPUAdvanced.LatencySensitivity)
-	r.intRange("numCoresPerSocket",
-		&dst.CPUAdvanced.Topology.CoresPerSocket, p.CPUAdvanced.Topology.CoresPerSocket, j.CPUAdvanced.Topology.CoresPerSocket)
+	restoreEnumPolicy(&dst.CPUAdvanced.LatencySensitivity, p.CPUAdvanced.LatencySensitivity, j.CPUAdvanced.LatencySensitivity)
+	restoreIntRange(&dst.CPUAdvanced.Topology.CoresPerSocket, p.CPUAdvanced.Topology.CoresPerSocket, j.CPUAdvanced.Topology.CoresPerSocket)
 	// An older writer sees and writes coresPerNumaNode, so the node count it
 	// means is the one derived from that value and the new CPU count, which
 	// promotion already put in dst. The usual rule then applies to it.
-	r.intRange("virtualNuma.coresPerNumaNode",
-		&dst.CPUAdvanced.Topology.VNUMANodeCount, p.CPUAdvanced.Topology.VNUMANodeCount, j.CPUAdvanced.Topology.VNUMANodeCount)
-
-	// A typed node count is derived from the typed cores per socket, and the
-	// class is not valid without it. When the node count stays typed because
-	// the writer changed it, or the CPU count it follows, cores per socket stays
-	// typed too, even though the writer left numCoresPerSocket itself alone and
-	// the preserved nil policy would otherwise move it back to the raw
-	// ConfigSpec.
-	topology := dst.CPUAdvanced.Topology
-	if nodes := ClassIntDefault(topology.VNUMANodeCount); nodes != nil && *nodes > 0 &&
-		ClassIntDefault(topology.CoresPerSocket) == nil && promotedCoresPerSocket != nil {
-		topology.CoresPerSocket = promotedCoresPerSocket
-		r.dropKeys = append(r.dropKeys, "numCoresPerSocket")
-	}
+	restoreIntRange(&dst.CPUAdvanced.Topology.VNUMANodeCount, p.CPUAdvanced.Topology.VNUMANodeCount, j.CPUAdvanced.Topology.VNUMANodeCount)
 	trimClassCompute(dst)
 
-	// An empty container survives only when nothing inside it changed. When the
-	// preserved raw ConfigSpec is not restored, the per-field restores above
-	// already merged the preserved typed policies with the promoted ones, and a
-	// container-level restore would drop the promoted ones.
-	if !r.keepPromoted && apiequality.Semantic.DeepEqual(dstTopology, jTopology) && pTopology != nil {
+	// An empty container survives only when nothing inside it changed.
+	if apiequality.Semantic.DeepEqual(dstTopology, jTopology) && pTopology != nil {
 		if dst.CPUAdvanced == nil {
 			dst.CPUAdvanced = &VirtualMachineClassCPUAdvancedSpec{}
 		}
 		dst.CPUAdvanced.Topology = pTopology.DeepCopy()
 	}
-	if !r.keepPromoted && apiequality.Semantic.DeepEqual(dstCPU, projected.CPUAdvanced) {
+	if apiequality.Semantic.DeepEqual(dstCPU, projected.CPUAdvanced) {
 		dst.CPUAdvanced = preserved.CPUAdvanced.DeepCopy()
 	}
-	if !r.keepPromoted && apiequality.Semantic.DeepEqual(dstMemory, projected.MemoryAdvanced) {
+	if apiequality.Semantic.DeepEqual(dstMemory, projected.MemoryAdvanced) {
 		dst.MemoryAdvanced = preserved.MemoryAdvanced.DeepCopy()
 	}
 
-	if unit {
-		want := preserved.ConfigSpec
-		if string(want) == classConfigSpecCreated {
-			want = nil
+	// A ConfigSpec that held nothing, or that conversion created for the
+	// rendered presets, goes back as it was when the writer left the rest of it
+	// alone.
+	if len(preserved.ConfigSpec) > 0 && apiequality.Semantic.DeepEqual(dst.ConfigSpec, projected.ConfigSpec) {
+		dst.ConfigSpec = preserved.ConfigSpec
+		if string(dst.ConfigSpec) == classConfigSpecCreated {
+			dst.ConfigSpec = nil
 		}
-		dst.ConfigSpec = dropClassConfigSpecKeys(want, r.dropKeys)
 	}
-}
 
-// dropClassConfigSpecKeys removes keys from a raw ConfigSpec. It returns the
-// ConfigSpec untouched when there is nothing to remove or it cannot be edited.
-func dropClassConfigSpecKeys(raw json.RawMessage, keys []string) json.RawMessage {
-	if len(keys) == 0 || len(raw) == 0 {
-		return raw
-	}
-	doc, err := ParseClassConfigSpec(raw)
-	if err != nil {
-		return raw
-	}
-	for _, key := range keys {
-		// A raw simultaneousThreads of 1 is not owned by the latency policy.
-		if key == "simultaneousThreads" {
-			var threads int32
-			if ok, err := doc.Get(key, &threads); err == nil && ok && threads == 1 {
-				continue
-			}
-		}
-		if err := doc.Delete(key); err != nil {
-			return raw
-		}
-	}
-	out, err := doc.Marshal()
-	if err != nil {
-		return raw
-	}
-	return out
+	// A typed default supplies its setting, so a raw copy that promotion left
+	// behind because it could not express the value is stale.
+	DropElevatedClassConfigSpecKeys(dst)
 }
 
 // restoreBoolPolicy restores the preserved policy when an older writer left the
 // projected default alone. When the writer changed the default, the preserved
-// governance (allowOverride) stays and only the default is taken.
-func restoreBoolPolicy(dst **BoolPolicy, preserved, projected *BoolPolicy, keepPromoted bool) {
-	// A preserved policy that only governs (no default) sits next to a raw key
-	// promotion turned into the default in dst. When the preserved raw
-	// ConfigSpec is not restored, that default must be merged into the preserved
-	// policy, not replaced by it, or the setting is lost from both places.
-	takesPromoted := keepPromoted && preserved != nil && preserved.Default == nil &&
-		*dst != nil && (*dst).Default != nil
-	if apiequality.Semantic.DeepEqual(*dst, projected) && !takesPromoted {
-		if !keepPromoted || preserved != nil {
-			*dst = preserved.DeepCopy()
-		}
+// governance (allowOverride) stays and only the default is taken; promotion
+// already produced a fixed policy from the writer's value when there is none.
+func restoreBoolPolicy(dst **BoolPolicy, preserved, projected *BoolPolicy) {
+	if apiequality.Semantic.DeepEqual(*dst, projected) {
+		*dst = preserved.DeepCopy()
 		return
 	}
 	if preserved != nil && *dst != nil && (*dst).Default != nil {
@@ -465,19 +366,11 @@ func restoreBoolPolicy(dst **BoolPolicy, preserved, projected *BoolPolicy, keepP
 }
 
 // restoreIntRange is restoreBoolPolicy for integer ranges. A new default
-// outside the preserved bounds replaces the policy with the older writer's
-// value, as an edited resource does.
-func restoreIntRange(dst **IntRange, preserved, projected *IntRange, keepPromoted bool) {
-	// A preserved policy that only governs (no default) sits next to a raw key
-	// promotion turned into the default in dst. When the preserved raw
-	// ConfigSpec is not restored, that default must be merged into the preserved
-	// policy, not replaced by it, or the setting is lost from both places.
-	takesPromoted := keepPromoted && preserved != nil && preserved.Default == nil &&
-		*dst != nil && (*dst).Default != nil
-	if apiequality.Semantic.DeepEqual(*dst, projected) && !takesPromoted {
-		if !keepPromoted || preserved != nil {
-			*dst = preserved.DeepCopy()
-		}
+// outside the preserved bounds keeps the fixed policy promotion produced from
+// the older writer's value, as an edited resource does.
+func restoreIntRange(dst **IntRange, preserved, projected *IntRange) {
+	if apiequality.Semantic.DeepEqual(*dst, projected) {
+		*dst = preserved.DeepCopy()
 		return
 	}
 	if preserved != nil && *dst != nil && (*dst).Default != nil {
@@ -491,18 +384,11 @@ func restoreIntRange(dst **IntRange, preserved, projected *IntRange, keepPromote
 }
 
 // restoreEnumPolicy is restoreBoolPolicy for enums. A new default outside the
-// preserved allowed values replaces the policy with the older writer's value.
-func restoreEnumPolicy(dst **EnumPolicy, preserved, projected *EnumPolicy, keepPromoted bool) {
-	// A preserved policy that only governs (no default) sits next to a raw key
-	// promotion turned into the default in dst. When the preserved raw
-	// ConfigSpec is not restored, that default must be merged into the preserved
-	// policy, not replaced by it, or the setting is lost from both places.
-	takesPromoted := keepPromoted && preserved != nil && preserved.Default == nil &&
-		*dst != nil && (*dst).Default != nil
-	if apiequality.Semantic.DeepEqual(*dst, projected) && !takesPromoted {
-		if !keepPromoted || preserved != nil {
-			*dst = preserved.DeepCopy()
-		}
+// preserved allowed values keeps the fixed policy promotion produced from the
+// older writer's value.
+func restoreEnumPolicy(dst **EnumPolicy, preserved, projected *EnumPolicy) {
+	if apiequality.Semantic.DeepEqual(*dst, projected) {
+		*dst = preserved.DeepCopy()
 		return
 	}
 	if preserved != nil && *dst != nil && (*dst).Default != nil {
@@ -513,4 +399,69 @@ func restoreEnumPolicy(dst **EnumPolicy, preserved, projected *EnumPolicy, keepP
 			*dst = c
 		}
 	}
+}
+
+// ElevatedClassConfigSpecKeys returns the raw ConfigSpec paths that a typed
+// default in the class supplies, so a raw copy is stale. A typed policy without
+// a default supplies nothing, and a raw simultaneousThreads is owned by the
+// typed latency only for HighWithHyperthreading, as in projection.
+func ElevatedClassConfigSpecKeys(spec *VirtualMachineClassSpec) []string {
+	if spec.CPUAdvanced == nil && spec.MemoryAdvanced == nil {
+		return nil
+	}
+	probe := spec.DeepCopy()
+	initClassCompute(probe)
+	var keys []string
+	for _, field := range classComputeBoolFields(probe) {
+		if ClassBoolDefault(*field.policy) != nil {
+			keys = append(keys, field.path)
+		}
+	}
+	if ClassIntDefault(probe.CPUAdvanced.Topology.CoresPerSocket) != nil {
+		keys = append(keys, "numCoresPerSocket")
+	}
+	if ClassIntDefault(probe.CPUAdvanced.Topology.VNUMANodeCount) != nil {
+		keys = append(keys, "virtualNuma.coresPerNumaNode")
+	}
+	if level := ClassEnumDefault(probe.CPUAdvanced.LatencySensitivity); level != nil {
+		keys = append(keys, "latencySensitivity.level")
+		if VirtualMachineLatencySensitivityLevel(*level) == VirtualMachineLatencySensitivityHighWithHyperthreading {
+			keys = append(keys, "simultaneousThreads")
+		}
+	}
+	return keys
+}
+
+// DropElevatedClassConfigSpecKeys removes from the class's raw ConfigSpec every
+// key a typed default supplies, and reports whether it removed any. A
+// ConfigSpec that cannot be edited is left as it is.
+func DropElevatedClassConfigSpecKeys(spec *VirtualMachineClassSpec) bool {
+	keys := ElevatedClassConfigSpecKeys(spec)
+	if len(keys) == 0 || len(spec.ConfigSpec) == 0 {
+		return false
+	}
+	doc, err := ParseClassConfigSpec(spec.ConfigSpec)
+	if err != nil {
+		return false
+	}
+	changed := false
+	for _, key := range keys {
+		var raw json.RawMessage
+		if ok, err := doc.Get(key, &raw); err != nil || !ok {
+			continue
+		}
+		if err := doc.Delete(key); err != nil {
+			return false
+		}
+		changed = true
+	}
+	if !changed {
+		return false
+	}
+	out, err := doc.Marshal()
+	if err != nil {
+		return false
+	}
+	spec.ConfigSpec = out
+	return true
 }

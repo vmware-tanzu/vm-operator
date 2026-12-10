@@ -186,13 +186,12 @@ func ClassPolicyFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 					in.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("4"))
 				}
 			}
-			// Include ConfigSpecs that hold promotable keys, with and without
-			// typed policies, so a no-op older write must restore them. Keys
-			// are sorted because the conversion annotation stores them sorted.
+			// A hub class holds no raw key that a typed field can express: up
+			// conversion promotes it, and the class webhook rejects it. Include
+			// ConfigSpecs with other raw keys, with and without typed policies.
 			configSpecs := []string{
 				`{"_typeName":"VirtualMachineConfigSpec"}`,
-				`{"_typeName":"VirtualMachineConfigSpec","cpuHotAddEnabled":true,"nestedHVEnabled":false}`,
-				`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep","latencySensitivity":{"level":"high"},"numCoresPerSocket":2}`,
+				`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep"}`,
 				`{"_typeName":"VirtualMachineConfigSpec","memoryAllocation":{"limit":-1,"reservation":512}}`,
 			}
 			in.Spec.ConfigSpec = json.RawMessage(configSpecs[c.Intn(len(configSpecs))])

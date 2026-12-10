@@ -295,10 +295,10 @@ func vmResizeTests() {
 
 						resources := newVMClass.Spec.Resources
 						resources.Limits = vmopv1.VirtualMachineClassResourceSpec{
-							CPU: resourceRange(resource.MustParse("2")), Memory: resourceRange(resource.MustParse("8192Mi")),
+							CPUFrequency: &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("2000MHz"))}, Memory: resourceRange(resource.MustParse("8192Mi")),
 						}
 						resources.Requests = vmopv1.VirtualMachineClassResourceSpec{
-							CPU: resourceRange(resource.MustParse("1")), Memory: resourceRange(resource.MustParse("4096Mi")),
+							CPUFrequency: &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("1000MHz"))}, Memory: resourceRange(resource.MustParse("4096Mi")),
 						}
 						updateVMClassResources(newVMClass, resources)
 
@@ -310,7 +310,7 @@ func vmResizeTests() {
 							Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
 							Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(newCS.NumCPUs))
 							Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(newCS.MemoryMB))
-							assertExpectedReservationFields(o, 1*vcsimCPUFreq, 2*vcsimCPUFreq, 4096, 8192)
+							assertExpectedReservationFields(o, 1000, 2000, 4096, 8192)
 
 							assertExpectedResizedClassFields(vm, newVMClass)
 						})
@@ -371,10 +371,10 @@ func vmResizeTests() {
 
 					resources := newVMClass.Spec.Resources
 					resources.Limits = vmopv1.VirtualMachineClassResourceSpec{
-						CPU: resourceRange(resource.MustParse("2")), Memory: resourceRange(resource.MustParse("8192Mi")),
+						CPUFrequency: &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("2000MHz"))}, Memory: resourceRange(resource.MustParse("8192Mi")),
 					}
 					resources.Requests = vmopv1.VirtualMachineClassResourceSpec{
-						CPU: resourceRange(resource.MustParse("1")), Memory: resourceRange(resource.MustParse("4096Mi")),
+						CPUFrequency: &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("1000MHz"))}, Memory: resourceRange(resource.MustParse("4096Mi")),
 					}
 					updateVMClassResources(newVMClass, resources)
 
@@ -386,7 +386,7 @@ func vmResizeTests() {
 					Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
 					Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(newCS.NumCPUs))
 					Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(newCS.MemoryMB))
-					assertExpectedReservationFields(o, 1*vcsimCPUFreq, 2*vcsimCPUFreq, 4096, 8192)
+					assertExpectedReservationFields(o, 1000, 2000, 4096, 8192)
 
 					assertExpectedResizedClassFields(vm, newVMClass)
 				})

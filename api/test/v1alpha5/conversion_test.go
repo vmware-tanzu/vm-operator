@@ -88,7 +88,7 @@ var _ = Describe("FuzzyConversion", Label("api", "fuzz"), func() {
 				},
 				Hub:         &vmopv1.VirtualMachineClass{},
 				Spoke:       &vmopv1a5.VirtualMachineClass{},
-				FuzzerFuncs: []fuzzer.FuzzerFuncs{fuzztests.ClassPolicyFuzzerFuncs, overrideVirtualMachineFieldsFuncs},
+				FuzzerFuncs: []fuzzer.FuzzerFuncs{fuzztests.ClassPolicyFuzzerFuncs, legacyClassCPUFuzzerFuncs, overrideVirtualMachineFieldsFuncs},
 			}
 		})
 		Context("Spoke-Hub-Spoke", func() {
@@ -315,9 +315,12 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(hub.Spec.CPU.Min.Cmp(*hub.Spec.CPU.Default)).To(BeZero())
 				Expect(hub.Spec.CPU.Max.Cmp(*hub.Spec.CPU.Default)).To(BeZero())
 				Expect(hub.Spec.Memory.Default.String()).To(Equal("4Gi"))
-				Expect(hub.Spec.Resources.Requests.CPU.Default.String()).To(Equal("2"))
+				// The legacy CPU is in cores, which the conversion cannot turn
+				// into a frequency without host data; it stays unset and the
+				// conversion annotation keeps it.
+				Expect(hub.Spec.Resources.Requests.CPUFrequency).To(BeNil())
 				Expect(hub.Spec.Resources.Requests.Memory.Default.String()).To(Equal("1Gi"))
-				Expect(hub.Spec.Resources.Limits.CPU.Default.String()).To(Equal("4"))
+				Expect(hub.Spec.Resources.Limits.CPUFrequency).To(BeNil())
 				Expect(hub.Spec.Resources.Limits.Memory.Default.String()).To(Equal("8Gi"))
 				Expect(*hub.Spec.ReservedProfileName.Default).To(Equal("profile-a"))
 				Expect(*hub.Spec.ReservedProfileName.Allowed).To(Equal([]string{"profile-a"}))
@@ -358,18 +361,16 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 					}}`), spoke)).To(Succeed())
 				var hub vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&hub)).To(Succeed())
-				// A limit without a default is unlimited.
-				Expect(hub.Spec.Resources.Limits.CPU).To(Equal(&vmopv1.ResourceQuantityRange{}))
+				// A limit without a default is unlimited. The CPU in cores has
+				// no frequency until the class upgrade step, so it stays unset.
+				Expect(hub.Spec.Resources.Limits.CPUFrequency).To(BeNil())
 				Expect(hub.Spec.Resources.Limits.Memory).To(Equal(&vmopv1.ResourceQuantityRange{}))
-				Expect(vmopv1.ClassResourceNonZeroDefault(hub.Spec.Resources.Limits.CPU)).To(BeNil())
-				// Only limits treat -1 as unlimited; a -1 request is kept,
-				// and the v1alpha6 schema rejects it.
-				Expect(hub.Spec.Resources.Requests.CPU.Default.String()).To(Equal("-1"))
+				Expect(hub.Spec.Resources.Requests.CPUFrequency).To(BeNil())
 				Expect(hub.Spec.Resources.Requests.Memory.Default.String()).To(Equal("1Gi"))
 
 				down := version.newSpoke()
 				Expect(down.ConvertFrom(&hub)).To(Succeed())
-				Expect(legacyLimits(down)).To(Equal(map[string]any{"cpu": "-1", "memory": "-1"}))
+				Expect(legacyLimits(down)).To(Equal(map[string]any{"cpu": "0", "memory": "-1"}))
 			})
 
 			It("reads a legacy zero limit back as zero", func() {
@@ -382,7 +383,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 					}}`), spoke)).To(Succeed())
 				var hub vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&hub)).To(Succeed())
-				Expect(hub.Spec.Resources.Limits.CPU).To(BeNil())
+				Expect(hub.Spec.Resources.Limits.CPUFrequency).To(BeNil())
 				Expect(hub.Spec.Resources.Limits.Memory).To(BeNil())
 
 				down := version.newSpoke()
@@ -400,11 +401,14 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 					}}`), spoke)).To(Succeed())
 				var hub vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&hub)).To(Succeed())
-				hub.Spec.Resources.Limits.CPU = vmopv1.FixedClassResource(resource.MustParse("2"))
+				hub.Spec.Resources.Limits.Memory = vmopv1.FixedClassResource(resource.MustParse("2Gi"))
+				// A CPU frequency has no equivalent in cores, so the older
+				// view leaves the CPU limit unset.
+				hub.Spec.Resources.Limits.CPUFrequency = &vmopv1.CPUFrequencyRange{Default: ptrTo(vmopv1.CPUFrequency("2GHz"))}
 
 				down := version.newSpoke()
 				Expect(down.ConvertFrom(&hub)).To(Succeed())
-				Expect(legacyLimits(down)).To(Equal(map[string]any{"cpu": "2", "memory": "-1"}))
+				Expect(legacyLimits(down)).To(Equal(map[string]any{"cpu": "0", "memory": "2Gi"}))
 			})
 
 			It("keeps size ranges through an older-client write that changes another field", func() {
@@ -439,6 +443,28 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(restored.Annotations).NotTo(HaveKey(utilconversion.AnnotationKey))
 				Expect(apiequality.Semantic.DeepEqual(spoke, before)).To(BeTrue())
 				Expect(hub.Annotations).NotTo(HaveKey(utilconversion.AnnotationKey))
+			})
+
+			It("keeps the CPU frequency when an older client writes the CPU in cores", func() {
+				hub := classWithPolicies()
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				data, err := json.Marshal(spoke)
+				Expect(err).NotTo(HaveOccurred())
+				var obj map[string]any
+				Expect(json.Unmarshal(data, &obj)).To(Succeed())
+				Expect(unstructured.SetNestedField(obj, "4", "spec", "policies", "resources", "requests", "cpu")).To(Succeed())
+				data, err = json.Marshal(obj)
+				Expect(err).NotTo(HaveOccurred())
+				edited := version.newSpoke()
+				Expect(json.Unmarshal(data, edited)).To(Succeed())
+
+				var restored vmopv1.VirtualMachineClass
+				Expect(edited.ConvertTo(&restored)).To(Succeed())
+				// The cores have no frequency until the class upgrade step, so
+				// the preserved frequency stays.
+				Expect(restored.Spec.Resources.Requests.CPUFrequency).To(Equal(hub.Spec.Resources.Requests.CPUFrequency))
+				Expect(restored.Spec.Resources.Limits.CPUFrequency).To(Equal(hub.Spec.Resources.Limits.CPUFrequency))
 			})
 
 			It("stores only the resources and device policies in the conversion annotation", func() {
@@ -1698,9 +1724,11 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 					}}`), spoke)).To(Succeed())
 				var hub vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&hub)).To(Succeed())
-				Expect(hub.Spec.Resources.Requests.CPU).To(BeNil())
+				// The legacy CPU is in cores, which converts to no frequency
+				// until the class upgrade step; the annotation keeps it.
+				Expect(hub.Spec.Resources.Requests.CPUFrequency).To(BeNil())
 				Expect(hub.Spec.Resources.Requests.Memory.Default.String()).To(Equal("1Gi"))
-				Expect(hub.Spec.Resources.Limits.CPU.Default.String()).To(Equal("2"))
+				Expect(hub.Spec.Resources.Limits.CPUFrequency).To(BeNil())
 				Expect(hub.Spec.Resources.Limits.Memory).To(BeNil())
 				Expect(hub.Spec.CPU).NotTo(BeNil())
 
@@ -1791,7 +1819,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 			It("preserves nil, explicit zero and empty list policy values", func() {
 				zero := resource.MustParse("0")
 				hub := &vmopv1.VirtualMachineClass{Spec: vmopv1.VirtualMachineClassSpec{
-					Resources: vmopv1.VirtualMachineClassResources{Requests: vmopv1.VirtualMachineClassResourceSpec{CPU: &vmopv1.ResourceQuantityRange{Default: &zero}}},
+					Resources: vmopv1.VirtualMachineClassResources{Requests: vmopv1.VirtualMachineClassResourceSpec{Memory: &vmopv1.ResourceQuantityRange{Default: &zero}}},
 					Hardware: vmopv1.VirtualMachineClassHardware{
 						VGPUs: &vmopv1.VGPUDeviceListPolicy{Default: []vmopv1.VGPUDevice{}},
 					},
@@ -1801,9 +1829,9 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				var restored vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&restored)).To(Succeed())
 				Expect(restored.Spec.CPU).To(BeNil())
-				Expect(restored.Spec.Resources.Requests.CPU.Default).NotTo(BeNil())
-				Expect(restored.Spec.Resources.Requests.CPU.Default.IsZero()).To(BeTrue())
-				Expect(restored.Spec.Resources.Requests.CPU.Min).To(BeNil())
+				Expect(restored.Spec.Resources.Requests.Memory.Default).NotTo(BeNil())
+				Expect(restored.Spec.Resources.Requests.Memory.Default.IsZero()).To(BeTrue())
+				Expect(restored.Spec.Resources.Requests.Memory.Min).To(BeNil())
 				Expect(restored.Spec.Hardware.VGPUs).NotTo(BeNil())
 				Expect(restored.Spec.Hardware.VGPUs.Default).To(BeEmpty())
 				Expect(restored.Spec.Hardware.DynamicDirectPathIODevices).To(BeNil())
@@ -1932,15 +1960,15 @@ var _ = Describe("VMClass allocation conversions", Label("api"), func() {
 				Expect(vmopv1a5.AddToScheme(scheme)).To(Succeed())
 				Expect(vmopv1.AddToScheme(scheme)).To(Succeed())
 				spoke := version.newResources()
-				Expect(json.Unmarshal([]byte(`{"requests":{"cpu":"123456789012345678901234567890","memory":"1Gi"},"limits":{"cpu":"4","memory":"8Gi"}}`), spoke)).To(Succeed())
+				Expect(json.Unmarshal([]byte(`{"requests":{"memory":"123456789012345678901234567890"},"limits":{"memory":"8Gi"}}`), spoke)).To(Succeed())
 				before, err := json.Marshal(spoke)
 				Expect(err).NotTo(HaveOccurred())
 				hub := vmopv1.VirtualMachineClassResources{}
 				Expect(scheme.Convert(spoke, &hub, nil)).To(Succeed())
-				originalCPU := resource.MustParse("123456789012345678901234567890")
-				Expect(hub.Requests.CPU.Default.Cmp(originalCPU)).To(BeZero())
-				Expect(hub.Requests.Memory.Default.String()).To(Equal("1Gi"))
-				Expect(hub.Limits.CPU.Default.String()).To(Equal("4"))
+				originalMemory := resource.MustParse("123456789012345678901234567890")
+				Expect(hub.Requests.Memory.Default.Cmp(originalMemory)).To(BeZero())
+				Expect(hub.Requests.CPUFrequency).To(BeNil())
+				Expect(hub.Limits.CPUFrequency).To(BeNil())
 				Expect(hub.Limits.Memory.Default.String()).To(Equal("8Gi"))
 
 				projected := version.newResources()
@@ -1948,14 +1976,14 @@ var _ = Describe("VMClass allocation conversions", Label("api"), func() {
 				actual, err := json.Marshal(projected)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(actual).To(MatchJSON(before))
-				hub.Requests.CPU.Default.Add(resource.MustParse("1"))
-				Expect(hub.Requests.CPU.Min.Cmp(originalCPU)).To(BeZero())
-				Expect(hub.Requests.CPU.Max.Cmp(originalCPU)).To(BeZero())
+				hub.Requests.Memory.Default.Add(resource.MustParse("1"))
+				Expect(hub.Requests.Memory.Min.Cmp(originalMemory)).To(BeZero())
+				Expect(hub.Requests.Memory.Max.Cmp(originalMemory)).To(BeZero())
 				var fromOriginal, fromProjected vmopv1.VirtualMachineClassResources
 				Expect(scheme.Convert(spoke, &fromOriginal, nil)).To(Succeed())
 				Expect(scheme.Convert(projected, &fromProjected, nil)).To(Succeed())
-				Expect(fromOriginal.Requests.CPU.Default.Cmp(originalCPU)).To(BeZero())
-				Expect(fromProjected.Requests.CPU.Default.Cmp(originalCPU)).To(BeZero())
+				Expect(fromOriginal.Requests.Memory.Default.Cmp(originalMemory)).To(BeZero())
+				Expect(fromProjected.Requests.Memory.Default.Cmp(originalMemory)).To(BeZero())
 				actual, err = json.Marshal(spoke)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(actual).To(MatchJSON(before))
@@ -1979,6 +2007,14 @@ func classWithPolicies() *vmopv1.VirtualMachineClass {
 		Spec: vmopv1.VirtualMachineClassSpec{
 			CPU:    &vmopv1.ResourceQuantityRange{Min: &minimum, Max: &maximum, Default: &def},
 			Memory: &vmopv1.ResourceQuantityRange{Default: &memory},
+			Resources: vmopv1.VirtualMachineClassResources{
+				Requests: vmopv1.VirtualMachineClassResourceSpec{
+					CPUFrequency: &vmopv1.CPUFrequencyRange{Min: ptrTo(vmopv1.CPUFrequency("0MHz")), Max: ptrTo(vmopv1.CPUFrequency("2GHz")), Default: ptrTo(vmopv1.CPUFrequency("500MHz"))},
+				},
+				Limits: vmopv1.VirtualMachineClassResourceSpec{
+					CPUFrequency: &vmopv1.CPUFrequencyRange{Default: ptrTo(vmopv1.CPUFrequency("2.4GHz"))},
+				},
+			},
 			Hardware: vmopv1.VirtualMachineClassHardware{
 				VGPUs: &vmopv1.VGPUDeviceListPolicy{
 					Count:   &count,
@@ -2261,3 +2297,16 @@ var _ = Describe("Class ConfigSpec projection errors", Label("api"), func() {
 })
 
 func ptrTo[T any](v T) *T { return &v }
+
+// legacyClassCPUFuzzerFuncs leaves the CPU of a legacy class allocation unset.
+// It is in cores, which the conversion cannot turn into a CPU frequency
+// without host data. The class upgrade step converts it later, so until then a
+// legacy CPU does not survive a round trip through the hub version.
+func legacyClassCPUFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
+	return []interface{}{
+		func(in *vmopv1a5.VirtualMachineResourceSpec, c randfill.Continue) {
+			c.FillNoCustom(in)
+			in.Cpu = resource.Quantity{}
+		},
+	}
+}

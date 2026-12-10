@@ -1922,40 +1922,38 @@ spec:
                       unlimited, and a limit without a max lets a VM choose any limit,
                       including unlimited.
                     properties:
-                      cpu:
-                        description: CPU is measured in cores, where millicores are
-                          allowed.
+                      cpuFrequency:
+                        description: |-
+                          CPUFrequency is a CPU frequency with a required MHz or GHz unit, for
+                          example "200MHz" or "2.4GHz". It is the host CPU capacity a VM reserves
+                          or is limited to, and it is not a count of vCPUs.
                         properties:
                           default:
-                            anyOf:
-                            - type: integer
-                            - type: string
                             description: Default is the value supplied by this class.
-                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                            x-kubernetes-int-or-string: true
+                            maxLength: 20
+                            pattern: ^([0-9]+MHz|[0-9]+(\.[0-9]{1,3})?GHz)$
+                            type: string
                           max:
-                            anyOf:
-                            - type: integer
-                            - type: string
                             description: Max is the inclusive upper bound.
-                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                            x-kubernetes-int-or-string: true
+                            maxLength: 20
+                            pattern: ^([0-9]+MHz|[0-9]+(\.[0-9]{1,3})?GHz)$
+                            type: string
                           min:
-                            anyOf:
-                            - type: integer
-                            - type: string
                             description: Min is the inclusive lower bound.
-                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                            x-kubernetes-int-or-string: true
+                            maxLength: 20
+                            pattern: ^([0-9]+MHz|[0-9]+(\.[0-9]{1,3})?GHz)$
+                            type: string
                         type: object
                         x-kubernetes-validations:
                         - message: a bounded range requires a default
                           rule: (!has(self.min) && !has(self.max)) || has(self.default)
                         - message: default must not be below min
-                          rule: '!has(self.min) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.min)))
+                          rule: '!has(self.min) || !has(self.default) || quantity(self.default.replace(''Hz'',
+                            '''')).compareTo(quantity(self.min.replace(''Hz'', '''')))
                             >= 0'
                         - message: default must not exceed max
-                          rule: '!has(self.max) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.max)))
+                          rule: '!has(self.max) || !has(self.default) || quantity(self.default.replace(''Hz'',
+                            '''')).compareTo(quantity(self.max.replace(''Hz'', '''')))
                             <= 0'
                       memory:
                         description: Memory is measured in bytes.
@@ -1993,50 +1991,47 @@ spec:
                             <= 0'
                     type: object
                     x-kubernetes-validations:
-                    - message: limits must be greater than 0
-                      rule: '[?self.?cpu.?min, ?self.?cpu.?max, ?self.?cpu.?default,
-                        ?self.?memory.?min, ?self.?memory.?max, ?self.?memory.?default].all(q,
-                        quantity(string(q)).compareTo(quantity(''0'')) > 0)'
+                    - message: limits must not be negative
+                      rule: '[?self.?memory.?min, ?self.?memory.?max, ?self.?memory.?default].all(q,
+                        quantity(string(q)).compareTo(quantity(''0'')) >= 0)'
                   requests:
                     description: |-
                       Requests describes CPU and memory reservations. A request default must
                       be greater than 0; leave a request unset for no reservation from the
                       class. A min of 0 lets a VM reserve anything from nothing up to max.
                     properties:
-                      cpu:
-                        description: CPU is measured in cores, where millicores are
-                          allowed.
+                      cpuFrequency:
+                        description: |-
+                          CPUFrequency is a CPU frequency with a required MHz or GHz unit, for
+                          example "200MHz" or "2.4GHz". It is the host CPU capacity a VM reserves
+                          or is limited to, and it is not a count of vCPUs.
                         properties:
                           default:
-                            anyOf:
-                            - type: integer
-                            - type: string
                             description: Default is the value supplied by this class.
-                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                            x-kubernetes-int-or-string: true
+                            maxLength: 20
+                            pattern: ^([0-9]+MHz|[0-9]+(\.[0-9]{1,3})?GHz)$
+                            type: string
                           max:
-                            anyOf:
-                            - type: integer
-                            - type: string
                             description: Max is the inclusive upper bound.
-                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                            x-kubernetes-int-or-string: true
+                            maxLength: 20
+                            pattern: ^([0-9]+MHz|[0-9]+(\.[0-9]{1,3})?GHz)$
+                            type: string
                           min:
-                            anyOf:
-                            - type: integer
-                            - type: string
                             description: Min is the inclusive lower bound.
-                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                            x-kubernetes-int-or-string: true
+                            maxLength: 20
+                            pattern: ^([0-9]+MHz|[0-9]+(\.[0-9]{1,3})?GHz)$
+                            type: string
                         type: object
                         x-kubernetes-validations:
                         - message: a bounded range requires a default
                           rule: (!has(self.min) && !has(self.max)) || has(self.default)
                         - message: default must not be below min
-                          rule: '!has(self.min) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.min)))
+                          rule: '!has(self.min) || !has(self.default) || quantity(self.default.replace(''Hz'',
+                            '''')).compareTo(quantity(self.min.replace(''Hz'', '''')))
                             >= 0'
                         - message: default must not exceed max
-                          rule: '!has(self.max) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.max)))
+                          rule: '!has(self.max) || !has(self.default) || quantity(self.default.replace(''Hz'',
+                            '''')).compareTo(quantity(self.max.replace(''Hz'', '''')))
                             <= 0'
                       memory:
                         description: Memory is measured in bytes.
@@ -2075,19 +2070,25 @@ spec:
                     type: object
                     x-kubernetes-validations:
                     - message: requests must not be negative
-                      rule: '[?self.?cpu.?min, ?self.?cpu.?max, ?self.?cpu.?default,
-                        ?self.?memory.?min, ?self.?memory.?max, ?self.?memory.?default].all(q,
+                      rule: '[?self.?memory.?min, ?self.?memory.?max, ?self.?memory.?default].all(q,
                         quantity(string(q)).compareTo(quantity(''0'')) >= 0)'
                     - message: a request default must be greater than 0; leave the
                         request unset for no reservation
-                      rule: '[?self.?cpu.?default, ?self.?memory.?default].all(q,
-                        quantity(string(q)).compareTo(quantity(''0'')) > 0)'
+                      rule: '[?self.?memory.?default].all(q, quantity(string(q)).compareTo(quantity(''0''))
+                        > 0)'
+                    - message: a request default must be greater than 0; leave the
+                        request unset for no reservation
+                      rule: '!has(self.cpuFrequency) || !has(self.cpuFrequency.default)
+                        || quantity(self.cpuFrequency.default.replace(''Hz'', '''')).compareTo(quantity(''0''))
+                        > 0'
                 type: object
                 x-kubernetes-validations:
                 - message: the CPU request default must not exceed the CPU limit default
-                  rule: '!self.?requests.?cpu.?default.hasValue() || !self.?limits.?cpu.?default.hasValue()
-                    || quantity(string(self.requests.cpu.default)).compareTo(quantity(string(self.limits.cpu.default)))
-                    <= 0'
+                  rule: '!has(self.requests) || !has(self.limits) || !has(self.requests.cpuFrequency)
+                    || !has(self.limits.cpuFrequency) || !has(self.requests.cpuFrequency.default)
+                    || !has(self.limits.cpuFrequency.default) || quantity(self.requests.cpuFrequency.default.replace(''Hz'',
+                    '''')).compareTo(quantity(self.limits.cpuFrequency.default.replace(''Hz'',
+                    ''''))) <= 0'
                 - message: the memory request default must not exceed the memory limit
                     default
                   rule: '!self.?requests.?memory.?default.hasValue() || !self.?limits.?memory.?default.hasValue()

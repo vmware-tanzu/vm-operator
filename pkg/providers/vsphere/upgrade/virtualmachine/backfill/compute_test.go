@@ -125,30 +125,30 @@ var _ = Describe("ComputeConfigFromMoVM", func() {
 				if expectReqMHz != nil {
 					Expect(vm.Spec.Resources).ToNot(BeNil())
 					Expect(vm.Spec.Resources.Requests).ToNot(BeNil())
-					Expect(vm.Spec.Resources.Requests.CPU).ToNot(BeNil())
-					Expect(vm.Spec.Resources.Requests.CPU.Value()).To(Equal(*expectReqMHz))
+					Expect(vm.Spec.Resources.Requests.CPUFrequency).ToNot(BeNil())
+					Expect(vm.Spec.Resources.Requests.CPUFrequency).To(HaveValue(Equal(vmopv1.NewCPUFrequencyMHz(*expectReqMHz))))
 					Expect(mutated).To(BeTrue())
 				} else {
 					if vm.Spec.Resources != nil && vm.Spec.Resources.Requests != nil {
-						Expect(vm.Spec.Resources.Requests.CPU).To(BeNil())
+						Expect(vm.Spec.Resources.Requests.CPUFrequency).To(BeNil())
 					}
 				}
 
 				if expectLimitMHz != nil {
 					Expect(vm.Spec.Resources).ToNot(BeNil())
 					Expect(vm.Spec.Resources.Limits).ToNot(BeNil())
-					Expect(vm.Spec.Resources.Limits.CPU).ToNot(BeNil())
-					Expect(vm.Spec.Resources.Limits.CPU.Value()).To(Equal(*expectLimitMHz))
+					Expect(vm.Spec.Resources.Limits.CPUFrequency).ToNot(BeNil())
+					Expect(vm.Spec.Resources.Limits.CPUFrequency).To(HaveValue(Equal(vmopv1.NewCPUFrequencyMHz(*expectLimitMHz))))
 					Expect(mutated).To(BeTrue())
 				} else {
 					if vm.Spec.Resources != nil && vm.Spec.Resources.Limits != nil {
-						Expect(vm.Spec.Resources.Limits.CPU).To(BeNil())
+						Expect(vm.Spec.Resources.Limits.CPUFrequency).To(BeNil())
 					}
 				}
 			},
-			Entry("Reservation=2000 MHz → requests.cpu=2000",
+			Entry("Reservation=2000 MHz → requests.cpuFrequency=2000MHz",
 				ptr.To(int64(2000)), nil, ptr.To(int64(2000)), nil),
-			Entry("Limit=4000 MHz → limits.cpu=4000",
+			Entry("Limit=4000 MHz → limits.cpuFrequency=4000MHz",
 				nil, ptr.To(int64(4000)), nil, ptr.To(int64(4000))),
 			Entry("Reservation=0 → no backfill (default no-reservation)",
 				ptr.To(int64(0)), nil, nil, nil),
@@ -168,30 +168,30 @@ var _ = Describe("ComputeConfigFromMoVM", func() {
 			Expect(vm.Spec.Resources).To(BeNil())
 		})
 
-		It("spec.resources.requests.cpu already set → not overwritten (spec wins)", func() {
-			existing := resource.NewQuantity(1500, resource.DecimalSI)
+		It("spec.resources.requests.cpuFrequency already set → not overwritten (spec wins)", func() {
+			existing := ptr.To(vmopv1.CPUFrequency("1500MHz"))
 			vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
-				Requests: &vmopv1.VirtualMachineResourceQuantity{CPU: existing},
+				Requests: &vmopv1.VirtualMachineResourceQuantity{CPUFrequency: existing},
 			}
 			moVM.Config.CpuAllocation = &vimtypes.ResourceAllocationInfo{
 				Reservation: ptr.To(int64(2000)),
 			}
 			mutated := backfill.ComputeConfigFromMoVM(ctx, vm, moVM)
 			Expect(mutated).To(BeFalse())
-			Expect(vm.Spec.Resources.Requests.CPU.Value()).To(Equal(int64(1500)))
+			Expect(vm.Spec.Resources.Requests.CPUFrequency).To(HaveValue(Equal(vmopv1.CPUFrequency("1500MHz"))))
 		})
 
-		It("spec.resources.limits.cpu already set → not overwritten (spec wins)", func() {
-			existing := resource.NewQuantity(3000, resource.DecimalSI)
+		It("spec.resources.limits.cpuFrequency already set → not overwritten (spec wins)", func() {
+			existing := ptr.To(vmopv1.CPUFrequency("3000MHz"))
 			vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
-				Limits: &vmopv1.VirtualMachineResourceQuantity{CPU: existing},
+				Limits: &vmopv1.VirtualMachineResourceQuantity{CPUFrequency: existing},
 			}
 			moVM.Config.CpuAllocation = &vimtypes.ResourceAllocationInfo{
 				Limit: ptr.To(int64(4000)),
 			}
 			mutated := backfill.ComputeConfigFromMoVM(ctx, vm, moVM)
 			Expect(mutated).To(BeFalse())
-			Expect(vm.Spec.Resources.Limits.CPU.Value()).To(Equal(int64(3000)))
+			Expect(vm.Spec.Resources.Limits.CPUFrequency).To(HaveValue(Equal(vmopv1.CPUFrequency("3000MHz"))))
 		})
 
 		DescribeTable("memory allocation backfill (MiB → bytes)",

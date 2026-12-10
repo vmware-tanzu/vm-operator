@@ -45,15 +45,6 @@ func LegacyClassLimit(value resource.Quantity) *ResourceQuantityRange {
 
 var legacyUnlimited = resource.MustParse("-1")
 
-// LegacyClassLimitPair converts legacy CPU and memory limits to class ranges.
-// See LegacyClassLimit.
-func LegacyClassLimitPair(cpu, memory resource.Quantity) VirtualMachineClassResourceSpec {
-	return VirtualMachineClassResourceSpec{
-		CPU:    LegacyClassLimit(cpu),
-		Memory: LegacyClassLimit(memory),
-	}
-}
-
 // ClassLimitDefault projects a class limit into a legacy limit. An unset limit
 // projects to zero and a limit without a default, which is unlimited, projects
 // to -1, so a legacy -1 or zero limit reads back unchanged.
@@ -62,21 +53,6 @@ func ClassLimitDefault(value *ResourceQuantityRange) resource.Quantity {
 		return legacyUnlimited.DeepCopy()
 	}
 	return ClassResourceDefault(value)
-}
-
-// ClassLimitPairDefaults projects CPU and memory limits into independent
-// legacy quantities. See ClassLimitDefault.
-func ClassLimitPairDefaults(in VirtualMachineClassResourceSpec) (cpu, memory resource.Quantity) {
-	return ClassLimitDefault(in.CPU), ClassLimitDefault(in.Memory)
-}
-
-// LegacyClassAllocationPair converts legacy CPU and memory requests or limits
-// to class ranges, leaving zero or empty values unset.
-func LegacyClassAllocationPair(cpu, memory resource.Quantity) VirtualMachineClassResourceSpec {
-	return VirtualMachineClassResourceSpec{
-		CPU:    LegacyClassAllocation(cpu),
-		Memory: LegacyClassAllocation(memory),
-	}
 }
 
 // ClassResourceDefault returns a class range's default for an older API.
@@ -104,21 +80,6 @@ func ClassResourceNonZeroDefault(value *ResourceQuantityRange) *resource.Quantit
 		return q
 	}
 	return nil
-}
-
-// FixedClassResourcePair converts legacy CPU and memory quantities to fixed
-// ranges with independent copies of their bounds and defaults.
-func FixedClassResourcePair(cpu, memory resource.Quantity) VirtualMachineClassResourceSpec {
-	return VirtualMachineClassResourceSpec{
-		CPU:    FixedClassResource(cpu),
-		Memory: FixedClassResource(memory),
-	}
-}
-
-// ClassResourcePairDefaults projects CPU and memory defaults into independent
-// legacy quantities. Missing defaults project to zero quantities.
-func ClassResourcePairDefaults(in VirtualMachineClassResourceSpec) (cpu, memory resource.Quantity) {
-	return ClassResourceDefault(in.CPU), ClassResourceDefault(in.Memory)
 }
 
 // FixedClassProfile converts a legacy reserved profile ID to a policy.
@@ -226,7 +187,7 @@ func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
 		{&dst.Resources.Requests, &preserved.Resources.Requests, &projected.Resources.Requests},
 		{&dst.Resources.Limits, &preserved.Resources.Limits, &projected.Resources.Limits},
 	} {
-		restoreUnchangedClassPolicy(&group.dst.CPU, group.preserved.CPU, group.projected.CPU)
+		restoreUnchangedClassPolicy(&group.dst.CPUFrequency, group.preserved.CPUFrequency, group.projected.CPUFrequency)
 		restoreUnchangedClassPolicy(&group.dst.Memory, group.preserved.Memory, group.projected.Memory)
 	}
 	restoreClassCompute(dst, preserved, projected)

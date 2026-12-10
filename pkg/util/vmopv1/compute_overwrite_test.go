@@ -191,7 +191,7 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 
 	// ───────────────────── CPU allocation (hot-pluggable) ─────────────────────
 
-	Context("resources.requests.cpu — powered-on, differs", func() {
+	Context("resources.requests.cpuFrequency — powered-on, differs", func() {
 		BeforeEach(func() {
 			poweredOn = true
 			liveCI.CpuAllocation = &vimtypes.ResourceAllocationInfo{
@@ -199,7 +199,7 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 			}
 			vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
 				Requests: &vmopv1.VirtualMachineResourceQuantity{
-					CPU: resourceMHz(500),
+					CPUFrequency: resourceMHz(500),
 				},
 			}
 		})
@@ -264,7 +264,7 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 				Level: vimtypes.LatencySensitivitySensitivityLevelNormal,
 			}
 			ls := vmopv1.VirtualMachineLatencySensitivityHigh
-			cpuReq := resource.MustParse("4000")
+			cpuReq := vmopv1.CPUFrequency("4000MHz")
 			vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
 				LatencySensitivity: &ls,
 			}
@@ -272,7 +272,7 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 				ReservationLockedToMax: ptr.To(true),
 			}
 			vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
-				Requests: &vmopv1.VirtualMachineResourceQuantity{CPU: &cpuReq},
+				Requests: &vmopv1.VirtualMachineResourceQuantity{CPUFrequency: &cpuReq},
 			}
 		})
 		It("writes LatencySensitivity High", func() {
@@ -1047,13 +1047,13 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 				Level: vimtypes.LatencySensitivitySensitivityLevelNormal,
 			}
 			ls := vmopv1.VirtualMachineLatencySensitivityHighWithHyperthreading
-			cpuReq := resource.MustParse("4000")
+			cpuReq := vmopv1.CPUFrequency("4000MHz")
 			vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{LatencySensitivity: &ls}
 			vm.Spec.MemoryAdvanced = &vmopv1.VirtualMachineMemoryAdvancedSpec{
 				ReservationLockedToMax: ptr.To(true),
 			}
 			vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
-				Requests: &vmopv1.VirtualMachineResourceQuantity{CPU: &cpuReq},
+				Requests: &vmopv1.VirtualMachineResourceQuantity{CPUFrequency: &cpuReq},
 			}
 		})
 		It("writes LatencySensitivity High and SimultaneousThreads=2", func() {
@@ -1070,11 +1070,11 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 			liveCI.LatencySensitivity = &vimtypes.LatencySensitivity{
 				Level: vimtypes.LatencySensitivitySensitivityLevelNormal,
 			}
-			cpuReq := resource.MustParse("4000")
+			cpuReq := vmopv1.CPUFrequency("4000MHz")
 			ls := vmopv1.VirtualMachineLatencySensitivityHigh
 			vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{LatencySensitivity: &ls}
 			vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
-				Requests: &vmopv1.VirtualMachineResourceQuantity{CPU: &cpuReq},
+				Requests: &vmopv1.VirtualMachineResourceQuantity{CPUFrequency: &cpuReq},
 			}
 			// No memory reservation set.
 		})
@@ -1665,11 +1665,11 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 	})
 })
 
-// resourceMHz creates a resource.Quantity representing the given integer value (used for
-// MHz-based CPU allocation in tests).
-func resourceMHz(mhz int64) *resource.Quantity {
-	q := resource.NewQuantity(mhz, resource.DecimalSI)
-	return q
+// resourceMHz creates a CPUFrequency representing the given number of MHz
+// (used for MHz-based CPU allocation in tests).
+func resourceMHz(mhz int64) *vmopv1.CPUFrequency {
+	f := vmopv1.NewCPUFrequencyMHz(mhz)
+	return &f
 }
 
 var _ = Describe("New CPU capability flags", Label(testlabels.API), func() {

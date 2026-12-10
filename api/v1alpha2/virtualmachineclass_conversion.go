@@ -60,8 +60,8 @@ func Convert_v1alpha2_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClassSpe
 	if err := autoConvert_v1alpha2_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClassSpec(in, out, s); err != nil {
 		return err
 	}
-	size := vmopv1.FixedClassResourcePair(*resource.NewQuantity(in.Hardware.Cpus, resource.DecimalSI), in.Hardware.Memory)
-	out.CPU, out.Memory = size.CPU, size.Memory
+	out.CPU = vmopv1.FixedClassResource(*resource.NewQuantity(in.Hardware.Cpus, resource.DecimalSI))
+	out.Memory = vmopv1.FixedClassResource(in.Hardware.Memory)
 	out.ReservedProfileName = vmopv1.FixedClassProfile(in.ReservedProfileID)
 	if err := Convert_v1alpha2_VirtualMachineClassResources_To_v1alpha6_VirtualMachineClassResources(&in.Policies.Resources, &out.Resources, s); err != nil {
 		return err
@@ -74,7 +74,7 @@ func Convert_v1alpha6_VirtualMachineClassSpec_To_v1alpha2_VirtualMachineClassSpe
 	if err := autoConvert_v1alpha6_VirtualMachineClassSpec_To_v1alpha2_VirtualMachineClassSpec(in, out, s); err != nil {
 		return err
 	}
-	cpu, memory := vmopv1.ClassResourcePairDefaults(vmopv1.VirtualMachineClassResourceSpec{CPU: in.CPU, Memory: in.Memory})
+	cpu, memory := vmopv1.ClassResourceDefault(in.CPU), vmopv1.ClassResourceDefault(in.Memory)
 	out.Hardware.Cpus = cpu.Value()
 	out.Hardware.Memory = memory
 	out.ReservedProfileID = vmopv1.ClassProfileDefault(in.ReservedProfileName)
@@ -131,7 +131,12 @@ func Convert_v1alpha2_VirtualMachineClassResources_To_v1alpha6_VirtualMachineCla
 	if err := Convert_v1alpha2_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourceSpec(&in.Requests, &out.Requests, s); err != nil {
 		return err
 	}
-	out.Limits = vmopv1.LegacyClassLimitPair(in.Limits.Cpu, in.Limits.Memory)
+	// The CPU limit is in cores, which the class cannot convert to a
+	// frequency without the host data the class upgrade step has. It stays
+	// unset here, and the conversion annotation keeps the value.
+	out.Limits = vmopv1.VirtualMachineClassResourceSpec{
+		Memory: vmopv1.LegacyClassLimit(in.Limits.Memory),
+	}
 	return nil
 }
 
@@ -140,18 +145,27 @@ func Convert_v1alpha6_VirtualMachineClassResources_To_v1alpha2_VirtualMachineCla
 	if err := Convert_v1alpha6_VirtualMachineClassResourceSpec_To_v1alpha2_VirtualMachineResourceSpec(&in.Requests, &out.Requests, s); err != nil {
 		return err
 	}
-	out.Limits.Cpu, out.Limits.Memory = vmopv1.ClassLimitPairDefaults(in.Limits)
+	// The class CPU frequency has no equivalent in cores.
+	out.Limits.Cpu = resource.Quantity{}
+	out.Limits.Memory = vmopv1.ClassLimitDefault(in.Limits.Memory)
 	return nil
 }
 
 // Convert_v1alpha2_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourceSpec converts legacy allocations to fixed ranges, leaving zero or empty values unset.
 func Convert_v1alpha2_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourceSpec(in *VirtualMachineResourceSpec, out *vmopv1.VirtualMachineClassResourceSpec, _ apiconversion.Scope) error {
-	*out = vmopv1.LegacyClassAllocationPair(in.Cpu, in.Memory)
+	// The CPU request is in cores, which the class cannot convert to a
+	// frequency without the host data the class upgrade step has. It stays
+	// unset here, and the conversion annotation keeps the value.
+	*out = vmopv1.VirtualMachineClassResourceSpec{
+		Memory: vmopv1.LegacyClassAllocation(in.Memory),
+	}
 	return nil
 }
 
 // Convert_v1alpha6_VirtualMachineClassResourceSpec_To_v1alpha2_VirtualMachineResourceSpec projects allocation defaults.
 func Convert_v1alpha6_VirtualMachineClassResourceSpec_To_v1alpha2_VirtualMachineResourceSpec(in *vmopv1.VirtualMachineClassResourceSpec, out *VirtualMachineResourceSpec, _ apiconversion.Scope) error {
-	out.Cpu, out.Memory = vmopv1.ClassResourcePairDefaults(*in)
+	// The class CPU frequency has no equivalent in cores.
+	out.Cpu = resource.Quantity{}
+	out.Memory = vmopv1.ClassResourceDefault(in.Memory)
 	return nil
 }

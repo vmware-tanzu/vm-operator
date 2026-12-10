@@ -413,8 +413,8 @@ spec:
   reservedSlots: 10
   resources:
     requests:
-      cpu:
-        default: 4
+      cpuFrequency:
+        default: 4GHz
       memory:
         default: 16Gi
 ```
@@ -520,7 +520,7 @@ kubectl get vmclass <class-name> -o jsonpath='{.spec.controllerName}'
 ### Policy Constraints
 
 - **Requests ≤ Limits**: Resource requests cannot exceed limits
-- **Valid Quantities**: CPU and memory must be valid Kubernetes quantities
+- **Valid Quantities**: Memory must be a valid Kubernetes quantity. CPU requests and limits are `cpuFrequency` values with a required `MHz` or `GHz` unit, for example `200MHz` or `2.4GHz` (the unit is case-sensitive; a GHz value may have up to three decimal places, so it is a whole number of MHz). A bare integer, `200m`, and other quantity suffixes are rejected. A limit of `0MHz` or `0` memory is a hard cap at zero; leave a limit unset for no limit.
 - **Reservation Profiles**: `reservedSlots` is only meaningful together with `reservedProfileName`. This is guidance, not enforced: older namespace writers may write slots without a profile, and v1alpha6 is the storage version, so a rule would reject their writes.
 
 ### ConfigSpec Constraints

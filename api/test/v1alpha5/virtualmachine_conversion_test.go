@@ -219,8 +219,8 @@ func TestVirtualMachineConversion(t *testing.T) {
 					Spec: vmopv1.VirtualMachineSpec{
 						Resources: &vmopv1.VirtualMachineResourcesSpec{
 							Requests: &vmopv1.VirtualMachineResourceQuantity{
-								CPU:    ptr.To(resource.MustParse("2000")),
-								Memory: ptr.To(resource.MustParse("4Gi")),
+								CPUFrequency: ptr.To(vmopv1.CPUFrequency("2000MHz")),
+								Memory:       ptr.To(resource.MustParse("4Gi")),
 							},
 						},
 					},
@@ -232,8 +232,8 @@ func TestVirtualMachineConversion(t *testing.T) {
 					Spec: vmopv1.VirtualMachineSpec{
 						Resources: &vmopv1.VirtualMachineResourcesSpec{
 							Limits: &vmopv1.VirtualMachineResourceQuantity{
-								CPU:    ptr.To(resource.MustParse("4000")),
-								Memory: ptr.To(resource.MustParse("8Gi")),
+								CPUFrequency: ptr.To(vmopv1.CPUFrequency("4000MHz")),
+								Memory:       ptr.To(resource.MustParse("8Gi")),
 							},
 						},
 					},
@@ -247,12 +247,12 @@ func TestVirtualMachineConversion(t *testing.T) {
 						Memory: ptr.To(resource.MustParse("16Gi")),
 						Resources: &vmopv1.VirtualMachineResourcesSpec{
 							Requests: &vmopv1.VirtualMachineResourceQuantity{
-								CPU:    ptr.To(resource.MustParse("2000")),
-								Memory: ptr.To(resource.MustParse("8Gi")),
+								CPUFrequency: ptr.To(vmopv1.CPUFrequency("2000MHz")),
+								Memory:       ptr.To(resource.MustParse("8Gi")),
 							},
 							Limits: &vmopv1.VirtualMachineResourceQuantity{
-								CPU:    ptr.To(resource.MustParse("4000")),
-								Memory: ptr.To(resource.MustParse("16Gi")),
+								CPUFrequency: ptr.To(vmopv1.CPUFrequency("4000MHz")),
+								Memory:       ptr.To(resource.MustParse("16Gi")),
 							},
 						},
 					},
@@ -994,8 +994,8 @@ func TestVirtualMachineReplicaSetFlexAPIRoundTrip(t *testing.T) {
 								Memory:              ptr.To(resource.MustParse("8Gi")),
 								Resources: &vmopv1.VirtualMachineResourcesSpec{
 									Requests: &vmopv1.VirtualMachineResourceQuantity{
-										CPU:    ptr.To(resource.MustParse("2000")),
-										Memory: ptr.To(resource.MustParse("4Gi")),
+										CPUFrequency: ptr.To(vmopv1.CPUFrequency("2000MHz")),
+										Memory:       ptr.To(resource.MustParse("4Gi")),
 									},
 								},
 								CPUAdvanced: &vmopv1.VirtualMachineCPUAdvancedSpec{

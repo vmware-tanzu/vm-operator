@@ -87,11 +87,11 @@ var legacyCases = []legacyCase{
 			Expect(rec.Compute.MemoryReservation).To(BeZero())
 		},
 		VerifyConverted: func(class *vmopv1.VirtualMachineClass, _ legacyRecord) {
-			Expect(class.Spec.Resources.Requests.CPU).To(BeNil())
+			Expect(class.Spec.Resources.Requests.CPUFrequency).To(BeNil())
 			Expect(class.Spec.Resources.Requests.Memory).To(BeNil())
 		},
 		VerifyEdited: func(g Gomega, class *vmopv1.VirtualMachineClass, _ legacyRecord, _ wcp.VMClassSpec) {
-			g.Expect(class.Spec.Resources.Requests.CPU).To(BeNil())
+			g.Expect(class.Spec.Resources.Requests.CPUFrequency).To(BeNil())
 			g.Expect(class.Spec.Resources.Requests.Memory).To(BeNil())
 		},
 	},
@@ -113,7 +113,9 @@ var legacyCases = []legacyCase{
 			Expect(rec.Compute.MemoryReservation).To(BeEquivalentTo(rec.Compute.MemoryMB / 2))
 		},
 		VerifyConverted: func(class *vmopv1.VirtualMachineClass, rec legacyRecord) {
-			Expect(class.Spec.Resources.Requests.CPU).NotTo(BeNil())
+			// A legacy CPU reservation is in cores, which has no frequency in
+			// v1alpha6 until the class upgrade step converts it.
+			Expect(class.Spec.Resources.Requests.CPUFrequency).To(BeNil())
 			Expect(class.Spec.Resources.Requests.Memory).NotTo(BeNil())
 			Expect(class.Spec.Resources.Requests.Memory.Default.Value()).To(BeEquivalentTo(rec.Compute.MemoryReservation * mib))
 		},
@@ -542,9 +544,11 @@ func verifyLegacyCase(
 	Expect(string(class.UID)).To(Equal(rec.ClassUID))
 	expectFixedRange(class.Spec.CPU, *resource.NewQuantity(rec.CPUs, resource.DecimalSI), "size cpu")
 	expectFixedRange(class.Spec.Memory, rec.Memory, "size memory")
-	expectLegacyAllocation(class.Spec.Resources.Requests.CPU, rec.CPURequest, "requests cpu")
+	// A legacy CPU request or limit is in cores, which has no frequency in
+	// v1alpha6 until the class upgrade step converts it.
+	Expect(class.Spec.Resources.Requests.CPUFrequency).To(BeNil())
+	Expect(class.Spec.Resources.Limits.CPUFrequency).To(BeNil())
 	expectLegacyAllocation(class.Spec.Resources.Requests.Memory, rec.MemoryRequest, "requests memory")
-	expectLegacyAllocation(class.Spec.Resources.Limits.CPU, rec.CPULimit, "limits cpu")
 	expectLegacyAllocation(class.Spec.Resources.Limits.Memory, rec.MemoryLimit, "limits memory")
 	expectClassDevicesOrNone(class, rec.Devices)
 	if c.VerifyConverted != nil {
@@ -557,9 +561,7 @@ func verifyLegacyCase(
 	Expect(string(legacy.UID)).To(Equal(rec.ClassUID))
 	Expect(legacy.Spec.Hardware.Cpus).To(Equal(rec.CPUs))
 	Expect(legacy.Spec.Hardware.Memory.Cmp(rec.Memory)).To(BeZero())
-	Expect(legacy.Spec.Policies.Resources.Requests.Cpu.Cmp(rec.CPURequest)).To(BeZero())
 	Expect(legacy.Spec.Policies.Resources.Requests.Memory.Cmp(rec.MemoryRequest)).To(BeZero())
-	Expect(legacy.Spec.Policies.Resources.Limits.Cpu.Cmp(rec.CPULimit)).To(BeZero())
 	Expect(legacy.Spec.Policies.Resources.Limits.Memory.Cmp(rec.MemoryLimit)).To(BeZero())
 	Expect(legacy.Spec.Hardware.Devices).To(Equal(rec.Devices))
 

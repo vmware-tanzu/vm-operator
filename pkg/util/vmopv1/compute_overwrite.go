@@ -304,12 +304,12 @@ func latencySensitivityField() computeFieldDef {
 					"set spec.memoryAdvanced.reservationLockedToMax=true, " +
 					"or set spec.resources.requests.memory equal to spec.memory"
 			}
-			// TODO: verify requests.cpu equals numCPUs × hostCpuMHz (full reservation).
+			// TODO: verify requests.cpuFrequency equals numCPUs × hostCpuMHz (full reservation).
 			// The host CPU MHz is not available in ci; a host property fetch would be
 			// needed. For now, only check that a non-zero reservation is declared.
 			res := vm.Spec.Resources
-			if res == nil || res.Requests == nil || res.Requests.CPU == nil || res.Requests.CPU.IsZero() {
-				return true, "full CPU reservation required: set spec.resources.requests.cpu"
+			if res == nil || !hasNonZeroCPUFrequency(res.Requests) {
+				return true, "full CPU reservation required: set spec.resources.requests.cpuFrequency"
 			}
 			return false, ""
 		},
@@ -640,15 +640,29 @@ func memReservationLockedField() computeFieldDef {
 // Desired-value helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
+// hasNonZeroCPUFrequency reports whether a request or limit sets a CPU
+// frequency above zero.
+func hasNonZeroCPUFrequency(q *vmopv1.VirtualMachineResourceQuantity) bool {
+	if q == nil {
+		return false
+	}
+	mhz, ok := q.CPUFrequency.MHzValue()
+	return ok && mhz > 0
+}
+
 func desiredCPUAllocation(vm vmopv1.VirtualMachine) (reservation, limit int64) {
 	reservation = 0
 	limit = -1
 	if res := vm.Spec.Resources; res != nil {
-		if req := res.Requests; req != nil && req.CPU != nil {
-			reservation = req.CPU.Value()
+		if req := res.Requests; req != nil {
+			if mhz, ok := req.CPUFrequency.MHzValue(); ok {
+				reservation = mhz
+			}
 		}
-		if lim := res.Limits; lim != nil && lim.CPU != nil {
-			limit = lim.CPU.Value()
+		if lim := res.Limits; lim != nil {
+			if mhz, ok := lim.CPUFrequency.MHzValue(); ok {
+				limit = mhz
+			}
 		}
 	}
 	return

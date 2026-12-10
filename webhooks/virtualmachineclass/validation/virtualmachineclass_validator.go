@@ -154,10 +154,13 @@ func (v validator) validatePolicies(ctx *pkgctx.WebhookRequestContext, vmClass *
 	request, limits := vmClass.Spec.Resources.Requests, vmClass.Spec.Resources.Limits
 	reqPath := field.NewPath("spec", "resources", "requests")
 
-	// Validate the CPU request.
-	cpuRequest, cpuLimit := vmopv1.ClassResourceDefault(request.CPU), vmopv1.ClassResourceDefault(limits.CPU)
-	if !isRequestLimitValid(cpuRequest, cpuLimit) {
-		allErrs = append(allErrs, field.Invalid(reqPath.Child("cpu"), cpuRequest.String(), invalidCPUReqMsg))
+	// Validate the CPU request. The frequencies are compared as MHz.
+	cpuRequest, _ := request.CPUFrequency.MHzDefault()
+	cpuLimit, _ := limits.CPUFrequency.MHzDefault()
+	if cpuRequest != 0 && cpuLimit != 0 && cpuRequest > cpuLimit {
+		allErrs = append(allErrs, field.Invalid(
+			reqPath.Child("cpuFrequency"),
+			string(*request.CPUFrequency.Default), invalidCPUReqMsg))
 	}
 
 	// Validate the memory request.

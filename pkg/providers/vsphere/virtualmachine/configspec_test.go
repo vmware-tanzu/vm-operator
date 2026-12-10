@@ -42,7 +42,6 @@ var _ = Describe("CreateConfigSpec", func() {
 		vmCtx           pkgctx.VirtualMachineContext
 		vmClassSpec     vmopv1.VirtualMachineClassSpec
 		vmImageStatus   vmopv1.VirtualMachineImageStatus
-		minCPUFreq      uint64
 		configSpec      vimtypes.VirtualMachineConfigSpec
 		classConfigSpec vimtypes.VirtualMachineConfigSpec
 		pvcVolume       = vmopv1.VirtualMachineVolume{
@@ -61,7 +60,6 @@ var _ = Describe("CreateConfigSpec", func() {
 		vmClass := builder.DummyVirtualMachineClass("my-class")
 		vmClassSpec = vmClass.Spec
 		vmImageStatus = vmopv1.VirtualMachineImageStatus{Firmware: "efi"}
-		minCPUFreq = 2500
 
 		vm = builder.DummyVirtualMachine()
 		vm.Name = vmName
@@ -83,8 +81,7 @@ var _ = Describe("CreateConfigSpec", func() {
 			vmCtx,
 			classConfigSpec,
 			vmClassSpec,
-			vmImageStatus,
-			minCPUFreq)
+			vmImageStatus)
 		Expect(configSpec).ToNot(BeNil())
 	})
 
@@ -104,8 +101,8 @@ var _ = Describe("CreateConfigSpec", func() {
 				Expect(configSpec.MemoryMB).To(BeEquivalentTo(4 * 1024))
 				Expect(configSpec.CpuAllocation.Shares).ToNot(BeNil())
 				Expect(configSpec.CpuAllocation.Shares.Level).To(Equal(vimtypes.SharesLevelNormal))
-				Expect(configSpec.CpuAllocation.Limit).To(HaveValue(BeEquivalentTo(5368709120000)))
-				Expect(configSpec.CpuAllocation.Reservation).To(HaveValue(BeEquivalentTo(2684354560000)))
+				Expect(configSpec.CpuAllocation.Limit).To(HaveValue(BeEquivalentTo(2000)))
+				Expect(configSpec.CpuAllocation.Reservation).To(HaveValue(BeEquivalentTo(1000)))
 				Expect(configSpec.MemoryAllocation.Shares).ToNot(BeNil())
 				Expect(configSpec.MemoryAllocation.Shares.Level).To(Equal(vimtypes.SharesLevelNormal))
 				Expect(configSpec.MemoryAllocation.Limit).To(HaveValue(BeEquivalentTo(4096)))
@@ -134,14 +131,14 @@ var _ = Describe("CreateConfigSpec", func() {
 			Context("VM Class has limits with no default", func() {
 				BeforeEach(func() {
 					vmClassSpec.Resources.Limits = vmopv1.VirtualMachineClassResourceSpec{
-						CPU:    &vmopv1.ResourceQuantityRange{},
-						Memory: &vmopv1.ResourceQuantityRange{},
+						CPUFrequency: &vmopv1.CPUFrequencyRange{},
+						Memory:       &vmopv1.ResourceQuantityRange{},
 					}
 				})
 
 				It("returns unlimited limits", func() {
 					Expect(configSpec.CpuAllocation.Limit).To(HaveValue(BeEquivalentTo(-1)))
-					Expect(configSpec.CpuAllocation.Reservation).To(HaveValue(BeEquivalentTo(2684354560000)))
+					Expect(configSpec.CpuAllocation.Reservation).To(HaveValue(BeEquivalentTo(1000)))
 					Expect(configSpec.MemoryAllocation.Limit).To(HaveValue(BeEquivalentTo(-1)))
 					Expect(configSpec.MemoryAllocation.Reservation).To(HaveValue(BeEquivalentTo(2048)))
 				})
@@ -156,7 +153,7 @@ var _ = Describe("CreateConfigSpec", func() {
 					Expect(configSpec.CpuAllocation.Shares).ToNot(BeNil())
 					Expect(configSpec.CpuAllocation.Shares.Level).To(Equal(vimtypes.SharesLevelNormal))
 					Expect(configSpec.CpuAllocation.Limit).To(HaveValue(BeEquivalentTo(-1)))
-					Expect(configSpec.CpuAllocation.Reservation).To(HaveValue(BeEquivalentTo(2684354560000)))
+					Expect(configSpec.CpuAllocation.Reservation).To(HaveValue(BeEquivalentTo(1000)))
 					Expect(configSpec.MemoryAllocation.Shares).ToNot(BeNil())
 					Expect(configSpec.MemoryAllocation.Shares.Level).To(Equal(vimtypes.SharesLevelNormal))
 					Expect(configSpec.MemoryAllocation.Limit).To(HaveValue(BeEquivalentTo(-1)))
@@ -318,8 +315,8 @@ var _ = Describe("CreateConfigSpec", func() {
 			Expect(configSpec.CpuAllocation).ToNot(BeNil())
 			Expect(configSpec.CpuAllocation.Shares).ToNot(BeNil())
 			Expect(configSpec.CpuAllocation.Shares.Level).To(Equal(vimtypes.SharesLevelNormal))
-			Expect(configSpec.CpuAllocation.Reservation).To(HaveValue(BeEquivalentTo(2684354560000)))
-			Expect(configSpec.CpuAllocation.Limit).To(HaveValue(BeEquivalentTo(5368709120000)))
+			Expect(configSpec.CpuAllocation.Reservation).To(HaveValue(BeEquivalentTo(1000)))
+			Expect(configSpec.CpuAllocation.Limit).To(HaveValue(BeEquivalentTo(2000)))
 			Expect(configSpec.MemoryAllocation).ToNot(BeNil())
 			Expect(configSpec.MemoryAllocation.Shares).ToNot(BeNil())
 			Expect(configSpec.MemoryAllocation.Shares.Level).To(Equal(vimtypes.SharesLevelNormal))
@@ -577,9 +574,11 @@ var _ = Describe("CreateConfigSpec", func() {
 			Context("with explicit zero allocation defaults", func() {
 				BeforeEach(func() {
 					zero := vmopv1.FixedClassResource(resource.MustParse("0"))
-					vmClassSpec.Resources.Requests.CPU = zero.DeepCopy()
+					zeroMHz := vmopv1.CPUFrequency("0MHz")
+					zeroCPU := &vmopv1.CPUFrequencyRange{Min: &zeroMHz, Max: &zeroMHz, Default: &zeroMHz}
+					vmClassSpec.Resources.Requests.CPUFrequency = zeroCPU.DeepCopy()
 					vmClassSpec.Resources.Requests.Memory = zero.DeepCopy()
-					vmClassSpec.Resources.Limits.CPU = zero.DeepCopy()
+					vmClassSpec.Resources.Limits.CPUFrequency = zeroCPU.DeepCopy()
 					vmClassSpec.Resources.Limits.Memory = zero.DeepCopy()
 					classConfigSpec.CpuAllocation.Limit = ptr.To[int64](300)
 					classConfigSpec.MemoryAllocation.Limit = ptr.To[int64](400)
@@ -3478,7 +3477,7 @@ var _ = Describe("Class vNUMA for the VM's CPU count", Label(testlabels.API), fu
 		GinkgoHelper()
 		classConfigSpec, err := virtualmachine.ClassConfigSpecFromClassSpec(vmCtx, &spec)
 		Expect(err).ToNot(HaveOccurred())
-		out := virtualmachine.CreateConfigSpec(vmCtx, classConfigSpec, spec, vmopv1.VirtualMachineImageStatus{}, 2500)
+		out := virtualmachine.CreateConfigSpec(vmCtx, classConfigSpec, spec, vmopv1.VirtualMachineImageStatus{})
 		if out.VirtualNuma == nil {
 			return nil
 		}

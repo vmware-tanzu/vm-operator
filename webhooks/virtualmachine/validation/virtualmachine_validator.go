@@ -1811,6 +1811,9 @@ func (s storagePolicyEncryption) isEncrypted(
 	if encrypted, ok := s[key]; ok {
 		return encrypted, nil
 	}
+
+	// TODO: IsEncryptedStoragePolicyForPVC will call IsPVCUnderVAC again. The
+	// caching is needed elsewhere so we should have it in a common package.
 	encrypted, _, err := kubeutil.IsEncryptedStoragePolicyForPVC(
 		ctx, k8sClient, pvc)
 	if err != nil {
@@ -2175,10 +2178,10 @@ func (v validator) validateSharedVolumesOrControllers(
 	// volume or controller is shared, or for the application types validated
 	// below. Skip the API lookups for all other volumes.
 	var (
-		needPVCEncrypted = volShared || controllerShared
-		needPVC          = needPVCEncrypted ||
-			vol.ApplicationType == vmopv1.VolumeApplicationTypeOracleRAC ||
+		validateAppType = vol.ApplicationType == vmopv1.VolumeApplicationTypeOracleRAC ||
 			vol.ApplicationType == vmopv1.VolumeApplicationTypeMicrosoftWSFC
+		needPVCEncrypted = volShared || controllerShared
+		needPVC          = needPVCEncrypted || validateAppType
 	)
 
 	if pvc := vol.PersistentVolumeClaim; pvc != nil && needPVC {
@@ -2220,8 +2223,7 @@ func (v validator) validateSharedVolumesOrControllers(
 					"claimName", pvc.ClaimName,
 					"namespace", ctx.Namespace,
 					"storageClassName", ptr.Deref(obj.Spec.StorageClassName),
-					"volumeAttributesClassName",
-					ptr.Deref(obj.Spec.VolumeAttributesClassName),
+					"volumeAttributesClassName", ptr.Deref(obj.Spec.VolumeAttributesClassName),
 				)
 			}
 		}
@@ -2248,8 +2250,7 @@ func (v validator) validateSharedVolumesOrControllers(
 	// TODO(Faisal A): Remove this once we validate all the combinations that
 	// are allowed, but for now we will only perform the PVC access mode and
 	// volume/controller sharing modes for OracleRAC and MicrosoftWSFC volumes.
-	if vol.ApplicationType != vmopv1.VolumeApplicationTypeOracleRAC &&
-		vol.ApplicationType != vmopv1.VolumeApplicationTypeMicrosoftWSFC {
+	if !validateAppType {
 		return allErrs
 	}
 

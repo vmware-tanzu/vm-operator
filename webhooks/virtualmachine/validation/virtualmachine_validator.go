@@ -862,21 +862,38 @@ func (v validator) validateCrypto(
 		encClassNamePath = cryptoPath.Child("encryptionClassName")
 	)
 
-	if ok, _, err := kubeutil.IsEncryptedStorageClass(
+	// The VM's storage policy comes from spec.volumeAttributesClassName when the
+	// VM is under a VolumeAttributesClass, otherwise from spec.storageClass.
+	if ok, _, err := kubeutil.IsEncryptedStoragePolicyForVM(
 		ctx,
 		v.client,
-		vm.Spec.StorageClass); err != nil {
+		vm); err != nil {
 
-		allErrs = append(allErrs, field.InternalError(encClassNamePath, err))
+		if kubeutil.IsVMUnderVAC(ctx, vm) && apierrors.IsNotFound(err) {
+			// The VolumeAttributesClass, or the storage policy it refers to, does
+			// not exist. That is a problem with the VM's
+			// spec.volumeAttributesClassName, not an internal error of the
+			// EncryptionClass.
+			allErrs = append(allErrs, field.NotFound(
+				field.NewPath("spec", "volumeAttributesClassName"),
+				vm.Spec.VolumeAttributesClassName))
+		} else {
+			allErrs = append(allErrs, field.InternalError(encClassNamePath, err))
+		}
 
 	} else if !ok {
 		// Return an error on the "vm.Spec.Crypto.EncryptionClassName" path
-		// instead of "vm.Spec.StorageClass" because the storage class is
+		// instead of "vm.Spec.StorageClass" or
+		// "vm.Spec.VolumeAttributesClassName" because the storage policy is
 		// invalid due to the user's choice of encryption class name.
+		msg := "requires spec.storageClass specify an encryption storage class"
+		if kubeutil.IsVMUnderVAC(ctx, vm) {
+			msg = "requires spec.volumeAttributesClassName specify an encryption storage policy"
+		}
 		allErrs = append(allErrs, field.Invalid(
 			encClassNamePath,
 			vm.Spec.Crypto.EncryptionClassName,
-			"requires spec.storageClass specify an encryption storage class"))
+			msg))
 	}
 
 	return allErrs
@@ -1167,6 +1184,10 @@ func (v validator) validateNetworkInterfaceExternalRef(
 		allErrs = append(allErrs, field.Forbidden(p, "macAddr and externalRef are mutually exclusive"))
 	}
 
+	if interfaceSpec.PortSettingName != "" {
+		allErrs = append(allErrs, field.Forbidden(p, "portSettingName and externalRef are mutually exclusive"))
+	}
+
 	allErrs = append(allErrs, v.validateExternalRefKind(p, ref, providerTypes)...)
 
 	return allErrs
@@ -1324,6 +1345,23 @@ func (v validator) validateNetworkInterfaceSpec(
 			allErrs = append(allErrs, field.Invalid(interfacePath.Child("macAddr"), interfaceSpec.MACAddr,
 				fmt.Sprintf("macAddr is available only with the following network providers: %s",
 					strings.Join(macAddressSupportNetworkGroups, ","))))
+		}
+	}
+
+	// The portSettingName field is not allowed with an ExternalRef.
+	if interfaceSpec.PortSettingName != "" && interfaceSpec.ExternalRef == nil {
+		p := interfacePath.Child("portSettingName")
+
+		// Ports setting is only supported on VPC Subnets.
+		switch {
+		case networkGV.Group != vpcv1alpha1.GroupVersion.Group:
+			allErrs = append(allErrs, field.Invalid(p, interfaceSpec.PortSettingName,
+				fmt.Sprintf("portSettingName is available only with the following network providers: %s",
+					vpcv1alpha1.GroupVersion.Group)))
+		case networkKind != "Subnet":
+			allErrs = append(allErrs, field.Invalid(p, interfaceSpec.PortSettingName,
+				fmt.Sprintf("portSettingName is available only with the following network kinds: %s",
+					"Subnet")))
 		}
 	}
 
@@ -2092,22 +2130,24 @@ func (v validator) validateSharedVolumesOrControllers(
 		}
 		pvcShared = slices.Contains(obj.Spec.AccessModes, corev1.ReadWriteMany)
 
-		pvcStorageClassName := obj.Spec.StorageClassName
-		if pvcStorageClassName != nil {
-			var err error
-			pvcEncrypted, _, err = kubeutil.IsEncryptedStorageClass(
-				ctx,
-				v.client,
-				*pvcStorageClassName)
-			if err != nil {
-				ctx.Logger.Error(err,
-					"failed to check PVC encryption. Assuming PVC is not encrypted.",
-					"volume", vol.Name,
-					"claimName", vol.PersistentVolumeClaim.ClaimName,
-					"namespace", ctx.Namespace,
-					"storageClassName", *pvcStorageClassName,
-				)
-			}
+		// The PVC's storage policy comes from its VolumeAttributesClass when it
+		// specifies one and the StoragePolicyMutability capability is enabled,
+		// otherwise from its StorageClass.
+		var err error
+		pvcEncrypted, _, err = kubeutil.IsEncryptedStoragePolicyForPVC(
+			ctx,
+			v.client,
+			obj)
+		if err != nil {
+			ctx.Logger.Error(err,
+				"failed to check PVC encryption. Assuming PVC is not encrypted.",
+				"volume", vol.Name,
+				"claimName", vol.PersistentVolumeClaim.ClaimName,
+				"namespace", ctx.Namespace,
+				"storageClassName", ptr.Deref(obj.Spec.StorageClassName),
+				"volumeAttributesClassName",
+				ptr.Deref(obj.Spec.VolumeAttributesClassName),
+			)
 		}
 	}
 

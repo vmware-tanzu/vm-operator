@@ -10,7 +10,7 @@ TODO: fill in [vmop-NNN] tags once story/sub-task tickets are filed under the ep
 
 ## Phase 1 — Setup
 
-- [ ] T001 Add `spec.resources` / `spec.cpuAdvanced` / `spec.memoryAdvanced` types in `api/v1alpha6/virtualmachine_compute_types.go`
+- [ ] T001 Add `spec.cpu` / `spec.memory` fields in `api/v1alpha6/virtualmachine_types.go` and `spec.resources` / `spec.cpuAdvanced` / `spec.memoryAdvanced` types in `api/v1alpha6/virtualmachine_compute_types.go`
 - [ ] T002 [P] Add `VirtualMachineConditionComputeConfigSynced` and the new `ComputeConfigMismatch` reason in `api/v1alpha6/virtualmachine_types.go` — reuse the existing `PrerequisiteNotMet`/`PowerOffRequired` reason constants, do not redeclare them
 - [ ] T003 Regenerate deepcopy and CRD manifests (`make generate-go generate-manifests`) — `api/v1alpha6/zz_generated.deepcopy.go`, `config/crd/bases/vmoperator.vmware.com_virtualmachines.yaml`, `config/crd/bases/vmoperator.vmware.com_virtualmachinereplicasets.yaml`
 

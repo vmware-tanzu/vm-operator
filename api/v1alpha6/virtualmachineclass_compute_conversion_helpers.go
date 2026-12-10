@@ -465,3 +465,69 @@ func DropElevatedClassConfigSpecKeys(spec *VirtualMachineClassSpec) bool {
 	spec.ConfigSpec = out
 	return true
 }
+
+// ExpressibleClassConfigSpecKeys returns the raw ConfigSpec paths that hold a
+// value a typed field can express, such as numCoresPerSocket or a boolean. A
+// v1alpha6 write must use the typed field for these. A value a typed field
+// cannot express, such as a latency level of low, stays raw and is not listed.
+// The typed fields in the class are ignored, so call it after
+// DropElevatedClassConfigSpecKeys to see only the keys the typed fields do not
+// already supply.
+func ExpressibleClassConfigSpecKeys(spec *VirtualMachineClassSpec) []string {
+	if len(spec.ConfigSpec) == 0 {
+		return nil
+	}
+	probe := spec.DeepCopy()
+	probe.CPUAdvanced, probe.MemoryAdvanced = nil, nil
+	if err := PromoteClassConfigSpec(probe); err != nil {
+		return nil
+	}
+	doc, err := ParseClassConfigSpec(spec.ConfigSpec)
+	if err != nil {
+		return nil
+	}
+	var keys []string
+	for _, key := range ElevatedClassConfigSpecKeys(probe) {
+		var raw json.RawMessage
+		if ok, err := doc.Get(key, &raw); err == nil && ok {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+// UnexpressibleClassConfigSpecKeys returns the raw ConfigSpec paths that a
+// typed field covers, but whose value in the class is one the typed field
+// cannot express, such as a latency level of low or a NUMA node size that does
+// not fit the CPU count. They are left raw, so a write that keeps them gets a
+// warning that names the path.
+func UnexpressibleClassConfigSpecKeys(spec *VirtualMachineClassSpec) []string {
+	if len(spec.ConfigSpec) == 0 {
+		return nil
+	}
+	doc, err := ParseClassConfigSpec(spec.ConfigSpec)
+	if err != nil {
+		return nil
+	}
+	all := spec.DeepCopy()
+	initClassCompute(all)
+	for _, field := range classComputeBoolFields(all) {
+		*field.policy = FixedClassBool(true)
+	}
+	all.CPUAdvanced.Topology.CoresPerSocket = FixedClassInt(1)
+	all.CPUAdvanced.Topology.VNUMANodeCount = FixedClassInt(1)
+	all.CPUAdvanced.LatencySensitivity = FixedClassEnum(string(VirtualMachineLatencySensitivityHighWithHyperthreading))
+
+	expressible := map[string]bool{}
+	for _, key := range ExpressibleClassConfigSpecKeys(spec) {
+		expressible[key] = true
+	}
+	var keys []string
+	for _, key := range ElevatedClassConfigSpecKeys(all) {
+		var raw json.RawMessage
+		if ok, err := doc.Get(key, &raw); err == nil && ok && !expressible[key] {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}

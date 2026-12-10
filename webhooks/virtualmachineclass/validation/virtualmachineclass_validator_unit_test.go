@@ -176,6 +176,38 @@ func unitTestsValidateCreate() {
 		})
 	})
 
+	When("the raw configSpec holds a key a typed field covers", func() {
+		create := func(configSpec string, typed *vmopv1.VirtualMachineClassCPUAdvancedSpec) admission.Response {
+			ctx.vmClass.Spec.CPUAdvanced = typed
+			ctx.vmClass.Spec.ConfigSpec = []byte(configSpec)
+			obj, err := builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.Obj = obj
+			return ctx.ValidateCreate(&ctx.WebhookRequestContext)
+		}
+
+		It("denies an expressible value and names the path", func() {
+			response := create(`{"_typeName":"VirtualMachineConfigSpec","numCoresPerSocket":4}`, nil)
+			Expect(response.Allowed).To(BeFalse())
+			Expect(string(response.Result.Reason)).To(ContainSubstring("spec.configSpec.numCoresPerSocket"))
+		})
+		It("denies an expressible boolean", func() {
+			response := create(`{"_typeName":"VirtualMachineConfigSpec","nestedHVEnabled":true}`, nil)
+			Expect(response.Allowed).To(BeFalse())
+			Expect(string(response.Result.Reason)).To(ContainSubstring("spec.configSpec.nestedHVEnabled"))
+		})
+		It("allows a latency level the typed field does not support, with a warning", func() {
+			response := create(`{"_typeName":"VirtualMachineConfigSpec","latencySensitivity":{"level":"low"}}`, nil)
+			Expect(response.Allowed).To(BeTrue())
+			Expect(response.Warnings).To(ConsistOf(ContainSubstring("spec.configSpec.latencySensitivity.level")))
+		})
+		It("allows an unrelated key without a warning", func() {
+			response := create(`{"_typeName":"VirtualMachineConfigSpec","annotation":"x"}`, nil)
+			Expect(response.Allowed).To(BeTrue())
+			Expect(response.Warnings).To(BeEmpty())
+		})
+	})
+
 	When("a typed latency default depends on the raw configSpec", func() {
 		create := func(configSpec string, typed bool) bool {
 			if typed {

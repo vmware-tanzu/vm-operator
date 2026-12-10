@@ -5,10 +5,14 @@
 package mutation_test
 
 import (
+	"encoding/json"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	admissionv1 "k8s.io/api/admission/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
@@ -68,6 +72,35 @@ func unitTestsMutating() {
 				Expect(response.Allowed).To(BeTrue())
 			})
 		})
+	})
+
+	Describe("raw ConfigSpec keys a typed default supplies", func() {
+		mutate := func(op admissionv1.Operation) {
+			ctx.vmClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+				IOMMUEnabled: vmopv1.FixedClassBool(true),
+			}
+			ctx.vmClass.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","flags":{"vvtdEnabled":false},"annotation":"x"}`)
+			obj, err := builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.Obj = obj
+			ctx.WebhookRequestContext.OldObj = obj.DeepCopyObject().(*unstructured.Unstructured)
+			ctx.WebhookRequestContext.Op = op
+			ctx.WebhookRequestContext.RawObj, err = json.Marshal(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+
+			response := ctx.Mutate(&ctx.WebhookRequestContext)
+			Expect(response.Allowed).To(BeTrue())
+			Expect(response.Patches).ToNot(BeEmpty())
+			patched, err := json.Marshal(response.Patches)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(string(patched)).To(ContainSubstring(`"remove","path":"/spec/configSpec/flags"`))
+			Expect(string(patched)).ToNot(ContainSubstring("annotation"))
+		}
+		for _, op := range []admissionv1.Operation{admissionv1.Create, admissionv1.Update} {
+			It("removes the shadowed raw key on "+string(op), func() {
+				mutate(op)
+			})
+		}
 	})
 
 	Describe("SetControllerName", func() {

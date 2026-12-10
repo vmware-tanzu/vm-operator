@@ -54,7 +54,7 @@ func (vs *vSphereVMProvider) GetEnvironmentBrowserInventory(ctx context.Context,
 		// Config includes product, PCI/GPU inventory, networking and storage.
 		// Hardware and capability include the limits and feature support that
 		// determine both config targets and per-hardware-version options.
-		if err := pc.Retrieve(ctx, cluster.Host, []string{"config", "hardware", "capability", "runtime.connectionState", "runtime.inMaintenanceMode"}, &hosts); err != nil {
+		if err := pc.Retrieve(ctx, cluster.Host, []string{"config", "hardware", "capability", "summary.hardware.cpuMhz", "runtime.connectionState", "runtime.inMaintenanceMode"}, &hosts); err != nil {
 			return result, fmt.Errorf("retrieve cluster %s hosts: %w", clusterMoID, err)
 		}
 	}
@@ -64,6 +64,11 @@ func (vs *vSphereVMProvider) GetEnvironmentBrowserInventory(ctx context.Context,
 	sort.Slice(hosts, func(i, j int) bool { return hosts[i].Reference().Value < hosts[j].Reference().Value })
 	var oldest *version.Version
 	for _, host := range hosts {
+		if hw := host.Summary.Hardware; hw != nil && hw.CpuMhz > 0 {
+			if mhz := int64(hw.CpuMhz); result.MinHostCPUMHz == 0 || mhz < result.MinHostCPUMHz {
+				result.MinHostCPUMHz = mhz
+			}
+		}
 		if host.Config == nil {
 			return result, fmt.Errorf("host %s has no configuration", host.Reference().Value)
 		}

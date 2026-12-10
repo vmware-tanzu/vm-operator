@@ -164,7 +164,7 @@ Environment-browser discovery exposes cluster hardware and inventory. Access to 
 
 ## Discovery completion for Flex classes (vmop-4319)
 
-This implements spec 015-vmclass-v2 tasks T107, T115, T116 and T117 and US7.5–US7.6. T115a (`minHostCPUMHz` in `ConfigTarget` status) is not part of this slice. WIKI page 3118085467 §3.2 is the field-coverage reference. Class compatibility, governance and resolved limits remain the class controller's responsibility.
+This implements spec 015-vmclass-v2 tasks T107, T115, T115a, T116 and T117 and US7.5–US7.6. T115a (`ConfigTarget.status.minHostCPUMHz`) is included (T227). WIKI page 3118085467 §3.2 is the field-coverage reference. Class compatibility, governance and resolved limits remain the class controller's responsibility.
 
 - An unchanged inventory resync MUST issue zero EnvironmentBrowser RPCs. Inventory observation through PropertyCollector remains necessary; this is not a promise of zero vCenter traffic. A host addition/removal, product version/build change, hardware/capability change or cluster configuration change MUST invalidate discovery. Inventory is checked at least every five minutes.
 - A cache hit MUST still restore missing children and reconcile their status and ownership. Failed queries MUST retry; missing inventory MUST NOT be treated as an unchanged revision. Restart or leader failover MAY perform a cold discovery.

@@ -145,6 +145,32 @@ func unitTests() {
 			Expect(result).To(Equal(ctrl.Result{}))
 		})
 
+		It("publishes the minimum host CPU frequency from inventory even when discovery is cached", func() {
+			mhz := int64(2400)
+			provider.GetEnvironmentBrowserInventoryFn = func(context.Context, string) (providers.EnvironmentBrowserInventory, error) {
+				return providers.EnvironmentBrowserInventory{Revision: "hosts-1", MinHostCPUMHz: mhz}, nil
+			}
+			calls := 0
+			provider.GetVirtualMachineConfigTargetFn = func(context.Context, string) (*vimtypes.ConfigTarget, []vimtypes.VirtualMachineConfigOptionDescriptor, error) {
+				calls++
+				return configTargetResult, descriptorsResult, queryErr
+			}
+			_, err := reconciler.Reconcile(ctx, objReq)
+			Expect(err).NotTo(HaveOccurred())
+			var got vimv1.ConfigTarget
+			Expect(client.Get(ctx, objReq.NamespacedName, &got)).To(Succeed())
+			Expect(got.Status.MinHostCPUMHz).To(Equal(int64(2400)))
+
+			// A frequency change under the same revision is still published
+			// and does not trigger an EnvironmentBrowser query.
+			mhz = 1800
+			_, err = reconciler.Reconcile(ctx, objReq)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(client.Get(ctx, objReq.NamespacedName, &got)).To(Succeed())
+			Expect(got.Status.MinHostCPUMHz).To(Equal(int64(1800)))
+			Expect(calls).To(Equal(1))
+		})
+
 		It("reuses discovery on resync, repairs children, and queries again after inventory changes", func() {
 			revision := "hosts-1"
 			calls := 0
@@ -828,6 +854,34 @@ func vcsimTests() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(removed.Revision).NotTo(Equal(changed.Revision))
 			Expect(removed.MinHostVersion).NotTo(Equal("6.0.0"))
+		})
+
+		It("reports the minimum host CPU frequency and detects frequency changes", func() {
+			provider := reconciler.VMProvider
+			first, err := provider.GetEnvironmentBrowserInventory(vcsimCtx, ccr.Reference().Value)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(first.MinHostCPUMHz).To(BeNumerically(">", 0))
+			hosts, err := ccr.Hosts(vcsimCtx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(hosts).To(HaveLen(2))
+			simCtx := vcsimCtx.SimulatorContext()
+			setMHz := func(i int, mhz int32) {
+				host := simCtx.Map.Get(hosts[i].Reference()).(*simulator.HostSystem)
+				hw := *host.Summary.Hardware
+				hw.CpuMhz = mhz
+				simCtx.Map.Update(simCtx, host, []vimtypes.PropertyChange{{Name: "summary.hardware", Val: &hw}})
+			}
+			setMHz(0, 1000)
+			setMHz(1, 3000)
+			lowest, err := provider.GetEnvironmentBrowserInventory(vcsimCtx, ccr.Reference().Value)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(lowest.MinHostCPUMHz).To(Equal(int64(1000)))
+			Expect(lowest.Revision).NotTo(Equal(first.Revision))
+			cluster := simCtx.Map.Get(ccr.Reference())
+			simCtx.Map.Update(simCtx, cluster, []vimtypes.PropertyChange{{Name: "host", Val: []vimtypes.ManagedObjectReference{hosts[1].Reference()}}})
+			removed, err := provider.GetEnvironmentBrowserInventory(vcsimCtx, ccr.Reference().Value)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(removed.MinHostCPUMHz).To(Equal(int64(3000)))
 		})
 
 		It("maps device inventory from a QueryConfigTarget result fed through the real EnvironmentBrowser", func() {

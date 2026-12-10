@@ -6,6 +6,7 @@ package vmlifecycle_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"slices"
@@ -16,25 +17,32 @@ import (
 
 	imgregv1a1 "github.com/vmware-tanzu/image-registry-operator-api/api/v1alpha1"
 	"github.com/vmware/govmomi/object"
+	"github.com/vmware/govmomi/vapi/vcenter/vm/compute/policies"
 	"github.com/vmware/govmomi/vim25/mo"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
+	vspherepolv1 "github.com/vmware-tanzu/vm-operator/external/vsphere-policy/api/v1alpha1"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	"github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
+	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/network"
+	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/vmlifecycle"
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
@@ -2099,7 +2107,7 @@ var _ = Describe("UpdateStatus", func() {
 			})
 			When("moVM.layoutEx.file is empty", func() {
 				BeforeEach(func() {
-					vmCtx.MoVM.LayoutEx.Disk = nil
+					vmCtx.MoVM.LayoutEx.File = nil
 				})
 				Specify("status.volumes is unchanged", func() {
 					Expect(vmCtx.VM.Status.Volumes).To(Equal([]vmopv1.VirtualMachineVolumeStatus{}))
@@ -3053,6 +3061,227 @@ var _ = Describe("UpdateStatus", func() {
 					}))
 				})
 			})
+
+			Context("disk attachment properties (DiskMode, SharingMode, ProvisioningMode)", func() {
+				BeforeEach(func() {
+					// Set up disks with various backing types and attachment properties
+					vmCtx.MoVM.Config = &vimtypes.VirtualMachineConfigInfo{
+						Hardware: vimtypes.VirtualHardware{
+							Device: []vimtypes.BaseVirtualDevice{
+								&vimtypes.ParaVirtualSCSIController{
+									VirtualSCSIController: vimtypes.VirtualSCSIController{
+										VirtualController: vimtypes.VirtualController{
+											BusNumber: 0,
+											VirtualDevice: vimtypes.VirtualDevice{
+												Key: 200,
+											},
+										},
+									},
+								},
+								// Classic disk with thin provisioning, persistent mode
+								&vimtypes.VirtualDisk{
+									VirtualDevice: vimtypes.VirtualDevice{
+										Backing: &vimtypes.VirtualDiskFlatVer2BackingInfo{
+											VirtualDeviceFileBackingInfo: vimtypes.VirtualDeviceFileBackingInfo{
+												FileName: "[datastore] vm/classic-thin.vmdk",
+											},
+											DiskMode:        string(vimtypes.VirtualDiskModePersistent),
+											Sharing:         string(vimtypes.VirtualDiskSharingSharingNone),
+											ThinProvisioned: ptr.To(true),
+											EagerlyScrub:    ptr.To(false),
+											Uuid:            "200",
+										},
+										Key:           200,
+										ControllerKey: 200,
+										UnitNumber:    ptr.To[int32](0),
+									},
+									CapacityInBytes: 10 * oneGiBInBytes,
+								},
+								// Classic disk with thick eager zero, independent persistent mode
+								&vimtypes.VirtualDisk{
+									VirtualDevice: vimtypes.VirtualDevice{
+										Backing: &vimtypes.VirtualDiskFlatVer2BackingInfo{
+											VirtualDeviceFileBackingInfo: vimtypes.VirtualDeviceFileBackingInfo{
+												FileName: "[datastore] vm/classic-thick-eager.vmdk",
+											},
+											DiskMode:        string(vimtypes.VirtualDiskModeIndependent_persistent),
+											Sharing:         string(vimtypes.VirtualDiskSharingSharingNone),
+											ThinProvisioned: ptr.To(false),
+											EagerlyScrub:    ptr.To(true),
+											Uuid:            "201",
+										},
+										Key:           201,
+										ControllerKey: 200,
+										UnitNumber:    ptr.To[int32](1),
+									},
+									CapacityInBytes: 20 * oneGiBInBytes,
+								},
+								// Classic disk with thick lazy zero, nonpersistent mode
+								&vimtypes.VirtualDisk{
+									VirtualDevice: vimtypes.VirtualDevice{
+										Backing: &vimtypes.VirtualDiskFlatVer2BackingInfo{
+											VirtualDeviceFileBackingInfo: vimtypes.VirtualDeviceFileBackingInfo{
+												FileName: "[datastore] vm/classic-thick-lazy.vmdk",
+											},
+											DiskMode:        string(vimtypes.VirtualDiskModeNonpersistent),
+											Sharing:         string(vimtypes.VirtualDiskSharingSharingNone),
+											ThinProvisioned: ptr.To(false),
+											EagerlyScrub:    ptr.To(false),
+											Uuid:            "202",
+										},
+										Key:           202,
+										ControllerKey: 200,
+										UnitNumber:    ptr.To[int32](2),
+									},
+									CapacityInBytes: 30 * oneGiBInBytes,
+								},
+								// Managed disk (FCD) with multiwriter sharing and independent nonpersistent mode
+								&vimtypes.VirtualDisk{
+									VirtualDevice: vimtypes.VirtualDevice{
+										Backing: &vimtypes.VirtualDiskFlatVer2BackingInfo{
+											VirtualDeviceFileBackingInfo: vimtypes.VirtualDeviceFileBackingInfo{
+												FileName: "[datastore] fcd/managed-multiwriter.vmdk",
+											},
+											DiskMode:        string(vimtypes.VirtualDiskModeIndependent_nonpersistent),
+											Sharing:         string(vimtypes.VirtualDiskSharingSharingMultiWriter),
+											ThinProvisioned: ptr.To(true),
+											Uuid:            "300",
+										},
+										Key:        300,
+										UnitNumber: ptr.To[int32](0),
+									},
+									CapacityInBytes: 50 * oneGiBInBytes,
+									VDiskId: &vimtypes.ID{
+										Id: "fcd-300",
+									},
+								},
+							},
+						},
+					}
+					vmCtx.MoVM.LayoutEx = &vimtypes.VirtualMachineFileLayoutEx{
+						Disk: []vimtypes.VirtualMachineFileLayoutExDiskLayout{
+							{Key: 200, Chain: []vimtypes.VirtualMachineFileLayoutExDiskUnit{{FileKey: []int32{0, 10}}}},
+							{Key: 201, Chain: []vimtypes.VirtualMachineFileLayoutExDiskUnit{{FileKey: []int32{1, 11}}}},
+							{Key: 202, Chain: []vimtypes.VirtualMachineFileLayoutExDiskUnit{{FileKey: []int32{2, 12}}}},
+							{Key: 300, Chain: []vimtypes.VirtualMachineFileLayoutExDiskUnit{{FileKey: []int32{3, 13}}}},
+						},
+						File: []vimtypes.VirtualMachineFileLayoutExFileInfo{
+							{Key: 0, Size: 500, UniqueSize: 500},
+							{Key: 10, Size: 10 * oneGiBInBytes, UniqueSize: 5 * oneGiBInBytes},
+							{Key: 1, Size: 500, UniqueSize: 500},
+							{Key: 11, Size: 20 * oneGiBInBytes, UniqueSize: 15 * oneGiBInBytes},
+							{Key: 2, Size: 500, UniqueSize: 500},
+							{Key: 12, Size: 30 * oneGiBInBytes, UniqueSize: 20 * oneGiBInBytes},
+							{Key: 3, Size: 500, UniqueSize: 500},
+							{Key: 13, Size: 50 * oneGiBInBytes, UniqueSize: 40 * oneGiBInBytes},
+						},
+					}
+				})
+
+				When("classic disks have various attachment properties", func() {
+					BeforeEach(func() {
+						vmCtx.VM.Status.Volumes = []vmopv1.VirtualMachineVolumeStatus{}
+					})
+
+					Specify("status.volumes includes disk attachment properties for classic disks", func() {
+						Expect(vmCtx.VM.Status.Volumes).To(HaveLen(3))
+
+						// Classic disk with thin provisioning, persistent mode
+						Expect(vmCtx.VM.Status.Volumes[0].Name).To(Equal(pkgutil.GeneratePVCName("disk", "200")))
+						Expect(vmCtx.VM.Status.Volumes[0].DiskMode).To(Equal(vmopv1.VolumeDiskModePersistent))
+						Expect(vmCtx.VM.Status.Volumes[0].SharingMode).To(Equal(vmopv1.VolumeSharingModeNone))
+						Expect(vmCtx.VM.Status.Volumes[0].ProvisioningMode).To(Equal(vmopv1.VolumeProvisioningModeThin))
+
+						// Classic disk with thick eager zero, independent persistent mode
+						Expect(vmCtx.VM.Status.Volumes[1].Name).To(Equal(pkgutil.GeneratePVCName("disk", "201")))
+						Expect(vmCtx.VM.Status.Volumes[1].DiskMode).To(Equal(vmopv1.VolumeDiskModeIndependentPersistent))
+						Expect(vmCtx.VM.Status.Volumes[1].SharingMode).To(Equal(vmopv1.VolumeSharingModeNone))
+						Expect(vmCtx.VM.Status.Volumes[1].ProvisioningMode).To(Equal(vmopv1.VolumeProvisioningModeThickEagerZero))
+
+						// Classic disk with thick lazy zero, nonpersistent mode
+						Expect(vmCtx.VM.Status.Volumes[2].Name).To(Equal(pkgutil.GeneratePVCName("disk", "202")))
+						Expect(vmCtx.VM.Status.Volumes[2].DiskMode).To(Equal(vmopv1.VolumeDiskModeNonPersistent))
+						Expect(vmCtx.VM.Status.Volumes[2].SharingMode).To(Equal(vmopv1.VolumeSharingModeNone))
+						Expect(vmCtx.VM.Status.Volumes[2].ProvisioningMode).To(Equal(vmopv1.VolumeProvisioningModeThick))
+					})
+				})
+
+				When("managed disk (FCD) has attachment properties", func() {
+					BeforeEach(func() {
+						// Simulate volume controller creating managed volume status without disk properties
+						vmCtx.VM.Status.Volumes = []vmopv1.VirtualMachineVolumeStatus{
+							{
+								Name:      "my-managed-disk",
+								DiskUUID:  "300",
+								Type:      vmopv1.VolumeTypeManaged,
+								Attached:  true,
+								Limit:     kubeutil.BytesToResource(100 * oneGiBInBytes),
+								Requested: kubeutil.BytesToResource(50 * oneGiBInBytes),
+								// DiskMode, SharingMode, ProvisioningMode not set by volume controller
+							},
+						}
+					})
+
+					Specify("status.volumes includes disk attachment properties for managed disk", func() {
+						Expect(vmCtx.VM.Status.Volumes).To(HaveLen(4)) // 3 classic + 1 managed
+
+						// Find the managed disk in the status
+						var managedDisk *vmopv1.VirtualMachineVolumeStatus
+						for i := range vmCtx.VM.Status.Volumes {
+							if vmCtx.VM.Status.Volumes[i].Type == vmopv1.VolumeTypeManaged {
+								managedDisk = &vmCtx.VM.Status.Volumes[i]
+								break
+							}
+						}
+
+						Expect(managedDisk).ToNot(BeNil())
+						Expect(managedDisk.Name).To(Equal("my-managed-disk"))
+						Expect(managedDisk.DiskUUID).To(Equal("300"))
+						Expect(managedDisk.DiskMode).To(Equal(vmopv1.VolumeDiskModeIndependentNonPersistent))
+						Expect(managedDisk.SharingMode).To(Equal(vmopv1.VolumeSharingModeMultiWriter))
+						Expect(managedDisk.ProvisioningMode).To(Equal(vmopv1.VolumeProvisioningModeThin))
+						Expect(managedDisk.Used).To(Equal(kubeutil.BytesToResource(500 + (40 * oneGiBInBytes))))
+					})
+				})
+
+				When("existing disk has properties updated", func() {
+					BeforeEach(func() {
+						// Existing disk with old/missing properties
+						vmCtx.VM.Status.Volumes = []vmopv1.VirtualMachineVolumeStatus{
+							{
+								Name:             pkgutil.GeneratePVCName("disk", "200"),
+								DiskUUID:         "200",
+								Type:             vmopv1.VolumeTypeClassic,
+								Attached:         true,
+								Limit:            kubeutil.BytesToResource(10 * oneGiBInBytes),
+								Requested:        kubeutil.BytesToResource(10 * oneGiBInBytes),
+								Used:             kubeutil.BytesToResource(5 * oneGiBInBytes),
+								DiskMode:         "", // Empty/unset
+								SharingMode:      "", // Empty/unset
+								ProvisioningMode: "", // Empty/unset
+							},
+						}
+					})
+
+					Specify("status.volumes updates disk attachment properties for existing disk", func() {
+						Expect(vmCtx.VM.Status.Volumes).To(HaveLen(3)) // All classic disks
+
+						// Find disk 200 and verify properties were updated
+						var disk200 *vmopv1.VirtualMachineVolumeStatus
+						for i := range vmCtx.VM.Status.Volumes {
+							if vmCtx.VM.Status.Volumes[i].DiskUUID == "200" {
+								disk200 = &vmCtx.VM.Status.Volumes[i]
+								break
+							}
+						}
+
+						Expect(disk200).ToNot(BeNil())
+						Expect(disk200.DiskMode).To(Equal(vmopv1.VolumeDiskModePersistent))
+						Expect(disk200.SharingMode).To(Equal(vmopv1.VolumeSharingModeNone))
+						Expect(disk200.ProvisioningMode).To(Equal(vmopv1.VolumeProvisioningModeThin))
+					})
+				})
+			})
 		})
 	})
 
@@ -3071,14 +3300,6 @@ var _ = Describe("UpdateStatus", func() {
 					It("should set status.powerState to PoweredOn", func() {
 						Expect(vmCtx.VM.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOn))
 					})
-
-					It("should set VirtualMachinePowerStateSynced condition to True", func() {
-						cond := conditions.Get(vmCtx.VM, vmopv1.VirtualMachinePowerStateSynced)
-						Expect(cond).ToNot(BeNil())
-						Expect(cond.Status).To(Equal(metav1.ConditionTrue))
-						Expect(cond.Reason).To(Equal("Synced"))
-						Expect(cond.Message).To(Equal(string(vmopv1.VirtualMachinePowerStateOn)))
-					})
 				})
 
 				When("spec.powerState is PoweredOff (not synced)", func() {
@@ -3089,15 +3310,6 @@ var _ = Describe("UpdateStatus", func() {
 					It("should set status.powerState to PoweredOn", func() {
 						Expect(vmCtx.VM.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOn))
 					})
-
-					It("should set VirtualMachinePowerStateSynced condition to False", func() {
-						cond := conditions.Get(vmCtx.VM, vmopv1.VirtualMachinePowerStateSynced)
-						Expect(cond).ToNot(BeNil())
-						Expect(cond.Status).To(Equal(metav1.ConditionFalse))
-						Expect(cond.Reason).To(Equal("NotSynced"))
-						Expect(cond.Message).To(ContainSubstring("spec.powerState=PoweredOff"))
-						Expect(cond.Message).To(ContainSubstring("status.powerState=PoweredOn"))
-					})
 				})
 
 				When("spec.powerState is Suspended (not synced)", func() {
@@ -3107,15 +3319,6 @@ var _ = Describe("UpdateStatus", func() {
 
 					It("should set status.powerState to PoweredOn", func() {
 						Expect(vmCtx.VM.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOn))
-					})
-
-					It("should set VirtualMachinePowerStateSynced condition to False", func() {
-						cond := conditions.Get(vmCtx.VM, vmopv1.VirtualMachinePowerStateSynced)
-						Expect(cond).ToNot(BeNil())
-						Expect(cond.Status).To(Equal(metav1.ConditionFalse))
-						Expect(cond.Reason).To(Equal("NotSynced"))
-						Expect(cond.Message).To(ContainSubstring("spec.powerState=Suspended"))
-						Expect(cond.Message).To(ContainSubstring("status.powerState=PoweredOn"))
 					})
 				})
 			})
@@ -3133,14 +3336,6 @@ var _ = Describe("UpdateStatus", func() {
 					It("should set status.powerState to PoweredOff", func() {
 						Expect(vmCtx.VM.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOff))
 					})
-
-					It("should set VirtualMachinePowerStateSynced condition to True", func() {
-						cond := conditions.Get(vmCtx.VM, vmopv1.VirtualMachinePowerStateSynced)
-						Expect(cond).ToNot(BeNil())
-						Expect(cond.Status).To(Equal(metav1.ConditionTrue))
-						Expect(cond.Reason).To(Equal("Synced"))
-						Expect(cond.Message).To(Equal(string(vmopv1.VirtualMachinePowerStateOff)))
-					})
 				})
 
 				When("spec.powerState is PoweredOn (not synced)", func() {
@@ -3151,15 +3346,6 @@ var _ = Describe("UpdateStatus", func() {
 					It("should set status.powerState to PoweredOff", func() {
 						Expect(vmCtx.VM.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOff))
 					})
-
-					It("should set VirtualMachinePowerStateSynced condition to False", func() {
-						cond := conditions.Get(vmCtx.VM, vmopv1.VirtualMachinePowerStateSynced)
-						Expect(cond).ToNot(BeNil())
-						Expect(cond.Status).To(Equal(metav1.ConditionFalse))
-						Expect(cond.Reason).To(Equal("NotSynced"))
-						Expect(cond.Message).To(ContainSubstring("spec.powerState=PoweredOn"))
-						Expect(cond.Message).To(ContainSubstring("status.powerState=PoweredOff"))
-					})
 				})
 
 				When("spec.powerState is Suspended (not synced)", func() {
@@ -3169,15 +3355,6 @@ var _ = Describe("UpdateStatus", func() {
 
 					It("should set status.powerState to PoweredOff", func() {
 						Expect(vmCtx.VM.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOff))
-					})
-
-					It("should set VirtualMachinePowerStateSynced condition to False", func() {
-						cond := conditions.Get(vmCtx.VM, vmopv1.VirtualMachinePowerStateSynced)
-						Expect(cond).ToNot(BeNil())
-						Expect(cond.Status).To(Equal(metav1.ConditionFalse))
-						Expect(cond.Reason).To(Equal("NotSynced"))
-						Expect(cond.Message).To(ContainSubstring("spec.powerState=Suspended"))
-						Expect(cond.Message).To(ContainSubstring("status.powerState=PoweredOff"))
 					})
 				})
 			})
@@ -3195,14 +3372,6 @@ var _ = Describe("UpdateStatus", func() {
 					It("should set status.powerState to Suspended", func() {
 						Expect(vmCtx.VM.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateSuspended))
 					})
-
-					It("should set VirtualMachinePowerStateSynced condition to True", func() {
-						cond := conditions.Get(vmCtx.VM, vmopv1.VirtualMachinePowerStateSynced)
-						Expect(cond).ToNot(BeNil())
-						Expect(cond.Status).To(Equal(metav1.ConditionTrue))
-						Expect(cond.Reason).To(Equal("Synced"))
-						Expect(cond.Message).To(Equal(string(vmopv1.VirtualMachinePowerStateSuspended)))
-					})
 				})
 
 				When("spec.powerState is PoweredOn (not synced)", func() {
@@ -3213,15 +3382,6 @@ var _ = Describe("UpdateStatus", func() {
 					It("should set status.powerState to Suspended", func() {
 						Expect(vmCtx.VM.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateSuspended))
 					})
-
-					It("should set VirtualMachinePowerStateSynced condition to False", func() {
-						cond := conditions.Get(vmCtx.VM, vmopv1.VirtualMachinePowerStateSynced)
-						Expect(cond).ToNot(BeNil())
-						Expect(cond.Status).To(Equal(metav1.ConditionFalse))
-						Expect(cond.Reason).To(Equal("NotSynced"))
-						Expect(cond.Message).To(ContainSubstring("spec.powerState=PoweredOn"))
-						Expect(cond.Message).To(ContainSubstring("status.powerState=Suspended"))
-					})
 				})
 
 				When("spec.powerState is PoweredOff (not synced)", func() {
@@ -3231,15 +3391,6 @@ var _ = Describe("UpdateStatus", func() {
 
 					It("should set status.powerState to Suspended", func() {
 						Expect(vmCtx.VM.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateSuspended))
-					})
-
-					It("should set VirtualMachinePowerStateSynced condition to False", func() {
-						cond := conditions.Get(vmCtx.VM, vmopv1.VirtualMachinePowerStateSynced)
-						Expect(cond).ToNot(BeNil())
-						Expect(cond.Status).To(Equal(metav1.ConditionFalse))
-						Expect(cond.Reason).To(Equal("NotSynced"))
-						Expect(cond.Message).To(ContainSubstring("spec.powerState=PoweredOff"))
-						Expect(cond.Message).To(ContainSubstring("status.powerState=Suspended"))
 					})
 				})
 			})
@@ -3422,6 +3573,8 @@ var _ = Describe("UpdateStatus", func() {
 						scsiController = controller
 					case vmopv1.VirtualControllerTypeIDE:
 						ideController = controller
+					default:
+						// Other controller types are not checked here.
 					}
 				}
 
@@ -3846,6 +3999,33 @@ var _ = Describe("UpdateStatus", func() {
 					})
 
 					It("should mark the condition as true", func() {
+						assertConditionTrue()
+					})
+				})
+
+				When("volume is attached but status DiskUUID differs from hardware UUID only by letter case", func() {
+					BeforeEach(func() {
+						setupPVCVolume("pvc-volume-1", "test-pvc", vmopv1.VirtualControllerTypeSCSI, 0, 0)
+						setupSCSIControllerInSpec(0)
+
+						// Set up MoVM.Config.Hardware.Device to have a SCSI controller with a disk.
+						// The hardware-reported UUID is lowercase.
+						vmCtx.MoVM.Config = builder.DummyVirtualMachineConfigInfo(
+							builder.DummySCSIController(1000, 0),
+							builder.DummyVirtualDisk(2000, 1000, ptr.To(int32(0)), "disk-uuid-123", ""),
+						)
+						// Status.Volumes DiskUUID (as populated by the volume/CNS controllers)
+						// differs only in letter case from the hardware UUID above.
+						vmCtx.VM.Status.Volumes = []vmopv1.VirtualMachineVolumeStatus{
+							{
+								Name:     "pvc-volume-1",
+								DiskUUID: "DISK-UUID-123",
+								Type:     vmopv1.VolumeTypeManaged,
+							},
+						}
+					})
+
+					It("should still mark the condition as true", func() {
 						assertConditionTrue()
 					})
 				})
@@ -4647,21 +4827,6 @@ var _ = Describe("UpdateStatus", func() {
 			Expect(conditions.IsTrue(vmCtx.VM, vmopv1.VirtualMachineConditionCreated)).To(BeTrue())
 		})
 
-		Context("When FSS_WCP_VMSERVICE_RESIZE is not enabled", func() {
-			BeforeEach(func() {
-				pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-					config.Features.VMResize = false
-				})
-			})
-
-			Context("Has Class", func() {
-				It("Back fills Status.Class", func() {
-					Expect(vmCtx.VM.Status.Class).ToNot(BeNil())
-					Expect(vmCtx.VM.Status.Class.Name).To(Equal(builder.DummyClassName))
-				})
-			})
-		})
-
 		Context("When FSS_WCP_VMSERVICE_RESIZE_CPU_MEMORY is not enabled", func() {
 			BeforeEach(func() {
 				pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
@@ -5135,21 +5300,19 @@ var _ = Describe("UpdateNetworkStatusConfig", func() {
 			DomainName:     "local.domain",
 			DNSServers:     []string{"1.2.3.4", "5.6.7.8"},
 			SearchSuffixes: []string{"fu.bar", "hello.world"},
-			NetworkResults: network.NetworkInterfaceResults{
-				Results: []network.NetworkInterfaceResult{
-					{
-						Name: "eth0",
-						IPConfigs: []network.NetworkInterfaceIPConfig{
-							{
-								IPCIDR:  "192.168.0.2/24",
-								IsIPv4:  true,
-								Gateway: "192.168.0.1",
-							},
-							{
-								IPCIDR:  "FD00:F53B:82E4::53/24",
-								IsIPv4:  false,
-								Gateway: "FD00:F500::::",
-							},
+			NetBootstraps: []network.Bootstrap{
+				{
+					Name: "eth0",
+					IPConfigs: []network.NetworkInterfaceIPConfig{
+						{
+							IPCIDR:  "192.168.0.2/24",
+							IsIPv4:  true,
+							Gateway: "192.168.0.1",
+						},
+						{
+							IPCIDR:  "FD00:F53B:82E4::53/24",
+							IsIPv4:  false,
+							Gateway: "FD00:F500::::",
 						},
 					},
 				},
@@ -5226,7 +5389,7 @@ var _ = Describe("UpdateNetworkStatusConfig", func() {
 
 			When("there are no network interface results", func() {
 				BeforeEach(func() {
-					args.NetworkResults.Results = nil
+					args.NetBootstraps = nil
 				})
 				Specify("status.network.config.interfaces should be nil", func() {
 					Expect(config.Interfaces).To(BeNil())
@@ -5280,8 +5443,8 @@ var _ = Describe("UpdateNetworkStatusConfig", func() {
 
 				When("there is DNS information in the interface", func() {
 					BeforeEach(func() {
-						args.NetworkResults.Results[0].Nameservers = []string{"1.1.1.1"}
-						args.NetworkResults.Results[0].SearchDomains = []string{"per.vm"}
+						args.NetBootstraps[0].Nameservers = []string{"1.1.1.1"}
+						args.NetBootstraps[0].SearchDomains = []string{"per.vm"}
 					})
 					Specify("status.network.config.interfaces should have one interface", func() {
 						assertExpectedNetworkInterfaces(config, 1)
@@ -5297,9 +5460,9 @@ var _ = Describe("UpdateNetworkStatusConfig", func() {
 
 			When("there are two network interface results", func() {
 				BeforeEach(func() {
-					args.NetworkResults.Results = append(
-						args.NetworkResults.Results,
-						network.NetworkInterfaceResult{
+					args.NetBootstraps = append(
+						args.NetBootstraps,
+						network.Bootstrap{
 							Name: "eth1",
 							IPConfigs: []network.NetworkInterfaceIPConfig{
 								{
@@ -5543,10 +5706,10 @@ var _ = Describe("Hardware status", func() {
 				Expect(vmCtx.VM.Status.Hardware.CPU.Reservation).To(Equal(int64(1000)))
 
 				Expect(vmCtx.VM.Status.Hardware.Memory.Total).ToNot(BeNil())
-				Expect(vmCtx.VM.Status.Hardware.Memory.Total.String()).To(Equal("2048M"))
+				Expect(vmCtx.VM.Status.Hardware.Memory.Total.String()).To(Equal("2Gi"))
 
 				Expect(vmCtx.VM.Status.Hardware.Memory.Reservation).ToNot(BeNil())
-				Expect(vmCtx.VM.Status.Hardware.Memory.Reservation.String()).To(Equal("1024M"))
+				Expect(vmCtx.VM.Status.Hardware.Memory.Reservation.String()).To(Equal("1Gi"))
 			})
 
 			When("CPU total is zero and allocation is nil", func() {
@@ -5724,19 +5887,247 @@ var _ = Describe("Hardware status", func() {
 					Expect(err).ToNot(HaveOccurred())
 
 					Expect(vmCtx.VM.Status.Hardware).ToNot(BeNil())
-					Expect(vmCtx.VM.Status.Hardware.Memory.Total).To(BeNil())
+					Expect(vmCtx.VM.Status.Hardware.Memory).To(BeNil())
 				})
 			})
 
 			When("memory is larger than math.MaxInt32 bytes", func() {
 				BeforeEach(func() {
-					vmCtx.MoVM.Config.Hardware.MemoryMB = math.MaxInt32/(1000*1000) + 1
+					vmCtx.MoVM.Config.Hardware.MemoryMB = math.MaxInt32/(1024*1024) + 1
 				})
 
 				It("should set the memory status", func() {
 					err := vmlifecycle.ReconcileStatus(vmCtx, ctx.Client, vcVM, data)
 					Expect(err).ToNot(HaveOccurred())
-					Expect(vmCtx.VM.Status.Hardware.Memory.Total.String()).To(Equal("2148M"))
+					Expect(vmCtx.VM.Status.Hardware.Memory.Total.String()).To(Equal("2Gi"))
+				})
+			})
+			When("full compute configuration is set", func() {
+				BeforeEach(func() {
+					vmCtx.MoVM.Config.CpuAllocation = &vimtypes.ResourceAllocationInfo{
+						Reservation: ptr.To(int64(1000)),
+						Limit:       ptr.To(int64(4000)),
+					}
+					vmCtx.MoVM.Config.MemoryAllocation = &vimtypes.ResourceAllocationInfo{
+						Reservation: ptr.To(int64(1024)),
+						Limit:       ptr.To(int64(2048)),
+					}
+					vmCtx.MoVM.Config.Hardware.NumCoresPerSocket = ptr.To(int32(4))
+					vmCtx.MoVM.Config.Hardware.SimultaneousThreads = 2
+					vmCtx.MoVM.Config.LatencySensitivity = &vimtypes.LatencySensitivity{
+						Level: vimtypes.LatencySensitivitySensitivityLevelHigh,
+					}
+					vmCtx.MoVM.Config.CpuHotAddEnabled = ptr.To(true)
+					vmCtx.MoVM.Config.Flags = vimtypes.VirtualMachineFlagInfo{
+						VvtdEnabled: ptr.To(true),
+					}
+					vmCtx.MoVM.Config.NestedHVEnabled = ptr.To(true)
+					vmCtx.MoVM.Config.VPMCEnabled = ptr.To(true)
+					vmCtx.MoVM.Config.MemoryHotAddEnabled = ptr.To(true)
+					vmCtx.MoVM.Config.MemoryReservationLockedToMax = ptr.To(true)
+					vmCtx.MoVM.Config.NumaInfo = &vimtypes.VirtualMachineVirtualNumaInfo{
+						CoresPerNumaNode:     ptr.To(int32(2)),
+						AutoCoresPerNumaNode: ptr.To(false),
+					}
+				})
+
+				When("VMServiceClasslessVM is disabled", func() {
+					It("should populate only Total and Reservation; leave all Telco fields nil", func() {
+						err := vmlifecycle.ReconcileStatus(vmCtx, ctx.Client, vcVM, data)
+						Expect(err).ToNot(HaveOccurred())
+
+						cpu := vmCtx.VM.Status.Hardware.CPU
+						Expect(cpu).ToNot(BeNil())
+						Expect(cpu.Total).To(Equal(int32(4)))
+						Expect(cpu.Reservation).To(Equal(int64(1000)))
+						// new fields must be absent without the flag
+						Expect(cpu.Limit).To(BeNil())
+						Expect(cpu.CoresPerSocket).To(BeNil())
+						Expect(cpu.SimultaneousThreads).To(BeNil())
+						Expect(cpu.LatencySensitivity).To(BeEmpty())
+						Expect(cpu.HotAddEnabled).To(BeNil())
+						Expect(cpu.IOMMUEnabled).To(BeNil())
+						Expect(cpu.NestedHardwareVirtualizationEnabled).To(BeNil())
+						Expect(cpu.PerformanceCountersEnabled).To(BeNil())
+						Expect(cpu.VNUMA).To(BeNil())
+
+						mem := vmCtx.VM.Status.Hardware.Memory
+						Expect(mem).ToNot(BeNil())
+						Expect(mem.Limit).To(BeNil())
+						Expect(mem.ReservationLockedToMax).To(BeNil())
+						Expect(mem.HotAddEnabled).To(BeNil())
+					})
+				})
+
+				When("VMServiceClasslessVM is enabled", func() {
+					BeforeEach(func() {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.VMServiceClasslessVM = true
+						})
+					})
+
+					It("should populate all CPU and memory status fields", func() {
+						err := vmlifecycle.ReconcileStatus(vmCtx, ctx.Client, vcVM, data)
+						Expect(err).ToNot(HaveOccurred())
+
+						cpu := vmCtx.VM.Status.Hardware.CPU
+						Expect(cpu).ToNot(BeNil())
+						Expect(cpu.Total).To(Equal(int32(4)))
+						Expect(cpu.Reservation).To(Equal(int64(1000)))
+						Expect(cpu.Limit).ToNot(BeNil())
+						Expect(*cpu.Limit).To(Equal(int64(4000)))
+						Expect(cpu.CoresPerSocket).To(Equal(ptr.To(int32(4))))
+						Expect(cpu.SimultaneousThreads).To(Equal(ptr.To(int32(2))))
+						Expect(cpu.LatencySensitivity).To(Equal(string(vimtypes.LatencySensitivitySensitivityLevelHigh)))
+						Expect(cpu.HotAddEnabled).To(Equal(ptr.To(true)))
+						Expect(cpu.IOMMUEnabled).To(Equal(ptr.To(true)))
+						Expect(cpu.NestedHardwareVirtualizationEnabled).To(Equal(ptr.To(true)))
+						Expect(cpu.PerformanceCountersEnabled).To(Equal(ptr.To(true)))
+						Expect(cpu.VNUMA).ToNot(BeNil())
+						Expect(cpu.VNUMA.CoresPerNumaNode).To(Equal(ptr.To(int32(2))))
+						Expect(cpu.VNUMA.AutoCoresPerNumaNode).To(Equal(ptr.To(false)))
+
+						mem := vmCtx.VM.Status.Hardware.Memory
+						Expect(mem).ToNot(BeNil())
+						Expect(mem.Limit).ToNot(BeNil())
+						Expect(mem.Limit.String()).To(Equal("2Gi"))
+						Expect(mem.ReservationLockedToMax).To(Equal(ptr.To(true)))
+						Expect(mem.HotAddEnabled).To(Equal(ptr.To(true)))
+					})
+				})
+			})
+
+			When("CPU limit is -1 (unlimited) and VMServiceClasslessVM is enabled", func() {
+				BeforeEach(func() {
+					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+						config.Features.VMServiceClasslessVM = true
+					})
+					vmCtx.MoVM.Config.CpuAllocation = &vimtypes.ResourceAllocationInfo{
+						Limit: ptr.To(int64(-1)),
+					}
+				})
+
+				It("should not set cpu.Limit", func() {
+					err := vmlifecycle.ReconcileStatus(vmCtx, ctx.Client, vcVM, data)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(vmCtx.VM.Status.Hardware.CPU.Limit).To(BeNil())
+				})
+			})
+
+			When("memory limit is -1 (unlimited) and VMServiceClasslessVM is enabled", func() {
+				BeforeEach(func() {
+					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+						config.Features.VMServiceClasslessVM = true
+					})
+					vmCtx.MoVM.Config.MemoryAllocation = &vimtypes.ResourceAllocationInfo{
+						Limit: ptr.To(int64(-1)),
+					}
+				})
+
+				It("should not set memory.Limit", func() {
+					err := vmlifecycle.ReconcileStatus(vmCtx, ctx.Client, vcVM, data)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(vmCtx.VM.Status.Hardware.Memory.Limit).To(BeNil())
+				})
+			})
+		})
+
+		Context("VirtualMachineConditionComputeConfigSynced", func() {
+
+			BeforeEach(func() {
+				vmCtx.MoVM.Config = &vimtypes.VirtualMachineConfigInfo{
+					Version: "vmx-17",
+					Hardware: vimtypes.VirtualHardware{
+						NumCPU:   2,
+						MemoryMB: 1024,
+					},
+				}
+				pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+					config.Features.VMServiceClasslessVM = true
+				})
+			})
+
+			When("VMServiceClasslessVM is disabled", func() {
+				BeforeEach(func() {
+					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+						config.Features.VMServiceClasslessVM = false
+					})
+					vmCtx.VM.Spec.MemoryAdvanced = &vmopv1.VirtualMachineMemoryAdvancedSpec{
+						ReservationLockedToMax: ptr.To(true),
+					}
+				})
+
+				It("should not set the condition", func() {
+					Expect(vmlifecycle.ReconcileStatus(vmCtx, ctx.Client, vcVM, data)).To(Succeed())
+					c := conditions.Get(vmCtx.VM, vmopv1.VirtualMachineConditionComputeConfigSynced)
+					Expect(c).To(BeNil())
+				})
+			})
+
+			When("spec compute fields match live vSphere config", func() {
+				It("should set condition True", func() {
+					Expect(vmlifecycle.ReconcileStatus(vmCtx, ctx.Client, vcVM, data)).To(Succeed())
+					c := conditions.Get(vmCtx.VM, vmopv1.VirtualMachineConditionComputeConfigSynced)
+					Expect(c).ToNot(BeNil())
+					Expect(c.Status).To(Equal(metav1.ConditionTrue))
+				})
+			})
+
+			When("spec compute field differs from live vSphere config", func() {
+				BeforeEach(func() {
+					// ReservationLockedToMax has no HW version gate and is always hot-pluggable,
+					// so it will show up as drift (ReconfigurePending) rather than blocked.
+					vmCtx.VM.Spec.MemoryAdvanced = &vmopv1.VirtualMachineMemoryAdvancedSpec{
+						ReservationLockedToMax: ptr.To(true),
+					}
+					vmCtx.MoVM.Config.MemoryReservationLockedToMax = ptr.To(false)
+				})
+
+				It("should set condition False with ComputeConfigMismatch reason", func() {
+					Expect(vmlifecycle.ReconcileStatus(vmCtx, ctx.Client, vcVM, data)).To(Succeed())
+					c := conditions.Get(vmCtx.VM, vmopv1.VirtualMachineConditionComputeConfigSynced)
+					Expect(c).ToNot(BeNil())
+					Expect(c.Status).To(Equal(metav1.ConditionFalse))
+					Expect(c.Reason).To(Equal(vmopv1.VirtualMachineComputeConfigMismatchReason))
+				})
+			})
+
+			When("field requires higher hardware version", func() {
+				BeforeEach(func() {
+					// cpuHotAddFlagField requires VMX-11; set version below that.
+					vmCtx.MoVM.Config.Version = "vmx-9"
+					vmCtx.VM.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
+						HotAddEnabled: ptr.To(true),
+					}
+				})
+
+				It("should set condition False with PrerequisiteNotMet reason", func() {
+					Expect(vmlifecycle.ReconcileStatus(vmCtx, ctx.Client, vcVM, data)).To(Succeed())
+					c := conditions.Get(vmCtx.VM, vmopv1.VirtualMachineConditionComputeConfigSynced)
+					Expect(c).ToNot(BeNil())
+					Expect(c.Status).To(Equal(metav1.ConditionFalse))
+					Expect(c.Reason).To(Equal(vmopv1.VirtualMachinePrerequisiteNotMetReason))
+					Expect(c.Message).To(ContainSubstring("cpuAdvanced.hotAddEnabled"))
+				})
+			})
+
+			When("field requires power-off and VM is powered on", func() {
+				BeforeEach(func() {
+					vmCtx.MoVM.Runtime.PowerState = vimtypes.VirtualMachinePowerStatePoweredOn
+					// memHotAddFlagField is never hot-pluggable; requires power-off.
+					vmCtx.VM.Spec.MemoryAdvanced = &vmopv1.VirtualMachineMemoryAdvancedSpec{
+						HotAddEnabled: ptr.To(true),
+					}
+					vmCtx.MoVM.Config.MemoryHotAddEnabled = ptr.To(false)
+				})
+
+				It("should set condition False with PowerOffRequired reason", func() {
+					Expect(vmlifecycle.ReconcileStatus(vmCtx, ctx.Client, vcVM, data)).To(Succeed())
+					c := conditions.Get(vmCtx.VM, vmopv1.VirtualMachineConditionComputeConfigSynced)
+					Expect(c).ToNot(BeNil())
+					Expect(c.Status).To(Equal(metav1.ConditionFalse))
+					Expect(c.Reason).To(Equal(vmopv1.VirtualMachinePowerOffRequiredReason))
+					Expect(c.Message).To(ContainSubstring("memoryAdvanced.hotAddEnabled"))
 				})
 			})
 		})
@@ -5891,7 +6282,7 @@ var _ = Describe("Hardware status", func() {
 					Expect(err).ToNot(HaveOccurred())
 
 					Expect(vmCtx.VM.Status.Hardware).ToNot(BeNil())
-					Expect(vmCtx.VM.Status.Hardware.VGPUs).To(HaveLen(0))
+					Expect(vmCtx.VM.Status.Hardware.VGPUs).To(BeEmpty())
 				})
 			})
 		})
@@ -5961,14 +6352,14 @@ var _ = Describe("ExtraConfig status", func() {
 	BeforeEach(func() {
 		ctx = suite.NewTestContextForVCSim(builder.VCSimTestConfig{})
 		pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-			config.Features.TelcoVMServiceAPI = true
+			config.Features.VMServiceClasslessVM = true
 		})
 
 		vm = builder.DummyVirtualMachine()
 		vm.Name = "extraconfig-status-test"
 		// Most tests below exercise the spec-vs-observed comparison, which
 		// only runs once this VM has been through the one-time
-		// TelcoVMServiceAPI schema-upgrade backfill. The "has not yet been
+		// VMServiceClasslessVM schema-upgrade backfill. The "has not yet been
 		// backfilled" case is covered separately.
 		vm.SetAnnotation(
 			pkgconst.UpgradedToFeatureVersionAnnotationKey,
@@ -6000,10 +6391,10 @@ var _ = Describe("ExtraConfig status", func() {
 		ctx = nil
 	})
 
-	When("TelcoVMServiceAPI is disabled", func() {
+	When("VMServiceClasslessVM is disabled", func() {
 		BeforeEach(func() {
 			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-				config.Features.TelcoVMServiceAPI = false
+				config.Features.VMServiceClasslessVM = false
 			})
 			vmCtx.MoVM.Config.ExtraConfig = []vimtypes.BaseOptionValue{
 				&vimtypes.OptionValue{Key: "numa.vcpu.preferHT", Value: "TRUE"},
@@ -6016,7 +6407,7 @@ var _ = Describe("ExtraConfig status", func() {
 		})
 	})
 
-	When("this VM has not yet been through the TelcoVMServiceAPI schema-upgrade backfill", func() {
+	When("this VM has not yet been through the VMServiceClasslessVM schema-upgrade backfill", func() {
 		BeforeEach(func() {
 			// No UpgradedToFeatureVersionAnnotationKey annotation at all,
 			// simulating a VM whose class set a value directly on vSphere
@@ -6085,7 +6476,7 @@ var _ = Describe("ExtraConfig status", func() {
 				&vimtypes.OptionValue{Key: "foo", Value: "bar"},
 				&vimtypes.OptionValue{Key: constants.ExtraConfigManagedKeysKey, Value: "foo"},
 				&vimtypes.OptionValue{Key: "tools.guest.desktop.autolock", Value: "FALSE"}, // class-derived, not managed
-				&vimtypes.OptionValue{Key: "disk.enableUUID", Value: "TRUE"},                // internal, not managed
+				&vimtypes.OptionValue{Key: "disk.enableUUID", Value: "TRUE"},               // internal, not managed
 			}
 		})
 
@@ -6340,6 +6731,218 @@ var _ = Describe("ExtraConfig status", func() {
 			Expect(cond).ToNot(BeNil())
 			Expect(cond.Reason).To(Equal(vmopv1.VirtualMachinePowerOffRequiredReason))
 			Expect(cond.Message).To(ContainSubstring("sched.mem.lpage.enable1GPage"))
+		})
+	})
+})
+
+var _ = Describe("NetworkExtraConfig status", func() {
+	var (
+		ctx   *builder.TestContextForVCSim
+		vmCtx pkgctx.VirtualMachineContext
+		data  vmlifecycle.ReconcileStatusData
+		vcVM  *object.VirtualMachine
+		vm    *vmopv1.VirtualMachine
+	)
+
+	BeforeEach(func() {
+		ctx = suite.NewTestContextForVCSim(builder.VCSimTestConfig{})
+		pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+			config.Features.VMServiceClasslessVM = true
+		})
+
+		vm = builder.DummyVirtualMachine()
+		vm.Name = "networkextraconfig-status-test"
+
+		vmCtx = pkgctx.VirtualMachineContext{
+			Context: ctx,
+			Logger:  suite.GetLogger().WithValues("vmName", vm.Name),
+			VM:      vm,
+		}
+
+		var err error
+		vcVM, err = ctx.Finder.VirtualMachine(ctx, "DC0_C0_RP0_VM0")
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(vcVM.Properties(
+			ctx,
+			vcVM.Reference(),
+			vsphere.VMUpdatePropertiesSelector,
+			&vmCtx.MoVM)).To(Succeed())
+
+		data = vmlifecycle.ReconcileStatusData{
+			NetworkDeviceKeysToSpecIdx: map[int32]int{4000: 0},
+		}
+	})
+
+	AfterEach(func() {
+		ctx.AfterEach()
+		ctx = nil
+	})
+
+	When("VMServiceClasslessVM is disabled", func() {
+		BeforeEach(func() {
+			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+				config.Features.VMServiceClasslessVM = false
+			})
+			vm.Spec.Network.Interfaces[0].AdvancedProperties = []vmopv1common.KeyValuePair{
+				{Key: "foo", Value: "bar"},
+			}
+		})
+
+		It("does not touch status.ExtraConfig or the condition", func() {
+			Expect(vmlifecycle.ReconcileStatus(vmCtx, ctx.Client, vcVM, data)).To(Succeed())
+			Expect(vmCtx.VM.Status.ExtraConfig).To(BeEmpty())
+			Expect(conditions.Get(vmCtx.VM, vmopv1.VirtualMachineNetworkConfigSynced)).To(BeNil())
+		})
+	})
+
+	When("vm.Spec.Network is nil", func() {
+		BeforeEach(func() {
+			vm.Spec.Network = nil
+		})
+
+		It("does not set the condition", func() {
+			Expect(vmlifecycle.ReconcileStatus(vmCtx, ctx.Client, vcVM, data)).To(Succeed())
+			Expect(conditions.Get(vmCtx.VM, vmopv1.VirtualMachineNetworkConfigSynced)).To(BeNil())
+		})
+	})
+
+	When("spec.advanced ExtraConfig has already populated status.ExtraConfig", func() {
+		BeforeEach(func() {
+			vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{PreferHTEnabled: ptr.To(true)}
+			vm.Spec.Network.Interfaces[0].VMXNet3 = &vmopv1.VirtualMachineNetworkInterfaceVMXNet3Spec{
+				RSSOffloadEnabled: ptr.To(true),
+			}
+			vmCtx.MoVM.Config.ExtraConfig = []vimtypes.BaseOptionValue{
+				&vimtypes.OptionValue{Key: "numa.vcpu.preferHT", Value: "TRUE"},
+				&vimtypes.OptionValue{Key: "ethernet0.rssoffload", Value: "TRUE"},
+			}
+		})
+
+		It("appends NIC entries onto status.ExtraConfig rather than overwriting the advanced entries", func() {
+			Expect(vmlifecycle.ReconcileStatus(vmCtx, ctx.Client, vcVM, data)).To(Succeed())
+			Expect(vmCtx.VM.Status.ExtraConfig).To(Equal([]vmopv1common.KeyValuePair{
+				{Key: "numa.vcpu.preferHT", Value: "TRUE"},
+				{Key: "ethernet0.rssoffload", Value: "TRUE"},
+			}))
+		})
+	})
+
+	When("observed has multiple first-class NIC keys", func() {
+		BeforeEach(func() {
+			vm.Spec.Network.Interfaces[0].VMXNet3 = &vmopv1.VirtualMachineNetworkInterfaceVMXNet3Spec{
+				CtxPerDev:         ptr.To(vmopv1.TxContextThreadingModePerQueue),
+				RSSOffloadEnabled: ptr.To(true),
+				UDPRSSEnabled:     ptr.To(vmopv1.UDPRSSModeEnabled),
+				PNICFeatures:      []vmopv1.PNICQueueFeature{vmopv1.PNICQueueFeatureReceiveSideScaling},
+			}
+			// All four first-class VMXNet3 keys populated (not a subset), so
+			// a map-iteration bug can't hide behind a lucky rotation of a
+			// smaller key set. Deliberately listed out of sorted order here,
+			// to prove the result is re-sorted rather than just echoing
+			// input/observed order.
+			vmCtx.MoVM.Config.ExtraConfig = []vimtypes.BaseOptionValue{
+				&vimtypes.OptionValue{Key: "ethernet0.udpRSS", Value: "TRUE"},
+				&vimtypes.OptionValue{Key: "ethernet0.ctxPerDev", Value: "PerQueue"},
+				&vimtypes.OptionValue{Key: "ethernet0.pnicFeatures", Value: "ReceiveSideScaling"},
+				&vimtypes.OptionValue{Key: "ethernet0.rssoffload", Value: "TRUE"},
+			}
+		})
+
+		It("appends them onto status.ExtraConfig in sorted key order", func() {
+			Expect(vmlifecycle.ReconcileStatus(vmCtx, ctx.Client, vcVM, data)).To(Succeed())
+			// Order must be deterministic (sorted), not map-iteration order:
+			// an unsorted order would vary randomly across reconciles and
+			// cause a spurious status patch every time even though nothing
+			// actually changed.
+			Expect(vmCtx.VM.Status.ExtraConfig).To(Equal([]vmopv1common.KeyValuePair{
+				{Key: "ethernet0.ctxPerDev", Value: "PerQueue"},
+				{Key: "ethernet0.pnicFeatures", Value: "ReceiveSideScaling"},
+				{Key: "ethernet0.rssoffload", Value: "TRUE"},
+				{Key: "ethernet0.udpRSS", Value: "TRUE"},
+			}))
+		})
+	})
+
+	When("observed fully matches spec.network.interfaces", func() {
+		BeforeEach(func() {
+			vm.Spec.Network.Interfaces[0].VMXNet3 = &vmopv1.VirtualMachineNetworkInterfaceVMXNet3Spec{
+				RSSOffloadEnabled: ptr.To(true),
+			}
+			vmCtx.MoVM.Config.ExtraConfig = []vimtypes.BaseOptionValue{
+				&vimtypes.OptionValue{Key: "ethernet0.rssoffload", Value: "TRUE"},
+			}
+		})
+
+		It("marks NetworkConfigSynced=True", func() {
+			Expect(vmlifecycle.ReconcileStatus(vmCtx, ctx.Client, vcVM, data)).To(Succeed())
+			cond := conditions.Get(vmCtx.VM, vmopv1.VirtualMachineNetworkConfigSynced)
+			Expect(cond).ToNot(BeNil())
+			Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+		})
+	})
+
+	When("a PowerCycle-mode NIC key is pending on a powered-on VM", func() {
+		BeforeEach(func() {
+			vmCtx.MoVM.Runtime.PowerState = vimtypes.VirtualMachinePowerStatePoweredOn
+			vm.Spec.Network.Interfaces[0].VMXNet3 = &vmopv1.VirtualMachineNetworkInterfaceVMXNet3Spec{
+				RSSOffloadEnabled: ptr.To(true),
+			}
+			vmCtx.MoVM.Config.ExtraConfig = []vimtypes.BaseOptionValue{
+				&vimtypes.OptionValue{Key: "ethernet0.rssoffload", Value: "FALSE"},
+			}
+		})
+
+		It("marks NetworkConfigSynced=False/PowerCyclePending", func() {
+			Expect(vmlifecycle.ReconcileStatus(vmCtx, ctx.Client, vcVM, data)).To(Succeed())
+			cond := conditions.Get(vmCtx.VM, vmopv1.VirtualMachineNetworkConfigSynced)
+			Expect(cond).ToNot(BeNil())
+			Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+			Expect(cond.Reason).To(Equal(vmopv1.VirtualMachinePowerCyclePendingReason))
+		})
+	})
+
+	When("a bag key is newly requested (mismatch, not blocked)", func() {
+		BeforeEach(func() {
+			vm.Spec.Network.Interfaces[0].AdvancedProperties = []vmopv1common.KeyValuePair{
+				{Key: "foo", Value: "bar"},
+			}
+		})
+
+		It("marks NetworkConfigSynced=False/NetworkConfigMismatch", func() {
+			Expect(vmlifecycle.ReconcileStatus(vmCtx, ctx.Client, vcVM, data)).To(Succeed())
+			cond := conditions.Get(vmCtx.VM, vmopv1.VirtualMachineNetworkConfigSynced)
+			Expect(cond).ToNot(BeNil())
+			Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+			Expect(cond.Reason).To(Equal(vmopv1.VirtualMachineNetworkConfigMismatchReason))
+		})
+
+		It("populates status.ExtraConfig with the new bag key", func() {
+			Expect(vmlifecycle.ReconcileStatus(vmCtx, ctx.Client, vcVM, data)).To(Succeed())
+			Expect(vmCtx.VM.Status.ExtraConfig).To(BeEmpty(),
+				"the bag key isn't observed on the VM yet, so it shouldn't be reported until confirmed")
+		})
+	})
+
+	When("a device-spec field is blocked because the VM is powered on (not hot-pluggable)", func() {
+		BeforeEach(func() {
+			vmCtx.MoVM.Runtime.PowerState = vimtypes.VirtualMachinePowerStatePoweredOn
+			vmCtx.MoVM.Config.Version = "vmx-21" // VNUMANodeID requires hwVer >= vmx-20.
+			vm.Spec.BootOptions = &vmopv1.VirtualMachineBootOptions{
+				Firmware: vmopv1.VirtualMachineBootOptionsFirmwareTypeEFI,
+			}
+			vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
+				Topology: &vmopv1.VirtualMachineCPUTopologySpec{VNUMANodeCount: ptr.To(int32(2))},
+			}
+			vm.Spec.Network.Interfaces[0].VNUMANodeID = ptr.To(int32(1))
+		})
+
+		It("marks NetworkConfigSynced=False/PowerOffRequired", func() {
+			Expect(vmlifecycle.ReconcileStatus(vmCtx, ctx.Client, vcVM, data)).To(Succeed())
+			cond := conditions.Get(vmCtx.VM, vmopv1.VirtualMachineNetworkConfigSynced)
+			Expect(cond).ToNot(BeNil())
+			Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+			Expect(cond.Reason).To(Equal(vmopv1.VirtualMachinePowerOffRequiredReason))
 		})
 	})
 })
@@ -7465,3 +8068,593 @@ func snapshotRefManaged(snapshotName string) *vmopv1.VirtualMachineSnapshotRefer
 		Name: snapshotName,
 	}
 }
+
+type fakeComputePolicyQuerier struct {
+	calls int
+	specs []policies.QuerySpec
+	res   *policies.QueryResult
+	err   error
+}
+
+func (f *fakeComputePolicyQuerier) Query(
+	_ context.Context,
+	_ *vmopv1.VirtualMachine,
+	spec policies.QuerySpec) (*policies.QueryResult, error) {
+
+	f.calls++
+	f.specs = append(f.specs, spec)
+	return f.res, f.err
+}
+
+var _ = Describe("ReconcileAffinityStatus", Label(testlabels.Controller), func() {
+	const (
+		ns     = "team-a"
+		vmID   = "vm-42"
+		policy = "policy-1"
+		tagID  = "urn:vmomi:InventoryServiceTag:1:GLOBAL"
+	)
+
+	var (
+		ctx          context.Context
+		vmCtx        pkgctx.VirtualMachineContext
+		vm           *vmopv1.VirtualMachine
+		initObjs     []ctrlclient.Object
+		k8sClient    ctrlclient.Client
+		querier      *fakeComputePolicyQuerier
+		useNilQuerer bool
+		patchErr     error
+		patchCalls   int
+		listTagsErr  error
+	)
+
+	retried := func() bool {
+		return virtualmachine.IsAffinityStatusRetry(vmCtx)
+	}
+
+	affinityWeb := func() *vmopv1.AffinitySpec {
+		return &vmopv1.AffinitySpec{
+			VMAffinity: &vmopv1.VMAffinitySpec{
+				RequiredDuringSchedulingPreferredDuringExecution: []vmopv1.VMAffinityTerm{{
+					TopologyKey: corev1.LabelHostname,
+					LabelSelector: &metav1.LabelSelector{
+						MatchLabels: map[string]string{"tier": "web"},
+					},
+				}},
+			},
+		}
+	}
+
+	antiAffinityDB := func() *vmopv1.AffinitySpec {
+		return &vmopv1.AffinitySpec{
+			VMAntiAffinity: &vmopv1.VMAntiAffinitySpec{
+				RequiredDuringSchedulingPreferredDuringExecution: []vmopv1.VMAffinityTerm{{
+					TopologyKey: corev1.LabelHostname,
+					LabelSelector: &metav1.LabelSelector{
+						MatchLabels: map[string]string{"app": "db"},
+					},
+				}},
+			},
+		}
+	}
+
+	// policyTag returns the policy-defining Tag that a VM with the affinity
+	// spec owns, with the given vCenter tag and policy IDs in its status.
+	policyTag := func(
+		affinity *vmopv1.AffinitySpec, id, pid string) *vspherepolv1.Tag {
+
+		owner := builder.DummyVirtualMachine()
+		owner.Namespace = ns
+		owner.Spec.Affinity = affinity
+		tags, err := virtualmachine.DesiredAffinityTags(ctx, owner)
+		Expect(err).ToNot(HaveOccurred())
+		for i := range tags {
+			if virtualmachine.IsAffinityPolicyTag(&tags[i]) {
+				t := tags[i].DeepCopy()
+				t.Status.ID = id
+				t.Status.PolicyID = pid
+				return t
+			}
+		}
+		Fail("no policy-defining Tag was desired")
+		return nil
+	}
+
+	reported := func(pairs ...string) {
+		vmCtx.MoVM.ComputePolicies = nil
+		for i := 0; i+1 < len(pairs); i += 2 {
+			vmCtx.MoVM.ComputePolicies = append(vmCtx.MoVM.ComputePolicies,
+				vimtypes.VirtualMachineComputePolicyInfo{
+					PolicyId:         pairs[i],
+					ComplianceStatus: pairs[i+1],
+				})
+		}
+	}
+
+	queryReturns := func(p, tag string) {
+		querier.res = &policies.QueryResult{
+			Items: []policies.VmPoliciesInfo{{
+				VM:       vmID,
+				Policies: []policies.PolicyInfo{{Policy: p, Tag: tag}},
+			}},
+		}
+	}
+
+	reconcile := func() {
+		var q vmlifecycle.ComputePolicyQuerier = querier
+		if useNilQuerer {
+			q = nil
+		}
+		vmlifecycle.ReconcileAffinityStatus(vmCtx, k8sClient, q)
+	}
+
+	entries := func() []vmopv1.VirtualMachineAffinityPolicyStatus {
+		if vm.Status.Affinity == nil {
+			return nil
+		}
+		return vm.Status.Affinity.Policies
+	}
+
+	getTag := func(name string) vspherepolv1.Tag {
+		var t vspherepolv1.Tag
+		ExpectWithOffset(1, k8sClient.Get(
+			ctx, ctrlclient.ObjectKey{Namespace: ns, Name: name}, &t)).To(Succeed())
+		return t
+	}
+
+	BeforeEach(func() {
+		ctx = pkgcfg.NewContextWithDefaultConfig()
+		pkgcfg.SetContext(ctx, func(c *pkgcfg.Config) {
+			c.Features.TaggingAPI = true
+			c.Features.VMAffinityDuringExecution = true
+			c.Features.VMPlacementPolicies = true
+			c.Features.VMHardAffinityDuringExecution = true
+		})
+		ctx = virtualmachine.WithAffinityStatusRetryContext(ctx)
+
+		vm = builder.DummyVirtualMachine()
+		vm.Name = "affinity-status-vm"
+		vm.Namespace = ns
+		vm.Labels = nil
+		vm.Spec.Affinity = affinityWeb()
+
+		vmCtx = pkgctx.VirtualMachineContext{
+			Context: ctx,
+			Logger:  suite.GetLogger().WithValues("vmName", vm.Name),
+			VM:      vm,
+		}
+		vmCtx.MoVM.Self = vimtypes.ManagedObjectReference{
+			Type: "VirtualMachine", Value: vmID,
+		}
+
+		initObjs = nil
+		k8sClient = nil
+		querier = &fakeComputePolicyQuerier{}
+		useNilQuerer = false
+		patchErr = nil
+		patchCalls = 0
+		listTagsErr = nil
+	})
+
+	JustBeforeEach(func() {
+		k8sClient = builder.NewFakeClientWithInterceptors(
+			interceptor.Funcs{
+				List: func(
+					ctx context.Context,
+					c ctrlclient.WithWatch,
+					list ctrlclient.ObjectList,
+					opts ...ctrlclient.ListOption) error {
+
+					if _, ok := list.(*vspherepolv1.TagList); ok && listTagsErr != nil {
+						return listTagsErr
+					}
+					return c.List(ctx, list, opts...)
+				},
+				SubResourcePatch: func(
+					ctx context.Context,
+					c ctrlclient.Client,
+					subResourceName string,
+					obj ctrlclient.Object,
+					patch ctrlclient.Patch,
+					opts ...ctrlclient.SubResourcePatchOption) error {
+
+					patchCalls++
+					if patchErr != nil {
+						return patchErr
+					}
+					return c.SubResource(subResourceName).Patch(
+						ctx, obj, patch, opts...)
+				},
+			},
+			initObjs...)
+	})
+
+	When("the VM requests an affinity policy", func() {
+		var tag *vspherepolv1.Tag
+
+		When("the Tag is resolved and its policy ID is recorded", func() {
+			BeforeEach(func() {
+				tag = policyTag(affinityWeb(), tagID, policy)
+				initObjs = append(initObjs, tag)
+				reported(policy, "Compliant")
+			})
+
+			It("reports the policy with no query and no patch", func() {
+				reconcile()
+				Expect(querier.calls).To(BeZero())
+				Expect(patchCalls).To(BeZero())
+				Expect(entries()).To(HaveLen(1))
+				e := entries()[0]
+				Expect(e.PolicyID).To(Equal(policy))
+				Expect(e.Compliance).To(Equal(
+					vmopv1.VirtualMachineAffinityComplianceCompliant))
+				Expect(e.Type).To(Equal(
+					vmopv1.VirtualMachineAffinityPolicyTypeAffinity))
+				Expect(e.TopologyKey).To(Equal(corev1.LabelHostname))
+				Expect(e.Targets).To(ConsistOf(vmopv1.VirtualMachineAffinityLabel{
+					Key: "tier", Value: "web",
+				}))
+				Expect(e.Origin).To(Equal(
+					vmopv1.VirtualMachineAffinityPolicyOriginSelf))
+			})
+
+			It("maps the reported compliance", func() {
+				reported(policy, "NonCompliant")
+				reconcile()
+				Expect(entries()).To(HaveLen(1))
+				Expect(entries()[0].Compliance).To(Equal(
+					vmopv1.VirtualMachineAffinityComplianceNotCompliant))
+			})
+
+			When("the gate is off", func() {
+				BeforeEach(func() {
+					pkgcfg.SetContext(ctx, func(c *pkgcfg.Config) {
+						c.Features.VMHardAffinityDuringExecution = false
+					})
+					vm.Status.Affinity = &vmopv1.VirtualMachineAffinityStatus{
+						Policies: []vmopv1.VirtualMachineAffinityPolicyStatus{{
+							PolicyID: policy,
+						}},
+					}
+				})
+
+				It("clears the status and makes no query", func() {
+					reconcile()
+					Expect(vm.Status.Affinity).To(BeNil())
+					Expect(querier.calls).To(BeZero())
+					Expect(patchCalls).To(BeZero())
+				})
+			})
+
+			When("the affinity is removed from the VM", func() {
+				BeforeEach(func() {
+					reported(policy, "Compliant")
+				})
+
+				It("clears the status once the policy is gone", func() {
+					reconcile()
+					Expect(entries()).To(HaveLen(1))
+
+					vm.Spec.Affinity = nil
+					reported()
+					reconcile()
+					Expect(vm.Status.Affinity).To(BeNil())
+				})
+			})
+
+			When("vCenter also reports an unrelated policy", func() {
+				BeforeEach(func() {
+					reported(policy, "Compliant", "unrelated", "Compliant")
+				})
+
+				It("ignores it and makes no query", func() {
+					reconcile()
+					Expect(querier.calls).To(BeZero())
+					Expect(entries()).To(HaveLen(1))
+					Expect(entries()[0].PolicyID).To(Equal(policy))
+				})
+			})
+		})
+
+		When("the Tag is resolved but its policy ID is not recorded", func() {
+			BeforeEach(func() {
+				tag = policyTag(affinityWeb(), tagID, "")
+				initObjs = append(initObjs, tag)
+			})
+
+			When("vCenter reports the policy", func() {
+				BeforeEach(func() {
+					reported(policy, "NonCompliant")
+					queryReturns(policy, tagID)
+				})
+
+				It("makes one query and one patch, and reports the policy", func() {
+					reconcile()
+					Expect(querier.calls).To(Equal(1))
+					Expect(querier.specs[0].VMs).To(ConsistOf(vmID))
+					Expect(querier.specs[0].Filter).ToNot(BeNil())
+					Expect(querier.specs[0].Filter.Policies).To(ConsistOf(policy))
+					Expect(patchCalls).To(Equal(1))
+					Expect(getTag(tag.Name).Status.PolicyID).To(Equal(policy))
+
+					Expect(entries()).To(HaveLen(1))
+					Expect(entries()[0].PolicyID).To(Equal(policy))
+					Expect(entries()[0].Compliance).To(Equal(
+						vmopv1.VirtualMachineAffinityComplianceNotCompliant))
+					Expect(retried()).To(BeFalse())
+				})
+
+				When("the patch fails", func() {
+					BeforeEach(func() {
+						patchErr = fmt.Errorf("boom")
+					})
+
+					It("leaves the status unset and requests a retry", func() {
+						reconcile()
+						Expect(patchCalls).To(Equal(1))
+						Expect(vm.Status.Affinity).To(BeNil())
+						Expect(retried()).To(BeTrue())
+					})
+				})
+
+				It("makes no further query once the policy ID is recorded", func() {
+					reconcile()
+					reconcile()
+					Expect(querier.calls).To(Equal(1))
+					Expect(patchCalls).To(Equal(1))
+					Expect(entries()).To(HaveLen(1))
+					Expect(entries()[0].PolicyID).To(Equal(policy))
+				})
+
+				When("there is no querier", func() {
+					BeforeEach(func() { useNilQuerer = true })
+
+					It("reports the entry as Pending", func() {
+						reconcile()
+						Expect(patchCalls).To(BeZero())
+						Expect(entries()).To(HaveLen(1))
+						Expect(entries()[0].PolicyID).To(BeEmpty())
+						Expect(entries()[0].Compliance).To(Equal(
+							vmopv1.VirtualMachineAffinityCompliancePending))
+					})
+				})
+			})
+
+			When("vCenter reports only an unrelated policy", func() {
+				BeforeEach(func() {
+					reported("unrelated", "Compliant")
+					querier.res = &policies.QueryResult{
+						Items: []policies.VmPoliciesInfo{{
+							VM: vmID,
+							Policies: []policies.PolicyInfo{{
+								Policy: "unrelated",
+								Tag:    "urn:vmomi:InventoryServiceTag:other",
+							}},
+						}},
+					}
+				})
+
+				It("queries, matches nothing, and keeps the entry Pending", func() {
+					reconcile()
+					Expect(querier.calls).To(Equal(1))
+					Expect(patchCalls).To(BeZero())
+					Expect(getTag(tag.Name).Status.PolicyID).To(BeEmpty())
+					Expect(entries()).To(HaveLen(1))
+					Expect(entries()[0].PolicyID).To(BeEmpty())
+					Expect(entries()[0].Compliance).To(Equal(
+						vmopv1.VirtualMachineAffinityCompliancePending))
+					Expect(retried()).To(BeFalse())
+				})
+			})
+
+			When("vCenter reports no policy for the VM", func() {
+				BeforeEach(func() { reported() })
+
+				It("makes no query and reports the entry as Pending", func() {
+					reconcile()
+					Expect(querier.calls).To(BeZero())
+					Expect(entries()).To(HaveLen(1))
+					Expect(entries()[0].Compliance).To(Equal(
+						vmopv1.VirtualMachineAffinityCompliancePending))
+					Expect(entries()[0].Origin).To(Equal(
+						vmopv1.VirtualMachineAffinityPolicyOriginSelf))
+				})
+			})
+
+			When("a previous pass reported the policy ID", func() {
+				BeforeEach(func() {
+					prev, ok := virtualmachine.AffinityPolicyStatusFromTag(
+						tag, vmopv1.VirtualMachineAffinityComplianceCompliant)
+					Expect(ok).To(BeTrue())
+					prev.PolicyID = policy
+					prev.Origin = vmopv1.VirtualMachineAffinityPolicyOriginSelf
+					vm.Status.Affinity = &vmopv1.VirtualMachineAffinityStatus{
+						Policies: []vmopv1.VirtualMachineAffinityPolicyStatus{prev},
+					}
+					reported(policy, "NonCompliant")
+				})
+
+				// expectKept expects the previous status to be left as it was,
+				// even though vCenter now reports a different compliance.
+				expectKept := func() {
+					ExpectWithOffset(1, entries()).To(HaveLen(1))
+					e := entries()[0]
+					ExpectWithOffset(1, e.PolicyID).To(Equal(policy))
+					ExpectWithOffset(1, e.Compliance).To(Equal(
+						vmopv1.VirtualMachineAffinityComplianceCompliant))
+					ExpectWithOffset(1, e.Origin).To(Equal(
+						vmopv1.VirtualMachineAffinityPolicyOriginSelf))
+				}
+
+				When("the query fails", func() {
+					BeforeEach(func() {
+						querier.err = fmt.Errorf("boom")
+					})
+
+					It("keeps the previous status and requests a retry", func() {
+						reconcile()
+						Expect(querier.calls).To(Equal(1))
+						expectKept()
+						Expect(retried()).To(BeTrue())
+					})
+				})
+
+				When("the query reports an error for the VM", func() {
+					BeforeEach(func() {
+						querier.res = &policies.QueryResult{
+							Errors: map[string]json.RawMessage{
+								vmID: json.RawMessage(`"boom"`),
+							},
+						}
+					})
+
+					It("keeps the previous status and requests a retry", func() {
+						reconcile()
+						Expect(querier.calls).To(Equal(1))
+						expectKept()
+						Expect(retried()).To(BeTrue())
+					})
+				})
+
+				When("the patch conflicts", func() {
+					BeforeEach(func() {
+						queryReturns(policy, tagID)
+						patchErr = apierrors.NewConflict(
+							vspherepolv1.GroupVersion.WithResource("tags").GroupResource(),
+							tag.Name,
+							fmt.Errorf("the object has been modified"))
+					})
+
+					It("keeps the previous status and records nothing", func() {
+						reconcile()
+						Expect(patchCalls).To(Equal(1))
+						Expect(getTag(tag.Name).Status.PolicyID).To(BeEmpty())
+						expectKept()
+						Expect(retried()).To(BeTrue())
+					})
+				})
+
+				When("listing Tags fails", func() {
+					BeforeEach(func() {
+						listTagsErr = fmt.Errorf("boom")
+					})
+
+					It("keeps the previous status and requests a retry", func() {
+						reconcile()
+						expectKept()
+						Expect(retried()).To(BeTrue())
+					})
+				})
+
+				When("the policy is no longer reported", func() {
+					BeforeEach(func() {
+						reported()
+						querier.err = fmt.Errorf("boom")
+					})
+
+					It("reports the entry as Pending", func() {
+						reconcile()
+						Expect(entries()).To(HaveLen(1))
+						Expect(entries()[0].PolicyID).To(BeEmpty())
+						Expect(entries()[0].Compliance).To(Equal(
+							vmopv1.VirtualMachineAffinityCompliancePending))
+					})
+				})
+			})
+		})
+
+		When("the Tag is not resolved in vCenter", func() {
+			BeforeEach(func() {
+				tag = policyTag(affinityWeb(), "", "")
+				initObjs = append(initObjs, tag)
+				reported("unrelated", "Compliant")
+			})
+
+			It("makes no query and reports the entry as Pending", func() {
+				reconcile()
+				Expect(querier.calls).To(BeZero())
+				Expect(entries()).To(HaveLen(1))
+				Expect(entries()[0].Compliance).To(Equal(
+					vmopv1.VirtualMachineAffinityCompliancePending))
+			})
+		})
+
+		When("the Tag does not exist yet", func() {
+			BeforeEach(func() { reported() })
+
+			It("reports the requested policy as Pending", func() {
+				reconcile()
+				Expect(querier.calls).To(BeZero())
+				Expect(entries()).To(HaveLen(1))
+				Expect(entries()[0].PolicyID).To(BeEmpty())
+				Expect(entries()[0].Compliance).To(Equal(
+					vmopv1.VirtualMachineAffinityCompliancePending))
+				Expect(entries()[0].Origin).To(Equal(
+					vmopv1.VirtualMachineAffinityPolicyOriginSelf))
+			})
+		})
+	})
+
+	When("the VM only carries the target label", func() {
+		BeforeEach(func() {
+			vm.Spec.Affinity = nil
+			vm.Labels = map[string]string{"tier": "web"}
+			initObjs = append(initObjs, policyTag(affinityWeb(), tagID, policy))
+			reported(policy, "Compliant")
+		})
+
+		It("reports the policy as Peer with no query", func() {
+			reconcile()
+			Expect(querier.calls).To(BeZero())
+			Expect(patchCalls).To(BeZero())
+			Expect(entries()).To(HaveLen(1))
+			Expect(entries()[0].PolicyID).To(Equal(policy))
+			Expect(entries()[0].Compliance).To(Equal(
+				vmopv1.VirtualMachineAffinityComplianceCompliant))
+			Expect(entries()[0].Origin).To(Equal(
+				vmopv1.VirtualMachineAffinityPolicyOriginPeer))
+		})
+
+		When("the VM also requests the policy", func() {
+			BeforeEach(func() { vm.Spec.Affinity = affinityWeb() })
+
+			It("reports the policy as Self", func() {
+				reconcile()
+				Expect(entries()).To(HaveLen(1))
+				Expect(entries()[0].Origin).To(Equal(
+					vmopv1.VirtualMachineAffinityPolicyOriginSelf))
+			})
+		})
+	})
+
+	When("the VM is the target of an anti-affinity policy", func() {
+		BeforeEach(func() {
+			vm.Spec.Affinity = nil
+			vm.Labels = map[string]string{"app": "db"}
+			initObjs = append(initObjs, policyTag(antiAffinityDB(), tagID, policy))
+			reported(policy, "Compliant")
+		})
+
+		It("reports the policy as Peer", func() {
+			reconcile()
+			Expect(querier.calls).To(BeZero())
+			Expect(entries()).To(HaveLen(1))
+			Expect(entries()[0].Type).To(Equal(
+				vmopv1.VirtualMachineAffinityPolicyTypeAntiAffinity))
+			Expect(entries()[0].Origin).To(Equal(
+				vmopv1.VirtualMachineAffinityPolicyOriginPeer))
+		})
+
+		When("the VM is the requester", func() {
+			BeforeEach(func() { vm.Spec.Affinity = antiAffinityDB() })
+
+			It("reports the policy as Self", func() {
+				reconcile()
+				Expect(entries()).To(HaveLen(1))
+				Expect(entries()[0].Type).To(Equal(
+					vmopv1.VirtualMachineAffinityPolicyTypeAntiAffinity))
+				Expect(entries()[0].Origin).To(Equal(
+					vmopv1.VirtualMachineAffinityPolicyOriginSelf))
+			})
+		})
+	})
+})

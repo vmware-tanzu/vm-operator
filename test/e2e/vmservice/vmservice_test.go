@@ -8,13 +8,34 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 
-	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/configpolicy"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/backuprestore"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/computepolicies"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/devops"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/environmentbrowser"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/flexvmclasses"
+	tagcr "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/tag"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/viadmin"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/virtualmachine"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/virtualmachinereplicaset"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/virtualmachineservice"
 )
 
 var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label("virtualmachine"), Label("vmservice"), func() {
+	Context("FLEX-VM-CLASSES", Label(flexvmclasses.FeatureLabel), func() {
+		// Each spec registers its own BeforeEach, so give each one its own
+		// container; otherwise a BeforeEach that skips (such as the staged
+		// upgrade one) would apply to every sibling.
+		Context("VM-API", func() {
+			flexvmclasses.VMAPISpec(context.TODO(), func() flexvmclasses.SpecInput {
+				return flexvmclasses.SpecInput{
+					ClusterProxy:     svClusterProxy,
+					Config:           config,
+					WCPClient:        wcpClient,
+					WCPNamespaceName: wcpNamespaceName,
+				}
+			})
+		})
+	})
 	Context("VI-ADMIN-VM-CLASS", func() {
 		viadmin.VIAdminVMClassSpec(context.TODO(), func() viadmin.VIAdminVMClassSpecInput {
 			return viadmin.VIAdminVMClassSpecInput{
@@ -57,6 +78,32 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 				WCPClient:        wcpClient,
 				WCPNamespaceName: wcpNamespaceName,
 				LinuxVMName:      linuxVMName,
+			}
+		})
+	})
+
+	// Backup and restore with a real Veeam Backup & Replication server. These
+	// tests run only in the dedicated "backup-restore" suite; every other
+	// suite's label filter excludes this label.
+	//
+	// TODO: Temporarily disabled (marked pending via XContext). Change back to
+	// Context to re-enable the vm-operator-e2e-backuprestore-vds suite.
+	XContext("BACKUP-RESTORE", Label("backup-restore"), func() {
+		backuprestore.VeeamBackupRestoreSpec(context.TODO(), func() backuprestore.SpecInput {
+			return backuprestore.SpecInput{
+				ClusterProxy:     svClusterProxy,
+				Config:           config,
+				WCPClient:        wcpClient,
+				WCPNamespaceName: wcpNamespaceName,
+			}
+		})
+	})
+
+	Context("VI-ADMIN-STORAGE-POLICY", func() {
+		viadmin.VIAdminStoragePolicySpec(context.TODO(), func() viadmin.VIAdminStoragePolicySpecInput {
+			return viadmin.VIAdminStoragePolicySpecInput{
+				ClusterProxy: svClusterProxy,
+				Config:       config,
 			}
 		})
 	})
@@ -105,12 +152,14 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 		Context("VM-GUEST-CUSTOMIZATION", func() {
 			virtualmachine.VMGOSCSpec(context.TODO(), func() virtualmachine.VMGOSCSpecInput {
 				return virtualmachine.VMGOSCSpecInput{
-					ClusterProxy:        svClusterProxy,
-					Config:              config,
-					WCPClient:           wcpClient,
-					ArtifactFolder:      artifactFolder,
-					WCPNamespaceName:    wcpNamespaceName,
-					WindowsServerVMName: windowsServerVMName,
+					ClusterProxy:              svClusterProxy,
+					Config:                    config,
+					WCPClient:                 wcpClient,
+					ArtifactFolder:            artifactFolder,
+					WCPNamespaceName:          wcpNamespaceName,
+					LinuxVMName:               linuxVMName,
+					WindowsServerVMName:       windowsServerVMName,
+					WindowsInlineServerVMName: windowsInlineServerVMName,
 				}
 			})
 		})
@@ -236,11 +285,61 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 			})
 		})
 
-		Context("CONFIG-POLICY", func() {
-			configpolicy.Spec(context.TODO(), func() configpolicy.SpecInput {
-				return configpolicy.SpecInput{
+		Context("FLEX-VM-CLASSES", Label(flexvmclasses.FeatureLabel), func() {
+			input := func() flexvmclasses.SpecInput {
+				return flexvmclasses.SpecInput{
 					ClusterProxy:     svClusterProxy,
 					Config:           config,
+					WCPClient:        wcpClient,
+					WCPNamespaceName: wcpNamespaceName,
+				}
+			}
+			// Each spec registers its own BeforeEach, so give each one its own
+			// container; otherwise the staged upgrade BeforeEach (which skips
+			// when FLEX_UPGRADE_PHASE is unset) would apply to every sibling.
+			Context("CLASS-RESOURCES", func() {
+				flexvmclasses.ClassResourcesSpec(context.TODO(), input)
+			})
+			Context("CLASS-SCHEMA", func() {
+				flexvmclasses.ClassSchemaSpec(context.TODO(), input)
+			})
+			Context("CLASS-DEVICES", func() {
+				flexvmclasses.ClassDevicesSpec(context.TODO(), input)
+			})
+			Context("STAGED-UPGRADE", func() {
+				flexvmclasses.UpgradeSpec(context.TODO(), input)
+			})
+		})
+
+		Context("ENVIRONMENT-BROWSER", func() {
+			environmentbrowser.Spec(context.TODO(), func() environmentbrowser.SpecInput {
+				return environmentbrowser.SpecInput{
+					ClusterProxy:     svClusterProxy,
+					Config:           config,
+					WCPNamespaceName: wcpNamespaceName,
+				}
+			})
+		})
+
+		Context("VM-EVICTION-POLICY", func() {
+			computepolicies.Spec(context.TODO(), func() computepolicies.SpecInput {
+				return computepolicies.SpecInput{
+					ClusterProxy:     svClusterProxy,
+					Config:           config,
+					WCPClient:        wcpClient,
+					ArtifactFolder:   artifactFolder,
+					WCPNamespaceName: wcpNamespaceName,
+				}
+			})
+		})
+
+		Context("CONTROLLED-REBALANCING-POLICY", func() {
+			computepolicies.ControlledRebalancingSpec(context.TODO(), func() computepolicies.SpecInput {
+				return computepolicies.SpecInput{
+					ClusterProxy:     svClusterProxy,
+					Config:           config,
+					WCPClient:        wcpClient,
+					ArtifactFolder:   artifactFolder,
 					WCPNamespaceName: wcpNamespaceName,
 				}
 			})
@@ -258,6 +357,16 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 			})
 		})
 
+		Context("VM-SET-RESOURCE-POLICY", func() {
+			virtualmachine.VMSetResourcePolicySpec(context.TODO(), func() virtualmachine.VMSetResourcePolicySpecInput {
+				return virtualmachine.VMSetResourcePolicySpecInput{
+					ClusterProxy:   svClusterProxy,
+					Config:         config,
+					ArtifactFolder: artifactFolder,
+				}
+			})
+		})
+
 		Context("VM-EXTRACONFIG", func() {
 			virtualmachine.VMExtraConfigSpec(context.TODO(), func() virtualmachine.VMExtraConfigSpecInput {
 				return virtualmachine.VMExtraConfigSpecInput{
@@ -268,6 +377,88 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 					WCPNamespaceName: wcpNamespaceName,
 				}
 			})
+		})
+
+		Context("VM-FASTDEPLOY", func() {
+			virtualmachine.VMFastDeployDisksSpec(context.TODO(), func() virtualmachine.VMFastDeployDisksSpecInput {
+				return virtualmachine.VMFastDeployDisksSpecInput{
+					ClusterProxy:     svClusterProxy,
+					Config:           config,
+					ArtifactFolder:   artifactFolder,
+					SkipCleanup:      skipCleanup,
+					WCPNamespaceName: wcpNamespaceName,
+				}
+			})
+		})
+
+		Context("VM-COMPUTE-CONFIG", func() {
+			virtualmachine.VMComputeConfigSpec(context.TODO(), func() virtualmachine.VMComputeConfigSpecInput {
+				return virtualmachine.VMComputeConfigSpecInput{
+					ClusterProxy:     svClusterProxy,
+					Config:           config,
+					WCPClient:        wcpClient,
+					ArtifactFolder:   artifactFolder,
+					SkipCleanup:      skipCleanup,
+					WCPNamespaceName: wcpNamespaceName,
+				}
+			})
+		})
+
+		Context("TAG-CR", func() {
+			tagcr.Spec(context.TODO(), func() tagcr.SpecInput {
+				return tagcr.SpecInput{
+					ClusterProxy:     svClusterProxy,
+					Config:           config,
+					WCPNamespaceName: wcpNamespaceName,
+				}
+			})
+		})
+
+		Context("VM-NIC-UNIT-NUMBERS", func() {
+			virtualmachine.VMNICUnitNumbersSpec(context.TODO(), func() virtualmachine.VMNICUnitNumbersSpecInput {
+				return virtualmachine.VMNICUnitNumbersSpecInput{
+					ClusterProxy:     svClusterProxy,
+					Config:           config,
+					ArtifactFolder:   artifactFolder,
+					SkipCleanup:      skipCleanup,
+					WCPNamespaceName: wcpNamespaceName,
+				}
+			})
+		})
+
+		Context("VM-NIC-EXTRA-CONFIG", func() {
+			virtualmachine.VMNICExtraConfigSpec(context.TODO(), func() virtualmachine.VMNICExtraConfigSpecInput {
+				return virtualmachine.VMNICExtraConfigSpecInput{
+					ClusterProxy:     svClusterProxy,
+					Config:           config,
+					WCPClient:        wcpClient,
+					ArtifactFolder:   artifactFolder,
+					SkipCleanup:      skipCleanup,
+					WCPNamespaceName: wcpNamespaceName,
+				}
+			})
+		})
+	})
+
+	Context("VIRTUAL-MACHINE-REPLICASET", func() {
+		virtualmachinereplicaset.Spec(context.TODO(), func() virtualmachinereplicaset.SpecInput {
+			return virtualmachinereplicaset.SpecInput{
+				ClusterProxy:     svClusterProxy,
+				Config:           config,
+				ArtifactFolder:   artifactFolder,
+				WCPNamespaceName: wcpNamespaceName,
+			}
+		})
+	})
+
+	Context("VIRTUAL-MACHINE-SERVICE", func() {
+		virtualmachineservice.VirtualMachineServiceSpec(context.TODO(), func() virtualmachineservice.SpecInput {
+			return virtualmachineservice.SpecInput{
+				ClusterProxy:     svClusterProxy,
+				Config:           config,
+				ArtifactFolder:   artifactFolder,
+				WCPNamespaceName: wcpNamespaceName,
+			}
 		})
 	})
 })

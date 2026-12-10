@@ -92,6 +92,7 @@ KUBEBUILDER        := $(TOOLS_BIN_DIR)/kubebuilder
 KUBECTL            := $(TOOLS_BIN_DIR)/kubectl
 ETCD               := $(TOOLS_BIN_DIR)/etcd
 GOVULNCHECK        := $(TOOLS_BIN_DIR)/govulncheck
+KUBE_API_LINTER    := $(TOOLS_BIN_DIR)/golangci-lint-kube-api-linter
 KIND               := $(TOOLS_BIN_DIR)/kind
 
 # Allow overriding manifest generation destination directory
@@ -284,7 +285,8 @@ $(VMCLASS): cmd/vmclass/main.go
 TOOLING_BINARIES := $(CRD_REF_DOCS) $(CONTROLLER_GEN) $(CONVERSION_GEN) \
                     $(GOLANGCI_LINT) $(KUSTOMIZE) \
                     $(KUBE_APISERVER) $(KUBEBUILDER) $(KUBECTL) $(ETCD) \
-                    $(GINKGO) $(GOCOV) $(GOCOV_XML) $(GOVULNCHECK) $(KIND)
+                    $(GINKGO) $(GOCOV) $(GOCOV_XML) $(GOVULNCHECK) $(KIND) \
+                    $(KUBE_API_LINTER)
 tools: $(TOOLING_BINARIES) ## Build tooling binaries
 $(TOOLING_BINARIES):
 	make -C $(TOOLS_DIR) $(@F)
@@ -336,6 +338,13 @@ lint-go: ## Lint codebase
 .PHONY: lint-go-full
 lint-go-full: GOLANGCI_LINT_FLAGS = --fast-only=false
 lint-go-full: lint-go ## Run slower linters to detect possible issues
+
+# Not yet part of `lint`/`lint-all`: there are pre-existing findings in
+# api/v1alpha6 that have not been triaged/fixed. Run standalone until
+# that backlog is cleared, then fold this into `lint`.
+.PHONY: lint-kal
+lint-kal: | $(KUBE_API_LINTER) ## Run Kube API Linter (KAL) against the active API version (api/v1alpha6)
+	cd api && $(abspath $(KUBE_API_LINTER)) run --config ../.golangci.kal.yml ./v1alpha6/...
 
 .PHONY: lint-markdown
 lint-markdown: ## Lint the project's markdown
@@ -417,6 +426,9 @@ generate-go: ## Generate golang sources
 		paths=github.com/vmware-tanzu/vm-operator/external/vsphere-policy/... \
 		object:headerFile=./hack/boilerplate/boilerplate.generatego.txt
 	$(CONTROLLER_GEN) \
+		paths=github.com/vmware-tanzu/vm-operator/external/lifecycle/... \
+		object:headerFile=./hack/boilerplate/boilerplate.generatego.txt
+	$(CONTROLLER_GEN) \
 		paths=github.com/vmware-tanzu/vm-operator/external/vsphere-csi-driver/... \
 		object:headerFile=./hack/boilerplate/boilerplate.generatego.txt
 	$(CONTROLLER_GEN) \
@@ -424,6 +436,9 @@ generate-go: ## Generate golang sources
 		object:headerFile=./hack/boilerplate/boilerplate.generatego.txt
 	$(CONTROLLER_GEN) \
 		paths=github.com/vmware-tanzu/vm-operator/external/vim/api/... \
+		object:headerFile=./hack/boilerplate/boilerplate.generatego.txt
+	$(CONTROLLER_GEN) \
+		paths=github.com/vmware-tanzu/vm-operator/external/mobility-operator/... \
 		object:headerFile=./hack/boilerplate/boilerplate.generatego.txt
 	$(MAKE) -C ./pkg/util/cloudinit/schema $@
 	$(MAKE) -C ./pkg/util/netplan/schema $@
@@ -498,12 +513,25 @@ generate-external-manifests: ## Generate manifests for the external types for te
 		output:crd:dir=$(EXTERNAL_CRD_ROOT) \
 		output:none
 	$(CONTROLLER_GEN) \
+		paths=github.com/vmware-tanzu/vm-operator/external/lifecycle/... \
+		crd:crdVersions=v1 \
+		output:crd:dir=$(EXTERNAL_CRD_ROOT) \
+		output:none
+	$(CONTROLLER_GEN) \
 		paths=github.com/vmware-tanzu/vm-operator/external/infra/... \
 		crd:crdVersions=v1 \
 		output:crd:dir=$(EXTERNAL_CRD_ROOT) \
 		output:none
 	$(CONTROLLER_GEN) \
 		paths=github.com/vmware-tanzu/vm-operator/external/vim/api/... \
+		crd:crdVersions=v1 \
+		output:crd:dir=$(EXTERNAL_CRD_ROOT) \
+		output:none
+# Only v1alpha4 is generated: it holds VirtualMachineInfraMigration, the only
+# mobility-operator API the controllers use. v1alpha2 holds ImportOperation,
+# which is only used by the E2E tests.
+	$(CONTROLLER_GEN) \
+		paths=github.com/vmware-tanzu/vm-operator/external/mobility-operator/api/v1alpha4/... \
 		crd:crdVersions=v1 \
 		output:crd:dir=$(EXTERNAL_CRD_ROOT) \
 		output:none
@@ -541,8 +569,13 @@ EXTRA_PEER_DIRS := $(EXTRA_PEER_DIRS),./v1alpha5/sysprep/conversion/v1alpha6
 EXTRA_PEER_DIRS := $(EXTRA_PEER_DIRS),./v1alpha5/common/conversion/v1alpha5
 EXTRA_PEER_DIRS := $(EXTRA_PEER_DIRS),./v1alpha5/common/conversion/v1alpha6
 
+# Starting with Go 1.27 the jsonv2 experiment is enabled by default, which makes
+# json.RawMessage an alias of jsontext.Value. 
+# We are disabling the experiment so it will not break every consumer of the
+# api module that builds with an older toolchain
 generate-go-conversions:
 	cd api && \
+	GOEXPERIMENT=nojsonv2 \
 	$(abspath $(CONVERSION_GEN)) \
 		-v 10 \
 		--output-file=zz_generated.conversion.go \
@@ -1048,12 +1081,16 @@ test-e2e-ginkgo: ## Run e2e tests using ginkgo CLI (compile + run)
 
 .PHONY: e2e-smoke
 e2e-smoke: ## Run e2e smoke tests
-	$(MAKE) test-e2e LABEL_FILTER="smoke && !experimental"
+	$(MAKE) test-e2e LABEL_FILTER="smoke && !experimental && !backup-restore"
 
 .PHONY: e2e-core
 e2e-core: ## Run e2e core functional tests
-	$(MAKE) test-e2e LABEL_FILTER="!smoke && !extended-functional && !experimental"
+	$(MAKE) test-e2e LABEL_FILTER="!smoke && !extended-functional && !experimental && !backup-restore"
 
 .PHONY: e2e-extended
 e2e-extended: ## Run e2e extended functional tests
-	$(MAKE) test-e2e LABEL_FILTER="extended-functional && !experimental"
+	$(MAKE) test-e2e LABEL_FILTER="extended-functional && !experimental && !backup-restore"
+
+.PHONY: e2e-backup-restore
+e2e-backup-restore: ## Run e2e backup/restore tests against a Veeam server (needs VEEAM_SERVER)
+	$(MAKE) test-e2e LABEL_FILTER="backup-restore"

@@ -31,6 +31,11 @@ const (
 	summaryConfigName = "summary.config.name"
 )
 
+// ComputePoliciesPropertyPath is the VM property that reports the compute
+// policies associated with the VM and the VM's compliance with each.
+// Only available when VMHardAffinityDuringExecution is enabled.
+const ComputePoliciesPropertyPath = "computePolicies"
+
 // DefaultWatchedPropertyPaths returns the default set of property paths to
 // watch.
 func DefaultWatchedPropertyPaths() []string {
@@ -38,9 +43,24 @@ func DefaultWatchedPropertyPaths() []string {
 		"config.annotation",
 
 		"config.changeTrackingEnabled",
+		"config.cpuAllocation",
+		"config.cpuHotAddEnabled",
 		"config.extraConfig",
+		"config.flags.vvtdEnabled",
+		"config.hardware.autoCoresPerSocket",
 		"config.hardware.device",
+		"config.hardware.memoryMB",
+		"config.hardware.numCoresPerSocket",
+		"config.hardware.numCPU",
+		"config.hardware.simultaneousThreads",
 		"config.keyId",
+		"config.latencySensitivity",
+		"config.memoryAllocation",
+		"config.memoryHotAddEnabled",
+		"config.memoryReservationLockedToMax",
+		"config.nestedHVEnabled",
+		"config.numaInfo",
+		"config.vPMCEnabled",
 
 		// The following properties are omitted because it would cause too much
 		// noise due to VKS VMs. These VMs see changes to their IP routes
@@ -422,7 +442,9 @@ func Start(
 	ctx, cancel = context.WithCancel(ctx)
 	w.cancel = cancel
 
-	go func() {
+	// The ctx.Canceled path below intentionally uses Background so its
+	// cleanup call still goes through.
+	go func() { //nolint:gosec
 		defer func() {
 			logger.Info("Exiting watching VMs", "version", version)
 
@@ -522,7 +544,7 @@ func init() {
 // and then again, per object in the cache, to calculate the total size of the
 // cache.
 func CacheGetStats() []any {
-	keyValPairs := []any{}
+	keyValPairs := make([]any, 0, 12)
 
 	s := Cache.Stat()
 	keyValPairs = append(

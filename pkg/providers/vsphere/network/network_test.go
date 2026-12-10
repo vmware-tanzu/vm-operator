@@ -17,6 +17,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	netopv1alpha1 "github.com/vmware-tanzu/net-operator-api/api/v1alpha1"
@@ -27,9 +28,9 @@ import (
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
+	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
-	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/network"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
@@ -48,12 +49,16 @@ var (
 		APIVersion: vpcv1alpha1.SchemeGroupVersion.String(),
 		Kind:       "SubnetSet",
 	}
+	vpcSubnetNetworkTypeMeta = metav1.TypeMeta{
+		APIVersion: vpcv1alpha1.SchemeGroupVersion.String(),
+		Kind:       "Subnet",
+	}
 )
 
 var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), func() {
 
 	const (
-		macAddress = "01:02:03:04:05:06"
+		macAddress = "01:02:03:04:aa:AA"
 	)
 
 	var (
@@ -65,9 +70,11 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 		vm          *vmopv1.VirtualMachine
 		networkSpec *vmopv1.VirtualMachineNetworkSpec
 
-		results     network.NetworkInterfaceResults
+		devices     []network.Device
 		err         error
 		initObjects []client.Object
+
+		expectedMACAddress = strings.ToLower(macAddress)
 	)
 
 	BeforeEach(func() {
@@ -97,7 +104,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 			VM:      vm,
 		}
 
-		results, err = network.CreateAndWaitForNetworkInterfaces(
+		devices, err = network.CreateAndWaitForNetworkInterfaces(
 			vmCtx,
 			ctx.Client,
 			ctx.VCClient.Client,
@@ -134,12 +141,12 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 
 			It("returns success", func() {
 				Expect(err).ToNot(HaveOccurred())
-				Expect(results.Results).To(HaveLen(1))
+				Expect(devices).To(HaveLen(1))
 
-				result := results.Results[0]
+				dev := devices[0]
 				By("has expected backing", func() {
-					Expect(result.Backing).ToNot(BeNil())
-					backing, err := result.Backing.EthernetCardBackingInfo(ctx)
+					Expect(dev.Backing).ToNot(BeNil())
+					backing, err := dev.Backing.EthernetCardBackingInfo(ctx)
 					Expect(err).ToNot(HaveOccurred())
 					backingInfo, ok := backing.(*vimtypes.VirtualEthernetCardDistributedVirtualPortBackingInfo)
 					Expect(ok).To(BeTrue())
@@ -148,9 +155,12 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 					Expect(backingInfo.Port.PortgroupKey).To(Equal(dvpg.Reference().Value))
 				})
 
-				Expect(result.DHCP4).To(BeFalse())
-				Expect(result.NoIPAM).To(BeFalse())
-				Expect(result.DHCP6).To(BeTrue()) // Only enabled if explicitly requested (which it is above).
+				bootstraps, err := network.BuildBootstraps(vmCtx, vm, devices)
+				Expect(err).ToNot(HaveOccurred())
+				bs := bootstraps[0]
+				Expect(bs.DHCP4).To(BeFalse())
+				Expect(bs.NoIPAM).To(BeFalse())
+				Expect(bs.DHCP6).To(BeTrue()) // Only enabled if explicitly requested (which it is above).
 			})
 		})
 
@@ -167,7 +177,49 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 			It("returns error", func() {
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("unable to find named network"))
-				Expect(results.Results).To(BeEmpty())
+				Expect(devices).To(BeEmpty())
+			})
+		})
+		Context("unit numbers", func() {
+			BeforeEach(func() {
+				networkSpec.Interfaces = []vmopv1.VirtualMachineNetworkInterfaceSpec{
+					{
+						Name:       "eth0",
+						Network:    &common.PartialObjectRef{Name: networkName},
+						UnitNumber: ptr.To(int32(9)),
+					},
+					{
+						Name:    "eth1",
+						Network: &common.PartialObjectRef{Name: networkName},
+					},
+				}
+			})
+
+			Context("feature enabled", func() {
+				BeforeEach(func() {
+					pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
+						config.Features.VMNetworkUnitNumbers = true
+					})
+				})
+
+				It("propagates spec unit numbers into results", func() {
+					Expect(err).ToNot(HaveOccurred())
+					Expect(devices).To(HaveLen(2))
+					Expect(devices[0].InterfaceName).To(Equal("eth0"))
+					Expect(devices[0].UnitNumber).To(Equal(ptr.To(int32(9))))
+					Expect(devices[1].InterfaceName).To(Equal("eth1"))
+					Expect(devices[1].UnitNumber).To(BeNil())
+				})
+			})
+
+			Context("feature disabled", func() {
+				// Default test config: VMNetworkUnitNumbers is false.
+				It("does not populate result unit numbers", func() {
+					Expect(err).ToNot(HaveOccurred())
+					Expect(devices).To(HaveLen(2))
+					Expect(devices[0].UnitNumber).To(BeNil())
+					Expect(devices[1].UnitNumber).To(BeNil())
+				})
 			})
 		})
 	})
@@ -201,7 +253,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 
 				Expect(err).To(HaveOccurred())
 				Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
-				Expect(results.Results).To(BeEmpty())
+				Expect(devices).To(BeEmpty())
 
 				var externalID string
 				By("simulate successful NetOP reconcile", func() {
@@ -213,7 +265,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 					}
 					Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(netInterface), netInterface)).To(Succeed())
 					Expect(metav1.IsControlledBy(netInterface, vm)).To(BeTrue())
-					Expect(netInterface.Labels).To(HaveKeyWithValue(network.VMNameLabel, vm.Name))
+					Expect(netInterface.Labels).To(HaveKeyWithValue(pkgconst.NetworkInterfaceVMNameLabel, vm.Name))
 					Expect(netInterface.Labels).To(HaveKeyWithValue(network.VMInterfaceNameLabel, interfaceName))
 					Expect(netInterface.Spec.NetworkName).To(Equal(networkName))
 
@@ -249,7 +301,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 					Expect(ctx.Client.Status().Update(ctx, netInterface)).To(Succeed())
 				})
 
-				results, err = network.CreateAndWaitForNetworkInterfaces(
+				devices, err = network.CreateAndWaitForNetworkInterfaces(
 					vmCtx,
 					ctx.Client,
 					ctx.VCClient.Client,
@@ -258,23 +310,27 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 					networkSpec)
 				Expect(err).ToNot(HaveOccurred())
 
-				Expect(results.Results).To(HaveLen(1))
-				result := results.Results[0]
-				Expect(result.ObjectProviderType).To(Equal(pkgcfg.NetworkProviderTypeVDS))
-				Expect(result.MacAddress).To(BeEmpty())
-				Expect(result.ExternalID).To(Equal(externalID))
-				Expect(result.NetworkID).To(Equal(ctx.GetNetwork(0).Backing.Reference().Value))
-				Expect(result.Backing).ToNot(BeNil())
-				Expect(result.Backing.Reference()).To(Equal(ctx.GetNetwork(0).Backing.Reference()))
-				Expect(result.Name).To(Equal(interfaceName))
-				Expect(result.GuestDeviceName).To(Equal(interfaceName))
+				Expect(devices).To(HaveLen(1))
+				dev := devices[0]
+				Expect(dev.ProviderType).To(Equal(pkgcfg.NetworkProviderTypeVDS))
+				Expect(dev.MacAddress).To(BeEmpty())
+				Expect(dev.ExternalID).To(Equal(externalID))
+				Expect(dev.NetworkID).To(Equal(ctx.GetNetwork(0).Backing.Reference().Value))
+				Expect(dev.Backing).ToNot(BeNil())
+				Expect(dev.Backing.Reference()).To(Equal(ctx.GetNetwork(0).Backing.Reference()))
+				Expect(dev.InterfaceName).To(Equal(interfaceName))
 
-				Expect(result.IPConfigs).To(HaveLen(2))
-				ipConfig := result.IPConfigs[0]
+				bootstraps, err := network.BuildBootstraps(vmCtx, vm, devices)
+				Expect(err).ToNot(HaveOccurred())
+				bs := bootstraps[0]
+				Expect(bs.GuestDeviceName).To(Equal(interfaceName))
+
+				Expect(bs.IPConfigs).To(HaveLen(2))
+				ipConfig := bs.IPConfigs[0]
 				Expect(ipConfig.IPCIDR).To(Equal("192.168.1.110/24"))
 				Expect(ipConfig.IsIPv4).To(BeTrue())
 				Expect(ipConfig.Gateway).To(Equal("192.168.1.1"))
-				ipConfig = result.IPConfigs[1]
+				ipConfig = bs.IPConfigs[1]
 				Expect(ipConfig.IPCIDR).To(Equal("fd1a:6c85:79fe:7c98::f/56"))
 				Expect(ipConfig.IsIPv4).To(BeFalse())
 				Expect(ipConfig.Gateway).To(Equal("fd1a:6c85:79fe:7c98:0000:0000:0000:0001"))
@@ -288,7 +344,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 				It("returns success with expected mac address", func() {
 					Expect(err).To(HaveOccurred())
 					Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
-					Expect(results.Results).To(BeEmpty())
+					Expect(devices).To(BeEmpty())
 
 					By("simulate successful NetOP reconcile", func() {
 						netInterface := &netopv1alpha1.NetworkInterface{
@@ -309,7 +365,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						Expect(ctx.Client.Status().Update(ctx, netInterface)).To(Succeed())
 					})
 
-					results, err = network.CreateAndWaitForNetworkInterfaces(
+					devices, err = network.CreateAndWaitForNetworkInterfaces(
 						vmCtx,
 						ctx.Client,
 						ctx.VCClient.Client,
@@ -318,9 +374,9 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						networkSpec)
 					Expect(err).ToNot(HaveOccurred())
 
-					Expect(results.Results).To(HaveLen(1))
-					result := results.Results[0]
-					Expect(result.MacAddress).To(Equal(macAddress))
+					Expect(devices).To(HaveLen(1))
+					dev := devices[0]
+					Expect(dev.MacAddress).To(Equal(expectedMACAddress))
 				})
 			})
 
@@ -346,7 +402,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 
 					Expect(err).To(HaveOccurred())
 					Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
-					Expect(results.Results).To(BeEmpty())
+					Expect(devices).To(BeEmpty())
 
 					By("simulate successful NetOP reconcile", func() {
 						netInterface := &netopv1alpha1.NetworkInterface{
@@ -357,7 +413,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						}
 						Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(netInterface), netInterface)).To(Succeed())
 						Expect(metav1.IsControlledBy(netInterface, vm)).To(BeTrue())
-						Expect(netInterface.Labels).To(HaveKeyWithValue(network.VMNameLabel, vm.Name))
+						Expect(netInterface.Labels).To(HaveKeyWithValue(pkgconst.NetworkInterfaceVMNameLabel, vm.Name))
 						Expect(netInterface.Labels).To(HaveKeyWithValue(network.VMInterfaceNameLabel, interfaceName))
 						Expect(netInterface.Spec.NetworkName).To(Equal(networkName))
 
@@ -388,7 +444,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						Expect(ctx.Client.Status().Update(ctx, netInterface)).To(Succeed())
 					})
 
-					results, err = network.CreateAndWaitForNetworkInterfaces(
+					devices, err = network.CreateAndWaitForNetworkInterfaces(
 						vmCtx,
 						ctx.Client,
 						ctx.VCClient.Client,
@@ -397,22 +453,26 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						networkSpec)
 					Expect(err).ToNot(HaveOccurred())
 
-					Expect(results.Results).To(HaveLen(1))
-					result := results.Results[0]
-					Expect(result.MacAddress).To(BeEmpty())
-					Expect(result.ExternalID).To(BeEmpty())
-					Expect(result.NetworkID).To(Equal(ctx.GetNetwork(0).Backing.Reference().Value))
-					Expect(result.Backing).ToNot(BeNil())
-					Expect(result.Backing.Reference()).To(Equal(ctx.GetNetwork(0).Backing.Reference()))
-					Expect(result.Name).To(Equal(interfaceName))
-					Expect(result.GuestDeviceName).To(Equal(interfaceName))
+					Expect(devices).To(HaveLen(1))
+					dev := devices[0]
+					Expect(dev.MacAddress).To(BeEmpty())
+					Expect(dev.ExternalID).To(BeEmpty())
+					Expect(dev.NetworkID).To(Equal(ctx.GetNetwork(0).Backing.Reference().Value))
+					Expect(dev.Backing).ToNot(BeNil())
+					Expect(dev.Backing.Reference()).To(Equal(ctx.GetNetwork(0).Backing.Reference()))
+					Expect(dev.InterfaceName).To(Equal(interfaceName))
 
-					Expect(result.IPConfigs).To(HaveLen(2))
-					ipConfig := result.IPConfigs[0]
+					bootstraps, err := network.BuildBootstraps(vmCtx, vm, devices)
+					Expect(err).ToNot(HaveOccurred())
+					bs := bootstraps[0]
+					Expect(bs.GuestDeviceName).To(Equal(interfaceName))
+
+					Expect(bs.IPConfigs).To(HaveLen(2))
+					ipConfig := bs.IPConfigs[0]
 					Expect(ipConfig.IPCIDR).To(Equal("192.168.1.110/24"))
 					Expect(ipConfig.IsIPv4).To(BeTrue())
 					Expect(ipConfig.Gateway).To(Equal("192.168.1.1"))
-					ipConfig = result.IPConfigs[1]
+					ipConfig = bs.IPConfigs[1]
 					Expect(ipConfig.IPCIDR).To(Equal("fd1a:6c85:79fe:7c98::f/56"))
 					Expect(ipConfig.IsIPv4).To(BeFalse())
 					Expect(ipConfig.Gateway).To(Equal("fd1a:6c85:79fe:7c98:0000:0000:0000:0001"))
@@ -466,11 +526,11 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 				It("resolves to a standard Network backing", func() {
 					Expect(err).To(HaveOccurred())
 					Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
-					Expect(results.Results).To(BeEmpty())
+					Expect(devices).To(BeEmpty())
 
 					By("simulate successful NetOP reconcile", simulateReady)
 
-					results, err = network.CreateAndWaitForNetworkInterfaces(
+					devices, err = network.CreateAndWaitForNetworkInterfaces(
 						vmCtx,
 						ctx.Client,
 						ctx.VCClient.Client,
@@ -479,12 +539,12 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						networkSpec)
 					Expect(err).ToNot(HaveOccurred())
 
-					Expect(results.Results).To(HaveLen(1))
-					result := results.Results[0]
-					Expect(result.NetworkID).To(Equal(ctx.GetNetwork(0).Backing.Reference().Value))
-					Expect(result.Backing).ToNot(BeNil())
+					Expect(devices).To(HaveLen(1))
+					dev := devices[0]
+					Expect(dev.NetworkID).To(Equal(ctx.GetNetwork(0).Backing.Reference().Value))
+					Expect(dev.Backing).ToNot(BeNil())
 
-					backing, err := result.Backing.EthernetCardBackingInfo(ctx)
+					backing, err := dev.Backing.EthernetCardBackingInfo(ctx)
 					Expect(err).ToNot(HaveOccurred())
 					backingInfo, ok := backing.(*vimtypes.VirtualEthernetCardNetworkBackingInfo)
 					Expect(ok).To(BeTrue())
@@ -507,11 +567,11 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 				It("returns an error", func() {
 					Expect(err).To(HaveOccurred())
 					Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
-					Expect(results.Results).To(BeEmpty())
+					Expect(devices).To(BeEmpty())
 
 					By("simulate successful NetOP reconcile", simulateReady)
 
-					results, err = network.CreateAndWaitForNetworkInterfaces(
+					devices, err = network.CreateAndWaitForNetworkInterfaces(
 						vmCtx,
 						ctx.Client,
 						ctx.VCClient.Client,
@@ -520,7 +580,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						networkSpec)
 					Expect(err).To(HaveOccurred())
 					Expect(err).To(MatchError(network.ErrNetworkInterfaceBackingNotSupported))
-					Expect(results.Results).To(BeEmpty())
+					Expect(devices).To(BeEmpty())
 				})
 			})
 		})
@@ -762,7 +822,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						}
 					})
 
-					results, err = network.CreateAndWaitForNetworkInterfaces(
+					devices, err = network.CreateAndWaitForNetworkInterfaces(
 						vmCtx,
 						ctx.Client,
 						ctx.VCClient.Client,
@@ -770,7 +830,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						nil,
 						networkSpec)
 					Expect(err).ToNot(HaveOccurred())
-					Expect(results.Results).To(HaveLen(3))
+					Expect(devices).To(HaveLen(3))
 
 					for ifName, expectedPolicy := range expectedPolicies {
 						netInterface := &netopv1alpha1.NetworkInterface{
@@ -817,7 +877,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 
 				Expect(err).To(HaveOccurred())
 				Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
-				Expect(results.Results).To(BeEmpty())
+				Expect(devices).To(BeEmpty())
 
 				By("simulate successful NCP reconcile", func() {
 					netInterface := &ncpv1alpha1.VirtualNetworkInterface{
@@ -828,7 +888,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 					}
 					Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(netInterface), netInterface)).To(Succeed())
 					Expect(metav1.IsControlledBy(netInterface, vm)).To(BeTrue())
-					Expect(netInterface.Labels).To(HaveKeyWithValue(network.VMNameLabel, vm.Name))
+					Expect(netInterface.Labels).To(HaveKeyWithValue(pkgconst.NetworkInterfaceVMNameLabel, vm.Name))
 					Expect(netInterface.Labels).To(HaveKeyWithValue(network.VMInterfaceNameLabel, interfaceName))
 					Expect(netInterface.Spec.VirtualNetwork).To(Equal(networkName))
 
@@ -858,7 +918,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 					Expect(ctx.Client.Status().Update(ctx, netInterface)).To(Succeed())
 				})
 
-				results, err = network.CreateAndWaitForNetworkInterfaces(
+				devices, err = network.CreateAndWaitForNetworkInterfaces(
 					vmCtx,
 					ctx.Client,
 					ctx.VCClient.Client,
@@ -867,34 +927,37 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 					networkSpec)
 				Expect(err).ToNot(HaveOccurred())
 
-				Expect(results.Results).To(HaveLen(1))
-				result := results.Results[0]
-				Expect(result.ObjectProviderType).To(Equal(pkgcfg.NetworkProviderTypeNSXT))
-				Expect(result.MacAddress).To(Equal(macAddress))
-				Expect(result.ExternalID).To(Equal(interfaceID))
-				Expect(result.NetworkID).To(Equal(ctx.GetNetwork(0).LogicalSwitchUUID))
-				Expect(result.Name).To(Equal(interfaceName))
+				Expect(devices).To(HaveLen(1))
+				dev := devices[0]
+				Expect(dev.ProviderType).To(Equal(pkgcfg.NetworkProviderTypeNSXT))
+				Expect(dev.MacAddress).To(Equal(expectedMACAddress))
+				Expect(dev.ExternalID).To(Equal(interfaceID))
+				Expect(dev.NetworkID).To(Equal(ctx.GetNetwork(0).LogicalSwitchUUID))
+				Expect(dev.InterfaceName).To(Equal(interfaceName))
 
-				Expect(result.Backing).ToNot(BeNil())
-				backing, err := result.Backing.EthernetCardBackingInfo(ctx)
+				Expect(dev.Backing).ToNot(BeNil())
+				backing, err := dev.Backing.EthernetCardBackingInfo(ctx)
 				Expect(err).ToNot(HaveOccurred())
 				opaqueNetwork, ok := backing.(*vimtypes.VirtualEthernetCardOpaqueNetworkBackingInfo)
 				Expect(ok).To(BeTrue())
 				Expect(opaqueNetwork.OpaqueNetworkId).To(Equal(ctx.GetNetwork(0).LogicalSwitchUUID))
 
-				Expect(result.IPConfigs).To(HaveLen(2))
-				ipConfig := result.IPConfigs[0]
+				bootstraps, err := network.BuildBootstraps(vmCtx, vm, devices)
+				Expect(err).ToNot(HaveOccurred())
+				bs := bootstraps[0]
+				Expect(bs.IPConfigs).To(HaveLen(2))
+				ipConfig := bs.IPConfigs[0]
 				Expect(ipConfig.IPCIDR).To(Equal("192.168.1.110/24"))
 				Expect(ipConfig.IsIPv4).To(BeTrue())
 				Expect(ipConfig.Gateway).To(Equal("192.168.1.1"))
-				ipConfig = result.IPConfigs[1]
+				ipConfig = bs.IPConfigs[1]
 				Expect(ipConfig.IPCIDR).To(Equal("fd1a:6c85:79fe:7c98::f/56"))
 				Expect(ipConfig.IsIPv4).To(BeFalse())
 				Expect(ipConfig.Gateway).To(Equal("fd1a:6c85:79fe:7c98:0000:0000:0000:0001"))
 
 				By("Returns DVPG backing when CCR is provided", func() {
 					clusterMoRef := ctx.GetFirstClusterFromFirstZone().Reference()
-					results, err = network.CreateAndWaitForNetworkInterfaces(
+					devices, err = network.CreateAndWaitForNetworkInterfaces(
 						vmCtx,
 						ctx.Client,
 						ctx.VCClient.Client,
@@ -903,9 +966,9 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						networkSpec)
 					Expect(err).ToNot(HaveOccurred())
 
-					Expect(results.Results).To(HaveLen(1))
-					Expect(results.Results[0].Backing).ToNot(BeNil())
-					Expect(results.Results[0].Backing.Reference()).To(Equal(ctx.GetNetwork(0).Backing.Reference()))
+					Expect(devices).To(HaveLen(1))
+					Expect(devices[0].Backing).ToNot(BeNil())
+					Expect(devices[0].Backing.Reference()).To(Equal(ctx.GetNetwork(0).Backing.Reference()))
 				})
 			})
 
@@ -930,7 +993,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 
 					Expect(err).To(HaveOccurred())
 					Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
-					Expect(results.Results).To(BeEmpty())
+					Expect(devices).To(BeEmpty())
 
 					By("simulate successful NCP reconcile", func() {
 						netInterface := &ncpv1alpha1.VirtualNetworkInterface{
@@ -969,7 +1032,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						Expect(ctx.Client.Status().Update(ctx, netInterface)).To(Succeed())
 					})
 
-					results, err = network.CreateAndWaitForNetworkInterfaces(
+					devices, err = network.CreateAndWaitForNetworkInterfaces(
 						vmCtx,
 						ctx.Client,
 						ctx.VCClient.Client,
@@ -978,33 +1041,36 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						networkSpec)
 					Expect(err).ToNot(HaveOccurred())
 
-					Expect(results.Results).To(HaveLen(1))
-					result := results.Results[0]
-					Expect(result.MacAddress).To(Equal(macAddress))
-					Expect(result.ExternalID).To(Equal(interfaceID))
-					Expect(result.NetworkID).To(Equal(ctx.GetNetwork(0).LogicalSwitchUUID))
-					Expect(result.Name).To(Equal(interfaceName))
+					Expect(devices).To(HaveLen(1))
+					dev := devices[0]
+					Expect(dev.MacAddress).To(Equal(expectedMACAddress))
+					Expect(dev.ExternalID).To(Equal(interfaceID))
+					Expect(dev.NetworkID).To(Equal(ctx.GetNetwork(0).LogicalSwitchUUID))
+					Expect(dev.InterfaceName).To(Equal(interfaceName))
 
-					Expect(result.Backing).ToNot(BeNil())
-					backing, err := result.Backing.EthernetCardBackingInfo(ctx)
+					Expect(dev.Backing).ToNot(BeNil())
+					backing, err := dev.Backing.EthernetCardBackingInfo(ctx)
 					Expect(err).ToNot(HaveOccurred())
 					opaqueNetwork, ok := backing.(*vimtypes.VirtualEthernetCardOpaqueNetworkBackingInfo)
 					Expect(ok).To(BeTrue())
 					Expect(opaqueNetwork.OpaqueNetworkId).To(Equal(ctx.GetNetwork(0).LogicalSwitchUUID))
 
-					Expect(result.IPConfigs).To(HaveLen(2))
-					ipConfig := result.IPConfigs[0]
+					bootstraps, err := network.BuildBootstraps(vmCtx, vm, devices)
+					Expect(err).ToNot(HaveOccurred())
+					bs := bootstraps[0]
+					Expect(bs.IPConfigs).To(HaveLen(2))
+					ipConfig := bs.IPConfigs[0]
 					Expect(ipConfig.IPCIDR).To(Equal("192.168.1.110/24"))
 					Expect(ipConfig.IsIPv4).To(BeTrue())
 					Expect(ipConfig.Gateway).To(Equal("192.168.1.1"))
-					ipConfig = result.IPConfigs[1]
+					ipConfig = bs.IPConfigs[1]
 					Expect(ipConfig.IPCIDR).To(Equal("fd1a:6c85:79fe:7c98::f/56"))
 					Expect(ipConfig.IsIPv4).To(BeFalse())
 					Expect(ipConfig.Gateway).To(Equal("fd1a:6c85:79fe:7c98:0000:0000:0000:0001"))
 
 					By("Returns DVPG backing when CCR is provided", func() {
 						clusterMoRef := ctx.GetFirstClusterFromFirstZone().Reference()
-						results, err = network.CreateAndWaitForNetworkInterfaces(
+						devices, err = network.CreateAndWaitForNetworkInterfaces(
 							vmCtx,
 							ctx.Client,
 							ctx.VCClient.Client,
@@ -1013,9 +1079,9 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 							networkSpec)
 						Expect(err).ToNot(HaveOccurred())
 
-						Expect(results.Results).To(HaveLen(1))
-						Expect(results.Results[0].Backing).ToNot(BeNil())
-						Expect(results.Results[0].Backing.Reference()).To(Equal(ctx.GetNetwork(0).Backing.Reference()))
+						Expect(devices).To(HaveLen(1))
+						Expect(devices[0].Backing).ToNot(BeNil())
+						Expect(devices[0].Backing.Reference()).To(Equal(ctx.GetNetwork(0).Backing.Reference()))
 					})
 				})
 			})
@@ -1027,7 +1093,6 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 			interfaceName = "eth0"
 			interfaceID   = "my-interface-id"
 			networkName   = "my-vpc-network"
-			macAddress    = "01-23-45-67-89-ab-cd-ef"
 		)
 
 		BeforeEach(func() {
@@ -1053,7 +1118,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 
 				Expect(err).To(HaveOccurred())
 				Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
-				Expect(results.Results).To(BeEmpty())
+				Expect(devices).To(BeEmpty())
 
 				By("simulate successful NSX Operator reconcile", func() {
 					subnetPort := &vpcv1alpha1.SubnetPort{
@@ -1064,10 +1129,10 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 					}
 					Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(subnetPort), subnetPort)).To(Succeed())
 					Expect(metav1.IsControlledBy(subnetPort, vm)).To(BeTrue())
-					Expect(subnetPort.Labels).To(HaveKeyWithValue(network.VMNameLabel, vm.Name))
+					Expect(subnetPort.Labels).To(HaveKeyWithValue(pkgconst.NetworkInterfaceVMNameLabel, vm.Name))
 					Expect(subnetPort.Labels).To(HaveKeyWithValue(network.VMInterfaceNameLabel, interfaceName))
 					annotationVal := "virtualmachine/" + vm.Name + "/" + interfaceName
-					Expect(subnetPort.Annotations).To(HaveKeyWithValue(constants.VPCAttachmentRef, annotationVal))
+					Expect(subnetPort.Annotations).To(HaveKeyWithValue(pkgconst.VPCAttachmentRef, annotationVal))
 					Expect(subnetPort.Spec.SubnetSet).To(Equal(networkName))
 					Expect(subnetPort.Spec.Subnet).To(BeEmpty())
 
@@ -1093,7 +1158,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 					Expect(ctx.Client.Status().Update(ctx, subnetPort)).To(Succeed())
 				})
 
-				results, err = network.CreateAndWaitForNetworkInterfaces(
+				devices, err = network.CreateAndWaitForNetworkInterfaces(
 					vmCtx,
 					ctx.Client,
 					ctx.VCClient.Client,
@@ -1102,34 +1167,37 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 					networkSpec)
 				Expect(err).ToNot(HaveOccurred())
 
-				Expect(results.Results).To(HaveLen(1))
-				result := results.Results[0]
-				Expect(result.ObjectProviderType).To(Equal(pkgcfg.NetworkProviderTypeVPC))
-				Expect(result.MacAddress).To(Equal(macAddress))
-				Expect(result.ExternalID).To(Equal(interfaceID))
-				Expect(result.NetworkID).To(Equal(ctx.GetNetwork(0).LogicalSwitchUUID))
-				Expect(result.Name).To(Equal(interfaceName))
+				Expect(devices).To(HaveLen(1))
+				dev := devices[0]
+				Expect(dev.ProviderType).To(Equal(pkgcfg.NetworkProviderTypeVPC))
+				Expect(dev.MacAddress).To(Equal(expectedMACAddress))
+				Expect(dev.ExternalID).To(Equal(interfaceID))
+				Expect(dev.NetworkID).To(Equal(ctx.GetNetwork(0).LogicalSwitchUUID))
+				Expect(dev.InterfaceName).To(Equal(interfaceName))
 
-				Expect(result.Backing).ToNot(BeNil())
-				backing, err := result.Backing.EthernetCardBackingInfo(ctx)
+				Expect(dev.Backing).ToNot(BeNil())
+				backing, err := dev.Backing.EthernetCardBackingInfo(ctx)
 				Expect(err).ToNot(HaveOccurred())
 				opaqueNetwork, ok := backing.(*vimtypes.VirtualEthernetCardOpaqueNetworkBackingInfo)
 				Expect(ok).To(BeTrue())
 				Expect(opaqueNetwork.OpaqueNetworkId).To(Equal(ctx.GetNetwork(0).LogicalSwitchUUID))
 
-				Expect(result.IPConfigs).To(HaveLen(2))
-				ipConfig := result.IPConfigs[0]
+				bootstraps, err := network.BuildBootstraps(vmCtx, vm, devices)
+				Expect(err).ToNot(HaveOccurred())
+				bs := bootstraps[0]
+				Expect(bs.IPConfigs).To(HaveLen(2))
+				ipConfig := bs.IPConfigs[0]
 				Expect(ipConfig.IPCIDR).To(Equal("192.168.1.110/24"))
 				Expect(ipConfig.IsIPv4).To(BeTrue())
 				Expect(ipConfig.Gateway).To(Equal("192.168.1.1"))
-				ipConfig = result.IPConfigs[1]
+				ipConfig = bs.IPConfigs[1]
 				Expect(ipConfig.IPCIDR).To(Equal("fd1a:6c85:79fe:7c98::f/56"))
 				Expect(ipConfig.IsIPv4).To(BeFalse())
 				Expect(ipConfig.Gateway).To(Equal("fd1a:6c85:79fe:7c98:0000:0000:0000:0001"))
 
 				By("Returns DVPG backing when CCR is provided", func() {
 					clusterMoRef := ctx.GetFirstClusterFromFirstZone().Reference()
-					results, err = network.CreateAndWaitForNetworkInterfaces(
+					devices, err = network.CreateAndWaitForNetworkInterfaces(
 						vmCtx,
 						ctx.Client,
 						ctx.VCClient.Client,
@@ -1138,9 +1206,9 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						networkSpec)
 					Expect(err).ToNot(HaveOccurred())
 
-					Expect(results.Results).To(HaveLen(1))
-					Expect(results.Results[0].Backing).ToNot(BeNil())
-					Expect(results.Results[0].Backing.Reference()).To(Equal(ctx.GetNetwork(0).Backing.Reference()))
+					Expect(devices).To(HaveLen(1))
+					Expect(devices[0].Backing).ToNot(BeNil())
+					Expect(devices[0].Backing.Reference()).To(Equal(ctx.GetNetwork(0).Backing.Reference()))
 				})
 			})
 
@@ -1156,7 +1224,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 				It("returns success with expected MAC address", func() {
 					Expect(err).To(HaveOccurred())
 					Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
-					Expect(results.Results).To(BeEmpty())
+					Expect(devices).To(BeEmpty())
 
 					By("simulate successful NSX Operator reconcile", func() {
 						subnetPort := &vpcv1alpha1.SubnetPort{
@@ -1169,7 +1237,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 
 						Expect(subnetPort.Spec.AddressBindings).To(HaveLen(1))
 						Expect(subnetPort.Spec.AddressBindings[0].IPAddress).To(Equal(ipAddr))
-						Expect(subnetPort.Spec.AddressBindings[0].MACAddress).To(Equal(macAddress))
+						Expect(subnetPort.Spec.AddressBindings[0].MACAddress).To(Equal(expectedMACAddress))
 
 						subnetPort.Status.Attachment.ID = interfaceID
 						subnetPort.Status.NetworkInterfaceConfig.LogicalSwitchUUID = ctx.GetNetwork(0).LogicalSwitchUUID
@@ -1189,7 +1257,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						Expect(ctx.Client.Status().Update(ctx, subnetPort)).To(Succeed())
 					})
 
-					results, err = network.CreateAndWaitForNetworkInterfaces(
+					devices, err = network.CreateAndWaitForNetworkInterfaces(
 						vmCtx,
 						ctx.Client,
 						ctx.VCClient.Client,
@@ -1198,11 +1266,15 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						networkSpec)
 					Expect(err).ToNot(HaveOccurred())
 
-					Expect(results.Results).To(HaveLen(1))
-					result := results.Results[0]
-					Expect(result.MacAddress).To(Equal(macAddress))
-					Expect(result.IPConfigs).To(HaveLen(1))
-					ipConfig := result.IPConfigs[0]
+					Expect(devices).To(HaveLen(1))
+					dev := devices[0]
+					Expect(dev.MacAddress).To(Equal(expectedMACAddress))
+
+					bootstraps, err := network.BuildBootstraps(vmCtx, vm, devices)
+					Expect(err).ToNot(HaveOccurred())
+					bs := bootstraps[0]
+					Expect(bs.IPConfigs).To(HaveLen(1))
+					ipConfig := bs.IPConfigs[0]
 					Expect(ipConfig.IPCIDR).To(Equal(ipCIDR))
 					Expect(ipConfig.IsIPv4).To(BeTrue())
 					Expect(ipConfig.Gateway).To(Equal("192.168.1.1"))
@@ -1227,7 +1299,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 				It("returns success with multiple IP addresses", func() {
 					Expect(err).To(HaveOccurred())
 					Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
-					Expect(results.Results).To(BeEmpty())
+					Expect(devices).To(BeEmpty())
 
 					By("simulate successful NSX Operator reconcile", func() {
 						subnetPort := &vpcv1alpha1.SubnetPort{
@@ -1241,12 +1313,12 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						// NSX currently only supports 1 IP in the SubnetPort.
 						Expect(subnetPort.Spec.AddressBindings).To(HaveLen(1))
 						Expect(subnetPort.Spec.AddressBindings[0].IPAddress).To(Equal(ipAddr1))
-						Expect(subnetPort.Spec.AddressBindings[0].MACAddress).To(Equal(macAddress))
+						Expect(subnetPort.Spec.AddressBindings[0].MACAddress).To(Equal(expectedMACAddress))
 						/*
 							Expect(subnetPort.Spec.AddressBindings[1].IPAddress).To(Equal(ipAddr2))
-							Expect(subnetPort.Spec.AddressBindings[1].MACAddress).To(Equal(macAddress))
+							Expect(subnetPort.Spec.AddressBindings[1].MACAddress).To(Equal(expectedMACAddress))
 							Expect(subnetPort.Spec.AddressBindings[2].IPAddress).To(Equal(ipAddr3))
-							Expect(subnetPort.Spec.AddressBindings[2].MACAddress).To(Equal(macAddress))
+							Expect(subnetPort.Spec.AddressBindings[2].MACAddress).To(Equal(expectedMACAddress))
 						*/
 
 						subnetPort.Status.Attachment.ID = interfaceID
@@ -1275,7 +1347,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						Expect(ctx.Client.Status().Update(ctx, subnetPort)).To(Succeed())
 					})
 
-					results, err = network.CreateAndWaitForNetworkInterfaces(
+					devices, err = network.CreateAndWaitForNetworkInterfaces(
 						vmCtx,
 						ctx.Client,
 						ctx.VCClient.Client,
@@ -1284,19 +1356,23 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						networkSpec)
 					Expect(err).ToNot(HaveOccurred())
 
-					Expect(results.Results).To(HaveLen(1))
-					result := results.Results[0]
-					Expect(result.MacAddress).To(Equal(macAddress))
-					Expect(result.IPConfigs).To(HaveLen(3))
-					ipConfig := result.IPConfigs[0]
+					Expect(devices).To(HaveLen(1))
+					dev := devices[0]
+					Expect(dev.MacAddress).To(Equal(expectedMACAddress))
+
+					bootstraps, err := network.BuildBootstraps(vmCtx, vm, devices)
+					Expect(err).ToNot(HaveOccurred())
+					bs := bootstraps[0]
+					Expect(bs.IPConfigs).To(HaveLen(3))
+					ipConfig := bs.IPConfigs[0]
 					Expect(ipConfig.IPCIDR).To(Equal(ipCIDR1))
 					Expect(ipConfig.IsIPv4).To(BeTrue())
 					Expect(ipConfig.Gateway).To(Equal("192.168.1.1"))
-					ipConfig = result.IPConfigs[1]
+					ipConfig = bs.IPConfigs[1]
 					Expect(ipConfig.IPCIDR).To(Equal(ipCIDR2))
 					Expect(ipConfig.IsIPv4).To(BeTrue())
 					Expect(ipConfig.Gateway).To(Equal("192.168.1.1"))
-					ipConfig = result.IPConfigs[2]
+					ipConfig = bs.IPConfigs[2]
 					Expect(ipConfig.IPCIDR).To(Equal(ipCIDR3))
 					Expect(ipConfig.IsIPv4).To(BeFalse())
 					Expect(ipConfig.Gateway).To(Equal("fd1a:6c85:79fe:7c98:0000:0000:0000:0001"))
@@ -1320,7 +1396,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 				It("creates SubnetPort with only MAC address when all IPs are invalid", func() {
 					Expect(err).To(HaveOccurred())
 					Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
-					Expect(results.Results).To(BeEmpty())
+					Expect(devices).To(BeEmpty())
 
 					By("simulate successful NSX Operator reconcile", func() {
 						subnetPort := &vpcv1alpha1.SubnetPort{
@@ -1351,7 +1427,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						Expect(ctx.Client.Status().Update(ctx, subnetPort)).To(Succeed())
 					})
 
-					results, err = network.CreateAndWaitForNetworkInterfaces(
+					devices, err = network.CreateAndWaitForNetworkInterfaces(
 						vmCtx,
 						ctx.Client,
 						ctx.VCClient.Client,
@@ -1360,26 +1436,30 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						networkSpec)
 					Expect(err).ToNot(HaveOccurred())
 
-					Expect(results.Results).To(HaveLen(1))
-					result := results.Results[0]
-					Expect(result.MacAddress).To(Equal(macAddress))
-					Expect(result.IPConfigs).To(HaveLen(4))
+					Expect(devices).To(HaveLen(1))
+					dev := devices[0]
+					Expect(dev.MacAddress).To(Equal(expectedMACAddress))
+
+					bootstraps, err := network.BuildBootstraps(vmCtx, vm, devices)
+					Expect(err).ToNot(HaveOccurred())
+					bs := bootstraps[0]
+					Expect(bs.IPConfigs).To(HaveLen(4))
 
 					// NOTE: Since SubnetPort does not have an IP, we will ignore the
 					// Gateway. We need to do that for NoIPAM.
-					ipConfig := result.IPConfigs[0]
+					ipConfig := bs.IPConfigs[0]
 					Expect(ipConfig.IPCIDR).To(Equal("0.0.0.0/24"))
 					Expect(ipConfig.IsIPv4).To(BeTrue())
 					Expect(ipConfig.Gateway).To(Equal("192.168.200.1"))
-					ipConfig = result.IPConfigs[1]
+					ipConfig = bs.IPConfigs[1]
 					Expect(ipConfig.IPCIDR).To(Equal("127.0.0.1/24"))
 					Expect(ipConfig.IsIPv4).To(BeTrue())
 					Expect(ipConfig.Gateway).To(Equal("192.168.200.1"))
-					ipConfig = result.IPConfigs[2]
+					ipConfig = bs.IPConfigs[2]
 					Expect(ipConfig.IPCIDR).To(Equal("169.254.1.1/24"))
 					Expect(ipConfig.IsIPv4).To(BeTrue())
 					Expect(ipConfig.Gateway).To(Equal("192.168.200.1"))
-					ipConfig = result.IPConfigs[3]
+					ipConfig = bs.IPConfigs[3]
 					Expect(ipConfig.IPCIDR).To(Equal("224.0.0.1/24"))
 					Expect(ipConfig.IsIPv4).To(BeTrue())
 					Expect(ipConfig.Gateway).To(Equal("192.168.200.1"))
@@ -1405,7 +1485,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 				It("processes valid IPs and logs skipped invalid ones", func() {
 					Expect(err).To(HaveOccurred())
 					Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
-					Expect(results.Results).To(BeEmpty())
+					Expect(devices).To(BeEmpty())
 
 					By("simulate successful NSX Operator reconcile", func() {
 						subnetPort := &vpcv1alpha1.SubnetPort{
@@ -1420,12 +1500,12 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						// BUT NSX currently only supports 1 IP in the SubnetPort.
 						Expect(subnetPort.Spec.AddressBindings).To(HaveLen(1))
 						Expect(subnetPort.Spec.AddressBindings[0].IPAddress).To(Equal("192.168.1.100"))
-						Expect(subnetPort.Spec.AddressBindings[0].MACAddress).To(Equal(macAddress))
+						Expect(subnetPort.Spec.AddressBindings[0].MACAddress).To(Equal(expectedMACAddress))
 						/*
 							Expect(subnetPort.Spec.AddressBindings[1].IPAddress).To(Equal("192.168.1.200"))
-							Expect(subnetPort.Spec.AddressBindings[1].MACAddress).To(Equal(macAddress))
+							Expect(subnetPort.Spec.AddressBindings[1].MACAddress).To(Equal(expectedMACAddress))
 							Expect(subnetPort.Spec.AddressBindings[2].IPAddress).To(Equal("192.168.1.250"))
-							Expect(subnetPort.Spec.AddressBindings[2].MACAddress).To(Equal(macAddress))
+							Expect(subnetPort.Spec.AddressBindings[2].MACAddress).To(Equal(expectedMACAddress))
 						*/
 
 						subnetPort.Status.Attachment.ID = interfaceID
@@ -1457,7 +1537,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						Expect(ctx.Client.Status().Update(ctx, subnetPort)).To(Succeed())
 					})
 
-					results, err = network.CreateAndWaitForNetworkInterfaces(
+					devices, err = network.CreateAndWaitForNetworkInterfaces(
 						vmCtx,
 						ctx.Client,
 						ctx.VCClient.Client,
@@ -1466,35 +1546,39 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 						networkSpec)
 					Expect(err).ToNot(HaveOccurred())
 
-					Expect(results.Results).To(HaveLen(1))
-					result := results.Results[0]
-					Expect(result.MacAddress).To(Equal(macAddress))
-					Expect(result.IPConfigs).To(HaveLen(7))
-					ipConfig := result.IPConfigs[0]
+					Expect(devices).To(HaveLen(1))
+					dev := devices[0]
+					Expect(dev.MacAddress).To(Equal(expectedMACAddress))
+
+					bootstraps, err := network.BuildBootstraps(vmCtx, vm, devices)
+					Expect(err).ToNot(HaveOccurred())
+					bs := bootstraps[0]
+					Expect(bs.IPConfigs).To(HaveLen(7))
+					ipConfig := bs.IPConfigs[0]
 					Expect(ipConfig.IPCIDR).To(Equal("0.0.0.0/24"))
 					Expect(ipConfig.IsIPv4).To(BeTrue())
 					Expect(ipConfig.Gateway).To(Equal("192.168.1.1"))
-					ipConfig = result.IPConfigs[1]
+					ipConfig = bs.IPConfigs[1]
 					Expect(ipConfig.IPCIDR).To(Equal("127.0.0.1/24"))
 					Expect(ipConfig.IsIPv4).To(BeTrue())
 					Expect(ipConfig.Gateway).To(Equal("192.168.1.1"))
-					ipConfig = result.IPConfigs[2]
+					ipConfig = bs.IPConfigs[2]
 					Expect(ipConfig.IPCIDR).To(Equal("169.254.1.1/24"))
 					Expect(ipConfig.IsIPv4).To(BeTrue())
 					Expect(ipConfig.Gateway).To(Equal("192.168.1.1"))
-					ipConfig = result.IPConfigs[3]
+					ipConfig = bs.IPConfigs[3]
 					Expect(ipConfig.IPCIDR).To(Equal("224.0.0.1/24"))
 					Expect(ipConfig.IsIPv4).To(BeTrue())
 					Expect(ipConfig.Gateway).To(Equal("192.168.1.1"))
-					ipConfig = result.IPConfigs[4]
+					ipConfig = bs.IPConfigs[4]
 					Expect(ipConfig.IPCIDR).To(Equal("192.168.1.100/24"))
 					Expect(ipConfig.IsIPv4).To(BeTrue())
 					Expect(ipConfig.Gateway).To(Equal("192.168.1.1"))
-					ipConfig = result.IPConfigs[5]
+					ipConfig = bs.IPConfigs[5]
 					Expect(ipConfig.IPCIDR).To(Equal("192.168.1.200/24"))
 					Expect(ipConfig.IsIPv4).To(BeTrue())
 					Expect(ipConfig.Gateway).To(Equal("192.168.1.1"))
-					ipConfig = result.IPConfigs[6]
+					ipConfig = bs.IPConfigs[6]
 					Expect(ipConfig.IPCIDR).To(Equal("192.168.1.250/24"))
 					Expect(ipConfig.IsIPv4).To(BeTrue())
 					Expect(ipConfig.Gateway).To(Equal("192.168.1.1"))
@@ -1650,6 +1734,643 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 					})
 				})
 			})
+
+			Context("SubnetPort already has fields backfilled by NSX Operator", func() {
+				// NSX Operator backfills InterfaceIPType/StaticIPAllocationType on the
+				// SubnetPort in some cases. Our reconcile of the SubnetPort must not
+				// clear a previously backfilled value when the interfaceSpec does not
+				// itself derive a new, non-empty value for that field.
+				BeforeEach(func() {
+					initObjects = append(initObjects, &vpcv1alpha1.SubnetPort{
+						ObjectMeta: metav1.ObjectMeta{
+							Name:      network.VPCCRName(vm.Name, networkName, interfaceName),
+							Namespace: vm.Namespace,
+						},
+						Spec: vpcv1alpha1.SubnetPortSpec{
+							SubnetSet:              networkName,
+							InterfaceIPType:        vpcv1alpha1.IPAddressTypeIPv4IPv6,
+							StaticIPAllocationType: vpcv1alpha1.StaticIPAllocationTypeIPv4IPv6,
+						},
+					})
+				})
+
+				When("interfaceSpec has no IPAM modes or DHCP overrides", func() {
+					BeforeEach(func() {
+						networkSpec.Interfaces = []vmopv1.VirtualMachineNetworkInterfaceSpec{
+							{
+								Name:    interfaceName,
+								Network: &common.PartialObjectRef{Name: networkName, TypeMeta: vpcNetworkTypeMeta},
+							},
+						}
+					})
+
+					It("does not clear the already-set InterfaceIPType and StaticIPAllocationType", func() {
+						Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
+
+						subnetPort := &vpcv1alpha1.SubnetPort{
+							ObjectMeta: metav1.ObjectMeta{
+								Name:      network.VPCCRName(vm.Name, networkName, interfaceName),
+								Namespace: vm.Namespace,
+							},
+						}
+						Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(subnetPort), subnetPort)).To(Succeed())
+						Expect(subnetPort.Spec.InterfaceIPType).To(Equal(vpcv1alpha1.IPAddressTypeIPv4IPv6))
+						Expect(subnetPort.Spec.StaticIPAllocationType).To(Equal(vpcv1alpha1.StaticIPAllocationTypeIPv4IPv6))
+					})
+				})
+
+				When("interfaceSpec derives a new InterfaceIPType but no StaticIPAllocationType", func() {
+					BeforeEach(func() {
+						networkSpec.Interfaces = []vmopv1.VirtualMachineNetworkInterfaceSpec{
+							{
+								Name:      interfaceName,
+								Network:   &common.PartialObjectRef{Name: networkName, TypeMeta: vpcNetworkTypeMeta},
+								IPAMModes: []corev1.IPFamily{corev1.IPv4Protocol},
+							},
+						}
+					})
+
+					It("updates InterfaceIPType but preserves the already-set StaticIPAllocationType", func() {
+						Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
+
+						subnetPort := &vpcv1alpha1.SubnetPort{
+							ObjectMeta: metav1.ObjectMeta{
+								Name:      network.VPCCRName(vm.Name, networkName, interfaceName),
+								Namespace: vm.Namespace,
+							},
+						}
+						Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(subnetPort), subnetPort)).To(Succeed())
+						Expect(subnetPort.Spec.InterfaceIPType).To(Equal(vpcv1alpha1.IPAddressTypeIPv4))
+						Expect(subnetPort.Spec.StaticIPAllocationType).To(Equal(vpcv1alpha1.StaticIPAllocationTypeIPv4IPv6))
+					})
+				})
+			})
+		})
+
+		Context("VPC PortSettingName", func() {
+			const portSettingName = "my-port-setting"
+
+			getSubnetPort := func() *vpcv1alpha1.SubnetPort {
+				subnetPort := &vpcv1alpha1.SubnetPort{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      network.VPCCRName(vm.Name, networkName, interfaceName),
+						Namespace: vm.Namespace,
+					},
+				}
+				ExpectWithOffset(1, ctx.Client.Get(ctx, client.ObjectKeyFromObject(subnetPort), subnetPort)).To(Succeed())
+				return subnetPort
+			}
+
+			reconcileNetworkInterfaces := func() {
+				_, err := network.CreateAndWaitForNetworkInterfaces(
+					vmCtx,
+					ctx.Client,
+					ctx.VCClient.Client,
+					ctx.Finder,
+					nil,
+					networkSpec)
+				ExpectWithOffset(1, err).To(MatchError(network.ErrNetworkInterfaceNotReady))
+			}
+
+			BeforeEach(func() {
+				networkSpec.Interfaces = []vmopv1.VirtualMachineNetworkInterfaceSpec{
+					{
+						Name:    interfaceName,
+						Network: &common.PartialObjectRef{Name: networkName, TypeMeta: vpcSubnetNetworkTypeMeta},
+					},
+				}
+			})
+
+			When("interfaceSpec has a PortSettingName", func() {
+				BeforeEach(func() {
+					networkSpec.Interfaces[0].PortSettingName = portSettingName
+				})
+
+				It("sets PortSettingName on the SubnetPort", func() {
+					Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
+
+					subnetPort := getSubnetPort()
+					Expect(subnetPort.Spec.Subnet).To(Equal(networkName))
+					Expect(subnetPort.Spec.PortSettingName).To(Equal(portSettingName))
+				})
+			})
+
+			When("interfaceSpec has no PortSettingName", func() {
+				It("leaves PortSettingName unset on the SubnetPort", func() {
+					Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
+					Expect(getSubnetPort().Spec.PortSettingName).To(BeEmpty())
+				})
+			})
+
+			When("the SubnetPort already has a different PortSettingName", func() {
+				BeforeEach(func() {
+					initObjects = append(initObjects, &vpcv1alpha1.SubnetPort{
+						ObjectMeta: metav1.ObjectMeta{
+							Name:      network.VPCCRName(vm.Name, networkName, interfaceName),
+							Namespace: vm.Namespace,
+						},
+						Spec: vpcv1alpha1.SubnetPortSpec{
+							Subnet:          networkName,
+							PortSettingName: "old-port-setting",
+						},
+					})
+				})
+
+				When("interfaceSpec has a PortSettingName", func() {
+					BeforeEach(func() {
+						networkSpec.Interfaces[0].PortSettingName = portSettingName
+					})
+
+					It("updates PortSettingName on the SubnetPort", func() {
+						Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
+						Expect(getSubnetPort().Spec.PortSettingName).To(Equal(portSettingName))
+					})
+				})
+
+				When("interfaceSpec has no PortSettingName", func() {
+					It("clears PortSettingName on the SubnetPort", func() {
+						Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
+						Expect(getSubnetPort().Spec.PortSettingName).To(BeEmpty())
+					})
+				})
+			})
+
+			When("interfaceSpec is changed after the SubnetPort is created", func() {
+				It("follows the interface through set, change and removal", func() {
+					Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
+					Expect(getSubnetPort().Spec.PortSettingName).To(BeEmpty())
+
+					networkSpec.Interfaces[0].PortSettingName = portSettingName
+					reconcileNetworkInterfaces()
+					Expect(getSubnetPort().Spec.PortSettingName).To(Equal(portSettingName))
+
+					networkSpec.Interfaces[0].PortSettingName = "other-port-setting"
+					reconcileNetworkInterfaces()
+					Expect(getSubnetPort().Spec.PortSettingName).To(Equal("other-port-setting"))
+
+					networkSpec.Interfaces[0].PortSettingName = ""
+					reconcileNetworkInterfaces()
+					Expect(getSubnetPort().Spec.PortSettingName).To(BeEmpty())
+				})
+			})
+		})
+	})
+
+	Context("External VDS NetworkInterface", func() {
+		const (
+			interfaceName  = "eth0"
+			interfaceID    = "my-interface-id"
+			netInterfaceCR = "my-network-interface"
+		)
+
+		var netInterface *netopv1alpha1.NetworkInterface
+
+		BeforeEach(func() {
+			testConfig.WithNetworkEnv = builder.NetworkEnvVDS
+			pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
+				config.Features.BringYourOwnNetworkInterface = true
+			})
+
+			netInterface = &netopv1alpha1.NetworkInterface{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      netInterfaceCR,
+					Namespace: vm.Namespace,
+					Labels: map[string]string{
+						"my-label": "my-value",
+					},
+				},
+				Spec: netopv1alpha1.NetworkInterfaceSpec{
+					NetworkName: "my-vds-network",
+				},
+			}
+
+			networkSpec.Interfaces = []vmopv1.VirtualMachineNetworkInterfaceSpec{
+				{
+					Name: interfaceName,
+					ExternalRef: &common.LocalObjectRef{
+						APIVersion: netopv1alpha1.SchemeGroupVersion.String(),
+						Kind:       "NetworkInterface",
+						Name:       netInterfaceCR,
+					},
+				},
+			}
+		})
+
+		When("NetworkInterface does not exist", func() {
+			It("returns not found error", func() {
+				Expect(err).To(HaveOccurred())
+				Expect(apierrors.IsNotFound(err)).To(BeTrue())
+				Expect(devices).To(BeEmpty())
+
+				var list netopv1alpha1.NetworkInterfaceList
+				Expect(ctx.Client.List(ctx, &list)).To(Succeed())
+				Expect(list.Items).To(BeEmpty())
+			})
+		})
+
+		When("NetworkInterface is associated with another VM", func() {
+			BeforeEach(func() {
+				netInterface.Labels[pkgconst.NetworkInterfaceVMNameLabel] = "other-vm"
+				initObjects = append(initObjects, netInterface)
+			})
+
+			It("returns error", func() {
+				Expect(err).To(MatchError(ContainSubstring(
+					"external network interface my-network-interface is associated with VM other-vm")))
+				Expect(devices).To(BeEmpty())
+			})
+		})
+
+		When("NetworkInterface is owned by another VM", func() {
+			BeforeEach(func() {
+				netInterface.OwnerReferences = []metav1.OwnerReference{{
+					APIVersion: vmopv1.GroupVersion.String(),
+					Kind:       "VirtualMachine",
+					Name:       "other-vm",
+					UID:        "other-vm-uid",
+				}}
+				initObjects = append(initObjects, netInterface)
+			})
+
+			It("returns error", func() {
+				Expect(err).To(MatchError(ContainSubstring(
+					"external network interface my-network-interface is owned by VM other-vm")))
+				Expect(devices).To(BeEmpty())
+			})
+		})
+
+		When("NetworkInterface is owned by this VM", func() {
+			BeforeEach(func() {
+				netInterface.OwnerReferences = []metav1.OwnerReference{{
+					APIVersion: vmopv1.GroupVersion.String(),
+					Kind:       "VirtualMachine",
+					Name:       vm.Name,
+					UID:        vm.UID,
+				}}
+				initObjects = append(initObjects, netInterface)
+			})
+
+			It("keeps the owner reference", func() {
+				Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
+
+				obj := &netopv1alpha1.NetworkInterface{}
+				Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(netInterface), obj)).To(Succeed())
+				Expect(obj.OwnerReferences).To(HaveLen(1))
+				Expect(obj.OwnerReferences[0].UID).To(Equal(vm.UID))
+				Expect(network.IsExternalNetworkInterface(obj)).To(BeTrue())
+			})
+		})
+
+		When("NetworkInterface exists", func() {
+			BeforeEach(func() {
+				initObjects = append(initObjects, netInterface)
+			})
+
+			It("returns success", func() {
+				Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
+				Expect(devices).To(BeEmpty())
+
+				By("sets the VM association on the NetworkInterface", func() {
+					Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(netInterface), netInterface)).To(Succeed())
+					Expect(netInterface.OwnerReferences).To(BeEmpty())
+					Expect(netInterface.Labels).To(HaveKeyWithValue("my-label", "my-value"))
+					Expect(netInterface.Labels).To(HaveKeyWithValue(pkgconst.NetworkInterfaceVMNameLabel, vm.Name))
+					Expect(netInterface.Labels).To(HaveKeyWithValue(network.VMInterfaceNameLabel, interfaceName))
+					Expect(netInterface.Annotations).To(HaveKey(pkgconst.ExternalNetworkInterfaceAnnotation))
+					Expect(netInterface.Annotations).ToNot(HaveKey(pkgconst.VPCAttachmentRef))
+					Expect(netInterface.Spec.NetworkName).To(Equal("my-vds-network"))
+				})
+
+				By("simulate successful NetOP reconcile", func() {
+					netInterface.Status.ExternalID = interfaceID
+					netInterface.Status.NetworkID = ctx.GetNetwork(0).Backing.Reference().Value
+					netInterface.Status.Conditions = []netopv1alpha1.NetworkInterfaceCondition{
+						{
+							Type:   netopv1alpha1.NetworkInterfaceReady,
+							Status: corev1.ConditionTrue,
+						},
+					}
+					Expect(ctx.Client.Status().Update(ctx, netInterface)).To(Succeed())
+				})
+
+				devices, err = network.CreateAndWaitForNetworkInterfaces(
+					vmCtx,
+					ctx.Client,
+					ctx.VCClient.Client,
+					ctx.Finder,
+					nil,
+					networkSpec)
+				Expect(err).ToNot(HaveOccurred())
+
+				Expect(devices).To(HaveLen(1))
+				dev := devices[0]
+				Expect(dev.ProviderType).To(Equal(pkgcfg.NetworkProviderTypeVDS))
+				Expect(dev.ExternalID).To(Equal(interfaceID))
+				Expect(dev.NetworkID).To(Equal(ctx.GetNetwork(0).Backing.Reference().Value))
+				Expect(dev.InterfaceName).To(Equal(interfaceName))
+
+				var list netopv1alpha1.NetworkInterfaceList
+				Expect(ctx.Client.List(ctx, &list)).To(Succeed())
+				Expect(list.Items).To(HaveLen(1))
+			})
+
+			When("BringYourOwnNetworkInterface is disabled", func() {
+				BeforeEach(func() {
+					pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
+						config.Features.BringYourOwnNetworkInterface = false
+					})
+				})
+
+				It("returns error", func() {
+					Expect(err).To(MatchError(ContainSubstring("external network interfaces are not enabled")))
+					Expect(devices).To(BeEmpty())
+
+					Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(netInterface), netInterface)).To(Succeed())
+					Expect(netInterface.Labels).ToNot(HaveKey(pkgconst.NetworkInterfaceVMNameLabel))
+				})
+			})
+		})
+	})
+
+	Context("External NSX-T VirtualNetworkInterface", func() {
+		const (
+			interfaceName = "eth0"
+			interfaceID   = "my-interface-id"
+			vnetIfName    = "my-virtual-network-interface"
+		)
+
+		var vnetIf *ncpv1alpha1.VirtualNetworkInterface
+
+		BeforeEach(func() {
+			testConfig.WithNetworkEnv = builder.NetworkEnvNSXT
+			pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
+				config.Features.BringYourOwnNetworkInterface = true
+			})
+
+			vnetIf = &ncpv1alpha1.VirtualNetworkInterface{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      vnetIfName,
+					Namespace: vm.Namespace,
+					Labels: map[string]string{
+						"my-label": "my-value",
+					},
+				},
+				Spec: ncpv1alpha1.VirtualNetworkInterfaceSpec{
+					VirtualNetwork: "my-ncp-network",
+				},
+			}
+
+			networkSpec.Interfaces = []vmopv1.VirtualMachineNetworkInterfaceSpec{
+				{
+					Name: interfaceName,
+					ExternalRef: &common.LocalObjectRef{
+						APIVersion: ncpv1alpha1.SchemeGroupVersion.String(),
+						Kind:       "VirtualNetworkInterface",
+						Name:       vnetIfName,
+					},
+				},
+			}
+		})
+
+		When("VirtualNetworkInterface does not exist", func() {
+			It("returns not found error", func() {
+				Expect(err).To(HaveOccurred())
+				Expect(apierrors.IsNotFound(err)).To(BeTrue())
+				Expect(devices).To(BeEmpty())
+
+				var list ncpv1alpha1.VirtualNetworkInterfaceList
+				Expect(ctx.Client.List(ctx, &list)).To(Succeed())
+				Expect(list.Items).To(BeEmpty())
+			})
+		})
+
+		When("VirtualNetworkInterface is associated with another VM", func() {
+			BeforeEach(func() {
+				vnetIf.Labels[pkgconst.NetworkInterfaceVMNameLabel] = "other-vm"
+				initObjects = append(initObjects, vnetIf)
+			})
+
+			It("returns error", func() {
+				Expect(err).To(MatchError(ContainSubstring(
+					"external network interface my-virtual-network-interface is associated with VM other-vm")))
+				Expect(devices).To(BeEmpty())
+			})
+		})
+
+		When("VirtualNetworkInterface exists", func() {
+			BeforeEach(func() {
+				initObjects = append(initObjects, vnetIf)
+			})
+
+			It("returns success", func() {
+				Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
+				Expect(devices).To(BeEmpty())
+
+				By("sets the VM association on the VirtualNetworkInterface", func() {
+					Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(vnetIf), vnetIf)).To(Succeed())
+					Expect(vnetIf.OwnerReferences).To(BeEmpty())
+					Expect(vnetIf.Labels).To(HaveKeyWithValue("my-label", "my-value"))
+					Expect(vnetIf.Labels).To(HaveKeyWithValue(pkgconst.NetworkInterfaceVMNameLabel, vm.Name))
+					Expect(vnetIf.Labels).To(HaveKeyWithValue(network.VMInterfaceNameLabel, interfaceName))
+					Expect(vnetIf.Annotations).To(HaveKey(pkgconst.ExternalNetworkInterfaceAnnotation))
+					Expect(vnetIf.Annotations).ToNot(HaveKey(pkgconst.VPCAttachmentRef))
+					Expect(vnetIf.Spec.VirtualNetwork).To(Equal("my-ncp-network"))
+				})
+
+				By("simulate successful NCP reconcile", func() {
+					vnetIf.Status.InterfaceID = interfaceID
+					vnetIf.Status.MacAddress = macAddress
+					vnetIf.Status.ProviderStatus = &ncpv1alpha1.VirtualNetworkInterfaceProviderStatus{
+						NsxLogicalSwitchID: ctx.GetNetwork(0).LogicalSwitchUUID,
+					}
+					vnetIf.Status.Conditions = []ncpv1alpha1.VirtualNetworkCondition{
+						{
+							Type:   "Ready",
+							Status: "True",
+						},
+					}
+					Expect(ctx.Client.Status().Update(ctx, vnetIf)).To(Succeed())
+				})
+
+				devices, err = network.CreateAndWaitForNetworkInterfaces(
+					vmCtx,
+					ctx.Client,
+					ctx.VCClient.Client,
+					ctx.Finder,
+					nil,
+					networkSpec)
+				Expect(err).ToNot(HaveOccurred())
+
+				Expect(devices).To(HaveLen(1))
+				dev := devices[0]
+				Expect(dev.ProviderType).To(Equal(pkgcfg.NetworkProviderTypeNSXT))
+				Expect(dev.MacAddress).To(Equal(expectedMACAddress))
+				Expect(dev.ExternalID).To(Equal(interfaceID))
+				Expect(dev.NetworkID).To(Equal(ctx.GetNetwork(0).LogicalSwitchUUID))
+				Expect(dev.InterfaceName).To(Equal(interfaceName))
+
+				var list ncpv1alpha1.VirtualNetworkInterfaceList
+				Expect(ctx.Client.List(ctx, &list)).To(Succeed())
+				Expect(list.Items).To(HaveLen(1))
+			})
+
+			When("BringYourOwnNetworkInterface is disabled", func() {
+				BeforeEach(func() {
+					pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
+						config.Features.BringYourOwnNetworkInterface = false
+					})
+				})
+
+				It("returns error", func() {
+					Expect(err).To(MatchError(ContainSubstring("external network interfaces are not enabled")))
+					Expect(devices).To(BeEmpty())
+
+					Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(vnetIf), vnetIf)).To(Succeed())
+					Expect(vnetIf.Labels).ToNot(HaveKey(pkgconst.NetworkInterfaceVMNameLabel))
+				})
+			})
+		})
+	})
+
+	Context("External VPC SubnetPort", func() {
+		const (
+			interfaceName  = "eth0"
+			interfaceID    = "my-interface-id"
+			subnetPortName = "my-subnetport"
+		)
+
+		var (
+			subnetPort *vpcv1alpha1.SubnetPort
+		)
+
+		BeforeEach(func() {
+			testConfig.WithNetworkEnv = builder.NetworkEnvVPC
+			pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
+				config.Features.BringYourOwnNetworkInterface = true
+			})
+
+			subnetPort = &vpcv1alpha1.SubnetPort{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      subnetPortName,
+					Namespace: vm.Namespace,
+					Labels: map[string]string{
+						"my-label": "my-value",
+					},
+				},
+				Spec: vpcv1alpha1.SubnetPortSpec{
+					Subnet: "my-subnet",
+				},
+			}
+
+			networkSpec.Interfaces = []vmopv1.VirtualMachineNetworkInterfaceSpec{
+				{
+					Name: interfaceName,
+					ExternalRef: &common.LocalObjectRef{
+						APIVersion: vpcv1alpha1.SchemeGroupVersion.String(),
+						Kind:       "SubnetPort",
+						Name:       subnetPortName,
+					},
+				},
+			}
+		})
+
+		When("SubnetPort does not exist", func() {
+			It("returns not found error", func() {
+				Expect(err).To(HaveOccurred())
+				Expect(apierrors.IsNotFound(err)).To(BeTrue())
+				Expect(devices).To(BeEmpty())
+
+				var list vpcv1alpha1.SubnetPortList
+				Expect(ctx.Client.List(ctx, &list)).To(Succeed())
+				Expect(list.Items).To(BeEmpty())
+			})
+		})
+
+		When("SubnetPort is associated with another VM", func() {
+			BeforeEach(func() {
+				subnetPort.Labels[pkgconst.NetworkInterfaceVMNameLabel] = "other-vm"
+				initObjects = append(initObjects, subnetPort)
+			})
+
+			It("returns error", func() {
+				Expect(err).To(MatchError(ContainSubstring(
+					"external network interface my-subnetport is associated with VM other-vm")))
+				Expect(devices).To(BeEmpty())
+			})
+		})
+
+		When("SubnetPort exists", func() {
+			BeforeEach(func() {
+				initObjects = append(initObjects, subnetPort)
+			})
+
+			It("returns success", func() {
+				Expect(err).To(HaveOccurred())
+				Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
+				Expect(devices).To(BeEmpty())
+
+				By("sets the VM association on the SubnetPort", func() {
+					Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(subnetPort), subnetPort)).To(Succeed())
+					Expect(subnetPort.OwnerReferences).To(BeEmpty())
+					Expect(subnetPort.Labels).To(HaveKeyWithValue("my-label", "my-value"))
+					Expect(subnetPort.Labels).To(HaveKeyWithValue(pkgconst.NetworkInterfaceVMNameLabel, vm.Name))
+					Expect(subnetPort.Labels).To(HaveKeyWithValue(network.VMInterfaceNameLabel, interfaceName))
+					annotationVal := "virtualmachine/" + vm.Name + "/" + interfaceName
+					Expect(subnetPort.Annotations).To(HaveKeyWithValue(pkgconst.VPCAttachmentRef, annotationVal))
+					Expect(subnetPort.Annotations).To(HaveKey(pkgconst.ExternalNetworkInterfaceAnnotation))
+					Expect(subnetPort.Spec.Subnet).To(Equal("my-subnet"))
+				})
+
+				By("simulate successful NSX Operator reconcile", func() {
+					subnetPort.Status.Attachment.ID = interfaceID
+					subnetPort.Status.NetworkInterfaceConfig.MACAddress = macAddress
+					subnetPort.Status.NetworkInterfaceConfig.LogicalSwitchUUID = ctx.GetNetwork(0).LogicalSwitchUUID
+					subnetPort.Status.Conditions = []vpcv1alpha1.Condition{
+						{
+							Type:   vpcv1alpha1.Ready,
+							Status: corev1.ConditionTrue,
+						},
+					}
+					Expect(ctx.Client.Status().Update(ctx, subnetPort)).To(Succeed())
+				})
+
+				devices, err = network.CreateAndWaitForNetworkInterfaces(
+					vmCtx,
+					ctx.Client,
+					ctx.VCClient.Client,
+					ctx.Finder,
+					nil,
+					networkSpec)
+				Expect(err).ToNot(HaveOccurred())
+
+				Expect(devices).To(HaveLen(1))
+				dev := devices[0]
+				Expect(dev.ProviderType).To(Equal(pkgcfg.NetworkProviderTypeVPC))
+				Expect(dev.MacAddress).To(Equal(expectedMACAddress))
+				Expect(dev.ExternalID).To(Equal(interfaceID))
+				Expect(dev.NetworkID).To(Equal(ctx.GetNetwork(0).LogicalSwitchUUID))
+				Expect(dev.InterfaceName).To(Equal(interfaceName))
+
+				var list vpcv1alpha1.SubnetPortList
+				Expect(ctx.Client.List(ctx, &list)).To(Succeed())
+				Expect(list.Items).To(HaveLen(1))
+			})
+
+			When("BringYourOwnNetworkInterface is disabled", func() {
+				BeforeEach(func() {
+					pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
+						config.Features.BringYourOwnNetworkInterface = false
+					})
+				})
+
+				It("returns error", func() {
+					Expect(err).To(MatchError(ContainSubstring("external network interfaces are not enabled")))
+					Expect(devices).To(BeEmpty())
+
+					Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(subnetPort), subnetPort)).To(Succeed())
+					Expect(subnetPort.Labels).ToNot(HaveKey(pkgconst.NetworkInterfaceVMNameLabel))
+				})
+			})
 		})
 	})
 
@@ -1693,7 +2414,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 			It("returns results with correct ObjectProviderType for each interface", func() {
 				Expect(err).To(HaveOccurred())
 				Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
-				Expect(results.Results).To(BeEmpty())
+				Expect(devices).To(BeEmpty())
 
 				netopKey := client.ObjectKey{
 					Name:      network.NetOPCRName(vm.Name, netName0, ifaceName0, false),
@@ -1754,7 +2475,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 					Expect(ctx.Client.Status().Update(ctx, subnetPort)).To(Succeed())
 				})
 
-				results, err = network.CreateAndWaitForNetworkInterfaces(
+				devices, err = network.CreateAndWaitForNetworkInterfaces(
 					vmCtx,
 					ctx.Client,
 					ctx.VCClient.Client,
@@ -1762,35 +2483,35 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 					nil,
 					networkSpec)
 				Expect(err).ToNot(HaveOccurred())
-				Expect(results.Results).To(HaveLen(2))
+				Expect(devices).To(HaveLen(2))
 
-				result0 := results.Results[0]
-				Expect(result0.ObjectProviderType).To(Equal(pkgcfg.NetworkProviderTypeVDS))
-				Expect(result0.Name).To(Equal(ifaceName0))
-				Expect(result0.NetworkID).To(Equal(ctx.GetNetwork(0).Backing.Reference().Value))
-				Expect(result0.MacAddress).To(Equal(macAddr0))
-				Expect(result0.ExternalID).To(Equal(ifaceID0))
-				Expect(result0.Backing).ToNot(BeNil())
+				dev0 := devices[0]
+				Expect(dev0.ProviderType).To(Equal(pkgcfg.NetworkProviderTypeVDS))
+				Expect(dev0.InterfaceName).To(Equal(ifaceName0))
+				Expect(dev0.NetworkID).To(Equal(ctx.GetNetwork(0).Backing.Reference().Value))
+				Expect(dev0.MacAddress).To(Equal(macAddr0))
+				Expect(dev0.ExternalID).To(Equal(ifaceID0))
+				Expect(dev0.Backing).ToNot(BeNil())
 
-				backing0, err := result0.Backing.EthernetCardBackingInfo(ctx)
+				backing0, err := dev0.Backing.EthernetCardBackingInfo(ctx)
 				Expect(err).ToNot(HaveOccurred())
 				dvpBacking0, ok := backing0.(*vimtypes.VirtualEthernetCardDistributedVirtualPortBackingInfo)
 				Expect(ok).To(BeTrue())
 				Expect(dvpBacking0.Port.PortgroupKey).To(Equal(ctx.GetNetwork(0).Backing.Reference().Value))
 
-				result1 := results.Results[1]
-				Expect(result1.ObjectProviderType).To(Equal(pkgcfg.NetworkProviderTypeVPC))
-				Expect(result1.Name).To(Equal(ifaceName1))
-				Expect(result1.NetworkID).To(Equal(ctx.GetNetwork(1).LogicalSwitchUUID))
-				Expect(result1.MacAddress).To(Equal(macAddr1))
-				Expect(result1.ExternalID).To(Equal(ifaceID1))
-				Expect(result1.Backing).ToNot(BeNil())
+				dev1 := devices[1]
+				Expect(dev1.ProviderType).To(Equal(pkgcfg.NetworkProviderTypeVPC))
+				Expect(dev1.InterfaceName).To(Equal(ifaceName1))
+				Expect(dev1.NetworkID).To(Equal(ctx.GetNetwork(1).LogicalSwitchUUID))
+				Expect(dev1.MacAddress).To(Equal(macAddr1))
+				Expect(dev1.ExternalID).To(Equal(ifaceID1))
+				Expect(dev1.Backing).ToNot(BeNil())
 
-				backing1, err := result1.Backing.EthernetCardBackingInfo(ctx)
+				backing1, err := dev1.Backing.EthernetCardBackingInfo(ctx)
 				Expect(err).ToNot(HaveOccurred())
 				opaqueBacking, ok := backing1.(*vimtypes.VirtualEthernetCardOpaqueNetworkBackingInfo)
 				Expect(ok).To(BeTrue(), "VPC device should have opaque network backing")
-				Expect(opaqueBacking.OpaqueNetworkId).To(Equal(result1.NetworkID))
+				Expect(opaqueBacking.OpaqueNetworkId).To(Equal(dev1.NetworkID))
 			})
 		})
 	})
@@ -1866,7 +2587,7 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 		interfaceName1 = "eth1"
 		networkName0   = "my-network"
 		networkName1   = "my-network-1"
-		macAddress0    = "01:02:03:04:05:06"
+		macAddress0    = "01:02:03:04:aa:BB"
 		macAddress1    = "00:AA:BB:CC:DD:FF"
 		externalID0    = "my-external-id"
 		externalID1    = "my-external-id-1"
@@ -1882,6 +2603,9 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 		interfaceKey1 client.ObjectKey
 		devices       []network.Device
 		err           error
+
+		expectedMACAddress0 = strings.ToLower(macAddress0)
+		expectedMACAddress1 = strings.ToLower(macAddress1)
 	)
 
 	BeforeEach(func() {
@@ -1995,7 +2719,36 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 			It("returns device with MAC address", func() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(devices).To(HaveLen(1))
-				Expect(devices[0].MacAddress).To(Equal(macAddress0))
+				Expect(devices[0].MacAddress).To(Equal(expectedMACAddress0))
+			})
+		})
+		Context("Named Network with unit number", func() {
+			BeforeEach(func() {
+				vm.Spec.Network.Interfaces[0].UnitNumber = ptr.To(int32(9))
+			})
+
+			It("returns device without unit number when the feature is disabled", func() {
+				// The JustBeforeEach call runs with the default config: the
+				// VMNetworkUnitNumbers feature is off.
+				Expect(err).ToNot(HaveOccurred())
+				Expect(devices).To(HaveLen(1))
+				Expect(devices[0].UnitNumber).To(BeNil())
+			})
+
+			It("returns device with the spec unit number when the feature is enabled", func() {
+				pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+					config.Features.VMNetworkUnitNumbers = true
+				})
+
+				devices, err = network.CreateNetworkDevices(
+					ctx,
+					vm,
+					ctx.Client,
+					ctx.VCClient.Client,
+					ctx.Finder)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(devices).To(HaveLen(1))
+				Expect(devices[0].UnitNumber).To(Equal(ptr.To(int32(9))))
 			})
 		})
 	})
@@ -2040,18 +2793,21 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 			It("returns not-ready error and creates the interface", func() {
 				Expect(err).To(HaveOccurred())
 				Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
+				Expect(err).To(MatchError(
+					"interface \"eth0\": network interface is not ready\n" +
+						"interface \"eth1\": network interface is not ready"))
 				Expect(devices).To(BeEmpty())
 
 				netIf := &netopv1alpha1.NetworkInterface{}
 				Expect(ctx.Client.Get(ctx, interfaceKey0, netIf)).To(Succeed())
 				Expect(metav1.IsControlledBy(netIf, vm)).To(BeTrue())
-				Expect(netIf.Labels).To(HaveKeyWithValue(network.VMNameLabel, vm.Name))
+				Expect(netIf.Labels).To(HaveKeyWithValue(pkgconst.NetworkInterfaceVMNameLabel, vm.Name))
 				Expect(netIf.Labels).To(HaveKeyWithValue(network.VMInterfaceNameLabel, interfaceName0))
 				Expect(netIf.Spec.NetworkName).To(Equal(networkName0))
 
 				Expect(ctx.Client.Get(ctx, interfaceKey1, netIf)).To(Succeed())
 				Expect(metav1.IsControlledBy(netIf, vm)).To(BeTrue())
-				Expect(netIf.Labels).To(HaveKeyWithValue(network.VMNameLabel, vm.Name))
+				Expect(netIf.Labels).To(HaveKeyWithValue(pkgconst.NetworkInterfaceVMNameLabel, vm.Name))
 				Expect(netIf.Labels).To(HaveKeyWithValue(network.VMInterfaceNameLabel, interfaceName1))
 				Expect(netIf.Spec.NetworkName).To(Equal(networkName1))
 			})
@@ -2129,7 +2885,7 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 				Expect(dev0.ProviderType).To(Equal(pkgcfg.NetworkProviderTypeVDS))
 				Expect(dev0.NetworkID).To(Equal(ctx.GetNetwork(0).Backing.Reference().Value))
 				Expect(dev0.Backing).ToNot(BeNil())
-				Expect(dev0.MacAddress).To(Equal(macAddress0))
+				Expect(dev0.MacAddress).To(Equal(expectedMACAddress0))
 				Expect(dev0.ExternalID).To(Equal(externalID0))
 
 				backing0, err := dev0.Backing.EthernetCardBackingInfo(ctx)
@@ -2142,7 +2898,7 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 				Expect(dev1.ProviderType).To(Equal(pkgcfg.NetworkProviderTypeVDS))
 				Expect(dev1.NetworkID).To(Equal(ctx.GetNetwork(1).Backing.Reference().Value))
 				Expect(dev1.Backing).ToNot(BeNil())
-				Expect(dev1.MacAddress).To(Equal(macAddress1))
+				Expect(dev1.MacAddress).To(Equal(expectedMACAddress1))
 				Expect(dev1.ExternalID).To(Equal(externalID1))
 
 				backing1, err := dev1.Backing.EthernetCardBackingInfo(ctx)
@@ -2196,7 +2952,7 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 			It("returns failure error", func() {
 				Expect(err).To(HaveOccurred())
 				Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
-				Expect(err).To(MatchError("error getting device for interface eth0: network interface is not ready: failure - SomeReason: something went wrong"))
+				Expect(err).To(MatchError("interface \"eth0\": network interface is not ready: failure - SomeReason: something went wrong"))
 			})
 		})
 	})
@@ -2241,18 +2997,21 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 			It("returns not-ready error and creates the interface", func() {
 				Expect(err).To(HaveOccurred())
 				Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
+				Expect(err).To(MatchError(
+					"interface \"eth0\": network interface is not ready\n" +
+						"interface \"eth1\": network interface is not ready"))
 				Expect(devices).To(BeEmpty())
 
 				vnetIf := &ncpv1alpha1.VirtualNetworkInterface{}
 				Expect(ctx.Client.Get(ctx, interfaceKey0, vnetIf)).To(Succeed())
 				Expect(metav1.IsControlledBy(vnetIf, vm)).To(BeTrue())
-				Expect(vnetIf.Labels).To(HaveKeyWithValue(network.VMNameLabel, vm.Name))
+				Expect(vnetIf.Labels).To(HaveKeyWithValue(pkgconst.NetworkInterfaceVMNameLabel, vm.Name))
 				Expect(vnetIf.Labels).To(HaveKeyWithValue(network.VMInterfaceNameLabel, interfaceName0))
 				Expect(vnetIf.Spec.VirtualNetwork).To(Equal(networkName0))
 
 				Expect(ctx.Client.Get(ctx, interfaceKey1, vnetIf)).To(Succeed())
 				Expect(metav1.IsControlledBy(vnetIf, vm)).To(BeTrue())
-				Expect(vnetIf.Labels).To(HaveKeyWithValue(network.VMNameLabel, vm.Name))
+				Expect(vnetIf.Labels).To(HaveKeyWithValue(pkgconst.NetworkInterfaceVMNameLabel, vm.Name))
 				Expect(vnetIf.Labels).To(HaveKeyWithValue(network.VMInterfaceNameLabel, interfaceName1))
 				Expect(vnetIf.Spec.VirtualNetwork).To(Equal(networkName1))
 			})
@@ -2312,7 +3071,7 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 				Expect(dev0.NetworkID).To(Equal(ctx.GetNetwork(0).LogicalSwitchUUID))
 				Expect(dev0.Backing).ToNot(BeNil())
 				Expect(dev0.ExternalID).To(Equal(externalID0))
-				Expect(dev0.MacAddress).To(Equal(macAddress0))
+				Expect(dev0.MacAddress).To(Equal(expectedMACAddress0))
 
 				backing0, err := dev0.Backing.EthernetCardBackingInfo(ctx)
 				Expect(err).ToNot(HaveOccurred())
@@ -2324,8 +3083,8 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 				Expect(dev1.ProviderType).To(Equal(pkgcfg.NetworkProviderTypeNSXT))
 				Expect(dev1.NetworkID).To(Equal(ctx.GetNetwork(1).LogicalSwitchUUID))
 				Expect(dev1.Backing).ToNot(BeNil())
+				Expect(dev1.MacAddress).To(Equal(expectedMACAddress1))
 				Expect(dev1.ExternalID).To(Equal(externalID1))
-				Expect(dev1.MacAddress).To(Equal(macAddress1))
 
 				backing1, err := dev1.Backing.EthernetCardBackingInfo(ctx)
 				Expect(err).ToNot(HaveOccurred())
@@ -2384,7 +3143,7 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 
 			It("returns error about missing provider status", func() {
 				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("ready network interface does not have provider status"))
+				Expect(err.Error()).To(ContainSubstring("interface \"eth0\": waiting for network interface status"))
 			})
 		})
 	})
@@ -2429,18 +3188,21 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 			It("returns not-ready error and creates the interface", func() {
 				Expect(err).To(HaveOccurred())
 				Expect(err).To(MatchError(network.ErrNetworkInterfaceNotReady))
+				Expect(err).To(MatchError(
+					"interface \"eth0\": network interface is not ready\n" +
+						"interface \"eth1\": network interface is not ready"))
 				Expect(devices).To(BeEmpty())
 
 				subnetPort := &vpcv1alpha1.SubnetPort{}
 				Expect(ctx.Client.Get(ctx, interfaceKey0, subnetPort)).To(Succeed())
 				Expect(metav1.IsControlledBy(subnetPort, vm)).To(BeTrue())
-				Expect(subnetPort.Labels).To(HaveKeyWithValue(network.VMNameLabel, vm.Name))
+				Expect(subnetPort.Labels).To(HaveKeyWithValue(pkgconst.NetworkInterfaceVMNameLabel, vm.Name))
 				Expect(subnetPort.Labels).To(HaveKeyWithValue(network.VMInterfaceNameLabel, interfaceName0))
 				Expect(subnetPort.Spec.SubnetSet).To(Equal(networkName0))
 
 				Expect(ctx.Client.Get(ctx, interfaceKey1, subnetPort)).To(Succeed())
 				Expect(metav1.IsControlledBy(subnetPort, vm)).To(BeTrue())
-				Expect(subnetPort.Labels).To(HaveKeyWithValue(network.VMNameLabel, vm.Name))
+				Expect(subnetPort.Labels).To(HaveKeyWithValue(pkgconst.NetworkInterfaceVMNameLabel, vm.Name))
 				Expect(subnetPort.Labels).To(HaveKeyWithValue(network.VMInterfaceNameLabel, interfaceName1))
 				Expect(subnetPort.Spec.SubnetSet).To(Equal(networkName1))
 			})
@@ -2571,7 +3333,7 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 				Expect(dev0.ProviderType).To(Equal(pkgcfg.NetworkProviderTypeVPC))
 				Expect(dev0.NetworkID).To(Equal(ctx.GetNetwork(0).LogicalSwitchUUID))
 				Expect(dev0.Backing).ToNot(BeNil())
-				Expect(dev0.MacAddress).To(Equal(macAddress0))
+				Expect(dev0.MacAddress).To(Equal(expectedMACAddress0))
 				Expect(dev0.ExternalID).To(Equal(externalID0))
 
 				backing0, err := dev0.Backing.EthernetCardBackingInfo(ctx)
@@ -2584,7 +3346,7 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 				Expect(dev1.ProviderType).To(Equal(pkgcfg.NetworkProviderTypeVPC))
 				Expect(dev1.NetworkID).To(Equal(ctx.GetNetwork(1).LogicalSwitchUUID))
 				Expect(dev1.Backing).ToNot(BeNil())
-				Expect(dev1.MacAddress).To(Equal(macAddress1))
+				Expect(dev1.MacAddress).To(Equal(expectedMACAddress1))
 				Expect(dev1.ExternalID).To(Equal(externalID1))
 
 				backing1, err := dev1.Backing.EthernetCardBackingInfo(ctx)
@@ -2643,13 +3405,13 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 				netIf := &netopv1alpha1.NetworkInterface{}
 				Expect(ctx.Client.Get(ctx, interfaceKey0, netIf)).To(Succeed())
 				Expect(metav1.IsControlledBy(netIf, vm)).To(BeTrue())
-				Expect(netIf.Labels).To(HaveKeyWithValue(network.VMNameLabel, vm.Name))
+				Expect(netIf.Labels).To(HaveKeyWithValue(pkgconst.NetworkInterfaceVMNameLabel, vm.Name))
 				Expect(netIf.Spec.NetworkName).To(Equal(networkName0))
 
 				subnetPort := &vpcv1alpha1.SubnetPort{}
 				Expect(ctx.Client.Get(ctx, interfaceKey1, subnetPort)).To(Succeed())
 				Expect(metav1.IsControlledBy(subnetPort, vm)).To(BeTrue())
-				Expect(subnetPort.Labels).To(HaveKeyWithValue(network.VMNameLabel, vm.Name))
+				Expect(subnetPort.Labels).To(HaveKeyWithValue(pkgconst.NetworkInterfaceVMNameLabel, vm.Name))
 				Expect(subnetPort.Spec.SubnetSet).To(Equal(networkName1))
 			})
 		})
@@ -2709,7 +3471,7 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 				Expect(dev0.ProviderType).To(Equal(pkgcfg.NetworkProviderTypeVDS))
 				Expect(dev0.NetworkID).To(Equal(ctx.GetNetwork(0).Backing.Reference().Value))
 				Expect(dev0.Backing).ToNot(BeNil())
-				Expect(dev0.MacAddress).To(Equal(macAddress0))
+				Expect(dev0.MacAddress).To(Equal(expectedMACAddress0))
 				Expect(dev0.ExternalID).To(Equal(externalID0))
 
 				backing0, err := dev0.Backing.EthernetCardBackingInfo(ctx)
@@ -2722,7 +3484,7 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 				Expect(dev1.ProviderType).To(Equal(pkgcfg.NetworkProviderTypeVPC))
 				Expect(dev1.NetworkID).To(Equal(ctx.GetNetwork(1).LogicalSwitchUUID))
 				Expect(dev1.Backing).ToNot(BeNil())
-				Expect(dev1.MacAddress).To(Equal(macAddress1))
+				Expect(dev1.MacAddress).To(Equal(expectedMACAddress1))
 				Expect(dev1.ExternalID).To(Equal(externalID1))
 
 				backing1, err := dev1.Backing.EthernetCardBackingInfo(ctx)
@@ -2798,5 +3560,199 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 				Expect(devices).To(BeEmpty())
 			})
 		})
+	})
+})
+
+var _ = Describe("ReleaseExternalNetworkInterface", func() {
+	var (
+		ctx        context.Context
+		vm         *vmopv1.VirtualMachine
+		subnetPort *vpcv1alpha1.SubnetPort
+		k8sClient  client.Client
+	)
+
+	BeforeEach(func() {
+		ctx = pkgcfg.NewContextWithDefaultConfig()
+
+		vm = &vmopv1.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "my-vm",
+				Namespace: "my-ns",
+				UID:       "my-vm-uid",
+			},
+		}
+
+		subnetPort = &vpcv1alpha1.SubnetPort{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "my-subnetport",
+				Namespace: vm.Namespace,
+				Labels: map[string]string{
+					"my-label":                           "my-value",
+					pkgconst.NetworkInterfaceVMNameLabel: vm.Name,
+					network.VMInterfaceNameLabel:         "eth0",
+				},
+				Annotations: map[string]string{
+					pkgconst.VPCAttachmentRef:                   "virtualmachine/my-vm/eth0",
+					pkgconst.ExternalNetworkInterfaceAnnotation: "true",
+				},
+			},
+		}
+	})
+
+	JustBeforeEach(func() {
+		k8sClient = builder.NewFakeClient(subnetPort)
+	})
+
+	It("removes the association metadata", func() {
+		Expect(network.ReleaseExternalNetworkInterface(ctx, k8sClient, subnetPort)).To(Succeed())
+
+		obj := &vpcv1alpha1.SubnetPort{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(subnetPort), obj)).To(Succeed())
+		Expect(obj.Labels).To(HaveKeyWithValue("my-label", "my-value"))
+		Expect(obj.Labels).ToNot(HaveKey(pkgconst.NetworkInterfaceVMNameLabel))
+		Expect(obj.Labels).ToNot(HaveKey(network.VMInterfaceNameLabel))
+		Expect(obj.Annotations).ToNot(HaveKey(pkgconst.VPCAttachmentRef))
+		Expect(obj.Annotations).ToNot(HaveKey(pkgconst.ExternalNetworkInterfaceAnnotation))
+	})
+
+	When("there is nothing to release", func() {
+		BeforeEach(func() {
+			subnetPort.Labels = map[string]string{"my-label": "my-value"}
+			subnetPort.Annotations = nil
+		})
+
+		It("does not patch the SubnetPort", func() {
+			var patched bool
+			k8sClient = builder.NewFakeClientWithInterceptors(
+				interceptor.Funcs{
+					Patch: func(context.Context, client.WithWatch, client.Object, client.Patch, ...client.PatchOption) error {
+						patched = true
+						return nil
+					},
+				}, subnetPort)
+
+			Expect(network.ReleaseExternalNetworkInterface(ctx, k8sClient, subnetPort)).To(Succeed())
+			Expect(patched).To(BeFalse())
+		})
+	})
+
+	Describe("IsExternalNetworkInterface", func() {
+		It("is false without the external annotation, even when the VM is an owner", func() {
+			delete(subnetPort.Annotations, pkgconst.ExternalNetworkInterfaceAnnotation)
+			Expect(network.IsExternalNetworkInterface(subnetPort)).To(BeFalse())
+
+			Expect(controllerutil.SetOwnerReference(vm, subnetPort, k8sClient.Scheme())).To(Succeed())
+			Expect(network.IsExternalNetworkInterface(subnetPort)).To(BeFalse())
+		})
+
+		It("is true with the external annotation, even when the VM is an owner", func() {
+			subnetPort.Annotations[pkgconst.ExternalNetworkInterfaceAnnotation] = "true"
+			Expect(network.IsExternalNetworkInterface(subnetPort)).To(BeTrue())
+
+			Expect(controllerutil.SetOwnerReference(vm, subnetPort, k8sClient.Scheme())).To(Succeed())
+			Expect(network.IsExternalNetworkInterface(subnetPort)).To(BeTrue())
+		})
+	})
+})
+
+var _ = Describe("ReleaseAllExternalNetworkInterfaces", func() {
+
+	DescribeTable("releases the external network interfaces of the cluster providers",
+		func(providerType pkgcfg.NetworkProviderType, newObj func(metav1.ObjectMeta) client.Object) {
+			ctx := pkgcfg.NewContextWithDefaultConfig()
+			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+				config.ClusterNetworkProviderTypes = pkgcfg.SliceToString([]string{string(providerType)})
+				config.Features.BringYourOwnNetworkInterface = true
+				// The cluster's provider types are used instead of the
+				// namespace's NetworkSettings, so this works while the
+				// namespace is being deleted.
+				config.Features.PerNamespaceNetworkProvider = true
+			})
+
+			vm := &vmopv1.VirtualMachine{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "my-vm",
+					Namespace: "my-ns",
+				},
+			}
+
+			objMeta := func(name string, external bool) metav1.ObjectMeta {
+				m := metav1.ObjectMeta{
+					Name:      name,
+					Namespace: vm.Namespace,
+					Labels: map[string]string{
+						pkgconst.NetworkInterfaceVMNameLabel: vm.Name,
+						network.VMInterfaceNameLabel:         "eth0",
+					},
+					Annotations: map[string]string{},
+				}
+				if external {
+					m.Annotations[pkgconst.ExternalNetworkInterfaceAnnotation] = "true"
+					m.Annotations[pkgconst.VPCAttachmentRef] = "virtualmachine/my-vm/eth0"
+				}
+				return m
+			}
+
+			external := newObj(objMeta("my-external", true))
+			// An interface created by VM Operator is not released.
+			managed := newObj(objMeta("my-managed", false))
+
+			// Interfaces of providers that are not enabled are not considered.
+			var other client.Object
+			if providerType == pkgcfg.NetworkProviderTypeVPC {
+				other = &netopv1alpha1.NetworkInterface{ObjectMeta: objMeta("my-other", true)}
+			} else {
+				other = &vpcv1alpha1.SubnetPort{ObjectMeta: objMeta("my-other", true)}
+			}
+
+			k8sClient := builder.NewFakeClient(external, managed, other)
+			Expect(network.ReleaseAllExternalNetworkInterfaces(ctx, vm, k8sClient)).To(Succeed())
+
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(external), external)).To(Succeed())
+			Expect(external.GetLabels()).ToNot(HaveKey(pkgconst.NetworkInterfaceVMNameLabel))
+			Expect(external.GetLabels()).ToNot(HaveKey(network.VMInterfaceNameLabel))
+			Expect(external.GetAnnotations()).ToNot(HaveKey(pkgconst.VPCAttachmentRef))
+			Expect(external.GetAnnotations()).ToNot(HaveKey(pkgconst.ExternalNetworkInterfaceAnnotation))
+
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(managed), managed)).To(Succeed())
+			Expect(managed.GetLabels()).To(HaveKey(pkgconst.NetworkInterfaceVMNameLabel))
+
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(other), other)).To(Succeed())
+			Expect(other.GetLabels()).To(HaveKey(pkgconst.NetworkInterfaceVMNameLabel))
+			Expect(other.GetAnnotations()).To(HaveKey(pkgconst.ExternalNetworkInterfaceAnnotation))
+		},
+		Entry("VDS", pkgcfg.NetworkProviderTypeVDS,
+			func(m metav1.ObjectMeta) client.Object { return &netopv1alpha1.NetworkInterface{ObjectMeta: m} }),
+		Entry("NSX-T", pkgcfg.NetworkProviderTypeNSXT,
+			func(m metav1.ObjectMeta) client.Object { return &ncpv1alpha1.VirtualNetworkInterface{ObjectMeta: m} }),
+		Entry("VPC", pkgcfg.NetworkProviderTypeVPC,
+			func(m metav1.ObjectMeta) client.Object { return &vpcv1alpha1.SubnetPort{ObjectMeta: m} }),
+	)
+
+	It("is a no-op when the capability is disabled", func() {
+		ctx := pkgcfg.NewContextWithDefaultConfig()
+		pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+			config.NetworkProviderType = pkgcfg.NetworkProviderTypeVPC
+			config.Features.BringYourOwnNetworkInterface = false
+		})
+
+		obj := &vpcv1alpha1.SubnetPort{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "my-external",
+				Namespace: "my-ns",
+				Labels: map[string]string{
+					pkgconst.NetworkInterfaceVMNameLabel: "my-vm",
+				},
+				Annotations: map[string]string{
+					pkgconst.ExternalNetworkInterfaceAnnotation: "true",
+				},
+			},
+		}
+		vm := &vmopv1.VirtualMachine{ObjectMeta: metav1.ObjectMeta{Name: "my-vm", Namespace: "my-ns"}}
+
+		k8sClient := builder.NewFakeClient(obj)
+		Expect(network.ReleaseAllExternalNetworkInterfaces(ctx, vm, k8sClient)).To(Succeed())
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj)).To(Succeed())
+		Expect(obj.GetLabels()).To(HaveKey(pkgconst.NetworkInterfaceVMNameLabel))
 	})
 })

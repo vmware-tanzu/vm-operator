@@ -9,6 +9,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/vmware/govmomi/vapi/tags"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -18,7 +20,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/google/uuid"
+
 	"github.com/vmware/govmomi/object"
+	"github.com/vmware/govmomi/simulator"
 	"github.com/vmware/govmomi/vim25/mo"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
@@ -27,13 +31,9 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
-	ctxop "github.com/vmware-tanzu/vm-operator/pkg/context/operation"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers"
-	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/kube/cource"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/ovfcache"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
@@ -57,26 +57,10 @@ func vmConfigSpecTests() {
 	)
 
 	BeforeEach(func() {
-		parentCtx = pkgcfg.NewContextWithDefaultConfig()
-		parentCtx = ctxop.WithContext(parentCtx)
-		parentCtx = ovfcache.WithContext(parentCtx)
-		parentCtx = cource.WithContext(parentCtx)
-		pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
-			config.AsyncCreateEnabled = false
-			config.AsyncSignalEnabled = false
-		})
-		testConfig = builder.VCSimTestConfig{
-			WithContentLibrary: true,
-		}
+		parentCtx = newVMTestParentContext()
+		testConfig = newVMTestConfig()
 
-		vmClass = builder.DummyVirtualMachineClassGenName()
-		vm = builder.DummyBasicVirtualMachine("test-vm", "")
-
-		// Reduce diff from old tests: by default don't create an NIC.
-		if vm.Spec.Network == nil {
-			vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{}
-		}
-		vm.Spec.Network.Disabled = true
+		vmClass, vm = newVMTestObjects("test-vm")
 
 		testConfig.WithNetworkEnv = builder.NetworkEnvNamed
 
@@ -102,42 +86,8 @@ func vmConfigSpecTests() {
 	})
 
 	JustBeforeEach(func() {
-		ctx = suite.NewTestContextForVCSimWithParentContext(parentCtx, testConfig, initObjects...)
-		pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-			config.MaxDeployThreadsOnProvider = 1
-		})
-		vmProvider = vsphere.NewVSphereVMProviderFromClient(ctx, ctx.Client, ctx.Recorder)
-		nsInfo = ctx.CreateWorkloadNamespace()
-
-		vmClass.Namespace = nsInfo.Namespace
-		Expect(ctx.Client.Create(ctx, vmClass)).To(Succeed())
-
-		clusterVMI1 := &vmopv1.ClusterVirtualMachineImage{}
-
-		if testConfig.WithContentLibrary {
-			Expect(ctx.Client.Get(ctx, client.ObjectKey{Name: ctx.ContentLibraryItem1Name}, clusterVMI1)).To(Succeed())
-
-		} else {
-			// BMV: VM creation without CL is broken - and has been for a long while - since we assume
-			// the VM Image will always point to a ContentLibrary item.
-			// Hack around that with this knob so we can continue to test the VM clone path.
-			vsphere.SkipVMImageCLProviderCheck = true
-
-			// Use the default VM created by vcsim as the source.
-			clusterVMI1 = builder.DummyClusterVirtualMachineImage("DC0_C0_RP0_VM0")
-			Expect(ctx.Client.Create(ctx, clusterVMI1)).To(Succeed())
-			conditions.MarkTrue(clusterVMI1, vmopv1.ReadyConditionType)
-			Expect(ctx.Client.Status().Update(ctx, clusterVMI1)).To(Succeed())
-		}
-
-		vm.Namespace = nsInfo.Namespace
-		vm.Spec.ClassName = vmClass.Name
-		vm.Spec.ImageName = clusterVMI1.Name
-		vm.Spec.Image.Kind = cvmiKind
-		vm.Spec.Image.Name = clusterVMI1.Name
-		vm.Spec.StorageClass = ctx.StorageClassName
-
-		Expect(ctx.Client.Create(ctx, vm)).To(Succeed())
+		ctx, vmProvider, nsInfo = setupVMTest(
+			parentCtx, testConfig, vmClass, vm, initObjects...)
 
 		if configSpec != nil {
 			var w bytes.Buffer
@@ -168,23 +118,129 @@ func vmConfigSpecTests() {
 		vcVM = nil
 		configSpec = nil
 
-		vsphere.SkipVMImageCLProviderCheck = false
-
-		if vm != nil && !pkgcfg.FromContext(ctx).Features.BringYourOwnEncryptionKey {
-			By("Assert vm.Status.Crypto is nil when BYOK is disabled", func() {
-				Expect(vm.Status.Crypto).To(BeNil())
-			})
-		}
+		vmTestAfterEach(ctx, vm)
 
 		vmClass = nil
 		vm = nil
 		skipCreateOrUpdateVM = false
 
-		ctx.AfterEach()
 		ctx = nil
 		initObjects = nil
 		vmProvider = nil
 		nsInfo = builder.WorkloadNamespaceInfo{}
+	})
+
+	Context("local affinity create", func() {
+		BeforeEach(func() {
+			skipCreateOrUpdateVM = true
+			pkgcfg.SetContext(parentCtx, func(cfg *pkgcfg.Config) {
+				cfg.Features.TaggingAPI = false
+				cfg.Features.VMAffinityDuringExecution = true
+				cfg.Features.VMHardAffinityDuringExecution = true
+			})
+			vm.Labels = map[string]string{"app": "nginx"}
+		})
+		DescribeTable("applies affinity create policies and tags", func(anti, mutable bool) {
+			pkgcfg.SetContext(ctx, func(c *pkgcfg.Config) {
+				c.Features.TaggingAPI = false
+				c.Features.VMAffinityDuringExecution = true
+				c.Features.VMHardAffinityDuringExecution = mutable
+			})
+			vm.Labels = map[string]string{"app": "nginx"}
+			terms := []vmopv1.VMAffinityTerm{{TopologyKey: corev1.LabelHostname, LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "nginx"}}}}
+			vm.Spec.Affinity = &vmopv1.AffinitySpec{VMAffinity: &vmopv1.VMAffinitySpec{PreferredDuringSchedulingPreferredDuringExecution: terms}}
+			// The original tag name follows the feature enablement: prefixed
+			// when VMHardAffinityDuringExecution is on, bare key:value otherwise.
+			constraints := virtualmachine.CalculateAffinityOpts(ctx, vm, false, nil)
+			Expect(constraints.ConfigureTagPrefix).To(Equal(mutable))
+			Expect(constraints.ConfigureHashedTags).To(Equal(mutable))
+			original := "app:nginx"
+			if constraints.ConfigureTagPrefix {
+				original = virtualmachine.TagName("app", "nginx")
+			}
+			expected := []string{original, "vmoperator:af-pds-pde-host-0d65cedea5c5987a-app:nginx"}
+			if anti {
+				vm.Spec.Affinity = &vmopv1.AffinitySpec{VMAntiAffinity: &vmopv1.VMAntiAffinitySpec{PreferredDuringSchedulingPreferredDuringExecution: terms}}
+				policyHash, err := virtualmachine.NewAffinityPolicyHash(virtualmachine.AffinityPolicyTypeGroupedAntiAffinity,
+					vimtypes.VmPlacementPolicyVmPlacementPolicyStrictnessPreferredDuringPlacementPreferredDuringExecution,
+					vimtypes.VmPlacementPolicyVmPlacementPolicyTopologyHost, []virtualmachine.LabelPair{{Key: "app", Value: "nginx"}})
+				Expect(err).NotTo(HaveOccurred())
+				expected[1] = policyHash.TagName
+			}
+			if !mutable {
+				// The legacy path attaches only the original tag.
+				expected = expected[:1]
+			}
+			manager := tags.NewManager(ctx.RestClient)
+			category, err := manager.CreateCategory(ctx, &tags.Category{Name: vm.Namespace, Cardinality: "MULTIPLE", AssociableTypes: []string{"VirtualMachine"}})
+			Expect(err).NotTo(HaveOccurred())
+			for _, name := range expected {
+				_, err := manager.CreateTag(ctx, &tags.Tag{Name: name, CategoryID: category})
+				Expect(err).NotTo(HaveOccurred())
+			}
+			// vcsim does not expose create-time tag associations through its
+			// REST tag inventory. Verify the outgoing create request instead.
+			createSpecs := make(chan vimtypes.VirtualMachineConfigSpec, 1)
+			ctx.SimulatorContext().Map.Handler = func(_ *simulator.Context, m *simulator.Method) (mo.Reference, vimtypes.BaseMethodFault) {
+				if req, ok := m.Body.(*vimtypes.CreateVM_Task); ok {
+					createSpecs <- req.Config
+				}
+				return nil, nil
+			}
+			vcVM, err = createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+			Expect(err).NotTo(HaveOccurred())
+			var created vimtypes.VirtualMachineConfigSpec
+			Expect(createSpecs).To(Receive(&created))
+			var tagNames []string
+			for _, tag := range created.TagSpecs {
+				Expect(tag.Operation).To(Equal(vimtypes.ArrayUpdateOperationAdd))
+				Expect(tag.Id.NameId).NotTo(BeNil())
+				Expect(tag.Id.NameId.Category).To(Equal(vm.Namespace))
+				tagNames = append(tagNames, tag.Id.NameId.Tag)
+			}
+			Expect(tagNames).To(ConsistOf(expected))
+			Expect(created.VmPlacementPolicies).To(HaveLen(1))
+			var current mo.VirtualMachine
+			Expect(vcVM.Properties(ctx, vcVM.Reference(), []string{"config"}, &current)).To(Succeed())
+			version, hasVersion := object.OptionValueList(current.Config.ExtraConfig).GetString(virtualmachine.ExtraConfigAffinityTagsVersionKey)
+			Expect(hasVersion).To(Equal(mutable))
+			if mutable {
+				Expect(version).To(Equal(virtualmachine.AffinityTagsVersion2))
+			}
+			record, ok := object.OptionValueList(current.Config.ExtraConfig).GetString(virtualmachine.ExtraConfigPlacementPoliciesKey)
+			if mutable {
+				Expect(virtualmachine.GetVMTagsFromExtraConfig(current.Config)).To(ConsistOf(expected))
+				Expect(ok).To(BeTrue())
+				Expect(record).To(ContainSubstring(expected[1]))
+			} else {
+				Expect(virtualmachine.GetVMTagsFromExtraConfig(current.Config)).To(BeEmpty())
+				Expect(ok).To(BeFalse())
+			}
+		}, Entry("AF", false, true), Entry("grouped AAF", true, true),
+			Entry("legacy AF", false, false), Entry("legacy AAF", true, false))
+
+		DescribeTable("stamps the affinity tags version on create regardless of affinity", func(mutable bool) {
+			pkgcfg.SetContext(ctx, func(c *pkgcfg.Config) {
+				c.Features.TaggingAPI = false
+				c.Features.VMAffinityDuringExecution = true
+				c.Features.VMHardAffinityDuringExecution = mutable
+			})
+			vm.Spec.Affinity = nil
+
+			var err error
+			vcVM, err = createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+			Expect(err).NotTo(HaveOccurred())
+
+			var current mo.VirtualMachine
+			Expect(vcVM.Properties(ctx, vcVM.Reference(), []string{"config"}, &current)).To(Succeed())
+			version, ok := object.OptionValueList(current.Config.ExtraConfig).GetString(virtualmachine.ExtraConfigAffinityTagsVersionKey)
+			Expect(ok).To(Equal(mutable))
+			if mutable {
+				Expect(version).To(Equal(virtualmachine.AffinityTagsVersion2))
+			}
+		},
+			Entry("new tag scheme enabled", true),
+			Entry("new tag scheme disabled", false))
 	})
 
 	Context("FSS_WCP_MOBILITY_VM_IMPORT_NEW_NET", func() {
@@ -246,7 +302,7 @@ func vmConfigSpecTests() {
 
 				vcVM, err := createOrUpdateAndGetVcVM(
 					ctx, vmProvider, vm)
-				ExpectWithOffset(1, err).ToNot(BeNil())
+				ExpectWithOffset(1, err).To(HaveOccurred())
 				ExpectWithOffset(1, err.Error()).To(ContainSubstring(
 					fmt.Sprintf(
 						"virtualmachineclasses.vmoperator.vmware.com %q not found",
@@ -360,7 +416,7 @@ func vmConfigSpecTests() {
 			})
 			It("should retrieve a non-zero number of properties", func() {
 				Expect(err).ToNot(HaveOccurred())
-				Expect(result).ToNot(HaveLen(0))
+				Expect(result).ToNot(BeEmpty())
 			})
 		})
 		DescribeTable("getting "+propExtraConfigKey,
@@ -447,8 +503,8 @@ func vmConfigSpecTests() {
 			var o mo.VirtualMachine
 			Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
 			Expect(o.Config.Annotation).To(Equal(constants.VCVMAnnotation))
-			Expect(o.Summary.Config.NumCpu).To(BeEquivalentTo(vmClass.Spec.Hardware.Cpus))
-			Expect(o.Summary.Config.MemorySizeMB).To(BeEquivalentTo(vmClass.Spec.Hardware.Memory.Value() / 1024 / 1024))
+			Expect(o.Summary.Config.NumCpu).To(BeEquivalentTo(vmClass.Spec.CPU.Default.Value()))
+			Expect(o.Summary.Config.MemorySizeMB).To(BeEquivalentTo(vmClass.Spec.Memory.Default.Value() / 1024 / 1024))
 		})
 	})
 
@@ -483,17 +539,17 @@ func vmConfigSpecTests() {
 			var o mo.VirtualMachine
 			Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
 			Expect(o.Summary.Config.Name).To(Equal(vm.Name))
-			Expect(o.Summary.Config.NumCpu).To(BeEquivalentTo(vmClass.Spec.Hardware.Cpus))
+			Expect(o.Summary.Config.NumCpu).To(BeEquivalentTo(vmClass.Spec.CPU.Default.Value()))
 			Expect(o.Summary.Config.NumCpu).ToNot(BeEquivalentTo(configSpec.NumCPUs))
-			Expect(o.Summary.Config.MemorySizeMB).To(BeEquivalentTo(vmClass.Spec.Hardware.Memory.Value() / 1024 / 1024))
+			Expect(o.Summary.Config.MemorySizeMB).To(BeEquivalentTo(vmClass.Spec.Memory.Default.Value() / 1024 / 1024))
 			Expect(o.Summary.Config.MemorySizeMB).ToNot(BeEquivalentTo(configSpec.MemoryMB))
 		})
 	})
 
 	Context("VM Class spec CPU reservation & limits are non-zero and ConfigSpec specifies CPU reservation", func() {
 		BeforeEach(func() {
-			vmClass.Spec.Policies.Resources.Requests.Cpu = resource.MustParse("2")
-			vmClass.Spec.Policies.Resources.Limits.Cpu = resource.MustParse("3")
+			vmClass.Spec.Resources.Requests.CPU.Default = ptr.To(resource.MustParse("2"))
+			vmClass.Spec.Resources.Limits.CPU.Default = ptr.To(resource.MustParse("3"))
 
 			// Specify a CPU reservation via ConfigSpec. This value should not be honored.
 			configSpec = &vimtypes.VirtualMachineConfigSpec{
@@ -506,26 +562,26 @@ func vmConfigSpecTests() {
 		It("VM gets CPU reservation from VM Class spec", func() {
 			Expect(conditions.IsTrue(vm, vmopv1.VirtualMachineConditionCreated)).To(BeTrue())
 
-			resources := &vmClass.Spec.Policies.Resources
+			resources := &vmClass.Spec.Resources
 
 			var o mo.VirtualMachine
 			Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
 
 			reservation := o.Config.CpuAllocation.Reservation
 			Expect(reservation).ToNot(BeNil())
-			Expect(*reservation).To(Equal(virtualmachine.CPUQuantityToMhz(resources.Requests.Cpu, vcsimCPUFreq)))
+			Expect(*reservation).To(Equal(virtualmachine.CPUQuantityToMhz(*resources.Requests.CPU.Default, vcsimCPUFreq)))
 			Expect(*reservation).ToNot(Equal(*configSpec.CpuAllocation.Reservation))
 
 			limit := o.Config.CpuAllocation.Limit
 			Expect(limit).ToNot(BeNil())
-			Expect(*limit).To(Equal(virtualmachine.CPUQuantityToMhz(resources.Limits.Cpu, vcsimCPUFreq)))
+			Expect(*limit).To(Equal(virtualmachine.CPUQuantityToMhz(*resources.Limits.CPU.Default, vcsimCPUFreq)))
 		})
 	})
 
 	Context("VM Class spec CPU reservation is zero and ConfigSpec specifies CPU reservation", func() {
 		BeforeEach(func() {
-			vmClass.Spec.Policies.Resources.Requests.Cpu = resource.MustParse("0")
-			vmClass.Spec.Policies.Resources.Limits.Cpu = resource.MustParse("0")
+			vmClass.Spec.Resources.Requests.CPU.Default = ptr.To(resource.MustParse("0"))
+			vmClass.Spec.Resources.Limits.CPU.Default = ptr.To(resource.MustParse("0"))
 
 			// Specify a CPU reservation via ConfigSpec
 			configSpec = &vimtypes.VirtualMachineConfigSpec{
@@ -550,8 +606,8 @@ func vmConfigSpecTests() {
 
 	Context("VM Class spec Memory reservation & limits are non-zero and ConfigSpec specifies memory reservation", func() {
 		BeforeEach(func() {
-			vmClass.Spec.Policies.Resources.Requests.Memory = resource.MustParse("4Mi")
-			vmClass.Spec.Policies.Resources.Limits.Memory = resource.MustParse("4Mi")
+			vmClass.Spec.Resources.Requests.Memory.Default = ptr.To(resource.MustParse("4Mi"))
+			vmClass.Spec.Resources.Limits.Memory.Default = ptr.To(resource.MustParse("4Mi"))
 
 			// Specify a Memory reservation via ConfigSpec
 			configSpec = &vimtypes.VirtualMachineConfigSpec{
@@ -564,26 +620,26 @@ func vmConfigSpecTests() {
 		It("VM gets memory reservation from VM Class spec", func() {
 			Expect(conditions.IsTrue(vm, vmopv1.VirtualMachineConditionCreated)).To(BeTrue())
 
-			resources := &vmClass.Spec.Policies.Resources
+			resources := &vmClass.Spec.Resources
 
 			var o mo.VirtualMachine
 			Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
 
 			reservation := o.Config.MemoryAllocation.Reservation
 			Expect(reservation).ToNot(BeNil())
-			Expect(*reservation).To(Equal(virtualmachine.MemoryQuantityToMb(resources.Requests.Memory)))
+			Expect(*reservation).To(Equal(virtualmachine.MemoryQuantityToMb(*resources.Requests.Memory.Default)))
 			Expect(*reservation).ToNot(Equal(*configSpec.MemoryAllocation.Reservation))
 
 			limit := o.Config.MemoryAllocation.Limit
 			Expect(limit).ToNot(BeNil())
-			Expect(*limit).To(Equal(virtualmachine.MemoryQuantityToMb(resources.Limits.Memory)))
+			Expect(*limit).To(Equal(virtualmachine.MemoryQuantityToMb(*resources.Limits.Memory.Default)))
 		})
 	})
 
 	Context("VM Class spec Memory reservations are zero and ConfigSpec specifies memory reservation", func() {
 		BeforeEach(func() {
-			vmClass.Spec.Policies.Resources.Requests.Memory = resource.MustParse("0Mi")
-			vmClass.Spec.Policies.Resources.Limits.Memory = resource.MustParse("0Mi")
+			vmClass.Spec.Resources.Requests.Memory.Default = ptr.To(resource.MustParse("0Mi"))
+			vmClass.Spec.Resources.Limits.Memory.Default = ptr.To(resource.MustParse("0Mi"))
 
 			// Specify a Memory reservation via ConfigSpec
 			configSpec = &vimtypes.VirtualMachineConfigSpec{
@@ -681,14 +737,18 @@ func vmConfigSpecTests() {
 
 	Context("VM Class Spec and ConfigSpec both contain GPU and DirectPath devices", func() {
 		BeforeEach(func() {
-			vmClass.Spec.Hardware.Devices = vmopv1.VirtualDevices{
-				VGPUDevices: []vmopv1.VGPUDevice{
+			vmClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Default: []vmopv1.VGPUDevice{
 					{
+						Name:        "gpu0",
 						ProfileName: "profile-from-class",
 					},
 				},
-				DynamicDirectPathIODevices: []vmopv1.DynamicDirectPathIODevice{
+			}
+			vmClass.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Default: []vmopv1.DynamicDirectPathIODevice{
 					{
+						Name:        "ddpio0",
 						VendorID:    50,
 						DeviceID:    51,
 						CustomLabel: "label-from-class",
@@ -835,8 +895,8 @@ func vmConfigSpecTests() {
 			Expect(pciBacking2.CustomLabel).To(Equal("SampleLabel2"))
 
 			// CPU and memory should be from vm class
-			Expect(o.Summary.Config.NumCpu).To(BeEquivalentTo(vmClass.Spec.Hardware.Cpus))
-			Expect(o.Summary.Config.MemorySizeMB).To(BeEquivalentTo(vmClass.Spec.Hardware.Memory.Value() / 1024 / 1024))
+			Expect(o.Summary.Config.NumCpu).To(BeEquivalentTo(vmClass.Spec.CPU.Default.Value()))
+			Expect(o.Summary.Config.MemorySizeMB).To(BeEquivalentTo(vmClass.Spec.Memory.Default.Value() / 1024 / 1024))
 		})
 	})
 
@@ -918,17 +978,18 @@ func vmConfigSpecTests() {
 			}
 		})
 
-		// FIXME: vcsim behavior needs to be closer to real VC here so there aren't dupes
 		It("Reconfigures the VM with all misc devices in ConfigSpec, including SCSI disk controller", func() {
 			var o mo.VirtualMachine
 			Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
 
 			devList := object.VirtualDeviceList(o.Config.Hardware.Device)
 
-			// VM already has a default pointing device and the spec adds one more
-			// info about the default device is unknown to assert on
+			// Fast Deploy creates the VM from the ConfigSpec directly, so the
+			// VM has exactly the devices the class asked for. The content
+			// library deploy path instead left a vcsim-supplied default
+			// pointing device and video card behind alongside these.
 			pointingDev := devList.SelectByType(&vimtypes.VirtualPointingDevice{})
-			Expect(pointingDev).To(HaveLen(2))
+			Expect(pointingDev).To(HaveLen(1))
 			dev := pointingDev[0].GetVirtualDevice()
 			backing, ok := dev.Backing.(*vimtypes.VirtualPointingDeviceDeviceBackingInfo)
 			Expect(ok).Should(BeTrue())
@@ -946,10 +1007,8 @@ func vmConfigSpecTests() {
 			dev = pciControllers[0].GetVirtualDevice()
 			Expect(dev.Key).To(Equal(int32(100)))
 
-			// VM already has a default video card and the spec adds one more
-			// info about the default device is unknown to assert on
 			video := devList.SelectByType(&vimtypes.VirtualMachineVideoCard{})
-			Expect(video).To(HaveLen(2))
+			Expect(video).To(HaveLen(1))
 			dev = video[0].GetVirtualDevice()
 			Expect(dev.Key).To(Equal(int32(500)))
 			Expect(dev.ControllerKey).To(Equal(int32(100)))

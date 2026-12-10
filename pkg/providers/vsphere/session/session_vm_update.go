@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/vmware/govmomi/object"
+	"github.com/vmware/govmomi/vapi/tags"
 	"github.com/vmware/govmomi/vim25/mo"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 	apiEquality "k8s.io/apimachinery/pkg/api/equality"
@@ -46,10 +47,12 @@ import (
 	vmconfcdrom "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/cdrom"
 	vmconfcrypto "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/crypto"
 	vmconfdiskpromo "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/diskpromo"
+	vmconfextensioncompatconstraint "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/extensioncompatconstraint"
 	vmconfextraconfig "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/extraconfig"
 	vmconfnetworkextraconfig "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/networkextraconfig"
 	vmconfpolicy "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/policy"
 	vmconfvirtualcontroller "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/virtualcontroller"
+	vmconfvmtags "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/vmtags"
 	vmconfunmanagedvolsreg "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/volumes/unmanaged/register"
 )
 
@@ -66,7 +69,7 @@ type VMUpdateArgs struct {
 	ExtraConfig    map[string]string
 	BootstrapData  vmlifecycle.BootstrapData
 	ConfigSpec     vimtypes.VirtualMachineConfigSpec
-	NetworkResults network.NetworkInterfaceResults
+	NetworkResults *network.NetworkInterfaceResults
 }
 
 // VMResizeArgs contains the arguments needed to resize a VM on VC.
@@ -77,7 +80,7 @@ type VMResizeArgs struct {
 
 	BootstrapData  vmlifecycle.BootstrapData
 	ResourcePolicy *vmopv1.VirtualMachineSetResourcePolicy
-	NetworkResults network.NetworkInterfaceResults
+	NetworkResults *network.NetworkInterfaceResults
 }
 
 func (s *Session) UpdateVirtualMachine(
@@ -132,7 +135,7 @@ func (s *Session) UpdateVirtualMachine(
 	}
 
 	features := pkgcfg.FromContext(vmCtx).Features
-	if features.BringYourOwnEncryptionKey || features.TelcoVMServiceAPI {
+	if features.BringYourOwnEncryptionKey || features.VMServiceClasslessVM {
 		for _, r := range vmconfig.FromContext(vmCtx) {
 			if err := r.OnResult(
 				vmCtx,
@@ -251,11 +254,10 @@ func (s *Session) reconcilePoweredOffOrPoweredOnVM(
 		"currentPowerState", currentPowerState,
 		"isOff", isOff,
 		"isOffToOn", isOffToOn,
-		"features.vmResize", features.VMResize,
 		"features.vmResizeCPUMemory", features.VMResizeCPUMemory)
 
 	if isOff && !isOffToOn {
-		useResizeArgs = features.VMResize || features.VMResizeCPUMemory
+		useResizeArgs = features.VMResizeCPUMemory
 	}
 
 	if useResizeArgs {
@@ -313,7 +315,7 @@ func (s *Session) reconcilePoweredOffOrPoweredOnVM(
 
 		if useResizeArgs {
 
-			resizeArgs.NetworkResults = networkResults
+			resizeArgs.NetworkResults = &networkResults
 			if err := s.resizeVMWhenPoweredStateOff(
 				vmCtx,
 				vcVM,
@@ -325,7 +327,7 @@ func (s *Session) reconcilePoweredOffOrPoweredOnVM(
 
 		} else {
 
-			updateArgs.NetworkResults = networkResults
+			updateArgs.NetworkResults = &networkResults
 			if err := s.poweredOffReconfigure(
 				vmCtx,
 				vcVM,
@@ -335,6 +337,8 @@ func (s *Session) reconcilePoweredOffOrPoweredOnVM(
 				return err
 			}
 		}
+	case vimtypes.VirtualMachinePowerStateSuspended:
+		// A suspended VM is not reconfigured.
 	}
 
 	// Moved down below doReconfigure because this function returns error
@@ -377,7 +381,7 @@ func (s *Session) handleRestoredVPCInterfaces(
 	deviceChanges, err := network.VPCPostRestoreBackingFixup(
 		vmCtx,
 		currentEthCards,
-		networkResults)
+		networkResults.Devices)
 	if err != nil {
 		return err
 	}
@@ -430,6 +434,11 @@ func (s *Session) poweredOnReconfigure(
 		return err
 	}
 
+	// Apply compute config changes while the VM is powered on.
+	if pkgcfg.FromContext(vmCtx).Features.VMServiceClasslessVM {
+		vmopv1util.OverwriteSpecComputeConfig(*vmCtx.VM, *config, true, configSpec)
+	}
+
 	UpdateConfigSpecExtraConfig(vmCtx, config, configSpec, vmCtx.VM, nil)
 	UpdateConfigSpecChangeBlockTracking(vmCtx, config, configSpec, vmCtx.VM.Spec)
 
@@ -437,7 +446,7 @@ func (s *Session) poweredOnReconfigure(
 		return fmt.Errorf("update CD-ROM device connection error: %w", err)
 	}
 
-	err := doReconfigure(
+	reconfigErr := doReconfigure(
 		logr.NewContext(
 			vmCtx,
 			vmCtx.Logger.WithName("poweredOnReconfigure"),
@@ -448,17 +457,18 @@ func (s *Session) poweredOnReconfigure(
 		vmCtx.MoVM,
 		*configSpec)
 
-	if errors.Is(err, ErrReconfigure) {
+	if errors.Is(reconfigErr, ErrReconfigure) {
 		if cbtErr := s.reconcilePoweredOnChangeBlockTracking(vmCtx, configSpec); cbtErr != nil {
 			// The Reconfigure has been performed but we have no way to later determine if
 			// this needs to be called. We used to just this best effort after a reconfigure
 			// so continue to do that here for now. See vmon-3868 for a more complete fix.
 			vmCtx.Logger.Error(cbtErr, "Failed to update CBT for powered on VM")
 		}
+
 	}
 
-	if err != nil {
-		return err
+	if reconfigErr != nil {
+		return reconfigErr
 	}
 
 	return nil
@@ -470,19 +480,15 @@ func (s *Session) poweredOffReconfigure(
 	config *vimtypes.VirtualMachineConfigInfo,
 	updateArgs *VMUpdateArgs) error {
 
-	var configSpec *vimtypes.VirtualMachineConfigSpec
-	var needsResize bool
-	var err error
-
-	if pkgcfg.FromContext(vmCtx).Features.VMResize {
-		configSpec, needsResize, err = s.getResizeConfigSpecForPoweredOffVM(
-			vmCtx, config, updateArgs)
-	} else {
-		configSpec, needsResize, err = s.getConfigSpecForPoweredOffVM(
-			vmCtx, config, updateArgs)
-	}
+	configSpec, needsResize, err := s.getConfigSpecForPoweredOffVM(
+		vmCtx, config, updateArgs)
 	if err != nil {
 		return err
+	}
+
+	// Overlay vm spec compute fields onto the ConfigSpec.
+	if pkgcfg.FromContext(vmCtx).Features.VMServiceClasslessVM {
+		vmopv1util.OverwriteSpecComputeConfig(*vmCtx.VM, *config, false, configSpec)
 	}
 
 	reconfigErr := doReconfigure(
@@ -495,6 +501,10 @@ func (s *Session) poweredOffReconfigure(
 		vcVM,
 		vmCtx.MoVM,
 		*configSpec)
+
+	if reconfigErr != nil && !errors.Is(reconfigErr, ErrReconfigure) {
+		return reconfigErr
+	}
 
 	if needsResize &&
 		(reconfigErr == nil || errors.Is(reconfigErr, ErrReconfigure)) {
@@ -583,7 +593,7 @@ func UpdateConfigSpecExtraConfig(
 			// For the special V1Alpha1Compatible images, set the
 			// VMOperatorV1Alpha1ExtraConfigKey to "Ready" to fix configuration
 			// races between cloud-init, vApp, and GOSC. This is addressed by
-			// by deferring cloud-init to run on second boot and preventing
+			// deferring cloud-init to run on second boot and preventing
 			// cloud-init from configuring the network. This only matters for
 			// two, legacy marketplace images. The check below is what the v1a1
 			// OvfEnv transport converts to in v1a2 bootstrap. The v1a1
@@ -634,11 +644,15 @@ func UpdateHardwareConfigSpec(
 	configSpec *vimtypes.VirtualMachineConfigSpec,
 	vmClassSpec *vmopv1.VirtualMachineClassSpec) {
 
-	if nCPUs := int32(vmClassSpec.Hardware.Cpus); config.Hardware.NumCPU != nCPUs { //nolint:gosec // disable G115
-		configSpec.NumCPUs = nCPUs
+	if q := vmopv1.ClassResourceDefaultOrNil(vmClassSpec.CPU); q != nil {
+		if nCPUs := int32(q.Value()); config.Hardware.NumCPU != nCPUs { //nolint:gosec // validated as an int32 vCPU count
+			configSpec.NumCPUs = nCPUs
+		}
 	}
-	if memMB := virtualmachine.MemoryQuantityToMb(vmClassSpec.Hardware.Memory); int64(config.Hardware.MemoryMB) != memMB {
-		configSpec.MemoryMB = memMB
+	if q := vmopv1.ClassResourceDefaultOrNil(vmClassSpec.Memory); q != nil {
+		if memMB := virtualmachine.MemoryQuantityToMb(*q); int64(config.Hardware.MemoryMB) != memMB {
+			configSpec.MemoryMB = memMB
+		}
 	}
 }
 
@@ -691,6 +705,11 @@ func updateConfigSpec(
 		UpdateHardwareConfigSpec(config, configSpec, &vmClassSpec)
 		resize.CompareCPUAllocation(*config, updateArgs.ConfigSpec, configSpec)
 		resize.CompareMemoryAllocation(*config, updateArgs.ConfigSpec, configSpec)
+		// For backward compatibility, sync the class CPU/memory values into vm.Spec so that
+		// OverwriteSpecComputeConfig does not override them with backfilled spec values.
+		if pkgcfg.FromContext(vmCtx).Features.VMServiceClasslessVM {
+			vmopv1util.SyncClassSizeAndAllocationToSpec(vmCtx.VM, updateArgs.ConfigSpec)
+		}
 	}
 
 	return configSpec, needsResize, nil
@@ -716,7 +735,7 @@ func (s *Session) getConfigSpecForPoweredOffVM(
 	}
 	configSpec.DeviceChange = append(configSpec.DeviceChange, diskDeviceChanges...)
 
-	ethCardDeviceChanges, err := UpdateEthCardDeviceChanges(vmCtx, &updateArgs.NetworkResults, currentEthCards)
+	ethCardDeviceChanges, err := UpdateEthCardDeviceChanges(vmCtx, updateArgs.NetworkResults, currentEthCards)
 	if err != nil {
 		return nil, false, err
 	}
@@ -738,11 +757,10 @@ func (s *Session) reconcileNetworkInterfaces(
 
 	networkSpec := vmCtx.VM.Spec.Network
 	if networkSpec == nil || networkSpec.Disabled {
-		// TODO: Remove all interfaces.
 		return network.NetworkInterfaceResults{}, nil
 	}
 
-	results, err := network.CreateAndWaitForNetworkInterfaces(
+	devices, err := network.CreateAndWaitForNetworkInterfaces(
 		vmCtx,
 		s.K8sClient,
 		s.Client.VimClient(),
@@ -754,27 +772,32 @@ func (s *Session) reconcileNetworkInterfaces(
 			fmt.Errorf("failed to reconcile network interfaces: %w", err)
 	}
 
-	for idx := range results.Results {
-		result := &results.Results[idx]
+	for i, dev := range devices {
+		interfaceSpec := vmCtx.VM.Spec.Network.Interfaces[i]
 
-		dev, err := network.CreateDefaultEthCard(vmCtx, result)
+		ethCard, err := network.CreateVirtualEthernetCard(vmCtx, dev, interfaceSpec)
 		if err != nil {
 			return network.NetworkInterfaceResults{},
-				fmt.Errorf("failed to create default ethernet card: %w", err)
+				fmt.Errorf("failed to create Ethernet card: %w", err)
 		}
 
-		result.Device = dev
+		devices[i].EthCard = ethCard
 	}
+
+	results := network.NetworkInterfaceResults{Devices: devices}
 
 	if pkgcfg.FromContext(vmCtx).Features.MutableNetworks {
 		// TODO: Until we are reconfiguring (hot-plug) a powered on VM for network device
 		// changes, don't list orphan interfaces because they need to hang around until
 		// the device is actually removed from the VM.
 		if vmCtx.MoVM.Runtime.PowerState == vimtypes.VirtualMachinePowerStatePoweredOff {
-			if err := network.ListOrphanedNetworkInterfaces(vmCtx, s.K8sClient, &results); err != nil {
+			orphaned, external, err := network.ListAllOrphanedNetworkInterfaces(vmCtx, s.K8sClient, devices)
+			if err != nil {
 				return network.NetworkInterfaceResults{},
 					fmt.Errorf("failed to list orphaned network interfaces: %w", err)
 			}
+			results.OrphanedNetworkInterfaces = orphaned
+			results.OrphanedExternalNetworkInterfaces = external
 		}
 	}
 
@@ -876,8 +899,8 @@ func (s *Session) fixupMacAddresses(
 	}
 
 	missingMAC := false
-	for i := range networkResults.Results {
-		if networkResults.Results[i].MacAddress == "" {
+	for i := range networkResults.Devices {
+		if networkResults.Devices[i].MacAddress == "" {
 			missingMAC = true
 			break
 		}
@@ -893,12 +916,12 @@ func (s *Session) fixupMacAddresses(
 	}
 
 	// Just zip these together until we can do interface identification.
-	for i := 0; i < min(len(networkDevices), len(networkResults.Results)); i++ {
-		result := &networkResults.Results[i]
+	for i := range min(len(networkDevices), len(networkResults.Devices)) {
+		dev := &networkResults.Devices[i]
 
-		if result.MacAddress == "" {
+		if dev.MacAddress == "" {
 			ethCard := networkDevices[i].(vimtypes.BaseVirtualEthernetCard).GetVirtualEthernetCard()
-			result.MacAddress = ethCard.MacAddress
+			dev.MacAddress = ethCard.MacAddress
 		}
 	}
 
@@ -914,8 +937,8 @@ func (s *Session) fixupMacAddressMutableNetworks(
 		// Even if there were no network changes, for VDS we still may have fix up the MAC address
 		// because VC can assign it since NetOP does not specify in the interface CR Status.
 		missingMAC := false
-		for idx := range networkResults.Results {
-			if networkResults.Results[idx].MacAddress == "" {
+		for idx := range networkResults.Devices {
+			if networkResults.Devices[idx].MacAddress == "" {
 				missingMAC = true
 				break
 			}
@@ -930,23 +953,23 @@ func (s *Session) fixupMacAddressMutableNetworks(
 		return err
 	}
 
-	for idx, r := range networkResults.Results {
-		if r.DeviceKey != 0 {
+	for idx, dev := range networkResults.Devices {
+		if dev.EthCardKey != 0 {
 			matchingIdx := slices.IndexFunc(networkDevices,
-				func(d vimtypes.BaseVirtualDevice) bool { return d.GetVirtualDevice().Key == r.DeviceKey })
+				func(d vimtypes.BaseVirtualDevice) bool { return d.GetVirtualDevice().Key == dev.EthCardKey })
 			if matchingIdx >= 0 {
 				matchDev := networkDevices[matchingIdx].(vimtypes.BaseVirtualEthernetCard).GetVirtualEthernetCard()
-				networkResults.Results[idx].MacAddress = matchDev.MacAddress
+				networkResults.Devices[idx].MacAddress = matchDev.MacAddress
 				networkDevices = slices.Delete(networkDevices, matchingIdx, matchingIdx+1)
 			}
 			continue
 		}
 
-		matchingIdx := network.FindMatchingEthCard(networkDevices, r.Device.(vimtypes.BaseVirtualEthernetCard))
+		matchingIdx := network.FindMatchingEthCard(networkDevices, dev.EthCard.(vimtypes.BaseVirtualEthernetCard))
 		if matchingIdx >= 0 {
 			matchDev := networkDevices[matchingIdx].(vimtypes.BaseVirtualEthernetCard).GetVirtualEthernetCard()
-			networkResults.Results[idx].DeviceKey = matchDev.Key
-			networkResults.Results[idx].MacAddress = matchDev.MacAddress
+			networkResults.Devices[idx].EthCardKey = matchDev.Key
+			networkResults.Devices[idx].MacAddress = matchDev.MacAddress
 
 			networkDevices = slices.Delete(networkDevices, matchingIdx, matchingIdx+1)
 		}
@@ -970,37 +993,58 @@ func (s *Session) resizeVMWhenPoweredStateOff(
 	if resizeArgs.VMClass != nil {
 		needsResize = vmopv1util.ResizeNeeded(*vmCtx.VM, *resizeArgs.VMClass)
 		if needsResize {
-			if pkgcfg.FromContext(vmCtx).Features.VMResize {
-				configSpec, err = resize.CreateResizeConfigSpec(vmCtx, *moVM.Config, resizeArgs.ConfigSpec)
-			} else {
-				configSpec, err = resize.CreateResizeCPUMemoryConfigSpec(vmCtx, *moVM.Config, resizeArgs.ConfigSpec)
+			// For backward compatibility, sync class compute fields into spec
+			// before building the diff so that OverwriteSpecComputeConfig
+			// applies the class intent. Scope of sync matches the scope of the resize path.
+			if pkgcfg.FromContext(vmCtx).Features.VMServiceClasslessVM {
+				vmopv1util.SyncClassSizeAndAllocationToSpec(vmCtx.VM, resizeArgs.ConfigSpec)
 			}
+			configSpec, err = resize.CreateResizeCPUMemoryConfigSpec(vmCtx, *moVM.Config, resizeArgs.ConfigSpec)
 			if err != nil {
 				return err
 			}
 		}
 	}
 
+	// Overlay vm spec compute fields after the class-based resize diff so that
+	// spec values take precedence.
+	if pkgcfg.FromContext(vmCtx).Features.VMServiceClasslessVM {
+		vmopv1util.OverwriteSpecComputeConfig(*vmCtx.VM, *moVM.Config, false, &configSpec)
+	}
+
 	if pkgcfg.FromContext(vmCtx).Features.MutableNetworks {
 		virtualDevices := object.VirtualDeviceList(moVM.Config.Hardware.Device)
 		currentEthCards := virtualDevices.SelectByType((*vimtypes.VirtualEthernetCard)(nil))
-		ethCardDeviceChanges, err := UpdateEthCardDeviceChanges(vmCtx, &resizeArgs.NetworkResults, currentEthCards)
+		ethCardDeviceChanges, err := UpdateEthCardDeviceChanges(vmCtx, resizeArgs.NetworkResults, currentEthCards)
 		if err != nil {
 			return err
 		}
 		configSpec.DeviceChange = append(configSpec.DeviceChange, ethCardDeviceChanges...)
 	}
 
-	if pkgcfg.FromContext(vmCtx).Features.VMResize {
-		if err := vmopv1util.OverwriteResizeConfigSpec(
-			vmCtx,
-			*vmCtx.VM,
-			*moVM.Config,
-			&configSpec); err != nil {
+	// The boot disk must be extended before the disk is registered as a PVC,
+	// which also happens in doReconfigure. Otherwise a VM that is deployed
+	// powered off never reaches spec.advanced.bootDiskCapacity, since the VM
+	// is not powered on through the update path.
+	currentDisks := object.VirtualDeviceList(moVM.Config.Hardware.Device).
+		SelectByType((*vimtypes.VirtualDisk)(nil))
+	diskDeviceChanges, err := updateVirtualDiskDeviceChanges(vmCtx, currentDisks)
+	if err != nil {
+		return err
+	}
+	configSpec.DeviceChange = append(configSpec.DeviceChange, diskDeviceChanges...)
 
-			return err
-		}
-	} else if err := vmopv1util.OverwriteAlwaysResizeConfigSpec(
+	// Change block tracking is not part of the class-based resize diff, but it
+	// is a spec field that must still be applied while the VM is powered off.
+	// Without this, a CBT change would not take effect until the VM is next
+	// powered on and reconciled through the update path.
+	UpdateConfigSpecChangeBlockTracking(
+		vmCtx,
+		moVM.Config,
+		&configSpec,
+		vmCtx.VM.Spec)
+
+	if err := vmopv1util.OverwriteAlwaysResizeConfigSpec(
 		vmCtx,
 		*vmCtx.VM,
 		*moVM.Config,
@@ -1049,30 +1093,6 @@ func (s *Session) resizeVMWhenPoweredStateOff(
 	}
 
 	return reconfigErr
-}
-
-func (s *Session) getResizeConfigSpecForPoweredOffVM(
-	vmCtx pkgctx.VirtualMachineContext,
-	config *vimtypes.VirtualMachineConfigInfo,
-	updateArgs *VMUpdateArgs) (*vimtypes.VirtualMachineConfigSpec, bool, error) {
-
-	var configSpec vimtypes.VirtualMachineConfigSpec
-
-	needsResize := vmopv1util.ResizeNeeded(*vmCtx.VM, updateArgs.VMClass)
-	if needsResize {
-		cs, err := resize.CreateResizeConfigSpec(vmCtx, *config, updateArgs.ConfigSpec)
-		if err != nil {
-			return nil, false, err
-		}
-
-		configSpec = cs
-	}
-
-	if err := vmopv1util.OverwriteResizeConfigSpec(vmCtx, *vmCtx.VM, *config, &configSpec); err != nil {
-		return nil, false, err
-	}
-
-	return &configSpec, needsResize, nil
 }
 
 func (s *Session) reconcileHardwareVersion(
@@ -1135,7 +1155,7 @@ func (s *Session) reconcileClusterModule(
 		return fmt.Errorf("ClusterModule %q not found in VirtualMachineSetResourcePolicy", clusterModuleName)
 	}
 
-	if oldUUID := vmCtx.VM.Annotations[pkgconst.ClusterModuleUUIDAnnotationKey]; oldUUID == moduleUUID {
+	if oldUUID := vmCtx.VM.Annotations[pkgconst.ClusterModuleUUIDAnnotationKey]; strings.EqualFold(oldUUID, moduleUUID) {
 		vmCtx.Logger.V(4).Info("Skipping cluster module reconciliation since cluster module uuid is the same")
 		return nil
 	}
@@ -1164,11 +1184,28 @@ func (s *Session) reconcileNetworkAndGuestCustomizationState(
 		}
 	}
 
+	// External network interfaces are not managed by VM Operator so they are
+	// released instead of deleted.
+	var releaseErrs []error
+	for _, obj := range networkResults.OrphanedExternalNetworkInterfaces {
+		if err := network.ReleaseExternalNetworkInterface(vmCtx, s.K8sClient, obj); err != nil {
+			releaseErrs = append(releaseErrs, err)
+		}
+	}
+	if err := errors.Join(releaseErrs...); err != nil {
+		return err
+	}
+
 	if err := s.fixupMacAddresses(
 		vmCtx,
 		vcVM,
 		&networkResults); err != nil {
 
+		return err
+	}
+
+	bootstraps, err := network.BuildBootstraps(vmCtx, vmCtx.VM, networkResults.Devices)
+	if err != nil {
 		return err
 	}
 
@@ -1179,7 +1216,8 @@ func (s *Session) reconcileNetworkAndGuestCustomizationState(
 	bootstrapArgs, err := vmlifecycle.GetBootstrapArgs(
 		vmCtx,
 		s.K8sClient,
-		networkResults,
+		bootstraps,
+		networkResults.UpdatedEthCards,
 		bootstrapData)
 	if err != nil {
 		return err
@@ -1287,6 +1325,25 @@ func reconcileRegisterUnmanagedDisks(
 	pkglog.FromContextOrDefault(ctx).V(4).Info("Reconciling unmanaged disks")
 
 	return vmconfunmanagedvolsreg.Reconcile(
+		ctx,
+		k8sClient,
+		vcVM.Client(),
+		vm,
+		moVM,
+		configSpec)
+}
+
+func reconcileExtensionCompatConstraint(
+	ctx context.Context,
+	k8sClient ctrlclient.Client,
+	vm *vmopv1.VirtualMachine,
+	vcVM *object.VirtualMachine,
+	moVM mo.VirtualMachine,
+	configSpec *vimtypes.VirtualMachineConfigSpec) error {
+
+	pkglog.FromContextOrDefault(ctx).V(4).Info("Reconciling extension compat constraint")
+
+	return vmconfextensioncompatconstraint.Reconcile(
 		ctx,
 		k8sClient,
 		vcVM.Client(),
@@ -1443,6 +1500,49 @@ func reconcileNetworkExtraConfig(
 		configSpec)
 }
 
+// reconcileAffinity reconciles the VM's affinity policies and tags.
+func reconcileAffinity(
+	ctx context.Context,
+	k8sClient ctrlclient.Client,
+	vm *vmopv1.VirtualMachine,
+	moVM mo.VirtualMachine,
+	configSpec *vimtypes.VirtualMachineConfigSpec) error {
+
+	if paused.ByAdmin(moVM) || paused.ByDevOps(vm) {
+		return nil
+	}
+
+	var labelTags *virtualmachine.LabelDerivedTags
+	if pkgcfg.FromContext(ctx).Features.TaggingAPI {
+		pkglog.FromContextOrDefault(ctx).V(4).Info("Reconciling VM Tag resources")
+		ownedTags, err := vmconfvmtags.ReconcileTagCRs(ctx, k8sClient, vm)
+		if err != nil {
+			return err
+		}
+		labelTags = &virtualmachine.LabelDerivedTags{
+			Client:    k8sClient,
+			OwnedTags: ownedTags,
+		}
+	}
+
+	// Detach legacy affinity tags from VMs that predate the tag receipts.
+	if rc := pkgctx.GetRestClient(ctx); rc != nil {
+		if err := virtualmachine.ReconcileLegacyAffinityTagsDuringVMUpdate(
+			ctx,
+			tags.NewManager(rc),
+			vm,
+			moVM.Config,
+			configSpec,
+			pkgctx.GetVMTags(ctx)); err != nil {
+
+			return err
+		}
+	}
+
+	return virtualmachine.UpdateConfigSpecAffinity(
+		ctx, vm, moVM.Config, configSpec, labelTags)
+}
+
 func doReconfigure(
 	ctx context.Context,
 	k8sClient ctrlclient.Client,
@@ -1451,7 +1551,8 @@ func doReconfigure(
 	moVM mo.VirtualMachine,
 	configSpec vimtypes.VirtualMachineConfigSpec) error {
 
-	if pkgcfg.FromContext(ctx).Features.FastDeploy {
+	features := pkgcfg.FromContext(ctx).Features
+	if features.FastDeploy {
 		if err := reconcileDiskPromo(
 			ctx,
 			k8sClient,
@@ -1464,7 +1565,7 @@ func doReconfigure(
 		}
 	}
 
-	if pkgcfg.FromContext(ctx).Features.BringYourOwnEncryptionKey {
+	if features.BringYourOwnEncryptionKey {
 		if err := reconcileCrypto(
 			ctx,
 			k8sClient,
@@ -1477,8 +1578,21 @@ func doReconfigure(
 		}
 	}
 
-	if pkgcfg.FromContext(ctx).Features.AllDisksArePVCs {
+	if features.AllDisksArePVCs {
 		if err := reconcileRegisterUnmanagedDisks(
+			ctx,
+			k8sClient,
+			vm,
+			vcVM,
+			moVM,
+			&configSpec); err != nil {
+
+			return err
+		}
+	}
+
+	if features.ExtensionCompatConstraint {
+		if err := reconcileExtensionCompatConstraint(
 			ctx,
 			k8sClient,
 			vm,
@@ -1512,7 +1626,7 @@ func doReconfigure(
 		return err
 	}
 
-	if pkgcfg.FromContext(ctx).Features.TelcoVMServiceAPI {
+	if features.VMServiceClasslessVM {
 		if err := reconcileAdvancedExtraConfig(
 			ctx,
 			k8sClient,
@@ -1535,7 +1649,7 @@ func doReconfigure(
 		}
 	}
 
-	if pkgcfg.FromContext(ctx).Features.VSpherePolicies {
+	if features.VSpherePolicies {
 		if err := reconcileVSpherePolicies(
 			ctx,
 			k8sClient,
@@ -1548,7 +1662,13 @@ func doReconfigure(
 		}
 	}
 
-	if pkgcfg.FromContext(ctx).Features.VMSharedDisks {
+	if features.VMHardAffinityDuringExecution {
+		if err := reconcileAffinity(ctx, k8sClient, vm, moVM, &configSpec); err != nil {
+			return err
+		}
+	}
+
+	if features.VMSharedDisks {
 		if err := reconcileVirtualControllers(
 			ctx,
 			k8sClient,

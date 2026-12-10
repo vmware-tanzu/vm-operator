@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.16.1
+    controller-gen.kubebuilder.io/version: v0.22.0
   name: virtualmachineservices.vmoperator.vmware.com
 spec:
   group: vmoperator.vmware.com
@@ -80,11 +80,12 @@ spec:
                 type: string
               loadBalancerIP:
                 description: |-
-                  Only applies to VirtualMachineService Type: LoadBalancer
+                  Only applies to VirtualMachineService Type: LoadBalancer.
                   LoadBalancer will get created with the IP specified in this field.
                   This feature depends on whether the underlying load balancer provider supports specifying
                   the loadBalancerIP when a load balancer is created.
                   This field will be ignored if the provider does not support the feature.
+
                   Deprecated: This field was under-specified and its meaning varies across implementations.
                   Using it is non-portable and it may not support dual-stack.
                   Users are encouraged to use implementation-specific annotations when available.
@@ -240,11 +241,12 @@ spec:
                 type: string
               loadBalancerIP:
                 description: |-
-                  Only applies to VirtualMachineService Type: LoadBalancer
+                  Only applies to VirtualMachineService Type: LoadBalancer.
                   LoadBalancer will get created with the IP specified in this field.
                   This feature depends on whether the underlying load balancer provider
                   supports specifying the loadBalancerIP when a load balancer is created.
                   This field will be ignored if the provider does not support the feature.
+
                   Deprecated: This field was under-specified and its meaning varies across implementations.
                   Using it is non-portable and it may not support dual-stack.
                   Users are encouraged to use implementation-specific annotations when available.
@@ -416,6 +418,7 @@ spec:
                   This feature depends on whether the underlying load balancer provider
                   supports specifying the loadBalancerIP when a load balancer is created.
                   This field will be ignored if the provider does not support the feature.
+
                   Deprecated: This field was under-specified and its meaning varies across implementations.
                   Using it is non-portable and it may not support dual-stack.
                   Users are encouraged to use implementation-specific annotations when available.
@@ -587,6 +590,7 @@ spec:
                   This feature depends on whether the underlying load balancer provider
                   supports specifying the loadBalancerIP when a load balancer is created.
                   This field will be ignored if the provider does not support the feature.
+
                   Deprecated: This field was under-specified and its meaning varies across implementations.
                   Using it is non-portable and it may not support dual-stack.
                   Users are encouraged to use implementation-specific annotations when available.
@@ -758,6 +762,7 @@ spec:
                   This feature depends on whether the underlying load balancer provider
                   supports specifying the loadBalancerIP when a load balancer is created.
                   This field will be ignored if the provider does not support the feature.
+
                   Deprecated: This field was under-specified and its meaning varies across implementations.
                   Using it is non-portable and it may not support dual-stack.
                   Users are encouraged to use implementation-specific annotations when available.
@@ -969,6 +974,7 @@ spec:
                   This feature depends on whether the underlying load balancer provider
                   supports specifying the loadBalancerIP when a load balancer is created.
                   This field will be ignored if the provider does not support the feature.
+
                   Deprecated: This field was under-specified and its meaning varies across implementations.
                   Using it is non-portable and it may not support dual-stack.
                   Users are encouraged to use implementation-specific annotations when available.

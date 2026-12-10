@@ -4,25 +4,33 @@
 package vmoperator
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"math"
 	"net"
 	"reflect"
+	"slices"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/vmware/govmomi/object"
 	"github.com/vmware/govmomi/vim25"
+	"github.com/vmware/govmomi/vim25/mo"
+	vimtypes "github.com/vmware/govmomi/vim25/types"
 	"k8s.io/apimachinery/pkg/api/meta"
 
+	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/client-go/util/retry"
 	e2eframework "k8s.io/kubernetes/test/e2e/framework"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -38,9 +46,8 @@ import (
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/consts"
 )
 
-const virtualMachineKind = "VirtualMachine"
-
 const (
+	virtualMachineKind     = "VirtualMachine"
 	NetworkProviderTypeVPC = "NSXT_VPC"
 )
 
@@ -54,7 +61,7 @@ type NetworkProviderInfo struct {
 
 func IsNetworkNsxtVPC(ctx context.Context, client ctrlclient.Client, config *config.E2EConfig) bool {
 	envs, err := utils.GetCommandEnvVars(ctx, client, config.GetVariable("VMOPNamespace"), config.GetVariable("VMOPDeploymentName"), config.GetVariable("VMOPManagerCommand"))
-	Expect(err).ToNot(HaveOccurred(), "%q cannot not be fetched from %q", config.GetVariable("EnvNetworkProvider"), config.GetVariable("VMOPManagerCommand"))
+	Expect(err).ToNot(HaveOccurred(), "%q cannot be fetched from %q", config.GetVariable("EnvNetworkProvider"), config.GetVariable("VMOPManagerCommand"))
 
 	return envs[config.GetVariable("EnvNetworkProvider")] == NetworkProviderTypeVPC
 }
@@ -63,240 +70,352 @@ func IsNetworkNsxtVPC(ctx context.Context, client ctrlclient.Client, config *con
 // indicated by the Get() retuning success.
 func WaitForVirtualMachineToExist(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName string) {
 	By("Verifying the existence of VM CR in etcd")
-	Eventually(func() bool {
+	Eventually(func(g Gomega) {
 		vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
-		if err != nil {
-			e2eframework.Logf("retry due to: %v", err)
-			return false
-		}
-
-		return vm != nil
-	}, config.GetIntervals("default", "wait-virtual-machine-creation")...).Should(BeTrue(), "Timed out waiting for k8s VirtualMachine %s to exist", vmName)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(vm).NotTo(BeNil())
+	}, config.GetIntervals("default", "wait-virtual-machine-creation")...).Should(Succeed(), "Timed out waiting for k8s VirtualMachine %s to exist", vmName)
 }
 
 // WaitForVirtualMachineConditionCreated waits for the VM to be created on VC,
 // as indicated by the VirtualMachineConditionCreated condition.
 func WaitForVirtualMachineConditionCreated(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName string) {
 	By("Waiting for vSphere VM to be created")
-	Eventually(func(g Gomega) bool {
+	Eventually(func(g Gomega) {
 		vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
-		if err != nil {
-			e2eframework.Logf("retry due to: %v", err)
-			return false
-		}
+		g.Expect(err).NotTo(HaveOccurred())
 
 		actualCondition := meta.FindStatusCondition(vm.GetConditions(), vmopv1.VirtualMachineConditionCreated)
 		g.Expect(actualCondition).ToNot(BeNil())
 		g.Expect(actualCondition.Status).To(Equal(metav1.ConditionTrue))
-
-		return true
-	}, config.GetIntervals("default", "wait-virtual-machine-creation")...).Should(BeTrue(),
+	}, config.GetIntervals("default", "wait-virtual-machine-creation")...).Should(Succeed(),
 		"Timed out waiting for VirtualMachine %s to be created on VC", vmName)
 }
 
 // WaitForVirtualMachineImageCacheReady waits for VirtualMachineConditionImageCacheReady to become True.
 // This is needed for ISO-type images whose content library files must be cached on the datastore.
-func WaitForVirtualMachineImageCacheReady(ctx context.Context,
+func WaitForVirtualMachineImageCacheReady(
+	ctx context.Context,
 	config *config.E2EConfig,
-	client ctrlclient.Client, ns, vmName string) {
+	client ctrlclient.Client, ns, vmName string,
+	optSpec ...string) {
+
+	spec := "default"
+	if len(optSpec) > 0 && optSpec[0] != "" {
+		spec = optSpec[0]
+	}
+
 	By("Waiting for VirtualMachine image cache to be ready")
 
 	Eventually(func(g Gomega) {
 		vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
-		if err != nil {
-			e2eframework.Logf("retry waiting for image cache: %v", err)
-			g.Expect(err).ToNot(HaveOccurred())
-			return
-		}
+		g.Expect(err).ToNot(HaveOccurred())
 
-		for _, cond := range vm.Status.Conditions {
-			if cond.Type == vmopv1.VirtualMachineConditionImageCacheReady {
-				g.Expect(cond.Status).To(Equal(metav1.ConditionTrue),
-					"VirtualMachineConditionImageCacheReady is %s: %s", cond.Status, cond.Message)
-				return
-			}
-		}
-
-		// Condition not yet present — keep waiting.
-		g.Expect(false).To(BeTrue(),
-			"VirtualMachineConditionImageCacheReady condition not yet present on VM %s/%s",
-			ns, vmName)
-	}, config.GetIntervals("default", "wait-virtual-machine-image-creation")...).
+		cond := meta.FindStatusCondition(vm.GetConditions(), vmopv1.VirtualMachineConditionImageCacheReady)
+		g.Expect(cond).ToNot(BeNil(),
+			"VirtualMachineConditionImageCacheReady condition not yet present on VM %s/%s", ns, vmName)
+		g.Expect(cond.Status).To(Equal(metav1.ConditionTrue),
+			"VirtualMachineConditionImageCacheReady is %s: %s", cond.Status, cond.Message)
+	}, config.GetIntervals(spec, "wait-virtual-machine-image-creation")...).
 		Should(Succeed(), "Timed out waiting for VirtualMachine %s/%s image cache to be ready", ns, vmName)
 }
 
 // WaitForVirtualMachineStatusClassUpdated waits for the VM Status to
 // report the expected class name.
 func WaitForVirtualMachineStatusClassUpdated(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName, className string) {
-	Eventually(func(g Gomega) bool {
+	Eventually(func(g Gomega) {
 		vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
-		if err != nil {
-			e2eframework.Logf("retry due to: %v", err)
-			return false
-		}
+		g.Expect(err).NotTo(HaveOccurred())
 
 		g.Expect(vm.Status.Class).NotTo(BeNil())
 		g.Expect(vm.Status.Class.Name).To(Equal(className))
-
-		return true
-	}, config.GetIntervals("default", "wait-virtual-machine-resize")...).Should(BeTrue(), "Timed out waiting for VirtualMachines %s Status.Class to be updated to %s", vmName, className)
+	}, config.GetIntervals("default", "wait-virtual-machine-resize")...).Should(Succeed(), "Timed out waiting for VirtualMachines %s Status.Class to be updated to %s", vmName, className)
 }
 
+// UpdateVirtualMachineClassName sets the VM's class name. The config parameter
+// is retained for callers but is no longer consulted: the patch retries on its
+// own bounded backoff rather than on the spec's wait intervals.
 func UpdateVirtualMachineClassName(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName, className string) {
-	Eventually(func() bool {
-		vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
-		if err != nil {
-			e2eframework.Logf("retry due to: %v", err)
-			return false
-		}
-
-		vm.Spec.ClassName = className
-		if err := client.Update(ctx, vm); err != nil {
-			e2eframework.Logf("retry due to: %v", err)
-			return false
-		}
-
-		return true
-	}, config.GetIntervals("default", "wait-virtual-machine-resize")...).Should(BeTrue(), "Timed out updating VirtualMachines %s ClassName to %s", vmName, className)
+	Expect(PatchVirtualMachineWithRetry(ctx, client, ns, vmName,
+		func(vm *vmopv1.VirtualMachine) error {
+			vm.Spec.ClassName = className
+			return nil
+		})).To(Succeed(),
+		"failed to update VirtualMachine %s ClassName to %s", vmName, className)
 }
 
-// Utility function to check a particular condition consistency on a given list of Virtual Machine.
+// CheckVirtualMachinesConditionConsistent asserts that the named conditions on
+// the VirtualMachine remain at the expected status (and, if False, reason)
+// for the duration of the "consistent-virtual-machine-condition" interval.
+// At least one expected condition must be provided; an empty list fails the
+// spec immediately rather than passing vacuously. The failure message names
+// the condition type along with the expected and actual values.
 func CheckVirtualMachinesConditionConsistent(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client,
-	ns string, vmName string, expectedCondition metav1.Condition) {
+	ns string, vmName string, expectedConditions ...metav1.Condition) {
+	GinkgoHelper()
+
+	if len(expectedConditions) == 0 {
+		Fail("CheckVirtualMachinesConditionConsistent requires at least one expected condition")
+	}
+
 	Consistently(func(g Gomega) {
 		vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
-		g.Expect(err).ToNot(HaveOccurred())
+		g.Expect(err).ToNot(HaveOccurred(), "get VM %s/%s", ns, vmName)
 
-		actualCondition := meta.FindStatusCondition(vm.GetConditions(), expectedCondition.Type)
-		g.Expect(actualCondition).ToNot(BeNil())
-		g.Expect(actualCondition.Status).Should(Equal(expectedCondition.Status))
-
-		if actualCondition.Status == metav1.ConditionFalse {
-			g.Expect(actualCondition.Reason).Should(Equal(expectedCondition.Reason))
+		for _, expected := range expectedConditions {
+			actual := meta.FindStatusCondition(vm.GetConditions(), expected.Type)
+			g.Expect(actual).ToNot(BeNil(), "VM %s/%s condition %s is missing", ns, vmName, expected.Type)
+			g.Expect(actual.Status).To(Equal(expected.Status),
+				"VM %s/%s condition %s status changed: expected %s, got %s (reason %q)",
+				ns, vmName, expected.Type, expected.Status, actual.Status, actual.Reason)
+			if actual.Status == metav1.ConditionFalse {
+				g.Expect(actual.Reason).To(Equal(expected.Reason),
+					"VM %s/%s condition %s reason changed: expected %q, got %q",
+					ns, vmName, expected.Type, expected.Reason, actual.Reason)
+			}
 		}
-	}, config.GetIntervals("default", "consistent-virtual-machine-condition")...).Should(Succeed(), "VirtualMachine conditions changed")
+	}, config.GetIntervals("default", "consistent-virtual-machine-condition")...).Should(Succeed(),
+		"VM %s/%s conditions did not remain consistent", ns, vmName)
 }
 
-// Utility function to check Virtual Machine creation.
+// WaitForVirtualMachineCreation waits for the VirtualMachine to exist, be
+// created on vSphere, reach the powered-on state, and have an IPv4 address.
 func WaitForVirtualMachineCreation(ctx context.Context, config *config.E2EConfig, svClusterClient ctrlclient.Client, ns, vmName string) {
 	By(fmt.Sprintf("Verify that a single VirtualMachine '%s/%s' is created", ns, vmName))
 	WaitForVirtualMachineToExist(ctx, config, svClusterClient, ns, vmName)
 	WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, ns, vmName)
-	WaitForVirtualMachinePowerState(ctx, config, svClusterClient, ns, vmName, string(vmopv1.VirtualMachinePowerStateOn))
+	WaitForVirtualMachinePowerState(ctx, config, svClusterClient, ns, vmName, vmopv1.VirtualMachinePowerStateOn)
 	WaitForVirtualMachineIP(ctx, config, svClusterClient, ns, vmName)
 }
 
-// Utility function to check Virtual Machine Status IP.
-func WaitForVirtualMachineIP(ctx context.Context, config *config.E2EConfig, svClusterClient ctrlclient.Client, ns, vmName string) {
-	By(fmt.Sprintf("Verify that an IP (ipv4) is allocated to the VirtualMachine '%s/%s'", ns, vmName))
-	Eventually(func() bool {
+// intervalDurations converts a config Eventually-style interval pair (as
+// returned by E2EConfig.GetIntervals, e.g. []any{"5m", "3s"}) into a
+// (timeout, poll) duration pair for wait.PollUntilContextTimeout.
+func intervalDurations(intervals []any) (timeout, poll time.Duration) {
+	timeout, err := time.ParseDuration(fmt.Sprint(intervals[0]))
+	Expect(err).ToNot(HaveOccurred())
+	poll, err = time.ParseDuration(fmt.Sprint(intervals[1]))
+	Expect(err).ToNot(HaveOccurred())
+	return timeout, poll
+}
+
+// hasVirtualMachineIP polls, without failing the spec, whether the
+// VirtualMachine has an IPv4 address within the given timeout.
+func hasVirtualMachineIP(
+	ctx context.Context,
+	svClusterClient ctrlclient.Client,
+	ns, vmName string,
+	timeout, poll time.Duration) bool {
+
+	err := wait.PollUntilContextTimeout(ctx, poll, timeout, true, func(ctx context.Context) (bool, error) {
 		vm, err := utils.GetVirtualMachine(ctx, svClusterClient, ns, vmName)
 		if err != nil {
 			e2eframework.Logf("retry due to: %v", err)
-			return false
+			return false, nil
 		}
 
-		return vm.Status.Network != nil &&
-			vm.Status.Network.PrimaryIP4 != "" &&
-			net.ParseIP(vm.Status.Network.PrimaryIP4).To4() != nil
-	}, config.GetIntervals("default", "wait-virtual-machine-vmip")...).Should(BeTrue())
+		if vm.Status.Network == nil || vm.Status.Network.PrimaryIP4 == "" {
+			return false, nil
+		}
+
+		return net.ParseIP(vm.Status.Network.PrimaryIP4) != nil, nil
+	})
+	return err == nil
 }
 
-// Utility function to check Virtual Machine Status MoID.
+// WaitForVirtualMachineIP checks the VirtualMachine's Status IP. If the
+// first wait times out, it checks disk promotion state. When promotion has
+// started and is not yet Synced, that is a plausible cause (promotion can
+// reset guest networking), so it waits for promotion to finish and checks the
+// IP once more. The promotion wait is skipped when Synced is already True or
+// PromoteDisksMode is Disabled, since there is nothing to wait for in either
+// case. Synced can be stale for a VM that was promoted earlier and then given
+// a new child disk, until the diskpromo reconciler resets it.
+func WaitForVirtualMachineIP(
+	ctx context.Context,
+	config *config.E2EConfig,
+	svClusterClient ctrlclient.Client,
+	ns, vmName string,
+	optSpec ...string) {
+
+	spec := "default"
+	if len(optSpec) > 0 && optSpec[0] != "" {
+		spec = optSpec[0]
+	}
+
+	ipTimeout, ipPoll := intervalDurations(config.GetIntervals(spec, "wait-virtual-machine-vmip"))
+
+	By(fmt.Sprintf("Verify that an IP (ipv4) is allocated to the VirtualMachine '%s/%s'", ns, vmName))
+	if hasVirtualMachineIP(ctx, svClusterClient, ns, vmName, ipTimeout, ipPoll) {
+		return
+	}
+
+	vm, err := utils.GetVirtualMachine(ctx, svClusterClient, ns, vmName)
+	Expect(err).ToNot(HaveOccurred())
+	// Synced=True means promotion already completed or was never needed. For
+	// PromoteDisksMode=Disabled, the diskpromo reconciler removes the Synced
+	// condition, so it never becomes True; skip the wait for those VMs too.
+	// Go straight to the final IP check in both cases.
+	promotionDisabled := vm.Spec.PromoteDisksMode == vmopv1.VirtualMachinePromoteDisksModeDisabled
+	if !promotionDisabled && !meta.IsStatusConditionTrue(vm.GetConditions(), vmopv1.VirtualMachineDiskPromotionSynced) {
+		if !meta.IsStatusConditionTrue(vm.GetConditions(), vmopv1.VirtualMachineDiskPromotionStarted) {
+			Fail(fmt.Sprintf("Timed out waiting for disk promotion to complete while waiting for VirtualMachine %s to get an IPv4 address", vmName))
+		}
+
+		By(fmt.Sprintf("VirtualMachine '%s/%s' IP not ready yet; wait for disk promotion in case it's the cause", ns, vmName))
+		promoTimeout, promoPoll := intervalDurations(config.GetIntervals("default", "wait-virtual-machine-disk-promotion"))
+		if err := wait.PollUntilContextTimeout(ctx, promoPoll, promoTimeout, true, func(ctx context.Context) (bool, error) {
+			vm, err := utils.GetVirtualMachine(ctx, svClusterClient, ns, vmName)
+			if err != nil {
+				e2eframework.Logf("retry due to: %v", err)
+				return false, nil
+			}
+
+			return meta.IsStatusConditionTrue(vm.GetConditions(), vmopv1.VirtualMachineDiskPromotionSynced), nil
+		}); err != nil {
+			e2eframework.Logf("disk promotion did not reach Synced=True for VirtualMachine %s/%s: %v", ns, vmName, err)
+		}
+	}
+
+	By(fmt.Sprintf("Verify that an IP (ipv4) is allocated to the VirtualMachine '%s/%s'", ns, vmName))
+	Expect(hasVirtualMachineIP(ctx, svClusterClient, ns, vmName, ipTimeout, ipPoll)).To(BeTrue(),
+		"Timed out waiting for VirtualMachine %s to get an IPv4 address after checking disk promotion", vmName)
+}
+
+// GetVirtualMachineServiceEndpointsTargetRefNames returns the set of VM names
+// referenced via TargetRef by the named VirtualMachineService's Endpoints,
+// across both ready and not-ready addresses.
+func GetVirtualMachineServiceEndpointsTargetRefNames(ctx context.Context, client ctrlclient.Client, ns, name string) (sets.Set[string], error) {
+	endpoints := &corev1.Endpoints{}
+	if err := client.Get(ctx, ctrlclient.ObjectKey{Namespace: ns, Name: name}, endpoints); err != nil {
+		return nil, err
+	}
+
+	names := sets.New[string]()
+	for _, subset := range endpoints.Subsets {
+		for _, addr := range subset.Addresses {
+			if addr.TargetRef != nil {
+				names.Insert(addr.TargetRef.Name)
+			}
+		}
+		for _, addr := range subset.NotReadyAddresses {
+			if addr.TargetRef != nil {
+				names.Insert(addr.TargetRef.Name)
+			}
+		}
+	}
+
+	return names, nil
+}
+
+// WaitForVirtualMachineServiceEndpointsVMs waits until the named
+// VirtualMachineService's Endpoints reference exactly the given set of VMs
+// via TargetRef, no more and no less.
+func WaitForVirtualMachineServiceEndpointsVMs(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, name string, expectedVMNames []string) {
+	By(fmt.Sprintf("Verify VirtualMachineService '%s/%s' Endpoints reference exactly VMs %v", ns, name, expectedVMNames))
+	Eventually(func(g Gomega) {
+		names, err := GetVirtualMachineServiceEndpointsTargetRefNames(ctx, client, ns, name)
+		g.Expect(err).ToNot(HaveOccurred())
+		g.Expect(names.UnsortedList()).To(ConsistOf(expectedVMNames))
+	}, config.GetIntervals("default", "wait-virtual-machine-service-endpoints")...).Should(Succeed(),
+		"Timed out waiting for VirtualMachineService %s/%s Endpoints to reference exactly VMs %v", ns, name, expectedVMNames)
+}
+
+// WaitForVirtualMachineMOID waits for the VirtualMachine to have a non-empty
+// status.uniqueID (its vSphere MoID) and returns it.
 func WaitForVirtualMachineMOID(ctx context.Context, config *config.E2EConfig, svClusterClient ctrlclient.Client, ns, vmName string) string {
 	var moID string
 	By("Verify that the VirtualMachine has a Unique ID/MOID")
-	Eventually(func() bool {
+	Eventually(func(g Gomega) {
 		vm, err := utils.GetVirtualMachine(ctx, svClusterClient, ns, vmName)
-		if err != nil {
-			e2eframework.Logf("retry due to: %v", err)
-			return false
-		}
+		g.Expect(err).NotTo(HaveOccurred())
 
 		moID = vm.Status.UniqueID
-		return moID != ""
-	}, config.GetIntervals("default", "wait-virtual-machine-moid")...).Should(BeTrue())
+		g.Expect(moID).NotTo(BeEmpty())
+	}, config.GetIntervals("default", "wait-virtual-machine-moid")...).Should(Succeed(), "Timed out waiting for VirtualMachine %s to have a MOID", vmName)
 
 	return moID
 }
 
-// Utility function to check PVC Attachment with Virtual Machine Status.
+// WaitForVirtualMachineMoRef waits for the VirtualMachine to have a non-empty
+// status.uniqueID and returns it as a vSphere managed object reference.
+func WaitForVirtualMachineMoRef(ctx context.Context, config *config.E2EConfig, svClusterClient ctrlclient.Client, ns, vmName string) vimtypes.ManagedObjectReference {
+	moID := WaitForVirtualMachineMOID(ctx, config, svClusterClient, ns, vmName)
+	return vimtypes.ManagedObjectReference{Type: "VirtualMachine", Value: moID}
+}
+
+// WaitForPVCAttachment waits for the named PVC-backed volume to be attached
+// to the VirtualMachine, as reported in status.volumes.
 func WaitForPVCAttachment(ctx context.Context, config *config.E2EConfig, svClusterClient ctrlclient.Client, ns, vmName, pvcName string) {
 	By("Verify that the VirtualMachine has a PVC attachment: " + pvcName)
 	// Note that we rely on the assumption that the volume name is the
 	// same as the PVC name. This is enforced by the VM manifest
 	// builder that uses the PVC name as the volume name.
-	Eventually(func() bool {
+	Eventually(func(g Gomega) {
 		vm, err := utils.GetVirtualMachine(ctx, svClusterClient, ns, vmName)
-		if err != nil {
-			e2eframework.Logf("retry due to: %v", err)
-			return false
-		}
+		g.Expect(err).NotTo(HaveOccurred())
 
+		var found, attached bool
 		for _, vol := range vm.Status.Volumes {
 			if strings.HasPrefix(vol.Name, pvcName) {
-				return vol.Attached
+				found = true
+				attached = vol.Attached
+				break
 			}
 		}
 
-		return false
-	}, config.GetIntervals("default", "wait-pvc-attachment")...).Should(BeTrue())
+		g.Expect(found).To(BeTrue(), "no volume found with name prefix %s", pvcName)
+		g.Expect(attached).To(BeTrue(), "volume %s is not yet attached", pvcName)
+	}, config.GetIntervals("default", "wait-pvc-attachment")...).Should(Succeed(),
+		"Timed out waiting for VirtualMachine %s/%s to have PVC %s attached", ns, vmName, pvcName)
 }
 
-// Utility function to check Virtual Machine Instance Storage Annotations.
+// WaitForVirtualMachineInstanceStorageAnnotations waits for the
+// VirtualMachine to exist and have the instance-storage-selected-node
+// annotation set.
 func WaitForVirtualMachineInstanceStorageAnnotations(ctx context.Context, config *config.E2EConfig, svClusterClient ctrlclient.Client, ns, vmName string) {
 	By("Verify that we have a single VirtualMachine")
 	WaitForVirtualMachineToExist(ctx, config, svClusterClient, ns, vmName)
 
 	By("Verify that VirtualMachine is up and running in vSphere and Instance Storage Annotations are added")
-	Eventually(func(g Gomega) bool {
+	Eventually(func(g Gomega) {
 		vm, err := utils.GetVirtualMachine(ctx, svClusterClient, ns, vmName)
-		if err != nil {
-			e2eframework.Logf("retry due to: %v", err)
-			return false
-		}
-
+		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(vm.GetAnnotations()).To(HaveKey("vmoperator.vmware.com/instance-storage-selected-node"))
-
-		return true
-	}, config.GetIntervals("default", "wait-virtual-machine-creation")...).Should(BeTrue())
+	}, config.GetIntervals("default", "wait-virtual-machine-creation")...).Should(Succeed(),
+		"Timed out waiting for VirtualMachine %s/%s to have Instance Storage annotations", ns, vmName)
 }
 
-// Utility function to ensure that a condition on a VirtualMachine resource eventually reaches the expected status.
+// WaitOnVirtualMachineConditionUpdate waits for the named condition on a
+// VirtualMachine to reach the expected status, and, if the status is False,
+// the expected reason. It uses the "wait-virtual-machine-condition-update"
+// interval; use WaitOnVirtualMachineCondition when waiting on a condition
+// during initial VM creation.
 func WaitOnVirtualMachineConditionUpdate(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName string,
 	expectedCondition metav1.Condition) {
-	Eventually(func() bool {
+	Eventually(func(g Gomega) {
 		vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
-		if err != nil {
-			e2eframework.Logf("retry due to: %v", err)
-			return false
-		}
+		g.Expect(err).NotTo(HaveOccurred())
 
 		actualCondition := meta.FindStatusCondition(vm.GetConditions(), expectedCondition.Type)
-		if actualCondition == nil {
-			return false
-		}
-
-		if actualCondition.Status != expectedCondition.Status {
-			// wait and retry condition fetch in a while
-			return false
-		}
+		g.Expect(actualCondition).ToNot(BeNil())
+		g.Expect(actualCondition.Status).To(Equal(expectedCondition.Status))
 
 		if actualCondition.Status == metav1.ConditionFalse {
 			// Wait for reason eventually to become the expected one.
 			// When we delete a VMClass, if WCP_Namespaced_VM_Class is not enabled,
 			// the reason may be VirtualMachineClassBindingNotFound at first,
 			// but it would eventually be VirtualMachineClassNotFound
-			if actualCondition.Reason != expectedCondition.Reason {
-				return false
-			}
+			g.Expect(actualCondition.Reason).To(Equal(expectedCondition.Reason))
 		}
-
-		return true
-	}, config.GetIntervals("default", "wait-virtual-machine-condition-update")...).Should(BeTrue(), "Timed out waiting for VirtualMachines %s condition to be updated", vmName)
+	}, config.GetIntervals("default", "wait-virtual-machine-condition-update")...).Should(Succeed(), "Timed out waiting for VirtualMachines %s condition to be updated", vmName)
 }
 
-// Utility function to check a particular condition on Virtual Machine creation.
+// WaitOnVirtualMachineCondition waits for the named condition on a
+// VirtualMachine to reach the expected status, and, if the status is False,
+// the expected reason. It uses the "wait-virtual-machine-creation" interval;
+// use WaitOnVirtualMachineConditionUpdate when waiting on a condition that
+// changes after the VM already exists.
 func WaitOnVirtualMachineCondition(
 	ctx context.Context,
 	config *config.E2EConfig,
@@ -318,13 +437,103 @@ func WaitOnVirtualMachineCondition(
 	}, config.GetIntervals("default", "wait-virtual-machine-creation")...).Should(Succeed(), "Timed out waiting for Condition: %+v on VirtualMachine: %s", expectedCondition, vmName)
 }
 
+// findBootDiskVolume returns the volume at ControllerBusNumber 0, UnitNumber 0
+// (the boot disk), or nil if spec.volumes has no such entry.
+// Note: This assumes there is only a single boot disk. Reconsider if/when
+// multiple boot disks are supported.
+func findBootDiskVolume(volumes []vmopv1.VirtualMachineVolume) *vmopv1.VirtualMachineVolume {
+	for i := range volumes {
+		vol := &volumes[i]
+		if vol.ControllerBusNumber != nil && *vol.ControllerBusNumber == 0 &&
+			vol.UnitNumber != nil && *vol.UnitNumber == 0 {
+			return vol
+		}
+	}
+	return nil
+}
+
+// IntervalOptions customizes which config-file interval entry a wait helper
+// uses. A nil *IntervalOptions, or one with a nil Spec, selects the
+// "default" interval; passing a non-nil Spec looks up "<Spec>/<key>" first
+// and falls back to "default/<key>" (see config.GetIntervals). Use this when
+// a specific spec needs a different budget than every other caller of the
+// same helper.
+type IntervalOptions struct {
+	Spec *string
+}
+
+// spec returns the interval spec to use, defaulting to "default" for a nil
+// receiver or a nil Spec field.
+func (o *IntervalOptions) spec() string {
+	if o == nil || o.Spec == nil {
+		return "default"
+	}
+	return *o.Spec
+}
+
+// WaitForBootDiskPVC waits for the VirtualMachineUnmanagedVolumesBackfilled and
+// VirtualMachineUnmanagedVolumesRegistered conditions to become true, then polls
+// spec.volumes until the boot disk (ControllerBusNumber 0, UnitNumber 0) has a
+// non-empty PersistentVolumeClaim.ClaimName. Returns the boot-disk volume name.
+// Only call this when the AllDisksArePVCs capability is enabled.
+//
+// opts selects the "wait-virtual-machine-condition-update" interval; pass
+// nil unless a specific spec needs a longer budget for boot-disk promotion
+// (e.g. because it is known to trigger a live Storage vMotion) without
+// affecting every other caller of this function.
+func WaitForBootDiskPVC(
+	ctx context.Context,
+	config *config.E2EConfig,
+	client ctrlclient.Client,
+	ns, vmName string,
+	opts *IntervalOptions,
+) (string, *vmopv1.VirtualMachine) {
+	By("Waiting on virtual machine conditions to become true")
+
+	conditions := []metav1.Condition{
+		{
+			Type:   consts.VMUnmanagedVolumesBackfilledCondition,
+			Status: metav1.ConditionTrue,
+		},
+		{
+			Type:   consts.VMUnmanagedVolumesRegisteredCondition,
+			Status: metav1.ConditionTrue,
+		},
+	}
+	for _, condition := range conditions {
+		WaitOnVirtualMachineCondition(ctx, config, client, ns, vmName, condition)
+	}
+
+	By("Waiting for the boot disk to be promoted to a PVC")
+	var (
+		bootDiskVolName string
+		vm              *vmopv1.VirtualMachine
+	)
+	Eventually(func(g Gomega) {
+		var err error
+		vm, err = utils.GetVirtualMachine(ctx, client, ns, vmName)
+		g.Expect(err).NotTo(HaveOccurred(), "failed to get VirtualMachine %s/%s", ns, vmName)
+
+		bootDiskVol := findBootDiskVolume(vm.Spec.Volumes)
+		g.Expect(bootDiskVol).ToNot(BeNil(), "boot disk volume not found in spec.volumes")
+		g.Expect(bootDiskVol.PersistentVolumeClaim).ToNot(BeNil(),
+			"Expected boot disk to have a PersistentVolumeClaim")
+		g.Expect(bootDiskVol.PersistentVolumeClaim.ClaimName).ToNot(BeEmpty(),
+			"Expected boot disk PVC to have a claim name")
+		bootDiskVolName = bootDiskVol.Name
+	}, config.GetIntervals(opts.spec(), "wait-virtual-machine-condition-update")...).
+		Should(Succeed(), "Timed out waiting for boot disk to be found in spec.volumes")
+
+	return bootDiskVolName, vm
+}
+
 // Utility function to ensure that a VirtualMachine is deleted.
 func WaitForVirtualMachineToBeDeleted(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName string) {
 	Eventually(func(g Gomega) {
 		_, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
 		g.Expect(err).To(HaveOccurred())
 		g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
-	}, config.GetIntervals("default", "wait-virtual-machine-deletion")...).Should(Succeed(), "Timed out waiting for VirtualMachine %s to be deleted", vmName)
+	}, config.GetIntervals("default", "wait-virtual-machine-deletion")...).WithContext(ctx).Should(Succeed(), "Timed out waiting for VirtualMachine %s to be deleted", vmName)
 }
 
 // Utility function to ensure that a Subnet/SubnetSet is deleted.
@@ -343,61 +552,233 @@ func WaitForSubnetOrSubnetSetToBeDeleted(ctx context.Context, config *config.E2E
 			g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
 		}, config.GetIntervals("default", "wait-subnet-deletion")...).Should(Succeed(), "Timed out waiting for SubnetSet %s to be deleted", subnetName)
 	default:
-		Expect(false).To(BeTrue(), "unknown kind: %s", kind)
+		Fail(fmt.Sprintf("unknown kind: %s", kind))
 	}
 }
 
 func WaitForVirtualMachineZone(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, zone, vmName string) {
-	Eventually(func(g Gomega) bool {
+	Eventually(func(g Gomega) {
 		vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
-		if err != nil {
-			e2eframework.Logf("retry due to: %v", err)
-			return false
-		}
+		g.Expect(err).NotTo(HaveOccurred())
 
 		if zone == "" {
 			g.Expect(vm.Status.Zone).ToNot(BeEmpty())
 		} else {
 			g.Expect(vm.Status.Zone).To(Equal(zone))
 		}
-
-		return true
-	}, config.GetIntervals("default", "wait-virtual-machine-creation")...).Should(BeTrue(), "Timed out waiting for VirtualMachines %s to be created in zone %s", vmName, zone)
+	}, config.GetIntervals("default", "wait-virtual-machine-creation")...).Should(Succeed(), "Timed out waiting for VirtualMachines %s to be created in zone %s", vmName, zone)
 }
 
-func UpdateVirtualMachinePowerState(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName, powerState string) {
-	Eventually(func() bool {
-		vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
-		if err != nil {
-			e2eframework.Logf("retry due to: %v", err)
-			return false
-		}
+// PatchVirtualMachine fetches an existing VM, applies mutateFn, and patches any
+// changes to its spec or metadata. It never creates a VM. The callback must not
+// change the VM's name or namespace. By default, it uses a plain merge patch.
+// Pass ctrlclient.MergeFromWithOptimisticLock{} to reject concurrent changes.
+// Callers that retry should use PatchVirtualMachineWithRetry, which re-fetches
+// and re-applies the mutation on retryable errors.
+func PatchVirtualMachine(
+	ctx context.Context,
+	client ctrlclient.Client,
+	ns, vmName string,
+	mutateFn func(*vmopv1.VirtualMachine) error,
+	opts ...ctrlclient.MergeFromOption) error {
 
-		vm.Spec.PowerState = vmopv1.VirtualMachinePowerState(powerState)
-		if err := client.Update(ctx, vm); err != nil {
-			e2eframework.Logf("retry due to: %v", err)
-			return false
-		}
+	vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
+	if err != nil {
+		return fmt.Errorf("failed to get VirtualMachine %s/%s: %w", ns, vmName, err)
+	}
 
-		return true
-	}, config.GetIntervals("default", "wait-virtual-machine-powerstate")...).Should(BeTrue(), "Timed out updating VirtualMachines %s PowerState to %s", vmName, powerState)
+	base := vm.DeepCopy()
+	if err := mutateFn(vm); err != nil {
+		return fmt.Errorf("failed to mutate VirtualMachine %s/%s: %w", ns, vmName, err)
+	}
+	if vm.Name != vmName || vm.Namespace != ns {
+		return fmt.Errorf("mutateFn must not change VirtualMachine %s/%s name or namespace", ns, vmName)
+	}
+	if apiequality.Semantic.DeepEqual(base, vm) {
+		return nil
+	}
+
+	if err := client.Patch(ctx, vm, ctrlclient.MergeFromWithOptions(base, opts...)); err != nil {
+		return fmt.Errorf("failed to patch VirtualMachine %s/%s: %w", ns, vmName, err)
+	}
+	return nil
 }
 
+// patchRetryBackoff bounds PatchVirtualMachineWithRetry: ~10 retries over
+// roughly 10 seconds, enough to ride out a controller write storm without
+// eating into the spec's own wait intervals.
+var patchRetryBackoff = wait.Backoff{
+	Steps:    10,
+	Duration: 100 * time.Millisecond,
+	Factor:   1.5,
+	Jitter:   0.3,
+}
+
+// PatchVirtualMachineWithRetry behaves like PatchVirtualMachine but, similar
+// to the mutate loops in controller-runtime's CreateOrPatch helpers, re-fetches
+// the latest VM and re-applies mutateFn while the patch fails with a conflict
+// (only produced when the caller passes
+// ctrlclient.MergeFromWithOptimisticLock{}). Any other error, e.g. a webhook
+// rejection, is returned immediately without retrying. Transient connectivity
+// errors are deliberately not retried here: every e2e client is wrapped by
+// framework.NewRetryableClient, which already re-issues calls that fail
+// transiently, so classifying them here too would only nest a second retry
+// budget on top of that one. mutateFn may be invoked more than once against
+// freshly fetched VMs and must be idempotent — e.g. an append-style mutation
+// should first check whether the entry is already there.
+func PatchVirtualMachineWithRetry(
+	ctx context.Context,
+	client ctrlclient.Client,
+	ns, vmName string,
+	mutateFn func(*vmopv1.VirtualMachine) error,
+	opts ...ctrlclient.MergeFromOption) error {
+
+	return retry.OnError(patchRetryBackoff, func(err error) bool {
+		return apierrors.IsConflict(err)
+	}, func() error {
+		return PatchVirtualMachine(ctx, client, ns, vmName, mutateFn, opts...)
+	})
+}
+
+// UpdateVirtualMachinePowerState patches the desired power state of an existing
+// VM, re-applying the change with the latest VM on conflict. Power state is a
+// scalar the controllers never write for an ungrouped VM, so the patch needs no
+// optimistic-lock precondition, which would only add conflicts against the
+// status churn of a reconciling VM.
+func UpdateVirtualMachinePowerState(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName string, powerState vmopv1.VirtualMachinePowerState) {
+	GinkgoHelper()
+	Expect(PatchVirtualMachineWithRetry(ctx, client, ns, vmName,
+		func(vm *vmopv1.VirtualMachine) error {
+			vm.Spec.PowerState = powerState
+			return nil
+		})).To(Succeed(),
+		"failed to update VirtualMachine %s/%s PowerState to %s", ns, vmName, powerState)
+}
+
+// UpdateVirtualMachinePowerStateAndWait patches the desired power state of an
+// existing VM and waits for its status to report that state.
+func UpdateVirtualMachinePowerStateAndWait(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName string, powerState vmopv1.VirtualMachinePowerState) {
+	GinkgoHelper()
+	UpdateVirtualMachinePowerState(ctx, config, client, ns, vmName, powerState)
+	WaitForVirtualMachinePowerState(ctx, config, client, ns, vmName, powerState)
+}
+
+// PowerOnVirtualMachineAndWait powers on an existing VM and waits for it to be powered on.
+func PowerOnVirtualMachineAndWait(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName string) {
+	GinkgoHelper()
+	UpdateVirtualMachinePowerStateAndWait(ctx, config, client, ns, vmName, vmopv1.VirtualMachinePowerStateOn)
+}
+
+// PowerOffVirtualMachineAndWait powers off an existing VM and waits for it to be powered off.
+func PowerOffVirtualMachineAndWait(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName string) {
+	GinkgoHelper()
+	UpdateVirtualMachinePowerStateAndWait(ctx, config, client, ns, vmName, vmopv1.VirtualMachinePowerStateOff)
+}
+
+// SuspendVirtualMachineAndWait suspends an existing VM using the specified
+// suspend mode and waits for it to be suspended.
+func SuspendVirtualMachineAndWait(
+	ctx context.Context,
+	config *config.E2EConfig,
+	client ctrlclient.Client,
+	ns, vmName string,
+	suspendMode vmopv1.VirtualMachinePowerOpMode) {
+
+	GinkgoHelper()
+	Expect(PatchVirtualMachineWithRetry(ctx, client, ns, vmName,
+		func(vm *vmopv1.VirtualMachine) error {
+			vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateSuspended
+			vm.Spec.SuspendMode = suspendMode
+			return nil
+		})).To(Succeed(),
+		"failed to suspend VirtualMachine %s/%s using %s suspend mode", ns, vmName, suspendMode)
+	WaitForVirtualMachinePowerState(ctx, config, client, ns, vmName, vmopv1.VirtualMachinePowerStateSuspended)
+}
+
+// WaitForVirtualMachinePowerState waits for the VM's status to report the
+// expected power state.
 func WaitForVirtualMachinePowerState(
 	ctx context.Context,
 	config *config.E2EConfig,
 	client ctrlclient.Client,
-	ns, vmName, expectedPowerState string) {
-	By(fmt.Sprintf("Waiting for VM power state to reach %s", expectedPowerState))
-	Eventually(func() bool {
-		vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
-		if err != nil {
-			e2eframework.Logf("retry due to: %v", err)
-			return false
-		}
+	ns, vmName string,
+	expectedPowerState vmopv1.VirtualMachinePowerState) {
+	GinkgoHelper()
+	WaitForVirtualMachinePowerStateWithGomega(Default, ctx, config, client, ns, vmName, expectedPowerState)
+}
 
-		return vm.Status.PowerState == vmopv1.VirtualMachinePowerState(expectedPowerState)
-	}, config.GetIntervals("default", "wait-virtual-machine-powerstate")...).Should(BeTrue(), "Timed out waiting for VirtualMachines %s PowerState to be updated to %s", vmName, expectedPowerState)
+// WaitForVirtualMachinePowerStateWithGomega is WaitForVirtualMachinePowerState
+// that reports a timeout to the given Gomega, so that the caller can handle
+// it.
+func WaitForVirtualMachinePowerStateWithGomega(
+	gm Gomega,
+	ctx context.Context,
+	config *config.E2EConfig,
+	client ctrlclient.Client,
+	ns, vmName string,
+	expectedPowerState vmopv1.VirtualMachinePowerState) {
+	GinkgoHelper()
+	By(fmt.Sprintf("Waiting for VM %s/%s power state to reach %s", ns, vmName, expectedPowerState))
+	gm.Eventually(func(g Gomega) {
+		vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(vm.Status.PowerState).To(Equal(expectedPowerState))
+	}, config.GetIntervals("default", "wait-virtual-machine-powerstate")...).WithContext(ctx).Should(Succeed(), "Timed out waiting for VirtualMachines %s PowerState to be updated to %s", vmName, expectedPowerState)
+}
+
+// diskPromotionAbsentTimeout is how long the DiskPromotionSynced condition must
+// stay absent before WaitForVirtualMachineDiskPromotion skips the wait.
+const diskPromotionAbsentTimeout = time.Minute
+
+// WaitForVirtualMachineDiskPromotion waits for the VM to finish disk
+// promotion, which is DiskPromotionSynced=True. When the supervisor supports
+// AllDisksArePVCs, it also waits for UnmanagedVolumesRegistered=True, because
+// the registration of a promoted disk starts only after the promotion.
+//
+// The promotion wait is skipped at once for PromoteDisksMode Disabled. It is
+// also skipped when the VM has no DiskPromotionSynced condition for
+// diskPromotionAbsentTimeout without a break. Only the disk promotion
+// reconciler sets it, and it runs only when FastDeploy is enabled. A test cannot
+// always tell if FastDeploy applies to a VM, and the VM controller writes the
+// power state to etcd before the conditions. Thus, one read without the
+// condition is not sufficient to skip the wait.
+//
+// VM Operator does not change the power state of a VM while a promotion task
+// runs, and the registration that follows blocks it too. Call this after the
+// VM is first powered on and before a test changes its power state, so the
+// power state change is not delayed by minutes.
+func WaitForVirtualMachineDiskPromotion(
+	ctx context.Context,
+	config *config.E2EConfig,
+	client ctrlclient.Client,
+	ns, vmName string) {
+	GinkgoHelper()
+	By(fmt.Sprintf("Waiting for VM %s/%s to finish disk promotion", ns, vmName))
+	registration := config.SupervisorCapabilities[consts.AllDisksArePVCapabilityName]
+	var absentSince time.Time
+	Eventually(func(g Gomega) {
+		vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
+		g.Expect(err).NotTo(HaveOccurred())
+		if vm.Spec.PromoteDisksMode == vmopv1.VirtualMachinePromoteDisksModeDisabled {
+			// The disk promotion reconciler does not promote disks and
+			// removes the condition.
+		} else if c := meta.FindStatusCondition(vm.GetConditions(), vmopv1.VirtualMachineDiskPromotionSynced); c != nil {
+			absentSince = time.Time{}
+			g.Expect(c.Status).To(Equal(metav1.ConditionTrue),
+				"disk promotion has not finished: %s: %s", c.Reason, c.Message)
+		} else {
+			if absentSince.IsZero() {
+				absentSince = time.Now()
+			}
+			g.Expect(time.Since(absentSince)).To(BeNumerically(">=", diskPromotionAbsentTimeout),
+				"condition %s is not set yet", vmopv1.VirtualMachineDiskPromotionSynced)
+		}
+		if registration {
+			g.Expect(meta.FindStatusCondition(vm.GetConditions(), consts.VMUnmanagedVolumesRegisteredCondition)).To(
+				HaveField("Status", metav1.ConditionTrue), "unmanaged volumes are not registered")
+		}
+	}, config.GetIntervals("default", "wait-virtual-machine-disk-promotion")...).WithContext(ctx).Should(Succeed(),
+		"Timed out waiting for VirtualMachine %s/%s to finish disk promotion", ns, vmName)
 }
 
 func WaitForLinuxPrepCustomizeNextPowerOnFalse(
@@ -422,6 +803,18 @@ func GetVirtualMachineMOID(ctx context.Context, client ctrlclient.Client, ns, vm
 	return vm.Status.UniqueID
 }
 
+// GetVirtualMachineZone returns the zone the VirtualMachine was placed in.
+// It does a single read with no retry and fails the spec if status.zone is
+// empty, since the namespace resource pool is per-zone and cannot be resolved
+// without it. Call it only after the VM has been placed.
+func GetVirtualMachineZone(ctx context.Context, client ctrlclient.Client, ns, vmName string) string {
+	vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
+	Expect(err).ShouldNot(HaveOccurred())
+	Expect(vm.Status.Zone).ShouldNot(BeEmpty(), "VM %s/%s has no status.zone", ns, vmName)
+
+	return vm.Status.Zone
+}
+
 func GetVirtualMachineIP(ctx context.Context, client ctrlclient.Client, ns, vmName string) string {
 	vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
 	Expect(err).ShouldNot(HaveOccurred())
@@ -439,35 +832,52 @@ func DeleteVirtualMachine(ctx context.Context, client ctrlclient.Client, ns, vmN
 	Expect(client.Delete(ctx, vm)).Should(Succeed())
 }
 
-func DeleteSubnetOrSubnetSet(ctx context.Context, client ctrlclient.Client, ns, subnetName, kind string) {
-	var (
-		obj ctrlclient.Object
-		err error
-	)
+// DeleteVirtualMachineAndWait deletes the VirtualMachine and waits for it to
+// be gone. It is a no-op if the VM does not exist, so it can be registered
+// unconditionally in cleanup (e.g. via DeferCleanup).
+func DeleteVirtualMachineAndWait(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName string) {
+	vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
+	if apierrors.IsNotFound(err) {
+		return
+	}
+	Expect(err).ToNot(HaveOccurred(), "failed to get VirtualMachine %s/%s", ns, vmName)
+	Expect(client.Delete(ctx, vm)).To(Succeed(), "failed to delete VirtualMachine %s/%s", ns, vmName)
+	WaitForVirtualMachineToBeDeleted(ctx, config, client, ns, vmName)
+}
+
+// DeleteSubnetOrSubnetSet deletes the Subnet or SubnetSet. It is a no-op if
+// the object does not exist. The delete is retried because a network cannot
+// be deleted until the SubnetPorts owned by a recently deleted VirtualMachine
+// have been garbage-collected.
+func DeleteSubnetOrSubnetSet(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, subnetName, kind string) {
+	var getObj func() (ctrlclient.Object, error)
 
 	switch kind {
 	case "Subnet":
-		obj, err = utils.GetSubnet(ctx, client, ns, subnetName)
+		getObj = func() (ctrlclient.Object, error) { return utils.GetSubnet(ctx, client, ns, subnetName) }
 	case "SubnetSet":
-		obj, err = utils.GetSubnetSet(ctx, client, ns, subnetName)
+		getObj = func() (ctrlclient.Object, error) { return utils.GetSubnetSet(ctx, client, ns, subnetName) }
 	default:
-		err = fmt.Errorf("unsupported kind: %s", kind)
+		Expect(false).To(BeTrue(), "unsupported kind: %s", kind)
 	}
 
-	Expect(err).ToNot(HaveOccurred())
-	Expect(client.Delete(ctx, obj)).To(Succeed())
+	Eventually(func(g Gomega) {
+		obj, err := getObj()
+		if apierrors.IsNotFound(err) {
+			return
+		}
+
+		g.Expect(err).ToNot(HaveOccurred())
+		g.Expect(client.Delete(ctx, obj)).To(Succeed())
+	}, config.GetIntervals("default", "wait-subnet-deletion")...).Should(Succeed(), "Timed out deleting %s %s/%s", kind, ns, subnetName)
 }
 
-// DescribeResourceIfExists logs the output of `kubectl describe <resource>` if the given resource exists.
-func DescribeResourceIfExists(ctx context.Context, client ctrlclient.Client, kubeconfigPath, ns, resourceName, resource string) {
-	stdout, stderr, err := framework.KubectlDescribeWithNamespacedName(ctx, kubeconfigPath, resource, ns, resourceName)
-	if bytes.Contains(stderr, []byte("NotFound")) {
-		e2eframework.Logf("Skip kubectl describe output as the resource %s '%s/%s' doesn't exist", resource, ns, resourceName)
-		return
-	}
-
-	Expect(err).ToNot(HaveOccurred(), "Failed to run kubectl describe for resource %s '%s/%s': %s", resource, ns, resourceName, stderr)
-	e2eframework.Logf("kubectl describe %s -n %s %s:\n%s", resource, ns, resourceName, stdout)
+// DeleteSubnetOrSubnetSetAndWait deletes the Subnet or SubnetSet and waits
+// for it to be gone. It is a no-op if the object does not exist, so it can be
+// registered unconditionally in cleanup (e.g. via DeferCleanup).
+func DeleteSubnetOrSubnetSetAndWait(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, subnetName, kind string) {
+	DeleteSubnetOrSubnetSet(ctx, config, client, ns, subnetName, kind)
+	WaitForSubnetOrSubnetSetToBeDeleted(ctx, config, client, ns, subnetName, kind)
 }
 
 // Utility function to get a image k8s name given its display name.
@@ -477,20 +887,20 @@ func WaitForVirtualMachineImageName(ctx context.Context, config *framework.Confi
 	options := []ctrlclient.ListOption{ctrlclient.InNamespace(namespace)}
 	var imageName string
 
-	Eventually(func(g Gomega) bool {
+	Eventually(func(g Gomega) {
 		imgList, err := utils.ListVirtualMachineImagesWithOptions(ctx, client, options)
 		g.Expect(err).ToNot(HaveOccurred(), "Failed to list VirtualMachineImages")
 
 		for _, img := range imgList.Items {
 			if img.Status.Name == imageDisplayName {
 				imageName = img.Name
-				return true
+				return
 			}
 		}
 
-		return false
-	}, config.GetIntervals("default", "wait-virtual-machine-image-creation")...).Should(BeTrue(),
-		fmt.Sprintf("failed to find vm image with display name %s", imageDisplayName))
+		g.Expect(imageName).ToNot(BeEmpty(), "no VirtualMachineImage found with display name %s", imageDisplayName)
+	}, config.GetIntervals("default", "wait-virtual-machine-image-creation")...).Should(Succeed(),
+		"failed to find vm image with display name %s", imageDisplayName)
 
 	return imageName
 }
@@ -506,7 +916,7 @@ func WaitForVirtualMachineImageStatusDisks(ctx context.Context, config *framewor
 		g.Expect(client.Get(ctx, objKey, vmi)).To(Succeed())
 		g.Expect(vmi.Status.Disks).ToNot(BeEmpty())
 	}, config.GetIntervals("default", "wait-virtual-machine-image-creation")...).Should(Succeed(),
-		fmt.Sprintf("failed to wait for vm image %s to have Status.Disks populated", imageName))
+		"failed to wait for vm image %s to have Status.Disks populated", imageName)
 }
 
 // WaitForOVFVirtualMachineImageReady waits for a namespace-scoped OVF VirtualMachineImage to
@@ -518,7 +928,12 @@ func WaitForVirtualMachineImageStatusDisks(ctx context.Context, config *framewor
 // is never set by the controller, but the webhook already skips the check for non-OVF images,
 // so WaitForVirtualMachineImageStatusDisks is sufficient there.
 func WaitForOVFVirtualMachineImageReady(ctx context.Context, config *framework.Config,
-	client ctrlclient.Client, namespace, imageName string) {
+	client ctrlclient.Client, namespace, imageName string, optSpec ...string) {
+
+	spec := "default"
+	if len(optSpec) > 0 && optSpec[0] != "" {
+		spec = optSpec[0]
+	}
 
 	objKey := ctrlclient.ObjectKey{Name: imageName, Namespace: namespace}
 
@@ -529,8 +944,8 @@ func WaitForOVFVirtualMachineImageReady(ctx context.Context, config *framework.C
 		// ProviderContentVersion must be non-empty before the validating webhook
 		// will allow a VM referencing this OVF image to be created.
 		g.Expect(vmi.Status.ProviderContentVersion).ToNot(BeEmpty())
-	}, config.GetIntervals("default", "wait-virtual-machine-image-creation")...).Should(Succeed(),
-		fmt.Sprintf("failed to wait for OVF vm image %s to have Status.Disks and Status.ProviderContentVersion populated", imageName))
+	}, config.GetIntervals(spec, "wait-virtual-machine-image-creation")...).Should(Succeed(),
+		"failed to wait for OVF vm image %s to have Status.Disks and Status.ProviderContentVersion populated", imageName)
 }
 
 // Utility function to get a ClusterVirtualMachineImage k8s object's name by its display name.
@@ -539,20 +954,20 @@ func WaitForClusterVirtualMachineImageName(ctx context.Context, config *framewor
 
 	var cvmiName string
 
-	Eventually(func(g Gomega) bool {
+	Eventually(func(g Gomega) {
 		cvmiList, err := utils.ListClusterVirtualMachineImages(ctx, client)
 		g.Expect(err).ToNot(HaveOccurred(), "Failed to list ClusterVirtualMachineImages")
 
 		for _, cvmiObj := range cvmiList.Items {
 			if cvmiObj.Status.Name == imageDisplayName {
 				cvmiName = cvmiObj.Name
-				return true
+				return
 			}
 		}
 
-		return false
-	}, config.GetIntervals("default", "wait-virtual-machine-image-creation")...).Should(BeTrue(),
-		fmt.Sprintf("failed to find cvmi by display name %s", imageDisplayName))
+		g.Expect(cvmiName).ToNot(BeEmpty(), "no ClusterVirtualMachineImage found with display name %s", imageDisplayName)
+	}, config.GetIntervals("default", "wait-virtual-machine-image-creation")...).Should(Succeed(),
+		"failed to find cvmi by display name %s", imageDisplayName)
 
 	return cvmiName, nil
 }
@@ -583,6 +998,57 @@ func VerifyVirtualMachinePublishRequestCondition(
 	}, config.GetIntervals("default", "wait-virtual-machine-publish-request-condition")...).Should(Succeed(), "Timed out waiting for Condition: %+v on VirtualMachinePublishRequest: %s", expectedCondition, vmPubName)
 }
 
+// VerifyVirtualMachinePublishRequestUploaded waits, on its own generous
+// budget, until the VirtualMachinePublishRequest reports Uploaded=True.
+// Publishing to an Inventory content library backs Uploaded by a vSphere
+// CloneVM_Task cloning the source VM as a template, which can take far
+// longer than the Complete condition that follows it (a fast, in-cluster
+// VirtualMachineImage lookup). Waiting on Uploaded separately keeps that
+// slow, VC-side clone from having to fit inside the same short budget used
+// for Complete.
+func WaitForVirtualMachinePublishRequestUploaded(
+	ctx context.Context,
+	config *config.E2EConfig,
+	client ctrlclient.Client,
+	ns, vmPubName string) {
+	Eventually(func(g Gomega) {
+		vmPub, err := utils.GetVirtualMachinePublishRequest(ctx, client, ns, vmPubName)
+		g.Expect(err).ToNot(HaveOccurred())
+
+		actualCondition := meta.FindStatusCondition(vmPub.GetConditions(), vmopv1.VirtualMachinePublishRequestConditionUploaded)
+		g.Expect(actualCondition).ToNot(BeNil())
+		g.Expect(actualCondition.Status).Should(Equal(metav1.ConditionTrue))
+	}, config.GetIntervals("default", "wait-virtual-machine-publish-request-upload-condition")...).Should(Succeed(), "Timed out waiting for Uploaded=True on VirtualMachinePublishRequest: %s", vmPubName)
+}
+
+// VerifyVirtualMachineGroupPublishRequestImagesUploaded waits, on the same
+// generous budget as VerifyVirtualMachinePublishRequestUploaded, until every
+// VirtualMachinePublishRequest child tracked in status.images reports
+// Uploaded=True. Publishing to an Inventory content library backs Uploaded
+// by a vSphere CloneVM_Task per VM, which can take far longer than the
+// group's Complete condition that follows (a fast, in-cluster
+// VirtualMachineImage lookup for each child). Waiting on Uploaded here keeps
+// that slow, VC-side clone from having to fit inside the short budget used
+// for Complete.
+func WaitForVirtualMachineGroupPublishRequestImagesUploaded(
+	ctx context.Context,
+	config *config.E2EConfig,
+	client ctrlclient.Client,
+	ns, name string) {
+	Eventually(func(g Gomega) {
+		vmGroupPub, err := utils.GetVirtualMachineGroupPublishRequest(ctx, client, ns, name)
+		g.Expect(err).ToNot(HaveOccurred())
+
+		g.Expect(vmGroupPub.Status.Images).ToNot(BeEmpty())
+		for _, image := range vmGroupPub.Status.Images {
+			actualCondition := meta.FindStatusCondition(image.Conditions, vmopv1.VirtualMachinePublishRequestConditionUploaded)
+			g.Expect(actualCondition).ToNot(BeNil(), "no Uploaded condition yet for %s", image.PublishRequestName)
+			g.Expect(actualCondition.Status).Should(Equal(metav1.ConditionTrue), "Uploaded not true yet for %s", image.PublishRequestName)
+		}
+	}, config.GetIntervals("default", "wait-virtual-machine-publish-request-upload-condition")...).Should(Succeed(),
+		"Timed out waiting for Uploaded=True on all VirtualMachineGroupPublishRequest images: %s", name)
+}
+
 // VerifyVirtualMachineGroupPublishRequestCompleted waits until the completed condition is true.
 func VerifyVirtualMachineGroupPublishRequestCompleted(
 	ctx context.Context,
@@ -591,26 +1057,22 @@ func VerifyVirtualMachineGroupPublishRequestCompleted(
 	ns, name string) {
 	var lastConditions []metav1.Condition
 
-	Eventually(func(g Gomega) bool {
+	Eventually(func(g Gomega) {
 		vmGroupPub, err := utils.GetVirtualMachineGroupPublishRequest(ctx, client, ns, name)
-		if err != nil {
-			e2eframework.Logf("get vm group publish request error: %v", err)
-			return false
-		}
+		g.Expect(err).ToNot(HaveOccurred())
 
-		if !reflect.DeepEqual(lastConditions, vmGroupPub.Status.Conditions) {
+		if matched, _ := ConsistOf(lastConditions).Match(vmGroupPub.Status.Conditions); !matched {
 			lastConditions = vmGroupPub.Status.Conditions
-			e2eframework.Logf("VirtualMachineGroupPublishRequest %s Conditions:  %v", name, lastConditions)
+			e2eframework.Logf("VirtualMachineGroupPublishRequest %s Conditions: %v", name, lastConditions)
 		}
 
-		for _, condition := range vmGroupPub.Status.Conditions {
-			if condition.Type == vmopv1.VirtualMachineGroupPublishRequestConditionComplete {
-				return condition.Status == metav1.ConditionTrue
-			}
-		}
-
-		return false
-	}, config.GetIntervals("default", "wait-virtual-machine-group-publish-request-condition")...).Should(BeTrue(),
+		completeCondition := meta.FindStatusCondition(vmGroupPub.Status.Conditions,
+			vmopv1.VirtualMachineGroupPublishRequestConditionComplete)
+		g.Expect(completeCondition).ToNot(BeNil(),
+			"VirtualMachineGroupPublishRequest %s has no Complete condition yet", name)
+		g.Expect(completeCondition.Status).To(Equal(metav1.ConditionTrue),
+			"Complete condition is %s: %s", completeCondition.Status, completeCondition.Message)
+	}, config.GetIntervals("default", "wait-virtual-machine-group-publish-request-condition")...).Should(Succeed(),
 		"Timed out waiting for VirtualMachineGroupPublishRequest to be completed")
 }
 
@@ -619,10 +1081,11 @@ func VerifyVirtualMachineGroupPublishRequestDeleted(
 	config *config.E2EConfig,
 	client ctrlclient.Client,
 	ns, name string) {
-	Eventually(func(g Gomega) bool {
+	Eventually(func(g Gomega) {
 		_, err := utils.GetVirtualMachineGroupPublishRequest(ctx, client, ns, name)
-		return apierrors.IsNotFound(err)
-	}, config.GetIntervals("default", "wait-virtual-machine-group-publish-request-deletion")...).Should(BeTrue(),
+		g.Expect(err).To(HaveOccurred())
+		g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+	}, config.GetIntervals("default", "wait-virtual-machine-group-publish-request-deletion")...).Should(Succeed(),
 		"Timed out waiting for VirtualMachineGroupPublishRequest to be deleted")
 }
 
@@ -636,12 +1099,9 @@ func VerifyVirtualMachineGroupLinked(
 
 	var lastActualMembers sets.Set[vmopv1.GroupMember]
 
-	Eventually(func(g Gomega) bool {
+	Eventually(func(g Gomega) {
 		vmGroup, err := utils.GetVirtualMachineGroup(ctx, client, ns, name)
-		if err != nil {
-			e2eframework.Logf("get vm group error: %v", err)
-			return false
-		}
+		g.Expect(err).ToNot(HaveOccurred())
 
 		actualMembers := make(sets.Set[vmopv1.GroupMember])
 
@@ -664,8 +1124,9 @@ func VerifyVirtualMachineGroupLinked(
 			e2eframework.Logf("%s actual members: %v", name, lastActualMembers)
 		}
 
-		return actualMembers.Equal(expectedMembers)
-	}, config.GetIntervals("default", "wait-virtual-machine-group-condition-update")...).Should(BeTrue(),
+		g.Expect(actualMembers.Equal(expectedMembers)).To(BeTrue(),
+			"actual members %v do not match expected members %v", actualMembers, expectedMembers)
+	}, config.GetIntervals("default", "wait-virtual-machine-group-condition-update")...).Should(Succeed(),
 		"Timed out waiting for VirtualMachineGroup to have expected members with group linked condition")
 }
 
@@ -725,6 +1186,26 @@ func GetVirtualMachinePublishRequestSourceName(ctx context.Context, config *conf
 	return vmPubSourceName, nil
 }
 
+// GetVirtualMachinePublishRequestImageName returns the name of the
+// VirtualMachineImage realized from the item the publish request uploaded,
+// as recorded in status.imageName. The controller sets this by matching the
+// image's providerItemID to the uploaded item's ID, so unlike a lookup by
+// display name it cannot resolve to another image that shares the target
+// item name, e.g. an item published to a different library by an earlier spec.
+func GetVirtualMachinePublishRequestImageName(ctx context.Context, config *config.E2EConfig, svClusterClient ctrlclient.Client, ns, vmPubName string) string {
+	var imageName string
+
+	Eventually(func(g Gomega) {
+		vmPub, err := utils.GetVirtualMachinePublishRequest(ctx, svClusterClient, ns, vmPubName)
+		g.Expect(err).ToNot(HaveOccurred())
+
+		imageName = vmPub.Status.ImageName
+		g.Expect(imageName).ToNot(BeEmpty())
+	}, config.GetIntervals("default", "wait-virtual-machine-publish-request-condition")...).Should(Succeed(), "failed to get vmpub %s image name", vmPubName)
+
+	return imageName
+}
+
 func GetVirtualMachinePublishRequestTargetItemName(ctx context.Context, config *config.E2EConfig, svClusterClient ctrlclient.Client, ns, vmPubName string) (string, error) {
 	var vmPubTargetItemName string
 
@@ -742,65 +1223,157 @@ func GetVirtualMachinePublishRequestTargetItemName(ctx context.Context, config *
 	return vmPubTargetItemName, nil
 }
 
+// listVDSNetworkProviderInfo returns the NetworkProviderInfo entries for the
+// Net-Operator NetworkInterface owned by the given VM in a VDS topology.
+func listVDSNetworkProviderInfo(ctx context.Context, client ctrlclient.Client, ns, vmName string) ([]NetworkProviderInfo, error) {
+	networkIfList := &netopv1alpha1.NetworkInterfaceList{}
+	if err := client.List(ctx, networkIfList, ctrlclient.InNamespace(ns)); err != nil {
+		return nil, err
+	}
+
+	if len(networkIfList.Items) == 0 {
+		return nil, fmt.Errorf("no NetworkInterfaces found in namespace %s", ns)
+	}
+
+	for _, networkIf := range networkIfList.Items {
+		for _, ownerRef := range networkIf.OwnerReferences {
+			if ownerRef.Kind == virtualMachineKind && ownerRef.Name == vmName {
+				if len(networkIf.Status.IPConfigs) == 0 {
+					return nil, fmt.Errorf("no IPConfigs found for NetworkInterface %s", networkIf.Name)
+				}
+
+				res := make([]NetworkProviderInfo, len(networkIf.Status.IPConfigs))
+				for i, ipConfig := range networkIf.Status.IPConfigs {
+					res[i] = NetworkProviderInfo{
+						NetworkType: consts.VDSNetworkType,
+						IPv4:        ipConfig.IP,
+						SubnetMask:  ipConfig.SubnetMask,
+						Gateway:     ipConfig.Gateway,
+					}
+				}
+
+				return res, nil
+			}
+		}
+	}
+
+	return nil, fmt.Errorf("no NetworkInterface found for VirtualMachine %s", vmName)
+}
+
+// listNSXVirtualNetworkIfProviderInfo returns the NetworkProviderInfo entries
+// for the NCP VirtualNetworkInterface owned by the given VM in an NSX (non-VPC)
+// topology.
+func listNSXVirtualNetworkIfProviderInfo(ctx context.Context, client ctrlclient.Client, ns, vmName string) ([]NetworkProviderInfo, error) {
+	vnetIfList := &ncpv1alpha1.VirtualNetworkInterfaceList{}
+	if err := client.List(ctx, vnetIfList, ctrlclient.InNamespace(ns)); err != nil {
+		return nil, err
+	}
+
+	if len(vnetIfList.Items) == 0 {
+		return nil, fmt.Errorf("no VirtualNetworkInterfaces found in namespace %s", ns)
+	}
+
+	for _, vnetIf := range vnetIfList.Items {
+		for _, ownerRef := range vnetIf.OwnerReferences {
+			if ownerRef.Kind == virtualMachineKind && ownerRef.Name == vmName {
+				if len(vnetIf.Status.IPAddresses) == 0 {
+					return nil, fmt.Errorf("no IPAddresses found for VirtualNetworkInterface %s", vnetIf.Name)
+				}
+
+				res := make([]NetworkProviderInfo, len(vnetIf.Status.IPAddresses))
+				for i, ipAddr := range vnetIf.Status.IPAddresses {
+					res[i] = NetworkProviderInfo{
+						NetworkType: consts.NSXNetworkType,
+						IPv4:        ipAddr.IP,
+						SubnetMask:  ipAddr.SubnetMask,
+						Gateway:     ipAddr.Gateway,
+					}
+				}
+
+				return res, nil
+			}
+		}
+	}
+
+	return nil, fmt.Errorf("no VirtualNetworkInterface found for VirtualMachine %s", vmName)
+}
+
+// listSubnetPortProviderInfo returns the NetworkProviderInfo entries for the
+// NSX Operator SubnetPort owned by the given VM in a VPC topology.
+func listSubnetPortProviderInfo(ctx context.Context, client ctrlclient.Client, ns, vmName string) ([]NetworkProviderInfo, error) {
+	subnetPortList := &vpcv1alpha1.SubnetPortList{}
+	if err := client.List(ctx, subnetPortList, ctrlclient.InNamespace(ns)); err != nil {
+		return nil, err
+	}
+
+	if len(subnetPortList.Items) == 0 {
+		return nil, fmt.Errorf("no SubnetPort found in namespace %s", ns)
+	}
+
+	for _, subnetPort := range subnetPortList.Items {
+		for _, ownerRef := range subnetPort.OwnerReferences {
+			if ownerRef.Kind == virtualMachineKind && ownerRef.Name == vmName {
+				if len(subnetPort.Status.NetworkInterfaceConfig.IPAddresses) == 0 {
+					return nil, fmt.Errorf("no IPAddresses found for SubnetPort %s", subnetPort.Name)
+				}
+
+				// Note SubnetPort provides IPAddress with CIDR format.
+				res := make([]NetworkProviderInfo, len(subnetPort.Status.NetworkInterfaceConfig.IPAddresses))
+				for i, ipAddr := range subnetPort.Status.NetworkInterfaceConfig.IPAddresses {
+					ip, ipNet, err := net.ParseCIDR(ipAddr.IPAddress)
+					if err != nil || ipNet == nil {
+						return nil, fmt.Errorf("failed to parse CIDR from SubnetPort IPAddress %s", ipAddr.IPAddress)
+					}
+
+					res[i] = NetworkProviderInfo{
+						NetworkType: consts.VPCNetworkType,
+						IPv4:        ip.String(),
+						SubnetMask:  net.IP(ipNet.Mask).String(),
+						Gateway:     ipAddr.Gateway,
+					}
+				}
+
+				return res, nil
+			}
+		}
+	}
+
+	return nil, fmt.Errorf("no SubnetPort found for VirtualMachine %s", vmName)
+}
+
 // GetVirtualMachineNetworkProviderIP returns the IP address of the network provider for the given VM.
 // For VDS topology, it returns the IP address of the network interface from net-operator.
 // For NSX topology, it returns the IP address of the virtual network interface from ncp.
 // For VPC topology, it returns the IP address of the subnetport from nsx operator.
+//
+// This does a single read with no retry; use WaitForVMNetworkProviderInfo if
+// the network provider object may not exist yet.
 func GetVirtualMachineNetworkProviderIP(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName string) string {
 	if framework.NetworkTopologyIs(config.InfraConfig.NetworkingTopology, consts.VDS) {
 		By("Getting VM network provider IP from Net-Operator's networkinterfaces in VDS")
 
-		networkIfList := &netopv1alpha1.NetworkInterfaceList{}
-		Expect(client.List(ctx, networkIfList, ctrlclient.InNamespace(ns))).To(Succeed())
-		Expect(networkIfList.Items).ToNot(BeEmpty(), "no NetworkInterfaces found in namespace %s", ns)
+		infos, err := listVDSNetworkProviderInfo(ctx, client, ns, vmName)
+		Expect(err).ToNot(HaveOccurred())
 
-		for _, networkIf := range networkIfList.Items {
-			for _, ownerRef := range networkIf.OwnerReferences {
-				if ownerRef.Kind == virtualMachineKind && ownerRef.Name == vmName {
-					Expect(networkIf.Status.IPConfigs).ToNot(BeEmpty())
-					return networkIf.Status.IPConfigs[0].IP
-				}
-			}
-		}
+		return infos[0].IPv4
 	}
 
 	if framework.NetworkTopologyIs(config.InfraConfig.NetworkingTopology, consts.NSX) {
 		if IsNetworkNsxtVPC(ctx, client, config) {
 			By("Getting VM network provider IP from NSX Operator's SubnetPort in NSX")
 
-			subnetPortList := &vpcv1alpha1.SubnetPortList{}
-			Expect(client.List(ctx, subnetPortList, ctrlclient.InNamespace(ns))).To(Succeed())
-			Expect(subnetPortList.Items).ToNot(BeEmpty(), "no SubnetPort found in namespace %s", ns)
+			infos, err := listSubnetPortProviderInfo(ctx, client, ns, vmName)
+			Expect(err).ToNot(HaveOccurred())
 
-			for _, subnetPort := range subnetPortList.Items {
-				for _, ownerRef := range subnetPort.OwnerReferences {
-					if ownerRef.Kind == virtualMachineKind && ownerRef.Name == vmName {
-						Expect(subnetPort.Status.NetworkInterfaceConfig.IPAddresses).ToNot(BeEmpty())
-						// Note SubnetPort provides IPAddress with CIDR format.
-						cidr := subnetPort.Status.NetworkInterfaceConfig.IPAddresses[0].IPAddress
-						ip, _, err := net.ParseCIDR(cidr)
-						Expect(err).ToNot(HaveOccurred(), "failed to parse CIDR from SubnetPort IPAddress %s", cidr)
-
-						return ip.String()
-					}
-				}
-			}
-		} else {
-			By("Getting VM network provider IP from NCP's VirtualNetworkInterfaces in NSX")
-
-			vnetIfList := &ncpv1alpha1.VirtualNetworkInterfaceList{}
-			Expect(client.List(ctx, vnetIfList, ctrlclient.InNamespace(ns))).To(Succeed())
-			Expect(vnetIfList.Items).ToNot(BeEmpty(), "no VirtualNetworkInterfaces found in namespace %s", ns)
-
-			for _, vnetIf := range vnetIfList.Items {
-				for _, ownerRef := range vnetIf.OwnerReferences {
-					if ownerRef.Kind == virtualMachineKind && ownerRef.Name == vmName {
-						Expect(vnetIf.Status.IPAddresses).ToNot(BeEmpty())
-						return vnetIf.Status.IPAddresses[0].IP
-					}
-				}
-			}
+			return infos[0].IPv4
 		}
+
+		By("Getting VM network provider IP from NCP's VirtualNetworkInterfaces in NSX")
+
+		infos, err := listNSXVirtualNetworkIfProviderInfo(ctx, client, ns, vmName)
+		Expect(err).ToNot(HaveOccurred())
+
+		return infos[0].IPv4
 	}
 
 	return ""
@@ -810,40 +1383,9 @@ func waitForVDSNetworkIf(ctx context.Context, config *config.E2EConfig, client c
 	var res []NetworkProviderInfo
 
 	Eventually(func() error {
-		networkIfList := &netopv1alpha1.NetworkInterfaceList{}
-
-		err := client.List(ctx, networkIfList, ctrlclient.InNamespace(ns))
-		if err != nil {
-			return err
-		}
-
-		if len(networkIfList.Items) == 0 {
-			return fmt.Errorf("no NetworkInterfaces found in namespace %s", ns)
-		}
-
-		for _, networkIf := range networkIfList.Items {
-			for _, ownerRef := range networkIf.OwnerReferences {
-				if ownerRef.Kind == virtualMachineKind && ownerRef.Name == vmName {
-					if len(networkIf.Status.IPConfigs) == 0 {
-						return fmt.Errorf("no IPConfigs found for NetworkInterface %s", networkIf.Name)
-					}
-
-					res = make([]NetworkProviderInfo, len(networkIf.Status.IPConfigs))
-					for i, ipConfig := range networkIf.Status.IPConfigs {
-						res[i] = NetworkProviderInfo{
-							NetworkType: consts.VDSNetworkType,
-							IPv4:        ipConfig.IP,
-							SubnetMask:  ipConfig.SubnetMask,
-							Gateway:     ipConfig.Gateway,
-						}
-					}
-
-					return nil
-				}
-			}
-		}
-
-		return fmt.Errorf("no NetworkInterface found for VirtualMachine %s", vmName)
+		var err error
+		res, err = listVDSNetworkProviderInfo(ctx, client, ns, vmName)
+		return err
 	}, config.GetIntervals("default", "wait-virtual-machine-vmip")...).Should(Succeed())
 
 	return res
@@ -853,40 +1395,9 @@ func waitForNSXVirtualNetworkIf(ctx context.Context, config *config.E2EConfig, c
 	var res []NetworkProviderInfo
 
 	Eventually(func() error {
-		vnetIfList := &ncpv1alpha1.VirtualNetworkInterfaceList{}
-
-		err := client.List(ctx, vnetIfList, ctrlclient.InNamespace(ns))
-		if err != nil {
-			return err
-		}
-
-		if len(vnetIfList.Items) == 0 {
-			return fmt.Errorf("no VirtualNetworkInterfaces found in namespace %s", ns)
-		}
-
-		for _, vnetIf := range vnetIfList.Items {
-			for _, ownerRef := range vnetIf.OwnerReferences {
-				if ownerRef.Kind == virtualMachineKind && ownerRef.Name == vmName {
-					if len(vnetIf.Status.IPAddresses) == 0 {
-						return fmt.Errorf("no IPAddresses found for VirtualNetworkInterface %s", vnetIf.Name)
-					}
-
-					res = make([]NetworkProviderInfo, len(vnetIf.Status.IPAddresses))
-					for i, ipAddr := range vnetIf.Status.IPAddresses {
-						res[i] = NetworkProviderInfo{
-							NetworkType: consts.NSXNetworkType,
-							IPv4:        ipAddr.IP,
-							SubnetMask:  ipAddr.SubnetMask,
-							Gateway:     ipAddr.Gateway,
-						}
-					}
-
-					return nil
-				}
-			}
-		}
-
-		return fmt.Errorf("no VirtualNetworkInterface found for VirtualMachine %s", vmName)
+		var err error
+		res, err = listNSXVirtualNetworkIfProviderInfo(ctx, client, ns, vmName)
+		return err
 	}, config.GetIntervals("default", "wait-virtual-machine-vmip")...).Should(Succeed())
 
 	return res
@@ -896,45 +1407,9 @@ func waitForSubnetPort(ctx context.Context, config *config.E2EConfig, client ctr
 	var res []NetworkProviderInfo
 
 	Eventually(func() error {
-		subnetPortList := &vpcv1alpha1.SubnetPortList{}
-
-		err := client.List(ctx, subnetPortList, ctrlclient.InNamespace(ns))
-		if err != nil {
-			return err
-		}
-
-		if len(subnetPortList.Items) == 0 {
-			return fmt.Errorf("no SubnetPort found in namespace %s", ns)
-		}
-
-		for _, subnetPort := range subnetPortList.Items {
-			for _, ownerRef := range subnetPort.OwnerReferences {
-				if ownerRef.Kind == virtualMachineKind && ownerRef.Name == vmName {
-					if len(subnetPort.Status.NetworkInterfaceConfig.IPAddresses) == 0 {
-						return fmt.Errorf("no IPAddresses found for SubnetPort %s", subnetPort.Name)
-					}
-
-					res = make([]NetworkProviderInfo, len(subnetPort.Status.NetworkInterfaceConfig.IPAddresses))
-					for i, ipAddr := range subnetPort.Status.NetworkInterfaceConfig.IPAddresses {
-						ip, ipNet, err := net.ParseCIDR(ipAddr.IPAddress)
-						if err != nil || ipNet == nil {
-							return fmt.Errorf("failed to parse CIDR from SubnetPort IPAddress %s", ipAddr.IPAddress)
-						}
-
-						res[i] = NetworkProviderInfo{
-							NetworkType: consts.VPCNetworkType,
-							IPv4:        ip.String(),
-							SubnetMask:  net.IP(ipNet.Mask).String(),
-							Gateway:     ipAddr.Gateway,
-						}
-					}
-
-					return nil
-				}
-			}
-		}
-
-		return fmt.Errorf("no SubnetPort found for VirtualMachine %s", vmName)
+		var err error
+		res, err = listSubnetPortProviderInfo(ctx, client, ns, vmName)
+		return err
 	}, config.GetIntervals("default", "wait-virtual-machine-vmip")...).Should(Succeed())
 
 	return res
@@ -970,24 +1445,18 @@ func WaitOnVirtualMachineGroupCondition(
 	client ctrlclient.Client,
 	ns, groupName string,
 	expectedCondition metav1.Condition) {
-	Eventually(func(g Gomega) bool {
+	Eventually(func(g Gomega) {
 		vmg, err := utils.GetVirtualMachineGroup(ctx, client, ns, groupName)
 		g.Expect(err).ToNot(HaveOccurred())
 
-		for _, c := range vmg.Status.Conditions {
-			if c.Type == expectedCondition.Type {
-				g.Expect(c.Status).Should(Equal(expectedCondition.Status))
+		c := meta.FindStatusCondition(vmg.Status.Conditions, expectedCondition.Type)
+		g.Expect(c).ToNot(BeNil())
+		g.Expect(c.Status).Should(Equal(expectedCondition.Status))
 
-				if expectedCondition.Reason != "" {
-					g.Expect(c.Reason).Should(Equal(expectedCondition.Reason))
-				}
-
-				return true
-			}
+		if expectedCondition.Reason != "" {
+			g.Expect(c.Reason).Should(Equal(expectedCondition.Reason))
 		}
-
-		return false
-	}, config.GetIntervals("default", "wait-virtual-machine-group-condition-update")...).Should(BeTrue(), "Timed out waiting for Condition: %+v on VirtualMachineGroup: %q", expectedCondition, groupName)
+	}, config.GetIntervals("default", "wait-virtual-machine-group-condition-update")...).Should(Succeed(), "Timed out waiting for Condition: %+v on VirtualMachineGroup: %q", expectedCondition, groupName)
 }
 
 func WaitOnVirtualMachineGroupMemberCondition(
@@ -996,29 +1465,26 @@ func WaitOnVirtualMachineGroupMemberCondition(
 	client ctrlclient.Client,
 	ns, groupName, memberName, memberKind string,
 	expectedCondition metav1.Condition) {
-	Eventually(func(g Gomega) error {
+	Eventually(func(g Gomega) {
 		vmg, err := utils.GetVirtualMachineGroup(ctx, client, ns, groupName)
 		g.Expect(err).ToNot(HaveOccurred())
 
-		for _, m := range vmg.Status.Members {
-			if m.Name == memberName && m.Kind == memberKind {
-				for _, c := range m.Conditions {
-					if c.Type == expectedCondition.Type {
-						g.Expect(c.Status).Should(Equal(expectedCondition.Status))
-
-						if expectedCondition.Reason != "" {
-							g.Expect(c.Reason).Should(Equal(expectedCondition.Reason))
-						}
-
-						return nil
-					}
-				}
-
-				return fmt.Errorf("condition type %s not found for member %s/%s in VirtualMachineGroup %s", expectedCondition.Type, memberKind, memberName, groupName)
+		var member *vmopv1.VirtualMachineGroupMemberStatus
+		for i := range vmg.Status.Members {
+			if vmg.Status.Members[i].Name == memberName && vmg.Status.Members[i].Kind == memberKind {
+				member = &vmg.Status.Members[i]
+				break
 			}
 		}
+		g.Expect(member).ToNot(BeNil(), "member %s/%s not found in VirtualMachineGroup %s", memberKind, memberName, groupName)
 
-		return fmt.Errorf("member %s/%s not found in VirtualMachineGroup %s", memberKind, memberName, groupName)
+		c := meta.FindStatusCondition(member.Conditions, expectedCondition.Type)
+		g.Expect(c).ToNot(BeNil(), "condition type %s not found for member %s/%s in VirtualMachineGroup %s", expectedCondition.Type, memberKind, memberName, groupName)
+		g.Expect(c.Status).Should(Equal(expectedCondition.Status))
+
+		if expectedCondition.Reason != "" {
+			g.Expect(c.Reason).Should(Equal(expectedCondition.Reason))
+		}
 	}, config.GetIntervals("default", "wait-virtual-machine-group-condition-update")...).Should(Succeed(), "Timed out waiting for member %s/%s condition: %+v on VirtualMachineGroup: %s", memberKind, memberName, expectedCondition, groupName)
 }
 
@@ -1042,26 +1508,19 @@ func VerifyVirtualMachineSnapshotCondition(
 	GinkgoHelper()
 
 	var lastConditions []metav1.Condition
-	Eventually(func(g Gomega) bool {
+	Eventually(func(g Gomega) {
 		vmSnapshot, err := utils.GetVirtualMachineSnapshot(ctx, client, ns, name)
-		if err != nil {
-			e2eframework.Logf("get vm snapshot error: %v", err)
-			return false
-		}
+		g.Expect(err).ToNot(HaveOccurred())
 
 		if !reflect.DeepEqual(lastConditions, vmSnapshot.Status.Conditions) {
 			e2eframework.Logf("VirtualMachineSnapshot %s Conditions changed: %v", name, vmSnapshot.Status.Conditions)
 			lastConditions = vmSnapshot.Status.Conditions
 		}
 
-		for _, condition := range vmSnapshot.Status.Conditions {
-			if condition.Type == vmopv1.VirtualMachineSnapshotReadyCondition {
-				return condition.Status == metav1.ConditionTrue
-			}
-		}
-
-		return false
-	}, config.GetIntervals("default", "wait-virtual-machine-snapshot-condition")...).Should(BeTrue(),
+		readyCondition := meta.FindStatusCondition(vmSnapshot.Status.Conditions, vmopv1.VirtualMachineSnapshotReadyCondition)
+		g.Expect(readyCondition).ToNot(BeNil())
+		g.Expect(readyCondition.Status).To(Equal(metav1.ConditionTrue))
+	}, config.GetIntervals("default", "wait-virtual-machine-snapshot-condition")...).Should(Succeed(),
 		"Timed out waiting for VirtualMachineSnapshot to be ready, current conditions: %v", lastConditions)
 
 	Eventually(func(g Gomega) {
@@ -1136,10 +1595,11 @@ func VerifyVMSnapshotDeletion(
 ) {
 	GinkgoHelper()
 
-	Eventually(func() bool {
+	Eventually(func(g Gomega) {
 		_, err := utils.GetVirtualMachineSnapshot(ctx, client, params.Namespace, params.Name)
-		return apierrors.IsNotFound(err)
-	}, vmSvcE2EConfig.GetIntervals("default", "wait-virtual-machine-snapshot-deletion")...).Should(BeTrue(),
+		g.Expect(err).To(HaveOccurred())
+		g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+	}, vmSvcE2EConfig.GetIntervals("default", "wait-virtual-machine-snapshot-deletion")...).Should(Succeed(),
 		"Timed out waiting for VirtualMachineSnapshot to be deleted")
 }
 
@@ -1168,8 +1628,9 @@ func VerifyVMSnapshotQuotaUsage(
 		storagePolicyUsage, err := utils.GetStoragePolicyUsage(ctx, client, ns, spuName)
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(storagePolicyUsage.Status.ResourceTypeLevelQuotaUsage.Used.Value()).To(Equal(usageTotal.Value()),
-			fmt.Sprintf("expect StoragePolicyUsage %s to have correct used capacity ", spuName))
-	}, vmSvcE2EConfig.GetIntervals("default", "wait-virtual-machine-snapshot-quota-usage")...).Should(Succeed())
+			"expect StoragePolicyUsage %s to have correct used capacity", spuName)
+	}, vmSvcE2EConfig.GetIntervals("default", "wait-virtual-machine-snapshot-quota-usage")...).Should(Succeed(),
+		"Timed out waiting for StoragePolicyUsage %s to reflect snapshot quota usage", spuName)
 }
 
 func EnsureVMSnapshotDeleted(
@@ -1182,14 +1643,12 @@ func EnsureVMSnapshotDeleted(
 
 	vmSnapshotYaml := manifestbuilders.GetVirtualMachineSnapshotYaml(params)
 	e2eframework.Logf("Delete VirtualMachineSnapshot:\n%v", string(vmSnapshotYaml))
-	Eventually(func() bool {
+	Eventually(func(g Gomega) {
 		err := utils.DeleteVirtualMachineSnapshot(ctx, client, params.Namespace, params.Name)
-		if err != nil && apierrors.IsNotFound(err) {
-			return true
-		}
-
-		return false
-	}, vmSvcE2EConfig.GetIntervals("default", "wait-virtual-machine-snapshot-deletion")...).Should(BeTrue())
+		g.Expect(err).To(HaveOccurred())
+		g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+	}, vmSvcE2EConfig.GetIntervals("default", "wait-virtual-machine-snapshot-deletion")...).Should(Succeed(),
+		"Timed out waiting for VirtualMachineSnapshot to be deleted")
 }
 
 func VerifyVMDeleted(
@@ -1197,14 +1656,11 @@ func VerifyVMDeleted(
 	client ctrlclient.Client,
 	vmSvcE2EConfig *config.E2EConfig,
 	ns, name string) {
-	Eventually(func() bool {
+	Eventually(func(g Gomega) {
 		err := utils.DeleteVirtualMachine(ctx, client, ns, name)
-		if err != nil && apierrors.IsNotFound(err) {
-			return true
-		}
-
-		return false
-	}, vmSvcE2EConfig.GetIntervals("default", "wait-virtual-machine-deletion")...).Should(BeTrue(),
+		g.Expect(err).To(HaveOccurred())
+		g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+	}, vmSvcE2EConfig.GetIntervals("default", "wait-virtual-machine-deletion")...).Should(Succeed(),
 		"Timed out waiting for VirtualMachine to be deleted")
 }
 
@@ -1259,12 +1715,95 @@ func EventuallyBootDiskStoragePolicyMatchesVMStorageClass(
 		g.Expect(scName).To(Equal(vm.Spec.StorageClass),
 			"boot disk %q storage policy StorageClass %q does not match spec.storageClass %q on VirtualMachine %s/%s",
 			boot.Name, scName, vm.Spec.StorageClass, namespace, name)
-	}, vmSvcE2EConfig.GetIntervals("default", "wait-virtual-machine-creation")...).Should(Succeed())
+	}, vmSvcE2EConfig.GetIntervals("default", "wait-virtual-machine-creation")...).Should(Succeed(),
+		"Timed out waiting for boot disk storage policy to match spec.storageClass on VirtualMachine %s/%s", namespace, name)
+}
+
+// EventuallyBootDiskCapacityMatches polls until the boot disk capacity agrees
+// in all three places: the vCenter virtual disk, the boot disk PVC's
+// spec.resources.requests.storage, and the PV bound to the PVC
+// (status.capacity). The boot disk PVC must be Bound. The VM can be powered
+// on or off.
+//
+// Only call this when the AllDisksArePVCs capability is enabled.
+func EventuallyBootDiskCapacityMatches(
+	ctx context.Context,
+	vmSvcE2EConfig *config.E2EConfig,
+	vimClient *vim25.Client,
+	k8sClient ctrlclient.Client,
+	namespace, name string,
+	expected resource.Quantity,
+) {
+	GinkgoHelper()
+
+	Eventually(func(g Gomega) {
+		vm, err := utils.GetVirtualMachine(ctx, k8sClient, namespace, name)
+		g.Expect(err).NotTo(HaveOccurred())
+
+		g.Expect(vm.Status.UniqueID).NotTo(BeEmpty())
+
+		bootVol := findBootDiskVolume(vm.Spec.Volumes)
+		g.Expect(bootVol).NotTo(BeNil(), "boot disk volume not found in spec.volumes")
+		g.Expect(bootVol.PersistentVolumeClaim).NotTo(BeNil())
+		g.Expect(bootVol.PersistentVolumeClaim.ClaimName).NotTo(BeEmpty())
+
+		var boot *vmopv1.VirtualMachineVolumeStatus
+		for i := range vm.Status.Volumes {
+			if vm.Status.Volumes[i].Name == bootVol.Name {
+				boot = &vm.Status.Volumes[i]
+				break
+			}
+		}
+		g.Expect(boot).NotTo(BeNil(), "boot disk %q not found in status.volumes", bootVol.Name)
+		g.Expect(boot.DiskUUID).NotTo(BeEmpty())
+
+		// The PVC requests the expected size and is bound to a PV of that size.
+		var pvc corev1.PersistentVolumeClaim
+		g.Expect(k8sClient.Get(ctx, ctrlclient.ObjectKey{
+			Namespace: namespace,
+			Name:      bootVol.PersistentVolumeClaim.ClaimName,
+		}, &pvc)).To(Succeed())
+		g.Expect(pvc.Status.Phase).To(Equal(corev1.ClaimBound))
+		requested := pvc.Spec.Resources.Requests[corev1.ResourceStorage]
+		g.Expect(requested.Cmp(expected)).To(BeZero(),
+			"boot disk PVC requests %s, expected %s", requested.String(), expected.String())
+		capacity := pvc.Status.Capacity[corev1.ResourceStorage]
+		g.Expect(capacity.Cmp(expected)).To(BeZero(),
+			"boot disk PVC capacity is %s, expected %s", capacity.String(), expected.String())
+
+		// The vCenter disk has the expected size.
+		var moVM mo.VirtualMachine
+		vcVM := object.NewVirtualMachine(vimClient, vimtypes.ManagedObjectReference{
+			Type:  "VirtualMachine",
+			Value: vm.Status.UniqueID,
+		})
+		g.Expect(vcVM.Properties(ctx, vcVM.Reference(), []string{"config.hardware.device"}, &moVM)).To(Succeed())
+		g.Expect(moVM.Config).NotTo(BeNil())
+
+		var found bool
+		for _, d := range moVM.Config.Hardware.Device {
+			disk, ok := d.(*vimtypes.VirtualDisk)
+			if !ok {
+				continue
+			}
+			if !strings.EqualFold(utils.VirtualDiskBackingUUID(disk), boot.DiskUUID) {
+				continue
+			}
+			found = true
+			g.Expect(disk.CapacityInBytes).To(Equal(expected.Value()),
+				"vCenter boot disk capacity is %d bytes, expected %d", disk.CapacityInBytes, expected.Value())
+			if b, ok := disk.Backing.(*vimtypes.VirtualDiskFlatVer2BackingInfo); ok {
+				g.Expect(b.Parent).To(BeNil(), "boot disk still has a parent")
+			}
+		}
+		g.Expect(found).To(BeTrue(), "boot disk with UUID %q not found on the vCenter VM", boot.DiskUUID)
+	}, vmSvcE2EConfig.GetIntervals("default", "wait-virtual-machine-condition-update")...).Should(Succeed(),
+		"Timed out waiting for the boot disk capacity of VirtualMachine %s/%s to be %s", namespace, name, expected.String())
 }
 
 // WaitForVMCnsRegisterVolumesRegistered waits until every CnsRegisterVolume
-// owned by the given VM (identified by label vmoperator.vmware.com/created-by)
-// has status.registered=true.
+// owned by the given VM (identified by its controller owner reference) has
+// status.registered=true.
 //
 // This must be called before creating a VirtualMachineSnapshot when the
 // AllDisksArePVCs feature is enabled. If a snapshot is taken while a
@@ -1289,42 +1828,37 @@ func WaitForVMCnsRegisterVolumesRegistered(
 	}
 
 	By(fmt.Sprintf("Waiting for all CnsRegisterVolumes to be registered for VM %s/%s", ns, vmName))
-	Eventually(func(g Gomega) bool {
+	Eventually(func(g Gomega) {
+		vm := &vmopv1.VirtualMachine{}
+		g.Expect(client.Get(ctx, ctrlclient.ObjectKey{Namespace: ns, Name: vmName}, vm)).To(Succeed())
+
 		crvList := &unstructured.UnstructuredList{}
 		crvList.SetGroupVersionKind(crvGVK)
+		g.Expect(client.List(ctx, crvList, ctrlclient.InNamespace(ns))).To(Succeed())
 
-		err := client.List(ctx, crvList,
-			ctrlclient.InNamespace(ns),
-			ctrlclient.MatchingLabels{
-				"vmoperator.vmware.com/created-by": vmName,
-			},
-		)
-		if err != nil {
-			e2eframework.Logf("retry: failed to list CnsRegisterVolumes for VM %s/%s: %v", ns, vmName, err)
-			return false
-		}
+		crvList.Items = slices.DeleteFunc(crvList.Items, func(crv unstructured.Unstructured) bool {
+			return !metav1.IsControlledBy(&crv, vm)
+		})
 
 		if len(crvList.Items) == 0 {
 			// No CRVs for this VM — either FCD-backed image or registration
-			// not yet triggered. Safe to return true; if registration is
+			// not yet triggered. Safe to return; if registration is
 			// still pending the snapshot gate in vm-operator will hold it.
-			return true
+			return
 		}
 
 		for i := range crvList.Items {
 			crv := &crvList.Items[i]
 			registered, found, err := unstructured.NestedBool(crv.Object, "status", "registered")
-			if err != nil || !found || !registered {
-				errMsg, _, _ := unstructured.NestedString(crv.Object, "status", "error")
-				e2eframework.Logf("retry: CnsRegisterVolume %s/%s not yet registered (error: %q)",
-					ns, crv.GetName(), errMsg)
-				return false
-			}
+			errMsg, _, _ := unstructured.NestedString(crv.Object, "status", "error")
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(found).To(BeTrue(), "CnsRegisterVolume %s/%s has no status.registered field", ns, crv.GetName())
+			g.Expect(registered).To(BeTrue(), "CnsRegisterVolume %s/%s not yet registered (error: %q)",
+				ns, crv.GetName(), errMsg)
 		}
 
 		e2eframework.Logf("All %d CnsRegisterVolume(s) for VM %s/%s are registered",
 			len(crvList.Items), ns, vmName)
-		return true
-	}, vmSvcE2EConfig.GetIntervals("default", "wait-virtual-machine-creation")...).Should(BeTrue(),
+	}, vmSvcE2EConfig.GetIntervals("default", "wait-virtual-machine-creation")...).Should(Succeed(),
 		"Timed out waiting for CnsRegisterVolumes to be registered for VM %s/%s", ns, vmName)
 }

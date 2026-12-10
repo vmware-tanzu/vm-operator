@@ -17,6 +17,7 @@ import (
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/pkg/vmconfig/policy"
 )
 
@@ -45,6 +46,7 @@ func CleanupVMServiceState(
 		return nil
 	}
 
+	features := pkgcfg.FromContext(vmCtx).Features
 	configSpec := vimtypes.VirtualMachineConfigSpec{}
 
 	// Remove ExtraConfig keys
@@ -54,8 +56,18 @@ func CleanupVMServiceState(
 	clearManagedBy(moVM.Config, &configSpec)
 
 	// Remove tag associations
-	if pkgcfg.FromContext(vmCtx).Features.VSpherePolicies {
+	if features.VSpherePolicies {
 		removeTagAssociations(moVM.Config, &configSpec)
+	}
+
+	// Recorded names are ours even when TaggingAPI was subsequently disabled.
+	// Read the original config; the cleanup spec clears vmservice.* in this task.
+	ReconcileVMTagsDuringVMUpdate(vmCtx.Context, vmCtx.VM, moVM.Config, &configSpec, nil, nil)
+
+	// Clear the extension compatibility constraints VM Operator registered,
+	// since it no longer manages this VM.
+	if features.ExtensionCompatConstraint {
+		ClearConfigSpecExtensionCompatibilityConstraint(moVM.Config, &configSpec)
 	}
 
 	// Apply the configuration changes
@@ -179,10 +191,22 @@ func reconfigureVM(
 	vcVM *object.VirtualMachine,
 	configSpec vimtypes.VirtualMachineConfigSpec) error {
 
-	// Check if there are any changes to apply
-	if len(configSpec.ExtraConfig) == 0 && configSpec.ManagedBy == nil && len(configSpec.TagSpecs) == 0 {
+	// Check if there are any changes to apply. This must stay above the
+	// bypass gate below: setting the skip flag unconditionally would turn
+	// every no-op cleanup call into a real reconfigure task.
+	if len(configSpec.ExtraConfig) == 0 && configSpec.ManagedBy == nil &&
+		len(configSpec.TagSpecs) == 0 && configSpec.ExtensionCompatibilityConstraint == nil {
 		// No changes to apply
 		return nil
+	}
+
+	// VM Operator registered these constraints on the VM (see CreateConfigSpec
+	// and the extension compat constraint reconciler), so its own reconfigures
+	// -- including this one, which unsets managedBy as part of releasing the
+	// VM -- must not be blocked by them. VM Operator holds the
+	// ExtensionCompat.Bypass privilege required for vpxd to honor this flag.
+	if pkgcfg.FromContext(ctx).Features.ExtensionCompatConstraint {
+		configSpec.SkipExtensionCompatibilityChecks = ptr.To(true)
 	}
 
 	task, err := vcVM.Reconfigure(ctx, configSpec)

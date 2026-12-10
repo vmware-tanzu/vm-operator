@@ -15,8 +15,9 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
 
-// ComputeConfigFromMoVM populates spec.resources, spec.cpuAdvanced, and
-// spec.memoryAdvanced from the live vSphere VM ConfigInfo.
+// ComputeConfigFromMoVM populates spec.cpu, spec.memory, spec.resources,
+// spec.cpuAdvanced, and spec.memoryAdvanced from the live vSphere VM
+// ConfigInfo.
 //
 // Spec wins: only nil spec fields are written; existing non-nil values are
 // left unchanged so that any intentional pre-upgrade user setting is
@@ -54,28 +55,18 @@ func ComputeConfigFromMoVM(
 	return mutated
 }
 
-// backfillSize populates spec.resources.size.{cpu,memory} from hardware config.
+// backfillSize populates spec.cpu and spec.memory from hardware config.
 func backfillSize(vm *vmopv1.VirtualMachine, ci *vimtypes.VirtualMachineConfigInfo) bool {
 	mutated := false
 
-	if ci.Hardware.NumCPU > 0 &&
-		(vm.Spec.Resources == nil ||
-			vm.Spec.Resources.Size == nil ||
-			vm.Spec.Resources.Size.CPU == nil) {
-
-		initSize(vm)
-		vm.Spec.Resources.Size.CPU = resource.NewQuantity(
+	if ci.Hardware.NumCPU > 0 && vm.Spec.CPU == nil {
+		vm.Spec.CPU = resource.NewQuantity(
 			int64(ci.Hardware.NumCPU), resource.DecimalSI)
 		mutated = true
 	}
 
-	if ci.Hardware.MemoryMB > 0 &&
-		(vm.Spec.Resources == nil ||
-			vm.Spec.Resources.Size == nil ||
-			vm.Spec.Resources.Size.Memory == nil) {
-
-		initSize(vm)
-		vm.Spec.Resources.Size.Memory = resource.NewQuantity(
+	if ci.Hardware.MemoryMB > 0 && vm.Spec.Memory == nil {
+		vm.Spec.Memory = resource.NewQuantity(
 			int64(ci.Hardware.MemoryMB)*1024*1024, resource.BinarySI)
 		mutated = true
 	}
@@ -188,7 +179,13 @@ func backfillCPUTopology(
 
 	mutated := false
 
-	if ci.Hardware.NumCoresPerSocket != nil && *ci.Hardware.NumCoresPerSocket > 0 {
+	// Backfill an explicitly-set coresPerSocket value when not in auto mode.
+	// Skip when AutoCoresPerSocket is true (vSphere is auto-managing socket size;
+	// pinning the auto-computed value would prevent future auto-layout changes).
+	// vSphere never returns 0 in the live config, so > 0 captures all settings
+	// including 1 (one core per socket is a valid explicit topology on any HW).
+	if (ci.Hardware.AutoCoresPerSocket == nil || !*ci.Hardware.AutoCoresPerSocket) &&
+		ci.Hardware.NumCoresPerSocket != nil && *ci.Hardware.NumCoresPerSocket > 0 {
 		if vm.Spec.CPUAdvanced == nil ||
 			vm.Spec.CPUAdvanced.Topology == nil ||
 			vm.Spec.CPUAdvanced.Topology.CoresPerSocket == nil {
@@ -220,16 +217,6 @@ func backfillCPUTopology(
 			}
 		}
 
-		if n.VnumaOnCpuHotaddExposed != nil && *n.VnumaOnCpuHotaddExposed {
-			if vm.Spec.CPUAdvanced == nil ||
-				vm.Spec.CPUAdvanced.Topology == nil ||
-				vm.Spec.CPUAdvanced.Topology.ExposeVNUMAOnCPUHotAdd == nil {
-
-				initTopology(vm)
-				vm.Spec.CPUAdvanced.Topology.ExposeVNUMAOnCPUHotAdd = ptr.To(true)
-				mutated = true
-			}
-		}
 	}
 
 	return mutated
@@ -313,13 +300,6 @@ func backfillMemoryFlags(
 func initResources(vm *vmopv1.VirtualMachine) {
 	if vm.Spec.Resources == nil {
 		vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{}
-	}
-}
-
-func initSize(vm *vmopv1.VirtualMachine) {
-	initResources(vm)
-	if vm.Spec.Resources.Size == nil {
-		vm.Spec.Resources.Size = &vmopv1.VirtualMachineResourceQuantity{}
 	}
 }
 

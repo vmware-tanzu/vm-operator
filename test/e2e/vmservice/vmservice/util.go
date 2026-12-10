@@ -31,6 +31,7 @@ import (
 	"github.com/vmware/govmomi/vim25/types"
 	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -43,7 +44,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
-	cnsunregistervolumev1alpha1 "github.com/vmware-tanzu/vm-operator/external/vsphere-csi-driver/api/cnsunregistervolume/v1alpha1"
+	cnsv1alpha1 "github.com/vmware-tanzu/vm-operator/external/vsphere-csi-driver/api/v1alpha1"
 	e2essh "github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/ssh"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/testbed"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
@@ -148,7 +149,7 @@ func VerifyVMClassDeletion(wcpClient wcp.WorkloadManagementAPI, vmClassID string
 		var dcliErr wcp.DcliError
 		g.Expect(errors.As(err, &dcliErr)).Should(BeTrue())
 		g.Expect(dcliErr.Response()).To(ContainSubstring(VMClassNotFound))
-	}, 5*time.Minute, 10*time.Second).Should(Succeed(), "failed to delete vmClass ", vmClassID)
+	}, 5*time.Minute, 10*time.Second).Should(Succeed(), "failed to delete vmClass %s", vmClassID)
 }
 
 func VerifyVMClassSpec(actualVMClassSpec wcp.VMClassSpec, expectedVMClassSpec wcp.VMClassSpec) {
@@ -595,14 +596,14 @@ func VerifyVMInZone(ctx context.Context, config *config.E2EConfig, svClusterClie
 		vm, err := utils.GetVirtualMachine(ctx, svClusterClient, ns, vmName)
 		g.Expect(err).ShouldNot(HaveOccurred())
 		g.Expect(vm.Status.Zone).Should(Equal(zone))
-	}, config.GetIntervals("default", "wait-config-map-creation")...).Should(Succeed(), "Timed out waiting for VirtualMachine %s to be created")
+	}, config.GetIntervals("default", "wait-config-map-creation")...).Should(Succeed(), "Timed out waiting for VirtualMachine %s to be placed in zone %s", vmName, zone)
 }
 
 // CreateLocalContentLibrary Utility function to create a local content library with given name.
 func CreateLocalContentLibrary(clName string, wcpClient wcp.WorkloadManagementAPI) string {
 	datastores, err := wcpClient.ListDatastores()
 	Expect(err).NotTo(HaveOccurred(), "failed to list datastores")
-	Expect(len(datastores)).NotTo(BeZero(), "no datastores found")
+	Expect(datastores).NotTo(BeEmpty(), "no datastores found")
 
 	// Choose the first datastore we see.
 	dsForCL := datastores[0]
@@ -707,7 +708,7 @@ func VerifyLoginAndRunCmdsInNSXSetup(ctx context.Context, config *config.E2EConf
 	}, config.GetIntervals("default", "login-retry-timeout")...).Should(BeTrue(), "timeout SSH into VM or 'ip addr' command output does not contain VM IP %q", vmIP)
 
 	framework.Logf("ssh login verified; running requested commands on VM")
-	Expect(len(cmds)).To(Equal(len(expectedOutput)), "number of commands and expected outputs must be the same")
+	Expect(cmds).To(HaveLen(len(expectedOutput)), "number of commands and expected outputs must be the same")
 
 	for i, cmd := range cmds {
 		framework.Logf("running cmd %q via jumpbox PodVM", cmd)
@@ -728,14 +729,13 @@ func VerifyLoginAndRunCmdsInNSXSetup(ctx context.Context, config *config.E2EConf
 func VerifyLoginAndRunCmdsInVDSSetup(config *config.E2EConfig, vmIP string, cmds []string, expectedOutput []string) {
 	By(fmt.Sprintf("Verify that ssh login to VM with vmIP (ipv4): %s succeeds", vmIP))
 
-	httpProxy := os.Getenv(consts.HTTPProxyEnv)
-	Expect(httpProxy).NotTo(BeEmpty(), fmt.Sprintf("%s env var is not set", consts.HTTPProxyEnv))
-
-	gatewayVMIP := strings.Split(httpProxy, ":")[0]
+	gatewayVMIP, err := e2essh.GetGatewayHost()
+	Expect(err).NotTo(HaveOccurred(), "failed to determine the gateway VM address")
 
 	gatewayCmdRunner, err := e2essh.NewSSHCommandRunner(gatewayVMIP, consts.SshPort, testbed.GatewayUsername, []ssh.AuthMethod{ssh.Password(testbed.GatewayPassword)})
 	Expect(err).NotTo(HaveOccurred())
 	Expect(gatewayCmdRunner).NotTo(BeNil())
+	defer func() { _ = gatewayCmdRunner.Close() }()
 
 	findTCPForwardingEntity := fmt.Sprintf("line=$(sed -n '/%s/=' %s | tail -1)", consts.AllowTCPForwardingKey, consts.SshdConfig)
 	enableTCPForwarding := fmt.Sprintf("sed -i \"${line}s/no/yes/\" %s", consts.SshdConfig)
@@ -758,6 +758,8 @@ func VerifyLoginAndRunCmdsInVDSSetup(config *config.E2EConfig, vmIP string, cmds
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(cmdRunner).ToNot(BeNil())
 	}, config.GetIntervals("default", "login-retry-timeout")...).Should(Succeed(), "ssh login to VM did not succeed in time.")
+
+	defer func() { _ = cmdRunner.Close() }()
 
 	cmdOutput, err := cmdRunner.RunCommand("ip addr")
 	Expect(err).NotTo(HaveOccurred())
@@ -814,26 +816,23 @@ func decodeGzipBase64(encoded string) (string, error) {
 
 // WaitForBackupToComplete waits for the VM backup process to complete by verifying
 // that all PVCs in the VM spec have corresponding entries in the backup data stored
-// in the VM's ExtraConfig. This is exported for use in tests that perform in-place restores.
+// in the VM's ExtraConfig.
+//
+// intervalOpts is forwarded to vmoperator.WaitForBootDiskPVC to select a
+// spec-specific "wait-virtual-machine-condition-update" interval; pass nil
+// unless the caller needs a longer boot-disk-promotion budget.
 func WaitForBackupToComplete(
 	ctx context.Context,
-	vm *vmopv1.VirtualMachine,
-	clusterProxy *common.VMServiceClusterProxy,
+	vmName string,
+	vmNamespace string,
+	clusterProxy e2eframework.ClusterProxyInterface,
 	config *config.E2EConfig,
-) {
-	waitForBackupToComplete(ctx, vm, clusterProxy, config)
-}
-
-// waitForBackupToComplete waits for the VM backup process to complete by verifying
-// that all PVCs in the VM spec have corresponding entries in the backup data stored
-// in the VM's ExtraConfig.
-func waitForBackupToComplete(
-	ctx context.Context,
-	vm *vmopv1.VirtualMachine,
-	clusterProxy *common.VMServiceClusterProxy,
-	config *config.E2EConfig,
-) {
+	intervalOpts *vmoperator.IntervalOptions,
+) *vmopv1.VirtualMachine {
 	By("Waiting for backup to complete for all PVCs")
+
+	var vm *vmopv1.VirtualMachine
+	_, vm = vmoperator.WaitForBootDiskPVC(ctx, config, clusterProxy.GetClient(), vmNamespace, vmName, intervalOpts)
 
 	// Get list of PVC names from VM spec
 	expectedPVCNames := make(map[string]struct{})
@@ -847,7 +846,7 @@ func waitForBackupToComplete(
 	// If there are no PVCs, no need to wait
 	if len(expectedPVCNames) == 0 {
 		framework.Logf("No PVCs found in VM spec, skipping backup wait")
-		return
+		return vm
 	}
 
 	framework.Logf("Expected PVCs to be backed up: %v", strings.Join(slices.Collect(maps.Keys(expectedPVCNames)), ", "))
@@ -918,6 +917,8 @@ func waitForBackupToComplete(
 
 		return true
 	}, config.GetIntervals("default", "wait-backup-to-complete")...).Should(BeTrue(), "backup did not complete for all PVCs")
+
+	return vm
 }
 
 // UnregisterPVCVolumes unregisters all PVCs in the provided list using CnsUnregisterVolume.
@@ -953,12 +954,12 @@ func UnregisterPVCVolumes(
 		unregisterName := fmt.Sprintf("%s-unreg-%s", vmName, capiutil.RandomString(6))
 
 		// Create the CnsUnregisterVolume object using the typed API
-		cnsUnregister := &cnsunregistervolumev1alpha1.CnsUnregisterVolume{
+		cnsUnregister := &cnsv1alpha1.CnsUnregisterVolume{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      unregisterName,
 				Namespace: namespace,
 			},
-			Spec: cnsunregistervolumev1alpha1.CnsUnregisterVolumeSpec{
+			Spec: cnsv1alpha1.CnsUnregisterVolumeSpec{
 				PVCName:         pvcName,
 				RetainFCD:       false,
 				ForceUnregister: true,
@@ -971,7 +972,7 @@ func UnregisterPVCVolumes(
 
 		// Wait for the CnsUnregisterVolume status to show unregistered: true
 		Eventually(func() bool {
-			cnsUnregisterStatus := &cnsunregistervolumev1alpha1.CnsUnregisterVolume{}
+			cnsUnregisterStatus := &cnsv1alpha1.CnsUnregisterVolume{}
 
 			err := svClusterClient.Get(ctx, ctrlclient.ObjectKey{
 				Namespace: namespace,
@@ -1006,17 +1007,15 @@ func UnregisterPVCVolumes(
 func DeleteVMResource(
 	ctx context.Context,
 	vmName, vmNamespace string,
-	bootstrapResourceYAML []byte,
+	bootstrapResource ctrlclient.Object,
 	clusterProxy *common.VMServiceClusterProxy,
 	config *config.E2EConfig,
 	svClusterClient ctrlclient.Client) string {
-	By("Get VM before powering off")
-
-	vm, err := utils.GetVirtualMachine(ctx, svClusterClient, vmNamespace, vmName)
-	Expect(err).ToNot(HaveOccurred())
-
-	// Wait for backup to complete before powering off and deleting the VM
-	waitForBackupToComplete(ctx, vm, clusterProxy, config)
+	// Wait for backup to complete before powering off and deleting the VM.
+	// Capture the MoID now while the VM CR still exists; it is returned to
+	// the caller so RegisterVM can re-register the vSphere VM after deletion.
+	vm := WaitForBackupToComplete(ctx, vmName, vmNamespace, clusterProxy, config, nil)
+	vmMoID := vm.Status.UniqueID
 
 	// When AllDisksArePVCs is enabled, the CSI driver takes a VM snapshot
 	// while registering the boot VMDK as an FCD. If that snapshot is still
@@ -1027,12 +1026,10 @@ func DeleteVMResource(
 	vmoperator.WaitForVMCnsRegisterVolumesRegistered(ctx, config, svClusterClient, vmNamespace, vmName)
 
 	By("Power off the VM")
-	vmoperator.UpdateVirtualMachinePowerState(ctx, config, svClusterClient, vmNamespace, vmName, string(vmopv1.VirtualMachinePowerStateOff))
-	vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmNamespace, vmName, string(vmopv1.VirtualMachinePowerStateOff))
+	vmoperator.PowerOffVirtualMachineAndWait(ctx, config, svClusterClient, vmNamespace, vmName)
 
 	By("Add the pause annotation to VM")
-	vm, err = utils.GetVirtualMachine(ctx, svClusterClient, vmNamespace, vmName)
-	Expect(err).ToNot(HaveOccurred())
+
 	base := vm.DeepCopy()
 	metav1.SetMetaDataAnnotation(&vm.ObjectMeta, vmopv1.PauseAnnotation, trueString)
 	Expect(svClusterClient.Patch(ctx, vm, ctrlclient.MergeFrom(base))).To(Succeed())
@@ -1055,34 +1052,32 @@ func DeleteVMResource(
 	// The finalizer should be removed after the VM is being deleted to avoid
 	// its being added again during the normal reconciliation by the controller.
 	By("Remove the VMOP finalizer to ensure deletion of K8s VM")
-	Eventually(func() bool {
+	Eventually(func(g Gomega) {
+		var err error
 		vm, err = utils.GetVirtualMachine(ctx, svClusterClient, vmNamespace, vmName)
-		if err != nil {
-			// If VM is already deleted, nothing to do.
-			return apierrors.IsNotFound(err)
+		if apierrors.IsNotFound(err) {
+			return
 		}
-
-		if vm.DeletionTimestamp.IsZero() {
-			err = fmt.Errorf("VM %s/%s does not have deletion timestamp set", vmNamespace, vmName)
-			return false
-		}
-
-		controllerutil.RemoveFinalizer(vm, VMFinalizerName)
-		// Also remove the deprecated finalizer if it exists to ensure backward compatibility.
-		controllerutil.RemoveFinalizer(vm, VMFinalizerNameDeprecated)
-		err = svClusterClient.Update(ctx, vm)
-
-		return err == nil
-	}, 30*time.Second, 3*time.Second).Should(BeTrue(), "failed to remove finalizer from VM '%s/%s', most recent error: %v", vmNamespace, vmName, err)
+		g.Expect(err).ToNot(HaveOccurred())
+		g.Expect(vm.DeletionTimestamp.IsZero()).To(BeFalse(),
+			"VM %s/%s does not have deletion timestamp set", vmNamespace, vmName)
+		g.Expect(vmoperator.PatchVirtualMachine(ctx, svClusterClient, vmNamespace, vmName, func(vm *vmopv1.VirtualMachine) error {
+			controllerutil.RemoveFinalizer(vm, VMFinalizerName)
+			// Also remove the deprecated finalizer if it exists to ensure backward compatibility.
+			controllerutil.RemoveFinalizer(vm, VMFinalizerNameDeprecated)
+			return nil
+		}, ctrlclient.MergeFromWithOptimisticLock{})).To(Succeed())
+	}, 30*time.Second, 3*time.Second).Should(Succeed(),
+		"failed to remove finalizer from VM '%s/%s'", vmNamespace, vmName)
 
 	vmoperator.WaitForVirtualMachineToBeDeleted(ctx, config, svClusterClient, vmNamespace, vmName)
 
-	if bootstrapResourceYAML != nil {
+	if bootstrapResource != nil {
 		By("Delete the bootstrap resource")
-		Expect(clusterProxy.DeleteWithArgs(ctx, bootstrapResourceYAML)).To(Succeed(), "failed to delete VM bootstrap resource")
+		Expect(clusterProxy.GetClient().Delete(ctx, bootstrapResource)).To(Succeed(), "failed to delete VM bootstrap resource")
 	}
 
-	return vm.Status.UniqueID
+	return vmMoID
 }
 
 // InvokeRegisterVM invokes the RegisterVM API.
@@ -1090,7 +1085,7 @@ func DeleteVMResource(
 func InvokeRegisterVM(
 	ctx context.Context,
 	vmMoID, vmNamespace string,
-	clusterProxy *common.VMServiceClusterProxy,
+	clusterProxy e2eframework.ClusterProxyInterface,
 	wcpClient wcp.WorkloadManagementAPI) (*types.TaskInfo, error) {
 	By("Invoke the RegisterVM API")
 
@@ -1102,6 +1097,8 @@ func InvokeRegisterVM(
 
 	taskID = fromVmodl1ID(taskID)
 	vCenterClient := vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
+	defer vcenter.LogoutVimClient(vCenterClient)
+
 	taskMoref := types.ManagedObjectReference{Type: "Task", Value: taskID}
 	task := object.NewTask(vCenterClient, taskMoref)
 
@@ -1112,15 +1109,15 @@ func InvokeRegisterVM(
 func VerifyPostRegisterVM(
 	ctx context.Context,
 	vmName, vmNamespace string,
-	bootstrapResourceYAML []byte,
+	bootstrapResource ctrlclient.Object,
 	expectedRestoredPVCCount int,
-	clusterProxy *common.VMServiceClusterProxy,
+	clusterProxy e2eframework.ClusterProxyInterface,
 	config *config.E2EConfig,
 	svClusterClient ctrlclient.Client,
 	wcpClient wcp.WorkloadManagementAPI) {
 	By("Verify that the VM has been created in PoweredOff state")
 	vmoperator.WaitForVirtualMachineToExist(ctx, config, svClusterClient, vmNamespace, vmName)
-	vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmNamespace, vmName, string(vmopv1.VirtualMachinePowerStateOff))
+	vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmNamespace, vmName, vmopv1.VirtualMachinePowerStateOff)
 
 	vm, err := utils.GetVirtualMachine(ctx, svClusterClient, vmNamespace, vmName)
 	Expect(err).ToNot(HaveOccurred())
@@ -1141,8 +1138,7 @@ func VerifyPostRegisterVM(
 		expectedRestoredPVCCount, actualRestoredPVCCount)
 
 	By("Power on the VM")
-	vmoperator.UpdateVirtualMachinePowerState(ctx, config, svClusterClient, vmNamespace, vmName, string(vmopv1.VirtualMachinePowerStateOn))
-	vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmNamespace, vmName, string(vmopv1.VirtualMachinePowerStateOn))
+	vmoperator.PowerOnVirtualMachineAndWait(ctx, config, svClusterClient, vmNamespace, vmName)
 
 	By("Verify that the VM has an IP assigned")
 	vmoperator.WaitForVirtualMachineIP(ctx, config, svClusterClient, vmNamespace, vmName)
@@ -1151,13 +1147,19 @@ func VerifyPostRegisterVM(
 
 	By("Verify that the restored VM IP matches the IP in the corresponding network provider resource")
 
-	newIP := vmoperator.GetVirtualMachineNetworkProviderIP(ctx, config, svClusterClient, vmNamespace, vmName)
+	// Poll rather than list-once: RegisterVM recreates the VM's
+	// network-interface object as part of the restore, and the
+	// network-provider controller (net-operator/NCP/NSX Operator) can take a
+	// moment to recreate it after the VM is powered back on.
+	networkProviderInfo := vmoperator.WaitForVMNetworkProviderInfo(ctx, config, svClusterClient, vmNamespace, vmName)
+	Expect(networkProviderInfo).ToNot(BeEmpty(), "no network provider info found for restored VirtualMachine %s/%s", vmNamespace, vmName)
+	newIP := networkProviderInfo[0].IPv4
 	// In some cases, a restored VM could keep old IP until GOSC runs again to update the guest network with new IP.
 	// Wait for the VM to have the new IP set in the guest network.
 	Eventually(func() bool {
 		vmIP := vmoperator.GetVirtualMachineIP(ctx, svClusterClient, vmNamespace, vmName)
 		return vmIP == newIP
-	}, config.GetIntervals("default", "wait-virtual-machine-vmip")...).Should(BeTrue(), fmt.Sprintf("restored VM doesn't have the new IP from network provider: %s", newIP))
+	}, config.GetIntervals("default", "wait-virtual-machine-vmip")...).Should(BeTrue(), "restored VM doesn't have the new IP from network provider: %s", newIP)
 }
 
 // VerifyRegisterVMOnlyClassicDisk verifies the register VM API with the following steps:
@@ -1172,14 +1174,14 @@ func VerifyPostRegisterVM(
 func VerifyRegisterVMOnlyClassicDisk(
 	ctx context.Context,
 	vmName, vmNamespace string,
-	bootstrapResourceYAML []byte,
+	bootstrapResource ctrlclient.Object,
 	clusterProxy *common.VMServiceClusterProxy,
 	config *config.E2EConfig,
 	svClusterClient ctrlclient.Client,
 	wcpClient wcp.WorkloadManagementAPI) {
 	By("Verifying Register VM...")
 
-	vmMoID := DeleteVMResource(ctx, vmName, vmNamespace, bootstrapResourceYAML, clusterProxy, config, svClusterClient)
+	vmMoID := DeleteVMResource(ctx, vmName, vmNamespace, bootstrapResource, clusterProxy, config, svClusterClient)
 
 	taskInfo, err := InvokeRegisterVM(ctx, vmMoID, vmNamespace, clusterProxy, wcpClient)
 
@@ -1196,7 +1198,7 @@ func VerifyRegisterVMOnlyClassicDisk(
 		ctx,
 		vmName,
 		vmNamespace,
-		bootstrapResourceYAML,
+		bootstrapResource,
 		expectedRestoredPVCCount,
 		clusterProxy,
 		config,
@@ -1232,62 +1234,25 @@ func LabelVM(ctx context.Context, config *config.E2EConfig, clusterProxy *common
 	return nil
 }
 
-// DeployVMWithCloudInit deploys a VM with the default cloud-init config passed.
-func DeployVMWithCloudInit(
-	ctx context.Context,
-	vmSvcClusterProxy *common.VMServiceClusterProxy,
-	e2eConfig *config.E2EConfig,
-	clusterResources *config.Resources,
-	ns, vmName, groupName string,
-	pvcs []manifestbuilders.PVC) {
-	secretName := "cloud-config-data-" + capiutil.RandomString(4)
-	secret := manifestbuilders.Secret{
-		Namespace: ns,
-		Name:      secretName,
-	}
-	secretYaml := manifestbuilders.GetSecretYamlCloudConfig(secret)
-	Expect(vmSvcClusterProxy.CreateWithArgs(ctx, secretYaml)).To(Succeed(), "failed to create the Secret with cloud-config data", string(secretYaml))
-
-	linuxImageDisplayName := GetDefaultImageDisplayName(clusterResources)
-	linuxVMIName := vmoperator.WaitForVirtualMachineImageName(ctx, &e2eConfig.Config, vmSvcClusterProxy.GetClient(), ns, linuxImageDisplayName)
-
-	vmParameters := manifestbuilders.VirtualMachineYaml{
-		Namespace:        ns,
-		Name:             vmName,
-		ImageName:        linuxVMIName,
-		VMClassName:      clusterResources.VMClassName,
-		StorageClassName: clusterResources.StorageClassName,
-		SecretName:       secretName,
-		PVCs:             pvcs,
-	}
-	if groupName != "" {
-		vmParameters.GroupName = groupName
-	}
-
-	vmYaml := manifestbuilders.GetVirtualMachineYamlA5(vmParameters)
-	framework.Logf("Create VirtualMachine:\n%s", string(vmYaml))
-	Expect(vmSvcClusterProxy.CreateWithArgs(ctx, vmYaml)).To(Succeed(), "failed to create VM:\n%s", string(vmYaml))
-}
-
 func CreateVMGroup(
 	ctx context.Context,
-	vmSvcClusterProxy *common.VMServiceClusterProxy,
+	vmSvcClusterProxy e2eframework.ClusterProxyInterface,
 	params manifestbuilders.VirtualMachineGroupYaml,
 ) {
-	vmGroupYaml := manifestbuilders.GetVirtualMachineGroupYaml(params)
-	framework.Logf("Create VirtualMachineGroup:\n%s", string(vmGroupYaml))
-	Expect(vmSvcClusterProxy.CreateWithArgs(ctx, vmGroupYaml)).To(Succeed())
+	vmGroup := manifestbuilders.VirtualMachineGroupA5(params)
+	framework.Logf("Create VirtualMachineGroup: %s/%s", params.Namespace, params.Name)
+	Expect(vmSvcClusterProxy.GetClient().Create(ctx, vmGroup)).To(Succeed())
 }
 
 func DeleteVMGroup(
 	ctx context.Context,
-	vmSvcClusterProxy *common.VMServiceClusterProxy,
+	vmSvcClusterProxy e2eframework.ClusterProxyInterface,
 	vmSvcE2EConfig *config.E2EConfig,
 	params manifestbuilders.VirtualMachineGroupYaml,
 ) {
-	vmGroupYaml := manifestbuilders.GetVirtualMachineGroupYaml(params)
-	framework.Logf("Delete VirtualMachineGroup:\n%s", string(vmGroupYaml))
-	Expect(vmSvcClusterProxy.Delete(ctx, vmGroupYaml)).To(Succeed())
+	vmGroup := manifestbuilders.VirtualMachineGroupA5(params)
+	framework.Logf("Delete VirtualMachineGroup: %s/%s", params.Namespace, params.Name)
+	Expect(vmSvcClusterProxy.GetClient().Delete(ctx, vmGroup)).To(Succeed())
 
 	Eventually(func() bool {
 		_, err := utils.GetVirtualMachineGroup(ctx, vmSvcClusterProxy.GetClient(), params.Namespace, params.Name)
@@ -1297,19 +1262,18 @@ func DeleteVMGroup(
 
 func CreateVMGroupPub(
 	ctx context.Context,
-	vmSvcClusterProxy *common.VMServiceClusterProxy,
+	vmSvcClusterProxy e2eframework.ClusterProxyInterface,
 	params manifestbuilders.VirtualMachineGroupPublishRequestYaml,
 	errMsg string,
 ) {
-	vmGroupPubYaml := manifestbuilders.GetVirtualMachineGroupPublishRequestYaml(params)
-	framework.Logf("Create VirtualMachineGroupPublishRequest:\n%s", string(vmGroupPubYaml))
+	vmGroupPub := manifestbuilders.VirtualMachineGroupPublishRequestA5(params)
+	framework.Logf("Create VirtualMachineGroupPublishRequest: %s/%s", params.Namespace, params.Name)
 
-	if len(errMsg) == 0 {
-		Expect(vmSvcClusterProxy.CreateWithArgs(ctx, vmGroupPubYaml)).To(Succeed())
+	err := vmSvcClusterProxy.GetClient().Create(ctx, vmGroupPub)
+	if errMsg == "" {
+		Expect(err).To(Succeed())
 	} else {
-		_, stderr, err := vmSvcClusterProxy.CreateRawWithArgs(ctx, vmGroupPubYaml)
-		Expect(err).To(HaveOccurred())
-		Expect(string(stderr)).To(ContainSubstring(errMsg))
+		Expect(err).To(MatchError(ContainSubstring(errMsg)))
 	}
 }
 
@@ -1324,17 +1288,40 @@ func UpdateVMGroupPub(
 
 func CreateVMSnapshot(
 	ctx context.Context,
-	vmSvcClusterProxy *common.VMServiceClusterProxy,
+	vmSvcClusterProxy e2eframework.ClusterProxyInterface,
 	params manifestbuilders.VirtualMachineSnapshotYaml,
 ) {
-	vmSnapshotYaml := manifestbuilders.GetVirtualMachineSnapshotYaml(params)
-	framework.Logf("Create VirtualMachineSnapshot:\n%s", string(vmSnapshotYaml))
-	Expect(vmSvcClusterProxy.CreateWithArgs(ctx, vmSnapshotYaml)).To(Succeed())
+	vmSnapshot := &vmopv1.VirtualMachineSnapshot{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      params.Name,
+			Namespace: params.Namespace,
+		},
+		Spec: vmopv1.VirtualMachineSnapshotSpec{
+			VMName:      params.VMName,
+			Memory:      params.Memory,
+			Description: params.Description,
+		},
+	}
+	if params.Quiesce != "" {
+		duration, err := time.ParseDuration(params.Quiesce)
+		Expect(err).NotTo(HaveOccurred())
+		vmSnapshot.Spec.Quiesce = &vmopv1.QuiesceSpec{
+			Timeout: &metav1.Duration{Duration: duration},
+		}
+	}
+	if params.ImportedSnapshot {
+		vmSnapshot.Annotations = map[string]string{
+			"vmoperator.vmware.com/imported-snapshot": "",
+		}
+	}
+
+	framework.Logf("Create VirtualMachineSnapshot: %s/%s", params.Namespace, params.Name)
+	Expect(vmSvcClusterProxy.GetClient().Create(ctx, vmSnapshot)).To(Succeed())
 }
 
 func CreateSnapshotInVC(
 	ctx context.Context,
-	clusterProxy *common.VMServiceClusterProxy,
+	clusterProxy e2eframework.ClusterProxyInterface,
 	vmSnapshotName string,
 	vmName string,
 	vmNamespace string,
@@ -1377,7 +1364,7 @@ func UpdateVMSnapshot(
 
 func RevertVMSnapshot(
 	ctx context.Context,
-	vmSvcClusterProxy *common.VMServiceClusterProxy,
+	vmSvcClusterProxy e2eframework.ClusterProxyInterface,
 	vmSvcE2EConfig *config.E2EConfig,
 	vmName, vmNamespace string,
 	currentSnapshot *vmopv1.VirtualMachineSnapshotReference,
@@ -1402,7 +1389,7 @@ func RevertVMSnapshot(
 
 func UpdateVMRestartMode(
 	ctx context.Context,
-	vmSvcClusterProxy *common.VMServiceClusterProxy,
+	vmSvcClusterProxy e2eframework.ClusterProxyInterface,
 	vmSvcE2EConfig *config.E2EConfig,
 	vmName, vmNamespace string,
 	restartMode vmopv1.VirtualMachinePowerOpMode,
@@ -1420,6 +1407,29 @@ func UpdateVMRestartMode(
 		vm, err := utils.GetVirtualMachine(ctx, vmSvcClusterProxy.GetClient(), vmNamespace, vmName)
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(vm.Spec.RestartMode).To(Equal(restartMode))
+	}, vmSvcE2EConfig.GetIntervals("default", "wait-virtual-machine-restart-mode-update")...).Should(Succeed())
+}
+
+func UpdateVMPowerOffMode(
+	ctx context.Context,
+	vmSvcClusterProxy e2eframework.ClusterProxyInterface,
+	vmSvcE2EConfig *config.E2EConfig,
+	vmName, vmNamespace string,
+	powerOffMode vmopv1.VirtualMachinePowerOpMode,
+) {
+	GinkgoHelper()
+
+	vm, err := utils.GetVirtualMachine(ctx, vmSvcClusterProxy.GetClient(), vmNamespace, vmName)
+	Expect(err).NotTo(HaveOccurred())
+
+	vmPatch := vm.DeepCopy()
+	vmPatch.Spec.PowerOffMode = powerOffMode
+	Expect(vmSvcClusterProxy.GetClient().Patch(ctx, vmPatch, ctrlclient.MergeFrom(vm))).To(Succeed())
+	framework.Logf("Update VM PowerOffMode:\n%s", powerOffMode)
+	Eventually(func(g Gomega) {
+		vm, err := utils.GetVirtualMachine(ctx, vmSvcClusterProxy.GetClient(), vmNamespace, vmName)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(vm.Spec.PowerOffMode).To(Equal(powerOffMode))
 	}, vmSvcE2EConfig.GetIntervals("default", "wait-virtual-machine-restart-mode-update")...).Should(Succeed())
 }
 
@@ -1453,6 +1463,36 @@ func VerifyVMTagsAndPolicyAssignment(
 	expectedPolicyNames []string) {
 	GinkgoHelper()
 
+	verifyVMTagsAndPolicyAssignment(ctx, config, client, mgr, ns, vmName, policyNameToTagID, expectedPolicyNames, true)
+}
+
+// VerifyVMTagsContainPolicyAssignment is like VerifyVMTagsAndPolicyAssignment,
+// but the VM may have additional tags attached, such as those configured by
+// zonal affinity policies.
+func VerifyVMTagsContainPolicyAssignment(
+	ctx context.Context,
+	config *config.E2EConfig,
+	client ctrlclient.Client,
+	mgr *tags.Manager,
+	ns, vmName string,
+	policyNameToTagID map[string]string,
+	expectedPolicyNames []string) {
+	GinkgoHelper()
+
+	verifyVMTagsAndPolicyAssignment(ctx, config, client, mgr, ns, vmName, policyNameToTagID, expectedPolicyNames, false)
+}
+
+func verifyVMTagsAndPolicyAssignment(
+	ctx context.Context,
+	config *config.E2EConfig,
+	client ctrlclient.Client,
+	mgr *tags.Manager,
+	ns, vmName string,
+	policyNameToTagID map[string]string,
+	expectedPolicyNames []string,
+	exactTags bool) {
+	GinkgoHelper()
+
 	expectedTagIDs := make([]string, len(expectedPolicyNames))
 	for i, policyName := range expectedPolicyNames {
 		expectedTagIDs[i] = policyNameToTagID[policyName]
@@ -1475,7 +1515,11 @@ func VerifyVMTagsAndPolicyAssignment(
 		vmMoRef := types.ManagedObjectReference{Type: "VirtualMachine", Value: vm.Status.UniqueID}
 		list, err := mgr.ListAttachedTags(ctx, vmMoRef)
 		g.Expect(err).NotTo(HaveOccurred(), "failed to list attached tags for VM %s", vmMoRef.Value)
-		g.Expect(list).To(ConsistOf(expectedTagIDs))
+		if exactTags {
+			g.Expect(list).To(ConsistOf(expectedTagIDs))
+		} else {
+			g.Expect(list).To(ContainElements(expectedTagIDs))
+		}
 	}, config.GetIntervals("default", "wait-virtual-machine-condition-update")...).Should(Succeed())
 }
 
@@ -1490,13 +1534,15 @@ func getThumbprint(urlStr string) (string, error) {
 		host += ":443"
 	}
 
-	conn, err := tls.Dial("tcp", host, &tls.Config{InsecureSkipVerify: true})
+	dialer := &tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true}}
+	netConn, err := dialer.DialContext(context.Background(), "tcp", host)
 	if err != nil {
 		return "", err
 	}
 
-	defer func() { _ = conn.Close() }()
+	defer func() { _ = netConn.Close() }()
 
+	conn := netConn.(*tls.Conn)
 	cert := conn.ConnectionState().PeerCertificates[0]
 	hash := sha1.Sum(cert.Raw)
 
@@ -1686,6 +1732,8 @@ func EnsureVGPUConfiguration(config ESXConfig) error {
 			}
 		}
 
+		_ = cmdRunner.Close()
+
 		// Mark host as configured if all commands succeeded
 		if hostConfigured {
 			vGPUConfiguredHosts[hostIP] = true
@@ -1731,30 +1779,19 @@ func NewESXConfigFromEnv() *ESXConfig {
 	}
 }
 
-// kubeCreateAlreadyExists returns true if kubectl "create" failed only because the object already exists.
-func kubeCreateAlreadyExists(stderr []byte) bool {
-	s := string(stderr)
-	return strings.Contains(s, "AlreadyExists") || strings.Contains(s, "already exists")
-}
-
-// SetupClusterRoleBindings creates the necessary cluster role bindings for vm-operator e2e tests.
-// This replaces the Python logic from roles_helper.py that was called by gce2e_prerequisite.py.
-// It SSHes into the supervisor control plane as root to run kubectl with admin.conf, exactly as
-// the Python script did with run_cmd_vc on the supervisor control plane IP.
+// SetupClusterRoleBindings creates the shared cluster roles and bindings for E2E tests.
 func SetupClusterRoleBindings(clusterProxy *common.VMServiceClusterProxy) error {
 	ctx := context.TODO()
-
 	e2eframework.Byf("Setting up cluster role bindings for e2e tests")
-
-	// Get an admin cluster proxy that uses /etc/kubernetes/admin.conf from the control plane VM,
-	// giving the cluster-admin privileges.
 	adminProxy, err := clusterProxy.NewAdminClusterProxy(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get admin cluster proxy: %w", err)
 	}
 	defer adminProxy.Dispose(ctx)
-
-	// Define the custom roles needed for e2e testing (from roles_helper.py)
+	adminClient, err := adminProxy.GetAdminClient()
+	if err != nil {
+		return fmt.Errorf("failed to get admin client for RBAC setup: %w", err)
+	}
 	customRoles := []RBACRole{
 		{
 			Name:     "gce2e-crds",
@@ -1782,155 +1819,70 @@ func SetupClusterRoleBindings(clusterProxy *common.VMServiceClusterProxy) error 
 		},
 	}
 
-	kubeconfigPath := adminProxy.GetKubeconfigPath()
-
-	// 1. Create cluster-admin binding for cluster-administrator@vsphere.local (best effort)
-	clusterAdminArgs := []string{
-		"--kubeconfig", kubeconfigPath,
-		"--insecure-skip-tls-verify",
-		"create", "clusterrolebinding", "cluster-administrator:cluster-admin",
-		"--user", "sso:cluster-administrator@vsphere.local",
-		"--clusterrole", "cluster-admin",
+	// Create the shared cluster-administrator binding on a best-effort basis.
+	clusterAdminBinding := &rbacv1.ClusterRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: "cluster-administrator:cluster-admin"},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "cluster-admin"},
+		Subjects:   []rbacv1.Subject{{APIGroup: rbacv1.GroupName, Kind: "User", Name: "sso:cluster-administrator@vsphere.local"}},
 	}
-	clusterAdminCmd := e2eframework.NewCommand(
-		e2eframework.WithCommand("kubectl"),
-		e2eframework.WithArgs(clusterAdminArgs...),
-	)
-
-	_, _, err = clusterAdminCmd.Run(ctx)
-	if err != nil {
-		// This is best effort - may already exist
-		framework.Logf("Info: cluster-admin binding may already exist: %v", err)
+	if err := adminClient.Create(ctx, clusterAdminBinding); err != nil && !apierrors.IsAlreadyExists(err) {
+		framework.Logf("Info: failed to create cluster-admin binding: %v", err)
 	}
 
-	// 2. Create custom cluster roles and bindings for Administrator@vsphere.local
 	for _, role := range customRoles {
-		// Create the cluster role
-		createRoleArgs := []string{
-			"--kubeconfig", kubeconfigPath,
-			"--insecure-skip-tls-verify",
-			"create", "clusterrole", role.Name,
-			"--verb", role.Verbs,
-			"--resource", role.Resource + "." + role.APIGroup,
+		clusterRole := &rbacv1.ClusterRole{
+			ObjectMeta: metav1.ObjectMeta{Name: role.Name},
+			Rules:      []rbacv1.PolicyRule{{APIGroups: []string{role.APIGroup}, Resources: []string{role.Resource}, Verbs: strings.Split(role.Verbs, ",")}},
 		}
-		createRoleCmd := e2eframework.NewCommand(
-			e2eframework.WithCommand("kubectl"),
-			e2eframework.WithArgs(createRoleArgs...),
-		)
-
-		_, stderr, err := createRoleCmd.Run(ctx)
-		if err != nil {
-			if kubeCreateAlreadyExists(stderr) {
-				framework.Logf("Info: cluster role %q already exists, skipping create", role.Name)
-			} else {
-				return fmt.Errorf("failed to create cluster role %s: %w\nstderr: %s", role.Name, err, string(stderr))
-			}
+		if err := adminClient.Create(ctx, clusterRole); err != nil && !apierrors.IsAlreadyExists(err) {
+			return fmt.Errorf("failed to create cluster role %s: %w", role.Name, err)
 		}
-
-		// Create the cluster role binding
-		createBindingArgs := []string{
-			"--kubeconfig", kubeconfigPath,
-			"--insecure-skip-tls-verify",
-			"create", "clusterrolebinding", role.Name,
-			"--user", "sso:Administrator@vsphere.local",
-			"--clusterrole", role.Name,
+		clusterRoleBinding := &rbacv1.ClusterRoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: role.Name},
+			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: role.Name},
+			Subjects:   []rbacv1.Subject{{APIGroup: rbacv1.GroupName, Kind: "User", Name: "sso:Administrator@vsphere.local"}},
 		}
-		createBindingCmd := e2eframework.NewCommand(
-			e2eframework.WithCommand("kubectl"),
-			e2eframework.WithArgs(createBindingArgs...),
-		)
-
-		_, stderr, err = createBindingCmd.Run(ctx)
-		if err != nil {
-			if kubeCreateAlreadyExists(stderr) {
-				framework.Logf("Info: cluster role binding %q already exists, skipping create", role.Name)
-			} else {
-				return fmt.Errorf("failed to create cluster role binding %s: %w\nstderr: %s", role.Name, err, string(stderr))
-			}
+		if err := adminClient.Create(ctx, clusterRoleBinding); err != nil && !apierrors.IsAlreadyExists(err) {
+			return fmt.Errorf("failed to create cluster role binding %s: %w", role.Name, err)
 		}
 	}
-
 	framework.Logf("Successfully set up cluster role bindings for e2e tests")
-
 	return nil
 }
 
-// CleanupClusterRoleBindings removes the cluster role bindings created by SetupClusterRoleBindings.
-// This can be called in test cleanup to avoid leaving test artifacts behind.
+// CleanupClusterRoleBindings removes the shared E2E roles and bindings on a best-effort basis.
 func CleanupClusterRoleBindings(clusterProxy *common.VMServiceClusterProxy) error {
 	ctx := context.TODO()
-
 	e2eframework.Byf("Cleaning up cluster role bindings for e2e tests")
-
-	// Use admin proxy with /etc/kubernetes/admin.conf for elevated privileges.
 	adminProxy, err := clusterProxy.NewAdminClusterProxy(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get admin cluster proxy: %w", err)
 	}
 	defer adminProxy.Dispose(ctx)
-
-	// Define the same custom roles for cleanup
-	customRoles := []RBACRole{
-		{Name: "gce2e-crds"},
-		{Name: "gce2e-cns-batch-attachments"},
-		{Name: "gce2e-cns-unregister-volumes"},
-		{Name: "gce2e-import-operations"},
-	}
-
-	kubeconfigPath := adminProxy.GetKubeconfigPath()
-
-	// Remove cluster-admin binding (best effort)
-	deleteClusterAdminArgs := []string{
-		"--kubeconfig", kubeconfigPath,
-		"--insecure-skip-tls-verify",
-		"delete", "clusterrolebinding", "cluster-administrator:cluster-admin",
-	}
-	deleteClusterAdminCmd := e2eframework.NewCommand(
-		e2eframework.WithCommand("kubectl"),
-		e2eframework.WithArgs(deleteClusterAdminArgs...),
-	)
-
-	_, _, err = deleteClusterAdminCmd.Run(ctx)
+	adminClient, err := adminProxy.GetAdminClient()
 	if err != nil {
-		framework.Logf("Warning: Failed to delete cluster-admin binding: %v", err)
+		return fmt.Errorf("failed to get admin client for RBAC cleanup: %w", err)
 	}
-
-	// Remove custom cluster roles and bindings
-	for _, role := range customRoles {
-		// Delete the cluster role binding
-		deleteBindingArgs := []string{
-			"--kubeconfig", kubeconfigPath,
-			"--insecure-skip-tls-verify",
-			"delete", "clusterrolebinding", role.Name,
+	clusterAdminBinding := &rbacv1.ClusterRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: "cluster-administrator:cluster-admin"},
+	}
+	if err := adminClient.Delete(ctx, clusterAdminBinding); err != nil && !apierrors.IsNotFound(err) {
+		framework.Logf("Warning: failed to delete cluster-admin binding: %v", err)
+	}
+	for _, name := range []string{
+		"gce2e-crds",
+		"gce2e-cns-batch-attachments",
+		"gce2e-cns-unregister-volumes",
+		"gce2e-import-operations",
+	} {
+		clusterRoleBinding := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name}}
+		if err := adminClient.Delete(ctx, clusterRoleBinding); err != nil && !apierrors.IsNotFound(err) {
+			framework.Logf("Warning: failed to delete cluster role binding %s: %v", name, err)
 		}
-		deleteBindingCmd := e2eframework.NewCommand(
-			e2eframework.WithCommand("kubectl"),
-			e2eframework.WithArgs(deleteBindingArgs...),
-		)
-
-		_, _, err := deleteBindingCmd.Run(ctx)
-		if err != nil {
-			framework.Logf("Warning: Failed to delete cluster role binding %s: %v", role.Name, err)
-		}
-
-		// Delete the cluster role
-		deleteRoleArgs := []string{
-			"--kubeconfig", kubeconfigPath,
-			"--insecure-skip-tls-verify",
-			"delete", "clusterrole", role.Name,
-		}
-		deleteRoleCmd := e2eframework.NewCommand(
-			e2eframework.WithCommand("kubectl"),
-			e2eframework.WithArgs(deleteRoleArgs...),
-		)
-
-		_, _, err = deleteRoleCmd.Run(ctx)
-		if err != nil {
-			framework.Logf("Warning: Failed to delete cluster role %s: %v", role.Name, err)
+		clusterRole := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name}}
+		if err := adminClient.Delete(ctx, clusterRole); err != nil && !apierrors.IsNotFound(err) {
+			framework.Logf("Warning: failed to delete cluster role %s: %v", name, err)
 		}
 	}
-
-	framework.Logf("Successfully cleaned up cluster role bindings for e2e tests")
-
 	return nil
 }

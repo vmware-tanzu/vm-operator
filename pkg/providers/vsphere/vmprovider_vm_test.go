@@ -5,7 +5,8 @@
 package vsphere_test
 
 import (
-	"fmt"
+	"path"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -14,7 +15,10 @@ import (
 	"github.com/vmware/govmomi/vim25/mo"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
+	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
+	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/watcher"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
 
@@ -42,6 +46,7 @@ var _ = Describe("VirtualMachine", Label(testlabels.VCSim), func() {
 	Describe("PCI", vmPCITests)
 	Describe("Policy", vmPolicyTests)
 	Describe("Power", vmPowerStateTests)
+	Describe("RecentTasks", vmRecentTasksTests)
 	Describe("Resize", vmResizeTests)
 	Describe("SetResourcePolicy", vmSetResourcePolicyTests)
 	Describe("Snapshot", Label(testlabels.Snapshot), vmSnapshotTests)
@@ -54,21 +59,54 @@ var _ = Describe("VirtualMachine", Label(testlabels.VCSim), func() {
 	Describe("Location", vmLocationTests)
 })
 
-// getVMHomeDisk gets the VM's "home" disk. It makes some assumptions about the backing and disk name.
+var _ = Describe("VMUpdatePropertiesSelectorFor", Label(testlabels.Controller), func() {
+	DescribeTable("requests computePolicies only when the affinity status gate is on",
+		func(gateOn, expected bool) {
+			ctx := pkgcfg.UpdateContext(
+				pkgcfg.NewContextWithDefaultConfig(),
+				func(config *pkgcfg.Config) {
+					config.Features.TaggingAPI = gateOn
+					config.Features.VMHardAffinityDuringExecution = gateOn
+				})
+			base := slices.Clone(vsphere.VMUpdatePropertiesSelector)
+
+			selector := vsphere.VMUpdatePropertiesSelectorFor(ctx)
+			Expect(selector).To(ContainElements(base))
+			if expected {
+				Expect(selector).To(HaveLen(len(base) + 1))
+				Expect(selector).To(ContainElement(watcher.ComputePoliciesPropertyPath))
+			} else {
+				Expect(selector).To(Equal(base))
+			}
+
+			// The shared base selector is never modified.
+			Expect(vsphere.VMUpdatePropertiesSelector).To(Equal(base))
+		},
+		Entry("gate on", true, true),
+		Entry("gate off", false, false),
+	)
+})
+
+// getVMHomeDisk gets the VM's "home" disk, i.e. disk-0.vmdk in the VM's own
+// directory on the datastore.
+//
+// The directory is read from the VM's VMX path rather than built from the VM's
+// name, because the two deploy paths name it differently: the content library
+// deploy names the directory after the VM, whereas Fast Deploy names it after
+// the VM's UID. See vmCreatePathNameFromDatastoreRecommendation in
+// pkg/providers/vsphere/vmprovider_vm.go.
 func getVMHomeDisk(
-	ctx *builder.TestContextForVCSim,
-	vcVM *object.VirtualMachine,
 	o mo.VirtualMachine) (*vimtypes.VirtualDisk, *vimtypes.VirtualDiskFlatVer2BackingInfo) {
 
-	ExpectWithOffset(1, vcVM.Name()).ToNot(BeEmpty())
-	ExpectWithOffset(1, o.Datastore).ToNot(BeEmpty())
-	var dso mo.Datastore
-	ExpectWithOffset(1, vcVM.Properties(ctx, o.Datastore[0], nil, &dso)).To(Succeed())
+	ExpectWithOffset(1, o.Config).ToNot(BeNil())
+	ExpectWithOffset(1, o.Config.Files).ToNot(BeNil())
+	ExpectWithOffset(1, o.Config.Files.VmPathName).ToNot(BeEmpty())
 
 	devList := object.VirtualDeviceList(o.Config.Hardware.Device)
 	l := devList.SelectByBackingInfo(&vimtypes.VirtualDiskFlatVer2BackingInfo{
 		VirtualDeviceFileBackingInfo: vimtypes.VirtualDeviceFileBackingInfo{
-			FileName: fmt.Sprintf("[%s] %s/disk-0.vmdk", dso.Name, vcVM.Name()),
+			FileName: path.Join(
+				path.Dir(o.Config.Files.VmPathName), "disk-0.vmdk"),
 		},
 	})
 	ExpectWithOffset(1, l).To(HaveLen(1))

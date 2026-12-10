@@ -1,7 +1,7 @@
 # Constitution: vm-operator Spec-Driven Development
 
 - **Repository**: [`github.com/vmware-tanzu/vm-operator`](https://github.com/vmware-tanzu/vm-operator)
-- **Last updated**: 2026-05-27
+- **Last updated**: 2026-07-30
 - **Applies to**: All feature specs under `.sdd/specs/`
 
 ---
@@ -86,7 +86,7 @@ The non-negotiables below are constitutional; for the canonical reconcile-loop t
 - Controllers are **thin**: reconcile loops live in `controllers/`; all business logic lives in `pkg/`.
 - No controller may call vSphere APIs directly; use the provider abstraction under `pkg/providers/vsphere/`.
 - Controllers must track `status.observedGeneration` and set a `Ready` condition.
-- Fan-out to child objects uses `controllerutil.CreateOrPatch` by default; ownership is set via `controllerutil.SetControllerReference` unless the object is cluster-scoped, in which case use labels for ownership tracing. When multiple parents fan-in write to the same *list-typed* field on a shared child (e.g., owner references, a status list each parent upserts an entry into), patch with `client.MergeFromWithOptimisticLock` instead and skip the write when nothing changed — a plain merge patch replaces list fields wholesale with no conflict detection and can silently drop a writer's contribution, whereas the optimistic lock makes a concurrent write fail with a conflict that the next reconcile retries. Disjoint fields or a shared map keyed per writer are unaffected. See [`operator-best-practices.md`](./operator-best-practices.md#fan-out-to-child-objects-patch-vs-createorupdate).
+- Fan-out to child objects uses `controllerutil.CreateOrPatch` by default; ownership is set via `controllerutil.SetControllerReference` unless the object is cluster-scoped, in which case use labels for ownership tracing. When multiple parents fan-in write to the same *list-typed* field on a shared child (e.g., owner references, a status list each parent upserts an entry into), patch with `client.MergeFromWithOptimisticLock` instead and skip the write when nothing changed — a plain merge patch replaces list fields wholesale with no conflict detection and can silently drop a writer's contribution, whereas the optimistic lock makes a concurrent write fail with a conflict that the next reconcile retries. Disjoint fields or a shared map keyed per writer are unaffected. When the shared list instead lives on an object that is itself a primary reconciled object of more than one controller (going through `pkg/patch.Helper`, not a direct `client.Patch` call), pass `patch.WithStatusOptimisticLock{}` to `Helper.Patch` at every controller call site that writes the shared status list. See [`operator-best-practices.md`](./operator-best-practices.md#fan-out-to-child-objects-patch-vs-createorupdate) and its `WithStatusOptimisticLock` subsection.
 - Controllers for API groups other than `vmoperator.vmware.com` should not be placed directly in the `controllers/` directory.
 
 ## Webhooks
@@ -171,7 +171,7 @@ The non-negotiables below are constitutional; for import aliases, import group o
 - Do not import packages forbidden by `.golangci.yml` `linters.settings.depguard` (`io/ioutil`, `github.com/pkg/errors`, `k8s.io/utils`, and `testing` / `github.com/onsi/ginkgo` / `github.com/onsi/gomega` outside `_test.go`).
 - `+optional` / `+required` markers on every struct field; `omitempty` JSON tags on optional fields.
 - Resource names must be DNS-subdomain safe (`^[a-z][a-z0-9-]{0,61}[a-z0-9]?$`).
-- Managed object IDs (`spec.id`) are immutable after create; enforce via webhook.
+- Managed object IDs (`spec.id`) are immutable after create. Enforce this per the CEL/Go split in the Webhooks section below: a plain `self == oldSelf` transition rule for the unconditional case, a webhook only when the immutability rule is conditional or cross-field.
 
 ## Roles referenced in specs
 

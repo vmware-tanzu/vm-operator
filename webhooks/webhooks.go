@@ -20,12 +20,14 @@ import (
 	"github.com/vmware-tanzu/vm-operator/webhooks/virtualmachineconfigoptions"
 	"github.com/vmware-tanzu/vm-operator/webhooks/virtualmachinegroup"
 	"github.com/vmware-tanzu/vm-operator/webhooks/virtualmachinegrouppublishrequest"
+	"github.com/vmware-tanzu/vm-operator/webhooks/virtualmachineguestoptions"
 	"github.com/vmware-tanzu/vm-operator/webhooks/virtualmachinepublishrequest"
 	"github.com/vmware-tanzu/vm-operator/webhooks/virtualmachinereplicaset"
 	"github.com/vmware-tanzu/vm-operator/webhooks/virtualmachineservice"
 	"github.com/vmware-tanzu/vm-operator/webhooks/virtualmachinesetresourcepolicy"
 	"github.com/vmware-tanzu/vm-operator/webhooks/virtualmachinesnapshot"
 	"github.com/vmware-tanzu/vm-operator/webhooks/virtualmachinewebconsolerequest"
+	"github.com/vmware-tanzu/vm-operator/webhooks/vspherepolicy/tag"
 )
 
 // AddToManager adds all webhooks and a certificate manager to the provided controller manager.
@@ -65,6 +67,13 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr ctrlmgr.Manager) err
 		return fmt.Errorf("failed to initialize UnifiedStorageQuota webhooks: %w", err)
 	}
 
+	if pkgcfg.FromContext(ctx).Features.TaggingAPI {
+		err := tag.AddToManager(ctx, mgr)
+		if err != nil {
+			return fmt.Errorf("failed to initialize Tag webhook: %w", err)
+		}
+	}
+
 	if pkgcfg.FromContext(ctx).Features.VMGroups {
 		if err := virtualmachinegroup.AddToManager(ctx, mgr); err != nil {
 			return fmt.Errorf("failed to initialize VirtualMachineGroup webhooks: %w", err)
@@ -80,12 +89,15 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr ctrlmgr.Manager) err
 		}
 	}
 
-	if pkgcfg.FromContext(ctx).Features.VirtualMachineConfigPolicy {
+	if pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
 		if err := virtualmachineconfigoptions.AddToManager(ctx, mgr); err != nil {
 			return fmt.Errorf("failed to initialize VirtualMachineConfigOptions webhooks: %w", err)
 		}
 		if err := configtarget.AddToManager(ctx, mgr); err != nil {
 			return fmt.Errorf("failed to initialize ConfigTarget webhooks: %w", err)
+		}
+		if err := virtualmachineguestoptions.AddToManager(ctx, mgr); err != nil {
+			return fmt.Errorf("failed to initialize VirtualMachineGuestOptions webhooks: %w", err)
 		}
 	}
 

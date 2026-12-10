@@ -342,19 +342,19 @@ var _ = Describe("OnResult", Label(testlabels.Crypto), func() {
 						"",
 						"msg.hostd.configSpec.enc.encrypted",
 					),
-				getMethodFaultTableEntries(
-					func() vimtypes.BaseMethodFault { return &vimtypes.InvalidVmConfig{} },
-					"have vm and disks with different encryption states",
-					"",
-					"msg.hostd.configSpec.enc.mismatch",
+					getMethodFaultTableEntries(
+						func() vimtypes.BaseMethodFault { return &vimtypes.InvalidVmConfig{} },
+						"have vm and disks with different encryption states",
+						"",
+						"msg.hostd.configSpec.enc.mismatch",
+					),
+					getMethodFaultTableEntries(
+						func() vimtypes.BaseMethodFault { return &vimtypes.InvalidVmConfig{} },
+						"have vm and disks with different key provider types",
+						"",
+						"msg.hostd.configSpec.enc.mixedKeys",
+					),
 				),
-				getMethodFaultTableEntries(
-					func() vimtypes.BaseMethodFault { return &vimtypes.InvalidVmConfig{} },
-					"have vm and disks with different key provider types",
-					"",
-					"msg.hostd.configSpec.enc.mixedKeys",
-				),
-			),
 			)
 
 			Context("and is multiple, known faults", func() {
@@ -390,7 +390,7 @@ var _ = Describe("OnResult", Label(testlabels.Crypto), func() {
 					})
 					It("should return nil error and set a condition with the expected message", func() {
 						Expect(err).ToNot(HaveOccurred())
-						assertStateNotSynced(vm, "Must specify a key that can be located and not have encryption IO filter when updating unencrypted vm")
+						assertStateNotSynced(vm, "Must specify a key that can be located and not have encryption IO filter when updating unencrypted the VM")
 					})
 				})
 				When("there are three faults", func() {
@@ -425,7 +425,7 @@ var _ = Describe("OnResult", Label(testlabels.Crypto), func() {
 					})
 					It("should return nil error and set a condition with the expected message", func() {
 						Expect(err).ToNot(HaveOccurred())
-						assertStateNotSynced(vm, "Must specify a key that can be located, not have encryption IO filter, and be powered off when updating unencrypted vm")
+						assertStateNotSynced(vm, "Must specify a key that can be located, not have encryption IO filter, and be powered off when updating unencrypted the VM")
 					})
 				})
 			})

@@ -26,7 +26,7 @@ import (
 	vmopv1a1 "github.com/vmware-tanzu/vm-operator/api/v1alpha1"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
-	spqv1 "github.com/vmware-tanzu/vm-operator/external/storage-policy-quota/api/v1alpha2"
+	spqv1 "github.com/vmware-tanzu/vm-operator/external/storage-policy-quota/api/v1alpha3"
 	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
 	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 	cnsv1alpha1 "github.com/vmware-tanzu/vm-operator/external/vsphere-csi-driver/api/v1alpha1"
@@ -273,20 +273,16 @@ func DummyVirtualMachineClass(name string) *vmopv1.VirtualMachineClass {
 			Name: name,
 		},
 		Spec: vmopv1.VirtualMachineClassSpec{
-			Hardware: vmopv1.VirtualMachineClassHardware{
-				Cpus:   int64(2),
-				Memory: resource.MustParse("4Gi"),
-			},
-			Policies: vmopv1.VirtualMachineClassPolicies{
-				Resources: vmopv1.VirtualMachineClassResources{
-					Requests: vmopv1.VirtualMachineResourceSpec{
-						Cpu:    resource.MustParse("1Gi"),
-						Memory: resource.MustParse("2Gi"),
-					},
-					Limits: vmopv1.VirtualMachineResourceSpec{
-						Cpu:    resource.MustParse("2Gi"),
-						Memory: resource.MustParse("4Gi"),
-					},
+			CPU:    &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("2"))},
+			Memory: &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("4Gi"))},
+			Resources: vmopv1.VirtualMachineClassResources{
+				Requests: vmopv1.VirtualMachineClassResourceSpec{
+					CPU:    &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("1Gi"))},
+					Memory: &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("2Gi"))},
+				},
+				Limits: vmopv1.VirtualMachineClassResourceSpec{
+					CPU:    &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("2Gi"))},
+					Memory: &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("4Gi"))},
 				},
 			},
 		},
@@ -552,11 +548,11 @@ func DummyVirtualMachineSetResourcePolicy() *vmopv1.VirtualMachineSetResourcePol
 			ResourcePool: vmopv1.ResourcePoolSpec{
 				Name: "dummy-resource-pool",
 				Reservations: vmopv1.VirtualMachineResourceSpec{
-					Cpu:    resource.MustParse("1Gi"),
+					CPU:    resource.MustParse("1Gi"),
 					Memory: resource.MustParse("2Gi"),
 				},
 				Limits: vmopv1.VirtualMachineResourceSpec{
-					Cpu:    resource.MustParse("2Gi"),
+					CPU:    resource.MustParse("2Gi"),
 					Memory: resource.MustParse("4Gi"),
 				},
 			},
@@ -1014,6 +1010,23 @@ func DummyVirtualMachineConfigOptions(name, hardwareVersion string) *vimv1.Virtu
 		},
 		Spec: vimv1.VirtualMachineConfigOptionsSpec{
 			HardwareVersion: hardwareVersion,
+		},
+	}
+}
+
+// DummyVirtualMachineGuestOptions returns a dummy VirtualMachineGuestOptions
+// with the given name and spec.id.
+func DummyVirtualMachineGuestOptions(name, id string) *vimv1.VirtualMachineGuestOptions {
+	return &vimv1.VirtualMachineGuestOptions{
+		TypeMeta: metav1.TypeMeta{
+			Kind:       "VirtualMachineGuestOptions",
+			APIVersion: vimv1.GroupVersion.String(),
+		},
+		ObjectMeta: metav1.ObjectMeta{
+			Name: name,
+		},
+		Spec: vimv1.VirtualMachineGuestOptionsSpec{
+			ID: vimv1.VirtualMachineGuestOSIdentifier(id),
 		},
 	}
 }

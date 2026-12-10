@@ -20,21 +20,25 @@ import (
 	"github.com/vmware/govmomi/vim25"
 	"github.com/vmware/govmomi/vim25/mo"
 	"github.com/vmware/govmomi/vim25/types"
+
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	e2eframework "k8s.io/kubernetes/test/e2e/framework"
 	capiutil "sigs.k8s.io/cluster-api/util"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
-	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	imgregv1a1 "github.com/vmware-tanzu/vm-operator/external/image-registry-operator/api/v1alpha1"
 	vspherepolv1 "github.com/vmware-tanzu/vm-operator/external/vsphere-policy/api/v1alpha1"
 
+	vmopv1a1 "github.com/vmware-tanzu/vm-operator/api/v1alpha1"
+	vmopv1a2 "github.com/vmware-tanzu/vm-operator/api/v1alpha2"
+	vmopv1a3 "github.com/vmware-tanzu/vm-operator/api/v1alpha3"
+	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
+	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/testbed"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
-	"github.com/vmware-tanzu/vm-operator/test/e2e/manifestbuilders"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/utils"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/common"
 	e2eConfig "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/config"
@@ -43,11 +47,6 @@ import (
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/skipper"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/wcpframework"
-)
-
-const (
-	poweredOnState  = "PoweredOn"
-	poweredOffState = "PoweredOff"
 )
 
 type VMSpecInput struct {
@@ -75,7 +74,6 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 		svClusterClient           ctrlclient.Client
 		clusterResources          *e2eConfig.Resources
 		tmpNamespaceCtx           wcpframework.NamespaceContext
-		vmYaml                    []byte
 		vmName                    string
 		instanceStorageFssEnabled bool
 		linuxImageDisplayName     string
@@ -104,45 +102,29 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 
 		linuxVMIName = vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, svClusterClient, input.WCPNamespaceName, linuxImageDisplayName)
 
-		cancelPodWatches := framework.WatchPodLogsAndEventsInNamespaces(ctx, []string{config.GetVariable("VMOPNamespace")}, clusterProxy.GetClientSet(), filepath.Join(input.ArtifactFolder, specName))
+		// Wait for the shared warm-up VM's image cache to be ready before any test in
+		// this suite creates its own VM against the same image/datastore/profile. This
+		// call is idempotent: only the first It pays the real wait, later Its resolve
+		// immediately once the condition is already True.
+		vmoperator.WaitForVirtualMachineImageCacheReady(ctx, config, svClusterClient, input.WCPNamespaceName, input.LinuxVMName)
+
+		cancelPodWatches := framework.WatchPodLogsAndEventsInNamespaces(ctx, []string{config.GetVariable("VMOPNamespace")}, clusterProxy.GetRESTConfig(), filepath.Join(input.ArtifactFolder, specName))
 		DeferCleanup(cancelPodWatches)
 
-		vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
+		vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 		propCollector = property.DefaultCollector(vCenterClient)
 
-		instanceStorageFssEnabled = utils.IsFssEnabled(ctx, svClusterClient, config.GetVariable("VMOPNamespace"), config.GetVariable("VMOPDeploymentName"), config.GetVariable("VMOPManagerCommand"), config.GetVariable("EnvFSSInstanceStorage"))
-
-		vmYaml = nil
 		tmpNamespaceCtx = wcpframework.NamespaceContext{}
+		DeferCleanup(func() {
+			if tmpNamespaceCtx.GetNamespace() != nil {
+				tmpNamespaceName := tmpNamespaceCtx.GetNamespace().Name
+				clusterProxy.DeleteWCPNamespace(tmpNamespaceCtx)
+				wcp.WaitForNamespaceDeleted(wcpClient, tmpNamespaceName)
+			}
+		})
+
+		instanceStorageFssEnabled = utils.IsFssEnabled(ctx, svClusterClient, config.GetVariable("VMOPNamespace"), config.GetVariable("VMOPDeploymentName"), config.GetVariable("VMOPManagerCommand"), config.GetVariable("EnvFSSInstanceStorage"))
 		vmName = fmt.Sprintf("%s-%s", specName, capiutil.RandomString(4))
-	})
-
-	AfterEach(func() {
-		vmNamespaceName := input.WCPNamespaceName
-		if tmpNamespaceCtx.GetNamespace() != nil {
-			vmNamespaceName = tmpNamespaceCtx.GetNamespace().Name
-		}
-
-		if CurrentSpecReport().Failed() {
-			vmoperator.DescribeResourceIfExists(ctx, svClusterClient, clusterProxy.GetKubeconfigPath(), vmNamespaceName, vmName, "vm")
-		}
-
-		// Delete the virtual machine if it was created.
-		if len(vmYaml) > 0 {
-			Expect(clusterProxy.DeleteWithArgs(ctx, vmYaml)).To(Succeed(), "failed to delete virtualmachine")
-			// Verify that virtual machine does not exist.
-			vmoperator.WaitForVirtualMachineToBeDeleted(ctx, config, svClusterClient, vmNamespaceName, vmName)
-		}
-
-		// Delete the temporary namespace if it was created.
-		if tmpNamespaceCtx.GetNamespace() != nil {
-			clusterProxy.DeleteWCPNamespace(tmpNamespaceCtx)
-			wcp.WaitForNamespaceDeleted(wcpClient, tmpNamespaceCtx.GetNamespace().Name)
-		}
-
-		if vCenterClient != nil {
-			vcenter.LogoutVimClient(vCenterClient)
-		}
 	})
 
 	It("Should create expected resources for a single VirtualMachine", Label("smoke"), func() {
@@ -153,7 +135,7 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 
 		By("Verifying VM gets expected BIOS and instance UUID")
 		virtualMachine, err := utils.GetVirtualMachine(ctx, svClusterClient, input.WCPNamespaceName, vmName)
-		e2eframework.ExpectNoError(err)
+		Expect(err).ToNot(HaveOccurred())
 		Expect(virtualMachine.Spec.BiosUUID).To(Equal(virtualMachine.Status.BiosUUID))
 
 		vmMoid := vmoperator.GetVirtualMachineMOID(ctx, svClusterClient, input.WCPNamespaceName, vmName)
@@ -165,18 +147,19 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 	})
 
 	It("Should create expected resources for a single poweredOff VirtualMachine", func() {
-		vmParameters := manifestbuilders.VirtualMachineYaml{
-			Namespace:        input.WCPNamespaceName,
-			Name:             vmName,
-			ImageName:        linuxVMIName,
-			VMClassName:      clusterResources.VMClassName,
-			StorageClassName: clusterResources.StorageClassName,
-			ResourcePolicy:   clusterResources.VMResourcePolicyName,
-			PowerState:       "PoweredOff",
+		vmToCreate := &vmopv1a2.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: input.WCPNamespaceName,
+				Name:      vmName,
+			},
+			Spec: vmopv1a2.VirtualMachineSpec{
+				ImageName:    linuxVMIName,
+				ClassName:    clusterResources.VMClassName,
+				StorageClass: clusterResources.StorageClassName,
+				PowerState:   vmopv1a2.VirtualMachinePowerStateOff,
+			},
 		}
-
-		vmYaml = manifestbuilders.GetVirtualMachineYamlA2(vmParameters)
-		Expect(clusterProxy.CreateWithArgs(ctx, vmYaml)).To(Succeed(), "failed to create virtualmachine:\n %s", string(vmYaml))
+		vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmToCreate, false)
 
 		vmoperator.WaitForVirtualMachineToExist(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 		vmMoID := vmoperator.WaitForVirtualMachineMOID(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
@@ -184,14 +167,15 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 
 		var vmMO mo.VirtualMachine
 		err := propCollector.RetrieveOne(ctx, vmMoRef, []string{"config"}, &vmMO)
-		e2eframework.ExpectNoError(err)
+		Expect(err).ToNot(HaveOccurred())
 
 		vmClass, err := utils.GetVirtualMachineClass(ctx, svClusterClient, input.WCPNamespaceName, clusterResources.VMClassName)
-		e2eframework.ExpectNoError(err)
+		Expect(err).ToNot(HaveOccurred())
 
+		classCPU, classMemory := virtualMachineClassSize(vmClass)
 		hw := vmMO.Config.Hardware
-		Expect(hw.NumCPU).To(BeEquivalentTo(vmClass.Spec.Hardware.Cpus))
-		Expect(hw.MemoryMB).To(BeEquivalentTo(vmClass.Spec.Hardware.Memory.Value() / 1024 / 1024))
+		Expect(hw.NumCPU).To(BeEquivalentTo(classCPU))
+		Expect(hw.MemoryMB).To(BeEquivalentTo(classMemory / 1024 / 1024))
 	})
 
 	It("Should resize powered off VirtualMachine", func() {
@@ -201,17 +185,19 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 		Expect(vmservice.EnsureVMClassPresent(wcpClient, newVMClassName)).To(Succeed())
 		Expect(vmservice.EnsureNamespaceHasAccess(input.WCPClient, newVMClassName, input.WCPNamespaceName)).To(Succeed())
 
-		vmParameters := manifestbuilders.VirtualMachineYaml{
-			Namespace:        input.WCPNamespaceName,
-			Name:             vmName,
-			ImageName:        linuxVMIName,
-			VMClassName:      clusterResources.VMClassName,
-			StorageClassName: clusterResources.StorageClassName,
-			PowerState:       "PoweredOff",
+		vmToCreate := &vmopv1a1.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: input.WCPNamespaceName,
+				Name:      vmName,
+			},
+			Spec: vmopv1a1.VirtualMachineSpec{
+				ImageName:    linuxVMIName,
+				ClassName:    clusterResources.VMClassName,
+				StorageClass: clusterResources.StorageClassName,
+				PowerState:   vmopv1a1.VirtualMachinePoweredOff,
+			},
 		}
-
-		vmYaml = manifestbuilders.GetVirtualMachineYaml(vmParameters)
-		Expect(clusterProxy.CreateWithArgs(ctx, vmYaml)).To(Succeed(), "failed to create virtualmachine:\n %s", string(vmYaml))
+		vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmToCreate, false)
 
 		By(fmt.Sprintf("Verify that a single VirtualMachine '%s/%s' is created", input.WCPNamespaceName, vmName))
 		vmMoID := vmoperator.WaitForVirtualMachineMOID(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
@@ -219,13 +205,14 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 
 		var vmMO mo.VirtualMachine
 		err := propCollector.RetrieveOne(ctx, vmMoRef, []string{"config"}, &vmMO)
-		e2eframework.ExpectNoError(err)
+		Expect(err).ToNot(HaveOccurred())
 
 		// Verify initial CPU and memory.
 		vmClass, err := utils.GetVirtualMachineClass(ctx, svClusterClient, input.WCPNamespaceName, clusterResources.VMClassName)
-		e2eframework.ExpectNoError(err)
-		Expect(vmMO.Config.Hardware.NumCPU).To(BeEquivalentTo(vmClass.Spec.Hardware.Cpus))
-		Expect(vmMO.Config.Hardware.MemoryMB).To(BeEquivalentTo(vmClass.Spec.Hardware.Memory.Value() / 1024 / 1024))
+		Expect(err).ToNot(HaveOccurred())
+		classCPU, classMemory := virtualMachineClassSize(vmClass)
+		Expect(vmMO.Config.Hardware.NumCPU).To(BeEquivalentTo(classCPU))
+		Expect(vmMO.Config.Hardware.MemoryMB).To(BeEquivalentTo(classMemory / 1024 / 1024))
 
 		// Change VM's ClassName.
 		vmoperator.UpdateVirtualMachineClassName(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, newVMClassName)
@@ -240,16 +227,18 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 		vmoperator.WaitOnVirtualMachineConditionUpdate(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, classConfigSyncedCondition)
 
 		newVMClass, err := utils.GetVirtualMachineClass(ctx, svClusterClient, input.WCPNamespaceName, newVMClassName)
-		e2eframework.ExpectNoError(err)
+		Expect(err).ToNot(HaveOccurred())
 		// Assert that we can tell that a resize happened.
-		Expect(vmClass.Spec.Hardware.Cpus).ToNot(Equal(newVMClass.Spec.Hardware.Cpus))
-		Expect(vmClass.Spec.Hardware.Memory).ToNot(Equal(newVMClass.Spec.Hardware.Memory))
+		oldClassCPU, oldClassMemory := virtualMachineClassSize(vmClass)
+		newClassCPU, newClassMemory := virtualMachineClassSize(newVMClass)
+		Expect(oldClassCPU).ToNot(Equal(newClassCPU))
+		Expect(oldClassMemory).ToNot(Equal(newClassMemory))
 
 		By("VC VM configuration should have been updated")
 		err = propCollector.RetrieveOne(ctx, vmMoRef, []string{"config"}, &vmMO)
-		e2eframework.ExpectNoError(err)
-		Expect(vmMO.Config.Hardware.NumCPU).To(BeEquivalentTo(newVMClass.Spec.Hardware.Cpus))
-		Expect(vmMO.Config.Hardware.MemoryMB).To(BeEquivalentTo(newVMClass.Spec.Hardware.Memory.Value() / 1024 / 1024))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(vmMO.Config.Hardware.NumCPU).To(BeEquivalentTo(newClassCPU))
+		Expect(vmMO.Config.Hardware.MemoryMB).To(BeEquivalentTo(newClassMemory / 1024 / 1024))
 		// Make sure the VM reflects the guaranteed class.
 		cpuAlloc := vmMO.Config.CpuAllocation
 		Expect(cpuAlloc).ToNot(BeNil())
@@ -263,36 +252,39 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 		vmservice.VerifyVMClassDeletion(wcpClient, newVMClassName)
 	})
 
-	It("Should create expected resources for a single VirtualMachine", func() {
+	It("Should create a VirtualMachine with an E1000 NIC and expected extraConfig, CPU, and memory", func() {
 		Expect(vmservice.EnsureVMClassPresent(wcpClient, vmservice.VMClassE1000)).To(Succeed())
 
-		vmParameters := manifestbuilders.VirtualMachineYaml{
-			Namespace:        input.WCPNamespaceName,
-			Name:             vmName,
-			ImageName:        linuxVMIName,
-			VMClassName:      vmservice.VMClassE1000,
-			StorageClassName: clusterResources.StorageClassName,
-			ResourcePolicy:   clusterResources.VMResourcePolicyName,
-			PowerState:       "PoweredOn",
-		}
-		vmYaml = manifestbuilders.GetVirtualMachineYamlA2(vmParameters)
-
 		err := vmservice.EnsureNamespaceHasAccess(input.WCPClient, vmservice.VMClassE1000, input.WCPNamespaceName)
-		e2eframework.ExpectNoError(err)
-		Expect(clusterProxy.CreateWithArgs(ctx, vmYaml)).To(Succeed(), "failed to create virtualmachine:\n %s", string(vmYaml))
+		Expect(err).ToNot(HaveOccurred())
+
+		vmToCreate := &vmopv1a2.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: input.WCPNamespaceName,
+				Name:      vmName,
+			},
+			Spec: vmopv1a2.VirtualMachineSpec{
+				ImageName:    linuxVMIName,
+				ClassName:    vmservice.VMClassE1000,
+				StorageClass: clusterResources.StorageClassName,
+				PowerState:   vmopv1a2.VirtualMachinePowerStateOn,
+			},
+		}
+		vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmToCreate, false)
+
 		vmoperator.WaitForVirtualMachineCreation(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 		vmMoid := vmoperator.GetVirtualMachineMOID(ctx, svClusterClient, input.WCPNamespaceName, vmName)
 		vmMoRef := types.ManagedObjectReference{Type: "VirtualMachine", Value: vmMoid}
 
 		var vmMO mo.VirtualMachine
 		err = propCollector.RetrieveOne(ctx, vmMoRef, []string{"config"}, &vmMO)
-		e2eframework.ExpectNoError(err)
+		Expect(err).ToNot(HaveOccurred())
 
 		hw := vmMO.Config.Hardware
 		// verify nic type
 		virtualDevices := object.VirtualDeviceList(hw.Device)
 		currentEthCards := virtualDevices.SelectByType((*types.VirtualE1000)(nil))
-		Expect(len(currentEthCards)).To(Equal(1))
+		Expect(currentEthCards).To(HaveLen(1))
 
 		extraConfig := vmMO.Config.ExtraConfig
 		ecMap := make(map[string]string)
@@ -305,9 +297,10 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 
 		// verify cpu and memory
 		vmClass, err := utils.GetVirtualMachineClass(ctx, svClusterClient, input.WCPNamespaceName, vmservice.VMClassE1000)
-		e2eframework.ExpectNoError(err)
-		Expect(hw.NumCPU).To(BeEquivalentTo(vmClass.Spec.Hardware.Cpus))
-		Expect(hw.MemoryMB).To(BeEquivalentTo(vmClass.Spec.Hardware.Memory.Value() / 1024 / 1024))
+		Expect(err).ToNot(HaveOccurred())
+		classCPU, classMemory := virtualMachineClassSize(vmClass)
+		Expect(hw.NumCPU).To(BeEquivalentTo(classCPU))
+		Expect(hw.MemoryMB).To(BeEquivalentTo(classMemory / 1024 / 1024))
 
 		vmservice.VerifyVMClassDeletion(wcpClient, vmservice.VMClassE1000)
 	})
@@ -315,30 +308,33 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 	It("Should create expected resources for a single VirtualMachine with hardware version 22", func() {
 		Expect(vmservice.EnsureVMClassPresent(wcpClient, vmservice.VMClassVMX22)).To(Succeed())
 
-		vmParameters := manifestbuilders.VirtualMachineYaml{
-			Namespace:        input.WCPNamespaceName,
-			Name:             vmName,
-			ImageName:        linuxVMIName,
-			VMClassName:      vmservice.VMClassVMX22,
-			StorageClassName: clusterResources.StorageClassName,
-			ResourcePolicy:   clusterResources.VMResourcePolicyName,
-			PowerState:       "PoweredOn",
-			Annotations: map[string]string{
-				"vmoperator.vmware.com/fast-deploy": "\"false\"",
+		err := vmservice.EnsureNamespaceHasAccess(input.WCPClient, vmservice.VMClassVMX22, input.WCPNamespaceName)
+		Expect(err).ToNot(HaveOccurred())
+
+		vmToCreate := &vmopv1a2.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: input.WCPNamespaceName,
+				Name:      vmName,
+				Annotations: map[string]string{
+					"vmoperator.vmware.com/fast-deploy": "false",
+				},
+			},
+			Spec: vmopv1a2.VirtualMachineSpec{
+				ImageName:    linuxVMIName,
+				ClassName:    vmservice.VMClassVMX22,
+				StorageClass: clusterResources.StorageClassName,
+				PowerState:   vmopv1a2.VirtualMachinePowerStateOn,
 			},
 		}
-		vmYaml = manifestbuilders.GetVirtualMachineYamlA2(vmParameters)
+		vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmToCreate, false)
 
-		err := vmservice.EnsureNamespaceHasAccess(input.WCPClient, vmservice.VMClassVMX22, input.WCPNamespaceName)
-		e2eframework.ExpectNoError(err)
-		Expect(clusterProxy.CreateWithArgs(ctx, vmYaml)).To(Succeed(), "failed to create virtualmachine:\n %s", string(vmYaml))
 		vmoperator.WaitForVirtualMachineCreation(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 		vmMoid := vmoperator.GetVirtualMachineMOID(ctx, svClusterClient, input.WCPNamespaceName, vmName)
 		vmMoRef := types.ManagedObjectReference{Type: "VirtualMachine", Value: vmMoid}
 
 		var vmMO mo.VirtualMachine
 		err = propCollector.RetrieveOne(ctx, vmMoRef, []string{"config"}, &vmMO)
-		e2eframework.ExpectNoError(err)
+		Expect(err).ToNot(HaveOccurred())
 
 		hwVersion := vmMO.Config.Version
 		hw := vmMO.Config.Hardware
@@ -347,42 +343,77 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 
 		// verify cpu and memory
 		vmClass, err := utils.GetVirtualMachineClass(ctx, svClusterClient, input.WCPNamespaceName, vmservice.VMClassVMX22)
-		e2eframework.ExpectNoError(err)
-		Expect(hw.NumCPU).To(BeEquivalentTo(vmClass.Spec.Hardware.Cpus))
-		Expect(hw.MemoryMB).To(BeEquivalentTo(vmClass.Spec.Hardware.Memory.Value() / 1024 / 1024))
+		Expect(err).ToNot(HaveOccurred())
+		classCPU, classMemory := virtualMachineClassSize(vmClass)
+		Expect(hw.NumCPU).To(BeEquivalentTo(classCPU))
+		Expect(hw.MemoryMB).To(BeEquivalentTo(classMemory / 1024 / 1024))
 
 		vmservice.VerifyVMClassDeletion(wcpClient, vmservice.VMClassVMX22)
 	})
 
 	It("Should create expected resources for a VirtualMachine from poweredOff to poweredOn", Label("smoke"), func() {
-		vmParameters := manifestbuilders.VirtualMachineYaml{
-			Namespace:        input.WCPNamespaceName,
-			Name:             vmName,
-			ImageName:        linuxVMIName,
-			VMClassName:      clusterResources.VMClassName,
-			StorageClassName: clusterResources.StorageClassName,
-			ResourcePolicy:   clusterResources.VMResourcePolicyName,
-			PowerState:       "PoweredOff",
+		vmToCreate := &vmopv1a2.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: input.WCPNamespaceName,
+				Name:      vmName,
+			},
+			Spec: vmopv1a2.VirtualMachineSpec{
+				ImageName:    linuxVMIName,
+				ClassName:    clusterResources.VMClassName,
+				StorageClass: clusterResources.StorageClassName,
+				PowerState:   vmopv1a2.VirtualMachinePowerStateOff,
+			},
 		}
-		vmYaml = manifestbuilders.GetVirtualMachineYamlA2(vmParameters)
-		Expect(clusterProxy.CreateWithArgs(ctx, vmYaml)).To(Succeed(), "failed to create virtualmachine:\n %s", string(vmYaml))
+		vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmToCreate, false)
+
 		vmoperator.WaitForVirtualMachineToExist(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
-		vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, "PoweredOff")
+		vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, vmopv1.VirtualMachinePowerStateOff)
 
 		By("Verify that the VirtualMachine can be powered on and also powered off after")
-		vmParameters.PowerState = poweredOnState
-		vmYaml = manifestbuilders.GetVirtualMachineYamlA2(vmParameters)
-		e2eframework.Logf("Updating the VM's PowerState to '%v'", vmParameters.PowerState)
-		Expect(clusterProxy.ApplyWithArgs(ctx, vmYaml)).To(Succeed(), "failed to power-on virtualmachine", string(vmYaml))
-		vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, "PoweredOn")
+		vmoperator.PowerOnVirtualMachineAndWait(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 		vmoperator.WaitForVirtualMachineIP(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 
 		// Power off the VM and verify that this doesn't cause any issues.
-		vmParameters.PowerState = poweredOffState
-		vmYaml = manifestbuilders.GetVirtualMachineYamlA2(vmParameters)
-		e2eframework.Logf("Updating the VM's PowerState to '%v'", vmParameters.PowerState)
-		Expect(clusterProxy.ApplyWithArgs(ctx, vmYaml)).To(Succeed(), "failed to power-off virtualmachine", string(vmYaml))
-		vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, "PoweredOff")
+		vmoperator.PowerOffVirtualMachineAndWait(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+	})
+
+	Context("when suspending a VM", Label("core-functional"), func() {
+		BeforeEach(func() {
+			By("Creating a powered on VirtualMachine to suspend")
+			vmToCreate := &vmopv1.VirtualMachine{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: input.WCPNamespaceName,
+					Name:      vmName,
+				},
+				Spec: vmopv1.VirtualMachineSpec{
+					ImageName:    linuxVMIName,
+					ClassName:    clusterResources.VMClassName,
+					StorageClass: clusterResources.StorageClassName,
+					PowerState:   vmopv1.VirtualMachinePowerStateOn,
+				},
+			}
+			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmToCreate, false)
+
+			vmoperator.WaitForVirtualMachineCreation(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, vmopv1.VirtualMachinePowerStateOn)
+
+			// Wait for the guest to obtain an IP so that VMware Tools is running
+			// and can service graceful (Soft / TrySoft) suspend requests.
+			vmoperator.WaitForVirtualMachineIP(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+		})
+
+		DescribeTable("Should suspend and resume a VM using the configured suspend mode",
+			func(suspendMode vmopv1.VirtualMachinePowerOpMode) {
+				By(fmt.Sprintf("Suspending the VirtualMachine using %q suspend mode", suspendMode))
+				vmoperator.SuspendVirtualMachineAndWait(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, suspendMode)
+
+				By("Resuming the VirtualMachine by powering it back on")
+				vmoperator.PowerOnVirtualMachineAndWait(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+			},
+			Entry("using Hard suspend mode", vmopv1.VirtualMachinePowerOpModeHard),
+			Entry("using Soft suspend mode", vmopv1.VirtualMachinePowerOpModeSoft),
+			Entry("using TrySoft suspend mode", vmopv1.VirtualMachinePowerOpModeTrySoft),
+		)
 	})
 
 	It("Should create expected resources for a VirtualMachine on Namespaces recreated with identical names", func() {
@@ -393,64 +424,69 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 		vmClassNames := []string{clusterResources.VMClassName}
 		vmsvcSpecs := wcp.NewVMServiceSpecDetails(vmClassNames, clIDs)
 		var err error
-		tmpNamespaceCtx, err = clusterProxy.CreateWCPNamespace(ctx, config, vmsvcSpecs, clusterResources.StorageClassName, clusterResources.WorkerStorageClassName, tmpNamespaceName, input.ArtifactFolder)
+		tmpNamespaceCtx, err = clusterProxy.CreateWCPNamespace(ctx, config, vmsvcSpecs, clusterResources.StorageClassName, tmpNamespaceName, input.ArtifactFolder)
 		Expect(err).NotTo(HaveOccurred(), "failed to create wcp namespace")
 		wcp.WaitForNamespaceReady(wcpClient, tmpNamespaceName)
 
 		// Ensure the Linux VMI name is present in the temp namespace.
 		vmiName := vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, svClusterClient, tmpNamespaceName, linuxImageDisplayName)
 
-		vmParameters := manifestbuilders.VirtualMachineYaml{
-			Namespace:        tmpNamespaceName,
-			Name:             vmName,
-			ImageName:        vmiName,
-			VMClassName:      clusterResources.VMClassName,
-			StorageClassName: clusterResources.StorageClassName,
-			ResourcePolicy:   clusterResources.VMResourcePolicyName,
-			PowerState:       "PoweredOn",
+		vmTemplate := &vmopv1a2.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: tmpNamespaceName,
+				Name:      vmName,
+			},
+			Spec: vmopv1a2.VirtualMachineSpec{
+				ImageName:    vmiName,
+				ClassName:    clusterResources.VMClassName,
+				StorageClass: clusterResources.StorageClassName,
+				PowerState:   vmopv1a2.VirtualMachinePowerStateOn,
+			},
 		}
+		vmToCreate := vmTemplate.DeepCopy()
+		vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmToCreate, false)
 
-		vmYaml = manifestbuilders.GetVirtualMachineYamlA2(vmParameters)
-		Expect(clusterProxy.CreateWithArgs(ctx, vmYaml)).To(Succeed(), "failed to create virtualmachine:\n %s", string(vmYaml))
 		vmoperator.WaitForVirtualMachineCreation(ctx, config, svClusterClient, tmpNamespaceName, vmName)
 
 		// Delete the virtual machine and temporary namespace to recreate the latter with the same name.
-		Expect(clusterProxy.DeleteWithArgs(ctx, vmYaml)).To(Succeed(), "failed to delete virtualmachine")
-		// Reset variable since temporary VM and namespace deletion is handled in AfterEach.
-		vmYaml = nil
+		Expect(svClusterClient.Delete(ctx, vmToCreate)).To(Succeed(), "failed to delete virtualmachine")
 		vmoperator.WaitForVirtualMachineToBeDeleted(ctx, config, svClusterClient, tmpNamespaceName, vmName)
 		clusterProxy.DeleteWCPNamespace(tmpNamespaceCtx)
 		wcp.WaitForNamespaceDeleted(wcpClient, tmpNamespaceName)
 
 		// Recreate the namespace with the same name and spec.
-		tmpNamespaceCtx, err = clusterProxy.CreateWCPNamespace(ctx, config, vmsvcSpecs, clusterResources.StorageClassName, clusterResources.WorkerStorageClassName, tmpNamespaceName, input.ArtifactFolder)
+		tmpNamespaceCtx, err = clusterProxy.CreateWCPNamespace(ctx, config, vmsvcSpecs, clusterResources.StorageClassName, tmpNamespaceName, input.ArtifactFolder)
 		Expect(err).ToNot(HaveOccurred(), "failed to create wcp namespace")
 		wcp.WaitForNamespaceReady(wcpClient, tmpNamespaceName)
 
 		// Ensure the Linux VMI name is present in the temp namespace.
 		vmiName = vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, svClusterClient, tmpNamespaceName, linuxImageDisplayName)
-		vmParameters.ImageName = vmiName
 
 		// Create a new VM and verify the creation is successful.
 		vmName = fmt.Sprintf("%s-%s", specName, capiutil.RandomString(4))
-		vmParameters.Name = vmName
-		vmYaml = manifestbuilders.GetVirtualMachineYamlA2(vmParameters)
-		Expect(clusterProxy.CreateWithArgs(ctx, vmYaml)).To(Succeed(), "failed to create virtualmachine:\n %s", string(vmYaml))
+		vmToCreate = vmTemplate.DeepCopy()
+		vmToCreate.Name = vmName
+		vmToCreate.Spec.ImageName = vmiName
+		vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmToCreate, false)
+
 		vmoperator.WaitForVirtualMachineCreation(ctx, config, svClusterClient, tmpNamespaceName, vmName)
 	})
 
-	It("Should verify boot disk storage policy matches VM spec.storageClass after power-on", Label("experimental"), func() {
-		vmParameters := manifestbuilders.VirtualMachineYaml{
-			Namespace:        input.WCPNamespaceName,
-			Name:             vmName,
-			ImageName:        linuxVMIName,
-			VMClassName:      clusterResources.VMClassName,
-			StorageClassName: clusterResources.StorageClassName,
-			ResourcePolicy:   clusterResources.VMResourcePolicyName,
-			PowerState:       poweredOnState,
+	It("Should verify boot disk storage policy matches VM spec.storageClass after power-on", func() {
+		vmToCreate := &vmopv1.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: input.WCPNamespaceName,
+				Name:      vmName,
+			},
+			Spec: vmopv1.VirtualMachineSpec{
+				ImageName:    linuxVMIName,
+				ClassName:    clusterResources.VMClassName,
+				StorageClass: clusterResources.StorageClassName,
+				PowerState:   vmopv1.VirtualMachinePowerStateOn,
+			},
 		}
-		vmYaml = manifestbuilders.GetVirtualMachineYamlA6(vmParameters)
-		Expect(clusterProxy.CreateWithArgs(ctx, vmYaml)).To(Succeed(), "failed to create virtualmachine:\n %s", string(vmYaml))
+		vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmToCreate, false)
+
 		vmoperator.WaitForVirtualMachineCreation(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 
 		By("Verifying boot disk storage policy matches spec.storageClass")
@@ -466,17 +502,19 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 			Message: fmt.Sprintf("Failed to get VirtualMachineClass %s", vmClassName),
 		}
 
-		vmParameters := manifestbuilders.VirtualMachineYaml{
-			Namespace:        input.WCPNamespaceName,
-			Name:             vmName,
-			ImageName:        linuxVMIName,
-			VMClassName:      vmClassName,
-			StorageClassName: clusterResources.StorageClassName,
-			ResourcePolicy:   clusterResources.VMResourcePolicyName,
-			PowerState:       "PoweredOn",
+		vmToCreate := &vmopv1a2.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: input.WCPNamespaceName,
+				Name:      vmName,
+			},
+			Spec: vmopv1a2.VirtualMachineSpec{
+				ImageName:    linuxVMIName,
+				ClassName:    vmClassName,
+				StorageClass: clusterResources.StorageClassName,
+				PowerState:   vmopv1a2.VirtualMachinePowerStateOn,
+			},
 		}
-		vmYaml = manifestbuilders.GetVirtualMachineYamlA2(vmParameters)
-		Expect(clusterProxy.CreateWithArgs(ctx, vmYaml)).To(Succeed(), "failed to create virtualmachine:\n %s", string(vmYaml))
+		vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmToCreate, false)
 
 		By("Verify that we have a single VirtualMachine with expected condition")
 		vmoperator.WaitOnVirtualMachineCondition(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, expectedCondition)
@@ -491,9 +529,8 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 		vmClassNames := []string{vmClassName}
 		clIDs := []string{}
 		vmsvcSpecs := wcp.NewVMServiceSpecDetails(vmClassNames, clIDs)
-		// Not assigning to the tmpNamespaceCtx because no VMs will be deployed in this namespace.
-		// So that in AfterEach, it will delete the VM from the correct namespace (input.WCPNamespaceName).
-		newNamespaceCtx, err := clusterProxy.CreateWCPNamespace(ctx, config, vmsvcSpecs, clusterResources.StorageClassName, clusterResources.WorkerStorageClassName, newNamespaceName, input.ArtifactFolder)
+		// Keep this auxiliary namespace out of tmpNamespaceCtx because it is deleted inline below.
+		newNamespaceCtx, err := clusterProxy.CreateWCPNamespace(ctx, config, vmsvcSpecs, clusterResources.StorageClassName, newNamespaceName, input.ArtifactFolder)
 		Expect(err).ToNot(HaveOccurred(), "failed to create wcp namespace")
 		wcp.WaitForNamespaceReady(wcpClient, newNamespaceName)
 
@@ -507,17 +544,19 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 			Message: fmt.Sprintf("Namespace does not have access to VirtualMachineClass. className: %s, namespace: %s", vmClassName, input.WCPNamespaceName),
 		}
 
-		vmParameters := manifestbuilders.VirtualMachineYaml{
-			Namespace:        input.WCPNamespaceName,
-			Name:             vmName,
-			ImageName:        linuxVMIName,
-			VMClassName:      vmClassName,
-			StorageClassName: clusterResources.StorageClassName,
-			ResourcePolicy:   clusterResources.VMResourcePolicyName,
-			PowerState:       "PoweredOn",
+		vmToCreate := &vmopv1a2.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: input.WCPNamespaceName,
+				Name:      vmName,
+			},
+			Spec: vmopv1a2.VirtualMachineSpec{
+				ImageName:    linuxVMIName,
+				ClassName:    vmClassName,
+				StorageClass: clusterResources.StorageClassName,
+				PowerState:   vmopv1a2.VirtualMachinePowerStateOn,
+			},
 		}
-		vmYaml = manifestbuilders.GetVirtualMachineYamlA2(vmParameters)
-		Expect(clusterProxy.CreateWithArgs(ctx, vmYaml)).To(Succeed(), "failed to create virtualmachine:\n %s", string(vmYaml))
+		vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmToCreate, false)
 
 		By("Verify that we have a single VirtualMachine with expected condition")
 		vmoperator.WaitOnVirtualMachineCondition(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, expectedCondition)
@@ -528,7 +567,7 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 	})
 
 	It("Should Create Expected Resources For a Single Virtual Machine with Instance Storage", func() {
-		// Instance storage can't be tested on kind cluster
+		// Instance storage requires a WCP environment.
 		skipper.SkipUnlessInfraIs(config.InfraConfig.InfraName, "wcp")
 
 		// We don't need to check framework.NetworkTopologyIs(config.InfraConfig.NetworkingTopology, consts.VDS)
@@ -556,7 +595,7 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 		clIDs := []string{vmserviceCLID}
 		vmClassNames := []string{clusterResources.VMClassName}
 		vmsvcSpecs := wcp.NewVMServiceSpecDetails(vmClassNames, clIDs)
-		tmpNamespaceCtx, err = clusterProxy.CreateWCPNamespace(ctx, config, vmsvcSpecs, clusterResources.StorageClassName, clusterResources.WorkerStorageClassName, tmpNamespaceName, input.ArtifactFolder)
+		tmpNamespaceCtx, err = clusterProxy.CreateWCPNamespace(ctx, config, vmsvcSpecs, clusterResources.StorageClassName, tmpNamespaceName, input.ArtifactFolder)
 		Expect(err).NotTo(HaveOccurred(), "failed to create wcp namespace %s", tmpNamespaceName)
 		wcp.WaitForNamespaceReady(wcpClient, tmpNamespaceName)
 
@@ -576,17 +615,19 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 
 		vmiName := vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, svClusterClient, tmpNamespaceName, linuxImageDisplayName)
 
-		vmParameters := manifestbuilders.VirtualMachineYaml{
-			Namespace:        tmpNamespaceName,
-			Name:             vmName,
-			ImageName:        vmiName,
-			VMClassName:      vmservice.VMClassInstanceStorage,
-			StorageClassName: clusterResources.StorageClassName,
-			ResourcePolicy:   clusterResources.VMResourcePolicyName,
-			PowerState:       "PoweredOn",
+		vmToCreate := &vmopv1a2.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: tmpNamespaceName,
+				Name:      vmName,
+			},
+			Spec: vmopv1a2.VirtualMachineSpec{
+				ImageName:    vmiName,
+				ClassName:    vmservice.VMClassInstanceStorage,
+				StorageClass: clusterResources.StorageClassName,
+				PowerState:   vmopv1a2.VirtualMachinePowerStateOn,
+			},
 		}
-		vmYaml = manifestbuilders.GetVirtualMachineYamlA2(vmParameters)
-		Expect(clusterProxy.CreateWithArgs(ctx, vmYaml)).To(Succeed(), "failed to create virtualmachine:\n %s", string(vmYaml))
+		vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmToCreate, false)
 
 		vmoperator.WaitForVirtualMachineInstanceStorageAnnotations(ctx, config, svClusterClient, tmpNamespaceName, vmName)
 
@@ -637,27 +678,33 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 		isoImageName := vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, svClusterClient, input.WCPNamespaceName, isoImageDisplayName)
 
 		By("Create a VM with CD-ROM attached and backed by the ISO-type image")
-		vmParameters := manifestbuilders.VirtualMachineYaml{
-			Namespace:        input.WCPNamespaceName,
-			Name:             vmName,
-			VMClassName:      clusterResources.VMClassName,
-			StorageClassName: clusterResources.StorageClassName,
-			GuestID:          "ubuntu64Guest",
-			Cdrom: []manifestbuilders.Cdrom{
-				{
-					Name:              "cdrom1",
-					ImageName:         isoImageName,
-					ImageKind:         "VirtualMachineImage",
-					Connected:         true,
-					AllowGuestControl: true,
+		vmToCreate := &vmopv1a3.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: input.WCPNamespaceName,
+				Name:      vmName,
+			},
+			Spec: vmopv1a3.VirtualMachineSpec{
+				ClassName:    clusterResources.VMClassName,
+				StorageClass: clusterResources.StorageClassName,
+				GuestID:      "ubuntu64Guest",
+				PowerOffMode: vmopv1a3.VirtualMachinePowerOpModeHard,
+				Cdrom: []vmopv1a3.VirtualMachineCdromSpec{
+					{
+						Name: "cdrom1",
+						Image: vmopv1a3.VirtualMachineImageRef{
+							Name: isoImageName,
+							Kind: "VirtualMachineImage",
+						},
+						Connected:         new(true),
+						AllowGuestControl: new(true),
+					},
 				},
 			},
 		}
-		vmYaml = manifestbuilders.GetVirtualMachineYamlA3(vmParameters)
-		Expect(clusterProxy.CreateWithArgs(ctx, vmYaml)).To(Succeed(), "failed to create VM with CD-ROM:\n %s", string(vmYaml))
+		vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmToCreate, false)
 		vmoperator.WaitForVirtualMachineToExist(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 		vmoperator.WaitForVirtualMachineImageCacheReady(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
-		vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, "PoweredOn")
+		vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, vmopv1.VirtualMachinePowerStateOn)
 
 		By("Verifying network provider CR has an IP assigned for the VM")
 		netInfo := vmoperator.WaitForVMNetworkProviderInfo(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
@@ -700,60 +747,77 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 		Expect(cdrom.Backing).NotTo(BeNil())
 
 		By("Verifying VM's CD-ROM has expected backing file from the specified ISO-type image's content library item")
-		//nolint:staticcheck // VirtualMachineYaml (v1alpha3) still exposes deprecated Cdrom for this spec path.
-		clItemName := strings.Replace(vmParameters.Cdrom[0].ImageName, "vmi", "clitem", 1)
+		clItemName := strings.Replace(isoImageName, "vmi", "clitem", 1)
 		clItem := imgregv1a1.ContentLibraryItem{}
 		Expect(svClusterClient.Get(ctx, ctrlclient.ObjectKey{Name: clItemName, Namespace: input.WCPNamespaceName}, &clItem)).To(Succeed())
 		Expect(clItem.Status.FileInfo).NotTo(BeEmpty())
 		cdromFileName := cdrom.Backing.(*types.VirtualCdromIsoBackingInfo).FileName
 		Expect(cdromFileName).To(Equal(clItem.Status.FileInfo[0].StorageURI))
 
-		By("Verifying CD-ROM can be disconnected from the VM")
-		// Use a host-forced (allowGuestControl=false) disconnect here: the guest
-		// is still sitting at the ISO's boot/installer screen with no VMware
-		// Tools running, so a guest-mediated disconnect (allowGuestControl=true)
-		// cannot get a guest ack and fails with msg.disk.onlineConnectFail. This
-		// step is only exercising the k8s-to-vSphere connection-state plumbing,
-		// not a guest-cooperative eject, so the host-forced path is the correct
-		// one to assert against.
-		//nolint:staticcheck // VirtualMachineYaml (v1alpha3) still exposes deprecated Cdrom for this spec path.
-		vmParameters.Cdrom[0].Connected = false
-		vmParameters.Cdrom[0].AllowGuestControl = false
-		vmYaml = manifestbuilders.GetVirtualMachineYamlA3(vmParameters)
-		Expect(clusterProxy.ApplyWithArgs(ctx, vmYaml)).To(Succeed(), "failed to apply updated VM YAML with CD-ROM disconnected %s", string(vmYaml))
+		// The guest is still sitting at the ISO's boot/installer screen with no
+		// VMware Tools running and is actively reading the CD-ROM, so vCenter
+		// raises a blocking "device is locked, force disconnect?" question on a
+		// live ReconfigVM to disconnect it -- guest-mediated
+		// (allowGuestControl=true) or host-forced (allowGuestControl=false)
+		// alike. Nothing answers that question, so the task hangs until
+		// vCenter's own timeout and then fails with msg.disk.onlineConnectFail.
+		// In practice a guest would unmount the media first (releasing the
+		// lock) and then a live disconnect succeeds with no question raised;
+		// since this test doesn't control the guest, it powers the VM off to
+		// disconnect the CD-ROM instead.
+		// TODO: vSphere also has a per-VM advanced option,
+		// cdrom.showIsoLockWarning=FALSE, that suppresses this question
+		// entirely and would allow a live disconnect. Consider surfacing that
+		// as a v1alpha6 CD-ROM option instead of requiring a power cycle.
+		// https://knowledge.broadcom.com/external/article?legacyId=2144053
+		By("Powering off the VM to safely disconnect the CD-ROM")
+		vmoperator.PowerOffVirtualMachineAndWait(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+
+		By("Verifying CD-ROM can be disconnected from the VM while powered off")
+		base := vmToCreate.DeepCopy()
+		vmToCreate.Spec.Cdrom[0].Connected = new(false)
+		vmToCreate.Spec.Cdrom[0].AllowGuestControl = new(false)
+		Expect(svClusterClient.Patch(ctx, vmToCreate, ctrlclient.MergeFrom(base))).To(Succeed(), "failed to disconnect CD-ROM")
+		verifyCdromConnectionState(ctx, vmMoRef, propCollector, false, false)
+
+		By("Powering the VM back on")
+		vmoperator.PowerOnVirtualMachineAndWait(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+
+		By("Verifying CD-ROM did not auto-connect on power on")
 		verifyCdromConnectionState(ctx, vmMoRef, propCollector, false, false)
 
 		By("Verifying CD-ROM can be reconnected to the VM with allowGuestControl disabled")
-		//nolint:staticcheck // VirtualMachineYaml (v1alpha3) still exposes deprecated Cdrom for this spec path.
-		vmParameters.Cdrom[0].Connected = true
-		//nolint:staticcheck
-		vmParameters.Cdrom[0].AllowGuestControl = false
-		vmYaml = manifestbuilders.GetVirtualMachineYamlA3(vmParameters)
-		Expect(clusterProxy.ApplyWithArgs(ctx, vmYaml)).To(Succeed(), "failed to apply updated VM YAML with CD-ROM reconnected %s", string(vmYaml))
+		base = vmToCreate.DeepCopy()
+		vmToCreate.Spec.Cdrom[0].Connected = new(true)
+		vmToCreate.Spec.Cdrom[0].AllowGuestControl = new(false)
+		Expect(svClusterClient.Patch(ctx, vmToCreate, ctrlclient.MergeFrom(base))).To(Succeed(), "failed to reconnect CD-ROM")
 		verifyCdromConnectionState(ctx, vmMoRef, propCollector, true, false)
 	})
 
-	It("When deploying VM with many controllers", Label("experimental"), func() {
+	It("When deploying VM with many controllers", func() {
 		tinyCoreImageName := "tiny-core-linux-complex-hw"
 		// Ensure the vmi name is present in the temp namespace.
 		vmiName := vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, svClusterClient, input.WCPNamespaceName, tinyCoreImageName)
 
-		vmParameters := manifestbuilders.VirtualMachineYaml{
-			Namespace:        input.WCPNamespaceName,
-			Name:             vmName,
-			VMClassName:      clusterResources.VMClassName,
-			StorageClassName: clusterResources.StorageClassName,
-			ImageName:        vmiName,
-			PowerState:       poweredOnState,
-			GuestID:          "ubuntu64Guest",
+		vmToCreate := &vmopv1a3.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: input.WCPNamespaceName,
+				Name:      vmName,
+			},
+			Spec: vmopv1a3.VirtualMachineSpec{
+				ClassName:    clusterResources.VMClassName,
+				StorageClass: clusterResources.StorageClassName,
+				ImageName:    vmiName,
+				PowerState:   vmopv1a3.VirtualMachinePowerStateOn,
+				GuestID:      "ubuntu64Guest",
+			},
 		}
-		vmYaml = manifestbuilders.GetVirtualMachineYamlA3(vmParameters)
-		Expect(clusterProxy.ApplyWithArgs(ctx, vmYaml)).To(Succeed(), "failed to create VM %s", string(vmYaml))
+		vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmToCreate, false)
 
 		By("Waiting for VM creation")
 		vmoperator.WaitForVirtualMachineToExist(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 		vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
-		vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, string(vmopv1.VirtualMachinePowerStateOn))
+		vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, vmopv1.VirtualMachinePowerStateOn)
 	})
 
 	Context("IaaS Policies", func() {
@@ -806,7 +870,7 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 		)
 
 		BeforeEach(func() {
-			skipper.SkipUnlessSupervisorCapabilityEnabled(ctx, clusterProxy, consts.IaaSComputePoliciesCapabilityName)
+			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.IaaSComputePoliciesCapabilityName)
 
 			By("Creating a tag manager to verify actual tag assignment")
 			restClient, err := vcenter.NewRestClient(ctx, vCenterClient, testbed.AdminUsername, testbed.AdminPassword)
@@ -819,24 +883,25 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 			clIDs := []string{vmserviceCLID}
 			vmClassNames := []string{clusterResources.VMClassName}
 			vmsvcSpecs := wcp.NewVMServiceSpecDetails(vmClassNames, clIDs)
-			tmpNamespaceCtx, err = clusterProxy.CreateWCPNamespace(ctx, config, vmsvcSpecs, clusterResources.StorageClassName, clusterResources.WorkerStorageClassName, tmpNamespaceName, input.ArtifactFolder)
+			tmpNamespaceCtx, err = clusterProxy.CreateWCPNamespace(ctx, config, vmsvcSpecs, clusterResources.StorageClassName, tmpNamespaceName, input.ArtifactFolder)
 			Expect(err).NotTo(HaveOccurred(), "failed to create wcp namespace")
 			wcp.WaitForNamespaceReady(wcpClient, tmpNamespaceName)
 
 			By("Deploying a VM without any explicit policies")
 			tmpNamespaceVMIName = vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, svClusterClient, tmpNamespaceName, linuxImageDisplayName)
-			vmParameters := manifestbuilders.VirtualMachineYaml{
-				Namespace:        tmpNamespaceName,
-				Name:             vmName,
-				ImageName:        tmpNamespaceVMIName,
-				VMClassName:      clusterResources.VMClassName,
-				StorageClassName: clusterResources.StorageClassName,
-				ResourcePolicy:   clusterResources.VMResourcePolicyName,
-				PowerState:       "PoweredOn",
+			vmToCreate := &vmopv1a5.VirtualMachine{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: tmpNamespaceName,
+					Name:      vmName,
+				},
+				Spec: vmopv1a5.VirtualMachineSpec{
+					ImageName:    tmpNamespaceVMIName,
+					ClassName:    clusterResources.VMClassName,
+					StorageClass: clusterResources.StorageClassName,
+					PowerState:   vmopv1a5.VirtualMachinePowerStateOn,
+				},
 			}
-			vmYaml = manifestbuilders.GetVirtualMachineYamlA5(vmParameters)
-			e2eframework.Logf("VM YAML without spec.policies:\n%s", string(vmYaml))
-			Expect(clusterProxy.CreateWithArgs(ctx, vmYaml)).To(Succeed(), "failed to create virtualmachine:\n %s", string(vmYaml))
+			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmToCreate, false)
 			vmoperator.WaitForVirtualMachineCreation(ctx, config, svClusterClient, tmpNamespaceName, vmName)
 
 			By("Creating a new tag category")
@@ -958,26 +1023,27 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 
 			By("Creating a new VM with explicitly specified the optional policy match by guest ID")
 			vmName = fmt.Sprintf("%s-%s", specName, capiutil.RandomString(4))
-			vmParameters := manifestbuilders.VirtualMachineYaml{
-				Namespace:        tmpNamespaceName,
-				Name:             vmName,
-				GuestID:          linuxImageGuestID,
-				ImageName:        tmpNamespaceVMIName,
-				VMClassName:      clusterResources.VMClassName,
-				StorageClassName: clusterResources.StorageClassName,
-				ResourcePolicy:   clusterResources.VMResourcePolicyName,
-				PowerState:       "PoweredOn",
-				Policies: []vmopv1.PolicySpec{
-					{
-						APIVersion: "vsphere.policy.vmware.com/v1alpha1",
-						Kind:       "ComputePolicy",
-						Name:       opPolicyNameMatchByGuestID,
+			vmToCreate := &vmopv1a5.VirtualMachine{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: tmpNamespaceName,
+					Name:      vmName,
+				},
+				Spec: vmopv1a5.VirtualMachineSpec{
+					GuestID:      linuxImageGuestID,
+					ImageName:    tmpNamespaceVMIName,
+					ClassName:    clusterResources.VMClassName,
+					StorageClass: clusterResources.StorageClassName,
+					PowerState:   vmopv1a5.VirtualMachinePowerStateOn,
+					Policies: []vmopv1a5.PolicySpec{
+						{
+							APIVersion: "vsphere.policy.vmware.com/v1alpha1",
+							Kind:       "ComputePolicy",
+							Name:       opPolicyNameMatchByGuestID,
+						},
 					},
 				},
 			}
-			vmYaml = manifestbuilders.GetVirtualMachineYamlA5(vmParameters)
-			e2eframework.Logf("Creating VM with explicit spec.policies:\n%s", string(vmYaml))
-			Expect(clusterProxy.CreateWithArgs(ctx, vmYaml)).To(Succeed(), "failed to create VM with explicitly specified optional policy")
+			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmToCreate, false)
 			vmoperator.WaitForVirtualMachineCreation(ctx, config, svClusterClient, tmpNamespaceName, vmName)
 
 			By("Verifying the new VM has both mandatory (match all) and optional policies (match by guest ID) and their tags applied")
@@ -985,35 +1051,31 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 			vmservice.VerifyVMTagsAndPolicyAssignment(ctx, config, svClusterClient, tagManager, tmpNamespaceName, vmName, policyNameToVMTagID, expectedPolicyNames)
 
 			By("Updating the VM's labels and policies to match by label")
-			vmParameters.Labels = matchLabel
-			vmParameters.Policies = []vmopv1.PolicySpec{
+			base := vmToCreate.DeepCopy()
+			vmToCreate.Labels = matchLabel
+			vmToCreate.Spec.Policies = []vmopv1a5.PolicySpec{
 				{
 					APIVersion: "vsphere.policy.vmware.com/v1alpha1",
 					Kind:       "ComputePolicy",
 					Name:       opPolicyNameMatchByLabel,
 				},
 			}
-			vmYaml = manifestbuilders.GetVirtualMachineYamlA5(vmParameters)
-			e2eframework.Logf("Updating VM's labels and spec.policies:\n%s", string(vmYaml))
-			Expect(clusterProxy.ApplyWithArgs(ctx, vmYaml)).To(Succeed(), "failed to apply updated VM YAML")
+			Expect(svClusterClient.Patch(ctx, vmToCreate, ctrlclient.MergeFrom(base))).To(Succeed(), "failed to update VM labels and policies")
 
 			By("Verifying the VM has both mandatory policies (match all and match by label) and optional policies (match by label) and their tags applied")
 			expectedPolicyNames = []string{mandatoryPolicyNameMatchAll, mandatoryPolicyNameMatchByLabel, opPolicyNameMatchByLabel}
 			vmservice.VerifyVMTagsAndPolicyAssignment(ctx, config, svClusterClient, tagManager, tmpNamespaceName, vmName, policyNameToVMTagID, expectedPolicyNames)
 
 			By("Updating the VM's label to not match the policies and remove the explicit optional policy")
-			vmObj, err := utils.GetVirtualMachine(ctx, svClusterClient, tmpNamespaceName, vmName)
-			Expect(err).NotTo(HaveOccurred(), "failed to get existing VM")
-			vmLabels := vmObj.Labels
+			vmObj := &vmopv1a5.VirtualMachine{}
+			Expect(svClusterClient.Get(ctx, ctrlclient.ObjectKey{Namespace: tmpNamespaceName, Name: vmName}, vmObj)).To(Succeed(), "failed to get existing VM")
+			base = vmObj.DeepCopy()
 			for key := range matchLabel {
-				Expect(vmLabels).To(HaveKey(key))
-				delete(vmLabels, key)
+				Expect(vmObj.Labels).To(HaveKey(key))
+				delete(vmObj.Labels, key)
 			}
-			vmParameters.Labels = vmLabels
-			vmParameters.Policies = []vmopv1.PolicySpec{}
-			vmYaml = manifestbuilders.GetVirtualMachineYamlA5(vmParameters)
-			e2eframework.Logf("Updating VM's labels:\n%s", string(vmYaml))
-			Expect(clusterProxy.ApplyWithArgs(ctx, vmYaml)).To(Succeed(), "failed to apply updated VM YAML")
+			vmObj.Spec.Policies = nil
+			Expect(svClusterClient.Patch(ctx, vmObj, ctrlclient.MergeFrom(base))).To(Succeed(), "failed to remove VM policy labels and optional policies")
 
 			By("Verifying the VM has only the mandatory policy (match all) and its tag applied")
 			expectedPolicyNames = []string{mandatoryPolicyNameMatchAll}
@@ -1021,25 +1083,19 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 		})
 	})
 
-	Context("PLACEMENT-POLICY-COMBINATIONS", Label("placement-policy", "extended-functional", "experimental"), func() {
+	Context("PLACEMENT-POLICY-COMBINATIONS", Label("placement-policy", "extended-functional"), func() {
 		var (
 			tmpNamespaceName         string
 			tmpNamespaceVMIName      string
-			mandatoryComputePolicyID string
-			optionalComputePolicyID  string
 			mandatoryInfraPolicyName string
 			optionalInfraPolicyName  string
-			tagCategoryID            string
 			mandatoryHostTagID       string
 			mandatoryVMTagID         string
-			optionalHostTagID        string
 			optionalVMTagID          string
-			hostID                   string
-			existingVMName           string
 		)
 
 		BeforeEach(func() {
-			skipper.SkipUnlessSupervisorCapabilityEnabled(ctx, clusterProxy, consts.IaaSComputePoliciesCapabilityName)
+			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.IaaSComputePoliciesCapabilityName)
 
 			// Create temporary namespace for isolation.
 			tmpNamespaceName = fmt.Sprintf("%s-%s", specName, capiutil.RandomString(6))
@@ -1048,7 +1104,7 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 			vmClassNames := []string{clusterResources.VMClassName}
 			vmsvcSpecs := wcp.NewVMServiceSpecDetails(vmClassNames, clIDs)
 			var err error
-			tmpNamespaceCtx, err = clusterProxy.CreateWCPNamespace(ctx, config, vmsvcSpecs, clusterResources.StorageClassName, clusterResources.WorkerStorageClassName, tmpNamespaceName, input.ArtifactFolder)
+			tmpNamespaceCtx, err = clusterProxy.CreateWCPNamespace(ctx, config, vmsvcSpecs, clusterResources.StorageClassName, tmpNamespaceName, input.ArtifactFolder)
 			Expect(err).NotTo(HaveOccurred(), "failed to create wcp namespace")
 			wcp.WaitForNamespaceReady(wcpClient, tmpNamespaceName)
 
@@ -1059,7 +1115,7 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 
 			By("Creating tag category for placement policies")
 			tagCategoryName := fmt.Sprintf("placement-policy-test-%s", tmpNamespaceName)
-			tagCategoryID, err = input.WCPClient.CreateTagCategory(tagCategoryName, "Tag category for placement policy E2E test")
+			tagCategoryID, err := input.WCPClient.CreateTagCategory(tagCategoryName, "Tag category for placement policy E2E test")
 			Expect(err).NotTo(HaveOccurred(), "failed to create tag category")
 			Expect(tagCategoryID).NotTo(BeEmpty(), "tag category ID should be returned")
 
@@ -1076,7 +1132,7 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 
 			By("Creating optional policy tags")
 			optionalHostTagName := fmt.Sprintf("optional-host-tag-%s", tmpNamespaceName)
-			optionalHostTagID, err = input.WCPClient.CreateTag(optionalHostTagName, "Optional host tag", tagCategoryID)
+			optionalHostTagID, err := input.WCPClient.CreateTag(optionalHostTagName, "Optional host tag", tagCategoryID)
 			Expect(err).NotTo(HaveOccurred(), "failed to create optional host tag")
 			Expect(optionalHostTagID).NotTo(BeEmpty(), "optional host tag ID should be returned")
 
@@ -1089,7 +1145,7 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 			hostIDs, err := input.WCPClient.ListHostIDs()
 			Expect(err).NotTo(HaveOccurred(), "failed to list host IDs")
 			Expect(hostIDs).NotTo(BeEmpty(), "at least one host should be available")
-			hostID = hostIDs[0]
+			hostID := hostIDs[0]
 
 			By("Assigning tags to the host")
 			Expect(input.WCPClient.AssignTagsToHost([]string{mandatoryHostTagID, optionalHostTagID}, hostID)).To(Succeed(), "failed to assign tags to host")
@@ -1102,7 +1158,7 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 				VMTagID:     mandatoryVMTagID,
 				Capability:  wcp.ComputePolicyCapabilityVMHostAffinity,
 			}
-			mandatoryComputePolicyID, err = input.WCPClient.CreateComputePolicy(mandatoryComputePolicySpec)
+			mandatoryComputePolicyID, err := input.WCPClient.CreateComputePolicy(mandatoryComputePolicySpec)
 			Expect(err).NotTo(HaveOccurred(), "failed to create mandatory compute policy")
 			Expect(mandatoryComputePolicyID).NotTo(BeEmpty(), "mandatory compute policy ID should be returned")
 
@@ -1114,7 +1170,7 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 				VMTagID:     optionalVMTagID,
 				Capability:  wcp.ComputePolicyCapabilityVMHostAffinity,
 			}
-			optionalComputePolicyID, err = input.WCPClient.CreateComputePolicy(optionalComputePolicySpec)
+			optionalComputePolicyID, err := input.WCPClient.CreateComputePolicy(optionalComputePolicySpec)
 			Expect(err).NotTo(HaveOccurred(), "failed to create optional compute policy")
 			Expect(optionalComputePolicyID).NotTo(BeEmpty(), "optional compute policy ID should be returned")
 
@@ -1146,25 +1202,26 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 			It("should create PolicyEvaluation objects with compliant status", func() {
 				By("Creating a VM with explicit optional policy reference")
 				vmName = fmt.Sprintf("placement-test-vm-%s", capiutil.RandomString(4))
-				vmParameters := manifestbuilders.VirtualMachineYaml{
-					Namespace:        tmpNamespaceName,
-					Name:             vmName,
-					ImageName:        tmpNamespaceVMIName,
-					VMClassName:      clusterResources.VMClassName,
-					StorageClassName: clusterResources.StorageClassName,
-					ResourcePolicy:   clusterResources.VMResourcePolicyName,
-					PowerState:       "PoweredOn",
-					Policies: []vmopv1.PolicySpec{
-						{
-							APIVersion: "vsphere.policy.vmware.com/v1alpha1",
-							Kind:       "ComputePolicy",
-							Name:       optionalInfraPolicyName,
+				vmToCreate := &vmopv1a5.VirtualMachine{
+					ObjectMeta: metav1.ObjectMeta{
+						Namespace: tmpNamespaceName,
+						Name:      vmName,
+					},
+					Spec: vmopv1a5.VirtualMachineSpec{
+						ImageName:    tmpNamespaceVMIName,
+						ClassName:    clusterResources.VMClassName,
+						StorageClass: clusterResources.StorageClassName,
+						PowerState:   vmopv1a5.VirtualMachinePowerStateOn,
+						Policies: []vmopv1a5.PolicySpec{
+							{
+								APIVersion: "vsphere.policy.vmware.com/v1alpha1",
+								Kind:       "ComputePolicy",
+								Name:       optionalInfraPolicyName,
+							},
 						},
 					},
 				}
-				vmYaml = manifestbuilders.GetVirtualMachineYamlA5(vmParameters)
-				e2eframework.Logf("Creating VM with policy references:\n%s", string(vmYaml))
-				Expect(clusterProxy.CreateWithArgs(ctx, vmYaml)).To(Succeed(), "failed to create VM with policies")
+				vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmToCreate, false)
 				vmoperator.WaitForVirtualMachineCreation(ctx, config, svClusterClient, tmpNamespaceName, vmName)
 
 				By("Verifying PolicyEvaluation is created and populated with mandatory and optional policies")
@@ -1218,19 +1275,20 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 		When("policies are applied retroactively", func() {
 			It("should create PolicyEvaluation for existing VMs", func() {
 				By("Creating a VM before applying new policies")
-				existingVMName = fmt.Sprintf("existing-vm-%s", capiutil.RandomString(4))
-				vmParameters := manifestbuilders.VirtualMachineYaml{
-					Namespace:        tmpNamespaceName,
-					Name:             existingVMName,
-					ImageName:        tmpNamespaceVMIName,
-					VMClassName:      clusterResources.VMClassName,
-					StorageClassName: clusterResources.StorageClassName,
-					ResourcePolicy:   clusterResources.VMResourcePolicyName,
-					PowerState:       "PoweredOn",
+				existingVMName := fmt.Sprintf("existing-vm-%s", capiutil.RandomString(4))
+				vmToCreate := &vmopv1a5.VirtualMachine{
+					ObjectMeta: metav1.ObjectMeta{
+						Namespace: tmpNamespaceName,
+						Name:      existingVMName,
+					},
+					Spec: vmopv1a5.VirtualMachineSpec{
+						ImageName:    tmpNamespaceVMIName,
+						ClassName:    clusterResources.VMClassName,
+						StorageClass: clusterResources.StorageClassName,
+						PowerState:   vmopv1a5.VirtualMachinePowerStateOn,
+					},
 				}
-				existingVMYaml := manifestbuilders.GetVirtualMachineYamlA5(vmParameters)
-				e2eframework.Logf("Creating existing VM:\n%s", string(existingVMYaml))
-				Expect(clusterProxy.CreateWithArgs(ctx, existingVMYaml)).To(Succeed(), "failed to create existing VM")
+				vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmToCreate, false)
 				vmoperator.WaitForVirtualMachineCreation(ctx, config, svClusterClient, tmpNamespaceName, existingVMName)
 
 				By("Verifying initial PolicyEvaluation is created with the mandatory policy")
@@ -1300,11 +1358,19 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 					existingVMName, len(policyEvaluation.Status.Policies))
 
 				// Delete the VM explicitly so the outer AfterEach namespace teardown is faster.
-				Expect(clusterProxy.DeleteWithArgs(ctx, existingVMYaml)).To(Succeed(), "failed to delete existing VM")
+				Expect(svClusterClient.Delete(ctx, vmToCreate)).To(Succeed(), "failed to delete existing VM")
 				vmoperator.WaitForVirtualMachineToBeDeleted(ctx, config, svClusterClient, tmpNamespaceName, existingVMName)
 			})
 		})
 	})
+}
+
+func virtualMachineClassSize(vmClass *vmopv1.VirtualMachineClass) (int64, int64) {
+	Expect(vmClass.Spec.CPU).NotTo(BeNil(), "VirtualMachineClass %s has no CPU size default", vmClass.Name)
+	Expect(vmClass.Spec.CPU.Default).NotTo(BeNil(), "VirtualMachineClass %s has no CPU size default", vmClass.Name)
+	Expect(vmClass.Spec.Memory).NotTo(BeNil(), "VirtualMachineClass %s has no memory size default", vmClass.Name)
+	Expect(vmClass.Spec.Memory.Default).NotTo(BeNil(), "VirtualMachineClass %s has no memory size default", vmClass.Name)
+	return vmClass.Spec.CPU.Default.Value(), vmClass.Spec.Memory.Default.Value()
 }
 
 func verifyCdromConnectionState(
@@ -1322,7 +1388,7 @@ func verifyCdromConnectionState(
 		g.Expect(propCollector.RetrieveOne(ctx, vmMoRef, []string{"config.hardware.device"}, &moVM)).To(Succeed())
 		virtualDevices := object.VirtualDeviceList(moVM.Config.Hardware.Device)
 		curCdroms := virtualDevices.SelectByType((*types.VirtualCdrom)(nil))
-		g.Expect(len(curCdroms)).To(Equal(1))
+		g.Expect(curCdroms).To(HaveLen(1))
 		cdrom = curCdroms[0].GetVirtualDevice()
 		g.Expect(cdrom.Connectable.Connected).To(Equal(connected))
 		g.Expect(cdrom.Connectable.AllowGuestControl).To(Equal(allowGuestControl))

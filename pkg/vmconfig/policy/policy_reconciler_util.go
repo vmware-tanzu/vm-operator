@@ -122,7 +122,7 @@ func getPolicyEvaluationResults(
 		}
 	}
 
-	logger.Info("Got PolicyEvaluation criteria info",
+	logger.V(4).Info("Got PolicyEvaluation criteria info",
 		"guestID", guestID,
 		"guestFamily", guestFamily,
 		"imageName", imageName,
@@ -205,11 +205,17 @@ func getPolicyEvaluationResults(
 			"spec", obj.Spec)
 
 		// The object is still being processed.
+		msg := pkgcond.GetMessage(obj, vspherepolv1.ReadyConditionType)
+		if msg != "" {
+			msg = ": " + msg
+		}
+
 		return fmt.Errorf(
 			"VM %[1]s/%[2]s "+
-				"PolicyEvaluation %[1]s/vm-%[2]s still being evaluated: %[3]w",
+				"PolicyEvaluation %[1]s/vm-%[2]s still being evaluated%[3]s: %[4]w",
 			vm.Namespace,
 			vm.Name,
+			msg,
 			ErrPolicyNotReady)
 	}
 
@@ -230,6 +236,8 @@ func getPolicyEvaluationResults(
 		}
 
 		return obj.Status.Policies, nil
+	default:
+		// Other results fall through to the error below.
 	}
 
 	return nil, fmt.Errorf(

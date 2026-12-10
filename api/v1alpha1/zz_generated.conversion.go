@@ -52,11 +52,6 @@ func RegisterConversions(s *runtime.Scheme) error {
 	}); err != nil {
 		return err
 	}
-	if err := s.AddGeneratedConversionFunc((*v1alpha6.DynamicDirectPathIODevice)(nil), (*DynamicDirectPathIODevice)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha6_DynamicDirectPathIODevice_To_v1alpha1_DynamicDirectPathIODevice(a.(*v1alpha6.DynamicDirectPathIODevice), b.(*DynamicDirectPathIODevice), scope)
-	}); err != nil {
-		return err
-	}
 	if err := s.AddGeneratedConversionFunc((*GuestHeartbeatAction)(nil), (*v1alpha6.GuestHeartbeatAction)(nil), func(a, b interface{}, scope conversion.Scope) error {
 		return Convert_v1alpha1_GuestHeartbeatAction_To_v1alpha6_GuestHeartbeatAction(a.(*GuestHeartbeatAction), b.(*v1alpha6.GuestHeartbeatAction), scope)
 	}); err != nil {
@@ -117,26 +112,6 @@ func RegisterConversions(s *runtime.Scheme) error {
 	}); err != nil {
 		return err
 	}
-	if err := s.AddGeneratedConversionFunc((*NetworkDeviceStatus)(nil), (*v1alpha6.NetworkDeviceStatus)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha1_NetworkDeviceStatus_To_v1alpha6_NetworkDeviceStatus(a.(*NetworkDeviceStatus), b.(*v1alpha6.NetworkDeviceStatus), scope)
-	}); err != nil {
-		return err
-	}
-	if err := s.AddGeneratedConversionFunc((*v1alpha6.NetworkDeviceStatus)(nil), (*NetworkDeviceStatus)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha6_NetworkDeviceStatus_To_v1alpha1_NetworkDeviceStatus(a.(*v1alpha6.NetworkDeviceStatus), b.(*NetworkDeviceStatus), scope)
-	}); err != nil {
-		return err
-	}
-	if err := s.AddGeneratedConversionFunc((*NetworkStatus)(nil), (*v1alpha6.NetworkStatus)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha1_NetworkStatus_To_v1alpha6_NetworkStatus(a.(*NetworkStatus), b.(*v1alpha6.NetworkStatus), scope)
-	}); err != nil {
-		return err
-	}
-	if err := s.AddGeneratedConversionFunc((*v1alpha6.NetworkStatus)(nil), (*NetworkStatus)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha6_NetworkStatus_To_v1alpha1_NetworkStatus(a.(*v1alpha6.NetworkStatus), b.(*NetworkStatus), scope)
-	}); err != nil {
-		return err
-	}
 	if err := s.AddGeneratedConversionFunc((*PersistentVolumeClaimVolumeSource)(nil), (*v1alpha6.PersistentVolumeClaimVolumeSource)(nil), func(a, b interface{}, scope conversion.Scope) error {
 		return Convert_v1alpha1_PersistentVolumeClaimVolumeSource_To_v1alpha6_PersistentVolumeClaimVolumeSource(a.(*PersistentVolumeClaimVolumeSource), b.(*v1alpha6.PersistentVolumeClaimVolumeSource), scope)
 	}); err != nil {
@@ -177,41 +152,6 @@ func RegisterConversions(s *runtime.Scheme) error {
 	}); err != nil {
 		return err
 	}
-	if err := s.AddGeneratedConversionFunc((*v1alpha6.VGPUDevice)(nil), (*VGPUDevice)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha6_VGPUDevice_To_v1alpha1_VGPUDevice(a.(*v1alpha6.VGPUDevice), b.(*VGPUDevice), scope)
-	}); err != nil {
-		return err
-	}
-	if err := s.AddGeneratedConversionFunc((*VirtualDevices)(nil), (*v1alpha6.VirtualDevices)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha1_VirtualDevices_To_v1alpha6_VirtualDevices(a.(*VirtualDevices), b.(*v1alpha6.VirtualDevices), scope)
-	}); err != nil {
-		return err
-	}
-	if err := s.AddGeneratedConversionFunc((*v1alpha6.VirtualDevices)(nil), (*VirtualDevices)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha6_VirtualDevices_To_v1alpha1_VirtualDevices(a.(*v1alpha6.VirtualDevices), b.(*VirtualDevices), scope)
-	}); err != nil {
-		return err
-	}
-	if err := s.AddGeneratedConversionFunc((*VirtualMachineClass)(nil), (*v1alpha6.VirtualMachineClass)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha1_VirtualMachineClass_To_v1alpha6_VirtualMachineClass(a.(*VirtualMachineClass), b.(*v1alpha6.VirtualMachineClass), scope)
-	}); err != nil {
-		return err
-	}
-	if err := s.AddGeneratedConversionFunc((*v1alpha6.VirtualMachineClass)(nil), (*VirtualMachineClass)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha6_VirtualMachineClass_To_v1alpha1_VirtualMachineClass(a.(*v1alpha6.VirtualMachineClass), b.(*VirtualMachineClass), scope)
-	}); err != nil {
-		return err
-	}
-	if err := s.AddGeneratedConversionFunc((*VirtualMachineClassHardware)(nil), (*v1alpha6.VirtualMachineClassHardware)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha1_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClassHardware(a.(*VirtualMachineClassHardware), b.(*v1alpha6.VirtualMachineClassHardware), scope)
-	}); err != nil {
-		return err
-	}
-	if err := s.AddGeneratedConversionFunc((*v1alpha6.VirtualMachineClassHardware)(nil), (*VirtualMachineClassHardware)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha6_VirtualMachineClassHardware_To_v1alpha1_VirtualMachineClassHardware(a.(*v1alpha6.VirtualMachineClassHardware), b.(*VirtualMachineClassHardware), scope)
-	}); err != nil {
-		return err
-	}
 	if err := s.AddGeneratedConversionFunc((*VirtualMachineClassList)(nil), (*v1alpha6.VirtualMachineClassList)(nil), func(a, b interface{}, scope conversion.Scope) error {
 		return Convert_v1alpha1_VirtualMachineClassList_To_v1alpha6_VirtualMachineClassList(a.(*VirtualMachineClassList), b.(*v1alpha6.VirtualMachineClassList), scope)
 	}); err != nil {
@@ -219,36 +159,6 @@ func RegisterConversions(s *runtime.Scheme) error {
 	}
 	if err := s.AddGeneratedConversionFunc((*v1alpha6.VirtualMachineClassList)(nil), (*VirtualMachineClassList)(nil), func(a, b interface{}, scope conversion.Scope) error {
 		return Convert_v1alpha6_VirtualMachineClassList_To_v1alpha1_VirtualMachineClassList(a.(*v1alpha6.VirtualMachineClassList), b.(*VirtualMachineClassList), scope)
-	}); err != nil {
-		return err
-	}
-	if err := s.AddGeneratedConversionFunc((*VirtualMachineClassPolicies)(nil), (*v1alpha6.VirtualMachineClassPolicies)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha1_VirtualMachineClassPolicies_To_v1alpha6_VirtualMachineClassPolicies(a.(*VirtualMachineClassPolicies), b.(*v1alpha6.VirtualMachineClassPolicies), scope)
-	}); err != nil {
-		return err
-	}
-	if err := s.AddGeneratedConversionFunc((*v1alpha6.VirtualMachineClassPolicies)(nil), (*VirtualMachineClassPolicies)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha6_VirtualMachineClassPolicies_To_v1alpha1_VirtualMachineClassPolicies(a.(*v1alpha6.VirtualMachineClassPolicies), b.(*VirtualMachineClassPolicies), scope)
-	}); err != nil {
-		return err
-	}
-	if err := s.AddGeneratedConversionFunc((*VirtualMachineClassResources)(nil), (*v1alpha6.VirtualMachineClassResources)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha1_VirtualMachineClassResources_To_v1alpha6_VirtualMachineClassResources(a.(*VirtualMachineClassResources), b.(*v1alpha6.VirtualMachineClassResources), scope)
-	}); err != nil {
-		return err
-	}
-	if err := s.AddGeneratedConversionFunc((*v1alpha6.VirtualMachineClassResources)(nil), (*VirtualMachineClassResources)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha6_VirtualMachineClassResources_To_v1alpha1_VirtualMachineClassResources(a.(*v1alpha6.VirtualMachineClassResources), b.(*VirtualMachineClassResources), scope)
-	}); err != nil {
-		return err
-	}
-	if err := s.AddGeneratedConversionFunc((*VirtualMachineClassSpec)(nil), (*v1alpha6.VirtualMachineClassSpec)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha1_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClassSpec(a.(*VirtualMachineClassSpec), b.(*v1alpha6.VirtualMachineClassSpec), scope)
-	}); err != nil {
-		return err
-	}
-	if err := s.AddGeneratedConversionFunc((*v1alpha6.VirtualMachineClassSpec)(nil), (*VirtualMachineClassSpec)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha6_VirtualMachineClassSpec_To_v1alpha1_VirtualMachineClassSpec(a.(*v1alpha6.VirtualMachineClassSpec), b.(*VirtualMachineClassSpec), scope)
 	}); err != nil {
 		return err
 	}
@@ -382,16 +292,6 @@ func RegisterConversions(s *runtime.Scheme) error {
 	}); err != nil {
 		return err
 	}
-	if err := s.AddGeneratedConversionFunc((*VirtualMachineResourceSpec)(nil), (*v1alpha6.VirtualMachineResourceSpec)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha1_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineResourceSpec(a.(*VirtualMachineResourceSpec), b.(*v1alpha6.VirtualMachineResourceSpec), scope)
-	}); err != nil {
-		return err
-	}
-	if err := s.AddGeneratedConversionFunc((*v1alpha6.VirtualMachineResourceSpec)(nil), (*VirtualMachineResourceSpec)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha6_VirtualMachineResourceSpec_To_v1alpha1_VirtualMachineResourceSpec(a.(*v1alpha6.VirtualMachineResourceSpec), b.(*VirtualMachineResourceSpec), scope)
-	}); err != nil {
-		return err
-	}
 	if err := s.AddGeneratedConversionFunc((*VirtualMachineService)(nil), (*v1alpha6.VirtualMachineService)(nil), func(a, b interface{}, scope conversion.Scope) error {
 		return Convert_v1alpha1_VirtualMachineService_To_v1alpha6_VirtualMachineService(a.(*VirtualMachineService), b.(*v1alpha6.VirtualMachineService), scope)
 	}); err != nil {
@@ -462,16 +362,6 @@ func RegisterConversions(s *runtime.Scheme) error {
 	}); err != nil {
 		return err
 	}
-	if err := s.AddGeneratedConversionFunc((*VirtualMachineTemplate)(nil), (*v1alpha6.VirtualMachineTemplate)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha1_VirtualMachineTemplate_To_v1alpha6_VirtualMachineTemplate(a.(*VirtualMachineTemplate), b.(*v1alpha6.VirtualMachineTemplate), scope)
-	}); err != nil {
-		return err
-	}
-	if err := s.AddGeneratedConversionFunc((*v1alpha6.VirtualMachineTemplate)(nil), (*VirtualMachineTemplate)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha6_VirtualMachineTemplate_To_v1alpha1_VirtualMachineTemplate(a.(*v1alpha6.VirtualMachineTemplate), b.(*VirtualMachineTemplate), scope)
-	}); err != nil {
-		return err
-	}
 	if err := s.AddConversionFunc((*v1.Condition)(nil), (*Condition)(nil), func(a, b interface{}, scope conversion.Scope) error {
 		return Convert_v1_Condition_To_v1alpha1_Condition(a.(*v1.Condition), b.(*Condition), scope)
 	}); err != nil {
@@ -487,6 +377,26 @@ func RegisterConversions(s *runtime.Scheme) error {
 	}); err != nil {
 		return err
 	}
+	if err := s.AddConversionFunc((*VirtualMachineClassHardware)(nil), (*v1alpha6.VirtualMachineClassHardware)(nil), func(a, b interface{}, scope conversion.Scope) error {
+		return Convert_v1alpha1_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClassHardware(a.(*VirtualMachineClassHardware), b.(*v1alpha6.VirtualMachineClassHardware), scope)
+	}); err != nil {
+		return err
+	}
+	if err := s.AddConversionFunc((*VirtualMachineClassResources)(nil), (*v1alpha6.VirtualMachineClassResources)(nil), func(a, b interface{}, scope conversion.Scope) error {
+		return Convert_v1alpha1_VirtualMachineClassResources_To_v1alpha6_VirtualMachineClassResources(a.(*VirtualMachineClassResources), b.(*v1alpha6.VirtualMachineClassResources), scope)
+	}); err != nil {
+		return err
+	}
+	if err := s.AddConversionFunc((*VirtualMachineClassSpec)(nil), (*v1alpha6.VirtualMachineClassSpec)(nil), func(a, b interface{}, scope conversion.Scope) error {
+		return Convert_v1alpha1_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClassSpec(a.(*VirtualMachineClassSpec), b.(*v1alpha6.VirtualMachineClassSpec), scope)
+	}); err != nil {
+		return err
+	}
+	if err := s.AddConversionFunc((*VirtualMachineClass)(nil), (*v1alpha6.VirtualMachineClass)(nil), func(a, b interface{}, scope conversion.Scope) error {
+		return Convert_v1alpha1_VirtualMachineClass_To_v1alpha6_VirtualMachineClass(a.(*VirtualMachineClass), b.(*v1alpha6.VirtualMachineClass), scope)
+	}); err != nil {
+		return err
+	}
 	if err := s.AddConversionFunc((*VirtualMachineImageSpec)(nil), (*v1alpha6.VirtualMachineImageSpec)(nil), func(a, b interface{}, scope conversion.Scope) error {
 		return Convert_v1alpha1_VirtualMachineImageSpec_To_v1alpha6_VirtualMachineImageSpec(a.(*VirtualMachineImageSpec), b.(*v1alpha6.VirtualMachineImageSpec), scope)
 	}); err != nil {
@@ -494,6 +404,16 @@ func RegisterConversions(s *runtime.Scheme) error {
 	}
 	if err := s.AddConversionFunc((*VirtualMachineImageStatus)(nil), (*v1alpha6.VirtualMachineImageStatus)(nil), func(a, b interface{}, scope conversion.Scope) error {
 		return Convert_v1alpha1_VirtualMachineImageStatus_To_v1alpha6_VirtualMachineImageStatus(a.(*VirtualMachineImageStatus), b.(*v1alpha6.VirtualMachineImageStatus), scope)
+	}); err != nil {
+		return err
+	}
+	if err := s.AddConversionFunc((*VirtualMachineResourceSpec)(nil), (*v1alpha6.VirtualMachineClassResourceSpec)(nil), func(a, b interface{}, scope conversion.Scope) error {
+		return Convert_v1alpha1_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourceSpec(a.(*VirtualMachineResourceSpec), b.(*v1alpha6.VirtualMachineClassResourceSpec), scope)
+	}); err != nil {
+		return err
+	}
+	if err := s.AddConversionFunc((*VirtualMachineResourceSpec)(nil), (*v1alpha6.VirtualMachineResourceSpec)(nil), func(a, b interface{}, scope conversion.Scope) error {
+		return Convert_v1alpha1_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineResourceSpec(a.(*VirtualMachineResourceSpec), b.(*v1alpha6.VirtualMachineResourceSpec), scope)
 	}); err != nil {
 		return err
 	}
@@ -527,8 +447,43 @@ func RegisterConversions(s *runtime.Scheme) error {
 	}); err != nil {
 		return err
 	}
+	if err := s.AddConversionFunc((*v1alpha6.DynamicDirectPathIODevice)(nil), (*DynamicDirectPathIODevice)(nil), func(a, b interface{}, scope conversion.Scope) error {
+		return Convert_v1alpha6_DynamicDirectPathIODevice_To_v1alpha1_DynamicDirectPathIODevice(a.(*v1alpha6.DynamicDirectPathIODevice), b.(*DynamicDirectPathIODevice), scope)
+	}); err != nil {
+		return err
+	}
 	if err := s.AddConversionFunc((*v1alpha6.PersistentVolumeClaimVolumeSource)(nil), (*PersistentVolumeClaimVolumeSource)(nil), func(a, b interface{}, scope conversion.Scope) error {
 		return Convert_v1alpha6_PersistentVolumeClaimVolumeSource_To_v1alpha1_PersistentVolumeClaimVolumeSource(a.(*v1alpha6.PersistentVolumeClaimVolumeSource), b.(*PersistentVolumeClaimVolumeSource), scope)
+	}); err != nil {
+		return err
+	}
+	if err := s.AddConversionFunc((*v1alpha6.VGPUDevice)(nil), (*VGPUDevice)(nil), func(a, b interface{}, scope conversion.Scope) error {
+		return Convert_v1alpha6_VGPUDevice_To_v1alpha1_VGPUDevice(a.(*v1alpha6.VGPUDevice), b.(*VGPUDevice), scope)
+	}); err != nil {
+		return err
+	}
+	if err := s.AddConversionFunc((*v1alpha6.VirtualMachineClassHardware)(nil), (*VirtualMachineClassHardware)(nil), func(a, b interface{}, scope conversion.Scope) error {
+		return Convert_v1alpha6_VirtualMachineClassHardware_To_v1alpha1_VirtualMachineClassHardware(a.(*v1alpha6.VirtualMachineClassHardware), b.(*VirtualMachineClassHardware), scope)
+	}); err != nil {
+		return err
+	}
+	if err := s.AddConversionFunc((*v1alpha6.VirtualMachineClassResourceSpec)(nil), (*VirtualMachineResourceSpec)(nil), func(a, b interface{}, scope conversion.Scope) error {
+		return Convert_v1alpha6_VirtualMachineClassResourceSpec_To_v1alpha1_VirtualMachineResourceSpec(a.(*v1alpha6.VirtualMachineClassResourceSpec), b.(*VirtualMachineResourceSpec), scope)
+	}); err != nil {
+		return err
+	}
+	if err := s.AddConversionFunc((*v1alpha6.VirtualMachineClassResources)(nil), (*VirtualMachineClassResources)(nil), func(a, b interface{}, scope conversion.Scope) error {
+		return Convert_v1alpha6_VirtualMachineClassResources_To_v1alpha1_VirtualMachineClassResources(a.(*v1alpha6.VirtualMachineClassResources), b.(*VirtualMachineClassResources), scope)
+	}); err != nil {
+		return err
+	}
+	if err := s.AddConversionFunc((*v1alpha6.VirtualMachineClassSpec)(nil), (*VirtualMachineClassSpec)(nil), func(a, b interface{}, scope conversion.Scope) error {
+		return Convert_v1alpha6_VirtualMachineClassSpec_To_v1alpha1_VirtualMachineClassSpec(a.(*v1alpha6.VirtualMachineClassSpec), b.(*VirtualMachineClassSpec), scope)
+	}); err != nil {
+		return err
+	}
+	if err := s.AddConversionFunc((*v1alpha6.VirtualMachineClass)(nil), (*VirtualMachineClass)(nil), func(a, b interface{}, scope conversion.Scope) error {
+		return Convert_v1alpha6_VirtualMachineClass_To_v1alpha1_VirtualMachineClass(a.(*v1alpha6.VirtualMachineClass), b.(*VirtualMachineClass), scope)
 	}); err != nil {
 		return err
 	}
@@ -554,6 +509,11 @@ func RegisterConversions(s *runtime.Scheme) error {
 	}
 	if err := s.AddConversionFunc((*v1alpha6.VirtualMachineReadinessProbeSpec)(nil), (*Probe)(nil), func(a, b interface{}, scope conversion.Scope) error {
 		return Convert_v1alpha6_VirtualMachineReadinessProbeSpec_To_v1alpha1_Probe(a.(*v1alpha6.VirtualMachineReadinessProbeSpec), b.(*Probe), scope)
+	}); err != nil {
+		return err
+	}
+	if err := s.AddConversionFunc((*v1alpha6.VirtualMachineResourceSpec)(nil), (*VirtualMachineResourceSpec)(nil), func(a, b interface{}, scope conversion.Scope) error {
+		return Convert_v1alpha6_VirtualMachineResourceSpec_To_v1alpha1_VirtualMachineResourceSpec(a.(*v1alpha6.VirtualMachineResourceSpec), b.(*VirtualMachineResourceSpec), scope)
 	}); err != nil {
 		return err
 	}
@@ -707,19 +667,15 @@ func Convert_v1alpha1_DynamicDirectPathIODevice_To_v1alpha6_DynamicDirectPathIOD
 }
 
 func autoConvert_v1alpha6_DynamicDirectPathIODevice_To_v1alpha1_DynamicDirectPathIODevice(in *v1alpha6.DynamicDirectPathIODevice, out *DynamicDirectPathIODevice, s conversion.Scope) error {
+	// WARNING: in.Name requires manual conversion: does not exist in peer-type
 	out.VendorID = int(in.VendorID)
 	out.DeviceID = int(in.DeviceID)
 	out.CustomLabel = in.CustomLabel
 	return nil
 }
 
-// Convert_v1alpha6_DynamicDirectPathIODevice_To_v1alpha1_DynamicDirectPathIODevice is an autogenerated conversion function.
-func Convert_v1alpha6_DynamicDirectPathIODevice_To_v1alpha1_DynamicDirectPathIODevice(in *v1alpha6.DynamicDirectPathIODevice, out *DynamicDirectPathIODevice, s conversion.Scope) error {
-	return autoConvert_v1alpha6_DynamicDirectPathIODevice_To_v1alpha1_DynamicDirectPathIODevice(in, out, s)
-}
-
 func autoConvert_v1alpha1_GuestHeartbeatAction_To_v1alpha6_GuestHeartbeatAction(in *GuestHeartbeatAction, out *v1alpha6.GuestHeartbeatAction, s conversion.Scope) error {
-	out.ThresholdStatus = v1alpha6.GuestHeartbeatStatus(in.ThresholdStatus)
+	*out = *(*v1alpha6.GuestHeartbeatAction)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -729,7 +685,7 @@ func Convert_v1alpha1_GuestHeartbeatAction_To_v1alpha6_GuestHeartbeatAction(in *
 }
 
 func autoConvert_v1alpha6_GuestHeartbeatAction_To_v1alpha1_GuestHeartbeatAction(in *v1alpha6.GuestHeartbeatAction, out *GuestHeartbeatAction, s conversion.Scope) error {
-	out.ThresholdStatus = GuestHeartbeatStatus(in.ThresholdStatus)
+	*out = *(*GuestHeartbeatAction)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -739,8 +695,7 @@ func Convert_v1alpha6_GuestHeartbeatAction_To_v1alpha1_GuestHeartbeatAction(in *
 }
 
 func autoConvert_v1alpha1_InstanceStorage_To_v1alpha6_InstanceStorage(in *InstanceStorage, out *v1alpha6.InstanceStorage, s conversion.Scope) error {
-	out.StorageClass = in.StorageClass
-	out.Volumes = *(*[]v1alpha6.InstanceStorageVolume)(unsafe.Pointer(&in.Volumes))
+	*out = *(*v1alpha6.InstanceStorage)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -750,8 +705,7 @@ func Convert_v1alpha1_InstanceStorage_To_v1alpha6_InstanceStorage(in *InstanceSt
 }
 
 func autoConvert_v1alpha6_InstanceStorage_To_v1alpha1_InstanceStorage(in *v1alpha6.InstanceStorage, out *InstanceStorage, s conversion.Scope) error {
-	out.StorageClass = in.StorageClass
-	out.Volumes = *(*[]InstanceStorageVolume)(unsafe.Pointer(&in.Volumes))
+	*out = *(*InstanceStorage)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -761,7 +715,7 @@ func Convert_v1alpha6_InstanceStorage_To_v1alpha1_InstanceStorage(in *v1alpha6.I
 }
 
 func autoConvert_v1alpha1_InstanceStorageVolume_To_v1alpha6_InstanceStorageVolume(in *InstanceStorageVolume, out *v1alpha6.InstanceStorageVolume, s conversion.Scope) error {
-	out.Size = in.Size
+	*out = *(*v1alpha6.InstanceStorageVolume)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -771,7 +725,7 @@ func Convert_v1alpha1_InstanceStorageVolume_To_v1alpha6_InstanceStorageVolume(in
 }
 
 func autoConvert_v1alpha6_InstanceStorageVolume_To_v1alpha1_InstanceStorageVolume(in *v1alpha6.InstanceStorageVolume, out *InstanceStorageVolume, s conversion.Scope) error {
-	out.Size = in.Size
+	*out = *(*InstanceStorageVolume)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -781,8 +735,7 @@ func Convert_v1alpha6_InstanceStorageVolume_To_v1alpha1_InstanceStorageVolume(in
 }
 
 func autoConvert_v1alpha1_InstanceVolumeClaimVolumeSource_To_v1alpha6_InstanceVolumeClaimVolumeSource(in *InstanceVolumeClaimVolumeSource, out *v1alpha6.InstanceVolumeClaimVolumeSource, s conversion.Scope) error {
-	out.StorageClass = in.StorageClass
-	out.Size = in.Size
+	*out = *(*v1alpha6.InstanceVolumeClaimVolumeSource)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -792,8 +745,7 @@ func Convert_v1alpha1_InstanceVolumeClaimVolumeSource_To_v1alpha6_InstanceVolume
 }
 
 func autoConvert_v1alpha6_InstanceVolumeClaimVolumeSource_To_v1alpha1_InstanceVolumeClaimVolumeSource(in *v1alpha6.InstanceVolumeClaimVolumeSource, out *InstanceVolumeClaimVolumeSource, s conversion.Scope) error {
-	out.StorageClass = in.StorageClass
-	out.Size = in.Size
+	*out = *(*InstanceVolumeClaimVolumeSource)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -803,8 +755,7 @@ func Convert_v1alpha6_InstanceVolumeClaimVolumeSource_To_v1alpha1_InstanceVolume
 }
 
 func autoConvert_v1alpha1_LoadBalancerIngress_To_v1alpha6_LoadBalancerIngress(in *LoadBalancerIngress, out *v1alpha6.LoadBalancerIngress, s conversion.Scope) error {
-	out.IP = in.IP
-	out.Hostname = in.Hostname
+	*out = *(*v1alpha6.LoadBalancerIngress)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -814,8 +765,7 @@ func Convert_v1alpha1_LoadBalancerIngress_To_v1alpha6_LoadBalancerIngress(in *Lo
 }
 
 func autoConvert_v1alpha6_LoadBalancerIngress_To_v1alpha1_LoadBalancerIngress(in *v1alpha6.LoadBalancerIngress, out *LoadBalancerIngress, s conversion.Scope) error {
-	out.IP = in.IP
-	out.Hostname = in.Hostname
+	*out = *(*LoadBalancerIngress)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -825,7 +775,7 @@ func Convert_v1alpha6_LoadBalancerIngress_To_v1alpha1_LoadBalancerIngress(in *v1
 }
 
 func autoConvert_v1alpha1_LoadBalancerStatus_To_v1alpha6_LoadBalancerStatus(in *LoadBalancerStatus, out *v1alpha6.LoadBalancerStatus, s conversion.Scope) error {
-	out.Ingress = *(*[]v1alpha6.LoadBalancerIngress)(unsafe.Pointer(&in.Ingress))
+	*out = *(*v1alpha6.LoadBalancerStatus)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -835,59 +785,13 @@ func Convert_v1alpha1_LoadBalancerStatus_To_v1alpha6_LoadBalancerStatus(in *Load
 }
 
 func autoConvert_v1alpha6_LoadBalancerStatus_To_v1alpha1_LoadBalancerStatus(in *v1alpha6.LoadBalancerStatus, out *LoadBalancerStatus, s conversion.Scope) error {
-	out.Ingress = *(*[]LoadBalancerIngress)(unsafe.Pointer(&in.Ingress))
+	*out = *(*LoadBalancerStatus)(unsafe.Pointer(in))
 	return nil
 }
 
 // Convert_v1alpha6_LoadBalancerStatus_To_v1alpha1_LoadBalancerStatus is an autogenerated conversion function.
 func Convert_v1alpha6_LoadBalancerStatus_To_v1alpha1_LoadBalancerStatus(in *v1alpha6.LoadBalancerStatus, out *LoadBalancerStatus, s conversion.Scope) error {
 	return autoConvert_v1alpha6_LoadBalancerStatus_To_v1alpha1_LoadBalancerStatus(in, out, s)
-}
-
-func autoConvert_v1alpha1_NetworkDeviceStatus_To_v1alpha6_NetworkDeviceStatus(in *NetworkDeviceStatus, out *v1alpha6.NetworkDeviceStatus, s conversion.Scope) error {
-	out.Gateway4 = in.Gateway4
-	out.MacAddress = in.MacAddress
-	out.IPAddresses = *(*[]string)(unsafe.Pointer(&in.IPAddresses))
-	return nil
-}
-
-// Convert_v1alpha1_NetworkDeviceStatus_To_v1alpha6_NetworkDeviceStatus is an autogenerated conversion function.
-func Convert_v1alpha1_NetworkDeviceStatus_To_v1alpha6_NetworkDeviceStatus(in *NetworkDeviceStatus, out *v1alpha6.NetworkDeviceStatus, s conversion.Scope) error {
-	return autoConvert_v1alpha1_NetworkDeviceStatus_To_v1alpha6_NetworkDeviceStatus(in, out, s)
-}
-
-func autoConvert_v1alpha6_NetworkDeviceStatus_To_v1alpha1_NetworkDeviceStatus(in *v1alpha6.NetworkDeviceStatus, out *NetworkDeviceStatus, s conversion.Scope) error {
-	out.Gateway4 = in.Gateway4
-	out.MacAddress = in.MacAddress
-	out.IPAddresses = *(*[]string)(unsafe.Pointer(&in.IPAddresses))
-	return nil
-}
-
-// Convert_v1alpha6_NetworkDeviceStatus_To_v1alpha1_NetworkDeviceStatus is an autogenerated conversion function.
-func Convert_v1alpha6_NetworkDeviceStatus_To_v1alpha1_NetworkDeviceStatus(in *v1alpha6.NetworkDeviceStatus, out *NetworkDeviceStatus, s conversion.Scope) error {
-	return autoConvert_v1alpha6_NetworkDeviceStatus_To_v1alpha1_NetworkDeviceStatus(in, out, s)
-}
-
-func autoConvert_v1alpha1_NetworkStatus_To_v1alpha6_NetworkStatus(in *NetworkStatus, out *v1alpha6.NetworkStatus, s conversion.Scope) error {
-	out.Devices = *(*[]v1alpha6.NetworkDeviceStatus)(unsafe.Pointer(&in.Devices))
-	out.Nameservers = *(*[]string)(unsafe.Pointer(&in.Nameservers))
-	return nil
-}
-
-// Convert_v1alpha1_NetworkStatus_To_v1alpha6_NetworkStatus is an autogenerated conversion function.
-func Convert_v1alpha1_NetworkStatus_To_v1alpha6_NetworkStatus(in *NetworkStatus, out *v1alpha6.NetworkStatus, s conversion.Scope) error {
-	return autoConvert_v1alpha1_NetworkStatus_To_v1alpha6_NetworkStatus(in, out, s)
-}
-
-func autoConvert_v1alpha6_NetworkStatus_To_v1alpha1_NetworkStatus(in *v1alpha6.NetworkStatus, out *NetworkStatus, s conversion.Scope) error {
-	out.Devices = *(*[]NetworkDeviceStatus)(unsafe.Pointer(&in.Devices))
-	out.Nameservers = *(*[]string)(unsafe.Pointer(&in.Nameservers))
-	return nil
-}
-
-// Convert_v1alpha6_NetworkStatus_To_v1alpha1_NetworkStatus is an autogenerated conversion function.
-func Convert_v1alpha6_NetworkStatus_To_v1alpha1_NetworkStatus(in *v1alpha6.NetworkStatus, out *NetworkStatus, s conversion.Scope) error {
-	return autoConvert_v1alpha6_NetworkStatus_To_v1alpha1_NetworkStatus(in, out, s)
 }
 
 func autoConvert_v1alpha1_PersistentVolumeClaimVolumeSource_To_v1alpha6_PersistentVolumeClaimVolumeSource(in *PersistentVolumeClaimVolumeSource, out *v1alpha6.PersistentVolumeClaimVolumeSource, s conversion.Scope) error {
@@ -940,8 +844,7 @@ func Convert_v1alpha6_ResourcePoolSpec_To_v1alpha1_ResourcePoolSpec(in *v1alpha6
 }
 
 func autoConvert_v1alpha1_ResourcePoolStatus_To_v1alpha6_ResourcePoolStatus(in *ResourcePoolStatus, out *v1alpha6.ResourcePoolStatus, s conversion.Scope) error {
-	out.ClusterMoID = in.ClusterMoID
-	out.ChildResourcePoolMoID = in.ChildResourcePoolMoID
+	*out = *(*v1alpha6.ResourcePoolStatus)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -951,8 +854,7 @@ func Convert_v1alpha1_ResourcePoolStatus_To_v1alpha6_ResourcePoolStatus(in *Reso
 }
 
 func autoConvert_v1alpha6_ResourcePoolStatus_To_v1alpha1_ResourcePoolStatus(in *v1alpha6.ResourcePoolStatus, out *ResourcePoolStatus, s conversion.Scope) error {
-	out.ClusterMoID = in.ClusterMoID
-	out.ChildResourcePoolMoID = in.ChildResourcePoolMoID
+	*out = *(*ResourcePoolStatus)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -962,8 +864,7 @@ func Convert_v1alpha6_ResourcePoolStatus_To_v1alpha1_ResourcePoolStatus(in *v1al
 }
 
 func autoConvert_v1alpha1_TCPSocketAction_To_v1alpha6_TCPSocketAction(in *TCPSocketAction, out *v1alpha6.TCPSocketAction, s conversion.Scope) error {
-	out.Port = in.Port
-	out.Host = in.Host
+	*out = *(*v1alpha6.TCPSocketAction)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -973,8 +874,7 @@ func Convert_v1alpha1_TCPSocketAction_To_v1alpha6_TCPSocketAction(in *TCPSocketA
 }
 
 func autoConvert_v1alpha6_TCPSocketAction_To_v1alpha1_TCPSocketAction(in *v1alpha6.TCPSocketAction, out *TCPSocketAction, s conversion.Scope) error {
-	out.Port = in.Port
-	out.Host = in.Host
+	*out = *(*TCPSocketAction)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -994,55 +894,10 @@ func Convert_v1alpha1_VGPUDevice_To_v1alpha6_VGPUDevice(in *VGPUDevice, out *v1a
 }
 
 func autoConvert_v1alpha6_VGPUDevice_To_v1alpha1_VGPUDevice(in *v1alpha6.VGPUDevice, out *VGPUDevice, s conversion.Scope) error {
+	// WARNING: in.Name requires manual conversion: does not exist in peer-type
 	out.ProfileName = in.ProfileName
+	// WARNING: in.Type requires manual conversion: does not exist in peer-type
 	return nil
-}
-
-// Convert_v1alpha6_VGPUDevice_To_v1alpha1_VGPUDevice is an autogenerated conversion function.
-func Convert_v1alpha6_VGPUDevice_To_v1alpha1_VGPUDevice(in *v1alpha6.VGPUDevice, out *VGPUDevice, s conversion.Scope) error {
-	return autoConvert_v1alpha6_VGPUDevice_To_v1alpha1_VGPUDevice(in, out, s)
-}
-
-func autoConvert_v1alpha1_VirtualDevices_To_v1alpha6_VirtualDevices(in *VirtualDevices, out *v1alpha6.VirtualDevices, s conversion.Scope) error {
-	out.VGPUDevices = *(*[]v1alpha6.VGPUDevice)(unsafe.Pointer(&in.VGPUDevices))
-	if in.DynamicDirectPathIODevices != nil {
-		in, out := &in.DynamicDirectPathIODevices, &out.DynamicDirectPathIODevices
-		*out = make([]v1alpha6.DynamicDirectPathIODevice, len(*in))
-		for i := range *in {
-			if err := Convert_v1alpha1_DynamicDirectPathIODevice_To_v1alpha6_DynamicDirectPathIODevice(&(*in)[i], &(*out)[i], s); err != nil {
-				return err
-			}
-		}
-	} else {
-		out.DynamicDirectPathIODevices = nil
-	}
-	return nil
-}
-
-// Convert_v1alpha1_VirtualDevices_To_v1alpha6_VirtualDevices is an autogenerated conversion function.
-func Convert_v1alpha1_VirtualDevices_To_v1alpha6_VirtualDevices(in *VirtualDevices, out *v1alpha6.VirtualDevices, s conversion.Scope) error {
-	return autoConvert_v1alpha1_VirtualDevices_To_v1alpha6_VirtualDevices(in, out, s)
-}
-
-func autoConvert_v1alpha6_VirtualDevices_To_v1alpha1_VirtualDevices(in *v1alpha6.VirtualDevices, out *VirtualDevices, s conversion.Scope) error {
-	out.VGPUDevices = *(*[]VGPUDevice)(unsafe.Pointer(&in.VGPUDevices))
-	if in.DynamicDirectPathIODevices != nil {
-		in, out := &in.DynamicDirectPathIODevices, &out.DynamicDirectPathIODevices
-		*out = make([]DynamicDirectPathIODevice, len(*in))
-		for i := range *in {
-			if err := Convert_v1alpha6_DynamicDirectPathIODevice_To_v1alpha1_DynamicDirectPathIODevice(&(*in)[i], &(*out)[i], s); err != nil {
-				return err
-			}
-		}
-	} else {
-		out.DynamicDirectPathIODevices = nil
-	}
-	return nil
-}
-
-// Convert_v1alpha6_VirtualDevices_To_v1alpha1_VirtualDevices is an autogenerated conversion function.
-func Convert_v1alpha6_VirtualDevices_To_v1alpha1_VirtualDevices(in *v1alpha6.VirtualDevices, out *VirtualDevices, s conversion.Scope) error {
-	return autoConvert_v1alpha6_VirtualDevices_To_v1alpha1_VirtualDevices(in, out, s)
 }
 
 func autoConvert_v1alpha1_VirtualMachine_To_v1alpha6_VirtualMachine(in *VirtualMachine, out *v1alpha6.VirtualMachine, s conversion.Scope) error {
@@ -1078,11 +933,6 @@ func autoConvert_v1alpha1_VirtualMachineClass_To_v1alpha6_VirtualMachineClass(in
 	return nil
 }
 
-// Convert_v1alpha1_VirtualMachineClass_To_v1alpha6_VirtualMachineClass is an autogenerated conversion function.
-func Convert_v1alpha1_VirtualMachineClass_To_v1alpha6_VirtualMachineClass(in *VirtualMachineClass, out *v1alpha6.VirtualMachineClass, s conversion.Scope) error {
-	return autoConvert_v1alpha1_VirtualMachineClass_To_v1alpha6_VirtualMachineClass(in, out, s)
-}
-
 func autoConvert_v1alpha6_VirtualMachineClass_To_v1alpha1_VirtualMachineClass(in *v1alpha6.VirtualMachineClass, out *VirtualMachineClass, s conversion.Scope) error {
 	out.ObjectMeta = in.ObjectMeta
 	if err := Convert_v1alpha6_VirtualMachineClassSpec_To_v1alpha1_VirtualMachineClassSpec(&in.Spec, &out.Spec, s); err != nil {
@@ -1094,43 +944,23 @@ func autoConvert_v1alpha6_VirtualMachineClass_To_v1alpha1_VirtualMachineClass(in
 	return nil
 }
 
-// Convert_v1alpha6_VirtualMachineClass_To_v1alpha1_VirtualMachineClass is an autogenerated conversion function.
-func Convert_v1alpha6_VirtualMachineClass_To_v1alpha1_VirtualMachineClass(in *v1alpha6.VirtualMachineClass, out *VirtualMachineClass, s conversion.Scope) error {
-	return autoConvert_v1alpha6_VirtualMachineClass_To_v1alpha1_VirtualMachineClass(in, out, s)
-}
-
 func autoConvert_v1alpha1_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClassHardware(in *VirtualMachineClassHardware, out *v1alpha6.VirtualMachineClassHardware, s conversion.Scope) error {
-	out.Cpus = in.Cpus
-	out.Memory = in.Memory
-	if err := Convert_v1alpha1_VirtualDevices_To_v1alpha6_VirtualDevices(&in.Devices, &out.Devices, s); err != nil {
-		return err
-	}
+	// WARNING: in.Cpus requires manual conversion: does not exist in peer-type
+	// WARNING: in.Memory requires manual conversion: does not exist in peer-type
+	// WARNING: in.Devices requires manual conversion: does not exist in peer-type
 	if err := Convert_v1alpha1_InstanceStorage_To_v1alpha6_InstanceStorage(&in.InstanceStorage, &out.InstanceStorage, s); err != nil {
 		return err
 	}
 	return nil
 }
 
-// Convert_v1alpha1_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClassHardware is an autogenerated conversion function.
-func Convert_v1alpha1_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClassHardware(in *VirtualMachineClassHardware, out *v1alpha6.VirtualMachineClassHardware, s conversion.Scope) error {
-	return autoConvert_v1alpha1_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClassHardware(in, out, s)
-}
-
 func autoConvert_v1alpha6_VirtualMachineClassHardware_To_v1alpha1_VirtualMachineClassHardware(in *v1alpha6.VirtualMachineClassHardware, out *VirtualMachineClassHardware, s conversion.Scope) error {
-	out.Cpus = in.Cpus
-	out.Memory = in.Memory
-	if err := Convert_v1alpha6_VirtualDevices_To_v1alpha1_VirtualDevices(&in.Devices, &out.Devices, s); err != nil {
-		return err
-	}
+	// WARNING: in.VGPUs requires manual conversion: does not exist in peer-type
+	// WARNING: in.DynamicDirectPathIODevices requires manual conversion: does not exist in peer-type
 	if err := Convert_v1alpha6_InstanceStorage_To_v1alpha1_InstanceStorage(&in.InstanceStorage, &out.InstanceStorage, s); err != nil {
 		return err
 	}
 	return nil
-}
-
-// Convert_v1alpha6_VirtualMachineClassHardware_To_v1alpha1_VirtualMachineClassHardware is an autogenerated conversion function.
-func Convert_v1alpha6_VirtualMachineClassHardware_To_v1alpha1_VirtualMachineClassHardware(in *v1alpha6.VirtualMachineClassHardware, out *VirtualMachineClassHardware, s conversion.Scope) error {
-	return autoConvert_v1alpha6_VirtualMachineClassHardware_To_v1alpha1_VirtualMachineClassHardware(in, out, s)
 }
 
 func autoConvert_v1alpha1_VirtualMachineClassList_To_v1alpha6_VirtualMachineClassList(in *VirtualMachineClassList, out *v1alpha6.VirtualMachineClassList, s conversion.Scope) error {
@@ -1175,58 +1005,24 @@ func Convert_v1alpha6_VirtualMachineClassList_To_v1alpha1_VirtualMachineClassLis
 	return autoConvert_v1alpha6_VirtualMachineClassList_To_v1alpha1_VirtualMachineClassList(in, out, s)
 }
 
-func autoConvert_v1alpha1_VirtualMachineClassPolicies_To_v1alpha6_VirtualMachineClassPolicies(in *VirtualMachineClassPolicies, out *v1alpha6.VirtualMachineClassPolicies, s conversion.Scope) error {
-	if err := Convert_v1alpha1_VirtualMachineClassResources_To_v1alpha6_VirtualMachineClassResources(&in.Resources, &out.Resources, s); err != nil {
-		return err
-	}
-	return nil
-}
-
-// Convert_v1alpha1_VirtualMachineClassPolicies_To_v1alpha6_VirtualMachineClassPolicies is an autogenerated conversion function.
-func Convert_v1alpha1_VirtualMachineClassPolicies_To_v1alpha6_VirtualMachineClassPolicies(in *VirtualMachineClassPolicies, out *v1alpha6.VirtualMachineClassPolicies, s conversion.Scope) error {
-	return autoConvert_v1alpha1_VirtualMachineClassPolicies_To_v1alpha6_VirtualMachineClassPolicies(in, out, s)
-}
-
-func autoConvert_v1alpha6_VirtualMachineClassPolicies_To_v1alpha1_VirtualMachineClassPolicies(in *v1alpha6.VirtualMachineClassPolicies, out *VirtualMachineClassPolicies, s conversion.Scope) error {
-	if err := Convert_v1alpha6_VirtualMachineClassResources_To_v1alpha1_VirtualMachineClassResources(&in.Resources, &out.Resources, s); err != nil {
-		return err
-	}
-	return nil
-}
-
-// Convert_v1alpha6_VirtualMachineClassPolicies_To_v1alpha1_VirtualMachineClassPolicies is an autogenerated conversion function.
-func Convert_v1alpha6_VirtualMachineClassPolicies_To_v1alpha1_VirtualMachineClassPolicies(in *v1alpha6.VirtualMachineClassPolicies, out *VirtualMachineClassPolicies, s conversion.Scope) error {
-	return autoConvert_v1alpha6_VirtualMachineClassPolicies_To_v1alpha1_VirtualMachineClassPolicies(in, out, s)
-}
-
 func autoConvert_v1alpha1_VirtualMachineClassResources_To_v1alpha6_VirtualMachineClassResources(in *VirtualMachineClassResources, out *v1alpha6.VirtualMachineClassResources, s conversion.Scope) error {
-	if err := Convert_v1alpha1_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineResourceSpec(&in.Requests, &out.Requests, s); err != nil {
+	if err := Convert_v1alpha1_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourceSpec(&in.Requests, &out.Requests, s); err != nil {
 		return err
 	}
-	if err := Convert_v1alpha1_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineResourceSpec(&in.Limits, &out.Limits, s); err != nil {
+	if err := Convert_v1alpha1_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourceSpec(&in.Limits, &out.Limits, s); err != nil {
 		return err
 	}
 	return nil
-}
-
-// Convert_v1alpha1_VirtualMachineClassResources_To_v1alpha6_VirtualMachineClassResources is an autogenerated conversion function.
-func Convert_v1alpha1_VirtualMachineClassResources_To_v1alpha6_VirtualMachineClassResources(in *VirtualMachineClassResources, out *v1alpha6.VirtualMachineClassResources, s conversion.Scope) error {
-	return autoConvert_v1alpha1_VirtualMachineClassResources_To_v1alpha6_VirtualMachineClassResources(in, out, s)
 }
 
 func autoConvert_v1alpha6_VirtualMachineClassResources_To_v1alpha1_VirtualMachineClassResources(in *v1alpha6.VirtualMachineClassResources, out *VirtualMachineClassResources, s conversion.Scope) error {
-	if err := Convert_v1alpha6_VirtualMachineResourceSpec_To_v1alpha1_VirtualMachineResourceSpec(&in.Requests, &out.Requests, s); err != nil {
+	if err := Convert_v1alpha6_VirtualMachineClassResourceSpec_To_v1alpha1_VirtualMachineResourceSpec(&in.Requests, &out.Requests, s); err != nil {
 		return err
 	}
-	if err := Convert_v1alpha6_VirtualMachineResourceSpec_To_v1alpha1_VirtualMachineResourceSpec(&in.Limits, &out.Limits, s); err != nil {
+	if err := Convert_v1alpha6_VirtualMachineClassResourceSpec_To_v1alpha1_VirtualMachineResourceSpec(&in.Limits, &out.Limits, s); err != nil {
 		return err
 	}
 	return nil
-}
-
-// Convert_v1alpha6_VirtualMachineClassResources_To_v1alpha1_VirtualMachineClassResources is an autogenerated conversion function.
-func Convert_v1alpha6_VirtualMachineClassResources_To_v1alpha1_VirtualMachineClassResources(in *v1alpha6.VirtualMachineClassResources, out *VirtualMachineClassResources, s conversion.Scope) error {
-	return autoConvert_v1alpha6_VirtualMachineClassResources_To_v1alpha1_VirtualMachineClassResources(in, out, s)
 }
 
 func autoConvert_v1alpha1_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClassSpec(in *VirtualMachineClassSpec, out *v1alpha6.VirtualMachineClassSpec, s conversion.Scope) error {
@@ -1234,19 +1030,12 @@ func autoConvert_v1alpha1_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClas
 	if err := Convert_v1alpha1_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClassHardware(&in.Hardware, &out.Hardware, s); err != nil {
 		return err
 	}
-	if err := Convert_v1alpha1_VirtualMachineClassPolicies_To_v1alpha6_VirtualMachineClassPolicies(&in.Policies, &out.Policies, s); err != nil {
-		return err
-	}
+	// WARNING: in.Policies requires manual conversion: does not exist in peer-type
 	out.Description = in.Description
 	out.ConfigSpec = *(*json.RawMessage)(unsafe.Pointer(&in.ConfigSpec))
-	out.ReservedProfileID = in.ReservedProfileID
+	// WARNING: in.ReservedProfileID requires manual conversion: does not exist in peer-type
 	out.ReservedSlots = in.ReservedSlots
 	return nil
-}
-
-// Convert_v1alpha1_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClassSpec is an autogenerated conversion function.
-func Convert_v1alpha1_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClassSpec(in *VirtualMachineClassSpec, out *v1alpha6.VirtualMachineClassSpec, s conversion.Scope) error {
-	return autoConvert_v1alpha1_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClassSpec(in, out, s)
 }
 
 func autoConvert_v1alpha6_VirtualMachineClassSpec_To_v1alpha1_VirtualMachineClassSpec(in *v1alpha6.VirtualMachineClassSpec, out *VirtualMachineClassSpec, s conversion.Scope) error {
@@ -1254,22 +1043,18 @@ func autoConvert_v1alpha6_VirtualMachineClassSpec_To_v1alpha1_VirtualMachineClas
 	if err := Convert_v1alpha6_VirtualMachineClassHardware_To_v1alpha1_VirtualMachineClassHardware(&in.Hardware, &out.Hardware, s); err != nil {
 		return err
 	}
-	if err := Convert_v1alpha6_VirtualMachineClassPolicies_To_v1alpha1_VirtualMachineClassPolicies(&in.Policies, &out.Policies, s); err != nil {
-		return err
-	}
+	// WARNING: in.CPU requires manual conversion: does not exist in peer-type
+	// WARNING: in.Memory requires manual conversion: does not exist in peer-type
+	// WARNING: in.Resources requires manual conversion: does not exist in peer-type
 	out.Description = in.Description
 	out.ConfigSpec = *(*json.RawMessage)(unsafe.Pointer(&in.ConfigSpec))
-	out.ReservedProfileID = in.ReservedProfileID
+	// WARNING: in.ReservedProfileName requires manual conversion: does not exist in peer-type
 	out.ReservedSlots = in.ReservedSlots
 	return nil
 }
 
-// Convert_v1alpha6_VirtualMachineClassSpec_To_v1alpha1_VirtualMachineClassSpec is an autogenerated conversion function.
-func Convert_v1alpha6_VirtualMachineClassSpec_To_v1alpha1_VirtualMachineClassSpec(in *v1alpha6.VirtualMachineClassSpec, out *VirtualMachineClassSpec, s conversion.Scope) error {
-	return autoConvert_v1alpha6_VirtualMachineClassSpec_To_v1alpha1_VirtualMachineClassSpec(in, out, s)
-}
-
 func autoConvert_v1alpha1_VirtualMachineClassStatus_To_v1alpha6_VirtualMachineClassStatus(in *VirtualMachineClassStatus, out *v1alpha6.VirtualMachineClassStatus, s conversion.Scope) error {
+	*out = *(*v1alpha6.VirtualMachineClassStatus)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -1279,6 +1064,7 @@ func Convert_v1alpha1_VirtualMachineClassStatus_To_v1alpha6_VirtualMachineClassS
 }
 
 func autoConvert_v1alpha6_VirtualMachineClassStatus_To_v1alpha1_VirtualMachineClassStatus(in *v1alpha6.VirtualMachineClassStatus, out *VirtualMachineClassStatus, s conversion.Scope) error {
+	*out = *(*VirtualMachineClassStatus)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -1380,10 +1166,7 @@ func autoConvert_v1alpha6_VirtualMachineImageOSInfo_To_v1alpha1_VirtualMachineIm
 }
 
 func autoConvert_v1alpha1_VirtualMachineImageProductInfo_To_v1alpha6_VirtualMachineImageProductInfo(in *VirtualMachineImageProductInfo, out *v1alpha6.VirtualMachineImageProductInfo, s conversion.Scope) error {
-	out.Product = in.Product
-	out.Vendor = in.Vendor
-	out.Version = in.Version
-	out.FullVersion = in.FullVersion
+	*out = *(*v1alpha6.VirtualMachineImageProductInfo)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -1393,10 +1176,7 @@ func Convert_v1alpha1_VirtualMachineImageProductInfo_To_v1alpha6_VirtualMachineI
 }
 
 func autoConvert_v1alpha6_VirtualMachineImageProductInfo_To_v1alpha1_VirtualMachineImageProductInfo(in *v1alpha6.VirtualMachineImageProductInfo, out *VirtualMachineImageProductInfo, s conversion.Scope) error {
-	out.Product = in.Product
-	out.Vendor = in.Vendor
-	out.Version = in.Version
-	out.FullVersion = in.FullVersion
+	*out = *(*VirtualMachineImageProductInfo)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -1589,9 +1369,7 @@ func Convert_v1alpha6_VirtualMachinePublishRequestList_To_v1alpha1_VirtualMachin
 }
 
 func autoConvert_v1alpha1_VirtualMachinePublishRequestSource_To_v1alpha6_VirtualMachinePublishRequestSource(in *VirtualMachinePublishRequestSource, out *v1alpha6.VirtualMachinePublishRequestSource, s conversion.Scope) error {
-	out.Name = in.Name
-	out.APIVersion = in.APIVersion
-	out.Kind = in.Kind
+	*out = *(*v1alpha6.VirtualMachinePublishRequestSource)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -1601,9 +1379,7 @@ func Convert_v1alpha1_VirtualMachinePublishRequestSource_To_v1alpha6_VirtualMach
 }
 
 func autoConvert_v1alpha6_VirtualMachinePublishRequestSource_To_v1alpha1_VirtualMachinePublishRequestSource(in *v1alpha6.VirtualMachinePublishRequestSource, out *VirtualMachinePublishRequestSource, s conversion.Scope) error {
-	out.Name = in.Name
-	out.APIVersion = in.APIVersion
-	out.Kind = in.Kind
+	*out = *(*VirtualMachinePublishRequestSource)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -1697,12 +1473,7 @@ func Convert_v1alpha6_VirtualMachinePublishRequestStatus_To_v1alpha1_VirtualMach
 }
 
 func autoConvert_v1alpha1_VirtualMachinePublishRequestTarget_To_v1alpha6_VirtualMachinePublishRequestTarget(in *VirtualMachinePublishRequestTarget, out *v1alpha6.VirtualMachinePublishRequestTarget, s conversion.Scope) error {
-	if err := Convert_v1alpha1_VirtualMachinePublishRequestTargetItem_To_v1alpha6_VirtualMachinePublishRequestTargetItem(&in.Item, &out.Item, s); err != nil {
-		return err
-	}
-	if err := Convert_v1alpha1_VirtualMachinePublishRequestTargetLocation_To_v1alpha6_VirtualMachinePublishRequestTargetLocation(&in.Location, &out.Location, s); err != nil {
-		return err
-	}
+	*out = *(*v1alpha6.VirtualMachinePublishRequestTarget)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -1712,12 +1483,7 @@ func Convert_v1alpha1_VirtualMachinePublishRequestTarget_To_v1alpha6_VirtualMach
 }
 
 func autoConvert_v1alpha6_VirtualMachinePublishRequestTarget_To_v1alpha1_VirtualMachinePublishRequestTarget(in *v1alpha6.VirtualMachinePublishRequestTarget, out *VirtualMachinePublishRequestTarget, s conversion.Scope) error {
-	if err := Convert_v1alpha6_VirtualMachinePublishRequestTargetItem_To_v1alpha1_VirtualMachinePublishRequestTargetItem(&in.Item, &out.Item, s); err != nil {
-		return err
-	}
-	if err := Convert_v1alpha6_VirtualMachinePublishRequestTargetLocation_To_v1alpha1_VirtualMachinePublishRequestTargetLocation(&in.Location, &out.Location, s); err != nil {
-		return err
-	}
+	*out = *(*VirtualMachinePublishRequestTarget)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -1727,8 +1493,7 @@ func Convert_v1alpha6_VirtualMachinePublishRequestTarget_To_v1alpha1_VirtualMach
 }
 
 func autoConvert_v1alpha1_VirtualMachinePublishRequestTargetItem_To_v1alpha6_VirtualMachinePublishRequestTargetItem(in *VirtualMachinePublishRequestTargetItem, out *v1alpha6.VirtualMachinePublishRequestTargetItem, s conversion.Scope) error {
-	out.Name = in.Name
-	out.Description = in.Description
+	*out = *(*v1alpha6.VirtualMachinePublishRequestTargetItem)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -1738,8 +1503,7 @@ func Convert_v1alpha1_VirtualMachinePublishRequestTargetItem_To_v1alpha6_Virtual
 }
 
 func autoConvert_v1alpha6_VirtualMachinePublishRequestTargetItem_To_v1alpha1_VirtualMachinePublishRequestTargetItem(in *v1alpha6.VirtualMachinePublishRequestTargetItem, out *VirtualMachinePublishRequestTargetItem, s conversion.Scope) error {
-	out.Name = in.Name
-	out.Description = in.Description
+	*out = *(*VirtualMachinePublishRequestTargetItem)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -1749,9 +1513,7 @@ func Convert_v1alpha6_VirtualMachinePublishRequestTargetItem_To_v1alpha1_Virtual
 }
 
 func autoConvert_v1alpha1_VirtualMachinePublishRequestTargetLocation_To_v1alpha6_VirtualMachinePublishRequestTargetLocation(in *VirtualMachinePublishRequestTargetLocation, out *v1alpha6.VirtualMachinePublishRequestTargetLocation, s conversion.Scope) error {
-	out.Name = in.Name
-	out.APIVersion = in.APIVersion
-	out.Kind = in.Kind
+	*out = *(*v1alpha6.VirtualMachinePublishRequestTargetLocation)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -1761,9 +1523,7 @@ func Convert_v1alpha1_VirtualMachinePublishRequestTargetLocation_To_v1alpha6_Vir
 }
 
 func autoConvert_v1alpha6_VirtualMachinePublishRequestTargetLocation_To_v1alpha1_VirtualMachinePublishRequestTargetLocation(in *v1alpha6.VirtualMachinePublishRequestTargetLocation, out *VirtualMachinePublishRequestTargetLocation, s conversion.Scope) error {
-	out.Name = in.Name
-	out.APIVersion = in.APIVersion
-	out.Kind = in.Kind
+	*out = *(*VirtualMachinePublishRequestTargetLocation)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -1773,25 +1533,15 @@ func Convert_v1alpha6_VirtualMachinePublishRequestTargetLocation_To_v1alpha1_Vir
 }
 
 func autoConvert_v1alpha1_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineResourceSpec(in *VirtualMachineResourceSpec, out *v1alpha6.VirtualMachineResourceSpec, s conversion.Scope) error {
-	out.Cpu = in.Cpu
+	// WARNING: in.Cpu requires manual conversion: does not exist in peer-type
 	out.Memory = in.Memory
 	return nil
-}
-
-// Convert_v1alpha1_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineResourceSpec is an autogenerated conversion function.
-func Convert_v1alpha1_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineResourceSpec(in *VirtualMachineResourceSpec, out *v1alpha6.VirtualMachineResourceSpec, s conversion.Scope) error {
-	return autoConvert_v1alpha1_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineResourceSpec(in, out, s)
 }
 
 func autoConvert_v1alpha6_VirtualMachineResourceSpec_To_v1alpha1_VirtualMachineResourceSpec(in *v1alpha6.VirtualMachineResourceSpec, out *VirtualMachineResourceSpec, s conversion.Scope) error {
-	out.Cpu = in.Cpu
+	// WARNING: in.CPU requires manual conversion: does not exist in peer-type
 	out.Memory = in.Memory
 	return nil
-}
-
-// Convert_v1alpha6_VirtualMachineResourceSpec_To_v1alpha1_VirtualMachineResourceSpec is an autogenerated conversion function.
-func Convert_v1alpha6_VirtualMachineResourceSpec_To_v1alpha1_VirtualMachineResourceSpec(in *v1alpha6.VirtualMachineResourceSpec, out *VirtualMachineResourceSpec, s conversion.Scope) error {
-	return autoConvert_v1alpha6_VirtualMachineResourceSpec_To_v1alpha1_VirtualMachineResourceSpec(in, out, s)
 }
 
 func autoConvert_v1alpha1_VirtualMachineService_To_v1alpha6_VirtualMachineService(in *VirtualMachineService, out *v1alpha6.VirtualMachineService, s conversion.Scope) error {
@@ -1869,10 +1619,7 @@ func Convert_v1alpha6_VirtualMachineServiceList_To_v1alpha1_VirtualMachineServic
 }
 
 func autoConvert_v1alpha1_VirtualMachineServicePort_To_v1alpha6_VirtualMachineServicePort(in *VirtualMachineServicePort, out *v1alpha6.VirtualMachineServicePort, s conversion.Scope) error {
-	out.Name = in.Name
-	out.Protocol = in.Protocol
-	out.Port = in.Port
-	out.TargetPort = in.TargetPort
+	*out = *(*v1alpha6.VirtualMachineServicePort)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -1882,10 +1629,7 @@ func Convert_v1alpha1_VirtualMachineServicePort_To_v1alpha6_VirtualMachineServic
 }
 
 func autoConvert_v1alpha6_VirtualMachineServicePort_To_v1alpha1_VirtualMachineServicePort(in *v1alpha6.VirtualMachineServicePort, out *VirtualMachineServicePort, s conversion.Scope) error {
-	out.Name = in.Name
-	out.Protocol = in.Protocol
-	out.Port = in.Port
-	out.TargetPort = in.TargetPort
+	*out = *(*VirtualMachineServicePort)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -2036,8 +1780,7 @@ func autoConvert_v1alpha6_VirtualMachineSetResourcePolicySpec_To_v1alpha1_Virtua
 }
 
 func autoConvert_v1alpha1_VirtualMachineSetResourcePolicyStatus_To_v1alpha6_VirtualMachineSetResourcePolicyStatus(in *VirtualMachineSetResourcePolicyStatus, out *v1alpha6.VirtualMachineSetResourcePolicyStatus, s conversion.Scope) error {
-	out.ResourcePools = *(*[]v1alpha6.ResourcePoolStatus)(unsafe.Pointer(&in.ResourcePools))
-	out.ClusterModules = *(*[]v1alpha6.VSphereClusterModuleStatus)(unsafe.Pointer(&in.ClusterModules))
+	*out = *(*v1alpha6.VirtualMachineSetResourcePolicyStatus)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -2047,8 +1790,7 @@ func Convert_v1alpha1_VirtualMachineSetResourcePolicyStatus_To_v1alpha6_VirtualM
 }
 
 func autoConvert_v1alpha6_VirtualMachineSetResourcePolicyStatus_To_v1alpha1_VirtualMachineSetResourcePolicyStatus(in *v1alpha6.VirtualMachineSetResourcePolicyStatus, out *VirtualMachineSetResourcePolicyStatus, s conversion.Scope) error {
-	out.ResourcePools = *(*[]ResourcePoolStatus)(unsafe.Pointer(&in.ResourcePools))
-	out.ClusterModules = *(*[]ClusterModuleStatus)(unsafe.Pointer(&in.ClusterModules))
+	*out = *(*VirtualMachineSetResourcePolicyStatus)(unsafe.Pointer(in))
 	return nil
 }
 
@@ -2096,6 +1838,7 @@ func autoConvert_v1alpha1_VirtualMachineSpec_To_v1alpha6_VirtualMachineSpec(in *
 }
 
 func autoConvert_v1alpha6_VirtualMachineSpec_To_v1alpha1_VirtualMachineSpec(in *v1alpha6.VirtualMachineSpec, out *VirtualMachineSpec, s conversion.Scope) error {
+	// WARNING: in.ReservedProfileName requires manual conversion: does not exist in peer-type
 	// WARNING: in.Image requires manual conversion: does not exist in peer-type
 	out.ImageName = in.ImageName
 	out.ClassName = in.ClassName
@@ -2143,6 +1886,8 @@ func autoConvert_v1alpha6_VirtualMachineSpec_To_v1alpha1_VirtualMachineSpec(in *
 	// WARNING: in.GroupName requires manual conversion: does not exist in peer-type
 	// WARNING: in.Hardware requires manual conversion: does not exist in peer-type
 	// WARNING: in.Policies requires manual conversion: does not exist in peer-type
+	// WARNING: in.CPU requires manual conversion: does not exist in peer-type
+	// WARNING: in.Memory requires manual conversion: does not exist in peer-type
 	// WARNING: in.Resources requires manual conversion: does not exist in peer-type
 	// WARNING: in.CPUAdvanced requires manual conversion: does not exist in peer-type
 	// WARNING: in.MemoryAdvanced requires manual conversion: does not exist in peer-type
@@ -2224,6 +1969,7 @@ func autoConvert_v1alpha6_VirtualMachineStatus_To_v1alpha1_VirtualMachineStatus(
 	out.LastRestartTime = (*v1.Time)(unsafe.Pointer(in.LastRestartTime))
 	out.HardwareVersion = in.HardwareVersion
 	// WARNING: in.Storage requires manual conversion: does not exist in peer-type
+	// WARNING: in.VolumeAttributesClassName requires manual conversion: does not exist in peer-type
 	// WARNING: in.Provider requires manual conversion: does not exist in peer-type
 	// WARNING: in.CurrentSnapshot requires manual conversion: does not exist in peer-type
 	// WARNING: in.RootSnapshots requires manual conversion: does not exist in peer-type
@@ -2231,49 +1977,8 @@ func autoConvert_v1alpha6_VirtualMachineStatus_To_v1alpha1_VirtualMachineStatus(
 	// WARNING: in.Hardware requires manual conversion: does not exist in peer-type
 	// WARNING: in.Policies requires manual conversion: does not exist in peer-type
 	// WARNING: in.ExtraConfig requires manual conversion: does not exist in peer-type
+	// WARNING: in.Affinity requires manual conversion: does not exist in peer-type
 	return nil
-}
-
-func autoConvert_v1alpha1_VirtualMachineTemplate_To_v1alpha6_VirtualMachineTemplate(in *VirtualMachineTemplate, out *v1alpha6.VirtualMachineTemplate, s conversion.Scope) error {
-	if err := Convert_v1alpha1_NetworkStatus_To_v1alpha6_NetworkStatus(&in.Net, &out.Net, s); err != nil {
-		return err
-	}
-	if in.VM != nil {
-		in, out := &in.VM, &out.VM
-		*out = new(v1alpha6.VirtualMachine)
-		if err := Convert_v1alpha1_VirtualMachine_To_v1alpha6_VirtualMachine(*in, *out, s); err != nil {
-			return err
-		}
-	} else {
-		out.VM = nil
-	}
-	return nil
-}
-
-// Convert_v1alpha1_VirtualMachineTemplate_To_v1alpha6_VirtualMachineTemplate is an autogenerated conversion function.
-func Convert_v1alpha1_VirtualMachineTemplate_To_v1alpha6_VirtualMachineTemplate(in *VirtualMachineTemplate, out *v1alpha6.VirtualMachineTemplate, s conversion.Scope) error {
-	return autoConvert_v1alpha1_VirtualMachineTemplate_To_v1alpha6_VirtualMachineTemplate(in, out, s)
-}
-
-func autoConvert_v1alpha6_VirtualMachineTemplate_To_v1alpha1_VirtualMachineTemplate(in *v1alpha6.VirtualMachineTemplate, out *VirtualMachineTemplate, s conversion.Scope) error {
-	if err := Convert_v1alpha6_NetworkStatus_To_v1alpha1_NetworkStatus(&in.Net, &out.Net, s); err != nil {
-		return err
-	}
-	if in.VM != nil {
-		in, out := &in.VM, &out.VM
-		*out = new(VirtualMachine)
-		if err := Convert_v1alpha6_VirtualMachine_To_v1alpha1_VirtualMachine(*in, *out, s); err != nil {
-			return err
-		}
-	} else {
-		out.VM = nil
-	}
-	return nil
-}
-
-// Convert_v1alpha6_VirtualMachineTemplate_To_v1alpha1_VirtualMachineTemplate is an autogenerated conversion function.
-func Convert_v1alpha6_VirtualMachineTemplate_To_v1alpha1_VirtualMachineTemplate(in *v1alpha6.VirtualMachineTemplate, out *VirtualMachineTemplate, s conversion.Scope) error {
-	return autoConvert_v1alpha6_VirtualMachineTemplate_To_v1alpha1_VirtualMachineTemplate(in, out, s)
 }
 
 func autoConvert_v1alpha1_VirtualMachineVolume_To_v1alpha6_VirtualMachineVolume(in *VirtualMachineVolume, out *v1alpha6.VirtualMachineVolume, s conversion.Scope) error {
@@ -2312,6 +2017,7 @@ func autoConvert_v1alpha6_VirtualMachineVolumeStatus_To_v1alpha1_VirtualMachineV
 	// WARNING: in.Type requires manual conversion: does not exist in peer-type
 	// WARNING: in.DiskMode requires manual conversion: does not exist in peer-type
 	// WARNING: in.SharingMode requires manual conversion: does not exist in peer-type
+	// WARNING: in.ProvisioningMode requires manual conversion: does not exist in peer-type
 	// WARNING: in.Crypto requires manual conversion: does not exist in peer-type
 	// WARNING: in.Limit requires manual conversion: does not exist in peer-type
 	// WARNING: in.Requested requires manual conversion: does not exist in peer-type

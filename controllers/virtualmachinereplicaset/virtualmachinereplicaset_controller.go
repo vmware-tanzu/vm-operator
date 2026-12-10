@@ -381,6 +381,9 @@ func (r *Reconciler) ReconcileNormal(ctx *pkgctx.VirtualMachineReplicaSetContext
 	// TODO: Handle in place propagation of fields to machines before syncing replicas.
 
 	syncErr := r.syncReplicas(ctx, ctx.ReplicaSet, filteredVMs)
+	if syncErr == nil {
+		conditions.Delete(ctx.ReplicaSet, vmopv1.VirtualMachineReplicaSetReplicaFailure)
+	}
 
 	// Update the status of the VirtualMachineReplicaSet even in case of error
 	// since syncing might have resulted in replicas being added or removed.
@@ -481,7 +484,7 @@ func (r *Reconciler) syncReplicas(
 			errs   []error
 		)
 
-		for i := 0; i < diff; i++ {
+		for i := range diff {
 			vm := r.getNewVirtualMachine(rs)
 			log := ctx.Logger.WithValues("vm", vm.Name)
 			log.Info("Creating VM", "index", i+1, "totalVMsToBeCreated", diff)
@@ -500,13 +503,26 @@ func (r *Reconciler) syncReplicas(
 			}
 
 			log.V(5).Info("Created VM", "index", i+1, "totalVMsToBeCreated", diff)
-			r.Recorder.Eventf(rs, "SuccessfulCreate", "Created vm %q", vm.Name)
+			r.Recorder.Eventf(rs, "SuccessfulCreate", "Created VM %q", vm.Name)
 			vmList = append(vmList, vm)
 		}
 
 		if len(errs) > 0 {
-			return apierrorsutil.NewAggregate(errs)
+			aggErr := apierrorsutil.NewAggregate(errs)
+			conditions.Set(rs, &metav1.Condition{
+				Type:    vmopv1.VirtualMachineReplicaSetReplicaFailure,
+				Status:  metav1.ConditionTrue,
+				Reason:  vmopv1.VirtualMachineCreationFailedReason,
+				Message: aggErr.Error(),
+			})
+			return aggErr
 		}
+
+		// Creation itself succeeded; clear ReplicaFailure now rather than
+		// leaving a stale True from an earlier reconcile if the confirmation
+		// poll below times out, since that poll failing is not a create/
+		// delete failure per this condition's definition.
+		conditions.Delete(rs, vmopv1.VirtualMachineReplicaSetReplicaFailure)
 
 		return r.waitForVMCreation(ctx, vmList)
 	case diff > 0:
@@ -543,8 +559,21 @@ func (r *Reconciler) syncReplicas(
 		}
 
 		if len(errs) > 0 {
-			return apierrorsutil.NewAggregate(errs)
+			aggErr := apierrorsutil.NewAggregate(errs)
+			conditions.Set(rs, &metav1.Condition{
+				Type:    vmopv1.VirtualMachineReplicaSetReplicaFailure,
+				Status:  metav1.ConditionTrue,
+				Reason:  vmopv1.VirtualMachineDeletionFailedReason,
+				Message: aggErr.Error(),
+			})
+			return aggErr
 		}
+
+		// Deletion itself succeeded; see the matching comment in the
+		// scale-up branch above for why this is cleared here rather than
+		// after the confirmation poll below.
+		conditions.Delete(rs, vmopv1.VirtualMachineReplicaSetReplicaFailure)
+
 		return r.waitForVMDeletion(ctx, vmsToDelete)
 	}
 
@@ -594,6 +623,22 @@ func (r *Reconciler) waitForVMCreation(ctx *pkgctx.VirtualMachineReplicaSetConte
 	return nil
 }
 
+// isVMReady returns whether vm should be counted toward
+// status.readyReplicas. The Ready condition is only ever populated by the
+// readiness prober, and the prober only watches VMs with a configured
+// spec.readinessProbe (see prober_manager.go's AddToProberManager). A VM
+// without a readiness probe therefore never gets a Ready condition, so it is
+// treated as implicitly ready, matching the convention used by the
+// VirtualMachineService controller's endpoint-readiness logic.
+func isVMReady(vm *vmopv1.VirtualMachine) bool {
+	if c := conditions.Get(vm, vmopv1.ReadyConditionType); c != nil {
+		return c.Status == metav1.ConditionTrue
+	}
+
+	p := vm.Spec.ReadinessProbe
+	return p == nil || (p.TCPSocket == nil && p.GuestHeartbeat == nil && len(p.GuestInfo) == 0)
+}
+
 // updateStatus updates the Status field of the VirtualMachineReplicaSet.
 func (r *Reconciler) updateStatus(
 	ctx *pkgctx.VirtualMachineReplicaSetContext,
@@ -617,16 +662,14 @@ func (r *Reconciler) updateStatus(
 			fullyLabeledReplicasCount++
 		}
 
-		// TODO: Figure out an equivalent of Ready condition on the VirtualMachine
-		// resource so we can populate the ready and available replicas in the Status.
-		// For now, we count all replicas as ready and available.
-		readyReplicasCount++
-
+		if isVMReady(vm) {
+			readyReplicasCount++
+		}
 	}
 
-	newStatus.Replicas = int32(len(filteredVMs))                      //nolint:gosec // disable G115
-	newStatus.FullyLabeledReplicas = int32(fullyLabeledReplicasCount) //nolint:gosec // disable G115
-	newStatus.ReadyReplicas = int32(readyReplicasCount)               //nolint:gosec // disable G115
+	newStatus.Replicas = int32(len(filteredVMs)) //nolint:gosec // disable G115
+	newStatus.FullyLabeledReplicas = int32(fullyLabeledReplicasCount)
+	newStatus.ReadyReplicas = int32(readyReplicasCount)
 
 	// Copy the newly calculated status into the VirtualMachineReplicaSet.
 	if rs.Status.Replicas != newStatus.Replicas ||
@@ -687,5 +730,19 @@ func (r *Reconciler) updateStatus(
 		// This means that we have sufficient number of VirtualMachine objects.
 		conditions.MarkTrue(rs, vmopv1.VirtualMachinesCreatedCondition)
 	}
-	// TODO: Set aggregate condition based on the condition of the individual Virtual Machines
+
+	switch {
+	// ReadyReplicas is never negative, so desiredReplicas == 0 is trivially/
+	// vacuously satisfied here too.
+	case newStatus.ReadyReplicas >= desiredReplicas:
+		conditions.MarkTrue(rs, vmopv1.VirtualMachinesReadyCondition)
+	default:
+		conditions.MarkFalse(
+			rs,
+			vmopv1.VirtualMachinesReadyCondition,
+			vmopv1.VirtualMachinesNotReadyReason,
+			"%d of %d replicas ready",
+			newStatus.ReadyReplicas,
+			desiredReplicas)
+	}
 }

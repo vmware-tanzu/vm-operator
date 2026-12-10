@@ -5,7 +5,12 @@
 package builder
 
 import (
+	"context"
+
+	"github.com/google/uuid"
+
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -21,8 +26,10 @@ import (
 	byokv1 "github.com/vmware-tanzu/vm-operator/external/byok/api/v1alpha1"
 	capv1 "github.com/vmware-tanzu/vm-operator/external/capabilities/api/v1alpha1"
 	infrav1 "github.com/vmware-tanzu/vm-operator/external/infra/api/v1alpha1"
+	lifecyclev1 "github.com/vmware-tanzu/vm-operator/external/lifecycle/api/v1alpha1"
+	mobilityv1a4 "github.com/vmware-tanzu/vm-operator/external/mobility-operator/api/v1alpha4"
 	ncpv1alpha1 "github.com/vmware-tanzu/vm-operator/external/ncp/api/v1alpha1"
-	spqv1 "github.com/vmware-tanzu/vm-operator/external/storage-policy-quota/api/v1alpha2"
+	spqv1 "github.com/vmware-tanzu/vm-operator/external/storage-policy-quota/api/v1alpha3"
 	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
 	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 	cnsv1alpha1 "github.com/vmware-tanzu/vm-operator/external/vsphere-csi-driver/api/v1alpha1"
@@ -44,16 +51,79 @@ func NewFakeClientWithInterceptors(
 	objs ...client.Object,
 ) client.Client {
 	scheme := NewScheme()
+
+	// Objects handed to WithObjects go straight into the tracker without
+	// passing through the Create interceptor below, so assign their UIDs here.
+	for _, obj := range objs {
+		ensureUID(obj)
+	}
+
+	funcs.Create = assignUIDOnCreate(funcs.Create)
+
 	return fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithInterceptorFuncs(funcs).
 		WithObjects(objs...).
 		WithStatusSubresource(KnownObjectTypes()...).
 		WithIndex(
+			&vspherepolv1.Tag{},
+			kubeutil.TagSourceLabelIndexKey,
+			kubeutil.TagSourceLabelIndexerFunc).
+		WithIndex(
 			&vmopv1.VirtualMachineSnapshot{},
 			kubeutil.VMSnapshotVMNameFieldIndex,
 			kubeutil.VMSnapshotVMNameIndexerFunc).
+		WithIndex(
+			&vspherepolv1.Tag{},
+			kubeutil.TagOwnerReferencesUIDIndexKey,
+			kubeutil.TagOwnerReferencesUIDIndexerFunc).
+		WithIndex(
+			&vspherepolv1.Tag{},
+			kubeutil.TagPolicyIDIndexKey,
+			kubeutil.TagPolicyIDIndexerFunc).
+		WithIndex(
+			&vmopv1.VirtualMachine{},
+			kubeutil.VMLabelKeyValueIndexKey,
+			kubeutil.VMLabelKeyValueIndexerFunc).
 		Build()
+}
+
+// assignUIDOnCreate wraps a Create interceptor so that every object created
+// through the fake client comes back with a UID, the way an object created
+// against a real API server does. The fake client assigns a resourceVersion but
+// no UID, which leaves code that derives a value from an object's UID — the
+// VM's directory on a datastore, a cloud-init instance ID, an owner reference —
+// looking at an empty string in tests but a real ID in production.
+//
+// A UID the caller set explicitly is left alone, since a spec that pins one is
+// usually asserting on it.
+func assignUIDOnCreate(next createFunc) createFunc {
+	return func(
+		ctx context.Context,
+		c client.WithWatch,
+		obj client.Object,
+		opts ...client.CreateOption) error {
+
+		ensureUID(obj)
+
+		if next != nil {
+			return next(ctx, c, obj, opts...)
+		}
+		return c.Create(ctx, obj, opts...)
+	}
+}
+
+type createFunc func(
+	ctx context.Context,
+	c client.WithWatch,
+	obj client.Object,
+	opts ...client.CreateOption) error
+
+// ensureUID assigns obj a unique UID if it does not already have one.
+func ensureUID(obj client.Object) {
+	if obj != nil && obj.GetUID() == "" {
+		obj.SetUID(types.UID(uuid.NewString()))
+	}
 }
 
 // KnownObjectTypes has the known VM operator types that will be
@@ -64,6 +134,7 @@ func KnownObjectTypes() []client.Object {
 	return []client.Object{
 		&vmopv1.VirtualMachine{},
 		&vmopv1.VirtualMachineGroup{},
+		&vmopv1.VirtualMachineReplicaSet{},
 		&vmopv1.VirtualMachineService{},
 		&vmopv1.VirtualMachineClass{},
 		&vmopv1.VirtualMachineClassInstance{},
@@ -86,16 +157,21 @@ func KnownObjectTypes() []client.Object {
 		&vpcv1alpha1.SubnetSet{},
 		&vpcv1alpha1.SubnetPort{},
 		&byokv1.EncryptionClass{},
+		&lifecyclev1.LifecycleState{},
 		&capv1.Capabilities{},
 		&appv1a1.SupervisorProperties{},
 		&vspherepolv1.ComputePolicy{},
 		&vspherepolv1.PolicyEvaluation{},
 		&vspherepolv1.TagPolicy{},
+		&vspherepolv1.AutomaticVMEvictionPolicy{},
+		&vspherepolv1.BestEffortRestartPolicy{},
+		&vspherepolv1.ControlledRebalancingPolicy{},
+		&vspherepolv1.Tag{},
 		&infrav1.StoragePolicy{},
 		&vimv1.ConfigTarget{},
 		&vimv1.VirtualMachineConfigOptions{},
-		&vimv1.VirtualMachineConfigPolicy{},
 		&vimv1.VirtualMachineGuestOptions{},
+		&mobilityv1a4.VirtualMachineInfraMigration{},
 	}
 }
 
@@ -111,6 +187,7 @@ func NewScheme() *runtime.Scheme {
 	_ = vmopapi.AddToScheme(scheme)
 	_ = capv1.AddToScheme(scheme)
 	_ = byokv1.AddToScheme(scheme)
+	_ = lifecyclev1.AddToScheme(scheme)
 	_ = appv1a1.AddToScheme(scheme)
 	_ = ncpv1alpha1.AddToScheme(scheme)
 	_ = cnsv1alpha1.AddToScheme(scheme)
@@ -123,5 +200,6 @@ func NewScheme() *runtime.Scheme {
 	_ = vspherepolv1.AddToScheme(scheme)
 	_ = infrav1.AddToScheme(scheme)
 	_ = vimv1.AddToScheme(scheme)
+	_ = mobilityv1a4.AddToScheme(scheme)
 	return scheme
 }

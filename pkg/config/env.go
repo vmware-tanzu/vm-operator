@@ -23,6 +23,7 @@ func FromEnv() Config {
 	setDuration(env.CreateVMRequeueDelay, &config.CreateVMRequeueDelay)
 	setDuration(env.PoweredOnVMHasIPRequeueDelay, &config.PoweredOnVMHasIPRequeueDelay)
 	setDuration(env.SyncImageRequeueDelay, &config.SyncImageRequeueDelay)
+	setDuration(env.AffinityStatusPendingRequeueDelay, &config.AffinityStatusPendingRequeueDelay)
 	setNetworkProviderType(env.NetworkProviderType, &config.NetworkProviderType)
 	setString(env.LoadBalancerProvider, &config.LoadBalancerProvider)
 	setBool(env.VSphereNetworking, &config.VSphereNetworking)
@@ -60,9 +61,7 @@ func FromEnv() Config {
 	setString(env.WebhookSecretNamespace, &config.WebhookSecretNamespace)
 
 	setBool(env.FSSInstanceStorage, &config.Features.InstanceStorage)
-	setBool(env.FSSK8sWorkloadMgmtAPI, &config.Features.K8sWorkloadMgmtAPI)
 	setBool(env.FSSPodVMOnStretchedSupervisor, &config.Features.PodVMOnStretchedSupervisor)
-	setBool(env.FSSVMResize, &config.Features.VMResize)
 	setBool(env.FSSVMResizeCPUMemory, &config.Features.VMResizeCPUMemory)
 	setBool(env.FSSVMImportNewNet, &config.Features.VMImportNewNet)
 	setBool(env.FSSVMIncrementalRestore, &config.Features.VMIncrementalRestore)

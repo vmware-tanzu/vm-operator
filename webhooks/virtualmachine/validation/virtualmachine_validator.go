@@ -5,8 +5,10 @@
 package validation
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"reflect"
@@ -27,6 +29,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/sets"
+	utilvalidation "k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlmgr "sigs.k8s.io/controller-runtime/pkg/manager"
@@ -40,6 +43,7 @@ import (
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	"github.com/vmware-tanzu/vm-operator/api/v1alpha6/sysprep"
 	ncpv1alpha1 "github.com/vmware-tanzu/vm-operator/external/ncp/api/v1alpha1"
+	vspherepolv1 "github.com/vmware-tanzu/vm-operator/external/vsphere-policy/api/v1alpha1"
 	"github.com/vmware-tanzu/vm-operator/pkg/builder"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
@@ -67,43 +71,46 @@ const (
 	cvmiKind    = "ClusterVirtualMachineImage"
 	vmclassKind = "VirtualMachineClass"
 
-	readinessProbeOnlyOneAction                = "only one action can be specified"
-	tcpReadinessProbeNotAllowedVPC             = "VPC networking doesn't allow TCP readiness probe to be specified"
-	updatesNotAllowedWhenPowerOn               = "updates to this field is not allowed when VM power is on"
-	addingNewCdromNotAllowedWhenPowerOn        = "adding new CD-ROMs is not allowed when VM is powered on"
-	removingCdromNotAllowedWhenPowerOn         = "removing CD-ROMs is not allowed when VM is powered on"
-	removingBackfilledVolumeNotAllowed         = "removing volume backfilled from classic disk is not allowed"
-	storagePolicyNotAssociatedOnNSFmt          = "Storage policy is not associated with the namespace %s by object %s"
-	vSphereVolumeSizeNotMBMultiple             = "value must be a multiple of MB"
-	addingModifyingInstanceVolumesNotAllowed   = "adding or modifying instance storage volume claim(s) is not allowed"
-	featureNotEnabled                          = "the %s feature is not enabled"
-	invalidPowerStateOnCreateFmt               = "cannot set a new VM's power state to %s"
-	invalidPowerStateOnUpdateFmt               = "cannot %s a VM that is %s"
-	invalidPowerStateOnUpdateEmptyString       = "cannot set power state to empty string"
-	invalidNextRestartTimeOnCreate             = "cannot restart VM on create"
-	invalidRFC3339NanoTimeFormat               = "must be formatted as RFC3339Nano"
-	invalidNextRestartTimeOnUpdateNow          = "mutation webhooks are required to restart VM"
-	modifyAnnotationNotAllowedForNonAdmin      = "modifying this annotation is not allowed for non-admin users"
-	modifyLabelNotAllowedForNonAdmin           = "modifying this label is not allowed for non-admin users"
-	invalidMinHardwareVersionNotSupported      = "should be less than or equal to %d"
-	invalidMinHardwareVersionDowngrade         = "cannot downgrade hardware version"
-	invalidMinHardwareVersionPowerState        = "cannot upgrade hardware version unless powered off"
-	invalidImageKind                           = "supported: " + vmiKind + "; " + cvmiKind
-	invalidZone                                = "cannot use zone that is being deleted"
-	restrictedToPrivUsers                      = "restricted to privileged users"
-	controllerBusNumberRangeFmt                = "%s controllerBusNumber must be in the range of 0 to %d"
-	unitNumberRangeFmt                         = "%s unitNumber must be in the range of 0 to %d"
-	addRestrictedAnnotation                    = "adding this annotation is restricted to privileged users"
-	delRestrictedAnnotation                    = "removing this annotation is restricted to privileged users"
-	modRestrictedAnnotation                    = "modifying this annotation is restricted to privileged users"
-	notUpgraded                                = "modifying this VM is not allowed until it is upgraded"
-	invalidClassInstanceReference              = "must specify a valid reference to a VirtualMachineClassInstance object"
-	invalidClassInstanceReferenceNotActive     = "must specify a reference to a VirtualMachineClassInstance object that is active"
-	invalidClassInstanceReferenceOwnerMismatch = "VirtualMachineClassInstance must be an instance of the VM Class specified by spec.class"
-	labelSelectorCanNotContainVMOperatorLabels = "label selector can not contain VM Operator managed labels (vmoperator.vmware.com)"
-	guestCustomizationVCDParityNotEnabled      = "VC guest customization VCD parity capability is not enabled"
-	bootstrapProviderTypeCannotBeChanged       = "bootstrap provider type cannot be changed"
-	forbiddenRemovableVolume                   = "cannot remove volume with removable=false"
+	readinessProbeOnlyOneAction                                 = "only one action can be specified"
+	tcpReadinessProbeNotAllowedVPC                              = "VPC networking doesn't allow TCP readiness probe to be specified"
+	updatesNotAllowedWhenPowerOn                                = "updates to this field are not allowed when VM power is on"
+	addingNewCdromNotAllowedWhenPowerOn                         = "adding new CD-ROMs is not allowed when VM is powered on"
+	removingCdromNotAllowedWhenPowerOn                          = "removing CD-ROMs is not allowed when VM is powered on"
+	removingBackfilledVolumeNotAllowed                          = "removing volume backfilled from classic disk is not allowed"
+	removingVolumeAttributesClassNotAllowed                     = "removing the volume attributes class is not allowed once it is set"
+	storagePolicyNotAssociatedOnNSFmt                           = "Storage policy is not associated with the namespace %s by object %s"
+	vSphereVolumeSizeNotMBMultiple                              = "value must be a multiple of MB"
+	addingModifyingInstanceVolumesNotAllowed                    = "adding or modifying instance storage volume claim(s) is not allowed"
+	featureNotEnabled                                           = "the %s feature is not enabled"
+	invalidPowerStateOnCreateFmt                                = "cannot set a new VM's power state to %s"
+	invalidPowerStateOnUpdateFmt                                = "cannot %s a VM that is %s"
+	invalidPowerStateOnUpdateEmptyString                        = "cannot set power state to empty string"
+	invalidNextRestartTimeOnCreate                              = "cannot restart VM on create"
+	invalidRFC3339NanoTimeFormat                                = "must be formatted as RFC3339Nano"
+	invalidNextRestartTimeOnUpdateNow                           = "mutation webhooks are required to restart VM"
+	modifyAnnotationNotAllowedForNonAdmin                       = "modifying this annotation is not allowed for non-admin users"
+	modifyLabelNotAllowedForNonAdmin                            = "modifying this label is not allowed for non-admin users"
+	invalidMinHardwareVersionNotSupported                       = "should be less than or equal to %d"
+	invalidMinHardwareVersionDowngrade                          = "cannot downgrade hardware version"
+	invalidMinHardwareVersionPowerState                         = "cannot upgrade hardware version unless powered off"
+	invalidImageKind                                            = "supported: " + vmiKind + "; " + cvmiKind
+	invalidZone                                                 = "cannot use zone that is being deleted"
+	restrictedToPrivUsers                                       = "restricted to privileged users"
+	controllerBusNumberRangeFmt                                 = "%s controllerBusNumber must be in the range of 0 to %d"
+	unitNumberRangeFmt                                          = "%s unitNumber must be in the range of 0 to %d"
+	addRestrictedAnnotation                                     = "adding this annotation is restricted to privileged users"
+	delRestrictedAnnotation                                     = "removing this annotation is restricted to privileged users"
+	modRestrictedAnnotation                                     = "modifying this annotation is restricted to privileged users"
+	notUpgraded                                                 = "modifying this VM is not allowed until it is upgraded"
+	invalidClassInstanceReference                               = "must specify a valid reference to a VirtualMachineClassInstance object"
+	invalidClassInstanceReferenceNotActive                      = "must specify a reference to a VirtualMachineClassInstance object that is active"
+	invalidClassInstanceReferenceOwnerMismatch                  = "VirtualMachineClassInstance must be an instance of the VM Class specified by spec.class"
+	labelSelectorCanNotContainVMOperatorLabels                  = "label selector can not contain VM Operator managed labels (vmoperator.vmware.com)"
+	guestCustomizationVCDParityNotEnabled                       = "VC guest customization VCD parity capability is not enabled"
+	bootstrapProviderTypeCannotBeChanged                        = "bootstrap provider type cannot be changed"
+	forbiddenRemovableVolume                                    = "cannot remove volume with removable=false"
+	requiredDuringSchedulingRequiredDuringExecutionNotSupported = "requiredDuringSchedulingRequiredDuringExecution is not supported"
+	requiredDuringExecutionPolicyRequired                       = "requiredDuringSchedulingRequiredDuringExecution requires a RequiredDuringExecutionVMPlacementPolicy in the namespace"
 
 	// ExtraConfig validation error messages.
 	extraConfigUseFirstClassFieldFmt       = "%s: use the corresponding first-class field in %s instead"
@@ -113,7 +120,7 @@ const (
 )
 
 var (
-	capvDefaultServiceAccount = regexp.MustCompile("^system:serviceaccount:svc-tkg-domain-[^:]+:default$")
+	capvDefaultServiceAccount = regexp.MustCompile(`^system:serviceaccount:svc-tkg-[^:]+:(?:default|capv-manager)$`)
 
 	// systemReservedNetworkDeviceProperties is the set of ethernet device suffixes reserved by the system.
 	systemReservedNetworkDeviceProperties = map[string]bool{
@@ -153,13 +160,13 @@ var (
 		"vnet":                        true,
 		"wakeonpcktrcv":               true,
 	}
-
 )
 
 // +kubebuilder:webhook:verbs=create;update,path=/default-validate-vmoperator-vmware-com-v1alpha6-virtualmachine,mutating=false,failurePolicy=fail,groups=vmoperator.vmware.com,resources=virtualmachines,versions=v1alpha6,name=default.validating.virtualmachine.v1alpha6.vmoperator.vmware.com,sideEffects=None,admissionReviewVersions=v1;v1beta1
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachines,verbs=get;list
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachines/status,verbs=get
 // +kubebuilder:rbac:groups=netoperator.vmware.com,resources=networksettings,verbs=get;list;watch
+// +kubebuilder:rbac:groups=vsphere.policy.vmware.com,resources=requiredduringexecutionvmplacementpolicies,verbs=get;list;watch
 
 // AddToManager adds the webhook to the provided manager.
 func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr ctrlmgr.Manager) error {
@@ -249,7 +256,7 @@ func (v validator) ValidateCreate(ctx *pkgctx.WebhookRequestContext) admission.R
 	fieldErrs = append(fieldErrs, v.validateBootOptions(ctx, vm, nil)...)
 	fieldErrs = append(fieldErrs, v.validateSnapshot(ctx, vm, nil)...)
 	fieldErrs = append(fieldErrs, v.validateGroupName(ctx, vm)...)
-	fieldErrs = append(fieldErrs, v.validateVMAffinity(ctx, vm)...)
+	fieldErrs = append(fieldErrs, v.validateVMAffinity(ctx, vm, nil)...)
 	fieldErrs = append(fieldErrs, v.validateBiosUUID(ctx, vm)...)
 
 	validationErrs := make([]string, 0, len(fieldErrs))
@@ -300,6 +307,11 @@ func (v validator) validateImageOnUpdate(ctx *pkgctx.WebhookRequestContext, vm, 
 //   - ResourcePolicyName
 //   - Minimum VM Hardware Version
 //
+// VolumeAttributesClassName cannot be removed once it has been set. Setting it
+// or changing it to another value requires the StoragePolicyMutability
+// capability to be enabled and the new class to be valid for the VM's
+// namespace. Leaving it unchanged is always allowed.
+//
 // Following fields can only be changed when the VM is powered off.
 //   - GuestID
 //   - CD-ROM (updating connection state is allowed regardless of power state)
@@ -335,6 +347,7 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 	// Validations for allowed updates. Return validation responses here for conditional updates regardless
 	// of whether the update is allowed or not.
 	fieldErrs = append(fieldErrs, v.validateCrypto(ctx, vm)...)
+	fieldErrs = append(fieldErrs, v.validateStorageFieldsOnUpdate(ctx, vm, oldVM)...)
 	fieldErrs = append(fieldErrs, v.validateAvailabilityZone(ctx, vm, oldVM)...)
 	fieldErrs = append(fieldErrs, v.validateBootstrapProviderImmutable(ctx, vm, oldVM)...)
 	fieldErrs = append(fieldErrs, v.validateBootstrap(ctx, vm)...)
@@ -726,7 +739,7 @@ func (v validator) validateClassOnUpdate(ctx *pkgctx.WebhookRequestContext, vm, 
 		return allErrs
 	}
 
-	if f := pkgcfg.FromContext(ctx).Features; !f.VMResize && !f.VMResizeCPUMemory {
+	if !pkgcfg.FromContext(ctx).Features.VMResizeCPUMemory {
 		return append(allErrs,
 			validation.ValidateImmutableField(vm.Spec.ClassName, oldVM.Spec.ClassName, field.NewPath("spec", "className"))...)
 	}
@@ -753,21 +766,49 @@ func (v validator) validateClassOnUpdate(ctx *pkgctx.WebhookRequestContext, vm, 
 	return allErrs
 }
 
+// validateStorageFieldsOnUpdate validates the storage fields when the
+// VolumeAttributesClass changes. Unlike spec.storageClass, which is immutable,
+// the VolumeAttributesClass can be set or changed after create, but it cannot
+// be removed once it is set. The VolumeAttributesClass policy ID takes
+// precedence over the StorageClass policy ID, so removing the field would
+// silently change the VM's effective storage policy.
+func (v validator) validateStorageFieldsOnUpdate(
+	ctx *pkgctx.WebhookRequestContext,
+	vm, oldVM *vmopv1.VirtualMachine) field.ErrorList {
+
+	if vm.Spec.VolumeAttributesClassName == oldVM.Spec.VolumeAttributesClassName {
+		return nil
+	}
+
+	if vm.Spec.VolumeAttributesClassName == "" {
+		return field.ErrorList{
+			field.Forbidden(
+				field.NewPath("spec", "volumeAttributesClassName"),
+				removingVolumeAttributesClassNotAllowed),
+		}
+	}
+
+	return v.validateStorageFields(ctx, vm)
+}
+
 func (v validator) validateStorageFields(
 	ctx *pkgctx.WebhookRequestContext,
 	vm *vmopv1.VirtualMachine) field.ErrorList {
 
 	var allErrs field.ErrorList
 
-	if vm.Spec.StorageClass == "" {
-		return allErrs
+	objPath := field.NewPath("spec", "storageClass")
+	objName := vm.Spec.StorageClass
+
+	if objName == "" {
+		// The storage class is required on create. Return here since the
+		// checks below all resolve objects by the storage class name.
+		return append(allErrs,
+			field.Required(objPath, ""))
 	}
 
 	// Storage policyID mutability via storage VolumeAttributeClass objects
 	// VolumeAttributeClass's policyID trumps StorageClass's policyID.
-
-	objPath := field.NewPath("spec", "storageClass")
-	objName := vm.Spec.StorageClass
 
 	if vm.Spec.VolumeAttributesClassName != "" {
 		objPath = field.NewPath("spec", "volumeAttributesClassName")
@@ -821,21 +862,38 @@ func (v validator) validateCrypto(
 		encClassNamePath = cryptoPath.Child("encryptionClassName")
 	)
 
-	if ok, _, err := kubeutil.IsEncryptedStorageClass(
+	// The VM's storage policy comes from spec.volumeAttributesClassName when the
+	// VM is under a VolumeAttributesClass, otherwise from spec.storageClass.
+	if ok, _, err := kubeutil.IsEncryptedStoragePolicyForVM(
 		ctx,
 		v.client,
-		vm.Spec.StorageClass); err != nil {
+		vm); err != nil {
 
-		allErrs = append(allErrs, field.InternalError(encClassNamePath, err))
+		if kubeutil.IsVMUnderVAC(ctx, vm) && apierrors.IsNotFound(err) {
+			// The VolumeAttributesClass, or the storage policy it refers to, does
+			// not exist. That is a problem with the VM's
+			// spec.volumeAttributesClassName, not an internal error of the
+			// EncryptionClass.
+			allErrs = append(allErrs, field.NotFound(
+				field.NewPath("spec", "volumeAttributesClassName"),
+				vm.Spec.VolumeAttributesClassName))
+		} else {
+			allErrs = append(allErrs, field.InternalError(encClassNamePath, err))
+		}
 
 	} else if !ok {
 		// Return an error on the "vm.Spec.Crypto.EncryptionClassName" path
-		// instead of "vm.Spec.StorageClass" because the storage class is
+		// instead of "vm.Spec.StorageClass" or
+		// "vm.Spec.VolumeAttributesClassName" because the storage policy is
 		// invalid due to the user's choice of encryption class name.
+		msg := "requires spec.storageClass specify an encryption storage class"
+		if kubeutil.IsVMUnderVAC(ctx, vm) {
+			msg = "requires spec.volumeAttributesClassName specify an encryption storage policy"
+		}
 		allErrs = append(allErrs, field.Invalid(
 			encClassNamePath,
 			vm.Spec.Crypto.EncryptionClassName,
-			"requires spec.storageClass specify an encryption storage class"))
+			msg))
 	}
 
 	return allErrs
@@ -870,13 +928,35 @@ func (v validator) validateNetwork(
 			return nil, err
 		}
 
-		p := networkPath.Child("interfaces")
+		oldExternalRefs := map[string]*vmopv1common.LocalObjectRef{}
+		if oldVM != nil && oldVM.Spec.Network != nil {
+			for _, i := range oldVM.Spec.Network.Interfaces {
+				oldExternalRefs[i.Name] = i.ExternalRef
+			}
+		}
+		// Compare references by API group, kind, and name since the API
+		// version does not change which CR is referenced.
+		externalRefs := sets.New[string]()
 
+		p := networkPath.Child("interfaces")
 		for i, interfaceSpec := range networkSpec.Interfaces {
 			p := p.Index(i)
+
 			allErrs = append(allErrs, v.validateNetworkInterfaceSpec(ctx, p, interfaceSpec, vm.Name, providerTypes)...)
+			allErrs = append(allErrs, v.validateNetworkInterfaceExternalRef(ctx, p, interfaceSpec, oldExternalRefs[interfaceSpec.Name], providerTypes)...)
 			allErrs = append(allErrs, v.validateNetworkInterfaceSpecWithBootstrap(ctx, p, interfaceSpec, vm)...)
+
+			if ref := interfaceSpec.ExternalRef; ref != nil {
+				if key := kubeutil.NetworkInterfaceReferenceKey(ref.APIVersion, ref.Kind, ref.Name); key != "" {
+					if externalRefs.Has(key) {
+						allErrs = append(allErrs, field.Duplicate(p.Child("externalRef"), ref.Name))
+					}
+					externalRefs.Insert(key)
+				}
+			}
 		}
+
+		allErrs = append(allErrs, v.validateNICUnitNumbers(ctx, vm, oldVM, p)...)
 	}
 
 	if len(networkSpec.VLANs) > 0 {
@@ -1036,56 +1116,142 @@ var macAddressSupportNetworkGroups = []string{
 }
 
 type networkProviderValidation struct {
-	group      string
-	apiVersion string
-	kinds      []string
+	group          string
+	apiVersion     string
+	kinds          []string
+	interfaceKinds []string
 }
 
 var networkProviderValidations = map[pkgcfg.NetworkProviderType]networkProviderValidation{
 	pkgcfg.NetworkProviderTypeVDS: {
-		group:      netopv1alpha1.SchemeGroupVersion.Group,
-		apiVersion: netopv1alpha1.SchemeGroupVersion.String(),
-		kinds:      []string{"Network"},
+		group:          netopv1alpha1.SchemeGroupVersion.Group,
+		apiVersion:     netopv1alpha1.SchemeGroupVersion.String(),
+		kinds:          []string{"Network"},
+		interfaceKinds: []string{"NetworkInterface"},
 	},
 	pkgcfg.NetworkProviderTypeNSXT: {
-		group:      ncpv1alpha1.SchemeGroupVersion.Group,
-		apiVersion: ncpv1alpha1.SchemeGroupVersion.String(),
-		kinds:      []string{"VirtualNetwork"},
+		group:          ncpv1alpha1.SchemeGroupVersion.Group,
+		apiVersion:     ncpv1alpha1.SchemeGroupVersion.String(),
+		kinds:          []string{"VirtualNetwork"},
+		interfaceKinds: []string{"VirtualNetworkInterface"},
 	},
 	pkgcfg.NetworkProviderTypeVPC: {
-		group:      vpcv1alpha1.GroupVersion.Group,
-		apiVersion: vpcv1alpha1.SchemeGroupVersion.String(),
-		kinds:      []string{"Subnet", "SubnetSet"},
+		group:          vpcv1alpha1.GroupVersion.Group,
+		apiVersion:     vpcv1alpha1.SchemeGroupVersion.String(),
+		kinds:          []string{"Subnet", "SubnetSet"},
+		interfaceKinds: []string{"SubnetPort"},
 	},
 }
 
-func (v validator) validateNetworkInterfaceNetworkRef(
-	_ *pkgctx.WebhookRequestContext,
-	providerTypes []pkgcfg.NetworkProviderType,
+// validateNetworkInterfaceExternalRef validates an interface that uses an
+// external network interface CR. The CR is not required to exist yet.
+func (v validator) validateNetworkInterfaceExternalRef(
+	ctx *pkgctx.WebhookRequestContext,
 	interfacePath *field.Path,
-	networkGV schema.GroupVersion,
-	networkKind string) field.ErrorList {
+	interfaceSpec vmopv1.VirtualMachineNetworkInterfaceSpec,
+	oldRef *vmopv1common.LocalObjectRef,
+	providerTypes []pkgcfg.NetworkProviderType) field.ErrorList {
 
 	var allErrs field.ErrorList
+
+	ref := interfaceSpec.ExternalRef
+	if ref == nil {
+		return allErrs
+	}
+
+	p := interfacePath.Child("externalRef")
+
+	unchanged := oldRef != nil && *ref == *oldRef
+
+	// With the capability disabled, an unchanged stored reference is allowed
+	// so unrelated updates to the VM still succeed.
+	if !pkgcfg.FromContext(ctx).Features.BringYourOwnNetworkInterface && !unchanged {
+		allErrs = append(allErrs, field.Forbidden(p, "external network interfaces are not enabled"))
+	}
+
+	// Only privileged accounts may set or change an externalRef, since sharing
+	// a network interface between VMs is not supported. Unchanged references
+	// are allowed so non-privileged users can still update the VM.
+	if !ctx.IsPrivilegedAccount && !unchanged {
+		allErrs = append(allErrs, field.Forbidden(p, "only privileged users may set an external network interface"))
+	}
+
+	if interfaceSpec.Network != nil {
+		allErrs = append(allErrs, field.Forbidden(p, "network and externalRef are mutually exclusive"))
+	}
+
+	if interfaceSpec.MACAddr != "" {
+		allErrs = append(allErrs, field.Forbidden(p, "macAddr and externalRef are mutually exclusive"))
+	}
+
+	if interfaceSpec.PortSettingName != "" {
+		allErrs = append(allErrs, field.Forbidden(p, "portSettingName and externalRef are mutually exclusive"))
+	}
+
+	allErrs = append(allErrs, v.validateExternalRefKind(p, ref, providerTypes)...)
+
+	return allErrs
+}
+
+// validateExternalRefKind checks that the ExternalRef matches the API group of
+// a network provider supported in the namespace and, if so, one of that
+// provider's interface kinds. Unlike a network reference, an ExternalRef is
+// rejected when no supported provider has an external interface kind (e.g.,
+// the Named network provider).
+func (v validator) validateExternalRefKind(
+	p *field.Path,
+	ref *vmopv1common.LocalObjectRef,
+	providerTypes []pkgcfg.NetworkProviderType) field.ErrorList {
+
+	gv, err := schema.ParseGroupVersion(ref.APIVersion)
+	if err != nil {
+		return field.ErrorList{field.Invalid(p.Child("apiVersion"), ref.APIVersion, err.Error())}
+	}
+
+	return validateNetworkProviderGroupKind(
+		providerTypes,
+		p,
+		gv,
+		ref.Kind,
+		func(npv networkProviderValidation) []string { return npv.interfaceKinds },
+		true)
+}
+
+// validateNetworkProviderGroupKind checks that gv matches the API group of one
+// of the network providers in providerTypes and, if so, that kind is one of
+// the kinds returned by kindsFn for that provider. When none of providerTypes
+// has a validation, the reference is rejected if rejectNoProvider is true, and
+// otherwise allowed.
+func validateNetworkProviderGroupKind(
+	providerTypes []pkgcfg.NetworkProviderType,
+	refPath *field.Path,
+	gv schema.GroupVersion,
+	kind string,
+	kindsFn func(networkProviderValidation) []string,
+	rejectNoProvider bool) field.ErrorList {
 
 	// Collect validations for all supported provider types in this namespace.
 	var validations []networkProviderValidation
 	for _, pt := range providerTypes {
-		if v, ok := networkProviderValidations[pt]; ok {
-			validations = append(validations, v)
+		if npv, ok := networkProviderValidations[pt]; ok {
+			validations = append(validations, npv)
 		}
 	}
 
 	if len(validations) == 0 {
 		// No validation for any provider type (e.g., Named network provider).
-		return allErrs
+		if rejectNoProvider {
+			return field.ErrorList{field.Forbidden(refPath,
+				"no network provider in the namespace supports this reference")}
+		}
+		return nil
 	}
 
 	// Each entry in networkProviderValidations has a unique API group, so
 	// there is at most one match.
 	var matched *networkProviderValidation
 	for i := range validations {
-		if networkGV.Group == validations[i].group {
+		if gv.Group == validations[i].group {
 			matched = &validations[i]
 			break
 		}
@@ -1098,21 +1264,31 @@ func (v validator) validateNetworkInterfaceNetworkRef(
 		}
 		// Show the full user-provided APIVersion in the error so the message is
 		// as specific as possible, even though only the group determines matching.
-		return append(allErrs, field.NotSupported(
-			interfacePath.Child("network", "apiVersion"),
-			networkGV.String(),
-			supportedAPIVersions))
+		return field.ErrorList{field.NotSupported(refPath.Child("apiVersion"), gv.String(), supportedAPIVersions)}
 	}
 
 	// Group matched: check the kind against this provider's supported kinds.
-	if !slices.Contains(matched.kinds, networkKind) {
-		allErrs = append(allErrs, field.NotSupported(
-			interfacePath.Child("network", "kind"),
-			networkKind,
-			matched.kinds))
+	if kinds := kindsFn(*matched); !slices.Contains(kinds, kind) {
+		return field.ErrorList{field.NotSupported(refPath.Child("kind"), kind, kinds)}
 	}
 
-	return allErrs
+	return nil
+}
+
+func (v validator) validateNetworkInterfaceNetworkRef(
+	_ *pkgctx.WebhookRequestContext,
+	providerTypes []pkgcfg.NetworkProviderType,
+	interfacePath *field.Path,
+	networkGV schema.GroupVersion,
+	networkKind string) field.ErrorList {
+
+	return validateNetworkProviderGroupKind(
+		providerTypes,
+		interfacePath.Child("network"),
+		networkGV,
+		networkKind,
+		func(npv networkProviderValidation) []string { return npv.kinds },
+		false)
 }
 
 //nolint:gocyclo
@@ -1163,11 +1339,29 @@ func (v validator) validateNetworkInterfaceSpec(
 		allErrs = append(allErrs, field.Invalid(interfacePath.Child("name"), networkIfCRName, "is the resulting network interface name: "+msg))
 	}
 
-	if interfaceSpec.MACAddr != "" {
+	// The macAddr field is not allowed with an ExternalRef.
+	if interfaceSpec.MACAddr != "" && interfaceSpec.ExternalRef == nil {
 		if !slices.Contains(macAddressSupportNetworkGroups, networkGV.Group) {
 			allErrs = append(allErrs, field.Invalid(interfacePath.Child("macAddr"), interfaceSpec.MACAddr,
 				fmt.Sprintf("macAddr is available only with the following network providers: %s",
 					strings.Join(macAddressSupportNetworkGroups, ","))))
+		}
+	}
+
+	// The portSettingName field is not allowed with an ExternalRef.
+	if interfaceSpec.PortSettingName != "" && interfaceSpec.ExternalRef == nil {
+		p := interfacePath.Child("portSettingName")
+
+		// Ports setting is only supported on VPC Subnets.
+		switch {
+		case networkGV.Group != vpcv1alpha1.GroupVersion.Group:
+			allErrs = append(allErrs, field.Invalid(p, interfaceSpec.PortSettingName,
+				fmt.Sprintf("portSettingName is available only with the following network providers: %s",
+					vpcv1alpha1.GroupVersion.Group)))
+		case networkKind != "Subnet":
+			allErrs = append(allErrs, field.Invalid(p, interfaceSpec.PortSettingName,
+				fmt.Sprintf("portSettingName is available only with the following network kinds: %s",
+					"Subnet")))
 		}
 	}
 
@@ -1219,7 +1413,7 @@ func (v validator) validateNetworkInterfaceSpec(
 				"dhcp4 cannot be used with IPv4 addresses in addresses field"))
 		}
 
-		if gw := interfaceSpec.Gateway4; gw != "" {
+		if gw := interfaceSpec.Gateway4; gw != "" && gw != "None" {
 			p := interfacePath.Child("gateway4")
 			allErrs = append(allErrs, field.Invalid(p, gw, "gateway4 is mutually exclusive with dhcp4"))
 		}
@@ -1232,7 +1426,7 @@ func (v validator) validateNetworkInterfaceSpec(
 				"dhcp6 cannot be used with IPv6 addresses in addresses field"))
 		}
 
-		if gw := interfaceSpec.Gateway6; gw != "" {
+		if gw := interfaceSpec.Gateway6; gw != "" && gw != "None" {
 			p := interfacePath.Child("gateway6")
 			allErrs = append(allErrs, field.Invalid(p, gw, "gateway6 is mutually exclusive with dhcp6"))
 		}
@@ -1273,7 +1467,7 @@ func (v validator) validateNetworkInterfaceSpec(
 		}
 	}
 
-	if pkgcfg.FromContext(ctx).Features.TelcoVMServiceAPI && len(interfaceSpec.AdvancedProperties) > 0 {
+	if pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM && len(interfaceSpec.AdvancedProperties) > 0 {
 		allErrs = append(allErrs, v.validateNetworkInterfaceAdvancedProperties(
 			interfacePath.Child("advancedProperties"), interfaceSpec.AdvancedProperties)...)
 	}
@@ -1517,7 +1711,64 @@ func (v validator) validateNetworkInterfaceSpecWithBootstrap(
 		}
 	}
 
+	dhcp4 := ptr.DerefWithDefault(interfaceSpec.DHCP4, false)
+	dhcp6 := ptr.DerefWithDefault(interfaceSpec.DHCP6, false)
+	ignoreRoutes4 := interfaceSpec.Gateway4 == "None"
+	ignoreRoutes6 := interfaceSpec.Gateway6 == "None"
+
+	if cloudInit != nil {
+		if dhcp4 && dhcp6 && ignoreRoutes4 != ignoreRoutes6 {
+			// Point at the gateway that is set to None, since that is the
+			// one that differs from the default.
+			fieldName, value := "gateway4", interfaceSpec.Gateway4
+			if ignoreRoutes6 {
+				fieldName, value = "gateway6", interfaceSpec.Gateway6
+			}
+			allErrs = append(allErrs, field.Invalid(
+				interfacePath.Child(fieldName),
+				value,
+				"dual-stack DHCP requires identical DHCP overrides; "+
+					"set both gateway4 and gateway6 to None to ignore DHCP "+
+					"routes, or omit both"))
+		}
+	} else {
+		if dhcp4 && ignoreRoutes4 {
+			allErrs = append(allErrs, field.Invalid(interfacePath.Child("gateway4"),
+				interfaceSpec.Gateway4, "gateway4 is mutually exclusive with dhcp4"))
+		}
+		if dhcp6 && ignoreRoutes6 {
+			allErrs = append(allErrs, field.Invalid(interfacePath.Child("gateway6"),
+				interfaceSpec.Gateway6, "gateway6 is mutually exclusive with dhcp6"))
+		}
+	}
+
 	return allErrs
+}
+
+// sharedVolumeChecksEnabled returns true if the feature gates that enable the
+// shared volume and controller checks are on.
+func sharedVolumeChecksEnabled(ctx context.Context) bool {
+	features := pkgcfg.FromContext(ctx).Features
+	return features.VMSharedDisks || features.AllDisksArePVCs
+}
+
+// hardwareChange reports whether spec.hardware differs between the old and new
+// VM. The comparison runs at most once per admission request, and only if a
+// volume check needs it.
+type hardwareChange struct {
+	oldVM, vm *vmopv1.VirtualMachine
+	evaluated bool
+	changed   bool
+}
+
+// Changed returns true if this is a create request or spec.hardware changed.
+func (h *hardwareChange) Changed() bool {
+	if !h.evaluated {
+		h.changed = h.oldVM == nil ||
+			!equality.Semantic.DeepEqual(h.oldVM.Spec.Hardware, h.vm.Spec.Hardware)
+		h.evaluated = true
+	}
+	return h.changed
 }
 
 func (v validator) validateVolumes(
@@ -1545,17 +1796,21 @@ func (v validator) validateVolumes(
 		volumePVCNamesSet = sets.New[string]()
 		oldVolumesMap     = map[string]*vmopv1.VirtualMachineVolume{}
 		newVolumesMap     = map[string]*vmopv1.VirtualMachineVolume{}
+		hwChange          = hardwareChange{oldVM: oldVM, vm: vm}
 	)
 
-	for _, v := range vm.Spec.Volumes {
-		if v.Name != "" {
-			newVolumesMap[v.Name] = &v
+	for i := range vm.Spec.Volumes {
+		vol := &vm.Spec.Volumes[i]
+		if vol.Name != "" {
+			newVolumesMap[vol.Name] = vol
 		}
 	}
+
 	if oldVM != nil {
-		for _, v := range oldVM.Spec.Volumes {
-			if v.Name != "" {
-				oldVolumesMap[v.Name] = &v
+		for i := range oldVM.Spec.Volumes {
+			vol := &oldVM.Spec.Volumes[i]
+			if vol.Name != "" {
+				oldVolumesMap[vol.Name] = vol
 			}
 		}
 
@@ -1617,6 +1872,7 @@ func (v validator) validateVolumes(
 				vm,
 				oldVolumesMap[vol.Name],
 				vol,
+				&hwChange,
 				volPath)...)
 
 	}
@@ -1666,7 +1922,7 @@ func (v validator) validateControllerFields(
 }
 
 func (v validator) validateApplicationFields(
-	vm *vmopv1.VirtualMachine,
+	hardware *vmopv1.VirtualMachineHardwareSpec,
 	vol vmopv1.VirtualMachineVolume,
 	volPath field.Path,
 ) field.ErrorList {
@@ -1701,9 +1957,10 @@ func (v validator) validateApplicationFields(
 		// Validate that the controller sharing mode is Physical for MicrosoftWSFC volumes
 		// if a controller is specified.
 		if vol.ControllerBusNumber != nil && vol.ControllerType != "" {
-			controllerSpecs := vmopv1util.NewControllerSpecs(*vm)
-			if controller, ok := controllerSpecs.Get(vol.ControllerType, *vol.ControllerBusNumber); ok {
-				if vmopv1util.GetControllerSharingMode(controller) != vmopv1util.MicrosoftWSFCControllerSharingMode {
+			if sharingMode, ok := vmopv1util.GetControllerSharingModeForBus(
+				hardware, vol.ControllerType, *vol.ControllerBusNumber); ok {
+
+				if sharingMode != vmopv1util.MicrosoftWSFCControllerSharingMode {
 					allErrs = append(allErrs, field.Invalid(
 						volPath.Child("applicationType"),
 						vol.ApplicationType,
@@ -1722,6 +1979,7 @@ func (v validator) validateVolume(
 	oldVM, vm *vmopv1.VirtualMachine,
 	oldVol *vmopv1.VirtualMachineVolume,
 	vol vmopv1.VirtualMachineVolume,
+	hwChange *hardwareChange,
 	volPath *field.Path) field.ErrorList {
 
 	var (
@@ -1740,9 +1998,7 @@ func (v validator) validateVolume(
 		}
 	}
 
-	if !pkgcfg.FromContext(ctx).Features.VMSharedDisks &&
-		!pkgcfg.FromContext(ctx).Features.AllDisksArePVCs {
-
+	if !sharedVolumeChecksEnabled(ctx) {
 		return allErrs
 	}
 
@@ -1753,33 +2009,20 @@ func (v validator) validateVolume(
 	}
 
 	allErrs = append(allErrs,
-		v.validateApplicationFields(vm, vol, *volPath)...,
+		v.validateApplicationFields(vm.Spec.Hardware, vol, *volPath)...,
 	)
 
 	// Validate access mode, sharing mode, and controller combinations if VM is
 	// being created or volume is being updated.
 	// Skip the validation if the volume is not being updated to avoid rejecting
 	// an update caused by an external state change.
-	var (
-		volumeChanged   bool
-		hardwareChanged bool
-	)
+	volumeChanged := oldVol == nil || !equality.Semantic.DeepEqual(*oldVol, vol)
 
-	if oldVol == nil || !equality.Semantic.DeepEqual(*oldVol, vol) {
-		volumeChanged = true
-	}
-
-	if oldVol == nil || vm == nil ||
-		!equality.Semantic.DeepEqual(oldVM.Spec.Hardware, vm.Spec.Hardware) {
-
-		hardwareChanged = true
-	}
-
-	if volumeChanged || hardwareChanged {
+	if volumeChanged || hwChange.Changed() {
 		allErrs = append(allErrs,
 			v.validateSharedVolumesOrControllers(
 				ctx,
-				*vm,
+				vm,
 				vol,
 				volPath, pvcPath,
 			)...,
@@ -1789,7 +2032,7 @@ func (v validator) validateVolume(
 			"Skipping volume access mode and sharing mode validation",
 			"volume", vol.Name,
 			"volumeChanged", volumeChanged,
-			"hardwareChanged", hardwareChanged,
+			"hardwareChanged", false,
 		)
 	}
 
@@ -1845,7 +2088,7 @@ func (v validator) validateVolumeImmutableFields(
 // - That a disk cannot be encrypted if it is shared or if the controller is shared.
 func (v validator) validateSharedVolumesOrControllers(
 	ctx *pkgctx.WebhookRequestContext,
-	vm vmopv1.VirtualMachine,
+	vm *vmopv1.VirtualMachine,
 	vol vmopv1.VirtualMachineVolume,
 	volPath, pvcPath *field.Path) field.ErrorList {
 
@@ -1887,31 +2130,37 @@ func (v validator) validateSharedVolumesOrControllers(
 		}
 		pvcShared = slices.Contains(obj.Spec.AccessModes, corev1.ReadWriteMany)
 
-		pvcStorageClassName := obj.Spec.StorageClassName
-		if pvcStorageClassName != nil {
-			var err error
-			pvcEncrypted, _, err = kubeutil.IsEncryptedStorageClass(
-				ctx,
-				v.client,
-				*pvcStorageClassName)
-			if err != nil {
-				ctx.Logger.Error(err,
-					"failed to check PVC encryption. Assuming PVC is not encrypted.",
-					"volume", vol.Name,
-					"claimName", vol.PersistentVolumeClaim.ClaimName,
-					"namespace", ctx.Namespace,
-					"storageClassName", *pvcStorageClassName,
-				)
-			}
+		// The PVC's storage policy comes from its VolumeAttributesClass when it
+		// specifies one and the StoragePolicyMutability capability is enabled,
+		// otherwise from its StorageClass.
+		var err error
+		pvcEncrypted, _, err = kubeutil.IsEncryptedStoragePolicyForPVC(
+			ctx,
+			v.client,
+			obj)
+		if err != nil {
+			ctx.Logger.Error(err,
+				"failed to check PVC encryption. Assuming PVC is not encrypted.",
+				"volume", vol.Name,
+				"claimName", vol.PersistentVolumeClaim.ClaimName,
+				"namespace", ctx.Namespace,
+				"storageClassName", ptr.Deref(obj.Spec.StorageClassName),
+				"volumeAttributesClassName",
+				ptr.Deref(obj.Spec.VolumeAttributesClassName),
+			)
 		}
 	}
 
 	// Get the controller sharing mode for the specified controller
 	controllerSharingMode := v.getControllerSharingMode(
-		vm,
+		vm.Spec.Hardware,
 		vol,
 	)
+	// A controller without a bus number has not been assigned yet, so it
+	// cannot be shared. validateControllerFields reports the missing bus
+	// number.
 	controllerShared = vol.ControllerType == vmopv1.VirtualControllerTypeSCSI &&
+		vol.ControllerBusNumber != nil &&
 		(controllerSharingMode == vmopv1.VirtualControllerSharingModePhysical ||
 			controllerSharingMode == vmopv1.VirtualControllerSharingModeVirtual)
 
@@ -2006,7 +2255,18 @@ func (v validator) validateSharedVolumesOrControllers(
 
 	// Rule 2 -- If the PVC is shared then the volume or controller must be
 	//           shared.
-	if pvcShared && !volShared && !controllerShared {
+	//
+	// Skip this check until a controller has actually been assigned to the
+	// volume (vol.ControllerType != "" and vol.ControllerBusNumber != nil).
+	// Controller placement is computed by the mutation webhook only after
+	// schema-upgrade backfill has populated spec.hardware.*Controllers from
+	// the VM's real, already-created state, so an unset ControllerType or
+	// ControllerBusNumber means placement is still pending, not invalid.
+	// Once a controller has been assigned, this rule still applies -- e.g.
+	// the user explicitly referenced an existing, non-shared controller.
+	if pvcShared && !volShared && vol.ControllerType != "" &&
+		vol.ControllerBusNumber != nil && !controllerShared {
+
 		allErrs = append(allErrs,
 			field.Invalid(
 				volPath.Child("sharingMode"),
@@ -2025,7 +2285,7 @@ func (v validator) validateSharedVolumesOrControllers(
 // sharing mode, otherwise returns the default sharing mode for the volume
 // based on the application type.
 func (v validator) getControllerSharingMode(
-	vm vmopv1.VirtualMachine,
+	hardware *vmopv1.VirtualMachineHardwareSpec,
 	vol vmopv1.VirtualMachineVolume,
 ) vmopv1.VirtualControllerSharingMode {
 
@@ -2033,9 +2293,10 @@ func (v validator) getControllerSharingMode(
 	controllerBusNumber := vol.ControllerBusNumber
 
 	if controllerType != "" && controllerBusNumber != nil {
-		controllerSpecs := vmopv1util.NewControllerSpecs(vm)
-		if controller, ok := controllerSpecs.Get(controllerType, *controllerBusNumber); ok {
-			return vmopv1util.GetControllerSharingMode(controller)
+		if sharingMode, ok := vmopv1util.GetControllerSharingModeForBus(
+			hardware, controllerType, *controllerBusNumber); ok {
+
+			return sharingMode
 		}
 	}
 
@@ -2203,8 +2464,8 @@ func (v validator) validateAdvanced(
 		}
 	}
 
-	// Validate extraConfig when TelcoVMServiceAPI is enabled
-	if pkgcfg.FromContext(ctx).Features.TelcoVMServiceAPI {
+	// Validate extraConfig when VMServiceClasslessVM is enabled
+	if pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
 		allErrs = append(allErrs, v.validateAdvancedExtraConfig(ctx, advancedPath, advanced)...)
 	}
 
@@ -2345,7 +2606,7 @@ func (v validator) validatePowerStateOnUpdate(
 	case vmopv1.VirtualMachinePowerStateOn:
 		// The VM's previous, desired power state is "on."
 
-		switch newDesPS { //nolint:gocritic
+		switch newDesPS {
 
 		case vmopv1.VirtualMachinePowerStateOn:
 			// The VM's new, desired power state is "on."
@@ -2366,12 +2627,14 @@ func (v validator) validatePowerStateOnUpdate(
 					v.validateUpdatesWhenPoweredOn(ctx, vm, oldVM)...)
 			}
 
+		default:
+			// Other new power states require no validation here.
 		}
 
 	case vmopv1.VirtualMachinePowerStateOff:
 		// The VM's previous, desired power state is "off."
 
-		switch newDesPS { //nolint:gocritic
+		switch newDesPS {
 
 		case vmopv1.VirtualMachinePowerStateSuspended:
 			// The VM's new, desired power state is "suspended."
@@ -2385,7 +2648,11 @@ func (v validator) validatePowerStateOnUpdate(
 						invalidPowerStateOnUpdateFmt,
 						"suspend",
 						"powered off")))
+		default:
+			// Other new power states require no validation here.
 		}
+	case vmopv1.VirtualMachinePowerStateSuspended:
+		// No additional validation applies when the previous power state is suspended.
 	}
 
 	return allErrs
@@ -2496,6 +2763,7 @@ func (v validator) validateHardware(
 
 	allErrs = append(allErrs, v.validateCdrom(ctx, newVM, oldVM)...)
 	allErrs = append(allErrs, v.validateControllers(ctx, newVM, oldVM)...)
+	allErrs = append(allErrs, v.validateFlexFields(ctx, newVM, oldVM)...)
 
 	return allErrs
 }
@@ -2532,7 +2800,7 @@ func (v validator) validateImmutableFields(
 	}
 	allErrs = append(allErrs, v.validateImmutableReserved(ctx, vm, oldVM)...)
 	allErrs = append(allErrs, v.validateImmutableNetwork(ctx, vm, oldVM)...)
-	allErrs = append(allErrs, v.validateImmutableVMAffinity(ctx, vm, oldVM)...)
+	allErrs = append(allErrs, v.validateVMAffinityOnUpdate(ctx, vm, oldVM)...)
 
 	return allErrs
 }
@@ -2603,6 +2871,9 @@ func (v validator) validateImmutableNetwork(
 		if !reflect.DeepEqual(newInterface.Network, oldInterface.Network) {
 			allErrs = append(allErrs, field.Forbidden(pi.Child("network"), validation.FieldImmutableErrorMsg))
 		}
+		if !reflect.DeepEqual(newInterface.ExternalRef, oldInterface.ExternalRef) {
+			allErrs = append(allErrs, field.Forbidden(pi.Child("externalRef"), validation.FieldImmutableErrorMsg))
+		}
 
 		allErrs = append(allErrs,
 			validation.ValidateImmutableField(newInterface.MACAddr, oldInterface.MACAddr, pi.Child("macAddr"))...)
@@ -2646,7 +2917,8 @@ func (v validator) validateAvailabilityZone(
 			if err != nil {
 				return append(allErrs, field.Invalid(zoneLabelPath, zoneName, err.Error()))
 			}
-			// Prevent new VirtualMachines created on marked zone by SSO users.
+			// Only privileged accounts and CAPV service accounts may create VMs
+			// in a deleting zone. CAPV labels on the VM do not grant this access.
 			if !zone.DeletionTimestamp.IsZero() {
 				if !ctx.IsPrivilegedAccount && !isCAPVServiceAccount(ctx.UserInfo.Username) {
 					return append(allErrs, field.Invalid(zoneLabelPath, zoneName, invalidZone))
@@ -2966,8 +3238,10 @@ func (v validator) validateCdromWhenPoweredOn(
 }
 
 // isCAPVServiceAccount checks if the username matches that of the CAPV service account.
+// It supports both legacy (svc-tkg-domain-*) and new (svc-tkg-<random>) supervisor service
+// namespaces, and both "default" and "capv-manager" service account names.
 func isCAPVServiceAccount(username string) bool {
-	return capvDefaultServiceAccount.Match([]byte(username))
+	return capvDefaultServiceAccount.MatchString(username)
 }
 
 func (v validator) validateChecks(
@@ -3296,220 +3570,260 @@ func (v validator) validateGroupName(
 	return allErrs
 }
 
-//nolint:gocyclo
-func (v validator) validateVMAffinity(
+// hasRequiredDuringExecutionPolicy returns true if the namespace contains at
+// least one RequiredDuringExecutionVMPlacementPolicy, regardless of its name.
+func (v validator) hasRequiredDuringExecutionPolicy(
 	ctx *pkgctx.WebhookRequestContext,
-	vm *vmopv1.VirtualMachine) field.ErrorList {
+	namespace string) (bool, error) {
 
-	affinity := vm.Spec.Affinity
-	if affinity == nil {
+	var list vspherepolv1.RequiredDuringExecutionVMPlacementPolicyList
+	if err := v.client.List(
+		ctx.Context,
+		&list,
+		ctrlclient.InNamespace(namespace),
+		ctrlclient.Limit(1)); err != nil {
+
+		return false, fmt.Errorf(
+			"failed to list RequiredDuringExecutionVMPlacementPolicies in %s: %w",
+			namespace, err)
+	}
+	return len(list.Items) > 0, nil
+}
+
+// validateRequiredDuringExecution validates the
+// requiredDuringSchedulingRequiredDuringExecution terms of the VM's affinity
+// and anti-affinity. The terms are only allowed when the
+// VMHardAffinityDuringExecution feature is enabled and the VM's namespace has
+// a RequiredDuringExecutionVMPlacementPolicy, which is looked up at most once.
+// When oldVM is non-nil, only term lists that differ from oldVM are checked, so
+// editing an unrelated term does not re-fail an unchanged required term (for
+// example after the namespace policy was removed).
+func (v validator) validateRequiredDuringExecution(
+	ctx *pkgctx.WebhookRequestContext,
+	vm, oldVM *vmopv1.VirtualMachine) field.ErrorList {
+
+	var (
+		allErrs field.ErrorList
+		path    = field.NewPath("spec", "affinity")
+		fields  []*field.Path
+	)
+
+	var oldAffinity, oldAntiAffinity []vmopv1.VMAffinityTerm
+	if oldVM != nil && oldVM.Spec.Affinity != nil {
+		if a := oldVM.Spec.Affinity.VMAffinity; a != nil {
+			oldAffinity = a.RequiredDuringSchedulingRequiredDuringExecution
+		}
+		if a := oldVM.Spec.Affinity.VMAntiAffinity; a != nil {
+			oldAntiAffinity = a.RequiredDuringSchedulingRequiredDuringExecution
+		}
+	}
+
+	if a := vm.Spec.Affinity.VMAffinity; a != nil &&
+		len(a.RequiredDuringSchedulingRequiredDuringExecution) > 0 &&
+		!equality.Semantic.DeepEqual(
+			a.RequiredDuringSchedulingRequiredDuringExecution, oldAffinity) {
+
+		fields = append(fields, path.Child(
+			"vmAffinity", "requiredDuringSchedulingRequiredDuringExecution"))
+	}
+	if a := vm.Spec.Affinity.VMAntiAffinity; a != nil &&
+		len(a.RequiredDuringSchedulingRequiredDuringExecution) > 0 &&
+		!equality.Semantic.DeepEqual(
+			a.RequiredDuringSchedulingRequiredDuringExecution, oldAntiAffinity) {
+
+		fields = append(fields, path.Child(
+			"vmAntiAffinity", "requiredDuringSchedulingRequiredDuringExecution"))
+	}
+
+	if len(fields) == 0 {
 		return nil
 	}
 
-	var allErrs field.ErrorList
-
-	if vm.Spec.GroupName == "" {
-		allErrs = append(allErrs, field.Required(
-			field.NewPath("spec", "groupName"), "when setting affinity"))
+	features := pkgcfg.FromContext(ctx).Features
+	if !features.VMHardAffinityDuringExecution {
+		for _, p := range fields {
+			allErrs = append(allErrs, field.Forbidden(
+				p, requiredDuringSchedulingRequiredDuringExecutionNotSupported))
+		}
+		return allErrs
 	}
 
-	path := field.NewPath("spec", "affinity")
-
-	if a := affinity.VMAffinity; a != nil {
-		p := path.Child("vmAffinity")
-
-		if len(a.RequiredDuringSchedulingPreferredDuringExecution) > 0 {
-			p := p.Child("requiredDuringSchedulingPreferredDuringExecution")
-
-			for idx, rs := range a.RequiredDuringSchedulingPreferredDuringExecution {
-				p := p.Index(idx)
-
-				if rs.LabelSelector != nil {
-					p := p.Child("labelSelector")
-
-					if kubeutil.HasVMOperatorLabels(rs.LabelSelector.MatchLabels) {
-						allErrs = append(allErrs, field.Forbidden(p.Child("matchLabels"), labelSelectorCanNotContainVMOperatorLabels))
-					}
-
-					for exprIdx, expr := range rs.LabelSelector.MatchExpressions {
-						p := p.Child("matchExpressions").Index(exprIdx)
-
-						if expr.Operator != metav1.LabelSelectorOpIn {
-							allErrs = append(allErrs, field.NotSupported(
-								p.Child("operator"),
-								expr.Operator,
-								[]metav1.LabelSelectorOperator{metav1.LabelSelectorOpIn}))
-						} else if kubeutil.HasVMOperatorLabels(map[string]string{expr.Key: ""}) {
-							allErrs = append(allErrs, field.Forbidden(p.Child("key"), labelSelectorCanNotContainVMOperatorLabels))
-						}
-					}
-				}
-
-				if pkgcfg.FromContext(ctx).Features.VMAffinityDuringExecution {
-					// When VMAffinityDuringExecution capability is enabled,
-					// either zone or host topology key is allowed for affinity required terms.
-					if rs.TopologyKey != corev1.LabelTopologyZone && rs.TopologyKey != corev1.LabelHostname {
-						allErrs = append(allErrs, field.NotSupported(
-							p.Child("topologyKey"), rs.TopologyKey, []string{corev1.LabelTopologyZone, corev1.LabelHostname}))
-					}
-				} else {
-					// Without VMAffinityDuringExecution capability enabled,
-					// only zone topology key is allowed for affinity required terms.
-					if rs.TopologyKey != corev1.LabelTopologyZone {
-						allErrs = append(allErrs, field.NotSupported(
-							p.Child("topologyKey"), rs.TopologyKey, []string{corev1.LabelTopologyZone}))
-					}
-				}
-			}
-		}
-
-		if len(a.PreferredDuringSchedulingPreferredDuringExecution) > 0 {
-			p := p.Child("preferredDuringSchedulingPreferredDuringExecution")
-
-			for idx, rs := range a.PreferredDuringSchedulingPreferredDuringExecution {
-				p := p.Index(idx)
-
-				if rs.LabelSelector != nil {
-					p := p.Child("labelSelector")
-
-					if kubeutil.HasVMOperatorLabels(rs.LabelSelector.MatchLabels) {
-						allErrs = append(allErrs, field.Forbidden(p.Child("matchLabels"), labelSelectorCanNotContainVMOperatorLabels))
-					}
-
-					for exprIdx, expr := range rs.LabelSelector.MatchExpressions {
-						p := p.Child("matchExpressions").Index(exprIdx)
-
-						if expr.Operator != metav1.LabelSelectorOpIn {
-							allErrs = append(allErrs, field.NotSupported(
-								p.Child("operator"),
-								expr.Operator,
-								[]metav1.LabelSelectorOperator{metav1.LabelSelectorOpIn}))
-						} else if kubeutil.HasVMOperatorLabels(map[string]string{expr.Key: ""}) {
-							allErrs = append(allErrs, field.Forbidden(p.Child("key"), labelSelectorCanNotContainVMOperatorLabels))
-						}
-					}
-				}
-
-				if pkgcfg.FromContext(ctx).Features.VMAffinityDuringExecution {
-					// When VMAffinityDuringExecution capability is enabled,
-					// either zone or host topology key is allowed for affinity required terms.
-					if rs.TopologyKey != corev1.LabelTopologyZone && rs.TopologyKey != corev1.LabelHostname {
-						allErrs = append(allErrs, field.NotSupported(
-							p.Child("topologyKey"), rs.TopologyKey, []string{corev1.LabelTopologyZone, corev1.LabelHostname}))
-					}
-				} else {
-					// Without VMAffinityDuringExecution capability enabled,
-					// only zone topology key is allowed for affinity required terms.
-					if rs.TopologyKey != corev1.LabelTopologyZone {
-						allErrs = append(allErrs, field.NotSupported(
-							p.Child("topologyKey"), rs.TopologyKey, []string{corev1.LabelTopologyZone}))
-					}
-				}
-			}
-		}
+	found, err := v.hasRequiredDuringExecutionPolicy(ctx, vm.Namespace)
+	if err != nil {
+		return field.ErrorList{field.InternalError(fields[0], err)}
 	}
-
-	if a := affinity.VMAntiAffinity; a != nil {
-		p := path.Child("vmAntiAffinity")
-
-		if len(a.RequiredDuringSchedulingPreferredDuringExecution) > 0 {
-			p := p.Child("requiredDuringSchedulingPreferredDuringExecution")
-
-			for idx, rs := range a.RequiredDuringSchedulingPreferredDuringExecution {
-				p := p.Index(idx)
-
-				if rs.LabelSelector != nil {
-					p := p.Child("labelSelector")
-
-					if kubeutil.HasVMOperatorLabels(rs.LabelSelector.MatchLabels) {
-						allErrs = append(allErrs, field.Forbidden(p.Child("matchLabels"), labelSelectorCanNotContainVMOperatorLabels))
-					}
-
-					for exprIdx, expr := range rs.LabelSelector.MatchExpressions {
-						p := p.Child("matchExpressions").Index(exprIdx)
-
-						if expr.Operator != metav1.LabelSelectorOpIn {
-							allErrs = append(allErrs, field.NotSupported(
-								p.Child("operator"),
-								expr.Operator,
-								[]metav1.LabelSelectorOperator{metav1.LabelSelectorOpIn}))
-						} else if kubeutil.HasVMOperatorLabels(map[string]string{expr.Key: ""}) {
-							allErrs = append(allErrs, field.Forbidden(p.Child("key"), labelSelectorCanNotContainVMOperatorLabels))
-						}
-					}
-				}
-
-				if ctx.IsPrivilegedAccount || pkgcfg.FromContext(ctx).Features.VMAffinityDuringExecution {
-					// For privileged users or when VMAffinityRules capability
-					// is enabled, either zone or host topology key is allowed
-					// for anti-affinity required terms.
-					if rs.TopologyKey != corev1.LabelTopologyZone && rs.TopologyKey != corev1.LabelHostname {
-						allErrs = append(allErrs, field.NotSupported(
-							p.Child("topologyKey"), rs.TopologyKey, []string{corev1.LabelTopologyZone, corev1.LabelHostname}))
-					}
-				} else {
-					// For non-privileged users without VMAffinityRules
-					// capability enabled, only zone topology key is allowed
-					// for anti-affinity required terms.
-					if rs.TopologyKey != corev1.LabelTopologyZone {
-						allErrs = append(allErrs, field.NotSupported(
-							p.Child("topologyKey"), rs.TopologyKey, []string{corev1.LabelTopologyZone}))
-					}
-				}
-			}
-		}
-
-		if len(a.PreferredDuringSchedulingPreferredDuringExecution) > 0 {
-			p := p.Child("preferredDuringSchedulingPreferredDuringExecution")
-
-			for idx, rs := range a.PreferredDuringSchedulingPreferredDuringExecution {
-				p := p.Index(idx)
-
-				if rs.LabelSelector != nil {
-					p := p.Child("labelSelector")
-
-					if kubeutil.HasVMOperatorLabels(rs.LabelSelector.MatchLabels) {
-						allErrs = append(allErrs, field.Forbidden(p.Child("matchLabels"), labelSelectorCanNotContainVMOperatorLabels))
-					}
-
-					for exprIdx, expr := range rs.LabelSelector.MatchExpressions {
-						p := p.Child("matchExpressions").Index(exprIdx)
-
-						if expr.Operator != metav1.LabelSelectorOpIn {
-							allErrs = append(allErrs, field.NotSupported(
-								p.Child("operator"),
-								expr.Operator,
-								[]metav1.LabelSelectorOperator{metav1.LabelSelectorOpIn}))
-						} else if kubeutil.HasVMOperatorLabels(map[string]string{expr.Key: ""}) {
-							allErrs = append(allErrs, field.Forbidden(p.Child("key"), labelSelectorCanNotContainVMOperatorLabels))
-						}
-					}
-				}
-
-				// Either zone or host topology key is allowed for anti-affinity preferred terms.
-				if rs.TopologyKey != corev1.LabelTopologyZone && rs.TopologyKey != corev1.LabelHostname {
-					allErrs = append(allErrs, field.NotSupported(
-						p.Child("topologyKey"), rs.TopologyKey, []string{corev1.LabelTopologyZone, corev1.LabelHostname}))
-				}
-			}
+	if !found {
+		for _, p := range fields {
+			allErrs = append(allErrs, field.Forbidden(
+				p, requiredDuringExecutionPolicyRequired))
 		}
 	}
 
 	return allErrs
 }
 
-func (v validator) validateImmutableVMAffinity(
-	_ *pkgctx.WebhookRequestContext,
+func (v validator) validateVMAffinity(
+	ctx *pkgctx.WebhookRequestContext,
 	vm, oldVM *vmopv1.VirtualMachine) field.ErrorList {
 
-	var allErrs field.ErrorList
-
-	if !equality.Semantic.DeepEqual(vm.Spec.Affinity, oldVM.Spec.Affinity) {
-		p := field.NewPath("spec", "affinity")
-		allErrs = append(allErrs, field.Forbidden(p, "updating Affinity is not allowed"))
+	affinity := vm.Spec.Affinity
+	if affinity == nil {
+		return nil
 	}
+	var allErrs field.ErrorList
+	features := pkgcfg.FromContext(ctx).Features
+	if vm.Spec.GroupName == "" && !features.VMHardAffinityDuringExecution {
+		allErrs = append(allErrs, field.Required(field.NewPath("spec", "groupName"), "when setting affinity"))
+		return allErrs
+	}
+	allErrs = append(allErrs, v.validateRequiredDuringExecution(ctx, vm, oldVM)...)
+	path := field.NewPath("spec", "affinity")
+	// Mutable affinity derives vCenter tag names from selector pairs, so they
+	// must be valid label keys and values.
+	validateLabels := features.VMHardAffinityDuringExecution
+	var oldAf vmopv1.VMAffinitySpec
+	var oldAaf vmopv1.VMAntiAffinitySpec
+	if oldVM != nil && oldVM.Spec.Affinity != nil {
+		if a := oldVM.Spec.Affinity.VMAffinity; a != nil {
+			oldAf = *a
+		}
+		if a := oldVM.Spec.Affinity.VMAntiAffinity; a != nil {
+			oldAaf = *a
+		}
+	}
+	// validateTermLists skips lists that are semantically unchanged from the
+	// old VM, so editing one list does not re-fail another that was admitted
+	// under different rules (e.g. by a privileged account).
+	validateTermLists := func(p *field.Path, lists []affinityTermList) field.ErrorList {
+		var errs field.ErrorList
+		for _, l := range lists {
+			if oldVM != nil && equality.Semantic.DeepEqual(l.terms, l.oldTerms) {
+				continue
+			}
+			errs = append(errs, validateAffinityTerms(l.terms, p.Child(l.name), l.topologies, validateLabels)...)
+		}
+		return errs
+	}
+	zone := []string{corev1.LabelTopologyZone}
+	zoneAndHost := []string{corev1.LabelTopologyZone, corev1.LabelHostname}
+	if a := affinity.VMAffinity; a != nil {
+		topologies := zone
+		if features.VMAffinityDuringExecution {
+			topologies = zoneAndHost
+		}
 
+		allErrs = append(allErrs, validateTermLists(path.Child("vmAffinity"), []affinityTermList{
+			{"requiredDuringSchedulingPreferredDuringExecution",
+				a.RequiredDuringSchedulingPreferredDuringExecution, oldAf.RequiredDuringSchedulingPreferredDuringExecution, topologies},
+			{"preferredDuringSchedulingPreferredDuringExecution",
+				a.PreferredDuringSchedulingPreferredDuringExecution, oldAf.PreferredDuringSchedulingPreferredDuringExecution, topologies},
+			{"requiredDuringSchedulingRequiredDuringExecution",
+				a.RequiredDuringSchedulingRequiredDuringExecution, oldAf.RequiredDuringSchedulingRequiredDuringExecution, zoneAndHost},
+		})...)
+	}
+	if a := affinity.VMAntiAffinity; a != nil {
+		requiredTopologies := zone
+		// Privileged accounts may use host anti-affinity required during
+		// scheduling even when VMAffinityDuringExecution is disabled.
+		if ctx.IsPrivilegedAccount || features.VMAffinityDuringExecution {
+			requiredTopologies = zoneAndHost
+		}
+
+		allErrs = append(allErrs, validateTermLists(path.Child("vmAntiAffinity"), []affinityTermList{
+			{"requiredDuringSchedulingPreferredDuringExecution",
+				a.RequiredDuringSchedulingPreferredDuringExecution, oldAaf.RequiredDuringSchedulingPreferredDuringExecution, requiredTopologies},
+			{"preferredDuringSchedulingPreferredDuringExecution",
+				a.PreferredDuringSchedulingPreferredDuringExecution, oldAaf.PreferredDuringSchedulingPreferredDuringExecution, zoneAndHost},
+			{"requiredDuringSchedulingRequiredDuringExecution",
+				a.RequiredDuringSchedulingRequiredDuringExecution, oldAaf.RequiredDuringSchedulingRequiredDuringExecution, zoneAndHost},
+		})...)
+	}
 	return allErrs
+}
+
+// affinityTermList is one term list of an affinity spec, with the same list on
+// the old VM and the topology keys it allows.
+type affinityTermList struct {
+	name       string
+	terms      []vmopv1.VMAffinityTerm
+	oldTerms   []vmopv1.VMAffinityTerm
+	topologies []string
+}
+
+// validateAffinityTerms applies the same structural checks to every term list.
+// When validateLabels is true, selector keys and In values must also be valid
+// label keys and values. Capability and namespace authorization are checked
+// independently by the caller.
+func validateAffinityTerms(
+	terms []vmopv1.VMAffinityTerm,
+	path *field.Path,
+	topologies []string,
+	validateLabels bool) field.ErrorList {
+
+	var allErrs field.ErrorList
+	for i, term := range terms {
+		p := path.Index(i)
+		if selector := term.LabelSelector; selector != nil {
+			s := p.Child("labelSelector")
+			if kubeutil.HasVMOperatorLabels(selector.MatchLabels) {
+				allErrs = append(allErrs, field.Forbidden(s.Child("matchLabels"), labelSelectorCanNotContainVMOperatorLabels))
+			}
+			if validateLabels {
+				for _, key := range slices.Sorted(maps.Keys(selector.MatchLabels)) {
+					m := s.Child("matchLabels").Key(key)
+					allErrs = append(allErrs, validateAffinityLabelKey(key, m)...)
+					allErrs = append(allErrs, validateAffinityLabelValue(selector.MatchLabels[key], m)...)
+				}
+			}
+			for j, expr := range selector.MatchExpressions {
+				e := s.Child("matchExpressions").Index(j)
+				switch {
+				case expr.Operator != metav1.LabelSelectorOpIn:
+					allErrs = append(allErrs, field.NotSupported(e.Child("operator"), expr.Operator,
+						[]metav1.LabelSelectorOperator{metav1.LabelSelectorOpIn}))
+				case kubeutil.HasVMOperatorLabels(map[string]string{expr.Key: ""}):
+					allErrs = append(allErrs, field.Forbidden(e.Child("key"), labelSelectorCanNotContainVMOperatorLabels))
+				case validateLabels:
+					allErrs = append(allErrs, validateAffinityLabelKey(expr.Key, e.Child("key"))...)
+					for k, value := range expr.Values {
+						allErrs = append(allErrs, validateAffinityLabelValue(value, e.Child("values").Index(k))...)
+					}
+				}
+			}
+		}
+		if !slices.Contains(topologies, term.TopologyKey) {
+			allErrs = append(allErrs, field.NotSupported(p.Child("topologyKey"), term.TopologyKey, topologies))
+		}
+	}
+	return allErrs
+}
+
+func validateAffinityLabelKey(key string, path *field.Path) field.ErrorList {
+	if errs := utilvalidation.IsQualifiedName(key); len(errs) != 0 {
+		return field.ErrorList{field.Invalid(path, key, strings.Join(errs, "; "))}
+	}
+	return nil
+}
+
+func validateAffinityLabelValue(value string, path *field.Path) field.ErrorList {
+	if errs := utilvalidation.IsValidLabelValue(value); len(errs) != 0 {
+		return field.ErrorList{field.Invalid(path, value, strings.Join(errs, "; "))}
+	}
+	return nil
+}
+
+func (v validator) validateVMAffinityOnUpdate(
+	ctx *pkgctx.WebhookRequestContext,
+	vm, oldVM *vmopv1.VirtualMachine) field.ErrorList {
+
+	if equality.Semantic.DeepEqual(vm.Spec.Affinity, oldVM.Spec.Affinity) {
+		return nil
+	}
+	features := pkgcfg.FromContext(ctx).Features
+	if features.VMHardAffinityDuringExecution {
+		return v.validateVMAffinity(ctx, vm, oldVM)
+	}
+	return field.ErrorList{field.Forbidden(field.NewPath("spec", "affinity"), "updating Affinity is not allowed")}
 }
 
 // validateFieldsDuringSchemaUpgrade checks the fields that are
@@ -3519,8 +3833,8 @@ func (v validator) validateImmutableVMAffinity(
 // - vm.Spec.InstanceUUID (immutable if set)
 // - vm.Spec.Bootstrap.CloudInit.InstanceID (immutable if set)
 // - vm.Spec.Hardware.*Controllers
-// - vm.Spec.Advanced.{vmx-tagged first-class fields} (TelcoVMServiceAPI)
-// - vm.Spec.Network.Interfaces[i].{Type,VMXNet3,VNUMANodeID} (TelcoVMServiceAPI)
+// - vm.Spec.Advanced.{vmx-tagged first-class fields} (VMServiceClasslessVM)
+// - vm.Spec.Network.Interfaces[i] (VMServiceClasslessVM or VMNetworkUnitNumbers)
 // Fields that are immutable will not be validated.
 func (v validator) validateFieldsDuringSchemaUpgrade(
 	ctx *pkgctx.WebhookRequestContext,
@@ -3537,13 +3851,20 @@ func (v validator) validateFieldsDuringSchemaUpgrade(
 			specPath.Child("biosUUID"), notUpgraded))
 	}
 
-	if pkgcfg.FromContext(ctx).Features.TelcoVMServiceAPI {
+	if pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
 		allErrs = append(allErrs,
 			validateAdvancedVMXFieldsNotChanged(specPath, vm.Spec.Advanced, oldVM.Spec.Advanced)...)
 		allErrs = append(allErrs,
-			validateNICBackfilledFieldsNotChanged(specPath, vm, oldVM)...)
-		allErrs = append(allErrs,
 			validateComputeConfigBackfilledFieldsNotChanged(specPath, vm, oldVM)...)
+	}
+
+	// The schema upgrade records a VM's observed NIC unit numbers into
+	// spec.network.interfaces when VMNetworkUnitNumbers is enabled, so the
+	// interfaces guard applies under that capability too (G16), not only
+	// under VMServiceClasslessVM, which backfills the same fields.
+	if features := pkgcfg.FromContext(ctx).Features; features.VMServiceClasslessVM || features.VMNetworkUnitNumbers {
+		allErrs = append(allErrs,
+			validateNICBackfilledFieldsNotChanged(specPath, vm, oldVM)...)
 	}
 
 	if !pkgcfg.FromContext(ctx).Features.VMSharedDisks {
@@ -3690,7 +4011,6 @@ func isFirstClassVMAdvancedProperty(key string) bool {
 	_, ok := vmopv1util.AdvancedVMXKeyMap()[key]
 	return ok
 }
-
 
 func isSystemReservedNetworkDeviceProperty(key string) bool {
 	return systemReservedNetworkDeviceProperties[key]

@@ -67,6 +67,13 @@ type Config struct {
 	// Defaults to 10 seconds.
 	SyncImageRequeueDelay time.Duration
 
+	// AffinityStatusPendingRequeueDelay is the requeue delay that is used
+	// when a VM's status.affinity has a Pending entry, so the VM checks again
+	// whether vCenter has associated the policy. The property collector and
+	// the Tag watch usually trigger the reconcile sooner.
+	// Defaults to 30 seconds.
+	AffinityStatusPendingRequeueDelay time.Duration
+
 	// SnapshotInProgressRequeueDelay is the requeue delay that is
 	// used to requeue when a snapshot is in progress. This is used so
 	// we can come back and update the status of the snapshot of the
@@ -189,37 +196,44 @@ func (c Config) GetMaxDeployThreadsOnProvider() int {
 }
 
 type FeatureStates struct {
-	InstanceStorage              bool // FSS_WCP_INSTANCE_STORAGE
-	K8sWorkloadMgmtAPI           bool // FSS_WCP_VMSERVICE_K8S_WORKLOAD_MGMT_API
-	PodVMOnStretchedSupervisor   bool // FSS_PODVMONSTRETCHEDSUPERVISOR
-	TKGMultipleCL                bool // to be fetched dynamically from capability
-	VMResize                     bool // FSS_WCP_VMSERVICE_RESIZE
-	VMResizeCPUMemory            bool // FSS_WCP_VMSERVICE_RESIZE_CPU_MEMORY
-	VMImportNewNet               bool // FSS_WCP_MOBILITY_VM_IMPORT_NEW_NET
-	WorkloadDomainIsolation      bool // FSS_WCP_WORKLOAD_DOMAIN_ISOLATION
-	VMIncrementalRestore         bool // FSS_WCP_VMSERVICE_INCREMENTAL_RESTORE
-	BringYourOwnEncryptionKey    bool // FSS_WCP_VMSERVICE_BYOK
-	SVAsyncUpgrade               bool // FSS_WCP_SUPERVISOR_ASYNC_UPGRADE
-	FastDeploy                   bool // FSS_WCP_VMSERVICE_FAST_DEPLOY
-	MutableNetworks              bool
-	VMGroups                     bool
-	ImmutableClasses             bool
-	VMSnapshots                  bool
-	InventoryContentLibrary      bool
-	VMPlacementPolicies          bool
-	VSpherePolicies              bool
-	VMWaitForFirstConsumerPVC    bool
-	VMSharedDisks                bool
-	GuestCustomizationVCDParity  bool
-	AllDisksArePVCs              bool
-	VMAffinityDuringExecution    bool
-	StoragePolicyMutability      bool
-	VMVlanSubinterface           bool
-	TelcoVMServiceAPI            bool
-	PerNamespaceNetworkProvider  bool
-	WorkloadIPv6                 bool
-	VirtualMachineConfigPolicy   bool
-	WorkloadNetworkConfiguration bool
+	InstanceStorage               bool // FSS_WCP_INSTANCE_STORAGE
+	PodVMOnStretchedSupervisor    bool // FSS_PODVMONSTRETCHEDSUPERVISOR
+	TKGMultipleCL                 bool // to be fetched dynamically from capability
+	VMResizeCPUMemory             bool // FSS_WCP_VMSERVICE_RESIZE_CPU_MEMORY
+	VMImportNewNet                bool // FSS_WCP_MOBILITY_VM_IMPORT_NEW_NET
+	WorkloadDomainIsolation       bool // FSS_WCP_WORKLOAD_DOMAIN_ISOLATION
+	VMIncrementalRestore          bool // FSS_WCP_VMSERVICE_INCREMENTAL_RESTORE
+	BringYourOwnEncryptionKey     bool // FSS_WCP_VMSERVICE_BYOK
+	SVAsyncUpgrade                bool // FSS_WCP_SUPERVISOR_ASYNC_UPGRADE
+	FastDeploy                    bool // FSS_WCP_VMSERVICE_FAST_DEPLOY
+	MutableNetworks               bool
+	VMGroups                      bool
+	ImmutableClasses              bool
+	VMSnapshots                   bool
+	InventoryContentLibrary       bool
+	VMPlacementPolicies           bool
+	VSpherePolicies               bool
+	VMWaitForFirstConsumerPVC     bool
+	VMSharedDisks                 bool
+	GuestCustomizationVCDParity   bool
+	AllDisksArePVCs               bool
+	VMAffinityDuringExecution     bool
+	StoragePolicyMutability       bool
+	VMVlanSubinterface            bool
+	VMServiceClasslessVM          bool
+	PerNamespaceNetworkProvider   bool
+	WorkloadIPv6                  bool
+	WorkloadNetworkConfiguration  bool
+	ExtensionCompatConstraint     bool
+	VMEviction                    bool
+	ControlledRebalancingPolicy   bool
+	VMNetworkUnitNumbers          bool
+	K8sWorkloadMgmtAPI            bool
+	TaggingAPI                    bool
+	VMHardAffinityDuringExecution bool
+	CSIBackupAPI                  bool
+	BringYourOwnNetworkInterface  bool
+	LifecycleHooks                bool
 }
 
 type InstanceStorage struct {

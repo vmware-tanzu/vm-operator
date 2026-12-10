@@ -27,6 +27,9 @@ package wcp
 //	This assumes the user already has access to the namespace.
 //	RemoveNamespacePermissions removes all privileges the principal has on a given namespace.
 type WorkloadManagementAPI interface {
+	// Close releases the resources, e.g. SSH connections, held by the client.
+	Close() error
+
 	// Supervisor Cluster CRUD
 	ListSupervisorSummary() (SupervisorSummaryList, error)
 
@@ -203,11 +206,6 @@ type WorkloadManagementAPI interface {
 	UpdateClusterProxyConfig(clusterMoid string, proxyConfig ClusterProxyConfig) error
 	GetClusterProxyConfig(clusterMoid string) (ClusterProxyConfig, error)
 
-	// CRUD APIs for configuring container image registries
-	CreateContainerImageRegistry(supervisorID string, registry ContainerImageRegistry) (ContainerImageRegistryInfo, error)
-	GetContainerImageRegistry(supervisorID, registryName string) (ContainerImageRegistryInfo, error)
-	DeleteContainerImageRegistry(supervisorID, registryID string) error
-
 	// CRUD APIs for configuring Key Providers
 	CreateKeyProvider(provider string) error
 	DeleteKeyProvider(provider string) error
@@ -230,7 +228,11 @@ type WorkloadManagementAPI interface {
 
 	// IaaS Policy APIs.
 	CreateComputePolicy(spec ComputePolicySpec) (string, error)
+	CreateComputePolicyWithSpec(name, description string, capability ComputePolicyCapability, specJSON map[string]any) (string, error)
+	GetComputePolicy(policyID string) (ComputePolicyInfo, error)
+	DeleteComputePolicy(policyID string) error
 	CreateInfraPolicy(spec InfraPolicySpec) error
+	DeleteInfraPolicy(name string) error
 	UpdateNamespaceWithInfraPolicies(namespace string, policyNames ...string) error
 	ListComputePolicyTagUsage(categoryName, tagName string) ([]TagUsageEntry, error)
 	GetVMPolicyCompliance(policyID, vmMoid string) (VMPolicyComplianceStatus, error)

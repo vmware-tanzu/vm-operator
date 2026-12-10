@@ -29,13 +29,12 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
-	ctxop "github.com/vmware-tanzu/vm-operator/pkg/context/operation"
+	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/kube/cource"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/ovfcache"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
+	vmutil "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/vm"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 	"github.com/vmware-tanzu/vm-operator/test/testutil"
 )
@@ -47,89 +46,32 @@ func vmPowerStateTests() {
 		testConfig  builder.VCSimTestConfig
 		ctx         *builder.TestContextForVCSim
 		vmProvider  providers.VirtualMachineProviderInterface
-		nsInfo      builder.WorkloadNamespaceInfo
 
 		vm      *vmopv1.VirtualMachine
 		vmClass *vmopv1.VirtualMachineClass
 	)
 
 	BeforeEach(func() {
-		parentCtx = pkgcfg.NewContextWithDefaultConfig()
-		parentCtx = ctxop.WithContext(parentCtx)
-		parentCtx = ovfcache.WithContext(parentCtx)
-		parentCtx = cource.WithContext(parentCtx)
-		pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
-			config.AsyncCreateEnabled = false
-			config.AsyncSignalEnabled = false
-		})
-		testConfig = builder.VCSimTestConfig{
-			WithContentLibrary: true,
-		}
+		parentCtx = newVMTestParentContext()
+		testConfig = newVMTestConfig()
 
-		vmClass = builder.DummyVirtualMachineClassGenName()
-		vm = builder.DummyBasicVirtualMachine("test-vm", "")
-
-		if vm.Spec.Network == nil {
-			vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{}
-		}
-		vm.Spec.Network.Disabled = true
+		vmClass, vm = newVMTestObjects("test-vm")
 	})
 
 	JustBeforeEach(func() {
-		ctx = suite.NewTestContextForVCSimWithParentContext(
-			parentCtx, testConfig, initObjects...)
-		pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-			config.MaxDeployThreadsOnProvider = 1
-		})
-		vmProvider = vsphere.NewVSphereVMProviderFromClient(
-			ctx, ctx.Client, ctx.Recorder)
-		nsInfo = ctx.CreateWorkloadNamespace()
-
-		vmClass.Namespace = nsInfo.Namespace
-		Expect(ctx.Client.Create(ctx, vmClass)).To(Succeed())
-
-		clusterVMI1 := &vmopv1.ClusterVirtualMachineImage{}
-
-		if testConfig.WithContentLibrary {
-			Expect(ctx.Client.Get(
-				ctx, client.ObjectKey{Name: ctx.ContentLibraryItem1Name},
-				clusterVMI1)).To(Succeed())
-		} else {
-			vsphere.SkipVMImageCLProviderCheck = true
-			clusterVMI1 = builder.DummyClusterVirtualMachineImage("DC0_C0_RP0_VM0")
-			Expect(ctx.Client.Create(ctx, clusterVMI1)).To(Succeed())
-			conditions.MarkTrue(clusterVMI1, vmopv1.ReadyConditionType)
-			Expect(ctx.Client.Status().Update(ctx, clusterVMI1)).To(Succeed())
-		}
-
-		vm.Namespace = nsInfo.Namespace
-		vm.Spec.ClassName = vmClass.Name
-		vm.Spec.ImageName = clusterVMI1.Name
-		vm.Spec.Image.Kind = cvmiKind
-		vm.Spec.Image.Name = clusterVMI1.Name
-		vm.Spec.StorageClass = ctx.StorageClassName
-
-		Expect(ctx.Client.Create(ctx, vm)).To(Succeed())
+		ctx, vmProvider, _ = setupVMTest(
+			parentCtx, testConfig, vmClass, vm, initObjects...)
 	})
 
 	AfterEach(func() {
-		vsphere.SkipVMImageCLProviderCheck = false
-
-		if vm != nil &&
-			!pkgcfg.FromContext(ctx).Features.BringYourOwnEncryptionKey {
-			By("Assert vm.Status.Crypto is nil when BYOK is disabled", func() {
-				Expect(vm.Status.Crypto).To(BeNil())
-			})
-		}
+		vmTestAfterEach(ctx, vm)
 
 		vmClass = nil
 		vm = nil
 
-		ctx.AfterEach()
 		ctx = nil
 		initObjects = nil
 		vmProvider = nil
-		nsInfo = builder.WorkloadNamespaceInfo{}
 	})
 
 	getLastRestartTime := func(moVM mo.VirtualMachine) string {
@@ -168,6 +110,13 @@ func vmPowerStateTests() {
 			})
 			It("should not return an error", func() {
 				Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+			})
+			It("should set the VirtualMachinePowerStateSynced condition to True with reason Synced", func() {
+				Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+				c := conditions.Get(vm, vmopv1.VirtualMachinePowerStateSynced)
+				Expect(c).ToNot(BeNil())
+				Expect(c.Status).To(Equal(metav1.ConditionTrue))
+				Expect(c.Reason).To(Equal("Synced"))
 			})
 		})
 
@@ -298,6 +247,10 @@ func vmPowerStateTests() {
 					vm.Spec.PowerOffMode = mode
 					Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
 					Expect(vm.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOff))
+					c := conditions.Get(vm, vmopv1.VirtualMachinePowerStateSynced)
+					Expect(c).ToNot(BeNil())
+					Expect(c.Status).To(Equal(metav1.ConditionTrue))
+					Expect(c.Reason).To(Equal("Synced"))
 				},
 				Entry("hard", vmopv1.VirtualMachinePowerOpModeHard),
 				Entry("soft", vmopv1.VirtualMachinePowerOpModeSoft),
@@ -636,19 +589,33 @@ func vmPowerStateTests() {
 			})
 
 			const (
-				oldDiskSizeBytes = int64(31457280)
 				newDiskSizeGi    = 20
 				newDiskSizeBytes = int64(newDiskSizeGi * 1024 * 1024 * 1024)
 			)
 
+			// deployedDiskSizeBytes is the boot disk's capacity as deployed. It
+			// is read from the VM rather than asserted against a constant,
+			// because the two deploy paths size the boot disk differently: Fast
+			// Deploy links it to the image's cached disk and inherits that
+			// disk's capacity, whereas the content library deploy applies the
+			// size the OVF descriptor declares.
+			var deployedDiskSizeBytes int64
+
+			// readBootDiskSizeBytes returns the capacity of the VM's only disk.
+			readBootDiskSizeBytes := func() int64 {
+				vmDevs := object.VirtualDeviceList(moVM.Config.Hardware.Device)
+				disks := vmDevs.SelectByType(&vimtypes.VirtualDisk{})
+				ExpectWithOffset(1, disks).To(HaveLen(1))
+				ExpectWithOffset(1, disks[0]).To(
+					BeAssignableToTypeOf(&vimtypes.VirtualDisk{}))
+				return disks[0].(*vimtypes.VirtualDisk).CapacityInBytes
+			}
+
 			When("the boot disk size is changed for non-ISO VMs", func() {
 				JustBeforeEach(func() {
-					vmDevs := object.VirtualDeviceList(moVM.Config.Hardware.Device)
-					disks := vmDevs.SelectByType(&vimtypes.VirtualDisk{})
-					Expect(disks).To(HaveLen(1))
-					Expect(disks[0]).To(BeAssignableToTypeOf(&vimtypes.VirtualDisk{}))
-					diskCapacityBytes := disks[0].(*vimtypes.VirtualDisk).CapacityInBytes
-					Expect(diskCapacityBytes).To(Equal(oldDiskSizeBytes))
+					Expect(readBootDiskSizeBytes()).To(
+						BeNumerically("<", newDiskSizeBytes),
+						"the VM must start smaller than the requested size")
 
 					q := resource.MustParse(fmt.Sprintf("%dGi", newDiskSizeGi))
 					vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
@@ -664,12 +631,7 @@ func vmPowerStateTests() {
 					Expect(vm.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOn))
 
 					Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &moVM)).To(Succeed())
-					vmDevs := object.VirtualDeviceList(moVM.Config.Hardware.Device)
-					disks := vmDevs.SelectByType(&vimtypes.VirtualDisk{})
-					Expect(disks).To(HaveLen(1))
-					Expect(disks[0]).To(BeAssignableToTypeOf(&vimtypes.VirtualDisk{}))
-					diskCapacityBytes := disks[0].(*vimtypes.VirtualDisk).CapacityInBytes
-					Expect(diskCapacityBytes).To(Equal(newDiskSizeBytes))
+					Expect(readBootDiskSizeBytes()).To(Equal(newDiskSizeBytes))
 				})
 			})
 
@@ -829,22 +791,7 @@ func vmPowerStateTests() {
 					ExpectWithOffset(1, backing.FileName).To(Equal(vmiFileName))
 				}
 
-				assertNotPowerOnVMWithCDROM := func() {
-					err := createOrUpdateVM(ctx, vmProvider, vm)
-					ExpectWithOffset(1, err).To(HaveOccurred())
-					ExpectWithOffset(1, err.Error()).To(ContainSubstring("no CD-ROM is found for image ref"))
-				}
-
 				It("should power on the VM with expected CD-ROM device", assertPowerOnVMWithCDROM)
-
-				When("FSS Resize is enabled", func() {
-					JustBeforeEach(func() {
-						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-							config.Features.VMResize = true
-						})
-					})
-					It("should not power on the VM with expected CD-ROM device", assertNotPowerOnVMWithCDROM)
-				})
 
 				When("FSS Resize CPU & Memory is enabled", func() {
 					JustBeforeEach(func() {
@@ -858,12 +805,10 @@ func vmPowerStateTests() {
 				When("the boot disk size is changed for VM with CD-ROM", func() {
 
 					JustBeforeEach(func() {
-						vmDevs := object.VirtualDeviceList(moVM.Config.Hardware.Device)
-						disks := vmDevs.SelectByType(&vimtypes.VirtualDisk{})
-						Expect(disks).To(HaveLen(1))
-						Expect(disks[0]).To(BeAssignableToTypeOf(&vimtypes.VirtualDisk{}))
-						diskCapacityBytes := disks[0].(*vimtypes.VirtualDisk).CapacityInBytes
-						Expect(diskCapacityBytes).To(Equal(oldDiskSizeBytes))
+						deployedDiskSizeBytes = readBootDiskSizeBytes()
+						Expect(deployedDiskSizeBytes).To(
+							BeNumerically("<", newDiskSizeBytes),
+							"the VM must start smaller than the requested size")
 
 						q := resource.MustParse(fmt.Sprintf("%dGi", newDiskSizeGi))
 						vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
@@ -876,12 +821,7 @@ func vmPowerStateTests() {
 						Expect(vm.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOn))
 						Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &moVM)).To(Succeed())
 
-						vmDevs := object.VirtualDeviceList(moVM.Config.Hardware.Device)
-						disks := vmDevs.SelectByType(&vimtypes.VirtualDisk{})
-						Expect(disks).To(HaveLen(1))
-						Expect(disks[0]).To(BeAssignableToTypeOf(&vimtypes.VirtualDisk{}))
-						diskCapacityBytes := disks[0].(*vimtypes.VirtualDisk).CapacityInBytes
-						Expect(diskCapacityBytes).To(Equal(oldDiskSizeBytes))
+						Expect(readBootDiskSizeBytes()).To(Equal(deployedDiskSizeBytes))
 					})
 				})
 			})
@@ -1014,3 +954,92 @@ func vmPowerStateTests() {
 		})
 	})
 }
+
+var _ = Describe("SetPowerStateSyncedCondition", func() {
+
+	var (
+		vm    *vmopv1.VirtualMachine
+		vmCtx pkgctx.VirtualMachineContext
+	)
+
+	BeforeEach(func() {
+		vm = &vmopv1.VirtualMachine{
+			Spec: vmopv1.VirtualMachineSpec{
+				PowerState: vmopv1.VirtualMachinePowerStateOn,
+			},
+			Status: vmopv1.VirtualMachineStatus{
+				PowerState: vmopv1.VirtualMachinePowerStateOff,
+			},
+		}
+		vmCtx = pkgctx.VirtualMachineContext{
+			Context: pkgcfg.NewContextWithDefaultConfig(),
+			Logger:  suite.GetLogger(),
+			VM:      vm,
+		}
+	})
+
+	When("status.powerState matches spec.powerState", func() {
+		It("sets the condition to True with reason Synced, regardless of err", func() {
+			vmCtx.VM.Status.PowerState = vmCtx.VM.Spec.PowerState
+			vsphere.SetPowerStateSyncedCondition(vmCtx, errors.New("boom"))
+
+			c := conditions.Get(vm, vmopv1.VirtualMachinePowerStateSynced)
+			Expect(c).ToNot(BeNil())
+			Expect(c.Status).To(Equal(metav1.ConditionTrue))
+			Expect(c.Reason).To(Equal("Synced"))
+		})
+	})
+
+	When("a generic power-op error occurred", func() {
+		It("sets the condition to False with reason NotSynced", func() {
+			vsphere.SetPowerStateSyncedCondition(vmCtx, errors.New("boom"))
+
+			c := conditions.Get(vm, vmopv1.VirtualMachinePowerStateSynced)
+			Expect(c).ToNot(BeNil())
+			Expect(c.Status).To(Equal(metav1.ConditionFalse))
+			Expect(c.Reason).To(Equal("NotSynced"))
+		})
+	})
+
+	When("the power-op error wraps ErrInfraMaintenanceFault", func() {
+		infraErr := fmt.Errorf("power on failed: %w", vmutil.ErrInfraMaintenanceFault)
+
+		When("the VMEviction feature is enabled", func() {
+			BeforeEach(func() {
+				pkgcfg.SetContext(vmCtx, func(config *pkgcfg.Config) {
+					config.Features.VMEviction = true
+				})
+			})
+
+			It("sets the condition to False with reason InfraInMaintenance and no host-identifying text", func() {
+				vsphere.SetPowerStateSyncedCondition(vmCtx, infraErr)
+
+				c := conditions.Get(vm, vmopv1.VirtualMachinePowerStateSynced)
+				Expect(c).ToNot(BeNil())
+				Expect(c.Status).To(Equal(metav1.ConditionFalse))
+				Expect(c.Reason).To(Equal(vmopv1.VirtualMachineInfraInMaintenanceReason))
+				// The message is a fixed string with no host name/moref
+				// interpolated into it, so it never identifies which host.
+				Expect(c.Message).To(Equal(
+					"Unable to reconcile virtual machine power state because the underlying infrastructure is in maintenance"))
+			})
+		})
+
+		When("the VMEviction feature is disabled", func() {
+			BeforeEach(func() {
+				pkgcfg.SetContext(vmCtx, func(config *pkgcfg.Config) {
+					config.Features.VMEviction = false
+				})
+			})
+
+			It("sets the condition to False with reason NotSynced, unchanged from today", func() {
+				vsphere.SetPowerStateSyncedCondition(vmCtx, infraErr)
+
+				c := conditions.Get(vm, vmopv1.VirtualMachinePowerStateSynced)
+				Expect(c).ToNot(BeNil())
+				Expect(c.Status).To(Equal(metav1.ConditionFalse))
+				Expect(c.Reason).To(Equal("NotSynced"))
+			})
+		})
+	})
+})

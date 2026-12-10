@@ -1,0 +1,128 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: lifecyclehooks.lifecycle.vcfa.vmware.com
+spec:
+  group: lifecycle.vcfa.vmware.com
+  names:
+    kind: LifecycleHook
+    listKind: LifecycleHookList
+    plural: lifecyclehooks
+    shortNames:
+    - lh
+    singular: lifecyclehook
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - description: The target kind
+      jsonPath: .spec.target.kind
+      name: Target
+      type: string
+    - description: The lifecycle stage
+      jsonPath: .spec.stage
+      name: Stage
+      type: string
+    - description: Time since creation
+      jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          LifecycleHook is the Schema for the lifecyclehooks API.
+
+          A LifecycleHook registers one actor's interest in pausing one stage of one
+          target (group, kind) in a namespace. Lifecycle Operator fans out the union
+          of all registered hooks for a stage into the status of the target's
+          LifecycleState.
+
+          VM Operator vendors this type for API completeness only. It does not read
+          or list LifecycleHook directly; hook discovery is done via
+          LifecycleSubscribedStages.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              LifecycleHookSpec is the desired state of a LifecycleHook. Target, Stage
+              and TimeoutPolicy are immutable after the hook is admitted. Only the hook
+              owner, the identity in the created-by annotation, may change Timeout.
+            properties:
+              stage:
+                maxLength: 63
+                minLength: 1
+                pattern: ^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$
+                type: string
+              target:
+                description: LifecycleHookTarget identifies a (group, kind) pair that
+                  the hook targets.
+                properties:
+                  group:
+                    type: string
+                  kind:
+                    type: string
+                required:
+                - group
+                - kind
+                type: object
+                x-kubernetes-validations:
+                - message: spec.target.group must be a nonempty Kubernetes label value
+                    of at most 63 characters
+                  rule: has(self.group) && size(self.group) > 0 && size(self.group)
+                    <= 63 && self.group.matches('^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$')
+                - message: spec.target.kind must be a nonempty Kubernetes label value
+                    of at most 63 characters
+                  rule: has(self.kind) && size(self.kind) > 0 && size(self.kind) <=
+                    63 && self.kind.matches('^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$')
+              timeout:
+                default: 24h
+                description: |-
+                  Timeout is elapsed time from the snapshot time, in whole seconds.
+                  Only the hook owner may change it after creation, under the same rules
+                  as at creation; removing it applies the default again. A change applies
+                  to snapshots initialized afterward: an initialized snapshot keeps the
+                  expiresAt it recorded.
+                maxLength: 32
+                type: string
+                x-kubernetes-validations:
+                - message: spec.timeout must be a positive whole number of seconds
+                  rule: duration(self) > duration('0s') && duration(self).getMilliseconds()
+                    % 1000 == 0
+              timeoutPolicy:
+                default: Fail
+                description: |-
+                  TimeoutPolicy is the outcome recorded when a snapshot entry reaches
+                  its expiresAt. Immutable after creation.
+                enum:
+                - Fail
+                - Succeed
+                type: string
+            required:
+            - stage
+            - target
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources: {}

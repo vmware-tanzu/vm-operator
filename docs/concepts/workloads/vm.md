@@ -435,25 +435,31 @@ If the condition is ever false, please refer first to the condition's `reason` f
 
 ### Compute Reconfiguration
 
-!!! note "Requires `TelcoVMServiceAPI` capability"
+Several optional fields are available for workloads that require fine-grained, direct control over compute resources: `spec.cpu`, `spec.memory`, `spec.resources`, `spec.cpuAdvanced`, and `spec.memoryAdvanced`. These fields allow the guest size, compute allocation, and advanced CPU/memory settings to be specified directly on the VM, independent of the `VirtualMachineClass`.
 
-    The fields described in this section — `spec.resources`, `spec.cpuAdvanced`, and `spec.memoryAdvanced` — are only available when the `TelcoVMServiceAPI` supervisor capability is enabled on the cluster. Attempting to set them without the capability has no effect.
+When a VM is [resized](#resizing) onto a new `VirtualMachineClass`, the new class's compute values are written into these same fields, taking precedence over whatever was previously set. This keeps the class authoritative for a resize operation.
 
-Three additional optional fields are available for workloads that require fine-grained, direct control over compute resources: `spec.resources`, `spec.cpuAdvanced`, and `spec.memoryAdvanced`. These fields allow compute allocation and advanced CPU/memory settings to be specified directly on the VM, independent of the `VirtualMachineClass`.
+#### spec.cpu and spec.memory
+
+`spec.cpu` and `spec.memory` control the guest-visible size of the VM.
+
+| Field | Description |
+|-------|-------------|
+| `spec.cpu` | Guest-visible vCPU count (whole number, e.g. `"4"`). Maps to `ConfigSpec.NumCPUs`. Overrides the corresponding `VirtualMachineClass` hardware value when set. |
+| `spec.memory` | Guest-visible memory (e.g. `"8Gi"`). Maps to `ConfigSpec.MemoryMB`. Overrides the corresponding `VirtualMachineClass` hardware value when set. |
 
 #### spec.resources
 
-`spec.resources` controls the guest-visible size and host-level resource allocation (reservations and limits) of the VM. It has three sub-fields:
+`spec.resources` controls the reservations and limits of the VM. It has two sub-fields:
 
 | Sub-field | Description |
 |-----------|-------------|
-| `spec.resources.size` | Guest-visible compute allocation. `cpu` is the vCPU count; `memory` is the guest RAM (e.g. `"8Gi"`). Maps to `ConfigSpec.NumCPUs` and `ConfigSpec.MemoryMB`. Overrides the corresponding `VirtualMachineClass` hardware values when set. |
-| `spec.resources.requests` | Host-level resource reservation (the host guarantee). `cpu` is in MHz (e.g. `"2000"` for 2 GHz); `memory` is in bytes (e.g. `"4Gi"`). Maps to `CpuAllocation.Reservation` and `MemoryAllocation.Reservation`. Can be reconfigured while the VM is powered on. |
-| `spec.resources.limits` | Host-level resource ceiling. `cpu` is in MHz (`nil` = unlimited); `memory` is in bytes (`nil` = unlimited). Maps to `CpuAllocation.Limit` and `MemoryAllocation.Limit`. Can be reconfigured while the VM is powered on. |
+| `spec.resources.requests` | VM resource reservation (guaranteed). `cpu` is in MHz (e.g. `"2000"` for 2 GHz); `memory` is in bytes (e.g. `"4Gi"`). Maps to `CpuAllocation.Reservation` and `MemoryAllocation.Reservation`. Can be reconfigured while the VM is powered on. |
+| `spec.resources.limits` | VM resource limits. `cpu` is in MHz (`nil` or `-1` = unlimited); `memory` is in bytes (`nil` or `-1` = unlimited). Maps to `CpuAllocation.Limit` and `MemoryAllocation.Limit`. Can be reconfigured while the VM is powered on. |
 
-!!! note "CPU units differ between `size` and `requests`/`limits`"
+!!! note "CPU units differ between `spec.cpu` and `requests`/`limits`"
 
-    `spec.resources.size.cpu` is a **vCPU count** (whole number, e.g. `"4"`). `spec.resources.requests.cpu` and `spec.resources.limits.cpu` are **MHz** values (e.g. `"2000"` for 2 GHz). The `m` (milli) suffix is not supported for CPU in any sub-field.
+    `spec.cpu` is a **vCPU count** (whole number, e.g. `"4"`). `spec.resources.requests.cpu` and `spec.resources.limits.cpu` are **MHz** values (e.g. `"2000"` for 2 GHz). The `m` (milli) suffix is not supported for CPU in any of these fields.
 
 ```yaml
 apiVersion: vmoperator.vmware.com/v1alpha6
@@ -461,10 +467,9 @@ kind: VirtualMachine
 metadata:
   name: my-telco-vm
 spec:
+  cpu: "8"
+  memory: 16Gi
   resources:
-    size:
-      cpu: "8"
-      memory: 16Gi
     requests:
       cpu: "8000"
       memory: 16Gi
@@ -479,28 +484,37 @@ spec:
 
 | Sub-field | Description | Hot-reconfigurable |
 |-----------|-------------|--------------------|
-| `latencySensitivity` | vSphere CPU scheduler latency sensitivity. One of `Normal`, `High`, or `HighWithHyperthreading`. `High` and `HighWithHyperthreading` require full CPU and memory reservation (`requests` = `size`). `HighWithHyperthreading` also sets `ConfigSpec.SimultaneousThreads=2`. | No — requires power-off |
-| `topology.coresPerSocket` | Number of cores per virtual socket. Maps to `ConfigSpec.NumCoresPerSocket`. | No — requires power-off |
-| `topology.numaFixedAutoAffinityEnabled` | Enables fixed affinity between the VM's vCPUs and physical NUMA nodes. Mutually exclusive with `topology.vnumaNodeCount`. Requires hardware version vmx-23 or later. | No — requires power-off |
-| `topology.vnumaNodeCount` | Sets the number of virtual NUMA nodes. Must be set together with `topology.coresPerSocket`. The vCPU count should be evenly divisible by this value. Requires hardware version vmx-20 or later. | No — requires power-off |
-| `topology.exposeVnumaOnCpuHotadd` | Controls vNUMA exposure during CPU hot-add. Only relevant when `hotAddEnabled` is true. Requires hardware version vmx-20 or later. | No — requires power-off |
-| `hotAddEnabled` | Enables CPU hot-add (adding vCPUs while the VM is powered on). Maps to `ConfigSpec.CpuHotAddEnabled`. Requires hardware version vmx-20 or later. | No — requires power-off |
-| `iommuEnabled` | Enables Intel VT-d / IOMMU. Required for SR-IOV and PCI passthrough workloads. Requires EFI firmware (`spec.bootOptions.firmware = "efi"`). | No — requires power-off |
-| `nestedHardwareVirtualizationEnabled` | Exposes hardware-assisted virtualization to the guest OS, enabling nested hypervisors. | No — requires power-off |
-| `performanceCountersEnabled` | Enables virtualized CPU performance counters (vPMC) for guest profiling tools. | No — requires power-off |
-| `reservationLockedToMax` | Pins the host CPU reservation to guarantee full CPU capacity. Overrides `spec.resources.requests.cpu` when set. Requires hardware version vmx-23 or later. | No — requires power-off |
+| `latencySensitivity` | vSphere CPU scheduler latency sensitivity. One of `Normal`, `High`, or `HighWithHyperthreading`. `High` and `HighWithHyperthreading` require full CPU reservation (`spec.resources.requests.cpu` set to 100% of the VM's vCPU capacity in MHz) and full memory reservation (`spec.resources.requests.memory == spec.memory`, or `spec.memoryAdvanced.reservationLockedToMax: true`). `HighWithHyperthreading` also sets `ConfigSpec.SimultaneousThreads=2`. | Yes |
+| `topology.coresPerSocket` | Number of cores per virtual socket. Maps to `ConfigSpec.NumCoresPerSocket`. `0` is a sentinel for "auto" (equivalent to leaving the field unset). | No — requires power-off |
+| `topology.vnumaNodeCount` | Sets the number of virtual NUMA nodes. When set to a value > 0, `topology.coresPerSocket` must also be set to a non-zero value. The vCPU count should be evenly divisible by this value. `0` is a sentinel for "auto" (equivalent to leaving the field unset). Requires hardware version 20 or later. | No — requires power-off |
+| `hotAddEnabled` | Enables CPU hot-add (adding vCPUs while the VM is powered on). Maps to `ConfigSpec.CpuHotAddEnabled`. Requires hardware version 11 or later. | No — requires power-off |
+| `iommuEnabled` | Enables Intel VT-d / IOMMU. Required for SR-IOV and PCI passthrough workloads. Requires hardware version 14 or later (Intel) / 18 or later (AMD). | No — requires power-off |
+| `nestedHardwareVirtualizationEnabled` | Exposes hardware-assisted virtualization to the guest OS, enabling nested hypervisors. Requires hardware version 9 or later. | No — requires power-off |
+| `performanceCountersEnabled` | Enables virtualized CPU performance counters (vPMC) for guest profiling tools. Requires hardware version 9 or later. | No — requires power-off |
 
 ```yaml
 spec:
   cpuAdvanced:
-    latencySensitivity: High
     topology:
       coresPerSocket: 4
       vnumaNodeCount: 2
     hotAddEnabled: true
     iommuEnabled: false
-    reservationLockedToMax: true
 ```
+
+!!! note "High latency sensitivity requires full reservation"
+
+    ```yaml
+    spec:
+      cpu: "8"
+      memory: 16Gi
+      resources:
+        requests:
+          cpu: "16000"     # 100% of an 8-vCPU class at 2GHz/core, illustrative
+          memory: 16Gi     # equals spec.memory
+      cpuAdvanced:
+        latencySensitivity: HighWithHyperthreading
+    ```
 
 #### spec.memoryAdvanced
 
@@ -508,8 +522,8 @@ spec:
 
 | Sub-field | Description | Hot-reconfigurable |
 |-----------|-------------|--------------------|
-| `hotAddEnabled` | Enables memory hot-add (adding RAM while the VM is powered on). Maps to `ConfigSpec.MemoryHotAddEnabled`. Requires hardware version vmx-20 or later. | No — requires power-off |
-| `reservationLockedToMax` | Pins the host memory reservation to the full guest-visible memory size. Required for SR-IOV workloads. Maps to `ConfigSpec.MemoryReservationLockedToMax`. | No — requires power-off |
+| `hotAddEnabled` | Enables memory hot-add (adding RAM while the VM is powered on). Maps to `ConfigSpec.MemoryHotAddEnabled`. Requires hardware version 7 or later. | No — requires power-off |
+| `reservationLockedToMax` | Pins the host memory reservation to the full guest-visible memory size. Required for SR-IOV workloads. Maps to `ConfigSpec.MemoryReservationLockedToMax`. | Yes |
 
 ```yaml
 spec:
@@ -517,6 +531,27 @@ spec:
     hotAddEnabled: true
     reservationLockedToMax: true
 ```
+
+#### ComputeConfigSynced Condition
+
+The condition `VirtualMachineComputeConfigSynced` reports whether `spec.resources`, `spec.cpuAdvanced`, and `spec.memoryAdvanced` are fully applied to the VM's live vSphere configuration. When every field is converged, the condition is:
+
+```yaml
+status:
+  conditions:
+  - type: VirtualMachineComputeConfigSynced
+    status: "True"
+```
+
+When `status` is `"False"`, `reason` is one of the following, in order of precedence — if fields fall into more than one category, only the highest-precedence reason is reported:
+
+| Reason | Description |
+|--------|-------------|
+| `PrerequisiteNotMet` | One or more fields cannot be applied because a prerequisite is unmet — a minimum hardware version (e.g. `cpuAdvanced.hotAddEnabled` needs 11) or a runtime condition such as a configured vNUMA topology. `message` lists every blocked field and why, e.g. `"Prerequisites not met: cpuAdvanced.hotAddEnabled (requires hwVer >= 11)"`. |
+| `PowerOffRequired` | No prerequisite failures, but one or more fields are not currently hot-pluggable while the VM is powered on. `message` lists the deferred fields; they apply automatically the next time the VM is powered off. |
+| `ComputeConfigMismatch` | No blocked fields, but at least one field still needs to be written to converge spec and the live configuration. This is normally transient and clears on the next reconcile. |
+
+If the condition is ever `False`, refer first to `reason` and then `message` for which fields are affected.
 
 ## Encryption
 
@@ -744,6 +779,26 @@ spec:
 
 If `spec.network.interfaces` is not specified when deploying a VM, a default network interface is added unless `spec.network.disabled` is `true`.
 
+#### VPC Port Setting
+
+An interface that is connected to a VPC `Subnet` may name the `SubnetPortSetting` to apply to its port with the optional field `spec.network.interfaces[].portSettingName`, ex.:
+
+```yaml
+network:
+  interfaces:
+  - name: eth0
+    network:
+      apiVersion: crd.nsx.vmware.com/v1alpha1
+      kind:       Subnet
+      name:       my-subnet
+    portSettingName: my-port-setting
+```
+
+VM Operator sets the value as `spec.portSettingName` of the `SubnetPort` it creates for the interface, and NSX Operator applies the named port setting. Please note:
+
+* The field is rejected unless the interface's network is a VPC `Subnet`. A `SubnetSet` is not supported, which includes the namespace's default network that is used when `network` is not specified, so the `network` must be set explicitly with `kind: Subnet`.
+* The field is mutually exclusive with `externalRef`, since VM Operator does not modify an externally owned `SubnetPort`.
+
 #### Network Adapter Type
 
 The `VirtualMachineClass` used to deploy a VM determines the type for the VM's network adapters. If the number of interfaces for a `VirtualMachine` exceeds the number of interfaces in a `VirtualMachineClass`, the `VirtualVmxnet3` type is used for the additional interfaces. For example, consider the following `VirtualMachineClass` that specifies two different network interfaces:
@@ -807,25 +862,46 @@ Each `spec.network.interfaces[]` entry may include an optional `type` of `VMXNet
 | Field | Description |
 |-------|-------------|
 | `type` | Virtual device model: `VMXNet3`, `SRIOV`, or legacy types `E1000`, `E1000e`, `VMXNet2`, or `PCNet32`. Omitted values are backfilled from the running VM's hardware during schema upgrade, by interface order as described above. |
-| `vnumaNodeID` | Pins the adapter to a virtual NUMA node; must match the VM's CPU topology and required minimum hardware version. |
+| `vnumaNodeID` | Pins the adapter to a virtual NUMA node. Requires EFI firmware (`spec.bootOptions.firmware: efi`), a non-zero `spec.cpuAdvanced.topology.vnumaNodeCount`, and a minimum hardware version. Unlike the `vmxnet3` PowerCycle-mode fields below, this field is never hot-pluggable — changing it always requires the VM to be powered off. |
 | `vmxnet3` | VMXNet3-only performance and offload settings. **Requires `type: VMXNet3`.** See [VMXNet3 interface tuning](#vmxnet3-interface-tuning). |
-| `advancedProperties` | Additional per-adapter VMX settings as key/value pairs. Keys must not duplicate a first-class field (for example a key that duplicates a `vmxnet3` subfield is rejected). |
+| `advancedProperties` | Additional per-adapter VMX settings as key/value pairs. Keys must not duplicate a first-class field (for example a key that duplicates a `vmxnet3` subfield is rejected). Like `spec.advanced.extraConfig`, bag key changes are always written immediately regardless of power state and never produce `PowerCyclePending`. |
 
 #### VMXNet3 interface tuning
 
 Use `spec.network.interfaces[].vmxnet3` only when `type` is `VMXNet3`. The API rejects this block for other adapter types.
 
-| Field | Description |
-|-------|-------------|
-| `uptv2Enabled` | Enables UPT v2 (uniform passthrough) for this adapter. Requires a sufficiently high VM hardware version, UPT-capable hardware, full memory reservation, and a current VMXNet3 guest driver. |
-| `ctxPerDev` | Transmit context threading: `PerVM` (default), `PerDevice`, or `PerQueue` (often used with RSS for high throughput). |
-| `rssOffloadEnabled` | Receive Side Scaling offload so the physical NIC can spread receive traffic across queues. |
-| `udpRssEnabled` | Extends RSS-style distribution to UDP as well as TCP. |
-| `pnicFeatures` | Set of physical NIC queue features (for example `ReceiveSideScaling`, `LargeReceiveOffload`). |
-| `coalescingScheme` | Interrupt coalescing mode: `Disabled`, `Adapt`, `Static`, or `RateBasedCoalescing`. |
-| `coalescingParams` | Parameter string for `Static` or `RateBasedCoalescing` (packet queue limit or interrupts per second, depending on scheme). Ignored for `Disabled` or `Adapt`. |
+| Field | Description | Change applies on |
+|-------|-------------|:----:|
+| `uptv2Enabled` | Enables UPT v2 (uniform passthrough) for this adapter. VM Operator only validates a sufficiently high VM hardware version and full memory reservation before applying; UPT-capable physical hardware and a current VMXNet3 guest driver are additional vSphere-level requirements that are *not* validated by VM Operator. | Live* |
+| `ctxPerDev` | Transmit context threading: `PerVM` (default), `PerDevice`, or `PerQueue` (often used with RSS for high throughput). | PowerCycle |
+| `rssOffloadEnabled` | Receive Side Scaling offload so the physical NIC can spread receive traffic across queues. | PowerCycle |
+| `udpRssEnabled` | Extends RSS-style distribution to UDP as well as TCP. | PowerCycle |
+| `pnicFeatures` | Set of physical NIC queue features (for example `ReceiveSideScaling`, `LargeReceiveOffload`). | PowerCycle |
+| `coalescingScheme` | Interrupt coalescing mode: `Disabled`, `Adapt`, `Static`, or `RateBasedCoalescing`. | Live |
+| `coalescingParams` | Parameter string for `Static` or `RateBasedCoalescing` (packet queue limit or interrupts per second, depending on scheme). Ignored for `Disabled` or `Adapt`. | Live |
+
+The `Change applies on` column reflects how a change to that field is applied when the VM is already powered on: **Live** fields apply and report synced immediately; **PowerCycle** fields are written to the VM immediately but are not considered fully synced — and the VM reports `NetworkConfigSynced=False/PowerCyclePending` — until the VM is next power-cycled (powered off, then on). See [NetworkConfigSynced condition](#networkconfigsynced-condition) below for the full set of reasons this condition can report.
+
+`*` `uptv2Enabled` is hot-pluggable and, once its prerequisite is met, applies immediately like a `Live` field — it does not use the ExtraConfig PowerCycle mechanism and never produces `PowerCyclePending`. If the prerequisite is not met, it instead produces `PrerequisiteNotMet`.
 
 VM-level advanced options are documented in [Advanced VM settings](#advanced-vm-settings).
+
+#### NetworkConfigSynced condition
+
+`status.extraConfig` includes the effective per-interface VMX keys the operator is managing, merged from `spec.network.interfaces[].vmxnet3` and `advancedProperties`.
+
+The `VirtualMachineNetworkConfigSynced` condition reports whether these per-interface settings have been applied. When `status: False`, the `reason` field explains why:
+
+| Reason | Description |
+|--------|-------------|
+| `PrerequisiteNotMet` | A field's prerequisite (hardware version, EFI firmware, or vNUMA topology) is not met. Only `vnumaNodeID` and `uptv2Enabled` can trigger this reason. |
+| `PowerOffRequired` | A field that requires the VM to be powered off to take effect (`vnumaNodeID`) changed while the VM was powered on; the change applies once the VM is powered off — no subsequent power-on is required. |
+| `PowerCyclePending` | A `PowerCycle`-mode `vmxnet3` field (`ctxPerDev`, `rssOffloadEnabled`, `udpRssEnabled`, or `pnicFeatures`) changed while the VM was powered on. The value is written immediately, but a power-cycle is required to fully converge. |
+| `NetworkConfigError` | The reconciler failed to apply the desired configuration. |
+
+When multiple conditions apply in the same update, `PrerequisiteNotMet` takes priority over `PowerOffRequired`, which in turn takes priority over `PowerCyclePending`.
+
+`advancedProperties` bag key changes are always written immediately, regardless of power state, and never produce any of the above reasons — the condition reports `True` for those keys right away.
 
 #### Per-interface guest network configuration
 
@@ -837,7 +913,7 @@ There are several options which may be used to influence the guest's per-interfa
 | `spec.network.interfaces[].addresses` | The IP4 and IP6 addresses (with prefix length) for the interface | ✓ | ✓ | ✓ |
 | `spec.network.interfaces[].dhcp4` | Controls IPv4 DHCP: `true` requests a DHCP address, `false` explicitly disables DHCP (relies on static allocation), omitted defers to the network provider | ✓ | ✓ | ✓ |
 | `spec.network.interfaces[].dhcp6` | Controls DHCPv6: `true` requests a DHCPv6 address, `false` explicitly disables DHCPv6 (relies on static allocation), omitted defers to the network provider | ✓ | ✓ | ✓ |
-| `spec.network.interfaces[].ipamModes` | Requests which IP address families (`IPv4`, `IPv6`, or both) the network provider allocates for this interface; omitted means the provider applies its default | ✓ | ✓ | ✓ |
+| `spec.network.interfaces[].ipamModes` | Requests which IP address families (`IPv4`, `IPv6`, or both) the network provider allocates for this interface; omitted means the provider applies its default. Cannot be changed after the interface is created, including the transition from unset to set | ✓ | ✓ | ✓ |
 | `spec.network.interfaces[].gateway4` | The IP4 address of the gateway for the IP4 address family | ✓ | ✓ | ✓ |
 | `spec.network.interfaces[].gateway6` | The IP6 address of the gateway for the IP6 address family | ✓ | ✓ | ✓ |
 | `spec.network.interfaces[].mtu` | The maximum transmission unit size in bytes | ✓ |  |  |
@@ -914,7 +990,7 @@ VM advanced settings can be configured using optional fields under `spec.advance
 
 | Field | Description | Change applies on |
 |-------|-------------|:----:|
-| `bootDiskCapacity` | Desired capacity of the boot disk from the VM image. Ignored when deploying from an ISO with CD-ROM devices. Resizing has guest and risk implications. | _NA_ |
+| `bootDiskCapacity` | Desired capacity of the boot disk from the VM image. Applied when the VM is deployed. Ignored when deploying from an ISO with CD-ROM devices, and ignored once the boot disk has a PVC, resize the PVC instead. Resizing has guest and risk implications. | _NA_ |
 | `defaultVolumeProvisioningMode` | Default provisioning mode for PVCs owned by this VM. | _NA_ |
 | `changeBlockTracking` | Enables change block tracking for backup integrations. | _NA_ |
 | `preferHtEnabled` | Prefer scheduling vCPUs on hyperthreads of the same core for locality. | PowerCycle |
@@ -950,45 +1026,6 @@ The `VirtualMachineExtraConfigSynced` condition (and the analogous `VirtualMachi
 If a `PowerOff`-mode field and a `PowerCycle`-mode field both change in the same update, `PowerOffRequired` takes priority and is reported instead of `PowerCyclePending`.
 
 These reasons are only ever produced by first-class fields. A `spec.advanced.extraConfig` bag key change is applied immediately and the condition reports `True` right away, even if that particular key actually requires a power cycle to take effect — VM Operator does not track this for arbitrary keys.
-
-## Compute Reconfiguration
-
-`spec.resources`, `spec.cpuAdvanced`, and `spec.memoryAdvanced` enable field-level override of compute settings for Telco VNF workloads requiring deterministic scheduling or hardware-pinned resources.
-
-### spec.resources
-
-Overrides the guest-visible compute allocation and host-level resource policies independently of the `VirtualMachineClass`.
-
-| Field | Description |
-|-------|-------------|
-| `size.cpu` | Guest-visible vCPU count (whole number, e.g. `"4"`). Maps to `ConfigSpec.NumCPUs`. |
-| `size.memory` | Guest-visible RAM (e.g. `"8Gi"`). Maps to `ConfigSpec.MemoryMB`. |
-| `requests.cpu` | Host CPU reservation in **MHz** (e.g. `"2000"` for 2 GHz). Maps to `CpuAllocation.Reservation`. |
-| `requests.memory` | Host memory reservation (e.g. `"8Gi"`). Maps to `MemoryAllocation.Reservation`. |
-| `limits.cpu` | Host CPU limit in **MHz**; omit for unlimited. Maps to `CpuAllocation.Limit`. |
-| `limits.memory` | Host memory limit; omit for unlimited. Maps to `MemoryAllocation.Limit`. |
-
-> `requests` and `limits` CPU values are in **MHz**, not Kubernetes millicores. Using the `m` suffix (e.g. `"2000m"`) is rejected by admission.
-
-### spec.cpuAdvanced
-
-| Field | Description |
-|-------|-------------|
-| `latencySensitivity` | CPU scheduler latency class: `Low`, `Normal`, `High`, `HighWithHyperthreading`. `High`/`HighWithHyperthreading` require `requests = size`. Requires power-off. |
-| `topology.coresPerSocket` | Cores per virtual socket (≥ 1). Maps to `ConfigSpec.NumCoresPerSocket`. Requires power-off. |
-| `topology.coresPerNumaNode` | Cores per virtual NUMA node (≥ 1). Sets the number of vNUMA nodes = total vCPUs / value. Requires power-off. |
-| `topology.exposeVnumaOnCpuHotadd` | Expose vNUMA topology when vCPUs are hot-added. Only relevant when `hotAddEnabled` is true and vNUMA is configured. Requires power-off. |
-| `hotAddEnabled` | Allow vCPU hot-add while the VM is powered on. Incompatible with `latencySensitivity` High/HighWithHyperthreading. Requires power-off to enable. |
-| `iommuEnabled` | Enable IOMMU (VT-d / Intel VT-d). Required for SR-IOV and PCI passthrough. Requires EFI firmware. Requires power-off. |
-| `nestedHardwareVirtualizationEnabled` | Expose hardware virtualisation to the guest OS (nested hypervisor / VMX). Requires power-off. |
-| `performanceCountersEnabled` | Enable vPMC so profiling tools inside the guest can access hardware performance counters. Requires power-off. |
-
-### spec.memoryAdvanced
-
-| Field | Description |
-|-------|-------------|
-| `hotAddEnabled` | Allow memory hot-add while the VM is powered on. Requires power-off to enable. |
-| `reservationLockedToMax` | Pin host memory reservation to the full guest RAM size. Required for SR-IOV workloads. Requires power-off. |
 
 ## Storage
 
@@ -1456,22 +1493,21 @@ For volumes that were automatically created from VM images:
 
 2. **Removing Additional Image Disks**: Additional disks from the image can be removed from `spec.volumes`, but:
     - The automatically created PVC has an owner reference to the VM
-    - When the VM is deleted, all owned PVCs are automatically deleted
     - If you remove the volume from `spec.volumes` but keep the VM, the PVC remains but is no longer attached
+    - When the VM is later deleted, VM Operator removes its owner reference from any PVC that is no longer attached, immediately before the VM's finalizer is removed. A detached PVC therefore **survives** VM deletion instead of being cascade-deleted, matching how a traditional vSphere VM behaves — only disks still attached at delete time are destroyed with the VM. See [Preventing Owner Reference Removal](#preventing-owner-reference-removal) to opt a specific PVC out of this behavior.
 
-3. **Reclaiming Storage**: To properly clean up a removed image-based volume:
+3. **Reclaiming Storage**: To properly clean up a removed image-based volume that survived VM deletion:
    ```bash
-   # First, remove from spec.volumes (as shown above)
-   # Then delete the PVC
    kubectl delete pvc disk-<uuid> -n <namespace>
    ```
 
 !!! note "PVC Ownership"
     PVCs created automatically for image disks have `ownerReferences` pointing to the VM. This means:
 
-    - Deleting the VM will cascade delete all owned PVCs
-    - Removing the volume from `spec.volumes` does NOT delete the PVC automatically
-    - To prevent accidental data loss, you must explicitly delete the PVC
+    - Deleting the VM cascade-deletes only the PVCs that are **still attached** (listed in `spec.volumes`) at the time of deletion
+    - A PVC that was detached from `spec.volumes` before the VM was deleted has its owner reference removed and survives the VM's deletion, unless it carries the `vmoperator.vmware.com/keep-owner-ref` annotation
+    - Removing the volume from `spec.volumes` does NOT delete the PVC automatically, whether or not the VM is later deleted
+    - To prevent accidental data loss, an attached PVC — or a detached PVC that has survived VM deletion and is no longer needed — must be deleted explicitly
 
 ##### Detach vs. Delete
 
@@ -1487,6 +1523,9 @@ To detach a volume temporarily (keeping the data for potential reattachment):
 1. Remove the volume from `spec.volumes`
 2. Keep the PVC in the namespace
 3. Later, add the volume back to `spec.volumes` with the same PVC claim name
+
+!!! note "Detaching Before VM Deletion"
+    If a volume is detached and the VM is later deleted, VM Operator automatically removes the VM's owner reference from the detached PVC immediately before the VM's finalizer is removed. The PVC is therefore **not** cascade-deleted along with the VM. To restore the old cascade-delete behavior for a specific PVC, annotate it with `vmoperator.vmware.com/keep-owner-ref` — see [Preventing Owner Reference Removal](#preventing-owner-reference-removal).
 
 ##### Volume Removal Prerequisites
 
@@ -1621,9 +1660,25 @@ When the system automatically creates PVCs for disks that come from VM images, t
 
 ##### Ownership and Lifecycle
 
-- **Owner References**: Automatically created PVCs have an owner reference pointing to the `VirtualMachine`. When the VM is deleted, the PVCs are automatically deleted as well.
+- **Owner References**: Automatically created PVCs have an owner reference pointing to the `VirtualMachine`. When the VM is deleted, PVCs that are still attached (listed in `spec.volumes`) are automatically deleted along with it. A PVC that was detached before the VM was deleted has its owner reference removed immediately before the VM's finalizer is removed, so it survives instead of being cascade-deleted — see [Preventing Owner Reference Removal](#preventing-owner-reference-removal) to opt a specific PVC out of this behavior.
 - **Naming Convention**: PVCs are created with generated names following the pattern `disk-<uuid>`. This ensures uniqueness across the namespace.
-- **DataSource Reference**: Each PVC includes a `dataSourceRef` field pointing back to the VM, indicating the PVC was created through the automatic registration process.
+- **DataSource Reference**: Each PVC includes a `dataSourceRef` field pointing back to the VM, indicating the PVC was created through the automatic registration process. Unlike the owner reference, `dataSourceRef` is immutable once set and is never removed, even after the disk is detached or the VM is deleted.
+
+##### Preventing Owner Reference Removal
+
+By default, once a PVC is no longer attached to a VM — its entry has been removed from `spec.volumes` — VM Operator removes the VM's owner reference from that PVC the next time the VM is deleted, immediately before the VM's finalizer is removed. This lets a detached PVC survive VM deletion instead of being cascade-deleted, matching how a traditional vSphere VM behaves: only disks still attached at delete time are destroyed with the VM.
+
+To opt a specific PVC out of this behavior — for example, if you intend to reattach it later and still want it cleaned up automatically should you never get around to it — annotate the PVC with:
+
+```yaml
+metadata:
+  annotations:
+    vmoperator.vmware.com/keep-owner-ref: ""
+```
+
+- Only the presence of the annotation key is checked; its value is never inspected, so any value (including an empty string) opts the PVC out.
+- The annotation is evaluated only at the moment the VM is deleted, against whichever PVCs are detached at that time. It has no effect on a PVC that is still attached, since an attached PVC's owner reference is never removed in the first place.
+- The annotation lives on the PVC, not the VM, and only affects that specific PVC.
 
 ##### Storage Class and Policies
 
@@ -1993,7 +2048,7 @@ spec:
     name: my-compute-policy
 ```
 
-Only `ComputePolicy` objects with `spec.enforcementMode: Optional` can be explicitly applied to VMs through the `spec.policies` field. Mandatory policies are automatically applied based on their match criteria and do not need to be specified.
+Only `ComputePolicy`, `AutomaticVMEvictionPolicy`, `BestEffortRestartPolicy`, and `ControlledRebalancingPolicy` objects with `spec.enforcementMode: Optional` can be explicitly applied to VMs through the `spec.policies` field. Mandatory policies are automatically applied based on their match criteria and do not need to be specified.
 
 ### Status
 
@@ -2025,6 +2080,31 @@ A `ComputePolicy` defines compute-related policies for VMs, such as placement ru
 
 The policy may include references to `TagPolicy` objects that define vSphere tags to be applied to activate the policy.
 
+#### AutomaticVMEvictionPolicy
+
+An `AutomaticVMEvictionPolicy` authorizes DRS to power off a matching VM when it cannot be evacuated from a host entering maintenance mode (for example, a VM using PCI passthrough or a multi-GPU device that has no live-migration path). It reuses `ComputePolicy`'s spec/status shape and can be:
+
+- **Mandatory**: Automatically applied to VMs based on match criteria
+- **Optional**: Must be explicitly referenced in the VM's `spec.policies` field
+
+Like `ComputePolicy`, it may include references to `TagPolicy` objects that define the vSphere tag(s) applied to activate the policy. VM Operator does not decide which VMs are powered off or perform the power-off itself — it only applies the vSphere tag that DRS acts on.
+
+#### BestEffortRestartPolicy
+
+A `BestEffortRestartPolicy` controls whether a VM powered off by DRS for host maintenance is, on a best-effort basis, restarted on any available host in the cluster afterward (rather than only the original host). It reuses `ComputePolicy`'s spec/status shape and can be:
+
+- **Mandatory**: Automatically applied to VMs based on match criteria
+- **Optional**: Must be explicitly referenced in the VM's `spec.policies` field
+
+#### ControlledRebalancingPolicy
+
+A `ControlledRebalancingPolicy` excludes a matching VM from evacuation by DRS during cluster load balancing, so the VM stays on its current host until it is explicitly relocated. It reuses `ComputePolicy`'s spec/status shape and can be:
+
+- **Mandatory**: Automatically applied to VMs based on match criteria
+- **Optional**: Must be explicitly referenced in the VM's `spec.policies` field
+
+Like `ComputePolicy`, it may include references to `TagPolicy` objects that define the vSphere tag(s) applied to activate the policy. VM Operator does not decide when a VM is rebalanced — it only applies the vSphere tag that DRS acts on.
+
 #### TagPolicy
 
 A `TagPolicy` defines vSphere tags that should be applied to workloads. These are typically referenced by `ComputePolicy` objects and are not directly applied to VMs.
@@ -2047,7 +2127,7 @@ The evaluation results are reflected in `status.policies`, showing all policies 
 
 The optional field `spec.affinity` that may be used to define a set of affinity/anti-affinity scheduling rules for VMs.
 
-**Important**: The `spec.affinity` field can only be used by VMs that belong to a VirtualMachineGroup. To use affinity rules, the VM must have a non-empty `spec.groupName` value that references a valid VirtualMachineGroup in the same namespace.
+When the `VMHardAffinityDuringExecution` capability is enabled, the `spec.affinity` field may be used by any VM, regardless of whether the VM belongs to a VirtualMachineGroup. Otherwise, the VM must have a non-empty `spec.groupName` value that references a valid VirtualMachineGroup in the same namespace.
 
 ### Virtual Machine Affinity/Anti-affinity
 
@@ -2092,7 +2172,7 @@ metadata:
   labels:
     app: my-app-1
 spec:
-  groupName: my-vm-group  # Required for affinity rules
+  groupName: my-vm-group  # Optional
   affinity:
     vmAffinity:
       requiredDuringSchedulingPreferredDuringExecution:
@@ -2120,7 +2200,7 @@ metadata:
   labels:
     tier: database
 spec:
-  groupName: database-group  # Required for affinity rules
+  groupName: database-group  # Optional
   affinity:
     vmAntiAffinity:
       requiredDuringSchedulingPreferredDuringExecution:
@@ -2129,6 +2209,54 @@ spec:
             tier: database
         topologyKey: kubernetes.io/hostname
 ```
+
+### Affinity status
+
+When the `VMHardAffinityDuringExecution` capability is enabled, `status.affinity.policies` reports every VM Operator affinity policy that applies to the VM and whether the VM currently complies with it. This includes policies requested by the VM's own `spec.affinity` and policies that other VMs requested and that apply to this VM because it carries the target labels.
+
+```yaml
+status:
+  affinity:
+    policies:
+    - type: AntiAffinity
+      strictness: RequiredDuringSchedulingPreferredDuringExecution
+      topologyKey: kubernetes.io/hostname
+      targets:
+      - key: tier
+        value: database
+      policyID: 8f1c2d0e-1b2a-4c3d-9e8f-0a1b2c3d4e5f
+      compliance: Compliant
+      origin: Self
+```
+
+Each entry has the following fields:
+
+| Field | Description |
+|-------|-------------|
+| `type` | `Affinity` or `AntiAffinity`. |
+| `strictness` | The verb from `spec.affinity` that produced the policy, such as `RequiredDuringSchedulingPreferredDuringExecution`. |
+| `topologyKey` | `kubernetes.io/hostname` for a host-level policy or `topology.kubernetes.io/zone` for a zone-level policy. |
+| `targets` | The label key/value pairs the policy matches, sorted by key and then value. |
+| `policyID` | The vCenter compute policy ID. Empty while `compliance` is `Pending`. |
+| `compliance` | See below. |
+| `origin` | `Self` when the VM's own `spec.affinity` requests the policy. `Peer` when another VM's `spec.affinity` requests it and it applies to this VM because the VM carries the target labels. |
+
+The `compliance` field is one of:
+
+| Value | Meaning |
+|-------|---------|
+| `Pending` | VM Operator has not yet mapped the policy to its vCenter policy ID. This is expected shortly after the affinity is requested, and the entry is completed without any action. |
+| `Compliant` | vCenter reports that the VM satisfies the policy. |
+| `NotCompliant` | vCenter reports that the VM violates the policy. |
+| `NotApplicable` | vCenter reports that the policy does not currently apply to the VM. |
+| `Unknown` | vCenter reports a compliance state that VM Operator does not recognize. |
+
+Notes:
+
+- Compliance is the value that vCenter most recently recorded. Changes are reflected on the VM without any action from the user.
+- `status.affinity` is removed when no affinity policy applies to the VM, and it is not set when the capability is disabled.
+- Policies in vCenter that were not created by VM Operator are not reported.
+- Entries are sorted, so the order is stable across reconciles.
 
 ## VirtualMachine Groups
 
@@ -2156,7 +2284,6 @@ When a VM joins a group:
 - An owner reference to the group is automatically added to the VM
 - The VM appears in the group's `status.members` list
 - The VM inherits the group's power state management
-- The VM can use affinity rules (when `spec.groupName` is set)
 
 ### VirtualMachineGroup Resource
 
@@ -2178,18 +2305,19 @@ spec:
   - members:
     - name: database-vm
       kind: VirtualMachine
-    powerOnDelay: 10s
   - members:
     - name: app-server-1
       kind: VirtualMachine
     - name: app-server-2
       kind: VirtualMachine
-    powerOnDelay: 5s
+    powerOnDelay: 10s
+    powerOffDelay: 30s
   - members:
     - name: web-server-1
       kind: VirtualMachine
     - name: web-server-2
       kind: VirtualMachine
+    powerOnDelay: 5s
 ```
 
 ### Boot Ordering
@@ -2199,12 +2327,43 @@ Boot ordering allows you to control the startup sequence of VMs within a group:
 - **Boot groups**: VMs are organized into sequential boot groups
 - **Parallel startup**: All members within a boot group start simultaneously
 - **Delays**: Optional delays between boot groups ensure dependencies are ready
-- **Power off**: When powering off, all members stop immediately without delays
+- **Power on**: When powering on, boot groups are processed in order, one at a time (see [Power-On Ordering](#power-on-ordering))
+- **Power off**: When powering off, boot groups are processed in reverse order, one at a time (see [Power-Off Ordering](#power-off-ordering))
 
 Example use cases:
 - Starting database servers before application servers
 - Ensuring infrastructure services are ready before dependent workloads
 - Implementing multi-tier application startup sequences
+
+### Power-On Ordering
+
+When a group's `spec.powerState` is set to `PoweredOn`, the boot groups power on in order (first boot group first):
+
+- **One boot group at a time**: A boot group powers on only after every member of the previous boot group is powered on. A VM counts as powered on when its `status.powerState` is `PoweredOn`. VM Operator does not wait for the guest operating system or VMware Tools to be ready. The members of a boot group that waits keep their current desired power state, and their `PowerStateSynced` condition has the reason `Queued`.
+- **Delays count from completion**: `powerOnDelay` is a wait before the members of the boot group power on. It starts when the previous boot group is powered on, and it is not cumulative. In the example above, the database VM powers on first, the application servers power on 10 seconds after the database VM is powered on, and the web servers power on 5 seconds after both application servers are powered on.
+- **First boot group, without a delay**: The first boot group has no previous boot group to wait for, so its `powerOnDelay` has no effect.
+- **Members that do not power on**: A member that does not exist, that does not have `spec.groupName` set to the group, or that cannot power on, stops the power on at its boot group. For example, a VM that has a `poweron.check.vmoperator.vmware.com/` annotation does not power on until the annotation is removed, so later boot groups wait for it. Create or fix the member, or remove it from `spec.bootOrder`, to continue.
+- **Nested groups**: A member group counts as powered on when all of its VMs, at any depth, are powered on. During a power on, the member group's `PowerStateSynced` condition names the VM that is not yet powered on.
+- **Changes during a power on**: The group works out the next step from its current spec and the current state of its members. If a member of a boot group that already started is powered off, the group powers it on again, and later boot groups wait for it. This also applies to the VMs of a member group. Edits to the group, such as a changed `spec.bootOrder`, apply from the next step.
+
+The power on is complete when every boot group is powered on. After that, a member whose power state is changed directly is reported with the reason `NotSynced`, and the group does not change it back.
+
+### Power-Off Ordering
+
+When a group's `spec.powerState` is set to `PoweredOff`, the boot groups power off in reverse order (last boot group first):
+
+- **One boot group at a time**: A boot group powers off only after every member of the group before it in the power-off sequence (the next higher index) is powered off. This applies to every `powerOffMode`. The members of a boot group that waits keep their current desired power state, and their `PowerStateSynced` condition has the reason `Queued`.
+- **Delays count from completion**: `powerOffDelay` is a wait before the members of the boot group power off. It starts when the previous boot group is powered off, and it is not cumulative. In the example above, the web servers power off first, the application servers power off 30 seconds after both web servers are powered off, and the database VM powers off as soon as both application servers are powered off.
+- **Last boot group, without a delay**: The last boot group is the first to power off. It has no earlier group in the power-off sequence to wait for, so its `powerOffDelay` has no effect.
+- **Power off modes**: `powerOffMode` keeps its usual meaning for each VM. With `TrySoft`, a VM that does not shut down within 5 minutes is powered off hard. With `Soft`, VM Operator never powers off a VM hard, so the next boot group waits until the VM is powered off.
+- **Suspended VMs**: A suspended VM counts as powered off when `powerOffMode` is `Soft`, because a soft power off does not act on a suspended VM. With `Hard` and `TrySoft`, the VM is powered off first.
+- **Missing members**: A member that does not exist, or that does not have `spec.groupName` set to the group, stops the power off at its boot group. Create the member or remove it from `spec.bootOrder` to continue.
+- **Nested groups**: A member group counts as powered off when all of its VMs, at any depth, are powered off. During a power off, the member group's `PowerStateSynced` condition names the VM that is not yet powered off.
+- **Changes during a power off**: The group works out the next step from its current spec and the current state of its members. If a member of a boot group that already started is powered on, the group powers it off again, and later boot groups wait for it. This also applies to the VMs of a member group. Edits to the group, such as a new `powerOffMode` or a changed `spec.bootOrder`, apply from the next step. A guest shutdown that is already running is not interrupted.
+
+The power off is complete when every boot group is powered off. After that, a member whose power state is changed directly is reported with the reason `NotSynced`, and the group does not change it back.
+
+If a power off cannot continue, for example because a guest does not shut down in `Soft` mode, change the group's `powerOffMode`, change `spec.powerState`, or remove the member from `spec.bootOrder`.
 
 ### Nested Groups
 
@@ -2239,7 +2398,7 @@ Groups provide coordinated power state control:
 
 Groups can influence VM placement through:
 
-- **Affinity rules**: VMs in a group can define affinity/anti-affinity rules (requires `spec.groupName` to be set)
+- **Affinity rules**: VMs in a group can define affinity/anti-affinity rules
 - **Placement status**: The group's `status.members[].placement` shows placement recommendations
 - **Datastore recommendations**: Optimal datastore placement for group members
 
@@ -2283,7 +2442,7 @@ Groups and their members report various conditions:
 
 **Member Conditions**:
 - `GroupLinked`: Member exists and has `spec.groupName` set to this group
-- `PowerStateSynced`: Member's power state matches the group's desired state
+- `PowerStateSynced`: Member's power state matches the group's desired state. When it is false, the reason is `Pending` while the group's power state is applied, `Queued` while the member waits for an earlier boot group to reach the target power state, or `NotSynced` when the member's power state was changed directly
 - `PlacementReady`: Placement decision is available for this member
 
 ### Best Practices
@@ -2296,7 +2455,6 @@ Groups and their members report various conditions:
     - Test boot sequences to ensure dependencies are met
 
 1. **Affinity planning**:
-    - Only VMs with `spec.groupName` set can use affinity rules
     - Design affinity rules at the group level for consistency
     - Consider both zone and host-level distribution
 

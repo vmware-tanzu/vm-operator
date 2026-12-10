@@ -52,7 +52,6 @@ func VMSnapshotSpec(ctx context.Context, inputGetter func() VMSnapshotSpecInput)
 		svClusterClient       ctrlclient.Client
 		vmSvcClusterResources *e2eConfig.Resources
 		vmSvcNamespace        string
-		skipCleanup           bool
 
 		randomString    string
 		vmName          string
@@ -77,10 +76,7 @@ func VMSnapshotSpec(ctx context.Context, inputGetter func() VMSnapshotSpecInput)
 
 	skipChecks := func() {
 		skipper.SkipUnlessInfraIs(vmSnapshotInput.Config.InfraConfig.InfraName, consts.WCP)
-		skipper.SkipUnlessSupervisorCapabilityEnabled(ctx, vmSvcClusterProxy, consts.VirtualMachineSnapshotCapabilityName)
-		skipper.SkipUnlessSnapshotFSSEnabled(ctx, vmSvcClusterProxy, vmSvcE2EConfig)
-
-		skipCleanup = false
+		skipper.SkipUnlessSupervisorCapabilityEnabled(vmSnapshotInput.Config.SupervisorCapabilities, consts.VirtualMachineSnapshotCapabilityName)
 	}
 
 	BeforeEach(func() {
@@ -97,14 +93,13 @@ func VMSnapshotSpec(ctx context.Context, inputGetter func() VMSnapshotSpecInput)
 		vmSvcClusterResources = vmSvcE2EConfig.InfraConfig.ManagementClusterConfig.Resources
 		vmSvcNamespace = vmSnapshotInput.WCPNamespaceName
 		svClusterClient = vmSvcClusterProxy.GetClient()
-		skipCleanup = true
 
 		skipChecks()
 
 		vmSnapshotCancelPodWatches := framework.WatchPodLogsAndEventsInNamespaces(
 			ctx,
 			[]string{vmSvcE2EConfig.GetVariable("VMOPNamespace")},
-			vmSvcClusterProxy.GetClientSet(),
+			vmSvcClusterProxy.GetRESTConfig(),
 			filepath.Join(vmSnapshotInput.ArtifactFolder, vmSnapshotSpecName))
 		DeferCleanup(vmSnapshotCancelPodWatches)
 
@@ -113,36 +108,35 @@ func VMSnapshotSpec(ctx context.Context, inputGetter func() VMSnapshotSpecInput)
 		vmSnapshot1Name = "sn-1-" + randomString
 		vmSnapshot2Name = "sn-2-" + randomString
 		vmSnapshot3Name = "sn-3-" + randomString
-	})
 
-	AfterEach(func() {
-		if skipCleanup {
-			return
+		snapshotNames := []string{vmSnapshot1Name, vmSnapshot2Name, vmSnapshot3Name}
+		kubeconfigPath := vmSvcClusterProxy.GetKubeconfigPath()
+
+		dumps := []vmoperator.DumpFunc{
+			vmoperator.DescribeResource(kubeconfigPath, "vm", vmSvcNamespace, vmName),
+		}
+		for _, name := range snapshotNames {
+			dumps = append(dumps,
+				vmoperator.DescribeResource(kubeconfigPath, "virtualmachinesnapshot", vmSvcNamespace, name))
 		}
 
-		vmoperator.VerifyVMDeleted(ctx, svClusterClient, vmSvcE2EConfig, vmSvcNamespace, vmName)
-		vmoperator.EnsureVMSnapshotDeleted(ctx, vmSvcClusterProxy.GetClient(),
-			vmSvcE2EConfig, manifestbuilders.VirtualMachineSnapshotYaml{
-				Namespace: vmSvcNamespace,
-				Name:      vmSnapshot1Name,
-			})
-		vmoperator.EnsureVMSnapshotDeleted(ctx, vmSvcClusterProxy.GetClient(),
-			vmSvcE2EConfig, manifestbuilders.VirtualMachineSnapshotYaml{
-				Namespace: vmSvcNamespace,
-				Name:      vmSnapshot2Name,
-			})
-		vmoperator.EnsureVMSnapshotDeleted(ctx, vmSvcClusterProxy.GetClient(),
-			vmSvcE2EConfig, manifestbuilders.VirtualMachineSnapshotYaml{
-				Namespace: vmSvcNamespace,
-				Name:      vmSnapshot3Name,
-			})
+		vmoperator.DeferCleanupWithDumpOnFailure(func(ctx context.Context) {
+			vmoperator.VerifyVMDeleted(ctx, svClusterClient, vmSvcE2EConfig, vmSvcNamespace, vmName)
+			for _, name := range snapshotNames {
+				vmoperator.EnsureVMSnapshotDeleted(ctx, svClusterClient,
+					vmSvcE2EConfig, manifestbuilders.VirtualMachineSnapshotYaml{
+						Namespace: vmSvcNamespace,
+						Name:      name,
+					})
+			}
+		}, dumps...)
 	})
 
 	When("VM doesn't have PVC", func() {
 		BeforeEach(func() {
-			vmservice.DeployVMWithCloudInit(ctx, vmSvcClusterProxy, vmSvcE2EConfig, vmSvcClusterResources, vmSvcNamespace, vmName, "", nil)
+			createSnapshotVM(ctx, vmSvcE2EConfig, svClusterClient, vmSvcClusterResources, vmSvcNamespace, vmName)
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, vmSvcE2EConfig, svClusterClient, vmSvcNamespace, vmName)
-			vmoperator.WaitForVirtualMachinePowerState(ctx, vmSvcE2EConfig, svClusterClient, vmSvcNamespace, vmName, "PoweredOn")
+			vmoperator.WaitForVirtualMachinePowerState(ctx, vmSvcE2EConfig, svClusterClient, vmSvcNamespace, vmName, vmopv1.VirtualMachinePowerStateOn)
 		})
 
 		It("successfully create, update, revert to, and delete vm snapshots", Label("smoke"), func() {
@@ -315,6 +309,10 @@ func VMSnapshotSpec(ctx context.Context, inputGetter func() VMSnapshotSpecInput)
 				true,
 				[]vmopv1.VirtualMachineSnapshotReference{*vmSnapshotReference(vmSnapshot3Name)})
 
+			By("Set power off mode to hard so deletion doesn't wait on a graceful guest shutdown")
+			vmservice.UpdateVMPowerOffMode(ctx, vmSvcClusterProxy, vmSvcE2EConfig,
+				vmName, vmSvcNamespace, vmopv1.VirtualMachinePowerOpModeHard)
+
 			By("Delete vm")
 			vmoperator.VerifyVMDeleted(ctx, vmSvcClusterProxy.GetClient(),
 				vmSvcE2EConfig, vmSvcNamespace, vmName)
@@ -391,17 +389,16 @@ func VMSnapshotSpec(ctx context.Context, inputGetter func() VMSnapshotSpecInput)
 
 	When("VM has PVC", func() {
 		BeforeEach(func() {
-			vmservice.DeployVMWithCloudInit(ctx, vmSvcClusterProxy, vmSvcE2EConfig, vmSvcClusterResources, vmSvcNamespace, vmName, "", []manifestbuilders.PVC{
-				{
+			createSnapshotVM(ctx, vmSvcE2EConfig, svClusterClient, vmSvcClusterResources, vmSvcNamespace, vmName,
+				manifestbuilders.PVC{
 					VolumeName:       "test-vol" + randomString,
 					ClaimName:        "test-claim" + randomString,
 					StorageClassName: vmSvcClusterResources.StorageClassName,
 					RequestSize:      "1Gi",
 					Namespace:        vmSvcNamespace,
-				},
-			})
+				})
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, vmSvcE2EConfig, svClusterClient, vmSvcNamespace, vmName)
-			vmoperator.WaitForVirtualMachinePowerState(ctx, vmSvcE2EConfig, svClusterClient, vmSvcNamespace, vmName, "PoweredOn")
+			vmoperator.WaitForVirtualMachinePowerState(ctx, vmSvcE2EConfig, svClusterClient, vmSvcNamespace, vmName, vmopv1.VirtualMachinePowerStateOn)
 		})
 
 		It("successfully create, and delete vm snapshots", func() {
@@ -470,7 +467,7 @@ func VMSnapshotSpec(ctx context.Context, inputGetter func() VMSnapshotSpecInput)
 
 			var err error
 
-			vCenterAdminClient, err = vcenter.NewVimClient(vCenterHostname, testbed.AdminUsername, testbed.AdminPassword)
+			vCenterAdminClient, err = vcenter.NewVimClientWithLogout(vCenterHostname, testbed.AdminUsername, testbed.AdminPassword)
 			Expect(err).ToNot(HaveOccurred(), "Failed to create vCenter admin client")
 
 			brownfieldVMName = fmt.Sprintf("brownfield-vm-snapshot-%s", randomString)
@@ -495,8 +492,6 @@ func VMSnapshotSpec(ctx context.Context, inputGetter func() VMSnapshotSpecInput)
 					Namespace: vmSvcNamespace,
 					Name:      vmSnapshot1Name,
 				})
-
-			vcenter.LogoutVimClient(vCenterAdminClient)
 		})
 
 		It("snapshot on an imported brownfield VM should succeed and quota should be calculated correctly",
@@ -528,7 +523,7 @@ func VMSnapshotSpec(ctx context.Context, inputGetter func() VMSnapshotSpecInput)
 
 				By("Waiting for the imported VM to power on")
 				vmoperator.WaitForVirtualMachinePowerState(
-					ctx, vmSvcE2EConfig, svClusterClient, vmSvcNamespace, importedVMName, "PoweredOn")
+					ctx, vmSvcE2EConfig, svClusterClient, vmSvcNamespace, importedVMName, vmopv1.VirtualMachinePowerStateOn)
 
 				By("Creating a snapshot on the imported brownfield VM")
 				vmservice.CreateVMSnapshot(ctx, vmSvcClusterProxy, manifestbuilders.VirtualMachineSnapshotYaml{
@@ -562,4 +557,98 @@ func VMSnapshotSpec(ctx context.Context, inputGetter func() VMSnapshotSpecInput)
 					vmSnapshot1Name)
 			})
 	})
+
+	When("CSI Backup API is enabled", Label("experimental"), func() {
+		BeforeEach(func() {
+			skipper.SkipUnlessSupervisorCapabilityEnabled(vmSnapshotInput.Config.SupervisorCapabilities, consts.CSIBackupAPICapabilityName)
+
+			createSnapshotVM(ctx, vmSvcE2EConfig, svClusterClient, vmSvcClusterResources, vmSvcNamespace, vmName)
+			vmoperator.WaitForVirtualMachineConditionCreated(ctx, vmSvcE2EConfig, svClusterClient, vmSvcNamespace, vmName)
+			vmoperator.WaitForVirtualMachinePowerState(ctx, vmSvcE2EConfig, svClusterClient, vmSvcNamespace, vmName, vmopv1.VirtualMachinePowerStateOn)
+
+			By("Enabling ChangeBlockTracking on the VM")
+			vm := &vmopv1.VirtualMachine{}
+			Expect(svClusterClient.Get(ctx, ctrlclient.ObjectKey{Namespace: vmSvcNamespace, Name: vmName}, vm)).To(Succeed())
+			vmPatch := vm.DeepCopy()
+			if vmPatch.Spec.Advanced == nil {
+				vmPatch.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{}
+			}
+			vmPatch.Spec.Advanced.ChangeBlockTracking = new(true)
+			Expect(svClusterClient.Patch(ctx, vmPatch, ctrlclient.MergeFrom(vm))).To(Succeed())
+
+			By("Waiting for the VM to be reconfigured with CBT")
+			Eventually(func(g Gomega) {
+				g.Expect(svClusterClient.Get(ctx, ctrlclient.ObjectKey{Namespace: vmSvcNamespace, Name: vmName}, vm)).To(Succeed())
+
+				g.Expect(vm.Status.ChangeBlockTracking).ToNot(BeNil())
+				g.Expect(*vm.Status.ChangeBlockTracking).To(BeTrue())
+			}, vmSvcE2EConfig.GetIntervals("default", "wait-virtual-machine-condition-update")...).Should(Succeed(), "Timed out waiting for VM to be updated with CBT")
+		})
+
+		It("exposes the disk list in VirtualMachineSnapshot", func() {
+			By("create vm snapshot 1")
+			vmservice.CreateVMSnapshot(ctx, vmSvcClusterProxy, manifestbuilders.VirtualMachineSnapshotYaml{
+				Namespace: vmSvcNamespace,
+				Name:      vmSnapshot1Name,
+				VMName:    vmName,
+			})
+
+			By("Verifying Snapshot's status")
+			vmoperator.VerifyVirtualMachineSnapshotCondition(ctx, vmSvcE2EConfig,
+				vmSvcClusterProxy.GetClient(),
+				vmSvcNamespace,
+				vmSnapshot1Name,
+				vmopv1.VirtualMachinePowerStateOff,
+				false,
+				[]vmopv1.VirtualMachineSnapshotReference{})
+
+			By("Verifying Snapshot's disks are populated")
+			Eventually(func(g Gomega) {
+				vmSnapshot := &vmopv1.VirtualMachineSnapshot{}
+				err := svClusterClient.Get(ctx, ctrlclient.ObjectKey{Namespace: vmSvcNamespace, Name: vmSnapshot1Name}, vmSnapshot)
+				g.Expect(err).ToNot(HaveOccurred())
+				g.Expect(vmSnapshot.Status.Disks).ToNot(BeEmpty(), "Expected snapshot disks to be populated")
+
+				// Verify ChangedBlockTrackingID is populated. This is verified here in e2e
+				// since unit tests using vcsim cannot verify it due to govmomi limitations.
+				for _, disk := range vmSnapshot.Status.Disks {
+					g.Expect(disk.ChangedBlockTrackingID).ToNot(BeEmpty(), "Expected ChangeBlockTrackingID to be populated")
+				}
+			}, vmSvcE2EConfig.GetIntervals("default", "wait-virtual-machine-snapshot-condition")...).Should(Succeed(), "Timed out waiting for snapshot disks to be populated")
+		})
+	})
+}
+
+// createSnapshotVM creates the v1alpha5 VirtualMachine that the snapshot tests
+// take snapshots of, using the default Linux image, and then a PVC for each
+// entry in pvcs. The VM is described on failure and deleted by the cleanup
+// that VMSnapshotSpec registers for vmName, so none is registered here.
+func createSnapshotVM(
+	ctx context.Context,
+	config *e2eConfig.E2EConfig,
+	client ctrlclient.Client,
+	clusterResources *e2eConfig.Resources,
+	ns, vmName string,
+	pvcs ...manifestbuilders.PVC) {
+
+	GinkgoHelper()
+
+	imageName := vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, client, ns,
+		vmservice.GetDefaultImageDisplayName(clusterResources))
+
+	vm := manifestbuilders.VirtualMachineA5(manifestbuilders.VirtualMachineYaml{
+		Namespace:        ns,
+		Name:             vmName,
+		ImageName:        imageName,
+		VMClassName:      clusterResources.VMClassName,
+		StorageClassName: clusterResources.StorageClassName,
+		PVCs:             pvcs,
+	})
+	claims, err := manifestbuilders.PersistentVolumeClaims(pvcs)
+	Expect(err).NotTo(HaveOccurred(), "failed to build PVCs")
+
+	Expect(client.Create(ctx, vm)).To(Succeed(), "failed to create VirtualMachine %s/%s", ns, vmName)
+	for _, claim := range claims {
+		Expect(client.Create(ctx, claim)).To(Succeed(), "failed to create PVC %s/%s", claim.Namespace, claim.Name)
+	}
 }

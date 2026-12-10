@@ -9,8 +9,10 @@ import (
 	"fmt"
 
 	"github.com/go-logr/logr"
+	admissionv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -32,8 +34,10 @@ import (
 	byokv1 "github.com/vmware-tanzu/vm-operator/external/byok/api/v1alpha1"
 	capv1 "github.com/vmware-tanzu/vm-operator/external/capabilities/api/v1alpha1"
 	infrav1 "github.com/vmware-tanzu/vm-operator/external/infra/api/v1alpha1"
+	lifecyclev1 "github.com/vmware-tanzu/vm-operator/external/lifecycle/api/v1alpha1"
+	mobilityv1a4 "github.com/vmware-tanzu/vm-operator/external/mobility-operator/api/v1alpha4"
 	ncpv1alpha1 "github.com/vmware-tanzu/vm-operator/external/ncp/api/v1alpha1"
-	spqv1 "github.com/vmware-tanzu/vm-operator/external/storage-policy-quota/api/v1alpha2"
+	spqv1 "github.com/vmware-tanzu/vm-operator/external/storage-policy-quota/api/v1alpha3"
 	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
 	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 	cnsv1alpha1 "github.com/vmware-tanzu/vm-operator/external/vsphere-csi-driver/api/v1alpha1"
@@ -41,6 +45,7 @@ import (
 
 	vmopapi "github.com/vmware-tanzu/vm-operator/api"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
+	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
 )
@@ -78,6 +83,7 @@ func New(ctx context.Context, opts Options) (Manager, error) {
 	_ = vspherepolv1.AddToScheme(opts.Scheme)
 	_ = appv1a1.AddToScheme(opts.Scheme)
 	_ = infrav1.AddToScheme(opts.Scheme)
+	_ = lifecyclev1.AddToScheme(opts.Scheme)
 
 	//
 	// VM Op
@@ -88,8 +94,12 @@ func New(ctx context.Context, opts Options) (Manager, error) {
 		_ = imgregv1.AddToScheme(opts.Scheme)
 	}
 
-	if pkgcfg.FromContext(ctx).Features.VirtualMachineConfigPolicy {
+	if pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
 		_ = vimv1.AddToScheme(opts.Scheme)
+	}
+
+	if pkgcfg.FromContext(ctx).Features.StoragePolicyMutability {
+		_ = mobilityv1a4.AddToScheme(opts.Scheme)
 	}
 
 	if pkgcfg.FromContext(ctx).NetworkProviderType == pkgcfg.NetworkProviderTypeVPC {
@@ -103,6 +113,13 @@ func New(ctx context.Context, opts Options) (Manager, error) {
 			DefaultNamespaces: GetNamespaceCacheConfigs(opts.WatchNamespace),
 			DefaultTransform:  cache.TransformStripManagedFields(),
 			SyncPeriod:        &opts.SyncPeriod,
+			ByObject: map[client.Object]cache.ByObject{
+				// Only this configuration supplies the storage quota CA bundle.
+				// Filter API list/watch requests to avoid caching other webhooks.
+				&admissionv1.ValidatingWebhookConfiguration{}: {
+					Field: fields.OneTermEqualSelector("metadata.name", pkgconst.ValidatingWebhookConfigurationName),
+				},
+			},
 		},
 		Client: client.Options{
 			Cache: &client.CacheOptions{

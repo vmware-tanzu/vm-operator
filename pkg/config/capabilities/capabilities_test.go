@@ -187,10 +187,22 @@ var _ = Describe("UpdateCapabilities", func() {
 						capabilities.CapabilityKeyWorkloadIPv6: {
 							Activated: true,
 						},
-						capabilities.CapabilityKeyVirtualMachineConfigPolicy: {
+						capabilities.CapabilityKeyVMServiceClasslessVM: {
 							Activated: true,
 						},
 						capabilities.CapabilityKeyWorkloadNetworkConfiguration: {
+							Activated: true,
+						},
+						capabilities.CapabilityKeyVMEviction: {
+							Activated: true,
+						},
+						capabilities.CapabilityKeyControlledRebalancingPolicy: {
+							Activated: true,
+						},
+						capabilities.CapabilityKeyCSIBackupAPI: {
+							Activated: true,
+						},
+						capabilities.CapabilityKeyLifecycleHooks: {
 							Activated: true,
 						},
 					}
@@ -217,8 +229,12 @@ var _ = Describe("UpdateCapabilities", func() {
 							config.Features.VMVlanSubinterface = true
 							config.Features.PerNamespaceNetworkProvider = true
 							config.Features.WorkloadIPv6 = true
-							config.Features.VirtualMachineConfigPolicy = true
+							config.Features.VMServiceClasslessVM = true
 							config.Features.WorkloadNetworkConfiguration = true
+							config.Features.VMEviction = true
+							config.Features.ControlledRebalancingPolicy = true
+							config.Features.CSIBackupAPI = true
+							config.Features.LifecycleHooks = true
 						})
 					})
 					Specify("capabilities did not change", func() {
@@ -278,11 +294,23 @@ var _ = Describe("UpdateCapabilities", func() {
 					Specify(capabilities.CapabilityKeyWorkloadIPv6, func() {
 						Expect(pkgcfg.FromContext(ctx).Features.WorkloadIPv6).To(BeTrue())
 					})
-					Specify(capabilities.CapabilityKeyVirtualMachineConfigPolicy, func() {
-						Expect(pkgcfg.FromContext(ctx).Features.VirtualMachineConfigPolicy).To(BeTrue())
+					Specify(capabilities.CapabilityKeyVMServiceClasslessVM, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM).To(BeTrue())
 					})
 					Specify(capabilities.CapabilityKeyWorkloadNetworkConfiguration, func() {
 						Expect(pkgcfg.FromContext(ctx).Features.WorkloadNetworkConfiguration).To(BeTrue())
+					})
+					Specify(capabilities.CapabilityKeyVMEviction, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.VMEviction).To(BeTrue())
+					})
+					Specify(capabilities.CapabilityKeyControlledRebalancingPolicy, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.ControlledRebalancingPolicy).To(BeTrue())
+					})
+					Specify(capabilities.CapabilityKeyCSIBackupAPI, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.CSIBackupAPI).To(BeTrue())
+					})
+					Specify(capabilities.CapabilityKeyLifecycleHooks, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.LifecycleHooks).To(BeTrue())
 					})
 				})
 
@@ -344,11 +372,23 @@ var _ = Describe("UpdateCapabilities", func() {
 					Specify(capabilities.CapabilityKeyWorkloadIPv6, func() {
 						Expect(pkgcfg.FromContext(ctx).Features.WorkloadIPv6).To(BeTrue())
 					})
-					Specify(capabilities.CapabilityKeyVirtualMachineConfigPolicy, func() {
-						Expect(pkgcfg.FromContext(ctx).Features.VirtualMachineConfigPolicy).To(BeTrue())
+					Specify(capabilities.CapabilityKeyVMServiceClasslessVM, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM).To(BeTrue())
 					})
 					Specify(capabilities.CapabilityKeyWorkloadNetworkConfiguration, func() {
 						Expect(pkgcfg.FromContext(ctx).Features.WorkloadNetworkConfiguration).To(BeTrue())
+					})
+					Specify(capabilities.CapabilityKeyVMEviction, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.VMEviction).To(BeTrue())
+					})
+					Specify(capabilities.CapabilityKeyControlledRebalancingPolicy, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.ControlledRebalancingPolicy).To(BeTrue())
+					})
+					Specify(capabilities.CapabilityKeyCSIBackupAPI, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.CSIBackupAPI).To(BeTrue())
+					})
+					Specify(capabilities.CapabilityKeyLifecycleHooks, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.LifecycleHooks).To(BeTrue())
 					})
 				})
 			})
@@ -418,10 +458,22 @@ var _ = Describe("UpdateCapabilities", func() {
 						capabilities.CapabilityKeyWorkloadIPv6: {
 							Activated: false,
 						},
-						capabilities.CapabilityKeyVirtualMachineConfigPolicy: {
+						capabilities.CapabilityKeyVMServiceClasslessVM: {
 							Activated: false,
 						},
 						capabilities.CapabilityKeyWorkloadNetworkConfiguration: {
+							Activated: false,
+						},
+						capabilities.CapabilityKeyVMEviction: {
+							Activated: false,
+						},
+						capabilities.CapabilityKeyControlledRebalancingPolicy: {
+							Activated: false,
+						},
+						capabilities.CapabilityKeyCSIBackupAPI: {
+							Activated: false,
+						},
+						capabilities.CapabilityKeyLifecycleHooks: {
 							Activated: false,
 						},
 					}
@@ -485,11 +537,23 @@ var _ = Describe("UpdateCapabilities", func() {
 					Specify(capabilities.CapabilityKeyWorkloadIPv6, func() {
 						Expect(pkgcfg.FromContext(ctx).Features.WorkloadIPv6).To(BeFalse())
 					})
-					Specify(capabilities.CapabilityKeyVirtualMachineConfigPolicy, func() {
-						Expect(pkgcfg.FromContext(ctx).Features.VirtualMachineConfigPolicy).To(BeFalse())
+					Specify(capabilities.CapabilityKeyVMServiceClasslessVM, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM).To(BeFalse())
 					})
 					Specify(capabilities.CapabilityKeyWorkloadNetworkConfiguration, func() {
 						Expect(pkgcfg.FromContext(ctx).Features.WorkloadNetworkConfiguration).To(BeFalse())
+					})
+					Specify(capabilities.CapabilityKeyVMEviction, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.VMEviction).To(BeFalse())
+					})
+					Specify(capabilities.CapabilityKeyControlledRebalancingPolicy, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.ControlledRebalancingPolicy).To(BeFalse())
+					})
+					Specify(capabilities.CapabilityKeyCSIBackupAPI, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.CSIBackupAPI).To(BeFalse())
+					})
+					Specify(capabilities.CapabilityKeyLifecycleHooks, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.LifecycleHooks).To(BeFalse())
 					})
 				})
 
@@ -566,11 +630,23 @@ var _ = Describe("UpdateCapabilities", func() {
 					Specify(capabilities.CapabilityKeyWorkloadIPv6, func() {
 						Expect(pkgcfg.FromContext(ctx).Features.WorkloadIPv6).To(BeFalse())
 					})
-					Specify(capabilities.CapabilityKeyVirtualMachineConfigPolicy, func() {
-						Expect(pkgcfg.FromContext(ctx).Features.VirtualMachineConfigPolicy).To(BeFalse())
+					Specify(capabilities.CapabilityKeyVMServiceClasslessVM, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM).To(BeFalse())
 					})
 					Specify(capabilities.CapabilityKeyWorkloadNetworkConfiguration, func() {
 						Expect(pkgcfg.FromContext(ctx).Features.WorkloadNetworkConfiguration).To(BeFalse())
+					})
+					Specify(capabilities.CapabilityKeyVMEviction, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.VMEviction).To(BeFalse())
+					})
+					Specify(capabilities.CapabilityKeyControlledRebalancingPolicy, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.ControlledRebalancingPolicy).To(BeFalse())
+					})
+					Specify(capabilities.CapabilityKeyCSIBackupAPI, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.CSIBackupAPI).To(BeFalse())
+					})
+					Specify(capabilities.CapabilityKeyLifecycleHooks, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.LifecycleHooks).To(BeFalse())
 					})
 				})
 			})
@@ -918,17 +994,17 @@ var _ = Describe("UpdateCapabilitiesFeatures", func() {
 				Expect(pkgcfg.FromContext(ctx).Features.WorkloadIPv6).To(BeTrue())
 			})
 		})
-		Context(capabilities.CapabilityKeyVirtualMachineConfigPolicy, func() {
+		Context(capabilities.CapabilityKeyVMServiceClasslessVM, func() {
 			BeforeEach(func() {
-				Expect(pkgcfg.FromContext(ctx).Features.VirtualMachineConfigPolicy).To(BeFalse())
-				obj.Status.Supervisor[capabilities.CapabilityKeyVirtualMachineConfigPolicy] = capv1.CapabilityStatus{
+				Expect(pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM).To(BeFalse())
+				obj.Status.Supervisor[capabilities.CapabilityKeyVMServiceClasslessVM] = capv1.CapabilityStatus{
 					Activated: true,
 				}
 			})
 			Specify("Enabled", func() {
 				Expect(ok).To(BeTrue())
-				Expect(diff).To(Equal("VirtualMachineConfigPolicy=true"))
-				Expect(pkgcfg.FromContext(ctx).Features.VirtualMachineConfigPolicy).To(BeTrue())
+				Expect(diff).To(Equal("VMServiceClasslessVM=true"))
+				Expect(pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM).To(BeTrue())
 			})
 		})
 		Context(capabilities.CapabilityKeyWorkloadNetworkConfiguration, func() {
@@ -942,6 +1018,99 @@ var _ = Describe("UpdateCapabilitiesFeatures", func() {
 				Expect(ok).To(BeTrue())
 				Expect(diff).To(Equal("WorkloadNetworkConfiguration=true"))
 				Expect(pkgcfg.FromContext(ctx).Features.WorkloadNetworkConfiguration).To(BeTrue())
+			})
+		})
+		Context(capabilities.CapabilityKeyExtensionCompatConstraint, func() {
+			BeforeEach(func() {
+				Expect(pkgcfg.FromContext(ctx).Features.ExtensionCompatConstraint).To(BeFalse())
+				obj.Status.Supervisor[capabilities.CapabilityKeyExtensionCompatConstraint] = capv1.CapabilityStatus{
+					Activated: true,
+				}
+			})
+			Specify("Enabled", func() {
+				Expect(ok).To(BeTrue())
+				Expect(diff).To(Equal("ExtensionCompatConstraint=true"))
+				Expect(pkgcfg.FromContext(ctx).Features.ExtensionCompatConstraint).To(BeTrue())
+			})
+		})
+		Context(capabilities.CapabilityKeyVMHardAffinityDuringExecution, func() {
+			BeforeEach(func() {
+				Expect(pkgcfg.FromContext(ctx).Features.TaggingAPI).To(BeFalse())
+				Expect(pkgcfg.FromContext(ctx).Features.VMHardAffinityDuringExecution).To(BeFalse())
+				obj.Status.Supervisor[capabilities.CapabilityKeyVMHardAffinityDuringExecution] = capv1.CapabilityStatus{
+					Activated: true,
+				}
+			})
+			Specify("Enabled", func() {
+				Expect(ok).To(BeTrue())
+				Expect(diff).To(Equal("TaggingAPI=true,VMHardAffinityDuringExecution=true"))
+				Expect(pkgcfg.FromContext(ctx).Features.TaggingAPI).To(BeTrue())
+				Expect(pkgcfg.FromContext(ctx).Features.VMHardAffinityDuringExecution).To(BeTrue())
+			})
+		})
+		Context(capabilities.CapabilityKeyVMEviction, func() {
+			BeforeEach(func() {
+				Expect(pkgcfg.FromContext(ctx).Features.VMEviction).To(BeFalse())
+				obj.Status.Supervisor[capabilities.CapabilityKeyVMEviction] = capv1.CapabilityStatus{
+					Activated: true,
+				}
+			})
+			Specify("Enabled", func() {
+				Expect(ok).To(BeTrue())
+				Expect(diff).To(Equal("VMEviction=true"))
+				Expect(pkgcfg.FromContext(ctx).Features.VMEviction).To(BeTrue())
+			})
+		})
+		Context(capabilities.CapabilityKeyControlledRebalancingPolicy, func() {
+			BeforeEach(func() {
+				Expect(pkgcfg.FromContext(ctx).Features.ControlledRebalancingPolicy).To(BeFalse())
+				obj.Status.Supervisor[capabilities.CapabilityKeyControlledRebalancingPolicy] = capv1.CapabilityStatus{
+					Activated: true,
+				}
+			})
+			Specify("Enabled", func() {
+				Expect(ok).To(BeTrue())
+				Expect(diff).To(Equal("ControlledRebalancingPolicy=true"))
+				Expect(pkgcfg.FromContext(ctx).Features.ControlledRebalancingPolicy).To(BeTrue())
+			})
+		})
+		Context(capabilities.CapabilityKeyVMServiceNetworkInterfaceUnitNumbers, func() {
+			BeforeEach(func() {
+				Expect(pkgcfg.FromContext(ctx).Features.VMNetworkUnitNumbers).To(BeFalse())
+				obj.Status.Supervisor[capabilities.CapabilityKeyVMServiceNetworkInterfaceUnitNumbers] = capv1.CapabilityStatus{
+					Activated: true,
+				}
+			})
+			Specify("Enabled", func() {
+				Expect(ok).To(BeTrue())
+				Expect(diff).To(Equal("VMNetworkUnitNumbers=true"))
+				Expect(pkgcfg.FromContext(ctx).Features.VMNetworkUnitNumbers).To(BeTrue())
+			})
+		})
+		Context(capabilities.CapabilityKeyCSIBackupAPI, func() {
+			BeforeEach(func() {
+				Expect(pkgcfg.FromContext(ctx).Features.CSIBackupAPI).To(BeFalse())
+				obj.Status.Supervisor[capabilities.CapabilityKeyCSIBackupAPI] = capv1.CapabilityStatus{
+					Activated: true,
+				}
+			})
+			Specify("Enabled", func() {
+				Expect(ok).To(BeTrue())
+				Expect(diff).To(Equal("CSIBackupAPI=true"))
+				Expect(pkgcfg.FromContext(ctx).Features.CSIBackupAPI).To(BeTrue())
+			})
+		})
+		Context(capabilities.CapabilityKeyLifecycleHooks, func() {
+			BeforeEach(func() {
+				Expect(pkgcfg.FromContext(ctx).Features.LifecycleHooks).To(BeFalse())
+				obj.Status.Supervisor[capabilities.CapabilityKeyLifecycleHooks] = capv1.CapabilityStatus{
+					Activated: true,
+				}
+			})
+			Specify("Enabled", func() {
+				Expect(ok).To(BeTrue())
+				Expect(diff).To(Equal("LifecycleHooks=true"))
+				Expect(pkgcfg.FromContext(ctx).Features.LifecycleHooks).To(BeTrue())
 			})
 		})
 	})
@@ -1014,10 +1183,31 @@ var _ = Describe("WouldUpdateCapabilitiesFeatures", func() {
 			capabilities.CapabilityKeyWorkloadIPv6: {
 				Activated: true,
 			},
-			capabilities.CapabilityKeyVirtualMachineConfigPolicy: {
+			capabilities.CapabilityKeyVMServiceClasslessVM: {
 				Activated: true,
 			},
 			capabilities.CapabilityKeyWorkloadNetworkConfiguration: {
+				Activated: true,
+			},
+			capabilities.CapabilityKeyExtensionCompatConstraint: {
+				Activated: true,
+			},
+			capabilities.CapabilityKeyVMEviction: {
+				Activated: true,
+			},
+			capabilities.CapabilityKeyControlledRebalancingPolicy: {
+				Activated: true,
+			},
+			capabilities.CapabilityKeyVMServiceNetworkInterfaceUnitNumbers: {
+				Activated: true,
+			},
+			capabilities.CapabilityKeyVMHardAffinityDuringExecution: {
+				Activated: true,
+			},
+			capabilities.CapabilityKeyCSIBackupAPI: {
+				Activated: true,
+			},
+			capabilities.CapabilityKeyLifecycleHooks: {
 				Activated: true,
 			},
 		}
@@ -1051,8 +1241,16 @@ var _ = Describe("WouldUpdateCapabilitiesFeatures", func() {
 					config.Features.VMVlanSubinterface = true
 					config.Features.PerNamespaceNetworkProvider = true
 					config.Features.WorkloadIPv6 = true
-					config.Features.VirtualMachineConfigPolicy = true
+					config.Features.VMServiceClasslessVM = true
 					config.Features.WorkloadNetworkConfiguration = true
+					config.Features.ExtensionCompatConstraint = true
+					config.Features.VMEviction = true
+					config.Features.ControlledRebalancingPolicy = true
+					config.Features.VMNetworkUnitNumbers = true
+					config.Features.TaggingAPI = true
+					config.Features.VMHardAffinityDuringExecution = true
+					config.Features.CSIBackupAPI = true
+					config.Features.LifecycleHooks = true
 				})
 			})
 			Specify("capabilities did not change", func() {
@@ -1113,11 +1311,33 @@ var _ = Describe("WouldUpdateCapabilitiesFeatures", func() {
 			Specify(capabilities.CapabilityKeyWorkloadIPv6, func() {
 				Expect(pkgcfg.FromContext(ctx).Features.WorkloadIPv6).To(BeTrue())
 			})
-			Specify(capabilities.CapabilityKeyVirtualMachineConfigPolicy, func() {
-				Expect(pkgcfg.FromContext(ctx).Features.VirtualMachineConfigPolicy).To(BeTrue())
+			Specify(capabilities.CapabilityKeyVMServiceClasslessVM, func() {
+				Expect(pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM).To(BeTrue())
 			})
 			Specify(capabilities.CapabilityKeyWorkloadNetworkConfiguration, func() {
 				Expect(pkgcfg.FromContext(ctx).Features.WorkloadNetworkConfiguration).To(BeTrue())
+			})
+			Specify(capabilities.CapabilityKeyExtensionCompatConstraint, func() {
+				Expect(pkgcfg.FromContext(ctx).Features.ExtensionCompatConstraint).To(BeTrue())
+			})
+			Specify(capabilities.CapabilityKeyVMEviction, func() {
+				Expect(pkgcfg.FromContext(ctx).Features.VMEviction).To(BeTrue())
+			})
+			Specify(capabilities.CapabilityKeyControlledRebalancingPolicy, func() {
+				Expect(pkgcfg.FromContext(ctx).Features.ControlledRebalancingPolicy).To(BeTrue())
+			})
+			Specify(capabilities.CapabilityKeyVMServiceNetworkInterfaceUnitNumbers, func() {
+				Expect(pkgcfg.FromContext(ctx).Features.VMNetworkUnitNumbers).To(BeTrue())
+			})
+			Specify(capabilities.CapabilityKeyVMHardAffinityDuringExecution, func() {
+				Expect(pkgcfg.FromContext(ctx).Features.TaggingAPI).To(BeTrue())
+				Expect(pkgcfg.FromContext(ctx).Features.VMHardAffinityDuringExecution).To(BeTrue())
+			})
+			Specify(capabilities.CapabilityKeyCSIBackupAPI, func() {
+				Expect(pkgcfg.FromContext(ctx).Features.CSIBackupAPI).To(BeTrue())
+			})
+			Specify(capabilities.CapabilityKeyLifecycleHooks, func() {
+				Expect(pkgcfg.FromContext(ctx).Features.LifecycleHooks).To(BeTrue())
 			})
 		})
 
@@ -1140,13 +1360,20 @@ var _ = Describe("WouldUpdateCapabilitiesFeatures", func() {
 					config.Features.VMVlanSubinterface = false
 					config.Features.PerNamespaceNetworkProvider = false
 					config.Features.WorkloadIPv6 = false
-					config.Features.VirtualMachineConfigPolicy = false
+					config.Features.VMServiceClasslessVM = false
 					config.Features.WorkloadNetworkConfiguration = false
+					config.Features.ExtensionCompatConstraint = false
+					config.Features.VMEviction = false
+					config.Features.VMNetworkUnitNumbers = false
+					config.Features.TaggingAPI = false
+					config.Features.VMHardAffinityDuringExecution = false
+					config.Features.CSIBackupAPI = false
+					config.Features.LifecycleHooks = false
 				})
 			})
 			Specify("capabilities changed", func() {
 				Expect(ok).To(BeTrue())
-				Expect(diff).To(Equal("BringYourOwnEncryptionKey=true,GuestCustomizationVCDParity=true,ImmutableClasses=true,InventoryContentLibrary=true,MutableNetworks=true,PerNamespaceNetworkProvider=true,StoragePolicyMutability=true,TKGMultipleCL=true,VMAffinityDuringExecution=true,VMGroups=true,VMPlacementPolicies=true,VMSharedDisks=true,VMSnapshots=true,VMVlanSubinterface=true,VMWaitForFirstConsumerPVC=true,VSpherePolicies=true,VirtualMachineConfigPolicy=true,WorkloadDomainIsolation=true,WorkloadIPv6=true,WorkloadNetworkConfiguration=true"))
+				Expect(diff).To(Equal("BringYourOwnEncryptionKey=true,CSIBackupAPI=true,ControlledRebalancingPolicy=true,ExtensionCompatConstraint=true,GuestCustomizationVCDParity=true,ImmutableClasses=true,InventoryContentLibrary=true,LifecycleHooks=true,MutableNetworks=true,PerNamespaceNetworkProvider=true,StoragePolicyMutability=true,TKGMultipleCL=true,TaggingAPI=true,VMAffinityDuringExecution=true,VMEviction=true,VMGroups=true,VMHardAffinityDuringExecution=true,VMNetworkUnitNumbers=true,VMPlacementPolicies=true,VMServiceClasslessVM=true,VMSharedDisks=true,VMSnapshots=true,VMVlanSubinterface=true,VMWaitForFirstConsumerPVC=true,VSpherePolicies=true,WorkloadDomainIsolation=true,WorkloadIPv6=true,WorkloadNetworkConfiguration=true"))
 			})
 			Specify(capabilities.CapabilityKeyBringYourOwnKeyProvider, func() {
 				Expect(pkgcfg.FromContext(ctx).Features.BringYourOwnEncryptionKey).To(BeFalse())
@@ -1202,12 +1429,87 @@ var _ = Describe("WouldUpdateCapabilitiesFeatures", func() {
 			Specify(capabilities.CapabilityKeyWorkloadIPv6, func() {
 				Expect(pkgcfg.FromContext(ctx).Features.WorkloadIPv6).To(BeFalse())
 			})
-			Specify(capabilities.CapabilityKeyVirtualMachineConfigPolicy, func() {
-				Expect(pkgcfg.FromContext(ctx).Features.VirtualMachineConfigPolicy).To(BeFalse())
+			Specify(capabilities.CapabilityKeyVMServiceClasslessVM, func() {
+				Expect(pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM).To(BeFalse())
 			})
 			Specify(capabilities.CapabilityKeyWorkloadNetworkConfiguration, func() {
 				Expect(pkgcfg.FromContext(ctx).Features.WorkloadNetworkConfiguration).To(BeFalse())
 			})
+			Specify(capabilities.CapabilityKeyExtensionCompatConstraint, func() {
+				Expect(pkgcfg.FromContext(ctx).Features.ExtensionCompatConstraint).To(BeFalse())
+			})
+			Specify(capabilities.CapabilityKeyVMEviction, func() {
+				Expect(pkgcfg.FromContext(ctx).Features.VMEviction).To(BeFalse())
+			})
+			Specify(capabilities.CapabilityKeyControlledRebalancingPolicy, func() {
+				Expect(pkgcfg.FromContext(ctx).Features.ControlledRebalancingPolicy).To(BeFalse())
+			})
+			Specify(capabilities.CapabilityKeyVMServiceNetworkInterfaceUnitNumbers, func() {
+				Expect(pkgcfg.FromContext(ctx).Features.VMNetworkUnitNumbers).To(BeFalse())
+			})
+			Specify(capabilities.CapabilityKeyVMHardAffinityDuringExecution, func() {
+				Expect(pkgcfg.FromContext(ctx).Features.TaggingAPI).To(BeFalse())
+				Expect(pkgcfg.FromContext(ctx).Features.VMHardAffinityDuringExecution).To(BeFalse())
+			})
+			Specify(capabilities.CapabilityKeyCSIBackupAPI, func() {
+				Expect(pkgcfg.FromContext(ctx).Features.CSIBackupAPI).To(BeFalse())
+			})
+			Specify(capabilities.CapabilityKeyLifecycleHooks, func() {
+				Expect(pkgcfg.FromContext(ctx).Features.LifecycleHooks).To(BeFalse())
+			})
 		})
+	})
+})
+
+var _ = Describe("Classless VM capability", func() {
+	DescribeTable("updates the classless VM feature state",
+		func(initial, activated bool) {
+			ctx := pkgcfg.NewContext()
+			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+				config.Features.VMServiceClasslessVM = initial
+			})
+			obj := capv1.Capabilities{}
+			obj.Status.Supervisor = map[capv1.CapabilityName]capv1.CapabilityStatus{
+				capabilities.CapabilityKeyVMServiceClasslessVM: {Activated: activated},
+				"supports_telco_vm_service_api":                {Activated: !activated},
+				"supports_vm_service_vm_config_policy":         {Activated: !activated},
+			}
+			_, changed := capabilities.UpdateCapabilitiesFeatures(ctx, obj)
+			Expect(changed).To(Equal(initial != activated))
+			Expect(pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM).To(Equal(activated))
+		},
+		Entry("enable", false, true),
+		Entry("disable despite legacy keys", true, false),
+		Entry("already enabled", true, true),
+		Entry("already disabled despite legacy keys", false, false),
+	)
+
+	It("does not enable the feature from the retired keys alone", func() {
+		ctx := pkgcfg.NewContext()
+		obj := capv1.Capabilities{}
+		obj.Status.Supervisor = map[capv1.CapabilityName]capv1.CapabilityStatus{
+			"supports_telco_vm_service_api":        {Activated: true},
+			"supports_vm_service_vm_config_policy": {Activated: true},
+		}
+		_, changed := capabilities.UpdateCapabilitiesFeatures(ctx, obj)
+		Expect(changed).To(BeFalse())
+		Expect(pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM).To(BeFalse())
+	})
+})
+
+var _ = Describe("BringYourOwnNetworkInterface capability", func() {
+	It("defaults off and clears an inactive capability", func() {
+		ctx := pkgcfg.NewContext()
+		obj := capv1.Capabilities{}
+		capabilities.UpdateCapabilitiesFeatures(ctx, obj)
+		Expect(pkgcfg.FromContext(ctx).Features.BringYourOwnNetworkInterface).To(BeFalse())
+		obj.Status.Supervisor = map[capv1.CapabilityName]capv1.CapabilityStatus{
+			capabilities.CapabilityKeyBringYourOwnNetworkInterface: {Activated: true},
+		}
+		capabilities.UpdateCapabilitiesFeatures(ctx, obj)
+		Expect(pkgcfg.FromContext(ctx).Features.BringYourOwnNetworkInterface).To(BeTrue())
+		obj.Status.Supervisor[capabilities.CapabilityKeyBringYourOwnNetworkInterface] = capv1.CapabilityStatus{}
+		capabilities.UpdateCapabilitiesFeatures(ctx, obj)
+		Expect(pkgcfg.FromContext(ctx).Features.BringYourOwnNetworkInterface).To(BeFalse())
 	})
 })

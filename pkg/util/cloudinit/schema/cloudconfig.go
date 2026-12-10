@@ -1,4 +1,4 @@
-// This file was generated from JSON Schema using quicktype, do not modify it directly.
+// Code generated from JSON Schema using quicktype. DO NOT EDIT.
 // To parse and unparse this JSON data, add this code to your project and do:
 //
 //    cloudconfig, err := UnmarshalCloudconfig(bytes)
@@ -994,8 +994,8 @@ type AllClass struct {
 }
 
 type PackageClass struct {
-	Apt  []Cmd `json:"apt,omitempty"`
-	Snap []Cmd `json:"snap,omitempty"`
+	Apt  []AptElement `json:"apt,omitempty"`
+	Snap []AptElement `json:"snap,omitempty"`
 }
 
 type PhoneHomeClass struct {
@@ -2237,6 +2237,26 @@ func (x *PackageElement) MarshalJSON() ([]byte, error) {
 	return marshalUnion(nil, nil, nil, x.String, x.StringArray != nil, x.StringArray, x.PackageClass != nil, x.PackageClass, false, nil, false, nil, false)
 }
 
+type AptElement struct {
+	String      *string
+	StringArray []string
+}
+
+func (x *AptElement) UnmarshalJSON(data []byte) error {
+	x.StringArray = nil
+	object, err := unmarshalUnion(data, nil, nil, nil, &x.String, true, &x.StringArray, false, nil, false, nil, false, nil, false)
+	if err != nil {
+		return err
+	}
+	if object {
+	}
+	return nil
+}
+
+func (x *AptElement) MarshalJSON() ([]byte, error) {
+	return marshalUnion(nil, nil, nil, x.String, x.StringArray != nil, x.StringArray, false, nil, false, nil, false, nil, false)
+}
+
 // A list of keys to post or “all“. Default: “all“
 type PostUnion struct {
 	Enum      *PurplePost
@@ -2702,7 +2722,6 @@ func unmarshalUnion(data []byte, pi **int64, pf **float64, pb **bool, ps **strin
 		return false, errors.New("Cannot handle delimiter")
 	}
 	return false, errors.New("Cannot unmarshal union")
-
 }
 
 func marshalUnion(pi *int64, pf *float64, pb *bool, ps *string, haveArray bool, pa interface{}, haveObject bool, pc interface{}, haveMap bool, pm interface{}, haveEnum bool, pe interface{}, nullable bool) ([]byte, error) {

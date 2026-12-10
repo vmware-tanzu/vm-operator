@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.16.1
+    controller-gen.kubebuilder.io/version: v0.22.0
   name: virtualmachineguestoptions.vim.vmware.com
 spec:
   group: vim.vmware.com
@@ -49,6 +49,11 @@ spec:
                   ID is the desired guest ID for which to get the guest options,
                   ex.: OtherLinux64.
                 type: string
+                x-kubernetes-validations:
+                - message: id is immutable
+                  rule: self == oldSelf
+                - message: id must be provided
+                  rule: size(self) > 0
             required:
             - id
             type: object

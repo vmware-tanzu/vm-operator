@@ -1,4 +1,5 @@
-// Copyright (c) 2023 Broadcom. All Rights Reserved.
+// © Broadcom. All Rights Reserved.
+// The term "Broadcom" refers to Broadcom Inc. and/or its subsidiaries.
 // SPDX-License-Identifier: Apache-2.0
 
 package vmserviceapp
@@ -7,15 +8,23 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"strings"
 	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 
 	"golang.org/x/crypto/ssh"
 	e2eframework "k8s.io/kubernetes/test/e2e/framework"
 
 	e2essh "github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/ssh"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/redact"
 )
 
 const (
@@ -24,32 +33,31 @@ const (
 	configCheckCmd     = "grep -Fx %s /etc/ssh/sshd_config"
 	configChangeCmd    = "sed -i s/%s/%s/g /etc/ssh/sshd_config"
 	restartServiceCmd  = "systemctl restart sshd"
-
-	// templatesDirName is the directory (relative to REPO_ROOT) that contains
-	// the Packer HCL templates for the vsphere-supervisor builder.
-	// Templates are bundled in this repo under test/e2e/vmservice/vmserviceapp/templates/
-	// so no external plugin source checkout is needed at runtime.
-	templatesDirName = "test/e2e/vmservice/vmserviceapp/templates"
 )
 
 // PackerBuildCmdOpts contains the options to run a packer build command.
 type PackerBuildCmdOpts struct {
 	TemplateFilePath  string
 	TemplateVariables map[string]string
+	// Timeout bounds the whole packer build. Zero means no timeout beyond ctx.
+	Timeout time.Duration
 }
 
 // RunPackerBuildCmd runs a 'packer build' command with the given options.
 func RunPackerBuildCmd(ctx context.Context, opts PackerBuildCmdOpts) ([]byte, error) {
-	var repoRoot, pluginDirPath string
-	if repoRoot = os.Getenv("REPO_ROOT"); repoRoot == "" {
-		return nil, errors.New("REPO_ROOT is required for running packer build command")
-	}
-
+	var pluginDirPath string
 	if pluginDirPath = os.Getenv("PACKER_PLUGIN_DIR_PATH"); pluginDirPath == "" {
 		return nil, errors.New("PACKER_PLUGIN_DIR_PATH is required for running packer build command")
 	}
 
-	cmdArgs := []string{"build"}
+	if opts.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, opts.Timeout)
+		defer cancel()
+	}
+
+	// Timestamp each output line so a slow step can be identified from the output.
+	cmdArgs := []string{"build", "-timestamp-ui"}
 
 	// Add all the template variables to the packer build command.
 	for key, val := range opts.TemplateVariables {
@@ -58,32 +66,154 @@ func RunPackerBuildCmd(ctx context.Context, opts PackerBuildCmdOpts) ([]byte, er
 
 	// Add the template file path to the end of packer build command.
 	cmdArgs = append(cmdArgs, opts.TemplateFilePath)
-	cmd := exec.Command("packer", cmdArgs...)
+	cmd := exec.CommandContext(ctx, "packer", cmdArgs...)
+
+	// On timeout, interrupt packer so it runs its cleanup steps, and kill it if it doesn't exit in time.
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = 2 * time.Minute
 
 	// Set the command directory to ensure packer-plugin-vsphere binary is accessible.
 	cmd.Dir = pluginDirPath
-	e2eframework.Logf("Running command: %s (in %s)", cmd.String(), cmd.Dir)
+	e2eframework.Logf("Running command: %s (in %s)", redact.RedactSensitiveFlags(cmd.String()), cmd.Dir)
 
-	return cmd.Output()
+	out, err := cmd.Output()
+
+	// Output only captures stderr in the ExitError, so add it to the returned error.
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && len(exitErr.Stderr) > 0 {
+		err = fmt.Errorf("%w: stderr: %s", err, strings.TrimSpace(string(exitErr.Stderr)))
+	}
+
+	if err != nil && ctx.Err() != nil {
+		return out, fmt.Errorf("packer build did not finish (timeout %s): %w: %w", opts.Timeout, ctx.Err(), err)
+	}
+	return out, err
 }
 
-// GetTemplatePathInPackerPluginDir returns the path to the given Packer HCL
-// template file. Templates are bundled in this repo under
-// test/e2e/vmservice/vmserviceapp/templates/ and located via REPO_ROOT.
-func GetTemplatePathInPackerPluginDir(templateName string) (string, error) {
-	repoRoot := os.Getenv("REPO_ROOT")
-	if repoRoot == "" {
-		return "", errors.New("REPO_ROOT is empty")
+// WriteTemplateToDir writes the embedded Packer HCL template with the given
+// name into dir and returns the path of the written file. Packer needs a file
+// path, so the template is written out at run time.
+func WriteTemplateToDir(dir, templateName string) (string, error) {
+	data, err := templatesFS.ReadFile(path.Join("templates", templateName))
+	if err != nil {
+		return "", fmt.Errorf("failed to read embedded template %s: %w", templateName, err)
 	}
 
-	path := filepath.Join(repoRoot, templatesDirName, templateName)
-	if _, err := os.Stat(path); err == nil { //nolint:gosec // G703: path is built from known template dir
-		return path, nil
-	} else if os.IsNotExist(err) {
-		return "", fmt.Errorf("template file %s does not exist: %w", path, err)
-	} else {
-		return "", fmt.Errorf("failed to check if template file %s exists: %w", path, err)
+	templatePath := filepath.Join(dir, templateName)
+	if err := os.WriteFile(templatePath, data, 0o600); err != nil {
+		return "", fmt.Errorf("failed to write template file %s: %w", templatePath, err)
 	}
+
+	return templatePath, nil
+}
+
+// attachContentLibraryToNamespace associates the content library with the
+// namespace and registers a cleanup that detaches it. The returned function
+// detaches it early and is safe to call more than once, including by the
+// registered cleanup afterwards.
+func attachContentLibraryToNamespace(
+	wcpClient wcp.WorkloadManagementAPI,
+	namespace, contentLibraryID string,
+	writable bool) func() {
+
+	GinkgoHelper()
+
+	Expect(wcpClient.AssociateImageRegistryContentLibrariesToNamespace(namespace, wcp.ContentLibrarySpec{
+		ContentLibrary: contentLibraryID,
+		Writable:       writable,
+	})).To(Succeed(), "failed to attach content library %s (writable: %t) to namespace %s", contentLibraryID, writable, namespace)
+
+	attached := true
+	detach := func() {
+		GinkgoHelper()
+
+		if !attached {
+			return
+		}
+		attached = false
+		Expect(wcpClient.DisassociateImageRegistryContentLibrariesFromNamespace(namespace, contentLibraryID)).To(Succeed(),
+			"failed to detach content library %s from namespace %s", contentLibraryID, namespace)
+	}
+	DeferCleanup(detach)
+
+	return detach
+}
+
+// BastionEndpoint returns the host and port Packer must use to reach the SSH
+// bastion (the gateway VM), plus a function that releases any resources
+// created for that.
+//
+// Packer's SSH communicator dials the bastion with a plain TCP connection and
+// ignores ALL_PROXY, and it does not combine ssh_proxy_host with a bastion.
+// On an isolated testbed the gateway VM is only reachable through the jumphost
+// tunnel that setup-testbed-env.sh opens, so a local port is forwarded over
+// that tunnel's ControlMaster to the gateway's SSH port and Packer is pointed
+// at it. Outside an isolated testbed, the gateway is used directly.
+//
+// The forward is also recorded in the tunnel's forwards file so the tunnel
+// supervisor re-adds it after a jumphost reconnect, matching the helper in
+// hack/e2e/isolated.sh. The entry is left in place on cancel, as the shell
+// helper does; the file goes away when the tunnel is stopped.
+func BastionEndpoint(gatewayIP string) (string, int, func(), error) {
+	noop := func() {}
+
+	stateDir := os.Getenv("E2E_ISOLATED_STATE_DIR")
+	if stateDir == "" {
+		return gatewayIP, 22, noop, nil
+	}
+
+	ctl := filepath.Join(stateDir, "ctl")
+	if _, err := os.Stat(ctl); err != nil {
+		return "", 0, noop, fmt.Errorf("isolated tunnel control socket %s is not accessible: %w", ctl, err)
+	}
+
+	// The control-socket commands only use the socket, but need a destination.
+	target := "jumphost"
+	if b, err := os.ReadFile(filepath.Join(stateDir, "jump")); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+		target = strings.TrimSpace(string(b))
+	}
+
+	var lastOut []byte
+
+	for range 5 {
+		port := 20000 + rand.IntN(40000)
+		spec := fmt.Sprintf("127.0.0.1:%d:%s:22", port, gatewayIP)
+
+		fctx, fcancel := context.WithTimeout(context.Background(), 30*time.Second)
+		out, err := exec.CommandContext(fctx, "ssh", "-S", ctl, "-O", "forward", "-L", spec, target).CombinedOutput()
+		fcancel()
+		if err == nil {
+			// Record the forward so the tunnel supervisor re-adds it after a reconnect.
+			// Non-fatal: the forward works now; only the reconnect restore is lost.
+			if err := recordForward(filepath.Join(stateDir, "forwards"), spec); err != nil {
+				e2eframework.Logf("WARNING: failed to record forward %s for tunnel reconnects: %v", spec, err)
+			}
+			e2eframework.Logf("Forwarding 127.0.0.1:%d to the gateway VM %s:22 over the isolated tunnel", port, gatewayIP)
+			cancel := func() {
+				cctx, ccancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer ccancel()
+				_ = exec.CommandContext(cctx, "ssh", "-S", ctl, "-O", "cancel", "-L", spec, target).Run()
+			}
+			return "127.0.0.1", port, cancel, nil
+		}
+
+		lastOut = out
+	}
+
+	return "", 0, noop, fmt.Errorf("failed to forward a local port to the gateway VM over the isolated tunnel: %s", strings.TrimSpace(string(lastOut)))
+}
+
+// recordForward appends a forward spec, e.g. "127.0.0.1:20123:10.0.0.5:22",
+// to the isolated tunnel's forwards file so the supervisor in
+// hack/e2e/isolated.sh re-adds the forward when it relaunches the master.
+func recordForward(forwardsFile, spec string) error {
+	f, err := os.OpenFile(forwardsFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+
+	_, err = fmt.Fprintln(f, spec)
+	return err
 }
 
 // VerifyTCPForwarding checks the TCP forwarding config on the given gateway VM.
@@ -95,6 +225,7 @@ func VerifyTCPForwarding(gatewayIP, gatewayUsername, gatewayPassword string) err
 	if err != nil {
 		return err
 	}
+	defer func() { _ = gatewayCmdRunner.Close() }()
 
 	checkDisabledCmd := fmt.Sprintf(configCheckCmd, tcpForwardDisabled)
 

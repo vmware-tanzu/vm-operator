@@ -228,6 +228,22 @@ rules:
   - update
   - watch
 - apiGroups:
+  - lifecycle.vcfa.vmware.com
+  resources:
+  - lifecyclestages
+  verbs:
+  - create
+  - get
+  - patch
+- apiGroups:
+  - mobility-operator.vmware.com
+  resources:
+  - virtualmachineinframigrations
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
   - netoperator.vmware.com
   resources:
   - networkinterfaces
@@ -301,17 +317,6 @@ rules:
   - get
   - patch
   - update
-- apiGroups:
-  - vim.vmware.com
-  resources:
-  - virtualmachineconfigpolicies
-  verbs:
-  - create
-  - get
-  - list
-  - patch
-  - update
-  - watch
 - apiGroups:
   - vmoperator.vmware.com
   resources:
@@ -395,7 +400,11 @@ rules:
 - apiGroups:
   - vsphere.policy.vmware.com
   resources:
+  - automaticvmevictionpolicies
+  - besteffortrestartpolicies
   - computepolicies
+  - controlledrebalancingpolicies
+  - requiredduringexecutionvmplacementpolicies
   - tagpolicies
   verbs:
   - get
@@ -404,7 +413,10 @@ rules:
 - apiGroups:
   - vsphere.policy.vmware.com
   resources:
+  - automaticvmevictionpolicies/status
+  - besteffortrestartpolicies/status
   - computepolicies/status
+  - controlledrebalancingpolicies/status
   - tagpolicies/status
   verbs:
   - get
@@ -423,7 +435,20 @@ rules:
   - vsphere.policy.vmware.com
   resources:
   - policyevaluations/status
+  - tags/status
   verbs:
   - get
   - patch
   - update
+- apiGroups:
+  - vsphere.policy.vmware.com
+  resources:
+  - tags
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch

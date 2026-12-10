@@ -5,6 +5,8 @@
 package network
 
 import (
+	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -26,8 +28,91 @@ import (
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 )
 
-// MapEthernetDevicesToSpecIdx maps the VM's ethernet devices to the corresponding
-// entry in the VM's Spec.
+// CreateVirtualEthernetCard creates a new VirtualEthernetCard based on the Device
+// and the InterfaceSpec.
+func CreateVirtualEthernetCard(
+	ctx context.Context,
+	dev Device,
+	interfaceSpec vmopv1.VirtualMachineNetworkInterfaceSpec) (vimtypes.BaseVirtualDevice, error) {
+
+	backing, err := dev.Backing.EthernetCardBackingInfo(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("unable to get Ethernet card backing info for network ID %s (%s): %w",
+			dev.NetworkID, dev.Backing.Reference().Value, err)
+	}
+
+	var cardType string
+	// TODO: Honor interfaceSpec.Type if set.
+	switch interfaceSpec.Type { //nolint:gocritic
+	default:
+		cardType = "vmxnet3"
+	}
+
+	ethDev, err := object.EthernetCardTypes().CreateEthernetCard(cardType, backing)
+	if err != nil {
+		return nil, fmt.Errorf("unable to create Ethernet card for backing %s: %w",
+			dev.Backing.Reference().Value, err)
+	}
+
+	ethCard := ethDev.(vimtypes.BaseVirtualEthernetCard).GetVirtualEthernetCard()
+	ethCard.ExternalId = dev.ExternalID
+	if dev.MacAddress != "" {
+		ethCard.MacAddress = dev.MacAddress
+		ethCard.AddressType = string(vimtypes.VirtualEthernetCardMacTypeManual)
+	} else {
+		ethCard.AddressType = string(vimtypes.VirtualEthernetCardMacTypeGenerated)
+	}
+
+	// TODO: interfaceSpec.VNUMANodeID, VMXNet3. We need to sort out how to deal
+	// with the NetworkExtraConfig reconciler. First, during VM create, it is being
+	// called before vmCreateGenConfigSpecZipNetworkInterfaces, so it won't see these
+	// devices, and second it look like it depends on the DeviceKey being set, which
+	// it won't be until after the device is added to the VM. For VM create, my pref
+	// is to create the VM as-is instead of fixup after create. Similarly, when a NIC
+	// is added to a VM, the all this should land in the same Reconfigure.
+
+	return ethDev, nil
+}
+
+// UpdateVMClassEthCardFromDevice applies a Device to an existing Ethernet card
+// from the class ConfigSpec. This is used only during VM create.
+func UpdateVMClassEthCardFromDevice(
+	ctx context.Context,
+	dev Device,
+	ethCard *vimtypes.VirtualEthernetCard) error {
+
+	backing, err := dev.Backing.EthernetCardBackingInfo(ctx)
+	if err != nil {
+		return fmt.Errorf("unable to get Ethernet card backing info for network ID %s (%s): %w",
+			dev.NetworkID, dev.Backing.Reference().Value, err)
+	}
+
+	ethCard.Backing = backing
+	ethCard.SubnetId = ""
+	ethCard.ExternalId = dev.ExternalID
+
+	if dev.MacAddress != "" {
+		ethCard.MacAddress = dev.MacAddress
+		ethCard.AddressType = string(vimtypes.VirtualEthernetCardMacTypeManual)
+	} else { //nolint:staticcheck,revive
+		// BMV: IMO this must be Generated/TypeAssigned to avoid major foot gun, but we have tests assuming
+		// this is left as-is.
+		// ethCard.MacAddress = ""
+		// ethCard.AddressType = string(vimtypes.VirtualEthernetCardMacTypeGenerated)
+	}
+
+	return nil
+}
+
+// MapEthernetDevicesToSpecIdx maps the VM's Ethernet cards to the corresponding entry
+// in the VM's Spec. The result of this is used only to populate the VM Status with the
+// interface spec name. Note that since we populate status very early in the VM reconcile,
+// the VM Spec.Network.Interface may have been changed which means there isn't an Ethernet
+// card added to this VM yet. Therefore, all this is best-effort, and we have to use some
+// additional bit of information from the interface spec CR to match it to the device if
+// there is one.
+// It would be nice if VM Tools would send down the interface name in the guest so we
+// could just show that instead.
 func MapEthernetDevicesToSpecIdx(
 	vmCtx pkgctx.VirtualMachineContext,
 	client ctrlclient.Client,
@@ -51,7 +136,7 @@ func MapEthernetDevicesToSpecIdx(
 	}
 
 	for i, interfaceSpec := range vmCtx.VM.Spec.Network.Interfaces {
-		matchingIdx := findMatchingEthCardForInterfaceSpec(vmCtx, client, interfaceSpec, ethCards)
+		matchingIdx := FindMatchingEthCardForInterfaceSpec(vmCtx, client, interfaceSpec, ethCards)
 		if matchingIdx >= 0 {
 			devKeyToSpecIdx[ethCards[matchingIdx].GetVirtualDevice().Key] = i
 			ethCards = slices.Delete(ethCards, matchingIdx, matchingIdx+1)
@@ -60,23 +145,46 @@ func MapEthernetDevicesToSpecIdx(
 
 	return devKeyToSpecIdx
 }
-func findMatchingEthCardForInterfaceSpec(
+
+// FindMatchingEthCardForInterfaceSpec resolves a spec interface to the index
+// of its matching ethernet device in ethCards via provider-dispatched
+// MAC/ExternalID/backing matching, returning -1 when no device satisfies the
+// network provider's criteria. It dispatches on the configured
+// NetworkProviderType: VDS, NSXT, VPC, or Named. The matcher compares the MAC
+// only when the interface specifies one, the ExternalID only when non-empty,
+// and the backing per provider — mirroring FindMatchingEthCard's predicate.
+// Shared by the reconcile-time matching and the schema-upgrade backfill.
+func FindMatchingEthCardForInterfaceSpec(
 	vmCtx pkgctx.VirtualMachineContext,
 	client ctrlclient.Client,
 	interfaceSpec vmopv1.VirtualMachineNetworkInterfaceSpec,
 	ethCards object.VirtualDeviceList) int {
 
+	if !pkgcfg.FromContext(vmCtx).Features.PerNamespaceNetworkProvider {
+		if pkgcfg.FromContext(vmCtx).NetworkProviderType == pkgcfg.NetworkProviderTypeNamed {
+			return findMatchingEthCardNamed(vmCtx, client, interfaceSpec, ethCards)
+		}
+	}
+
+	if interfaceSpec.ExternalRef != nil {
+		return findMatchingEthCardExternal(vmCtx, client, interfaceSpec, ethCards)
+	}
+
 	matchingIdx := -1
 
-	switch pkgcfg.FromContext(vmCtx).NetworkProviderType {
-	case pkgcfg.NetworkProviderTypeVDS:
-		matchingIdx = findMatchingEthCardVDS(vmCtx, client, interfaceSpec, ethCards)
-	case pkgcfg.NetworkProviderTypeNSXT:
-		matchingIdx = findMatchingEthCardNSXT(vmCtx, client, interfaceSpec, ethCards)
-	case pkgcfg.NetworkProviderTypeVPC:
-		matchingIdx = findMatchingEthCardVPC(vmCtx, client, interfaceSpec, ethCards)
-	case pkgcfg.NetworkProviderTypeNamed:
-		matchingIdx = findMatchingEthCardNamed(vmCtx, client, interfaceSpec, ethCards)
+	// For this interface spec, try to find the Ethernet card that it most likely
+	// maps to. For an added/removed/changed interface, the device might not have
+	// been added yet so we have to use something derived from the interface spec
+	// to match it with a present device.
+	if group, err := getNetworkInterfaceAPIGroup(interfaceSpec); err == nil {
+		switch group {
+		case netopv1alpha1.SchemeGroupVersion.Group:
+			matchingIdx = findMatchingEthCardVDS(vmCtx, client, interfaceSpec, ethCards)
+		case ncpv1alpha1.SchemeGroupVersion.Group:
+			matchingIdx = findMatchingEthCardNSXT(vmCtx, client, interfaceSpec, ethCards)
+		case vpcv1alpha1.GroupVersion.Group:
+			matchingIdx = findMatchingEthCardVPC(vmCtx, client, interfaceSpec, ethCards)
+		}
 	}
 
 	return matchingIdx
@@ -88,25 +196,12 @@ func findMatchingEthCardVDS(
 	interfaceSpec vmopv1.VirtualMachineNetworkInterfaceSpec,
 	ethCards object.VirtualDeviceList) int {
 
-	var (
-		networkRefName string
-		networkRefType metav1.TypeMeta
-	)
-
-	if netRef := interfaceSpec.Network; netRef != nil {
-		// If Name is empty, NetOP will try to select the namespace default.
-		networkRefName = netRef.Name
-		networkRefType = netRef.TypeMeta
-	}
-
-	if kind := networkRefType.Kind; kind != "" && kind != "Network" {
-		return -1
-	}
+	networkName := interfaceSpec.Network.Name
 
 	netIf := &netopv1alpha1.NetworkInterface{}
 	netIfKey := types.NamespacedName{
 		Namespace: vmCtx.VM.Namespace,
-		Name:      NetOPCRName(vmCtx.VM.Name, networkRefName, interfaceSpec.Name, true),
+		Name:      NetOPCRName(vmCtx.VM.Name, networkName, interfaceSpec.Name, true),
 	}
 
 	// Check if a networkIf object exists with the older (v1a1) naming convention.
@@ -117,7 +212,7 @@ func findMatchingEthCardVDS(
 
 		// If NotFound set the netIf to the new v1a2 naming convention.
 		netIf.ObjectMeta = metav1.ObjectMeta{
-			Name:      NetOPCRName(vmCtx.VM.Name, networkRefName, interfaceSpec.Name, false),
+			Name:      NetOPCRName(vmCtx.VM.Name, networkName, interfaceSpec.Name, false),
 			Namespace: vmCtx.VM.Namespace,
 		}
 
@@ -134,6 +229,39 @@ func findMatchingEthCardVDS(
 	return findMatchingEthCardNetOpNetIf(netIf, ethCards, macAddress)
 }
 
+func findMatchingEthCardExternal(
+	vmCtx pkgctx.VirtualMachineContext,
+	client ctrlclient.Client,
+	interfaceSpec vmopv1.VirtualMachineNetworkInterfaceSpec,
+	ethCards object.VirtualDeviceList) int {
+
+	group, err := getNetworkInterfaceAPIGroup(interfaceSpec)
+	if err != nil {
+		return -1
+	}
+
+	obj, err := newExternalNetworkInterfaceObject(group)
+	if err != nil {
+		return -1
+	}
+
+	key := ctrlclient.ObjectKey{Namespace: vmCtx.VM.Namespace, Name: interfaceSpec.ExternalRef.Name}
+	if err := client.Get(vmCtx, key, obj); err != nil {
+		return -1
+	}
+
+	switch netIf := obj.(type) {
+	case *netopv1alpha1.NetworkInterface:
+		return findMatchingEthCardNetOpNetIf(netIf, ethCards, interfaceSpec.MACAddr)
+	case *ncpv1alpha1.VirtualNetworkInterface:
+		return findMatchingEthCardNCPNetIf(netIf, ethCards)
+	case *vpcv1alpha1.SubnetPort:
+		return findMatchingEthCardVPCSubnetPort(netIf, ethCards)
+	}
+
+	return -1
+}
+
 func findMatchingEthCardNetOpNetIf(
 	netIf *netopv1alpha1.NetworkInterface,
 	ethCards object.VirtualDeviceList,
@@ -145,13 +273,16 @@ func findMatchingEthCardNetOpNetIf(
 			continue
 		}
 
+		// TODO: For network migration when the NetworkID is a LogicalSwitchUUID,
+		// we'll need to match this like we do for NSXT/VPC.
+
 		ethCard := bEthCard.GetVirtualEthernetCard()
 		if id := netIf.Status.ExternalID; id != "" {
 			if ethCard.ExternalId != id {
 				continue
 			}
 		} else if ethCard.ExternalId != "" {
-			// This ethernet device has an external ID but the network interface CR does
+			// This Ethernet card has an external ID but the network interface CR does
 			// not. In VDS, the external ID is only set on newly created interface CRs so
 			// don't continue trying to match.
 			continue
@@ -187,36 +318,23 @@ func findMatchingEthCardNSXT(
 	interfaceSpec vmopv1.VirtualMachineNetworkInterfaceSpec,
 	ethCards object.VirtualDeviceList) int {
 
-	var (
-		networkRefName string
-		networkRefType metav1.TypeMeta
-	)
-
-	if netRef := interfaceSpec.Network; netRef != nil {
-		// If Name is empty, NCP will use the namespace default.
-		networkRefName = netRef.Name
-		networkRefType = netRef.TypeMeta
-	}
-
-	if kind := networkRefType.Kind; kind != "" && kind != "VirtualNetwork" {
-		return -1
-	}
+	networkName := interfaceSpec.Network.Name
 
 	vnetIf := &ncpv1alpha1.VirtualNetworkInterface{}
 	vnetIfKey := types.NamespacedName{
 		Namespace: vmCtx.VM.Namespace,
-		Name:      NCPCRName(vmCtx.VM.Name, networkRefName, interfaceSpec.Name, true),
+		Name:      NCPCRName(vmCtx.VM.Name, networkName, interfaceSpec.Name, true),
 	}
 
-	// check if a networkIf object exists with the older (v1a1) naming convention
+	// Check if a networkIf object exists with the older (v1a1) naming convention.
 	if err := client.Get(vmCtx, vnetIfKey, vnetIf); err != nil {
 		if !apierrors.IsNotFound(err) {
 			return -1
 		}
 
-		// if notFound set the vnetIf to use the new v1a2 naming convention
+		// If NotFound set the vnetIf to use the new v1a2 naming convention.
 		vnetIf.ObjectMeta = metav1.ObjectMeta{
-			Name:      NCPCRName(vmCtx.VM.Name, networkRefName, interfaceSpec.Name, false),
+			Name:      NCPCRName(vmCtx.VM.Name, networkName, interfaceSpec.Name, false),
 			Namespace: vmCtx.VM.Namespace,
 		}
 
@@ -254,15 +372,10 @@ func findMatchingEthCardVPC(
 	interfaceSpec vmopv1.VirtualMachineNetworkInterfaceSpec,
 	ethCards object.VirtualDeviceList) int {
 
-	var networkRefName string
-	if netRef := interfaceSpec.Network; netRef != nil {
-		networkRefName = netRef.Name
-	}
-
 	subnetPort := &vpcv1alpha1.SubnetPort{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      VPCCRName(vmCtx.VM.Name, networkRefName, interfaceSpec.Name),
 			Namespace: vmCtx.VM.Namespace,
+			Name:      VPCCRName(vmCtx.VM.Name, interfaceSpec.Network.Name, interfaceSpec.Name),
 		},
 	}
 

@@ -28,6 +28,11 @@ type VirtualMachineNetworkRouteSpec struct {
 
 // +kubebuilder:validation:XValidation:rule="!has(self.vmxnet3) || self.type == 'VMXNet3'",message="vmxnet3 tuning fields require interface type VMXNet3"
 // +kubebuilder:validation:XValidation:rule="!has(self.ipamModes) || self.ipamModes.all(m, m == 'IPv4' || m == 'IPv6')",message="each ipamModes entry must be IPv4 or IPv6"
+// +kubebuilder:validation:XValidation:rule="(!has(oldSelf.ipamModes) && !has(self.ipamModes)) || (has(oldSelf.ipamModes) && has(self.ipamModes) && self.ipamModes == oldSelf.ipamModes)",message="ipamModes cannot be changed after creation"
+// +kubebuilder:validation:XValidation:rule="!has(self.externalRef) || !has(self.network)",message="network and externalRef are mutually exclusive"
+// +kubebuilder:validation:XValidation:rule="!has(self.externalRef) || (size(self.externalRef.apiVersion) > 0 && size(self.externalRef.kind) > 0 && size(self.externalRef.name) > 0)",message="externalRef requires apiVersion, kind, and name"
+// +kubebuilder:validation:XValidation:rule="!has(self.externalRef) || !has(self.macAddr)",message="macAddr and externalRef are mutually exclusive"
+// +kubebuilder:validation:XValidation:rule="!has(self.externalRef) || !has(self.portSettingName)",message="portSettingName and externalRef are mutually exclusive",fieldPath=".portSettingName",reason=FieldValueForbidden
 
 // VirtualMachineNetworkInterfaceSpec describes the desired state of a VM's
 // network interface.
@@ -53,6 +58,13 @@ type VirtualMachineNetworkInterfaceSpec struct {
 	Network *vmopv1common.PartialObjectRef `json:"network,omitempty"`
 
 	// +optional
+
+	// ExternalRef identifies a pre-created network interface in the VM namespace.
+	// VM Operator uses the resource without taking lifecycle ownership.
+	// ExternalRef is mutually exclusive with Network and MACAddr.
+	ExternalRef *vmopv1common.LocalObjectRef `json:"externalRef,omitempty"`
+
+	// +optional
 	// +kubebuilder:validation:Pattern=^\w\w+$
 
 	// GuestDeviceName is used to rename the device inside the guest when the
@@ -73,6 +85,23 @@ type VirtualMachineNetworkInterfaceSpec struct {
 	// crd.nsx.vmware.com.
 	//
 	MACAddr string `json:"macAddr,omitempty"`
+
+	// +optional
+
+	// PortSettingName is the name of the SubnetPortSetting, in the VM's
+	// namespace, that is applied to the VPC SubnetPort backing this interface.
+	// The value is set as the SubnetPort's spec.portSettingName.
+	//
+	// When this field is unset, the SubnetPort's spec.portSettingName is also
+	// unset, which selects the default port setting. Removing the field from
+	// an interface therefore reverts the interface to the default.
+	//
+	// Please note this field is only supported when the Network API Group is
+	// crd.nsx.vmware.com and the Network Kind is Subnet. It is not supported
+	// for a SubnetSet, which includes the default network used when Network
+	// is not specified. It is mutually exclusive with ExternalRef, since an
+	// externally owned SubnetPort is not modified by VM Operator.
+	PortSettingName string `json:"portSettingName,omitempty"`
 
 	// +optional
 
@@ -102,8 +131,10 @@ type VirtualMachineNetworkInterfaceSpec struct {
 	// Please note this field is only supported if the network connection
 	// supports DHCP.
 	//
-	// Please note this field is mutually exclusive with IP4 addresses in the
-	// Addresses field and the Gateway4 field.
+	// When true, Addresses must not contain IP4 addresses and Gateway4 must be
+	// omitted. When the bootstrap provider is CloudInit, Gateway4 may instead be
+	// set to "None" to ignore routes supplied by DHCPv4 while still obtaining an
+	// IPv4 address.
 	DHCP4 *bool `json:"dhcp4,omitempty"`
 
 	// +optional
@@ -119,34 +150,57 @@ type VirtualMachineNetworkInterfaceSpec struct {
 	// Please note this field is only supported if the network connection
 	// supports DHCP.
 	//
-	// Please note this field is mutually exclusive with IP6 addresses in the
-	// Addresses field and the Gateway6 field.
+	// When true, Addresses must not contain IP6 addresses and Gateway6 must be
+	// omitted. When the bootstrap provider is CloudInit, Gateway6 may instead be
+	// set to "None" to ignore routes supplied by DHCPv6 while still obtaining an
+	// IPv6 address.
 	DHCP6 *bool `json:"dhcp6,omitempty"`
 
 	// +optional
 
 	// Gateway4 is the default, IP4 gateway for this interface.
 	//
-	// If unset, the gateway from the network provider will be used. However,
-	// if set to "None", the network provider gateway will be ignored.
+	// If omitted, the gateway from the network provider is used. Set to an
+	// IPv4 address to override that gateway, or to "None" to ignore it.
 	//
-	// Please note this field is only supported if the network connection
-	// supports manual IP allocation.
+	// When the bootstrap provider is CloudInit, "None" also ignores all routes
+	// supplied by DHCPv4, including the default route. DHCPv4 address allocation
+	// is unaffected, and static routes in Routes are still applied.
 	//
-	// Please note this field is mutually exclusive with DHCP4.
+	// If both DHCPv4 and DHCPv6 are enabled on this interface, either
+	// explicitly or by the network provider, CloudInit ignores DHCP routes
+	// only when Gateway4 and Gateway6 are both "None". When DHCP4 and DHCP6
+	// are both explicitly true, setting only one of them to "None" is
+	// rejected.
+	//
+	// Setting a gateway address requires a network that supports manual IP
+	// allocation and cannot be combined with DHCP4 set to true. When the
+	// bootstrap provider is not CloudInit, these restrictions also apply to
+	// "None".
 	Gateway4 string `json:"gateway4,omitempty"`
 
 	// +optional
 
 	// Gateway6 is the primary IP6 gateway for this interface.
 	//
-	// If unset, the gateway from the network provider will be used. However,
-	// if set to "None", the network provider gateway will be ignored.
+	// If omitted, the gateway from the network provider is used. Set to an
+	// IPv6 address to override that gateway, or to "None" to ignore it.
 	//
-	// Please note this field is only supported if the network connection
-	// supports manual IP allocation.
+	// When the bootstrap provider is CloudInit, "None" also ignores all routes
+	// supplied by DHCPv6. DHCPv6 address allocation is unaffected, and static
+	// routes in Routes are still applied. Routes learned from IPv6 router
+	// advertisements are unaffected.
 	//
-	// Please note this field is mutually exclusive with DHCP6.
+	// If both DHCPv4 and DHCPv6 are enabled on this interface, either
+	// explicitly or by the network provider, CloudInit ignores DHCP routes
+	// only when Gateway4 and Gateway6 are both "None". When DHCP4 and DHCP6
+	// are both explicitly true, setting only one of them to "None" is
+	// rejected.
+	//
+	// Setting a gateway address requires a network that supports manual IP
+	// allocation and cannot be combined with DHCP6 set to true. When the
+	// bootstrap provider is not CloudInit, these restrictions also apply to
+	// "None".
 	Gateway6 string `json:"gateway6,omitempty"`
 
 	// +optional
@@ -179,6 +233,10 @@ type VirtualMachineNetworkInterfaceSpec struct {
 	//
 	// Please note this feature is available only with the following bootstrap
 	// providers: CloudInit.
+	//
+	// These routes are applied in addition to routes supplied by DHCP. To
+	// ignore DHCP routes, set Gateway4 or Gateway6 to "None" for that address
+	// family. Static routes in this list are still applied in that case.
 	Routes []VirtualMachineNetworkRouteSpec `json:"routes,omitempty"`
 
 	// +optional
@@ -218,6 +276,45 @@ type VirtualMachineNetworkInterfaceSpec struct {
 	VNUMANodeID *int32 `json:"vnumaNodeID,omitempty"`
 
 	// +optional
+	// +kubebuilder:validation:Minimum=7
+	// +kubebuilder:validation:Maximum=16
+
+	// UnitNumber is the slot on the virtual PCI bus for this network
+	// interface. Values 7-16 are valid: the virtual PCI bus is shared with
+	// other devices (video card, controllers, etc.) that occupy the lower
+	// slots, and non-SRIOV ethernet cards are allocated units 7-16.
+	//
+	// Once set, this value is this interface's identifier for its underlying
+	// vSphere hardware device -- not merely a slot a device happens to occupy.
+	//
+	// This field may be left unset, including when the VM is created. An
+	// interface created without a unit number receives one from vSphere when
+	// its device is created, and that value is recorded into this field once
+	// the VM has been reconciled. From that point on, an interface added to
+	// this VM without a unit number is assigned the next available one when
+	// the request is admitted.
+	//
+	// This value must be unique among all network interfaces attached to
+	// this VM. The admission webhook rejects requests where two interfaces
+	// share the same unit number or where the value is outside the valid
+	// range.
+	//
+	// Changing this field on an existing interface is a hardware replacement,
+	// not a relocation: the interface's current device (if no other interface
+	// claims it) is removed, and a new device is created at the
+	// newly-requested slot on the VM's next reconcile. The new device has a
+	// new identity -- a new key, and, for an automatically assigned MAC
+	// address, a new MAC address (and therefore possibly a new DHCP-assigned
+	// IP) -- and the change does not take effect while the VM stays powered
+	// on.
+	//
+	// Note that once this field is set, other changes to the interface --
+	// such as re-pointing it at a different network -- are likewise applied
+	// by replacing the device at this unit number rather than by modifying
+	// it in place, and so carry the same new-key/new-MAC caveat.
+	UnitNumber *int32 `json:"unitNumber,omitempty"`
+
+	// +optional
 
 	// VMXNet3 contains configuration options specific to VMXNet3 interfaces.
 	// API validation requires Type to be VMXNet3 when this field is set.
@@ -248,6 +345,14 @@ type VirtualMachineNetworkInterfaceSpec struct {
 	//
 	// When unset, the provider's default applies for which families are allocated.
 	// When set, the controller forwards the requested families to the provider for this interface.
+	//
+	// IPAMModes is immutable for this network interface once the interface is
+	// created, including the transition from unset to set or set to unset.
+	// There is no supported way to convert an interface between single-stack
+	// and dual-stack, or between IPv4-only and IPv6-only, after creation.
+	// Removing this interface entry and adding a new one with the same name
+	// but different IPAMModes is not a supported way to work around this
+	// restriction; it deletes and recreates the underlying network interface.
 	IPAMModes []corev1.IPFamily `json:"ipamModes,omitempty"`
 }
 
@@ -705,6 +810,19 @@ type VirtualMachineNetworkInterfaceStatus struct {
 	// DeviceKey describes the unique hardware device key of this network
 	// interface.
 	DeviceKey int32 `json:"deviceKey,omitempty"`
+
+	// +optional
+
+	// UnitNumber describes the observed PCI unit number of this network
+	// interface's virtual device, as reported by vSphere. This is an
+	// informational counterpart to the interface's unitNumber field in the
+	// VM's desired network interface list, and reflects the slot actually
+	// observed in vSphere even when it differs from the spec value.
+	//
+	// Please note this field only appears for interfaces reported by VMware
+	// Tools in guest info; a VM without Tools running has no interface status
+	// entries at all.
+	UnitNumber *int32 `json:"unitNumber,omitempty"`
 
 	// +optional
 

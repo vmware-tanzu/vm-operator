@@ -15,16 +15,15 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
+
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
-	ctxop "github.com/vmware-tanzu/vm-operator/pkg/context/operation"
 	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
 	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/kube/cource"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/ovfcache"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
 
@@ -39,87 +38,28 @@ func vmGroupTests() {
 
 		vm      *vmopv1.VirtualMachine
 		vmClass *vmopv1.VirtualMachineClass
-
-		zoneName string
 	)
 
 	BeforeEach(func() {
-		parentCtx = pkgcfg.NewContextWithDefaultConfig()
-		parentCtx = ctxop.WithContext(parentCtx)
-		parentCtx = ovfcache.WithContext(parentCtx)
-		parentCtx = cource.WithContext(parentCtx)
-		pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
-			config.AsyncCreateEnabled = false
-			config.AsyncSignalEnabled = false
-		})
-		testConfig = builder.VCSimTestConfig{
-			WithContentLibrary: true,
-		}
+		parentCtx = newVMTestParentContext()
+		testConfig = newVMTestConfig()
 
-		vmClass = builder.DummyVirtualMachineClassGenName()
-		vm = builder.DummyBasicVirtualMachine("test-vm", "")
-
-		if vm.Spec.Network == nil {
-			vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{}
-		}
-		vm.Spec.Network.Disabled = true
+		vmClass, vm = newVMTestObjects("test-vm")
 	})
 
 	JustBeforeEach(func() {
-		ctx = suite.NewTestContextForVCSimWithParentContext(
-			parentCtx, testConfig, initObjects...)
-		pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-			config.MaxDeployThreadsOnProvider = 1
-		})
-		vmProvider = vsphere.NewVSphereVMProviderFromClient(
-			ctx, ctx.Client, ctx.Recorder)
-		nsInfo = ctx.CreateWorkloadNamespace()
+		ctx, vmProvider, nsInfo = setupVMTest(
+			parentCtx, testConfig, vmClass, vm, initObjects...)
 
-		vmClass.Namespace = nsInfo.Namespace
-		Expect(ctx.Client.Create(ctx, vmClass)).To(Succeed())
-
-		clusterVMI1 := &vmopv1.ClusterVirtualMachineImage{}
-
-		if testConfig.WithContentLibrary {
-			Expect(ctx.Client.Get(
-				ctx, client.ObjectKey{Name: ctx.ContentLibraryItem1Name},
-				clusterVMI1)).To(Succeed())
-		} else {
-			vsphere.SkipVMImageCLProviderCheck = true
-			clusterVMI1 = builder.DummyClusterVirtualMachineImage("DC0_C0_RP0_VM0")
-			Expect(ctx.Client.Create(ctx, clusterVMI1)).To(Succeed())
-			conditions.MarkTrue(clusterVMI1, vmopv1.ReadyConditionType)
-			Expect(ctx.Client.Status().Update(ctx, clusterVMI1)).To(Succeed())
-		}
-
-		vm.Namespace = nsInfo.Namespace
-		vm.Spec.ClassName = vmClass.Name
-		vm.Spec.ImageName = clusterVMI1.Name
-		vm.Spec.Image.Kind = cvmiKind
-		vm.Spec.Image.Name = clusterVMI1.Name
-		vm.Spec.StorageClass = ctx.StorageClassName
-
-		Expect(ctx.Client.Create(ctx, vm)).To(Succeed())
-
-		zoneName = ctx.GetFirstZoneName()
-		vm.Labels[corev1.LabelTopologyZone] = zoneName
-		Expect(ctx.Client.Update(ctx, vm)).To(Succeed())
+		pinVMToFirstZone(ctx, vm)
 	})
 
 	AfterEach(func() {
-		vsphere.SkipVMImageCLProviderCheck = false
-
-		if vm != nil &&
-			!pkgcfg.FromContext(ctx).Features.BringYourOwnEncryptionKey {
-			By("Assert vm.Status.Crypto is nil when BYOK is disabled", func() {
-				Expect(vm.Status.Crypto).To(BeNil())
-			})
-		}
+		vmTestAfterEach(ctx, vm)
 
 		vmClass = nil
 		vm = nil
 
-		ctx.AfterEach()
 		ctx = nil
 		initObjects = nil
 		vmProvider = nil
@@ -157,7 +97,7 @@ func vmGroupTests() {
 			Specify("it should return an error creating VM", func() {
 				err := createOrUpdateVM(ctx, vmProvider, vm)
 				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("VM is not linked to its group"))
+				Expect(err).To(MatchError(vsphere.ErrVMNotLinkedToGroup))
 			})
 		})
 
@@ -168,7 +108,7 @@ func vmGroupTests() {
 			Specify("it should return an error creating VM", func() {
 				err := createOrUpdateVM(ctx, vmProvider, vm)
 				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("VM is not linked to its group"))
+				Expect(err).To(MatchError(vsphere.ErrVMNotLinkedToGroup))
 			})
 		})
 
@@ -194,6 +134,7 @@ func vmGroupTests() {
 						{
 							Name: vm.Name,
 							Kind: "VirtualMachine",
+							UID:  vm.UID,
 							Conditions: []metav1.Condition{
 								{
 									Type:   vmopv1.VirtualMachineGroupMemberConditionPlacementReady,
@@ -208,7 +149,7 @@ func vmGroupTests() {
 					err := createOrUpdateVM(ctx, vmProvider, vm)
 					Expect(err).To(HaveOccurred())
 					Expect(pkgerr.IsNoRequeueError(err)).To(BeTrue())
-					Expect(err.Error()).To(ContainSubstring("VM Group placement is not ready"))
+					Expect(err).To(MatchError("waiting for group placement"))
 				})
 			})
 
@@ -242,6 +183,7 @@ func vmGroupTests() {
 						{
 							Name: vm.Name,
 							Kind: "VirtualMachine",
+							UID:  vm.UID,
 							Conditions: []metav1.Condition{
 								{
 									Type:   vmopv1.VirtualMachineGroupMemberConditionPlacementReady,
@@ -249,9 +191,10 @@ func vmGroupTests() {
 								},
 							},
 							Placement: &vmopv1.VirtualMachinePlacementStatus{
-								Zone: groupZone,
-								Node: groupHost,
-								Pool: groupPool,
+								Zone:       groupZone,
+								Node:       groupHost,
+								Pool:       groupPool,
+								Datastores: ctx.GroupPlacementDatastores(),
 							},
 						},
 					}
@@ -417,7 +360,7 @@ func vmGroupTests() {
 			It("should fail to create VM", func() {
 				err := vmProvider.CreateOrUpdateVirtualMachine(ctx, vm)
 				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("VM is not linked to its group"))
+				Expect(err).To(MatchError(vsphere.ErrVMNotLinkedToGroup))
 			})
 		})
 
@@ -442,6 +385,61 @@ func vmGroupTests() {
 
 					// Verify VM was created
 					Expect(vm.Status.UniqueID).ToNot(BeEmpty())
+				})
+
+				When("the node is pinned to a deleting zone", func() {
+					DescribeTable("preserves ordinary placement and group linkage",
+						func(fastDeploy, linked, hasPools bool) {
+							pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+								config.Features.FastDeploy = fastDeploy
+							})
+							if !linked {
+								vmGroup.Spec.BootOrder = nil
+								Expect(ctx.Client.Update(ctx, vmGroup)).To(Succeed())
+							}
+
+							zone := &topologyv1.Zone{}
+							Expect(ctx.Client.Get(ctx, client.ObjectKey{Namespace: vm.Namespace, Name: zoneName}, zone)).To(Succeed())
+							Expect(zone.Spec.ManagedVMs.PoolMoIDs).ToNot(BeEmpty())
+							if !hasPools {
+								zone.Spec.ManagedVMs.PoolMoIDs = nil
+							}
+							zone.Finalizers = append(zone.Finalizers, "test")
+							Expect(ctx.Client.Update(ctx, zone)).To(Succeed())
+							Expect(ctx.Client.Delete(ctx, zone)).To(Succeed())
+							Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(zone), zone)).To(Succeed())
+							Expect(zone.DeletionTimestamp.IsZero()).To(BeFalse())
+
+							err := vmProvider.CreateOrUpdateVirtualMachine(ctx, vm)
+							if !linked {
+								Expect(err).To(MatchError(vsphere.ErrVMNotLinkedToGroup))
+								Expect(vm.Status.UniqueID).To(BeEmpty())
+								return
+							}
+							if !hasPools {
+								Expect(err).To(HaveOccurred())
+								Expect(err).ToNot(MatchError(vsphere.ErrCreate))
+								Expect(vm.Status.UniqueID).To(BeEmpty())
+								return
+							}
+							Expect(err).To(MatchError(vsphere.ErrCreate))
+							Expect(pkgerr.IsNoRequeueError(err)).To(BeTrue())
+							Expect(vm.Status.UniqueID).ToNot(BeEmpty())
+							Expect(vm.Labels[corev1.LabelTopologyZone]).To(Equal(zoneName))
+							vcVM, err := ctx.Finder.VirtualMachine(ctx, vm.Name)
+							Expect(err).ToNot(HaveOccurred())
+							pool, err := vcVM.ResourcePool(ctx)
+							Expect(err).ToNot(HaveOccurred())
+							Expect(zone.Spec.ManagedVMs.PoolMoIDs).To(ContainElement(pool.Reference().Value))
+							Expect(conditions.IsTrue(vm, vmopv1.VirtualMachineGroupMemberConditionGroupLinked)).To(BeTrue())
+						},
+						Entry("creates in the assigned zone without Fast Deploy", false, true, true),
+						Entry("creates in the assigned zone with Fast Deploy", true, true, true),
+						Entry("requires linkage without Fast Deploy", false, false, true),
+						Entry("requires linkage with Fast Deploy", true, false, true),
+						Entry("rejects a pool-less zone without Fast Deploy", false, true, false),
+						Entry("rejects a pool-less zone with Fast Deploy", true, true, false),
+					)
 				})
 			})
 
@@ -471,6 +469,7 @@ func vmGroupTests() {
 						{
 							Name: vm.Name,
 							Kind: "VirtualMachine",
+							UID:  vm.UID,
 							Conditions: []metav1.Condition{
 								{
 									Type:   vmopv1.VirtualMachineGroupMemberConditionPlacementReady,
@@ -478,9 +477,10 @@ func vmGroupTests() {
 								},
 							},
 							Placement: &vmopv1.VirtualMachinePlacementStatus{
-								Zone: placementZone,
-								Node: groupHost,
-								Pool: groupPool,
+								Zone:       placementZone,
+								Node:       groupHost,
+								Pool:       groupPool,
+								Datastores: ctx.GroupPlacementDatastores(),
 							},
 						},
 					}
@@ -516,20 +516,23 @@ func vmGroupTests() {
 						setGroupPlacementReady(groupZone)
 					})
 
-					It("should block placement with a ZoneMismatch condition", func() {
+					It("should block placement with a NotReady condition", func() {
+						const msg = "which differs from the VM zone label"
+
 						err := vmProvider.CreateOrUpdateVirtualMachine(ctx, vm)
 						Expect(err).To(HaveOccurred())
 						Expect(pkgerr.IsNoRequeueError(err)).To(BeTrue())
-						Expect(err.Error()).To(ContainSubstring("does not match VM zone label"))
+						Expect(err.Error()).To(ContainSubstring(msg))
 
 						By("VM is not created", func() {
 							Expect(vm.Status.UniqueID).To(BeEmpty())
 						})
-						By("PlacementReady is False with ZoneMismatch reason", func() {
+						By("PlacementReady is False", func() {
 							c := conditions.Get(vm, vmopv1.VirtualMachineConditionPlacementReady)
 							Expect(c).ToNot(BeNil())
 							Expect(c.Status).To(Equal(metav1.ConditionFalse))
-							Expect(c.Reason).To(Equal("ZoneMismatch"))
+							Expect(c.Reason).To(Equal("NotReady"))
+							Expect(c.Message).To(ContainSubstring(msg))
 						})
 					})
 				})

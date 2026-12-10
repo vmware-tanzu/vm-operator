@@ -12,10 +12,8 @@ import (
 	. "github.com/onsi/gomega"
 	"gopkg.in/yaml.v2"
 
-	"github.com/vmware/govmomi/find"
 	"github.com/vmware/govmomi/object"
 	"github.com/vmware/govmomi/vim25"
-	"github.com/vmware/govmomi/vim25/types"
 
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/dcli"
@@ -24,10 +22,6 @@ import (
 )
 
 const (
-	clusterMoIDKey              = "vc_cluster"
-	fullClusterID               = "cluster_id_full"
-	supervisorID                = "supervisor_id"
-	vCenterPNIDKey              = "vc_pnid"
 	vCenterIPKey                = "VCSA_IP"
 	clusterConfigMapName        = "wcp-cluster-config"
 	kubeSystemNamespace         = "kube-system"
@@ -35,28 +29,28 @@ const (
 	VCSSHPort                   = 22
 )
 
+// wcpClusterConfig holds the fields of the WCP cluster config that the E2E
+// tests consume. Other keys in the config, including non-string values such as
+// lists, are ignored.
+type wcpClusterConfig struct {
+	ClusterMoID   string `yaml:"vc_cluster"`
+	FullClusterID string `yaml:"cluster_id_full"`
+	SupervisorID  string `yaml:"supervisor_id"`
+	VCPNID        string `yaml:"vc_pnid"`
+}
+
 // GetClusterMoIDFromKubeconfig uses the framework's current kubeconfig context to determine the MoID of the WCP enabled cluster.
 // This relies on the present of the wcp-cluster-config ConfigMap in kube-system
 // Only users in the Administrators@<domain> group can access this.
 func GetClusterMoIDFromKubeconfig(ctx context.Context, path string) string {
-	yamlData := getWCPClusterConfig(ctx, path)
-	return yamlData[clusterMoIDKey]
+	return getWCPClusterConfig(ctx, path).ClusterMoID
 }
 
 // GetSupervisorIDFromKubeconfig uses the framework's current kubeconfig context to determine the supervisor ID.
 // This relies on the presence of the wcp-cluster-config ConfigMap in kube-system
 // Only users in the Administrators@<domain> group can access this.
 func GetSupervisorIDFromKubeconfig(ctx context.Context, path string) string {
-	yamlData := getWCPClusterConfig(ctx, path)
-	return yamlData[supervisorID]
-}
-
-// GetFullClusterIDFromKubeConfig uses the framework's current kubeconfig context to determine the full ID of the WCP enabled cluster.
-// This relies on the presence of the wcp-cluster-config ConfigMap in kube-system
-// Only users in the Administrators@<domain> group can access this.
-func GetFullClusterIDFromKubeConfig(ctx context.Context, path string) string {
-	yamlData := getWCPClusterConfig(ctx, path)
-	return yamlData[fullClusterID]
+	return getWCPClusterConfig(ctx, path).SupervisorID
 }
 
 // GetVCPNIDFromKubeconfig uses the framework's current kubeconfig context to determine the PNID of the VC that the WCP enabled cluster was deployed by.
@@ -67,8 +61,7 @@ func GetVCPNIDFromKubeconfig(ctx context.Context, path string) string {
 	val, ok := os.LookupEnv(vCenterIPKey)
 	if !ok {
 		// Useful when the current context does not point to a kubeconfig, eg. during GC app tests.
-		yamlData := getWCPClusterConfig(ctx, path)
-		return yamlData[vCenterPNIDKey]
+		return getWCPClusterConfig(ctx, path).VCPNID
 	}
 
 	return val
@@ -82,8 +75,7 @@ func GetVCPNIDFromKubeconfigFile(ctx context.Context, path string) string {
 // GetClusterMoIDFromKubeconfigFile returns the clusterMoID from a kubeconfig file currently pointing to a supervisor cluster.
 func GetClusterMoIDFromKubeconfigFile(ctx context.Context, path string) string {
 	// Useful when the current context does not point to a kubeconfig, eg. during GC app tests.
-	yamlData := getWCPClusterConfig(ctx, path)
-	return yamlData[clusterMoIDKey]
+	return getWCPClusterConfig(ctx, path).ClusterMoID
 }
 
 // CreateUserAndAssignToGrp creates user with given username and password, and assigns it to the given group.
@@ -108,7 +100,7 @@ func CreateUserAndAssignToGrp(ctx context.Context, vimClient *vim25.Client, sshC
 }
 
 // getWCPClusterConfig is helper method to get the WCP cluster config.
-func getWCPClusterConfig(ctx context.Context, path string) map[string]string {
+func getWCPClusterConfig(ctx context.Context, path string) wcpClusterConfig {
 	applyCmd := framework.NewCommand(
 		framework.WithCommand("cat"),
 		framework.WithArgs(path),
@@ -127,79 +119,11 @@ func getWCPClusterConfig(ctx context.Context, path string) map[string]string {
 		return err
 	}, 5*time.Minute, 10*time.Second).ShouldNot(HaveOccurred(), "failed to get configmap %q/%q with jsonpath=%q. Kubeconfig file: %s", kubeSystemNamespace, clusterConfigMapName, clusterConfigJSONPathFilter, string(stdout))
 
-	yamlData := map[string]string{}
-	err = yaml.Unmarshal(configYAML, yamlData)
+	var cfg wcpClusterConfig
+	err = yaml.Unmarshal(configYAML, &cfg)
 	Expect(err).NotTo(HaveOccurred(), "should be able to parse the WCP cluster config as YAML: %s", string(configYAML))
 
-	return yamlData
-}
-
-// NewVcsimFinder returns a vcsim finder.
-func NewVcsimFinder(ctx context.Context, vimClient *vim25.Client) *find.Finder {
-	finder := find.NewFinder(vimClient, false)
-	dc, err := finder.DefaultDatacenter(ctx)
-	Expect(err).NotTo(HaveOccurred(), "Should be able to get the default DC.")
-	finder.SetDatacenter(dc)
-
-	return finder
-}
-
-// GetClusterRefs returns available clusters in the vcsim.
-func GetClusterRefs(ctx context.Context, finder *find.Finder) []*object.ClusterComputeResource {
-	clusters, err := finder.ClusterComputeResourceList(ctx, "*")
-	Expect(err).NotTo(HaveOccurred(), "Should be able to find clusters.")
-	Expect(clusters).ShouldNot(BeEmpty(), "Should be able to find at least one cluster.")
-
-	return clusters
-}
-
-func GetClusterResourcePool(ctx context.Context, finder *find.Finder) types.ManagedObjectReference {
-	clusters := GetClusterRefs(ctx, finder)
-	Expect(len(clusters)).To(BeNumerically(">", 0))
-	rp, err := clusters[0].ResourcePool(ctx)
-	Expect(err).ToNot(HaveOccurred())
-
-	rpRef := rp.Reference()
-
-	return rpRef
-}
-
-func GetClusterIDToRefMapping(clusterRefs []*object.ClusterComputeResource) map[string]*object.ClusterComputeResource {
-	refMapping := make(map[string]*object.ClusterComputeResource)
-	for _, ref := range clusterRefs {
-		refMapping[ref.Reference().Value] = ref
-	}
-
-	return refMapping
-}
-
-// SimulateFindClusterByMoid returns a cluster reference in the vcsim by the given cluster moid.
-func SimulateFindClusterByMoid(ctx context.Context, vcip, moid string) *object.ClusterComputeResource {
-	vimClient := NewVcSimClient(ctx, vcip)
-	finder := NewVcsimFinder(ctx, vimClient)
-
-	clusterRefs := GetClusterRefs(ctx, finder)
-	refMapping := GetClusterIDToRefMapping(clusterRefs)
-	Expect(refMapping).Should(HaveKey(moid))
-
-	return refMapping[moid]
-}
-
-// GetResourcePoolAndFolder returns associated resource pool and folder for a cluster.
-// Note: the folder here is the root folder of datacenter DC0 in the vcsim.
-func GetResourcePoolAndFolder(ctx context.Context, finder *find.Finder,
-	cluster *object.ClusterComputeResource) (rp, folder string) {
-	rpRef, err := cluster.ResourcePool(ctx)
-	Expect(err).NotTo(HaveOccurred(), "Should return the cluster's resource pool.")
-
-	rp = rpRef.Reference().Value
-
-	folderRef, err := finder.DefaultFolder(ctx)
-	Expect(err).NotTo(HaveOccurred(), "Should return default folder.")
-
-	folder = folderRef.Reference().Value
-
-	return rp, folder
+	return cfg
 }
 
 // DeleteFolder deletes a folder and all its contents (VMs/templates/folders).

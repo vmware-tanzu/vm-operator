@@ -64,6 +64,24 @@ func Convert_v1alpha6_VirtualMachineNetworkSpec_To_v1alpha2_VirtualMachineNetwor
 	return autoConvert_v1alpha6_VirtualMachineNetworkSpec_To_v1alpha2_VirtualMachineNetworkSpec(in, out, s)
 }
 
+// Convert_v1alpha6_VMAffinitySpec_To_v1alpha2_VMAffinitySpec drops fields
+// that do not exist in v1alpha2; they are preserved via MarshalData on
+// ConvertFrom.
+func Convert_v1alpha6_VMAffinitySpec_To_v1alpha2_VMAffinitySpec(
+	in *vmopv1.VMAffinitySpec, out *VMAffinitySpec, s apiconversion.Scope) error {
+
+	return autoConvert_v1alpha6_VMAffinitySpec_To_v1alpha2_VMAffinitySpec(in, out, s)
+}
+
+// Convert_v1alpha6_VMAntiAffinitySpec_To_v1alpha2_VMAntiAffinitySpec drops
+// fields that do not exist in v1alpha2; they are preserved via MarshalData on
+// ConvertFrom.
+func Convert_v1alpha6_VMAntiAffinitySpec_To_v1alpha2_VMAntiAffinitySpec(
+	in *vmopv1.VMAntiAffinitySpec, out *VMAntiAffinitySpec, s apiconversion.Scope) error {
+
+	return autoConvert_v1alpha6_VMAntiAffinitySpec_To_v1alpha2_VMAntiAffinitySpec(in, out, s)
+}
+
 // Convert_v1alpha6_VirtualMachineAdvancedSpec_To_v1alpha2_VirtualMachineAdvancedSpec drops
 // fields that do not exist in v1alpha2; they are preserved via MarshalData on ConvertFrom.
 func Convert_v1alpha6_VirtualMachineAdvancedSpec_To_v1alpha2_VirtualMachineAdvancedSpec(
@@ -119,6 +137,8 @@ func restore_v1alpha6_VirtualMachineAdvanced(dst, src *vmopv1.VirtualMachine) {
 }
 
 func restore_v1alpha6_VirtualMachineResources(dst, src *vmopv1.VirtualMachine) {
+	dst.Spec.CPU = src.Spec.CPU
+	dst.Spec.Memory = src.Spec.Memory
 	dst.Spec.Resources = src.Spec.Resources
 }
 
@@ -147,9 +167,15 @@ func restore_v1alpha6_VirtualMachineNetworkInterfaces(dst, src *vmopv1.VirtualMa
 			continue
 		}
 		dstIface := &dst.Spec.Network.Interfaces[i]
+		dstIface.ExternalRef = srcIface.ExternalRef
+		dstIface.PortSettingName = srcIface.PortSettingName
 		dstIface.IPAMModes = append([]corev1.IPFamily(nil), srcIface.IPAMModes...)
 		dstIface.Type = srcIface.Type
 		dstIface.VNUMANodeID = srcIface.VNUMANodeID
+		// UnitNumber is restored by Name only: the hub being restored into was
+		// built from a spoke that cannot carry this hub-only field, so its
+		// value is always nil here and it must never join the match key.
+		dstIface.UnitNumber = srcIface.UnitNumber
 		dstIface.VMXNet3 = srcIface.VMXNet3
 		dstIface.AdvancedProperties = srcIface.AdvancedProperties
 		// DHCP4/DHCP6 ptr.To(false) is lost on down-conversion (bool false ≡ nil).
@@ -567,6 +593,8 @@ func (src *VirtualMachine) ConvertTo(dstRaw ctrlconversion.Hub) error {
 	}
 
 	// BEGIN RESTORE
+
+	dst.Spec.ReservedProfileName = restored.Spec.ReservedProfileName
 
 	restore_v1alpha6_VirtualMachineImage(dst, restored)
 	restore_v1alpha6_VirtualMachineInstanceUUID(dst, restored)

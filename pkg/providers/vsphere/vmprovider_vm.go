@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"maps"
 	"math/rand"
+	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"text/template"
@@ -68,6 +70,7 @@ import (
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 	pkgvol "github.com/vmware-tanzu/vm-operator/pkg/util/volumes"
 	vmutil "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/vm"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/watcher"
 	vmconfbootoptions "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/bootoptions"
 	vmconfcrypto "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/crypto"
 	vmconfdiskpromo "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/diskpromo"
@@ -395,7 +398,7 @@ func (vs *vSphereVMProvider) DeleteVirtualMachine(
 		return err
 	} else if vcVM == nil {
 		// VM does not exist.
-		return nil
+		return vs.postDeleteVirtualMachine(vmCtx, vm)
 	}
 
 	if err := vcVM.Properties(
@@ -457,7 +460,23 @@ func (vs *vSphereVMProvider) DeleteVirtualMachine(
 		}
 	}
 
-	return virtualmachine.DeleteVirtualMachine(vmCtx, vcVM)
+	if err := virtualmachine.DeleteVirtualMachine(vmCtx, vcVM); err != nil {
+		return err
+	}
+
+	return vs.postDeleteVirtualMachine(vmCtx, vm)
+}
+
+// postDeleteVirtualMachine performs the general cleanup of resources related
+// to a VM once the VM has been deleted from, unregistered from, or is otherwise
+// gone from, vCenter. It is idempotent.
+func (vs *vSphereVMProvider) postDeleteVirtualMachine(
+	ctx context.Context,
+	vm *vmopv1.VirtualMachine) error {
+
+	// Release any external network interfaces that the VM was associated
+	// with. VM Operator does not own or delete those.
+	return network.ReleaseAllExternalNetworkInterfaces(ctx, vm, vs.k8sClient)
 }
 
 func (vs *vSphereVMProvider) PublishVirtualMachine(
@@ -947,6 +966,20 @@ var VMUpdatePropertiesSelector = []string{
 	"parent",
 }
 
+// VMUpdatePropertiesSelectorFor returns the set of VM properties fetched at
+// the start of updateVirtualMachine: VMUpdatePropertiesSelector, plus
+// computePolicies when the affinity status feature is enabled. A vCenter
+// that does not support computePolicies faults the whole request, so it is
+// requested only behind the feature gate.
+func VMUpdatePropertiesSelectorFor(ctx context.Context) []string {
+	if !virtualmachine.AffinityStatusEnabled(ctx) {
+		return VMUpdatePropertiesSelector
+	}
+	return append(
+		slices.Clone(VMUpdatePropertiesSelector),
+		watcher.ComputePoliciesPropertyPath)
+}
+
 func getReconcileErr(msg string, reconcileErr, err error) error {
 	err = fmt.Errorf("failed to reconcile %s: %w", msg, err)
 	if reconcileErr == nil {
@@ -991,7 +1024,7 @@ func (vs *vSphereVMProvider) updateVirtualMachine(
 	if err := vcVM.Properties(
 		vmCtx,
 		vcVM.Reference(),
-		VMUpdatePropertiesSelector,
+		VMUpdatePropertiesSelectorFor(vmCtx),
 		&vmCtx.MoVM); err != nil {
 
 		return fmt.Errorf("failed to fetch vm properties: %w", err)
@@ -1027,7 +1060,7 @@ func (vs *vSphereVMProvider) updateVirtualMachine(
 	//
 	// 5. Reconcile status
 	//
-	if err := vs.reconcileStatus(vmCtx, vcVM); err != nil {
+	if err := vs.reconcileStatus(vmCtx, vcVM, vcClient); err != nil {
 		if pkgerr.IsNoRequeueError(err) {
 			return errOrReconcileErr(reconcileErr, err)
 		}
@@ -1266,7 +1299,8 @@ func validateVMFolder(
 
 func (vs *vSphereVMProvider) reconcileStatus(
 	vmCtx pkgctx.VirtualMachineContext,
-	vcVM *object.VirtualMachine) error {
+	vcVM *object.VirtualMachine,
+	vcClient *vcclient.Client) error {
 
 	vmCtx.Logger.V(4).Info("Reconciling status")
 
@@ -1276,12 +1310,19 @@ func (vs *vSphereVMProvider) reconcileStatus(
 			vmCtx, vs.k8sClient, vmCtx.MoVM)
 	}
 
+	var computePolicyQuerier vmlifecycle.ComputePolicyQuerier
+	if virtualmachine.AffinityStatusEnabled(vmCtx) {
+		computePolicyQuerier = vmlifecycle.NewComputePolicyQuerier(
+			vcClient.RestClient())
+	}
+
 	return vmlifecycle.ReconcileStatus(
 		vmCtx,
 		vs.k8sClient,
 		vcVM,
 		vmlifecycle.ReconcileStatusData{
 			NetworkDeviceKeysToSpecIdx: networkDeviceKeysToSpecIdx,
+			ComputePolicyQuerier:       computePolicyQuerier,
 		})
 }
 
@@ -1289,31 +1330,70 @@ func (vs *vSphereVMProvider) getRecentTaskInfo(
 	ctx pkgctx.VirtualMachineContext,
 	vcClient *vcclient.Client) (context.Context, error) {
 
-	logger := pkglog.FromContextOrDefault(ctx)
+	if len(ctx.MoVM.RecentTask) == 0 {
+		return ctx.Context, nil
+	}
+
+	objectSet := make([]vimtypes.ObjectSpec, len(ctx.MoVM.RecentTask))
+	for i, ref := range ctx.MoVM.RecentTask {
+		objectSet[i].Obj = ref
+	}
+
+	// Tasks can expire between fetching recentTask and retrieving their info.
+	// Allow missing objects so one expired task does not fail the whole batch.
 	pc := property.DefaultCollector(vcClient.VimClient())
+	res, err := pc.RetrieveProperties(ctx, vimtypes.RetrieveProperties{
+		SpecSet: []vimtypes.PropertyFilterSpec{{
+			PropSet: []vimtypes.PropertySpec{{
+				Type:    "Task",
+				PathSet: []string{"info"},
+			}},
+			ObjectSet:                     objectSet,
+			ReportMissingObjectsInResults: new(true),
+		}},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to retrieve task info: %w", err)
+	}
 
-	// Check if the VM has any recent tasks.
-	var rt []vimtypes.TaskInfo
-	for _, taskRef := range ctx.MoVM.RecentTask {
-		var t mo.Task
-		if err := pc.RetrieveOne(
-			ctx,
-			taskRef,
-			[]string{"info"},
-			&t); err != nil {
+	logger := pkglog.FromContextOrDefault(ctx)
 
-			// Tasks go away after 10m of completion.
-			if !fault.Is(err, &vimtypes.ManagedObjectNotFound{}) {
-				return nil, fmt.Errorf("failed to retrieve task info: %w", err)
+	// Property collector results need not follow the requested object order.
+	// Preserve recentTask order because consumers may act on the first task.
+	contents := make(map[vimtypes.ManagedObjectReference]vimtypes.ObjectContent, len(res.Returnval))
+	for _, content := range res.Returnval {
+		contents[content.Obj] = content
+	}
+
+	rt := make([]vimtypes.TaskInfo, 0, len(res.Returnval))
+	for _, ref := range ctx.MoVM.RecentTask {
+		content, ok := contents[ref]
+		if !ok {
+			continue
+		}
+
+		task, err := mo.ObjectContentToType(content)
+		if err != nil {
+			if fault.Is(err, &vimtypes.ManagedObjectNotFound{}) {
+				continue
 			}
-		} else {
-			logLevel := 4
-			if t.Info.State == vimtypes.TaskInfoStateRunning ||
-				t.Info.State == vimtypes.TaskInfoStateError {
+			return nil, fmt.Errorf("failed to retrieve task info: %w", err)
+		}
 
-				logLevel = 2
-			}
+		t, ok := task.(mo.Task)
+		if !ok {
+			return nil, fmt.Errorf("failed to retrieve task info for %s: unexpected object type %T", ref, task)
+		}
+		rt = append(rt, t.Info)
 
+		logLevel := 4
+		if t.Info.State == vimtypes.TaskInfoStateRunning ||
+			t.Info.State == vimtypes.TaskInfoStateError {
+
+			logLevel = 2
+		}
+
+		if l := logger.V(logLevel); l.Enabled() {
 			var descMsg string
 			if t.Info.Description != nil {
 				descMsg = t.Info.Description.Message
@@ -1324,7 +1404,17 @@ func (vs *vSphereVMProvider) getRecentTaskInfo(
 				completedTime = t.Info.CompleteTime.String()
 			}
 
-			logger.V(logLevel).Info("VM has task",
+			var entity string
+			if t.Info.Entity != nil {
+				entity = t.Info.Entity.String()
+			}
+
+			var startTime string
+			if t.Info.StartTime != nil {
+				startTime = t.Info.StartTime.String()
+			}
+
+			l.Info("VM has task",
 				"activationId", t.Info.ActivationId,
 				"descriptionId", t.Info.DescriptionId,
 				"description", descMsg,
@@ -1332,7 +1422,7 @@ func (vs *vSphereVMProvider) getRecentTaskInfo(
 				"cancelled", t.Info.Cancelled,
 				"changeTag", t.Info.ChangeTag,
 				"completeTime", completedTime,
-				"entity", t.Info.Entity,
+				"entity", entity,
 				"entityName", t.Info.EntityName,
 				"error", t.Info.Error,
 				"eventChainId", t.Info.EventChainId,
@@ -1345,10 +1435,9 @@ func (vs *vSphereVMProvider) getRecentTaskInfo(
 				"reason", t.Info.Reason,
 				"result", t.Info.Result,
 				"rootTaskKey", t.Info.RootTaskKey,
-				"startTime", t.Info.StartTime,
+				"startTime", startTime,
 				"state", t.Info.State,
 				"task", t.Info.Task)
-			rt = append(rt, t.Info)
 		}
 	}
 
@@ -1493,9 +1582,13 @@ func (vs *vSphereVMProvider) reconcileBackupState(
 
 func (vs *vSphereVMProvider) reconcilePowerState(
 	vmCtx pkgctx.VirtualMachineContext,
-	vcVM *object.VirtualMachine) error {
+	vcVM *object.VirtualMachine) (retErr error) {
 
 	vmCtx.Logger.V(4).Info("Reconciling power state")
+
+	defer func() {
+		SetPowerStateSyncedCondition(vmCtx, retErr)
+	}()
 
 	if err := verifyConnectionState(vmCtx); err != nil {
 		return err
@@ -1622,6 +1715,8 @@ func (vs *vSphereVMProvider) reconcilePowerState(
 		case vmopv1.VirtualMachinePowerStateSuspended:
 			setPowerState = vmCtx.VM.Spec.PowerOffMode == hard ||
 				vmCtx.VM.Spec.PowerOffMode == trySoft
+		case vmopv1.VirtualMachinePowerStateOff:
+			// The VM is already powered off.
 		}
 
 	case vmopv1.VirtualMachinePowerStateSuspended:
@@ -1650,6 +1745,44 @@ func (vs *vSphereVMProvider) reconcilePowerState(
 	}
 
 	return nil
+}
+
+// SetPowerStateSyncedCondition sets the VirtualMachinePowerStateSynced
+// condition based on the outcome of this reconcile's attempt (in
+// reconcilePowerState) to converge spec.powerState. It runs after
+// reconcileStatusPowerState (pkg/providers/vsphere/vmlifecycle/update_status.go)
+// has already refreshed vmCtx.VM.Status.PowerState earlier in the same pass,
+// so comparing status against spec here reflects this pass's pre-op state for
+// every exit path of reconcilePowerState, including its early returns.
+// Exported so its branches can be unit tested with a synthetic error, since
+// vcsim cannot produce a real NoCompatibleHost/autoevac task fault.
+func SetPowerStateSyncedCondition(vmCtx pkgctx.VirtualMachineContext, err error) {
+	// ErrSetPowerState is a NoRequeueNoErr sentinel: SetPowerState returns it
+	// when the power op it just performed actually changed the VM's power
+	// state, i.e. success, not failure.
+	if vmCtx.VM.Status.PowerState == vmCtx.VM.Spec.PowerState || errors.Is(err, ErrSetPowerState) {
+		c := pkgcond.TrueCondition(vmopv1.VirtualMachinePowerStateSynced)
+		c.Reason = "Synced"
+		c.Message = string(vmCtx.VM.Spec.PowerState)
+		pkgcond.Set(vmCtx.VM, c)
+		return
+	}
+
+	if pkgcfg.FromContext(vmCtx).Features.VMEviction && errors.Is(err, vmutil.ErrInfraMaintenanceFault) {
+		pkgcond.MarkFalse(
+			vmCtx.VM,
+			vmopv1.VirtualMachinePowerStateSynced,
+			vmopv1.VirtualMachineInfraInMaintenanceReason,
+			"Unable to reconcile virtual machine power state because the underlying infrastructure is in maintenance")
+		return
+	}
+
+	pkgcond.MarkFalse(
+		vmCtx.VM,
+		vmopv1.VirtualMachinePowerStateSynced,
+		"NotSynced",
+		"spec.powerState=%s != status.powerState=%s",
+		vmCtx.VM.Spec.PowerState, vmCtx.VM.Status.PowerState)
 }
 
 func (vs *vSphereVMProvider) reconcileCurrentSnapshot(
@@ -1711,18 +1844,11 @@ func (vs *vSphereVMProvider) vmCreateDoPlacement(
 
 	defer func() {
 		if retErr != nil {
-			// processPlacementResult may already have set a more specific
-			// reason (e.g. ZoneMismatch); only fall back to the generic
-			// NotReady reason when the condition is not already False.
-			if !pkgcond.IsFalse(
+			pkgcond.MarkError(
 				vmCtx.VM,
-				vmopv1.VirtualMachineConditionPlacementReady) {
-				pkgcond.MarkError(
-					vmCtx.VM,
-					vmopv1.VirtualMachineConditionPlacementReady,
-					"NotReady",
-					retErr)
-			}
+				vmopv1.VirtualMachineConditionPlacementReady,
+				"NotReady",
+				retErr)
 		} else {
 			pkgcond.MarkTrue(
 				vmCtx.VM,
@@ -1760,7 +1886,7 @@ func (vs *vSphereVMProvider) vmCreateDoPlacement(
 			vmCtx.VM,
 			vmopv1.VirtualMachineGroupMemberConditionGroupLinked,
 		) {
-			return fmt.Errorf("VM is not linked to its group")
+			return ErrVMNotLinkedToGroup
 		}
 
 		// Place the VM via its group when it has no zone label, or (with
@@ -1776,8 +1902,7 @@ func (vs *vSphereVMProvider) vmCreateDoPlacement(
 		if useGroupPlacement {
 			vmCtx.Logger.Info(
 				"Getting VM placement result from its group",
-				"groupName", vmCtx.VM.Spec.GroupName,
-			)
+				"groupName", vmCtx.VM.Spec.GroupName)
 
 			return vs.vmCreateDoPlacementByGroup(vmCtx, vcClient, createArgs)
 		}
@@ -1786,7 +1911,8 @@ func (vs *vSphereVMProvider) vmCreateDoPlacement(
 	placementConfigSpec, err := virtualmachine.CreateConfigSpecForPlacement(
 		vmCtx,
 		createArgs.ConfigSpec,
-		createArgs.Storage.StorageClassToPolicyID)
+		createArgs.Storage.StorageClassToPolicyID,
+		vs.labelDerivedTags(vmCtx))
 	if err != nil {
 		return err
 	}
@@ -1815,6 +1941,18 @@ func (vs *vSphereVMProvider) vmCreateDoPlacement(
 	}
 
 	return processPlacementResult(vmCtx, vcClient, createArgs, *result)
+}
+
+// labelDerivedTags returns the LabelDerivedTags that enable namespace-wide
+// label-derived Tags when the tagging API is enabled, and nil otherwise. Create and
+// placement have no owned Tags; they use the Tags that already exist.
+func (vs *vSphereVMProvider) labelDerivedTags(
+	ctx context.Context) *virtualmachine.LabelDerivedTags {
+
+	if !pkgcfg.FromContext(ctx).Features.TaggingAPI {
+		return nil
+	}
+	return &virtualmachine.LabelDerivedTags{Client: vs.k8sClient}
 }
 
 // vmCreateDoPlacementByGroup places the VM from the group's placement result.
@@ -1853,13 +1991,13 @@ func (vs *vSphereVMProvider) vmCreateDoPlacementByGroup(
 		vmopv1.VirtualMachineGroupMemberConditionPlacementReady,
 	) {
 		return pkgerr.NoRequeueError{
-			Message: "VM Group placement is not ready",
+			Message: "waiting for group placement",
 		}
 	}
 
 	placementStatus := memberStatus.Placement
 	if placementStatus == nil {
-		return fmt.Errorf("VM Group placement is empty")
+		return fmt.Errorf("group placement status is empty")
 	}
 
 	// This should be logged once and helpful to debug group placement issues.
@@ -1925,29 +2063,20 @@ func processPlacementResult(
 	createArgs *VMCreateArgs,
 	result placement.Result) error {
 
-	isVksNodeVM := kubeutil.HasCAPILabels(vmCtx.VM.Labels)
 	// When VMAffinityDuringExecution is enabled, a zone-labeled non-VKS VM took
 	// part in group/DRS placement; the chosen zone must still match its pinned
-	// zone label. A mismatch means the VM would be relocated to a different
-	// zone, so block placement and surface a ZoneMismatch condition for the
-	// user to reconcile the label with the desired placement. VKS nodes and VMs
-	// without a zone label are unaffected.
-	if pkgcfg.FromContext(vmCtx).Features.VMAffinityDuringExecution {
+	// zone label. A mismatch means the VM would be relocated to a different zone,
+	// so block placement and surface a condition for the user to reconcile the
+	// label with the desired placement. VKS nodes and VMs without a zone label
+	// are unaffected.
+	if pkgcfg.FromContext(vmCtx).Features.VMAffinityDuringExecution &&
+		!kubeutil.HasCAPILabels(vmCtx.VM.Labels) {
+
 		if zoneLabel := vmCtx.VM.Labels[corev1.LabelTopologyZone]; zoneLabel != "" &&
-			!isVksNodeVM &&
-			result.ZoneName != "" &&
-			result.ZoneName != zoneLabel {
-
-			pkgcond.MarkFalse(
-				vmCtx.VM,
-				vmopv1.VirtualMachineConditionPlacementReady,
-				"ZoneMismatch",
-				"placement selected zone %q which differs from the VM zone label %q",
-				result.ZoneName, zoneLabel)
-
+			result.ZoneName != "" && result.ZoneName != zoneLabel {
 			return pkgerr.NoRequeueError{
 				Message: fmt.Sprintf(
-					"placement zone %q does not match VM zone label %q",
+					"placement selected zone %q which differs from the VM zone label %q",
 					result.ZoneName, zoneLabel),
 			}
 		}
@@ -2132,12 +2261,16 @@ func (vs *vSphereVMProvider) vmCreateGetSourceFilePaths(
 					// Verify the files are still cached. If the files are
 					// found to no longer exist, a reconcile request is enqueued
 					// for the VMI cache object.
-					if vs.vmCreateGetSourceFilePathsVerify(
+					filesReady, err := vs.vmCreateGetSourceFilePathsVerify(
 						vmCtx,
 						vcClient,
 						obj,
-						l.Files) {
+						l.Files)
+					if err != nil {
+						return err
+					}
 
+					if filesReady {
 						// The location has the cached files.
 						vmCtx.Logger.Info("got source files", "files", l.Files)
 
@@ -2175,6 +2308,8 @@ func (vs *vSphereVMProvider) vmCreateGetSourceFilePaths(
 				case metav1.ConditionFalse:
 					// The files could not be cached at that location.
 					return fmt.Errorf("failed to cache files: %s", c.Message)
+				case metav1.ConditionUnknown:
+					// The files are not cached yet at this location.
 				}
 			}
 		}
@@ -2191,12 +2326,13 @@ func (vs *vSphereVMProvider) vmCreateGetSourceFilePaths(
 }
 
 // vmCreateGetSourceFilePathsVerify verifies the provided file(s) are still
-// available. If not, a reconcile request is enqueued for the VMI cache object.
+// available. If a file is missing, a reconcile request is enqueued for the VMI
+// cache object. Other errors are returned so the VM reconcile can retry.
 func (vs *vSphereVMProvider) vmCreateGetSourceFilePathsVerify(
 	vmCtx pkgctx.VirtualMachineContext,
 	vcClient *vcclient.Client,
 	obj vmopv1.VirtualMachineImageCache,
-	srcFiles []vmopv1.VirtualMachineImageCacheFileStatus) bool {
+	srcFiles []vmopv1.VirtualMachineImageCacheFileStatus) (bool, error) {
 
 	for i := range srcFiles {
 		s := srcFiles[i]
@@ -2206,7 +2342,12 @@ func (vs *vSphereVMProvider) vmCreateGetSourceFilePathsVerify(
 			s.ID,
 			vcClient.Datacenter()); err != nil {
 
-			vmCtx.Logger.Error(err, "file is invalid", "filePath", s.ID)
+			if !errors.Is(err, os.ErrNotExist) {
+				return false, fmt.Errorf(
+					"failed to verify cached file %q: %w", s.ID, err)
+			}
+
+			vmCtx.Logger.Info("cached file is missing", "filePath", s.ID)
 
 			chanSource := cource.FromContextWithBuffer(
 				vmCtx, "VirtualMachineImageCache", 100)
@@ -2219,11 +2360,11 @@ func (vs *vSphereVMProvider) vmCreateGetSourceFilePathsVerify(
 				},
 			}
 
-			return false
+			return false, nil
 		}
 	}
 
-	return true
+	return true, nil
 }
 
 func (vs *vSphereVMProvider) vmCreateIsReady(
@@ -2335,7 +2476,7 @@ func (vs *vSphereVMProvider) vmCreateGetPrereqs(
 
 	if !vmopv1util.IsClasslessVM(*vmCtx.VM) {
 		// Only set VM Class field for non-synthesized classes.
-		if f := pkgcfg.FromContext(vmCtx).Features; f.VMResize || f.VMResizeCPUMemory {
+		if pkgcfg.FromContext(vmCtx).Features.VMResizeCPUMemory {
 			vmopv1util.MustSetLastResizedAnnotation(vmCtx.VM, createArgs.VMClass)
 		}
 		vmCtx.VM.Status.Class = &common.LocalObjectRef{
@@ -2500,7 +2641,9 @@ func (vs *vSphereVMProvider) vmCreateGetStoragePrereqs(
 		return err
 	}
 
-	isEnc, err := kubeutil.IsEncryptedStorageProfile(vmCtx, vs.k8sClient, storageProfileID)
+	// The profile ID was read from the VM's StorageClass or VolumeAttributesClass
+	// above, so there is no need to list them again to confirm it exists.
+	isEnc, err := kubeutil.IsEncryptedStoragePolicy(vmCtx, vs.k8sClient, storageProfileID)
 	if err != nil {
 		return err
 	}
@@ -2527,11 +2670,6 @@ func (vs *vSphereVMProvider) vmCreateDoNetworking(
 	vcClient *vcclient.Client,
 	createArgs *VMCreateArgs) error {
 
-	if vmCtx.VM.Spec.Network == nil || vmCtx.VM.Spec.Network.Disabled {
-		pkgcond.Delete(vmCtx.VM, vmopv1.VirtualMachineConditionNetworkReady)
-		return nil
-	}
-
 	devices, err := network.CreateNetworkDevices(
 		vmCtx,
 		vmCtx.VM,
@@ -2539,13 +2677,19 @@ func (vs *vSphereVMProvider) vmCreateDoNetworking(
 		vcClient.VimClient(),
 		vcClient.Finder())
 	if err != nil {
-		pkgcond.MarkFalse(vmCtx.VM, vmopv1.VirtualMachineConditionNetworkReady,
-			"NotReady", "%v", err)
+		pkgcond.MarkError(vmCtx.VM, vmopv1.VirtualMachineConditionNetworkReady,
+			"NotReady", err)
 		return err
 	}
 
-	createArgs.NetworkDevices = devices
-	pkgcond.MarkTrue(vmCtx.VM, vmopv1.VirtualMachineConditionNetworkReady)
+	if len(devices) > 0 {
+		createArgs.NetworkDevices = devices
+		pkgcond.MarkTrue(vmCtx.VM, vmopv1.VirtualMachineConditionNetworkReady)
+	} else {
+		// Either no network interfaces or marked as disabled. Historically, we have
+		// removed the network ready condition to indicate there is no networking.
+		pkgcond.Delete(vmCtx.VM, vmopv1.VirtualMachineConditionNetworkReady)
+	}
 
 	return nil
 }
@@ -2558,19 +2702,13 @@ func (vs *vSphereVMProvider) vmCreateGenConfigSpec(
 	// TODO: This is a partial dupe of what's done in the update path in the remaining Session code. I got
 	// tired of trying to keep that in sync so we get to live with a frankenstein thing longer.
 
-	var configSpec vimtypes.VirtualMachineConfigSpec
-	if rawConfigSpec := createArgs.VMClass.Spec.ConfigSpec; len(rawConfigSpec) > 0 {
-		vmClassConfigSpec, err := GetVMClassConfigSpec(vmCtx, rawConfigSpec)
-		if err != nil {
-			return err
-		}
-		configSpec = vmClassConfigSpec
-	} else {
-		configSpec = virtualmachine.ConfigSpecFromVMClassDevices(&createArgs.VMClass.Spec)
+	configSpec, err := virtualmachine.ClassConfigSpecFromClassSpec(vmCtx, &createArgs.VMClass.Spec)
+	if err != nil {
+		return err
 	}
 
 	var minCPUFreq uint64
-	if res := createArgs.VMClass.Spec.Policies.Resources; !res.Requests.Cpu.IsZero() || !res.Limits.Cpu.IsZero() {
+	if hasCPUResourceDefaults(createArgs.VMClass.Spec.Resources) {
 		freq, err := vs.getOrComputeCPUMinFrequency(vmCtx)
 		if err != nil {
 			return err
@@ -2585,7 +2723,8 @@ func (vs *vSphereVMProvider) vmCreateGenConfigSpec(
 		createArgs.ImageStatus,
 		minCPUFreq)
 
-	if pkgcfg.FromContext(vmCtx).Features.FastDeploy {
+	features := pkgcfg.FromContext(vmCtx).Features
+	if features.FastDeploy {
 		if err := vs.vmCreateGenConfigSpecImage(vmCtx, createArgs); err != nil {
 			return err
 		}
@@ -2597,7 +2736,7 @@ func (vs *vSphereVMProvider) vmCreateGenConfigSpec(
 	}
 
 	// Get the encryption class details for the VM.
-	if pkgcfg.FromContext(vmCtx).Features.BringYourOwnEncryptionKey {
+	if features.BringYourOwnEncryptionKey {
 		doCryptoReconcile := true
 		if vmCtx.VM.Spec.Crypto != nil {
 			// If vTPM mode is 'Clone', then we skip the below reconcile.
@@ -2633,7 +2772,7 @@ func (vs *vSphereVMProvider) vmCreateGenConfigSpec(
 		return err
 	}
 
-	if pkgcfg.FromContext(vmCtx).Features.TelcoVMServiceAPI {
+	if features.VMServiceClasslessVM {
 		if err := vmconfextraconfig.Reconcile(
 			vmCtx,
 			vs.k8sClient,
@@ -2664,6 +2803,9 @@ func (vs *vSphereVMProvider) vmCreateGenConfigSpec(
 		return err
 	}
 
+	if err := virtualmachine.AddAffinityPoliciesToConfigSpec(vmCtx.Context, vmCtx.VM, &createArgs.ConfigSpec, false, vs.labelDerivedTags(vmCtx)); err != nil {
+		return fmt.Errorf("build create affinity config: %w", err)
+	}
 	vmCtx.Logger.V(4).Info("Completed generating config spec for VM create", "ConfigSpec", createArgs.ConfigSpec)
 
 	return nil
@@ -2691,6 +2833,18 @@ func NormalizeVAppConfigExpressionProperties(configSpec *vimtypes.VirtualMachine
 			}
 		}
 	}
+}
+
+func hasCPUResourceDefaults(resources vmopv1.VirtualMachineClassResources) bool {
+	for _, valueRange := range []*vmopv1.ResourceQuantityRange{
+		resources.Requests.CPU,
+		resources.Limits.CPU,
+	} {
+		if vmopv1.ClassResourceNonZeroDefault(valueRange) != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (vs *vSphereVMProvider) vmCreateGenConfigSpecImage(
@@ -3165,18 +3319,28 @@ func (vs *vSphereVMProvider) vmCreateGenConfigSpecZipNetworkInterfaces(
 
 	for idx := range createArgs.ConfigSpec.DeviceChange {
 		spec := createArgs.ConfigSpec.DeviceChange[idx].GetVirtualDeviceConfigSpec()
-		if spec == nil || !pkgutil.IsEthernetCard(spec.Device) {
+		if spec == nil || spec.Operation != vimtypes.VirtualDeviceConfigSpecOperationAdd ||
+			!pkgutil.IsEthernetCard(spec.Device) {
 			continue
 		}
 
-		device := spec.Device
-		ethCard := device.(vimtypes.BaseVirtualEthernetCard).GetVirtualEthernetCard()
-
 		if devIdx < len(createArgs.NetworkDevices) {
-			err := network.ApplyNetworkDeviceToVirtualEthCard(vmCtx, ethCard, &createArgs.NetworkDevices[devIdx])
-			if err != nil {
-				return err
+			dev := createArgs.NetworkDevices[devIdx]
+			interfaceSpec := vmCtx.VM.Spec.Network.Interfaces[devIdx]
+
+			if interfaceSpec.Type == "" {
+				ethCard := spec.Device.(vimtypes.BaseVirtualEthernetCard).GetVirtualEthernetCard()
+				if err := network.UpdateVMClassEthCardFromDevice(vmCtx, dev, ethCard); err != nil {
+					return err
+				}
+			} else {
+				ethCard, err := network.CreateVirtualEthernetCard(vmCtx, dev, interfaceSpec)
+				if err != nil {
+					return err
+				}
+				spec.Device = ethCard
 			}
+
 			devIdx++
 
 		} else {
@@ -3200,16 +3364,18 @@ func (vs *vSphereVMProvider) vmCreateGenConfigSpecZipNetworkInterfaces(
 	}
 
 	// Any remaining VM Spec network interfaces were not matched with a device in the ConfigSpec, so
-	// create a default virtual ethernet card for them.
+	// create a new virtual Ethernet card for them.
 	for i := devIdx; i < len(createArgs.NetworkDevices); i++ {
-		ethCardDev, err := network.CreateDefaultEthCardFromNetworkDevice(vmCtx, &createArgs.NetworkDevices[i])
+		interfaceSpec := vmCtx.VM.Spec.Network.Interfaces[i]
+
+		ethCard, err := network.CreateVirtualEthernetCard(vmCtx, createArgs.NetworkDevices[i], interfaceSpec)
 		if err != nil {
 			return err
 		}
 
 		createArgs.ConfigSpec.DeviceChange = append(createArgs.ConfigSpec.DeviceChange, &vimtypes.VirtualDeviceConfigSpec{
 			Operation: vimtypes.VirtualDeviceConfigSpecOperationAdd,
-			Device:    ethCardDev,
+			Device:    ethCard,
 		})
 	}
 
@@ -3254,7 +3420,7 @@ func (vs *vSphereVMProvider) vmUpdateGetArgs(
 	})
 	updateArgs.ExtraConfig = ecMap
 
-	if res := updateArgs.VMClass.Spec.Policies.Resources; !res.Requests.Cpu.IsZero() || !res.Limits.Cpu.IsZero() {
+	if hasCPUResourceDefaults(updateArgs.VMClass.Spec.Resources) {
 		freq, err := vs.getOrComputeCPUMinFrequency(vmCtx)
 		if err != nil {
 			return nil, err
@@ -3320,7 +3486,7 @@ func (vs *vSphereVMProvider) vmResizeGetArgs(
 	if resizeArgs.VMClass != nil {
 		var minCPUFreq uint64
 
-		if res := resizeArgs.VMClass.Spec.Policies.Resources; !res.Requests.Cpu.IsZero() || !res.Limits.Cpu.IsZero() {
+		if hasCPUResourceDefaults(resizeArgs.VMClass.Spec.Resources) {
 			freq, err := vs.getOrComputeCPUMinFrequency(vmCtx)
 			if err != nil {
 				return nil, err

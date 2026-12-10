@@ -3,7 +3,13 @@ version: "2"
 run:
   timeout: 5m
 
+
+issues:
+  max-same-issues: 0
+
 formatters:
+  enable:
+    - gofmt
   settings:
      goimports:
       # Put VMware imports beginning with the following prefixes after any
@@ -16,59 +22,77 @@ formatters:
 linters:
   default: all
   disable:
-  - asasalint         # 2
-  - containedctx      # 3
   - contextcheck      # 50
   - cyclop            # 5
   - dupl              # 50
-  - dupword           # 11
+  - embeddedstructfieldcheck # 179
   - err113            # 50
   - errname           # 6
-  - exhaustive        # 29
   - exhaustruct       # 50
+  - exhaustruct_v5    # 50
   - exptostd          # 2
   - fatcontext        # 3
-  - forbidigo         # 1
   - forcetypeassert   # 6
   - funcorder         # 50
   - funlen            # 50
-  - ginkgolinter      # 38
   - gochecknoglobals  # 50
   - gochecknoinits    # 3
   - gocognit          # 43
-  - godox             # 50
+  - goconst
   - gomoddirectives   # 9
+  - gomodguard       # Deprecated; gomodguard_v2 is enabled by default.
   - inamedparam       # 11
   - interfacebloat    # 2
-  - intrange          # 4
   - ireturn           # 50
   - lll               # 50
-  - loggercheck       # 2
   - maintidx          # 26
   - mirror            # 2
   - mnd               # 50
+  - modernize
   - musttag           # 3
   - nestif            # 50
   - nilnil            # 3
   - nlreturn          # 9
-  - noctx             # 4
-  - nolintlint        # 5
+  - noinlineerr
   - nonamedreturns    # 23
-  - nosprintfhostport # 3
   - paralleltest      # 50
   - perfsprint        # 7
   - recvcheck         # 5
   - tagalign          # 33
   - tagliatelle       # 8
   - testpackage       # 17
-  - thelper           # 1
-  - usestdlibvars     # 1
   - varnamelen        # 50
   - whitespace        # 6
   - wrapcheck         # 50
   - wsl               # 50
+  - wsl_v5            # 50
 
   settings:
+
+    exhaustive:
+      # A switch with a default case is treated as intentionally handling
+      # the remaining values.
+      default-signifies-exhaustive: true
+
+    dupword:
+      # Placeholder test strings ("blah blah", "yada yada yada") and phrases
+      # such as "power back on on the same host" repeat these on purpose.
+      ignore:
+      - blah
+      - yada
+      - "on"
+
+    ginkgolinter:
+      forbid-focus-container: true
+
+    godox:
+      keywords:
+      # FIXMEs should be resolved before merging. TODOs are allowed.
+      - FIXME
+
+    nolintlint:
+      require-specific: true
+      allow-unused: false
 
     importas:
       alias:
@@ -171,10 +195,14 @@ linters:
           pkg: github.com/vmware-tanzu/vm-operator/external/appplatform/api/v1alpha1
         - alias: vspherepolv1
           pkg: github.com/vmware-tanzu/vm-operator/external/vsphere-policy/api/v1alpha1
+        - alias: lifecyclev1
+          pkg: github.com/vmware-tanzu/vm-operator/external/lifecycle/api/v1alpha1
         - alias: infrav1
           pkg: github.com/vmware-tanzu/vm-operator/external/infra/api/v1alpha1
         - alias: vimv1
           pkg: github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1
+        - alias: mobilityv1a4
+          pkg: github.com/vmware-tanzu/vm-operator/external/mobility-operator/api/v1alpha4
 
         - alias: proxyaddr
           pkg: github.com/vmware-tanzu/vm-operator/pkg/util/kube/proxyaddr
@@ -317,7 +345,7 @@ linters:
 
     - linters:
       - staticcheck
-      text: "^SA1019: corev1.(Endpoints|EndpointSubset) is deprecated: This API is deprecated in v1.33+.*"
+      text: "^SA1019: .*\\.(Endpoints|EndpointSubset) is deprecated: This API is deprecated in v1.33+.*"
     - linters:
       - staticcheck
       text: "^SA1019: [^.]+.Wait is deprecated: Please use WaitEx instead."
@@ -329,7 +357,16 @@ linters:
       text: "^SA1019: .*TCPSocket is deprecated"
     - linters:
       - staticcheck
-      text: "^SA1019: c?vmiAfter.Status.ContentLibraryRef is deprecated"
+      text: "^SA1019: .*LoadBalancerIP is deprecated"
+    - linters:
+      - staticcheck
+      text: "^SA1019: .*ContentLibraryRef is deprecated"
+    - linters:
+      - staticcheck
+      text: "^SA1019: .*MMPowerOffVMExtraConfigKey is deprecated"
+    - linters:
+      - staticcheck
+      text: "^SA1019: .*Result\\).Requeue is deprecated: Use `RequeueAfter` instead."
     - linters:
       - staticcheck
       text: "QF1008: could remove embedded field"
@@ -372,6 +409,8 @@ linters:
       linters:
       - depguard
       - gosec
+      # Preallocating test fixtures adds noise without measurable benefit.
+      - prealloc
 
     - path: pkg/config/env/env.go
       linters:
@@ -379,6 +418,13 @@ linters:
     - path: pkg/providers/vsphere/vmlifecycle/update_status.go
       linters:
       - gocyclo
+
+    # The doc comment illustrating the VM spec setup contains the example
+    # code "= nil, nil, nil, nil", which cannot carry an inline nolint.
+    - path: pkg/providers/vsphere/vmprovider_test.go
+      text: "Duplicate words \\(nil,\\) found"
+      linters:
+      - dupword
 
     # Ignore underscores in conversion function names as required by K8s API.
     - path: "_conversion.go"
@@ -391,6 +437,26 @@ linters:
     # Ignore different receiver names in conversion functions (e.g. src vs dst).
     - path: "_conversion.go"
       text: ".*receiver name"
+
+    # Validators accumulate field.ErrorList values from variadic appends of
+    # unknown size, and callers rely on a nil list meaning "valid".
+    - linters:
+        - prealloc
+      source: '^\s*var \w+ field\.ErrorList$'
+
+    # Storing a context.Context in a struct is allowed for the typed
+    # contexts in pkg/context, for reconcilers and long-lived services that
+    # hold the controller-manager context, and for test harnesses. See
+    # .sdd/memory/architectural-standards.md, "Context Usage".
+    - path: "(pkg/context/|pkg/prober/|controllers/|services/|test/)"
+      linters:
+        - containedctx
+
+    # E2E tests and research CLIs under hack/ write progress and reports to
+    # stdout by design.
+    - path: "(test/e2e|hack/)"
+      linters:
+        - forbidigo
 
     - path: "test/e2e"
       linters:

@@ -3,12 +3,15 @@ package common
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/url"
 	"os"
+	"time"
 
 	. "github.com/onsi/gomega"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/wait"
 	e2eframework "k8s.io/kubernetes/test/e2e/framework"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -17,6 +20,98 @@ import (
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/supervisor"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/wcpframework"
 )
+
+// isRetryableKubectlError reports whether stdout/stderr/err look like a
+// transient connectivity failure worth retrying, as opposed to a real error
+// from kubectl or the API server. Shares its classification (and retry
+// interval/timeout, see retryKubectlOnTransientError below) with the
+// controller-runtime client retry in framework.NewRetryableClient, so both
+// paths recognize the same class of outage.
+func isRetryableKubectlError(stdout, stderr []byte, err error) bool {
+	if err == nil {
+		return false
+	}
+
+	return framework.IsRetryableTransientErrString(string(stdout) + " " + string(stderr) + " " + err.Error())
+}
+
+// alreadySucceededFunc reports whether a retried write actually landed on a
+// previous attempt before its connection dropped, e.g. kubectl delete sees
+// NotFound.
+//
+// These predicates assume a single-document manifest (no "---" separators): a
+// benign NotFound for one document could otherwise mask a real failure on
+// another, since kubectl folds all documents' stderr together and this only
+// checks that ANY of it matches.
+type alreadySucceededFunc func(stdout, stderr []byte) bool
+
+// retryKubectlOnTransientError runs fn, retrying every
+// framework.TransientRetryInterval for up to framework.TransientRetryTimeout,
+// but only while fn's error is classified as a transient connectivity
+// failure by isRetryableKubectlError. Any other error is returned
+// immediately.
+//
+// succeeded, when non-nil, is checked on attempts after the first: if fn
+// fails but succeeded reports the write already landed (e.g. NotFound on a
+// retried delete), the earlier failure is treated as success rather than
+// surfaced as a hard error -- the change may have been persisted before the
+// connection reporting the failure dropped. On the first attempt, that same
+// signal is a real failure (e.g. a delete target that never existed) and is
+// not suppressed.
+func retryKubectlOnTransientError(
+	ctx context.Context,
+	op string,
+	succeeded alreadySucceededFunc,
+	fn func() (stdout, stderr []byte, err error),
+) ([]byte, []byte, error) {
+	var (
+		stdout, stderr []byte
+		err            error
+		attempt        int
+	)
+
+	start := time.Now()
+
+	pollErr := wait.PollUntilContextTimeout(ctx, framework.TransientRetryInterval, framework.TransientRetryTimeout, true,
+		func(pollCtx context.Context) (bool, error) {
+			attempt++
+
+			if pollCtx.Err() != nil {
+				err = pollCtx.Err()
+				return false, err
+			}
+
+			stdout, stderr, err = fn()
+			if err == nil {
+				return true, nil
+			}
+
+			if attempt > 1 && succeeded != nil && succeeded(stdout, stderr) {
+				e2eframework.Logf("kubectl %s: attempt %d landed before a transient error was reported, treating as success: %v",
+					op, attempt, err)
+				err = nil
+				return true, nil
+			}
+
+			if !isRetryableKubectlError(stdout, stderr, err) {
+				return false, err
+			}
+
+			e2eframework.Logf("kubectl %s: attempt %d failed with a transient error, retrying in %s (elapsed %s): %v\nstderr: %s",
+				op, attempt, framework.TransientRetryInterval, time.Since(start).Round(time.Second), err, string(stderr))
+
+			return false, nil
+		})
+
+	switch {
+	case err != nil:
+		return stdout, stderr, err
+	case pollErr != nil:
+		return stdout, stderr, pollErr
+	default:
+		return stdout, stderr, nil
+	}
+}
 
 type VMServiceClusterProxy struct {
 	*wcpframework.WCPClusterProxy
@@ -35,35 +130,26 @@ func NewVMServiceClusterProxy(name string, kubeconfigPath string, scheme *runtim
 	return proxy
 }
 
-// Create wraps `kubectl create ...` and prints the output so we can see what gets created to the cluster.
-func (p *VMServiceClusterProxy) CreateWithArgs(ctx context.Context, resources []byte, args ...string) error {
-	Expect(ctx).NotTo(BeNil(), "ctx is required for Create")
-	Expect(resources).NotTo(BeEmpty(), "resources is required for Create")
-
-	return framework.KubectlCreateWithArgs(ctx, p.GetKubeconfigPath(), resources, p.args(args)...)
-}
-
-func (p *VMServiceClusterProxy) CreateRawWithArgs(ctx context.Context, resources []byte, args ...string) ([]byte, []byte, error) {
-	Expect(ctx).NotTo(BeNil(), "ctx is required for Create")
-	Expect(resources).NotTo(BeEmpty(), "resources is required for Create")
-
-	return framework.KubectlCreateRawWithArgs(ctx, p.GetKubeconfigPath(), resources, p.args(args)...)
-}
-
-// Delete wraps `kubectl delete ...` and prints the output so we can see what gets deleted from the cluster.
-func (p *VMServiceClusterProxy) DeleteWithArgs(ctx context.Context, resources []byte, args ...string) error {
-	Expect(ctx).NotTo(BeNil(), "ctx is required for Delete")
-	Expect(resources).NotTo(BeEmpty(), "resources is required for Delete")
-
-	return framework.KubectlDeleteWithArgs(ctx, p.GetKubeconfigPath(), resources, p.args(args)...)
-}
-
-// Apply wraps `kubectl apply ...` and prints the output so we can see what gets applied to the cluster.
+// ApplyWithArgs wraps `kubectl apply ...` and prints the output so we can see what gets applied to the
+// cluster. It retries on transient connectivity errors (e.g. the conversion webhook being briefly
+// unreachable); see retryKubectlOnTransientError for the retry and classification rules. Apply is
+// naturally idempotent, so no "already succeeded" check is needed.
 func (p *VMServiceClusterProxy) ApplyWithArgs(ctx context.Context, resources []byte, args ...string) error {
 	Expect(ctx).NotTo(BeNil(), "ctx is required for Apply")
 	Expect(resources).NotTo(BeEmpty(), "resources is required for Apply")
 
-	return framework.KubectlApplyWithArgs(ctx, p.GetKubeconfigPath(), resources, p.args(args)...)
+	stdout, stderr, err := retryKubectlOnTransientError(ctx, "apply", nil,
+		func() ([]byte, []byte, error) {
+			return framework.KubectlApplyRawWithArgs(ctx, p.GetKubeconfigPath(), resources, p.args(args)...)
+		})
+	if err != nil {
+		fmt.Println(string(stderr))
+		return fmt.Errorf("%w: %s", err, string(stderr))
+	}
+
+	fmt.Println(string(stdout))
+
+	return nil
 }
 
 // Exec performs kubectl exec with following flags.
@@ -85,6 +171,8 @@ func getAPIServerAdminConf(ctx context.Context, svKubeConfig string) (string, er
 	if err != nil {
 		return "", err
 	}
+
+	defer func() { _ = apiServerSSHCommandRunner.Close() }()
 
 	conf, err := apiServerSSHCommandRunner.RunCommand("cat /etc/kubernetes/admin.conf")
 	if err != nil {
@@ -136,6 +224,9 @@ func (p *VMServiceClusterProxy) NewAdminClusterProxy(ctx context.Context) (*VMSe
 	return proxy, nil
 }
 
+// GetAdminClient returns a controller-runtime client for the cluster using the
+// admin identity. Like GetClient, the returned client retries on transient
+// connectivity errors; see framework.NewRetryableClient.
 func (p *VMServiceClusterProxy) GetAdminClient() (client.Client, error) {
 	config := p.GetRESTConfig()
 
@@ -145,7 +236,12 @@ func (p *VMServiceClusterProxy) GetAdminClient() (client.Client, error) {
 	config.Insecure = true
 	config.CAData = nil
 
-	return client.New(config, client.Options{Scheme: p.GetScheme()})
+	c, err := client.New(config, client.Options{Scheme: p.GetScheme()})
+	if err != nil {
+		return nil, err
+	}
+
+	return framework.NewRetryableClient(c), nil
 }
 
 func (p *VMServiceClusterProxy) Dispose(ctx context.Context) {

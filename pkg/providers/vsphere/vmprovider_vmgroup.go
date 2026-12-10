@@ -27,13 +27,11 @@ import (
 )
 
 type vmGroupPlacementArgs struct {
-	configSpecs           []vimtypes.VirtualMachineConfigSpec
+	// vmPlacementInputs holds each VM's ConfigSpec and its
+	// topology.kubernetes.io/zone label. The zone is empty if the VM has no
+	// zone label.
+	vmPlacementInputs     []placement.VMPlacementInput
 	childResourcePoolName string
-	// preferredZoneName is set only when every VM being placed in this
-	// batch already has the same, non-empty topology.kubernetes.io/zone
-	// label. It is empty if any VM lacks the label or members disagree on
-	// zone, so that placement candidates span all zones as before.
-	preferredZoneName string
 }
 
 const (
@@ -41,6 +39,9 @@ const (
 )
 
 var (
+	// ErrVMNotLinkedToGroup indicates that the VM is not linked to its group.
+	ErrVMNotLinkedToGroup = errors.New("VM is not linked to its group")
+
 	// ErrVMGroupPlacementConfigSpec is the error returned when not all VMs in the group
 	// placement were able to get their placement ConfigSpec, so group placement could not
 	// be done.
@@ -64,12 +65,13 @@ func (vs *vSphereVMProvider) PlaceVirtualMachineGroup(
 		return err
 	}
 
-	if len(placementArgs.configSpecs) == 0 {
+	if len(placementArgs.vmPlacementInputs) == 0 {
 		return nil
 	}
 
 	results, err := vs.vmGroupDoPlacement(ctx, vcClient, group.Namespace, placementArgs)
 	if err != nil {
+		setVMGroupPlacementErr(groupPlacements, err)
 		return err
 	}
 
@@ -89,12 +91,13 @@ func (vs *vSphereVMProvider) vmGroupGetVMPlacementArgs(
 	firstVM := true
 	var errs []error
 
-	// preferredZones collects every distinct zone label seen across all VMs
-	// in groupPlacements, including "" for VMs with no zone label. If
-	// exactly one distinct value is found and it's non-empty, every VM
-	// agrees on that zone, so it's used to constrain placement candidates
-	// below; otherwise candidates span all zones, as today.
-	preferredZones := map[string]struct{}{}
+	// placed records each VM with the index of its placement input, so the
+	// two are never matched by parallel position.
+	type placedVM struct {
+		vm       *vmopv1.VirtualMachine
+		inputIdx int
+	}
+	var placed []placedVM
 
 	for _, grpPlacement := range groupPlacements {
 		for _, vm := range grpPlacement.VMMembers {
@@ -102,8 +105,6 @@ func (vs *vSphereVMProvider) vmGroupGetVMPlacementArgs(
 				"childGroupName", grpPlacement.VMGroup.Name,
 				"vm", vm.Name,
 			)
-
-			preferredZones[vm.Labels[corev1.LabelTopologyZone]] = struct{}{}
 
 			vmCtx := pkgctx.VirtualMachineContext{
 				Context: ctx,
@@ -143,10 +144,19 @@ func (vs *vSphereVMProvider) vmGroupGetVMPlacementArgs(
 			pkgcond.MarkFalse(
 				memberStatus,
 				vmopv1.VirtualMachineGroupMemberConditionPlacementReady,
-				"PendingPlacement",
+				vmopv1.VirtualMachineGroupMemberPendingPlacementReason,
 				"")
 
-			placementArgs.configSpecs = append(placementArgs.configSpecs, *configSpec)
+			vmPlacementInput := placement.VMPlacementInput{
+				ConfigSpec: *configSpec,
+				ZoneName:   vm.Labels[corev1.LabelTopologyZone],
+			}
+			placed = append(placed, placedVM{
+				vm:       vm,
+				inputIdx: len(placementArgs.vmPlacementInputs),
+			})
+			placementArgs.vmPlacementInputs = append(placementArgs.vmPlacementInputs,
+				vmPlacementInput)
 		}
 	}
 
@@ -154,18 +164,66 @@ func (vs *vSphereVMProvider) vmGroupGetVMPlacementArgs(
 		return nil, fmt.Errorf("%w: %w", ErrVMGroupPlacementConfigSpec, errors.Join(errs...))
 	}
 
-	// set placementArgs.preferredZoneName only if every VM agreed on the
-	// same single, non-empty zone.
-	if len(preferredZones) == 1 {
-		for zoneName := range preferredZones {
-			if zoneName != "" {
-				placementArgs.preferredZoneName = zoneName
-			}
-			break
-		}
+	// Resolve peer membership only after every placement builder has finished.
+	// Take the pointers after the slice stops growing so they address the
+	// final backing array.
+	affinityMembers := make([]virtualmachine.AffinityPlacementMember, 0, len(placed))
+	for _, p := range placed {
+		affinityMembers = append(affinityMembers,
+			virtualmachine.AffinityPlacementMember{
+				VM:         p.vm,
+				ConfigSpec: &placementArgs.vmPlacementInputs[p.inputIdx].ConfigSpec,
+			})
+	}
+	if err := virtualmachine.AddGroupAntiAffinityPlacementTags(ctx, affinityMembers); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrVMGroupPlacementConfigSpec, err)
 	}
 
 	return placementArgs, nil
+}
+
+// setVMGroupPlacementErr records the group placement error on every
+// participating member's PlacementReady condition. Members remain pending
+// placement while subsequent reconciles retry the operation.
+func setVMGroupPlacementErr(
+	groupPlacements []providers.VMGroupPlacement,
+	err error) {
+
+	placementFaults, _ := errors.AsType[*placement.PlaceVMsXClusterErrors](err)
+	var hasMemberFault bool
+	if placementFaults != nil {
+		// Only use the blocked-member message if a participating member can
+		// report the fault. Otherwise, preserve the full error on every member.
+		for _, grpPlacement := range groupPlacements {
+			for _, vm := range grpPlacement.VMMembers {
+				if placementFaults.HasFaultForVM(vm.Name) {
+					hasMemberFault = true
+					break
+				}
+			}
+			if hasMemberFault {
+				break
+			}
+		}
+	}
+
+	for _, grpPlacement := range groupPlacements {
+		for _, vm := range grpPlacement.VMMembers {
+			memberErr := err
+			if hasMemberFault {
+				if vmErr := placementFaults.ErrorForVM(vm.Name); vmErr != nil {
+					memberErr = vmErr
+				} else {
+					memberErr = errors.New("group placement failed because another member could not be placed")
+				}
+			}
+			pkgcond.MarkError(
+				getOrAddVMMemberStatus(grpPlacement.VMGroup, vm),
+				vmopv1.VirtualMachineGroupMemberConditionPlacementReady,
+				vmopv1.VirtualMachineGroupMemberPendingPlacementReason,
+				memberErr)
+		}
+	}
 }
 
 func setVMPlacementReadyCondErr(
@@ -245,7 +303,8 @@ func (vs *vSphereVMProvider) vmGroupGetVMPlacementConfigSpec(
 		placementConfigSpec, err := virtualmachine.CreateConfigSpecForPlacement(
 			vmCtx,
 			createArgs.ConfigSpec,
-			createArgs.Storage.StorageClassToPolicyID)
+			createArgs.Storage.StorageClassToPolicyID,
+			vs.labelDerivedTags(vmCtx))
 		if err != nil {
 			return nil, err
 		}
@@ -267,8 +326,7 @@ func (vs *vSphereVMProvider) vmGroupDoPlacement(
 		vcClient.Finder(),
 		namespace,
 		placementArgs.childResourcePoolName,
-		placementArgs.preferredZoneName,
-		placementArgs.configSpecs,
+		placementArgs.vmPlacementInputs,
 	)
 }
 

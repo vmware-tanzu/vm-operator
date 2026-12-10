@@ -167,11 +167,18 @@ func ReconcileSchemaUpgrade(
 		}
 	}
 
-	if features.TelcoVMServiceAPI {
+	if features.VMServiceClasslessVM {
 		if f := vmopv1util.FeatureVersionTelcoVMServiceAPI; !vmFeatureVersion.Has(f) {
 			vmbackfill.ExtraConfigFromMoVM(ctx, vm, moVM)
 			vmbackfill.NICConfigFromMoVM(ctx, vm, moVM)
 			vmbackfill.ComputeConfigFromMoVM(ctx, vm, moVM)
+			vmFeatureVersion.Set(f)
+		}
+	}
+
+	if features.VMNetworkUnitNumbers {
+		if f := vmopv1util.FeatureVersionNICUnitNumbers; !vmFeatureVersion.Has(f) {
+			vmbackfill.NICUnitNumbersFromMoVM(ctx, k8sClient, vm, moVM)
 			vmFeatureVersion.Set(f)
 		}
 	}

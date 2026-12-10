@@ -122,11 +122,46 @@ func Install( //nolint:gocyclo
 		switch k {
 		case "ComputePolicy",
 			"PolicyEvaluation",
+			"RequiredDuringExecutionVMPlacementPolicy",
 			"TagPolicy":
 			if err := updateOrDeleteUnstructured(
 				ctx,
 				k8sClient,
 				features.VSpherePolicies,
+				c,
+				k,
+				nil); err != nil {
+
+				return err
+			}
+		case "AutomaticVMEvictionPolicy",
+			"BestEffortRestartPolicy":
+			if err := updateOrDeleteUnstructured(
+				ctx,
+				k8sClient,
+				features.VSpherePolicies && features.VMEviction,
+				c,
+				k,
+				nil); err != nil {
+
+				return err
+			}
+		case "ControlledRebalancingPolicy":
+			if err := updateOrDeleteUnstructured(
+				ctx,
+				k8sClient,
+				features.VSpherePolicies && features.ControlledRebalancingPolicy,
+				c,
+				k,
+				nil); err != nil {
+
+				return err
+			}
+		case "Tag":
+			if err := updateOrDeleteUnstructured(
+				ctx,
+				k8sClient,
+				features.TaggingAPI,
 				c,
 				k,
 				nil); err != nil {
@@ -198,7 +233,7 @@ func Install( //nolint:gocyclo
 					obj *unstructured.Unstructured,
 					shouldRemoveFields bool) error {
 
-					if !features.TelcoVMServiceAPI {
+					if !features.VMServiceClasslessVM {
 						if err := removeFields(
 							ctx,
 							k,
@@ -228,7 +263,27 @@ func Install( //nolint:gocyclo
 			}
 		// case "VirtualMachineImage":
 		// case "VirtualMachinePublishRequest":
-		// case "VirtualMachineReplicaSet":
+		case "VirtualMachineReplicaSet":
+			if err := updateOrDeleteUnstructured(
+				ctx,
+				k8sClient,
+				features.K8sWorkloadMgmtAPI,
+				c,
+				k,
+				func(kind string, obj *unstructured.Unstructured, shouldRemoveFields bool) error {
+					if features.BringYourOwnNetworkInterface {
+						return nil
+					}
+					if err := removeFields(ctx, k, obj, shouldRemoveFields,
+						specFieldPath("template", "spec", "network", "interfaces", "[]", "externalRef")); err != nil {
+						return err
+					}
+					return removeValidationRules(ctx, k, obj, shouldRemoveFields,
+						specCELPath("template", "spec", "network", "interfaces", "[]"), "externalRef")
+				}); err != nil {
+
+				return err
+			}
 		case "VirtualMachine":
 			if err := updateOrDeleteUnstructured(
 				ctx,
@@ -345,7 +400,7 @@ func Install( //nolint:gocyclo
 						}
 					}
 
-					if !features.TelcoVMServiceAPI {
+					if !features.VMServiceClasslessVM {
 						if err := removeFields(
 							ctx,
 							k,
@@ -378,6 +433,30 @@ func Install( //nolint:gocyclo
 							specCELPath("network", "interfaces", "[]"),
 							"vmxnet3",
 						); err != nil {
+
+							return err
+						}
+					}
+
+					if !features.BringYourOwnNetworkInterface {
+						if err := removeFields(ctx, k, obj, shouldRemoveFields,
+							specFieldPath("network", "interfaces", "[]", "externalRef")); err != nil {
+							return err
+						}
+						if err := removeValidationRules(ctx, k, obj, shouldRemoveFields,
+							specCELPath("network", "interfaces", "[]"), "externalRef"); err != nil {
+							return err
+						}
+					}
+
+					if !features.VMNetworkUnitNumbers {
+						if err := removeFields(
+							ctx,
+							k,
+							obj,
+							shouldRemoveFields,
+							specFieldPath("network", "interfaces", "[]", "unitNumber"),
+							statusFieldPath("network", "interfaces", "[]", "unitNumber")); err != nil {
 
 							return err
 						}
@@ -472,12 +551,11 @@ func Install( //nolint:gocyclo
 		// case "WebConsoleRequest":
 		case "ConfigTarget",
 			"VirtualMachineConfigOptions",
-			"VirtualMachineConfigPolicy",
 			"VirtualMachineGuestOptions":
 			if err := updateOrDeleteUnstructured(
 				ctx,
 				k8sClient,
-				features.VirtualMachineConfigPolicy,
+				features.VMServiceClasslessVM,
 				c,
 				k,
 				nil); err != nil {
@@ -631,9 +709,9 @@ func updateOrDeleteUnstructured(
 	// Update the CRD
 	//
 
-	// Create the patch to update the object.
-	objPatch := ctrlclient.MergeFrom(
-		obj.DeepCopyObject().(ctrlclient.Object))
+	// Preserve the current object for comparison and patch generation.
+	original := obj.DeepCopy()
+	objPatch := ctrlclient.MergeFrom(original)
 
 	// Get a possible CustomResourceConversion field value.
 	crc, hasCRC, err := unstructured.NestedMap(
@@ -678,10 +756,22 @@ func updateOrDeleteUnstructured(
 		}
 	}
 
+	// Avoid a write when the entire merge patch is empty after applying
+	// mutations and preserving the existing conversion configuration.
+	patchData, err := objPatch.Data(&obj)
+	if err != nil {
+		return fmt.Errorf("failed to generate patch for crd %q: %w", k, err)
+	}
+	if string(patchData) == "{}" {
+		logger.Info("Skipped patch of unchanged CRD", "kind", k)
+		return nil
+	}
+
 	// Patch the CRD with the change.
-	if err := k8sClient.Patch(ctx, &obj, objPatch); err != nil {
+	if err := k8sClient.Patch(ctx, &obj, ctrlclient.RawPatch(objPatch.Type(), patchData)); err != nil {
 		return fmt.Errorf("failed to patch crd %q: %w", k, err)
 	}
+	logger.Info("Patched CRD", "kind", k)
 
 	return nil
 }

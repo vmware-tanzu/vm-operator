@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.16.1
+    controller-gen.kubebuilder.io/version: v0.22.0
   name: virtualmachines.vmoperator.vmware.com
 spec:
   group: vmoperator.vmware.com
@@ -11143,15 +11143,6 @@ spec:
                           format: int32
                           type: integer
                         controllerType:
-                          allOf:
-                          - enum:
-                            - IDE
-                            - NVME
-                            - SCSI
-                            - SATA
-                          - enum:
-                            - IDE
-                            - SATA
                           description: |-
                             ControllerType describes the type of the controller to which this CD-ROM
                             should be attached.
@@ -11165,6 +11156,11 @@ spec:
                             Defaults to IDE when controllerBusNumber is also omitted; otherwise the
                             default value is determined by the logic outlined in the description of
                             the controllerBusNumber field.
+                          enum:
+                          - IDE
+                          - NVME
+                          - SCSI
+                          - SATA
                           type: string
                         image:
                           description: |-
@@ -13561,6 +13557,10 @@ spec:
 
                       Please note this field is ignored if the VM is deployed from an ISO with
                       CD-ROM devices attached.
+
+                      Please note this field applies when the VM is deployed. After the boot
+                      disk has a PersistentVolumeClaim, changes to this field are ignored.
+                      Resize the PersistentVolumeClaim instead.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
                   changeBlockTracking:
@@ -13833,6 +13833,90 @@ spec:
                           type: object
                         type: array
                         x-kubernetes-list-type: atomic
+                      requiredDuringSchedulingRequiredDuringExecution:
+                        description: |-
+                          RequiredDuringSchedulingRequiredDuringExecution describes affinity
+                          requirements that must be met or the VM will not be scheduled and
+                          that must continue to be met.
+
+                          When there are multiple elements, the lists of nodes corresponding to
+                          each term are intersected, i.e. all terms must be satisfied.
+
+                          Note: Any update to this field will replace the entire list rather than
+                          merging with the existing elements.
+                        items:
+                          description: VMAffinityTerm defines the VM affinity/anti-affinity
+                            term.
+                          properties:
+                            labelSelector:
+                              description: |-
+                                LabelSelector is a label query over a set of VMs.
+                                When omitted, this term matches with no VMs.
+                              properties:
+                                matchExpressions:
+                                  description: matchExpressions is a list of label
+                                    selector requirements. The requirements are ANDed.
+                                  items:
+                                    description: |-
+                                      A label selector requirement is a selector that contains values, a key, and an operator that
+                                      relates the key and values.
+                                    properties:
+                                      key:
+                                        description: key is the label key that the
+                                          selector applies to.
+                                        type: string
+                                      operator:
+                                        description: |-
+                                          operator represents a key's relationship to a set of values.
+                                          Valid operators are In, NotIn, Exists and DoesNotExist.
+                                        type: string
+                                      values:
+                                        description: |-
+                                          values is an array of string values. If the operator is In or NotIn,
+                                          the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                          the values array must be empty. This array is replaced during a strategic
+                                          merge patch.
+                                        items:
+                                          type: string
+                                        type: array
+                                        x-kubernetes-list-type: atomic
+                                    required:
+                                    - key
+                                    - operator
+                                    type: object
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                                matchLabels:
+                                  additionalProperties:
+                                    type: string
+                                  description: |-
+                                    matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                                    map is equivalent to an element of matchExpressions, whose key field is "key", the
+                                    operator is "In", and the values array contains only "value". The requirements are ANDed.
+                                  type: object
+                              type: object
+                              x-kubernetes-map-type: atomic
+                            topologyKey:
+                              description: |-
+                                TopologyKey describes where this VM should be co-located (affinity) or not
+                                co-located (anti-affinity).
+                                Commonly used values include:
+                                `kubernetes.io/hostname` -- The rule is executed in the context of a node/host.
+                                `topology.kubernetes.io/zone` -- This rule is executed in the context of a zone.
+
+                                Please note, The following rules apply when specifying the topology key in the context of a zone/host.
+
+                                - When topology key is in the context of a zone, the only supported verbs are
+                                  PreferredDuringSchedulingPreferredDuringExecution and RequiredDuringSchedulingPreferredDuringExecution.
+                                - When topology key is in the context of a host, the only supported verbs are
+                                  PreferredDuringSchedulingPreferredDuringExecution and RequiredDuringSchedulingPreferredDuringExecution
+                                  for VM-VM node-level anti-affinity scheduling.
+                              type: string
+                          required:
+                          - topologyKey
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
                     type: object
                   vmAntiAffinity:
                     description: |-
@@ -13932,6 +14016,90 @@ spec:
                         description: |-
                           RequiredDuringSchedulingPreferredDuringExecution describes anti-affinity
                           requirements that must be met or the VM will not be scheduled.
+
+                          When there are multiple elements, the lists of nodes corresponding to
+                          each term are intersected, i.e. all terms must be satisfied.
+
+                          Note: Any update to this field will replace the entire list rather than
+                          merging with the existing elements.
+                        items:
+                          description: VMAffinityTerm defines the VM affinity/anti-affinity
+                            term.
+                          properties:
+                            labelSelector:
+                              description: |-
+                                LabelSelector is a label query over a set of VMs.
+                                When omitted, this term matches with no VMs.
+                              properties:
+                                matchExpressions:
+                                  description: matchExpressions is a list of label
+                                    selector requirements. The requirements are ANDed.
+                                  items:
+                                    description: |-
+                                      A label selector requirement is a selector that contains values, a key, and an operator that
+                                      relates the key and values.
+                                    properties:
+                                      key:
+                                        description: key is the label key that the
+                                          selector applies to.
+                                        type: string
+                                      operator:
+                                        description: |-
+                                          operator represents a key's relationship to a set of values.
+                                          Valid operators are In, NotIn, Exists and DoesNotExist.
+                                        type: string
+                                      values:
+                                        description: |-
+                                          values is an array of string values. If the operator is In or NotIn,
+                                          the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                          the values array must be empty. This array is replaced during a strategic
+                                          merge patch.
+                                        items:
+                                          type: string
+                                        type: array
+                                        x-kubernetes-list-type: atomic
+                                    required:
+                                    - key
+                                    - operator
+                                    type: object
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                                matchLabels:
+                                  additionalProperties:
+                                    type: string
+                                  description: |-
+                                    matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                                    map is equivalent to an element of matchExpressions, whose key field is "key", the
+                                    operator is "In", and the values array contains only "value". The requirements are ANDed.
+                                  type: object
+                              type: object
+                              x-kubernetes-map-type: atomic
+                            topologyKey:
+                              description: |-
+                                TopologyKey describes where this VM should be co-located (affinity) or not
+                                co-located (anti-affinity).
+                                Commonly used values include:
+                                `kubernetes.io/hostname` -- The rule is executed in the context of a node/host.
+                                `topology.kubernetes.io/zone` -- This rule is executed in the context of a zone.
+
+                                Please note, The following rules apply when specifying the topology key in the context of a zone/host.
+
+                                - When topology key is in the context of a zone, the only supported verbs are
+                                  PreferredDuringSchedulingPreferredDuringExecution and RequiredDuringSchedulingPreferredDuringExecution.
+                                - When topology key is in the context of a host, the only supported verbs are
+                                  PreferredDuringSchedulingPreferredDuringExecution and RequiredDuringSchedulingPreferredDuringExecution
+                                  for VM-VM node-level anti-affinity scheduling.
+                              type: string
+                          required:
+                          - topologyKey
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      requiredDuringSchedulingRequiredDuringExecution:
+                        description: |-
+                          RequiredDuringSchedulingRequiredDuringExecution describes anti-affinity
+                          requirements that must be met or the VM will not be scheduled and
+                          that must continue to be met.
 
                           When there are multiple elements, the lists of nodes corresponding to
                           each term are intersected, i.e. all terms must be satisfied.
@@ -15087,26 +15255,44 @@ spec:
                   If a VM is using a class, a different value in spec.className
                   leads to the VM being resized.
                 type: string
+              cpu:
+                anyOf:
+                - type: integer
+                - type: string
+                description: |-
+                  CPU is the guest-visible vCPU count and must be a whole number
+                  (e.g. "4"). Maps to ConfigSpec.NumCPUs.
+                  When set, overrides the corresponding VirtualMachineClass hardware
+                  value.
+
+                  An increase can be applied while the VM is powered on when
+                  cpuAdvanced.hotAddEnabled is already enabled on the live VM; a
+                  decrease always requires power-off.
+                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                x-kubernetes-int-or-string: true
+                x-kubernetes-validations:
+                - message: CPU must be a whole number of vCPUs (e.g. '4'). The 'm'
+                    (milli) suffix is not supported.
+                  rule: type(self) != string || !self.endsWith('m')
               cpuAdvanced:
                 description: |-
                   CPUAdvanced describes advanced CPU scheduling and topology configuration
                   for this VM.
-
-                  Requires the TelcoVMServiceAPI supervisor capability.
                 properties:
                   hotAddEnabled:
                     description: |-
                       HotAddEnabled allows vCPUs to be added to the VM while it is powered
                       on (CPU hot-add). Maps to ConfigSpec.CpuHotAddEnabled.
-                      Requires hardware version vmx-20 or later.
+                      Requires hardware version vmx-11 or later.
                       Requires power-off to apply.
                     type: boolean
                   iommuEnabled:
                     description: |-
                       IOMMUEnabled enables Intel Virtualization Technology for Directed I/O
                       (VT-d / IOMMU) for this VM. Required for SR-IOV and PCI passthrough
-                      workloads. Requires EFI firmware (spec.bootOptions.firmware = "efi").
-                      Maps to ConfigSpec.Flags.VvtdEnabled.
+                      workloads. Maps to ConfigSpec.Flags.VvtdEnabled.
+                      Minimum hardware version depends on CPU vendor:
+                      vmx-14 or later on Intel CPUs; vmx-18 or later on AMD CPUs.
                       Requires power-off to apply.
                     type: boolean
                   latencySensitivity:
@@ -15114,11 +15300,14 @@ spec:
                       LatencySensitivity sets the vSphere CPU scheduler latency sensitivity
                       level. Maps to ConfigSpec.LatencySensitivity.Level and
                       ConfigSpec.SimultaneousThreads (for HighWithHyperthreading).
-                      Requires full CPU and memory reservation (requests = size)
-                      when set to High or HighWithHyperthreading.
+                      Requires full CPU and memory reservation when set to High or
+                      HighWithHyperthreading: spec.resources.requests.cpu must be set to the
+                      full capacity of the vCPUs in MHz, and spec.resources.requests.memory
+                      must equal spec.memory unless spec.memoryAdvanced.reservationLockedToMax
+                      is true.
                       When unset, the setting is cleared, reverting to the vSphere default.
+                      Can be reconfigured while the VM is powered on.
                     enum:
-                    - Low
                     - Normal
                     - High
                     - HighWithHyperthreading
@@ -15130,6 +15319,7 @@ spec:
                       hypervisor or use hardware VMX instructions. Required for nested
                       virtualization workloads.
                       Maps to ConfigSpec.NestedHVEnabled.
+                      Requires hardware version vmx-9 or later.
                       Requires power-off to apply.
                     type: boolean
                   performanceCountersEnabled:
@@ -15138,17 +15328,7 @@ spec:
                       counters (vPMC), allowing profiling tools inside the guest OS to
                       access hardware performance counter data.
                       Maps to ConfigSpec.VPMCEnabled.
-                      Requires power-off to apply.
-                    type: boolean
-                  reservationLockedToMax:
-                    description: |-
-                      ReservationLockedToMax pins the host CPU reservation to guarantee full
-                      CPU capacity on the placed host. Overrides any explicit value in
-                      spec.resources.requests.cpu when set.
-                      When false or unset, spec.resources.requests.cpu is used for the
-                      CPU reservation.
-                      Maps to ConfigSpec.CpuAllocation.ReservationLockedToMax.
-                      Requires hardware version vmx-23 or later.
+                      Requires hardware version vmx-9 or later.
                       Requires power-off to apply.
                     type: boolean
                   topology:
@@ -15160,38 +15340,14 @@ spec:
                       coresPerSocket:
                         description: |-
                           CoresPerSocket controls the number of cores per virtual socket.
-                          When unset, any explicit cores-per-socket configuration is cleared,
-                          reverting to the vSphere default.
+                          When unset or 0, any explicit cores-per-socket configuration is cleared,
+                          reverting to the vSphere default (auto sizing). 0 is a sentinel for
+                          "auto" and is equivalent to leaving the field unset.
                           Maps to ConfigSpec.NumCoresPerSocket.
                           Requires power-off to apply.
                         format: int32
-                        minimum: 1
+                        minimum: 0
                         type: integer
-                      exposeVnumaOnCpuHotadd:
-                        description: |-
-                          ExposeVNUMAOnCPUHotAdd controls vNUMA exposure when CPU hot-add occurs.
-                          When true, virtual NUMA topology is exposed to the guest when vCPUs are
-                          hot-added.
-                          When false or unset, a single virtual NUMA node is presented to the guest
-                          during hot-add regardless of configured topology.
-                          Only relevant when cpuAdvanced.hotAddEnabled is true.
-                          Maps to ConfigSpec.VirtualNuma.ExposeVnumaOnCpuHotadd.
-                          Requires hardware version vmx-20 or later.
-                          Requires power-off to apply.
-                        type: boolean
-                      numaFixedAutoAffinityEnabled:
-                        description: |-
-                          NUMAFixedAutoAffinityEnabled enables fixed affinity between the VM's
-                          vCPUs and physical NUMA nodes on the host. vCPUs are distributed equally
-                          across (total vCPU count / CoresPerSocket) virtual NUMA nodes; when
-                          CoresPerSocket is unset, all vCPUs are placed on a single physical NUMA
-                          node. The affinity is established at each power-on and live migration.
-                          Mutually exclusive with VNUMANodeCount.
-                          When false or unset, fixed affinity is disabled.
-                          Maps to ConfigSpec.NUMAFixedAutoAffinityEnabled.
-                          Requires hardware version vmx-23 or later.
-                          Requires power-off to apply.
-                        type: boolean
                       vnumaNodeCount:
                         description: |-
                           VNUMANodeCount sets the number of virtual NUMA nodes. vSphere derives
@@ -15200,23 +15356,22 @@ spec:
                           The derived coresPerNumaNode must be a multiple or divisor of
                           CoresPerSocket; the VM will fail to power on if this constraint is
                           violated.
-                          When unset, any manual vNUMA configuration is cleared, enabling automatic
-                          vNUMA sizing.
-                          Must be set together with CoresPerSocket.
+                          When unset or 0, any manual vNUMA configuration is cleared, enabling
+                          automatic vNUMA sizing. 0 is a sentinel for "auto" and is equivalent to
+                          leaving the field unset.
+                          When set to a value > 0, must be set together with CoresPerSocket.
                           Maps to ConfigSpec.VirtualNuma.CoresPerNumaNode.
                           Requires hardware version vmx-20 or later.
                           Requires power-off to apply.
                         format: int32
-                        minimum: 1
+                        minimum: 0
                         type: integer
                     type: object
                     x-kubernetes-validations:
-                    - message: vnumaNodeCount requires coresPerSocket to also be set
-                      rule: '!has(self.vnumaNodeCount) || has(self.coresPerSocket)'
-                    - message: vnumaNodeCount cannot be set when numaFixedAutoAffinityEnabled
-                        is true
-                      rule: '!has(self.numaFixedAutoAffinityEnabled) || !self.numaFixedAutoAffinityEnabled
-                        || !has(self.vnumaNodeCount)'
+                    - message: vnumaNodeCount requires coresPerSocket to be set to
+                        an explicit (non-zero) value
+                      rule: '!has(self.vnumaNodeCount) || self.vnumaNodeCount == 0
+                        || (has(self.coresPerSocket) && self.coresPerSocket > 0)'
                 type: object
               crypto:
                 description: Crypto describes the desired encryption state of the
@@ -15235,16 +15390,23 @@ spec:
                       selected, the files in the VM's home directory and non-PVC virtual disks
                       will be encrypted
 
+                      If there is a default key provider and a VolumeAttributesClass with an
+                      encryption storage policy is selected, the files in the VM's home
+                      directory will be encrypted. For an existing VM, a virtual disk that is
+                      not backed by a PVC is not encrypted because of that storage policy.
+
                       If there is a default key provider and a VM Class with a virtual, trusted
                       platform module (vTPM) is selected, the files in the VM's home directory,
                       minus any virtual disks, will be encrypted.
 
                       If the underlying vSphere platform does not have a default key provider,
-                      then this field is required when specifying an encryption storage class
-                      and/or a VM Class with a vTPM.
+                      then this field is required when specifying an encryption storage class,
+                      a VolumeAttributesClass with an encryption storage policy, and/or a VM
+                      Class with a vTPM.
 
-                      If this field is set, spec.storageClass must use an encryption-enabled
-                      storage class.
+                      If this field is set, the VM's storage policy must be encryption-enabled.
+                      That is the storage policy of spec.volumeAttributesClassName when it is
+                      set, otherwise the storage policy of spec.storageClass.
                     type: string
                   useDefaultKeyProvider:
                     default: true
@@ -15431,15 +15593,6 @@ spec:
                           format: int32
                           type: integer
                         controllerType:
-                          allOf:
-                          - enum:
-                            - IDE
-                            - NVME
-                            - SCSI
-                            - SATA
-                          - enum:
-                            - IDE
-                            - SATA
                           description: |-
                             ControllerType describes the type of the controller to which this CD-ROM
                             should be attached.
@@ -15453,6 +15606,11 @@ spec:
                             Defaults to IDE when controllerBusNumber is also omitted; otherwise the
                             default value is determined by the logic outlined in the description of
                             the controllerBusNumber field.
+                          enum:
+                          - IDE
+                          - NVME
+                          - SCSI
+                          - SATA
                           type: string
                         image:
                           description: |-
@@ -15502,6 +15660,46 @@ spec:
                           type: integer
                       required:
                       - image
+                      - name
+                      type: object
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  dynamicDirectPathIODevices:
+                    description: |-
+                      DynamicDirectPathIODevices describes the desired Dynamic DirectPath I/O
+                      devices attached to the VM. Each item is one device.
+                    items:
+                      description: |-
+                        VirtualMachineDynamicDirectPathIODevice describes one desired Dynamic
+                        DirectPath I/O device.
+                      properties:
+                        customLabel:
+                          description: CustomLabel selects the device backing.
+                          type: string
+                        deviceID:
+                          description: DeviceID is the PCI device ID, matching the
+                            environment-browser entry.
+                          format: int64
+                          maximum: 65535
+                          minimum: 0
+                          type: integer
+                        name:
+                          description: |-
+                            Name uniquely identifies the device within the VM's Dynamic DirectPath
+                            I/O device list. It must be a DNS-1123 label.
+                          maxLength: 63
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                          type: string
+                        vendorID:
+                          description: VendorID is the PCI vendor ID, matching the
+                            environment-browser entry.
+                          format: int64
+                          maximum: 65535
+                          minimum: 0
+                          type: integer
+                      required:
                       - name
                       type: object
                     type: array
@@ -15628,6 +15826,47 @@ spec:
                     x-kubernetes-list-map-keys:
                     - busNumber
                     x-kubernetes-list-type: map
+                  vGPUs:
+                    description: |-
+                      VGPUs describes the desired vGPU devices attached to the VM. Each item
+                      is one device; two GPUs of the same profile are two items.
+                    items:
+                      description: VirtualMachineVGPUDevice describes one desired
+                        vGPU device.
+                      properties:
+                        enableUVM:
+                          description: |-
+                            EnableUVM controls whether Unified Virtual Memory is enabled for the
+                            device. A change is applied only while the VM is powered off.
+                          type: boolean
+                        name:
+                          description: |-
+                            Name uniquely identifies the device within the VM's vGPU list. It must be
+                            a DNS-1123 label.
+                          maxLength: 63
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                          type: string
+                        profileName:
+                          description: ProfileName identifies the vGPU profile in
+                            the environment browser.
+                          minLength: 1
+                          type: string
+                        type:
+                          default: Nvidia
+                          description: |-
+                            Type identifies the vGPU vendor plugin. Only Nvidia is supported. It
+                            matches status.hardware.vGPUs[].type.
+                          enum:
+                          - Nvidia
+                          type: string
+                      required:
+                      - name
+                      - profileName
+                      type: object
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
                 type: object
               image:
                 description: |-
@@ -15700,17 +15939,34 @@ spec:
                   virtual machine instances, including those that may share the same BIOS UUID.
                 format: uuid
                 type: string
-              memoryAdvanced:
+              memory:
+                anyOf:
+                - type: integer
+                - type: string
                 description: |-
-                  MemoryAdvanced describes advanced memory configuration for this VM.
+                  Memory is the guest-visible memory in bytes (e.g. "8Gi"). Maps to
+                  ConfigSpec.MemoryMB.
+                  When set, overrides the corresponding VirtualMachineClass hardware
+                  value.
 
-                  Requires the TelcoVMServiceAPI supervisor capability.
+                  An increase can be applied while the VM is powered on when
+                  memoryAdvanced.hotAddEnabled is already enabled on the live VM; a
+                  decrease always requires power-off. Note that enabling
+                  memoryAdvanced.hotAddEnabled at the vSphere level is a necessary but
+                  not sufficient condition: the guest OS and its drivers must also
+                  support memory hot-add for the guest to recognize the additional
+                  memory. Not all guest operating systems support this capability.
+                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                x-kubernetes-int-or-string: true
+              memoryAdvanced:
+                description: MemoryAdvanced describes advanced memory configuration
+                  for this VM.
                 properties:
                   hotAddEnabled:
                     description: |-
                       HotAddEnabled allows memory to be added to the VM while it is powered
                       on (memory hot-add). Maps to ConfigSpec.MemoryHotAddEnabled.
-                      Requires hardware version vmx-20 or later.
+                      Requires hardware version vmx-7 or later.
                       Requires power-off to apply.
                     type: boolean
                   reservationLockedToMax:
@@ -15719,7 +15975,7 @@ spec:
                       guest-visible memory size. Required for SR-IOV workloads, which need
                       full guest RAM pinned on the host.
                       Maps to ConfigSpec.MemoryReservationLockedToMax.
-                      Requires power-off to apply.
+                      Can be reconfigured while the VM is powered on.
                     type: boolean
                 type: object
               minHardwareVersion:
@@ -15906,8 +16162,10 @@ spec:
                             Please note this field is only supported if the network connection
                             supports DHCP.
 
-                            Please note this field is mutually exclusive with IP4 addresses in the
-                            Addresses field and the Gateway4 field.
+                            When true, Addresses must not contain IP4 addresses and Gateway4 must be
+                            omitted. When the bootstrap provider is CloudInit, Gateway4 may instead be
+                            set to "None" to ignore routes supplied by DHCPv4 while still obtaining an
+                            IPv4 address.
                           type: boolean
                         dhcp6:
                           description: |-
@@ -15922,32 +16180,85 @@ spec:
                             Please note this field is only supported if the network connection
                             supports DHCP.
 
-                            Please note this field is mutually exclusive with IP6 addresses in the
-                            Addresses field and the Gateway6 field.
+                            When true, Addresses must not contain IP6 addresses and Gateway6 must be
+                            omitted. When the bootstrap provider is CloudInit, Gateway6 may instead be
+                            set to "None" to ignore routes supplied by DHCPv6 while still obtaining an
+                            IPv6 address.
                           type: boolean
+                        externalRef:
+                          description: |-
+                            ExternalRef identifies a pre-created network interface in the VM namespace.
+                            VM Operator uses the resource without taking lifecycle ownership.
+                            ExternalRef is mutually exclusive with Network and MACAddr.
+                          properties:
+                            apiVersion:
+                              description: |-
+                                APIVersion defines the versioned schema of this representation of an
+                                object. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+                              type: string
+                            kind:
+                              description: |-
+                                Kind is a string value representing the REST resource this object
+                                represents.
+                                Servers may infer this from the endpoint the client submits requests to.
+                                Cannot be updated.
+                                In CamelCase.
+                                More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+                              type: string
+                            name:
+                              description: |-
+                                Name refers to a unique resource in the current namespace.
+                                More info: http://kubernetes.io/docs/user-guide/identifiers#names
+                              type: string
+                          required:
+                          - apiVersion
+                          - kind
+                          - name
+                          type: object
                         gateway4:
                           description: |-
                             Gateway4 is the default, IP4 gateway for this interface.
 
-                            If unset, the gateway from the network provider will be used. However,
-                            if set to "None", the network provider gateway will be ignored.
+                            If omitted, the gateway from the network provider is used. Set to an
+                            IPv4 address to override that gateway, or to "None" to ignore it.
 
-                            Please note this field is only supported if the network connection
-                            supports manual IP allocation.
+                            When the bootstrap provider is CloudInit, "None" also ignores all routes
+                            supplied by DHCPv4, including the default route. DHCPv4 address allocation
+                            is unaffected, and static routes in Routes are still applied.
 
-                            Please note this field is mutually exclusive with DHCP4.
+                            If both DHCPv4 and DHCPv6 are enabled on this interface, either
+                            explicitly or by the network provider, CloudInit ignores DHCP routes
+                            only when Gateway4 and Gateway6 are both "None". When DHCP4 and DHCP6
+                            are both explicitly true, setting only one of them to "None" is
+                            rejected.
+
+                            Setting a gateway address requires a network that supports manual IP
+                            allocation and cannot be combined with DHCP4 set to true. When the
+                            bootstrap provider is not CloudInit, these restrictions also apply to
+                            "None".
                           type: string
                         gateway6:
                           description: |-
                             Gateway6 is the primary IP6 gateway for this interface.
 
-                            If unset, the gateway from the network provider will be used. However,
-                            if set to "None", the network provider gateway will be ignored.
+                            If omitted, the gateway from the network provider is used. Set to an
+                            IPv6 address to override that gateway, or to "None" to ignore it.
 
-                            Please note this field is only supported if the network connection
-                            supports manual IP allocation.
+                            When the bootstrap provider is CloudInit, "None" also ignores all routes
+                            supplied by DHCPv6. DHCPv6 address allocation is unaffected, and static
+                            routes in Routes are still applied. Routes learned from IPv6 router
+                            advertisements are unaffected.
 
-                            Please note this field is mutually exclusive with DHCP6.
+                            If both DHCPv4 and DHCPv6 are enabled on this interface, either
+                            explicitly or by the network provider, CloudInit ignores DHCP routes
+                            only when Gateway4 and Gateway6 are both "None". When DHCP4 and DHCP6
+                            are both explicitly true, setting only one of them to "None" is
+                            rejected.
+
+                            Setting a gateway address requires a network that supports manual IP
+                            allocation and cannot be combined with DHCP6 set to true. When the
+                            bootstrap provider is not CloudInit, these restrictions also apply to
+                            "None".
                           type: string
                         guestDeviceName:
                           description: |-
@@ -15967,6 +16278,14 @@ spec:
 
                             When unset, the provider's default applies for which families are allocated.
                             When set, the controller forwards the requested families to the provider for this interface.
+
+                            IPAMModes is immutable for this network interface once the interface is
+                            created, including the transition from unset to set or set to unset.
+                            There is no supported way to convert an interface between single-stack
+                            and dual-stack, or between IPv4-only and IPv6-only, after creation.
+                            Removing this interface entry and adding a new one with the same name
+                            but different IPAMModes is not a supported way to work around this
+                            restriction; it deletes and recreates the underlying network interface.
                           items:
                             description: |-
                               IPFamily represents the IP Family (IPv4 or IPv6). This type is used
@@ -16053,12 +16372,32 @@ spec:
                           required:
                           - name
                           type: object
+                        portSettingName:
+                          description: |-
+                            PortSettingName is the name of the SubnetPortSetting, in the VM's
+                            namespace, that is applied to the VPC SubnetPort backing this interface.
+                            The value is set as the SubnetPort's spec.portSettingName.
+
+                            When this field is unset, the SubnetPort's spec.portSettingName is also
+                            unset, which selects the default port setting. Removing the field from
+                            an interface therefore reverts the interface to the default.
+
+                            Please note this field is only supported when the Network API Group is
+                            crd.nsx.vmware.com and the Network Kind is Subnet. It is not supported
+                            for a SubnetSet, which includes the default network used when Network
+                            is not specified. It is mutually exclusive with ExternalRef, since an
+                            externally owned SubnetPort is not modified by VM Operator.
+                          type: string
                         routes:
                           description: |-
                             Routes is a list of optional, static routes.
 
                             Please note this feature is available only with the following bootstrap
                             providers: CloudInit.
+
+                            These routes are applied in addition to routes supplied by DHCP. To
+                            ignore DHCP routes, set Gateway4 or Gateway6 to "None" for that address
+                            family. Static routes in this list are still applied in that case.
                           items:
                             description: VirtualMachineNetworkRouteSpec defines a
                               static route for a guest.
@@ -16109,6 +16448,45 @@ spec:
                           - VMXNet2
                           - PCNet32
                           type: string
+                        unitNumber:
+                          description: |-
+                            UnitNumber is the slot on the virtual PCI bus for this network
+                            interface. Values 7-16 are valid: the virtual PCI bus is shared with
+                            other devices (video card, controllers, etc.) that occupy the lower
+                            slots, and non-SRIOV ethernet cards are allocated units 7-16.
+
+                            Once set, this value is this interface's identifier for its underlying
+                            vSphere hardware device -- not merely a slot a device happens to occupy.
+
+                            This field may be left unset, including when the VM is created. An
+                            interface created without a unit number receives one from vSphere when
+                            its device is created, and that value is recorded into this field once
+                            the VM has been reconciled. From that point on, an interface added to
+                            this VM without a unit number is assigned the next available one when
+                            the request is admitted.
+
+                            This value must be unique among all network interfaces attached to
+                            this VM. The admission webhook rejects requests where two interfaces
+                            share the same unit number or where the value is outside the valid
+                            range.
+
+                            Changing this field on an existing interface is a hardware replacement,
+                            not a relocation: the interface's current device (if no other interface
+                            claims it) is removed, and a new device is created at the
+                            newly-requested slot on the VM's next reconcile. The new device has a
+                            new identity -- a new key, and, for an automatically assigned MAC
+                            address, a new MAC address (and therefore possibly a new DHCP-assigned
+                            IP) -- and the change does not take effect while the VM stays powered
+                            on.
+
+                            Note that once this field is set, other changes to the interface --
+                            such as re-pointing it at a different network -- are likewise applied
+                            by replacing the device at this unit number rather than by modifying
+                            it in place, and so carry the same new-key/new-MAC caveat.
+                          format: int32
+                          maximum: 16
+                          minimum: 7
+                          type: integer
                         vmxnet3:
                           description: |-
                             VMXNet3 contains configuration options specific to VMXNet3 interfaces.
@@ -16234,6 +16612,22 @@ spec:
                       - message: each ipamModes entry must be IPv4 or IPv6
                         rule: '!has(self.ipamModes) || self.ipamModes.all(m, m ==
                           ''IPv4'' || m == ''IPv6'')'
+                      - message: ipamModes cannot be changed after creation
+                        rule: (!has(oldSelf.ipamModes) && !has(self.ipamModes)) ||
+                          (has(oldSelf.ipamModes) && has(self.ipamModes) && self.ipamModes
+                          == oldSelf.ipamModes)
+                      - message: network and externalRef are mutually exclusive
+                        rule: '!has(self.externalRef) || !has(self.network)'
+                      - message: externalRef requires apiVersion, kind, and name
+                        rule: '!has(self.externalRef) || (size(self.externalRef.apiVersion)
+                          > 0 && size(self.externalRef.kind) > 0 && size(self.externalRef.name)
+                          > 0)'
+                      - message: macAddr and externalRef are mutually exclusive
+                        rule: '!has(self.externalRef) || !has(self.macAddr)'
+                      - fieldPath: .portSettingName
+                        message: portSettingName and externalRef are mutually exclusive
+                        reason: FieldValueForbidden
+                        rule: '!has(self.externalRef) || !has(self.portSettingName)'
                     maxItems: 10
                     type: array
                     x-kubernetes-list-map-keys:
@@ -16337,7 +16731,8 @@ spec:
                   has a field named spec.type. Only ComputePolicy objects with
                   type=Optional may be applied explicitly to a VM.
 
-                  Valid policy types are: ComputePolicy.
+                  Valid policy types are: ComputePolicy, AutomaticVMEvictionPolicy,
+                  BestEffortRestartPolicy, ControlledRebalancingPolicy.
                 items:
                   description: |-
                     LocalObjectRef describes a reference to another object in the same
@@ -16547,19 +16942,30 @@ spec:
                   resourcePolicyName:
                     type: string
                 type: object
+              reservedProfileName:
+                description: |-
+                  ReservedProfileName identifies a VirtualMachineReservedProfile in this
+                  namespace. Omission inherits the class default; an explicit empty string
+                  selects no profile. A non-empty value must be a DNS-1123 subdomain. A
+                  selected profile must match the VM's CPU, memory and passthrough device
+                  configuration.
+                maxLength: 253
+                pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$
+                type: string
               resources:
                 description: |-
                   Resources describes the desired compute resource allocation for this VM.
                   When set, these values override the corresponding fields from the
                   VirtualMachineClass via field-level merge.
-
-                  Requires the TelcoVMServiceAPI supervisor capability.
                 properties:
                   limits:
                     description: |-
                       Limits is the host-level resource allocation ceiling.
-                      limits.cpu is in MHz (nil = unlimited); limits.memory is in bytes
-                      (nil = unlimited).
+                      limits.cpu is in MHz (e.g. "2000"); limits.memory is in bytes
+                      (e.g. "8Gi").
+                      Each must be either greater than 0, or -1 to explicitly request no
+                      ceiling; a nil value also means unlimited, deferring to the VM Class
+                      or vSphere default. No other negative value is valid.
                       Maps to CpuAllocation.Limit and MemoryAllocation.Limit.
                       Can be reconfigured while the VM is powered on.
                     properties:
@@ -16570,20 +16976,15 @@ spec:
                         description: |-
                           CPU is a CPU resource quantity.
 
-                          For spec.resources.size, the value represents the guest-visible vCPU
-                          count and must be a whole number (e.g. "4"). Maps to
-                          ConfigSpec.NumCPUs.
-
-                          For spec.resources.requests and spec.resources.limits, the value
-                          represents a host-level CPU allocation in MHz (e.g. "2000" for
-                          2 GHz). Maps to CpuAllocation.Reservation and CpuAllocation.Limit
+                          The value represents a host-level CPU allocation in MHz (e.g. "2000"
+                          for 2 GHz). For spec.resources.requests and spec.resources.limits, it
+                          maps to CpuAllocation.Reservation and CpuAllocation.Limit
                           respectively.
                         pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                         x-kubernetes-int-or-string: true
                         x-kubernetes-validations:
-                        - message: CPU must be a whole number (e.g. '4' for vCPUs
-                            or '2000' for 2000 MHz). The 'm' (milli) suffix is not
-                            supported.
+                        - message: CPU must be a whole number (e.g. '2000' for 2000
+                            MHz). The 'm' (milli) suffix is not supported.
                           rule: type(self) != string || !self.endsWith('m')
                       memory:
                         anyOf:
@@ -16592,7 +16993,6 @@ spec:
                         description: |-
                           Memory is a memory resource quantity in bytes (e.g. "8Gi").
 
-                          For spec.resources.size, maps to ConfigSpec.MemoryMB (guest-visible).
                           For spec.resources.requests and spec.resources.limits, maps to
                           MemoryAllocation.Reservation and MemoryAllocation.Limit respectively.
                         pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -16601,7 +17001,8 @@ spec:
                   requests:
                     description: |-
                       Requests is the host-level resource reservation (host guarantee).
-                      requests.cpu is in MHz; requests.memory is in bytes.
+                      requests.cpu is in MHz (e.g. "2000"); requests.memory is in bytes
+                      (e.g. "8Gi").
                       Maps to CpuAllocation.Reservation and MemoryAllocation.Reservation.
                       Can be reconfigured while the VM is powered on.
                     properties:
@@ -16612,20 +17013,15 @@ spec:
                         description: |-
                           CPU is a CPU resource quantity.
 
-                          For spec.resources.size, the value represents the guest-visible vCPU
-                          count and must be a whole number (e.g. "4"). Maps to
-                          ConfigSpec.NumCPUs.
-
-                          For spec.resources.requests and spec.resources.limits, the value
-                          represents a host-level CPU allocation in MHz (e.g. "2000" for
-                          2 GHz). Maps to CpuAllocation.Reservation and CpuAllocation.Limit
+                          The value represents a host-level CPU allocation in MHz (e.g. "2000"
+                          for 2 GHz). For spec.resources.requests and spec.resources.limits, it
+                          maps to CpuAllocation.Reservation and CpuAllocation.Limit
                           respectively.
                         pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                         x-kubernetes-int-or-string: true
                         x-kubernetes-validations:
-                        - message: CPU must be a whole number (e.g. '4' for vCPUs
-                            or '2000' for 2000 MHz). The 'm' (milli) suffix is not
-                            supported.
+                        - message: CPU must be a whole number (e.g. '2000' for 2000
+                            MHz). The 'm' (milli) suffix is not supported.
                           rule: type(self) != string || !self.endsWith('m')
                       memory:
                         anyOf:
@@ -16634,49 +17030,6 @@ spec:
                         description: |-
                           Memory is a memory resource quantity in bytes (e.g. "8Gi").
 
-                          For spec.resources.size, maps to ConfigSpec.MemoryMB (guest-visible).
-                          For spec.resources.requests and spec.resources.limits, maps to
-                          MemoryAllocation.Reservation and MemoryAllocation.Limit respectively.
-                        pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                        x-kubernetes-int-or-string: true
-                    type: object
-                  size:
-                    description: |-
-                      Size is the guest-visible compute allocation.
-                      size.cpu is the vCPU count; size.memory is the guest RAM.
-                      Maps to ConfigSpec.NumCPUs and ConfigSpec.MemoryMB.
-                      When set, overrides the corresponding VMClass hardware values.
-                    properties:
-                      cpu:
-                        anyOf:
-                        - type: integer
-                        - type: string
-                        description: |-
-                          CPU is a CPU resource quantity.
-
-                          For spec.resources.size, the value represents the guest-visible vCPU
-                          count and must be a whole number (e.g. "4"). Maps to
-                          ConfigSpec.NumCPUs.
-
-                          For spec.resources.requests and spec.resources.limits, the value
-                          represents a host-level CPU allocation in MHz (e.g. "2000" for
-                          2 GHz). Maps to CpuAllocation.Reservation and CpuAllocation.Limit
-                          respectively.
-                        pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                        x-kubernetes-int-or-string: true
-                        x-kubernetes-validations:
-                        - message: CPU must be a whole number (e.g. '4' for vCPUs
-                            or '2000' for 2000 MHz). The 'm' (milli) suffix is not
-                            supported.
-                          rule: type(self) != string || !self.endsWith('m')
-                      memory:
-                        anyOf:
-                        - type: integer
-                        - type: string
-                        description: |-
-                          Memory is a memory resource quantity in bytes (e.g. "8Gi").
-
-                          For spec.resources.size, maps to ConfigSpec.MemoryMB (guest-visible).
                           For spec.resources.requests and spec.resources.limits, maps to
                           MemoryAllocation.Reservation and MemoryAllocation.Limit respectively.
                         pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -16736,6 +17089,24 @@ spec:
 
                   Please see https://kubernetes.io/docs/concepts/storage/volume-attributes-classes/
                   for more information on Kubernetes volume attribute classes.
+
+                  The storage policy that the VolumeAttributesClass refers to takes
+                  precedence over the one that spec.storageClass refers to.
+
+                  Please note this field is only supported when the storage policy
+                  mutability capability is enabled. A request that sets this field, or
+                  changes it to another value, while the capability is disabled is
+                  rejected. Leaving the field unchanged is always allowed.
+
+                  Once set, this field cannot be removed. The storage policy of the
+                  VolumeAttributesClass takes precedence over the one of the
+                  StorageClass, so removing the field would silently change the VM's
+                  effective storage policy.
+
+                  Changing this field on an existing VM requests a storage migration to
+                  the storage policy of the new VolumeAttributesClass. Once the migration
+                  is complete, the observed value is reported in
+                  status.volumeAttributesClassName.
                 type: string
               volumes:
                 description: Volumes describes a list of volumes that can be mounted
@@ -16941,6 +17312,94 @@ spec:
             description: VirtualMachineStatus defines the observed state of a VirtualMachine
               instance.
             properties:
+              affinity:
+                description: |-
+                  Affinity describes the VM Operator affinity policies that apply to
+                  this VM and the VM's compliance with each.
+                properties:
+                  policies:
+                    description: |-
+                      Policies describes each VM Operator affinity policy that applies to the
+                      VM and the VM's compliance with it.
+                    items:
+                      description: |-
+                        VirtualMachineAffinityPolicyStatus describes one VM Operator affinity
+                        policy that applies to the VM.
+                      properties:
+                        compliance:
+                          description: |-
+                            Compliance is the most recent compliance state that vCenter recorded
+                            for the VM, or Pending if the policy ID is not yet known.
+                          enum:
+                          - Pending
+                          - Compliant
+                          - NotCompliant
+                          - NotApplicable
+                          - Unknown
+                          type: string
+                        origin:
+                          description: |-
+                            Origin describes why the policy applies to the VM: Self when the VM's
+                            own spec.affinity requests it, or Peer when another VM's spec.affinity
+                            requests it and this VM carries the target labels.
+                          enum:
+                          - Self
+                          - Peer
+                          type: string
+                        policyID:
+                          description: |-
+                            PolicyID is the vCenter compute policy ID. It is empty while the
+                            compliance is Pending.
+                          type: string
+                        strictness:
+                          description: Strictness describes how strictly the policy
+                            is enforced.
+                          enum:
+                          - RequiredDuringSchedulingRequiredDuringExecution
+                          - RequiredDuringSchedulingPreferredDuringExecution
+                          - PreferredDuringSchedulingPreferredDuringExecution
+                          type: string
+                        targets:
+                          description: |-
+                            Targets are the label pairs the policy targets, sorted by key, then
+                            value, with no duplicates.
+                          items:
+                            description: VirtualMachineAffinityLabel is a resolved
+                              target label pair of a policy.
+                            properties:
+                              key:
+                                description: Key is the label key.
+                                type: string
+                              value:
+                                description: Value is the label value.
+                                type: string
+                            required:
+                            - key
+                            - value
+                            type: object
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        topologyKey:
+                          description: |-
+                            TopologyKey is the topology at which the policy applies, either
+                            kubernetes.io/hostname or topology.kubernetes.io/zone.
+                          type: string
+                        type:
+                          description: Type is the kind of the policy.
+                          enum:
+                          - Affinity
+                          - AntiAffinity
+                          type: string
+                      required:
+                      - compliance
+                      - origin
+                      - strictness
+                      - topologyKey
+                      - type
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                type: object
               biosUUID:
                 description: |-
                   BiosUUID describes a unique identifier provided by the underlying
@@ -17210,6 +17669,10 @@ spec:
                           HotAddEnabled describes whether CPU hot-add is observed as enabled.
                           Maps to VirtualMachineConfigInfo.cpuHotAddEnabled.
                         type: boolean
+                      hotRemoveEnabled:
+                        description: HotRemoveEnabled reports whether CPU hot-remove
+                          is enabled.
+                        type: boolean
                       iommuEnabled:
                         description: |-
                           IOMMUEnabled describes whether Intel VT-d (IOMMU) is observed as enabled.
@@ -17274,14 +17737,14 @@ spec:
                               Maps to VirtualMachineVirtualNumaInfo.coresPerNumaNode.
                             format: int32
                             type: integer
-                          exposeVnumaOnCpuHotadd:
-                            description: |-
-                              ExposeVNUMAOnCPUHotAdd describes whether the vNUMA topology is exposed
-                              to the guest when CPU hot-add is enabled.
-                              Maps to VirtualMachineVirtualNumaInfo.vnumaOnCpuHotaddExposed.
-                            type: boolean
                         type: object
                     type: object
+                  firmware:
+                    description: Firmware describes the observed VM firmware.
+                    enum:
+                    - bios
+                    - efi
+                    type: string
                   memory:
                     description: Memory describes the observed memory allocation of
                       the VM.
@@ -17322,6 +17785,22 @@ spec:
                         pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                         x-kubernetes-int-or-string: true
                     type: object
+                  sevEnabled:
+                    description: SEVEnabled reports whether AMD Secure Encrypted Virtualization
+                      is enabled.
+                    type: boolean
+                  sevSnpEnabled:
+                    description: SEVSNPEnabled reports whether AMD SEV Secure Nested
+                      Paging is enabled.
+                    type: boolean
+                  smcPresent:
+                    description: SMCPresent reports whether the virtual System Management
+                      Controller is present.
+                    type: boolean
+                  tdxEnabled:
+                    description: TDXEnabled reports whether Intel Trust Domain Extensions
+                      is enabled.
+                    type: boolean
                   vGPUs:
                     description: VGPUs describes the observed vGPUs used by this VM.
                     items:
@@ -17749,6 +18228,19 @@ spec:
                             Please note this name is not necessarily related to the name of the
                             device as it is surfaced inside of the guest.
                           type: string
+                        unitNumber:
+                          description: |-
+                            UnitNumber describes the observed PCI unit number of this network
+                            interface's virtual device, as reported by vSphere. This is an
+                            informational counterpart to the interface's unitNumber field in the
+                            VM's desired network interface list, and reflects the slot actually
+                            observed in vSphere even when it differs from the spec value.
+
+                            Please note this field only appears for interfaces reported by VMware
+                            Tools in guest info; a VM without Tools running has no interface status
+                            entries at all.
+                          format: int32
+                          type: integer
                         vmxnet3:
                           description: |-
                             VMXNet3 reflects the observed VMXNet3-specific device properties for
@@ -18199,6 +18691,28 @@ spec:
                   UniqueID describes a unique identifier that is provided by the underlying
                   infrastructure provider, such as vSphere.
                 type: string
+              volumeAttributesClassName:
+                description: |-
+                  VolumeAttributesClassName describes the observed name of the Kubernetes
+                  VolumeAttributesClass resource (also known as the storage profile name)
+                  that the VirtualMachine is configured to.
+
+                  Please see VirtualMachineSpec.VolumeAttributesClassName for the desired
+                  value.
+
+                  This field is only reported when the storage policy mutability
+                  capability is enabled. It is set after the VM's
+                  VirtualMachineInfraMigration, the resource with the same namespace and
+                  name as the VM, has completed, which is also when its
+                  VirtualMachineInfraMigrationReady condition becomes True. The value is
+                  the VolumeAttributesClass that refers to the storage policy the VM was
+                  migrated to, provided it is the one in
+                  spec.volumeAttributesClassName.
+
+                  Please note the VirtualMachineInfraMigration may be deleted after it
+                  completes. This field is not cleared when that happens, since it
+                  describes what the VM is configured to, not the migration.
+                type: string
               volumes:
                 description: |-
                   Volumes describes the observed state of the volumes that are intended to
@@ -18272,6 +18786,16 @@ spec:
                       x-kubernetes-int-or-string: true
                     name:
                       description: Name describes the name of the volume.
+                      type: string
+                    provisioningMode:
+                      description: |-
+                        ProvisioningMode describes the volume's observed provisioning mode.
+                        This indicates whether the disk is thin-provisioned, thick-provisioned,
+                        or thick-provisioned with eager zeroing.
+                      enum:
+                      - Thin
+                      - Thick
+                      - ThickEagerZero
                       type: string
                     requested:
                       anyOf:

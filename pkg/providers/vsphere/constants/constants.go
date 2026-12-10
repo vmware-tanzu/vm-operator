@@ -44,8 +44,9 @@ const (
 	// when the underlying host enters into maintenance mode. This is to ensure
 	// the maintenance mode workflow is consistent for VMs with vGPU/DDPIO
 	// devices.
+	//
 	// Deprecated: Admins can power off the VMs as they would VMs that are not
-	//             managed by VM Operator.
+	// managed by VM Operator.
 	MMPowerOffVMExtraConfigKey = "maintenance.vm.evacuation.poweroff"
 
 	// NetPlanVersion points to the version used for Network config.
@@ -68,7 +69,8 @@ const (
 	// Example: "vmservice.nic.ethernet0.managedKeys" for device key 4000.
 	NICExtraConfigManagedKeysKeyFmt = "vmservice.nic.ethernet%d.managedKeys"
 
-	// ExtraConfig reserved prefixes — vm-operator controls these and users must not set them directly.
+	// ExtraConfigReservedPrefixVMService is the reserved ExtraConfig prefix —
+	// vm-operator controls these keys and users must not set them directly.
 	ExtraConfigReservedPrefixVMService = "vmservice."
 
 	// ExtraConfigReservedKeyVMXRebootPowerCycle is the VMX key that triggers a
@@ -130,9 +132,6 @@ const (
 	InstanceStorageNotEnoughResErr = "FAILED_PLACEMENT-NotEnoughResources"
 	// InstanceStorageVDiskID vDisk ID for instance storage volume.
 	InstanceStorageVDiskID = "cc737f33-2aa3-4594-aa60-df7d6d4cb984"
-
-	// VPCAttachmentRef annotation key is for VPC SubnetPort to get virtual machine name.
-	VPCAttachmentRef = "nsx.vmware.com/attachment_ref"
 
 	// XsiNamespace indicates the XML scheme instance namespace.
 	XsiNamespace = "http://www.w3.org/2001/XMLSchema-instance"
@@ -240,4 +239,16 @@ const (
 	V1alpha6SubnetMask = "V1alpha6_SubnetMask"
 	// V1alpha6FormatNameservers is an alias for versioned templating function V1alpha6_FormatNameservers.
 	V1alpha6FormatNameservers = "V1alpha6_FormatNameservers"
+	// V1alpha6FirstIPv4 is an alias for versioned templating function V1alpha6_FirstIPv4.
+	V1alpha6FirstIPv4 = "V1alpha6_FirstIPv4"
+	// V1alpha6FirstIPv6 is an alias for versioned templating function V1alpha6_FirstIPv6.
+	V1alpha6FirstIPv6 = "V1alpha6_FirstIPv6"
+	// V1alpha6FirstIPv4FromNIC is an alias for versioned templating function V1alpha6_FirstIPv4FromNIC.
+	V1alpha6FirstIPv4FromNIC = "V1alpha6_FirstIPv4FromNIC"
+	// V1alpha6FirstIPv6FromNIC is an alias for versioned templating function V1alpha6_FirstIPv6FromNIC.
+	V1alpha6FirstIPv6FromNIC = "V1alpha6_FirstIPv6FromNIC"
+	// V1alpha6IsUsableIP is an alias for versioned templating function V1alpha6_IsUsableIP.
+	V1alpha6IsUsableIP = "V1alpha6_IsUsableIP"
+	// V1alpha6PrefixLength is an alias for versioned templating function V1alpha6_PrefixLength.
+	V1alpha6PrefixLength = "V1alpha6_PrefixLength"
 )

@@ -16,13 +16,14 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/vmware/govmomi/object"
-	"github.com/vmware/govmomi/vim25/mo"
-	vimtypes "github.com/vmware/govmomi/vim25/types"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/vmware/govmomi/object"
+	"github.com/vmware/govmomi/vim25/mo"
+	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	netopv1alpha1 "github.com/vmware-tanzu/net-operator-api/api/v1alpha1"
 	vpcv1alpha1 "github.com/vmware-tanzu/nsx-operator/pkg/apis/vpc/v1alpha1"
@@ -33,14 +34,11 @@ import (
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	"github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
-	ctxop "github.com/vmware-tanzu/vm-operator/pkg/context/operation"
+	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers"
-	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/network"
 	"github.com/vmware-tanzu/vm-operator/pkg/util"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/kube/cource"
 	netsetutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube/networksettings"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/ovfcache"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
@@ -69,88 +67,34 @@ func vmNetworkTests() {
 
 		vm      *vmopv1.VirtualMachine
 		vmClass *vmopv1.VirtualMachineClass
-
-		zoneName string
 	)
 
 	BeforeEach(func() {
-		parentCtx = pkgcfg.NewContextWithDefaultConfig()
-		parentCtx = ctxop.WithContext(parentCtx)
-		parentCtx = ovfcache.WithContext(parentCtx)
-		parentCtx = cource.WithContext(parentCtx)
+		parentCtx = newVMTestParentContext()
 		pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
-			config.AsyncCreateEnabled = false
-			config.AsyncSignalEnabled = false
 			config.MaxDeployThreadsOnProvider = 1
 		})
-		testConfig = builder.VCSimTestConfig{
-			WithContentLibrary: true,
-		}
+		testConfig = newVMTestConfig()
 
-		vmClass = builder.DummyVirtualMachineClassGenName()
-		vm = builder.DummyBasicVirtualMachine("test-vm", "")
+		vmClass, vm = newVMTestObjects("test-vm")
 
-		if vm.Spec.Network == nil {
-			vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{}
-		}
+		// Networking is the behavior under test here.
 		vm.Spec.Network.Disabled = false
 	})
 
 	JustBeforeEach(func() {
-		ctx = suite.NewTestContextForVCSimWithParentContext(
-			parentCtx, testConfig, initObjects...)
-		pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-			config.MaxDeployThreadsOnProvider = 1
-		})
-		vmProvider = vsphere.NewVSphereVMProviderFromClient(
-			ctx, ctx.Client, ctx.Recorder)
-		nsInfo = ctx.CreateWorkloadNamespace()
+		ctx, vmProvider, nsInfo = setupVMTest(
+			parentCtx, testConfig, vmClass, vm, initObjects...)
 
-		vmClass.Namespace = nsInfo.Namespace
-		Expect(ctx.Client.Create(ctx, vmClass)).To(Succeed())
-
-		clusterVMI1 := &vmopv1.ClusterVirtualMachineImage{}
-
-		if testConfig.WithContentLibrary {
-			Expect(ctx.Client.Get(
-				ctx, client.ObjectKey{Name: ctx.ContentLibraryItem1Name},
-				clusterVMI1)).To(Succeed())
-		} else {
-			vsphere.SkipVMImageCLProviderCheck = true
-			clusterVMI1 = builder.DummyClusterVirtualMachineImage("DC0_C0_RP0_VM0")
-			Expect(ctx.Client.Create(ctx, clusterVMI1)).To(Succeed())
-			conditions.MarkTrue(clusterVMI1, vmopv1.ReadyConditionType)
-			Expect(ctx.Client.Status().Update(ctx, clusterVMI1)).To(Succeed())
-		}
-
-		vm.Namespace = nsInfo.Namespace
-		vm.Spec.ClassName = vmClass.Name
-		vm.Spec.ImageName = clusterVMI1.Name
-		vm.Spec.Image.Kind = cvmiKind
-		vm.Spec.Image.Name = clusterVMI1.Name
-		vm.Spec.StorageClass = ctx.StorageClassName
-
-		Expect(ctx.Client.Create(ctx, vm)).To(Succeed())
-
-		zoneName = ctx.GetFirstZoneName()
-		vm.Labels[corev1.LabelTopologyZone] = zoneName
-		Expect(ctx.Client.Update(ctx, vm)).To(Succeed())
+		pinVMToFirstZone(ctx, vm)
 	})
 
 	AfterEach(func() {
-		vsphere.SkipVMImageCLProviderCheck = false
-
-		if vm != nil &&
-			!pkgcfg.FromContext(ctx).Features.BringYourOwnEncryptionKey {
-			By("Assert vm.Status.Crypto is nil when BYOK is disabled", func() {
-				Expect(vm.Status.Crypto).To(BeNil())
-			})
-		}
+		vmTestAfterEach(ctx, vm)
 
 		vmClass = nil
 		vm = nil
 
-		ctx.AfterEach()
 		ctx = nil
 		initObjects = nil
 		vmProvider = nil
@@ -218,6 +162,144 @@ func vmNetworkTests() {
 			Expect(ok).Should(BeTrue())
 			_, dvpg := getDVPG(ctx, dvpgName)
 			Expect(backing2.Port.PortgroupKey).To(Equal(dvpg.Reference().Value))
+		})
+	})
+
+	When("multiple NICs mix an explicit Type with class-provided cards", func() {
+		BeforeEach(func() {
+			testConfig.NumNetworks = 0
+			testConfig.WithNetworkEnv = builder.NetworkEnvNamed
+
+			// The VM Class provides two Ethernet devices, positionally zipped
+			// with the two VM Spec interfaces below. eth0 has an explicit
+			// Type, so it must not reuse its class device at position 0 (that
+			// device is simply dropped, not handed to eth1). eth1 has no
+			// Type, so it is zipped with its own class device at position 1.
+			// The class device types (PCNet32, E1000e) are intentionally
+			// different from the VMXNet3 default CreateVirtualEthernetCard
+			// creates, so the resulting devices can be told apart.
+			configSpec := vimtypes.VirtualMachineConfigSpec{
+				DeviceChange: []vimtypes.BaseVirtualDeviceConfigSpec{
+					&vimtypes.VirtualDeviceConfigSpec{
+						Operation: vimtypes.VirtualDeviceConfigSpecOperationAdd,
+						Device:    &vimtypes.VirtualPCNet32{},
+					},
+					&vimtypes.VirtualDeviceConfigSpec{
+						Operation: vimtypes.VirtualDeviceConfigSpecOperationAdd,
+						Device:    &vimtypes.VirtualE1000e{},
+					},
+				},
+			}
+			jsonConfigSpec, err := util.MarshalConfigSpecToJSON(configSpec)
+			Expect(err).ToNot(HaveOccurred())
+			vmClass.Spec.ConfigSpec = jsonConfigSpec
+
+			vm.Spec.Network.Interfaces = []vmopv1.VirtualMachineNetworkInterfaceSpec{
+				{
+					Name:    "eth0",
+					Type:    vmopv1.VirtualMachineNetworkInterfaceTypeE1000, // TODO: Will be vmxnet3 until honor Type
+					Network: &vmopv1common.PartialObjectRef{Name: "VM Network"},
+				},
+				{
+					Name:    "eth1",
+					Network: &vmopv1common.PartialObjectRef{Name: dvpgName},
+				},
+			}
+		})
+
+		It("preserves interface order and pairs each interface with its own positional class device", func() {
+			vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(conditions.IsTrue(vm, vmopv1.VirtualMachineConditionNetworkReady)).To(BeTrue())
+
+			var o mo.VirtualMachine
+			Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
+
+			devList := object.VirtualDeviceList(o.Config.Hardware.Device)
+			l := devList.SelectByType(&vimtypes.VirtualEthernetCard{})
+
+			// Only 2 devices: eth0's newly created card, and eth1's own
+			// positional class device. The class device at position 0
+			// (PCNet32) is dropped, not reassigned to eth1.
+			Expect(l).To(HaveLen(2))
+
+			By("eth0 gets a newly created card, not its own class device", func() {
+				_, ok := l[0].(*vimtypes.VirtualVmxnet3)
+				Expect(ok).To(BeTrue())
+				backing, ok := l[0].GetVirtualDevice().Backing.(*vimtypes.VirtualEthernetCardNetworkBackingInfo)
+				Expect(ok).To(BeTrue())
+				Expect(backing.DeviceName).To(Equal("VM Network"))
+			})
+
+			By("eth1 reuses its own positional class device", func() {
+				_, ok := l[1].(*vimtypes.VirtualE1000e)
+				Expect(ok).To(BeTrue())
+				backing, ok := l[1].GetVirtualDevice().Backing.(*vimtypes.VirtualEthernetCardDistributedVirtualPortBackingInfo)
+				Expect(ok).To(BeTrue())
+				_, dvpg := getDVPG(ctx, dvpgName)
+				Expect(backing.Port.PortgroupKey).To(Equal(dvpg.Reference().Value))
+			})
+		})
+	})
+
+	When("the VM Class ConfigSpec has more Ethernet cards than the VM has network interfaces", func() {
+		BeforeEach(func() {
+			testConfig.NumNetworks = 0
+			testConfig.WithNetworkEnv = builder.NetworkEnvNamed
+
+			// The VM Class provides three Ethernet devices, but the VM Spec
+			// only has one interface. The first class device is positionally
+			// zipped with that interface; the other two have no corresponding
+			// VM Spec interface and are dropped from the ConfigSpec.
+			configSpec := vimtypes.VirtualMachineConfigSpec{
+				DeviceChange: []vimtypes.BaseVirtualDeviceConfigSpec{
+					&vimtypes.VirtualDeviceConfigSpec{
+						Operation: vimtypes.VirtualDeviceConfigSpecOperationAdd,
+						Device:    &vimtypes.VirtualE1000e{},
+					},
+					&vimtypes.VirtualDeviceConfigSpec{
+						Operation: vimtypes.VirtualDeviceConfigSpecOperationAdd,
+						Device:    &vimtypes.VirtualPCNet32{},
+					},
+					&vimtypes.VirtualDeviceConfigSpec{
+						Operation: vimtypes.VirtualDeviceConfigSpecOperationAdd,
+						Device:    &vimtypes.VirtualVmxnet2{},
+					},
+				},
+			}
+			jsonConfigSpec, err := util.MarshalConfigSpecToJSON(configSpec)
+			Expect(err).ToNot(HaveOccurred())
+			vmClass.Spec.ConfigSpec = jsonConfigSpec
+
+			vm.Spec.Network.Interfaces = []vmopv1.VirtualMachineNetworkInterfaceSpec{
+				{
+					Name:    "eth0",
+					Network: &vmopv1common.PartialObjectRef{Name: "VM Network"},
+				},
+			}
+		})
+
+		It("drops the unmatched class devices and keeps the matched one", func() {
+			vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(conditions.IsTrue(vm, vmopv1.VirtualMachineConditionNetworkReady)).To(BeTrue())
+
+			var o mo.VirtualMachine
+			Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
+
+			devList := object.VirtualDeviceList(o.Config.Hardware.Device)
+			l := devList.SelectByType(&vimtypes.VirtualEthernetCard{})
+
+			// Only 1 device: eth0's own positional class device. The other
+			// two class devices (PCNet32, Vmxnet2) have no corresponding VM
+			// Spec interface and are dropped.
+			Expect(l).To(HaveLen(1))
+
+			_, ok := l[0].(*vimtypes.VirtualE1000e)
+			Expect(ok).To(BeTrue())
+			backing, ok := l[0].GetVirtualDevice().Backing.(*vimtypes.VirtualEthernetCardNetworkBackingInfo)
+			Expect(ok).To(BeTrue())
+			Expect(backing.DeviceName).To(Equal("VM Network"))
 		})
 	})
 
@@ -415,6 +497,7 @@ func vmNetworkTests() {
 			BeforeEach(func() {
 				pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
 					config.Features.PerNamespaceNetworkProvider = true
+					config.Features.BringYourOwnNetworkInterface = true
 				})
 			})
 
@@ -534,6 +617,110 @@ func vmNetworkTests() {
 
 							np0.assertEthernetCard(ctx, l[0], vm.Spec.Network.Interfaces[0], 0)
 							np1.assertEthernetCard(ctx, l[1], vm.Spec.Network.Interfaces[1], 1)
+						})
+					})
+
+					It("uses, then releases, pre-created external network interfaces", func() {
+						// The same name is used for both CRs: only their type differs.
+						const externalName = "my-external-interface"
+
+						externalRef := func(np fakeNetworkProvider) *vmopv1common.LocalObjectRef {
+							tm, _ := np.newInterfaceObject()
+							return &vmopv1common.LocalObjectRef{
+								APIVersion: tm.APIVersion,
+								Kind:       tm.Kind,
+								Name:       externalName,
+							}
+						}
+
+						vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name:        interfaceName0,
+									ExternalRef: externalRef(np0),
+								},
+								{
+									Name:        interfaceName1,
+									ExternalRef: externalRef(np1),
+								},
+							},
+						}
+
+						getInterface := func(np fakeNetworkProvider) client.Object {
+							_, obj := np.newInterfaceObject()
+							ExpectWithOffset(1, ctx.Client.Get(
+								ctx,
+								client.ObjectKey{Namespace: vm.Namespace, Name: externalName},
+								obj)).To(Succeed())
+							return obj
+						}
+
+						assertAssociated := func(obj client.Object, interfaceName string) {
+							ExpectWithOffset(1, obj.GetOwnerReferences()).To(BeEmpty())
+							ExpectWithOffset(1, obj.GetLabels()).To(HaveKeyWithValue(pkgconst.NetworkInterfaceVMNameLabel, vm.Name))
+							ExpectWithOffset(1, obj.GetLabels()).To(HaveKeyWithValue(network.VMInterfaceNameLabel, interfaceName))
+							ExpectWithOffset(1, obj.GetAnnotations()).To(HaveKey(pkgconst.ExternalNetworkInterfaceAnnotation))
+						}
+
+						assertReleased := func(obj client.Object) {
+							ExpectWithOffset(1, obj.GetLabels()).ToNot(HaveKey(pkgconst.NetworkInterfaceVMNameLabel))
+							ExpectWithOffset(1, obj.GetLabels()).ToNot(HaveKey(network.VMInterfaceNameLabel))
+							ExpectWithOffset(1, obj.GetAnnotations()).ToNot(HaveKey(pkgconst.ExternalNetworkInterfaceAnnotation))
+							ExpectWithOffset(1, obj.GetAnnotations()).ToNot(HaveKey(pkgconst.VPCAttachmentRef))
+						}
+
+						By("simulate the pre-created external interfaces being ready", func() {
+							np0.simulateInterfaceReconcile(ctx, vm, vm.Spec.Network.Interfaces[0], 0)
+							np1.simulateInterfaceReconcile(ctx, vm, vm.Spec.Network.Interfaces[1], 1)
+						})
+
+						By("create VM powered off with both NICs configured", func() {
+							vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+							Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+						})
+
+						Expect(vm.Status.UniqueID).ToNot(BeEmpty())
+						vcVM := ctx.GetVMFromMoID(vm.Status.UniqueID)
+
+						By("NICs are backed by the external interfaces", func() {
+							devList, err := vcVM.Device(ctx)
+							Expect(err).ToNot(HaveOccurred())
+							l := devList.SelectByType(&vimtypes.VirtualEthernetCard{})
+							Expect(l).To(HaveLen(2))
+
+							sort.Slice(l, func(i, j int) bool {
+								return l[i].GetVirtualDevice().Key < l[j].GetVirtualDevice().Key
+							})
+
+							np0.assertEthernetCard(ctx, l[0], vm.Spec.Network.Interfaces[0], 0)
+							np1.assertEthernetCard(ctx, l[1], vm.Spec.Network.Interfaces[1], 1)
+						})
+
+						By("external interfaces are associated with the VM", func() {
+							assertAssociated(getInterface(np0), interfaceName0)
+							assertAssociated(getInterface(np1), interfaceName1)
+						})
+
+						By("remove the np1 interface and power off the VM", func() {
+							vm.Spec.Network.Interfaces = vm.Spec.Network.Interfaces[:1]
+							vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+							Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+						})
+
+						By("np1 NIC is removed and its external interface is released, not deleted", func() {
+							devList, err := vcVM.Device(ctx)
+							Expect(err).ToNot(HaveOccurred())
+							l := devList.SelectByType(&vimtypes.VirtualEthernetCard{})
+							Expect(l).To(HaveLen(1))
+							np0.assertEthernetCard(ctx, l[0], vm.Spec.Network.Interfaces[0], 0)
+
+							assertAssociated(getInterface(np0), interfaceName0)
+							assertReleased(getInterface(np1))
+						})
+
+						By("delete the VM releases the remaining external interface", func() {
+							Expect(vmProvider.DeleteVirtualMachine(ctx, vm)).To(Succeed())
+							assertReleased(getInterface(np0))
 						})
 					})
 
@@ -690,6 +877,8 @@ func vmNetworkTests() {
 						case builder.NetworkEnvVPC:
 							providerType = pkgcfg.NetworkProviderTypeVPC
 							np = vpcNetworkProvider{}
+						default:
+							// The named network environment is not tested here.
 						}
 
 						if standardPortGroup {
@@ -873,6 +1062,8 @@ func vmNetworkTests() {
 						case builder.NetworkEnvVPC:
 							providerType = pkgcfg.NetworkProviderTypeVPC
 							np = vpcNetworkProvider{}
+						default:
+							// The named network environment is not tested here.
 						}
 
 						if standardPortGroup {
@@ -1138,6 +1329,10 @@ type fakeNetworkProvider interface {
 	simulateInterfaceReconcile(ctx *builder.TestContextForVCSim, vm *vmopv1.VirtualMachine, interfaceSpec vmopv1.VirtualMachineNetworkInterfaceSpec, networkIdx int)
 	assertEthernetCard(ctx *builder.TestContextForVCSim, dev vimtypes.BaseVirtualDevice, interfaceSpec vmopv1.VirtualMachineNetworkInterfaceSpec, networkIdx int)
 	assertNetworkInterfacesDNE(ctx *builder.TestContextForVCSim, vm *vmopv1.VirtualMachine, networkName, interfaceName string)
+
+	// newInterfaceObject returns the TypeMeta and an empty object of the
+	// provider's network interface CR type for use as an external ref.
+	newInterfaceObject() (metav1.TypeMeta, client.Object)
 }
 
 func fakeNPForType(providerType pkgcfg.NetworkProviderType) fakeNetworkProvider {
@@ -1152,6 +1347,15 @@ func fakeNPForType(providerType pkgcfg.NetworkProviderType) fakeNetworkProvider 
 		Fail(fmt.Sprintf("unknown network provider type: %v", providerType))
 	}
 	return nil
+}
+
+// interfaceNetworkName returns the name of the interface's network or, for an
+// external interface, the name of its network interface CR.
+func interfaceNetworkName(interfaceSpec vmopv1.VirtualMachineNetworkInterfaceSpec) string {
+	if ref := interfaceSpec.ExternalRef; ref != nil {
+		return ref.Name
+	}
+	return interfaceSpec.Network.Name
 }
 
 func extID(networkName, interfaceName string) string {
@@ -1178,23 +1382,38 @@ func (vdsNetworkProvider) getTypeMeta() metav1.TypeMeta {
 	}
 }
 
+func (vdsNetworkProvider) newInterfaceObject() (metav1.TypeMeta, client.Object) {
+	return metav1.TypeMeta{
+		APIVersion: netopv1alpha1.SchemeGroupVersion.String(),
+		Kind:       "NetworkInterface",
+	}, &netopv1alpha1.NetworkInterface{}
+}
+
 func (v vdsNetworkProvider) simulateInterfaceReconcile(
 	ctx *builder.TestContextForVCSim,
 	vm *vmopv1.VirtualMachine,
 	interfaceSpec vmopv1.VirtualMachineNetworkInterfaceSpec,
 	networkIdx int) {
 
-	interfaceName, networkName := interfaceSpec.Name, interfaceSpec.Network.Name
+	interfaceName := interfaceSpec.Name
 	ifaceIdx := idxFromInterfaceName(interfaceName)
 
+	var networkName string
 	netInterface := &netopv1alpha1.NetworkInterface{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      network.NetOPCRName(vm.Name, networkName, interfaceName, false),
-			Namespace: vm.Namespace,
-		},
+		ObjectMeta: metav1.ObjectMeta{Namespace: vm.Namespace},
 	}
-	Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(netInterface), netInterface)).To(Succeed())
-	Expect(netInterface.Spec.NetworkName).To(Equal(networkName))
+	if ref := interfaceSpec.ExternalRef; ref != nil {
+		// The user creates the external interface CR.
+		networkName = ref.Name
+		netInterface.Name = ref.Name
+		netInterface.Spec.NetworkName = networkName
+		Expect(ctx.Client.Create(ctx, netInterface)).To(Succeed())
+	} else {
+		networkName = interfaceSpec.Network.Name
+		netInterface.Name = network.NetOPCRName(vm.Name, networkName, interfaceName, false)
+		Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(netInterface), netInterface)).To(Succeed())
+		Expect(netInterface.Spec.NetworkName).To(Equal(networkName))
+	}
 
 	netInterface.Status.NetworkID = ctx.GetNetwork(networkIdx).Backing.Reference().Value
 	netInterface.Status.ExternalID = extID(networkName, interfaceName)
@@ -1222,7 +1441,7 @@ func (v vdsNetworkProvider) assertEthernetCard(
 	interfaceSpec vmopv1.VirtualMachineNetworkInterfaceSpec,
 	networkIdx int) {
 
-	interfaceName, networkName := interfaceSpec.Name, interfaceSpec.Network.Name
+	interfaceName, networkName := interfaceSpec.Name, interfaceNetworkName(interfaceSpec)
 
 	ethCard := dev.(vimtypes.BaseVirtualEthernetCard).GetVirtualEthernetCard()
 	if v.isStandardPG {
@@ -1268,23 +1487,38 @@ func (nsxtNetworkProvider) getTypeMeta() metav1.TypeMeta {
 	}
 }
 
+func (nsxtNetworkProvider) newInterfaceObject() (metav1.TypeMeta, client.Object) {
+	return metav1.TypeMeta{
+		APIVersion: ncpv1alpha1.SchemeGroupVersion.String(),
+		Kind:       "VirtualNetworkInterface",
+	}, &ncpv1alpha1.VirtualNetworkInterface{}
+}
+
 func (n nsxtNetworkProvider) simulateInterfaceReconcile(
 	ctx *builder.TestContextForVCSim,
 	vm *vmopv1.VirtualMachine,
 	interfaceSpec vmopv1.VirtualMachineNetworkInterfaceSpec,
 	networkIdx int) {
 
-	interfaceName, networkName := interfaceSpec.Name, interfaceSpec.Network.Name
+	interfaceName := interfaceSpec.Name
 	ifaceIdx := idxFromInterfaceName(interfaceName)
 
+	var networkName string
 	netInterface := &ncpv1alpha1.VirtualNetworkInterface{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      network.NCPCRName(vm.Name, networkName, interfaceName, false),
-			Namespace: vm.Namespace,
-		},
+		ObjectMeta: metav1.ObjectMeta{Namespace: vm.Namespace},
 	}
-	Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(netInterface), netInterface)).To(Succeed())
-	Expect(netInterface.Spec.VirtualNetwork).To(Equal(networkName))
+	if ref := interfaceSpec.ExternalRef; ref != nil {
+		// The user creates the external interface CR.
+		networkName = ref.Name
+		netInterface.Name = ref.Name
+		netInterface.Spec.VirtualNetwork = networkName
+		Expect(ctx.Client.Create(ctx, netInterface)).To(Succeed())
+	} else {
+		networkName = interfaceSpec.Network.Name
+		netInterface.Name = network.NCPCRName(vm.Name, networkName, interfaceName, false)
+		Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(netInterface), netInterface)).To(Succeed())
+		Expect(netInterface.Spec.VirtualNetwork).To(Equal(networkName))
+	}
 
 	netInterface.Status.InterfaceID = extID(networkName, interfaceName)
 	netInterface.Status.MacAddress = fmt.Sprintf("01-23-45-67-89-%02X", ifaceIdx)
@@ -1313,7 +1547,7 @@ func (n nsxtNetworkProvider) assertEthernetCard(
 	interfaceSpec vmopv1.VirtualMachineNetworkInterfaceSpec,
 	networkIdx int) {
 
-	interfaceName, networkName := interfaceSpec.Name, interfaceSpec.Network.Name
+	interfaceName, networkName := interfaceSpec.Name, interfaceNetworkName(interfaceSpec)
 	ifaceIdx := idxFromInterfaceName(interfaceName)
 
 	ethCard := dev.(vimtypes.BaseVirtualEthernetCard).GetVirtualEthernetCard()
@@ -1349,24 +1583,39 @@ func (vpcNetworkProvider) getTypeMeta() metav1.TypeMeta {
 	}
 }
 
+func (vpcNetworkProvider) newInterfaceObject() (metav1.TypeMeta, client.Object) {
+	return metav1.TypeMeta{
+		APIVersion: vpcv1alpha1.SchemeGroupVersion.String(),
+		Kind:       "SubnetPort",
+	}, &vpcv1alpha1.SubnetPort{}
+}
+
 func (v vpcNetworkProvider) simulateInterfaceReconcile(
 	ctx *builder.TestContextForVCSim,
 	vm *vmopv1.VirtualMachine,
 	interfaceSpec vmopv1.VirtualMachineNetworkInterfaceSpec,
 	networkIdx int) {
 
-	interfaceName, networkName := interfaceSpec.Name, interfaceSpec.Network.Name
+	interfaceName := interfaceSpec.Name
 	ifaceIdx := idxFromInterfaceName(interfaceName)
 
+	var networkName string
 	subnetPort := &vpcv1alpha1.SubnetPort{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      network.VPCCRName(vm.Name, networkName, interfaceName),
-			Namespace: vm.Namespace,
-		},
+		ObjectMeta: metav1.ObjectMeta{Namespace: vm.Namespace},
 	}
-	Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(subnetPort), subnetPort)).To(Succeed())
-	Expect(subnetPort.Spec.SubnetSet).To(BeEmpty())
-	Expect(subnetPort.Spec.Subnet).To(Equal(networkName))
+	if ref := interfaceSpec.ExternalRef; ref != nil {
+		// The user creates the external interface CR.
+		networkName = ref.Name
+		subnetPort.Name = ref.Name
+		subnetPort.Spec.Subnet = networkName
+		Expect(ctx.Client.Create(ctx, subnetPort)).To(Succeed())
+	} else {
+		networkName = interfaceSpec.Network.Name
+		subnetPort.Name = network.VPCCRName(vm.Name, networkName, interfaceName)
+		Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(subnetPort), subnetPort)).To(Succeed())
+		Expect(subnetPort.Spec.SubnetSet).To(BeEmpty())
+		Expect(subnetPort.Spec.Subnet).To(Equal(networkName))
+	}
 
 	subnetPort.Status.Attachment.ID = extID(networkName, interfaceName)
 	subnetPort.Status.NetworkInterfaceConfig.MACAddress = fmt.Sprintf("01-23-45-67-89-%02X", ifaceIdx)
@@ -1392,7 +1641,7 @@ func (v vpcNetworkProvider) assertEthernetCard(
 	interfaceSpec vmopv1.VirtualMachineNetworkInterfaceSpec,
 	networkIdx int) {
 
-	interfaceName, networkName := interfaceSpec.Name, interfaceSpec.Network.Name
+	interfaceName, networkName := interfaceSpec.Name, interfaceNetworkName(interfaceSpec)
 	ifaceIdx := idxFromInterfaceName(interfaceName)
 
 	ethCard := dev.(vimtypes.BaseVirtualEthernetCard).GetVirtualEthernetCard()

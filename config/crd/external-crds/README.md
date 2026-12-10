@@ -10,12 +10,14 @@ These CRDs are referenced by `config/default/kustomization.yaml` and are install
 
 * `encryption.vmware.com_encryptionclasses.yaml` — EncryptionClass API (bring-your-own-key support)
 * `vsphere.policy.vmware.com_computepolicies.yaml` — vSphere compute policy API
+* `vsphere.policy.vmware.com_controlledrebalancingpolicies.yaml` — vSphere controlled rebalancing policy API
 * `vsphere.policy.vmware.com_policyevaluations.yaml` — vSphere policy evaluation API
+* `vsphere.policy.vmware.com_requiredduringexecutionvmplacementpolicies.yaml` — vSphere required-during-execution VM placement policy API
 * `vsphere.policy.vmware.com_tagpolicies.yaml` — vSphere tag policy API
+* `vsphere.policy.vmware.com_tags.yaml` — vSphere affinity tag API
 * `infra.vmware.com_storagepolicies.yaml` — Infrastructure storage policy API
 * `vim.vmware.com_configtargets.yaml` — VIM config target API
 * `vim.vmware.com_virtualmachineconfigoptions.yaml` — VIM VM config options API
-* `vim.vmware.com_virtualmachineconfigpolicies.yaml` — VIM VM config policy API
 * `vim.vmware.com_virtualmachineguestoptions.yaml` — VIM VM guest options API
 
 ## Integration Test CRDs
@@ -29,3 +31,5 @@ These CRDs are referenced only in local dev (`config/local`) or test suite setup
 * `imageregistry.vmware.com_contentlibraries.yaml` is used by virtualmachinepublishrequest_controller_suite_test.go for the integration tests
 * `imageregistry.vmware.com_clustercontentlibraryitems.yaml` is used by the clustercontentlibraryitem_controller_suite_test.go for the integration tests
 * `imageregistry.vmware.com_contentlibraryitems.yaml` is used by the contentlibraryitem_controller_suite_test.go for the integration tests
+* `lifecycle.vcfa.vmware.com_lifecyclestages.yaml`, `lifecycle.vcfa.vmware.com_lifecyclestates.yaml`, `lifecycle.vcfa.vmware.com_lifecyclesubscribedstages.yaml`, `lifecycle.vcfa.vmware.com_lifecyclehooks.yaml` are used by the lifecycle hooks integration tests; the Lifecycle Operator installs these CRDs in production, not VM Operator
+* `mobility-operator.vmware.com_virtualmachineinframigrations.yaml` is used by the virtualmachineinframigration controller suite for the integration tests. It is generated from `external/mobility-operator/api/v1alpha4` by `make generate-external-manifests`

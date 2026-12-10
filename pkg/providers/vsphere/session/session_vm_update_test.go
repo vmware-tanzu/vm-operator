@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
@@ -19,6 +20,8 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
@@ -37,7 +40,10 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/vmlifecycle"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
+	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 	pkgclient "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/client"
+	"github.com/vmware-tanzu/vm-operator/pkg/vmconfig"
+	vmconfextraconfig "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/extraconfig"
 	vmconfpolicy "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/policy"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
@@ -73,8 +79,8 @@ var _ = Describe("Update ConfigSpec", func() {
 
 		Context("Updates Hardware", func() {
 			BeforeEach(func() {
-				vmClassSpec.Hardware.Cpus = 42
-				vmClassSpec.Hardware.Memory = resource.MustParse("2000Mi")
+				vmClassSpec.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("42"))}
+				vmClassSpec.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("2000Mi"))}
 			})
 
 			It("config spec is not empty", func() {
@@ -86,9 +92,9 @@ var _ = Describe("Update ConfigSpec", func() {
 		Context("config already matches", func() {
 			BeforeEach(func() {
 				config.Hardware.NumCPU = 42
-				vmClassSpec.Hardware.Cpus = int64(config.Hardware.NumCPU)
+				vmClassSpec.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse(fmt.Sprintf("%d", config.Hardware.NumCPU)))}
 				config.Hardware.MemoryMB = 1500
-				vmClassSpec.Hardware.Memory = resource.MustParse(fmt.Sprintf("%dMi", config.Hardware.MemoryMB))
+				vmClassSpec.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse(fmt.Sprintf("%dMi", config.Hardware.MemoryMB)))}
 			})
 
 			It("config spec show no changes", func() {
@@ -313,9 +319,9 @@ var _ = Describe("Update ConfigSpec", func() {
 
 		JustBeforeEach(func() {
 			for i := range expectedList {
-				results.Results = append(results.Results,
-					network.NetworkInterfaceResult{
-						Device: expectedList[i],
+				results.Devices = append(results.Devices,
+					network.Device{
+						EthCard: expectedList[i],
 					})
 			}
 			deviceChanges, err = session.UpdateEthCardDeviceChanges(ctx, &results, currentList)
@@ -545,21 +551,23 @@ var _ = Describe("Update ConfigSpec", func() {
 	Context("Create vSphere PCI device", func() {
 		var vgpuDevices = []vmopv1.VGPUDevice{
 			{
+				Name:        "gpu0",
 				ProfileName: "SampleProfile",
 			},
 		}
 		var ddpioDevices = []vmopv1.DynamicDirectPathIODevice{
 			{
+				Name:        "ddpio0",
 				VendorID:    42,
 				DeviceID:    43,
 				CustomLabel: "SampleLabel",
 			},
 		}
-		var pciDevices vmopv1.VirtualDevices
+		var pciDevices vmopv1.VirtualMachineClassHardware
 		Context("For VM Class Spec vGPU device", func() {
 			BeforeEach(func() {
-				pciDevices = vmopv1.VirtualDevices{
-					VGPUDevices: vgpuDevices,
+				pciDevices = vmopv1.VirtualMachineClassHardware{
+					VGPUs: &vmopv1.VGPUDeviceListPolicy{Default: vgpuDevices},
 				}
 			})
 			It("should create vSphere device with VmiopBackingInfo", func() {
@@ -567,13 +575,13 @@ var _ = Describe("Update ConfigSpec", func() {
 				Expect(vSphereDevices).To(HaveLen(1))
 				virtualDevice := vSphereDevices[0].GetVirtualDevice()
 				backing := virtualDevice.Backing.(*vimtypes.VirtualPCIPassthroughVmiopBackingInfo)
-				Expect(backing.Vgpu).To(Equal(pciDevices.VGPUDevices[0].ProfileName))
+				Expect(backing.Vgpu).To(Equal(pciDevices.VGPUs.Default[0].ProfileName))
 			})
 		})
 		Context("For VM Class Spec Dynamic DirectPath I/O device", func() {
 			BeforeEach(func() {
-				pciDevices = vmopv1.VirtualDevices{
-					DynamicDirectPathIODevices: ddpioDevices,
+				pciDevices = vmopv1.VirtualMachineClassHardware{
+					DynamicDirectPathIODevices: &vmopv1.DynamicDirectPathIODeviceListPolicy{Default: ddpioDevices},
 				}
 			})
 			It("should create vSphere device with DynamicBackingInfo", func() {
@@ -581,9 +589,9 @@ var _ = Describe("Update ConfigSpec", func() {
 				Expect(vSphereDevices).To(HaveLen(1))
 				virtualDevice := vSphereDevices[0].GetVirtualDevice()
 				backing := virtualDevice.Backing.(*vimtypes.VirtualPCIPassthroughDynamicBackingInfo)
-				Expect(backing.AllowedDevice[0].DeviceId).To(Equal(int32(pciDevices.DynamicDirectPathIODevices[0].DeviceID)))
-				Expect(backing.AllowedDevice[0].VendorId).To(Equal(int32(pciDevices.DynamicDirectPathIODevices[0].VendorID)))
-				Expect(backing.CustomLabel).To(Equal(pciDevices.DynamicDirectPathIODevices[0].CustomLabel))
+				Expect(backing.AllowedDevice[0].DeviceId).To(Equal(int32(pciDevices.DynamicDirectPathIODevices.Default[0].DeviceID)))
+				Expect(backing.AllowedDevice[0].VendorId).To(Equal(int32(pciDevices.DynamicDirectPathIODevices.Default[0].VendorID)))
+				Expect(backing.CustomLabel).To(Equal(pciDevices.DynamicDirectPathIODevices.Default[0].CustomLabel))
 			})
 		})
 
@@ -832,6 +840,288 @@ var _ = Describe("UpdateVirtualMachine", func() {
 		Expect(ctxop.IsUpdate(vmCtx)).To(BeTrue())
 	}
 
+	DescribeTable("local affinity updates commit both receipts through the session", func(poweredOn, resize bool, lifecycleState string) {
+		pkgcfg.SetContext(vmCtx, func(cfg *pkgcfg.Config) {
+			cfg.Features.TaggingAPI = false
+			cfg.Features.VMAffinityDuringExecution = true
+			cfg.Features.VMHardAffinityDuringExecution = true
+			cfg.Features.VMResizeCPUMemory = resize
+		})
+		// vcsim does not provision affinity tags or enforce policies. Pre-create
+		// backend tags; this test verifies session wiring and applied receipts.
+		tagManager := tags.NewManager(ctx.RestClient)
+		category, err := tagManager.CreateCategory(ctx, &tags.Category{Name: vm.Namespace, Cardinality: "MULTIPLE", AssociableTypes: []string{"VirtualMachine"}})
+		Expect(err).ToNot(HaveOccurred())
+		for _, name := range []string{"vmoperator:app:nginx", "vmoperator:af-pds-pde-host-0d65cedea5c5987a-app:nginx"} {
+			_, err := tagManager.CreateTag(ctx, &tags.Tag{Name: name, CategoryID: category})
+			Expect(err).ToNot(HaveOccurred())
+		}
+		vm.UID = "affinity-vm"
+		vm.Labels = map[string]string{"app": "nginx"}
+		vm.Spec.Affinity = &vmopv1.AffinitySpec{VMAffinity: &vmopv1.VMAffinitySpec{
+			PreferredDuringSchedulingPreferredDuringExecution: []vmopv1.VMAffinityTerm{{TopologyKey: corev1.LabelHostname,
+				LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "nginx"}}}},
+		}}
+		if poweredOn {
+			vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
+			if vmCtx.MoVM.Summary.Runtime.PowerState != vimtypes.VirtualMachinePowerStatePoweredOn {
+				task, err := vcVM.PowerOn(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(task.Wait(ctx)).To(Succeed())
+			}
+		} else {
+			vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+			if vmCtx.MoVM.Summary.Runtime.PowerState != vimtypes.VirtualMachinePowerStatePoweredOff {
+				task, err := vcVM.PowerOff(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(task.Wait(ctx)).To(Succeed())
+			}
+		}
+		Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+		if resize {
+			Expect(vmopv1util.SetLastResizedAnnotationClassName(vm, "old-class")).To(Succeed())
+			vm.Spec.ClassName = "new-class"
+			resizeArgs = &session.VMResizeArgs{VMClass: &vmopv1.VirtualMachineClass{ObjectMeta: metav1.ObjectMeta{Name: "new-class"}},
+				ConfigSpec: vimtypes.VirtualMachineConfigSpec{NumCPUs: vmCtx.MoVM.Config.Hardware.NumCPU + 2}}
+		}
+		if lifecycleState == "suspended" {
+			task, err := vcVM.Suspend(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(task.Wait(ctx)).To(Succeed())
+			Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+			Expect(vmCtx.MoVM.Runtime.PowerState).To(Equal(vimtypes.VirtualMachinePowerStateSuspended))
+		} else if lifecycleState == "running task" {
+			vmCtx.Context = pkgctx.WithVMRecentTasks(vmCtx.Context, []vimtypes.TaskInfo{{
+				State: vimtypes.TaskInfoStateRunning, DescriptionId: "VirtualMachine.reconfigure",
+			}})
+		} else if lifecycleState != "" {
+			switch lifecycleState {
+			case "admin paused":
+				vmCtx.MoVM.Config.ExtraConfig = append(vmCtx.MoVM.Config.ExtraConfig,
+					&vimtypes.OptionValue{Key: vmopv1.PauseVMExtraConfigKey, Value: "TRUE"})
+			case "devops paused":
+				metav1.SetMetaDataAnnotation(&vm.ObjectMeta, vmopv1.PauseAnnotation, "")
+			}
+
+			err := sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)
+			Expect(err == nil || errors.Is(err, session.ErrReconfigure)).To(BeTrue(), "update returned %v", err)
+			Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+			// Affinity is skipped while the VM is paused.
+			Expect(virtualmachine.GetVMTagsFromExtraConfig(vmCtx.MoVM.Config)).To(BeEmpty())
+			policyRecord, _ := object.OptionValueList(vmCtx.MoVM.Config.ExtraConfig).GetString(virtualmachine.ExtraConfigPlacementPoliciesKey)
+			Expect(policyRecord).To(BeEmpty())
+			attached, err := tagManager.GetAttachedTags(ctx, vcVM.Reference())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(attached).To(BeEmpty())
+
+			// The pending affinity update must apply once the lifecycle guard clears.
+			delete(vm.Annotations, vmopv1.PauseAnnotation)
+		}
+		Eventually(func(g Gomega) {
+			err := sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)
+			g.Expect(err == nil || errors.Is(err, session.ErrReconfigure) || errors.Is(err, vmlifecycle.ErrBootstrapCustomize)).To(BeTrue(), "update returned %v", err)
+			g.Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+			g.Expect(virtualmachine.GetVMTagsFromExtraConfig(vmCtx.MoVM.Config)).To(Equal([]string{"vmoperator:af-pds-pde-host-0d65cedea5c5987a-app:nginx", "vmoperator:app:nginx"}))
+		}).Should(Succeed())
+		policyRecord, ok := object.OptionValueList(vmCtx.MoVM.Config.ExtraConfig).GetString(virtualmachine.ExtraConfigPlacementPoliciesKey)
+		Expect(ok).To(BeTrue())
+		Expect(policyRecord).To(ContainSubstring("vmoperator:af-pds-pde-host-0d65cedea5c5987a-app:nginx"))
+		var owned vspherepolv1.TagList
+		Expect(ctx.Client.List(ctx, &owned, ctrlclient.InNamespace(vm.Namespace))).To(Succeed())
+		Expect(owned.Items).To(BeEmpty())
+		// Disabling the feature alone must not detach the recorded associations.
+		pkgcfg.SetContext(vmCtx, func(cfg *pkgcfg.Config) { cfg.Features.VMHardAffinityDuringExecution = false })
+		vm.Spec.Affinity = nil
+		err = sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)
+		Expect(err == nil || errors.Is(err, session.ErrReconfigure) || errors.Is(err, vmlifecycle.ErrBootstrapCustomize)).To(BeTrue(), "update returned %v", err)
+		Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+		Expect(virtualmachine.GetVMTagsFromExtraConfig(vmCtx.MoVM.Config)).To(HaveLen(2))
+	},
+		Entry("powered off", false, false, ""),
+		Entry("powered on", true, false, ""),
+		Entry("powered-off resize", false, true, ""),
+		Entry("admin paused", true, false, "admin paused"),
+		Entry("devops paused", true, false, "devops paused"),
+		Entry("suspended", true, false, "suspended"),
+		Entry("running task", true, false, "running task"),
+	)
+
+	Context("legacy affinity tag upgrade", func() {
+		var (
+			tagManager *tags.Manager
+			legacyID   string
+		)
+
+		JustBeforeEach(func() {
+			pkgcfg.SetContext(vmCtx, func(cfg *pkgcfg.Config) {
+				cfg.Features.TaggingAPI = false
+				cfg.Features.VMAffinityDuringExecution = true
+				cfg.Features.VMHardAffinityDuringExecution = true
+			})
+			vm.UID = "legacy-affinity-vm"
+			vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+			vm.Spec.Affinity = nil
+
+			// vcsim does not provision affinity tags, so create and attach a
+			// legacy "key:value" tag in the namespace category.
+			tagManager = tags.NewManager(ctx.RestClient)
+			category, err := tagManager.CreateCategory(ctx, &tags.Category{
+				Name:            vm.Namespace,
+				Cardinality:     "MULTIPLE",
+				AssociableTypes: []string{"VirtualMachine"},
+			})
+			Expect(err).ToNot(HaveOccurred())
+			legacyID, err = tagManager.CreateTag(ctx, &tags.Tag{
+				Name:       "app:nginx",
+				CategoryID: category,
+			})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(tagManager.AttachTag(ctx, legacyID, vcVM.Reference())).To(Succeed())
+			vmCtx.Context = pkgctx.WithVMTags(vmCtx.Context, []string{legacyID})
+		})
+
+		update := func() {
+			GinkgoHelper()
+
+			err := sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)
+			Expect(err == nil || errors.Is(err, session.ErrReconfigure)).To(BeTrue(), "update returned %v", err)
+			Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+		}
+
+		versionOf := func() string {
+			v, _ := object.OptionValueList(vmCtx.MoVM.Config.ExtraConfig).GetString(
+				virtualmachine.ExtraConfigAffinityTagsVersionKey)
+			return v
+		}
+
+		It("detaches the legacy tag and stamps a VM created at v1alpha5 with v2", func() {
+			metav1.SetMetaDataAnnotation(&vm.ObjectMeta, pkgconst.CreatedAtSchemaVersionAnnotationKey, "v1alpha5")
+
+			update()
+
+			Expect(versionOf()).To(Equal(virtualmachine.AffinityTagsVersion2))
+			attached, err := tagManager.GetAttachedTags(ctx, vcVM.Reference())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(attached).To(BeEmpty())
+		})
+
+		It("leaves a VM not created at v1alpha5 untouched", func() {
+			metav1.SetMetaDataAnnotation(&vm.ObjectMeta, pkgconst.CreatedAtSchemaVersionAnnotationKey, "v1alpha6")
+
+			update()
+
+			Expect(versionOf()).To(BeEmpty())
+			attached, err := tagManager.GetAttachedTags(ctx, vcVM.Reference())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(attached).To(HaveLen(1))
+		})
+	})
+
+	Context("affinity Tag resources", func() {
+		var (
+			tagCreates int
+			failCreate bool
+			declared   []vspherepolv1.Tag
+		)
+
+		affinity := func(value string) *vmopv1.AffinitySpec {
+			return &vmopv1.AffinitySpec{VMAntiAffinity: &vmopv1.VMAntiAffinitySpec{
+				RequiredDuringSchedulingPreferredDuringExecution: []vmopv1.VMAffinityTerm{{
+					TopologyKey:   corev1.LabelHostname,
+					LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": value}},
+				}},
+			}}
+		}
+
+		update := func() error {
+			err := sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)
+			if errors.Is(err, session.ErrReconfigure) || errors.Is(err, vmlifecycle.ErrBootstrapCustomize) {
+				return nil
+			}
+			return err
+		}
+
+		JustBeforeEach(func() {
+			tagCreates, failCreate = 0, false
+			pkgcfg.SetContext(vmCtx, func(cfg *pkgcfg.Config) {
+				cfg.Features.TaggingAPI = true
+				cfg.Features.VMAffinityDuringExecution = true
+				cfg.Features.VMPlacementPolicies = true
+				cfg.Features.VMHardAffinityDuringExecution = true
+			})
+			vm.UID = "tag-vm"
+			vm.Labels = nil
+			vm.Spec.Affinity = nil
+
+			// A Tag this VM owns from an earlier affinity spec.
+			prev := vm.DeepCopy()
+			prev.Spec.Affinity = affinity("old")
+			var err error
+			declared, err = virtualmachine.DesiredAffinityTags(vmCtx, prev)
+			Expect(err).ToNot(HaveOccurred())
+			var objs []ctrlclient.Object
+			for i := range declared {
+				tag := declared[i].DeepCopy()
+				Expect(controllerutil.SetOwnerReference(vm, tag, builder.NewScheme())).To(Succeed())
+				objs = append(objs, tag)
+			}
+			sess.K8sClient = builder.NewFakeClientWithInterceptors(interceptor.Funcs{
+				Create: func(ctx context.Context, c ctrlclient.WithWatch, o ctrlclient.Object, opts ...ctrlclient.CreateOption) error {
+					if _, ok := o.(*vspherepolv1.Tag); ok {
+						tagCreates++
+						if failCreate {
+							return fmt.Errorf("injected tag create failure")
+						}
+					}
+					return c.Create(ctx, o, opts...)
+				},
+			}, objs...)
+		})
+
+		owned := func() int {
+			var l vspherepolv1.TagList
+			Expect(sess.K8sClient.List(vmCtx, &l, ctrlclient.InNamespace(vm.Namespace))).To(Succeed())
+			n := 0
+			for i := range l.Items {
+				for _, r := range l.Items[i].OwnerReferences {
+					if r.UID == vm.UID {
+						n++
+					}
+				}
+			}
+			return n
+		}
+
+		It("prunes ownership when the VM has no affinity", func() {
+			Expect(owned()).To(Equal(len(declared)))
+			Expect(update()).To(Succeed())
+			Expect(owned()).To(BeZero())
+		})
+
+		It("leaves ownership of a paused VM untouched", func() {
+			metav1.SetMetaDataAnnotation(&vm.ObjectMeta, vmopv1.PauseAnnotation, "")
+			Expect(update()).To(Succeed())
+			Expect(owned()).To(Equal(len(declared)))
+		})
+
+		It("writes nothing to vCenter when ensuring Tags fails", func() {
+			vm.Spec.Affinity = affinity("db")
+			failCreate = true
+			Expect(update()).To(MatchError(ContainSubstring("injected tag create failure")))
+			Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+			Expect(virtualmachine.GetVMTagsFromExtraConfig(vmCtx.MoVM.Config)).To(BeEmpty())
+			policyRecord, _ := object.OptionValueList(vmCtx.MoVM.Config.ExtraConfig).GetString(virtualmachine.ExtraConfigPlacementPoliciesKey)
+			Expect(policyRecord).To(BeEmpty())
+		})
+
+		It("does not touch Tags when the tagging API is disabled", func() {
+			pkgcfg.SetContext(vmCtx, func(cfg *pkgcfg.Config) { cfg.Features.TaggingAPI = false })
+			Expect(update()).To(Succeed())
+			Expect(tagCreates).To(BeZero())
+			Expect(owned()).To(Equal(len(declared)))
+		})
+	})
+
 	When("VM is powered off", func() {
 		JustBeforeEach(func() {
 			// Ensure the VM is powered off.
@@ -842,6 +1132,8 @@ var _ = Describe("UpdateVirtualMachine", func() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(t.Wait(ctx)).To(Succeed())
 				Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+			case vimtypes.VirtualMachinePowerStatePoweredOff:
+				// The VM is already powered off.
 			}
 			Expect(vmCtx.MoVM.Summary.Runtime.PowerState).To(Equal(vimtypes.VirtualMachinePowerStatePoweredOff))
 		})
@@ -888,6 +1180,148 @@ var _ = Describe("UpdateVirtualMachine", func() {
 				diskCapacityBytes := disks[0].(*vimtypes.VirtualDisk).CapacityInBytes
 				Expect(diskCapacityBytes).To(Equal(newDiskSizeBytes))
 				assertUpdate()
+			})
+		})
+
+		When("the boot disk size is changed and the VM stays powered off with VMResizeCPUMemory", func() {
+			JustBeforeEach(func() {
+				vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+				pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+					config.Features.VMResizeCPUMemory = true
+				})
+				resizeArgs = &session.VMResizeArgs{
+					ResourcePolicy: &vmopv1.VirtualMachineSetResourcePolicy{},
+				}
+
+				q := resource.MustParse(fmt.Sprintf("%dGi", newDiskSizeGi))
+				vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+					BootDiskCapacity: &q,
+				}
+				if vm.Spec.Hardware == nil {
+					vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{}
+				}
+				vm.Spec.Hardware.Cdrom = nil
+			})
+
+			It("should resize the boot disk", func() {
+				err := sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)
+				Expect(err == nil || errors.Is(err, session.ErrReconfigure)).To(BeTrue())
+				Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+
+				vmDevs := object.VirtualDeviceList(vmCtx.MoVM.Config.Hardware.Device)
+				disks := vmDevs.SelectByType(&vimtypes.VirtualDisk{})
+				Expect(disks).To(HaveLen(1))
+				Expect(disks[0].(*vimtypes.VirtualDisk).CapacityInBytes).To(Equal(newDiskSizeBytes))
+			})
+		})
+
+		When("the boot disk size is changed and the boot disk has a PVC", func() {
+			JustBeforeEach(func() {
+				devs := object.VirtualDeviceList(vmCtx.MoVM.Config.Hardware.Device)
+				disk := devs.SelectByType(&vimtypes.VirtualDisk{})[0].(*vimtypes.VirtualDisk)
+				controller := devs.FindByKey(disk.ControllerKey).(vimtypes.BaseVirtualController)
+
+				vm.Spec.Volumes = []vmopv1.VirtualMachineVolume{
+					{
+						Name:                "boot",
+						ControllerType:      vmopv1.VirtualControllerTypeSCSI,
+						ControllerBusNumber: ptr.To(controller.GetVirtualController().BusNumber),
+						UnitNumber:          disk.UnitNumber,
+						VirtualMachineVolumeSource: vmopv1.VirtualMachineVolumeSource{
+							PersistentVolumeClaim: &vmopv1.PersistentVolumeClaimVolumeSource{
+								PersistentVolumeClaimVolumeSource: corev1.PersistentVolumeClaimVolumeSource{
+									ClaimName: "boot-pvc",
+								},
+							},
+						},
+					},
+				}
+
+				q := resource.MustParse(fmt.Sprintf("%dGi", newDiskSizeGi))
+				vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+					BootDiskCapacity: &q,
+				}
+				if vm.Spec.Hardware == nil {
+					vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{}
+				}
+				vm.Spec.Hardware.Cdrom = nil
+			})
+
+			It("should ignore the boot disk capacity", func() {
+				// There is no reconfigure since the resize is skipped. The PVC
+				// is not attached since there is no volume controller here.
+				Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(MatchError(ContainSubstring("persistent volumes is pending")))
+				Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+
+				devs := object.VirtualDeviceList(vmCtx.MoVM.Config.Hardware.Device)
+				disks := devs.SelectByType(&vimtypes.VirtualDisk{})
+				Expect(disks).To(HaveLen(1))
+				Expect(disks[0].(*vimtypes.VirtualDisk).CapacityInBytes).To(Equal(oldDiskSizeBytes))
+			})
+		})
+
+		When("the boot disk size is changed and the boot disk is a linked clone", func() {
+			JustBeforeEach(func() {
+				devs := object.VirtualDeviceList(vmCtx.MoVM.Config.Hardware.Device)
+				disk := devs.SelectByType(&vimtypes.VirtualDisk{})[0].(*vimtypes.VirtualDisk)
+				backing, ok := disk.Backing.(*vimtypes.VirtualDiskFlatVer2BackingInfo)
+				Expect(ok).To(BeTrue())
+				backing.Parent = &vimtypes.VirtualDiskFlatVer2BackingInfo{}
+
+				q := resource.MustParse(fmt.Sprintf("%dGi", newDiskSizeGi))
+				vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+					BootDiskCapacity: &q,
+				}
+				if vm.Spec.Hardware == nil {
+					vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{}
+				}
+				vm.Spec.Hardware.Cdrom = nil
+			})
+
+			It("should skip the boot disk capacity", func() {
+				// There is no reconfigure since the resize is skipped, so the next
+				// step is customize.
+				Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(MatchError(vmlifecycle.ErrBootstrapCustomize))
+				Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+
+				devs := object.VirtualDeviceList(vmCtx.MoVM.Config.Hardware.Device)
+				disks := devs.SelectByType(&vimtypes.VirtualDisk{})
+				Expect(disks).To(HaveLen(1))
+				Expect(disks[0].(*vimtypes.VirtualDisk).CapacityInBytes).To(Equal(oldDiskSizeBytes))
+			})
+		})
+
+		When("the boot disk size is changed and the boot disk has a snapshot", func() {
+			JustBeforeEach(func() {
+				devs := object.VirtualDeviceList(vmCtx.MoVM.Config.Hardware.Device)
+				disk := devs.SelectByType(&vimtypes.VirtualDisk{})[0].(*vimtypes.VirtualDisk)
+
+				vmCtx.MoVM.LayoutEx = &vimtypes.VirtualMachineFileLayoutEx{
+					Snapshot: []vimtypes.VirtualMachineFileLayoutExSnapshotLayout{
+						{Disk: []vimtypes.VirtualMachineFileLayoutExDiskLayout{{Key: disk.Key}}},
+					},
+				}
+
+				q := resource.MustParse(fmt.Sprintf("%dGi", newDiskSizeGi))
+				vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+					BootDiskCapacity: &q,
+				}
+				if vm.Spec.Hardware == nil {
+					vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{}
+				}
+				vm.Spec.Hardware.Cdrom = nil
+			})
+
+			It("should skip the boot disk capacity", func() {
+				// There is no reconfigure since the resize is skipped, so the next
+				// step is customize.
+				Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(MatchError(vmlifecycle.ErrBootstrapCustomize))
+				Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+
+				devs := object.VirtualDeviceList(vmCtx.MoVM.Config.Hardware.Device)
+				disks := devs.SelectByType(&vimtypes.VirtualDisk{})
+				Expect(disks).To(HaveLen(1))
+				Expect(disks[0].(*vimtypes.VirtualDisk).CapacityInBytes).To(Equal(oldDiskSizeBytes))
 			})
 		})
 
@@ -1576,13 +2010,13 @@ var _ = Describe("UpdateVirtualMachine", func() {
 							}
 						}
 
-						Expect(len(ideControllers)).To(Equal(1))
+						Expect(ideControllers).To(HaveLen(1))
 						Expect(ideControllers[0].BusNumber).To(Equal(int32(1)))
-						Expect(len(nvmeControllers)).To(Equal(1))
+						Expect(nvmeControllers).To(HaveLen(1))
 						Expect(nvmeControllers[0].BusNumber).To(Equal(int32(1)))
-						Expect(len(sataControllers)).To(Equal(1))
+						Expect(sataControllers).To(HaveLen(1))
 						Expect(sataControllers[0].BusNumber).To(Equal(int32(1)))
-						Expect(len(scsiControllers)).To(Equal(1))
+						Expect(scsiControllers).To(HaveLen(1))
 						Expect(scsiControllers[0].GetVirtualSCSIController().BusNumber).To(Equal(int32(1)))
 						_, ok := scsiControllers[0].(*vimtypes.VirtualLsiLogicController)
 						Expect(ok).To(BeTrue())
@@ -1936,6 +2370,99 @@ var _ = Describe("UpdateVirtualMachine", func() {
 		})
 	})
 
+	When("CPU/memory resize via VMResizeCPUMemory with VMServiceClasslessVM enabled", func() {
+
+		var wantNumCPUs int32
+
+		JustBeforeEach(func() {
+			// Ensure the vcsim VM is powered off so the reconfigure is accepted.
+			switch vmCtx.MoVM.Summary.Runtime.PowerState {
+			case vimtypes.VirtualMachinePowerStatePoweredOn,
+				vimtypes.VirtualMachinePowerStateSuspended:
+				t, err := vcVM.PowerOff(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(t.Wait(ctx)).To(Succeed())
+				Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+			case vimtypes.VirtualMachinePowerStatePoweredOff:
+				// The VM is already powered off.
+			}
+			Expect(vmCtx.MoVM.Summary.Runtime.PowerState).To(
+				Equal(vimtypes.VirtualMachinePowerStatePoweredOff))
+
+			// Spec.PowerState must be Off so that isOffToOn=false and
+			// useResizeArgs=true, routing through resizeVMWhenPoweredStateOff.
+			vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+
+			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+				config.Features.VMResizeCPUMemory = true
+				config.Features.VMServiceClasslessVM = true
+			})
+
+			// Mirror the controller's per-reconcile context setup: register the
+			// vmconfig reconcilers that UpdateVirtualMachine depends on when
+			// VMServiceClasslessVM is enabled.
+			vmCtx.Context = vmconfig.WithContext(vmCtx.Context)
+			vmCtx.Context = vmconfig.Register(vmCtx.Context, vmconfextraconfig.New())
+
+			// Request 2 more CPUs than the live VM currently has.
+			wantNumCPUs = vmCtx.MoVM.Config.Hardware.NumCPU + 2
+
+			// Trigger ResizeNeeded by setting a different class name from the annotation.
+			Expect(vmopv1util.SetLastResizedAnnotationClassName(vm, "old-class")).To(Succeed())
+			vm.Spec.ClassName = "new-class"
+
+			resizeArgs = &session.VMResizeArgs{
+				VMClass: &vmopv1.VirtualMachineClass{
+					ObjectMeta: metav1.ObjectMeta{Name: "new-class"},
+				},
+				// Simulate class-derived desired spec: only CPU count changes.
+				ConfigSpec: vimtypes.VirtualMachineConfigSpec{
+					NumCPUs: wantNumCPUs,
+				},
+			}
+		})
+
+		Context("when spec.cpu is nil (no backfill)", func() {
+
+			BeforeEach(func() {
+				vm.Spec.CPU = nil
+			})
+
+			It("applies the class CPU count", func() {
+				err := sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)
+				Expect(err == nil || errors.Is(err, vsphere.ErrReconfigure)).To(BeTrue())
+
+				By("verifying the live VM has the new CPU count", func() {
+					Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+					Expect(vmCtx.MoVM.Config.Hardware.NumCPU).To(Equal(wantNumCPUs))
+				})
+			})
+		})
+
+		Context("when spec.cpu is backfilled to the current live value", func() {
+
+			JustBeforeEach(func() {
+				// Simulate backfill: spec.cpu matches the live CPU count.
+				// SyncClassSizeAndAllocationToSpec (called from resizeVMWhenPoweredStateOff
+				// else-branch) overwrites this with the class CPU count so that
+				// OverwriteSpecComputeConfig applies the class intent.
+				vm.Spec.CPU = resource.NewQuantity(
+					int64(vmCtx.MoVM.Config.Hardware.NumCPU),
+					resource.DecimalSI)
+			})
+
+			It("class CPU count wins over the backfilled spec value", func() {
+				err := sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)
+				Expect(err == nil || errors.Is(err, vsphere.ErrReconfigure)).To(BeTrue())
+
+				By("verifying the live VM has the class CPU count (not the backfilled value)", func() {
+					Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+					Expect(vmCtx.MoVM.Config.Hardware.NumCPU).To(Equal(wantNumCPUs))
+				})
+			})
+		})
+	})
+
 	When("VM's resource police changes", func() {
 		var (
 			dummyRP    *vmopv1.VirtualMachineSetResourcePolicy
@@ -1998,6 +2525,16 @@ var _ = Describe("UpdateVirtualMachine", func() {
 			})
 
 			By("exit early without adding the vm to the cluster module", func() {
+				Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(Succeed())
+			})
+
+			By("simulate vsphere-cluster-module-group-uuid annotation differing only by letter case", func() {
+				metav1.SetMetaDataAnnotation(&vmCtx.VM.ObjectMeta,
+					pkgconst.ClusterModuleUUIDAnnotationKey,
+					strings.ToUpper(dummyRP.Status.ClusterModules[0].ModuleUuid))
+			})
+
+			By("still exit early since the module uuid is the same modulo case", func() {
 				Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(Succeed())
 			})
 

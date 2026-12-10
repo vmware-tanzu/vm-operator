@@ -13,6 +13,8 @@ import (
 
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	storagev1 "k8s.io/api/storage/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -20,8 +22,9 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/controllers/storage/storagepolicyquota"
-	spqv1 "github.com/vmware-tanzu/vm-operator/external/storage-policy-quota/api/v1alpha2"
+	spqv1 "github.com/vmware-tanzu/vm-operator/external/storage-policy-quota/api/v1alpha3"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
+	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	spqutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube/spq"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
@@ -74,7 +77,7 @@ func unitTestsReconcile() {
 
 		validatingWebhookConfiguration = &admissionv1.ValidatingWebhookConfiguration{
 			ObjectMeta: metav1.ObjectMeta{
-				Name: spqutil.ValidatingWebhookConfigName,
+				Name: pkgconst.ValidatingWebhookConfigurationName,
 			},
 			Webhooks: []admissionv1.ValidatingWebhook{
 				{
@@ -232,6 +235,217 @@ func unitTestsReconcile() {
 					})
 					It("creates resources for VirtualMachine and VirtualMachineSnapshot", func() {
 						assertStoragePolicyUsage(err)
+					})
+				})
+			})
+
+			Context("with VolumeAttributesClasses", func() {
+				const (
+					vacName      = "my-vac"
+					otherVACName = "my-other-vac"
+				)
+
+				var (
+					mutability  bool
+					vmSnapshots bool
+				)
+
+				getSPU := func(name string) (spqv1.StoragePolicyUsage, error) {
+					var obj spqv1.StoragePolicyUsage
+					err := ctx.Client.Get(
+						ctx,
+						types.NamespacedName{Namespace: namespace, Name: name},
+						&obj)
+					return obj, err
+				}
+
+				BeforeEach(func() {
+					mutability = false
+					vmSnapshots = false
+
+					withObjects = append(withObjects,
+						// Uses the policy of the quota.
+						&storagev1.VolumeAttributesClass{
+							ObjectMeta: metav1.ObjectMeta{Name: vacName},
+							DriverName: "fake",
+							Parameters: map[string]string{
+								"storagePolicyID": storagePolicyID,
+							},
+						},
+						// Uses another policy.
+						&storagev1.VolumeAttributesClass{
+							ObjectMeta: metav1.ObjectMeta{Name: otherVACName},
+							DriverName: "fake",
+							Parameters: map[string]string{
+								"storagePolicyID": "another-storage-policy",
+							},
+						})
+
+					enableFeatureFunc = func(ctx *builder.UnitTestContextForController) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.StoragePolicyMutability = mutability
+							config.Features.VMSnapshots = vmSnapshots
+						})
+					}
+				})
+
+				When("the StoragePolicyMutability feature flag is disabled", func() {
+					It("only creates the StoragePolicyUsage for the StorageClass", func() {
+						Expect(err).ToNot(HaveOccurred())
+
+						_, err := getSPU(spqutil.StoragePolicyUsageNameForVM(storageClassName))
+						Expect(err).ToNot(HaveOccurred())
+
+						_, err = getSPU(spqutil.StoragePolicyUsageNameForVMVAC(vacName))
+						Expect(apierrors.IsNotFound(err)).To(BeTrue())
+					})
+				})
+
+				When("the StoragePolicyMutability feature flag is enabled", func() {
+					BeforeEach(func() {
+						mutability = true
+					})
+
+					It("creates the StoragePolicyUsage for the StorageClass", func() {
+						Expect(err).ToNot(HaveOccurred())
+
+						obj, err := getSPU(spqutil.StoragePolicyUsageNameForVM(storageClassName))
+						Expect(err).ToNot(HaveOccurred())
+						Expect(obj.Spec.StorageClassName).To(Equal(storageClassName))
+						Expect(obj.Spec.VolumeAttributesClassName).To(BeEmpty())
+					})
+
+					It("creates the StoragePolicyUsage for the VolumeAttributesClass of the policy", func() {
+						Expect(err).ToNot(HaveOccurred())
+
+						obj, err := getSPU(spqutil.StoragePolicyUsageNameForVMVAC(vacName))
+						Expect(err).ToNot(HaveOccurred())
+						Expect(obj.Spec.StorageClassName).To(BeEmpty())
+						Expect(obj.Spec.VolumeAttributesClassName).To(Equal(vacName))
+						Expect(obj.Spec.StoragePolicyId).To(Equal(storagePolicyID))
+						Expect(obj.Spec.ResourceAPIgroup).To(Equal(ptr.To(vmopv1.GroupVersion.Group)))
+						Expect(obj.Spec.ResourceKind).To(Equal(spqutil.VirtualMachineKind))
+						Expect(obj.Spec.ResourceExtensionName).To(Equal(spqutil.StoragePolicyQuotaVMExtensionName))
+						Expect(obj.Spec.ResourceExtensionNamespace).To(Equal(ctx.Namespace))
+						Expect(obj.Spec.CABundle).To(Equal([]byte(caBundle)))
+						Expect(obj.OwnerReferences).To(HaveLen(1))
+						Expect(obj.OwnerReferences[0].Kind).To(Equal(spqutil.StoragePolicyQuotaKind))
+						Expect(obj.OwnerReferences[0].Name).To(Equal(storageQuotaName))
+						Expect(obj.OwnerReferences[0].Controller).To(Equal(ptr.To(true)))
+					})
+
+					It("does not create a StoragePolicyUsage for a VolumeAttributesClass of another policy", func() {
+						Expect(err).ToNot(HaveOccurred())
+
+						_, err := getSPU(spqutil.StoragePolicyUsageNameForVMVAC(otherVACName))
+						Expect(apierrors.IsNotFound(err)).To(BeTrue())
+					})
+
+					When("the VMSnapshots feature flag is enabled", func() {
+						BeforeEach(func() {
+							vmSnapshots = true
+						})
+
+						It("creates the snapshot StoragePolicyUsage only for the StorageClass", func() {
+							Expect(err).ToNot(HaveOccurred())
+
+							_, err := getSPU(spqutil.StoragePolicyUsageNameForVMSnapshot(storageClassName))
+							Expect(err).ToNot(HaveOccurred())
+
+							// The usage of snapshots is still reported per
+							// StorageClass.
+							_, err = getSPU("vac-" + vacName + "-vmsnapshot-usage")
+							Expect(apierrors.IsNotFound(err)).To(BeTrue())
+						})
+					})
+
+					When("the StoragePolicyUsage for the VolumeAttributesClass already exists", func() {
+						BeforeEach(func() {
+							withObjects = append(withObjects, &spqv1.StoragePolicyUsage{
+								ObjectMeta: metav1.ObjectMeta{
+									Namespace: namespace,
+									Name:      spqutil.StoragePolicyUsageNameForVMVAC(vacName),
+								},
+								Spec: spqv1.StoragePolicyUsageSpec{
+									StoragePolicyId:           storagePolicyID,
+									VolumeAttributesClassName: vacName,
+								},
+								Status: spqv1.StoragePolicyUsageStatus{
+									ResourceTypeLevelQuotaUsage: &spqv1.QuotaUsageDetails{
+										Used: ptr.To(resource.MustParse("10Gi")),
+									},
+								},
+							})
+						})
+
+						It("patches the spec and keeps the reported usage", func() {
+							Expect(err).ToNot(HaveOccurred())
+
+							obj, err := getSPU(spqutil.StoragePolicyUsageNameForVMVAC(vacName))
+							Expect(err).ToNot(HaveOccurred())
+							Expect(obj.Spec.ResourceKind).To(Equal(spqutil.VirtualMachineKind))
+							Expect(obj.Spec.CABundle).To(Equal([]byte(caBundle)))
+							Expect(obj.Status.ResourceTypeLevelQuotaUsage).ToNot(BeNil())
+							Expect(obj.Status.ResourceTypeLevelQuotaUsage.Used).To(
+								Equal(ptr.To(resource.MustParse("10Gi"))))
+						})
+					})
+				})
+
+				// The VolumeAttributesClassName is mutable, so a value could be set
+				// on the StoragePolicyUsage of a StorageClass, which would no
+				// longer be recognized as keyed by it.
+				When("the StoragePolicyUsage of the StorageClass has a stale VolumeAttributesClassName", func() {
+					var names []string
+
+					BeforeEach(func() {
+						vmSnapshots = true
+
+						names = []string{
+							spqutil.StoragePolicyUsageNameForVM(storageClassName),
+							spqutil.StoragePolicyUsageNameForVMSnapshot(storageClassName),
+						}
+						extensionNames := []string{
+							spqutil.StoragePolicyQuotaVMExtensionName,
+							spqutil.StoragePolicyQuotaVMSnapshotExtensionName,
+						}
+						for i := range names {
+							withObjects = append(withObjects, &spqv1.StoragePolicyUsage{
+								ObjectMeta: metav1.ObjectMeta{
+									Namespace: namespace,
+									Name:      names[i],
+								},
+								Spec: spqv1.StoragePolicyUsageSpec{
+									StoragePolicyId:           storagePolicyID,
+									StorageClassName:          storageClassName,
+									VolumeAttributesClassName: "stale-vac",
+									ResourceExtensionName:     extensionNames[i],
+								},
+							})
+						}
+					})
+
+					assertCleared := func() {
+						Expect(err).ToNot(HaveOccurred())
+
+						for _, name := range names {
+							obj, err := getSPU(name)
+							Expect(err).ToNot(HaveOccurred())
+							Expect(obj.Spec.StorageClassName).To(Equal(storageClassName), name)
+							Expect(obj.Spec.VolumeAttributesClassName).To(BeEmpty(), name)
+						}
+					}
+
+					When("the StoragePolicyMutability feature flag is disabled", func() {
+						It("clears it for the VM and the snapshot usage", assertCleared)
+					})
+
+					When("the StoragePolicyMutability feature flag is enabled", func() {
+						BeforeEach(func() {
+							mutability = true
+						})
+
+						It("clears it for the VM and the snapshot usage", assertCleared)
 					})
 				})
 			})

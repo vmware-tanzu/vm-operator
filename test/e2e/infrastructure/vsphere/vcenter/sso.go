@@ -13,6 +13,7 @@ import (
 
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/dcli"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/ssh"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/redact"
 )
 
 // sso contains helpers to manage users on a vCenter instance.
@@ -73,7 +74,7 @@ func (u *User) checkIfUserExists() (bool, error) {
 	// Check if the user already exists.
 	cmd := fmt.Sprintf("%s user find-by-name --account '%s' ", binaryPath, u.Credentials.Username)
 	cmd = addAdminCredentialsToCommand(cmd, u.adminCreds)
-	fmt.Printf("Running command %s\n", cmd)
+	fmt.Printf("Running command %s\n", redact.RedactSensitiveFlags(cmd))
 	result, err := u.cmdRunner.RunCommand(cmd)
 	// This command can fail either due to intermittent issues, or because
 	// the user does not exist. Either way, return false, and the
@@ -87,7 +88,7 @@ func (u *User) checkIfUserExists() (bool, error) {
 			return false, nil
 		}
 		// Lookup may have failed intermittently. Return an error.
-		fmt.Printf("Command output: %s\n", string(result))
+		fmt.Printf("Command output: %s\n", redact.RedactSensitiveOutput(string(result)))
 
 		return false, err
 	}
@@ -101,8 +102,6 @@ func (u *User) checkIfUserExists() (bool, error) {
 //	attempt to create them again (and simply succeed). This allows it to be
 //	retried in an Eventually() block safely.
 func (u *User) Create() error {
-	// TODO You might have a bad time if you run this on Windows.
-	// Then again, if you're developing on Windows, maybe you're already having a bad time.
 	if exists, err := u.checkIfUserExists(); err == nil && exists {
 		// NOOP if the user definitely exists. Otherwise, retry. Worst
 		// case, we intermittently failed to check and it'll error out
@@ -114,9 +113,9 @@ func (u *User) Create() error {
 
 	cmd := fmt.Sprintf("%s user create --account '%s' --user-password '%s' --first-name '%s First name' --last-name '%s Last name'", binaryPath, u.Credentials.Username, u.Credentials.Password, u.Credentials.Username, u.Credentials.Username)
 	cmd = addAdminCredentialsToCommand(cmd, u.adminCreds)
-	fmt.Printf("Running command %s\n", cmd)
+	fmt.Printf("Running command %s\n", redact.RedactSensitiveFlags(cmd))
 	result, err := u.cmdRunner.RunCommand(cmd)
-	fmt.Printf("Command output: %s\n", string(result))
+	fmt.Printf("Command output: %s\n", redact.RedactSensitiveOutput(string(result)))
 
 	return err
 }
@@ -150,7 +149,7 @@ func CreateUserOrFail(user *User) {
 	Eventually(
 		// user.Create() returns an error if it failed to create the
 		// user, and is meant to be idempotent.
-		user.Create, 1*time.Minute, 5*time.Second).Should(Succeed(), "User should have eventually been created", user.Credentials.Username)
+		user.Create, 1*time.Minute, 5*time.Second).Should(Succeed(), "User %s should have eventually been created", user.Credentials.Username)
 }
 
 // DeleteUserOrFail is a convenience method that retries user deletion until it
@@ -159,7 +158,7 @@ func DeleteUserOrFail(user *User) {
 	Eventually(
 		// user.Delete() returns an error if it failed to delete the
 		// user, and is meant to be idempotent.
-		user.Delete, 1*time.Minute, 5*time.Second).Should(Succeed(), "User should have eventually been deleted", user.Credentials.Username)
+		user.Delete, 1*time.Minute, 5*time.Second).Should(Succeed(), "User %s should have eventually been deleted", user.Credentials.Username)
 }
 
 // TODO Similar abstractions for groups.

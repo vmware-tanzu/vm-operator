@@ -81,6 +81,14 @@ var (
 	cachedSortedAdvancedVMXKeys = sync.OnceValue(func() []string {
 		return sets.List(sets.KeySet(AdvancedVMXKeyMap()))
 	})
+
+	// cachedSortedVMXNet3NICKeys is the sorted list of template VMX keys
+	// mapped to first-class VirtualMachineNetworkInterfaceVMXNet3Spec
+	// fields. Precomputed once for the same reason as
+	// cachedSortedAdvancedVMXKeys.
+	cachedSortedVMXNet3NICKeys = sync.OnceValue(func() []string {
+		return sets.List(sets.KeySet(VMXNet3NICKeyMap()))
+	})
 )
 
 // AdvancedVMXKeyMap returns the shared, lazily-built map of vmx struct tags
@@ -113,6 +121,13 @@ func VMXNet3NICKeyMap() map[string]int {
 // VirtualMachineNetworkInterfaceVMXNet3Spec.
 func VMXNet3NICModeMap() map[string]VMXMode {
 	return cachedVMXNet3NICMaps().modes
+}
+
+// SortedVMXNet3NICKeys returns the shared, lazily-built, sorted list of
+// template VMX keys for VirtualMachineNetworkInterfaceVMXNet3Spec (the keys
+// of VMXNet3NICKeyMap).
+func SortedVMXNet3NICKeys() []string {
+	return cachedSortedVMXNet3NICKeys()
 }
 
 // isDeviceProperty reports whether tag matches the device-namespace VMX pattern
@@ -185,7 +200,7 @@ func buildVMXTagMaps[T any](include func(tag string) bool) vmxTagMaps {
 	t := reflect.TypeOf(*new(T))
 	keys := make(map[string]int, t.NumField())
 	modes := make(map[string]VMXMode, t.NumField())
-	for i := 0; i < t.NumField(); i++ {
+	for i := range t.NumField() {
 		f := t.Field(i)
 		tag := f.Tag.Get("vmx")
 		if !include(tag) {
@@ -383,10 +398,12 @@ func loggerFromCtx(ctx context.Context) logr.Logger {
 // single-element slice.
 func DecodeVMXFieldValue(ctx context.Context, rv reflect.Value, raw string) error {
 	switch rv.Kind() {
-	case reflect.Ptr:
+	case reflect.Pointer:
 		return decodePtrVMXField(ctx, rv, raw)
 	case reflect.Slice:
 		return decodeSliceVMXField(ctx, rv, raw)
+	default:
+		// Other kinds fall through to the logic below.
 	}
 	return fmt.Errorf("unsupported field kind %v for vmx decode", rv.Kind())
 }
@@ -597,7 +614,7 @@ func encodeCoalescingScheme(val string) string {
 	}
 }
 
-// decodePNICQueueFeatures decodes a vSphere pnicfeatures bitmask decimal string
+// decodePNICQueueFeatures decodes a vSphere pnicFeatures bitmask decimal string
 // into a slice of PNICQueueFeature elements.
 //
 // Each set bit in the integer maps to one element:
@@ -625,7 +642,7 @@ func decodePNICQueueFeatures(raw string) []string {
 	}
 
 	var elems []string
-	for bit := uint(0); bit < vmopv1.PNICFeaturesMaxItems; bit++ {
+	for bit := range uint(vmopv1.PNICFeaturesMaxItems) {
 		if n&(1<<bit) == 0 {
 			continue
 		}

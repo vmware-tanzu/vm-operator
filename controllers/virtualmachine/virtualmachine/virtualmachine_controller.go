@@ -9,11 +9,18 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
+	ctrlbuilder "sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -37,11 +44,11 @@ import (
 	ctxop "github.com/vmware-tanzu/vm-operator/pkg/context/operation"
 	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
-	"github.com/vmware-tanzu/vm-operator/pkg/metrics"
 	"github.com/vmware-tanzu/vm-operator/pkg/patch"
 	"github.com/vmware-tanzu/vm-operator/pkg/prober"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
+	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine"
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
 	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/kube/cource"
@@ -76,8 +83,21 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 		controllerNameShort = fmt.Sprintf("%s-controller", strings.ToLower(controlledTypeName))
 	)
 
+	// Set up field index for VirtualMachine by ClaimName to efficiently query VMs
+	// referencing a PVC. This index is also used by the batch controller.
+	if err := kubeutil.IndexVMSpecVolumesPVCs(ctx, mgr); err != nil {
+		return err
+	}
+
 	proberManager, err := prober.AddToManager(ctx, mgr, ctx.VMProvider)
 	if err != nil {
+		return err
+	}
+
+	// Index PersistentVolumeClaims by any VirtualMachine OwnerReference's
+	// UID so ReconcileDelete can efficiently find the PVCs owned by a VM
+	// being deleted.
+	if err := kubeutil.IndexPVCByVMOwnerRef(ctx, mgr); err != nil {
 		return err
 	}
 
@@ -189,47 +209,86 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 		)
 	}
 
+	var networkInterfaceHandler handler.EventHandler
+	if pkgcfg.FromContext(ctx).Features.BringYourOwnNetworkInterface {
+		if err := kubeutil.IndexVMExternalNetworkInterfaces(ctx, mgr); err != nil {
+			return err
+		}
+
+		// Setup watches for the network interface CR types supported on this
+		// cluster. A VM may reference an external network interface CR it does
+		// not own, so map those to the VMs that reference them.
+		networkInterfaceHandler = handler.EnqueueRequestsFromMapFunc(
+			kubeutil.NetworkInterfaceToVMMapper(r.Client))
+	} else {
+		networkInterfaceHandler = handler.EnqueueRequestForOwner(
+			mgr.GetScheme(),
+			mgr.GetRESTMapper(),
+			&vmopv1.VirtualMachine{})
+	}
+
+	if pkgcfg.FromContext(ctx).Features.TaggingAPI {
+		if err := kubeutil.RegisterVMTagsIndexes(ctx, mgr.GetFieldIndexer()); err != nil {
+			return fmt.Errorf("failed to register VM Tag field indexes: %w", err)
+		}
+		if virtualmachine.AffinityStatusEnabled(ctx) {
+			if err := kubeutil.RegisterTagPolicyIDIndex(ctx, mgr.GetFieldIndexer()); err != nil {
+				return fmt.Errorf("failed to register Tag policy ID field index: %w", err)
+			}
+		}
+		builder = builder.Watches(
+			&vspherepolv1.Tag{},
+			handler.EnqueueRequestsFromMapFunc(
+				kubeutil.TagToVirtualMachineMapper(ctx, r.Client)),
+			ctrlbuilder.WithPredicates(kubeutil.TagFanOutPredicate(ctx)),
+		)
+	}
+
 	// Setup watches for the network interface CR types supported on this cluster.
 	for _, providerType := range netsetutil.GetClusterSupportedProviderTypesFromConfig(ctx) {
 		switch providerType {
 		case pkgcfg.NetworkProviderTypeVDS:
 			builder = builder.Watches(
 				&netopv1alpha1.NetworkInterface{},
-				handler.EnqueueRequestForOwner(
-					mgr.GetScheme(),
-					mgr.GetRESTMapper(),
-					&vmopv1.VirtualMachine{}),
+				networkInterfaceHandler,
 			)
 
 		case pkgcfg.NetworkProviderTypeNSXT:
 			builder = builder.Watches(
 				&ncpv1alpha1.VirtualNetworkInterface{},
-				handler.EnqueueRequestForOwner(
-					mgr.GetScheme(),
-					mgr.GetRESTMapper(),
-					&vmopv1.VirtualMachine{}),
+				networkInterfaceHandler,
 			)
 
 		case pkgcfg.NetworkProviderTypeVPC:
 			builder = builder.Watches(
 				&vpcv1alpha1.SubnetPort{},
-				handler.EnqueueRequestForOwner(
-					mgr.GetScheme(),
-					mgr.GetRESTMapper(),
-					&vmopv1.VirtualMachine{}),
+				networkInterfaceHandler,
 			)
+
+		case pkgcfg.NetworkProviderTypeNamed:
+			// The named network provider has no network interface CR to watch.
 		}
 	}
+
+	builder = builder.WatchesRawSource(source.Kind(
+		mgr.GetCache(),
+		&corev1.PersistentVolumeClaim{},
+		handler.TypedEnqueueRequestsFromMapFunc(
+			vmopv1util.PVCToVirtualMachineVolumeClaimNameMapper(ctx, r.Client),
+		),
+	))
 
 	// Watch CnsNodeVMBatchAttachment in order to account for the volume
 	// registration race outlined/fixed in
 	// https://github.com/vmware-tanzu/vm-operator/pull/1572.
-	builder = builder.Watches(
-		&cnsv1alpha1.CnsNodeVMBatchAttachment{},
-		handler.EnqueueRequestsFromMapFunc(
-			vmopv1util.CnsNodeVMBatchAttachmentToVirtualMachineMapper(ctx),
-		),
-	)
+	if pkgcfg.FromContext(ctx).Features.VMSharedDisks {
+		builder = builder.Watches(
+			&cnsv1alpha1.CnsNodeVMBatchAttachment{},
+			handler.EnqueueRequestsFromMapFunc(
+				vmopv1util.CnsNodeVMBatchAttachmentToVirtualMachineMapper(ctx),
+			),
+		)
+	}
 
 	return builder.Complete(r)
 }
@@ -286,11 +345,30 @@ func NewReconciler(
 		Context:    ctx,
 		Client:     client,
 		Logger:     logger,
-		Recorder:   recorder,
+		Recorder:   &vmRecorderWrapper{Recorder: recorder},
 		VMProvider: vmProvider,
 		Prober:     prober,
-		vmMetrics:  metrics.NewVMMetrics(),
+
+		affinityBackoff: workqueue.NewTypedItemExponentialFailureRateLimiter[types.NamespacedName](
+			1, affinityRetryMaxMultiplier),
 	}
+}
+
+// vmRecorderWrapper wraps the Recorder to emit NoRequeueErrors as pending
+// instead of failures during create.
+type vmRecorderWrapper struct {
+	record.Recorder
+}
+
+func (v *vmRecorderWrapper) EmitEvent(object runtime.Object, opName string, err error, ignoreSuccess bool) {
+	if opName == "Create" {
+		if _, ok := errors.AsType[pkgerr.NoRequeueError](err); ok {
+			v.Warn(object, opName+"Pending", err.Error())
+			return
+		}
+	}
+
+	v.Recorder.EmitEvent(object, opName, err, ignoreSuccess)
 }
 
 // Reconciler reconciles a VirtualMachine object.
@@ -301,7 +379,42 @@ type Reconciler struct {
 	Recorder   record.Recorder
 	VMProvider providers.VirtualMachineProviderInterface
 	Prober     prober.Manager
-	vmMetrics  *metrics.VMMetrics
+
+	// affinityBackoff tracks, per VM, the number of consecutive reconciles
+	// that were requeued because the affinity status could not be resolved.
+	// It is used only to compute the requeue delay and is not wired into the
+	// controller's work queue. Its "delays" are unitless multipliers (1ns is
+	// 1x); the real delay is the multiplier times the configured base delay.
+	affinityBackoff workqueue.TypedRateLimiter[types.NamespacedName]
+}
+
+const (
+	// affinityRetryMaxMultiplier caps the affinity retry delay at this many
+	// times AffinityStatusPendingRequeueDelay.
+	affinityRetryMaxMultiplier = 16
+)
+
+// affinityRetryDelay records the outcome of the reconcile for the VM and
+// returns the backoff delay to use when an affinity status retry is needed.
+// The delay doubles with each consecutive retry, up to
+// affinityRetryMaxMultiplier times the base delay. It returns zero and
+// resets the backoff when no retry is needed.
+func (r *Reconciler) affinityRetryDelay(
+	ctx *pkgctx.VirtualMachineContext) time.Duration {
+
+	key := client.ObjectKeyFromObject(ctx.VM)
+
+	if !virtualmachine.IsAffinityStatusRetry(ctx) {
+		r.affinityBackoff.Forget(key)
+		return 0
+	}
+
+	// When returns 1, 2, 4, 8, 16, 16, ... as a Duration of that many
+	// nanoseconds, which is used here as a multiplier.
+	multiplier := r.affinityBackoff.When(key)
+
+	return time.Duration(multiplier.Nanoseconds()) *
+		pkgcfg.FromContext(ctx).AffinityStatusPendingRequeueDelay
 }
 
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachines,verbs=get;list;watch;create;update;patch;delete
@@ -317,6 +430,8 @@ type Reconciler struct {
 // +kubebuilder:rbac:groups="events.k8s.io",resources=events,verbs=create;update;patch
 // +kubebuilder:rbac:groups="",resources=resourcequotas;namespaces,verbs=get;list;watch
 // +kubebuilder:rbac:groups=encryption.vmware.com,resources=encryptionclasses,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;patch
+// +kubebuilder:rbac:groups=vsphere.policy.vmware.com,resources=tags,verbs=get;list;watch;create;update;patch;delete
 
 // Reconcile the object.
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result, reterr error) {
@@ -333,17 +448,22 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 	}
 	ctx = vmconfig.Register(ctx, bootoptions.New())
 
-	if pkgcfg.FromContext(ctx).Features.TelcoVMServiceAPI {
+	if pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
 		ctx = vmconfig.Register(ctx, vmconfextraconfig.New())
 		ctx = vmconfig.Register(ctx, vmconfnetworkextraconfig.New())
 	}
 
 	ctx = ctxop.WithContext(ctx)
+	ctx = virtualmachine.WithAffinityStatusRetryContext(ctx)
 	ctx = ovfcache.JoinContext(ctx, r.Context)
 	ctx = record.WithContext(ctx, r.Recorder)
 
 	vm := &vmopv1.VirtualMachine{}
 	if err := r.Get(ctx, req.NamespacedName, vm); err != nil {
+		if apierrors.IsNotFound(err) {
+			// The VM is gone, so drop any retry state that was left behind.
+			r.affinityBackoff.Forget(req.NamespacedName)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
@@ -362,16 +482,23 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 
 		reason := "unsupported mode"
 		if !pkgcfg.FromContext(ctx).Features.BringYourOwnEncryptionKey {
-			isEncStorClass, _, err := kubeutil.IsEncryptedStorageClass(
-				ctx, r.Client, vm.Spec.StorageClass)
+			// The VM's storage policy comes from spec.volumeAttributesClassName
+			// when the VM is under a VolumeAttributesClass, otherwise from
+			// spec.storageClass.
+			isEncStorPolicy, profileID, err := kubeutil.IsEncryptedStoragePolicyForVM(
+				ctx, r.Client, vm)
 			if err != nil {
-				return ctrl.Result{}, fmt.Errorf(
-					"failed to check if storage class %q is encrypted: %w",
-					vm.Spec.StorageClass, err)
+				logger.Error(err,
+					"Failed to check if the storage policy of the VM is encrypted",
+					"profileID", profileID)
+				return ctrl.Result{}, err
 			}
-			if isEncStorClass {
+			if isEncStorPolicy {
 				mode = ""
 				reason = "encrypted storage class sans byok"
+				if kubeutil.IsVMUnderVAC(ctx, vm) {
+					reason = "encrypted volume attributes class sans byok"
+				}
 			}
 		}
 
@@ -416,11 +543,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 	}
 
 	defer func() {
-		vmopv1util.SyncStorageUsageForNamespace(
-			ctx,
-			vm.Namespace,
-			vm.Spec.StorageClass)
-		if err := patchHelper.Patch(ctx, vm); err != nil {
+		vmopv1util.SyncStorageUsageForVM(ctx, vm)
+		if err := patchHelper.Patch(ctx, vm, patch.WithStatusOptimisticLock{}); err != nil {
 			if reterr == nil {
 				reterr = err
 			}
@@ -429,16 +553,25 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 	}()
 
 	if !vm.DeletionTimestamp.IsZero() {
+		r.affinityBackoff.Forget(client.ObjectKeyFromObject(vm))
 		return pkgerr.ResultFromError(r.ReconcileDelete(vmCtx))
 	}
 
 	err = r.ReconcileNormal(vmCtx)
+
+	// Update the affinity retry state on every outcome so that a reconcile
+	// that fails before the affinity status is resolved does not leave a
+	// stale counter behind.
+	affinityRetryDelay := r.affinityRetryDelay(vmCtx)
+
 	if err != nil && !ignoredCreateErr(err) {
 		return pkgerr.ResultFromError(err)
 	}
 
 	// Requeue after N amount of time according to the state of the VM.
-	return ctrl.Result{RequeueAfter: requeueDelay(vmCtx, err)}, nil
+	return ctrl.Result{
+		RequeueAfter: requeueDelay(vmCtx, err, affinityRetryDelay),
+	}, nil
 }
 
 // Determine if we should request a non-zero requeue delay in order to trigger a
@@ -455,7 +588,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 // making this determination here and will have to refactor at some later date.
 func requeueDelay(
 	ctx *pkgctx.VirtualMachineContext,
-	err error) time.Duration {
+	err error,
+	affinityRetryDelay time.Duration) time.Duration {
 
 	// Do not requeue if the VMI cache object is not ready. Instead allow the
 	// watcher to trigger the reconcile when the cache object is updated.
@@ -473,9 +607,28 @@ func requeueDelay(
 		return pkgcfg.FromContext(ctx).CreateVMRequeueDelay
 	}
 
-	// Do not requeue for the IP address if async signal is enabled.
+	// Requeue when an error prevented the affinity status from being fully
+	// resolved. No watch event is guaranteed to follow such an error.
+	// The delay backs off exponentially across consecutive retries.
+	affinityRetry := affinityRetryDelay > 0
+
+	// Otherwise, do not requeue for the IP address or a Pending affinity
+	// policy if async signal is enabled. The property collector reports the
+	// VM's computePolicies changes and the Tag watch covers the Kubernetes
+	// side.
 	if pkgcfg.FromContext(ctx).AsyncSignalEnabled {
+		if affinityRetry {
+			return affinityRetryDelay
+		}
 		return 0
+	}
+
+	// Without the watcher, also requeue while an affinity policy is Pending.
+	var pendingDelay time.Duration
+	if affinityRetry {
+		pendingDelay = affinityRetryDelay
+	} else if hasPendingAffinityPolicyStatus(ctx) {
+		pendingDelay = pkgcfg.FromContext(ctx).AffinityStatusPendingRequeueDelay
 	}
 
 	if ctx.VM.Status.PowerState == vmopv1.VirtualMachinePowerStateOn {
@@ -483,12 +636,29 @@ func requeueDelay(
 		if networkSpec != nil && !networkSpec.Disabled {
 			networkStatus := ctx.VM.Status.Network
 			if networkStatus == nil || (networkStatus.PrimaryIP4 == "" && networkStatus.PrimaryIP6 == "") {
-				return pkgcfg.FromContext(ctx).PoweredOnVMHasIPRequeueDelay
+				ipDelay := pkgcfg.FromContext(ctx).PoweredOnVMHasIPRequeueDelay
+				if pendingDelay > 0 && pendingDelay < ipDelay {
+					return pendingDelay
+				}
+				return ipDelay
 			}
 		}
 	}
 
-	return 0
+	return pendingDelay
+}
+
+// hasPendingAffinityPolicyStatus returns true when the affinity status feature is
+// enabled and any status.affinity entry is Pending.
+func hasPendingAffinityPolicyStatus(ctx *pkgctx.VirtualMachineContext) bool {
+	if !virtualmachine.AffinityStatusEnabled(ctx) || ctx.VM.Status.Affinity == nil {
+		return false
+	}
+	return slices.ContainsFunc(
+		ctx.VM.Status.Affinity.Policies,
+		func(p vmopv1.VirtualMachineAffinityPolicyStatus) bool {
+			return p.Compliance == vmopv1.VirtualMachineAffinityCompliancePending
+		})
 }
 
 func (r *Reconciler) ReconcileDelete(ctx *pkgctx.VirtualMachineContext) (reterr error) {
@@ -541,12 +711,22 @@ func (r *Reconciler) ReconcileDelete(ctx *pkgctx.VirtualMachineContext) (reterr 
 			}
 		}
 
+		// Remove this VM's OwnerRef from any PVC that is no longer attached
+		// to it. Without this, Kubernetes garbage collection would delete
+		// every PVC still OwnerRef'd to the VM once the finalizer below is
+		// removed, even PVCs whose disks were detached from the VM prior to
+		// deletion. This runs regardless of whether the underlying vCenter
+		// VM was deleted or merely unregistered above, since the Kubernetes
+		// cascade-delete risk exists either way.
+		if err := kubeutil.RemoveStaleVMOwnerRefFromPVCs(ctx, r.Client, ctx.VM); err != nil {
+			return fmt.Errorf("failed to remove stale pvc owner refs: %w", err)
+		}
+
 		controllerutil.RemoveFinalizer(ctx.VM, finalizerName)
 		controllerutil.RemoveFinalizer(ctx.VM, deprecatedFinalizerName)
 	}
 
-	// BMV: Shouldn't these be in the ContainsFinalizer block?
-	r.vmMetrics.DeleteMetrics(ctx)
+	// BMV: Shouldn't this be in the ContainsFinalizer block?
 	r.Prober.RemoveFromProberManager(ctx.VM)
 
 	ctx.Logger.Info("Finished Reconciling VirtualMachine Deletion")
@@ -562,7 +742,6 @@ func (r *Reconciler) ReconcileNormal(ctx *pkgctx.VirtualMachineContext) (reterr 
 	}
 
 	if !controllerutil.ContainsFinalizer(ctx.VM, finalizerName) {
-
 		// If the object has the deprecated finalizer, remove it.
 		if updated := controllerutil.RemoveFinalizer(ctx.VM, deprecatedFinalizerName); updated {
 			ctx.Logger.V(5).Info("Removed deprecated finalizer", "finalizerName", deprecatedFinalizerName)
@@ -585,14 +764,10 @@ func (r *Reconciler) ReconcileNormal(ctx *pkgctx.VirtualMachineContext) (reterr 
 		l.Info("Finished Reconciling VirtualMachine")
 	}()
 
-	defer func() {
-		r.vmMetrics.RegisterVMCreateOrUpdateMetrics(ctx)
-	}()
-
 	if pkgcfg.FromContext(ctx).Features.FastDeploy {
 		// Do not proceed unless the VMI cache this VM needs is ready.
 		if !r.isVMICacheReady(ctx) {
-			return nil
+			return pkgerr.NoRequeueError{Message: "disk image cache is not ready"}
 		}
 	}
 
@@ -683,11 +858,11 @@ func (r *Reconciler) handleBlockingCreateErr(
 			// If the cache is not yet ready then do not return an error,
 			// but simultaneously, do not reflect a successful create. The
 			// VM will be requeued once the cache object is ready.
-			return nil
+			err = pkgerr.NoRequeueError{Message: "disk image cache is not ready"}
 		}
 	}
 
-	r.Recorder.EmitEvent(ctx.VM, "Create", filterNoRequeueErr(err), false)
+	r.Recorder.EmitEvent(ctx.VM, "Create", err, false)
 	return err
 }
 

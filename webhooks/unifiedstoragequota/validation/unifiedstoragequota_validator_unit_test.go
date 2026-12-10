@@ -26,8 +26,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/rest"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	ctrlmgr "sigs.k8s.io/controller-runtime/pkg/manager"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
@@ -53,8 +56,11 @@ const (
 )
 
 func unitTests() {
+	Describe("AddToManager", testAddToManager)
+
 	Describe("VMWriteResponse", testVMRequestedCapacityHandlerWriteResponse)
 	Describe("VMServeHTTP", testVMRequestedCapacityHandlerServeHTTP)
+	Describe("VMVACChangeServeHTTP", testVMRequestedCapacityHandlerVACChangeServeHTTP)
 	Describe("VMHandle", testVMRequestedCapacityHandlerHandle)
 	Describe("VMHandleCreate", testVMRequestedCapacityHandlerHandleCreate)
 	Describe("VMHandleUpdate", testVMRequestedCapacityHandlerHandleUpdate)
@@ -63,6 +69,83 @@ func unitTests() {
 	Describe("VMSnapshotRequestedCapacityHandler ServeHTTP", testVMSnapshotRequestedCapacityHandlerServeHTTP)
 	Describe("VMSnapshotHandle", testVMSnapshotRequestedCapacityHandlerHandle)
 	Describe("VMSnapshotHandleCreate", testVMSnapshotRequestedCapacityHandlerHandleCreate)
+}
+
+// testAddToManager covers which routes AddToManager registers. The manager is
+// built but never started, so no API server is needed. The routes are written
+// out on purpose: SPQ builds them, so they are part of the contract with it.
+func testAddToManager() {
+	const (
+		vmPath        = "/getrequestedcapacityforvirtualmachine"
+		vacChangePath = "/getrequestedcapacityforvirtualmachinevacchange"
+	)
+
+	var (
+		storagePolicyMutability bool
+
+		mux http.Handler
+	)
+
+	// post sends a request without a body to path. A registered route answers
+	// with an error that starts with the route, which shows what served it. A
+	// route that is not registered answers with HTTP 404 and no route.
+	post := func(path string) *httptest.ResponseRecorder {
+		resp := httptest.NewRecorder()
+		mux.ServeHTTP(resp, httptest.NewRequestWithContext(context.Background(), http.MethodPost, path, nil))
+		return resp
+	}
+
+	BeforeEach(func() {
+		storagePolicyMutability = false
+	})
+
+	JustBeforeEach(func() {
+		ctx := fake.NewControllerManagerContext()
+		pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+			config.Features.StoragePolicyMutability = storagePolicyMutability
+		})
+
+		mgr, err := ctrlmgr.New(&rest.Config{Host: "https://127.0.0.1:1"}, ctrlmgr.Options{
+			Scheme:        builder.NewScheme(),
+			Metrics:       metricsserver.Options{BindAddress: "0"},
+			WebhookServer: webhook.NewServer(webhook.Options{}),
+		})
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(validation.AddToManager(ctx, mgr)).To(Succeed())
+
+		mux = mgr.GetWebhookServer().WebhookMux()
+	})
+
+	When("the StoragePolicyMutability feature is disabled", func() {
+		It("should register the route for VMs", func() {
+			resp := post(vmPath)
+			Expect(resp.Code).To(Equal(http.StatusBadRequest))
+			Expect(resp.Body.String()).To(HavePrefix(vmPath + ": "))
+		})
+
+		It("should not register the route for VAC changes", func() {
+			Expect(post(vacChangePath).Code).To(Equal(http.StatusNotFound))
+		})
+	})
+
+	When("the StoragePolicyMutability feature is enabled", func() {
+		BeforeEach(func() {
+			storagePolicyMutability = true
+		})
+
+		It("should register the route for VMs", func() {
+			resp := post(vmPath)
+			Expect(resp.Code).To(Equal(http.StatusBadRequest))
+			Expect(resp.Body.String()).To(HavePrefix(vmPath + ": "))
+		})
+
+		It("should register the route for VAC changes, and name it in its errors", func() {
+			resp := post(vacChangePath)
+			Expect(resp.Code).To(Equal(http.StatusBadRequest))
+			Expect(resp.Body.String()).To(HavePrefix(vacChangePath + ": "))
+		})
+	})
 }
 
 func testVMRequestedCapacityHandlerWriteResponse() {
@@ -131,6 +214,21 @@ func testVMRequestedCapacityHandlerWriteResponse() {
 
 			It("should write the correct http response code and reason in response body", func() {
 				Expect(w.Code).To(Equal(http.StatusBadRequest))
+			})
+
+			It("should prefix the reason with the route for VM requests", func() {
+				Expect(w.Body.String()).To(HavePrefix("/getrequestedcapacityforvirtualmachine: " + errMsg))
+			})
+
+			When("the handler is registered on the route for VAC changes", func() {
+				BeforeEach(func() {
+					handler.Path = "/getrequestedcapacityforvirtualmachinevacchange"
+				})
+
+				It("should prefix the reason with the route for VAC changes", func() {
+					Expect(w.Code).To(Equal(http.StatusBadRequest))
+					Expect(w.Body.String()).To(HavePrefix("/getrequestedcapacityforvirtualmachinevacchange: " + errMsg))
+				})
 			})
 		})
 
@@ -427,7 +525,7 @@ func testVMRequestedCapacityHandlerServeHTTP() {
 
 			body, _ := json.Marshal(ar)
 
-			req := httptest.NewRequest(http.MethodPost, "/getrequestedcapacityforvirtualmachine", bytes.NewReader(body))
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/getrequestedcapacityforvirtualmachine", bytes.NewReader(body))
 			req.Header.Add("Content-Type", "application/json")
 
 			resp := httptest.NewRecorder()
@@ -474,6 +572,126 @@ func testVMRequestedCapacityHandlerServeHTTP() {
 				Expect(actual.Capacity.String()).To(Equal(expected.Capacity.String()))
 				Expect(actual.StoragePolicyID).To(Equal(expected.StoragePolicyID))
 				Expect(actual.StorageClassName).To(Equal(expected.StorageClassName))
+			})
+		})
+	})
+}
+
+// testVMRequestedCapacityHandlerVACChangeServeHTTP covers the handler as it is
+// registered on the route that SPQ calls for an update that changes the VM's
+// VolumeAttributesClass. The route is written out on purpose: SPQ builds it, so
+// the string is part of the contract with it and must not change by accident.
+func testVMRequestedCapacityHandlerVACChangeServeHTTP() {
+	const vacChangePath = "/getrequestedcapacityforvirtualmachinevacchange"
+
+	var (
+		vm, oldVM   *vmopv1.VirtualMachine
+		withObjects []ctrlclient.Object
+
+		resp *httptest.ResponseRecorder
+	)
+
+	BeforeEach(func() {
+		vm = builder.DummyVirtualMachine()
+		vm.Name = dummyVMName
+		vm.Namespace = dummyNamespaceName
+		vm.Spec.StorageClass = builder.DummyStorageClassName
+
+		oldVM = vm.DeepCopy()
+		oldVM.Status.Storage = &vmopv1.VirtualMachineStorageStatus{
+			Total: resource.NewQuantity(20*1024*1024*1024, resource.BinarySI),
+		}
+
+		vm.Spec.VolumeAttributesClassName = builder.DummyVolumeAttributesClassName
+
+		withObjects = []ctrlclient.Object{
+			builder.DummyStorageClass(),
+			builder.DummyVolumeAttributesClassWithID("id-from-vac"),
+		}
+	})
+
+	JustBeforeEach(func() {
+		fakeManagerContext := fake.NewControllerManagerContext()
+		fakeWebhookContext := fake.NewWebhookContext(fakeManagerContext)
+		pkgcfg.UpdateContext(fakeWebhookContext.Context, func(config *pkgcfg.Config) {
+			config.Features.StoragePolicyMutability = true
+		})
+
+		handler := &validation.VMRequestedCapacityHandler{
+			Client:         builder.NewFakeClient(withObjects...),
+			WebhookContext: fakeWebhookContext,
+			Converter:      runtime.DefaultUnstructuredConverter,
+			Decoder:        admission.NewDecoder(builder.NewScheme()),
+			Path:           vacChangePath,
+		}
+
+		obj, err := json.Marshal(vm)
+		Expect(err).ToNot(HaveOccurred())
+		oldObj, err := json.Marshal(oldVM)
+		Expect(err).ToNot(HaveOccurred())
+
+		body, err := json.Marshal(&admissionv1.AdmissionReview{
+			TypeMeta: metav1.TypeMeta{
+				Kind:       "AdmissionReview",
+				APIVersion: "admission.k8s.io/v1",
+			},
+			Request: &admissionv1.AdmissionRequest{
+				Operation: admissionv1.Update,
+				Object:    runtime.RawExtension{Raw: obj},
+				OldObject: runtime.RawExtension{Raw: oldObj},
+			},
+		})
+		Expect(err).ToNot(HaveOccurred())
+
+		req := httptest.NewRequestWithContext(
+			context.Background(), http.MethodPost, vacChangePath, bytes.NewReader(body))
+		req.Header.Add("Content-Type", "application/json")
+
+		resp = httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+	})
+
+	When("the volume attributes class changes", func() {
+		It("should write StatusOK and the whole storage footprint for the new volume attributes class", func() {
+			Expect(resp.Code).To(Equal(http.StatusOK))
+
+			var actual validation.RequestedCapacity
+			Expect(json.Unmarshal(resp.Body.Bytes(), &actual)).To(Succeed())
+			Expect(actual.Capacity.String()).To(Equal(resource.NewQuantity(20*1024*1024*1024, resource.BinarySI).String()))
+			Expect(actual.StorageClassName).To(Equal(builder.DummyStorageClassName))
+			Expect(actual.VolumeAttributesClassName).To(Equal(builder.DummyVolumeAttributesClassName))
+			Expect(actual.StoragePolicyID).To(Equal("id-from-vac"))
+		})
+
+		When("the boot disk also grows", func() {
+			BeforeEach(func() {
+				oldVM.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+					BootDiskCapacity: resource.NewQuantity(10*1024*1024*1024, resource.BinarySI),
+				}
+				vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+					BootDiskCapacity: resource.NewQuantity(15*1024*1024*1024, resource.BinarySI),
+				}
+			})
+
+			It("should write the footprint plus the growth as one capacity that names the volume attributes class", func() {
+				Expect(resp.Code).To(Equal(http.StatusOK))
+
+				var actual validation.RequestedCapacity
+				Expect(json.Unmarshal(resp.Body.Bytes(), &actual)).To(Succeed())
+				Expect(actual.Capacity.String()).To(Equal(resource.NewQuantity(25*1024*1024*1024, resource.BinarySI).String()))
+				Expect(actual.VolumeAttributesClassName).To(Equal(builder.DummyVolumeAttributesClassName))
+			})
+		})
+
+		When("the new volume attributes class does not exist", func() {
+			BeforeEach(func() {
+				withObjects = []ctrlclient.Object{builder.DummyStorageClass()}
+			})
+
+			It("should write StatusNotFound with a reason that names the route for VAC changes", func() {
+				Expect(resp.Code).To(Equal(http.StatusNotFound))
+				Expect(resp.Body.String()).To(HavePrefix(vacChangePath + ": "))
+				Expect(resp.Body.String()).To(ContainSubstring(builder.DummyVolumeAttributesClassName))
 			})
 		})
 	})
@@ -637,6 +855,8 @@ func testVMRequestedCapacityHandlerHandleCreate() {
 		vm          *vmopv1.VirtualMachine
 
 		resp, expected validation.CapacityResponse
+
+		configFn func(*pkgcfg.Config)
 	)
 
 	When("HandleCreate is called", func() {
@@ -645,6 +865,7 @@ func testVMRequestedCapacityHandlerHandleCreate() {
 
 			interceptors = interceptor.Funcs{}
 			withObjects = []ctrlclient.Object{}
+			configFn = nil
 
 			dummyConverter = &DummyConverter{
 				converter: runtime.DefaultUnstructuredConverter,
@@ -660,6 +881,9 @@ func testVMRequestedCapacityHandlerHandleCreate() {
 			fakeClient := builder.NewFakeClientWithInterceptors(interceptors, withObjects...)
 			fakeManagerContext := fake.NewControllerManagerContext()
 			fakeWebhookContext := fake.NewWebhookContext(fakeManagerContext)
+			if configFn != nil {
+				pkgcfg.UpdateContext(fakeWebhookContext.Context, configFn)
+			}
 
 			vm.Name = dummyVMName
 			vm.Namespace = dummyNamespaceName
@@ -699,6 +923,94 @@ func testVMRequestedCapacityHandlerHandleCreate() {
 			})
 		})
 
+		When("storage class has no storage policy ID", func() {
+			BeforeEach(func() {
+				vmi := builder.DummyVirtualMachineImage(builder.DummyVMIName)
+				vmi.Namespace = dummyNamespaceName
+				vmi.Status.Disks = []vmopv1.VirtualMachineImageDiskInfo{
+					{
+						Name:  disk0,
+						Limit: resource.NewQuantity(10*1024*1024*1024, resource.BinarySI),
+					},
+				}
+				withObjects = append(withObjects, builder.DummyStorageClassWithoutPolicyID(), vmi)
+			})
+
+			It("should write StatusOK and a RequestedCapacity with an empty StoragePolicyID to the response", func() {
+				Expect(resp.Allowed).To(BeTrue())
+				Expect(int(resp.Result.Code)).To(Equal(http.StatusOK))
+
+				Expect(resp.RequestedCapacities).To(HaveLen(1))
+				Expect(resp.RequestedCapacities[0].Capacity.String()).To(Equal(resource.NewQuantity(10*1024*1024*1024, resource.BinarySI).String()))
+				Expect(resp.RequestedCapacities[0].StorageClassName).To(Equal(builder.DummyStorageClassName))
+				Expect(resp.RequestedCapacities[0].VolumeAttributesClassName).To(BeEmpty())
+				Expect(resp.RequestedCapacities[0].StoragePolicyID).To(BeEmpty())
+			})
+		})
+
+		Context("vm has a volume attributes class", func() {
+			BeforeEach(func() {
+				vmi := builder.DummyVirtualMachineImage(builder.DummyVMIName)
+				vmi.Namespace = dummyNamespaceName
+				vmi.Status.Disks = []vmopv1.VirtualMachineImageDiskInfo{
+					{
+						Name:  disk0,
+						Limit: resource.NewQuantity(10*1024*1024*1024, resource.BinarySI),
+					},
+				}
+				withObjects = append(withObjects, builder.DummyStorageClass(), vmi)
+
+				vm.Spec.VolumeAttributesClassName = builder.DummyVolumeAttributesClassName
+				configFn = func(config *pkgcfg.Config) {
+					config.Features.StoragePolicyMutability = true
+				}
+			})
+
+			When("the volume attributes class exists", func() {
+				BeforeEach(func() {
+					withObjects = append(withObjects, builder.DummyVolumeAttributesClassWithID("id-from-vac"))
+				})
+
+				It("should write StatusOK and a RequestedCapacity for the volume attributes class to the response", func() {
+					Expect(resp.Allowed).To(BeTrue())
+					Expect(int(resp.Result.Code)).To(Equal(http.StatusOK))
+
+					Expect(resp.RequestedCapacities).To(HaveLen(1))
+					Expect(resp.RequestedCapacities[0].Capacity.String()).To(Equal(resource.NewQuantity(10*1024*1024*1024, resource.BinarySI).String()))
+					Expect(resp.RequestedCapacities[0].StorageClassName).To(Equal(builder.DummyStorageClassName))
+					Expect(resp.RequestedCapacities[0].VolumeAttributesClassName).To(Equal(builder.DummyVolumeAttributesClassName))
+					Expect(resp.RequestedCapacities[0].StoragePolicyID).To(Equal("id-from-vac"))
+				})
+			})
+
+			When("the volume attributes class does not exist", func() {
+				It("should write StatusNotFound code to the response object", func() {
+					Expect(resp.Allowed).To(BeFalse())
+					Expect(int(resp.Result.Code)).To(Equal(http.StatusNotFound))
+
+					Expect(resp.RequestedCapacities).To(BeNil())
+				})
+			})
+
+			When("the StoragePolicyMutability feature is disabled", func() {
+				BeforeEach(func() {
+					configFn = nil
+					withObjects = append(withObjects, builder.DummyVolumeAttributesClassWithID("id-from-vac"))
+				})
+
+				It("should write StatusOK and a RequestedCapacity for the volume attributes class with an empty StoragePolicyID to the response", func() {
+					Expect(resp.Allowed).To(BeTrue())
+					Expect(int(resp.Result.Code)).To(Equal(http.StatusOK))
+
+					Expect(resp.RequestedCapacities).To(HaveLen(1))
+					Expect(resp.RequestedCapacities[0].Capacity.String()).To(Equal(resource.NewQuantity(10*1024*1024*1024, resource.BinarySI).String()))
+					Expect(resp.RequestedCapacities[0].StorageClassName).To(Equal(builder.DummyStorageClassName))
+					Expect(resp.RequestedCapacities[0].VolumeAttributesClassName).To(Equal(builder.DummyVolumeAttributesClassName))
+					Expect(resp.RequestedCapacities[0].StoragePolicyID).To(BeEmpty())
+				})
+			})
+		})
+
 		Context("storage class is present", func() {
 			var (
 				vmClass         *vmopv1.VirtualMachineClass
@@ -713,16 +1025,14 @@ func testVMRequestedCapacityHandlerHandleCreate() {
 						Namespace: dummyNamespaceName,
 					},
 					Spec: vmopv1.VirtualMachineClassSpec{
-						Hardware: vmopv1.VirtualMachineClassHardware{
-							Cpus:   int64(2),
-							Memory: resource.MustParse("4Gi"),
-						},
+						CPU:    &vmopv1.ResourceQuantityRange{Default: resource.NewQuantity(2, resource.DecimalSI)},
+						Memory: &vmopv1.ResourceQuantityRange{Default: resource.NewQuantity(4*1024*1024*1024, resource.BinarySI)},
 					},
 				}
 				classConfigSpec = vimtypes.VirtualMachineConfigSpec{
 					Name:     builder.DummyClassName,
-					NumCPUs:  int32(vmClass.Spec.Hardware.Cpus),
-					MemoryMB: virtualmachine.MemoryQuantityToMb(vmClass.Spec.Hardware.Memory),
+					NumCPUs:  int32(vmClass.Spec.CPU.Default.Value()),
+					MemoryMB: virtualmachine.MemoryQuantityToMb(*vmClass.Spec.Memory.Default),
 				}
 				rawConfigSpec, err = json.Marshal(classConfigSpec)
 				Expect(err).NotTo(HaveOccurred())
@@ -733,6 +1043,16 @@ func testVMRequestedCapacityHandlerHandleCreate() {
 
 			When("there is an error getting storage class", func() {
 				BeforeEach(func() {
+					vmi := builder.DummyVirtualMachineImage(builder.DummyVMIName)
+					vmi.Namespace = dummyNamespaceName
+					vmi.Status.Disks = []vmopv1.VirtualMachineImageDiskInfo{
+						{
+							Name:  disk0,
+							Limit: resource.NewQuantity(10*1024*1024*1024, resource.BinarySI),
+						},
+					}
+					withObjects = append(withObjects, vmi)
+
 					interceptors = interceptor.Funcs{
 						Get: func(
 							ctx context.Context,
@@ -750,11 +1070,15 @@ func testVMRequestedCapacityHandlerHandleCreate() {
 					}
 				})
 
-				It("should write StatusInternalServerError and an empty RequestedCapacity to the response", func() {
-					Expect(resp.Allowed).To(BeFalse())
-					Expect(int(resp.Result.Code)).To(Equal(http.StatusInternalServerError))
+				It("should write StatusOK and a RequestedCapacity with an empty StoragePolicyID to the response", func() {
+					Expect(resp.Allowed).To(BeTrue())
+					Expect(int(resp.Result.Code)).To(Equal(http.StatusOK))
 
-					Expect(resp.RequestedCapacities).To(BeNil())
+					Expect(resp.RequestedCapacities).To(HaveLen(1))
+					Expect(resp.RequestedCapacities[0].Capacity.String()).To(Equal(resource.NewQuantity(10*1024*1024*1024, resource.BinarySI).String()))
+					Expect(resp.RequestedCapacities[0].StorageClassName).To(Equal(builder.DummyStorageClassName))
+					Expect(resp.RequestedCapacities[0].VolumeAttributesClassName).To(BeEmpty())
+					Expect(resp.RequestedCapacities[0].StoragePolicyID).To(BeEmpty())
 				})
 			})
 
@@ -1374,6 +1698,8 @@ func testVMRequestedCapacityHandlerHandleUpdate() {
 		vm, oldVM   *vmopv1.VirtualMachine
 
 		resp, expected validation.CapacityResponse
+
+		configFn func(*pkgcfg.Config)
 	)
 
 	When("HandleUpdate is called", func() {
@@ -1383,6 +1709,7 @@ func testVMRequestedCapacityHandlerHandleUpdate() {
 
 			interceptors = interceptor.Funcs{}
 			withObjects = []ctrlclient.Object{builder.DummyStorageClass()}
+			configFn = nil
 
 			dummyConverter = &DummyConverter{
 				converter: runtime.DefaultUnstructuredConverter,
@@ -1402,6 +1729,9 @@ func testVMRequestedCapacityHandlerHandleUpdate() {
 			fakeClient := builder.NewFakeClientWithInterceptors(interceptors, withObjects...)
 			fakeManagerContext := fake.NewControllerManagerContext()
 			fakeWebhookContext := fake.NewWebhookContext(fakeManagerContext)
+			if configFn != nil {
+				pkgcfg.UpdateContext(fakeWebhookContext.Context, configFn)
+			}
 
 			obj, _ = builder.ToUnstructured(vm)
 			oldObj, _ = builder.ToUnstructured(oldVM)
@@ -1508,7 +1838,7 @@ func testVMRequestedCapacityHandlerHandleUpdate() {
 					Expect(resp.Allowed).To(BeTrue())
 					Expect(int(resp.Result.Code)).To(Equal(http.StatusOK))
 
-					Expect(resp.RequestedCapacities).To(HaveLen(0))
+					Expect(resp.RequestedCapacities).To(BeEmpty())
 				})
 			})
 		})
@@ -1559,7 +1889,7 @@ func testVMRequestedCapacityHandlerHandleUpdate() {
 				Expect(resp.Allowed).To(BeTrue())
 				Expect(int(resp.Result.Code)).To(Equal(http.StatusOK))
 
-				Expect(resp.RequestedCapacities).To(HaveLen(0))
+				Expect(resp.RequestedCapacities).To(BeEmpty())
 			})
 		})
 
@@ -1577,7 +1907,199 @@ func testVMRequestedCapacityHandlerHandleUpdate() {
 				Expect(resp.Allowed).To(BeTrue())
 				Expect(int(resp.Result.Code)).To(Equal(http.StatusOK))
 
-				Expect(resp.RequestedCapacities).To(HaveLen(0))
+				Expect(resp.RequestedCapacities).To(BeEmpty())
+			})
+		})
+
+		When("storage class has no storage policy ID", func() {
+			BeforeEach(func() {
+				oldVM.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+					BootDiskCapacity: resource.NewQuantity(10*1024*1024*1024, resource.BinarySI),
+				}
+				vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+					BootDiskCapacity: resource.NewQuantity(15*1024*1024*1024, resource.BinarySI),
+				}
+				withObjects = []ctrlclient.Object{builder.DummyStorageClassWithoutPolicyID()}
+			})
+
+			It("should write StatusOK and the increase as a RequestedCapacity with an empty StoragePolicyID to the response", func() {
+				Expect(resp.Allowed).To(BeTrue())
+				Expect(int(resp.Result.Code)).To(Equal(http.StatusOK))
+
+				Expect(resp.RequestedCapacities).To(HaveLen(1))
+				Expect(resp.RequestedCapacities[0].Capacity.String()).To(Equal(resource.NewQuantity(5*1024*1024*1024, resource.BinarySI).String()))
+				Expect(resp.RequestedCapacities[0].StorageClassName).To(Equal(builder.DummyStorageClassName))
+				Expect(resp.RequestedCapacities[0].VolumeAttributesClassName).To(BeEmpty())
+				Expect(resp.RequestedCapacities[0].StoragePolicyID).To(BeEmpty())
+			})
+		})
+
+		Context("vm has an unchanged volume attributes class", func() {
+			BeforeEach(func() {
+				oldVM.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+					BootDiskCapacity: resource.NewQuantity(10*1024*1024*1024, resource.BinarySI),
+				}
+				vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+					BootDiskCapacity: resource.NewQuantity(15*1024*1024*1024, resource.BinarySI),
+				}
+				oldVM.Spec.VolumeAttributesClassName = builder.DummyVolumeAttributesClassName
+				vm.Spec.VolumeAttributesClassName = builder.DummyVolumeAttributesClassName
+				configFn = func(config *pkgcfg.Config) {
+					config.Features.StoragePolicyMutability = true
+				}
+			})
+
+			When("the volume attributes class exists", func() {
+				BeforeEach(func() {
+					withObjects = append(withObjects, builder.DummyVolumeAttributesClassWithID("id-from-vac"))
+				})
+
+				It("should write StatusOK and the increase as a RequestedCapacity for the volume attributes class to the response", func() {
+					Expect(resp.Allowed).To(BeTrue())
+					Expect(int(resp.Result.Code)).To(Equal(http.StatusOK))
+
+					Expect(resp.RequestedCapacities).To(HaveLen(1))
+					Expect(resp.RequestedCapacities[0].Capacity.String()).To(Equal(resource.NewQuantity(5*1024*1024*1024, resource.BinarySI).String()))
+					Expect(resp.RequestedCapacities[0].StorageClassName).To(Equal(builder.DummyStorageClassName))
+					Expect(resp.RequestedCapacities[0].VolumeAttributesClassName).To(Equal(builder.DummyVolumeAttributesClassName))
+					Expect(resp.RequestedCapacities[0].StoragePolicyID).To(Equal("id-from-vac"))
+				})
+			})
+
+			When("the volume attributes class does not exist", func() {
+				It("should write StatusNotFound to the response", func() {
+					Expect(resp.Allowed).To(BeFalse())
+					Expect(int(resp.Result.Code)).To(Equal(http.StatusNotFound))
+
+					Expect(resp.RequestedCapacities).To(BeEmpty())
+				})
+			})
+		})
+
+		Context("vm volume attributes class changes", func() {
+			BeforeEach(func() {
+				oldVM.Status.Storage = &vmopv1.VirtualMachineStorageStatus{
+					Total: resource.NewQuantity(20*1024*1024*1024, resource.BinarySI),
+				}
+				vm.Spec.VolumeAttributesClassName = builder.DummyVolumeAttributesClassName
+				configFn = func(config *pkgcfg.Config) {
+					config.Features.StoragePolicyMutability = true
+				}
+				withObjects = append(withObjects, builder.DummyVolumeAttributesClassWithID("id-from-vac"))
+			})
+
+			It("should write StatusOK and the whole storage footprint as a RequestedCapacity for the new volume attributes class to the response", func() {
+				Expect(resp.Allowed).To(BeTrue())
+				Expect(int(resp.Result.Code)).To(Equal(http.StatusOK))
+
+				Expect(resp.RequestedCapacities).To(HaveLen(1))
+				Expect(resp.RequestedCapacities[0].Capacity.String()).To(Equal(resource.NewQuantity(20*1024*1024*1024, resource.BinarySI).String()))
+				Expect(resp.RequestedCapacities[0].StorageClassName).To(Equal(builder.DummyStorageClassName))
+				Expect(resp.RequestedCapacities[0].VolumeAttributesClassName).To(Equal(builder.DummyVolumeAttributesClassName))
+				Expect(resp.RequestedCapacities[0].StoragePolicyID).To(Equal("id-from-vac"))
+			})
+
+			When("the boot disk also grows", func() {
+				BeforeEach(func() {
+					oldVM.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+						BootDiskCapacity: resource.NewQuantity(10*1024*1024*1024, resource.BinarySI),
+					}
+					vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+						BootDiskCapacity: resource.NewQuantity(15*1024*1024*1024, resource.BinarySI),
+					}
+				})
+
+				It("should write the storage footprint plus the growth as a single RequestedCapacity to the response", func() {
+					Expect(resp.Allowed).To(BeTrue())
+
+					Expect(resp.RequestedCapacities).To(HaveLen(1))
+					Expect(resp.RequestedCapacities[0].Capacity.String()).To(Equal(resource.NewQuantity(25*1024*1024*1024, resource.BinarySI).String()))
+					Expect(resp.RequestedCapacities[0].VolumeAttributesClassName).To(Equal(builder.DummyVolumeAttributesClassName))
+				})
+			})
+
+			When("the vm has no storage footprint yet", func() {
+				BeforeEach(func() {
+					oldVM.Status.Storage = nil
+				})
+
+				It("should write StatusOK and an empty RequestedCapacity to the response", func() {
+					Expect(resp.Allowed).To(BeTrue())
+					Expect(int(resp.Result.Code)).To(Equal(http.StatusOK))
+
+					Expect(resp.RequestedCapacities).To(BeNil())
+				})
+			})
+
+			When("the new volume attributes class does not exist", func() {
+				BeforeEach(func() {
+					vm.Spec.VolumeAttributesClassName = "does-not-exist"
+				})
+
+				It("should write StatusNotFound to the response", func() {
+					Expect(resp.Allowed).To(BeFalse())
+					Expect(int(resp.Result.Code)).To(Equal(http.StatusNotFound))
+
+					Expect(resp.RequestedCapacities).To(BeEmpty())
+				})
+			})
+
+			When("the volume attributes class is removed", func() {
+				BeforeEach(func() {
+					oldVM.Spec.VolumeAttributesClassName = builder.DummyVolumeAttributesClassName
+					vm.Spec.VolumeAttributesClassName = ""
+				})
+
+				It("should write the whole storage footprint as a RequestedCapacity for the storage class to the response", func() {
+					Expect(resp.Allowed).To(BeTrue())
+					Expect(int(resp.Result.Code)).To(Equal(http.StatusOK))
+
+					Expect(resp.RequestedCapacities).To(HaveLen(1))
+					Expect(resp.RequestedCapacities[0].Capacity.String()).To(Equal(resource.NewQuantity(20*1024*1024*1024, resource.BinarySI).String()))
+					Expect(resp.RequestedCapacities[0].StorageClassName).To(Equal(builder.DummyStorageClassName))
+					Expect(resp.RequestedCapacities[0].VolumeAttributesClassName).To(BeEmpty())
+					Expect(resp.RequestedCapacities[0].StoragePolicyID).To(Equal("id42"))
+				})
+			})
+
+			When("the volume attributes class changes to another one", func() {
+				BeforeEach(func() {
+					oldVM.Spec.VolumeAttributesClassName = builder.DummyVolumeAttributesClassName
+					vm.Spec.VolumeAttributesClassName = "other-vac"
+
+					withObjects = append(withObjects, &v1.VolumeAttributesClass{
+						ObjectMeta: metav1.ObjectMeta{Name: "other-vac"},
+						Parameters: map[string]string{"storagePolicyID": "id-from-other-vac"},
+					})
+				})
+
+				It("should write the whole storage footprint as a RequestedCapacity for the new volume attributes class to the response", func() {
+					Expect(resp.Allowed).To(BeTrue())
+					Expect(int(resp.Result.Code)).To(Equal(http.StatusOK))
+
+					Expect(resp.RequestedCapacities).To(HaveLen(1))
+					Expect(resp.RequestedCapacities[0].Capacity.String()).To(Equal(resource.NewQuantity(20*1024*1024*1024, resource.BinarySI).String()))
+					Expect(resp.RequestedCapacities[0].StorageClassName).To(Equal(builder.DummyStorageClassName))
+					Expect(resp.RequestedCapacities[0].VolumeAttributesClassName).To(Equal("other-vac"))
+					Expect(resp.RequestedCapacities[0].StoragePolicyID).To(Equal("id-from-other-vac"))
+				})
+			})
+
+			When("the StoragePolicyMutability feature is disabled", func() {
+				BeforeEach(func() {
+					configFn = nil
+				})
+
+				It("should write StatusOK and the whole storage footprint as a RequestedCapacity with an empty StoragePolicyID to the response", func() {
+					Expect(resp.Allowed).To(BeTrue())
+					Expect(int(resp.Result.Code)).To(Equal(http.StatusOK))
+
+					Expect(resp.RequestedCapacities).To(HaveLen(1))
+					Expect(resp.RequestedCapacities[0].Capacity.String()).To(Equal(resource.NewQuantity(20*1024*1024*1024, resource.BinarySI).String()))
+					Expect(resp.RequestedCapacities[0].StorageClassName).To(Equal(builder.DummyStorageClassName))
+					Expect(resp.RequestedCapacities[0].VolumeAttributesClassName).To(Equal(builder.DummyVolumeAttributesClassName))
+					Expect(resp.RequestedCapacities[0].StoragePolicyID).To(BeEmpty())
+				})
 			})
 		})
 
@@ -1596,7 +2118,7 @@ func testVMRequestedCapacityHandlerHandleUpdate() {
 				Expect(resp.Allowed).To(BeFalse())
 				Expect(int(resp.Result.Code)).To(Equal(http.StatusNotFound))
 
-				Expect(resp.RequestedCapacities).To(HaveLen(0))
+				Expect(resp.RequestedCapacities).To(BeEmpty())
 			})
 		})
 
@@ -1624,11 +2146,15 @@ func testVMRequestedCapacityHandlerHandleUpdate() {
 				}
 			})
 
-			It("should write StatusInternalServerError to the response", func() {
-				Expect(resp.Allowed).To(BeFalse())
-				Expect(int(resp.Result.Code)).To(Equal(http.StatusInternalServerError))
+			It("should write StatusOK and the increase as a RequestedCapacity with an empty StoragePolicyID to the response", func() {
+				Expect(resp.Allowed).To(BeTrue())
+				Expect(int(resp.Result.Code)).To(Equal(http.StatusOK))
 
-				Expect(resp.RequestedCapacities).To(BeNil())
+				Expect(resp.RequestedCapacities).To(HaveLen(1))
+				Expect(resp.RequestedCapacities[0].Capacity.String()).To(Equal(resource.NewQuantity(5*1024*1024*1024, resource.BinarySI).String()))
+				Expect(resp.RequestedCapacities[0].StorageClassName).To(Equal(builder.DummyStorageClassName))
+				Expect(resp.RequestedCapacities[0].VolumeAttributesClassName).To(BeEmpty())
+				Expect(resp.RequestedCapacities[0].StoragePolicyID).To(BeEmpty())
 			})
 		})
 	})
@@ -1882,7 +2408,7 @@ func testVMSnapshotRequestedCapacityHandlerServeHTTP() {
 		JustBeforeEach(func() {
 			body, _ := json.Marshal(ar)
 
-			req := httptest.NewRequest(http.MethodPost, "/getrequestedcapacityforvirtualmachinesnapshot", bytes.NewReader(body))
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/getrequestedcapacityforvirtualmachinesnapshot", bytes.NewReader(body))
 			req.Header.Add("Content-Type", "application/json")
 
 			resp := httptest.NewRecorder()
@@ -2072,7 +2598,7 @@ func testVMSnapshotRequestedCapacityHandlerHandleCreate() {
 				Expect(resp.Allowed).To(BeFalse())
 				Expect(int(resp.Result.Code)).To(Equal(http.StatusBadRequest))
 
-				Expect(resp.RequestedCapacities).To(HaveLen(0))
+				Expect(resp.RequestedCapacities).To(BeEmpty())
 				Expect(resp.Result.Message).To(ContainSubstring("fake error"))
 			})
 		})
@@ -2086,7 +2612,7 @@ func testVMSnapshotRequestedCapacityHandlerHandleCreate() {
 			It("should write StatusInternalServerError code to the response object", func() {
 				Expect(resp.Allowed).To(BeFalse())
 				Expect(int(resp.Result.Code)).To(Equal(http.StatusInternalServerError))
-				Expect(resp.RequestedCapacities).To(HaveLen(0))
+				Expect(resp.RequestedCapacities).To(BeEmpty())
 				Expect(resp.Result.Message).To(ContainSubstring("vmName is not set"))
 			})
 		})
@@ -2099,7 +2625,7 @@ func testVMSnapshotRequestedCapacityHandlerHandleCreate() {
 			It("should write StatusInternalServerError code to the response object", func() {
 				Expect(resp.Allowed).To(BeFalse())
 				Expect(int(resp.Result.Code)).To(Equal(http.StatusInternalServerError))
-				Expect(resp.RequestedCapacities).To(HaveLen(0))
+				Expect(resp.RequestedCapacities).To(BeEmpty())
 				Expect(resp.Result.Message).To(ContainSubstring("failed to get VM"))
 			})
 		})
@@ -2117,7 +2643,7 @@ func testVMSnapshotRequestedCapacityHandlerHandleCreate() {
 				It("should write StatusInternalServerError code to the response object", func() {
 					Expect(resp.Allowed).To(BeFalse())
 					Expect(int(resp.Result.Code)).To(Equal(http.StatusInternalServerError))
-					Expect(resp.RequestedCapacities).To(HaveLen(0))
+					Expect(resp.RequestedCapacities).To(BeEmpty())
 					Expect(resp.Result.Message).To(ContainSubstring("failed to calculate reserved storage capacity for snapshot since VM does not have memory usage set"))
 				})
 			})
@@ -2131,7 +2657,7 @@ func testVMSnapshotRequestedCapacityHandlerHandleCreate() {
 				It("should write StatusInternalServerError code to the response object", func() {
 					Expect(resp.Allowed).To(BeFalse())
 					Expect(int(resp.Result.Code)).To(Equal(http.StatusInternalServerError))
-					Expect(resp.RequestedCapacities).To(HaveLen(0))
+					Expect(resp.RequestedCapacities).To(BeEmpty())
 					Expect(resp.Result.Message).To(ContainSubstring("failed to calculate reserved storage capacity for snapshot since VM does not have memory usage set"))
 				})
 			})
@@ -2146,7 +2672,7 @@ func testVMSnapshotRequestedCapacityHandlerHandleCreate() {
 				Expect(resp.Allowed).To(BeFalse())
 				Expect(int(resp.Result.Code)).To(Equal(http.StatusNotFound))
 
-				Expect(resp.RequestedCapacities).To(HaveLen(0))
+				Expect(resp.RequestedCapacities).To(BeEmpty())
 				Expect(resp.Result.Message).To(ContainSubstring("storageclasses.storage.k8s.io \"dummy-storage-class\" not found"))
 			})
 		})
@@ -2177,7 +2703,7 @@ func testVMSnapshotRequestedCapacityHandlerHandleCreate() {
 				It("should write StatusInternalServerError code to the response object", func() {
 					Expect(resp.Allowed).To(BeFalse())
 					Expect(int(resp.Result.Code)).To(Equal(http.StatusInternalServerError))
-					Expect(resp.RequestedCapacities).To(HaveLen(0))
+					Expect(resp.RequestedCapacities).To(BeEmpty())
 					Expect(resp.Result.Message).To(ContainSubstring("failed to get pvc"))
 				})
 			})

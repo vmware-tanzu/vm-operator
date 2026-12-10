@@ -13,14 +13,13 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware/govmomi/object"
 	"github.com/vmware/govmomi/vim25"
 	"github.com/vmware/govmomi/vim25/mo"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
-	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -30,6 +29,8 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	mopv1a2 "github.com/vmware-tanzu/vm-operator/external/mobility-operator/api/v1alpha2"
+	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/testbed"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
@@ -89,6 +90,175 @@ func createPvcsFromSpec(
 type testSpec struct {
 	pvcs     []manifestbuilders.PVC
 	hardware vmopv1.VirtualMachineHardwareSpec
+
+	// precreatePVCs, when true, creates the PVCs before the VirtualMachine
+	// instead of creating the VM first. Otherwise admission would see the
+	// referenced PVC as not-yet-existing and skip PVC-dependent validation
+	// (e.g. ReadWriteMany sharing checks).
+	precreatePVCs bool
+}
+
+// createHardwareVMWithPVCs preserves the fixture's admission ordering: some
+// hardware tests require PVCs to exist before the VM, while others create the
+// VM first. Deferred cleanup deletes the VM before its PVCs in either case.
+func createHardwareVMWithPVCs(
+	ctx context.Context,
+	config *e2eConfig.E2EConfig,
+	clusterProxy framework.ClusterProxyInterface,
+	params manifestbuilders.VirtualMachineYaml,
+	precreatePVCs bool) {
+
+	GinkgoHelper()
+
+	client := clusterProxy.GetClient()
+	vm := manifestbuilders.VirtualMachineA5(params)
+	claims, err := manifestbuilders.PersistentVolumeClaims(params.PVCs)
+	Expect(err).NotTo(HaveOccurred(), "failed to build PVCs")
+
+	// Register this before the VM cleanup so the VM is deleted first.
+	deferCleanupPVCs(clusterProxy, claims...)
+	// Register diagnostics before either create so partial fixture failures
+	// still dump the VM, its batch attachment, and its claims. The claims are
+	// dumped here rather than in deferCleanupPVCs so each is dumped once.
+	vmoperator.DeferCleanupVirtualMachine(config, client, clusterProxy.GetKubeconfigPath(),
+		params.Namespace, params.Name, false,
+		append(hardwareVMDumps(clusterProxy, params.Namespace, params.Name, pvcNames(claims)...),
+			pvcDumps(clusterProxy, claims...)...)...)
+
+	if precreatePVCs {
+		By("Pre-creating the PVCs so admission can resolve them when the VM is created")
+		for _, claim := range claims {
+			Expect(client.Create(ctx, claim)).To(Succeed(), "failed to create PVC %s", claim.Name)
+		}
+	}
+
+	Expect(client.Create(ctx, vm)).To(Succeed(), "failed to create VirtualMachine %s/%s", vm.Namespace, vm.Name)
+
+	if !precreatePVCs {
+		for _, claim := range claims {
+			Expect(client.Create(ctx, claim)).To(Succeed(), "failed to create PVC %s", claim.Name)
+		}
+	}
+}
+
+// deferCleanupPVCs registers a DeferCleanup node that deletes the claims.
+// Diagnostics for the claims are not registered here; the node that creates
+// them dumps them via pvcDumps. The VM cleanup is registered later, so it runs
+// first.
+func deferCleanupPVCs(
+	clusterProxy framework.ClusterProxyInterface,
+	claims ...*corev1.PersistentVolumeClaim) {
+
+	client := clusterProxy.GetClient()
+	DeferCleanup(func(ctx context.Context) {
+		for _, claim := range claims {
+			_ = client.Delete(ctx, claim)
+		}
+	})
+}
+
+// hardwareVMDumps returns the diagnostics for a VM with hardware attachments
+// that DeferCleanupVirtualMachine does not already cover. The VM describe is
+// registered by DeferCleanupVirtualMachine, so the batch attachment and the
+// claims VM Operator creates for the VM are added here. Pass the result as
+// extraDumps so each dump runs once, on failure, before the VM is deleted.
+//
+// dumpedClaims are claims whose describe is registered by the caller, such as
+// pvcDumps, so they are skipped here.
+func hardwareVMDumps(
+	clusterProxy framework.ClusterProxyInterface,
+	ns, vmName string,
+	dumpedClaims ...string) []vmoperator.DumpFunc {
+
+	return append([]vmoperator.DumpFunc{
+		vmoperator.DescribeResource(clusterProxy.GetKubeconfigPath(), "batchattach", ns, vmName),
+	}, vmClaimDumps(clusterProxy, ns, vmName, dumpedClaims...)...)
+}
+
+// vmClaimDumps returns a dump that describes the PVC-backed volumes of the VM
+// as they are when the dump runs, except the skipped claims. VM Operator creates
+// some claims after the VM exists, such as the backfilled claims for unmanaged
+// disks and the claims for brownfield imports, so their names are not known
+// when the VM is created.
+func vmClaimDumps(
+	clusterProxy framework.ClusterProxyInterface,
+	ns, vmName string,
+	skip ...string) []vmoperator.DumpFunc {
+
+	return []vmoperator.DumpFunc{
+		func(ctx context.Context) {
+			vm := &vmopv1.VirtualMachine{}
+			key := ctrlclient.ObjectKey{Namespace: ns, Name: vmName}
+			if err := clusterProxy.GetClient().Get(ctx, key, vm); err != nil {
+				e2eframework.Logf("failed to get VirtualMachine %s/%s for claim dumps: %v", ns, vmName, err)
+				return
+			}
+
+			var claims []string
+			for _, vol := range vm.Spec.Volumes {
+				if vol.PersistentVolumeClaim == nil {
+					continue
+				}
+				if name := vol.PersistentVolumeClaim.ClaimName; !slices.Contains(skip, name) {
+					claims = append(claims, name)
+				}
+			}
+			vmoperator.DescribeResources(clusterProxy.GetKubeconfigPath(), "pvc", ns, claims...)(ctx)
+		},
+	}
+}
+
+// pvcNames returns the names of the claims.
+func pvcNames(claims []*corev1.PersistentVolumeClaim) []string {
+	names := make([]string, 0, len(claims))
+	for _, claim := range claims {
+		names = append(names, claim.Name)
+	}
+	return names
+}
+
+// pvcDumps returns a single dump that describes all the claims in one kubectl
+// call. Register these once, with the node that creates the claims, not with
+// every VM that mounts them, so each claim is dumped once. The claims must
+// share a namespace.
+func pvcDumps(
+	clusterProxy framework.ClusterProxyInterface,
+	claims ...*corev1.PersistentVolumeClaim) []vmoperator.DumpFunc {
+
+	if len(claims) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(claims))
+	for _, claim := range claims {
+		names = append(names, claim.Name)
+	}
+	return []vmoperator.DumpFunc{
+		vmoperator.DescribeResources(clusterProxy.GetKubeconfigPath(), "pvc", claims[0].Namespace, names...),
+	}
+}
+
+// claimDumpIfUnreferenced returns a DumpFunc that describes the claim only
+// when the VM does not reference it. vmClaimDumps already describes every
+// claim the VM references when the dump runs, so this avoids describing a claim
+// twice, while still covering a claim the VM no longer references, such as the
+// original boot disk claim after it is replaced. If the VM cannot be read, the
+// claim is described so it is not missed.
+func claimDumpIfUnreferenced(
+	clusterProxy framework.ClusterProxyInterface,
+	ns, vmName, claimName string) vmoperator.DumpFunc {
+
+	return func(ctx context.Context) {
+		vm := &vmopv1.VirtualMachine{}
+		key := ctrlclient.ObjectKey{Namespace: ns, Name: vmName}
+		if err := clusterProxy.GetClient().Get(ctx, key, vm); err == nil {
+			for _, vol := range vm.Spec.Volumes {
+				if vol.PersistentVolumeClaim != nil && vol.PersistentVolumeClaim.ClaimName == claimName {
+					return
+				}
+			}
+		}
+		vmoperator.DescribeResources(clusterProxy.GetKubeconfigPath(), "pvc", ns, claimName)(ctx)
+	}
 }
 
 func waitForVMAndBatchAttach(
@@ -106,7 +276,7 @@ func waitForVMAndBatchAttach(
 	csi.WaitForBatchAttachVolumesToBeAttached(ctx, config, svClusterClient, vmSvcNamespace, vmPrefix, expectedVolumes)
 
 	By("Waiting for Virtual Machine to Power On")
-	vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, vmPrefix, "PoweredOn")
+	vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, vmPrefix, vmopv1.VirtualMachinePowerStateOn)
 
 	vm, err := utils.GetVirtualMachine(ctx, svClusterClient, vmSvcNamespace, vmPrefix)
 	Expect(err).ToNot(HaveOccurred(), "failed to get VirtualMachine")
@@ -129,14 +299,18 @@ func getBackfilledVolumes(
 		return []string{}
 	}
 
-	// Wait for both conditions
+	// Wait for volume backfill, disk promotion, and registration to complete.
 	conditions := []metav1.Condition{
 		{
-			Type:   "VirtualMachineUnmanagedVolumesBackfilled",
+			Type:   consts.VMUnmanagedVolumesBackfilledCondition,
 			Status: metav1.ConditionTrue,
 		},
 		{
-			Type:   "VirtualMachineUnmanagedVolumesRegistered",
+			Type:   string(vmopv1.VirtualMachineDiskPromotionSynced),
+			Status: metav1.ConditionTrue,
+		},
+		{
+			Type:   consts.VMUnmanagedVolumesRegisteredCondition,
 			Status: metav1.ConditionTrue,
 		},
 	}
@@ -303,6 +477,321 @@ func addSharedMultiWriterDisk(ctx context.Context, vm *object.VirtualMachine, st
 	return task.Wait(ctx)
 }
 
+// imageBootDiskCapacity returns the capacity of the boot disk of the image.
+func imageBootDiskCapacity(
+	ctx context.Context,
+	client ctrlclient.Client,
+	ns, imageName string) resource.Quantity {
+
+	GinkgoHelper()
+
+	vmi := &vmopv1.VirtualMachineImage{}
+	Expect(client.Get(ctx, ctrlclient.ObjectKey{Namespace: ns, Name: imageName}, vmi)).To(Succeed())
+	Expect(vmi.Status.Disks).ToNot(BeEmpty(), "image %s has no disks", imageName)
+
+	limit := vmi.Status.Disks[0].Limit
+	Expect(limit).ToNot(BeNil(), "image %s boot disk has no limit", imageName)
+
+	return limit.DeepCopy()
+}
+
+// extendedBootDiskCapacity returns a capacity 1Gi larger than the boot disk of
+// the image.
+func extendedBootDiskCapacity(
+	ctx context.Context,
+	client ctrlclient.Client,
+	ns, imageName string) resource.Quantity {
+
+	GinkgoHelper()
+
+	capacity := imageBootDiskCapacity(ctx, client, ns, imageName)
+	capacity.Add(resource.MustParse("1Gi"))
+	return capacity
+}
+
+// isLinkedClone returns true if the disk has a parent.
+func isLinkedClone(disk *vimtypes.VirtualDisk) bool {
+	b, ok := disk.Backing.(*vimtypes.VirtualDiskFlatVer2BackingInfo)
+	return ok && b.Parent != nil
+}
+
+// bootDiskCapacityVM is a VM used to test spec.advanced.bootDiskCapacity.
+type bootDiskCapacityVM struct {
+	config           *e2eConfig.E2EConfig
+	client           ctrlclient.Client
+	vimClient        *vim25.Client
+	clusterResources *e2eConfig.Resources
+	kubeconfigPath   string
+	namespace        string
+	name             string
+	imageName        string
+	skipCleanup      bool
+
+	// imageCapacity is the capacity of the boot disk of the image.
+	imageCapacity resource.Quantity
+
+	// desiredCapacity is the image capacity plus 1Gi.
+	desiredCapacity resource.Quantity
+}
+
+// createPoweredOnVM creates a powered on VM from the image with
+// spec.advanced.bootDiskCapacity set to the desired capacity.
+func (b *bootDiskCapacityVM) createPoweredOnVM(ctx context.Context) {
+	GinkgoHelper()
+
+	vm := &vmopv1.VirtualMachine{
+		ObjectMeta: metav1.ObjectMeta{Name: b.name, Namespace: b.namespace},
+		Spec: vmopv1.VirtualMachineSpec{
+			ClassName:    b.clusterResources.VMClassName,
+			ImageName:    b.imageName,
+			StorageClass: b.clusterResources.StorageClassName,
+			PowerState:   vmopv1.VirtualMachinePowerStateOn,
+			Advanced: &vmopv1.VirtualMachineAdvancedSpec{
+				BootDiskCapacity: &b.desiredCapacity,
+			},
+		},
+	}
+
+	By("Creating the Virtual Machine")
+	vmoperator.DeferCleanupVirtualMachine(b.config, b.client, b.kubeconfigPath, b.namespace, b.name, b.skipCleanup)
+	Expect(b.client.Create(ctx, vm)).To(Succeed(), "failed to create VM %s", b.name)
+}
+
+// createPoweredOffVM creates a powered off VM from the image without
+// spec.advanced.bootDiskCapacity and waits for it to be created.
+func (b *bootDiskCapacityVM) createPoweredOffVM(
+	ctx context.Context,
+	mode vmopv1.VirtualMachinePromoteDisksMode) {
+
+	GinkgoHelper()
+
+	vm := &vmopv1.VirtualMachine{
+		ObjectMeta: metav1.ObjectMeta{Name: b.name, Namespace: b.namespace},
+		Spec: vmopv1.VirtualMachineSpec{
+			ClassName:    b.clusterResources.VMClassName,
+			ImageName:    b.imageName,
+			StorageClass: b.clusterResources.StorageClassName,
+			PowerState:   vmopv1.VirtualMachinePowerStateOff,
+
+			PromoteDisksMode: mode,
+		},
+	}
+
+	By("Creating the powered off Virtual Machine without spec.advanced.bootDiskCapacity")
+	vmoperator.DeferCleanupVirtualMachine(b.config, b.client, b.kubeconfigPath, b.namespace, b.name, b.skipCleanup)
+	Expect(b.client.Create(ctx, vm)).To(Succeed(), "failed to create VM %s", b.name)
+	vmoperator.WaitForVirtualMachineToExist(ctx, b.config, b.client, b.namespace, b.name)
+	vmoperator.WaitForVirtualMachineConditionCreated(ctx, b.config, b.client, b.namespace, b.name)
+	vmoperator.WaitForVirtualMachinePowerState(ctx, b.config, b.client, b.namespace, b.name, vmopv1.VirtualMachinePowerStateOff)
+}
+
+// createPoweredOffVMWithCapacity creates a powered off VM from the image with
+// spec.advanced.bootDiskCapacity set to the desired capacity and waits for it
+// to be created.
+func (b *bootDiskCapacityVM) createPoweredOffVMWithCapacity(ctx context.Context) {
+	GinkgoHelper()
+
+	vm := &vmopv1.VirtualMachine{
+		ObjectMeta: metav1.ObjectMeta{Name: b.name, Namespace: b.namespace},
+		Spec: vmopv1.VirtualMachineSpec{
+			ClassName:    b.clusterResources.VMClassName,
+			ImageName:    b.imageName,
+			StorageClass: b.clusterResources.StorageClassName,
+			PowerState:   vmopv1.VirtualMachinePowerStateOff,
+			Advanced: &vmopv1.VirtualMachineAdvancedSpec{
+				BootDiskCapacity: &b.desiredCapacity,
+			},
+		},
+	}
+
+	By("Creating the powered off Virtual Machine with spec.advanced.bootDiskCapacity")
+	vmoperator.DeferCleanupVirtualMachine(b.config, b.client, b.kubeconfigPath, b.namespace, b.name, b.skipCleanup)
+	Expect(b.client.Create(ctx, vm)).To(Succeed(), "failed to create VM %s", b.name)
+	vmoperator.WaitForVirtualMachineToExist(ctx, b.config, b.client, b.namespace, b.name)
+	vmoperator.WaitForVirtualMachineConditionCreated(ctx, b.config, b.client, b.namespace, b.name)
+	vmoperator.WaitForVirtualMachinePowerState(ctx, b.config, b.client, b.namespace, b.name, vmopv1.VirtualMachinePowerStateOff)
+}
+
+// setDesiredCapacity sets spec.advanced.bootDiskCapacity on the VM to the
+// desired capacity.
+func (b *bootDiskCapacityVM) setDesiredCapacity(ctx context.Context) {
+	GinkgoHelper()
+
+	By("Setting spec.advanced.bootDiskCapacity")
+	// Only set the scalar field in place. Replacing spec.advanced wholesale
+	// would make the merge patch delete sibling fields such as
+	// spec.advanced.extraConfig, which the schema-upgrade backfill populates.
+	// A scalar-only patch needs no optimistic lock.
+	Expect(vmoperator.PatchVirtualMachineWithRetry(ctx, b.client, b.namespace, b.name, func(vm *vmopv1.VirtualMachine) error {
+		if vm.Spec.Advanced == nil {
+			vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{}
+		}
+		vm.Spec.Advanced.BootDiskCapacity = &b.desiredCapacity
+		return nil
+	})).To(Succeed())
+}
+
+// powerOnWithPromoteDisksMode sets the disk promotion mode and powers on the
+// VM.
+func (b *bootDiskCapacityVM) powerOnWithPromoteDisksMode(
+	ctx context.Context,
+	mode vmopv1.VirtualMachinePromoteDisksMode) {
+
+	GinkgoHelper()
+
+	By("Powering on the Virtual Machine with promoteDisksMode " + string(mode))
+	Expect(vmoperator.PatchVirtualMachineWithRetry(ctx, b.client, b.namespace, b.name, func(vm *vmopv1.VirtualMachine) error {
+		vm.Spec.PromoteDisksMode = mode
+		vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
+		return nil
+	})).To(Succeed())
+}
+
+// vCenterBootDisk returns the first disk of the VM in vCenter.
+func (b *bootDiskCapacityVM) vCenterBootDisk(
+	g Gomega,
+	ctx context.Context,
+	vm *vmopv1.VirtualMachine) *vimtypes.VirtualDisk {
+
+	GinkgoHelper()
+
+	g.Expect(vm.Status.UniqueID).ToNot(BeEmpty())
+
+	var moVM mo.VirtualMachine
+	vcVM := object.NewVirtualMachine(b.vimClient, vimtypes.ManagedObjectReference{
+		Type:  "VirtualMachine",
+		Value: vm.Status.UniqueID,
+	})
+	g.Expect(vcVM.Properties(ctx, vcVM.Reference(), []string{"config.hardware.device"}, &moVM)).To(Succeed())
+	g.Expect(moVM.Config).ToNot(BeNil())
+
+	for _, d := range moVM.Config.Hardware.Device {
+		if disk, ok := d.(*vimtypes.VirtualDisk); ok {
+			return disk
+		}
+	}
+
+	g.Expect(false).To(BeTrue(), "VM has no disks in vCenter")
+	return nil
+}
+
+// createVMWithCapacitySetDuringSnapshot creates a powered off linked-clone VM
+// with a snapshot, and sets spec.advanced.bootDiskCapacity while the VM has the
+// snapshot. To do this it creates the VM with disk promotion disabled and no
+// capacity, takes a snapshot, and sets the capacity. The snapshot is kept. The
+// spec is skipped if the boot disk is not a linked clone, ie. Fast Deploy is
+// not used.
+//
+// NOTE: The snapshot is not deleted because vmop-4398 must be fixed first. A
+// snapshot of a linked clone makes the snapshot delta disk register as a PVC
+// that stays Pending, and the deleted snapshot then stays on the CSI finalizer
+// cns.vmware.com/syncvolume. Once vmop-4398 is fixed, use deleteSnapshot to
+// cover the scenario where the snapshot is removed before power on.
+func (b *bootDiskCapacityVM) createVMWithCapacitySetDuringSnapshot(ctx context.Context) {
+	GinkgoHelper()
+
+	b.createPoweredOffVM(ctx, vmopv1.VirtualMachinePromoteDisksModeDisabled)
+
+	vm, err := utils.GetVirtualMachine(ctx, b.client, b.namespace, b.name)
+	Expect(err).NotTo(HaveOccurred())
+	if !isLinkedClone(b.vCenterBootDisk(Default, ctx, vm)) {
+		Skip("the boot disk is not a linked clone, Fast Deploy is not used")
+	}
+
+	By("Taking a snapshot of the Virtual Machine")
+	snapshotName := b.name + "-snap"
+	snapshot := &vmopv1.VirtualMachineSnapshot{
+		ObjectMeta: metav1.ObjectMeta{Name: snapshotName, Namespace: b.namespace},
+		Spec:       vmopv1.VirtualMachineSnapshotSpec{VMName: b.name},
+	}
+	Expect(b.client.Create(ctx, snapshot)).To(Succeed(), "failed to create snapshot %s", snapshotName)
+	DeferCleanup(func() {
+		if !b.skipCleanup {
+			Expect(ctrlclient.IgnoreNotFound(utils.DeleteVirtualMachineSnapshot(ctx, b.client, b.namespace, snapshotName))).To(Succeed())
+		}
+	})
+	vmoperator.VerifyVirtualMachineSnapshotCondition(ctx, b.config, b.client, b.namespace, snapshotName,
+		vmopv1.VirtualMachinePowerStateOff, false, []vmopv1.VirtualMachineSnapshotReference{})
+
+	b.setDesiredCapacity(ctx)
+
+	By("Verifying the boot disk does not change while the VM has a snapshot")
+	Consistently(func(g Gomega) {
+		vm, err := utils.GetVirtualMachine(ctx, b.client, b.namespace, b.name)
+		g.Expect(err).NotTo(HaveOccurred())
+
+		g.Expect(vm.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOff))
+		g.Expect(b.vCenterBootDisk(g, ctx, vm).CapacityInBytes).To(Equal(b.imageCapacity.Value()))
+	}, b.config.GetIntervals("default", "consistent-virtual-machine-condition")...).Should(Succeed())
+
+}
+
+// deleteSnapshot deletes the snapshot taken by
+// createVMWithCapacitySetDuringSnapshot and waits until it is gone.
+//
+// NOTE: This is only used by the pending specs. It cannot pass until vmop-4398
+// is fixed, since the snapshot stays on the CSI finalizer
+// cns.vmware.com/syncvolume.
+func (b *bootDiskCapacityVM) deleteSnapshot(ctx context.Context) {
+	GinkgoHelper()
+
+	snapshotName := b.name + "-snap"
+
+	By("Deleting the snapshot")
+	Expect(utils.DeleteVirtualMachineSnapshot(ctx, b.client, b.namespace, snapshotName)).To(Succeed())
+	Eventually(func(g Gomega) {
+		_, err := utils.GetVirtualMachineSnapshot(ctx, b.client, b.namespace, snapshotName)
+		g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+	}, b.config.GetIntervals("default", "wait-virtual-machine-snapshot-deletion")...).Should(Succeed())
+}
+
+// verifyLinkedCloneAtImageSize verifies the boot disk stays a linked clone at
+// the image size, and that no volume has a PVC.
+func (b *bootDiskCapacityVM) verifyLinkedCloneAtImageSize(ctx context.Context) {
+	GinkgoHelper()
+
+	By("Verifying the boot disk is still a linked clone at the image size, without a PVC")
+	Consistently(func(g Gomega) {
+		vm, err := utils.GetVirtualMachine(ctx, b.client, b.namespace, b.name)
+		g.Expect(err).NotTo(HaveOccurred())
+
+		disk := b.vCenterBootDisk(g, ctx, vm)
+		g.Expect(isLinkedClone(disk)).To(BeTrue())
+		g.Expect(disk.CapacityInBytes).To(Equal(b.imageCapacity.Value()))
+
+		for _, v := range vm.Spec.Volumes {
+			g.Expect(v.PersistentVolumeClaim).To(BeNil(), "volume %s has a PVC", v.Name)
+		}
+	}, b.config.GetIntervals("default", "consistent-virtual-machine-condition")...).Should(Succeed())
+}
+
+// findMultiDiskImage returns the name of an image in the namespace that has
+// more than one disk. The spec is skipped if there is no such image.
+func findMultiDiskImage(
+	ctx context.Context,
+	client ctrlclient.Client,
+	ns string) string {
+
+	GinkgoHelper()
+
+	images, err := utils.ListVirtualMachineImagesWithOptions(ctx, client, []ctrlclient.ListOption{ctrlclient.InNamespace(ns)})
+	Expect(err).NotTo(HaveOccurred())
+
+	for _, img := range images.Items {
+		if len(img.Status.Disks) > 1 {
+			return img.Name
+		}
+	}
+
+	Skip("no VirtualMachineImage with more than one disk in the namespace")
+	return ""
+}
+
+// isClassicVolume returns true if the volume is classic, ie. not a PVC.
+func isClassicVolume(v vmopv1.VirtualMachineVolumeStatus) bool {
+	return v.Type == vmopv1.VolumeTypeClassic
+}
+
 func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput) {
 	const (
 		specName              = "vm-hardware"
@@ -318,12 +807,10 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 		svClusterClient                ctrlclient.Client
 		clusterResources               *e2eConfig.Resources
 		vCenterClient                  *vim25.Client
-		vmYamls                        [][]byte
-		pvcsYamls                      [][]byte
+		wcpClient                      wcp.WorkloadManagementAPI
 		vmName                         string
 		isoSupportFSSEnabled           bool
 		allDisksArePVCapabilityEnabled bool
-		linuxImageDisplayName          string
 		linuxVMIName                   string
 		eztStoragePolicyID             string
 	)
@@ -357,12 +844,11 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 
 			clusterProxy = input.ClusterProxy.(*common.VMServiceClusterProxy)
 			svClusterClient = clusterProxy.GetClient()
-			svClientSet := clusterProxy.GetClientSet()
 
-			cancelPodWatches := framework.WatchPodLogsAndEventsInNamespaces(ctx, []string{config.GetVariable("VMOPNamespace")}, svClientSet, filepath.Join(input.ArtifactFolder, specName))
+			cancelPodWatches := framework.WatchPodLogsAndEventsInNamespaces(ctx, []string{config.GetVariable("VMOPNamespace")}, clusterProxy.GetRESTConfig(), filepath.Join(input.ArtifactFolder, specName))
 			DeferCleanup(cancelPodWatches)
 
-			linuxImageDisplayName = vmservice.GetDefaultImageDisplayName(clusterResources)
+			linuxImageDisplayName := vmservice.GetDefaultImageDisplayName(clusterResources)
 
 			linuxVMIName = vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, svClusterClient, vmSvcNamespace, linuxImageDisplayName)
 
@@ -374,30 +860,27 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 				config.GetVariable("EnvFSSIsoSupport"),
 			)
 
-			asyncSupervisorFSSEnabled, err := utils.CheckSupervisorCapabilitiesCRDSupport(ctx, svClusterClient)
-			Expect(err).NotTo(HaveOccurred())
+			allDisksArePVCapabilityEnabled = config.SupervisorCapabilities[consts.AllDisksArePVCapabilityName]
 
-			allDisksArePVCapabilityEnabled = utils.IsSupervisorCapabilityEnabled(
-				ctx,
-				clusterProxy.GetClientSet(),
-				clusterProxy.GetDynamicClient(),
-				consts.AllDisksArePVCapabilityName,
-				asyncSupervisorFSSEnabled)
-
-			vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, kubeconfigPath)
-			defer vcenter.LogoutVimClient(vCenterClient)
+			// vCenterClient is shared with the specs in this container, and several of
+			// them reassign it with their own client. This client is only used in this
+			// BeforeAll. Its logout is registered with the client value captured here,
+			// so it still logs out correctly after the variable is overwritten, but the
+			// session stays open until the container finishes rather than ending here.
+			vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, kubeconfigPath)
 
 			By("Creating EZT storage policy for multi-writer PVCs")
 			// Get the base WCP storage class to extract its policy ID.
-			storageClass, err := svClientSet.StorageV1().StorageClasses().
-				Get(ctx, clusterResources.StorageClassName, metav1.GetOptions{})
-			Expect(err).NotTo(HaveOccurred(), "Failed to get storage class %s", clusterResources.StorageClassName)
+			storageClass := storagev1.StorageClass{}
+			Expect(svClusterClient.Get(ctx, ctrlclient.ObjectKey{Name: clusterResources.StorageClassName}, &storageClass)).
+				To(Succeed(), "Failed to get storage class %s", clusterResources.StorageClassName)
 
 			basePolicyID := storageClass.Parameters["storagePolicyID"]
 			Expect(basePolicyID).NotTo(BeEmpty(), "Storage class %s does not have storagePolicyID parameter",
 				clusterResources.StorageClassName)
 
 			// Create or get the EZT storage policy.
+			var err error
 			eztStoragePolicyID, err = vcenter.GetOrCreateEZTStoragePolicy(ctx, vCenterClient, eztStorageProfileName,
 				basePolicyID)
 			Expect(err).ShouldNot(HaveOccurred(), "Failed to create EZT storage policy")
@@ -439,76 +922,18 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 			)
 
 			skipper.SkipUnlessInfraIs(config.InfraConfig.InfraName, consts.WCP)
-			skipper.SkipUnlessSupervisorCapabilityEnabled(ctx, clusterProxy, consts.SharedDisksCapabilityName)
+			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.SharedDisksCapabilityName)
 		})
 
 		BeforeEach(func() {
-			vmYamls = [][]byte{}
-			pvcsYamls = [][]byte{}
 			vmName = fmt.Sprintf("%s-%s", specName, capiutil.RandomString(4))
-		})
-
-		AfterEach(func() {
-			if CurrentSpecReport().Failed() {
-				By("Logging Virtual Machines and Batch Attachments after failure")
-
-				for _, vmYaml := range vmYamls {
-					var virtualMachine manifestbuilders.VirtualMachineYaml
-					if err := yaml.Unmarshal(vmYaml, &virtualMachine); err != nil {
-						e2eframework.Logf("Failed to parse VM yaml: %s", err)
-						continue
-					}
-
-					vmName := virtualMachine.Name
-
-					stdout, err := framework.KubectlGet(ctx,
-						clusterProxy.GetKubeconfigPath(),
-						"virtualmachine", vmName,
-						"-n", virtualMachine.Namespace,
-						"-oyaml")
-					if err != nil {
-						e2eframework.Logf("Failed to get VirtualMachine %s: %s", vmName, err)
-					} else {
-						e2eframework.Logf("VirtualMachine %s:\n%s", vmName, stdout)
-					}
-
-					stdout, err = framework.KubectlGet(ctx,
-						clusterProxy.GetKubeconfigPath(),
-						"batchattach", vmName,
-						"-n", virtualMachine.Namespace,
-						"-oyaml")
-					if err != nil {
-						e2eframework.Logf("Failed to get batch attachment: %s", err)
-					} else {
-						e2eframework.Logf("Batch Attachment %s:\n%s", vmName, stdout)
-					}
-				}
-
-				stdout, err := framework.KubectlGet(ctx, clusterProxy.GetKubeconfigPath(),
-					"pvc",
-					"-n", vmSvcNamespace,
-					"-oyaml")
-				if err != nil {
-					e2eframework.Logf("Failed to get PVCs: %s", err)
-				} else {
-					e2eframework.Logf("PVCs:\n%s", stdout)
-				}
-			}
-
-			for _, vmYaml := range vmYamls {
-				_ = clusterProxy.DeleteWithArgs(ctx, vmYaml)
-			}
-
-			for _, pvcYaml := range pvcsYamls {
-				_ = clusterProxy.DeleteWithArgs(ctx, pvcYaml)
-			}
 		})
 
 		DescribeTable("Virtual Machine with PVCs Power On",
 			func(specGetter func() testSpec) {
 				spec := specGetter()
 
-				vmYaml = manifestbuilders.GetVirtualMachineYamlA5(manifestbuilders.VirtualMachineYaml{
+				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineYaml{
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
@@ -516,10 +941,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					StorageClassName: clusterResources.StorageClassName,
 					PVCs:             spec.pvcs,
 					Hardware:         &spec.hardware,
-				})
-				vmYamls = append(vmYamls, vmYaml)
-
-				Expect(clusterProxy.CreateWithArgs(ctx, vmYaml)).To(Succeed(), "failed to create virtualmachine")
+				}, spec.precreatePVCs)
 
 				By("Waiting for the VirtualMachine to be created")
 
@@ -787,13 +1209,16 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 				}
 			}),
 			Entry("create a virtual machine with a combination of placements, controller types, and sharing modes with ezt", func() testSpec {
-				vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-				defer vcenter.LogoutVimClient(vCenterClient)
+				// PVCs must exist before the VM is created, otherwise the
+				// validation webhook skips PVC-dependent checks (e.g. the
+				// ReadWriteMany/MultiWriter sharing-mode combinations and the
+				// OracleRAC/MicrosoftWSFC application-type checks below).
+				vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 				isVSANEnabled, err := vcenter.IsVSANEnabledCluster(ctx, vCenterClient, clusterProxy.GetKubeconfigPath())
-				Expect(err).To(BeNil())
+				Expect(err).ToNot(HaveOccurred())
 				isVSANDEnabled, err := vcenter.IsVSANDEnabledCluster(ctx, vCenterClient, clusterProxy.GetKubeconfigPath())
-				Expect(err).To(BeNil())
+				Expect(err).ToNot(HaveOccurred())
 
 				if isVSANDEnabled || isVSANEnabled {
 					Skip("Skipping EZT storage profile tests as VSAN Datastore is present")
@@ -901,7 +1326,8 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 				}, 1)...)
 
 				return testSpec{
-					pvcs: pvcs,
+					precreatePVCs: true,
+					pvcs:          pvcs,
 					hardware: vmopv1.VirtualMachineHardwareSpec{
 						SCSIControllers: []vmopv1.SCSIControllerSpec{
 							{
@@ -940,6 +1366,33 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					pvcs: pvcs,
 				}
 			}),
+			Entry("create a virtual machine with a MicrosoftWSFC volume and no explicit controller",
+				func() testSpec {
+					// Create a volume with WSFC application mode and validate
+					// that a valid slot is assigned to the volume.
+					// Note that PVC must exist before we create the VM otherwise the
+					// validation webhook simply skips the validation.
+					vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
+
+					isVSANEnabled, err := vcenter.IsVSANEnabledCluster(ctx, vCenterClient, clusterProxy.GetKubeconfigPath())
+					Expect(err).ToNot(HaveOccurred())
+					isVSANDEnabled, err := vcenter.IsVSANDEnabledCluster(ctx, vCenterClient, clusterProxy.GetKubeconfigPath())
+					Expect(err).ToNot(HaveOccurred())
+
+					if isVSANDEnabled || isVSANEnabled {
+						Skip("Skipping EZT storage profile tests as VSAN Datastore is present")
+					}
+
+					return testSpec{
+						precreatePVCs: true,
+						pvcs: createPvcsFromSpec(input, vmName, manifestbuilders.PVC{
+							StorageClassName: eztStorageProfileName,
+							AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany},
+							VolumeMode:       ptr.To(corev1.PersistentVolumeBlock),
+							ApplicationType:  vmopv1.VolumeApplicationTypeMicrosoftWSFC,
+						}, 1),
+					}
+				}),
 		)
 
 		Describe("Controller lifecycle", func() {
@@ -976,7 +1429,8 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 						// We do not create IDE controllers because they are created by default.
 					}
 
-					vmYaml = manifestbuilders.GetVirtualMachineYamlA5(manifestbuilders.VirtualMachineYaml{
+					By("Create and wait for VM to power on")
+					createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineYaml{
 						Namespace:        vmSvcNamespace,
 						Name:             vmName,
 						ImageName:        linuxVMIName,
@@ -984,12 +1438,8 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 						StorageClassName: clusterResources.StorageClassName,
 						PowerState:       string(vmPowerState),
 						Hardware:         &hardware,
-					})
-					vmYamls = append(vmYamls, vmYaml)
-
-					By("Create and wait for VM to power on")
-					Expect(clusterProxy.ApplyWithArgs(ctx, vmYaml)).To(Succeed(), "failed to apply virtualmachine")
-					vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, vmName, string(vmPowerState))
+					}, false)
+					vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, vmName, vmPowerState)
 
 					By("Verifying the controllers are created")
 					verifyCreatedControllersCount(ctx, config, svClusterClient, vmSvcNamespace, vmName,
@@ -1059,7 +1509,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					},
 				}
 
-				vmYaml = manifestbuilders.GetVirtualMachineYamlA5(manifestbuilders.VirtualMachineYaml{
+				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineYaml{
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
@@ -1067,12 +1517,9 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					StorageClassName: clusterResources.StorageClassName,
 					PowerState:       string(vmopv1.VirtualMachinePowerStateOff),
 					Hardware:         &hardware,
-				})
-				vmYamls = append(vmYamls, vmYaml)
+				}, false)
 
-				Expect(clusterProxy.ApplyWithArgs(ctx, vmYaml)).To(Succeed(), "failed to apply virtualmachine")
-
-				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, vmName, string(vmopv1.VirtualMachinePowerStateOff))
+				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, vmName, vmopv1.VirtualMachinePowerStateOff)
 
 				By("Verifying the controllers are created")
 				verifyCreatedControllersCount(ctx, config, svClusterClient, vmSvcNamespace, vmName,
@@ -1112,7 +1559,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					},
 				}
 
-				vmYaml = manifestbuilders.GetVirtualMachineYamlA5(manifestbuilders.VirtualMachineYaml{
+				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineYaml{
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
@@ -1120,12 +1567,9 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					StorageClassName: clusterResources.StorageClassName,
 					PowerState:       string(vmopv1.VirtualMachinePowerStateOn),
 					Hardware:         &hardware,
-				})
-				vmYamls = append(vmYamls, vmYaml)
+				}, false)
 
-				Expect(clusterProxy.ApplyWithArgs(ctx, vmYaml)).To(Succeed(), "failed to apply virtualmachine")
-
-				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, vmName, string(vmopv1.VirtualMachinePowerStateOn))
+				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, vmName, vmopv1.VirtualMachinePowerStateOn)
 
 				By("Verifying the controllers are created")
 				verifyCreatedControllersCount(ctx, config, svClusterClient, vmSvcNamespace, vmName,
@@ -1150,34 +1594,13 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 		Describe("Multiple VMs sharing MultiWriter PVCs", func() {
 			numberOfVMs := 3
 
-			AfterEach(func() {
-				// We delete the VMs one after the other instead of relying on
-				// deleting the entire yaml because the PVCs are shared between the VMs
-				// and we need to ensure that VMs are deleted before PVCs.
-				for i := range numberOfVMs {
-					vmName := fmt.Sprintf("%s-%d", vmName, i)
-
-					vm, err := utils.GetVirtualMachine(ctx, svClusterClient, vmSvcNamespace, vmName)
-					if err != nil {
-						e2eframework.Logf("failed to get VirtualMachine %s: %v", vmName, err)
-						continue
-					}
-
-					err = svClusterClient.Delete(ctx, vm)
-					if err != nil {
-						e2eframework.Logf("failed to delete VirtualMachine %s: %v", vmName, err)
-					}
-				}
-			})
-
 			It("VMs should power on successfully", func() {
-				vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-				defer vcenter.LogoutVimClient(vCenterClient)
+				vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 				isVSANEnabled, err := vcenter.IsVSANEnabledCluster(ctx, vCenterClient, clusterProxy.GetKubeconfigPath())
-				Expect(err).To(BeNil())
+				Expect(err).ToNot(HaveOccurred())
 				isVSANDEnabled, err := vcenter.IsVSANDEnabledCluster(ctx, vCenterClient, clusterProxy.GetKubeconfigPath())
-				Expect(err).To(BeNil())
+				Expect(err).ToNot(HaveOccurred())
 
 				if isVSANDEnabled || isVSANEnabled {
 					Skip("Skipping EZT storage profile tests as VSAN Datastore is present")
@@ -1201,19 +1624,28 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					vms = append(vms, fmt.Sprintf("%s-%d", vmName, i))
 				}
 
-				for _, vmName := range vms {
+				for i, vmName := range vms {
 					By("Creating Virtual Machine: " + vmName)
-					vmYaml := manifestbuilders.GetVirtualMachineYamlA5(manifestbuilders.VirtualMachineYaml{
+					params := manifestbuilders.VirtualMachineYaml{
 						Namespace:        vmSvcNamespace,
 						Name:             vmName,
 						ImageName:        linuxVMIName,
 						VMClassName:      clusterResources.VMClassName,
 						StorageClassName: clusterResources.StorageClassName,
 						PVCs:             pvcs,
-					})
-					vmYamls = append(vmYamls, vmYaml)
-
-					Expect(clusterProxy.ApplyWithArgs(ctx, vmYaml)).To(Succeed(), "failed to apply virtualmachine")
+					}
+					if i == 0 {
+						// The VMs share the PVCs, so only the first VM creates them.
+						createHardwareVMWithPVCs(ctx, config, clusterProxy, params, false)
+						continue
+					}
+					// The shared claims are dumped by the first VM, so skip them here.
+					sharedClaims := make([]string, 0, len(pvcs))
+					for _, pvc := range pvcs {
+						sharedClaims = append(sharedClaims, pvc.ClaimName)
+					}
+					vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, manifestbuilders.VirtualMachineA5(params), false,
+						hardwareVMDumps(clusterProxy, vmSvcNamespace, vmName, sharedClaims...)...)
 				}
 
 				for _, vmName := range vms {
@@ -1234,7 +1666,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 
 					By("Waiting for Virtual Machine to Power On: " + vmName)
 					vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, vmName,
-						"PoweredOn")
+						vmopv1.VirtualMachinePowerStateOn)
 				}
 			})
 		})
@@ -1245,17 +1677,14 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					StorageClassName: clusterResources.StorageClassName,
 				}, 3)
 
-				vmYaml = manifestbuilders.GetVirtualMachineYamlA5(manifestbuilders.VirtualMachineYaml{
+				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineYaml{
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
 					VMClassName:      clusterResources.VMClassName,
 					StorageClassName: clusterResources.StorageClassName,
 					PVCs:             pvcs,
-				})
-				vmYamls = append(vmYamls, vmYaml)
-
-				Expect(clusterProxy.ApplyWithArgs(ctx, vmYaml)).To(Succeed(), "failed to apply virtualmachine")
+				}, false)
 
 				volumeNames := make([]string, len(pvcs))
 				for i, pvc := range pvcs {
@@ -1328,18 +1757,15 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					StorageClassName: clusterResources.StorageClassName,
 				}, 1)
 
-				vmYaml = manifestbuilders.GetVirtualMachineYamlA5(manifestbuilders.VirtualMachineYaml{
+				By("Creating the Virtual Machine")
+				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineYaml{
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
 					VMClassName:      clusterResources.VMClassName,
 					StorageClassName: clusterResources.StorageClassName,
 					PVCs:             pvcs,
-				})
-				vmYamls = append(vmYamls, vmYaml)
-
-				By("Creating the Virtual Machine")
-				Expect(clusterProxy.ApplyWithArgs(ctx, vmYaml)).To(Succeed(), "failed to apply virtualmachine")
+				}, false)
 
 				By("Waiting for the Virtual Machine to be created")
 
@@ -1366,7 +1792,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					}
 				}
 
-				Expect(found).To(BeTrue(), "Expected volume %s to be found in the VirtualMachine status",
+				Expect(found).To(BeTrue(), "Expected volume %s to be found in the VirtualMachine status volumes: %v",
 					pvcs[0].VolumeName, vm.Status.Volumes)
 
 				By("Resizing the PVC: " + pvcs[0].ClaimName)
@@ -1413,17 +1839,14 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 				pvcs[0].RequestSize = "1Mi"
 				pvcs[1].RequestSize = "2Mi"
 
-				vmYaml = manifestbuilders.GetVirtualMachineYamlA5(manifestbuilders.VirtualMachineYaml{
+				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineYaml{
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
 					VMClassName:      clusterResources.VMClassName,
 					StorageClassName: clusterResources.StorageClassName,
 					PVCs:             pvcs,
-				})
-				vmYamls = append(vmYamls, vmYaml)
-
-				Expect(clusterProxy.ApplyWithArgs(ctx, vmYaml)).To(Succeed(), "failed to apply virtualmachine")
+				}, false)
 
 				By("Waiting for the Virtual Machine to be created")
 
@@ -1499,17 +1922,14 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					StorageClassName: clusterResources.StorageClassName,
 				}, 1)
 
-				vmYaml = manifestbuilders.GetVirtualMachineYamlA5(manifestbuilders.VirtualMachineYaml{
+				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineYaml{
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
 					VMClassName:      clusterResources.VMClassName,
 					StorageClassName: clusterResources.StorageClassName,
 					PVCs:             pvcs,
-				})
-				vmYamls = append(vmYamls, vmYaml)
-
-				Expect(clusterProxy.ApplyWithArgs(ctx, vmYaml)).To(Succeed(), "failed to apply virtualmachine")
+				}, false)
 
 				By("Waiting for the Virtual Machine to be created and powered on")
 
@@ -1520,15 +1940,11 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 				// Get backfilled volumes and add them to volumeNames
 				backfilledVolumes := getBackfilledVolumes(ctx, config, svClusterClient, vmSvcNamespace, vmName, allDisksArePVCapabilityEnabled)
 				volumeNames = append(volumeNames, backfilledVolumes...)
-				vm := waitForVMAndBatchAttach(ctx, config, svClusterClient, vmSvcNamespace, vmName, volumeNames)
+				waitForVMAndBatchAttach(ctx, config, svClusterClient, vmSvcNamespace, vmName, volumeNames)
 
 				By("Powering off the Virtual Machine")
 
-				vmPatch := vm.DeepCopy()
-				vmPatch.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
-				Expect(clusterProxy.GetClient().Patch(ctx, vmPatch, ctrlclient.MergeFrom(vm))).
-					To(Succeed(), "failed to patch virtualmachine")
-				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, vmName, "PoweredOff")
+				vmoperator.PowerOffVirtualMachineAndWait(ctx, config, svClusterClient, vmSvcNamespace, vmName)
 
 				vm, err := utils.GetVirtualMachine(ctx, svClusterClient, vmSvcNamespace, vmName)
 				Expect(err).ToNot(HaveOccurred(), "failed to get VirtualMachine")
@@ -1536,14 +1952,10 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 
 				By("Powering on the Virtual Machine")
 
-				vmPatch = vm.DeepCopy()
-				vmPatch.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
-				Expect(clusterProxy.GetClient().Patch(ctx, vmPatch, ctrlclient.MergeFrom(vm))).
-					To(Succeed(), "failed to patch virtualmachine")
-				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, vmName, "PoweredOn")
+				vmoperator.PowerOnVirtualMachineAndWait(ctx, config, svClusterClient, vmSvcNamespace, vmName)
 
 				By("Deleting the Virtual Machine")
-				Expect(clusterProxy.DeleteWithArgs(ctx, vmYaml)).To(Succeed(), "failed to delete virtualmachine")
+				Expect(svClusterClient.Delete(ctx, vm)).To(Succeed(), "failed to delete virtualmachine")
 				vmoperator.WaitForVirtualMachineToBeDeleted(ctx, config, svClusterClient, vmSvcNamespace, vmName)
 
 				By("Verifying the CnsNodeVMBatchAttachment is deleted")
@@ -1555,17 +1967,14 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					StorageClassName: clusterResources.StorageClassName,
 				}, 3)
 
-				vmYaml = manifestbuilders.GetVirtualMachineYamlA5(manifestbuilders.VirtualMachineYaml{
+				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineYaml{
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
 					VMClassName:      clusterResources.VMClassName,
 					StorageClassName: clusterResources.StorageClassName,
 					PVCs:             pvcs,
-				})
-				vmYamls = append(vmYamls, vmYaml)
-
-				Expect(clusterProxy.ApplyWithArgs(ctx, vmYaml)).To(Succeed(), "failed to apply virtualmachine")
+				}, false)
 
 				volumeNames := make([]string, len(pvcs))
 				for i, pvc := range pvcs {
@@ -1621,7 +2030,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 
 				Expect(clusterProxy.GetClient().Patch(ctx, vmPatch, ctrlclient.MergeFrom(vm))).
 					To(Succeed(), "failed to patch virtualmachine removable fields")
-				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, vmName, "PoweredOff")
+				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, vmName, vmopv1.VirtualMachinePowerStateOff)
 
 				By("Detaching all volumes")
 
@@ -1672,11 +2081,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 				vm, err = utils.GetVirtualMachine(ctx, svClusterClient, vmSvcNamespace, vmName)
 				Expect(err).ToNot(HaveOccurred(), "failed to get VirtualMachine")
 
-				vmPatch = vm.DeepCopy()
-				vmPatch.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
-				Expect(clusterProxy.GetClient().Patch(ctx, vmPatch, ctrlclient.MergeFrom(vm))).
-					To(Succeed(), "failed to patch virtualmachine power state to on")
-				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, vmName, "PoweredOn")
+				vmoperator.PowerOnVirtualMachineAndWait(ctx, config, svClusterClient, vmSvcNamespace, vmName)
 
 				By("Verifying status.volumes matches the originally recorded state")
 				Eventually(func(g Gomega) {
@@ -1734,7 +2139,8 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					Name: isoImageName,
 				}
 
-				vmYaml = manifestbuilders.GetVirtualMachineYamlA5(manifestbuilders.VirtualMachineYaml{
+				By("Creating the Virtual Machine")
+				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineYaml{
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
@@ -1746,15 +2152,11 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 							cdrom,
 						},
 					},
-				})
-				vmYamls = append(vmYamls, vmYaml)
-
-				By("Creating the Virtual Machine")
-				Expect(clusterProxy.ApplyWithArgs(ctx, vmYaml)).To(Succeed(), "failed to apply virtualmachine")
+				}, false)
 
 				By("Waiting for the Virtual Machine to be created and power on")
 				vmoperator.WaitForVirtualMachineToExist(ctx, config, svClusterClient, vmSvcNamespace, vmName)
-				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, vmName, "PoweredOn")
+				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, vmName, vmopv1.VirtualMachinePowerStateOn)
 
 				By("Verifying the CD-ROMs are attached to the first IDE controller")
 
@@ -1800,72 +2202,314 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 
 		Describe("VM with boot disk as PVC", func() {
 			BeforeEach(func() {
-				skipper.SkipUnlessSupervisorCapabilityEnabled(ctx, clusterProxy, consts.AllDisksArePVCapabilityName)
+				skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.AllDisksArePVCapabilityName)
+			})
+
+			// The requested boot disk size must be larger than the image's boot
+			// disk. With Fast Deploy the VM is deployed in direct mode in this
+			// case, since vSphere cannot extend a linked clone. The boot disk
+			// PVC must request the extended size (vmop-4249).
+			var bootDiskVM *bootDiskCapacityVM
+
+			BeforeEach(func() {
+				vmoperator.WaitForVirtualMachineImageStatusDisks(ctx, &config.Config, svClusterClient, vmSvcNamespace, linuxVMIName)
+
+				vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
+
+				bootDiskVM = &bootDiskCapacityVM{
+					config:           config,
+					client:           svClusterClient,
+					vimClient:        vCenterClient,
+					clusterResources: clusterResources,
+					kubeconfigPath:   clusterProxy.GetKubeconfigPath(),
+					namespace:        vmSvcNamespace,
+					name:             vmName,
+					imageName:        linuxVMIName,
+					skipCleanup:      input.SkipCleanup,
+					imageCapacity:    imageBootDiskCapacity(ctx, svClusterClient, vmSvcNamespace, linuxVMIName),
+					desiredCapacity:  extendedBootDiskCapacity(ctx, svClusterClient, vmSvcNamespace, linuxVMIName),
+				}
+			})
+
+			It("Should power on a VM whose spec.advanced.bootDiskCapacity is larger than the image", Label("boot-disk-capacity"), func() {
+				bootDiskVM.createPoweredOnVM(ctx)
+				vmoperator.WaitForVirtualMachineCreation(ctx, config, svClusterClient, vmSvcNamespace, vmName)
+				vmoperator.WaitForBootDiskPVC(ctx, config, svClusterClient, vmSvcNamespace, vmName, nil)
+				By("Verifying the vCenter disk, the PVC request and the PV capacity are all the requested size")
+				vmoperator.EventuallyBootDiskCapacityMatches(ctx, config, vCenterClient, svClusterClient, vmSvcNamespace, vmName, bootDiskVM.desiredCapacity)
+			})
+
+			// The VM never powers on, so the capacity cannot be applied by the
+			// power on reconcile. The boot disk must still be extended before it
+			// is registered as a PVC.
+			It("Should extend the boot disk of a VM deployed powered off", Label("boot-disk-capacity"), func() {
+				bootDiskVM.createPoweredOffVMWithCapacity(ctx)
+				vmoperator.WaitForBootDiskPVC(ctx, config, svClusterClient, vmSvcNamespace, vmName, nil)
+				By("Verifying the vCenter disk, the PVC request and the PV capacity are all the requested size")
+				vmoperator.EventuallyBootDiskCapacityMatches(ctx, config, vCenterClient, svClusterClient, vmSvcNamespace, vmName, bootDiskVM.desiredCapacity)
+
+				By("Verifying the Virtual Machine is still powered off")
+				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, vmName, vmopv1.VirtualMachinePowerStateOff)
+			})
+
+			// Only the boot disk is extended. The other disks keep the size of
+			// the image and, like the boot disk, end up as PVCs.
+			It("Should extend only the boot disk of a multi-disk image", Label("boot-disk-capacity"), func() {
+				bootDiskVM.imageName = findMultiDiskImage(ctx, svClusterClient, vmSvcNamespace)
+				vmoperator.WaitForOVFVirtualMachineImageReady(ctx, &config.Config, svClusterClient, vmSvcNamespace, bootDiskVM.imageName)
+				bootDiskVM.imageCapacity = imageBootDiskCapacity(ctx, svClusterClient, vmSvcNamespace, bootDiskVM.imageName)
+				bootDiskVM.desiredCapacity = extendedBootDiskCapacity(ctx, svClusterClient, vmSvcNamespace, bootDiskVM.imageName)
+
+				bootDiskVM.createPoweredOnVM(ctx)
+				// The image may not have VMware Tools, so the VM may never get
+				// an IP address. Do not wait for one.
+				vmoperator.WaitForVirtualMachineToExist(ctx, config, svClusterClient, vmSvcNamespace, vmName)
+				vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, vmSvcNamespace, vmName)
+				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, vmName, vmopv1.VirtualMachinePowerStateOn)
+				vmoperator.WaitForBootDiskPVC(ctx, config, svClusterClient, vmSvcNamespace, vmName, nil)
+				By("Verifying the vCenter disk, the PVC request and the PV capacity are all the requested size")
+				vmoperator.EventuallyBootDiskCapacityMatches(ctx, config, vCenterClient, svClusterClient, vmSvcNamespace, vmName, bootDiskVM.desiredCapacity)
+
+				By("Verifying all the disks are PVCs")
+				vmi := &vmopv1.VirtualMachineImage{}
+				Expect(svClusterClient.Get(ctx, ctrlclient.ObjectKey{Namespace: vmSvcNamespace, Name: bootDiskVM.imageName}, vmi)).To(Succeed())
+				Eventually(func(g Gomega) {
+					vm, err := utils.GetVirtualMachine(ctx, svClusterClient, vmSvcNamespace, vmName)
+					g.Expect(err).NotTo(HaveOccurred())
+
+					g.Expect(slices.ContainsFunc(vm.Status.Volumes, isClassicVolume)).To(BeFalse())
+					g.Expect(vm.Status.Volumes).To(HaveLen(len(vmi.Status.Disks)))
+				}, config.GetIntervals("default", "wait-virtual-machine-condition-update")...).Should(Succeed())
+			})
+
+			// Once the boot disk has a PVC, the PVC is the source of truth for
+			// its size, so a later change to the field is ignored.
+			It("Should ignore a raised spec.advanced.bootDiskCapacity once the boot disk has a PVC", Label("boot-disk-capacity"), func() {
+				bootDiskVM.createPoweredOnVM(ctx)
+				vmoperator.WaitForVirtualMachineCreation(ctx, config, svClusterClient, vmSvcNamespace, vmName)
+				bootVolName, _ := vmoperator.WaitForBootDiskPVC(ctx, config, svClusterClient, vmSvcNamespace, vmName, nil)
+				By("Verifying the vCenter disk, the PVC request and the PV capacity are all the requested size")
+				vmoperator.EventuallyBootDiskCapacityMatches(ctx, config, vCenterClient, svClusterClient, vmSvcNamespace, vmName, bootDiskVM.desiredCapacity)
+
+				By("Raising spec.advanced.bootDiskCapacity")
+				raised := bootDiskVM.desiredCapacity.DeepCopy()
+				raised.Add(resource.MustParse("1Gi"))
+				Expect(vmoperator.PatchVirtualMachineWithRetry(ctx, svClusterClient, vmSvcNamespace, vmName, func(vm *vmopv1.VirtualMachine) error {
+					vm.Spec.Advanced.BootDiskCapacity = &raised
+					return nil
+				})).To(Succeed())
+
+				By("Verifying the boot disk PVC request does not change")
+				Consistently(func(g Gomega) {
+					vm, err := utils.GetVirtualMachine(ctx, svClusterClient, vmSvcNamespace, vmName)
+					g.Expect(err).NotTo(HaveOccurred())
+
+					var claimName string
+					for _, v := range vm.Spec.Volumes {
+						if v.Name == bootVolName && v.PersistentVolumeClaim != nil {
+							claimName = v.PersistentVolumeClaim.ClaimName
+						}
+					}
+					g.Expect(claimName).NotTo(BeEmpty())
+
+					var pvc corev1.PersistentVolumeClaim
+					g.Expect(svClusterClient.Get(ctx, ctrlclient.ObjectKey{Namespace: vmSvcNamespace, Name: claimName}, &pvc)).To(Succeed())
+					requested := pvc.Spec.Resources.Requests[corev1.ResourceStorage]
+					g.Expect(requested.Cmp(bootDiskVM.desiredCapacity)).To(BeZero(),
+						"boot disk PVC requests %s, expected %s", requested.String(), bootDiskVM.desiredCapacity.String())
+				}, config.GetIntervals("default", "consistent-virtual-machine-condition")...).Should(Succeed())
+
+				// The update path only builds a disk resize when the VM goes
+				// from off to on, so power cycle the VM to exercise it.
+				By("Powering off the Virtual Machine")
+				vmoperator.PowerOffVirtualMachineAndWait(ctx, config, svClusterClient, vmSvcNamespace, vmName)
+
+				By("Powering on the Virtual Machine")
+				vmoperator.PowerOnVirtualMachineAndWait(ctx, config, svClusterClient, vmSvcNamespace, vmName)
+
+				By("Verifying the vCenter disk, the PVC request and the PV capacity are all the original size")
+				vmoperator.EventuallyBootDiskCapacityMatches(ctx, config, vCenterClient, svClusterClient, vmSvcNamespace, vmName, bootDiskVM.desiredCapacity)
+			})
+
+			// The field is not set at deploy time, so the boot disk keeps the
+			// size of the image and the PVC is created with that size. A linked
+			// clone is required, since a full clone can be registered as a PVC
+			// before or after the field is set, which races with the capacity.
+			It("Should ignore spec.advanced.bootDiskCapacity set after the VM is created", Label("boot-disk-capacity"), func() {
+				bootDiskVM.createPoweredOffVM(ctx, "")
+
+				vm, err := utils.GetVirtualMachine(ctx, svClusterClient, vmSvcNamespace, vmName)
+				Expect(err).NotTo(HaveOccurred())
+				if !isLinkedClone(bootDiskVM.vCenterBootDisk(Default, ctx, vm)) {
+					Skip("the boot disk is not a linked clone, Fast Deploy is not used")
+				}
+
+				bootDiskVM.setDesiredCapacity(ctx)
+
+				By("Powering on the Virtual Machine")
+				vmoperator.PowerOnVirtualMachineAndWait(ctx, config, svClusterClient, vmSvcNamespace, vmName)
+				vmoperator.WaitForBootDiskPVC(ctx, config, svClusterClient, vmSvcNamespace, vmName, nil)
+
+				By("Verifying the vCenter disk, the PVC request and the PV capacity are all the image size")
+				vmoperator.EventuallyBootDiskCapacityMatches(ctx, config, vCenterClient, svClusterClient, vmSvcNamespace, vmName, bootDiskVM.imageCapacity)
+			})
+
+			// The disk is never promoted when promotion is disabled, so it stays
+			// a linked clone without a PVC and the capacity is not applied.
+			It("Should ignore spec.advanced.bootDiskCapacity set after the VM is created when disk promotion is disabled", Label("boot-disk-capacity"), func() {
+				bootDiskVM.createPoweredOffVM(ctx, vmopv1.VirtualMachinePromoteDisksModeDisabled)
+
+				vm, err := utils.GetVirtualMachine(ctx, svClusterClient, vmSvcNamespace, vmName)
+				Expect(err).NotTo(HaveOccurred())
+				if !isLinkedClone(bootDiskVM.vCenterBootDisk(Default, ctx, vm)) {
+					Skip("the boot disk is not a linked clone, Fast Deploy is not used")
+				}
+
+				bootDiskVM.setDesiredCapacity(ctx)
+
+				By("Powering on the Virtual Machine")
+				vmoperator.PowerOnVirtualMachineAndWait(ctx, config, svClusterClient, vmSvcNamespace, vmName)
+
+				bootDiskVM.verifyLinkedCloneAtImageSize(ctx)
+			})
+
+			// Offline promotion runs while the VM is powered off. The field is
+			// set after the boot disk has a PVC, so it is ignored.
+			//
+			// NOTE: The final size depends on when the PVC is created. If the
+			// field is set after promotion but before the PVC exists, and the
+			// VM is then powered on, the disk is extended before the PVC is
+			// created and the final size is the new capacity. This spec waits
+			// for the PVC first, so it always sees the image size.
+			It("Should ignore spec.advanced.bootDiskCapacity set after the boot disk has a PVC when the disk is promoted offline", Label("boot-disk-capacity"), func() {
+				bootDiskVM.createPoweredOffVM(ctx, vmopv1.VirtualMachinePromoteDisksModeOffline)
+				vmoperator.WaitOnVirtualMachineCondition(ctx, config, svClusterClient, vmSvcNamespace, vmName, metav1.Condition{
+					Type:   vmopv1.VirtualMachineDiskPromotionSynced,
+					Status: metav1.ConditionTrue,
+				})
+				vmoperator.WaitForBootDiskPVC(ctx, config, svClusterClient, vmSvcNamespace, vmName, nil)
+
+				bootDiskVM.setDesiredCapacity(ctx)
+
+				By("Powering on the Virtual Machine")
+				vmoperator.PowerOnVirtualMachineAndWait(ctx, config, svClusterClient, vmSvcNamespace, vmName)
+
+				By("Verifying the vCenter disk, the PVC request and the PV capacity are all the image size")
+				vmoperator.EventuallyBootDiskCapacityMatches(ctx, config, vCenterClient, svClusterClient, vmSvcNamespace, vmName, bootDiskVM.imageCapacity)
+			})
+
+			// The VM has a snapshot, so the boot disk has a snapshot and the
+			// capacity is not applied. The helper asserts the VM stays powered
+			// off and the boot disk stays at the image size.
+			//
+			// NOTE: The VM is not powered on. A VM with a snapshot has its boot
+			// disk registered as a PVC that stays Pending, and the VM does not
+			// power on while the registration is pending. The snapshot is also
+			// not deleted. Both need vmop-4398 to be fixed. The pending specs
+			// below cover the scenarios that power on and delete the snapshot.
+			It("Should ignore spec.advanced.bootDiskCapacity set while the VM has a snapshot", Label("boot-disk-capacity"), func() {
+				bootDiskVM.createVMWithCapacitySetDuringSnapshot(ctx)
+			})
+
+			// The snapshot is deleted before power on, so the disk is a linked
+			// clone again. The capacity is not applied, the disk is promoted
+			// online, and the PVC is created with the size of the image.
+			//
+			// NOTE: Pending until vmop-4398 is fixed. The deleted snapshot stays
+			// on the CSI finalizer cns.vmware.com/syncvolume. The disk promotion
+			// of a VM with a snapshot is also wrong until vmop-4399 is fixed.
+			PIt("Should ignore spec.advanced.bootDiskCapacity set while the VM had a snapshot when the disk is promoted online", Label("boot-disk-capacity"), func() {
+				bootDiskVM.createVMWithCapacitySetDuringSnapshot(ctx)
+				bootDiskVM.deleteSnapshot(ctx)
+				bootDiskVM.powerOnWithPromoteDisksMode(ctx, vmopv1.VirtualMachinePromoteDisksModeOnline)
+				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, vmName, vmopv1.VirtualMachinePowerStateOn)
+				vmoperator.WaitForBootDiskPVC(ctx, config, svClusterClient, vmSvcNamespace, vmName, nil)
+
+				By("Verifying the vCenter disk, the PVC request and the PV capacity are all the image size")
+				vmoperator.EventuallyBootDiskCapacityMatches(ctx, config, vCenterClient, svClusterClient, vmSvcNamespace, vmName, bootDiskVM.imageCapacity)
+			})
+
+			// Offline promotion waits until the VM is powered off, so the disk
+			// stays a linked clone without a PVC, and the capacity is not
+			// applied. Once the disk is promoted it is a full clone, and the
+			// capacity is applied before the disk is registered as a PVC.
+			//
+			// NOTE: Pending until vmop-4398 is fixed. See the spec above.
+			PIt("Should apply spec.advanced.bootDiskCapacity set while the VM had a snapshot once the disk is promoted offline", Label("boot-disk-capacity"), func() {
+				bootDiskVM.createVMWithCapacitySetDuringSnapshot(ctx)
+				bootDiskVM.deleteSnapshot(ctx)
+				bootDiskVM.powerOnWithPromoteDisksMode(ctx, vmopv1.VirtualMachinePromoteDisksModeOffline)
+				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, vmName, vmopv1.VirtualMachinePowerStateOn)
+
+				bootDiskVM.verifyLinkedCloneAtImageSize(ctx)
+
+				// Offline promotion runs once the VM is powered off. The disk is
+				// then a full clone without a PVC, so the capacity is applied
+				// before the PVC is created.
+				By("Powering off the Virtual Machine")
+				vmoperator.PowerOffVirtualMachineAndWait(ctx, config, svClusterClient, vmSvcNamespace, vmName)
+				vmoperator.WaitOnVirtualMachineCondition(ctx, config, svClusterClient, vmSvcNamespace, vmName, metav1.Condition{
+					Type:   vmopv1.VirtualMachineDiskPromotionSynced,
+					Status: metav1.ConditionTrue,
+				})
+
+				By("Powering on the Virtual Machine")
+				vmoperator.PowerOnVirtualMachineAndWait(ctx, config, svClusterClient, vmSvcNamespace, vmName)
+				vmoperator.WaitForBootDiskPVC(ctx, config, svClusterClient, vmSvcNamespace, vmName, nil)
+
+				// NOTE: The capacity is applied here even though the field was not
+				// set at deploy time. The field is honored until the boot disk is
+				// registered as a PVC, which happens after the disk is promoted.
+				By("Verifying the vCenter disk, the PVC request and the PV capacity are all the new capacity")
+				vmoperator.EventuallyBootDiskCapacityMatches(ctx, config, vCenterClient, svClusterClient, vmSvcNamespace, vmName, bootDiskVM.desiredCapacity)
+			})
+
+			// The snapshot is deleted before power on and promotion stays
+			// disabled, so the disk stays a linked clone without a PVC and the
+			// capacity is not applied.
+			//
+			// NOTE: Pending until vmop-4398 is fixed. See the spec above.
+			PIt("Should ignore spec.advanced.bootDiskCapacity set while the VM had a snapshot when disk promotion stays disabled", Label("boot-disk-capacity"), func() {
+				bootDiskVM.createVMWithCapacitySetDuringSnapshot(ctx)
+				bootDiskVM.deleteSnapshot(ctx)
+
+				By("Powering on the Virtual Machine")
+				vmoperator.PowerOnVirtualMachineAndWait(ctx, config, svClusterClient, vmSvcNamespace, vmName)
+
+				bootDiskVM.verifyLinkedCloneAtImageSize(ctx)
 			})
 
 			It("Boot disk PVC lifecycle operations should succeed", func() {
-				vmYaml = manifestbuilders.GetVirtualMachineYamlA5(manifestbuilders.VirtualMachineYaml{
+				params := manifestbuilders.VirtualMachineYaml{
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
 					VMClassName:      clusterResources.VMClassName,
 					StorageClassName: clusterResources.StorageClassName,
-					PVCs:             []manifestbuilders.PVC{},
-				})
-				vmYamls = append(vmYamls, vmYaml)
+				}
 
 				By("Creating the Virtual Machine")
-				e2eframework.Logf("Creating the Virtual Machine with yaml: %s", string(vmYaml))
-				Expect(clusterProxy.ApplyWithArgs(ctx, vmYaml)).To(Succeed(), "failed to apply virtualmachine")
+				e2eframework.Logf("Creating the Virtual Machine with yaml: %s",
+					manifestbuilders.ToYAML(manifestbuilders.VirtualMachineA5(params)))
+				createHardwareVMWithPVCs(ctx, config, clusterProxy, params, false)
 
 				waitForVMAndBatchAttach(ctx, config, svClusterClient, vmSvcNamespace, vmName, []string{})
 
-				By("Waiting on virtual machine conditions to become true")
-
-				conditions := []metav1.Condition{
-					{
-						Type:   "VirtualMachineUnmanagedVolumesBackfilled",
-						Status: metav1.ConditionTrue,
-					},
-					{
-						Type:   "VirtualMachineUnmanagedVolumesRegistered",
-						Status: metav1.ConditionTrue,
-					},
-				}
-				for _, condition := range conditions {
-					vmoperator.WaitOnVirtualMachineCondition(ctx, config, svClusterClient, vmSvcNamespace, vmName, condition)
-				}
-
-				volumeNames := make([]string, 0)
-
-				By("Waiting for the boot disk to be promoted to a PVC")
-
-				var bootDiskVolName string
-
-				Eventually(func(g Gomega) bool {
-					vm, err := utils.GetVirtualMachine(ctx, svClusterClient, vmSvcNamespace, vmName)
-					if err != nil {
-						e2eframework.Logf("retry due to: %v", err)
-						return false
+				bootDiskVolName, currentVM := vmoperator.WaitForBootDiskPVC(ctx, config, svClusterClient, vmSvcNamespace, vmName, nil)
+				var bootDiskClaimName string
+				for _, vol := range currentVM.Spec.Volumes {
+					if vol.Name == bootDiskVolName && vol.PersistentVolumeClaim != nil {
+						bootDiskClaimName = vol.PersistentVolumeClaim.ClaimName
 					}
-
-					for _, vol := range vm.Spec.Volumes {
-						volumeNames = append(volumeNames, vol.Name)
-						if vol.ControllerBusNumber != nil && *vol.ControllerBusNumber == 0 &&
-							vol.UnitNumber != nil && *vol.UnitNumber == 0 {
-							g.Expect(vol.PersistentVolumeClaim).ToNot(BeNil(),
-								"Expected boot disk to have a PersistentVolumeClaim")
-							g.Expect(vol.PersistentVolumeClaim.ClaimName).ToNot(BeEmpty(),
-								"Expected boot disk PVC to have a claim name")
-							bootDiskVolName = vol.Name
-
-							return true
-						}
-					}
-
-					return false
-				}, config.GetIntervals("default", "wait-virtual-machine-condition-update")...).
-					Should(BeTrue(), "Timed out waiting for boot disk to be found in spec.volumes")
+				}
+				Expect(bootDiskClaimName).ToNot(BeEmpty(), "boot disk volume %q has no PVC claim", bootDiskVolName)
+				// VM Operator creates the boot disk PVC, so it is not in params above.
+				vmoperator.DeferCleanupWithDumpOnFailure(nil,
+					claimDumpIfUnreferenced(clusterProxy, vmSvcNamespace, vmName, bootDiskClaimName))
+				volumeNames := make([]string, 0, len(currentVM.Spec.Volumes))
+				for _, vol := range currentVM.Spec.Volumes {
+					volumeNames = append(volumeNames, vol.Name)
+				}
 
 				By("Verify volumes in batch attachment CRD")
 				csi.WaitForBatchAttachVolumesToBeAttached(ctx, config, svClusterClient, vmSvcNamespace, vmName, volumeNames)
@@ -1923,13 +2567,12 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					Should(Succeed(), "Timed out waiting for boot disk to become managed PVC")
 
 				By("Creating a new PVC with a different storage class and larger size")
-				vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-				defer vcenter.LogoutVimClient(vCenterClient)
+				vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 				isVSANEnabled, err := vcenter.IsVSANEnabledCluster(ctx, vCenterClient, clusterProxy.GetKubeconfigPath())
-				Expect(err).To(BeNil())
+				Expect(err).ToNot(HaveOccurred())
 				isVSANDEnabled, err := vcenter.IsVSANDEnabledCluster(ctx, vCenterClient, clusterProxy.GetKubeconfigPath())
-				Expect(err).To(BeNil())
+				Expect(err).ToNot(HaveOccurred())
 
 				if isVSANDEnabled || isVSANEnabled {
 					Skip("Skipping boot disk storage class replacement: EZT storage profile requires non-VSAN datastore")
@@ -1956,6 +2599,8 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 						StorageClassName: ptr.To(eztStorageProfileName),
 					},
 				}
+				vmoperator.DeferCleanupWithDumpOnFailure(nil,
+					claimDumpIfUnreferenced(clusterProxy, vmSvcNamespace, vmName, newBootDiskPVCName))
 				Expect(svClusterClient.Create(ctx, newBootDiskPVC)).
 					To(Succeed(), "failed to create new boot disk PVC with different storage class")
 
@@ -1987,7 +2632,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 							verifiedInStatus = true
 
 							g.Expect(volStatus.Attached).To(BeTrue())
-							g.Expect(volStatus.Limit.Cmp(newBootDiskPVCSize) >= 0).To(BeTrue())
+							g.Expect(volStatus.Limit.Cmp(newBootDiskPVCSize)).To(BeNumerically(">=", 0))
 						}
 					}
 
@@ -2147,12 +2792,11 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					Name:      fmt.Sprintf("import-%s", vmName),
 				}, importOperation)
 
-				vmYamls = append(vmYamls, manifestbuilders.GetVirtualMachineYamlA5(manifestbuilders.VirtualMachineYaml{
-					Namespace: vmSvcNamespace,
-					Name:      importedVMName,
-				}))
+				vmoperator.DeferCleanupVirtualMachine(config, svClusterClient, clusterProxy.GetKubeconfigPath(),
+					vmSvcNamespace, importedVMName, false,
+					hardwareVMDumps(clusterProxy, vmSvcNamespace, importedVMName)...)
 
-				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, importedVMName, "PoweredOn")
+				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, importedVMName, vmopv1.VirtualMachinePowerStateOn)
 
 				By("Verifying controllers in status")
 				verifyCreatedControllersCount(ctx, config, svClusterClient, vmSvcNamespace, importedVMName, map[vmopv1.VirtualControllerType]int{
@@ -2165,11 +2809,15 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 
 				conditions := []metav1.Condition{
 					{
-						Type:   "VirtualMachineUnmanagedVolumesBackfilled",
+						Type:   consts.VMUnmanagedVolumesBackfilledCondition,
 						Status: metav1.ConditionTrue,
 					},
 					{
-						Type:   "VirtualMachineUnmanagedVolumesRegistered",
+						Type:   string(vmopv1.VirtualMachineDiskPromotionSynced),
+						Status: metav1.ConditionTrue,
+					},
+					{
+						Type:   consts.VMUnmanagedVolumesRegisteredCondition,
 						Status: metav1.ConditionTrue,
 					},
 				}
@@ -2232,16 +2880,289 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 				}
 			})
 
-			It("Import brownfield VM with shared SCSI controller and shared disk should succeed", Label("experimental"), func() {
-				skipper.SkipUnlessSupervisorCapabilityEnabled(ctx, clusterProxy, consts.MultiWriterDiskVMotionCapabilityName)
+			It("Detaching an unmanaged disk before VM deletion preserves its PVC", func() {
+				if !allDisksArePVCapabilityEnabled {
+					Skip("AllDisksArePVCs capability is not enabled")
+				}
 
-				vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-				defer vcenter.LogoutVimClient(vCenterClient)
+				const (
+					removedDiskCapacity = 5 * 1024 * 1024 // 5MB, OwnerRef expected to be removed
+					keptDiskCapacity    = 6 * 1024 * 1024 // 6MB, OwnerRef expected to be kept via annotation
+				)
+
+				addUnmanagedDisk := func(
+					ctx context.Context,
+					brownfieldVM *object.VirtualMachine,
+					scsiControllerKey int32,
+					datastoreRef vimtypes.ManagedObjectReference,
+					unitNumber int32,
+					capacity int64,
+				) error {
+					disk := &vimtypes.VirtualDisk{
+						VirtualDevice: vimtypes.VirtualDevice{
+							Backing: &vimtypes.VirtualDiskFlatVer2BackingInfo{
+								DiskMode:        string(vimtypes.VirtualDiskModePersistent),
+								ThinProvisioned: new(true),
+								VirtualDeviceFileBackingInfo: vimtypes.VirtualDeviceFileBackingInfo{
+									Datastore: &datastoreRef,
+								},
+							},
+							ControllerKey: scsiControllerKey,
+							UnitNumber:    vimtypes.NewInt32(unitNumber),
+						},
+						CapacityInBytes: capacity,
+					}
+
+					reconfigTask, err := brownfieldVM.Reconfigure(ctx, vimtypes.VirtualMachineConfigSpec{
+						DeviceChange: []vimtypes.BaseVirtualDeviceConfigSpec{
+							&vimtypes.VirtualDeviceConfigSpec{
+								Operation:     vimtypes.VirtualDeviceConfigSpecOperationAdd,
+								FileOperation: vimtypes.VirtualDeviceConfigSpecFileOperationCreate,
+								Device:        disk,
+							},
+						},
+					})
+					if err != nil {
+						return fmt.Errorf("failed to reconfigure VM with new disk: %w", err)
+					}
+					if err := reconfigTask.Wait(ctx); err != nil {
+						return fmt.Errorf("failed to wait for VM reconfiguration: %w", err)
+					}
+					return nil
+				}
+
+				By("Creating a brownfield VM by deploying from content library template using govmomi")
+
+				result := ImportBrownfieldVM(ImportBrownfieldVMInput{
+					Ctx:                ctx,
+					Config:             config,
+					VCenterAdminClient: vCenterAdminClient,
+					SVClusterClient:    svClusterClient,
+					Namespace:          vmSvcNamespace,
+					ClusterMoID:        clusterMoID,
+					BrownfieldVMName:   brownfieldVMName,
+					StorageClassName:   clusterResources.StorageClassName,
+					VMClassName:        clusterResources.VMClassName,
+					ImportOpName:       fmt.Sprintf("import-%s", vmName),
+					BeforePowerOn: func(ctx context.Context, brownfieldVM *object.VirtualMachine) error {
+						By("Adding two extra unmanaged disks to the brownfield VM before power-on and import")
+
+						var moVM mo.VirtualMachine
+						if err := brownfieldVM.Properties(ctx, brownfieldVM.Reference(),
+							[]string{"config.hardware.device", "datastore"}, &moVM); err != nil {
+							return fmt.Errorf("failed to get VM properties: %w", err)
+						}
+
+						if len(moVM.Datastore) == 0 {
+							return fmt.Errorf("VM has no datastores")
+						}
+						datastoreRef := moVM.Datastore[0]
+
+						var scsiControllerKey int32
+						for _, dev := range moVM.Config.Hardware.Device {
+							if scsi, ok := dev.(vimtypes.BaseVirtualSCSIController); ok {
+								scsiControllerKey = scsi.GetVirtualSCSIController().Key
+								break
+							}
+						}
+						if scsiControllerKey == 0 {
+							return fmt.Errorf("VM has no SCSI controller")
+						}
+
+						if err := addUnmanagedDisk(ctx, brownfieldVM, scsiControllerKey, datastoreRef, 1, removedDiskCapacity); err != nil {
+							return err
+						}
+						if err := addUnmanagedDisk(ctx, brownfieldVM, scsiControllerKey, datastoreRef, 2, keptDiskCapacity); err != nil {
+							return err
+						}
+						e2eframework.Logf("Successfully added two unmanaged disks to brownfield VM")
+						return nil
+					},
+				})
+				brownfieldVMMoID = result.BrownfieldVMMoID
+				importedVMName := result.ImportedVMName
+
+				importOperation = &mopv1a2.ImportOperation{}
+				_ = svClusterClient.Get(ctx, ctrlclient.ObjectKey{
+					Namespace: vmSvcNamespace,
+					Name:      fmt.Sprintf("import-%s", vmName),
+				}, importOperation)
+
+				vmoperator.DeferCleanupVirtualMachine(config, svClusterClient, clusterProxy.GetKubeconfigPath(),
+					vmSvcNamespace, importedVMName, false,
+					hardwareVMDumps(clusterProxy, vmSvcNamespace, importedVMName)...)
+
+				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, importedVMName, vmopv1.VirtualMachinePowerStateOn)
+
+				By("Waiting for the unmanaged disks to be backfilled and registered as PVCs")
+
+				conditions := []metav1.Condition{
+					{Type: "VirtualMachineUnmanagedVolumesBackfilled", Status: metav1.ConditionTrue},
+					{Type: "VirtualMachineUnmanagedVolumesRegistered", Status: metav1.ConditionTrue},
+				}
+				for _, condition := range conditions {
+					vmoperator.WaitOnVirtualMachineCondition(ctx, config, svClusterClient, vmSvcNamespace, importedVMName, condition)
+				}
+
+				By("Finding the PVCs that back the two added disks")
+
+				var (
+					removedPVCName string
+					keptPVCName    string
+					vmUID          types.UID
+				)
+
+				findVolumeByCapacity := func(vm *vmopv1.VirtualMachine, capacity int64) string {
+					for _, vol := range vm.Status.Volumes {
+						if vol.Limit == nil {
+							continue
+						}
+						if limit, ok := vol.Limit.AsInt64(); ok && limit == capacity {
+							return vol.Name
+						}
+					}
+					return ""
+				}
+
+				Eventually(func(g Gomega) {
+					vm, err := utils.GetVirtualMachine(ctx, svClusterClient, vmSvcNamespace, importedVMName)
+					g.Expect(err).ToNot(HaveOccurred())
+					vmUID = vm.UID
+
+					removedPVCName = findVolumeByCapacity(vm, removedDiskCapacity)
+					keptPVCName = findVolumeByCapacity(vm, keptDiskCapacity)
+					g.Expect(removedPVCName).ToNot(BeEmpty(), "Expected to find the 5MB disk among registered volumes")
+					g.Expect(keptPVCName).ToNot(BeEmpty(), "Expected to find the 6MB disk among registered volumes")
+				}, config.GetIntervals("default", "wait-virtual-machine-condition-update")...).
+					Should(Succeed(), "Timed out waiting for the added disks to be registered as PVCs")
+
+				getPVC := func(name string) *corev1.PersistentVolumeClaim {
+					pvc := &corev1.PersistentVolumeClaim{}
+					Expect(svClusterClient.Get(ctx, ctrlclient.ObjectKey{
+						Namespace: vmSvcNamespace,
+						Name:      name,
+					}, pvc)).To(Succeed(), "Failed to get registered PVC %s", name)
+					return pvc
+				}
+
+				hasVMOwnerRef := func(pvc *corev1.PersistentVolumeClaim) bool {
+					for _, ref := range pvc.OwnerReferences {
+						if ref.Kind == "VirtualMachine" && ref.UID == vmUID {
+							return true
+						}
+					}
+					return false
+				}
+
+				removedPVC := getPVC(removedPVCName)
+				Expect(hasVMOwnerRef(removedPVC)).To(BeTrue(), "Expected PVC %s to have an OwnerRef to VM %s", removedPVCName, importedVMName)
+
+				DeferCleanup(func() {
+					By("Cleaning up the orphaned PVC")
+					_ = svClusterClient.Delete(ctx, removedPVC)
+				})
+
+				keptPVC := getPVC(keptPVCName)
+				Expect(hasVMOwnerRef(keptPVC)).To(BeTrue(), "Expected PVC %s to have an OwnerRef to VM %s", keptPVCName, importedVMName)
+
+				By("Annotating one of the PVCs with vmoperator.vmware.com/keep-owner-ref")
+
+				keptPVCPatch := keptPVC.DeepCopy()
+				if keptPVCPatch.Annotations == nil {
+					keptPVCPatch.Annotations = map[string]string{}
+				}
+				keptPVCPatch.Annotations[pkgconst.KeepOwnerRefAnnotationKey] = ""
+				Expect(svClusterClient.Patch(ctx, keptPVCPatch, ctrlclient.MergeFrom(keptPVC))).
+					To(Succeed(), "Failed to annotate PVC %s", keptPVCName)
+
+				By("Marking the two backfilled volumes as removable")
+
+				vm, err := utils.GetVirtualMachine(ctx, svClusterClient, vmSvcNamespace, importedVMName)
+				Expect(err).ToNot(HaveOccurred(), "failed to get VirtualMachine")
+
+				removablePatch := vm.DeepCopy()
+				for i, vol := range removablePatch.Spec.Volumes {
+					if vol.Name == removedPVCName || vol.Name == keptPVCName {
+						removablePatch.Spec.Volumes[i].Removable = ptr.To(true)
+					}
+				}
+
+				Expect(clusterProxy.GetClient().Patch(ctx, removablePatch, ctrlclient.MergeFrom(vm))).
+					To(Succeed(), "failed to mark the two disks as removable")
+
+				By("Detaching both disks via the VirtualMachine spec, keeping the underlying files (simulating a user detach)")
+
+				vm, err = utils.GetVirtualMachine(ctx, svClusterClient, vmSvcNamespace, importedVMName)
+				Expect(err).ToNot(HaveOccurred(), "failed to get VirtualMachine")
+
+				vmPatch := vm.DeepCopy()
+				vmPatch.Spec.Volumes = nil
+				for _, vol := range vm.Spec.Volumes {
+					if vol.Name != removedPVCName && vol.Name != keptPVCName {
+						vmPatch.Spec.Volumes = append(vmPatch.Spec.Volumes, vol)
+					}
+				}
+
+				Expect(clusterProxy.GetClient().Patch(ctx, vmPatch, ctrlclient.MergeFrom(vm))).
+					To(Succeed(), "failed to patch virtualmachine to detach the two disks")
+
+				By("Waiting for the VirtualMachine to no longer report the detached disks as attached")
+
+				Eventually(func(g Gomega) {
+					vm, err := utils.GetVirtualMachine(ctx, svClusterClient, vmSvcNamespace, importedVMName)
+					g.Expect(err).ToNot(HaveOccurred())
+
+					for _, vol := range vm.Status.Volumes {
+						g.Expect(vol.Name).ToNot(Equal(removedPVCName),
+							"Expected disk %s to no longer be attached to the VM", removedPVCName)
+						g.Expect(vol.Name).ToNot(Equal(keptPVCName),
+							"Expected disk %s to no longer be attached to the VM", keptPVCName)
+					}
+				}, config.GetIntervals("default", "wait-virtual-machine-condition-update")...).
+					Should(Succeed(), "Timed out waiting for the VM to drop the detached disks from status.volumes")
+
+				By("Deleting the VirtualMachine")
+				Expect(svClusterClient.Delete(ctx, &vmopv1.VirtualMachine{
+					ObjectMeta: metav1.ObjectMeta{Namespace: vmSvcNamespace, Name: importedVMName},
+				})).To(Succeed(), "failed to delete virtualmachine")
+
+				Eventually(func(g Gomega) {
+					_, err := utils.GetVirtualMachine(ctx, svClusterClient, vmSvcNamespace, importedVMName)
+					g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+				}, config.GetIntervals("default", "wait-virtual-machine-creation")...).
+					Should(Succeed(), "Timed out waiting for the VirtualMachine to be deleted")
+
+				By("Verifying the non-annotated detached PVC survives with its OwnerRef removed")
+
+				Eventually(func(g Gomega) {
+					got := getPVC(removedPVCName)
+					g.Expect(hasVMOwnerRef(got)).To(BeFalse(), "Expected VM OwnerRef to be removed from PVC %s", removedPVCName)
+				}, config.GetIntervals("default", "wait-virtual-machine-condition-update")...).
+					Should(Succeed())
+
+				By("Verifying the annotated detached PVC keeps its OwnerRef and is garbage collected")
+
+				Eventually(func(g Gomega) {
+					got := &corev1.PersistentVolumeClaim{}
+					err := svClusterClient.Get(ctx, ctrlclient.ObjectKey{
+						Namespace: vmSvcNamespace,
+						Name:      keptPVCName,
+					}, got)
+					g.Expect(apierrors.IsNotFound(err)).To(BeTrue(),
+						"Expected annotated PVC %s to be garbage collected once its owning VM was deleted", keptPVCName)
+				}, config.GetIntervals("default", "wait-virtual-machine-condition-update")...).
+					Should(Succeed())
+			})
+
+			It("Import brownfield VM with shared SCSI controller and shared disk should succeed", Label("experimental"), func() {
+				skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.MultiWriterDiskVMotionCapabilityName)
+
+				vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 				isVSANEnabled, err := vcenter.IsVSANEnabledCluster(ctx, vCenterClient, clusterProxy.GetKubeconfigPath())
-				Expect(err).To(BeNil())
+				Expect(err).ToNot(HaveOccurred())
 				isVSANDEnabled, err := vcenter.IsVSANDEnabledCluster(ctx, vCenterClient, clusterProxy.GetKubeconfigPath())
-				Expect(err).To(BeNil())
+				Expect(err).ToNot(HaveOccurred())
 
 				if isVSANDEnabled || isVSANEnabled {
 					Skip("Skipping EZT storage profile tests as VSAN Datastore is present")
@@ -2279,13 +3200,12 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					Name:      importOpName,
 				}, importOperation)
 
-				vmYamls = append(vmYamls, manifestbuilders.GetVirtualMachineYamlA5(manifestbuilders.VirtualMachineYaml{
-					Namespace: vmSvcNamespace,
-					Name:      importedVMName,
-				}))
+				vmoperator.DeferCleanupVirtualMachine(config, svClusterClient, clusterProxy.GetKubeconfigPath(),
+					vmSvcNamespace, importedVMName, false,
+					hardwareVMDumps(clusterProxy, vmSvcNamespace, importedVMName)...)
 
 				By("Verifying VM is imported and powered on")
-				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, importedVMName, "PoweredOn")
+				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, importedVMName, vmopv1.VirtualMachinePowerStateOn)
 				e2eframework.Logf("Imported VM %s is powered on", importedVMName)
 
 				By("Verifying shared SCSI controller in VM status")
@@ -2311,11 +3231,11 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 
 				conditions := []metav1.Condition{
 					{
-						Type:   "VirtualMachineUnmanagedVolumesBackfilled",
+						Type:   consts.VMUnmanagedVolumesBackfilledCondition,
 						Status: metav1.ConditionTrue,
 					},
 					{
-						Type:   "VirtualMachineUnmanagedVolumesRegistered",
+						Type:   consts.VMUnmanagedVolumesRegisteredCondition,
 						Status: metav1.ConditionTrue,
 					},
 				}
@@ -2377,14 +3297,13 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 			})
 		})
 
-		Describe("Multi-Writer and Encryption Validation Webhook", Label("extended-functional", "experimental"), func() {
+		Describe("Multi-Writer and Encryption Validation Webhook", Label("extended-functional"), func() {
 			BeforeAll(func() {
 				By("Ensuring encryption storage policy and class in test namespace (shared with VMEncryptionSpec)")
-				vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-				DeferCleanup(vcenter.LogoutVimClient, vCenterClient)
+				vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 				Expect(utils.EnsureE2EEncryptionStorageInNamespace(ctx, vCenterClient, wcpClient,
-					clusterProxy.GetClientSet(), svClusterClient, *config,
+					svClusterClient, *config,
 					vmSvcNamespace, clusterResources.StorageClassName)).To(Succeed(),
 					"failed to ensure encryption storage in namespace %s", vmSvcNamespace)
 			})
@@ -2508,13 +3427,12 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 			})
 
 			It("should allow a non-encrypted VM with a physical-sharing SCSI controller", func() {
-				vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-				defer vcenter.LogoutVimClient(vCenterClient)
+				vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 				isVSANEnabled, err := vcenter.IsVSANEnabledCluster(ctx, vCenterClient, clusterProxy.GetKubeconfigPath())
-				Expect(err).To(BeNil())
+				Expect(err).ToNot(HaveOccurred())
 				isVSANDEnabled, err := vcenter.IsVSANDEnabledCluster(ctx, vCenterClient, clusterProxy.GetKubeconfigPath())
-				Expect(err).To(BeNil())
+				Expect(err).ToNot(HaveOccurred())
 
 				if isVSANDEnabled || isVSANEnabled {
 					Skip("Skipping EZT storage profile tests as VSAN Datastore is present")
@@ -2539,7 +3457,8 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					},
 				}
 
-				vmYaml := manifestbuilders.GetVirtualMachineYamlA5(manifestbuilders.VirtualMachineYaml{
+				By("Creating non-encrypted VM with physical-sharing SCSI controller")
+				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineYaml{
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
@@ -2547,12 +3466,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					StorageClassName: clusterResources.StorageClassName,
 					PVCs:             pvcs,
 					Hardware:         &hardware,
-				})
-				vmYamls = append(vmYamls, vmYaml)
-
-				By("Creating non-encrypted VM with physical-sharing SCSI controller")
-				Expect(clusterProxy.CreateWithArgs(ctx, vmYaml)).To(Succeed(),
-					"expected webhook to accept VM with physical-sharing controller and non-encrypted storage")
+				}, false)
 
 				By("Waiting for the VM to power on with shared PVCs attached")
 				volumeNames := make([]string, len(pvcs))
@@ -2574,7 +3488,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 			})
 		})
 
-		Describe("VM with late-binding PVC powers on", Label("experimental", "core-functional"), func() {
+		Describe("VM with late-binding PVC powers on", Label("core-functional"), func() {
 			const wffcSpecName = "wffc-poweron"
 
 			var (
@@ -2589,9 +3503,8 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 				wffcSCName = clusterResources.StorageClassName + "-latebinding"
 
 				By("Verifying the late-binding storage class exists and uses WaitForFirstConsumer mode")
-				svClientSet := clusterProxy.GetClientSet()
-				sc, err := svClientSet.StorageV1().StorageClasses().
-					Get(ctx, wffcSCName, metav1.GetOptions{})
+				sc := &storagev1.StorageClass{}
+				err := svClusterClient.Get(ctx, ctrlclient.ObjectKey{Name: wffcSCName}, sc)
 				if err != nil {
 					Skip(fmt.Sprintf("storage class %q not found — skipping WFFC late-binding test: %v",
 						wffcSCName, err))
@@ -2628,10 +3541,14 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 
 			It("should bind the PVC and power on the VM within a reasonable timeout", func() {
 				By("Pre-creating a standalone PVC backed by the WFFC storage class")
-				pvcYaml := manifestbuilders.GetPersistentVolumeClaimYaml(wffcPVC)
-				Expect(clusterProxy.ApplyWithArgs(ctx, pvcYaml)).To(Succeed(),
+				claim, err := manifestbuilders.PersistentVolumeClaim(wffcPVC)
+				Expect(err).ToNot(HaveOccurred(), "failed to build WFFC PVC")
+				deferCleanupPVCs(clusterProxy, claim)
+				// Dump the PVC even if the VM is never created, since the
+				// Consistently below may fail before the VM exists.
+				vmoperator.DeferCleanupWithDumpOnFailure(nil, pvcDumps(clusterProxy, claim)...)
+				Expect(svClusterClient.Create(ctx, claim)).To(Succeed(),
 					"failed to pre-create WFFC PVC %q", wffcPVC.ClaimName)
-				pvcsYamls = append(pvcsYamls, pvcYaml)
 
 				By("Verifying the PVC remains Pending before any consumer is created")
 				Consistently(func(g Gomega) {
@@ -2647,7 +3564,8 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					Should(Succeed(), "WFFC PVC %q unexpectedly bound before VM was created", wffcPVC.ClaimName)
 
 				By("Creating a VirtualMachine that references the WFFC PVC")
-				wffcVMYaml := manifestbuilders.GetVirtualMachineYamlA5(manifestbuilders.VirtualMachineYaml{
+				// The PVC already exists, so create only the VirtualMachine.
+				wffcVM := manifestbuilders.VirtualMachineA5(manifestbuilders.VirtualMachineYaml{
 					Namespace:        vmSvcNamespace,
 					Name:             wffcVMName,
 					ImageName:        linuxVMIName,
@@ -2655,9 +3573,8 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					StorageClassName: clusterResources.StorageClassName,
 					PVCs:             []manifestbuilders.PVC{wffcPVC},
 				})
-				vmYamls = append(vmYamls, wffcVMYaml)
-				Expect(clusterProxy.ApplyWithArgs(ctx, wffcVMYaml)).To(Succeed(),
-					"failed to create VirtualMachine %q with WFFC PVC", wffcVMName)
+				vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, wffcVM, false,
+					hardwareVMDumps(clusterProxy, vmSvcNamespace, wffcVMName, wffcPVC.ClaimName)...)
 
 				backfilledVolumes := getBackfilledVolumes(ctx, config,
 					svClusterClient, vmSvcNamespace, wffcVMName,
@@ -2667,7 +3584,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 
 				By("Verifying the WFFC PVC is bound after the VM powers on")
 				pvc := &corev1.PersistentVolumeClaim{}
-				err := svClusterClient.Get(ctx, types.NamespacedName{
+				err = svClusterClient.Get(ctx, types.NamespacedName{
 					Namespace: vmSvcNamespace,
 					Name:      wffcPVC.ClaimName,
 				}, pvc)

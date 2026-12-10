@@ -425,6 +425,78 @@ var _ = Describe("Reconcile", func() {
 					}
 				})
 
+				It("should not register a disk that has a pending extend until it is applied", func() {
+					// Mimic updateVirtualDiskDeviceChanges extending the disk.
+					extended := moVM.Config.Hardware.Device[1].(*vimtypes.VirtualDisk)
+					edited := *extended
+					edited.CapacityInBytes = 50 * 1024 * 1024 * 1024
+					configSpec.DeviceChange = append(
+						configSpec.DeviceChange,
+						&vimtypes.VirtualDeviceConfigSpec{
+							Operation: vimtypes.VirtualDeviceConfigSpecOperationEdit,
+							Device:    &edited,
+						})
+
+					Expect(unmanagedvolsreg.Reconcile(
+						ctx,
+						k8sClient,
+						vimClient,
+						vm,
+						moVM,
+						configSpec)).To(Succeed())
+
+					var pvcList corev1.PersistentVolumeClaimList
+					Expect(k8sClient.List(ctx, &pvcList)).To(Succeed())
+					Expect(pvcList.Items).To(BeEmpty())
+
+					// Once the extend is applied, the disk is registered with
+					// its new capacity.
+					moVM.Config.Hardware.Device[1] = &edited
+					configSpec = &vimtypes.VirtualMachineConfigSpec{}
+
+					Expect(unmanagedvolsreg.Reconcile(
+						ctx,
+						k8sClient,
+						vimClient,
+						vm,
+						moVM,
+						configSpec)).To(MatchError(unmanagedvolsreg.ErrPendingRegister))
+
+					Expect(k8sClient.List(ctx, &pvcList)).To(Succeed())
+					Expect(pvcList.Items).To(HaveLen(1))
+					expectedStorage := *kubeutil.BytesToResource(50 * 1024 * 1024 * 1024)
+					Expect(pvcList.Items[0].Spec.Resources.Requests[corev1.ResourceStorage].Equal(expectedStorage)).To(BeTrue())
+				})
+
+				DescribeTable("should register a disk when the pending edit does not extend it",
+					func(key int32, capacityInBytes int64) {
+						edited := *moVM.Config.Hardware.Device[1].(*vimtypes.VirtualDisk)
+						edited.Key = key
+						edited.CapacityInBytes = capacityInBytes
+						configSpec.DeviceChange = append(
+							configSpec.DeviceChange,
+							&vimtypes.VirtualDeviceConfigSpec{
+								Operation: vimtypes.VirtualDeviceConfigSpecOperationEdit,
+								Device:    &edited,
+							})
+
+						Expect(unmanagedvolsreg.Reconcile(
+							ctx,
+							k8sClient,
+							vimClient,
+							vm,
+							moVM,
+							configSpec)).To(MatchError(unmanagedvolsreg.ErrPendingRegister))
+
+						var pvcList corev1.PersistentVolumeClaimList
+						Expect(k8sClient.List(ctx, &pvcList)).To(Succeed())
+						Expect(pvcList.Items).To(HaveLen(1))
+					},
+					Entry("same capacity, ex. a policy-only edit", int32(300), int64(2*1024*1024*1024)),
+					Entry("smaller capacity", int32(300), int64(1024*1024*1024)),
+					Entry("larger capacity but a different disk", int32(301), int64(50*1024*1024*1024)),
+				)
+
 				It("should add volumes to VM spec and return ErrPendingBackfill then ErrPendingRegister", func() {
 					Expect(unmanagedvolsreg.Reconcile(
 						ctx,
@@ -482,12 +554,82 @@ var _ = Describe("Reconcile", func() {
 							"%s/folder/vm1/regular-disk.vmdk?dcPath=%%2FDC0&dsName=LocalDS_0",
 							httpPrefix)))
 					Expect(crv.Spec.AccessMode).To(Equal(corev1.ReadWriteOnce))
-					Expect(crv.Labels["vmoperator.vmware.com/created-by"]).To(Equal(vm.Name))
 					Expect(crv.OwnerReferences).To(HaveLen(1))
 					Expect(crv.OwnerReferences[0].Kind).To(Equal("VirtualMachine"))
 					Expect(crv.OwnerReferences[0].Name).To(Equal(vm.Name))
 					Expect(*crv.OwnerReferences[0].Controller).To(BeTrue())
 					Expect(crv.Spec.BackingType).ToNot(BeEmpty())
+				})
+
+				It("should replace a CnsRegisterVolume owned by a different VM instead of trusting it", func() {
+					Expect(unmanagedvolsreg.Reconcile(
+						ctx,
+						k8sClient,
+						vimClient,
+						vm,
+						moVM,
+						configSpec)).To(MatchError(unmanagedvolsreg.ErrPendingRegister))
+
+					claimName := vmopv1util.FindByTargetID(
+						vmopv1.VirtualControllerTypeSCSI,
+						1, 0, vm.Spec.Volumes...).PersistentVolumeClaim.ClaimName
+
+					createBatchAttachWithPVCVolumeIDCacheMiss(ctx, k8sClient, vm, claimName)
+
+					// Simulate a stale CnsRegisterVolume left behind by a
+					// different VM instance that happened to produce the
+					// same deterministic PVC/CRV name (e.g. after its
+					// owning VM's controller owner ref was removed
+					// out-of-band prior to that VM's deletion).
+					staleCRV := &cnsv1alpha1.CnsRegisterVolume{
+						ObjectMeta: metav1.ObjectMeta{
+							Name:      claimName,
+							Namespace: vm.Namespace,
+							OwnerReferences: []metav1.OwnerReference{
+								{
+									APIVersion: vmopv1.GroupVersion.String(),
+									Kind:       "VirtualMachine",
+									Name:       "some-other-vm",
+									UID:        "11111111-1111-1111-1111-111111111111",
+									Controller: new(true),
+								},
+							},
+						},
+						Spec: cnsv1alpha1.CnsRegisterVolumeSpec{
+							PvcName:     claimName,
+							DiskURLPath: "[LocalDS_0] some-other-vm/stale-disk.vmdk",
+						},
+						Status: cnsv1alpha1.CnsRegisterVolumeStatus{
+							Registered: true,
+						},
+					}
+					Expect(k8sClient.Create(ctx, staleCRV)).To(Succeed())
+
+					Expect(unmanagedvolsreg.Reconcile(
+						ctx,
+						k8sClient,
+						vimClient,
+						vm,
+						moVM,
+						configSpec)).To(MatchError(unmanagedvolsreg.ErrPendingRegister))
+
+					crv := &cnsv1alpha1.CnsRegisterVolume{}
+					Expect(k8sClient.Get(ctx, ctrlclient.ObjectKey{
+						Namespace: vm.Namespace,
+						Name:      claimName,
+					}, crv)).To(Succeed())
+
+					// The stale, foreign object must have been replaced
+					// with a fresh one owned by this VM, not trusted as
+					// already-registered.
+					Expect(crv.OwnerReferences).To(HaveLen(1))
+					Expect(crv.OwnerReferences[0].Name).To(Equal(vm.Name))
+					Expect(crv.OwnerReferences[0].UID).To(Equal(vm.UID))
+					Expect(crv.Status.Registered).To(BeFalse())
+					Expect(crv.Spec.DiskURLPath).To(Equal(
+						fmt.Sprintf(
+							"%s/folder/vm1/regular-disk.vmdk?dcPath=%%2FDC0&dsName=LocalDS_0",
+							httpPrefix)))
 				})
 			})
 
@@ -608,7 +750,6 @@ var _ = Describe("Reconcile", func() {
 							"%s/folder/vm1/multiwriter-disk.vmdk?dcPath=%%2FDC0&dsName=LocalDS_0",
 							httpPrefix)))
 					Expect(crv.Spec.AccessMode).To(Equal(corev1.ReadWriteMany))
-					Expect(crv.Labels["vmoperator.vmware.com/created-by"]).To(Equal(vm.Name))
 					Expect(crv.OwnerReferences).To(HaveLen(1))
 					Expect(crv.OwnerReferences[0].Kind).To(Equal("VirtualMachine"))
 					Expect(crv.OwnerReferences[0].Name).To(Equal(vm.Name))
@@ -1057,9 +1198,6 @@ var _ = Describe("Reconcile", func() {
 						ObjectMeta: metav1.ObjectMeta{
 							Name:      "my-vm-134e95b6",
 							Namespace: vm.Namespace,
-							Labels: map[string]string{
-								"vmoperator.vmware.com/created-by": vm.Name,
-							},
 							OwnerReferences: []metav1.OwnerReference{
 								{
 									APIVersion: vmopv1.GroupVersion.String(),
@@ -2162,9 +2300,6 @@ var _ = Describe("Reconcile", func() {
 						ObjectMeta: metav1.ObjectMeta{
 							Name:      "my-vm-9eb41331",
 							Namespace: vm.Namespace,
-							Labels: map[string]string{
-								"vmoperator.vmware.com/created-by": vm.Name,
-							},
 							OwnerReferences: []metav1.OwnerReference{
 								{
 									APIVersion: vmopv1.GroupVersion.String(),
@@ -2298,8 +2433,14 @@ var _ = Describe("Reconcile", func() {
 						ObjectMeta: metav1.ObjectMeta{
 							Name:      "my-vm-1aeeec80",
 							Namespace: vm.Namespace,
-							Labels: map[string]string{
-								pkgconst.CreatedByLabel: vm.Name,
+							OwnerReferences: []metav1.OwnerReference{
+								{
+									APIVersion: vmopv1.GroupVersion.String(),
+									Kind:       "VirtualMachine",
+									Name:       vm.Name,
+									UID:        vm.UID,
+									Controller: ptr.To(true),
+								},
 							},
 						},
 						Spec: cnsv1alpha1.CnsRegisterVolumeSpec{

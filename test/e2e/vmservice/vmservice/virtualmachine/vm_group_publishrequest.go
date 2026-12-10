@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/vmware/govmomi/find"
 	"github.com/vmware/govmomi/object"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
 	capiutil "sigs.k8s.io/cluster-api/util"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -24,7 +26,6 @@ import (
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/manifestbuilders"
-	"github.com/vmware-tanzu/vm-operator/test/e2e/testutils"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/common"
 	e2eConfig "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/config"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/consts"
@@ -81,15 +82,18 @@ func VMGroupPublishRequestSpec(ctx context.Context, inputGetter func() VMGroupPu
 		kubeConfig := vmSvcClusterProxy.GetKubeconfigPath()
 
 		vCenterHostname := vcenter.GetVCPNIDFromKubeconfig(ctx, kubeConfig)
-		vimClient, err := vcenter.NewVimClient(
+		vimClient, err := vcenter.NewVimClientWithLogout(
 			vCenterHostname,
 			testbed.AdminUsername,
 			testbed.AdminPassword,
 		)
 		Expect(err).NotTo(HaveOccurred())
 
-		sshCommandRunner, _, _ := testutils.GetHelpersFromKubeconfig(ctx, kubeConfig)
-		user, nonAdminClient = setupNonAdminUserForTests(ctx, vimClient, sshCommandRunner, vmSvcClusterProxy.GetClient(), vmSvcClusterProxy)
+		user, nonAdminClient = setupNonAdminUserForTests(ctx, vimClient, vmSvcClusterProxy)
+		DeferCleanup(func() {
+			By("Deleting non admin user")
+			vcenter.DeleteUserOrFail(user)
+		})
 
 		inventoryFolderName := fmt.Sprintf("%s-%s-%s", vmPubSpecName, "folder", capiutil.RandomString(4))
 		inventoryCLName = fmt.Sprintf("%s-%s-%s", vmPubSpecName, "content-library", capiutil.RandomString(4))
@@ -123,8 +127,21 @@ func VMGroupPublishRequestSpec(ctx context.Context, inputGetter func() VMGroupPu
 	}
 
 	createVMs := func() {
-		vmservice.DeployVMWithCloudInit(ctx, vmSvcClusterProxy, vmSvcE2EConfig, vmSvcClusterResources, vmSvcNamespace, vm1Name, vmChildGroupName, nil)
-		vmservice.DeployVMWithCloudInit(ctx, vmSvcClusterProxy, vmSvcE2EConfig, vmSvcClusterResources, vmSvcNamespace, vm0Name, vmGroupName, nil)
+		imageName := vmoperator.WaitForVirtualMachineImageName(
+			ctx,
+			&vmSvcE2EConfig.Config,
+			vmSvcClusterProxy.GetClient(),
+			vmSvcNamespace,
+			vmservice.GetDefaultImageDisplayName(vmSvcClusterResources))
+
+		for _, vm := range []*vmopv1.VirtualMachine{
+			newGroupMemberVM(vmSvcNamespace, vm1Name, vmChildGroupName, imageName, *vmSvcClusterResources),
+			newGroupMemberVM(vmSvcNamespace, vm0Name, vmGroupName, imageName, *vmSvcClusterResources),
+		} {
+			By(fmt.Sprintf("Creating VirtualMachine %s/%s in group %s", vm.Namespace, vm.Name, vm.Spec.GroupName))
+			Expect(vmSvcClusterProxy.GetClient().Create(ctx, vm)).To(Succeed(), "failed to create VirtualMachine %+v", vm)
+		}
+
 		vmoperator.VerifyVirtualMachineGroupLinked(ctx, vmSvcE2EConfig, vmSvcClusterProxy.GetClient(), vmSvcNamespace, vmGroupName, sets.New([]vmopv1.GroupMember{
 			{Kind: "VirtualMachine", Name: vm0Name},
 			{Kind: "VirtualMachineGroup", Name: vmChildGroupName},
@@ -145,9 +162,8 @@ func VMGroupPublishRequestSpec(ctx context.Context, inputGetter func() VMGroupPu
 
 	skipChecks := func() {
 		skipper.SkipUnlessInfraIs(vmGroupPubInput.Config.InfraConfig.InfraName, consts.WCP)
-		skipper.SkipUnlessVMImageRegistryFSSEnabled(ctx, vmSvcClusterProxy.GetClient(), vmSvcE2EConfig)
-		skipper.SkipUnlessSupervisorCapabilityEnabled(ctx, vmSvcClusterProxy, consts.VMGroupsCapabilityName)
-		skipper.SkipUnlessSupervisorCapabilityEnabled(ctx, vmSvcClusterProxy, consts.InventoryContentLibraryCapabilityName)
+		skipper.SkipUnlessSupervisorCapabilityEnabled(vmGroupPubInput.Config.SupervisorCapabilities, consts.VMGroupsCapabilityName)
+		skipper.SkipUnlessSupervisorCapabilityEnabled(vmGroupPubInput.Config.SupervisorCapabilities, consts.InventoryContentLibraryCapabilityName)
 
 		skipCleanup = false
 	}
@@ -172,7 +188,7 @@ func VMGroupPublishRequestSpec(ctx context.Context, inputGetter func() VMGroupPu
 		vmGroupCancelPodWatches := framework.WatchPodLogsAndEventsInNamespaces(
 			ctx,
 			[]string{vmSvcE2EConfig.GetVariable("VMOPNamespace")},
-			vmSvcClusterProxy.GetClientSet(),
+			vmSvcClusterProxy.GetRESTConfig(),
 			filepath.Join(vmGroupPubInput.ArtifactFolder, vmGroupPubSpecName))
 		DeferCleanup(vmGroupCancelPodWatches)
 
@@ -193,7 +209,15 @@ func VMGroupPublishRequestSpec(ctx context.Context, inputGetter func() VMGroupPu
 	detachAndDeleteWritableLocalCL := func() {
 		Expect(vmGroupPubInput.WCPClient.DisassociateImageRegistryContentLibrariesFromNamespace(vmSvcNamespace, targetCLID)).To(
 			Succeed(), "failed to detach content library '%s' from namespace '%s'", targetCLID, vmSvcNamespace)
-		Expect(vmGroupPubInput.WCPClient.DeleteLocalContentLibrary(targetCLID)).To(
+
+		// vCenter's Content Library Service can briefly hold the library in a
+		// "NotAllowedInCurrentState"/"in use" state right after the last publish
+		// into it completes, even though the publish request itself already
+		// reported success. Retry until that transient lock clears instead of
+		// failing outright.
+		Eventually(func(g Gomega) {
+			g.Expect(vmGroupPubInput.WCPClient.DeleteLocalContentLibrary(targetCLID)).To(Succeed())
+		}).WithTimeout(2*time.Minute).Should(
 			Succeed(), "failed to delete the publish content library, CL ID: %s", targetCLID)
 	}
 
@@ -227,6 +251,19 @@ func VMGroupPublishRequestSpec(ctx context.Context, inputGetter func() VMGroupPu
 			Target:          target,
 			VirtualMachines: vms,
 		}, "")
+
+		// Publishing to an Inventory library clones each source VM as a
+		// template via vSphere's CloneVM_Task, which can take far longer
+		// than the group's Complete condition that follows. Wait for every
+		// child's Uploaded condition on its own generous budget first so
+		// that slow, VC-side clone doesn't have to fit inside the shorter
+		// budget used for Complete.
+		vmoperator.WaitForVirtualMachineGroupPublishRequestImagesUploaded(
+			ctx,
+			vmSvcE2EConfig,
+			vmSvcClusterProxy.GetClient(),
+			vmSvcNamespace,
+			groupPubName)
 		vmoperator.VerifyVirtualMachineGroupPublishRequestCompleted(
 			ctx,
 			vmSvcE2EConfig,
@@ -297,8 +334,39 @@ func VMGroupPublishRequestSpec(ctx context.Context, inputGetter func() VMGroupPu
 		By("create a vm group publish with target inventory library should succeed")
 		createInventoryContentLibrary()
 		vmGroupPublish(vmGroupPubName+"-inventory", inventoryCLName, []string{vm0Name})
-
-		By("Deleting non admin user")
-		vcenter.DeleteUserOrFail(user)
 	})
+}
+
+// newGroupMemberVM returns a VirtualMachine that joins the named group.
+//
+// The VM is built as a typed struct rather than rendered YAML because
+// promoteDisksMode is not a field on the shared VirtualMachineYaml fixture, and
+// this spec needs it: the spec publishes the same VM three times, and the
+// second and third publishes land in the window where a background PromoteDisks
+// task is running on the source VM. Observed on a loaded testbed: the first
+// group publish (issued before promotion starts) completes in well under a
+// minute, while the next one, issued roughly a minute after the VMs were
+// created, never reports Complete and the spec times out. Disabling promotion
+// removes that collision; disk provenance is irrelevant to the
+// subset-selection and publish-completion behavior under test here.
+//
+// Power state is intentionally left unset to match what the fixture rendered;
+// the API defaults it to PoweredOn on create.
+func newGroupMemberVM(
+	namespace, name, groupName, imageName string,
+	clusterResources e2eConfig.Resources) *vmopv1.VirtualMachine {
+
+	return &vmopv1.VirtualMachine{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: namespace,
+			Name:      name,
+		},
+		Spec: vmopv1.VirtualMachineSpec{
+			GroupName:        groupName,
+			ClassName:        clusterResources.VMClassName,
+			StorageClass:     clusterResources.StorageClassName,
+			ImageName:        imageName,
+			PromoteDisksMode: vmopv1.VirtualMachinePromoteDisksModeDisabled,
+		},
+	}
 }

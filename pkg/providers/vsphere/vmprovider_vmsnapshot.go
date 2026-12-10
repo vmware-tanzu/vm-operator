@@ -395,11 +395,12 @@ func (vs *vSphereVMProvider) reconcileSnapshotRevertDoTask(
 	var currentRef vimtypes.ManagedObjectReference
 	if s := vmCtx.MoVM.Snapshot; s != nil {
 		if c := s.CurrentSnapshot; c != nil {
-			currentRef = ref.Reference()
+			currentRef = c.Reference()
 			logger = logger.WithValues("currentSnapshot", currentRef.Value)
 		}
 	}
-	logger = logger.WithValues("isCurrent", currentRef == *ref)
+	isCurrent := currentRef == *ref
+	logger = logger.WithValues("isCurrent", isCurrent)
 	vmCtx.Context = logr.NewContext(vmCtx.Context, logger)
 
 	logger.Info("Starting snapshot revert operation")
@@ -419,13 +420,23 @@ func (vs *vSphereVMProvider) reconcileSnapshotRevertDoTask(
 		"snapshot revert in progress",
 	)
 
-	// Perform the actual snapshot revert
-	logger.V(4).Info("Starting vSphere snapshot revert operation")
-	if err := vs.performSnapshotRevert(
-		vmCtx, vcVM, ref, desiredSnapshotName); err != nil {
+	if isCurrent {
+		// Already on the desired snapshot; nothing to revert on vSphere.
+		logger.V(4).Info(
+			"Skipping vSphere snapshot revert operation, VM is already on desired snapshot")
+	} else {
+		logger.V(4).Info("Starting vSphere snapshot revert operation")
+		if err := vs.performSnapshotRevert(
+			vmCtx, vcVM, ref, desiredSnapshotName); err != nil {
 
-		return fmt.Errorf("failed to revert vSphere snapshot %q: %w",
-			desiredSnapshotName, err)
+			// The revert itself failed, so clear the annotation to let
+			// the next retry attempt it again.
+			delete(vmCtx.VM.Annotations,
+				pkgconst.VirtualMachineSnapshotRevertInProgressAnnotationKey)
+
+			return fmt.Errorf("failed to revert vSphere snapshot %q: %w",
+				desiredSnapshotName, err)
+		}
 	}
 
 	// TODO (AKP): We will modify the snapshot workflow to always skip the
@@ -443,6 +454,13 @@ func (vs *vSphereVMProvider) reconcileSnapshotRevertDoTask(
 
 	if err := vs.restoreVMSpecFromSnapshot(
 		vmCtx, vcVM, obj, snapNode); err != nil {
+
+		// The vSphere revert already succeeded (isCurrent will be true on the
+		// next reconcile, so it won't be re-attempted), but the spec
+		// restoration failed. Clear the annotation so reconcileSnapshotRevertCheckTask
+		// does not permanently block retries of the restoration step.
+		delete(vmCtx.VM.Annotations,
+			pkgconst.VirtualMachineSnapshotRevertInProgressAnnotationKey)
 
 		err := fmt.Errorf(
 			"failed to restore vm spec and metadata from snapshot: %w", err)
@@ -849,6 +867,49 @@ func ReconcileSnapshotWaitForCRVCondition(
 	return nil
 }
 
+// getDisksFromSnapshot retrieves the hardware configuration of the snapshot and extracts the disks.
+func getDisksFromSnapshot(vmCtx pkgctx.VirtualMachineContext, vcVM *object.VirtualMachine, snapRef vimtypes.ManagedObjectReference) ([]vmopv1.VirtualMachineSnapshotDiskStatus, error) {
+	logger := pkglog.FromContextOrDefault(vmCtx)
+
+	var moSnap mo.VirtualMachineSnapshot
+	ctx := pkgctx.WithVCOpID(vmCtx, vmCtx.VM, "getDisksFromSnapshot")
+	if err := vcVM.Properties(ctx, snapRef, []string{"config.hardware.device"}, &moSnap); err != nil {
+		return nil, fmt.Errorf("failed to fetch snapshot hardware configuration: %w", err)
+	}
+
+	var disks []vmopv1.VirtualMachineSnapshotDiskStatus
+	for _, dev := range moSnap.Config.Hardware.Device {
+		if disk, ok := dev.(*vimtypes.VirtualDisk); ok {
+			var uuid, changeID string
+			switch backing := disk.Backing.(type) {
+			case *vimtypes.VirtualDiskFlatVer2BackingInfo:
+				uuid = backing.Uuid
+				changeID = backing.ChangeId
+			case *vimtypes.VirtualDiskSeSparseBackingInfo:
+				uuid = backing.Uuid
+				changeID = backing.ChangeId
+			case *vimtypes.VirtualDiskSparseVer2BackingInfo:
+				uuid = backing.Uuid
+				changeID = backing.ChangeId
+			case *vimtypes.VirtualDiskRawDiskMappingVer1BackingInfo:
+				uuid = backing.Uuid
+				changeID = backing.ChangeId
+			default:
+				logger.V(4).Info("Skipping disk backing type", "type", fmt.Sprintf("%T", backing))
+			}
+
+			if uuid != "" {
+				disks = append(disks, vmopv1.VirtualMachineSnapshotDiskStatus{
+					ID:                     uuid,
+					ChangedBlockTrackingID: changeID,
+				})
+			}
+		}
+	}
+
+	return disks, nil
+}
+
 // ReconcileCurrentSnapshot reconciles the current snapshot owned by the VM.
 func ReconcileCurrentSnapshot(
 	vmCtx pkgctx.VirtualMachineContext,
@@ -1031,6 +1092,18 @@ func ReconcileCurrentSnapshot(
 			snapshotToProcess.Name, err)
 	}
 
+	var disks []vmopv1.VirtualMachineSnapshotDiskStatus
+	if pkgcfg.FromContext(vmCtx).Features.CSIBackupAPI {
+		disks, err = getDisksFromSnapshot(vmCtx, vcVM, snapNode.Snapshot)
+		if err != nil {
+			if markErr := markSnapshotFailed(vmCtx, k8sClient, snapshotToProcess, err); markErr != nil {
+				return fmt.Errorf("failed to mark snapshot as failed: %w", markErr)
+			}
+			return fmt.Errorf("failed to get disks for snapshot %q: %w",
+				snapshotToProcess.Name, err)
+		}
+	}
+
 	// Update the snapshot status with the successful result
 	if err = kubeutil.PatchSnapshotSuccessStatus(
 		vmCtx,
@@ -1038,7 +1111,8 @@ func ReconcileCurrentSnapshot(
 		k8sClient,
 		snapshotToProcess,
 		snapNode,
-		vmCtx.VM.Spec.PowerState); err != nil {
+		vmCtx.VM.Spec.PowerState,
+		disks); err != nil {
 
 		return fmt.Errorf("failed to update snapshot %q status: %w",
 			snapshotToProcess.Name, err)

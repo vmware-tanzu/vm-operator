@@ -9,6 +9,10 @@ import (
 )
 
 const (
+	// ValidatingWebhookConfigurationName is the VM Operator validating webhook
+	// configuration whose CA bundle is used by storage policy quota extensions.
+	ValidatingWebhookConfigurationName = "vmware-system-vmop-validating-webhook-configuration"
+
 	createdAtPrefix = "vmoperator.vmware.com/created-at-"
 
 	// CreatedAtBuildVersionAnnotationKey is set on VirtualMachine
@@ -250,10 +254,6 @@ const (
 	// reconcile priority for an object.
 	ReconcilePriorityAnnotationKey = "vmoperator.vmware.com.protected/reconcile-priority"
 
-	// CreatedByLabel is the label key that indicates an object was
-	// created on behalf of a VM Operator VM. The value is the name of a VM.
-	CreatedByLabel = "vmoperator.vmware.com/created-by"
-
 	// NoUnmanagedVolumesRegisterAnnotationKey is the annotation to not create any CNSRegisterVolumes
 	// by skipping the unmanaged volume register reconcile.
 	NoUnmanagedVolumesRegisterAnnotationKey = "vmoperator.vmware.com/no-unmanaged-volumes-register"
@@ -261,4 +261,26 @@ const (
 	// PVCEncryptionClassNameAnnotation specifies the name of an EncryptionClass
 	// on a PVC.
 	PVCEncryptionClassNameAnnotation = "csi.vsphere.encryption-class"
+
+	// KeepOwnerRefAnnotationKey is the annotation that, when present on a
+	// PersistentVolumeClaim, opts it out of having a VirtualMachine's
+	// OwnerReference removed when the PVC is no longer attached to that VM
+	// at the time the VM is deleted. Presence of the key is sufficient; the
+	// value is never inspected.
+	KeepOwnerRefAnnotationKey = "vmoperator.vmware.com/keep-owner-ref"
+
+	// NetworkInterfaceVMNameLabel is the label put on a network interface CR that identifies
+	// its VM by name.
+	NetworkInterfaceVMNameLabel = "vmoperator.vmware.com/vm-name"
+
+	// ExternalNetworkInterfaceAnnotation is the annotation put on a network
+	// interface CR that is externally managed, meaning it was not created by VM
+	// Operator and is referenced by a VM interface's ExternalRef. VM Operator
+	// never deletes such a CR, regardless of its owner references, and removes
+	// the VM association metadata from it when it is no longer referenced.
+	ExternalNetworkInterfaceAnnotation = "vmoperator.vmware.com/external-network-interface"
+
+	// VPCAttachmentRef annotation key is for VPC SubnetPort to get virtual
+	// machine name.
+	VPCAttachmentRef = "nsx.vmware.com/attachment_ref"
 )

@@ -22,6 +22,7 @@ var suite = builder.NewTestSuiteForControllerWithContext(
 			pkgcfg.NewContextWithDefaultConfig(),
 			func(config *pkgcfg.Config) {
 				config.Features.PodVMOnStretchedSupervisor = true
+				config.Features.StoragePolicyMutability = true
 			},
 		),
 	),

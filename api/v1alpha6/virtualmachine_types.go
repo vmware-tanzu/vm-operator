@@ -135,6 +135,43 @@ const (
 	//  - Other properties can be modified, but the changes will not be applied until the VM is powered off and then powered on again.
 	//  - A third category of properties requires the VM to be powered off before any modification can even be made.
 	VirtualMachineConditionComputeConfigSynced = "VirtualMachineComputeConfigSynced"
+
+	// VirtualMachineConditionLifecycleHookReady reflects the last lifecycle
+	// stage with hooks that VM Operator evaluated: Create, PowerStateChange,
+	// Delete or ResourceDelete. It is True when the stage's hooks finished
+	// without failure or the hold was abandoned, False while the stage is
+	// blocked or a hook failed, and Unknown when VM Operator could not
+	// evaluate the stage's hooks (the action stays held and is retried). The
+	// condition is absent until a stage with hooks is reached, and never
+	// written for a VM in a namespace with no hooks; consumers treat absent
+	// as True.
+	VirtualMachineConditionLifecycleHookReady = "LifecycleHookReady"
+
+	// VirtualMachineLifecycleHookReadyCreateStageReason is the
+	// VirtualMachineConditionLifecycleHookReady reason when the Create stage
+	// was the last one evaluated.
+	VirtualMachineLifecycleHookReadyCreateStageReason = "CreateStage"
+
+	// VirtualMachineLifecycleHookReadyPowerStateChangeStageReason is the
+	// VirtualMachineConditionLifecycleHookReady reason when the
+	// PowerStateChange stage was the last one evaluated.
+	VirtualMachineLifecycleHookReadyPowerStateChangeStageReason = "PowerStateChangeStage"
+
+	// VirtualMachineLifecycleHookReadyDeleteStageReason is the
+	// VirtualMachineConditionLifecycleHookReady reason when the Delete stage
+	// was the last one evaluated.
+	VirtualMachineLifecycleHookReadyDeleteStageReason = "DeleteStage"
+
+	// VirtualMachineLifecycleHookReadyResourceDeleteStageReason is the
+	// VirtualMachineConditionLifecycleHookReady reason when the
+	// ResourceDelete stage was the last one evaluated.
+	VirtualMachineLifecycleHookReadyResourceDeleteStageReason = "ResourceDeleteStage"
+
+	// VirtualMachineConditionInfraMigrationReady is the mirror of the Ready
+	// condition of the VM's VirtualMachineInfraMigration, which is the resource
+	// with the same namespace and name as the VM, and indicates whether the
+	// migration has converged on its target infrastructure.
+	VirtualMachineConditionInfraMigrationReady = "VirtualMachineInfraMigrationReady"
 )
 
 const (
@@ -181,8 +218,8 @@ const (
 
 	// VirtualMachinePrerequisiteNotMetReason is used on synced conditions when one or more
 	// spec fields cannot be applied because a prerequisite is not satisfied — for example, a
-	// minimum hardware version requirement or a runtime condition such as EFI firmware or a
-	// configured vNUMA topology. The condition message lists every blocked field and why.
+	// minimum hardware version requirement or a runtime condition such as a configured vNUMA
+	// topology. The condition message lists every blocked field and why.
 	VirtualMachinePrerequisiteNotMetReason = "PrerequisiteNotMet"
 
 	// VirtualMachinePowerOffRequiredReason is used on synced conditions when the VM is
@@ -193,9 +230,10 @@ const (
 	// has been applied but takes effect only after a guest power cycle.
 	VirtualMachinePowerCyclePendingReason = "PowerCyclePending"
 
-	// VirtualMachineNetworkErrorReason indicates that reconciliation of
-	// VirtualMachineNetworkConfigSynced failed with an unexpected error.
-	VirtualMachineNetworkErrorReason = "Error"
+	// VirtualMachineInfraInMaintenanceReason is used on the PowerStateSynced
+	// condition when VM Operator's attempt to converge spec.powerState fails
+	// because the underlying infrastructure is undergoing maintenance.
+	VirtualMachineInfraInMaintenanceReason = "InfraInMaintenance"
 
 	// VirtualMachineExtraConfigErrorReason indicates that reconciliation of
 	// VirtualMachineExtraConfigSynced failed with an unexpected error.
@@ -208,6 +246,24 @@ const (
 	// VirtualMachinePowerCyclePendingReason). This is expected to resolve to
 	// True once a later reconcile observes the applied change.
 	VirtualMachineExtraConfigMismatchReason = "ExtraConfigMismatch"
+
+	// VirtualMachineComputeConfigMismatchReason is used on VirtualMachineConditionComputeConfigSynced
+	// when the VM's spec compute fields differ from the live vSphere configuration.
+	// The controller will apply the change on the current or next reconcile loop.
+	VirtualMachineComputeConfigMismatchReason = "ComputeConfigMismatch"
+
+	// VirtualMachineNetworkConfigErrorReason indicates that reconciliation of
+	// VirtualMachineNetworkConfigSynced failed with an unexpected error.
+	VirtualMachineNetworkConfigErrorReason = "NetworkConfigError"
+
+	// VirtualMachineNetworkConfigMismatchReason is used on the
+	// NetworkConfigSynced condition when the VM's observed NIC ExtraConfig
+	// does not yet match spec.network.interfaces, but the pending change is
+	// neither blocked (see VirtualMachinePrerequisiteNotMetReason /
+	// VirtualMachinePowerOffRequiredReason) nor power-cycle-pending (see
+	// VirtualMachinePowerCyclePendingReason). This is expected to resolve to
+	// True once a later reconcile observes the applied change.
+	VirtualMachineNetworkConfigMismatchReason = "NetworkConfigMismatch"
 )
 
 const (
@@ -512,16 +568,23 @@ type VirtualMachineCryptoSpec struct {
 	// selected, the files in the VM's home directory and non-PVC virtual disks
 	// will be encrypted
 	//
+	// If there is a default key provider and a VolumeAttributesClass with an
+	// encryption storage policy is selected, the files in the VM's home
+	// directory will be encrypted. For an existing VM, a virtual disk that is
+	// not backed by a PVC is not encrypted because of that storage policy.
+	//
 	// If there is a default key provider and a VM Class with a virtual, trusted
 	// platform module (vTPM) is selected, the files in the VM's home directory,
 	// minus any virtual disks, will be encrypted.
 	//
 	// If the underlying vSphere platform does not have a default key provider,
-	// then this field is required when specifying an encryption storage class
-	// and/or a VM Class with a vTPM.
+	// then this field is required when specifying an encryption storage class,
+	// a VolumeAttributesClass with an encryption storage policy, and/or a VM
+	// Class with a vTPM.
 	//
-	// If this field is set, spec.storageClass must use an encryption-enabled
-	// storage class.
+	// If this field is set, the VM's storage policy must be encryption-enabled.
+	// That is the storage policy of spec.volumeAttributesClassName when it is
+	// set, otherwise the storage policy of spec.storageClass.
 	EncryptionClassName string `json:"encryptionClassName,omitempty"`
 
 	// +optional
@@ -795,6 +858,17 @@ const (
 // VirtualMachineSpec defines the desired state of a VirtualMachine.
 type VirtualMachineSpec struct {
 	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$`
+
+	// ReservedProfileName identifies a VirtualMachineReservedProfile in this
+	// namespace. Omission inherits the class default; an explicit empty string
+	// selects no profile. A non-empty value must be a DNS-1123 subdomain. A
+	// selected profile must match the VM's CPU, memory and passthrough device
+	// configuration.
+	ReservedProfileName *string `json:"reservedProfileName,omitempty"`
+
+	// +optional
 
 	// Image describes the reference to the VirtualMachineImage or
 	// ClusterVirtualMachineImage resource used to deploy this VM.
@@ -914,6 +988,24 @@ type VirtualMachineSpec struct {
 	//
 	// Please see https://kubernetes.io/docs/concepts/storage/volume-attributes-classes/
 	// for more information on Kubernetes volume attribute classes.
+	//
+	// The storage policy that the VolumeAttributesClass refers to takes
+	// precedence over the one that spec.storageClass refers to.
+	//
+	// Please note this field is only supported when the storage policy
+	// mutability capability is enabled. A request that sets this field, or
+	// changes it to another value, while the capability is disabled is
+	// rejected. Leaving the field unchanged is always allowed.
+	//
+	// Once set, this field cannot be removed. The storage policy of the
+	// VolumeAttributesClass takes precedence over the one of the
+	// StorageClass, so removing the field would silently change the VM's
+	// effective storage policy.
+	//
+	// Changing this field on an existing VM requests a storage migration to
+	// the storage policy of the new VolumeAttributesClass. Once the migration
+	// is complete, the observed value is reported in
+	// status.volumeAttributesClassName.
 	VolumeAttributesClassName string `json:"volumeAttributesClassName,omitempty"`
 
 	// +optional
@@ -1205,31 +1297,55 @@ type VirtualMachineSpec struct {
 	// has a field named spec.type. Only ComputePolicy objects with
 	// type=Optional may be applied explicitly to a VM.
 	//
-	// Valid policy types are: ComputePolicy.
+	// Valid policy types are: ComputePolicy, AutomaticVMEvictionPolicy,
+	// BestEffortRestartPolicy, ControlledRebalancingPolicy.
 	Policies []PolicySpec `json:"policies,omitempty"`
+
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="type(self) != string || !self.endsWith('m')",message="CPU must be a whole number of vCPUs (e.g. '4'). The 'm' (milli) suffix is not supported."
+
+	// CPU is the guest-visible vCPU count and must be a whole number
+	// (e.g. "4"). Maps to ConfigSpec.NumCPUs.
+	// When set, overrides the corresponding VirtualMachineClass hardware
+	// value.
+	//
+	// An increase can be applied while the VM is powered on when
+	// cpuAdvanced.hotAddEnabled is already enabled on the live VM; a
+	// decrease always requires power-off.
+	CPU *resource.Quantity `json:"cpu,omitempty"`
+
+	// +optional
+
+	// Memory is the guest-visible memory in bytes (e.g. "8Gi"). Maps to
+	// ConfigSpec.MemoryMB.
+	// When set, overrides the corresponding VirtualMachineClass hardware
+	// value.
+	//
+	// An increase can be applied while the VM is powered on when
+	// memoryAdvanced.hotAddEnabled is already enabled on the live VM; a
+	// decrease always requires power-off. Note that enabling
+	// memoryAdvanced.hotAddEnabled at the vSphere level is a necessary but
+	// not sufficient condition: the guest OS and its drivers must also
+	// support memory hot-add for the guest to recognize the additional
+	// memory. Not all guest operating systems support this capability.
+	Memory *resource.Quantity `json:"memory,omitempty"`
 
 	// +optional
 
 	// Resources describes the desired compute resource allocation for this VM.
 	// When set, these values override the corresponding fields from the
 	// VirtualMachineClass via field-level merge.
-	//
-	// Requires the TelcoVMServiceAPI supervisor capability.
 	Resources *VirtualMachineResourcesSpec `json:"resources,omitempty"`
 
 	// +optional
 
 	// CPUAdvanced describes advanced CPU scheduling and topology configuration
 	// for this VM.
-	//
-	// Requires the TelcoVMServiceAPI supervisor capability.
 	CPUAdvanced *VirtualMachineCPUAdvancedSpec `json:"cpuAdvanced,omitempty"`
 
 	// +optional
 
 	// MemoryAdvanced describes advanced memory configuration for this VM.
-	//
-	// Requires the TelcoVMServiceAPI supervisor capability.
 	MemoryAdvanced *VirtualMachineMemoryAdvancedSpec `json:"memoryAdvanced,omitempty"`
 }
 
@@ -1261,6 +1377,10 @@ type VirtualMachineAdvancedSpec struct {
 	//
 	// Please note this field is ignored if the VM is deployed from an ISO with
 	// CD-ROM devices attached.
+	//
+	// Please note this field applies when the VM is deployed. After the boot
+	// disk has a PersistentVolumeClaim, changes to this field are ignored.
+	// Resize the PersistentVolumeClaim instead.
 	BootDiskCapacity *resource.Quantity `json:"bootDiskCapacity,omitempty"`
 
 	// +optional
@@ -1508,6 +1628,29 @@ type VirtualMachineStatus struct {
 
 	// +optional
 
+	// VolumeAttributesClassName describes the observed name of the Kubernetes
+	// VolumeAttributesClass resource (also known as the storage profile name)
+	// that the VirtualMachine is configured to.
+	//
+	// Please see VirtualMachineSpec.VolumeAttributesClassName for the desired
+	// value.
+	//
+	// This field is only reported when the storage policy mutability
+	// capability is enabled. It is set after the VM's
+	// VirtualMachineInfraMigration, the resource with the same namespace and
+	// name as the VM, has completed, which is also when its
+	// VirtualMachineInfraMigrationReady condition becomes True. The value is
+	// the VolumeAttributesClass that refers to the storage policy the VM was
+	// migrated to, provided it is the one in
+	// spec.volumeAttributesClassName.
+	//
+	// Please note the VirtualMachineInfraMigration may be deleted after it
+	// completes. This field is not cleared when that happens, since it
+	// describes what the VM is configured to, not the migration.
+	VolumeAttributesClassName string `json:"volumeAttributesClassName,omitempty"`
+
+	// +optional
+
 	// Provider describes the observed state of the VirtualMachine from
 	// the underlying infrastructure provider (vSphere/vCenter).
 	Provider *VirtualMachineProviderStatus `json:"provider,omitempty"`
@@ -1547,6 +1690,12 @@ type VirtualMachineStatus struct {
 	// advanced properties, and spec.advanced.extraConfig.
 	// This denotes the current configuration of the VM.
 	ExtraConfig []vmopv1common.KeyValuePair `json:"extraConfig,omitempty"`
+
+	// +optional
+
+	// Affinity describes the VM Operator affinity policies that apply to
+	// this VM and the VM's compliance with each.
+	Affinity *VirtualMachineAffinityStatus `json:"affinity,omitempty"`
 }
 
 // +kubebuilder:object:root=true

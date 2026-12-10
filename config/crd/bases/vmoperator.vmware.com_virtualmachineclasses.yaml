@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.16.1
+    controller-gen.kubebuilder.io/version: v0.22.0
   name: virtualmachineclasses.vmoperator.vmware.com
 spec:
   group: vmoperator.vmware.com
@@ -1159,10 +1159,10 @@ spec:
     subresources:
       status: {}
   - additionalPrinterColumns:
-    - jsonPath: .spec.hardware.cpus
+    - jsonPath: .spec.cpu.default
       name: CPU
       type: string
-    - jsonPath: .spec.hardware.memory
+    - jsonPath: .spec.memory.default
       name: Memory
       type: string
     - jsonPath: .status.capabilities
@@ -1220,6 +1220,44 @@ spec:
                   Once a non-empty value is assigned to this field, attempts to set this
                   field to an empty value will be silently ignored.
                 type: string
+              cpu:
+                description: CPU is the guest-visible vCPU count.
+                properties:
+                  default:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: Default is the value supplied by this class.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  max:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: Max is the inclusive upper bound.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  min:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: Min is the inclusive lower bound.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                type: object
+                x-kubernetes-validations:
+                - message: CPU must be a whole number of vCPUs between 1 and 2147483647
+                  rule: '[?self.?min, ?self.?max, ?self.?default].all(q, quantity(string(q)).isInteger()
+                    && quantity(string(q)).asInteger() >= 1 && quantity(string(q)).asInteger()
+                    <= 2147483647)'
+                - message: a bounded range requires a default
+                  rule: (!has(self.min) && !has(self.max)) || has(self.default)
+                - message: default must not be below min
+                  rule: '!has(self.min) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.min)))
+                    >= 0'
+                - message: default must not exceed max
+                  rule: '!has(self.max) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.max)))
+                    <= 0'
               description:
                 description: |-
                   Description describes the configuration of the VirtualMachineClass which
@@ -1233,52 +1271,159 @@ spec:
                   this field is used to customize the virtual hardware characteristics of
                   any VirtualMachine associated with this VirtualMachineClass.
                 properties:
-                  cpus:
-                    format: int64
-                    type: integer
-                  devices:
+                  dynamicDirectPathIODevices:
                     description: |-
-                      VirtualDevices contains information about the virtual devices associated
-                      with a VirtualMachineClass.
+                      DynamicDirectPathIODevices describes the Dynamic DirectPath I/O devices a
+                      VM gets by default and the devices a VM may have. The devices are one list
+                      at the same path as the VM's, with one item for each device.
                     properties:
-                      dynamicDirectPathIODevices:
+                      allowed:
+                        description: |-
+                          Allowed lists the devices a VM may have. The first entry that matches a
+                          device applies to it. When set, a device that no entry matches is
+                          rejected; when unset, any device is allowed; when empty, no device is
+                          allowed. Not yet enforced against VMs:
+                          the class stores and validates its shape, and VM device lists and the
+                          checks against them are later changes.
                         items:
                           description: |-
-                            DynamicDirectPathIODevice contains the configuration corresponding to a
-                            Dynamic DirectPath I/O device.
+                            DynamicDirectPathIODeviceAllowed permits the Dynamic DirectPath I/O devices
+                            its key fields match.
                           properties:
-                            customLabel:
-                              type: string
+                            count:
+                              description: |-
+                                Count bounds how many devices this entry matches. Not yet enforced: the
+                                class stores and validates its shape, and VM device lists and the checks
+                                against them are later changes.
+                              properties:
+                                max:
+                                  description: Max is the inclusive upper bound.
+                                  format: int32
+                                  minimum: 0
+                                  type: integer
+                                min:
+                                  description: Min is the inclusive lower bound.
+                                  format: int32
+                                  minimum: 0
+                                  type: integer
+                              type: object
+                              x-kubernetes-validations:
+                              - message: min must not exceed max
+                                rule: '!has(self.min) || !has(self.max) || self.min
+                                  <= self.max'
                             deviceID:
+                              description: DeviceID matches the device model exactly.
                               format: int64
+                              maximum: 65535
+                              minimum: 0
                               type: integer
                             vendorID:
+                              description: VendorID matches the vendor exactly.
                               format: int64
+                              maximum: 65535
+                              minimum: 0
+                              type: integer
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      count:
+                        description: |-
+                          Count bounds how many devices a VM may have. Not yet enforced against
+                          VMs: the class stores and validates its shape, and VM device lists and the
+                          checks against them are later changes.
+                        properties:
+                          max:
+                            description: Max is the inclusive upper bound.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                          min:
+                            description: Min is the inclusive lower bound.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                        type: object
+                        x-kubernetes-validations:
+                        - message: min must not exceed max
+                          rule: '!has(self.min) || !has(self.max) || self.min <= self.max'
+                      default:
+                        description: |-
+                          Default is the list a VM gets when it omits the list. An explicit list
+                          is never merged with it.
+                        items:
+                          description: |-
+                            DynamicDirectPathIODevice is one Dynamic DirectPath I/O device a class
+                            supplies to a VM.
+                          properties:
+                            customLabel:
+                              description: |-
+                                CustomLabel selects a device backing. It is passed through to the
+                                device and is neither a key nor bounded by the class.
+                              type: string
+                            deviceID:
+                              description: DeviceID identifies the device model.
+                              format: int64
+                              maximum: 65535
+                              minimum: 0
+                              type: integer
+                            name:
+                              description: |-
+                                Name identifies the device. It is unique among the devices of this
+                                list.
+                              maxLength: 63
+                              minLength: 1
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                              type: string
+                            vendorID:
+                              description: VendorID identifies the device vendor.
+                              format: int64
+                              maximum: 65535
+                              minimum: 0
                               type: integer
                           required:
                           - deviceID
+                          - name
                           - vendorID
                           type: object
                         type: array
-                      vgpuDevices:
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
+                      denied:
+                        description: |-
+                          Denied lists the devices a VM may not have. It is checked before
+                          Allowed. Not yet enforced against VMs: the class stores and validates its
+                          shape, and VM device lists and the checks against them are later changes.
                         items:
-                          description: VGPUDevice contains the configuration corresponding
-                            to a vGPU device.
+                          description: |-
+                            DynamicDirectPathIODeviceMatcher matches Dynamic DirectPath I/O devices by
+                            their key fields. An unset key field matches any device.
                           properties:
-                            profileName:
-                              type: string
-                          required:
-                          - profileName
+                            deviceID:
+                              description: DeviceID matches the device model exactly.
+                              format: int64
+                              maximum: 65535
+                              minimum: 0
+                              type: integer
+                            vendorID:
+                              description: VendorID matches the vendor exactly.
+                              format: int64
+                              maximum: 65535
+                              minimum: 0
+                              type: integer
                           type: object
                         type: array
-                        x-kubernetes-list-map-keys:
-                        - profileName
-                        x-kubernetes-list-type: map
+                        x-kubernetes-list-type: atomic
                     type: object
+                    x-kubernetes-validations:
+                    - message: the default list must have at least count.min devices
+                      rule: '!has(self.default) || !has(self.count) || !has(self.count.min)
+                        || size(self.default) >= self.count.min'
+                    - message: the default list must have at most count.max devices
+                      rule: '!has(self.default) || !has(self.count) || !has(self.count.max)
+                        || size(self.default) <= self.count.max'
                   instanceStorage:
-                    description: |-
-                      InstanceStorage provides information used to configure instance
-                      storage volumes for a VirtualMachine.
+                    description: InstanceStorage describes instance storage volumes.
                     properties:
                       storageClass:
                         description: |-
@@ -1309,74 +1454,417 @@ spec:
                           type: object
                         type: array
                     type: object
-                  memory:
+                  vGPUs:
+                    description: |-
+                      VGPUs describes the vGPU devices a VM gets by default and the vGPU
+                      devices a VM may have. The devices are one list at the same path as the
+                      VM's, with one item for each device.
+                    properties:
+                      allowed:
+                        description: |-
+                          Allowed lists the devices a VM may have. The first entry that matches a
+                          device applies to it. When set, a device that no entry matches is
+                          rejected; when unset, any device is allowed; when empty, no device is
+                          allowed. Not yet enforced against VMs:
+                          the class stores and validates its shape, and VM device lists and the
+                          checks against them are later changes.
+                        items:
+                          description: VGPUDeviceAllowed permits the vGPU devices
+                            its key fields match.
+                          properties:
+                            count:
+                              description: |-
+                                Count bounds how many devices this entry matches. Not yet enforced: the
+                                class stores and validates its shape, and VM device lists and the checks
+                                against them are later changes.
+                              properties:
+                                max:
+                                  description: Max is the inclusive upper bound.
+                                  format: int32
+                                  minimum: 0
+                                  type: integer
+                                min:
+                                  description: Min is the inclusive lower bound.
+                                  format: int32
+                                  minimum: 0
+                                  type: integer
+                              type: object
+                              x-kubernetes-validations:
+                              - message: min must not exceed max
+                                rule: '!has(self.min) || !has(self.max) || self.min
+                                  <= self.max'
+                            profileName:
+                              description: |-
+                                ProfileName is a pattern with path.Match semantics. A name without any
+                                of the characters *, ? and [ matches exactly, and \* matches a literal
+                                asterisk.
+                              minLength: 1
+                              type: string
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      count:
+                        description: |-
+                          Count bounds how many devices a VM may have. Not yet enforced against
+                          VMs: the class stores and validates its shape, and VM device lists and the
+                          checks against them are later changes.
+                        properties:
+                          max:
+                            description: Max is the inclusive upper bound.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                          min:
+                            description: Min is the inclusive lower bound.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                        type: object
+                        x-kubernetes-validations:
+                        - message: min must not exceed max
+                          rule: '!has(self.min) || !has(self.max) || self.min <= self.max'
+                      default:
+                        description: |-
+                          Default is the list a VM gets when it omits the list. An explicit list
+                          is never merged with it.
+                        items:
+                          description: VGPUDevice is one vGPU device a class supplies
+                            to a VM.
+                          properties:
+                            name:
+                              description: |-
+                                Name identifies the device. It is unique among the devices of this
+                                list.
+                              maxLength: 63
+                              minLength: 1
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                              type: string
+                            profileName:
+                              description: ProfileName identifies the vGPU profile.
+                              minLength: 1
+                              type: string
+                            type:
+                              default: Nvidia
+                              description: |-
+                                Type identifies the vGPU vendor plugin. Only Nvidia is supported. It
+                                matches the type of the vGPU devices of a VM.
+                              enum:
+                              - Nvidia
+                              type: string
+                          required:
+                          - name
+                          - profileName
+                          type: object
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
+                      denied:
+                        description: |-
+                          Denied lists the devices a VM may not have. It is checked before
+                          Allowed. Not yet enforced against VMs: the class stores and validates its
+                          shape, and VM device lists and the checks against them are later changes.
+                        items:
+                          description: |-
+                            VGPUDeviceMatcher matches vGPU devices by their key field. An unset key
+                            field matches any device.
+                          properties:
+                            profileName:
+                              description: |-
+                                ProfileName is a pattern with path.Match semantics. A name without any
+                                of the characters *, ? and [ matches exactly, and \* matches a literal
+                                asterisk.
+                              minLength: 1
+                              type: string
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                    type: object
+                    x-kubernetes-validations:
+                    - message: the default list must have at least count.min devices
+                      rule: '!has(self.default) || !has(self.count) || !has(self.count.min)
+                        || size(self.default) >= self.count.min'
+                    - message: the default list must have at most count.max devices
+                      rule: '!has(self.default) || !has(self.count) || !has(self.count.max)
+                        || size(self.default) <= self.count.max'
+                type: object
+              memory:
+                description: |-
+                  Memory is the guest-visible memory, in bytes. vSphere requires a
+                  multiple of 4 MiB.
+                properties:
+                  default:
                     anyOf:
                     - type: integer
                     - type: string
+                    description: Default is the value supplied by this class.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  max:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: Max is the inclusive upper bound.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  min:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: Min is the inclusive lower bound.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
                 type: object
-              policies:
+                x-kubernetes-validations:
+                - message: memory must be a multiple of 4Mi and at least 4Mi
+                  rule: '[?self.?min, ?self.?max, ?self.?default].all(q, quantity(string(q)).isInteger()
+                    && quantity(string(q)).asInteger() >= 4194304 && quantity(string(q)).asInteger()
+                    % 4194304 == 0)'
+                - message: a bounded range requires a default
+                  rule: (!has(self.min) && !has(self.max)) || has(self.default)
+                - message: default must not be below min
+                  rule: '!has(self.min) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.min)))
+                    >= 0'
+                - message: default must not exceed max
+                  rule: '!has(self.max) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.max)))
+                    <= 0'
+              reservedProfileName:
                 description: |-
-                  Policies describes the configuration of the VirtualMachineClass
-                  attributes related to virtual infrastructure policy. The configuration
-                  specified in this field is used to customize various policies related to
-                  infrastructure resource consumption.
+                  ReservedProfileName selects the reservation profile for the class.
+                  A default requires an explicit list of allowed profile names.
                 properties:
-                  resources:
+                  allowed:
                     description: |-
-                      VirtualMachineClassResources describes the virtual hardware resource
-                      reservations and limits configuration to be used by a VirtualMachineClass.
-                    properties:
-                      limits:
-                        description: VirtualMachineResourceSpec describes a virtual
-                          hardware policy specification.
-                        properties:
-                          cpu:
-                            anyOf:
-                            - type: integer
-                            - type: string
-                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                            x-kubernetes-int-or-string: true
-                          memory:
-                            anyOf:
-                            - type: integer
-                            - type: string
-                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                            x-kubernetes-int-or-string: true
-                        type: object
-                      requests:
-                        description: VirtualMachineResourceSpec describes a virtual
-                          hardware policy specification.
-                        properties:
-                          cpu:
-                            anyOf:
-                            - type: integer
-                            - type: string
-                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                            x-kubernetes-int-or-string: true
-                          memory:
-                            anyOf:
-                            - type: integer
-                            - type: string
-                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                            x-kubernetes-int-or-string: true
-                        type: object
-                    type: object
+                      Allowed contains the permitted values. Unset permits any value; an empty
+                      list permits none.
+                      The list and its items are bounded so the CEL rules that range over them
+                      have a fixed worst-case cost. Values are names of namespaced objects, so
+                      253 (a DNS subdomain) covers any name.
+                    items:
+                      maxLength: 253
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  default:
+                    description: Default is the value supplied by this class.
+                    maxLength: 253
+                    type: string
+                  required:
+                    description: Required disallows an empty value after defaulting.
+                    type: boolean
                 type: object
-              reservedProfileID:
-                description: |-
-                  ReservedProfileID describes the reservation profile associated with
-                  the namespace-scoped VirtualMachineClass object.
-                type: string
+                x-kubernetes-validations:
+                - message: a reserved profile default requires allowed profiles
+                  rule: '!has(self.default) || has(self.allowed)'
+                - message: a required reserved profile cannot have an empty allowed
+                    list
+                  rule: '!has(self.required) || !self.required || !has(self.allowed)
+                    || size(self.allowed) > 0'
+                - message: a required reserved profile needs a non-empty default
+                  rule: '!has(self.required) || !self.required || (has(self.default)
+                    && self.default != '''')'
+                - message: a required reserved profile cannot allow an empty profile
+                  rule: '!has(self.required) || !self.required || !has(self.allowed)
+                    || !('''' in self.allowed)'
+                - message: default must be allowed
+                  rule: '!has(self.default) || !has(self.allowed) || self.default
+                    in self.allowed'
+                - message: a non-empty allowed list requires a default
+                  rule: '!has(self.allowed) || size(self.allowed) == 0 || has(self.default)'
+                - message: allowed values must be unique
+                  rule: '!has(self.allowed) || self.allowed.all(x, self.allowed.exists_one(y,
+                    y == x))'
               reservedSlots:
                 description: |-
                   ReservedSlots describes the number of slots reserved for VMs that use
                   this VirtualMachineClass.
-                  This field is only valid in conjunction with reservedProfileID.
+                  This field is only valid in conjunction with reservedProfileName.
+
+                  Deprecated: retained for compatibility with older namespace writers.
                 format: int32
                 minimum: 0
                 type: integer
+              resources:
+                description: Resources describes reservations and limits.
+                properties:
+                  limits:
+                    description: |-
+                      Limits describes CPU and memory limits. A limit without a default is
+                      unlimited, and a limit without a max lets a VM choose any limit,
+                      including unlimited.
+                    properties:
+                      cpu:
+                        description: CPU is measured in cores, where millicores are
+                          allowed.
+                        properties:
+                          default:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            description: Default is the value supplied by this class.
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                          max:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            description: Max is the inclusive upper bound.
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                          min:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            description: Min is the inclusive lower bound.
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                        type: object
+                        x-kubernetes-validations:
+                        - message: a bounded range requires a default
+                          rule: (!has(self.min) && !has(self.max)) || has(self.default)
+                        - message: default must not be below min
+                          rule: '!has(self.min) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.min)))
+                            >= 0'
+                        - message: default must not exceed max
+                          rule: '!has(self.max) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.max)))
+                            <= 0'
+                      memory:
+                        description: Memory is measured in bytes.
+                        properties:
+                          default:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            description: Default is the value supplied by this class.
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                          max:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            description: Max is the inclusive upper bound.
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                          min:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            description: Min is the inclusive lower bound.
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                        type: object
+                        x-kubernetes-validations:
+                        - message: a bounded range requires a default
+                          rule: (!has(self.min) && !has(self.max)) || has(self.default)
+                        - message: default must not be below min
+                          rule: '!has(self.min) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.min)))
+                            >= 0'
+                        - message: default must not exceed max
+                          rule: '!has(self.max) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.max)))
+                            <= 0'
+                    type: object
+                    x-kubernetes-validations:
+                    - message: limits must be greater than 0
+                      rule: '[?self.?cpu.?min, ?self.?cpu.?max, ?self.?cpu.?default,
+                        ?self.?memory.?min, ?self.?memory.?max, ?self.?memory.?default].all(q,
+                        quantity(string(q)).compareTo(quantity(''0'')) > 0)'
+                  requests:
+                    description: |-
+                      Requests describes CPU and memory reservations. A request default must
+                      be greater than 0; leave a request unset for no reservation from the
+                      class. A min of 0 lets a VM reserve anything from nothing up to max.
+                    properties:
+                      cpu:
+                        description: CPU is measured in cores, where millicores are
+                          allowed.
+                        properties:
+                          default:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            description: Default is the value supplied by this class.
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                          max:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            description: Max is the inclusive upper bound.
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                          min:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            description: Min is the inclusive lower bound.
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                        type: object
+                        x-kubernetes-validations:
+                        - message: a bounded range requires a default
+                          rule: (!has(self.min) && !has(self.max)) || has(self.default)
+                        - message: default must not be below min
+                          rule: '!has(self.min) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.min)))
+                            >= 0'
+                        - message: default must not exceed max
+                          rule: '!has(self.max) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.max)))
+                            <= 0'
+                      memory:
+                        description: Memory is measured in bytes.
+                        properties:
+                          default:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            description: Default is the value supplied by this class.
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                          max:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            description: Max is the inclusive upper bound.
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                          min:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            description: Min is the inclusive lower bound.
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                        type: object
+                        x-kubernetes-validations:
+                        - message: a bounded range requires a default
+                          rule: (!has(self.min) && !has(self.max)) || has(self.default)
+                        - message: default must not be below min
+                          rule: '!has(self.min) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.min)))
+                            >= 0'
+                        - message: default must not exceed max
+                          rule: '!has(self.max) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.max)))
+                            <= 0'
+                    type: object
+                    x-kubernetes-validations:
+                    - message: requests must not be negative
+                      rule: '[?self.?cpu.?min, ?self.?cpu.?max, ?self.?cpu.?default,
+                        ?self.?memory.?min, ?self.?memory.?max, ?self.?memory.?default].all(q,
+                        quantity(string(q)).compareTo(quantity(''0'')) >= 0)'
+                    - message: a request default must be greater than 0; leave the
+                        request unset for no reservation
+                      rule: '[?self.?cpu.?default, ?self.?memory.?default].all(q,
+                        quantity(string(q)).compareTo(quantity(''0'')) > 0)'
+                type: object
+                x-kubernetes-validations:
+                - message: the CPU request default must not exceed the CPU limit default
+                  rule: '!self.?requests.?cpu.?default.hasValue() || !self.?limits.?cpu.?default.hasValue()
+                    || quantity(string(self.requests.cpu.default)).compareTo(quantity(string(self.limits.cpu.default)))
+                    <= 0'
+                - message: the memory request default must not exceed the memory limit
+                    default
+                  rule: '!self.?requests.?memory.?default.hasValue() || !self.?limits.?memory.?default.hasValue()
+                    || quantity(string(self.requests.memory.default)).compareTo(quantity(string(self.limits.memory.default)))
+                    <= 0'
             type: object
           status:
             description: VirtualMachineClassStatus defines the observed state of VirtualMachineClass.

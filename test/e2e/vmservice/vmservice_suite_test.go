@@ -8,17 +8,18 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	// Configure testing.
 	. "github.com/onsi/ginkgo/v2"
+	ginkgotypes "github.com/onsi/ginkgo/v2/types"
 	. "github.com/onsi/gomega"
 
 	// Configure logging.
 	logs "github.com/sirupsen/logrus"
-	klog "k8s.io/klog/v2"
+	"k8s.io/klog/v2"
 	_ "k8s.io/kubernetes/test/e2e/framework"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -31,18 +32,22 @@ import (
 	e2etestingmanifests "k8s.io/kubernetes/test/e2e/testing-manifests"
 	testfixtures "k8s.io/kubernetes/test/fixtures"
 	capiutil "sigs.k8s.io/cluster-api/util"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
+	vmopv1a1 "github.com/vmware-tanzu/vm-operator/api/v1alpha1"
+	vmopv1a2 "github.com/vmware-tanzu/vm-operator/api/v1alpha2"
+	vmopv1a2sysprep "github.com/vmware-tanzu/vm-operator/api/v1alpha2/sysprep"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
-	
+
 	"github.com/vmware-tanzu/vm-operator/test/e2e/manifestbuilders"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/utils"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/common"
-	vmserviceutils "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/utils"
 	e2eConfig "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/config"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/consts"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/lib/vmoperator"
+	vmserviceutils "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/utils"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/wcpframework"
 )
@@ -56,7 +61,6 @@ var (
 	echoPodLogs                 bool
 	skipCleanup                 bool
 	workloadIsolationFSSEnabled bool
-	vksTesting                  bool
 	configFilePath              string
 	artifactFolder              string
 	skipTests                   string
@@ -64,11 +68,19 @@ var (
 	testSuiteName               string
 	wcpNamespaceName            string
 	windowsServerVMName         string
+	windowsInlineServerVMName   string
 	linuxVMName                 string
 	config                      *e2eConfig.E2EConfig
 	svClusterProxy              wcpframework.WCPClusterProxyInterface
 	wcpClient                   wcp.WorkloadManagementAPI
 	wcpNamespaceCtx             wcpframework.NamespaceContext
+
+	// windowsSysprepSpecsWillRun is computed from a Ginkgo spec preview
+	// before RunSpecs is called and records whether any spec labeled
+	// consts.WindowsSysprepLabel will actually be run given the current
+	// focus/skip/label-filter configuration. It gates the (expensive)
+	// Windows VM precreation in SynchronizedBeforeSuite below.
+	windowsSysprepSpecsWillRun bool
 )
 
 func init() {
@@ -103,6 +115,20 @@ func TestVMService(t *testing.T) {
 
 	defer klog.Flush()
 
+	// Preview the filtered spec tree (honoring -ginkgo.focus/-skip/-label-filter)
+	// before any spec runs, so suite setup below can skip precreating the Windows
+	// VM when nothing that needs it will actually run. PreviewSpecs must be called
+	// before RunSpecs; it cannot be called once the suite is running.
+	for _, specReport := range PreviewSpecs("VM Service E2E suite").SpecReports {
+		if !specReport.State.Is(ginkgotypes.SpecStatePassed) {
+			continue
+		}
+		if slices.Contains(specReport.Labels(), consts.WindowsSysprepLabel) {
+			windowsSysprepSpecsWillRun = true
+			break
+		}
+	}
+
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "VM Service E2E suite")
 }
@@ -122,10 +148,10 @@ var _ = SynchronizedBeforeSuite(func() []byte {
 	config = e2eConfig.LoadE2EConfig(configFilePath)
 	Expect(config).ToNot(BeNil(), "e2eConfig can't be nil when calling %s test suite", testSuiteName)
 
-	By("Setting up supervisor cluster cluster proxy")
+	By("Setting up supervisor cluster proxy")
 
 	kubeconfigPath := config.InfraConfig.KubeconfigPath
-	svClusterProxy = setupSupervisorClusterProxy(kubeconfigPath, scheme, config)
+	svClusterProxy = setupSupervisorClusterProxy(kubeconfigPath, scheme)
 	Expect(svClusterProxy).ToNot(BeNil(), "svClusterProxy can't be nil when calling %s test suite", testSuiteName)
 
 	By("Setting up cluster role bindings for e2e tests")
@@ -134,9 +160,24 @@ var _ = SynchronizedBeforeSuite(func() []byte {
 	err := vmservice.SetupClusterRoleBindings(vmsvcClusterProxy)
 	Expect(err).ToNot(HaveOccurred(), "failed to setup cluster role bindings")
 
-	By("Creating a new WCP namespace associated with the default storage class, VM class, and vmservice content library")
-
 	ctx := context.TODO()
+	By("Loading Supervisor capabilities for this suite")
+	config.SupervisorCapabilities, err = common.LoadSupervisorCapabilities(ctx, vmsvcClusterProxy)
+	Expect(err).NotTo(HaveOccurred(), "failed to load Supervisor capabilities")
+
+	if phase := os.Getenv("FLEX_UPGRADE_PHASE"); phase != "" {
+		// The staged upgrade runs against a baseline that serves only v1alpha5.
+		// Its durable namespace and content library are prepared by the runner;
+		// common setup below uses candidate APIs and creates disposable warmup VMs.
+		Expect([]string{"prepare", "verify"}).To(ContainElement(phase))
+		wcpNamespaceName = os.Getenv("E2E_NAMESPACE")
+		Expect(wcpNamespaceName).NotTo(BeEmpty(), "the upgrade fixture requires an existing E2E_NAMESPACE")
+		_, err := wcpClient.GetNamespace(wcpNamespaceName)
+		Expect(err).NotTo(HaveOccurred(), "the persistent upgrade namespace must already exist")
+		return []byte(strings.Join([]string{artifactFolder, kubeconfigPath, configFilePath}, ","))
+	}
+
+	By("Creating a new WCP namespace associated with the default storage class, VM class, and vmservice content library")
 
 	By("Creating the VM Service content library")
 	// Create the VM Service content library if it doesn't exist
@@ -146,7 +187,6 @@ var _ = SynchronizedBeforeSuite(func() []byte {
 
 	vmClassName := config.InfraConfig.ManagementClusterConfig.Resources.VMClassName
 	storageClassName := config.InfraConfig.ManagementClusterConfig.Resources.StorageClassName
-	workerStorageClassName := config.InfraConfig.ManagementClusterConfig.Resources.WorkerStorageClassName
 
 	if wcpNamespaceName == "" {
 		wcpNamespaceName = config.GetVariable("E2ENamespace")
@@ -154,25 +194,18 @@ var _ = SynchronizedBeforeSuite(func() []byte {
 
 	if wcpNamespaceName == "" {
 		namespaceName := fmt.Sprintf("%s-%s", testSuiteName, capiutil.RandomString(6))
-		wcpNamespaceCtx = createWCPNamespaceCtx(ctx, namespaceName, consts.VMServiceCLName, vmClassName, storageClassName, workerStorageClassName)
+		wcpNamespaceCtx = createWCPNamespaceCtx(ctx, namespaceName, consts.VMServiceCLName, vmClassName, storageClassName)
 		wcpNamespaceName = wcpNamespaceCtx.GetNamespace().Name
 		wcp.WaitForNamespaceReady(wcpClient, wcpNamespaceName)
 	} else {
 		_, err := wcpClient.GetNamespace(wcpNamespaceName)
 		if err != nil {
 			framework.Byf("Namespace %q does not exist, creating it", wcpNamespaceName)
-			wcpNamespaceCtx = createWCPNamespaceCtx(ctx, wcpNamespaceName, consts.VMServiceCLName, vmClassName, storageClassName, workerStorageClassName)
+			wcpNamespaceCtx = createWCPNamespaceCtx(ctx, wcpNamespaceName, consts.VMServiceCLName, vmClassName, storageClassName)
 			wcp.WaitForNamespaceReady(wcpClient, wcpNamespaceName)
 		} else {
 			framework.Byf("Namespace %q already exists, skipping creation", wcpNamespaceName)
 		}
-	}
-
-	if workerStorageClassName != "" {
-		svClient := svClusterProxy.GetClientSet()
-		primarySC, err := svClient.StorageV1().StorageClasses().Get(ctx, storageClassName, metav1.GetOptions{})
-		Expect(err).NotTo(HaveOccurred(), "primary storage class %q must exist for worker StorageClass setup", storageClassName)
-		wcp.EnsureWorkerKubernetesStorageClassIfMissing(ctx, kubeconfigPath, svClient, primarySC, workerStorageClassName, config, wcpNamespaceName, wcpClient)
 	}
 
 	By("Ensure the storage class is available in the WCP namespace")
@@ -186,14 +219,8 @@ var _ = SynchronizedBeforeSuite(func() []byte {
 		config.GetVariable("EnvFSSPodVMOnStretchedSupervisor"),
 	)
 	utils.EnsureStorageClassInNamespace(ctx, svClusterProxy.GetClient(),
-		wcpNamespaceName, storageClassName, podVMOnStretchedSupervisorEnabled, 
+		wcpNamespaceName, storageClassName, podVMOnStretchedSupervisorEnabled,
 		*config)
-
-	if workerStorageClassName != "" {
-		utils.EnsureStorageClassInNamespace(ctx, svClusterProxy.GetClient(), 
-			wcpNamespaceName, workerStorageClassName, 
-			podVMOnStretchedSupervisorEnabled, *config)
-	}
 
 	By("Ensure the VM Class is available in the WCP namespace")
 	Expect(vmservice.EnsureVMClassPresent(wcpClient, vmClassName)).To(Succeed())
@@ -231,9 +258,7 @@ var _ = SynchronizedBeforeSuite(func() []byte {
 		// We only deploy the VM here and not block to wait for it to be ready.
 		deployVMWithCloudInit(ctx, wcpNamespaceName, linuxVMName, photonVMIName)
 
-		if fssEnabled := utils.IsFssEnabled(ctx, svClusterProxy.GetClient(),
-			config.GetVariable("VMOPNamespace"), config.GetVariable("VMOPDeploymentName"),
-			config.GetVariable("VMOPManagerCommand"), config.GetVariable("EnvFSSWindowsSysprep")); fssEnabled {
+		if windowsSysprepSpecsWillRun {
 			// The Windows VM deployment and customization could take a while to complete.
 			// We only deploy the VM here and skip checking the VM status.
 			// The actual verification will be done in vm_guestcustomization spec.
@@ -243,13 +268,17 @@ var _ = SynchronizedBeforeSuite(func() []byte {
 			windowsVMIName := vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, svClusterProxy.GetClient(), wcpNamespaceName, windowsImageDisplayName)
 
 			By("Waiting for Windows image content to be fully downloaded")
-			vmoperator.WaitForOVFVirtualMachineImageReady(ctx, &config.Config, svClusterProxy.GetClient(), wcpNamespaceName, windowsVMIName)
+			vmoperator.WaitForOVFVirtualMachineImageReady(ctx, &config.Config, svClusterProxy.GetClient(), wcpNamespaceName, windowsVMIName, "windows-sysprep")
 
 			By("Deploying a Windows VM with the minimal Sysprep config")
 			// Keep Windows VM name under 15 chars so hostName inherited from vmName can adhere to
 			// the format specified in RFC-1034, Section 3.5 for DNS labels.
 			windowsServerVMName = fmt.Sprintf("%s-%s", "windows", capiutil.RandomString(4))
 			deployWindowsVMWithSysprep(ctx, wcpNamespaceName, windowsServerVMName, windowsVMIName)
+
+			By("Deploying a Windows VM with inline Sysprep config")
+			windowsInlineServerVMName = fmt.Sprintf("%s-%s", "windows2", capiutil.RandomString(4))
+			deployWindowsVMWithInlineSysprep(ctx, wcpNamespaceName, windowsInlineServerVMName, windowsVMIName)
 		}
 	}
 
@@ -265,20 +294,10 @@ var _ = SynchronizedBeforeSuite(func() []byte {
 		config.GetVariable("VMOPNamespace"), config.GetVariable("VMOPDeploymentName"),
 		config.GetVariable("VMOPManagerCommand"), config.GetVariable("EnvWorkloadIsolation"))
 
-	stretchedTestbed := false
-
 	if workloadIsolationFSSEnabled && os.Getenv("STRETCHED_SUPERVISOR") == "true" {
 		supervisorID := vcenter.GetSupervisorIDFromKubeconfig(ctx, kubeconfigPath)
 		err := svClusterProxy.CreateMissingZoneBindingsWithSupervisor(supervisorID, []string{"zone-2", "zone-3"})
 		Expect(err).ToNot(HaveOccurred(), "failed to update zone bindings with supervisor")
-
-		// The VKS test we're using doesn't work with stretched since it does not set the
-		// zones on the worker pools.
-		stretchedTestbed = true
-	}
-
-	if !checkSkipVKSTests(skipTests) && !stretchedTestbed {
-		vksTesting = true
 	}
 
 	return []byte(
@@ -336,35 +355,41 @@ var _ = SynchronizedAfterSuite(func() {
 })
 
 // setupSupervisorClusterProxy creates a WCPClusterProxyInterface instance with kubeconfig and runtime scheme.
-func setupSupervisorClusterProxy(kubeconfigPath string, sc *runtime.Scheme, config *e2eConfig.E2EConfig) wcpframework.WCPClusterProxyInterface {
-	var supervisorClusterProxy wcpframework.WCPClusterProxyInterface
-	if framework.InfraIs(config.InfraConfig.InfraName, consts.KIND) {
-		supervisorClusterProxy = wcpframework.NewSimulatedWCPClusterProxy("supervisor", kubeconfigPath, sc)
-	} else {
-		supervisorClusterProxy = common.NewVMServiceClusterProxy("supervisor", kubeconfigPath, sc)
-		wcpClient = supervisorClusterProxy.(*common.VMServiceClusterProxy).GetWorkloadManagementAPI()
-		Expect(wcpClient).ToNot(BeNil(), "wcpClient can't be nil when calling %s test suite", testSuiteName)
-	}
-
+func setupSupervisorClusterProxy(kubeconfigPath string, sc *runtime.Scheme) wcpframework.WCPClusterProxyInterface {
+	supervisorClusterProxy := common.NewVMServiceClusterProxy("supervisor", kubeconfigPath, sc)
 	Expect(supervisorClusterProxy).ToNot(BeNil(), "failed to get a supervisor cluster proxy")
+
+	wcpClient = supervisorClusterProxy.GetWorkloadManagementAPI()
+	Expect(wcpClient).ToNot(BeNil(), "wcpClient can't be nil when calling %s test suite", testSuiteName)
 
 	return supervisorClusterProxy
 }
 
 // createWCPNamespaceCtx creates a WCP namespace with the default associations.
-func createWCPNamespaceCtx(ctx context.Context, name, clName, vmClassName, storageClassName, workerStorageClassName string) wcpframework.NamespaceContext {
+func createWCPNamespaceCtx(ctx context.Context, name, clName, vmClassName, storageClassName string) wcpframework.NamespaceContext {
 	clID := vmservice.GetContentLibraryUUIDByName(clName, wcpClient)
 	vmsvcSpecs := wcp.NewVMServiceSpecDetails([]string{vmClassName}, []string{clID})
-	wcpNamespaceCtx, err := svClusterProxy.CreateWCPNamespace(ctx, config, vmsvcSpecs, storageClassName, workerStorageClassName, name, artifactFolder)
+	wcpNamespaceCtx, err := svClusterProxy.CreateWCPNamespace(ctx, config, vmsvcSpecs, storageClassName, name, artifactFolder)
 	Expect(err).ToNot(HaveOccurred(), "Failed to create the test WCP namespace")
 
 	return wcpNamespaceCtx
 }
 
+// deferCleanupSuiteVM registers a DeferCleanup that unconditionally deletes a
+// VM precreated during suite setup, if it exists. Unlike the per-spec cleanup
+// in the specs that consume the VM, this does not depend on any spec having
+// run or failed, so the VM is removed even if every spec that would have used
+// it is skipped or never starts.
+func deferCleanupSuiteVM(client ctrlclient.Client, ns, vmName string) {
+	GinkgoHelper()
+
+	vmoperator.DeferCleanupWithDumpOnFailure(func(ctx context.Context) {
+		vmoperator.DeleteVirtualMachineAndWait(ctx, config, client, ns, vmName)
+	})
+}
+
 // deployWindowsVMWithSysprep deploys a Windows VM with the minimal Sysprep config passed.
-// If WCP_VMService_v1alpha2 is enabled, it additionally deploys a v1a2 Windows VM with the same Sysprep config.
 func deployWindowsVMWithSysprep(ctx context.Context, ns, vmName, vmiName string) {
-	vmsvcClusterProxy := svClusterProxy.(*common.VMServiceClusterProxy)
 	secretName := "sysprep-data"
 	secret := manifestbuilders.Secret{
 		Namespace: ns,
@@ -374,84 +399,96 @@ func deployWindowsVMWithSysprep(ctx context.Context, ns, vmName, vmiName string)
 	// Check if the secret already exists.
 	secretObj := corev1.Secret{}
 
-	err := vmsvcClusterProxy.GetClient().Get(ctx,
+	err := svClusterProxy.GetClient().Get(ctx,
 		types.NamespacedName{Namespace: ns, Name: secretName}, &secretObj)
 	if err == nil {
 		return
 	}
 
-	secretYaml := manifestbuilders.GetSecretYamlSysprepConfig(secret)
-	Expect(vmsvcClusterProxy.CreateWithArgs(ctx, secretYaml)).To(Succeed(), "failed to create the Secret with Sysprep data", string(secretYaml))
+	secretToCreate := manifestbuilders.SysprepSecret(secret)
+	Expect(svClusterProxy.GetClient().Create(ctx, secretToCreate)).To(Succeed(), "failed to create the Secret with Sysprep data")
 
-	vmParameters := manifestbuilders.VirtualMachineYaml{
-		Namespace:        ns,
-		Name:             vmName,
-		VMClassName:      config.InfraConfig.ManagementClusterConfig.Resources.VMClassName,
-		StorageClassName: config.InfraConfig.ManagementClusterConfig.Resources.StorageClassName,
-		ResourcePolicy:   config.InfraConfig.ManagementClusterConfig.Resources.VMResourcePolicyName,
-		ImageName:        vmiName,
-		Transport:        "Sysprep",
-		SecretName:       secretName,
-		PowerState:       "poweredOn",
+	vmToCreate := &vmopv1a1.VirtualMachine{
+		ObjectMeta: metav1.ObjectMeta{Name: vmName, Namespace: ns},
+		Spec: vmopv1a1.VirtualMachineSpec{
+			ClassName:    config.InfraConfig.ManagementClusterConfig.Resources.VMClassName,
+			StorageClass: config.InfraConfig.ManagementClusterConfig.Resources.StorageClassName,
+			ImageName:    vmiName,
+			PowerState:   vmopv1a1.VirtualMachinePoweredOn,
+			PowerOffMode: "Hard",
+			VmMetadata: &vmopv1a1.VirtualMachineMetadata{
+				SecretName: secretName,
+				Transport:  "Sysprep",
+			},
+		},
 	}
-	vmYaml := manifestbuilders.GetVirtualMachineYaml(vmParameters)
-	Expect(vmsvcClusterProxy.CreateWithArgs(ctx, vmYaml)).To(Succeed(), "failed to create v1alpha1 Windows VM", string(vmYaml))
+	deferCleanupSuiteVM(svClusterProxy.GetClient(), ns, vmName)
+	Expect(svClusterProxy.GetClient().Create(ctx, vmToCreate)).To(Succeed(), "failed to create Windows VM")
+}
 
-	if utils.IsFssEnabled(ctx, svClusterProxy.GetClient(),
-		config.GetVariable("VMOPNamespace"), config.GetVariable("VMOPDeploymentName"),
-		config.GetVariable("VMOPManagerCommand"), config.GetVariable("EnvFSSV1alpha2")) {
-		secretName = "inline-sysprep-data"
-		secret = manifestbuilders.Secret{
-			Namespace: ns,
-			Name:      secretName,
-		}
-		secretYaml = manifestbuilders.GetSecretYamlInlineSysprepData(secret)
-		Expect(vmsvcClusterProxy.CreateWithArgs(ctx, secretYaml)).To(Succeed(), "failed to create the Secret with Sysprep data", string(secretYaml))
+// deployWindowsVMWithInlineSysprep deploys a Windows VM whose Sysprep answer
+// file is specified inline in spec.bootstrap.sysprep.sysprep, rather than via
+// a Secret referenced through rawSysprep (see deployWindowsVMWithSysprep).
+// This exercises the v1alpha2 API and the inline-Sysprep-data path.
+func deployWindowsVMWithInlineSysprep(ctx context.Context, ns, vmName, vmiName string) {
+	client := svClusterProxy.GetClient()
 
-		inlinedSysprep := fmt.Sprintf(`
-        guiUnattended:
-          autoLogon: true
-          autoLogonCount: 1
-          password:
-            name: %s
-            key: vmsvc-pwd
-          timeZone: 004
-        identification:
-          joinWorkgroup: vmware
-        guiRunOnce:
-          commands:
-          - "dir C:"
-          - "echo Hello"
-          - 'C:\sysprep\guestcustutil.exe restoreMountedDevices'
-          - 'C:\sysprep\guestcustutil.exe flagComplete'
-          - 'C:\sysprep\guestcustutil.exe deleteContainingFolder'
-        userData:
-          fullName: "First User"
-          orgName: "Broadcom"`, secretName)
-		// Keep Windows VM name under 15 chars so hostName inherited from vmName can adhere to
-		// the format specified in RFC-1034, Section 3.5 for DNS labels.
-		v1a2vmParameters := manifestbuilders.VirtualMachineYaml{
-			Namespace:        ns,
-			Name:             vmName + "-a2",
-			VMClassName:      config.InfraConfig.ManagementClusterConfig.Resources.VMClassName,
-			StorageClassName: config.InfraConfig.ManagementClusterConfig.Resources.StorageClassName,
-			ImageName:        vmiName,
-			PowerState:       "PoweredOn",
-			Bootstrap: manifestbuilders.Bootstrap{
-				Sysprep: &manifestbuilders.Sysprep{
-					Sysprep: &inlinedSysprep,
+	secretName := "inline-sysprep-data"
+	secret := manifestbuilders.InlineSysprepSecret(manifestbuilders.Secret{
+		Namespace: ns,
+		Name:      secretName,
+	})
+	// The Secret has a fixed name, so it may be left over from an earlier
+	// run in the same namespace.
+	Expect(ctrlclient.IgnoreAlreadyExists(client.Create(ctx, secret))).To(Succeed(), "failed to create the Secret with inline Sysprep data")
+
+	vmToCreate := &vmopv1a2.VirtualMachine{
+		ObjectMeta: metav1.ObjectMeta{Name: vmName, Namespace: ns},
+		Spec: vmopv1a2.VirtualMachineSpec{
+			ClassName:    config.InfraConfig.ManagementClusterConfig.Resources.VMClassName,
+			StorageClass: config.InfraConfig.ManagementClusterConfig.Resources.StorageClassName,
+			ImageName:    vmiName,
+			PowerState:   vmopv1a2.VirtualMachinePowerStateOn,
+			PowerOffMode: vmopv1a2.VirtualMachinePowerOpModeHard,
+			Bootstrap: &vmopv1a2.VirtualMachineBootstrapSpec{
+				Sysprep: &vmopv1a2.VirtualMachineBootstrapSysprepSpec{
+					Sysprep: &vmopv1a2sysprep.Sysprep{
+						GUIUnattended: &vmopv1a2sysprep.GUIUnattended{
+							AutoLogon:      true,
+							AutoLogonCount: 1,
+							Password: &vmopv1a2sysprep.PasswordSecretKeySelector{
+								Name: secretName,
+								Key:  "vmsvc-pwd",
+							},
+							TimeZone: 4,
+						},
+						Identification: &vmopv1a2sysprep.Identification{
+							JoinWorkgroup: "vmware",
+						},
+						GUIRunOnce: vmopv1a2sysprep.GUIRunOnce{
+							Commands: []string{
+								"dir C:",
+								"echo Hello",
+								`C:\sysprep\guestcustutil.exe restoreMountedDevices`,
+								`C:\sysprep\guestcustutil.exe flagComplete`,
+								`C:\sysprep\guestcustutil.exe deleteContainingFolder`,
+							},
+						},
+						UserData: &vmopv1a2sysprep.UserData{
+							FullName: "First User",
+							OrgName:  "Broadcom",
+						},
+					},
 				},
 			},
-		}
-		vmYaml := manifestbuilders.GetVirtualMachineYamlA2(v1a2vmParameters)
-		Expect(vmsvcClusterProxy.CreateWithArgs(ctx, vmYaml)).To(Succeed(), "failed to create v1alpha2 Windows VM", string(vmYaml))
+		},
 	}
+	deferCleanupSuiteVM(client, ns, vmName)
+	Expect(client.Create(ctx, vmToCreate)).To(Succeed(), "failed to create Windows VM with inline Sysprep")
 }
 
 // deployVMWithCloudInit deploys a VM with the default cloud-init config passed.
 func deployVMWithCloudInit(ctx context.Context, ns, vmName, vmiName string) {
-	vmsvcClusterProxy := svClusterProxy.(*common.VMServiceClusterProxy)
-
 	secretName := vmName + "-cloud-config-data"
 	secret := manifestbuilders.Secret{
 		Namespace: ns,
@@ -461,38 +498,30 @@ func deployVMWithCloudInit(ctx context.Context, ns, vmName, vmiName string) {
 	// Check if the secret already exists.
 	secretObj := corev1.Secret{}
 
-	err := vmsvcClusterProxy.GetClient().Get(ctx,
+	err := svClusterProxy.GetClient().Get(ctx,
 		types.NamespacedName{Namespace: ns, Name: secretName}, &secretObj)
 	if err == nil {
 		return
 	}
 
-	secretYaml := manifestbuilders.GetSecretYamlCloudConfig(secret)
-	Expect(vmsvcClusterProxy.CreateWithArgs(ctx, secretYaml)).To(Succeed(), "failed to create the Secret with cloud-config data", string(secretYaml))
+	secretToCreate := manifestbuilders.CloudConfigSecret(secret)
+	Expect(svClusterProxy.GetClient().Create(ctx, secretToCreate)).To(Succeed(), "failed to create the Secret with cloud-config data")
 
-	vmParameters := manifestbuilders.VirtualMachineYaml{
-		Namespace:        ns,
-		Name:             vmName,
-		ImageName:        vmiName,
-		VMClassName:      config.InfraConfig.ManagementClusterConfig.Resources.VMClassName,
-		StorageClassName: config.InfraConfig.ManagementClusterConfig.Resources.StorageClassName,
-		ResourcePolicy:   config.InfraConfig.ManagementClusterConfig.Resources.VMResourcePolicyName,
-		Transport:        "CloudInit",
-		SecretName:       secretName,
-		PowerState:       "poweredOn",
-	}
-	vmYaml := manifestbuilders.GetVirtualMachineYaml(vmParameters)
-	Expect(vmsvcClusterProxy.CreateWithArgs(ctx, vmYaml)).To(Succeed(), "failed to create VM:\n%s", string(vmYaml))
-}
-
-func checkSkipVKSTests(skipStr string) bool {
-	if skipStr == "" {
-		return false
+	vmToCreate := &vmopv1a1.VirtualMachine{
+		ObjectMeta: metav1.ObjectMeta{Name: vmName, Namespace: ns},
+		Spec: vmopv1a1.VirtualMachineSpec{
+			ClassName:    config.InfraConfig.ManagementClusterConfig.Resources.VMClassName,
+			StorageClass: config.InfraConfig.ManagementClusterConfig.Resources.StorageClassName,
+			ImageName:    vmiName,
+			PowerState:   vmopv1a1.VirtualMachinePoweredOn,
+			VmMetadata: &vmopv1a1.VirtualMachineMetadata{
+				SecretName: secretName,
+				Transport:  "CloudInit",
+			},
+		},
 	}
 
-	skippedTests := regexp.MustCompile(`\bVKS\b`)
-	// If 'VKS' is specified in test-skip, then do not create a VKS cluster.
-	return skippedTests.MatchString(skipStr)
+	Expect(svClusterProxy.GetClient().Create(ctx, vmToCreate)).To(Succeed(), "failed to create VM")
 }
 
 func deployJumpboxPodVM(ctx context.Context) {

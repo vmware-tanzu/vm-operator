@@ -168,6 +168,61 @@ func HasVirtualPCIPassthroughDeviceChange(
 	return HasDeviceChangeDeviceByType[*vimtypes.VirtualPCIPassthrough](devices)
 }
 
+// isMemReservationLockRequiredDevice returns true for device types that
+// require the VM's full memory reservation to be locked: PCI passthrough and
+// SR-IOV.
+func isMemReservationLockRequiredDevice(dev vimtypes.BaseVirtualDevice) bool {
+	switch dev.(type) {
+	case *vimtypes.VirtualPCIPassthrough, *vimtypes.VirtualSriovEthernetCard:
+		return true
+	default:
+		return false
+	}
+}
+
+// RequiresMemoryReservationLock returns true if, after applying
+// deviceChanges to existingDevices, the VM would still have — or newly
+// gain — a PCI passthrough or SR-IOV device, either of which requires the
+// VM's full memory reservation to be locked to the guest-visible memory size
+// (ConfigSpec.MemoryReservationLockedToMax) in order to function. A device
+// being removed in deviceChanges is excluded, whether it comes from
+// existingDevices or is itself the device being removed; a device being
+// added or edited to this type is included.
+// Shared by the compute-config reconcile engine and the compute validating
+// webhook so the two enforce the same rule.
+func RequiresMemoryReservationLock(
+	existingDevices []vimtypes.BaseVirtualDevice,
+	deviceChanges []vimtypes.BaseVirtualDeviceConfigSpec,
+) bool {
+	removedKeys := sets.New[int32]()
+	for i := range deviceChanges {
+		spec := deviceChanges[i].GetVirtualDeviceConfigSpec()
+		if spec == nil || spec.Device == nil || !isMemReservationLockRequiredDevice(spec.Device) {
+			continue
+		}
+		if spec.Operation != vimtypes.VirtualDeviceConfigSpecOperationRemove {
+			// Being added or edited to this type: will exist post-reconfigure.
+			return true
+		}
+		if d := spec.Device.GetVirtualDevice(); d != nil {
+			removedKeys.Insert(d.Key)
+		}
+	}
+
+	for i := range existingDevices {
+		dev := existingDevices[i]
+		if !isMemReservationLockRequiredDevice(dev) {
+			continue
+		}
+		if d := dev.GetVirtualDevice(); d != nil && removedKeys.Has(d.Key) {
+			continue
+		}
+		return true
+	}
+
+	return false
+}
+
 // SelectNvidiaVgpu return a slice of Nvidia vGPU devices.
 func SelectNvidiaVgpu(
 	devices []vimtypes.BaseVirtualDevice,
@@ -235,6 +290,8 @@ func GetPreferredDiskFormat[T string | vimtypes.DatastoreSectorFormat](
 			supports4k = true
 		case T(vimtypes.DatastoreSectorFormatNative_512):
 			supportsNative512 = true
+		case T(vimtypes.DatastoreSectorFormatEmulated_512):
+			// Emulated 512 does not affect the preferred format.
 		}
 	}
 
@@ -257,6 +314,8 @@ type VirtualDiskInfo struct {
 	CryptoKey       *vimtypes.CryptoKeyId
 	Sharing         vimtypes.VirtualDiskSharing
 	DiskMode        vimtypes.VirtualDiskMode
+	ThinProvisioned *bool
+	EagerlyScrub    *bool
 	HasParent       bool
 	ControllerKey   int32
 	UnitNumber      *int32
@@ -317,6 +376,8 @@ func GetVirtualDiskInfo(
 		vdi.UUID = tb.Uuid
 		vdi.CryptoKey = tb.KeyId
 		vdi.Sharing = vimtypes.VirtualDiskSharing(tb.Sharing)
+		vdi.ThinProvisioned = tb.ThinProvisioned
+		vdi.EagerlyScrub = tb.EagerlyScrub
 		vdi.HasParent = tb.Parent != nil
 		vdi.BackingType = cnstypes.CnsVolumeBackingTypeFlatVer2BackingInfo
 		vdi.DiskMode = vimtypes.VirtualDiskMode(tb.DiskMode)
@@ -401,7 +462,7 @@ type Sortable[T any] interface {
 }
 
 // GetVolumeDiskModeFromDiskMode maps a disk mode to Volume disk mode.
-// Returns the converted disk mode or an an error if not supported.
+// Returns the converted disk mode or an error if not supported.
 func GetVolumeDiskModeFromDiskMode(diskMode vimtypes.VirtualDiskMode) (vmopv1.VolumeDiskMode, error) {
 	switch diskMode {
 	case vimtypes.VirtualDiskModeIndependent_persistent:
@@ -419,7 +480,7 @@ func GetVolumeDiskModeFromDiskMode(diskMode vimtypes.VirtualDiskMode) (vmopv1.Vo
 
 // GetVolumeSharingModeFromDiskSharing maps a disk sharing mode to Volume
 // sharing mode.
-// Returns the converted sharing mode or an an error if not supported.
+// Returns the converted sharing mode or an error if not supported.
 func GetVolumeSharingModeFromDiskSharing(diskSharing vimtypes.VirtualDiskSharing) (vmopv1.VolumeSharingMode, error) {
 	switch diskSharing {
 	case vimtypes.VirtualDiskSharingSharingMultiWriter:
@@ -428,6 +489,22 @@ func GetVolumeSharingModeFromDiskSharing(diskSharing vimtypes.VirtualDiskSharing
 		return vmopv1.VolumeSharingModeNone, nil
 	default:
 		return "", fmt.Errorf("unsupported sharing mode: %s", diskSharing)
+	}
+}
+
+// GetVolumeProvisioningMode derives a Volume provisioning mode from a disk's
+// ThinProvisioned and EagerlyScrub backing properties.
+// Returns an empty mode if the provisioning mode cannot be determined.
+func GetVolumeProvisioningMode(thinProvisioned, eagerlyScrub *bool) vmopv1.VolumeProvisioningMode {
+	switch {
+	case thinProvisioned != nil && *thinProvisioned:
+		return vmopv1.VolumeProvisioningModeThin
+	case eagerlyScrub != nil && *eagerlyScrub:
+		return vmopv1.VolumeProvisioningModeThickEagerZero
+	case thinProvisioned != nil && !*thinProvisioned:
+		return vmopv1.VolumeProvisioningModeThick
+	default:
+		return ""
 	}
 }
 

@@ -133,10 +133,15 @@ func (s *TestSuite) GetEnvTestConfig() *rest.Config {
 	return s.config
 }
 
+// GetLogger returns the context logger, the manager logger, or the default
+// controller-runtime logger when the suite has no manager.
 func (s *TestSuite) GetLogger() logr.Logger {
 	logger, err := logr.FromContext(s.Context)
 	if err != nil {
-		return s.manager.GetLogger()
+		if s.manager != nil {
+			return s.manager.GetLogger()
+		}
+		return pkglog.FromContextOrDefault(s.Context)
 	}
 	return logger
 }
@@ -305,11 +310,12 @@ func (s *TestSuite) init() {
 	}
 
 	if envTestsEnabled() {
+		externalCRDs, err := LoadCRDs(filepath.Join(rootDir, "config", "crd", "external-crds"))
+		if err != nil {
+			panic(err)
+		}
 		s.envTest = envtest.Environment{
-			CRDs: s.applyFeatureStatesToCRDs(crds),
-			CRDDirectoryPaths: []string{
-				filepath.Join(rootDir, "config", "crd", "external-crds"),
-			},
+			CRDs:                  append(s.applyFeatureStatesToCRDs(crds), externalCRDs...),
 			BinaryAssetsDirectory: filepath.Join(rootDir, "hack", "tools", "bin", goruntime.GOOS+"_"+goruntime.GOARCH),
 		}
 	}
@@ -324,6 +330,7 @@ func (s *TestSuite) init() {
 // integration testing is enabled with
 // Describe("Unit tests", runIntegrationTestsFn).
 func (s *TestSuite) Register(t *testing.T, name string, runIntegrationTestsFn, runUnitTestsFn func()) {
+	t.Helper()
 	RegisterFailHandler(Fail)
 
 	if runIntegrationTestsFn != nil && envTestsEnabled() {
@@ -496,11 +503,13 @@ func (s *TestSuite) postConfigureManager() {
 		By("waiting for the webhook server to come online", func() {
 			svr := s.manager.GetWebhookServer().(*webhook.DefaultServer)
 			addr := net.JoinHostPort(svr.Options.Host, strconv.Itoa(svr.Options.Port))
-			dialer := &net.Dialer{Timeout: time.Second}
-			//nolint:gosec
-			tlsConfig := &tls.Config{InsecureSkipVerify: true}
+			dialer := &tls.Dialer{
+				NetDialer: &net.Dialer{Timeout: time.Second},
+				//nolint:gosec
+				Config: &tls.Config{InsecureSkipVerify: true},
+			}
 			Eventually(func() error {
-				conn, err := tls.DialWithDialer(dialer, "tcp", addr, tlsConfig)
+				conn, err := dialer.DialContext(context.Background(), "tcp", addr)
 				if err != nil {
 					return err
 				}
@@ -515,32 +524,18 @@ func (s *TestSuite) beforeSuiteForIntegrationTesting() {
 	var err error
 
 	By("bootstrapping test environment", func() {
+		// Select storage versions before installation. Deleting and reinstalling
+		// CRDs can race with asynchronous deletion and retain old storedVersions.
+		for i, crd := range s.envTest.CRDs {
+			if crd.Spec.Group == "imageregistry.vmware.com" {
+				updatedCRD := updateImgRegStorageVersion(s.Context, *crd)
+				s.envTest.CRDs[i] = &updatedCRD
+			}
+		}
+
 		s.config, err = s.envTest.Start()
 		Expect(err).ToNot(HaveOccurred())
 		Expect(s.config).ToNot(BeNil())
-	})
-
-	By("updating image registry CRD storage version", func() {
-		// Update storage version of ContentLibraryItems if necessary
-		cliCrd := s.GetInstalledCRD("contentlibraryitems.imageregistry.vmware.com")
-		Expect(cliCrd).ToNot(BeNil())
-		s.UpdateCRDStorage(cliCrd)
-		// Update storage version of ClusterContentLibraryItems if necessary
-		ccliCrd := s.GetInstalledCRD("clustercontentlibraryitems.imageregistry.vmware.com")
-		Expect(ccliCrd).ToNot(BeNil())
-		s.UpdateCRDStorage(ccliCrd)
-		// Update storage version of ContentLibraries if necessary
-		clCrd := s.GetInstalledCRD("contentlibraries.imageregistry.vmware.com")
-		Expect(clCrd).ToNot(BeNil())
-		s.UpdateCRDStorage(clCrd)
-		// Update storage version of ClusterContentLibraries if necessary
-		cclCrd := s.GetInstalledCRD("clustercontentlibraries.imageregistry.vmware.com")
-		Expect(cclCrd).ToNot(BeNil())
-		s.UpdateCRDStorage(cclCrd)
-		// Update storage version of ContentLibraryItemImportRequests if necessary
-		cliImportReqCrd := s.GetInstalledCRD("contentlibraryitemimportrequests.imageregistry.vmware.com")
-		Expect(cliImportReqCrd).ToNot(BeNil())
-		s.UpdateCRDStorage(cliImportReqCrd)
 	})
 
 	// If one or more webhooks are being tested then go ahead and generate a
@@ -622,7 +617,7 @@ func (s *TestSuite) afterSuiteForIntegrationTesting() {
 func (s *TestSuite) applyFeatureStatesToCRDs(
 	in []*apiextensionsv1.CustomResourceDefinition) []*apiextensionsv1.CustomResourceDefinition {
 
-	out := make([]*apiextensionsv1.CustomResourceDefinition, 0)
+	out := make([]*apiextensionsv1.CustomResourceDefinition, 0, len(in))
 	for i := range in {
 		crd := applyFeatureStateFnsToCRD(
 			s,
@@ -640,32 +635,6 @@ func (s *TestSuite) GetInstalledCRD(crdName string) *apiextensionsv1.CustomResou
 	}
 
 	return nil
-}
-
-func (s *TestSuite) UpdateCRDStorage(oldCrd *apiextensionsv1.CustomResourceDefinition) {
-
-	err := envtest.UninstallCRDs(s.envTest.Config, envtest.CRDInstallOptions{
-		CRDs: []*apiextensionsv1.CustomResourceDefinition{oldCrd},
-	})
-	Expect(err).ToNot(HaveOccurred())
-
-	crds := make([]*apiextensionsv1.CustomResourceDefinition, 0)
-	updatedCrd := updateImgRegStorageVersion(s.Context, *oldCrd)
-
-	Eventually(func() error {
-		newCrd := &apiextensionsv1.CustomResourceDefinition{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:        updatedCrd.Name,
-				Annotations: updatedCrd.Annotations,
-			},
-			Spec: updatedCrd.Spec,
-		}
-		crds, err = envtest.InstallCRDs(s.envTest.Config, envtest.CRDInstallOptions{
-			CRDs: []*apiextensionsv1.CustomResourceDefinition{newCrd},
-		})
-		return err
-	}).ShouldNot(HaveOccurred())
-	s.envTest.CRDs = append(s.envTest.CRDs, crds...)
 }
 
 func (s *TestSuite) UpdateCRDScope(oldCrd *apiextensionsv1.CustomResourceDefinition, newScope string) {
@@ -728,7 +697,8 @@ func updateValidatingWebhookConfig(webhookConfig admissionregv1.ValidatingWebhoo
 	//   2. Use the test webhook endpoint
 	for _, webhook := range webhookConfig.Webhooks {
 		if webhook.Name == webhookName {
-			url := fmt.Sprintf("https://%s:%d%s", host, port, *webhook.ClientConfig.Service.Path)
+			url := fmt.Sprintf("https://%s%s",
+				net.JoinHostPort(host, strconv.Itoa(port)), *webhook.ClientConfig.Service.Path)
 			webhook.ClientConfig.CABundle = key
 			webhook.ClientConfig.Service = nil
 			webhook.ClientConfig.URL = &url
@@ -749,7 +719,8 @@ func updateMutatingWebhookConfig(webhookConfig admissionregv1.MutatingWebhookCon
 	//   2. Use the test webhook endpoint
 	for _, webhook := range webhookConfig.Webhooks {
 		if webhook.Name == webhookName {
-			url := fmt.Sprintf("https://%s:%d%s", host, port, *webhook.ClientConfig.Service.Path)
+			url := fmt.Sprintf("https://%s%s",
+				net.JoinHostPort(host, strconv.Itoa(port)), *webhook.ClientConfig.Service.Path)
 			webhook.ClientConfig.CABundle = key
 			webhook.ClientConfig.Service = nil
 			webhook.ClientConfig.URL = &url

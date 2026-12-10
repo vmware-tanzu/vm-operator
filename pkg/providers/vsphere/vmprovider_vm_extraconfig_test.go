@@ -11,22 +11,18 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
 	"github.com/vmware/govmomi/object"
 	"github.com/vmware/govmomi/vim25/mo"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
-	corev1 "k8s.io/api/core/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	"github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
-	ctxop "github.com/vmware-tanzu/vm-operator/pkg/context/operation"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers"
-	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
 	vsphereconst "github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/constants"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/kube/cource"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/ovfcache"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 	"github.com/vmware-tanzu/vm-operator/pkg/vmconfig"
@@ -42,19 +38,15 @@ func vmExtraConfigTests() {
 		testConfig  builder.VCSimTestConfig
 		ctx         *builder.TestContextForVCSim
 		vmProvider  providers.VirtualMachineProviderInterface
-		nsInfo      builder.WorkloadNamespaceInfo
 
 		vm      *vmopv1.VirtualMachine
 		vmClass *vmopv1.VirtualMachineClass
 	)
 
 	BeforeEach(func() {
-		parentCtx = pkgcfg.NewContextWithDefaultConfig()
-		parentCtx = ctxop.WithContext(parentCtx)
-		parentCtx = ovfcache.WithContext(parentCtx)
-		parentCtx = cource.WithContext(parentCtx)
+		parentCtx = newVMTestParentContext()
 		// Set up vmconfig context so OnResult can be dispatched via the
-		// vmconfig framework when TelcoVMServiceAPI is enabled.
+		// vmconfig framework when VMServiceClasslessVM is enabled.
 		parentCtx = vmconfig.WithContext(parentCtx)
 		parentCtx = vmconfig.Register(parentCtx, vmconfextraconfig.New())
 		parentCtx = vmconfig.Register(parentCtx, vmconfnetworkextraconfig.New())
@@ -62,63 +54,29 @@ func vmExtraConfigTests() {
 		pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
 			config.AsyncCreateEnabled = false
 			config.AsyncSignalEnabled = false
-			config.Features.TelcoVMServiceAPI = true
+			config.Features.VMServiceClasslessVM = true
 		})
-		testConfig = builder.VCSimTestConfig{
-			WithContentLibrary: true,
-		}
+		testConfig = newVMTestConfig()
 
-		vmClass = builder.DummyVirtualMachineClassGenName()
-		vm = builder.DummyBasicVirtualMachine("test-vm", "")
-
-		if vm.Spec.Network == nil {
-			vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{}
-		}
-		vm.Spec.Network.Disabled = true
+		vmClass, vm = newVMTestObjects("test-vm")
 	})
 
 	JustBeforeEach(func() {
-		ctx = suite.NewTestContextForVCSimWithParentContext(
-			parentCtx, testConfig, initObjects...)
-		pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-			config.MaxDeployThreadsOnProvider = 1
-		})
-		vmProvider = vsphere.NewVSphereVMProviderFromClient(
-			ctx, ctx.Client, ctx.Recorder)
-		nsInfo = ctx.CreateWorkloadNamespace()
+		ctx, vmProvider, _ = setupVMTest(
+			parentCtx, testConfig, vmClass, vm, initObjects...)
 
-		vmClass.Namespace = nsInfo.Namespace
-		Expect(ctx.Client.Create(ctx, vmClass)).To(Succeed())
-
-		clusterVMI1 := &vmopv1.ClusterVirtualMachineImage{}
-		Expect(ctx.Client.Get(
-			ctx, client.ObjectKey{Name: ctx.ContentLibraryItem1Name},
-			clusterVMI1)).To(Succeed())
-
-		vm.Namespace = nsInfo.Namespace
-		vm.Spec.ClassName = vmClass.Name
-		vm.Spec.ImageName = clusterVMI1.Name
-		vm.Spec.Image.Kind = cvmiKind
-		vm.Spec.Image.Name = clusterVMI1.Name
-		vm.Spec.StorageClass = ctx.StorageClassName
-
-		Expect(ctx.Client.Create(ctx, vm)).To(Succeed())
-
-		zoneName := ctx.GetFirstZoneName()
-		vm.Labels[corev1.LabelTopologyZone] = zoneName
-		Expect(ctx.Client.Update(ctx, vm)).To(Succeed())
+		pinVMToFirstZone(ctx, vm)
 	})
 
 	AfterEach(func() {
-		vsphere.SkipVMImageCLProviderCheck = false
+		vmTestAfterEach(ctx, vm)
 
 		vmClass = nil
 		vm = nil
-		ctx.AfterEach()
+
 		ctx = nil
 		initObjects = nil
 		vmProvider = nil
-		nsInfo = builder.WorkloadNamespaceInfo{}
 	})
 
 	// getECVal returns the string value of a vSphere ExtraConfig key, or "" if
@@ -231,9 +189,8 @@ func vmExtraConfigTests() {
 	When("all NIC properties are set at once", func() {
 		BeforeEach(func() {
 			nicBeforeEach(vmopv1.VirtualMachineNetworkInterfaceSpec{
-				Name:        "eth0",
-				Network:     &vmopv1common.PartialObjectRef{Name: "VM Network"},
-				VNUMANodeID: ptr.To(int32(2)),
+				Name:    "eth0",
+				Network: &vmopv1common.PartialObjectRef{Name: "VM Network"},
 				VMXNet3: &vmopv1.VirtualMachineNetworkInterfaceVMXNet3Spec{
 					UPTv2Enabled:      ptr.To(true),
 					CtxPerDev:         ptr.To(vmopv1.TxContextThreadingModePerDevice),
@@ -247,17 +204,17 @@ func vmExtraConfigTests() {
 					{Key: "nic.bag.key", Value: "nic-bag-val"},
 				},
 			})
-			// VNUMANodeID requires VMX20 hardware, EFI firmware, and vNUMA topology.
-			// UPTv2Enabled additionally requires full memory reservation.
+			// Note: VNUMANodeID/spec.cpuAdvanced.topology.vnumaNodeCount are
+			// intentionally not exercised here. vcsim never populates
+			// config.numaInfo on Reconfigure, so the vnumaNodeCount compute
+			// field's differs() check can never observe convergence and the
+			// provider keeps reconfiguring forever, blowing past
+			// createOrUpdateVMMaxAllowedCallCount. See
+			// pkg/util/vmopv1/compute_overwrite_test.go for vnumaNodeCount
+			// coverage that doesn't depend on vcsim's live NumaInfo reads.
+			// UPTv2Enabled requires VMX20 hardware and full memory reservation.
+			// Covered in E2E tests.
 			vm.Spec.MinHardwareVersion = 20
-			vm.Spec.BootOptions = &vmopv1.VirtualMachineBootOptions{
-				Firmware: vmopv1.VirtualMachineBootOptionsFirmwareTypeEFI,
-			}
-			vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
-				Topology: &vmopv1.VirtualMachineCPUTopologySpec{
-					VNUMANodeCount: ptr.To(int32(2)),
-				},
-			}
 			vm.Spec.MemoryAdvanced = &vmopv1.VirtualMachineMemoryAdvancedSpec{
 				ReservationLockedToMax: ptr.To(true),
 			}
@@ -267,11 +224,10 @@ func vmExtraConfigTests() {
 			// Pass 1+2: provision NIC and apply all properties.
 			o := createAndUpdate()
 
-			// DeviceChange: NumaNode and Uptv2Enabled on the hardware device.
+			// DeviceChange: Uptv2Enabled on the hardware device.
 			devList := object.VirtualDeviceList(o.Config.Hardware.Device)
 			nics := devList.SelectByType(&vimtypes.VirtualEthernetCard{})
 			Expect(nics).ToNot(BeEmpty())
-			Expect(nics[0].GetVirtualDevice().NumaNode).To(Equal(ptr.To(int32(2))))
 			vmxnet3, ok := nics[0].(*vimtypes.VirtualVmxnet3)
 			Expect(ok).To(BeTrue(), "NIC should be VirtualVmxnet3")
 			Expect(vmxnet3.Uptv2Enabled).ToNot(BeNil())
@@ -284,7 +240,7 @@ func vmExtraConfigTests() {
 			Expect(getECVal(o.Config.ExtraConfig, p+"ctxPerDev")).To(Equal("1"))
 			Expect(getECVal(o.Config.ExtraConfig, p+"rssoffload")).To(Equal("TRUE"))
 			Expect(getECVal(o.Config.ExtraConfig, p+"udpRSS")).To(Equal("1"))
-			Expect(getECVal(o.Config.ExtraConfig, p+"pnicfeatures")).To(Equal("4"))
+			Expect(getECVal(o.Config.ExtraConfig, p+"pnicFeatures")).To(Equal("4"))
 			Expect(getECVal(o.Config.ExtraConfig, p+"coalescingScheme")).To(Equal("disabled"))
 			Expect(getECVal(o.Config.ExtraConfig, p+"coalescingParams")).To(Equal("4000"))
 
@@ -300,7 +256,6 @@ func vmExtraConfigTests() {
 
 			Expect(vm.Status.Network.Interfaces).ToNot(BeEmpty())
 			ifaceStatus := vm.Status.Network.Interfaces[0]
-			Expect(ifaceStatus.VNUMANodeID).To(Equal(ptr.To(int32(2))))
 			Expect(ifaceStatus.VMXNet3).ToNot(BeNil())
 			Expect(ifaceStatus.VMXNet3.UPTv2Enabled).ToNot(BeNil())
 			Expect(*ifaceStatus.VMXNet3.UPTv2Enabled).To(BeTrue())

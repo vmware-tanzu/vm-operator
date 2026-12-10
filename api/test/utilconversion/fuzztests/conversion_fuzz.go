@@ -14,6 +14,7 @@ limitations under the License.
 package fuzztests
 
 import (
+	"encoding/json"
 	"math/rand"
 	"time"
 
@@ -32,6 +33,7 @@ import (
 	"sigs.k8s.io/randfill"
 
 	"github.com/vmware-tanzu/vm-operator/api/utilconversion"
+	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 )
 
 // GetFuzzer returns a new fuzzer to be used for testing.
@@ -94,7 +96,7 @@ type FuzzTestFuncInput struct {
 func SpokeHubSpoke(input FuzzTestFuncInput) {
 	fuzzer := GetFuzzer(input.Scheme, input.FuzzerFuncs...)
 
-	for i := 0; i < 10000; i++ {
+	for range 10000 {
 		// Create the spoke and fuzz it
 		spokeBefore := input.Spoke.DeepCopyObject().(ctrlconversion.Convertible)
 		fuzzer.Fill(spokeBefore)
@@ -128,7 +130,7 @@ func SpokeHubSpoke(input FuzzTestFuncInput) {
 func HubSpokeHub(input FuzzTestFuncInput) {
 	fuzzer := GetFuzzer(input.Scheme, input.FuzzerFuncs...)
 
-	for i := 0; i < 10000; i++ {
+	for range 10000 {
 		// Create the hub and fuzz it
 		hubBefore := input.Hub.DeepCopyObject().(ctrlconversion.Hub)
 		fuzzer.Fill(hubBefore)
@@ -149,5 +151,33 @@ func HubSpokeHub(input FuzzTestFuncInput) {
 			diff := cmp.Diff(hubBefore, hubAfter)
 			gomega.ExpectWithOffset(1, false).To(gomega.BeTrue(), diff)
 		}
+	}
+}
+
+// ClassPolicyFuzzerFuncs limits fuzz inputs to JSON-representable class values.
+// In particular, a pointer to a nil slice is encoded as null, not an explicit
+// empty array.
+func ClassPolicyFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
+	return []interface{}{
+		func(in *vmopv1.VirtualMachineClass, c randfill.Continue) {
+			c.FillNoCustom(in)
+			in.Spec.ConfigSpec = json.RawMessage(`{"_typeName":"VirtualMachineConfigSpec"}`)
+			data, err := json.Marshal(in)
+			if err != nil {
+				panic(err)
+			}
+			*in = vmopv1.VirtualMachineClass{}
+			if err := json.Unmarshal(data, in); err != nil {
+				panic(err)
+			}
+		},
+		// Only the Nvidia vGPU type exists, and an older version has no type.
+		func(in *vmopv1.VGPUDevice, c randfill.Continue) {
+			c.FillNoCustom(in)
+			in.Type = ""
+			if c.Bool() {
+				in.Type = vmopv1.VirtualMachineVGPUTypeNVIDIA
+			}
+		},
 	}
 }

@@ -27,6 +27,7 @@ import (
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/kube/internal"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
 
 const (
@@ -176,10 +177,10 @@ func GetStoragePolicyIDFromStorageClass(obj storagev1.StorageClass) (string, err
 	return policyID, nil
 }
 
-// GetStoragePolicyIDFromVolumeAttributesClass returns the storage policy ID for a given VAC.
+// GetStoragePolicyIDFromVAC returns the storage policy ID for a given VAC.
 // If no ID is found, an error is returned.
 // Use GetStoragePolicyID for abstraction of the source of the policy ID (StorageClass or VolumeAttributesClass (VAC) object).
-func GetStoragePolicyIDFromVolumeAttributesClass(obj storagev1.VolumeAttributesClass) (string, error) {
+func GetStoragePolicyIDFromVAC(obj storagev1.VolumeAttributesClass) (string, error) {
 	policyID := obj.Parameters[internal.StoragePolicyIDParameter]
 	if policyID == "" {
 		return "", ErrMissingParameter{
@@ -191,7 +192,56 @@ func GetStoragePolicyIDFromVolumeAttributesClass(obj storagev1.VolumeAttributesC
 	return policyID, nil
 }
 
-// GetStoragePolicyID returns the storage policy ID for a given VM.
+// GetVACNamesForStoragePolicyID returns the sorted names of
+// the VolumeAttributesClass (VAC) objects that refer to the provided storage
+// policy ID. VACs that do not specify a storage policy ID are ignored.
+//
+// More than one name may be returned, since more than one VAC may refer to the
+// same storage policy.
+func GetVACNamesForStoragePolicyID(
+	ctx context.Context,
+	k8sClient ctrlclient.Client,
+	policyID string) ([]string, error) {
+
+	var list storagev1.VolumeAttributesClassList
+	if err := k8sClient.List(ctx, &list); err != nil {
+		return nil, fmt.Errorf("failed to list volume attributes classes: %w", err)
+	}
+
+	var names []string
+	for i := range list.Items {
+		id, err := GetStoragePolicyIDFromVAC(list.Items[i])
+		if err != nil {
+			continue
+		}
+		if id == policyID {
+			names = append(names, list.Items[i].Name)
+		}
+	}
+	slices.Sort(names)
+
+	return names, nil
+}
+
+// StoragePolicySource identifies the Kubernetes object a VM references as the
+// source of its storage policy ID.
+type StoragePolicySource struct {
+	// Kind is either "StorageClass" or "VolumeAttributesClass".
+	Kind string
+
+	// Name is the name of the object. It is empty if the VM references neither
+	// a StorageClass nor a VolumeAttributesClass.
+	Name string
+}
+
+// IsVolumeAttributesClass returns true if the source is a
+// VolumeAttributesClass.
+func (s StoragePolicySource) IsVolumeAttributesClass() bool {
+	return s.Kind == internal.VolumeAttributesClassKind
+}
+
+// GetStoragePolicyIDAndSource returns the storage policy ID for a given VM
+// along with the object the ID comes from.
 // The storage policy ID can be obtained from the VolumeAttributesClass (VAC)
 // object, depending on if the StoragePolicyMutability feature is enabled.
 // If the feature is disabled or VAC doesn't specify the policy ID,
@@ -199,55 +249,76 @@ func GetStoragePolicyIDFromVolumeAttributesClass(obj storagev1.VolumeAttributesC
 //
 // Throws an error if the VolumeAttributesClass field is used while the
 // StoragePolicyMutability feature is disabled.
+//
+// The source is always the object the VM references, even if an error is
+// returned, so callers can attribute the error to it. For example, if the
+// feature is disabled and the VM specifies a VolumeAttributesClass, the source
+// is that VolumeAttributesClass and the error says the capability is not
+// enabled.
+func GetStoragePolicyIDAndSource(
+	ctx context.Context,
+	k8sClient ctrlclient.Client,
+	vm vmopv1.VirtualMachine) (string, StoragePolicySource, error) {
+
+	var srcPolicyObj StoragePolicySource
+
+	// VolumeAttributeClass's policyID trumps StorageClass's policyID.
+
+	if vm.Spec.VolumeAttributesClassName != "" {
+		srcPolicyObj = StoragePolicySource{
+			Kind: internal.VolumeAttributesClassKind,
+			Name: vm.Spec.VolumeAttributesClassName,
+		}
+
+		if !pkgcfg.FromContext(ctx).Features.StoragePolicyMutability {
+			return "", srcPolicyObj, fmt.Errorf(
+				"%s %q object is specified but capability is not enabled",
+				srcPolicyObj.Kind, srcPolicyObj.Name,
+			)
+		}
+		vac := &storagev1.VolumeAttributesClass{}
+		if err := k8sClient.Get(ctx, ctrlclient.ObjectKey{Name: srcPolicyObj.Name}, vac); err != nil {
+			return "", srcPolicyObj, err
+		}
+
+		policyID, err := GetStoragePolicyIDFromVAC(*vac)
+		if err != nil {
+			return "", srcPolicyObj, err
+		}
+		return policyID, srcPolicyObj, nil
+	}
+
+	srcPolicyObj = StoragePolicySource{
+		Kind: internal.StorageClassKind,
+		Name: vm.Spec.StorageClass,
+	}
+
+	if srcPolicyObj.Name == "" {
+		return "", srcPolicyObj, fmt.Errorf("%s object is empty", srcPolicyObj.Kind)
+	}
+
+	sc := &storagev1.StorageClass{}
+	if err := k8sClient.Get(ctx, ctrlclient.ObjectKey{Name: srcPolicyObj.Name}, sc); err != nil {
+		return "", srcPolicyObj, err
+	}
+
+	policyID, err := GetStoragePolicyIDFromStorageClass(*sc)
+	if err != nil {
+		return "", srcPolicyObj, err
+	}
+	return policyID, srcPolicyObj, nil
+}
+
+// GetStoragePolicyID returns the storage policy ID for a given VM. It calls
+// GetStoragePolicyIDAndSource and discards the source, so the ID is resolved,
+// and errors are returned, exactly as described there.
 func GetStoragePolicyID(
 	ctx context.Context,
 	k8sClient ctrlclient.Client,
 	vm vmopv1.VirtualMachine) (string, error) {
 
-	var objName string
-	var objKind string
-
-	// VolumeAttributeClass's policyID trumps StorageClass's policyID.
-
-	if vm.Spec.VolumeAttributesClassName != "" {
-		objName = vm.Spec.VolumeAttributesClassName
-		objKind = internal.VolumeAttributesClassKind
-
-		if !pkgcfg.FromContext(ctx).Features.StoragePolicyMutability {
-			return "", fmt.Errorf(
-				"%s %q object is specified but capability is not enabled", 
-				objKind, objName,
-			)
-		}
-		vac := &storagev1.VolumeAttributesClass{}
-		if err := k8sClient.Get(ctx, ctrlclient.ObjectKey{Name: objName}, vac); err != nil {
-			return "", err
-		}
-
-		policyID, err := GetStoragePolicyIDFromVolumeAttributesClass(*vac)
-		if err != nil {
-			return "", err
-		}
-		return policyID, nil
-	}
-
-	objName = vm.Spec.StorageClass
-	objKind = internal.StorageClassKind
-
-	if objName == "" {
-		return "", fmt.Errorf("%s object is empty", objKind)
-	}
-
-	sc := &storagev1.StorageClass{}
-	if err := k8sClient.Get(ctx, ctrlclient.ObjectKey{Name: objName}, sc); err != nil {
-		return "", err
-	}
-
-	policyID, err := GetStoragePolicyIDFromStorageClass(*sc)
-	if err != nil {
-		return "", err
-	}
-	return policyID, nil
+	policyID, _, err := GetStoragePolicyIDAndSource(ctx, k8sClient, vm)
+	return policyID, err
 }
 
 // SetStoragePolicyID sets the storage policy ID on the given StorageClass.
@@ -268,7 +339,14 @@ func SetStoragePolicyID(obj *storagev1.StorageClass, id string) {
 
 // IsEncryptedStorageClass returns true if the provided StorageClass name was
 // marked as encrypted. If encryption is supported, the StorageClass's profile
-// ID is also returned.
+// ID is also returned. That includes the error case where checking whether or
+// not the StorageClass's storage policy is encrypted fails, so the caller can
+// report which storage policy it was.
+//
+// This function only knows about StorageClasses. To check the storage policy of
+// a VM, use IsEncryptedStoragePolicyForVM, which also honors the VM's
+// VolumeAttributesClass, and to check the storage policy of a PVC, use
+// IsEncryptedStoragePolicyForPVC.
 func IsEncryptedStorageClass(
 	ctx context.Context,
 	k8sClient ctrlclient.Client,
@@ -288,9 +366,147 @@ func IsEncryptedStorageClass(
 		return false, "", nil
 	}
 
-	ok, err := IsEncryptedStorageProfile(ctx, k8sClient, profileID)
+	// The profile ID was just read from the StorageClass, so there is no need
+	// to list all StorageClasses and VolumeAttributesClasses to find it again.
+	ok, err := IsEncryptedStoragePolicy(ctx, k8sClient, profileID)
 	if err != nil {
-		return false, "", err
+		return false, profileID, err
+	}
+
+	return ok, profileID, nil
+}
+
+// IsVMUnderVAC returns true if the provided VM specifies a
+// VolumeAttributesClass and the StoragePolicyMutability capability is enabled.
+// The VM's storage policy then comes from the VolumeAttributesClass, not the
+// StorageClass. While the capability is not enabled the VolumeAttributesClass
+// is not considered, just as for a PVC, see IsPVCUnderVAC. A VM can still
+// specify one then, since the field can be left unchanged after the
+// capability is disabled.
+func IsVMUnderVAC(
+	ctx context.Context,
+	vm *vmopv1.VirtualMachine) bool {
+
+	return vm.Spec.VolumeAttributesClassName != "" &&
+		pkgcfg.FromContext(ctx).Features.StoragePolicyMutability
+}
+
+// IsEncryptedStoragePolicyForVM returns true if the storage policy that
+// applies to the provided VM is marked as encrypted. If the policy is
+// resolved, its profile ID is also returned. That includes the error case
+// where checking whether or not the resolved policy is encrypted fails, so
+// the caller can report which storage policy it was.
+//
+// When the VM is not under a VolumeAttributesClass, see IsVMUnderVAC, the
+// policy is the one of spec.storageClass. A StorageClass that is empty, does
+// not exist, or does not specify a storage policy ID is not an error. The VM is
+// simply not encrypted.
+//
+// When the VM is under a VolumeAttributesClass, the policy is resolved with
+// GetStoragePolicyIDAndSource, so the VolumeAttributesClass's policy takes
+// precedence over the StorageClass's.
+func IsEncryptedStoragePolicyForVM(
+	ctx context.Context,
+	k8sClient ctrlclient.Client,
+	vm *vmopv1.VirtualMachine) (bool, string, error) {
+
+	if !IsVMUnderVAC(ctx, vm) {
+		// A VM that is not under a VolumeAttributesClass keeps the behavior it has
+		// always had: a StorageClass that is empty, does not exist, or does not
+		// specify a storage policy ID is not encrypted, and is not an error.
+		if vm.Spec.StorageClass == "" {
+			// Do not get a StorageClass with an empty name, as a client that is
+			// not backed by a cache fails that request instead of returning a
+			// not-found error.
+			return false, "", nil
+		}
+		return IsEncryptedStorageClass(ctx, k8sClient, vm.Spec.StorageClass)
+	}
+
+	profileID, src, err := GetStoragePolicyIDAndSource(ctx, k8sClient, *vm)
+	if err != nil {
+		return false, "", fmt.Errorf(
+			"failed to get storage policy ID from %s %q: %w",
+			src.Kind, src.Name, err)
+	}
+
+	// The profile ID was just resolved from the VolumeAttributesClass, so there
+	// is no need to list all of them again to find it.
+	ok, err := IsEncryptedStoragePolicy(ctx, k8sClient, profileID)
+	if err != nil {
+		return false, profileID, fmt.Errorf(
+			"failed to check if storage policy %q from %s %q is encrypted: %w",
+			profileID, src.Kind, src.Name, err)
+	}
+
+	return ok, profileID, nil
+}
+
+// IsPVCUnderVAC returns true if the provided PVC specifies a
+// VolumeAttributesClass and the StoragePolicyMutability capability is enabled.
+// The PVC's storage policy then comes from the VolumeAttributesClass, not the
+// StorageClass, and the PVC's storage policy, and the encryption that policy
+// requires, is applied by the migration CR that moves the PVC to it (the
+// VirtualMachineInfraMigration for an attached PVC), not by VM Operator.
+func IsPVCUnderVAC(
+	ctx context.Context,
+	pvc *corev1.PersistentVolumeClaim) bool {
+
+	return ptr.Deref(pvc.Spec.VolumeAttributesClassName) != "" &&
+		pkgcfg.FromContext(ctx).Features.StoragePolicyMutability
+}
+
+// IsEncryptedStoragePolicyForPVC returns true if the storage policy that
+// applies to the provided PVC is marked as encrypted. If the policy is
+// resolved, its profile ID is also returned. That includes the error case
+// where checking whether or not the resolved policy is encrypted fails, so
+// the caller can report which storage policy it was.
+//
+// When the PVC specifies spec.volumeAttributesClassName and the
+// StoragePolicyMutability capability is enabled, the policy is the one of the
+// VolumeAttributesClass, which takes precedence over the StorageClass's.
+// Similar behavior as the VM.
+func IsEncryptedStoragePolicyForPVC(
+	ctx context.Context,
+	k8sClient ctrlclient.Client,
+	pvc *corev1.PersistentVolumeClaim) (bool, string, error) {
+
+	if !IsPVCUnderVAC(ctx, pvc) {
+		storageClassName := ptr.Deref(pvc.Spec.StorageClassName)
+		if storageClassName == "" {
+			return false, "", nil
+		}
+		return IsEncryptedStorageClass(ctx, k8sClient, storageClassName)
+	}
+
+	// VolumeAttributeClass's policyID trumps StorageClass's policyID.
+
+	vacName := ptr.Deref(pvc.Spec.VolumeAttributesClassName)
+	var vac storagev1.VolumeAttributesClass
+	if err := k8sClient.Get(
+		ctx,
+		ctrlclient.ObjectKey{Name: vacName},
+		&vac); err != nil {
+
+		return false, "", fmt.Errorf(
+			"failed to get storage policy ID from %s %q: %w",
+			internal.VolumeAttributesClassKind, vacName, err)
+	}
+
+	profileID, err := GetStoragePolicyIDFromVAC(vac)
+	if err != nil {
+		return false, "", fmt.Errorf(
+			"failed to get storage policy ID from %s %q: %w",
+			internal.VolumeAttributesClassKind, vacName, err)
+	}
+
+	// The profile ID was just resolved from the VolumeAttributesClass, so there
+	// is no need to list all of them again to find it.
+	ok, err := IsEncryptedStoragePolicy(ctx, k8sClient, profileID)
+	if err != nil {
+		return false, profileID, fmt.Errorf(
+			"failed to check if storage policy %q from %s %q is encrypted: %w",
+			profileID, internal.VolumeAttributesClassKind, vacName, err)
 	}
 
 	return ok, profileID, nil
@@ -312,7 +528,7 @@ func IsEncryptedStorageProfile(
 		}
 		foundStorageProfile = slices.IndexFunc(volumeAttributesClasses.Items,
 			func(volumeAttributesClass storagev1.VolumeAttributesClass) bool {
-				pid, _ := GetStoragePolicyIDFromVolumeAttributesClass(volumeAttributesClass)
+				pid, _ := GetStoragePolicyIDFromVAC(volumeAttributesClass)
 				return pid == profileID
 			},
 		) != -1
@@ -337,6 +553,19 @@ func IsEncryptedStorageProfile(
 			profileID,
 		)
 	}
+
+	return IsEncryptedStoragePolicy(ctx, k8sClient, profileID)
+}
+
+// IsEncryptedStoragePolicy returns true if the StoragePolicy for the provided
+// profile ID is marked as encrypted. Unlike IsEncryptedStorageProfile, it does
+// not list StorageClasses or VolumeAttributesClasses to confirm that one
+// references the profile ID, so it should only be used when the caller already
+// read the profile ID from such an object.
+func IsEncryptedStoragePolicy(
+	ctx context.Context,
+	k8sClient ctrlclient.Client,
+	profileID string) (bool, error) {
 
 	storagePolicyName := GetStoragePolicyObjectName(profileID)
 	if storagePolicyName == "" {

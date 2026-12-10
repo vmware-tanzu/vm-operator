@@ -123,9 +123,23 @@ ARG GOVC_DOWNLOAD_URL=https://github.com/vmware/govmomi/releases/download/v0.53.
 RUN curl -fsSL "${GOVC_DOWNLOAD_URL}" | tar -xz -C /usr/local/bin govc && \
     chmod +x /usr/local/bin/govc
 
-# packer — required by vmserviceapp E2E tests.
-ARG PACKER_DOWNLOAD_URL=https://releases.hashicorp.com/packer/1.9.1/packer_1.9.1_linux_amd64.zip
-RUN curl -fsSL "${PACKER_DOWNLOAD_URL}" -o /tmp/packer.zip
+# E2E_FILES_MIRROR_URL is the base URL of an internal files mirror that hosts
+# copies of the public downloads the E2E tests need at run time, laid out as
+# <mirror>/jenkins/jenkins_<version>_all.deb. Defaults to empty (download from
+# the public sites). It is not used at image build time, since build machines
+# may not be able to reach the mirror; it is kept as an ENV so the tests can use
+# it at run time (e.g. the Jenkins spec).
+ARG E2E_FILES_MIRROR_URL=""
+ENV E2E_FILES_MIRROR_URL="${E2E_FILES_MIRROR_URL}"
+
+# packer — required by vmserviceapp E2E tests. Build environments that cannot
+# reach the public internet can override PACKER_DOWNLOAD_URL with a reachable
+# copy of the same zip; the SHA-256 is verified either way.
+ARG PACKER_VERSION=1.9.1
+ARG PACKER_SHA256=793ed62255b9e572eda0c77d2a770f5fde501314b7598320786f1e51feb260d6
+ARG PACKER_DOWNLOAD_URL=https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_amd64.zip
+RUN curl -fsSL "${PACKER_DOWNLOAD_URL}" -o /tmp/packer.zip && \
+    echo "${PACKER_SHA256}  /tmp/packer.zip" | sha256sum -c -
 
 # If 7zip is available, prefer to use it otherwise fallback to unzip.
 # Certain Photon5 images versions do not have it.
@@ -160,6 +174,11 @@ COPY --chmod=755 kubectl /usr/local/bin/kubectl
 #
 # mts (GID 201): the group that both vmoperator and svc-vdm_stage0 belong to,
 # required for writing test artifacts to the NFS log directory after chmod g+w.
+#
+# chmod 1777 /home: some callers run this container as a dynamic, non-static
+# UID rather than the "vmoperator" user, so $HOME resolves to
+# /home/<uid> — a directory that doesn't exist and, without this, isn't
+# creatable by an arbitrary UID.
 RUN groupadd -g 201 mts && \
     groupadd -g 1000 vmoperator && \
     groupadd -g 2001835 svc-vdm_stage0 && \
@@ -168,29 +187,33 @@ RUN groupadd -g 201 mts && \
     useradd -u 1000 -g vmoperator -G mts -m -s /bin/bash vmoperator && \
     echo "svc-vdm_stage0 ALL=(ALL:ALL) NOPASSWD:ALL" >> /etc/sudoers && \
     echo "vmoperator ALL=(svc-vdm_stage0) NOPASSWD:ALL" >> /etc/sudoers && \
-    sed -i '/Defaults requiretty/d' /etc/sudoers
+    sed -i '/Defaults requiretty/d' /etc/sudoers && \
+    chmod 1777 /home
 
 # Create directories
+#
+# group mts, mode 775: setup-testbed-env.sh's kubectl-vsphere install does
+# "curl -o vsphere-plugin.zip" relative to the CWD ($WORKDIR), which a
+# dynamic, non-static UID (in the mts group, not the named "vmoperator"
+# group) can't write to otherwise.
 RUN mkdir -p /vm-operator && \
-    chown vmoperator:vmoperator /vm-operator
+    chown vmoperator:mts /vm-operator && \
+    chmod 775 /vm-operator
 
 WORKDIR /vm-operator
 
 # hack/e2e/ contains only shell scripts — copy directly from the build context
 # rather than routing through builder-e2e, which does not need them for compilation.
-COPY --chown=vmoperator:vmoperator --chmod=755 hack/e2e/ ./hack/e2e/
+COPY --chown=vmoperator:mts --chmod=775 hack/e2e/ ./hack/e2e/
 
 COPY --from=builder-packer /usr/local/bin/packer-plugin-vsphere /usr/local/bin/packer-plugin-vsphere
 COPY --from=builder-e2e --chown=vmoperator:vmoperator /vm-operator/Makefile ./Makefile
 COPY --from=builder-e2e --chown=vmoperator:vmoperator /vm-operator/e2e-tests ./e2e-tests
 COPY --from=builder-e2e --chown=vmoperator:vmoperator /vm-operator/test/e2e/vmservice/config/ ./test/e2e/vmservice/config/
 COPY --from=builder-e2e --chown=vmoperator:vmoperator /vm-operator/test/e2e/fixtures/ ./test/e2e/fixtures/
-COPY --from=builder-e2e --chown=vmoperator:vmoperator /vm-operator/test/e2e/vmservice/vmserviceapp/templates/ ./test/e2e/vmservice/vmserviceapp/templates/
 
-# REPO_ROOT tells vmserviceapp tests where to find bundled Packer HCL templates.
 # PACKER_PLUGIN_DIR_PATH tells Packer where to find the vsphere plugin binary.
 # E2E_PREBUILT_BINARY points run-e2e.sh at the compiled test binary in this image.
-ENV REPO_ROOT=/vm-operator
 ENV PACKER_PLUGIN_DIR_PATH=/usr/local/bin
 ENV E2E_PREBUILT_BINARY=/vm-operator/e2e-tests
 

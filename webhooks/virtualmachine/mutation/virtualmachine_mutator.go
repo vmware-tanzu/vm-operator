@@ -136,6 +136,10 @@ func init() {
 	MutateOnUpdateFuncs.Store(
 		"update.vmoperator.vmware.com/default-network-interface-type",
 		(MutateOnUpdateFn)(mutateOnUpdateDefaultNetworkInterfaceType))
+
+	MutateOnUpdateFuncs.Store(
+		"update.vmoperator.vmware.com/mutate-nic-unit-numbers",
+		(MutateOnUpdateFn)(MutateNICUnitNumbersOnUpdate))
 }
 
 // NewMutator returns the package's Mutator.
@@ -410,6 +414,8 @@ func (m mutator) Mutate(ctx *pkgctx.WebhookRequestContext) admission.Response {
 		if rangeErr != nil {
 			return admission.Denied(rangeErr.Error())
 		}
+	case admissionv1.Delete, admissionv1.Connect:
+		// No mutation is performed for these operations.
 	}
 
 	if !wasMutated {
@@ -453,7 +459,7 @@ func SetNextRestartTime(
 			return false, field.Invalid(
 				field.NewPath("spec", "nextRestartTime"),
 				newVM.Spec.NextRestartTime,
-				"can only restart powered on vm")
+				"can only restart powered on VM")
 		}
 		newVM.Spec.NextRestartTime = time.Now().UTC().Format(time.RFC3339Nano)
 		return true, nil
@@ -472,6 +478,11 @@ func setDefaultNetworkInterfaceNetwork(
 	ifaceIdx int,
 	networkRef common.PartialObjectRef,
 ) bool {
+	if vm.Spec.Network.Interfaces[ifaceIdx].ExternalRef != nil {
+		// The interface uses an external network interface CR instead of a network.
+		return false
+	}
+
 	ifaceNetwork := vm.Spec.Network.Interfaces[ifaceIdx].Network
 
 	if networkRef.Kind == "" {
@@ -820,7 +831,7 @@ func SetDefaultControllers(
 	}
 
 	if len(vm.Spec.Hardware.IDEControllers) == 0 {
-		for i := int32(0); i < vmopv1.VirtualControllerTypeIDE.MaxCount(); i++ {
+		for i := range vmopv1.VirtualControllerTypeIDE.MaxCount() {
 			vm.Spec.Hardware.IDEControllers = append(
 				vm.Spec.Hardware.IDEControllers,
 				vmopv1.IDEControllerSpec{BusNumber: i},
@@ -838,7 +849,7 @@ func SetLastResizeAnnotations(
 	vm, oldVM *vmopv1.VirtualMachine) (bool, error) {
 
 	f := pkgcfg.FromContext(ctx).Features
-	if !f.VMResize && !f.VMResizeCPUMemory {
+	if !f.VMResizeCPUMemory {
 		return false, nil
 	}
 

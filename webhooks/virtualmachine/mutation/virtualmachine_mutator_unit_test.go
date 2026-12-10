@@ -308,6 +308,37 @@ func unitTestsMutating() {
 						}
 					})
 				})
+
+				DescribeTable("VM Network.Interfaces has an interface with an ExternalRef",
+					func(apiVersion, kind string) {
+						externalRef := &vmopv1common.LocalObjectRef{
+							APIVersion: apiVersion,
+							Kind:       kind,
+							Name:       "my-interface",
+						}
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name:        "eth0",
+									ExternalRef: externalRef,
+								},
+								{
+									Name: "eth1",
+								},
+							},
+						}
+
+						Expect(mutation.AddDefaultNetworkInterface(&ctx.WebhookRequestContext, ctx.Client, ctx.vm)).To(BeTrue())
+						Expect(ctx.vm.Spec.Network.Interfaces).To(HaveLen(2))
+
+						Expect(ctx.vm.Spec.Network.Interfaces[0].ExternalRef).To(Equal(externalRef))
+						Expect(ctx.vm.Spec.Network.Interfaces[0].Network).To(BeNil())
+						assertExpectedNetworkInterface("eth1", expectedNetworkRef, ctx.vm.Spec.Network.Interfaces[1])
+					},
+					Entry("VDS NetworkInterface", "netoperator.vmware.com/v1alpha1", "NetworkInterface"),
+					Entry("NSX-T VirtualNetworkInterface", "vmware.com/v1alpha1", "VirtualNetworkInterface"),
+					Entry("VPC SubnetPort", "crd.nsx.vmware.com/v1alpha1", "SubnetPort"),
+				)
 			},
 
 			Entry("name legacy", pkgcfg.NetworkProviderTypeNamed, false),
@@ -492,6 +523,37 @@ func unitTestsMutating() {
 						}
 					})
 				})
+
+				DescribeTable("VM Network.Interfaces has an interface with an ExternalRef",
+					func(apiVersion, kind string) {
+						externalRef := &vmopv1common.LocalObjectRef{
+							APIVersion: apiVersion,
+							Kind:       kind,
+							Name:       "my-interface",
+						}
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name:        "eth0",
+									ExternalRef: externalRef,
+								},
+								{
+									Name: "eth1",
+								},
+							},
+						}
+
+						Expect(mutation.SetDefaultNetworkOnUpdate(&ctx.WebhookRequestContext, ctx.Client, ctx.vm)).To(BeTrue())
+						Expect(ctx.vm.Spec.Network.Interfaces).To(HaveLen(2))
+
+						Expect(ctx.vm.Spec.Network.Interfaces[0].ExternalRef).To(Equal(externalRef))
+						Expect(ctx.vm.Spec.Network.Interfaces[0].Network).To(BeNil())
+						assertExpectedNetworkInterface("eth1", expectedNetworkRef, ctx.vm.Spec.Network.Interfaces[1])
+					},
+					Entry("VDS NetworkInterface", "netoperator.vmware.com/v1alpha1", "NetworkInterface"),
+					Entry("NSX-T VirtualNetworkInterface", "vmware.com/v1alpha1", "VirtualNetworkInterface"),
+					Entry("VPC SubnetPort", "crd.nsx.vmware.com/v1alpha1", "SubnetPort"),
+				)
 			},
 
 			Entry("name legacy", pkgcfg.NetworkProviderTypeNamed, false),
@@ -1104,7 +1166,7 @@ func unitTestsMutating() {
 						Expect(err.Error()).To(Equal(field.Invalid(
 							field.NewPath("spec", "nextRestartTime"),
 							"now",
-							"can only restart powered on vm").Error()))
+							"can only restart powered on VM").Error()))
 					})
 				})
 				Context("vm is suspended", func() {
@@ -1122,7 +1184,7 @@ func unitTestsMutating() {
 						Expect(err.Error()).To(Equal(field.Invalid(
 							field.NewPath("spec", "nextRestartTime"),
 							"now",
-							"can only restart powered on vm").Error()))
+							"can only restart powered on VM").Error()))
 					})
 				})
 			})
@@ -1259,84 +1321,73 @@ func unitTestsMutating() {
 	Describe("SetLastResizeAnnotation", func() {
 		const newClassName = "my-new-class"
 
-		DescribeTableSubtree("Resize Tests",
-			func(fullResize bool) {
-				var (
-					oldVM *vmopv1.VirtualMachine
-				)
-
-				BeforeEach(func() {
-					pkgcfg.UpdateContext(ctx, func(config *pkgcfg.Config) {
-						if fullResize {
-							config.Features.VMResize = true
-						} else {
-							config.Features.VMResizeCPUMemory = true
-						}
-					})
-					oldVM = ctx.vm.DeepCopy()
-				})
-
-				When("vm ClassName does not change", func() {
-					It("does not set last-resize annotation", func() {
-						updated, err := mutation.SetLastResizeAnnotations(&ctx.WebhookRequestContext, ctx.vm, oldVM)
-						Expect(err).ToNot(HaveOccurred())
-						Expect(updated).To(BeFalse())
-
-						_, _, _, exists := vmopv1util.GetLastResizedAnnotation(*ctx.vm)
-						Expect(exists).To(BeFalse())
-					})
-				})
-
-				When("existing vm ClassName changes", func() {
-					It("set last-resize annotation", func() {
-						ctx.vm.Spec.ClassName = newClassName
-
-						updated, err := mutation.SetLastResizeAnnotations(&ctx.WebhookRequestContext, ctx.vm, oldVM)
-						Expect(err).ToNot(HaveOccurred())
-						Expect(updated).To(BeTrue())
-
-						className, _, _, exists := vmopv1util.GetLastResizedAnnotation(*ctx.vm)
-						Expect(exists).To(BeTrue())
-						Expect(className).To(Equal(oldVM.Spec.ClassName))
-					})
-				})
-
-				When("existing vm is classless", func() {
-					It("set last-resize annotation", func() {
-						oldVM.Spec.ClassName = ""
-						ctx.vm.Spec.ClassName = newClassName
-
-						updated, err := mutation.SetLastResizeAnnotations(&ctx.WebhookRequestContext, ctx.vm, oldVM)
-						Expect(err).ToNot(HaveOccurred())
-						Expect(updated).To(BeTrue())
-
-						className, uid, gen, exists := vmopv1util.GetLastResizedAnnotation(*ctx.vm)
-						Expect(exists).To(BeTrue())
-						Expect(className).To(Equal(oldVM.Spec.ClassName))
-						Expect(uid).To(BeEmpty())
-						Expect(gen).To(BeZero())
-					})
-				})
-
-				When("vm already has last-resize annotation", func() {
-					It("annotation is not changed", func() {
-						vmClass := builder.DummyVirtualMachineClass("my-class")
-						vmopv1util.MustSetLastResizedAnnotation(ctx.vm, *vmClass)
-
-						updated, err := mutation.SetLastResizeAnnotations(&ctx.WebhookRequestContext, ctx.vm, oldVM)
-						Expect(err).ToNot(HaveOccurred())
-						Expect(updated).To(BeFalse())
-
-						className, _, _, exists := vmopv1util.GetLastResizedAnnotation(*ctx.vm)
-						Expect(exists).To(BeTrue())
-						Expect(className).To(Equal(vmClass.Name))
-					})
-				})
-			},
-
-			Entry("Full", true),
-			Entry("CPU & Memory", false),
+		var (
+			oldVM *vmopv1.VirtualMachine
 		)
+
+		BeforeEach(func() {
+			pkgcfg.UpdateContext(ctx, func(config *pkgcfg.Config) {
+				config.Features.VMResizeCPUMemory = true
+			})
+			oldVM = ctx.vm.DeepCopy()
+		})
+
+		When("vm ClassName does not change", func() {
+			It("does not set last-resize annotation", func() {
+				updated, err := mutation.SetLastResizeAnnotations(&ctx.WebhookRequestContext, ctx.vm, oldVM)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(updated).To(BeFalse())
+
+				_, _, _, exists := vmopv1util.GetLastResizedAnnotation(*ctx.vm)
+				Expect(exists).To(BeFalse())
+			})
+		})
+
+		When("existing vm ClassName changes", func() {
+			It("set last-resize annotation", func() {
+				ctx.vm.Spec.ClassName = newClassName
+
+				updated, err := mutation.SetLastResizeAnnotations(&ctx.WebhookRequestContext, ctx.vm, oldVM)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(updated).To(BeTrue())
+
+				className, _, _, exists := vmopv1util.GetLastResizedAnnotation(*ctx.vm)
+				Expect(exists).To(BeTrue())
+				Expect(className).To(Equal(oldVM.Spec.ClassName))
+			})
+		})
+
+		When("existing vm is classless", func() {
+			It("set last-resize annotation", func() {
+				oldVM.Spec.ClassName = ""
+				ctx.vm.Spec.ClassName = newClassName
+
+				updated, err := mutation.SetLastResizeAnnotations(&ctx.WebhookRequestContext, ctx.vm, oldVM)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(updated).To(BeTrue())
+
+				className, uid, gen, exists := vmopv1util.GetLastResizedAnnotation(*ctx.vm)
+				Expect(exists).To(BeTrue())
+				Expect(className).To(Equal(oldVM.Spec.ClassName))
+				Expect(uid).To(BeEmpty())
+				Expect(gen).To(BeZero())
+			})
+		})
+
+		When("vm already has last-resize annotation", func() {
+			It("annotation is not changed", func() {
+				vmClass := builder.DummyVirtualMachineClass("my-class")
+				vmopv1util.MustSetLastResizedAnnotation(ctx.vm, *vmClass)
+
+				updated, err := mutation.SetLastResizeAnnotations(&ctx.WebhookRequestContext, ctx.vm, oldVM)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(updated).To(BeFalse())
+
+				className, _, _, exists := vmopv1util.GetLastResizedAnnotation(*ctx.vm)
+				Expect(exists).To(BeTrue())
+				Expect(className).To(Equal(vmClass.Name))
+			})
+		})
 	})
 
 	Describe("SetDefaultCdromImgKindOnCreate", func() {

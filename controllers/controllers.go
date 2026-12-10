@@ -12,6 +12,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/controllers/configtarget"
 	"github.com/vmware-tanzu/vm-operator/controllers/contentlibrary"
 	"github.com/vmware-tanzu/vm-operator/controllers/infra"
+	"github.com/vmware-tanzu/vm-operator/controllers/mobility"
 	"github.com/vmware-tanzu/vm-operator/controllers/storage"
 	"github.com/vmware-tanzu/vm-operator/controllers/virtualmachine"
 	"github.com/vmware-tanzu/vm-operator/controllers/virtualmachineclass"
@@ -25,7 +26,8 @@ import (
 	"github.com/vmware-tanzu/vm-operator/controllers/virtualmachinesetresourcepolicy"
 	"github.com/vmware-tanzu/vm-operator/controllers/virtualmachinesnapshot"
 	"github.com/vmware-tanzu/vm-operator/controllers/virtualmachinewebconsolerequest"
-	"github.com/vmware-tanzu/vm-operator/controllers/vspherepolicy"
+	"github.com/vmware-tanzu/vm-operator/controllers/vspherepolicy/policyevaluation"
+	"github.com/vmware-tanzu/vm-operator/controllers/vspherepolicy/tag"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 )
@@ -40,6 +42,9 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 	}
 	if err := storage.AddToManager(ctx, mgr); err != nil {
 		return fmt.Errorf("failed to initialize storage controllers: %w", err)
+	}
+	if err := mobility.AddToManager(ctx, mgr); err != nil {
+		return fmt.Errorf("failed to initialize mobility controllers: %w", err)
 	}
 	if err := virtualmachine.AddToManager(ctx, mgr); err != nil {
 		return fmt.Errorf("failed to initialize VirtualMachine controller: %w", err)
@@ -88,12 +93,18 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 	}
 
 	if pkgcfg.FromContext(ctx).Features.VSpherePolicies {
-		if err := vspherepolicy.AddToManager(ctx, mgr); err != nil {
-			return fmt.Errorf("failed to initialize vSphere Policy controllers: %w", err)
+		if err := policyevaluation.AddToManager(ctx, mgr); err != nil {
+			return fmt.Errorf("failed to initialize vSphere policy evaluation controller: %w", err)
 		}
 	}
 
-	if pkgcfg.FromContext(ctx).Features.VirtualMachineConfigPolicy {
+	if pkgcfg.FromContext(ctx).Features.TaggingAPI {
+		if err := tag.AddToManager(ctx, mgr); err != nil {
+			return fmt.Errorf("failed to initialize vSphere Policy Tag controllers: %w", err)
+		}
+	}
+
+	if pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
 		// ConfigTarget fans out VirtualMachineConfigOptions, so it's
 		// registered first.
 		if err := configtarget.AddToManager(ctx, mgr); err != nil {

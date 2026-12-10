@@ -37,10 +37,12 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/vcenter"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine/extraconfig"
+	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine/networkextraconfig"
 	vmoprecord "github.com/vmware-tanzu/vm-operator/pkg/record"
 	"github.com/vmware-tanzu/vm-operator/pkg/topology"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
 	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 	pkgvol "github.com/vmware-tanzu/vm-operator/pkg/util/volumes"
 )
@@ -49,6 +51,11 @@ type ReconcileStatusData struct {
 	// NetworkDeviceKeysToSpecIdx maps the network device's DeviceKey to its
 	// corresponding index in the VM's Spec.Network.Interfaces[].
 	NetworkDeviceKeysToSpecIdx map[int32]int
+
+	// ComputePolicyQuerier is used to map the VM's compute policies to
+	// affinity Tags when the affinity status feature is enabled. When nil,
+	// the compute-policy query is skipped.
+	ComputePolicyQuerier ComputePolicyQuerier
 }
 
 func ReconcileStatus(
@@ -77,8 +84,10 @@ func ReconcileStatus(
 	errs = append(errs, reconcileStatusNodeName(vmCtx, k8sClient, vcVM, data)...)
 	errs = append(errs, reconcileStatusController(vmCtx, k8sClient, vcVM, data)...)
 
-	if pkgcfg.FromContext(vmCtx).Features.TelcoVMServiceAPI {
+	if pkgcfg.FromContext(vmCtx).Features.VMServiceClasslessVM {
 		errs = append(errs, reconcileStatusExtraConfig(vmCtx, k8sClient, vcVM, data)...)
+		errs = append(errs, reconcileComputeConfigSynced(vmCtx, k8sClient, vcVM, data)...)
+		errs = append(errs, reconcileStatusNetworkExtraConfig(vmCtx, k8sClient, vcVM, data)...)
 	}
 
 	if pkgcfg.FromContext(vmCtx).Features.VMSharedDisks {
@@ -96,6 +105,10 @@ func ReconcileStatus(
 	if pkgcfg.FromContext(vmCtx).Features.VMSnapshots {
 		errs = append(errs, reconcileStatusSnapshot(vmCtx, k8sClient, vcVM, data)...)
 	}
+
+	// The affinity status never returns an error, and it clears the status
+	// when the feature is disabled.
+	ReconcileAffinityStatus(vmCtx, k8sClient, data.ComputePolicyQuerier)
 
 	MarkReconciliationCondition(vmCtx.VM)
 
@@ -162,7 +175,7 @@ func reconcileStatusClass(
 		// since we don't know if the class has been applied to the VM.
 		// When resize is enabled, this field is updated after a successful
 		// resize.
-		if f := pkgcfg.FromContext(vmCtx).Features; !f.VMResize && !f.VMResizeCPUMemory {
+		if !pkgcfg.FromContext(vmCtx).Features.VMResizeCPUMemory {
 			vmCtx.VM.Status.Class = &common.LocalObjectRef{
 				APIVersion: vmopv1.GroupVersion.String(),
 				Kind:       "VirtualMachineClass",
@@ -171,7 +184,7 @@ func reconcileStatusClass(
 		}
 	}
 
-	if f := pkgcfg.FromContext(vmCtx).Features; f.VMResize || f.VMResizeCPUMemory {
+	if pkgcfg.FromContext(vmCtx).Features.VMResizeCPUMemory {
 		MarkVMClassConfigurationSynced(vmCtx, vmCtx.VM, k8sClient)
 	}
 
@@ -208,52 +221,95 @@ func reconcileStatusHardware(
 		return nil
 	}
 
-	var (
-		cpuTotal       = config.Hardware.NumCPU
-		cpuReservation int64
-	)
-	if a := config.CpuAllocation; a != nil {
-		if a.Reservation != nil && *a.Reservation > 0 {
-			cpuReservation = *a.Reservation
-		}
-	}
-	if cpuTotal > 0 || cpuReservation > 0 {
+	// ── CPU status ──────────────────────────────────────────────────────────
+
+	if cpuTotal := config.Hardware.NumCPU; cpuTotal > 0 {
 		if vmCtx.VM.Status.Hardware == nil {
 			vmCtx.VM.Status.Hardware = &vmopv1.VirtualMachineHardwareStatus{}
 		}
 
-		vmCtx.VM.Status.Hardware.CPU = &vmopv1.VirtualMachineCPUAllocationStatus{
-			Total:       cpuTotal,
-			Reservation: cpuReservation,
+		cpuStatus := &vmopv1.VirtualMachineCPUAllocationStatus{
+			Total: cpuTotal,
 		}
+
+		if a := config.CpuAllocation; a != nil {
+			if res := a.Reservation; res != nil && *res > 0 {
+				cpuStatus.Reservation = *res
+			}
+		}
+
+		if pkgcfg.FromContext(vmCtx).Features.VMServiceClasslessVM {
+			if a := config.CpuAllocation; a != nil {
+				// Nil or -1 Limit means unlimited in vSphere; only surface explicit positive limits.
+				if lim := a.Limit; lim != nil && *lim >= 0 {
+					cpuStatus.Limit = lim
+				}
+			}
+
+			if cps := config.Hardware.NumCoresPerSocket; cps != nil {
+				cpuStatus.CoresPerSocket = cps
+			}
+
+			if st := config.Hardware.SimultaneousThreads; st > 0 {
+				cpuStatus.SimultaneousThreads = ptr.To(st)
+			}
+
+			if ls := config.LatencySensitivity; ls != nil {
+				cpuStatus.LatencySensitivity = string(ls.Level)
+			}
+
+			cpuStatus.HotAddEnabled = config.CpuHotAddEnabled
+			cpuStatus.IOMMUEnabled = config.Flags.VvtdEnabled
+			cpuStatus.NestedHardwareVirtualizationEnabled = config.NestedHVEnabled
+			cpuStatus.PerformanceCountersEnabled = config.VPMCEnabled
+
+			if n := config.NumaInfo; n != nil {
+				cpuStatus.VNUMA = &vmopv1.VirtualMachineVNUMATopologyStatus{
+					CoresPerNumaNode:     n.CoresPerNumaNode,
+					AutoCoresPerNumaNode: n.AutoCoresPerNumaNode,
+				}
+			}
+		}
+
+		vmCtx.VM.Status.Hardware.CPU = cpuStatus
 	}
 
-	var (
-		memTotal       = int64(config.Hardware.MemoryMB)
-		memReservation int64
-	)
-	if a := config.MemoryAllocation; a != nil {
-		if a.Reservation != nil && *a.Reservation > 0 {
-			memReservation = *a.Reservation
-		}
-	}
-	if memTotal > 0 || memReservation > 0 {
+	// ── Memory status ────────────────────────────────────────────────────────
+
+	if memTotal := int64(config.Hardware.MemoryMB); memTotal > 0 {
 		if vmCtx.VM.Status.Hardware == nil {
 			vmCtx.VM.Status.Hardware = &vmopv1.VirtualMachineHardwareStatus{}
 		}
 
-		vmCtx.VM.Status.Hardware.Memory = &vmopv1.VirtualMachineMemoryAllocationStatus{}
+		memStatus := &vmopv1.VirtualMachineMemoryAllocationStatus{}
 
-		if r := memTotal; r > 0 {
-			b := r * 1000 * 1000
-			q := kubeutil.BytesToResource(b)
-			vmCtx.VM.Status.Hardware.Memory.Total = q
+		// vSphere's MemoryMB (and MemoryAllocation.{Reservation,Limit}) are
+		// always binary mebibyte counts, not decimal megabytes — convert via
+		// virtualmachine.MbToBytes to match every other MemoryMB conversion
+		// in this codebase (e.g. pkg/util/vmopv1/compute_overwrite.go's
+		// desiredMemoryAllocation and the ConfigSpec.MemoryMB assignment), so
+		// status round-trips to the same byte value as spec.memory.
+		memStatus.Total = kubeutil.BytesToResource(virtualmachine.MbToBytes(memTotal))
+
+		if a := config.MemoryAllocation; a != nil {
+			if res := a.Reservation; res != nil && *res > 0 {
+				memStatus.Reservation = kubeutil.BytesToResource(virtualmachine.MbToBytes(*res))
+			}
 		}
-		if r := memReservation; r > 0 {
-			b := r * 1000 * 1000
-			q := kubeutil.BytesToResource(b)
-			vmCtx.VM.Status.Hardware.Memory.Reservation = q
+
+		if pkgcfg.FromContext(vmCtx).Features.VMServiceClasslessVM {
+			if a := config.MemoryAllocation; a != nil {
+				// Nil or -1 Limit means unlimited in vSphere; only surface explicit positive limits.
+				if lim := a.Limit; lim != nil && *lim >= 0 {
+					memStatus.Limit = kubeutil.BytesToResource(virtualmachine.MbToBytes(*lim))
+				}
+			}
+
+			memStatus.ReservationLockedToMax = config.MemoryReservationLockedToMax
+			memStatus.HotAddEnabled = config.MemoryHotAddEnabled
 		}
+
+		vmCtx.VM.Status.Hardware.Memory = memStatus
 	}
 
 	if vmCtx.VM.Status.Hardware != nil {
@@ -307,6 +363,51 @@ func reconcileStatusHardware(
 	return nil
 }
 
+// reconcileComputeConfigSynced sets VirtualMachineConditionComputeConfigSynced by
+// running OverwriteSpecComputeConfig as a dry-run against the live vSphere config.
+// This follows the same observational pattern as all other status conditions: the
+// condition reflects whether the spec is fully synced to the live VM state and is
+// refreshed on every reconcile loop regardless of whether a reconfigure was needed.
+func reconcileComputeConfigSynced(
+	vmCtx pkgctx.VirtualMachineContext,
+	_ ctrlclient.Client,
+	_ *object.VirtualMachine,
+	_ ReconcileStatusData) []error { //nolint:unparam
+
+	if vmCtx.MoVM.Config == nil {
+		return nil
+	}
+
+	poweredOn := vmCtx.MoVM.Runtime.PowerState == vimtypes.VirtualMachinePowerStatePoweredOn
+	var dryRunCS vimtypes.VirtualMachineConfigSpec
+	blocked, blockedPowerOff := vmopv1util.OverwriteSpecComputeConfig(
+		*vmCtx.VM, *vmCtx.MoVM.Config, poweredOn, &dryRunCS)
+
+	switch {
+	case len(blocked) > 0:
+		conditions.MarkFalse(vmCtx.VM,
+			vmopv1.VirtualMachineConditionComputeConfigSynced,
+			vmopv1.VirtualMachinePrerequisiteNotMetReason,
+			"Prerequisites not met: %s",
+			strings.Join(blocked, "; "))
+	case len(blockedPowerOff) > 0:
+		conditions.MarkFalse(vmCtx.VM,
+			vmopv1.VirtualMachineConditionComputeConfigSynced,
+			vmopv1.VirtualMachinePowerOffRequiredReason,
+			"VM power off required to apply: %s",
+			strings.Join(blockedPowerOff, ", "))
+	case !reflect.DeepEqual(dryRunCS, vimtypes.VirtualMachineConfigSpec{}):
+		// Spec compute fields differ from live vSphere state.
+		conditions.MarkFalse(vmCtx.VM,
+			vmopv1.VirtualMachineConditionComputeConfigSynced,
+			vmopv1.VirtualMachineComputeConfigMismatchReason,
+			"Spec compute fields differ from the live vSphere configuration")
+	default:
+		conditions.MarkTrue(vmCtx.VM, vmopv1.VirtualMachineConditionComputeConfigSynced)
+	}
+	return nil
+}
+
 func reconcileStatusPowerState(
 	vmCtx pkgctx.VirtualMachineContext,
 	_ ctrlclient.Client,
@@ -315,20 +416,6 @@ func reconcileStatusPowerState(
 
 	vmCtx.VM.Status.PowerState = vmopv1util.ConvertPowerState(vmCtx.Logger,
 		vmCtx.MoVM.Runtime.PowerState)
-
-	if vmCtx.VM.Status.PowerState == vmCtx.VM.Spec.PowerState {
-		c := conditions.TrueCondition(vmopv1.VirtualMachinePowerStateSynced)
-		c.Reason = "Synced"
-		c.Message = string(vmCtx.VM.Spec.PowerState)
-		conditions.Set(vmCtx.VM, c)
-	} else {
-		conditions.MarkFalse(
-			vmCtx.VM,
-			vmopv1.VirtualMachinePowerStateSynced,
-			"NotSynced",
-			"spec.powerState=%s != status.powerState=%s",
-			vmCtx.VM.Spec.PowerState, vmCtx.VM.Status.PowerState)
-	}
 
 	return nil
 }
@@ -470,9 +557,9 @@ func reconcileStatusStorage(
 	vmCtx pkgctx.VirtualMachineContext,
 	_ ctrlclient.Client,
 	_ *object.VirtualMachine,
-	_ ReconcileStatusData) []error { //nolint:unparam
+	_ ReconcileStatusData) []error {
 
-	var errs []error
+	var errs []error //nolint:prealloc // variadic append of unknown size; nil result preserved
 
 	updateChangeBlockTracking(vmCtx.VM, vmCtx.MoVM)
 	updateVolumeStatus(vmCtx)
@@ -960,8 +1047,6 @@ var (
 // field with information from the provided bootstrap arguments. This is useful
 // for folks booting VMs without bootstrap engines who may wish to manually
 // configure the VM's networking with the valid IP configuration for this VM.
-//
-//nolint:gocyclo
 func UpdateNetworkStatusConfig(vm *vmopv1.VirtualMachine, args BootstrapArgs) {
 
 	if vm == nil {
@@ -995,18 +1080,18 @@ func UpdateNetworkStatusConfig(vm *vmopv1.VirtualMachine, args BootstrapArgs) {
 	}
 
 	// Iterate over each network result.
-	for i := range args.NetworkResults.Results {
+	for i := range args.NetBootstraps {
 
 		// Declare the interface's config status.
 		var ifc vmopv1.VirtualMachineNetworkConfigInterfaceStatus
 
 		// Define a short alias for the indexed result.
-		r := args.NetworkResults.Results[i]
+		r := args.NetBootstraps[i]
 
 		// Grab a temp copy of the result's IP configuration list to make it
 		// more obvious that the purpose of the next three lines of code is not
 		// to update the r.IPConfigs directly.
-		ipConfigs := args.NetworkResults.Results[i].IPConfigs
+		ipConfigs := args.NetBootstraps[i].IPConfigs
 
 		// The intended DHCP configuration is presented per interface, so if
 		// there are no resulting IP configs, but DHCP4 or DHCP6 is configured,
@@ -1104,8 +1189,6 @@ func UpdateNetworkStatusConfig(vm *vmopv1.VirtualMachine, args BootstrapArgs) {
 
 // updateGuestNetworkStatus updates the provided VM's status.network
 // field with information from the guestInfo.
-//
-//nolint:gocyclo
 func updateGuestNetworkStatus(
 	vm *vmopv1.VirtualMachine,
 	gi *vimtypes.GuestInfo,
@@ -1487,9 +1570,9 @@ func updateVolumeStatus(vmCtx pkgctx.VirtualMachineContext) {
 	}
 
 	// Update the status.
-	existingDisksInConfig := map[string]struct{}{}
+	existingDisksInConfig := make(map[string]pkgvol.VirtualDiskInfo, len(info.Disks))
 	for _, di := range info.Disks {
-		existingDisksInConfig[di.UUID] = struct{}{}
+		existingDisksInConfig[di.UUID] = di
 
 		if diskIndex, ok := existingDisksInStatus[di.UUID]; ok {
 			// The disk is already in the list of volume statuses, so update the
@@ -1508,6 +1591,9 @@ func updateVolumeStatus(vmCtx pkgctx.VirtualMachineContext) {
 					KeyID:      ddi.CryptoKey.KeyID,
 				}
 			}
+			// ProvisioningMode is set later in a single pass for all volumes
+			// (both classic and managed); DiskMode and SharingMode may also
+			// be overridden there if vSphere reports an explicit value.
 			// This is for a rare case when VM is upgraded from v1alpha3 to
 			// v1alpha4+. Since vm.status.volume.requested was introduced in
 			// v1alpha4. So we need to patch it if it's missing from status for
@@ -1591,6 +1677,9 @@ func updateVolumeStatus(vmCtx pkgctx.VirtualMachineContext) {
 					KeyID:      ddi.CryptoKey.KeyID,
 				}
 			}
+			// ProvisioningMode is set later in a single pass for all volumes
+			// (both classic and managed); DiskMode and SharingMode may also
+			// be overridden there if vSphere reports an explicit value.
 			vm.Status.Volumes = append(vm.Status.Volumes, volStatus)
 		}
 	}
@@ -1607,6 +1696,48 @@ func updateVolumeStatus(vmCtx pkgctx.VirtualMachineContext) {
 				return false
 			}
 		})
+
+	// Update disk attachment properties for ALL volumes (classic and managed).
+	// This is done in a single pass, after both loops above, because managed
+	// volumes are populated separately by the volume/batch-attach controllers
+	// from CnsNodeVMBatchAttachment (or the legacy CnsNodeVmAttachment) status,
+	// neither of which includes DiskMode, SharingMode, or ProvisioningMode. We
+	// backfill those properties here by matching DiskUUID with vSphere disk
+	// info, reusing existingDisksInConfig built above.
+	for i := range vm.Status.Volumes {
+		vol := &vm.Status.Volumes[i]
+		if vol.DiskUUID == "" {
+			continue
+		}
+
+		di, ok := existingDisksInConfig[vol.DiskUUID]
+		if !ok {
+			vmCtx.Logger.V(4).Info("No disk info found for volume",
+				"volumeName", vol.Name,
+				"volumeType", vol.Type,
+				"diskUUID", vol.DiskUUID)
+			continue
+		}
+
+		// Populate disk attachment properties from vSphere disk info. Only
+		// override DiskMode/SharingMode when vSphere reports an explicit,
+		// non-empty value; an empty value here does not necessarily mean
+		// the disk is unset, and the AllDisksArePVCs/VMSharedDisks path
+		// above already defaults those cases to Persistent/None.
+		if di.DiskMode != "" {
+			if diskMode, err := pkgutil.GetVolumeDiskModeFromDiskMode(di.DiskMode); err == nil {
+				vol.DiskMode = diskMode
+			}
+		}
+		if di.Sharing != "" {
+			if sharingMode, err := pkgutil.GetVolumeSharingModeFromDiskSharing(di.Sharing); err == nil {
+				vol.SharingMode = sharingMode
+			}
+		}
+		if provMode := pkgutil.GetVolumeProvisioningMode(di.ThinProvisioned, di.EagerlyScrub); provMode != "" {
+			vol.ProvisioningMode = provMode
+		}
+	}
 
 	// This sort order is consistent with the logic from the volumes controller.
 	vmopv1.SortVirtualMachineVolumeStatuses(vm.Status.Volumes)
@@ -1924,7 +2055,7 @@ func updateRootSnapshots(
 	}
 
 	// Refresh the root snapshots from the VM mo
-	var newRootSnapshots []vmopv1.VirtualMachineSnapshotReference //nolint:prealloc
+	var newRootSnapshots []vmopv1.VirtualMachineSnapshotReference
 	for _, rootSnapshot := range vmCtx.MoVM.Snapshot.RootSnapshotList {
 		rootSnapshotCR, err := getSnapshotCR(vmCtx, k8sClient, rootSnapshot.Name)
 		if err != nil {
@@ -2162,7 +2293,7 @@ func reconcileStatusExtraConfig(
 	vm.Status.ExtraConfig = statusEC
 
 	// Comparing spec.advanced against observed below is only meaningful once
-	// this VM has been through the one-time TelcoVMServiceAPI schema-upgrade
+	// this VM has been through the one-time VMServiceClasslessVM schema-upgrade
 	// backfill (pkg/providers/vsphere/upgrade/virtualmachine/backfill). Before
 	// that, spec.advanced may still be nil/zero for a field a VM Class already
 	// applied directly to vSphere, and comparing against it here would
@@ -2222,4 +2353,227 @@ func reconcileStatusExtraConfig(
 	}
 
 	return nil
+}
+
+// reconcileStatusNetworkExtraConfig appends NIC-level ExtraConfig entries
+// (first-class VMXNet3 fields and spec.network.interfaces[].advancedProperties
+// bag keys) onto status.ExtraConfig, populates the device-spec status fields
+// (VNUMANodeID, VMXNet3), and sets NetworkConfigSynced from that same
+// observed state. It always reflects moVM as fetched at the start of this
+// reconcile, so the condition is only ever set from vSphere's confirmed
+// state — never optimistically from a configSpec this reconcile is still in
+// the process of applying, and never by mutating vmCtx.MoVM's device objects
+// (see ReconcileNICFields's dryRun).
+//
+// It must run after reconcileStatusExtraConfig, since that function resets
+// status.ExtraConfig via assignment — this one only appends.
+//
+// This function is the sole source of the condition for every case except a
+// real Reconfigure task failure, which only networkextraconfig.OnResult can
+// see (it runs after the Reconfigure attempt, with the resulting error). So
+// there is no correctness dependency between the two on ordering or on
+// OnResult running in the same pass: whichever last touches the condition
+// this cycle wins, and both independently agree on non-error cases.
+func reconcileStatusNetworkExtraConfig(
+	vmCtx pkgctx.VirtualMachineContext,
+	_ ctrlclient.Client,
+	_ *object.VirtualMachine,
+	_ ReconcileStatusData) []error { //nolint:unparam
+
+	vm := vmCtx.VM
+	moVM := vmCtx.MoVM
+	if moVM.Config == nil || vm.Spec.Network == nil {
+		return nil
+	}
+
+	configInfo := *moVM.Config
+	observed := pkgutil.OptionValues(configInfo.ExtraConfig)
+	poweredOn := vm.Status.PowerState == vmopv1.VirtualMachinePowerStateOn
+	matcher := networkextraconfig.DefaultNICMatcher(configInfo.Hardware.Device)
+
+	overlay, blocked, blockedPowerOff := reconcileStatusNetworkExtraConfigInterfaces(
+		vmCtx, moVM, configInfo, observed, matcher)
+
+	// Diff the assembled overlay against observed (scoped to only this NIC
+	// set's own keys, via a nil existingEC, so an unrelated reconciler's
+	// pending change can't be mistaken for a NIC ExtraConfig mismatch) and
+	// route it by vmxmode, mirroring networkextraconfig.Reconcile's use of
+	// the same diff.
+	applied, deferred, powerCyclePending := networkextraconfig.NICExtraConfigDiff(
+		vmCtx, observed, overlay, nil, poweredOn)
+	blockedPowerOff = append(blockedPowerOff, deferred...)
+
+	// A prior cycle may have left vmx.reboot.powerCycle=TRUE on the VM: see
+	// reconcileStatusExtraConfig's powerCycleOnVM for the same reasoning.
+	var powerCycleOnVM bool
+	if poweredOn {
+		_, powerCycleOnVM = observed.GetString(constants.ExtraConfigReservedKeyVMXRebootPowerCycle)
+	}
+
+	switch {
+	case len(blocked) > 0:
+		conditions.MarkFalse(
+			vm,
+			vmopv1.VirtualMachineNetworkConfigSynced,
+			vmopv1.VirtualMachinePrerequisiteNotMetReason,
+			"Prerequisites not met: %s", strings.Join(blocked, "; "))
+	case len(blockedPowerOff) > 0:
+		conditions.MarkFalse(
+			vm,
+			vmopv1.VirtualMachineNetworkConfigSynced,
+			vmopv1.VirtualMachinePowerOffRequiredReason,
+			"VM power off required to apply: %s", strings.Join(blockedPowerOff, ", "))
+	case powerCyclePending || powerCycleOnVM:
+		conditions.MarkFalse(
+			vm,
+			vmopv1.VirtualMachineNetworkConfigSynced,
+			vmopv1.VirtualMachinePowerCyclePendingReason,
+			"Applied changes take effect on next power cycle")
+	case len(applied) == 0:
+		conditions.MarkTrue(vm, vmopv1.VirtualMachineNetworkConfigSynced)
+	default:
+		// A genuine pending change that is neither deferred nor
+		// power-cycle-mode (e.g. a bag key just added). Mark it explicitly
+		// rather than leaving a stale True or a stale reason from a prior
+		// cycle in place — it resolves to True on the reconcile after this
+		// one's Reconfigure completes and a fresh Properties() read
+		// confirms it.
+		conditions.MarkFalse(
+			vm,
+			vmopv1.VirtualMachineNetworkConfigSynced,
+			vmopv1.VirtualMachineNetworkConfigMismatchReason,
+			"Spec network interfaces ExtraConfig differs from the live vSphere configuration")
+	}
+
+	return nil
+}
+
+// reconcileStatusNetworkExtraConfigInterfaces iterates vm.Spec.Network.Interfaces,
+// updating vm.Status.ExtraConfig and vm.Status.Network.Interfaces[i] in place
+// for each spec interface with a matched hardware device. It returns the
+// assembled desired-state overlay for the diff in reconcileStatusNetworkExtraConfig,
+// plus any prerequisite/power-off blockers collected along the way.
+func reconcileStatusNetworkExtraConfigInterfaces(
+	vmCtx pkgctx.VirtualMachineContext,
+	moVM mo.VirtualMachine,
+	configInfo vimtypes.VirtualMachineConfigInfo,
+	observed pkgutil.OptionValues,
+	matcher networkextraconfig.NICDeviceMatcher,
+) (overlay pkgutil.OptionValues, blocked, blockedPowerOff []string) {
+
+	vm := vmCtx.VM
+	sortedNICKeys := vmopv1util.SortedVMXNet3NICKeys()
+	log := pkglog.FromContextOrDefault(vmCtx)
+
+	for i, iface := range vm.Spec.Network.Interfaces {
+		matchedDev := matcher(iface, i)
+		if matchedDev == nil {
+			log.V(4).Info("no hardware device for spec NIC; skipping status update", "interfaceName", iface.Name, "specIdx", i)
+			continue
+		}
+
+		namespaceIdx, ok := networkextraconfig.EthernetDeviceIndex(matchedDev)
+		if !ok {
+			continue
+		}
+		devKey := matchedDev.GetVirtualDevice().Key
+		mkKey := fmt.Sprintf(constants.NICExtraConfigManagedKeysKeyFmt, namespaceIdx)
+		managed := extraconfig.LoadDeviceManagedKeys(observed, mkKey)
+		prefix := vmopv1util.EthernetExtraConfigPrefix(devKey)
+
+		overlay = append(overlay, networkextraconfig.DesiredNICExtraConfig(vmCtx, iface, devKey, managed)...)
+
+		// First-class ExtraConfig fields: expand template keys with the
+		// device's namespace index to get the live VMX key.
+		for _, tmplKey := range sortedNICKeys {
+			fullKey := fmt.Sprintf(tmplKey, namespaceIdx)
+			if v, found := observed.GetString(fullKey); found && v != "" {
+				vm.Status.ExtraConfig = append(vm.Status.ExtraConfig,
+					common.KeyValuePair{Key: fullKey, Value: v})
+			}
+		}
+
+		// Managed bag keys. Same "also check spec-requested keys" reasoning
+		// as reconcileStatusExtraConfig's bagKeyCandidates.
+		bagKeyCandidates := networkextraconfig.NICSpecBagKeys(vmCtx, iface)
+		bagKeyCandidates.Insert(managed...)
+		for _, k := range sets.List(bagKeyCandidates) {
+			fullKey := prefix + k
+			if v, found := observed.GetString(fullKey); found && v != "" {
+				vm.Status.ExtraConfig = append(vm.Status.ExtraConfig,
+					common.KeyValuePair{Key: fullKey, Value: v})
+			}
+		}
+
+		// Device-spec fields in status.network.interfaces[i].
+		updateInterfaceStatus(vm, iface, matchedDev, moVM)
+
+		// Device-spec Blocked/PowerOffRequired reasons, dry-run: never
+		// mutates matchedDev (and therefore never mutates vmCtx.MoVM).
+		b, bpo := networkextraconfig.ReconcileNICFields(*vm, iface, matchedDev, configInfo, &vimtypes.VirtualMachineConfigSpec{}, true)
+		blocked = append(blocked, b...)
+		blockedPowerOff = append(blockedPowerOff, bpo...)
+	}
+
+	return overlay, blocked, blockedPowerOff
+}
+
+// updateInterfaceStatus populates the device-spec status fields
+// (VNUMANodeID, VMXNet3) for interface i in vm.Status.Network.Interfaces.
+func updateInterfaceStatus(
+	vm *vmopv1.VirtualMachine,
+	iface vmopv1.VirtualMachineNetworkInterfaceSpec,
+	matchedDev vimtypes.BaseVirtualDevice,
+	moVM mo.VirtualMachine,
+) {
+	if vm.Status.Network == nil {
+		return
+	}
+
+	// Find the matching status entry by interface name.
+	idx := slices.IndexFunc(vm.Status.Network.Interfaces, func(s vmopv1.VirtualMachineNetworkInterfaceStatus) bool {
+		return s.Name == iface.Name
+	})
+	if idx == -1 {
+		return
+	}
+	statusIface := &vm.Status.Network.Interfaces[idx]
+
+	vdev := matchedDev.GetVirtualDevice()
+
+	// VNUMANodeID: reflect observed device NumaNode; nil or negative means no affinity.
+	numaNode := vdev.NumaNode
+	if numaNode != nil && *numaNode >= 0 {
+		statusIface.VNUMANodeID = numaNode
+	} else {
+		statusIface.VNUMANodeID = nil
+	}
+
+	// VMXNet3-specific status.
+	vmxnet3Dev, isVMXNet3 := matchedDev.(*vimtypes.VirtualVmxnet3)
+	if !isVMXNet3 {
+		statusIface.VMXNet3 = nil
+		return
+	}
+
+	vmxnet3Status := &vmopv1.VirtualMachineNetworkInterfaceVMXNet3Status{
+		UPTv2Enabled: vmxnet3Dev.Uptv2Enabled,
+	}
+
+	// UPTv2 runtime state from moVM.Runtime.Device.
+	for _, rdi := range moVM.Runtime.Device {
+		if rdi.Key != vdev.Key {
+			continue
+		}
+		ethState, ok := rdi.RuntimeState.(*vimtypes.VirtualMachineDeviceRuntimeInfoVirtualEthernetCardRuntimeState)
+		if !ok {
+			break
+		}
+		vmxnet3Status.UPTv2Active = ethState.Uptv2Active
+		vmxnet3Status.UPTv2InactiveReasonVM = ethState.Uptv2InactiveReasonVm
+		vmxnet3Status.UPTv2InactiveReasonOther = ethState.Uptv2InactiveReasonOther
+		break
+	}
+
+	statusIface.VMXNet3 = vmxnet3Status
 }

@@ -76,26 +76,7 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 		"spec.nodeuuid",
 		func(rawObj client.Object) []string {
 			attachment := rawObj.(*cnsv1alpha1.CnsNodeVmAttachment)
-			return []string{attachment.Spec.NodeUUID}
-		}); err != nil {
-		return err
-	}
-
-	// Set up field index for VirtualMachine by ClaimName to efficiently query VMs
-	// referencing a PVC.
-	if err := mgr.GetFieldIndexer().IndexField(
-		ctx,
-		&vmopv1.VirtualMachine{},
-		"spec.volumes.persistentVolumeClaim.claimName",
-		func(rawObj client.Object) []string {
-			vm := rawObj.(*vmopv1.VirtualMachine)
-			pvcs := make([]string, 0, len(vm.Spec.Volumes))
-			for _, volume := range vm.Spec.Volumes {
-				if pvc := volume.PersistentVolumeClaim; pvc != nil && pvc.ClaimName != "" {
-					pvcs = append(pvcs, pvc.ClaimName)
-				}
-			}
-			return pvcs
+			return []string{strings.ToLower(attachment.Spec.NodeUUID)}
 		}); err != nil {
 		return err
 	}
@@ -165,26 +146,7 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 		pkgcfg.FromContext(ctx).Features.InstanceStorage {
 
 		// Watch for changes for PersistentVolumeClaim, and enqueue
-		// VirtualMachine which is the owner of PersistentVolumeClaim.
-		if err := c.Watch(source.Kind(
-			mgr.GetCache(),
-			&corev1.PersistentVolumeClaim{},
-			handler.TypedEnqueueRequestForOwner[*corev1.PersistentVolumeClaim](
-				mgr.GetScheme(),
-				mgr.GetRESTMapper(),
-				&vmopv1.VirtualMachine{},
-			),
-		)); err != nil {
-			return fmt.Errorf(
-				"failed to start VirtualMachine watch "+
-					"for PersistentVolumeClaim: %w", err)
-		}
-
-		// Watch for changes for PersistentVolumeClaim, and enqueue
 		// VirtualMachine that reference the PVC in their Spec.Volumes.
-		//
-		// TODO(BMV): This should cover every case that the above OwnerRef
-		// mapper does, and that can be removed later.
 		if err := c.Watch(source.Kind(
 			mgr.GetCache(),
 			&corev1.PersistentVolumeClaim{},
@@ -265,7 +227,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, request ctrl.Request) (_ ctr
 		return ctrl.Result{}, fmt.Errorf("failed to init patch helper for %s: %w", volCtx, err)
 	}
 	defer func() {
-		if err := patchHelper.Patch(ctx, vm); err != nil {
+		if err := patchHelper.Patch(ctx, vm, patch.WithStatusOptimisticLock{}); err != nil {
 			if reterr == nil {
 				reterr = err
 			}
@@ -675,6 +637,8 @@ func (r *Reconciler) createOrUpdateBatchAttachment(
 	case controllerutil.OperationResultUpdated:
 		ctx.Logger.Info("Updated CnsNodeVMBatchAttachment",
 			"attachment", attachmentName)
+	default:
+		// Other results require no logging.
 	}
 
 	return nil
@@ -1006,7 +970,7 @@ func (r *Reconciler) validateHardwareVersion(ctx *pkgctx.VolumeContext) error {
 	// If hardware version is 0, which means we failed to parse the version
 	// from VM, then just assume that it is above minimal requirement.
 	if hardwareVersion.IsValid() && hardwareVersion < pkgconst.MinSupportedHWVersionForPVC {
-		retErr := fmt.Errorf("vm has an unsupported "+
+		retErr := fmt.Errorf("VM has an unsupported "+
 			"hardware version %d for PersistentVolumes. "+
 			"Minimum supported hardware version %d",
 			hardwareVersion, pkgconst.MinSupportedHWVersionForPVC)
@@ -1358,4 +1322,5 @@ func updateVolumeStatusWithExistingVMStatus(
 	vmVolStatus.UnitNumber = existingVolStatus.UnitNumber
 	vmVolStatus.DiskMode = existingVolStatus.DiskMode
 	vmVolStatus.SharingMode = existingVolStatus.SharingMode
+	vmVolStatus.ProvisioningMode = existingVolStatus.ProvisioningMode
 }

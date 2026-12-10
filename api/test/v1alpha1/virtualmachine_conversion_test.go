@@ -2234,16 +2234,12 @@ func TestVirtualMachineConversion(t *testing.T) {
 			hubSpokeHub(g, &hub, &vmopv1a1.VirtualMachine{})
 		})
 
-		t.Run("spec.resources.size", func(t *testing.T) {
+		t.Run("spec.cpu and spec.memory", func(t *testing.T) {
 			g := NewWithT(t)
 			hub := vmopv1.VirtualMachine{
 				Spec: vmopv1.VirtualMachineSpec{
-					Resources: &vmopv1.VirtualMachineResourcesSpec{
-						Size: &vmopv1.VirtualMachineResourceQuantity{
-							CPU:    ptrOf(resource.MustParse("4")),
-							Memory: ptrOf(resource.MustParse("8Gi")),
-						},
-					},
+					CPU:    ptrOf(resource.MustParse("4")),
+					Memory: ptrOf(resource.MustParse("8Gi")),
 				},
 			}
 			hubSpokeHub(g, &hub, &vmopv1a1.VirtualMachine{})
@@ -2283,11 +2279,9 @@ func TestVirtualMachineConversion(t *testing.T) {
 			g := NewWithT(t)
 			hub := vmopv1.VirtualMachine{
 				Spec: vmopv1.VirtualMachineSpec{
+					CPU:    ptrOf(resource.MustParse("8")),
+					Memory: ptrOf(resource.MustParse("16Gi")),
 					Resources: &vmopv1.VirtualMachineResourcesSpec{
-						Size: &vmopv1.VirtualMachineResourceQuantity{
-							CPU:    ptrOf(resource.MustParse("8")),
-							Memory: ptrOf(resource.MustParse("16Gi")),
-						},
 						Requests: &vmopv1.VirtualMachineResourceQuantity{
 							CPU:    ptrOf(resource.MustParse("2000")),
 							Memory: ptrOf(resource.MustParse("8Gi")),
@@ -2309,42 +2303,13 @@ func TestVirtualMachineConversion(t *testing.T) {
 					CPUAdvanced: &vmopv1.VirtualMachineCPUAdvancedSpec{
 						LatencySensitivity: ptrOf(vmopv1.VirtualMachineLatencySensitivityHigh),
 						Topology: &vmopv1.VirtualMachineCPUTopologySpec{
-							CoresPerSocket:               ptrOf(int32(4)),
-							NUMAFixedAutoAffinityEnabled: ptrOf(true),
-							VNUMANodeCount:               ptrOf(int32(8)),
-							ExposeVNUMAOnCPUHotAdd:       ptrOf(true),
+							CoresPerSocket: ptrOf(int32(4)),
+							VNUMANodeCount: ptrOf(int32(8)),
 						},
 						HotAddEnabled:                       ptrOf(false),
 						IOMMUEnabled:                        ptrOf(true),
 						NestedHardwareVirtualizationEnabled: ptrOf(true),
 						PerformanceCountersEnabled:          ptrOf(true),
-						ReservationLockedToMax:              ptrOf(true),
-					},
-				},
-			}
-			hubSpokeHub(g, &hub, &vmopv1a1.VirtualMachine{})
-		})
-
-		t.Run("spec.cpuAdvanced.topology.numaFixedAutoAffinityEnabled", func(t *testing.T) {
-			g := NewWithT(t)
-			hub := vmopv1.VirtualMachine{
-				Spec: vmopv1.VirtualMachineSpec{
-					CPUAdvanced: &vmopv1.VirtualMachineCPUAdvancedSpec{
-						Topology: &vmopv1.VirtualMachineCPUTopologySpec{
-							NUMAFixedAutoAffinityEnabled: ptrOf(true),
-						},
-					},
-				},
-			}
-			hubSpokeHub(g, &hub, &vmopv1a1.VirtualMachine{})
-		})
-
-		t.Run("spec.cpuAdvanced.reservationLockedToMax", func(t *testing.T) {
-			g := NewWithT(t)
-			hub := vmopv1.VirtualMachine{
-				Spec: vmopv1.VirtualMachineSpec{
-					CPUAdvanced: &vmopv1.VirtualMachineCPUAdvancedSpec{
-						ReservationLockedToMax: ptrOf(true),
 					},
 				},
 			}
@@ -2379,5 +2344,66 @@ func TestVirtualMachineConversion(t *testing.T) {
 			g.Expect(anno).Should(HaveKeyWithValue(vmopv1a1.PauseAnnotation, "true"))
 			g.Expect(anno).ShouldNot(HaveKey(vmopv1.PauseAnnotation))
 		})
+	})
+}
+
+func TestVirtualMachineConversionStatusAffinity(t *testing.T) {
+	newHub := func() *vmopv1.VirtualMachine {
+		return &vmopv1.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{Name: "vm", Namespace: "ns"},
+			Status: vmopv1.VirtualMachineStatus{
+				Affinity: &vmopv1.VirtualMachineAffinityStatus{
+					Policies: []vmopv1.VirtualMachineAffinityPolicyStatus{
+						{
+							Type: vmopv1.VirtualMachineAffinityPolicyTypeAffinity,
+							Strictness: vmopv1.
+								VirtualMachineAffinityPolicyStrictnessRequiredDuringSchedulingRequiredDuringExecution,
+							TopologyKey: "topology.kubernetes.io/zone",
+							Targets: []vmopv1.VirtualMachineAffinityLabel{
+								{Key: "app", Value: "db"},
+								{Key: "tier", Value: "backend"},
+							},
+							PolicyID:   "policy-1",
+							Compliance: vmopv1.VirtualMachineAffinityComplianceCompliant,
+							Origin:     vmopv1.VirtualMachineAffinityPolicyOriginSelf,
+						},
+						{
+							Type: vmopv1.VirtualMachineAffinityPolicyTypeAntiAffinity,
+							Strictness: vmopv1.
+								VirtualMachineAffinityPolicyStrictnessPreferredDuringSchedulingPreferredDuringExecution,
+							TopologyKey: "kubernetes.io/hostname",
+							Compliance:  vmopv1.VirtualMachineAffinityCompliancePending,
+							Origin:      vmopv1.VirtualMachineAffinityPolicyOriginPeer,
+						},
+					},
+				},
+			},
+		}
+	}
+
+	t.Run("status.affinity is restored from the annotation", func(t *testing.T) {
+		g := NewWithT(t)
+		hub := newHub()
+
+		spoke := &vmopv1a1.VirtualMachine{}
+		g.Expect(spoke.ConvertFrom(hub)).To(Succeed())
+
+		after := &vmopv1.VirtualMachine{}
+		g.Expect(spoke.ConvertTo(after)).To(Succeed())
+		g.Expect(apiequality.Semantic.DeepEqual(hub.Status.Affinity, after.Status.Affinity)).
+			To(BeTrue(), cmp.Diff(hub.Status.Affinity, after.Status.Affinity))
+	})
+
+	t.Run("status.affinity nil stays nil", func(t *testing.T) {
+		g := NewWithT(t)
+		hub := newHub()
+		hub.Status.Affinity = nil
+
+		spoke := &vmopv1a1.VirtualMachine{}
+		g.Expect(spoke.ConvertFrom(hub)).To(Succeed())
+
+		after := &vmopv1.VirtualMachine{}
+		g.Expect(spoke.ConvertTo(after)).To(Succeed())
+		g.Expect(after.Status.Affinity).To(BeNil())
 	})
 }

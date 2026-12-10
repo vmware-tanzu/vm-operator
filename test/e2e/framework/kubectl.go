@@ -37,119 +37,9 @@ func KubectlRawWithArgs(ctx context.Context, kubeconfigPath, oper string, resour
 	return applyCmd.Run(ctx)
 }
 
-// TODO: Remove this usage of kubectl and replace with a function from apply.go using the controller-runtime client.
-func KubectlApply(ctx context.Context, kubeconfigPath string, resources []byte) error {
-	return KubectlApplyWithArgs(ctx, kubeconfigPath, resources)
-}
-
-// Example:
-// ApplyWithArgs(ctx, workloadClusterTemplate, "--selector", "kcp-adoption.step1").
-func KubectlApplyWithArgs(ctx context.Context, kubeconfigPath string, resources []byte, args ...string) error {
-	stdout, stderr, err := KubectlApplyRawWithArgs(ctx, kubeconfigPath, resources, args...)
-	if err != nil {
-		// Check if stderr is not empty and append it to the error message
-		if len(stderr) > 0 {
-			err = fmt.Errorf("%w: %s", err, string(stderr))
-		}
-
-		fmt.Println(string(stderr))
-
-		return err
-	}
-
-	fmt.Println(string(stdout))
-
-	return nil
-}
-
 // KubectlApplyRawWithArgs applies the given yaml in bytes and arguments and return the kubectl command stdout, stderr and the error if there is any.
 func KubectlApplyRawWithArgs(ctx context.Context, kubeconfigPath string, resources []byte, args ...string) ([]byte, []byte, error) {
 	return KubectlRawWithArgs(ctx, kubeconfigPath, "apply", resources, args...)
-}
-
-func KubectlCreate(ctx context.Context, kubeconfigPath string, resources []byte) error {
-	return KubectlCreateWithArgs(ctx, kubeconfigPath, resources)
-}
-
-func KubectlCreateWithArgs(ctx context.Context, kubeconfigPath string, resources []byte, args ...string) error {
-	aargs := append([]string{"create", "--kubeconfig", kubeconfigPath, "-f", "-"}, args...)
-	rbytes := bytes.NewReader(resources)
-	applyCmd := NewCommand(
-		WithCommand("kubectl"),
-		WithArgs(aargs...),
-		WithStdin(rbytes),
-	)
-
-	stdout, stderr, err := applyCmd.Run(ctx)
-	if err != nil {
-		fmt.Println(string(stderr))
-		return err
-	}
-
-	fmt.Println(string(stdout))
-
-	return nil
-}
-
-func KubectlCreateRawWithArgs(ctx context.Context, kubeconfigPath string, resources []byte, args ...string) ([]byte, []byte, error) {
-	return KubectlRawWithArgs(ctx, kubeconfigPath, "create", resources, args...)
-}
-
-func KubectlDelete(ctx context.Context, kubeconfigPath string, resources []byte) error {
-	return KubectlDeleteWithArgs(ctx, kubeconfigPath, resources)
-}
-
-func KubectlDeleteWithNamespacedName(ctx context.Context, kubeconfigPath, resource, ns, name string) error {
-	aargs := append([]string{"--kubeconfig", kubeconfigPath, "delete"}, resource, "-n", ns, name)
-
-	applyCmd := NewCommand(
-		WithCommand("kubectl"),
-		WithArgs(aargs...),
-	)
-
-	_, stderr, err := applyCmd.Run(ctx)
-	if err != nil {
-		fmt.Println(string(stderr))
-		return err
-	}
-
-	return nil
-}
-
-func KubectlDeleteWithArgs(ctx context.Context, kubeconfigPath string, resources []byte, args ...string) error {
-	aargs := append([]string{"delete", "--kubeconfig", kubeconfigPath, "-f", "-"}, args...)
-	rbytes := bytes.NewReader(resources)
-	applyCmd := NewCommand(
-		WithCommand("kubectl"),
-		WithArgs(aargs...),
-		WithStdin(rbytes),
-	)
-
-	stdout, stderr, err := applyCmd.Run(ctx)
-	if err != nil {
-		fmt.Println(string(stderr))
-		return err
-	}
-
-	fmt.Println(string(stdout))
-
-	return nil
-}
-
-func KubectlWait(ctx context.Context, kubeconfigPath string, args ...string) error {
-	wargs := append([]string{"wait", "--kubeconfig", kubeconfigPath}, args...)
-	wait := NewCommand(
-		WithCommand("kubectl"),
-		WithArgs(wargs...),
-	)
-
-	_, stderr, err := wait.Run(ctx)
-	if err != nil {
-		fmt.Println(string(stderr))
-		return err
-	}
-
-	return nil
 }
 
 func KubectlGet(ctx context.Context, kubeconfigPath string, args ...string) ([]byte, error) {
@@ -173,23 +63,6 @@ func KubectlGet(ctx context.Context, kubeconfigPath string, args ...string) ([]b
 
 func KubectlExec(ctx context.Context, kubeconfigPath string, args ...string) ([]byte, error) {
 	aargs := append([]string{"--kubeconfig", kubeconfigPath, "exec"}, args...)
-
-	applyCmd := NewCommand(
-		WithCommand("kubectl"),
-		WithArgs(aargs...),
-	)
-
-	stdout, stderr, err := applyCmd.Run(ctx)
-	if err != nil {
-		fmt.Println(string(stderr))
-		return []byte(""), err
-	}
-
-	return stdout, nil
-}
-
-func KubectlCreateWithoutFile(ctx context.Context, kubeconfigPath string, args ...string) ([]byte, error) {
-	aargs := append([]string{"--kubeconfig", kubeconfigPath, "create"}, args...)
 
 	applyCmd := NewCommand(
 		WithCommand("kubectl"),
@@ -270,6 +143,18 @@ func KubectlDescribeWithNamespacedName(ctx context.Context, kubeconfigPath, reso
 	return applyCmd.Run(ctx)
 }
 
+// KubectlDescribeWithNamespacedNames runs a single `kubectl describe` for all
+// the given names of one resource type in a namespace.
+func KubectlDescribeWithNamespacedNames(ctx context.Context, kubeconfigPath, resource, ns string, names ...string) ([]byte, []byte, error) {
+	aargs := append([]string{"--kubeconfig", kubeconfigPath, "describe", resource, "-n", ns}, names...)
+	applyCmd := NewCommand(
+		WithCommand("kubectl"),
+		WithArgs(aargs...),
+	)
+
+	return applyCmd.Run(ctx)
+}
+
 // Command wraps Command with specific functionality.
 // This differentiates itself from the standard library by always collecting stdout and stderr.
 // Command improves the UX of Command for our specific use case.
@@ -316,39 +201,25 @@ func WithArgs(args ...string) Option {
 }
 
 // Run executes the command and returns stdout, stderr and the error if there is any.
+//
+// Stdout/stderr are collected via plain io.Writer buffers (not StdoutPipe/StderrPipe) so that
+// os/exec copies both streams concurrently in its own goroutines. Draining one pipe fully via
+// io.ReadAll before starting the other -- as an explicit StdoutPipe/StderrPipe would require --
+// deadlocks if the command writes enough to the pipe we haven't started reading yet to fill its
+// OS buffer (64KB on Linux) before closing the one we're blocked on.
 func (c *Command) Run(ctx context.Context) ([]byte, []byte, error) {
-	cmd := exec.CommandContext(ctx, c.Cmd, c.Args...) //nolint:gosec
+	cmd := exec.CommandContext(ctx, c.Cmd, c.Args...)
 	if c.Stdin != nil {
 		cmd.Stdin = c.Stdin
 	}
 
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, nil, err
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		return stdout.Bytes(), stderr.Bytes(), err
 	}
 
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return nil, nil, err
-	}
-
-	if err := cmd.Start(); err != nil {
-		return nil, nil, err
-	}
-
-	output, err := io.ReadAll(stdout)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	errout, err := io.ReadAll(stderr)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	if err := cmd.Wait(); err != nil {
-		return output, errout, err
-	}
-
-	return output, errout, nil
+	return stdout.Bytes(), stderr.Bytes(), nil
 }

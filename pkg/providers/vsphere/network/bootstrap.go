@@ -6,6 +6,7 @@ package network
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"slices"
 	"strings"
@@ -53,6 +54,12 @@ type Bootstrap struct {
 	// semantics as DHCP4.
 	DHCP6 bool
 
+	// IgnoreDHCP4Routes suppresses DHCPv4 routes when Gateway4 is None.
+	IgnoreDHCP4Routes bool
+
+	// IgnoreDHCP6Routes suppresses DHCPv6 routes when Gateway6 is None.
+	IgnoreDHCP6Routes bool
+
 	// AcceptRA indicates that Router Advertisement processing (SLAAC) should
 	// be enabled for this interface. Independent of DHCP6: both may be true
 	// when the subnet uses SLAAC + DHCPv6; AcceptRA alone means SLAAC-only.
@@ -72,6 +79,14 @@ type Bootstrap struct {
 	// interface.  Same fallback semantics as Nameservers.
 	SearchDomains []string
 
+	// ProviderNameservers are the resolver addresses reported for this
+	// interface by its network provider, such as a VPC SubnetPort. It is
+	// cleared when the interface spec supplies its own nameservers.
+	// Otherwise, they are used as the interface's Nameservers ahead of the
+	// VM-level ones; see vmlifecycle.GetBootstrapArgs.
+	// Providers do not supply search domains.
+	ProviderNameservers []string
+
 	// Routes is the list of static routes to configure inside the guest,
 	// copied verbatim from interfaceSpec.Routes.
 	Routes []NetworkInterfaceRoute
@@ -83,13 +98,25 @@ type Bootstrap struct {
 	IPConfigs []NetworkInterfaceIPConfig
 }
 
+type NetworkInterfaceIPConfig struct { //nolint:revive
+	IPCIDR  string // IP address in CIDR notation e.g. 192.168.10.42/24
+	IsIPv4  bool
+	Gateway string
+}
+
+type NetworkInterfaceRoute struct { //nolint:revive
+	To     string
+	Via    string
+	Metric int32
+}
+
 // InterfaceBootstrap computes the final Bootstrap for a network interface by
 // applying the interface spec overrides on top of the provider-derived initial
 // state. The initial Bootstrap carries values populated from the network provider
 // CR status (DHCP4, DHCP6, NoIPAM, IPConfigs, MacAddress).
 //
-// Use NetOPInterfaceBootstrap, NCPInterfaceBootstrap, or VPCInterfaceBootstrap
-// when starting from a concrete network interface CR.
+// Use BuildBootstraps to compute Bootstrap values from concrete network
+// interface CRs (or the named-network case) for a VM's Devices.
 //
 //nolint:gocyclo
 func InterfaceBootstrap(
@@ -210,9 +237,16 @@ func InterfaceBootstrap(
 
 	if n := interfaceSpec.Nameservers; len(n) > 0 {
 		bootstrap.Nameservers = n
+		bootstrap.ProviderNameservers = nil
+	} else if len(initial.ProviderNameservers) > 0 { //nolint:revive
+		// Leave Nameservers unset; the bootstrap engine applies the provider
+		// nameservers, see vmlifecycle.GetBootstrapArgs.
 	} else if defaultToGlobalNameservers && networkSpec != nil {
 		bootstrap.Nameservers = networkSpec.Nameservers
 	}
+
+	bootstrap.IgnoreDHCP4Routes = interfaceSpec.Gateway4 == gatewayIgnored
+	bootstrap.IgnoreDHCP6Routes = interfaceSpec.Gateway6 == gatewayIgnored
 
 	if d := interfaceSpec.SearchDomains; len(d) > 0 {
 		bootstrap.SearchDomains = d
@@ -381,83 +415,112 @@ func bootstrapFromVPC(
 				initial.NoIPAM = true
 			}
 		}
-		return initial
-	}
+	} else {
+		hasStaticV4 := slices.ContainsFunc(initial.IPConfigs, func(c NetworkInterfaceIPConfig) bool { return c.IsIPv4 })
+		hasStaticV6 := slices.ContainsFunc(initial.IPConfigs, func(c NetworkInterfaceIPConfig) bool { return !c.IsIPv4 })
 
-	hasStaticV4 := slices.ContainsFunc(initial.IPConfigs, func(c NetworkInterfaceIPConfig) bool { return c.IsIPv4 })
-	hasStaticV6 := slices.ContainsFunc(initial.IPConfigs, func(c NetworkInterfaceIPConfig) bool { return !c.IsIPv4 })
+		dhcp6Active := !cfg.DHCPv6DeactivatedOnSubnet
+		raActive := !cfg.RADeactivated
+		// ipv6Dynamic is true when either DHCPv6 or SLAAC is active on the subnet.
+		// Both paths need DHCP6/AcceptRA set independently: dhcp6Active drives the
+		// DHCPv6 client and raActive drives IPv6AcceptRA in the guest's netplan config.
+		ipv6Dynamic := dhcp6Active || raActive
 
-	dhcp6Active := !cfg.DHCPv6DeactivatedOnSubnet
-	raActive := !cfg.RADeactivated
-	// ipv6Dynamic is true when either DHCPv6 or SLAAC is active on the subnet.
-	// Both paths need DHCP6/AcceptRA set independently: dhcp6Active drives the
-	// DHCPv6 client and raActive drives IPv6AcceptRA in the guest's netplan config.
-	ipv6Dynamic := dhcp6Active || raActive
-
-	switch subnetPort.Spec.InterfaceIPType {
-	case vpcv1alpha1.IPAddressTypeIPv6:
-		if !hasStaticV6 {
-			if ipv6Dynamic {
+		switch subnetPort.Spec.InterfaceIPType {
+		case vpcv1alpha1.IPAddressTypeIPv6:
+			if !hasStaticV6 {
+				if ipv6Dynamic {
+					initial.DHCP6 = dhcp6Active
+					initial.AcceptRA = raActive
+				} else {
+					initial.NoIPAM = true
+				}
+			}
+		case vpcv1alpha1.IPAddressTypeIPv4IPv6:
+			if !hasStaticV4 && dhcp4Active {
+				initial.DHCP4 = true
+			}
+			if !hasStaticV6 && ipv6Dynamic {
 				initial.DHCP6 = dhcp6Active
 				initial.AcceptRA = raActive
-			} else {
+			}
+			if !initial.DHCP4 && !initial.DHCP6 && len(initial.IPConfigs) == 0 {
 				initial.NoIPAM = true
 			}
-		}
-	case vpcv1alpha1.IPAddressTypeIPv4IPv6:
-		if !hasStaticV4 && dhcp4Active {
-			initial.DHCP4 = true
-		}
-		if !hasStaticV6 && ipv6Dynamic {
-			initial.DHCP6 = dhcp6Active
-			initial.AcceptRA = raActive
-		}
-		if !initial.DHCP4 && !initial.DHCP6 && len(initial.IPConfigs) == 0 {
-			initial.NoIPAM = true
-		}
-	default: // "IPv4" or "" — IPv4-only path
-		if !hasStaticV4 {
-			if dhcp4Active {
-				initial.DHCP4 = true
-			} else {
-				initial.NoIPAM = true
+		default: // "IPv4" or "" — IPv4-only path
+			if !hasStaticV4 {
+				if dhcp4Active {
+					initial.DHCP4 = true
+				} else {
+					initial.NoIPAM = true
+				}
 			}
 		}
+	}
+
+	if len(cfg.DNSResolverIPs) > 0 {
+		initial.ProviderNameservers = cfg.DNSResolverIPs
 	}
 
 	return initial
 }
 
-// devAndBootstrapToNetworkInterfaceResult combines a fully-computed Device and
-// Bootstrap to produce the old style NetworkInterfaceResult. This is used by
-// the CreateAndWait workflow to keep that API unchanged.
-func devAndBootstrapToNetworkInterfaceResult(
-	d Device,
-	b Bootstrap,
-) NetworkInterfaceResult {
-	var objName string
-	if !pkgnil.IsNil(d.InterfaceObj) {
-		// Named network won't have an object.
-		objName = d.InterfaceObj.GetName()
+// BuildBootstraps computes the Bootstrap for each of the VM's network
+// interface Devices, zipping devices[i] with vm.Spec.Network.Interfaces[i].
+// This is safe because CreateAndWaitForNetworkInterfaces builds devices in
+// that exact order and length, and nothing reorders or filters it afterward.
+//
+// Callers must invoke this only after every MAC-address backfill (e.g. from
+// fixupMacAddresses/fixupMacAddressMutableNetworks) has finished updating
+// devices, since Bootstrap.MacAddress is derived from Device.MacAddress here.
+func BuildBootstraps(
+	ctx context.Context,
+	vm *vmopv1.VirtualMachine,
+	devices []Device) ([]Bootstrap, error) {
+
+	if len(devices) == 0 || vm.Spec.Network == nil {
+		// Also covers vm.Spec.Network disabled without touching Interfaces.
+		return nil, nil
 	}
 
-	return NetworkInterfaceResult{
-		ObjectName:         objName,
-		ObjectProviderType: d.ProviderType,
-		ExternalID:         d.ExternalID,
-		NetworkID:          d.NetworkID,
-		Backing:            d.Backing,
-		Name:               b.Name,
-		GuestDeviceName:    b.GuestDeviceName,
-		MacAddress:         b.MacAddress,
-		NoIPAM:             b.NoIPAM,
-		DHCP4:              b.DHCP4,
-		DHCP6:              b.DHCP6,
-		AcceptRA:           b.AcceptRA,
-		MTU:                b.MTU,
-		Nameservers:        b.Nameservers,
-		SearchDomains:      b.SearchDomains,
-		Routes:             b.Routes,
-		IPConfigs:          b.IPConfigs,
+	interfaces := vm.Spec.Network.Interfaces
+	if len(devices) != len(interfaces) {
+		return nil, fmt.Errorf(
+			"number of devices (%d) does not match number of network interfaces (%d)",
+			len(devices), len(interfaces))
 	}
+
+	bootstraps := make([]Bootstrap, 0, len(devices))
+
+	for i, dev := range devices {
+		interfaceSpec := interfaces[i]
+
+		if pkgnil.IsNil(dev.InterfaceObj) {
+			// Named network (testing-only) has no CR to derive from.
+			bootstraps = append(bootstraps, InterfaceBootstrap(
+				ctx,
+				vm,
+				Bootstrap{MacAddress: dev.MacAddress},
+				interfaceSpec),
+			)
+			continue
+		}
+
+		var bootstrap Bootstrap
+
+		switch ifaceCR := dev.InterfaceObj.(type) {
+		case *netopv1alpha1.NetworkInterface:
+			bootstrap = NetOPInterfaceBootstrap(ctx, vm, ifaceCR, interfaceSpec, dev.MacAddress)
+		case *ncpv1alpha1.VirtualNetworkInterface:
+			bootstrap = NCPInterfaceBootstrap(ctx, vm, ifaceCR, interfaceSpec, dev.MacAddress)
+		case *vpcv1alpha1.SubnetPort:
+			bootstrap = VPCInterfaceBootstrap(ctx, vm, ifaceCR, interfaceSpec, dev.MacAddress)
+		default:
+			return nil, fmt.Errorf("unsupported network interface CR type: %T", dev.InterfaceObj)
+		}
+
+		bootstraps = append(bootstraps, bootstrap)
+	}
+
+	return bootstraps, nil
 }

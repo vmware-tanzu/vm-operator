@@ -64,7 +64,7 @@ var _ = DescribeTable("GetStoragePolicyIDFromStorageClass",
 		""),
 )
 
-var _ = DescribeTable("GetStoragePolicyIDFromVolumeAttributesClass",
+var _ = DescribeTable("GetStoragePolicyIDFromVAC",
 	func(inPolicyID, expPolicyID string, expectErr bool) {
 		obj := storagev1.VolumeAttributesClass{
 			ObjectMeta: metav1.ObjectMeta{
@@ -74,7 +74,7 @@ var _ = DescribeTable("GetStoragePolicyIDFromVolumeAttributesClass",
 		if inPolicyID != "" {
 			obj.Parameters = map[string]string{internal.StoragePolicyIDParameter: inPolicyID}
 		}
-		policyID, err := kubeutil.GetStoragePolicyIDFromVolumeAttributesClass(obj)
+		policyID, err := kubeutil.GetStoragePolicyIDFromVAC(obj)
 		if expectErr {
 			Expect(err).To(HaveOccurred())
 			Expect(err).To(MatchError(kubeutil.ErrMissingParameter{
@@ -245,6 +245,267 @@ var _ = Describe("GetStoragePolicyID", func() {
 					}))
 				})
 			})
+		})
+	})
+})
+
+var _ = Describe("GetVACNamesForStoragePolicyID", func() {
+	var (
+		ctx       context.Context
+		client    ctrlclient.Client
+		funcs     interceptor.Funcs
+		withObjs  []ctrlclient.Object
+		policyID  string
+		names     []string
+		err       error
+		newVAC    func(name string, params map[string]string) *storagev1.VolumeAttributesClass
+		policyKey = internal.StoragePolicyIDParameter
+	)
+
+	BeforeEach(func() {
+		ctx = context.Background()
+		funcs = interceptor.Funcs{}
+		policyID = uuid.NewString()
+		withObjs = nil
+		newVAC = func(
+			name string,
+			params map[string]string) *storagev1.VolumeAttributesClass {
+
+			return &storagev1.VolumeAttributesClass{
+				ObjectMeta: metav1.ObjectMeta{Name: name},
+				DriverName: "fake",
+				Parameters: params,
+			}
+		}
+	})
+
+	JustBeforeEach(func() {
+		scheme := runtime.NewScheme()
+		Expect(storagev1.AddToScheme(scheme)).To(Succeed())
+
+		client = fake.NewClientBuilder().
+			WithObjects(withObjs...).
+			WithScheme(scheme).
+			WithInterceptorFuncs(funcs).
+			Build()
+
+		names, err = kubeutil.GetVACNamesForStoragePolicyID(
+			ctx, client, policyID)
+	})
+
+	When("there are no VolumeAttributesClasses", func() {
+		It("should return no names", func() {
+			Expect(err).ToNot(HaveOccurred())
+			Expect(names).To(BeEmpty())
+		})
+	})
+
+	When("listing the VolumeAttributesClasses returns an error", func() {
+		BeforeEach(func() {
+			funcs.List = func(
+				ctx context.Context,
+				client ctrlclient.WithWatch,
+				list ctrlclient.ObjectList,
+				opts ...ctrlclient.ListOption) error {
+
+				return apierrors.NewInternalError(errors.New(fakeString))
+			}
+		})
+		It("should return the error", func() {
+			Expect(err).To(MatchError(ContainSubstring(fakeString)))
+			Expect(names).To(BeEmpty())
+		})
+	})
+
+	When("one VolumeAttributesClass refers to the policy", func() {
+		BeforeEach(func() {
+			withObjs = []ctrlclient.Object{
+				newVAC("vac-a", map[string]string{policyKey: policyID}),
+				newVAC("vac-other", map[string]string{policyKey: uuid.NewString()}),
+			}
+		})
+		It("should return only its name", func() {
+			Expect(err).ToNot(HaveOccurred())
+			Expect(names).To(Equal([]string{"vac-a"}))
+		})
+	})
+
+	When("several VolumeAttributesClasses refer to the policy", func() {
+		BeforeEach(func() {
+			withObjs = []ctrlclient.Object{
+				newVAC("vac-c", map[string]string{policyKey: policyID}),
+				newVAC("vac-a", map[string]string{policyKey: policyID}),
+				newVAC("vac-b", map[string]string{policyKey: policyID}),
+			}
+		})
+		It("should return all of the names, sorted", func() {
+			Expect(err).ToNot(HaveOccurred())
+			Expect(names).To(Equal([]string{"vac-a", "vac-b", "vac-c"}))
+		})
+	})
+
+	When("a VolumeAttributesClass has no storage policy ID", func() {
+		BeforeEach(func() {
+			withObjs = []ctrlclient.Object{
+				newVAC("vac-none", nil),
+				newVAC("vac-empty", map[string]string{policyKey: ""}),
+			}
+		})
+		It("should ignore it", func() {
+			Expect(err).ToNot(HaveOccurred())
+			Expect(names).To(BeEmpty())
+		})
+
+		When("the provided policy ID is empty", func() {
+			BeforeEach(func() {
+				policyID = ""
+			})
+			It("should still not match it", func() {
+				Expect(err).ToNot(HaveOccurred())
+				Expect(names).To(BeEmpty())
+			})
+		})
+	})
+})
+
+var _ = Describe("GetStoragePolicyIDAndSource", func() {
+	var (
+		ctx    context.Context
+		client ctrlclient.Client
+		vm     vmopv1.VirtualMachine
+	)
+
+	BeforeEach(func() {
+		ctx = pkgcfg.WithConfig(pkgcfg.Config{
+			PodNamespace: fakeString,
+			Features:     pkgcfg.FeatureStates{StoragePolicyMutability: true},
+		})
+		vm = vmopv1.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "my-vm",
+				Namespace: "my-ns",
+			},
+		}
+
+		sc := storagev1.StorageClass{
+			ObjectMeta: metav1.ObjectMeta{Name: "my-storage-class"},
+			Parameters: map[string]string{
+				internal.StoragePolicyIDParameter: "id-from-storageclass",
+			},
+		}
+		vac := storagev1.VolumeAttributesClass{
+			ObjectMeta: metav1.ObjectMeta{Name: "my-vac"},
+			Parameters: map[string]string{
+				internal.StoragePolicyIDParameter: "id-from-vac",
+			},
+		}
+		client = fake.NewClientBuilder().WithObjects(&sc, &vac).Build()
+	})
+
+	When("VM has only a StorageClass", func() {
+		BeforeEach(func() {
+			vm.Spec.StorageClass = "my-storage-class"
+		})
+		It("returns the policy ID and the StorageClass as the source", func() {
+			policyID, srcPolicyObj, err := kubeutil.GetStoragePolicyIDAndSource(ctx, client, vm)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(policyID).To(Equal("id-from-storageclass"))
+			Expect(srcPolicyObj).To(Equal(kubeutil.StoragePolicySource{
+				Kind: internal.StorageClassKind,
+				Name: "my-storage-class",
+			}))
+			Expect(srcPolicyObj.IsVolumeAttributesClass()).To(BeFalse())
+		})
+	})
+
+	When("VM has only a VolumeAttributesClass", func() {
+		BeforeEach(func() {
+			vm.Spec.VolumeAttributesClassName = "my-vac"
+		})
+		It("returns the policy ID and the VolumeAttributesClass as the source", func() {
+			policyID, srcPolicyObj, err := kubeutil.GetStoragePolicyIDAndSource(ctx, client, vm)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(policyID).To(Equal("id-from-vac"))
+			Expect(srcPolicyObj).To(Equal(kubeutil.StoragePolicySource{
+				Kind: internal.VolumeAttributesClassKind,
+				Name: "my-vac",
+			}))
+			Expect(srcPolicyObj.IsVolumeAttributesClass()).To(BeTrue())
+		})
+	})
+
+	When("VM has a StorageClass and a VolumeAttributesClass", func() {
+		BeforeEach(func() {
+			vm.Spec.StorageClass = "my-storage-class"
+			vm.Spec.VolumeAttributesClassName = "my-vac"
+		})
+
+		It("prefers the VolumeAttributesClass over the StorageClass", func() {
+			policyID, srcPolicyObj, err := kubeutil.GetStoragePolicyIDAndSource(ctx, client, vm)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(policyID).To(Equal("id-from-vac"))
+			Expect(srcPolicyObj).To(Equal(kubeutil.StoragePolicySource{
+				Kind: internal.VolumeAttributesClassKind,
+				Name: "my-vac",
+			}))
+		})
+
+		When("StoragePolicyMutability feature is disabled", func() {
+			BeforeEach(func() {
+				ctx = pkgcfg.WithConfig(pkgcfg.Config{
+					PodNamespace: fakeString,
+				})
+			})
+			It("returns the capability error and the VolumeAttributesClass as the source", func() {
+				policyID, srcPolicyObj, err := kubeutil.GetStoragePolicyIDAndSource(ctx, client, vm)
+				Expect(err).To(MatchError(fmt.Errorf("%s %q object is specified but capability is not enabled", internal.VolumeAttributesClassKind, "my-vac")))
+				Expect(policyID).To(BeEmpty())
+				Expect(srcPolicyObj).To(Equal(kubeutil.StoragePolicySource{
+					Kind: internal.VolumeAttributesClassKind,
+					Name: "my-vac",
+				}))
+			})
+		})
+	})
+
+	When("the referenced VolumeAttributesClass does not exist", func() {
+		BeforeEach(func() {
+			vm.Spec.VolumeAttributesClassName = "does-not-exist"
+		})
+		It("returns the API error and the VolumeAttributesClass as the source", func() {
+			policyID, srcPolicyObj, err := kubeutil.GetStoragePolicyIDAndSource(ctx, client, vm)
+			Expect(apierrors.IsNotFound(err)).To(BeTrue())
+			Expect(policyID).To(BeEmpty())
+			Expect(srcPolicyObj).To(Equal(kubeutil.StoragePolicySource{
+				Kind: internal.VolumeAttributesClassKind,
+				Name: "does-not-exist",
+			}))
+		})
+	})
+
+	When("the referenced StorageClass does not exist", func() {
+		BeforeEach(func() {
+			vm.Spec.StorageClass = "does-not-exist"
+		})
+		It("returns the API error and the StorageClass as the source", func() {
+			policyID, srcPolicyObj, err := kubeutil.GetStoragePolicyIDAndSource(ctx, client, vm)
+			Expect(apierrors.IsNotFound(err)).To(BeTrue())
+			Expect(policyID).To(BeEmpty())
+			Expect(srcPolicyObj).To(Equal(kubeutil.StoragePolicySource{
+				Kind: internal.StorageClassKind,
+				Name: "does-not-exist",
+			}))
+		})
+	})
+
+	When("VM has neither a StorageClass nor a VolumeAttributesClass", func() {
+		It("returns the empty-object error and an unnamed StorageClass as the source", func() {
+			policyID, srcPolicyObj, err := kubeutil.GetStoragePolicyIDAndSource(ctx, client, vm)
+			Expect(err).To(MatchError(fmt.Errorf("%s object is empty", internal.StorageClassKind)))
+			Expect(policyID).To(BeEmpty())
+			Expect(srcPolicyObj).To(Equal(kubeutil.StoragePolicySource{
+				Kind: internal.StorageClassKind,
+			}))
 		})
 	})
 })
@@ -512,12 +773,12 @@ var _ = DescribeTableSubtree("GetPVCZoneConstraints Table",
 
 		DescribeTable("PVC Phase",
 			func(pvcsZones [][]string, expZones []string, expErr string) {
-				var pvcs []corev1.PersistentVolumeClaim
+				pvcs := make([]corev1.PersistentVolumeClaim, 0, len(pvcsZones))
 				for i, zones := range pvcsZones {
 					var annotations map[string]string
 
 					if len(zones) > 0 {
-						var topology []map[string]string
+						topology := make([]map[string]string, 0, len(zones))
 						for _, z := range zones {
 							topology = append(topology, map[string]string{"topology.kubernetes.io/zone": z})
 						}
@@ -613,12 +874,16 @@ var _ = DescribeTableSubtree("GetPVCZoneConstraints Table",
 
 var _ = Describe("IsEncryptedStorageClass", func() {
 	var (
-		ok           bool
-		ctx          context.Context
-		err          error
-		client       ctrlclient.Client
-		funcs        interceptor.Funcs
-		storageClass storagev1.StorageClass
+		ok            bool
+		ctx           context.Context
+		err           error
+		client        ctrlclient.Client
+		funcs         interceptor.Funcs
+		storageClass  storagev1.StorageClass
+		storagePolicy infrav1.StoragePolicy
+		withObjs      []ctrlclient.Object
+		profileID     string
+		id            string
 	)
 
 	BeforeEach(func() {
@@ -626,25 +891,41 @@ var _ = Describe("IsEncryptedStorageClass", func() {
 			PodNamespace: fakeString,
 		})
 		funcs = interceptor.Funcs{}
+		profileID = uuid.NewString()
 		storageClass = storagev1.StorageClass{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: fakeString,
 				UID:  types.UID(uuid.NewString()),
 			},
+			Parameters: map[string]string{
+				internal.StoragePolicyIDParameter: profileID,
+			},
 		}
+		storagePolicy = infrav1.StoragePolicy{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: fakeString,
+				Name:      kubeutil.GetStoragePolicyObjectName(profileID),
+			},
+			Status: infrav1.StoragePolicyStatus{Encrypted: true},
+		}
+		withObjs = []ctrlclient.Object{&storageClass, &storagePolicy}
 	})
 
 	JustBeforeEach(func() {
+		scheme := runtime.NewScheme()
+		Expect(infrav1.AddToScheme(scheme)).To(Succeed())
+		Expect(storagev1.AddToScheme(scheme)).To(Succeed())
+
 		client = fake.NewClientBuilder().
-			WithObjects(&storageClass).
+			WithScheme(scheme).
+			WithObjects(withObjs...).
 			WithInterceptorFuncs(funcs).
 			Build()
 
-		ok, _, err = kubeutil.IsEncryptedStorageClass(
-			ctx, client, storageClass.Name)
+		ok, id, err = kubeutil.IsEncryptedStorageClass(ctx, client, storageClass.Name)
 	})
 
-	When("getting the StorageClass returns a 404 error", func() {
+	When("getting the StorageClass returns a not found error", func() {
 		BeforeEach(func() {
 			funcs.Get = func(
 				ctx context.Context,
@@ -668,7 +949,7 @@ var _ = Describe("IsEncryptedStorageClass", func() {
 		})
 	})
 
-	When("getting the StorageClass returns a non-404 error", func() {
+	When("getting the StorageClass returns an error", func() {
 		BeforeEach(func() {
 			funcs.Get = func(
 				ctx context.Context,
@@ -684,9 +965,753 @@ var _ = Describe("IsEncryptedStorageClass", func() {
 				return client.Get(ctx, key, obj, opts...)
 			}
 		})
-		It("should not return the error", func() {
+		It("should return the error", func() {
 			Expect(err).To(MatchError(apierrors.NewInternalError(errors.New(fakeString)).Error()))
 			Expect(ok).To(BeFalse())
+		})
+	})
+
+	When("the StorageClass has no profile ID", func() {
+		BeforeEach(func() {
+			storageClass.Parameters = nil
+		})
+		It("should return false and an empty profile ID", func() {
+			Expect(err).ToNot(HaveOccurred())
+			Expect(ok).To(BeFalse())
+			Expect(id).To(BeEmpty())
+		})
+	})
+
+	When("the StoragePolicy is encrypted", func() {
+		It("should return true and the profile ID", func() {
+			Expect(err).ToNot(HaveOccurred())
+			Expect(ok).To(BeTrue())
+			Expect(id).To(Equal(profileID))
+		})
+	})
+
+	When("the StoragePolicy is not encrypted", func() {
+		BeforeEach(func() {
+			storagePolicy.Status.Encrypted = false
+		})
+		It("should return false and the profile ID", func() {
+			Expect(err).ToNot(HaveOccurred())
+			Expect(ok).To(BeFalse())
+			Expect(id).To(Equal(profileID))
+		})
+	})
+
+	When("there is no StoragePolicy", func() {
+		BeforeEach(func() {
+			withObjs = []ctrlclient.Object{&storageClass}
+		})
+		It("should return a not-found error and the profile ID", func() {
+			Expect(apierrors.IsNotFound(err)).To(BeTrue())
+			Expect(ok).To(BeFalse())
+			Expect(id).To(Equal(profileID))
+		})
+	})
+
+	When("getting the StoragePolicy returns a non-404 error", func() {
+		BeforeEach(func() {
+			funcs.Get = func(
+				ctx context.Context,
+				client ctrlclient.WithWatch,
+				key ctrlclient.ObjectKey,
+				obj ctrlclient.Object,
+				opts ...ctrlclient.GetOption) error {
+
+				if _, ok := obj.(*infrav1.StoragePolicy); ok {
+					return apierrors.NewInternalError(errors.New(fakeString))
+				}
+				return client.Get(ctx, key, obj, opts...)
+			}
+		})
+		It("should return the error and the profile ID", func() {
+			Expect(err).To(MatchError(apierrors.NewInternalError(errors.New(fakeString)).Error()))
+			Expect(ok).To(BeFalse())
+			Expect(id).To(Equal(profileID))
+		})
+	})
+})
+
+var _ = Describe("IsEncryptedStoragePolicyForVM", func() {
+	var (
+		ok               bool
+		ctx              context.Context
+		err              error
+		client           ctrlclient.Client
+		vm               vmopv1.VirtualMachine
+		storageClass     storagev1.StorageClass
+		scStoragePolicy  infrav1.StoragePolicy
+		vac              storagev1.VolumeAttributesClass
+		vacStoragePolicy infrav1.StoragePolicy
+		withObjs         []ctrlclient.Object
+		interceptors     interceptor.Funcs
+		scProfileID      string
+		vacProfileID     string
+		id               string
+	)
+
+	BeforeEach(func() {
+		ctx = pkgcfg.WithConfig(pkgcfg.Config{
+			PodNamespace: fakeString,
+			Features:     pkgcfg.FeatureStates{StoragePolicyMutability: true},
+		})
+
+		scProfileID = uuid.NewString()
+		vacProfileID = uuid.NewString()
+
+		storageClass = storagev1.StorageClass{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "my-storage-class",
+				UID:  types.UID(uuid.NewString()),
+			},
+			Parameters: map[string]string{
+				internal.StoragePolicyIDParameter: scProfileID,
+			},
+		}
+		scStoragePolicy = infrav1.StoragePolicy{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: fakeString,
+				Name:      kubeutil.GetStoragePolicyObjectName(scProfileID),
+			},
+			Status: infrav1.StoragePolicyStatus{Encrypted: false},
+		}
+
+		vac = storagev1.VolumeAttributesClass{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "my-vac",
+				UID:  types.UID(uuid.NewString()),
+			},
+			Parameters: map[string]string{
+				internal.StoragePolicyIDParameter: vacProfileID,
+			},
+		}
+		vacStoragePolicy = infrav1.StoragePolicy{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: fakeString,
+				Name:      kubeutil.GetStoragePolicyObjectName(vacProfileID),
+			},
+			Status: infrav1.StoragePolicyStatus{Encrypted: true},
+		}
+
+		vm = vmopv1.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "my-vm",
+				Namespace: "my-ns",
+			},
+			Spec: vmopv1.VirtualMachineSpec{
+				StorageClass: storageClass.Name,
+			},
+		}
+
+		withObjs = []ctrlclient.Object{
+			&storageClass,
+			&scStoragePolicy,
+			&vac,
+			&vacStoragePolicy,
+		}
+
+		// Unlike the fake client, a client that is not backed by a cache fails
+		// the request to get an object with an empty name instead of returning
+		// a not-found error.
+		interceptors = interceptor.Funcs{
+			Get: func(
+				ctx context.Context,
+				c ctrlclient.WithWatch,
+				key ctrlclient.ObjectKey,
+				obj ctrlclient.Object,
+				opts ...ctrlclient.GetOption) error {
+
+				if key.Name == "" {
+					return errors.New("resource name may not be empty")
+				}
+				return c.Get(ctx, key, obj, opts...)
+			},
+		}
+	})
+
+	JustBeforeEach(func() {
+		scheme := runtime.NewScheme()
+		Expect(infrav1.AddToScheme(scheme)).To(Succeed())
+		Expect(storagev1.AddToScheme(scheme)).To(Succeed())
+
+		client = fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(withObjs...).
+			WithInterceptorFuncs(interceptors).
+			Build()
+
+		ok, id, err = kubeutil.IsEncryptedStoragePolicyForVM(ctx, client, &vm)
+	})
+
+	When("the VM does not specify a VolumeAttributesClass", func() {
+		When("the StorageClass's StoragePolicy is encrypted", func() {
+			BeforeEach(func() {
+				scStoragePolicy.Status.Encrypted = true
+			})
+			It("should return true and the StorageClass's profile ID", func() {
+				Expect(err).ToNot(HaveOccurred())
+				Expect(ok).To(BeTrue())
+				Expect(id).To(Equal(scProfileID))
+			})
+		})
+
+		When("the StorageClass's StoragePolicy is not encrypted", func() {
+			It("should return false and the StorageClass's profile ID", func() {
+				Expect(err).ToNot(HaveOccurred())
+				Expect(ok).To(BeFalse())
+				Expect(id).To(Equal(scProfileID))
+			})
+		})
+
+		When("the StorageClass does not exist", func() {
+			BeforeEach(func() {
+				withObjs = []ctrlclient.Object{&scStoragePolicy}
+			})
+			It("should not return an error", func() {
+				Expect(err).ToNot(HaveOccurred())
+				Expect(ok).To(BeFalse())
+				Expect(id).To(BeEmpty())
+			})
+		})
+
+		When("there is no StoragePolicy for the StorageClass", func() {
+			BeforeEach(func() {
+				withObjs = []ctrlclient.Object{&storageClass}
+			})
+			It("should return a not-found error and the StorageClass's profile ID", func() {
+				Expect(apierrors.IsNotFound(err)).To(BeTrue())
+				Expect(ok).To(BeFalse())
+				Expect(id).To(Equal(scProfileID))
+			})
+		})
+
+		// There is no StorageClass to get, and getting one with an empty name
+		// fails with a client that is not backed by a cache.
+		When("the VM does not specify a StorageClass", func() {
+			BeforeEach(func() {
+				vm.Spec.StorageClass = ""
+			})
+			It("should not return an error", func() {
+				Expect(err).ToNot(HaveOccurred())
+				Expect(ok).To(BeFalse())
+				Expect(id).To(BeEmpty())
+			})
+		})
+
+		When("the StoragePolicyMutability feature is disabled", func() {
+			BeforeEach(func() {
+				ctx = pkgcfg.WithConfig(pkgcfg.Config{
+					PodNamespace: fakeString,
+				})
+				scStoragePolicy.Status.Encrypted = true
+			})
+			It("should use the StorageClass", func() {
+				Expect(err).ToNot(HaveOccurred())
+				Expect(ok).To(BeTrue())
+				Expect(id).To(Equal(scProfileID))
+			})
+		})
+	})
+
+	When("the VM specifies a VolumeAttributesClass", func() {
+		BeforeEach(func() {
+			vm.Spec.VolumeAttributesClassName = vac.Name
+		})
+
+		When("the VolumeAttributesClass's StoragePolicy is encrypted and the StorageClass's is not", func() {
+			It("should return true and the VolumeAttributesClass's profile ID", func() {
+				Expect(err).ToNot(HaveOccurred())
+				Expect(ok).To(BeTrue())
+				Expect(id).To(Equal(vacProfileID))
+			})
+		})
+
+		When("the VolumeAttributesClass's StoragePolicy is not encrypted and the StorageClass's is", func() {
+			BeforeEach(func() {
+				vacStoragePolicy.Status.Encrypted = false
+				scStoragePolicy.Status.Encrypted = true
+			})
+			It("should return false and the VolumeAttributesClass's profile ID", func() {
+				Expect(err).ToNot(HaveOccurred())
+				Expect(ok).To(BeFalse())
+				Expect(id).To(Equal(vacProfileID))
+			})
+		})
+
+		When("the VM does not specify a StorageClass", func() {
+			BeforeEach(func() {
+				vm.Spec.StorageClass = ""
+			})
+			It("should return true and the VolumeAttributesClass's profile ID", func() {
+				Expect(err).ToNot(HaveOccurred())
+				Expect(ok).To(BeTrue())
+				Expect(id).To(Equal(vacProfileID))
+			})
+		})
+
+		// While the capability is not enabled the VolumeAttributesClass is not
+		// considered, so the VM is handled as if it did not specify one.
+		When("the StoragePolicyMutability feature is disabled", func() {
+			BeforeEach(func() {
+				ctx = pkgcfg.WithConfig(pkgcfg.Config{
+					PodNamespace: fakeString,
+				})
+			})
+			It("should ignore the VolumeAttributesClass and use the StorageClass", func() {
+				Expect(err).ToNot(HaveOccurred())
+				Expect(ok).To(BeFalse())
+				Expect(id).To(Equal(scProfileID))
+			})
+
+			When("only the StorageClass's StoragePolicy is encrypted", func() {
+				BeforeEach(func() {
+					scStoragePolicy.Status.Encrypted = true
+					vacStoragePolicy.Status.Encrypted = false
+				})
+				It("should return true and the StorageClass's profile ID", func() {
+					Expect(err).ToNot(HaveOccurred())
+					Expect(ok).To(BeTrue())
+					Expect(id).To(Equal(scProfileID))
+				})
+			})
+
+			When("the VolumeAttributesClass does not exist", func() {
+				BeforeEach(func() {
+					withObjs = []ctrlclient.Object{
+						&storageClass,
+						&scStoragePolicy,
+					}
+				})
+				It("should not return an error", func() {
+					Expect(err).ToNot(HaveOccurred())
+					Expect(id).To(Equal(scProfileID))
+				})
+			})
+
+			// The VM is handled as if it did not specify a VolumeAttributesClass,
+			// so there is no StorageClass to get either.
+			When("the VM does not specify a StorageClass", func() {
+				BeforeEach(func() {
+					vm.Spec.StorageClass = ""
+				})
+				It("should not return an error", func() {
+					Expect(err).ToNot(HaveOccurred())
+					Expect(ok).To(BeFalse())
+					Expect(id).To(BeEmpty())
+				})
+			})
+		})
+
+		When("the VolumeAttributesClass does not exist", func() {
+			BeforeEach(func() {
+				withObjs = []ctrlclient.Object{
+					&storageClass,
+					&scStoragePolicy,
+					&vacStoragePolicy,
+				}
+			})
+			It("should return a not-found error naming the VolumeAttributesClass", func() {
+				Expect(apierrors.IsNotFound(err)).To(BeTrue())
+				Expect(err).To(MatchError(ContainSubstring(fmt.Sprintf(
+					"failed to get storage policy ID from %s %q",
+					internal.VolumeAttributesClassKind, vac.Name))))
+				Expect(ok).To(BeFalse())
+				Expect(id).To(BeEmpty())
+			})
+		})
+
+		When("the VolumeAttributesClass has no profile ID", func() {
+			BeforeEach(func() {
+				vac.Parameters = nil
+			})
+			It("should return an error naming the VolumeAttributesClass", func() {
+				Expect(err).To(MatchError(ContainSubstring(fmt.Sprintf(
+					"failed to get storage policy ID from %s %q",
+					internal.VolumeAttributesClassKind, vac.Name))))
+				Expect(ok).To(BeFalse())
+				Expect(id).To(BeEmpty())
+			})
+		})
+
+		When("there is no StoragePolicy for the VolumeAttributesClass", func() {
+			BeforeEach(func() {
+				withObjs = []ctrlclient.Object{
+					&storageClass,
+					&scStoragePolicy,
+					&vac,
+				}
+			})
+			It("should return a not-found error naming the storage policy and the VolumeAttributesClass, and the profile ID", func() {
+				Expect(apierrors.IsNotFound(err)).To(BeTrue())
+				Expect(err).To(MatchError(ContainSubstring(fmt.Sprintf(
+					"failed to check if storage policy %q from %s %q is encrypted",
+					vacProfileID, internal.VolumeAttributesClassKind, vac.Name))))
+				Expect(ok).To(BeFalse())
+				Expect(id).To(Equal(vacProfileID))
+			})
+		})
+	})
+})
+
+var _ = DescribeTable("IsVMUnderVAC",
+	func(
+		vacName string,
+		storagePolicyMutability bool,
+		expected bool) {
+
+		ctx := pkgcfg.WithConfig(pkgcfg.Config{
+			Features: pkgcfg.FeatureStates{
+				StoragePolicyMutability: storagePolicyMutability,
+			},
+		})
+		vm := vmopv1.VirtualMachine{
+			Spec: vmopv1.VirtualMachineSpec{
+				StorageClass:              "my-storage-class",
+				VolumeAttributesClassName: vacName,
+			},
+		}
+		Expect(kubeutil.IsVMUnderVAC(ctx, &vm)).To(Equal(expected))
+	},
+	Entry("a VolumeAttributesClass and the capability enabled",
+		"my-vac", true, true),
+	Entry("a VolumeAttributesClass and the capability disabled",
+		"my-vac", false, false),
+	Entry("no VolumeAttributesClass and the capability enabled",
+		"", true, false),
+	Entry("no VolumeAttributesClass and the capability disabled",
+		"", false, false),
+)
+
+var _ = DescribeTable("IsPVCUnderVAC",
+	func(
+		vacName *string,
+		storagePolicyMutability bool,
+		expected bool) {
+
+		ctx := pkgcfg.WithConfig(pkgcfg.Config{
+			Features: pkgcfg.FeatureStates{
+				StoragePolicyMutability: storagePolicyMutability,
+			},
+		})
+		pvc := corev1.PersistentVolumeClaim{
+			Spec: corev1.PersistentVolumeClaimSpec{
+				StorageClassName:          ptr.To("my-storage-class"),
+				VolumeAttributesClassName: vacName,
+			},
+		}
+		Expect(kubeutil.IsPVCUnderVAC(ctx, &pvc)).To(Equal(expected))
+	},
+	Entry("a VolumeAttributesClass and the capability enabled",
+		ptr.To("my-vac"), true, true),
+	Entry("a VolumeAttributesClass and the capability disabled",
+		ptr.To("my-vac"), false, false),
+	Entry("an empty VolumeAttributesClass and the capability enabled",
+		ptr.To(""), true, false),
+	Entry("no VolumeAttributesClass and the capability enabled",
+		nil, true, false),
+	Entry("no VolumeAttributesClass and the capability disabled",
+		nil, false, false),
+)
+
+var _ = Describe("IsEncryptedStoragePolicyForPVC", func() {
+	var (
+		ok            bool
+		ctx           context.Context
+		err           error
+		client        ctrlclient.Client
+		pvc           corev1.PersistentVolumeClaim
+		storageClass  storagev1.StorageClass
+		storagePolicy infrav1.StoragePolicy
+		vac           storagev1.VolumeAttributesClass
+		vacPolicy     infrav1.StoragePolicy
+		withObjs      []ctrlclient.Object
+		profileID     string
+		vacProfileID  string
+		id            string
+	)
+
+	BeforeEach(func() {
+		ctx = pkgcfg.WithConfig(pkgcfg.Config{
+			PodNamespace: fakeString,
+		})
+
+		profileID = uuid.NewString()
+		storageClass = storagev1.StorageClass{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "my-storage-class",
+				UID:  types.UID(uuid.NewString()),
+			},
+			Parameters: map[string]string{
+				internal.StoragePolicyIDParameter: profileID,
+			},
+		}
+		storagePolicy = infrav1.StoragePolicy{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: fakeString,
+				Name:      kubeutil.GetStoragePolicyObjectName(profileID),
+			},
+			Status: infrav1.StoragePolicyStatus{Encrypted: true},
+		}
+
+		vacProfileID = uuid.NewString()
+		vac = storagev1.VolumeAttributesClass{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "my-vac",
+				UID:  types.UID(uuid.NewString()),
+			},
+			Parameters: map[string]string{
+				internal.StoragePolicyIDParameter: vacProfileID,
+			},
+		}
+		vacPolicy = infrav1.StoragePolicy{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: fakeString,
+				Name:      kubeutil.GetStoragePolicyObjectName(vacProfileID),
+			},
+			Status: infrav1.StoragePolicyStatus{Encrypted: false},
+		}
+
+		pvc = corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "my-pvc",
+				Namespace: "my-ns",
+			},
+			Spec: corev1.PersistentVolumeClaimSpec{
+				StorageClassName: ptr.To(storageClass.Name),
+			},
+		}
+
+		withObjs = []ctrlclient.Object{
+			&storageClass,
+			&storagePolicy,
+			&vac,
+			&vacPolicy,
+		}
+	})
+
+	JustBeforeEach(func() {
+		scheme := runtime.NewScheme()
+		Expect(infrav1.AddToScheme(scheme)).To(Succeed())
+		Expect(storagev1.AddToScheme(scheme)).To(Succeed())
+
+		client = fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(withObjs...).
+			Build()
+
+		ok, id, err = kubeutil.IsEncryptedStoragePolicyForPVC(ctx, client, &pvc)
+	})
+
+	When("the PVC's StorageClass has an encrypted StoragePolicy", func() {
+		It("should return true and the profile ID", func() {
+			Expect(err).ToNot(HaveOccurred())
+			Expect(ok).To(BeTrue())
+			Expect(id).To(Equal(profileID))
+		})
+	})
+
+	When("the PVC's StorageClass has a StoragePolicy that is not encrypted", func() {
+		BeforeEach(func() {
+			storagePolicy.Status.Encrypted = false
+		})
+		It("should return false and the profile ID", func() {
+			Expect(err).ToNot(HaveOccurred())
+			Expect(ok).To(BeFalse())
+			Expect(id).To(Equal(profileID))
+		})
+	})
+
+	When("the PVC does not specify a StorageClass", func() {
+		BeforeEach(func() {
+			pvc.Spec.StorageClassName = nil
+		})
+		It("should return false without an error", func() {
+			Expect(err).ToNot(HaveOccurred())
+			Expect(ok).To(BeFalse())
+			Expect(id).To(BeEmpty())
+		})
+	})
+
+	When("the PVC specifies an empty StorageClass", func() {
+		BeforeEach(func() {
+			pvc.Spec.StorageClassName = ptr.To("")
+		})
+		It("should return false without an error", func() {
+			Expect(err).ToNot(HaveOccurred())
+			Expect(ok).To(BeFalse())
+			Expect(id).To(BeEmpty())
+		})
+	})
+
+	When("the PVC's StorageClass does not exist", func() {
+		BeforeEach(func() {
+			pvc.Spec.StorageClassName = ptr.To(storageClass.Name + fakeString)
+		})
+		It("should return false without an error", func() {
+			Expect(err).ToNot(HaveOccurred())
+			Expect(ok).To(BeFalse())
+			Expect(id).To(BeEmpty())
+		})
+	})
+
+	When("the PVC's StorageClass has no StoragePolicy", func() {
+		BeforeEach(func() {
+			withObjs = []ctrlclient.Object{&storageClass}
+		})
+		It("should return a not-found error and the StorageClass's profile ID", func() {
+			Expect(apierrors.IsNotFound(err)).To(BeTrue())
+			Expect(ok).To(BeFalse())
+			Expect(id).To(Equal(profileID))
+		})
+	})
+
+	When("the PVC specifies a VolumeAttributesClass", func() {
+		BeforeEach(func() {
+			pvc.Spec.VolumeAttributesClassName = ptr.To(vac.Name)
+		})
+
+		When("the StoragePolicyMutability feature is enabled", func() {
+			BeforeEach(func() {
+				ctx = pkgcfg.WithConfig(pkgcfg.Config{
+					PodNamespace: fakeString,
+					Features:     pkgcfg.FeatureStates{StoragePolicyMutability: true},
+				})
+			})
+
+			// The VolumeAttributesClass's storage policy takes precedence over
+			// the StorageClass's.
+			When("the VolumeAttributesClass's storage policy is encrypted and the StorageClass's is not", func() {
+				BeforeEach(func() {
+					vacPolicy.Status.Encrypted = true
+					storagePolicy.Status.Encrypted = false
+				})
+				It("should return true and the VolumeAttributesClass's profile ID", func() {
+					Expect(err).ToNot(HaveOccurred())
+					Expect(ok).To(BeTrue())
+					Expect(id).To(Equal(vacProfileID))
+				})
+			})
+
+			When("the VolumeAttributesClass's storage policy is not encrypted and the StorageClass's is", func() {
+				It("should return false and the VolumeAttributesClass's profile ID", func() {
+					Expect(err).ToNot(HaveOccurred())
+					Expect(ok).To(BeFalse())
+					Expect(id).To(Equal(vacProfileID))
+				})
+			})
+
+			When("the PVC does not specify a StorageClass", func() {
+				BeforeEach(func() {
+					pvc.Spec.StorageClassName = nil
+					vacPolicy.Status.Encrypted = true
+				})
+				It("should return true and the VolumeAttributesClass's profile ID", func() {
+					Expect(err).ToNot(HaveOccurred())
+					Expect(ok).To(BeTrue())
+					Expect(id).To(Equal(vacProfileID))
+				})
+			})
+
+			When("the PVC specifies an empty VolumeAttributesClass", func() {
+				BeforeEach(func() {
+					pvc.Spec.VolumeAttributesClassName = ptr.To("")
+					vacPolicy.Status.Encrypted = false
+				})
+				It("should return the StorageClass's storage policy", func() {
+					Expect(err).ToNot(HaveOccurred())
+					Expect(ok).To(BeTrue())
+					Expect(id).To(Equal(profileID))
+				})
+			})
+
+			When("the VolumeAttributesClass does not exist", func() {
+				BeforeEach(func() {
+					withObjs = []ctrlclient.Object{
+						&storageClass,
+						&storagePolicy,
+						&vacPolicy,
+					}
+				})
+				It("should return a not-found error naming the VolumeAttributesClass", func() {
+					Expect(apierrors.IsNotFound(err)).To(BeTrue())
+					Expect(err).To(MatchError(ContainSubstring(fmt.Sprintf(
+						"failed to get storage policy ID from %s %q",
+						internal.VolumeAttributesClassKind, vac.Name))))
+					Expect(ok).To(BeFalse())
+					Expect(id).To(BeEmpty())
+				})
+			})
+
+			When("the VolumeAttributesClass has no profile ID", func() {
+				BeforeEach(func() {
+					vac.Parameters = nil
+				})
+				It("should return an error naming the VolumeAttributesClass", func() {
+					Expect(err).To(MatchError(ContainSubstring(fmt.Sprintf(
+						"failed to get storage policy ID from %s %q",
+						internal.VolumeAttributesClassKind, vac.Name))))
+					Expect(ok).To(BeFalse())
+					Expect(id).To(BeEmpty())
+				})
+			})
+
+			When("there is no StoragePolicy for the VolumeAttributesClass", func() {
+				BeforeEach(func() {
+					withObjs = []ctrlclient.Object{
+						&storageClass,
+						&storagePolicy,
+						&vac,
+					}
+				})
+				It("should return a not-found error naming the storage policy and the VolumeAttributesClass, and the profile ID", func() {
+					Expect(apierrors.IsNotFound(err)).To(BeTrue())
+					Expect(err).To(MatchError(ContainSubstring(fmt.Sprintf(
+						"failed to check if storage policy %q from %s %q is encrypted",
+						vacProfileID, internal.VolumeAttributesClassKind, vac.Name))))
+					Expect(ok).To(BeFalse())
+					Expect(id).To(Equal(vacProfileID))
+				})
+			})
+		})
+
+		// The VolumeAttributesClass of a PVC is a field of the Kubernetes API,
+		// not of VM Operator's, so unlike a VM it is not an error to specify one
+		// when the capability is not enabled. It is not considered.
+		When("the StoragePolicyMutability feature is disabled", func() {
+			BeforeEach(func() {
+				vacPolicy.Status.Encrypted = true
+				storagePolicy.Status.Encrypted = false
+			})
+			It("should return the StorageClass's storage policy", func() {
+				Expect(err).ToNot(HaveOccurred())
+				Expect(ok).To(BeFalse())
+				Expect(id).To(Equal(profileID))
+			})
+
+			When("the VolumeAttributesClass does not exist", func() {
+				BeforeEach(func() {
+					withObjs = []ctrlclient.Object{&storageClass, &storagePolicy}
+				})
+				It("should not return an error", func() {
+					Expect(err).ToNot(HaveOccurred())
+					Expect(ok).To(BeFalse())
+					Expect(id).To(Equal(profileID))
+				})
+			})
+
+			When("the PVC does not specify a StorageClass", func() {
+				BeforeEach(func() {
+					pvc.Spec.StorageClassName = nil
+				})
+				It("should return false without an error", func() {
+					Expect(err).ToNot(HaveOccurred())
+					Expect(ok).To(BeFalse())
+					Expect(id).To(BeEmpty())
+				})
+			})
 		})
 	})
 })

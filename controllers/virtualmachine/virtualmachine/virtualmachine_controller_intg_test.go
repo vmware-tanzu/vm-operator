@@ -17,14 +17,19 @@ import (
 	"github.com/google/uuid"
 	"github.com/vmware/govmomi/object"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/klog/v2/textlogger"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlmgr "sigs.k8s.io/controller-runtime/pkg/manager"
 
+	netopv1alpha1 "github.com/vmware-tanzu/net-operator-api/api/v1alpha1"
+
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	"github.com/vmware-tanzu/vm-operator/controllers/virtualmachine/virtualmachine"
 	"github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
@@ -488,6 +493,89 @@ func intgTestsReconcile() {
 			})
 		})
 
+		It("Reconciles after PVC referenced by a volume is updated", func() {
+			const (
+				pvcName       = "dummy-pvc"
+				annotationKey = "dummy-annotation"
+			)
+
+			vm.Spec.Volumes = []vmopv1.VirtualMachineVolume{
+				{
+					Name: "my-volume",
+					VirtualMachineVolumeSource: vmopv1.VirtualMachineVolumeSource{
+						PersistentVolumeClaim: &vmopv1.PersistentVolumeClaimVolumeSource{
+							PersistentVolumeClaimVolumeSource: corev1.PersistentVolumeClaimVolumeSource{
+								ClaimName: pvcName,
+							},
+						},
+					},
+				},
+			}
+
+			// Reflect the PVC's current annotation value onto the VM's
+			// status on every reconcile. Reconciles unrelated to the PVC
+			// (e.g. the VM's own create/requeue lifecycle churn) are
+			// harmless no-ops here since they just re-copy whatever the PVC
+			// currently holds -- unlike a call counter, there's nothing to
+			// race against or wait to "settle." What proves the PVC watch
+			// works is that this value can only ever advance to what the
+			// PVC is annotated with *after* the update below, and nothing
+			// else in this test can produce a reconcile at that point.
+			providerfake.SetCreateOrUpdateFunction(
+				ctx,
+				intgFakeVMProvider,
+				func(_ context.Context, vm *vmopv1.VirtualMachine) error {
+					conditions.MarkTrue(vm, vmopv1.VirtualMachineConditionCreated)
+
+					pvc := &corev1.PersistentVolumeClaim{}
+					pvcKey := client.ObjectKey{Namespace: vm.Namespace, Name: pvcName}
+					if err := ctx.Client.Get(ctx, pvcKey, pvc); err == nil {
+						vm.Status.InstanceUUID = pvc.Annotations[annotationKey]
+					}
+					return nil
+				},
+			)
+
+			Expect(ctx.Client.Create(ctx, vm)).To(Succeed())
+			// Wait for initial reconcile.
+			waitForVirtualMachineFinalizer(ctx, vmKey)
+
+			By("VirtualMachine should be reconciled", func() {
+				Eventually(func(g Gomega) {
+					vm := getVirtualMachine(ctx, vmKey)
+					g.Expect(vm).NotTo(BeNil())
+					g.Expect(conditions.IsTrue(vm, vmopv1.VirtualMachineConditionCreated)).To(BeTrue())
+				}).Should(Succeed())
+			})
+
+			pvc := builder.DummyPersistentVolumeClaim()
+			pvc.Name = pvcName
+			pvc.Namespace = vm.Namespace
+			pvc.Annotations = map[string]string{annotationKey: "before-update"}
+			Expect(ctx.Client.Create(ctx, pvc)).To(Succeed())
+
+			By("VirtualMachine should be reconciled due to PVC creation", func() {
+				Eventually(func(g Gomega) {
+					vm := getVirtualMachine(ctx, vmKey)
+					g.Expect(vm).NotTo(BeNil())
+					g.Expect(vm.Status.InstanceUUID).To(Equal("before-update"))
+				}).Should(Succeed())
+			})
+
+			By("Update the PVC", func() {
+				pvc.Annotations[annotationKey] = "after-update"
+				Expect(ctx.Client.Update(ctx, pvc)).To(Succeed())
+			})
+
+			By("VirtualMachine should be reconciled due to PVC update", func() {
+				Eventually(func(g Gomega) {
+					vm := getVirtualMachine(ctx, vmKey)
+					g.Expect(vm).NotTo(BeNil())
+					g.Expect(vm.Status.InstanceUUID).To(Equal("after-update"))
+				}).Should(Succeed())
+			})
+		})
+
 		It("Reconciles after VirtualMachine deletion", func() {
 			Expect(ctx.Client.Create(ctx, vm)).To(Succeed())
 			// Wait for initial reconcile.
@@ -499,6 +587,82 @@ func intgTestsReconcile() {
 				Eventually(func(g Gomega) {
 					g.Expect(getVirtualMachine(ctx, vmKey)).To(BeNil())
 				}).Should(Succeed())
+			})
+		})
+
+		It("Removes the VM's OwnerRef from a detached PVC but not an attached one", func() {
+			vm.Spec.Volumes = []vmopv1.VirtualMachineVolume{
+				builder.DummyPVCVolume("disk-1", "attached-pvc"),
+			}
+			Expect(ctx.Client.Create(ctx, vm)).To(Succeed())
+			// Wait for initial reconcile.
+			waitForVirtualMachineFinalizer(ctx, vmKey)
+
+			createdVM := getVirtualMachine(ctx, vmKey)
+			Expect(createdVM).ToNot(BeNil())
+			Expect(createdVM.UID).ToNot(BeEmpty())
+
+			ownerRef := metav1.OwnerReference{
+				APIVersion: vmopv1.GroupVersion.String(),
+				Kind:       "VirtualMachine",
+				Name:       createdVM.Name,
+				UID:        createdVM.UID,
+			}
+
+			newPVC := func(name string, annotations map[string]string) *corev1.PersistentVolumeClaim {
+				return &corev1.PersistentVolumeClaim{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:            name,
+						Namespace:       vm.Namespace,
+						Annotations:     annotations,
+						OwnerReferences: []metav1.OwnerReference{ownerRef},
+					},
+					Spec: corev1.PersistentVolumeClaimSpec{
+						AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+						Resources: corev1.VolumeResourceRequirements{
+							Requests: corev1.ResourceList{
+								corev1.ResourceStorage: resource.MustParse("1Gi"),
+							},
+						},
+					},
+				}
+			}
+
+			attachedPVC := newPVC("attached-pvc", nil)
+			detachedPVC := newPVC("detached-pvc", nil)
+			detachedKeptPVC := newPVC("detached-kept-pvc", map[string]string{
+				pkgconst.KeepOwnerRefAnnotationKey: "",
+			})
+			Expect(ctx.Client.Create(ctx, attachedPVC)).To(Succeed())
+			Expect(ctx.Client.Create(ctx, detachedPVC)).To(Succeed())
+			Expect(ctx.Client.Create(ctx, detachedKeptPVC)).To(Succeed())
+
+			Expect(ctx.Client.Delete(ctx, vm)).To(Succeed())
+
+			By("VirtualMachine should be deleted", func() {
+				Eventually(func(g Gomega) {
+					g.Expect(getVirtualMachine(ctx, vmKey)).To(BeNil())
+				}).Should(Succeed())
+			})
+
+			By("detached PVC's OwnerRef is removed", func() {
+				Eventually(func(g Gomega) {
+					got := &corev1.PersistentVolumeClaim{}
+					g.Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(detachedPVC), got)).To(Succeed())
+					g.Expect(got.OwnerReferences).To(BeEmpty())
+				}).Should(Succeed())
+			})
+
+			By("attached PVC keeps its OwnerRef", func() {
+				got := &corev1.PersistentVolumeClaim{}
+				Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(attachedPVC), got)).To(Succeed())
+				Expect(got.OwnerReferences).To(ConsistOf(ownerRef))
+			})
+
+			By("detached PVC with the keep-owner-ref annotation keeps its OwnerRef", func() {
+				got := &corev1.PersistentVolumeClaim{}
+				Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(detachedKeptPVC), got)).To(Succeed())
+				Expect(got.OwnerReferences).To(ConsistOf(ownerRef))
 			})
 		})
 
@@ -531,6 +695,81 @@ func intgTestsReconcile() {
 						g.Expect(vm.Status.InstanceUUID).To(Equal(instanceUUID))
 					}).Should(Succeed())
 				})
+			})
+		})
+	})
+
+	Context("External network interface", func() {
+		var (
+			netIf *netopv1alpha1.NetworkInterface
+			calls atomic.Int32
+		)
+
+		BeforeEach(func() {
+			calls.Store(0)
+
+			vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+				Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+					{
+						Name: "eth0",
+						ExternalRef: &vmopv1common.LocalObjectRef{
+							APIVersion: netopv1alpha1.SchemeGroupVersion.String(),
+							Kind:       "NetworkInterface",
+							Name:       "my-netif",
+						},
+					},
+				},
+			}
+
+			netIf = &netopv1alpha1.NetworkInterface{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: vm.Namespace,
+					Name:      "my-netif",
+				},
+			}
+
+			providerfake.SetCreateOrUpdateFunction(
+				ctx,
+				intgFakeVMProvider,
+				func(ctx context.Context, obj *vmopv1.VirtualMachine) error {
+					if obj.Name == vm.Name {
+						calls.Add(1)
+					}
+					return nil
+				},
+			)
+		})
+
+		AfterEach(func() {
+			Expect(client.IgnoreNotFound(ctx.Client.Delete(ctx, netIf))).To(Succeed())
+			if err := ctx.Client.Delete(ctx, vm); err == nil {
+				vm := &vmopv1.VirtualMachine{}
+				if err := ctx.Client.Get(ctx, vmKey, vm); err == nil && len(vm.Finalizers) > 0 {
+					vm.Finalizers = nil
+					_ = ctx.Client.Update(ctx, vm)
+				}
+			} else {
+				Expect(apierrors.IsNotFound(err)).To(BeTrue())
+			}
+		})
+
+		It("Reconciles the VM when the referenced network interface changes", func() {
+			Expect(ctx.Client.Create(ctx, vm)).To(Succeed())
+			// Wait for initial reconcile.
+			waitForVirtualMachineFinalizer(ctx, vmKey)
+			Eventually(calls.Load).Should(BeNumerically(">", 0))
+
+			By("Network interface is created", func() {
+				lastCalls := calls.Load()
+				Expect(ctx.Client.Create(ctx, netIf)).To(Succeed())
+				Eventually(calls.Load).Should(BeNumerically(">", lastCalls))
+			})
+
+			By("Network interface status is updated", func() {
+				lastCalls := calls.Load()
+				netIf.Status.NetworkID = "my-network-id"
+				Expect(ctx.Client.Update(ctx, netIf)).To(Succeed())
+				Eventually(calls.Load).Should(BeNumerically(">", lastCalls))
 			})
 		})
 	})

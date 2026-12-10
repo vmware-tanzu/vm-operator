@@ -245,3 +245,143 @@ var _ = Describe("ErrorMessageFromTaskInfo", func() {
 		})
 	})
 })
+
+var _ = Describe("IsInfraMaintenanceFault", func() {
+
+	noCompatibleHostWithKeys := func(keys ...string) *vimtypes.LocalizedMethodFault {
+		msgs := make([]vimtypes.LocalizableMessage, 0, len(keys))
+		for _, k := range keys {
+			msgs = append(msgs, vimtypes.LocalizableMessage{Key: k})
+		}
+		return &vimtypes.LocalizedMethodFault{
+			Fault: &vimtypes.NoCompatibleHost{
+				Error: []vimtypes.LocalizedMethodFault{
+					{
+						Fault: &vimtypes.CustomizationFault{
+							VimFault: vimtypes.VimFault{
+								MethodFault: vimtypes.MethodFault{
+									FaultMessage: msgs,
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	When("taskInfo is nil", func() {
+		It("returns false", func() {
+			Expect(task.IsInfraMaintenanceFault(nil)).To(BeFalse())
+		})
+	})
+
+	When("taskInfo.Error is nil", func() {
+		It("returns false", func() {
+			Expect(task.IsInfraMaintenanceFault(&vimtypes.TaskInfo{})).To(BeFalse())
+		})
+	})
+
+	When("the fault is not a NoCompatibleHost", func() {
+		It("returns false", func() {
+			taskInfo := &vimtypes.TaskInfo{
+				Error: &vimtypes.LocalizedMethodFault{
+					Fault: &vimtypes.CustomizationFault{},
+				},
+			}
+			Expect(task.IsInfraMaintenanceFault(taskInfo)).To(BeFalse())
+		})
+	})
+
+	When("the NoCompatibleHost fault carries no matching fault-message key", func() {
+		It("returns false", func() {
+			taskInfo := &vimtypes.TaskInfo{Error: noCompatibleHostWithKeys("some.other.key")}
+			Expect(task.IsInfraMaintenanceFault(taskInfo)).To(BeFalse())
+		})
+	})
+
+	When("the NoCompatibleHost fault has an empty nested error list", func() {
+		It("returns false", func() {
+			taskInfo := &vimtypes.TaskInfo{
+				Error: &vimtypes.LocalizedMethodFault{
+					Fault: &vimtypes.NoCompatibleHost{},
+				},
+			}
+			Expect(task.IsInfraMaintenanceFault(taskInfo)).To(BeFalse())
+		})
+	})
+
+	When("a nested fault is nil", func() {
+		It("skips it and returns false", func() {
+			taskInfo := &vimtypes.TaskInfo{
+				Error: &vimtypes.LocalizedMethodFault{
+					Fault: &vimtypes.NoCompatibleHost{
+						Error: []vimtypes.LocalizedMethodFault{{Fault: nil}},
+					},
+				},
+			}
+			Expect(task.IsInfraMaintenanceFault(taskInfo)).To(BeFalse())
+		})
+	})
+
+	When("a nested fault returns a nil MethodFault", func() {
+		It("skips it and still finds the key in a later nested fault", func() {
+			withKey := noCompatibleHostWithKeys(
+				task.FaultMessageKeyAutoevacHostInMaintenanceMode)
+			nch := withKey.Fault.(*vimtypes.NoCompatibleHost)
+			nch.Error = append(
+				[]vimtypes.LocalizedMethodFault{{Fault: nilMethodFault{}}},
+				nch.Error...)
+
+			Expect(task.IsInfraMaintenanceFault(
+				&vimtypes.TaskInfo{Error: withKey})).To(BeTrue())
+		})
+
+		It("returns false when no other nested fault matches", func() {
+			taskInfo := &vimtypes.TaskInfo{
+				Error: &vimtypes.LocalizedMethodFault{
+					Fault: &vimtypes.NoCompatibleHost{
+						Error: []vimtypes.LocalizedMethodFault{
+							{Fault: nilMethodFault{}},
+						},
+					},
+				},
+			}
+			Expect(task.IsInfraMaintenanceFault(taskInfo)).To(BeFalse())
+		})
+	})
+
+	When("the NoCompatibleHost fault carries the HostInMaintenanceMode key", func() {
+		It("returns true", func() {
+			taskInfo := &vimtypes.TaskInfo{
+				Error: noCompatibleHostWithKeys(task.FaultMessageKeyAutoevacHostInMaintenanceMode),
+			}
+			Expect(task.IsInfraMaintenanceFault(taskInfo)).To(BeTrue())
+		})
+	})
+
+	When("the NoCompatibleHost fault carries the RestartOnCurrentHostRequired key", func() {
+		It("returns true", func() {
+			taskInfo := &vimtypes.TaskInfo{
+				Error: noCompatibleHostWithKeys(task.FaultMessageKeyAutoevacRestartOnCurrentHostRequired),
+			}
+			Expect(task.IsInfraMaintenanceFault(taskInfo)).To(BeTrue())
+		})
+	})
+
+	When("the NoCompatibleHost fault carries the key alongside unrelated keys", func() {
+		It("returns true", func() {
+			taskInfo := &vimtypes.TaskInfo{
+				Error: noCompatibleHostWithKeys(
+					"some.other.key",
+					task.FaultMessageKeyAutoevacHostInMaintenanceMode),
+			}
+			Expect(task.IsInfraMaintenanceFault(taskInfo)).To(BeTrue())
+		})
+	})
+})
+
+// nilMethodFault is a BaseMethodFault whose GetMethodFault returns nil.
+type nilMethodFault struct{}
+
+func (nilMethodFault) GetMethodFault() *vimtypes.MethodFault { return nil }

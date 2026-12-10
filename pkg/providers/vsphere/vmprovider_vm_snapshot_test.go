@@ -11,7 +11,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	corev1 "k8s.io/api/core/v1"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -24,15 +23,12 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
-	ctxop "github.com/vmware-tanzu/vm-operator/pkg/context/operation"
 	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
 	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/kube/cource"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/ovfcache"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
 
@@ -47,87 +43,28 @@ func vmSnapshotTests() {
 
 		vm      *vmopv1.VirtualMachine
 		vmClass *vmopv1.VirtualMachineClass
-
-		zoneName string
 	)
 
 	BeforeEach(func() {
-		parentCtx = pkgcfg.NewContextWithDefaultConfig()
-		parentCtx = ctxop.WithContext(parentCtx)
-		parentCtx = ovfcache.WithContext(parentCtx)
-		parentCtx = cource.WithContext(parentCtx)
-		pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
-			config.AsyncCreateEnabled = false
-			config.AsyncSignalEnabled = false
-		})
-		testConfig = builder.VCSimTestConfig{
-			WithContentLibrary: true,
-		}
+		parentCtx = newVMTestParentContext()
+		testConfig = newVMTestConfig()
 
-		vmClass = builder.DummyVirtualMachineClassGenName()
-		vm = builder.DummyBasicVirtualMachine("test-vm", "")
-
-		if vm.Spec.Network == nil {
-			vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{}
-		}
-		vm.Spec.Network.Disabled = true
+		vmClass, vm = newVMTestObjects("test-vm")
 	})
 
 	JustBeforeEach(func() {
-		ctx = suite.NewTestContextForVCSimWithParentContext(
-			parentCtx, testConfig, initObjects...)
-		pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-			config.MaxDeployThreadsOnProvider = 1
-		})
-		vmProvider = vsphere.NewVSphereVMProviderFromClient(
-			ctx, ctx.Client, ctx.Recorder)
-		nsInfo = ctx.CreateWorkloadNamespace()
+		ctx, vmProvider, nsInfo = setupVMTest(
+			parentCtx, testConfig, vmClass, vm, initObjects...)
 
-		vmClass.Namespace = nsInfo.Namespace
-		Expect(ctx.Client.Create(ctx, vmClass)).To(Succeed())
-
-		clusterVMI1 := &vmopv1.ClusterVirtualMachineImage{}
-
-		if testConfig.WithContentLibrary {
-			Expect(ctx.Client.Get(
-				ctx, client.ObjectKey{Name: ctx.ContentLibraryItem1Name},
-				clusterVMI1)).To(Succeed())
-		} else {
-			vsphere.SkipVMImageCLProviderCheck = true
-			clusterVMI1 = builder.DummyClusterVirtualMachineImage("DC0_C0_RP0_VM0")
-			Expect(ctx.Client.Create(ctx, clusterVMI1)).To(Succeed())
-			conditions.MarkTrue(clusterVMI1, vmopv1.ReadyConditionType)
-			Expect(ctx.Client.Status().Update(ctx, clusterVMI1)).To(Succeed())
-		}
-
-		vm.Namespace = nsInfo.Namespace
-		vm.Spec.ClassName = vmClass.Name
-		vm.Spec.ImageName = clusterVMI1.Name
-		vm.Spec.Image.Kind = cvmiKind
-		vm.Spec.Image.Name = clusterVMI1.Name
-		vm.Spec.StorageClass = ctx.StorageClassName
-
-		Expect(ctx.Client.Create(ctx, vm)).To(Succeed())
-
-		zoneName = ctx.GetFirstZoneName()
-		vm.Labels[corev1.LabelTopologyZone] = zoneName
-		Expect(ctx.Client.Update(ctx, vm)).To(Succeed())
+		pinVMToFirstZone(ctx, vm)
 	})
 
 	AfterEach(func() {
-		vsphere.SkipVMImageCLProviderCheck = false
-
-		if vm != nil &&
-			!pkgcfg.FromContext(ctx).Features.BringYourOwnEncryptionKey {
-			By("Assert vm.Status.Crypto is nil when BYOK is disabled", func() {
-				Expect(vm.Status.Crypto).To(BeNil())
-			})
-		}
+		vmTestAfterEach(ctx, vm)
 
 		vmClass = nil
 		vm = nil
 
-		ctx.AfterEach()
 		ctx = nil
 		initObjects = nil
 		vmProvider = nil
@@ -292,6 +229,11 @@ func vmSnapshotTests() {
 
 			Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
 
+			// Verify the spec.currentSnapshot is cleared, since reverting
+			// to the VM's already-current snapshot is a no-op and must
+			// still converge rather than getting stuck.
+			Expect(vm.Spec.CurrentSnapshotName).To(BeEmpty())
+
 			// Verify VM status reflects current snapshot.
 			Expect(vm.Status.CurrentSnapshot).ToNot(BeNil())
 			Expect(vm.Status.CurrentSnapshot.Type).To(Equal(vmopv1.VirtualMachineSnapshotReferenceTypeManaged))
@@ -354,7 +296,7 @@ func vmSnapshotTests() {
 			By("First reconcile should return ErrSnapshotRevert", func() {
 				_, createErr := vmProvider.CreateOrUpdateVirtualMachineAsync(ctx, vm)
 				Expect(createErr).To(HaveOccurred())
-				Expect(errors.Is(createErr, vsphere.ErrSnapshotRevert))
+				Expect(errors.Is(createErr, vsphere.ErrSnapshotRevert)).To(BeTrue())
 				Expect(pkgerr.IsNoRequeueError(createErr)).To(BeTrue(), "Should return NoRequeueError")
 			})
 
@@ -386,6 +328,58 @@ func vmSnapshotTests() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(currentSnap).ToNot(BeNil())
 			Expect(currentSnap.Name).To(Equal(vmSnapshot.Name))
+		})
+
+		It("should succeed without error when reverting to the already-current snapshot", func() {
+			// Create VM first.
+			vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+			Expect(err).ToNot(HaveOccurred())
+
+			// Create snapshot in vCenter.
+			task, err := vcVM.CreateSnapshot(ctx, vmSnapshot.Name, "first snapshot", false, false)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(task.Wait(ctx)).To(Succeed())
+
+			// Create snapshot CR.
+			conditions.MarkTrue(vmSnapshot, vmopv1.VirtualMachineSnapshotCreatedCondition)
+			conditions.MarkTrue(vmSnapshot, vmopv1.VirtualMachineSnapshotReadyCondition)
+			Expect(ctx.Client.Create(ctx, vmSnapshot)).To(Succeed())
+
+			// Snapshot should be owned by the VM resource.
+			o := vmopv1.VirtualMachine{}
+			Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(vm), &o)).To(Succeed())
+			Expect(controllerutil.SetOwnerReference(&o, vmSnapshot, ctx.Scheme)).To(Succeed())
+			Expect(ctx.Client.Update(ctx, vmSnapshot)).To(Succeed())
+
+			// Revert to the snapshot once so it becomes the VM's current snapshot.
+			vm.Spec.CurrentSnapshotName = vmSnapshot.Name
+			_, err = vmProvider.CreateOrUpdateVirtualMachineAsync(ctx, vm)
+			Expect(err).To(HaveOccurred())
+			Expect(pkgerr.IsNoRequeueError(err)).To(BeTrue(), "Should return NoRequeueError")
+
+			Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+			Expect(vm.Spec.CurrentSnapshotName).To(BeEmpty())
+			Expect(vm.Status.CurrentSnapshot).ToNot(BeNil())
+			Expect(vm.Status.CurrentSnapshot.Name).To(Equal(vmSnapshot.Name))
+
+			// Revert to the same, already-current snapshot again. vCenter
+			// rejects RevertToSnapshot_Task when the VM is already on the
+			// target snapshot, so this must be a no-op that still succeeds
+			// and clears spec.currentSnapshotName.
+			vm.Spec.CurrentSnapshotName = vmSnapshot.Name
+			_, err = vmProvider.CreateOrUpdateVirtualMachineAsync(ctx, vm)
+			Expect(err).To(HaveOccurred())
+			Expect(pkgerr.IsNoRequeueError(err)).To(BeTrue(), "Should return NoRequeueError")
+
+			Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+			Expect(vm.Spec.CurrentSnapshotName).To(BeEmpty())
+			Expect(vm.Status.CurrentSnapshot).ToNot(BeNil())
+			Expect(vm.Status.CurrentSnapshot.Name).To(Equal(vmSnapshot.Name))
+
+			// Verify the revert-in-progress annotation was cleared and did
+			// not leave the VM permanently wedged.
+			_, ok := vm.Annotations[pkgconst.VirtualMachineSnapshotRevertInProgressAnnotationKey]
+			Expect(ok).To(BeFalse())
 		})
 
 		Context("and the snapshot was taken when VM was powered on and is now powered off", func() {
@@ -768,6 +762,78 @@ func vmSnapshotTests() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(currentSnap).ToNot(BeNil())
 			Expect(currentSnap.Name).To(Equal(vmSnapshot.Name))
+		})
+	})
+
+	Context("when the vSphere-side revert task fails", func() {
+		It("should clear the revert-in-progress annotation so the retry is not permanently blocked", func() {
+			// Create VM and a real snapshot in vCenter.
+			vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+			Expect(err).ToNot(HaveOccurred())
+
+			task, err := vcVM.CreateSnapshot(ctx, vmSnapshot.Name, "first snapshot", false, false)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(task.Wait(ctx)).To(Succeed())
+
+			conditions.MarkTrue(vmSnapshot, vmopv1.VirtualMachineSnapshotCreatedCondition)
+			conditions.MarkTrue(vmSnapshot, vmopv1.VirtualMachineSnapshotReadyCondition)
+			Expect(ctx.Client.Create(ctx, vmSnapshot)).To(Succeed())
+
+			o := vmopv1.VirtualMachine{}
+			Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(vm), &o)).To(Succeed())
+			Expect(controllerutil.SetOwnerReference(&o, vmSnapshot, ctx.Scheme)).To(Succeed())
+			Expect(ctx.Client.Update(ctx, vmSnapshot)).To(Succeed())
+
+			// Create a second snapshot so the VM's current snapshot differs
+			// from the first one. Otherwise, reverting to a snapshot that
+			// was just created (and so is already current) would hit the
+			// isCurrent short-circuit and never reach performSnapshotRevert
+			// at all.
+			secondSnapshot := builder.DummyVirtualMachineSnapshot("", "test-second-snap", vm.Name)
+			secondSnapshot.Namespace = nsInfo.Namespace
+
+			task, err = vcVM.CreateSnapshot(ctx, secondSnapshot.Name, "second snapshot", false, false)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(task.Wait(ctx)).To(Succeed())
+
+			conditions.MarkTrue(secondSnapshot, vmopv1.VirtualMachineSnapshotCreatedCondition)
+			conditions.MarkTrue(secondSnapshot, vmopv1.VirtualMachineSnapshotReadyCondition)
+			Expect(controllerutil.SetOwnerReference(&o, secondSnapshot, ctx.Scheme)).To(Succeed())
+			Expect(ctx.Client.Create(ctx, secondSnapshot)).To(Succeed())
+
+			// Find the first vSphere snapshot's moref, then remove it directly from
+			// the simulator registry (without going through RemoveSnapshot,
+			// which would also clean up the VM's snapshot tree). This leaves
+			// the VM's cached snapshot tree still pointing at the now-missing
+			// object, so FindSnapshot still resolves a ref, but the
+			// subsequent RevertToSnapshot call fails immediately with
+			// ManagedObjectNotFound -- simulating the real-vCenter transient
+			// "operation not allowed in the current state" failure from
+			// performSnapshotRevert without vcsim needing to model it.
+			var moVM mo.VirtualMachine
+			Expect(vcVM.Properties(ctx, vcVM.Reference(), []string{"snapshot"}, &moVM)).To(Succeed())
+			snapNode, err := virtualmachine.FindSnapshot(moVM, vmSnapshot.Name)
+			Expect(err).ToNot(HaveOccurred())
+
+			simCtx := ctx.SimulatorContext()
+			reg := simCtx.Map
+			reg.Remove(simCtx, snapNode.Snapshot)
+
+			vm.Spec.CurrentSnapshotName = vmSnapshot.Name
+			_, err = vmProvider.CreateOrUpdateVirtualMachineAsync(ctx, vm)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("failed to revert vSphere snapshot"))
+
+			// This must be a plain, retryable error -- not a NoRequeueError --
+			// so the standard controller-runtime backoff requeue applies.
+			Expect(pkgerr.IsNoRequeueError(err)).To(BeFalse(),
+				"a failed vSphere-side revert should be retried, not treated as terminal")
+
+			// The in-progress annotation must be cleared so the next
+			// reconcile's reconcileSnapshotRevertCheckTask doesn't
+			// permanently short-circuit the retry.
+			_, ok := vm.Annotations[pkgconst.VirtualMachineSnapshotRevertInProgressAnnotationKey]
+			Expect(ok).To(BeFalse())
 		})
 	})
 

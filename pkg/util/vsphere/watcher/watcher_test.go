@@ -38,6 +38,15 @@ func idStr(i int) string {
 	return "id-" + strconv.Itoa(i)
 }
 
+var _ = Describe("DefaultWatchedPropertyPaths", func() {
+	It("does not watch computePolicies", func() {
+		// Older vCenters fault the whole filter on computePolicies, so it is
+		// added only by callers that gate it.
+		Expect(watcher.DefaultWatchedPropertyPaths()).ToNot(
+			ContainElement(watcher.ComputePoliciesPropertyPath))
+	})
+})
+
 var _ = Describe("Start", func() {
 	var (
 		ctx             context.Context
@@ -212,7 +221,7 @@ var _ = Describe("Start", func() {
 	}
 
 	assertNoError := func() {
-		ConsistentlyWithOffset(1, w.Err()).Should(BeNil())
+		ConsistentlyWithOffset(1, w.Err).Should(Succeed())
 	}
 
 	assertNoResult := func() {
@@ -220,7 +229,7 @@ var _ = Describe("Start", func() {
 	}
 
 	assertError := func() {
-		EventuallyWithOffset(1, func() error { return w.Err() }).ShouldNot(BeNil())
+		EventuallyWithOffset(1, func() error { return w.Err() }).ShouldNot(Succeed())
 
 		var urlErr *url.Error
 		ExpectWithOffset(1, errors.As(w.Err(), &urlErr)).To(BeTrue())
@@ -229,12 +238,18 @@ var _ = Describe("Start", func() {
 		var tErr *net.OpError
 		switch {
 		case errors.As(urlErr.Err, &tErr):
-			ExpectWithOffset(1, tErr.Op).To(Equal("dial"))
+			// Closing the server can fail a new dial or a write on an
+			// existing connection.
+			ExpectWithOffset(1, tErr.Op).To(BeElementOf("dial", "write"))
 			ExpectWithOffset(1, tErr.Net).To(Equal("tcp"))
-			ExpectWithOffset(1, tErr.Err).ToNot(BeNil())
+			ExpectWithOffset(1, tErr.Err).To(HaveOccurred())
 			var sysErr *os.SyscallError
 			ExpectWithOffset(1, errors.As(tErr.Err, &sysErr)).To(BeTrue())
-			ExpectWithOffset(1, sysErr.Syscall).To(Equal("connect"))
+			expectedSyscall := "connect"
+			if tErr.Op == "write" {
+				expectedSyscall = "write"
+			}
+			ExpectWithOffset(1, sysErr.Syscall).To(Equal(expectedSyscall))
 		default:
 			ExpectWithOffset(1, urlErr.Err).To(HaveOccurred())
 		}

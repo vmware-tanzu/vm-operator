@@ -7,13 +7,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/vmware/govmomi/crypto"
+	"github.com/vmware/govmomi/fault"
 	"github.com/vmware/govmomi/object"
 	"github.com/vmware/govmomi/pbm"
 	"github.com/vmware/govmomi/pbm/types"
 	"github.com/vmware/govmomi/property"
+	"github.com/vmware/govmomi/view"
 	"github.com/vmware/govmomi/vim25"
 	"github.com/vmware/govmomi/vim25/mo"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
@@ -93,12 +96,7 @@ func GetOrCreateEncryptionStoragePolicy(ctx context.Context, client *vim25.Clien
 		}
 	}
 
-	profile, err := pbmClient.CreateProfile(ctx, *createSpec)
-	if err != nil {
-		return "", err
-	}
-
-	return profile.UniqueId, nil
+	return createPbmProfile(ctx, pbmClient, profileName, *createSpec)
 }
 
 // GetOrCreateEZTStoragePolicy Gets already created EZT (Eager Zeroed Thick)
@@ -161,68 +159,44 @@ func GetOrCreateEZTStoragePolicy(ctx context.Context, client *vim25.Client, prof
 		}
 	}
 
-	profile, err := pbmClient.CreateProfile(ctx, *createSpec)
+	return createPbmProfile(ctx, pbmClient, profileName, *createSpec)
+}
+
+// createPbmProfile creates a PBM profile from spec and returns
+// its ID. If a concurrent caller wins the create race (e.g. a sibling e2e
+// shard provisioning the same globally-named policy against the same shared
+// vCenter), the profile now exists, so its ID is resolved instead of failing.
+// All callers of this helper build their base capabilities from the same
+// e2e config resolved against the same shared testbed, so the winner's
+// profile is guaranteed to match what this caller would have created.
+func createPbmProfile(
+	ctx context.Context,
+	pbmClient *pbm.Client,
+	profileName string,
+	spec types.PbmCapabilityProfileCreateSpec) (string, error) {
+
+	profile, err := pbmClient.CreateProfile(ctx, spec)
 	if err != nil {
+		if isPbmDuplicateNameFault(err) {
+			return pbmClient.ProfileIDByName(ctx, profileName)
+		}
 		return "", err
 	}
 
 	return profile.UniqueId, nil
 }
 
-// GetOrCreateWorkerStoragePolicy returns an existing vSphere profile ID for profileName, or creates
-// a policy that duplicates the supervisor primary (WCP global) storage policy placement rules.
-// After creation, WCPSVC syncs a Kubernetes StorageClass; callers should wait for that object.
-// Pattern matches vks-gce2e EZT helper (duplicate base capabilities under a new name).
-func GetOrCreateWorkerStoragePolicy(ctx context.Context, client *vim25.Client, profileName, wcpProfileID string) (string, error) {
-	pbmClient, err := pbm.NewClient(ctx, client)
-	if err != nil {
-		return "", err
+// isPbmDuplicateNameFault reports whether err is a PBM CreateProfile failure
+// because a profile with the requested name already exists.
+func isPbmDuplicateNameFault(err error) bool {
+	var dn *types.PbmDuplicateName
+	if _, ok := fault.As(err, &dn); ok {
+		return true
 	}
 
-	policyID, err := pbmClient.ProfileIDByName(ctx, profileName)
-	if err == nil {
-		return policyID, nil
-	}
-
-	if !strings.Contains(err.Error(), "no pbm profile found") {
-		return "", err
-	}
-
-	m, err := pbmClient.ProfileMap(ctx, wcpProfileID)
-	if err != nil {
-		return "", err
-	}
-
-	wcpProfile := m.Profile[0]
-
-	createSpec, err := pbm.CreateCapabilityProfileSpec(pbm.CapabilityProfileCreateSpec{
-		Name:           profileName,
-		SubProfileName: "Datastore placement",
-		Description:    "Worker storage profile (clone of WCP global capabilities) — " + wcpProfile.GetPbmProfile().Description,
-		CapabilityList: []pbm.Capability{},
-		Category:       string(types.PbmProfileCategoryEnumREQUIREMENT),
-	})
-	if err != nil {
-		return "", err
-	}
-
-	subProfile := &createSpec.Constraints.(*types.PbmCapabilitySubProfileConstraints).SubProfiles[0]
-	if p, ok := wcpProfile.(*types.PbmCapabilityProfile); ok {
-		if c, ok := p.Constraints.(*types.PbmCapabilitySubProfileConstraints); ok {
-			subProfile.Capability = append(subProfile.Capability, c.SubProfiles[0].Capability...)
-		}
-	}
-
-	if len(subProfile.Capability) == 0 {
-		return "", errors.New("could not copy capability constraints from base WCP storage policy")
-	}
-
-	profile, err := pbmClient.CreateProfile(ctx, *createSpec)
-	if err != nil {
-		return "", err
-	}
-
-	return profile.UniqueId, nil
+	var dnf *types.PbmDuplicateNameFault
+	_, ok := fault.As(err, &dnf)
+	return ok
 }
 
 // GetOrCreateVsanDirectStoragePolicyID Gets already created VSAN Direct Storage Policy ID or Creates one if not found.
@@ -260,12 +234,7 @@ func GetOrCreateVsanDirectStoragePolicyID(ctx context.Context, client *vim25.Cli
 		return "", err
 	}
 
-	profile, err := pbmClient.CreateProfile(ctx, *createSpec)
-	if err != nil {
-		return "", err
-	}
-
-	return profile.UniqueId, nil
+	return createPbmProfile(ctx, pbmClient, profileName, *createSpec)
 }
 
 // IsVSANDEnabledCluster checks if given wcp enabled cluster is enabled with vsand capability.
@@ -377,4 +346,159 @@ func EnsureNativeKeyProvider(ctx context.Context, client *vim25.Client, mgr Nati
 		_ = mgr.DeleteKeyProvider(providerID)
 	}
 	return cleanup, nil
+}
+
+// FindHostLocalDatastore returns a datastore that is mounted on exactly one
+// host, is accessible, and whose host is a member of one of the given clusters.
+// Such a datastore is only compatible with a storage policy that explicitly
+// selects it, not with the shared datastores used by the default e2e storage
+// policy. Pass the clusters a VM can be placed on, ex. from
+// utils.GetNamespaceCandidateClusterMoIDs, so the datastore is usable by
+// placement. It returns nil when no such datastore exists.
+func FindHostLocalDatastore(
+	ctx context.Context,
+	client *vim25.Client,
+	clusterMoIDs []string) (*mo.Datastore, error) {
+
+	clusters := make(map[string]struct{}, len(clusterMoIDs))
+	for _, id := range clusterMoIDs {
+		clusters[id] = struct{}{}
+	}
+
+	v, err := view.NewManager(client).CreateContainerView(
+		ctx,
+		client.ServiceContent.RootFolder,
+		[]string{"Datastore"},
+		true)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create datastore view: %w", err)
+	}
+	defer func() { _ = v.Destroy(ctx) }()
+
+	var dss []mo.Datastore
+	if err := v.Retrieve(
+		ctx,
+		[]string{"Datastore"},
+		[]string{"name", "summary", "host"},
+		&dss); err != nil {
+
+		return nil, fmt.Errorf("failed to retrieve datastores: %w", err)
+	}
+
+	sort.Slice(dss, func(i, j int) bool { return dss[i].Name < dss[j].Name })
+
+	for i := range dss {
+		ds := dss[i]
+
+		if !ds.Summary.Accessible || len(ds.Host) != 1 ||
+			(ds.Summary.MultipleHostAccess != nil && *ds.Summary.MultipleHostAccess) ||
+			ds.Summary.Type != "VMFS" ||
+			ds.Host[0].MountInfo.Mounted == nil ||
+			!*ds.Host[0].MountInfo.Mounted ||
+			ds.Host[0].MountInfo.Accessible == nil ||
+			!*ds.Host[0].MountInfo.Accessible {
+
+			continue
+		}
+
+		var host mo.HostSystem
+		if err := property.DefaultCollector(client).RetrieveOne(
+			ctx,
+			ds.Host[0].Key,
+			[]string{"parent"},
+			&host); err != nil {
+
+			return nil, fmt.Errorf(
+				"failed to retrieve host %s: %w", ds.Host[0].Key, err)
+		}
+
+		if host.Parent == nil ||
+			host.Parent.Type != "ClusterComputeResource" {
+
+			continue
+		}
+
+		if _, ok := clusters[host.Parent.Value]; ok {
+			return &ds, nil
+		}
+	}
+
+	return nil, nil
+}
+
+// GetOrCreateTagStoragePolicy gets the ID of the storage policy with the given
+// name, or creates it if not found. The policy is compatible only with
+// datastores that have the given tag from the given tag category.
+func GetOrCreateTagStoragePolicy(
+	ctx context.Context,
+	client *vim25.Client,
+	profileName, categoryName, tagName string) (string, error) {
+
+	pbmClient, err := pbm.NewClient(ctx, client)
+	if err != nil {
+		return "", err
+	}
+
+	policyID, err := pbmClient.ProfileIDByName(ctx, profileName)
+	if err == nil {
+		return policyID, nil
+	}
+
+	if !strings.Contains(err.Error(), "no pbm profile found") {
+		return "", err
+	}
+
+	createSpec, err := pbm.CreateCapabilityProfileSpec(pbm.CapabilityProfileCreateSpec{
+		Name:           profileName,
+		SubProfileName: "Tag based placement",
+		Description:    "Compatible only with datastores tagged " + tagName,
+		CapabilityList: []pbm.Capability{{
+			ID:        categoryName,
+			Namespace: "http://www.vmware.com/storage/tag",
+			PropertyList: []pbm.Property{{
+				ID:       fmt.Sprintf("com.vmware.storage.tag.%s.property", categoryName),
+				Value:    tagName,
+				DataType: "set",
+			}},
+		}},
+		Category: string(types.PbmProfileCategoryEnumREQUIREMENT),
+	})
+	if err != nil {
+		return "", err
+	}
+
+	return createPbmProfile(ctx, pbmClient, profileName, *createSpec)
+}
+
+// DeleteStoragePolicy deletes the storage policy with the given ID. It is not
+// an error if the policy does not exist.
+func DeleteStoragePolicy(
+	ctx context.Context,
+	client *vim25.Client,
+	policyID string) error {
+
+	pbmClient, err := pbm.NewClient(ctx, client)
+	if err != nil {
+		return err
+	}
+
+	outcomes, err := pbmClient.DeleteProfile(ctx, []types.PbmProfileId{{UniqueId: policyID}})
+	if err != nil {
+		return err
+	}
+
+	// DeleteProfile reports a failure to delete a profile in its outcome
+	// rather than as an error.
+	for _, o := range outcomes {
+		if o.Fault == nil {
+			continue
+		}
+		if _, ok := o.Fault.Fault.(*types.PbmFaultNotFound); ok {
+			continue
+		}
+		return fmt.Errorf("failed to delete storage policy %s: %T: %s",
+			o.ProfileId.UniqueId, o.Fault.Fault, o.Fault.LocalizedMessage)
+	}
+
+	return nil
 }

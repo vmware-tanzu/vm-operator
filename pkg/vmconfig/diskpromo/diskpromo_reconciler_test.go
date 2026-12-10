@@ -102,7 +102,7 @@ var _ = Describe("Reconcile", Label(testlabels.V1Alpha5), func() {
 
 		dskMgr := object.NewVirtualDiskManager(vimClient)
 
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			var diskName string
 			switch i {
 			case 0:
@@ -476,106 +476,106 @@ var _ = Describe("Reconcile", Label(testlabels.V1Alpha5), func() {
 						})
 					})
 
-				When("there promote disks is called while already running", func() {
-					BeforeEach(func() {
-						ctx = pkgctx.WithVMRecentTasks(ctx, []vimtypes.TaskInfo{
-							{
-								State:         vimtypes.TaskInfoStateRunning,
-								DescriptionId: diskpromo.PromoteDisksTaskKey,
-							},
-						})
-					})
-					It("should mark the condition as running", func() {
-						Expect(err).ToNot(HaveOccurred())
-						c := conditions.Get(vm, vmopv1.VirtualMachineDiskPromotionSynced)
-						Expect(c).ToNot(BeNil())
-						Expect(c.Status).To(Equal(metav1.ConditionFalse))
-						Expect(c.Reason).To(Equal(diskpromo.ReasonRunning))
-						Expect(c.Message).To(Equal("Promotion is running"))
-					})
-				})
-
-				When("a previous promote disks task failed with a transient error", func() {
-					transientTaskInfo := vimtypes.TaskInfo{
-						State:         vimtypes.TaskInfoStateError,
-						DescriptionId: diskpromo.PromoteDisksTaskKey,
-						Error: &vimtypes.LocalizedMethodFault{
-							Fault:            &vimtypes.ConcurrentAccess{},
-							LocalizedMessage: "concurrent access",
-						},
-					}
-
-					When("no other tasks are running", func() {
+					When("there promote disks is called while already running", func() {
 						BeforeEach(func() {
 							ctx = pkgctx.WithVMRecentTasks(ctx, []vimtypes.TaskInfo{
-								transientTaskInfo,
-							})
-						})
-						It("should issue a new promote disks task", func() {
-							Expect(err).To(MatchError(diskpromo.ErrPromoteDisks))
-							c := conditions.Get(vm, vmopv1.VirtualMachineDiskPromotionSynced)
-							Expect(c).ToNot(BeNil())
-							Expect(c.Status).To(Equal(metav1.ConditionFalse))
-							Expect(c.Reason).To(Equal(diskpromo.ReasonRunning))
-						})
-					})
-
-					When("a competing task is still running", func() {
-						BeforeEach(func() {
-							ctx = pkgctx.WithVMRecentTasks(ctx, []vimtypes.TaskInfo{
-								transientTaskInfo,
-								{
-									State:         vimtypes.TaskInfoStateRunning,
-									DescriptionId: "fake.concurrent.task",
-								},
-							})
-						})
-						It("should wait and mark pending", func() {
-							Expect(err).ToNot(HaveOccurred())
-							c := conditions.Get(vm, vmopv1.VirtualMachineDiskPromotionSynced)
-							Expect(c).ToNot(BeNil())
-							Expect(c.Status).To(Equal(metav1.ConditionFalse))
-							Expect(c.Reason).To(Equal(diskpromo.ReasonPending))
-						})
-					})
-
-					When("a promote disks task is already running", func() {
-						BeforeEach(func() {
-							ctx = pkgctx.WithVMRecentTasks(ctx, []vimtypes.TaskInfo{
-								transientTaskInfo,
 								{
 									State:         vimtypes.TaskInfoStateRunning,
 									DescriptionId: diskpromo.PromoteDisksTaskKey,
 								},
 							})
 						})
-						It("should wait and mark running", func() {
+						It("should mark the condition as running", func() {
 							Expect(err).ToNot(HaveOccurred())
 							c := conditions.Get(vm, vmopv1.VirtualMachineDiskPromotionSynced)
 							Expect(c).ToNot(BeNil())
 							Expect(c.Status).To(Equal(metav1.ConditionFalse))
 							Expect(c.Reason).To(Equal(diskpromo.ReasonRunning))
+							Expect(c.Message).To(Equal("Promotion is running"))
 						})
 					})
 
-					When("multiple transient errors are present", func() {
-						BeforeEach(func() {
-							ctx = pkgctx.WithVMRecentTasks(ctx, []vimtypes.TaskInfo{
-								transientTaskInfo,
-								transientTaskInfo,
+					When("a previous promote disks task failed with a transient error", func() {
+						transientTaskInfo := vimtypes.TaskInfo{
+							State:         vimtypes.TaskInfoStateError,
+							DescriptionId: diskpromo.PromoteDisksTaskKey,
+							Error: &vimtypes.LocalizedMethodFault{
+								Fault:            &vimtypes.ConcurrentAccess{},
+								LocalizedMessage: "concurrent access",
+							},
+						}
+
+						When("no other tasks are running", func() {
+							BeforeEach(func() {
+								ctx = pkgctx.WithVMRecentTasks(ctx, []vimtypes.TaskInfo{
+									transientTaskInfo,
+								})
+							})
+							It("should issue a new promote disks task", func() {
+								Expect(err).To(MatchError(diskpromo.ErrPromoteDisks))
+								c := conditions.Get(vm, vmopv1.VirtualMachineDiskPromotionSynced)
+								Expect(c).ToNot(BeNil())
+								Expect(c.Status).To(Equal(metav1.ConditionFalse))
+								Expect(c.Reason).To(Equal(diskpromo.ReasonRunning))
 							})
 						})
-						It("should issue a new promote disks task", func() {
-							Expect(err).To(MatchError(diskpromo.ErrPromoteDisks))
-							c := conditions.Get(vm, vmopv1.VirtualMachineDiskPromotionSynced)
-							Expect(c).ToNot(BeNil())
-							Expect(c.Status).To(Equal(metav1.ConditionFalse))
-							Expect(c.Reason).To(Equal(diskpromo.ReasonRunning))
+
+						When("a competing task is still running", func() {
+							BeforeEach(func() {
+								ctx = pkgctx.WithVMRecentTasks(ctx, []vimtypes.TaskInfo{
+									transientTaskInfo,
+									{
+										State:         vimtypes.TaskInfoStateRunning,
+										DescriptionId: "fake.concurrent.task",
+									},
+								})
+							})
+							It("should wait and mark pending", func() {
+								Expect(err).ToNot(HaveOccurred())
+								c := conditions.Get(vm, vmopv1.VirtualMachineDiskPromotionSynced)
+								Expect(c).ToNot(BeNil())
+								Expect(c.Status).To(Equal(metav1.ConditionFalse))
+								Expect(c.Reason).To(Equal(diskpromo.ReasonPending))
+							})
+						})
+
+						When("a promote disks task is already running", func() {
+							BeforeEach(func() {
+								ctx = pkgctx.WithVMRecentTasks(ctx, []vimtypes.TaskInfo{
+									transientTaskInfo,
+									{
+										State:         vimtypes.TaskInfoStateRunning,
+										DescriptionId: diskpromo.PromoteDisksTaskKey,
+									},
+								})
+							})
+							It("should wait and mark running", func() {
+								Expect(err).ToNot(HaveOccurred())
+								c := conditions.Get(vm, vmopv1.VirtualMachineDiskPromotionSynced)
+								Expect(c).ToNot(BeNil())
+								Expect(c.Status).To(Equal(metav1.ConditionFalse))
+								Expect(c.Reason).To(Equal(diskpromo.ReasonRunning))
+							})
+						})
+
+						When("multiple transient errors are present", func() {
+							BeforeEach(func() {
+								ctx = pkgctx.WithVMRecentTasks(ctx, []vimtypes.TaskInfo{
+									transientTaskInfo,
+									transientTaskInfo,
+								})
+							})
+							It("should issue a new promote disks task", func() {
+								Expect(err).To(MatchError(diskpromo.ErrPromoteDisks))
+								c := conditions.Get(vm, vmopv1.VirtualMachineDiskPromotionSynced)
+								Expect(c).ToNot(BeNil())
+								Expect(c.Status).To(Equal(metav1.ConditionFalse))
+								Expect(c.Reason).To(Equal(diskpromo.ReasonRunning))
+							})
 						})
 					})
-				})
 
-				When("VM has no child disks and no existing condition", func() {
+					When("VM has no child disks and no existing condition", func() {
 						BeforeEach(func() {
 							// Remove all child disks
 							moVM.Config.Hardware.Device = nil
@@ -661,7 +661,7 @@ var _ = Describe("Reconcile", Label(testlabels.V1Alpha5), func() {
 						BeforeEach(func() {
 							devices := object.VirtualDeviceList(moVM.Config.Hardware.Device)
 							allDisks := devices.SelectByType(&vimtypes.VirtualDisk{})
-							var snapshotDisks []vimtypes.VirtualMachineFileLayoutExDiskLayout
+							snapshotDisks := make([]vimtypes.VirtualMachineFileLayoutExDiskLayout, 0, len(allDisks))
 							for _, d := range allDisks {
 								snapshotDisks = append(snapshotDisks, vimtypes.VirtualMachineFileLayoutExDiskLayout{
 									Key: d.GetVirtualDevice().Key,
@@ -857,7 +857,7 @@ var _ = Describe("Reconcile", Label(testlabels.V1Alpha5), func() {
 						Expect(c).ToNot(BeNil())
 						Expect(c.Status).To(Equal(metav1.ConditionFalse))
 						Expect(c.Reason).To(Equal(diskpromo.ReasonPending))
-						Expect(c.Message).To(Equal("Cannot promote disks when VM has running task"))
+						Expect(c.Message).To(Equal("Cannot promote disks when VM has a running task"))
 					})
 				})
 

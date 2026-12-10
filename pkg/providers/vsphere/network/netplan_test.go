@@ -5,6 +5,7 @@
 package network_test
 
 import (
+	"context"
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -18,9 +19,62 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
 
-var _ = Describe("Netplan",
-	Label(testlabels.API),
-	func() {
+var _ = Describe("Netplan", Label(testlabels.API), func() {
+	DescribeTable("DHCP overrides",
+		func(dhcp4, dhcp6, ignore4, ignore6, expectIgnore4, expectIgnore6 bool) {
+			b := network.Bootstrap{
+				Name: "eth0", DHCP4: dhcp4, DHCP6: dhcp6,
+				IgnoreDHCP4Routes: ignore4, IgnoreDHCP6Routes: ignore6,
+				Routes: []network.NetworkInterfaceRoute{{To: "198.51.100.0/24", Via: "192.0.2.1"}},
+			}
+			config, err := network.NetPlanCustomization(context.Background(), []network.Bootstrap{b}, nil)
+			Expect(err).ToNot(HaveOccurred())
+			eth := config.Ethernets["eth0"]
+			for i, overrides := range []*netplan.DHCPOverrides{eth.Dhcp4Overrides, eth.Dhcp6Overrides} {
+				enabled := []bool{dhcp4, dhcp6}[i]
+				ignoreRoutes := []bool{expectIgnore4, expectIgnore6}[i]
+				if !enabled || !ignoreRoutes {
+					Expect(overrides).To(BeNil())
+					continue
+				}
+				Expect(overrides).To(Equal(&netplan.DHCPOverrides{UseRoutes: new(false)}))
+			}
+			if dhcp4 && dhcp6 {
+				Expect(eth.Dhcp4Overrides).To(Equal(eth.Dhcp6Overrides))
+			}
+			Expect(eth.Routes).To(HaveLen(1))
+			Expect(eth.Routes[0].To).To(HaveValue(Equal("198.51.100.0/24")))
+			Expect(eth.Routes[0].Via).To(HaveValue(Equal("192.0.2.1")))
+		},
+		Entry("IPv4 routes", true, false, true, false, true, false),
+		Entry("IPv6 routes", false, true, false, true, false, true),
+		Entry("dual-stack routes", true, true, true, true, true, true),
+		Entry("static interfaces omit overrides", false, false, true, true, false, false),
+		Entry("DHCP defaults and additional static routes", true, true, false, false, false, false),
+		Entry("IPv4-only suppression on dual-stack keeps DHCP routes", true, true, true, false, false, false),
+		Entry("IPv6-only suppression on dual-stack keeps DHCP routes", true, true, false, true, false, false),
+	)
+
+	It("renders gateway overrides from the interface spec without overriding DHCP DNS", func() {
+		vm := &vmopv1.VirtualMachine{Spec: vmopv1.VirtualMachineSpec{
+			Bootstrap: &vmopv1.VirtualMachineBootstrapSpec{CloudInit: &vmopv1.VirtualMachineBootstrapCloudInitSpec{}},
+		}}
+		b := network.InterfaceBootstrap(context.Background(), vm,
+			network.Bootstrap{DHCP4: true, DHCP6: true},
+			vmopv1.VirtualMachineNetworkInterfaceSpec{
+				Name: "eth0", Nameservers: []string{"192.0.2.53"},
+				Gateway4: "None", Gateway6: "None",
+			})
+		config, err := network.NetPlanCustomization(context.Background(), []network.Bootstrap{b}, nil)
+		Expect(err).ToNot(HaveOccurred())
+		data, err := netplan.MarshalYAML(netplan.Config{Network: *config})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(string(data)).To(ContainSubstring("dhcp4-overrides:\n        use-routes: false\n"))
+		Expect(string(data)).To(ContainSubstring("dhcp6-overrides:\n        use-routes: false\n"))
+		Expect(string(data)).ToNot(ContainSubstring("use-dns"))
+		Expect(config.Ethernets["eth0"].Nameservers.Addresses).To(Equal([]string{"192.0.2.53"}))
+	})
+
 	const (
 		ifName        = "my-interface"
 		guestDevName  = "eth42"
@@ -39,25 +93,25 @@ var _ = Describe("Netplan",
 	Context("NetPlanCustomization", func() {
 
 		var (
-			results network.NetworkInterfaceResults
-			vlans   []vmopv1.VirtualMachineNetworkVLANSpec
-			config  *netplan.Network
-			err     error
+			bootstraps []network.Bootstrap
+			vlans      []vmopv1.VirtualMachineNetworkVLANSpec
+			config     *netplan.Network
+			err        error
 		)
 
 		BeforeEach(func() {
-			results = network.NetworkInterfaceResults{}
+			bootstraps = nil
 			vlans = nil
 			config = nil
 		})
 
 		JustBeforeEach(func() {
-			config, err = network.NetPlanCustomization(results, vlans)
+			config, err = network.NetPlanCustomization(context.Background(), bootstraps, vlans)
 		})
 
 		Context("IPv4/6 Static adapter", func() {
 			BeforeEach(func() {
-				results.Results = []network.NetworkInterfaceResult{
+				bootstraps = []network.Bootstrap{
 					{
 						IPConfigs: []network.NetworkInterfaceIPConfig{
 							{
@@ -146,8 +200,8 @@ var _ = Describe("Netplan",
 
 			Context("Gateway4/6 are disabled", func() {
 				BeforeEach(func() {
-					results.Results[0].IPConfigs[0].Gateway = ""
-					results.Results[0].IPConfigs[1].Gateway = ""
+					bootstraps[0].IPConfigs[0].Gateway = ""
+					bootstraps[0].IPConfigs[1].Gateway = ""
 				})
 
 				It("gateways are nil", func() {
@@ -166,7 +220,7 @@ var _ = Describe("Netplan",
 
 			Context("MTU is zero", func() {
 				BeforeEach(func() {
-					results.Results[0].MTU = 0
+					bootstraps[0].MTU = 0
 				})
 
 				It("MTU is nil", func() {
@@ -185,7 +239,7 @@ var _ = Describe("Netplan",
 
 		Context("IPv4/6 DHCP", func() {
 			BeforeEach(func() {
-				results.Results = []network.NetworkInterfaceResult{
+				bootstraps = []network.Bootstrap{
 					{
 						MacAddress:      macAddr1,
 						Name:            ifName,
@@ -224,7 +278,7 @@ var _ = Describe("Netplan",
 
 		Context("DHCP6 without AcceptRA (DHCPv6-only)", func() {
 			BeforeEach(func() {
-				results.Results = []network.NetworkInterfaceResult{
+				bootstraps = []network.Bootstrap{
 					{
 						MacAddress:      macAddr1,
 						Name:            ifName,
@@ -247,7 +301,7 @@ var _ = Describe("Netplan",
 
 		Context("NoIPAM", func() {
 			BeforeEach(func() {
-				results.Results = []network.NetworkInterfaceResult{
+				bootstraps = []network.Bootstrap{
 					{
 						MacAddress:      macAddr1,
 						Name:            ifName,
@@ -278,7 +332,7 @@ var _ = Describe("Netplan",
 
 		Context("IPv4-Only Static", func() {
 			BeforeEach(func() {
-				results.Results = []network.NetworkInterfaceResult{
+				bootstraps = []network.Bootstrap{
 					{
 						IPConfigs: []network.NetworkInterfaceIPConfig{
 							{
@@ -314,7 +368,7 @@ var _ = Describe("Netplan",
 
 		Context("IPv6-Only Static", func() {
 			BeforeEach(func() {
-				results.Results = []network.NetworkInterfaceResult{
+				bootstraps = []network.Bootstrap{
 					{
 						IPConfigs: []network.NetworkInterfaceIPConfig{
 							{
@@ -350,7 +404,7 @@ var _ = Describe("Netplan",
 
 		Context("Multiple IPv6 Addresses", func() {
 			BeforeEach(func() {
-				results.Results = []network.NetworkInterfaceResult{
+				bootstraps = []network.Bootstrap{
 					{
 						IPConfigs: []network.NetworkInterfaceIPConfig{
 							{
@@ -393,7 +447,7 @@ var _ = Describe("Netplan",
 
 		Context("Multiple IPv4 Addresses", func() {
 			BeforeEach(func() {
-				results.Results = []network.NetworkInterfaceResult{
+				bootstraps = []network.Bootstrap{
 					{
 						IPConfigs: []network.NetworkInterfaceIPConfig{
 							{
@@ -434,6 +488,60 @@ var _ = Describe("Netplan",
 			})
 		})
 
+		DescribeTableSubtree("DNS settings",
+			func(addresses, search []string, expectedDNS *netplan.Nameserver) {
+				BeforeEach(func() {
+					bootstraps = []network.Bootstrap{
+						{
+							Name:            ifName,
+							GuestDeviceName: guestDevName,
+							MacAddress:      macAddr1,
+							Nameservers:     addresses,
+							SearchDomains:   search,
+						},
+					}
+				})
+
+				It("sets nameservers only when DNS settings are present", func() {
+					Expect(err).ToNot(HaveOccurred())
+					Expect(config.Ethernets).To(HaveKey(ifName))
+					Expect(config.Ethernets[ifName].Nameservers).To(Equal(expectedDNS))
+				})
+			},
+			Entry("nil DNS settings",
+				nil,
+				nil,
+				nil,
+			),
+			Entry("empty DNS settings",
+				[]string{},
+				[]string{},
+				nil,
+			),
+			Entry("DNS addresses alone",
+				[]string{dnsServer1},
+				nil,
+				&netplan.Nameserver{
+					Addresses: []string{dnsServer1},
+				},
+			),
+			Entry("search domains alone",
+				nil,
+				[]string{searchDomain1},
+				&netplan.Nameserver{
+					Search: []string{searchDomain1},
+				},
+			),
+			Entry("DNS addresses and search domains",
+				[]string{dnsServer1},
+				[]string{searchDomain1},
+				&netplan.Nameserver{
+					Addresses: []string{dnsServer1},
+					Search:    []string{searchDomain1},
+				},
+			),
+		)
+
 		Context("VLANs", func() {
 			const (
 				vlanName1 = "vlan100"
@@ -443,7 +551,7 @@ var _ = Describe("Netplan",
 			)
 
 			BeforeEach(func() {
-				results.Results = []network.NetworkInterfaceResult{
+				bootstraps = []network.Bootstrap{
 					{
 						MacAddress:      macAddr1,
 						Name:            ifName,

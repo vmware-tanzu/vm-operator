@@ -10,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 )
 
@@ -131,7 +132,7 @@ var _ = Describe("NextAvailableUnitNumber", func() {
 			occupiedSlots := sets.New[int32]()
 
 			// Fill all slots except reserved.
-			for i := int32(0); i < params.maxSlots; i++ {
+			for i := range params.maxSlots {
 				if i != params.reservedUnit {
 					occupiedSlots.Insert(i)
 				}
@@ -160,6 +161,49 @@ var _ = Describe("NextAvailableUnitNumber", func() {
 		Entry("IDE controller", vmopv1.VirtualControllerTypeIDE),
 	)
 
+	Context("NIC bus (first unit number offset)", func() {
+		var occupiedSlots sets.Set[int32]
+
+		BeforeEach(func() {
+			occupiedSlots = sets.New[int32]()
+		})
+
+		It("reports the expected NIC bus spec values", func() {
+			bus := vmopv1util.NICBusSpec{}
+			Expect(bus.MaxSlots()).To(Equal(int32(10)))
+			Expect(bus.MaxCount()).To(Equal(int32(1)))
+			Expect(bus.ReservedUnitNumber()).To(Equal(int32(-1)))
+			Expect(bus.FirstUnitNumber()).To(Equal(int32(7)))
+		})
+
+		It("should return the first NIC unit (7) when no slots are occupied", func() {
+			Expect(vmopv1util.NextAvailableUnitNumber(vmopv1util.NICBusSpec{}, occupiedSlots)).To(Equal(int32(7)))
+		})
+
+		It("should treat nil occupied slots as empty", func() {
+			Expect(vmopv1util.NextAvailableUnitNumber(vmopv1util.NICBusSpec{}, nil)).To(Equal(int32(7)))
+		})
+
+		It("should return the next available unit with scattered occupied slots", func() {
+			occupiedSlots.Insert(7, 9, 10)
+			Expect(vmopv1util.NextAvailableUnitNumber(vmopv1util.NICBusSpec{}, occupiedSlots)).To(Equal(int32(8)))
+		})
+
+		It("should return -1 when all NIC units are occupied", func() {
+			for i := vmopv1util.NICUnitNumberFirst; i <= vmopv1util.NICUnitNumberMax; i++ {
+				occupiedSlots.Insert(int32(i))
+			}
+			Expect(vmopv1util.NextAvailableUnitNumber(vmopv1util.NICBusSpec{}, occupiedSlots)).To(Equal(int32(-1)))
+		})
+
+		It("should not treat units outside the NIC band as available", func() {
+			// The scan covers only 7..16: it must never return a unit below
+			// 7 even when the set contains none of them.
+			occupiedSlots.Insert(0, 1, 2, 3, 4, 5, 6)
+			Expect(vmopv1util.NextAvailableUnitNumber(vmopv1util.NICBusSpec{}, occupiedSlots)).To(Equal(int32(7)))
+		})
+	})
+
 	Context("SCSI-specific reserved unit number tests", func() {
 		var (
 			controller    vmopv1.SCSIControllerSpec
@@ -174,7 +218,7 @@ var _ = Describe("NextAvailableUnitNumber", func() {
 		})
 
 		It("should skip reserved slot 7 when slots 0-6 are occupied", func() {
-			for i := int32(0); i < controller.ReservedUnitNumber(); i++ {
+			for i := range controller.ReservedUnitNumber() {
 				occupiedSlots.Insert(i)
 			}
 
@@ -183,7 +227,7 @@ var _ = Describe("NextAvailableUnitNumber", func() {
 		})
 
 		It("should return -1 when all slots except 7 are occupied", func() {
-			for i := int32(0); i < controller.MaxSlots(); i++ {
+			for i := range controller.MaxSlots() {
 				if i != controller.ReservedUnitNumber() {
 					occupiedSlots.Insert(i)
 				}
@@ -199,7 +243,7 @@ var _ = Describe("NextAvailableUnitNumber", func() {
 			})
 
 			It("should respect the 16 slot limit", func() {
-				for i := int32(0); i < controller.MaxSlots(); i++ {
+				for i := range controller.MaxSlots() {
 					if i != controller.ReservedUnitNumber() {
 						occupiedSlots.Insert(i)
 					}
@@ -292,6 +336,83 @@ var _ = Describe("GetControllerSharingMode", func() {
 		sharingMode := vmopv1util.GetControllerSharingMode(unsupportedController{})
 		Expect(sharingMode).To(Equal(vmopv1.VirtualControllerSharingModeNone))
 	})
+})
+
+var _ = Describe("GetControllerSharingModeForBus", Label(testlabels.API), func() {
+	hardware := &vmopv1.VirtualMachineHardwareSpec{
+		SCSIControllers: []vmopv1.SCSIControllerSpec{
+			{BusNumber: 0, SharingMode: vmopv1.VirtualControllerSharingModePhysical},
+			{BusNumber: 1, SharingMode: vmopv1.VirtualControllerSharingModeNone},
+		},
+		NVMEControllers: []vmopv1.NVMEControllerSpec{
+			{BusNumber: 0, SharingMode: vmopv1.VirtualControllerSharingModeVirtual},
+		},
+		SATAControllers: []vmopv1.SATAControllerSpec{
+			{BusNumber: 0},
+		},
+		IDEControllers: []vmopv1.IDEControllerSpec{
+			{BusNumber: 1},
+		},
+	}
+
+	DescribeTable("should match the ControllerSpecs lookup",
+		func(
+			hardware *vmopv1.VirtualMachineHardwareSpec,
+			controllerType vmopv1.VirtualControllerType,
+			busNumber int32,
+			expectedMode vmopv1.VirtualControllerSharingMode,
+			expectedFound bool) {
+
+			mode, found := vmopv1util.GetControllerSharingModeForBus(
+				hardware, controllerType, busNumber)
+			Expect(found).To(Equal(expectedFound))
+			Expect(mode).To(Equal(expectedMode))
+
+			// The result must agree with building the full ControllerSpecs,
+			// which the function replaces for read-only lookups.
+			specs := vmopv1util.NewControllerSpecs(vmopv1.VirtualMachine{
+				Spec: vmopv1.VirtualMachineSpec{Hardware: hardware},
+			})
+			controller, specFound := specs.Get(controllerType, busNumber)
+			Expect(found).To(Equal(specFound))
+			if specFound {
+				Expect(mode).To(Equal(vmopv1util.GetControllerSharingMode(controller)))
+			}
+		},
+		Entry("nil hardware", nil,
+			vmopv1.VirtualControllerTypeSCSI, int32(0),
+			vmopv1.VirtualControllerSharingModeNone, false),
+		Entry("SCSI controller", hardware,
+			vmopv1.VirtualControllerTypeSCSI, int32(0),
+			vmopv1.VirtualControllerSharingModePhysical, true),
+		Entry("second SCSI controller", hardware,
+			vmopv1.VirtualControllerTypeSCSI, int32(1),
+			vmopv1.VirtualControllerSharingModeNone, true),
+		Entry("missing SCSI bus number", hardware,
+			vmopv1.VirtualControllerTypeSCSI, int32(2),
+			vmopv1.VirtualControllerSharingModeNone, false),
+		Entry("NVMe controller", hardware,
+			vmopv1.VirtualControllerTypeNVME, int32(0),
+			vmopv1.VirtualControllerSharingModeVirtual, true),
+		Entry("NVMe bus number used only by a SCSI controller", hardware,
+			vmopv1.VirtualControllerTypeNVME, int32(1),
+			vmopv1.VirtualControllerSharingModeNone, false),
+		Entry("SATA controller without sharing support", hardware,
+			vmopv1.VirtualControllerTypeSATA, int32(0),
+			vmopv1.VirtualControllerSharingModeNone, true),
+		Entry("missing SATA bus number", hardware,
+			vmopv1.VirtualControllerTypeSATA, int32(1),
+			vmopv1.VirtualControllerSharingModeNone, false),
+		Entry("IDE controller without sharing support", hardware,
+			vmopv1.VirtualControllerTypeIDE, int32(1),
+			vmopv1.VirtualControllerSharingModeNone, true),
+		Entry("missing IDE bus number", hardware,
+			vmopv1.VirtualControllerTypeIDE, int32(0),
+			vmopv1.VirtualControllerSharingModeNone, false),
+		Entry("unknown controller type", hardware,
+			vmopv1.VirtualControllerType("Unknown"), int32(0),
+			vmopv1.VirtualControllerSharingModeNone, false),
+	)
 })
 
 var _ = Describe("CreateNewController", func() {

@@ -62,7 +62,8 @@ type BootstrapArgs struct {
 	BootstrapData
 
 	TemplateRenderFn TemplateRenderFunc
-	NetworkResults   network.NetworkInterfaceResults
+	NetBootstraps    []network.Bootstrap
+	UpdatedEthCards  bool
 	DomainName       string
 	HostName         string
 	DNSServers       []string
@@ -243,10 +244,13 @@ func DoBootstrap( //nolint:gocyclo
 
 // GetBootstrapArgs returns the information used to bootstrap the VM via
 // one of the many, possible bootstrap engines.
+//
+//nolint:gocyclo
 func GetBootstrapArgs(
 	ctx pkgctx.VirtualMachineContext,
 	k8sClient ctrlclient.Client,
-	networkResults network.NetworkInterfaceResults,
+	bootstraps []network.Bootstrap,
+	updatedEthCards bool,
 	bootstrapData BootstrapData) (BootstrapArgs, error) {
 
 	var bootstrap vmopv1.VirtualMachineBootstrapSpec
@@ -258,9 +262,10 @@ func GetBootstrapArgs(
 	isGOSC := bootstrap.LinuxPrep != nil || bootstrap.Sysprep != nil
 
 	bsa := BootstrapArgs{
-		BootstrapData:  bootstrapData,
-		NetworkResults: networkResults,
-		HostName:       ctx.VM.Name,
+		BootstrapData:   bootstrapData,
+		NetBootstraps:   bootstraps,
+		UpdatedEthCards: updatedEthCards,
+		HostName:        ctx.VM.Name,
 	}
 
 	if networkSpec := ctx.VM.Spec.Network; networkSpec != nil {
@@ -283,20 +288,45 @@ func GetBootstrapArgs(
 	// we don't here either. This is all a little nuts & complicated and
 	// probably not correct for every situation.
 	isTKG := kubeutil.HasCAPILabels(ctx.VM.Labels)
+
+	// Use the network provider's nameservers as the interface's own when the
+	// interface spec did not supply any.
+	for i := range bootstraps {
+		b := &bootstraps[i]
+		if len(b.Nameservers) == 0 && len(b.ProviderNameservers) > 0 {
+			b.Nameservers = b.ProviderNameservers
+		}
+	}
+
+	// LinuxPrep only supports the global DNS servers, and ignores the
+	// per-adapter ones. Propagate the network provider's nameservers, such as
+	// from a VPC SubnetPort, to the global list after the VM-level ones.
+	if bootstrap.LinuxPrep != nil {
+		global := slices.Clone(bsa.DNSServers)
+		for _, b := range bootstraps {
+			for _, ns := range b.ProviderNameservers {
+				if !slices.Contains(global, ns) {
+					global = append(global, ns)
+				}
+			}
+		}
+		bsa.DNSServers = global
+	}
+
 	getDNSInformationFromConfigMap := false
-	for _, r := range networkResults.Results {
-		if r.DHCP4 || r.DHCP6 {
+	for _, b := range bootstraps {
+		if b.DHCP4 || b.DHCP6 {
 			continue
 		}
 
-		if len(bsa.DNSServers) == 0 && len(r.Nameservers) == 0 {
+		if len(bsa.DNSServers) == 0 && len(b.Nameservers) == 0 {
 			getDNSInformationFromConfigMap = true
 			break
 		}
 
 		// V1ALPHA1: Do not default the global search suffixes for LinuxPrep and
 		// Sysprep to what is in the ConfigMap.
-		if len(r.SearchDomains) == 0 && (isTKG || (!isGOSC && len(bsa.SearchSuffixes) == 0)) {
+		if len(b.SearchDomains) == 0 && (isTKG || (!isGOSC && len(bsa.SearchSuffixes) == 0)) {
 			getDNSInformationFromConfigMap = true
 			break
 		}
@@ -323,20 +353,20 @@ func GetBootstrapArgs(
 		if isCloudInit {
 			// Previously we would apply the global DNS config to every
 			// interface so do that here too.
-			for i := range networkResults.Results {
-				r := &networkResults.Results[i]
+			for i := range bootstraps {
+				b := &bootstraps[i]
 
-				if r.DHCP4 || r.DHCP6 {
+				if b.DHCP4 || b.DHCP6 {
 					continue
 				}
 
-				if len(r.Nameservers) == 0 {
-					r.Nameservers = ns
+				if len(b.Nameservers) == 0 {
+					b.Nameservers = ns
 				}
 
 				// V1ALPHA1: Only apply global search domains to TKG VMs.
-				if isTKG && len(r.SearchDomains) == 0 {
-					r.SearchDomains = ss
+				if isTKG && len(b.SearchDomains) == 0 {
+					b.SearchDomains = ss
 				}
 			}
 		}

@@ -11,22 +11,27 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/vmware/govmomi/vim25/mo"
-	vimtypes "github.com/vmware/govmomi/vim25/types"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/vmware/govmomi/vim25/mo"
+	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
 
 func vmResizeTests() {
+	resourceRange := func(value resource.Quantity) *vmopv1.ResourceQuantityRange {
+		return &vmopv1.ResourceQuantityRange{Default: ptr.To(value)}
+	}
 
 	var (
 		initObjects []client.Object
@@ -37,10 +42,8 @@ func vmResizeTests() {
 	)
 
 	BeforeEach(func() {
-		testConfig = builder.VCSimTestConfig{
-			WithContentLibrary: true,
-			WithNetworkEnv:     builder.NetworkEnvNamed,
-		}
+		testConfig = newVMTestConfig()
+		testConfig.WithNetworkEnv = builder.NetworkEnvNamed
 	})
 
 	JustBeforeEach(func() {
@@ -77,23 +80,24 @@ func vmResizeTests() {
 		}
 		class.Namespace = nsInfo.Namespace
 		class.Spec.ConfigSpec = encodedConfigSpec(cs)
-		class.Spec.Hardware.Cpus = int64(cs.NumCPUs)
-		class.Spec.Hardware.Memory = resource.MustParse(fmt.Sprintf("%dMi", cs.MemoryMB))
-		class.Spec.Policies = vmopv1.VirtualMachineClassPolicies{}
+		class.Spec.CPU = resourceRange(resource.MustParse(fmt.Sprintf("%d", cs.NumCPUs)))
+		class.Spec.Memory = resourceRange(resource.MustParse(fmt.Sprintf("%dMi", cs.MemoryMB)))
+		class.Spec.Resources.Requests = vmopv1.VirtualMachineClassResourceSpec{}
+		class.Spec.Resources.Limits = vmopv1.VirtualMachineClassResourceSpec{}
 		ExpectWithOffset(1, ctx.Client.Create(ctx, class)).To(Succeed())
 		return class
 	}
 
 	updateVMClass := func(class *vmopv1.VirtualMachineClass, cs vimtypes.VirtualMachineConfigSpec) {
 		class.Spec.ConfigSpec = encodedConfigSpec(cs)
-		class.Spec.Hardware.Cpus = int64(cs.NumCPUs)
-		class.Spec.Hardware.Memory = resource.MustParse(fmt.Sprintf("%dMi", cs.MemoryMB))
+		class.Spec.CPU = resourceRange(resource.MustParse(fmt.Sprintf("%d", cs.NumCPUs)))
+		class.Spec.Memory = resourceRange(resource.MustParse(fmt.Sprintf("%dMi", cs.MemoryMB)))
 		class.Generation++ // Fake client doesn't increment this.
 		ExpectWithOffset(1, ctx.Client.Update(ctx, class)).To(Succeed())
 	}
 
-	updateVMClassPolicies := func(class *vmopv1.VirtualMachineClass, polices vmopv1.VirtualMachineClassPolicies) {
-		class.Spec.Policies = polices
+	updateVMClassResources := func(class *vmopv1.VirtualMachineClass, resources vmopv1.VirtualMachineClassResources) {
+		class.Spec.Resources = resources
 		class.Generation++ // Fake client doesn't increment this.
 		ExpectWithOffset(1, ctx.Client.Update(ctx, class)).To(Succeed())
 	}
@@ -145,58 +149,125 @@ func vmResizeTests() {
 		assertExpectedReservationFields(o, 0, -1, 0, -1)
 	}
 
-	DescribeTableSubtree("Resize",
-		func(fullResize bool) {
+	Context("Resize", func() {
 
-			var (
-				vm         *vmopv1.VirtualMachine
-				vmClass    *vmopv1.VirtualMachineClass
-				configSpec vimtypes.VirtualMachineConfigSpec
-			)
+		var (
+			vm         *vmopv1.VirtualMachine
+			vmClass    *vmopv1.VirtualMachineClass
+			configSpec vimtypes.VirtualMachineConfigSpec
+		)
 
-			BeforeEach(func() {
-				vm = builder.DummyBasicVirtualMachine("test-vm", "")
+		BeforeEach(func() {
+			vm = builder.DummyBasicVirtualMachine("test-vm", "")
 
-				if fullResize {
-					testConfig.WithVMResize = true
-				} else {
-					testConfig.WithVMResizeCPUMemory = true
+			testConfig.WithVMResizeCPUMemory = true
+
+			configSpec = vimtypes.VirtualMachineConfigSpec{}
+			configSpec.NumCPUs = 1
+			configSpec.MemoryMB = 512
+		})
+
+		JustBeforeEach(func() {
+			vmClass = createVMClass(configSpec, "initial-class")
+
+			clusterVMImage := &vmopv1.ClusterVirtualMachineImage{}
+			Expect(ctx.Client.Get(ctx, client.ObjectKey{Name: ctx.ContentLibraryItem1Name}, clusterVMImage)).To(Succeed())
+
+			vm.Namespace = nsInfo.Namespace
+			vm.Spec.ClassName = vmClass.Name
+			vm.Spec.ImageName = clusterVMImage.Name
+			vm.Spec.Image.Kind = cvmiKind
+			vm.Spec.Image.Name = clusterVMImage.Name
+			vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+			vm.Spec.StorageClass = ctx.StorageClassName
+
+			Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+		})
+
+		Context("Powered off VM", func() {
+
+			Context("Resize NumCPUs/MemoryMB", func() {
+				BeforeEach(func() {
+					configSpec.NumCPUs = 2
+					configSpec.MemoryMB = 1024
+				})
+
+				It("Resizes", func() {
+					newCS := configSpec
+					newCS.NumCPUs = 42
+					configSpec.MemoryMB = 8192
+					newVMClass := createVMClass(newCS)
+					vm.Spec.ClassName = newVMClass.Name
+
+					vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+					Expect(err).ToNot(HaveOccurred())
+
+					var o mo.VirtualMachine
+					Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
+					Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(newCS.NumCPUs))
+					Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(newCS.MemoryMB))
+
+					assertExpectedResizedClassFields(vm, newVMClass)
+				})
+			})
+
+			It("Resizes VM that was classless", func() {
+				newCS := configSpec
+				newCS.NumCPUs = 42
+				newCS.MemoryMB = 8192
+				newVMClass := createVMClass(newCS)
+				vm.Spec.ClassName = newVMClass.Name
+
+				// Simulate what the VM mutation webhook would do by setting the LRA to an empty class name.
+				delete(vm.Annotations, vmopv1util.LastResizedAnnotationKey)
+				Expect(vmopv1util.SetLastResizedAnnotationClassName(vm, "")).To(Succeed())
+				Expect(vm.Annotations).To(HaveKey(vmopv1util.LastResizedAnnotationKey))
+
+				vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+				Expect(err).ToNot(HaveOccurred())
+
+				var o mo.VirtualMachine
+				Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
+				Expect(o.Summary.Runtime.PowerState).To(Equal(vimtypes.VirtualMachinePowerStatePoweredOff))
+				Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(newCS.NumCPUs))
+				Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(newCS.MemoryMB))
+				assertExpectedNoReservationFields(o)
+
+				assertExpectedResizedClassFields(vm, newVMClass)
+			})
+
+			It("Ignores class devices when the class has no ConfigSpec", func() {
+				newVMClass := builder.DummyVirtualMachineClassGenName()
+				newVMClass.Namespace = nsInfo.Namespace
+				newVMClass.Spec.ConfigSpec = nil
+				newVMClass.Spec.CPU = resourceRange(resource.MustParse("4"))
+				newVMClass.Spec.Memory = resourceRange(resource.MustParse("1024Mi"))
+				newVMClass.Spec.Resources.Requests = vmopv1.VirtualMachineClassResourceSpec{}
+				newVMClass.Spec.Resources.Limits = vmopv1.VirtualMachineClassResourceSpec{}
+				newVMClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+					Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "test-profile"}},
 				}
+				Expect(ctx.Client.Create(ctx, newVMClass)).To(Succeed())
+				vm.Spec.ClassName = newVMClass.Name
 
-				configSpec = vimtypes.VirtualMachineConfigSpec{}
-				configSpec.NumCPUs = 1
-				configSpec.MemoryMB = 512
+				vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+				Expect(err).ToNot(HaveOccurred())
+
+				var o mo.VirtualMachine
+				Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
+				Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(4))
+				Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(1024))
+				for _, d := range o.Config.Hardware.Device {
+					Expect(d).ToNot(BeAssignableToTypeOf(&vimtypes.VirtualPCIPassthrough{}), "class devices must not be added on resize")
+				}
 			})
 
-			JustBeforeEach(func() {
-				vmClass = createVMClass(configSpec, "initial-class")
+			Context("CPU/Memory Reservations", func() {
 
-				clusterVMImage := &vmopv1.ClusterVirtualMachineImage{}
-				Expect(ctx.Client.Get(ctx, client.ObjectKey{Name: ctx.ContentLibraryItem1Name}, clusterVMImage)).To(Succeed())
-
-				vm.Namespace = nsInfo.Namespace
-				vm.Spec.ClassName = vmClass.Name
-				vm.Spec.ImageName = clusterVMImage.Name
-				vm.Spec.Image.Kind = cvmiKind
-				vm.Spec.Image.Name = clusterVMImage.Name
-				vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
-				vm.Spec.StorageClass = ctx.StorageClassName
-
-				Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
-			})
-
-			Context("Powered off VM", func() {
-
-				Context("Resize NumCPUs/MemoryMB", func() {
-					BeforeEach(func() {
-						configSpec.NumCPUs = 2
-						configSpec.MemoryMB = 1024
-					})
+				Context("No reservations", func() {
 
 					It("Resizes", func() {
 						newCS := configSpec
-						newCS.NumCPUs = 42
-						configSpec.MemoryMB = 8192
 						newVMClass := createVMClass(newCS)
 						vm.Spec.ClassName = newVMClass.Name
 
@@ -205,47 +276,47 @@ func vmResizeTests() {
 
 						var o mo.VirtualMachine
 						Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
-						Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(newCS.NumCPUs))
-						Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(newCS.MemoryMB))
+						Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(configSpec.NumCPUs))
+						Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(configSpec.MemoryMB))
+						assertExpectedNoReservationFields(o)
 
 						assertExpectedResizedClassFields(vm, newVMClass)
 					})
 				})
 
-				It("Resizes VM that was classless", func() {
-					newCS := configSpec
-					newCS.NumCPUs = 42
-					newCS.MemoryMB = 8192
-					newVMClass := createVMClass(newCS)
-					vm.Spec.ClassName = newVMClass.Name
+				Context("With Reservations", func() {
 
-					// Simulate what the VM mutation webhook would do by setting the LRA to an empty class name.
-					delete(vm.Annotations, vmopv1util.LastResizedAnnotationKey)
-					Expect(vmopv1util.SetLastResizedAnnotationClassName(vm, "")).To(Succeed())
-					Expect(vm.Annotations).To(HaveKey(vmopv1util.LastResizedAnnotationKey))
+					It("Resizes", func() {
+						newCS := configSpec
+						newCS.NumCPUs = 42
+						newCS.MemoryMB = 8192
+						newVMClass := createVMClass(newCS)
+						vm.Spec.ClassName = newVMClass.Name
 
-					vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
-					Expect(err).ToNot(HaveOccurred())
+						resources := newVMClass.Spec.Resources
+						resources.Limits = vmopv1.VirtualMachineClassResourceSpec{
+							CPU: resourceRange(resource.MustParse("2")), Memory: resourceRange(resource.MustParse("8192Mi")),
+						}
+						resources.Requests = vmopv1.VirtualMachineClassResourceSpec{
+							CPU: resourceRange(resource.MustParse("1")), Memory: resourceRange(resource.MustParse("4096Mi")),
+						}
+						updateVMClassResources(newVMClass, resources)
 
-					var o mo.VirtualMachine
-					Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
-					Expect(o.Summary.Runtime.PowerState).To(Equal(vimtypes.VirtualMachinePowerStatePoweredOff))
-					Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(newCS.NumCPUs))
-					Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(newCS.MemoryMB))
-					assertExpectedNoReservationFields(o)
+						By("Resize set reservations", func() {
+							vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+							Expect(err).ToNot(HaveOccurred())
 
-					assertExpectedResizedClassFields(vm, newVMClass)
-				})
+							var o mo.VirtualMachine
+							Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
+							Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(newCS.NumCPUs))
+							Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(newCS.MemoryMB))
+							assertExpectedReservationFields(o, 1*vcsimCPUFreq, 2*vcsimCPUFreq, 4096, 8192)
 
-				Context("CPU/Memory Reservations", func() {
+							assertExpectedResizedClassFields(vm, newVMClass)
+						})
 
-					Context("No reservations", func() {
-
-						It("Resizes", func() {
-							newCS := configSpec
-							newVMClass := createVMClass(newCS)
-							vm.Spec.ClassName = newVMClass.Name
-
+						By("Resize back to initial class removes reservations", func() {
+							vm.Spec.ClassName = vmClass.Name
 							vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
 							Expect(err).ToNot(HaveOccurred())
 
@@ -255,68 +326,96 @@ func vmResizeTests() {
 							Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(configSpec.MemoryMB))
 							assertExpectedNoReservationFields(o)
 
-							assertExpectedResizedClassFields(vm, newVMClass)
-						})
-					})
-
-					Context("With Reservations", func() {
-
-						It("Resizes", func() {
-							newCS := configSpec
-							newCS.NumCPUs = 42
-							newCS.MemoryMB = 8192
-							newVMClass := createVMClass(newCS)
-							vm.Spec.ClassName = newVMClass.Name
-
-							polices := vmopv1.VirtualMachineClassPolicies{
-								Resources: vmopv1.VirtualMachineClassResources{
-									Limits: vmopv1.VirtualMachineResourceSpec{
-										Cpu:    resource.MustParse("2"),
-										Memory: resource.MustParse("8192Mi"),
-									},
-									Requests: vmopv1.VirtualMachineResourceSpec{
-										Cpu:    resource.MustParse("1"),
-										Memory: resource.MustParse("4096Mi"),
-									},
-								},
-							}
-							updateVMClassPolicies(newVMClass, polices)
-
-							By("Resize set reservations", func() {
-								vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
-								Expect(err).ToNot(HaveOccurred())
-
-								var o mo.VirtualMachine
-								Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
-								Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(newCS.NumCPUs))
-								Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(newCS.MemoryMB))
-								assertExpectedReservationFields(o, 1*vcsimCPUFreq, 2*vcsimCPUFreq, 4096, 8192)
-
-								assertExpectedResizedClassFields(vm, newVMClass)
-							})
-
-							By("Resize back to initial class removes reservations", func() {
-								vm.Spec.ClassName = vmClass.Name
-								vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
-								Expect(err).ToNot(HaveOccurred())
-
-								var o mo.VirtualMachine
-								Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
-								Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(configSpec.NumCPUs))
-								Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(configSpec.MemoryMB))
-								assertExpectedNoReservationFields(o)
-
-								assertExpectedResizedClassFields(vm, vmClass)
-							})
+							assertExpectedResizedClassFields(vm, vmClass)
 						})
 					})
 				})
 			})
+		})
 
-			Context("Powering On VM", func() {
-				BeforeEach(func() {
-					configSpec.NumCPUs = 2
-					configSpec.MemoryMB = 1024
+		Context("Powering On VM", func() {
+			BeforeEach(func() {
+				configSpec.NumCPUs = 2
+				configSpec.MemoryMB = 1024
+			})
+
+			It("Resizes", func() {
+				newCS := configSpec
+				newCS.NumCPUs = 42
+				newCS.MemoryMB = 8192
+				newVMClass := createVMClass(newCS)
+				vm.Spec.ClassName = newVMClass.Name
+
+				vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
+				vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+				Expect(err).ToNot(HaveOccurred())
+
+				var o mo.VirtualMachine
+				Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
+				Expect(o.Summary.Runtime.PowerState).To(Equal(vimtypes.VirtualMachinePowerStatePoweredOn))
+				Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(newCS.NumCPUs))
+				Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(newCS.MemoryMB))
+				assertExpectedNoReservationFields(o)
+
+				assertExpectedResizedClassFields(vm, newVMClass)
+			})
+
+			Context("With Reservations", func() {
+
+				It("Resizes", func() {
+					newCS := configSpec
+					newCS.NumCPUs = 42
+					newCS.MemoryMB = 8192
+					newVMClass := createVMClass(newCS)
+					vm.Spec.ClassName = newVMClass.Name
+
+					resources := newVMClass.Spec.Resources
+					resources.Limits = vmopv1.VirtualMachineClassResourceSpec{
+						CPU: resourceRange(resource.MustParse("2")), Memory: resourceRange(resource.MustParse("8192Mi")),
+					}
+					resources.Requests = vmopv1.VirtualMachineClassResourceSpec{
+						CPU: resourceRange(resource.MustParse("1")), Memory: resourceRange(resource.MustParse("4096Mi")),
+					}
+					updateVMClassResources(newVMClass, resources)
+
+					vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
+					vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+					Expect(err).ToNot(HaveOccurred())
+
+					var o mo.VirtualMachine
+					Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
+					Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(newCS.NumCPUs))
+					Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(newCS.MemoryMB))
+					assertExpectedReservationFields(o, 1*vcsimCPUFreq, 2*vcsimCPUFreq, 4096, 8192)
+
+					assertExpectedResizedClassFields(vm, newVMClass)
+				})
+			})
+
+			Context("Brownfield VM", func() {
+
+				It("Does not resize when LRA annotation is not present", func() {
+					newCS := configSpec
+					newCS.NumCPUs = 42
+					newCS.MemoryMB = 8192
+					updateVMClass(vmClass, newCS)
+
+					// Remove annotation so the VM appears to be from before this feature.
+					Expect(vm.Annotations).To(HaveKey(vmopv1util.LastResizedAnnotationKey))
+					delete(vm.Annotations, vmopv1util.LastResizedAnnotationKey)
+
+					vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
+					vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+					Expect(err).ToNot(HaveOccurred())
+
+					var o mo.VirtualMachine
+					Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
+					Expect(o.Summary.Runtime.PowerState).To(Equal(vimtypes.VirtualMachinePowerStatePoweredOn))
+					Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(configSpec.NumCPUs))
+					Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(configSpec.MemoryMB))
+					assertExpectedNoReservationFields(o)
+
+					assertExpectedBrownfieldNoResizedClassFields(vm, vmClass)
 				})
 
 				It("Resizes", func() {
@@ -325,6 +424,10 @@ func vmResizeTests() {
 					newCS.MemoryMB = 8192
 					newVMClass := createVMClass(newCS)
 					vm.Spec.ClassName = newVMClass.Name
+
+					// Simulate what the VM mutation webhook would do by setting the LRA to the prior class name.
+					Expect(vm.Annotations).To(HaveKey(vmopv1util.LastResizedAnnotationKey))
+					Expect(vmopv1util.SetLastResizedAnnotationClassName(vm, vmClass.Name)).To(Succeed())
 
 					vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
 					vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
@@ -340,237 +443,56 @@ func vmResizeTests() {
 					assertExpectedResizedClassFields(vm, newVMClass)
 				})
 
-				Context("With Reservations", func() {
-
-					It("Resizes", func() {
-						newCS := configSpec
-						newCS.NumCPUs = 42
-						newCS.MemoryMB = 8192
-						newVMClass := createVMClass(newCS)
-						vm.Spec.ClassName = newVMClass.Name
-
-						polices := vmopv1.VirtualMachineClassPolicies{
-							Resources: vmopv1.VirtualMachineClassResources{
-								Limits: vmopv1.VirtualMachineResourceSpec{
-									Cpu:    resource.MustParse("2"),
-									Memory: resource.MustParse("8192Mi"),
-								},
-								Requests: vmopv1.VirtualMachineResourceSpec{
-									Cpu:    resource.MustParse("1"),
-									Memory: resource.MustParse("4096Mi"),
-								},
-							},
-						}
-						updateVMClassPolicies(newVMClass, polices)
-
-						vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
-						vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
-						Expect(err).ToNot(HaveOccurred())
-
-						var o mo.VirtualMachine
-						Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
-						Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(newCS.NumCPUs))
-						Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(newCS.MemoryMB))
-						assertExpectedReservationFields(o, 1*vcsimCPUFreq, 2*vcsimCPUFreq, 4096, 8192)
-
-						assertExpectedResizedClassFields(vm, newVMClass)
-					})
-				})
-
-				Context("Brownfield VM", func() {
-
-					It("Does not resize when LRA annotation is not present", func() {
-						newCS := configSpec
-						newCS.NumCPUs = 42
-						newCS.MemoryMB = 8192
-						updateVMClass(vmClass, newCS)
-
-						// Remove annotation so the VM appears to be from before this feature.
-						Expect(vm.Annotations).To(HaveKey(vmopv1util.LastResizedAnnotationKey))
-						delete(vm.Annotations, vmopv1util.LastResizedAnnotationKey)
-
-						vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
-						vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
-						Expect(err).ToNot(HaveOccurred())
-
-						var o mo.VirtualMachine
-						Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
-						Expect(o.Summary.Runtime.PowerState).To(Equal(vimtypes.VirtualMachinePowerStatePoweredOn))
-						Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(configSpec.NumCPUs))
-						Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(configSpec.MemoryMB))
-						assertExpectedNoReservationFields(o)
-
-						assertExpectedBrownfieldNoResizedClassFields(vm, vmClass)
-					})
-
-					It("Resizes", func() {
-						newCS := configSpec
-						newCS.NumCPUs = 42
-						newCS.MemoryMB = 8192
-						newVMClass := createVMClass(newCS)
-						vm.Spec.ClassName = newVMClass.Name
-
-						// Simulate what the VM mutation webhook would do by setting the LRA to the prior class name.
-						Expect(vm.Annotations).To(HaveKey(vmopv1util.LastResizedAnnotationKey))
-						Expect(vmopv1util.SetLastResizedAnnotationClassName(vm, vmClass.Name)).To(Succeed())
-
-						vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
-						vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
-						Expect(err).ToNot(HaveOccurred())
-
-						var o mo.VirtualMachine
-						Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
-						Expect(o.Summary.Runtime.PowerState).To(Equal(vimtypes.VirtualMachinePowerStatePoweredOn))
-						Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(newCS.NumCPUs))
-						Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(newCS.MemoryMB))
-						assertExpectedNoReservationFields(o)
-
-						assertExpectedResizedClassFields(vm, newVMClass)
-					})
-
-					It("Resizes VM that was classless", func() {
-						newCS := configSpec
-						newCS.NumCPUs = 42
-						newCS.MemoryMB = 8192
-						newVMClass := createVMClass(newCS)
-						vm.Spec.ClassName = newVMClass.Name
-
-						// Simulate what the VM mutation webhook would do by setting the LRA to an empty class name.
-						delete(vm.Annotations, vmopv1util.LastResizedAnnotationKey)
-						Expect(vmopv1util.SetLastResizedAnnotationClassName(vm, "")).To(Succeed())
-						Expect(vm.Annotations).To(HaveKey(vmopv1util.LastResizedAnnotationKey))
-
-						vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
-						vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
-						Expect(err).ToNot(HaveOccurred())
-
-						var o mo.VirtualMachine
-						Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
-						Expect(o.Summary.Runtime.PowerState).To(Equal(vimtypes.VirtualMachinePowerStatePoweredOn))
-						Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(newCS.NumCPUs))
-						Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(newCS.MemoryMB))
-						assertExpectedNoReservationFields(o)
-
-						assertExpectedResizedClassFields(vm, newVMClass)
-					})
-				})
-
-				Context("Without Same Class Resize Annotation", func() {
-
-					It("Does not resize", func() {
-						newCS := configSpec
-						newCS.NumCPUs = 42
-						newCS.MemoryMB = 8192
-						updateVMClass(vmClass, newCS)
-
-						vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
-						vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
-						Expect(err).ToNot(HaveOccurred())
-
-						var o mo.VirtualMachine
-						Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
-						Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(configSpec.NumCPUs))
-						Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(configSpec.MemoryMB))
-						assertExpectedNoReservationFields(o)
-
-						assertExpectedResizedClassFields(vm, vmClass, false)
-					})
-				})
-
-				Context("With Same Class Resize Annotation", func() {
-
-					It("Resizes", func() {
-						newCS := configSpec
-						newCS.NumCPUs = 42
-						newCS.MemoryMB = 8192
-						updateVMClass(vmClass, newCS)
-
-						vm.Annotations[vmopv1.VirtualMachineSameVMClassResizeAnnotation] = ""
-						vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
-						vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
-						Expect(err).ToNot(HaveOccurred())
-
-						var o mo.VirtualMachine
-						Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
-						Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(newCS.NumCPUs))
-						Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(newCS.MemoryMB))
-						assertExpectedNoReservationFields(o)
-
-						assertExpectedResizedClassFields(vm, vmClass)
-					})
-				})
-			})
-
-			Context("Powered On VM", func() {
-
-				It("Resize Pending", func() {
-					vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
-					Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
-					Expect(vm.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOn))
-
+				It("Resizes VM that was classless", func() {
 					newCS := configSpec
 					newCS.NumCPUs = 42
 					newCS.MemoryMB = 8192
 					newVMClass := createVMClass(newCS)
 					vm.Spec.ClassName = newVMClass.Name
 
+					// Simulate what the VM mutation webhook would do by setting the LRA to an empty class name.
+					delete(vm.Annotations, vmopv1util.LastResizedAnnotationKey)
+					Expect(vmopv1util.SetLastResizedAnnotationClassName(vm, "")).To(Succeed())
+					Expect(vm.Annotations).To(HaveKey(vmopv1util.LastResizedAnnotationKey))
+
+					vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
 					vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
 					Expect(err).ToNot(HaveOccurred())
 
-					By("Does not resize", func() {
-						var o mo.VirtualMachine
-						Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
-						Expect(o.Summary.Runtime.PowerState).To(Equal(vimtypes.VirtualMachinePowerStatePoweredOn))
-						Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(configSpec.NumCPUs))
-						Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(configSpec.MemoryMB))
-						assertExpectedNoReservationFields(o)
-					})
+					var o mo.VirtualMachine
+					Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
+					Expect(o.Summary.Runtime.PowerState).To(Equal(vimtypes.VirtualMachinePowerStatePoweredOn))
+					Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(newCS.NumCPUs))
+					Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(newCS.MemoryMB))
+					assertExpectedNoReservationFields(o)
 
-					assertExpectedResizedClassFields(vm, vmClass, false)
-
-					c := conditions.Get(vm, vmopv1.VirtualMachineClassConfigurationSynced)
-					Expect(c).ToNot(BeNil())
-					Expect(c.Status).To(Equal(metav1.ConditionFalse))
-					Expect(c.Reason).To(Equal("ClassNameChanged"))
+					assertExpectedResizedClassFields(vm, newVMClass)
 				})
+			})
 
-				It("Has Same Class Resize Annotation", func() {
-					vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
-					Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
-					Expect(vm.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOn))
+			Context("Without Same Class Resize Annotation", func() {
 
+				It("Does not resize", func() {
 					newCS := configSpec
 					newCS.NumCPUs = 42
 					newCS.MemoryMB = 8192
 					updateVMClass(vmClass, newCS)
 
-					vm.Annotations[vmopv1.VirtualMachineSameVMClassResizeAnnotation] = ""
+					vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
 					vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
 					Expect(err).ToNot(HaveOccurred())
 
-					By("Does not resize", func() {
-						var o mo.VirtualMachine
-						Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
-						Expect(o.Summary.Runtime.PowerState).To(Equal(vimtypes.VirtualMachinePowerStatePoweredOn))
-						Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(configSpec.NumCPUs))
-						Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(configSpec.MemoryMB))
-						assertExpectedNoReservationFields(o)
-					})
+					var o mo.VirtualMachine
+					Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
+					Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(configSpec.NumCPUs))
+					Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(configSpec.MemoryMB))
+					assertExpectedNoReservationFields(o)
 
 					assertExpectedResizedClassFields(vm, vmClass, false)
-
-					c := conditions.Get(vm, vmopv1.VirtualMachineClassConfigurationSynced)
-					Expect(c).ToNot(BeNil())
-					Expect(c.Status).To(Equal(metav1.ConditionFalse))
-					Expect(c.Reason).To(Equal("ClassUpdated"))
 				})
 			})
 
-			Context("Same Class Resize Annotation", func() {
-				BeforeEach(func() {
-					configSpec.NumCPUs = 2
-					configSpec.MemoryMB = 1024
-				})
+			Context("With Same Class Resize Annotation", func() {
 
 				It("Resizes", func() {
 					newCS := configSpec
@@ -578,105 +500,194 @@ func vmResizeTests() {
 					newCS.MemoryMB = 8192
 					updateVMClass(vmClass, newCS)
 
-					By("Does not resize without annotation", func() {
-						vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
-						Expect(err).ToNot(HaveOccurred())
-
-						var o mo.VirtualMachine
-						Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
-						Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(configSpec.NumCPUs))
-						Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(configSpec.MemoryMB))
-						assertExpectedNoReservationFields(o)
-					})
-
 					vm.Annotations[vmopv1.VirtualMachineSameVMClassResizeAnnotation] = ""
-					vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
-					Expect(err).ToNot(HaveOccurred())
-
-					var o mo.VirtualMachine
-					Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
-					Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(newCS.NumCPUs))
-					Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(newCS.MemoryMB))
-					assertExpectedNoReservationFields(o)
-
-					assertExpectedResizedClassFields(vm, vmClass)
-				})
-
-				It("Resizes brownfield VM", func() {
-					newCS := configSpec
-					newCS.NumCPUs = 42
-					newCS.MemoryMB = 8192
-					updateVMClass(vmClass, newCS)
-
-					// Remove annotation so the VM appears to be from before this feature.
-					Expect(vm.Annotations).To(HaveKey(vmopv1util.LastResizedAnnotationKey))
-					delete(vm.Annotations, vmopv1util.LastResizedAnnotationKey)
-
-					By("Does not resize without same class annotation", func() {
-						vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
-						Expect(err).ToNot(HaveOccurred())
-
-						var o mo.VirtualMachine
-						Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
-						Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(configSpec.NumCPUs))
-						Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(configSpec.MemoryMB))
-						assertExpectedNoReservationFields(o)
-
-						Expect(vm.Annotations).ToNot(HaveKey(vmopv1util.LastResizedAnnotationKey))
-						Expect(conditions.IsTrue(vm, vmopv1.VirtualMachineClassConfigurationSynced)).To(BeTrue())
-					})
-
-					vm.Annotations[vmopv1.VirtualMachineSameVMClassResizeAnnotation] = ""
-					vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
-					Expect(err).ToNot(HaveOccurred())
-
-					var o mo.VirtualMachine
-					Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
-					Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(newCS.NumCPUs))
-					Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(newCS.MemoryMB))
-					assertExpectedNoReservationFields(o)
-
-					assertExpectedResizedClassFields(vm, vmClass)
-				})
-
-				It("Powered On brownfield VM", func() {
 					vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
-					Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
-					Expect(vm.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOn))
-
-					// Remove annotation so the VM appears to be from before this feature.
-					Expect(vm.Annotations).To(HaveKey(vmopv1util.LastResizedAnnotationKey))
-					delete(vm.Annotations, vmopv1util.LastResizedAnnotationKey)
-
-					newCS := configSpec
-					newCS.NumCPUs = 42
-					newCS.MemoryMB = 8192
-					updateVMClass(vmClass, newCS)
-
-					vm.Annotations[vmopv1.VirtualMachineSameVMClassResizeAnnotation] = ""
 					vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
 					Expect(err).ToNot(HaveOccurred())
 
-					By("Does not resize powered on VM", func() {
-						var o mo.VirtualMachine
-						Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
-						Expect(o.Summary.Runtime.PowerState).To(Equal(vimtypes.VirtualMachinePowerStatePoweredOn))
-						Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(configSpec.NumCPUs))
-						Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(configSpec.MemoryMB))
-						assertExpectedNoReservationFields(o)
-					})
+					var o mo.VirtualMachine
+					Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
+					Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(newCS.NumCPUs))
+					Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(newCS.MemoryMB))
+					assertExpectedNoReservationFields(o)
 
-					c := conditions.Get(vm, vmopv1.VirtualMachineClassConfigurationSynced)
-					Expect(c).ToNot(BeNil())
-					Expect(c.Status).To(Equal(metav1.ConditionFalse))
-					Expect(c.Reason).To(Equal("SameClassResize"))
+					assertExpectedResizedClassFields(vm, vmClass)
 				})
 			})
-		},
+		})
 
-		Entry("Full", true),
-		Entry("CPU & Memory", false),
-	)
+		Context("Powered On VM", func() {
+
+			It("Resize Pending", func() {
+				vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
+				Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+				Expect(vm.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOn))
+
+				newCS := configSpec
+				newCS.NumCPUs = 42
+				newCS.MemoryMB = 8192
+				newVMClass := createVMClass(newCS)
+				vm.Spec.ClassName = newVMClass.Name
+
+				vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+				Expect(err).ToNot(HaveOccurred())
+
+				By("Does not resize", func() {
+					var o mo.VirtualMachine
+					Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
+					Expect(o.Summary.Runtime.PowerState).To(Equal(vimtypes.VirtualMachinePowerStatePoweredOn))
+					Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(configSpec.NumCPUs))
+					Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(configSpec.MemoryMB))
+					assertExpectedNoReservationFields(o)
+				})
+
+				assertExpectedResizedClassFields(vm, vmClass, false)
+
+				c := conditions.Get(vm, vmopv1.VirtualMachineClassConfigurationSynced)
+				Expect(c).ToNot(BeNil())
+				Expect(c.Status).To(Equal(metav1.ConditionFalse))
+				Expect(c.Reason).To(Equal("ClassNameChanged"))
+			})
+
+			It("Has Same Class Resize Annotation", func() {
+				vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
+				Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+				Expect(vm.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOn))
+
+				newCS := configSpec
+				newCS.NumCPUs = 42
+				newCS.MemoryMB = 8192
+				updateVMClass(vmClass, newCS)
+
+				vm.Annotations[vmopv1.VirtualMachineSameVMClassResizeAnnotation] = ""
+				vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+				Expect(err).ToNot(HaveOccurred())
+
+				By("Does not resize", func() {
+					var o mo.VirtualMachine
+					Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
+					Expect(o.Summary.Runtime.PowerState).To(Equal(vimtypes.VirtualMachinePowerStatePoweredOn))
+					Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(configSpec.NumCPUs))
+					Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(configSpec.MemoryMB))
+					assertExpectedNoReservationFields(o)
+				})
+
+				assertExpectedResizedClassFields(vm, vmClass, false)
+
+				c := conditions.Get(vm, vmopv1.VirtualMachineClassConfigurationSynced)
+				Expect(c).ToNot(BeNil())
+				Expect(c.Status).To(Equal(metav1.ConditionFalse))
+				Expect(c.Reason).To(Equal("ClassUpdated"))
+			})
+		})
+
+		Context("Same Class Resize Annotation", func() {
+			BeforeEach(func() {
+				configSpec.NumCPUs = 2
+				configSpec.MemoryMB = 1024
+			})
+
+			It("Resizes", func() {
+				newCS := configSpec
+				newCS.NumCPUs = 42
+				newCS.MemoryMB = 8192
+				updateVMClass(vmClass, newCS)
+
+				By("Does not resize without annotation", func() {
+					vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+					Expect(err).ToNot(HaveOccurred())
+
+					var o mo.VirtualMachine
+					Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
+					Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(configSpec.NumCPUs))
+					Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(configSpec.MemoryMB))
+					assertExpectedNoReservationFields(o)
+				})
+
+				vm.Annotations[vmopv1.VirtualMachineSameVMClassResizeAnnotation] = ""
+				vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+				Expect(err).ToNot(HaveOccurred())
+
+				var o mo.VirtualMachine
+				Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
+				Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(newCS.NumCPUs))
+				Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(newCS.MemoryMB))
+				assertExpectedNoReservationFields(o)
+
+				assertExpectedResizedClassFields(vm, vmClass)
+			})
+
+			It("Resizes brownfield VM", func() {
+				newCS := configSpec
+				newCS.NumCPUs = 42
+				newCS.MemoryMB = 8192
+				updateVMClass(vmClass, newCS)
+
+				// Remove annotation so the VM appears to be from before this feature.
+				Expect(vm.Annotations).To(HaveKey(vmopv1util.LastResizedAnnotationKey))
+				delete(vm.Annotations, vmopv1util.LastResizedAnnotationKey)
+
+				By("Does not resize without same class annotation", func() {
+					vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+					Expect(err).ToNot(HaveOccurred())
+
+					var o mo.VirtualMachine
+					Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
+					Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(configSpec.NumCPUs))
+					Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(configSpec.MemoryMB))
+					assertExpectedNoReservationFields(o)
+
+					Expect(vm.Annotations).ToNot(HaveKey(vmopv1util.LastResizedAnnotationKey))
+					Expect(conditions.IsTrue(vm, vmopv1.VirtualMachineClassConfigurationSynced)).To(BeTrue())
+				})
+
+				vm.Annotations[vmopv1.VirtualMachineSameVMClassResizeAnnotation] = ""
+				vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+				Expect(err).ToNot(HaveOccurred())
+
+				var o mo.VirtualMachine
+				Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
+				Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(newCS.NumCPUs))
+				Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(newCS.MemoryMB))
+				assertExpectedNoReservationFields(o)
+
+				assertExpectedResizedClassFields(vm, vmClass)
+			})
+
+			It("Powered On brownfield VM", func() {
+				vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
+				Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+				Expect(vm.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOn))
+
+				// Remove annotation so the VM appears to be from before this feature.
+				Expect(vm.Annotations).To(HaveKey(vmopv1util.LastResizedAnnotationKey))
+				delete(vm.Annotations, vmopv1util.LastResizedAnnotationKey)
+
+				newCS := configSpec
+				newCS.NumCPUs = 42
+				newCS.MemoryMB = 8192
+				updateVMClass(vmClass, newCS)
+
+				vm.Annotations[vmopv1.VirtualMachineSameVMClassResizeAnnotation] = ""
+				vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+				Expect(err).ToNot(HaveOccurred())
+
+				By("Does not resize powered on VM", func() {
+					var o mo.VirtualMachine
+					Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
+					Expect(o.Summary.Runtime.PowerState).To(Equal(vimtypes.VirtualMachinePowerStatePoweredOn))
+					Expect(o.Config.Hardware.NumCPU).To(BeEquivalentTo(configSpec.NumCPUs))
+					Expect(o.Config.Hardware.MemoryMB).To(BeEquivalentTo(configSpec.MemoryMB))
+					assertExpectedNoReservationFields(o)
+				})
+
+				c := conditions.Get(vm, vmopv1.VirtualMachineClassConfigurationSynced)
+				Expect(c).ToNot(BeNil())
+				Expect(c.Status).To(Equal(metav1.ConditionFalse))
+				Expect(c.Reason).To(Equal("SameClassResize"))
+			})
+		})
+	})
 
 	Context("Overrides", func() {
 
@@ -687,7 +698,7 @@ func vmResizeTests() {
 		)
 
 		BeforeEach(func() {
-			testConfig.WithVMResize = true
+			testConfig.WithVMResizeCPUMemory = true
 
 			vm = builder.DummyBasicVirtualMachine("test-vm", "")
 

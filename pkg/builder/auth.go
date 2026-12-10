@@ -32,10 +32,10 @@ const (
 	// RequestClientCertificateContextKey is the key used to store and extract
 	// client cert data from http requests.
 	RequestClientCertificateContextKey contextKey = iota
-
-	// The apiserver client CN.
-	apiserverCN = "apiserver-webhook-client"
 )
+
+// The apiserver client CN.
+const apiserverCN = "apiserver-webhook-client"
 
 var caCertPool atomic.Pointer[x509.CertPool]
 
@@ -131,7 +131,10 @@ func InPrivilegedUsersList(
 			// Neither the authenticating user nor the current privileged user
 			// is a service account, so compare the user names directly.
 			//
-			if userInfo.Username == privUser {
+			// This is an SSO username. VC already normalizes these to
+			// lower-case before they reach Supervisor, but compare
+			// case-insensitively as a defensive measure.
+			if strings.EqualFold(userInfo.Username, privUser) {
 				return true
 			}
 

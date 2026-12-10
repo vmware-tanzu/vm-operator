@@ -3,8 +3,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package nil provides a utility function for determining if a value is nil.
-//
-//nolint:predeclared
 package nil
 
 import (
@@ -18,13 +16,15 @@ func IsNil(arg any) bool {
 		return true
 	}
 	switch v.Kind() {
-	case reflect.Ptr,
+	case reflect.Pointer,
 		reflect.Interface,
 		reflect.Slice,
 		reflect.Map,
 		reflect.Chan,
 		reflect.Func:
 		return v.IsNil()
+	default:
+		// Other kinds cannot be nil.
 	}
 	return false
 }

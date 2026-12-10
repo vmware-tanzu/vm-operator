@@ -6,8 +6,10 @@ package validation
 
 import (
 	"fmt"
+	"math"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
@@ -17,8 +19,20 @@ import (
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 )
 
-// validateComputeConfig validates spec.resources, spec.cpuAdvanced, and
-// spec.memoryAdvanced. Called from both ValidateCreate and ValidateUpdate.
+// unlimitedSentinel is the -1 quantity used as the "unlimited" sentinel for
+// limits.cpu and limits.memory.
+var unlimitedSentinel = resource.MustParse("-1")
+
+// isUnlimitedSentinel reports whether q is exactly the -1 unlimited sentinel.
+// Quantity.Value() rounds fractional values away from zero, so a value like
+// "-500m" (-0.5) would incorrectly round to -1 and be treated as unlimited;
+// Cmp compares the exact value and avoids that.
+func isUnlimitedSentinel(q *resource.Quantity) bool {
+	return q.Cmp(unlimitedSentinel) == 0
+}
+
+// validateComputeConfig validates spec.cpu, spec.memory, spec.resources,
+// spec.cpuAdvanced, and spec.memoryAdvanced. Called from both ValidateCreate and ValidateUpdate.
 func (v validator) validateComputeConfig(
 	ctx *pkgctx.WebhookRequestContext,
 	vm *vmopv1.VirtualMachine) field.ErrorList {
@@ -26,8 +40,16 @@ func (v validator) validateComputeConfig(
 	var allErrs field.ErrorList
 	specPath := field.NewPath("spec")
 
-	if !pkgcfg.FromContext(ctx).Features.TelcoVMServiceAPI {
-		notEnabled := fmt.Sprintf(featureNotEnabled, "VM Compute Config (via TelcoVMServiceAPI)")
+	if !pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
+		notEnabled := fmt.Sprintf(featureNotEnabled, "VM Compute Config (via VMServiceClasslessVM)")
+		if vm.Spec.CPU != nil {
+			allErrs = append(allErrs, field.Forbidden(
+				specPath.Child("cpu"), notEnabled))
+		}
+		if vm.Spec.Memory != nil {
+			allErrs = append(allErrs, field.Forbidden(
+				specPath.Child("memory"), notEnabled))
+		}
 		if vm.Spec.Resources != nil {
 			allErrs = append(allErrs, field.Forbidden(
 				specPath.Child("resources"), notEnabled))
@@ -43,6 +65,7 @@ func (v validator) validateComputeConfig(
 		return allErrs
 	}
 
+	allErrs = append(allErrs, validateComputeSize(specPath, vm)...)
 	allErrs = append(allErrs, validateComputeResourceFields(specPath, vm)...)
 	allErrs = append(allErrs, validateComputeLatencySensitivity(specPath, vm)...)
 	allErrs = append(allErrs, validateComputeReservationLockedToMax(specPath, vm)...)
@@ -52,8 +75,8 @@ func (v validator) validateComputeConfig(
 	return allErrs
 }
 
-// validateComputeConfigBackfilledFieldsNotChanged checks that spec.resources,
-// spec.cpuAdvanced, and spec.memoryAdvanced are unchanged during the schema
+// validateComputeConfigBackfilledFieldsNotChanged checks that spec.cpu,
+// spec.memory, spec.resources, spec.cpuAdvanced, and spec.memoryAdvanced are unchanged during the schema
 // upgrade window.
 //
 // Returns one field.Forbidden error per changed top-level field.
@@ -63,6 +86,14 @@ func validateComputeConfigBackfilledFieldsNotChanged(
 
 	var allErrs field.ErrorList
 
+	if !apiequality.Semantic.DeepEqual(vm.Spec.CPU, oldVM.Spec.CPU) {
+		allErrs = append(allErrs, field.Forbidden(
+			specPath.Child("cpu"), notUpgraded))
+	}
+	if !apiequality.Semantic.DeepEqual(vm.Spec.Memory, oldVM.Spec.Memory) {
+		allErrs = append(allErrs, field.Forbidden(
+			specPath.Child("memory"), notUpgraded))
+	}
 	if !apiequality.Semantic.DeepEqual(vm.Spec.Resources, oldVM.Spec.Resources) {
 		allErrs = append(allErrs, field.Forbidden(
 			specPath.Child("resources"), notUpgraded))
@@ -80,81 +111,129 @@ func validateComputeConfigBackfilledFieldsNotChanged(
 }
 
 // validateComputeResourceFields validates the spec.resources sub-fields:
-// zero checks on size/limits, and ordering constraints between
-// requests/size/limits.
+// zero/negative checks on requests/limits, and ordering constraints between
+// requests, spec.memory, and limits.
 func validateComputeResourceFields(specPath *field.Path, vm *vmopv1.VirtualMachine) field.ErrorList {
 	resources := vm.Spec.Resources
 	if resources == nil {
 		return nil
 	}
 
+	resPath := specPath.Child("resources")
+
+	var allErrs field.ErrorList
+	allErrs = append(allErrs, validateComputeLimits(resPath.Child("limits"), resources.Limits)...)
+	allErrs = append(allErrs, validateComputeRequests(resPath.Child("requests"), resources.Requests)...)
+	allErrs = append(allErrs, validateComputeRequestBounds(specPath, vm)...)
+
+	return allErrs
+}
+
+// validateComputeSize checks that spec.cpu and spec.memory are greater than 0
+// when set, and that spec.cpu does not exceed the int32 range that
+// OverwriteSpecComputeConfig converts it into for ConfigSpec.NumCPUs.
+func validateComputeSize(specPath *field.Path, vm *vmopv1.VirtualMachine) field.ErrorList {
+	var allErrs field.ErrorList
+	if cpu := vm.Spec.CPU; cpu != nil {
+		switch {
+		case cpu.IsZero() || cpu.Value() < 0:
+			allErrs = append(allErrs, field.Invalid(
+				specPath.Child("cpu"), cpu.String(),
+				"must be greater than 0 when set"))
+		case cpu.Value() > math.MaxInt32:
+			allErrs = append(allErrs, field.Invalid(
+				specPath.Child("cpu"), cpu.String(),
+				fmt.Sprintf("must not exceed %d", math.MaxInt32)))
+		case cpu.Cmp(*resource.NewQuantity(cpu.Value(), resource.DecimalSI)) != 0:
+			allErrs = append(allErrs, field.Invalid(
+				specPath.Child("cpu"), cpu.String(),
+				"must be a whole number of vCPUs"))
+		}
+	}
+	if mem := vm.Spec.Memory; mem != nil && (mem.IsZero() || mem.Value() < 0) {
+		allErrs = append(allErrs, field.Invalid(
+			specPath.Child("memory"), mem.String(),
+			"must be greater than 0 when set"))
+	}
+	return allErrs
+}
+
+// validateComputeLimits checks that limits.{cpu,memory} are greater than 0 or
+// the -1 unlimited sentinel when set (nil also means unlimited).
+func validateComputeLimits(limPath *field.Path, lim *vmopv1.VirtualMachineResourceQuantity) field.ErrorList {
+	if lim == nil {
+		return nil
+	}
+
+	var allErrs field.ErrorList
+	if lim.CPU != nil && !isUnlimitedSentinel(lim.CPU) && lim.CPU.Value() <= 0 {
+		allErrs = append(allErrs, field.Invalid(
+			limPath.Child("cpu"), lim.CPU.String(),
+			"must be greater than 0 or -1 (unlimited) when set (nil = unlimited)"))
+	}
+	if lim.Memory != nil && !isUnlimitedSentinel(lim.Memory) && lim.Memory.Value() <= 0 {
+		allErrs = append(allErrs, field.Invalid(
+			limPath.Child("memory"), lim.Memory.String(),
+			"must be greater than 0 or -1 (unlimited) when set (nil = unlimited)"))
+	}
+	return allErrs
+}
+
+// validateComputeRequests checks that requests.{cpu,memory} are not negative
+// when set (0 is a valid explicit reservation, unlike size).
+func validateComputeRequests(reqPath *field.Path, req *vmopv1.VirtualMachineResourceQuantity) field.ErrorList {
+	if req == nil {
+		return nil
+	}
+
+	var allErrs field.ErrorList
+	if req.CPU != nil && req.CPU.Value() < 0 {
+		allErrs = append(allErrs, field.Invalid(
+			reqPath.Child("cpu"), req.CPU.String(),
+			"must not be negative when set"))
+	}
+	if req.Memory != nil && req.Memory.Value() < 0 {
+		allErrs = append(allErrs, field.Invalid(
+			reqPath.Child("memory"), req.Memory.String(),
+			"must not be negative when set"))
+	}
+	return allErrs
+}
+
+// validateComputeRequestBounds checks requests.cpu <= limits.cpu,
+// requests.memory <= spec.memory, and requests.memory <= limits.memory.
+// A limits comparison is skipped when the limit is the -1 unlimited sentinel.
+func validateComputeRequestBounds(specPath *field.Path, vm *vmopv1.VirtualMachine) field.ErrorList {
 	var (
-		allErrs  field.ErrorList
-		resPath  = specPath.Child("resources")
-		sizePath = resPath.Child("size")
-		reqPath  = resPath.Child("requests")
-		limPath  = resPath.Child("limits")
-		size     = resources.Size
-		req      = resources.Requests
-		lim      = resources.Limits
+		allErrs field.ErrorList
+		reqPath = specPath.Child("resources", "requests")
+		mem     = vm.Spec.Memory
+		req     = vm.Spec.Resources.Requests
+		lim     = vm.Spec.Resources.Limits
 	)
 
-	// size.{cpu,memory} > 0 when set
-	if size != nil {
-		if size.CPU != nil && size.CPU.IsZero() {
-			allErrs = append(allErrs, field.Invalid(
-				sizePath.Child("cpu"), size.CPU.String(),
-				"must be greater than 0 when set"))
-		}
-		if size.Memory != nil && size.Memory.IsZero() {
-			allErrs = append(allErrs, field.Invalid(
-				sizePath.Child("memory"), size.Memory.String(),
-				"must be greater than 0 when set"))
-		}
-	}
-
-	// limits.{cpu,memory} > 0 when set (nil = unlimited)
-	if lim != nil {
-		if lim.CPU != nil && lim.CPU.IsZero() {
-			allErrs = append(allErrs, field.Invalid(
-				limPath.Child("cpu"), lim.CPU.String(),
-				"must be greater than 0 when set (nil = unlimited)"))
-		}
-		if lim.Memory != nil && lim.Memory.IsZero() {
-			allErrs = append(allErrs, field.Invalid(
-				limPath.Child("memory"), lim.Memory.String(),
-				"must be greater than 0 when set (nil = unlimited)"))
-		}
-	}
-
-	// requests.cpu ≤ limits.cpu
 	if req != nil && lim != nil &&
-		req.CPU != nil && lim.CPU != nil {
-		if req.CPU.Cmp(*lim.CPU) > 0 {
-			allErrs = append(allErrs, field.Invalid(
-				reqPath.Child("cpu"), req.CPU.String(),
-				"must be less than or equal to limits.cpu"))
-		}
+		req.CPU != nil && lim.CPU != nil && !isUnlimitedSentinel(lim.CPU) &&
+		req.CPU.Cmp(*lim.CPU) > 0 {
+		allErrs = append(allErrs, field.Invalid(
+			reqPath.Child("cpu"), req.CPU.String(),
+			"must be less than or equal to limits.cpu"))
 	}
 
-	// requests.memory ≤ size.memory
-	if req != nil && size != nil &&
-		req.Memory != nil && size.Memory != nil {
-		if req.Memory.Cmp(*size.Memory) > 0 {
-			allErrs = append(allErrs, field.Invalid(
-				reqPath.Child("memory"), req.Memory.String(),
-				"must be less than or equal to size.memory"))
-		}
+	if req != nil && mem != nil &&
+		req.Memory != nil &&
+		req.Memory.Cmp(*mem) > 0 {
+		allErrs = append(allErrs, field.Invalid(
+			reqPath.Child("memory"), req.Memory.String(),
+			"must be less than or equal to spec.memory"))
 	}
 
-	// requests.memory ≤ limits.memory
 	if req != nil && lim != nil &&
-		req.Memory != nil && lim.Memory != nil {
-		if req.Memory.Cmp(*lim.Memory) > 0 {
-			allErrs = append(allErrs, field.Invalid(
-				reqPath.Child("memory"), req.Memory.String(),
-				"must be less than or equal to limits.memory"))
-		}
+		req.Memory != nil && lim.Memory != nil && !isUnlimitedSentinel(lim.Memory) &&
+		req.Memory.Cmp(*lim.Memory) > 0 {
+		allErrs = append(allErrs, field.Invalid(
+			reqPath.Child("memory"), req.Memory.String(),
+			"must be less than or equal to limits.memory"))
 	}
 
 	return allErrs
@@ -164,12 +243,13 @@ func validateComputeResourceFields(specPath *field.Path, vm *vmopv1.VirtualMachi
 // when latencySensitivity is High or HighWithHyperthreading.
 //
 // Memory reservation invariant is satisfied when either:
-//   - requests.memory != nil AND size.memory != nil AND requests.memory == size.memory
+//   - requests.memory != nil AND spec.memory != nil AND requests.memory == spec.memory
 //   - OR memoryAdvanced.reservationLockedToMax == true
 //
-// CPU reservation invariant is satisfied when either:
-//   - cpuAdvanced.reservationLockedToMax == true
-//   - OR requests.cpu is set and > 0
+// CPU reservation invariant is satisfied when requests.cpu is set and > 0.
+// The webhook cannot verify that the value equals 100% of vCPU capacity
+// (which depends on the host CPU speed), so it only checks that a non-zero
+// reservation is explicitly provided.
 //
 // Any other combination (including partial nil) is rejected because the
 // full-reservation invariant cannot be verified with incomplete information.
@@ -194,19 +274,18 @@ func validateComputeLatencySensitivity(specPath *field.Path, vm *vmopv1.VirtualM
 	if !vmopv1util.FullMemReservationSpecMet(vm) {
 		allErrs = append(allErrs, field.Invalid(lsPath, string(ls),
 			"requires full memory reservation: "+
-				"spec.resources.requests.memory must equal spec.resources.size.memory, "+
+				"spec.resources.requests.memory must equal spec.memory, "+
 				"or spec.memoryAdvanced.reservationLockedToMax must be true"))
 	}
 
-	// Full CPU reservation: reservationLockedToMax or requests.cpu > 0.
-	// The webhook cannot verify the exact MHz value equals 100% (that depends
-	// on the host's CPU speed at placement time), so we only check that a
-	// non-zero reservation is present.
-	cpuReservationMet := ptr.Deref(cpuAdv.ReservationLockedToMax) ||
-		(resources != nil &&
-			resources.Requests != nil &&
-			resources.Requests.CPU != nil &&
-			!resources.Requests.CPU.IsZero())
+	// Full CPU reservation: requests.cpu must be explicitly set to > 0.
+	// The webhook cannot verify the exact MHz value equals 100% of vCPU
+	// capacity (which depends on host CPU speed at placement time), so it
+	// only checks that a non-zero reservation is explicitly provided.
+	cpuReservationMet := resources != nil &&
+		resources.Requests != nil &&
+		resources.Requests.CPU != nil &&
+		!resources.Requests.CPU.IsZero()
 	if !cpuReservationMet {
 		allErrs = append(allErrs, field.Invalid(lsPath, string(ls),
 			"High Latency Sensitivity requires you to set 100% CPU reservation for this VM"))
@@ -215,41 +294,46 @@ func validateComputeLatencySensitivity(specPath *field.Path, vm *vmopv1.VirtualM
 	return allErrs
 }
 
-// validateComputeReservationLockedToMax validates mutual exclusion rules:
-//   - cpuAdvanced.reservationLockedToMax=true is mutually exclusive with requests.cpu
-//   - memoryAdvanced.reservationLockedToMax=true is compatible with requests.memory only
-//     when size.memory is also set and requests.memory equals size.memory, because
-//     vSphere locks the reservation to the full size in that mode. When size.memory
-//     is absent the comparison is skipped (no reference value to check against).
+// validateComputeReservationLockedToMax validates mutual exclusion and ordering
+// rules when memoryAdvanced.reservationLockedToMax is true:
+//   - requests.memory must not be set: vSphere locks the reservation to the full
+//     guest size and overrides any explicit value in the first reconcile; in
+//     subsequent reconciles the reservation-only ConfigSpec is validated by
+//     vSphere, causing an InvalidArgument error if the value differs from the
+//     locked size.
+//   - limits.memory, when set, must be >= spec.memory: vSphere requires
+//     Limit >= Reservation, and the lock pins the effective Reservation to
+//     spec.memory.
 func validateComputeReservationLockedToMax(specPath *field.Path, vm *vmopv1.VirtualMachine) field.ErrorList {
 	var (
 		allErrs   field.ErrorList
 		resources = vm.Spec.Resources
-		cpuAdv    = vm.Spec.CPUAdvanced
 		memAdv    = vm.Spec.MemoryAdvanced
 	)
 
-	if cpuAdv != nil && ptr.Deref(cpuAdv.ReservationLockedToMax) {
-		if resources != nil && resources.Requests != nil && resources.Requests.CPU != nil {
-			allErrs = append(allErrs, field.Invalid(
-				specPath.Child("cpuAdvanced").Child("reservationLockedToMax"),
-				true,
-				"mutually exclusive with spec.resources.requests.cpu"))
-		}
+	if memAdv == nil || !ptr.Deref(memAdv.ReservationLockedToMax) {
+		return nil
 	}
 
-	if memAdv != nil && ptr.Deref(memAdv.ReservationLockedToMax) {
-		if resources != nil && resources.Requests != nil && resources.Requests.Memory != nil {
-			// Only validate when size.memory is present; without it there is no
-			// reference value to compare the reservation against.
-			if resources.Size != nil && resources.Size.Memory != nil &&
-				resources.Requests.Memory.Cmp(*resources.Size.Memory) != 0 {
-				allErrs = append(allErrs, field.Invalid(
-					specPath.Child("memoryAdvanced").Child("reservationLockedToMax"),
-					true,
-					"mutually exclusive with spec.resources.requests.memory "+
-						"unless requests.memory equals size.memory"))
-			}
+	if resources != nil && resources.Requests != nil && resources.Requests.Memory != nil {
+		allErrs = append(allErrs, field.Invalid(
+			specPath.Child("resources").Child("requests").Child("memory"),
+			resources.Requests.Memory.String(),
+			"must not be set when spec.memoryAdvanced.reservationLockedToMax is true: "+
+				"vSphere owns the memory reservation when the lock is active"))
+	}
+
+	if resources != nil &&
+		resources.Limits != nil && resources.Limits.Memory != nil &&
+		vm.Spec.Memory != nil &&
+		!isUnlimitedSentinel(resources.Limits.Memory) {
+		if resources.Limits.Memory.Cmp(*vm.Spec.Memory) < 0 {
+			allErrs = append(allErrs, field.Invalid(
+				specPath.Child("resources").Child("limits").Child("memory"),
+				resources.Limits.Memory.String(),
+				"must be greater than or equal to spec.memory when "+
+					"spec.memoryAdvanced.reservationLockedToMax is true: "+
+					"vSphere pins the reservation to spec.memory and requires Limit >= Reservation"))
 		}
 	}
 
@@ -262,7 +346,7 @@ func validateComputeReservationLockedToMax(specPath *field.Path, vm *vmopv1.Virt
 //
 // Full reservation is satisfied when either:
 //   - spec.memoryAdvanced.reservationLockedToMax == true
-//   - spec.resources.requests.memory equals spec.resources.size.memory
+//   - spec.resources.requests.memory equals spec.memory
 func validateUPTv2MemoryReservation(specPath *field.Path, vm *vmopv1.VirtualMachine) field.ErrorList {
 	if vmopv1util.FullMemReservationSpecMet(vm) {
 		return nil
@@ -273,7 +357,7 @@ func validateUPTv2MemoryReservation(specPath *field.Path, vm *vmopv1.VirtualMach
 
 	const msg = "requires full guest memory reservation: " +
 		"set spec.memoryAdvanced.reservationLockedToMax=true, " +
-		"or set spec.resources.requests.memory equal to spec.resources.size.memory"
+		"or set spec.resources.requests.memory equal to spec.memory"
 
 	var allErrs field.ErrorList
 	ifacesPath := specPath.Child("network", "interfaces")
@@ -287,12 +371,12 @@ func validateUPTv2MemoryReservation(specPath *field.Path, vm *vmopv1.VirtualMach
 }
 
 // validateComputeTopology validates spec.cpuAdvanced.topology constraints:
-//   - When vnumaNodeCount is set together with coresPerSocket and size.cpu:
-//     size.cpu must be evenly divisible by vnumaNodeCount; the derived
-//     coresPerNumaNode (size.cpu / vnumaNodeCount) must be a multiple or
+//   - vnumaNodeCount > 0 requires coresPerSocket > 0 (auto/zero coresPerSocket
+//     is not allowed when vnumaNodeCount is explicit).
+//   - When vnumaNodeCount > 0 and coresPerSocket > 0 and spec.cpu is set:
+//     spec.cpu must be evenly divisible by vnumaNodeCount; the derived
+//     coresPerNumaNode (spec.cpu / vnumaNodeCount) must be a multiple or
 //     divisor of coresPerSocket.
-//   - exposeVnumaOnCpuHotadd=true requires hotAddEnabled=true.
-//   - vnumaNodeCount set with hotAddEnabled=true requires exposeVnumaOnCpuHotadd=true.
 func validateComputeTopology(specPath *field.Path, vm *vmopv1.VirtualMachine) field.ErrorList {
 	cpuAdv := vm.Spec.CPUAdvanced
 	if cpuAdv == nil || cpuAdv.Topology == nil {
@@ -303,23 +387,24 @@ func validateComputeTopology(specPath *field.Path, vm *vmopv1.VirtualMachine) fi
 	t := cpuAdv.Topology
 	topoPath := specPath.Child("cpuAdvanced").Child("topology")
 
-	if t.VNUMANodeCount != nil && t.CoresPerSocket == nil {
+	if t.VNUMANodeCount != nil && *t.VNUMANodeCount > 0 &&
+		(t.CoresPerSocket == nil || *t.CoresPerSocket == 0) {
 		allErrs = append(allErrs, field.Invalid(
 			topoPath.Child("vnumaNodeCount"), *t.VNUMANodeCount,
-			"requires coresPerSocket to be set"))
+			"requires coresPerSocket to be set to an explicit (non-zero) value"))
 	}
 
-	if t.VNUMANodeCount != nil && t.CoresPerSocket != nil {
-		resources := vm.Spec.Resources
-		if resources != nil && resources.Size != nil && resources.Size.CPU != nil {
-			numCPU := resources.Size.CPU.Value()
+	if t.VNUMANodeCount != nil && *t.VNUMANodeCount > 0 &&
+		t.CoresPerSocket != nil && *t.CoresPerSocket > 0 {
+		if vm.Spec.CPU != nil {
+			numCPU := vm.Spec.CPU.Value()
 			vnumaNodes := int64(*t.VNUMANodeCount)
 			coresPerSocket := int64(*t.CoresPerSocket)
 
 			if numCPU%vnumaNodes != 0 {
 				allErrs = append(allErrs, field.Invalid(
 					topoPath.Child("vnumaNodeCount"), *t.VNUMANodeCount,
-					"size.cpu must be evenly divisible by vnumaNodeCount"))
+					"spec.cpu must be evenly divisible by vnumaNodeCount"))
 			} else {
 				coresPerNode := numCPU / vnumaNodes
 				if coresPerNode%coresPerSocket != 0 && coresPerSocket%coresPerNode != 0 {
@@ -329,22 +414,6 @@ func validateComputeTopology(specPath *field.Path, vm *vmopv1.VirtualMachine) fi
 				}
 			}
 		}
-	}
-
-	if ptr.Deref(t.ExposeVNUMAOnCPUHotAdd) {
-		if !ptr.Deref(cpuAdv.HotAddEnabled) {
-			allErrs = append(allErrs, field.Invalid(
-				topoPath.Child("exposeVnumaOnCpuHotadd"), true,
-				"requires cpuAdvanced.hotAddEnabled to be true"))
-		}
-	}
-
-	if t.VNUMANodeCount != nil &&
-		ptr.Deref(cpuAdv.HotAddEnabled) &&
-		!ptr.Deref(t.ExposeVNUMAOnCPUHotAdd) {
-		allErrs = append(allErrs, field.Invalid(
-			topoPath.Child("vnumaNodeCount"), *t.VNUMANodeCount,
-			"requires cpuAdvanced.topology.exposeVnumaOnCpuHotadd=true when cpuAdvanced.hotAddEnabled=true"))
 	}
 
 	return allErrs

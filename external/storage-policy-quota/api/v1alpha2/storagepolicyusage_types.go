@@ -66,7 +66,6 @@ type StoragePolicyUsageStatus struct {
 }
 
 // +kubebuilder:object:root=true
-// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // StoragePolicyUsage is the Schema for the storagepolicyusages API
 type StoragePolicyUsage struct {

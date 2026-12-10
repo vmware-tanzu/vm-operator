@@ -1,0 +1,477 @@
+// © Broadcom. All Rights Reserved.
+// The term "Broadcom" refers to Broadcom Inc. and/or its subsidiaries.
+// SPDX-License-Identifier: Apache-2.0
+
+package v1alpha6
+
+import (
+	"fmt"
+	"slices"
+
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	apiconversion "k8s.io/apimachinery/pkg/conversion"
+
+	"github.com/vmware-tanzu/vm-operator/api/utilconversion"
+)
+
+// FixedClassResource converts a legacy scalar into a fixed class range.
+func FixedClassResource(value resource.Quantity) *ResourceQuantityRange {
+	minimum, maximum, def := value.DeepCopy(), value.DeepCopy(), value.DeepCopy()
+	return &ResourceQuantityRange{Min: &minimum, Max: &maximum, Default: &def}
+}
+
+// LegacyClassAllocation converts a legacy request or limit into a fixed class
+// range. A zero or empty legacy value means no reservation or limit, so it
+// converts to an unset range rather than a range fixed at zero.
+func LegacyClassAllocation(value resource.Quantity) *ResourceQuantityRange {
+	if value.IsZero() {
+		return nil
+	}
+	return FixedClassResource(value)
+}
+
+// LegacyClassLimit converts a legacy limit into a fixed class range. A zero or
+// empty legacy limit means no limit, so it converts to an unset range. A -1
+// legacy limit also means no limit; it converts to an empty range, which has
+// no default and so is unlimited, so that ClassLimitDefault reads it back as -1.
+func LegacyClassLimit(value resource.Quantity) *ResourceQuantityRange {
+	if value.Cmp(legacyUnlimited) == 0 {
+		return &ResourceQuantityRange{}
+	}
+	return LegacyClassAllocation(value)
+}
+
+var legacyUnlimited = resource.MustParse("-1")
+
+// LegacyClassLimitPair converts legacy CPU and memory limits to class ranges.
+// See LegacyClassLimit.
+func LegacyClassLimitPair(cpu, memory resource.Quantity) VirtualMachineClassResourceSpec {
+	return VirtualMachineClassResourceSpec{
+		CPU:    LegacyClassLimit(cpu),
+		Memory: LegacyClassLimit(memory),
+	}
+}
+
+// ClassLimitDefault projects a class limit into a legacy limit. An unset limit
+// projects to zero and a limit without a default, which is unlimited, projects
+// to -1, so a legacy -1 or zero limit reads back unchanged.
+func ClassLimitDefault(value *ResourceQuantityRange) resource.Quantity {
+	if value != nil && value.Default == nil {
+		return legacyUnlimited.DeepCopy()
+	}
+	return ClassResourceDefault(value)
+}
+
+// ClassLimitPairDefaults projects CPU and memory limits into independent
+// legacy quantities. See ClassLimitDefault.
+func ClassLimitPairDefaults(in VirtualMachineClassResourceSpec) (cpu, memory resource.Quantity) {
+	return ClassLimitDefault(in.CPU), ClassLimitDefault(in.Memory)
+}
+
+// LegacyClassAllocationPair converts legacy CPU and memory requests or limits
+// to class ranges, leaving zero or empty values unset.
+func LegacyClassAllocationPair(cpu, memory resource.Quantity) VirtualMachineClassResourceSpec {
+	return VirtualMachineClassResourceSpec{
+		CPU:    LegacyClassAllocation(cpu),
+		Memory: LegacyClassAllocation(memory),
+	}
+}
+
+// ClassResourceDefault returns a class range's default for an older API.
+func ClassResourceDefault(value *ResourceQuantityRange) resource.Quantity {
+	if value == nil || value.Default == nil {
+		return resource.Quantity{}
+	}
+	return value.Default.DeepCopy()
+}
+
+// ClassResourceDefaultOrNil returns a pointer to a copy of a class range's
+// default, or nil when the range or its default is unset.
+func ClassResourceDefaultOrNil(value *ResourceQuantityRange) *resource.Quantity {
+	if value == nil || value.Default == nil {
+		return nil
+	}
+	q := value.Default.DeepCopy()
+	return &q
+}
+
+// ClassResourceNonZeroDefault returns a pointer to a copy of a class range's
+// default, or nil when the range or its default is unset or zero.
+func ClassResourceNonZeroDefault(value *ResourceQuantityRange) *resource.Quantity {
+	if q := ClassResourceDefaultOrNil(value); q != nil && !q.IsZero() {
+		return q
+	}
+	return nil
+}
+
+// FixedClassResourcePair converts legacy CPU and memory quantities to fixed
+// ranges with independent copies of their bounds and defaults.
+func FixedClassResourcePair(cpu, memory resource.Quantity) VirtualMachineClassResourceSpec {
+	return VirtualMachineClassResourceSpec{
+		CPU:    FixedClassResource(cpu),
+		Memory: FixedClassResource(memory),
+	}
+}
+
+// ClassResourcePairDefaults projects CPU and memory defaults into independent
+// legacy quantities. Missing defaults project to zero quantities.
+func ClassResourcePairDefaults(in VirtualMachineClassResourceSpec) (cpu, memory resource.Quantity) {
+	return ClassResourceDefault(in.CPU), ClassResourceDefault(in.Memory)
+}
+
+// FixedClassProfile converts a legacy reserved profile ID to a policy.
+func FixedClassProfile(value string) *EnumPolicy {
+	if value == "" {
+		return nil
+	}
+	allowed, required := []string{value}, true
+	return &EnumPolicy{Default: &value, Allowed: &allowed, Required: &required}
+}
+
+// ClassProfileDefault returns the reserved profile a class supplies to its
+// VMs: the policy's default, or "" when it has none. An allowed profile that
+// is not the default is never supplied; it is only a profile a VM may choose.
+func ClassProfileDefault(value *EnumPolicy) string {
+	if value == nil || value.Default == nil {
+		return ""
+	}
+	return *value.Default
+}
+
+// RestoreClassPolicies restores fields an older API cannot represent unless
+// that API's writer changed their projected value. Projected is the preserved
+// class converted down and back up without its conversion annotation.
+func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
+	restoreClassDevices(&dst.Hardware, &preserved.Hardware, &projected.Hardware)
+	restoreUnchangedClassPolicy(&dst.CPU, preserved.CPU, projected.CPU)
+	restoreUnchangedClassPolicy(&dst.Memory, preserved.Memory, projected.Memory)
+	for _, group := range []struct {
+		dst, preserved, projected *VirtualMachineClassResourceSpec
+	}{
+		{&dst.Resources.Requests, &preserved.Resources.Requests, &projected.Resources.Requests},
+		{&dst.Resources.Limits, &preserved.Resources.Limits, &projected.Resources.Limits},
+	} {
+		restoreUnchangedClassPolicy(&group.dst.CPU, group.preserved.CPU, group.projected.CPU)
+		restoreUnchangedClassPolicy(&group.dst.Memory, group.preserved.Memory, group.projected.Memory)
+	}
+	restoreUnchangedClassPolicy(&dst.ReservedProfileName, preserved.ReservedProfileName, projected.ReservedProfileName)
+}
+
+func restoreUnchangedClassPolicy[T any](dst *T, preserved, projected T) {
+	if apiequality.Semantic.DeepEqual(*dst, projected) {
+		*dst = preserved
+	}
+}
+
+// RestoreClassConversionData restores class policies preserved by an older API.
+// The version-specific converters project each policy into that API's fields so
+// an older writer's edits take precedence over the preserved policy.
+func RestoreClassConversionData[S any](
+	inMeta *metav1.ObjectMeta,
+	out *VirtualMachineClass,
+	down func(*VirtualMachineClassSpec, *S, apiconversion.Scope) error,
+	up func(*S, *VirtualMachineClassSpec, apiconversion.Scope) error,
+	s apiconversion.Scope,
+) error {
+	var preserved VirtualMachineClass
+	ok, err := restoreClassData(inMeta, &out.ObjectMeta, &preserved, "VMClass")
+	if err != nil || !ok {
+		return err
+	}
+	return restoreClassSpec(&out.Spec, &preserved.Spec, down, up, s)
+}
+
+// RestoreClassInstanceConversionData restores the class policies in an older
+// API's immutable class snapshot, honoring edits to its projected fields.
+func RestoreClassInstanceConversionData[S any](
+	inMeta *metav1.ObjectMeta,
+	out *VirtualMachineClassInstance,
+	down func(*VirtualMachineClassSpec, *S, apiconversion.Scope) error,
+	up func(*S, *VirtualMachineClassSpec, apiconversion.Scope) error,
+	s apiconversion.Scope,
+) error {
+	var preserved VirtualMachineClassInstance
+	ok, err := restoreClassData(inMeta, &out.ObjectMeta, &preserved, "VMClassInstance")
+	if err != nil || !ok {
+		return err
+	}
+	return restoreClassSpec(&out.Spec.VirtualMachineClassSpec, &preserved.Spec.VirtualMachineClassSpec, down, up, s)
+}
+
+// PreserveClassConversionData preserves policies missing from an older API and
+// copies metadata before adding the conversion annotation. Only the resources
+// and device policies that restore reads are stored, which keeps the
+// annotation small.
+func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.ObjectMeta) error {
+	data := &VirtualMachineClass{}
+	data.Spec.CPU, data.Spec.Memory = in.Spec.CPU, in.Spec.Memory
+	data.Spec.Resources = in.Spec.Resources
+	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName
+	data.Spec.Hardware.VGPUs = in.Spec.Hardware.VGPUs
+	data.Spec.Hardware.DynamicDirectPathIODevices = in.Spec.Hardware.DynamicDirectPathIODevices
+	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClass")
+}
+
+// PreserveClassInstanceConversionData preserves the resources and device
+// policies of the immutable class snapshot for an older API without modifying the source metadata.
+func PreserveClassInstanceConversionData(in *VirtualMachineClassInstance, outMeta *metav1.ObjectMeta) error {
+	data := &VirtualMachineClassInstance{}
+	data.Spec.CPU, data.Spec.Memory = in.Spec.CPU, in.Spec.Memory
+	data.Spec.Resources = in.Spec.Resources
+	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName
+	data.Spec.Hardware.VGPUs = in.Spec.Hardware.VGPUs
+	data.Spec.Hardware.DynamicDirectPathIODevices = in.Spec.Hardware.DynamicDirectPathIODevices
+	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClassInstance")
+}
+
+func preserveClassData(in metav1.Object, inMeta, outMeta *metav1.ObjectMeta, kind string) error {
+	*outMeta = *inMeta.DeepCopy()
+	if err := utilconversion.MarshalData(in, outMeta); err != nil {
+		return fmt.Errorf("preserve %s conversion data: %w", kind, err)
+	}
+	return nil
+}
+
+func restoreClassData(inMeta, outMeta *metav1.ObjectMeta, preserved any, kind string) (bool, error) {
+	*outMeta = *inMeta.DeepCopy()
+	ok, err := utilconversion.UnmarshalData(outMeta, preserved)
+	if len(outMeta.Annotations) == 0 {
+		outMeta.Annotations = nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("restore %s conversion data: %w", kind, err)
+	}
+	return ok, nil
+}
+
+func restoreClassSpec[S any](
+	out, preserved *VirtualMachineClassSpec,
+	down func(*VirtualMachineClassSpec, *S, apiconversion.Scope) error,
+	up func(*S, *VirtualMachineClassSpec, apiconversion.Scope) error,
+	s apiconversion.Scope,
+) error {
+	var spoke S
+	if err := down(preserved, &spoke, s); err != nil {
+		return err
+	}
+	var projected VirtualMachineClassSpec
+	if err := up(&spoke, &projected, s); err != nil {
+		return err
+	}
+	RestoreClassPolicies(out, preserved, &projected)
+	return nil
+}
+
+// ClassVGPUPolicy returns a vGPU list policy whose default is a copy of the
+// given devices, each named by its position ("vgpu-0", "vgpu-1", ...). Names are
+// derived from the position so that converting the same legacy list twice
+// yields the same names. An empty list has no policy: an absent policy leaves
+// the field to the class's unlisted-field policy, whereas an empty policy would
+// list it with no bounds.
+func ClassVGPUPolicy(devices []VGPUDevice) *VGPUDeviceListPolicy {
+	if len(devices) == 0 {
+		return nil
+	}
+	devices = slices.Clone(devices)
+	for i := range devices {
+		devices[i].Name = fmt.Sprintf("vgpu-%d", i)
+	}
+	return &VGPUDeviceListPolicy{Default: devices}
+}
+
+// ClassDynamicDirectPathIOPolicy returns a Dynamic DirectPath I/O list policy
+// whose default is the given devices, each named by its position
+// ("ddpio-0", "ddpio-1", ...). See ClassVGPUPolicy.
+func ClassDynamicDirectPathIOPolicy(devices []DynamicDirectPathIODevice) *DynamicDirectPathIODeviceListPolicy {
+	if len(devices) == 0 {
+		return nil
+	}
+	devices = slices.Clone(devices)
+	for i := range devices {
+		devices[i].Name = fmt.Sprintf("ddpio-%d", i)
+	}
+	return &DynamicDirectPathIODeviceListPolicy{Default: devices}
+}
+
+// GetDefault returns the default vGPU devices, or nil when the policy or its
+// default is unset.
+func (p *VGPUDeviceListPolicy) GetDefault() []VGPUDevice {
+	if p == nil {
+		return nil
+	}
+	return p.Default
+}
+
+// GetAllowed returns the allowed vGPU entries, or nil when the policy or its
+// allowed list is unset. It does not tell an unset list from an empty one; use
+// the Allowed field for that.
+func (p *VGPUDeviceListPolicy) GetAllowed() []VGPUDeviceAllowed {
+	if p == nil || p.Allowed == nil {
+		return nil
+	}
+	return *p.Allowed
+}
+
+// GetAllowed returns the allowed Dynamic DirectPath I/O entries, or nil when
+// the policy or its allowed list is unset. See VGPUDeviceListPolicy.GetAllowed.
+func (p *DynamicDirectPathIODeviceListPolicy) GetAllowed() []DynamicDirectPathIODeviceAllowed {
+	if p == nil || p.Allowed == nil {
+		return nil
+	}
+	return *p.Allowed
+}
+
+// GetDefault returns the default Dynamic DirectPath I/O devices, or nil when
+// the policy or its default is unset.
+func (p *DynamicDirectPathIODeviceListPolicy) GetDefault() []DynamicDirectPathIODevice {
+	if p == nil {
+		return nil
+	}
+	return p.Default
+}
+
+// ConvertClassDevices converts a list of legacy devices one item at a time. A
+// nil list converts to nil and an empty list to an empty list.
+func ConvertClassDevices[S, D any](
+	in []S,
+	s apiconversion.Scope,
+	convert func(*S, *D, apiconversion.Scope) error) ([]D, error) {
+
+	if in == nil {
+		return nil, nil
+	}
+	out := make([]D, len(in))
+	for i := range in {
+		if err := convert(&in[i], &out[i], s); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// restoreClassDevices restores the device policies an older API cannot
+// represent. An older API holds only the default devices, so an older writer
+// can change nothing else: count, allowed and denied are restored, except that
+// a count the writer's changed default doesn't satisfy is dropped (the writer's
+// list wins). The default is restored too, unless the older writer changed it;
+// the writer's devices then replace it. Projected is the preserved hardware converted down
+// and back up without its conversion annotation.
+func restoreClassDevices(dst, preserved, projected *VirtualMachineClassHardware) {
+	if p := preserved.VGPUs; p != nil {
+		restored := p.DeepCopy()
+		if !apiequality.Semantic.DeepEqual(dst.VGPUs.GetDefault(), projected.VGPUs.GetDefault()) {
+			restored.Default = keepDeviceNames(
+				dst.VGPUs.GetDefault(), p.Default, "vgpu",
+				[]func(VGPUDevice) any{func(d VGPUDevice) any { return d.ProfileName }},
+				func(d *VGPUDevice) *string { return &d.Name })
+			dropCountOutside(&restored.Count, len(restored.Default))
+			// An older writer that clears the devices of a policy with
+			// nothing else in it removes the policy rather than leaving {}:
+			// {} lists the field with no bounds, which opens it in a class
+			// whose unlisted-field policy would otherwise close it. A {}
+			// written through v1alpha6 is left as is.
+			if restored.Count == nil && len(restored.Default) == 0 &&
+				restored.Allowed == nil && len(restored.Denied) == 0 {
+				restored = nil
+			}
+		}
+		dst.VGPUs = restored
+	}
+	if p := preserved.DynamicDirectPathIODevices; p != nil {
+		restored := p.DeepCopy()
+		if !apiequality.Semantic.DeepEqual(
+			dst.DynamicDirectPathIODevices.GetDefault(),
+			projected.DynamicDirectPathIODevices.GetDefault()) {
+
+			restored.Default = keepDeviceNames(
+				dst.DynamicDirectPathIODevices.GetDefault(), p.Default, "ddpio",
+				[]func(DynamicDirectPathIODevice) any{
+					func(d DynamicDirectPathIODevice) any { return [3]any{d.VendorID, d.DeviceID, d.CustomLabel} },
+					func(d DynamicDirectPathIODevice) any { return [2]any{d.VendorID, d.DeviceID} },
+				},
+				func(d *DynamicDirectPathIODevice) *string { return &d.Name })
+			dropCountOutside(&restored.Count, len(restored.Default))
+			if restored.Count == nil && len(restored.Default) == 0 &&
+				restored.Allowed == nil && len(restored.Denied) == 0 {
+				restored = nil
+			}
+		}
+		dst.DynamicDirectPathIODevices = restored
+	}
+}
+
+// keepDeviceNames gives each device an older writer put in the default the name
+// of the preserved device with the same identity. The identities are tried in
+// order, from the full identity to a looser one, so a change to a field that is
+// only in the full identity keeps the name. A preserved device is matched at
+// most once, in order. A device with no match keeps its positional name
+// unless a kept name already uses it, in which case it takes the next free
+// positional name.
+func keepDeviceNames[D any](
+	devices, preserved []D,
+	prefix string,
+	identities []func(D) any,
+	name func(*D) *string) []D {
+
+	if devices == nil {
+		return nil
+	}
+
+	var (
+		out     = make([]D, len(devices))
+		matched = make([]bool, len(devices))
+		taken   = map[string]struct{}{}
+		used    = make([]bool, len(preserved))
+	)
+	copy(out, devices)
+
+	for _, identity := range identities {
+		for i := range out {
+			if matched[i] {
+				continue
+			}
+			for j := range preserved {
+				if used[j] || identity(preserved[j]) != identity(out[i]) {
+					continue
+				}
+				used[j], matched[i] = true, true
+				*name(&out[i]) = *name(&preserved[j])
+				taken[*name(&out[i])] = struct{}{}
+				break
+			}
+		}
+	}
+
+	next := 0
+	for i := range out {
+		if matched[i] {
+			continue
+		}
+		candidate := *name(&out[i])
+		for _, collides := taken[candidate]; collides; _, collides = taken[candidate] {
+			candidate = fmt.Sprintf("%s-%d", prefix, next)
+			next++
+		}
+		*name(&out[i]) = candidate
+		taken[candidate] = struct{}{}
+	}
+
+	return out
+}
+
+// dropCountOutside drops a preserved count that the default an older writer
+// chose doesn't satisfy. An older API version can't see the count, so it can't
+// have chosen the default with it in mind, and the class webhook rejects a
+// default outside the count: keeping the count would lock the writer, and later
+// writers of the class, out of every write.
+func dropCountOutside(count **CountRange, n int) {
+	c := *count
+	if c == nil {
+		return
+	}
+	if (c.Min != nil && int64(n) < int64(*c.Min)) || (c.Max != nil && int64(n) > int64(*c.Max)) {
+		*count = nil
+	}
+}

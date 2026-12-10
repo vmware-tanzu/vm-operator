@@ -5,6 +5,8 @@
 package virtualmachine
 
 import (
+	"fmt"
+
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
@@ -12,7 +14,6 @@ import (
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/util"
-	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 )
@@ -34,13 +35,22 @@ func CreateConfigSpec(
 		// If the class ConfigSpec doesn't specify any annotations, set the default one.
 		configSpec.Annotation = constants.VCVMAnnotation
 	}
-	// CPU and Memory configurations specified in the VM Class standalone fields take
-	// precedence over values in the config spec
-	configSpec.NumCPUs = int32(vmClassSpec.Hardware.Cpus) //nolint:gosec // disable G115
-	configSpec.MemoryMB = MemoryQuantityToMb(vmClassSpec.Hardware.Memory)
+	// Explicit size defaults take precedence over values in the config spec.
+	if q := vmopv1.ClassResourceDefaultOrNil(vmClassSpec.CPU); q != nil {
+		configSpec.NumCPUs = int32(q.Value()) //nolint:gosec // validated as an int32 vCPU count
+	}
+	if q := vmopv1.ClassResourceDefaultOrNil(vmClassSpec.Memory); q != nil {
+		configSpec.MemoryMB = MemoryQuantityToMb(*q)
+	}
 	configSpec.ManagedBy = &vimtypes.ManagedByInfo{
 		ExtensionKey: vmopv1.ManagedByExtensionKey,
 		Type:         vmopv1.ManagedByExtensionType,
+	}
+
+	if pkgcfg.FromContext(vmCtx).Features.ExtensionCompatConstraint {
+		configSpec.ExtensionCompatibilityConstraint = extensionCompatibilityConstraintSet()
+	} else {
+		configSpec.ExtensionCompatibilityConstraint = nil
 	}
 
 	// Ensure ExtraConfig contains the name/namespace of the VM's Kubernetes
@@ -52,8 +62,8 @@ func CreateConfigSpec(
 		},
 	)
 
-	// Ensure ExtraConfig contains the VM Class's reservation profile ID if set.
-	if id := vmClassSpec.ReservedProfileID; id != "" {
+	// Ensure ExtraConfig contains the VM Class's reservation profile if set.
+	if id := vmopv1.ClassProfileDefault(vmClassSpec.ReservedProfileName); id != "" {
 		configSpec.ExtraConfig = util.OptionValues(configSpec.ExtraConfig).Merge(
 			&vimtypes.OptionValue{
 				Key:   constants.ExtraConfigReservedProfileID,
@@ -103,10 +113,11 @@ func CreateConfigSpec(
 		configSpec.ChangeTrackingEnabled = advanced.ChangeBlockTracking
 	}
 
-	// Populate the CPU reservation and limits in the ConfigSpec if VAPI fields specify any.
-	// VM Class VAPI does not support Limits, so they will never be non nil.
-	// TODO: Remove limits: issues/56
-	if res := vmClassSpec.Policies.Resources; !res.Requests.Cpu.IsZero() || !res.Limits.Cpu.IsZero() {
+	// Populate the CPU reservation and limits in the ConfigSpec if the class
+	// specifies any. A limit that is unset or has no default is unlimited (-1).
+	requestsCPU := vmopv1.ClassResourceNonZeroDefault(vmClassSpec.Resources.Requests.CPU)
+	limitsCPU := vmopv1.ClassResourceNonZeroDefault(vmClassSpec.Resources.Limits.CPU)
+	if requestsCPU != nil || limitsCPU != nil {
 		// TODO: Always override?
 		configSpec.CpuAllocation = &vimtypes.ResourceAllocationInfo{
 			Shares: &vimtypes.SharesInfo{
@@ -114,12 +125,12 @@ func CreateConfigSpec(
 			},
 		}
 
-		if !res.Requests.Cpu.IsZero() {
-			rsv := CPUQuantityToMhz(vmClassSpec.Policies.Resources.Requests.Cpu, minFreq)
+		if requestsCPU != nil {
+			rsv := CPUQuantityToMhz(*requestsCPU, minFreq)
 			configSpec.CpuAllocation.Reservation = &rsv
 		}
-		if !res.Limits.Cpu.IsZero() {
-			lim := CPUQuantityToMhz(vmClassSpec.Policies.Resources.Limits.Cpu, minFreq)
+		if limitsCPU != nil {
+			lim := CPUQuantityToMhz(*limitsCPU, minFreq)
 			configSpec.CpuAllocation.Limit = &lim
 		} else {
 			configSpec.CpuAllocation.Limit = ptr.To[int64](-1)
@@ -128,9 +139,12 @@ func CreateConfigSpec(
 		initResourceAllocation(&configSpec.CpuAllocation)
 	}
 
-	// Populate the memory reservation and limits in the ConfigSpec if VAPI fields specify any.
-	// TODO: Remove limits: issues/56
-	if res := vmClassSpec.Policies.Resources; !res.Requests.Memory.IsZero() || !res.Limits.Memory.IsZero() {
+	// Populate the memory reservation and limits in the ConfigSpec if the
+	// class specifies any. A limit that is unset or has no default is unlimited
+	// (-1).
+	requestsMemory := vmopv1.ClassResourceNonZeroDefault(vmClassSpec.Resources.Requests.Memory)
+	limitsMemory := vmopv1.ClassResourceNonZeroDefault(vmClassSpec.Resources.Limits.Memory)
+	if requestsMemory != nil || limitsMemory != nil {
 		// TODO: Always override?
 		configSpec.MemoryAllocation = &vimtypes.ResourceAllocationInfo{
 			Shares: &vimtypes.SharesInfo{
@@ -138,12 +152,12 @@ func CreateConfigSpec(
 			},
 		}
 
-		if !res.Requests.Memory.IsZero() {
-			rsv := MemoryQuantityToMb(vmClassSpec.Policies.Resources.Requests.Memory)
+		if requestsMemory != nil {
+			rsv := MemoryQuantityToMb(*requestsMemory)
 			configSpec.MemoryAllocation.Reservation = &rsv
 		}
-		if !res.Limits.Memory.IsZero() {
-			lim := MemoryQuantityToMb(vmClassSpec.Policies.Resources.Limits.Memory)
+		if limitsMemory != nil {
+			lim := MemoryQuantityToMb(*limitsMemory)
 			configSpec.MemoryAllocation.Limit = &lim
 		} else {
 			configSpec.MemoryAllocation.Limit = ptr.To[int64](-1)
@@ -151,11 +165,6 @@ func CreateConfigSpec(
 	} else {
 		initResourceAllocation(&configSpec.MemoryAllocation)
 	}
-
-	// Apply placement policies and tag specs when feature is enabled
-	affinityConstraints := CalculateAffinityConstraints(vmCtx, true)
-	genConfigSpecAffinityPolicies(vmCtx, &configSpec, affinityConstraints)
-	genConfigSpecTagSpecsFromVMLabels(vmCtx, &configSpec, affinityConstraints)
 
 	return configSpec
 }
@@ -166,7 +175,8 @@ func CreateConfigSpec(
 func CreateConfigSpecForPlacement(
 	vmCtx pkgctx.VirtualMachineContext,
 	configSpec vimtypes.VirtualMachineConfigSpec,
-	storageClassesToIDs map[string]string) (vimtypes.VirtualMachineConfigSpec, error) {
+	storageClassesToIDs map[string]string,
+	labelTags *LabelDerivedTags) (vimtypes.VirtualMachineConfigSpec, error) {
 
 	pciDevKey := pciDevicesStartDeviceKey - 28000
 
@@ -253,6 +263,16 @@ func CreateConfigSpecForPlacement(
 						case *vimtypes.VirtualDiskPartitionedRawDiskVer2BackingInfo:
 							tb.DescriptorFileName = ""
 						}
+					} else {
+						// Disks that are not FCDs may still carry a backing that points at
+						// an existing file, ex. the source VM's disk when deploying from a
+						// VM-backed (inventory) image. DRS treats a file name as an existing
+						// disk that must stay on its datastore, which fails placement when
+						// the VM's storage policy is not compatible with that datastore. Use
+						// a shallow copy of the device so the original ConfigSpec, which
+						// fast deploy needs to map the file name to its cached disk, is not
+						// modified.
+						devChange = placementDiskWithoutBackingFile(spec, d)
 					}
 				}
 			}
@@ -312,10 +332,10 @@ func CreateConfigSpecForPlacement(
 		return vimtypes.VirtualMachineConfigSpec{}, err
 	}
 
-	// Populate the affinity policy for the VM.
-	affinityConstraints := CalculateAffinityConstraints(vmCtx, false)
-	genConfigSpecAffinityPolicies(vmCtx, &configSpec, affinityConstraints)
-	genConfigSpecTagSpecsFromVMLabels(vmCtx, &configSpec, affinityConstraints)
+	// Populate affinity policies and tags for placement.
+	if err := AddAffinityPoliciesToConfigSpec(vmCtx.Context, vmCtx.VM, &configSpec, true, labelTags); err != nil {
+		return vimtypes.VirtualMachineConfigSpec{}, fmt.Errorf("build placement affinity config: %w", err)
+	}
 
 	cleanupConfigSpecForPlacement(&configSpec)
 
@@ -329,64 +349,48 @@ func CreateConfigSpecForPlacement(
 	return configSpec, nil
 }
 
-// CalculateAffinityConstraints calculates the constraints based on vm object
-// in vmCtx & creation/placement workflow.
-//
-// ConfigureZoneRules is true when the VMPlacementPolicies capability is
-// enabled, except:
-//   - It is disabled during VM Create configspec creation, As DRS only evaluates
-//     zonal policies during placement. Therefore, when the VM is being created,
-//     we want to omit zonal policies from the ConfigSpec
-//   - It is disabled for a VKS node VM (CAPI labels) with a zone label set,
-//     i.e. an explicit zone is already specified by the VM.
-//   - It is disabled when VMAffinityDuringExecution is enabled and the VM has a zone
-//     label set, i.e. an explicit zone is already specified by the VM.
-//
-// ConfigureHostRules is true when the VMAffinityDuringExecution capability
-// is enabled, except for a VKS node VM (CAPI labels), since its host
-// anti-affinity is handled via cluster modules instead.
-func CalculateAffinityConstraints(
-	vmCtx pkgctx.VirtualMachineContext,
-	isCreateVM bool,
-) AffinityRuleConstraints {
-	constraints := AffinityRuleConstraints{}
+// Descriptive labels for the INVARIANT extension compatibility
+// constraints VM Operator registers on every VM it creates.
+// ConstraintName plays no part in a constraint's identity or
+// evaluation. Identity is the (ConstraintType, ConstraintKind) pair.
+const (
+	extensionCompatConstraintNameService           = "svc-invariant"
+	extensionCompatConstraintNameFolder            = "folder-invariant"
+	extensionCompatConstraintNamePool              = "pool-invariant"
+	extensionCompatConstraintNameVMStoragePolicy   = "vm-policy-invariant"
+	extensionCompatConstraintNameDiskStoragePolicy = "disk-policy-invariant"
+	extensionCompatConstraintNameDevice            = "device-invariant"
+)
 
-	// set base condition for zonal rules based on capability.
-	if pkgcfg.FromContext(vmCtx).Features.VMPlacementPolicies {
-		constraints.ConfigureZoneRules = true
+// extensionCompatibilityConstraintSet returns the set of INVARIANT extension
+// compatibility constraints VM Operator registers on every VM it creates.
+// These constraints let vpxd reject admin-initiated relocate/reconfigure
+// operations that would break Supervisor's assumptions (e.g. moving a VM out
+// of its namespace's resource pool), while still allowing host and datastore
+// changes within the same cluster and StorageClass. See the Safety Rails
+// design spec for the full rationale.
+func extensionCompatibilityConstraintSet() *vimtypes.VirtualMachineExtensionCompatibilityConstraintSet {
+	newInvariant := func(
+		name string,
+		constraintType vimtypes.VirtualMachineExtensionCompatibilityConstraintType,
+	) vimtypes.VirtualMachineExtensionCompatibilityConstraint {
+		return vimtypes.VirtualMachineExtensionCompatibilityConstraint{
+			ConstraintName: name,
+			ConstraintType: string(constraintType),
+			ConstraintKind: string(vimtypes.VirtualMachineExtensionCompatibilityConstraintKindINVARIANT),
+		}
 	}
 
-	// set base condition for host rules based on capability.
-	if pkgcfg.FromContext(vmCtx).Features.VMAffinityDuringExecution {
-		constraints.ConfigureHostRules = true
+	return &vimtypes.VirtualMachineExtensionCompatibilityConstraintSet{
+		Constraint: []vimtypes.VirtualMachineExtensionCompatibilityConstraint{
+			newInvariant(extensionCompatConstraintNameService, vimtypes.VirtualMachineExtensionCompatibilityConstraintTypeSERVICE),
+			newInvariant(extensionCompatConstraintNameFolder, vimtypes.VirtualMachineExtensionCompatibilityConstraintTypeFOLDER),
+			newInvariant(extensionCompatConstraintNamePool, vimtypes.VirtualMachineExtensionCompatibilityConstraintTypePOOL),
+			newInvariant(extensionCompatConstraintNameVMStoragePolicy, vimtypes.VirtualMachineExtensionCompatibilityConstraintTypeVM_STORAGE_POLICY),
+			newInvariant(extensionCompatConstraintNameDiskStoragePolicy, vimtypes.VirtualMachineExtensionCompatibilityConstraintTypeDISK_STORAGE_POLICY),
+			newInvariant(extensionCompatConstraintNameDevice, vimtypes.VirtualMachineExtensionCompatibilityConstraintTypeDEVICE),
+		},
 	}
-
-	// conditionals are broken down for readability.
-	// Host anti-affinity for CAPI VMs is handled via cluster modules.
-	isVksNodeVM := kubeutil.HasCAPILabels(vmCtx.VM.Labels)
-	if isVksNodeVM {
-		constraints.ConfigureHostRules = false
-	}
-
-	// Drs interprets all persisted policies at host level, hence avoid configuring zonal policies during create.
-	// zonal policies are only considered at placement time.
-	if isCreateVM {
-		constraints.ConfigureZoneRules = false
-	}
-
-	// for vks nodes with zone labels or failure domains set, do not configure zonal affinity rules.
-	// zones are assigned from the zone label.
-	if isVksNodeVM && kubeutil.HasZoneLabel(vmCtx.VM.Labels) {
-		constraints.ConfigureZoneRules = false
-	}
-
-	// for vms with preferred zones, & VMAffinityDuringExecution capability, do not configure zonal rules.
-	// zones are assigned from the zone label.
-	if pkgcfg.FromContext(vmCtx).Features.VMAffinityDuringExecution && kubeutil.HasZoneLabel(vmCtx.VM.Labels) {
-		constraints.ConfigureZoneRules = false
-	}
-
-	return constraints
 }
 
 // cleanupConfigSpecForPlacement removes fields from the placement
@@ -411,7 +415,7 @@ func cleanupConfigSpecForPlacement(configSpec *vimtypes.VirtualMachineConfigSpec
 // the VMClass if any. This ConfigSpec will be used as the class ConfigSpec to CreateConfigSpec, with
 // the rest of the class fields - like CPU count - applied on top.
 func ConfigSpecFromVMClassDevices(vmClassSpec *vmopv1.VirtualMachineClassSpec) vimtypes.VirtualMachineConfigSpec {
-	devsFromClass := CreatePCIDevicesFromVMClass(vmClassSpec.Hardware.Devices)
+	devsFromClass := CreatePCIDevicesFromVMClass(vmClassSpec.Hardware)
 	if len(devsFromClass) == 0 {
 		return vimtypes.VirtualMachineConfigSpec{}
 	}
@@ -449,4 +453,78 @@ func initResourceAllocation(ap **vimtypes.ResourceAllocationInfo) {
 	if a.Limit == nil {
 		a.Limit = ptr.To[int64](-1)
 	}
+}
+
+// placementDiskWithoutBackingFile returns a shallow copy of the disk's device
+// config spec whose backing no longer references an existing file, parent disk,
+// or datastore. Only the spec, disk, and backing structs are copied, so the
+// copy still shares pointers with the input (ex. the spec's Profile and the
+// disk's Connectable and StorageIOAllocation), and those must not be modified
+// through the copy. The input spec and disk are never modified. If the disk's
+// backing references neither a file nor a datastore, the input spec is
+// returned as is.
+func placementDiskWithoutBackingFile(
+	spec *vimtypes.VirtualDeviceConfigSpec,
+	disk *vimtypes.VirtualDisk) vimtypes.BaseVirtualDeviceConfigSpec {
+
+	var backing vimtypes.BaseVirtualDeviceBackingInfo
+
+	switch tb := disk.Backing.(type) {
+	case *vimtypes.VirtualDiskFlatVer1BackingInfo:
+		c := *tb
+		c.FileName, c.Datastore, c.Parent = "", nil, nil
+		backing = &c
+	case *vimtypes.VirtualDiskFlatVer2BackingInfo:
+		c := *tb
+		c.FileName, c.Datastore, c.Parent = "", nil, nil
+		backing = &c
+	case *vimtypes.VirtualDiskSeSparseBackingInfo:
+		c := *tb
+		c.FileName, c.Datastore, c.Parent = "", nil, nil
+		backing = &c
+	case *vimtypes.VirtualDiskSparseVer1BackingInfo:
+		c := *tb
+		c.FileName, c.Datastore, c.Parent = "", nil, nil
+		backing = &c
+	case *vimtypes.VirtualDiskSparseVer2BackingInfo:
+		c := *tb
+		c.FileName, c.Datastore, c.Parent = "", nil, nil
+		backing = &c
+	case *vimtypes.VirtualDiskLocalPMemBackingInfo:
+		c := *tb
+		c.FileName, c.Datastore = "", nil
+		backing = &c
+	case *vimtypes.VirtualDiskRawDiskMappingVer1BackingInfo:
+		c := *tb
+		c.FileName, c.Datastore, c.Parent = "", nil, nil
+		backing = &c
+	default:
+		// TODO: VirtualDiskRawDiskVer2BackingInfo and
+		// VirtualDiskPartitionedRawDiskVer2BackingInfo reference an existing
+		// disk via DescriptorFileName rather than FileName, so they are
+		// passed to placement unchanged. Determine whether DRS also pins
+		// those disks and clear DescriptorFileName in a follow-up if so.
+		return spec
+	}
+
+	// A disk without a file name is a new disk, so ensure the operation is
+	// a create only when the original referenced a file. Otherwise leave the
+	// original operation intact.
+	var hadFile bool
+	if bfb, ok := disk.Backing.(vimtypes.BaseVirtualDeviceFileBackingInfo); ok {
+		fb := bfb.GetVirtualDeviceFileBackingInfo()
+		hadFile = fb.FileName != "" || fb.Datastore != nil
+	}
+	if !hadFile {
+		return spec
+	}
+
+	diskCopy := *disk
+	diskCopy.Backing = backing
+
+	specCopy := *spec
+	specCopy.Device = &diskCopy
+	specCopy.FileOperation = vimtypes.VirtualDeviceConfigSpecFileOperationCreate
+
+	return &specCopy
 }

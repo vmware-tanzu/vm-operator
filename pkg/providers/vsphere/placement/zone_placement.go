@@ -71,6 +71,7 @@ type DatastoreResult struct {
 var (
 	ErrNoPlacementCandidates      = errors.New("no placement candidates")
 	ErrNoPlacementRecommendations = errors.New("no placement recommendations")
+	ErrGroupPlacementZoneMismatch = errors.New("group placement recommended zone different than requested zone")
 )
 
 func doesVMNeedPlacement(vmCtx pkgctx.VirtualMachineContext) (res Result) {
@@ -159,7 +160,8 @@ func getPlacementCandidates(
 		}
 
 		for _, zone := range zones {
-			// Filter out zone that pending delete, so we don't use it as a candidate.
+			// Preserve explicit zone overrides. Admission restricts requests for
+			// deleting zones to privileged accounts and CAPV service accounts.
 			if preAssignedZoneName == "" && !zone.DeletionTimestamp.IsZero() {
 				continue
 			}
@@ -309,7 +311,7 @@ func getPlaceVMRecommendation(
 		return Recommendation{}, err
 	}
 
-	return recommendations[rand.Intn(len(recommendations))], nil // nolint:gosec
+	return recommendations[rand.Intn(len(recommendations))], nil //nolint:gosec
 }
 
 func getPlacementRecommendation(
@@ -350,7 +352,11 @@ func getPlacementRecommendation(
 			vcClient,
 			finder,
 			candidateRPMoRefs,
-			[]vimtypes.VirtualMachineConfigSpec{configSpec},
+			[]VMPlacementInput{{
+				ConfigSpec: configSpec,
+				// We do not set ZoneName here as the candidateRPMorefs limited to
+				// the required zone.
+			}},
 			false,
 			needDatastorePlacement)
 		if err != nil {
@@ -460,7 +466,7 @@ func Placement(
 	}
 
 	if curResult.ZoneName != "" && curResult.ZoneName != zoneName {
-		return nil, fmt.Errorf("preassigned zone %s was different than recommended zone %s",
+		return nil, fmt.Errorf("requested zone %s was different than recommended zone %s",
 			curResult.ZoneName, zoneName)
 	}
 

@@ -9,9 +9,14 @@ import (
 	. "github.com/onsi/gomega"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
+	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
@@ -20,6 +25,9 @@ import (
 )
 
 func intgTests() {
+	Describe("Mutable affinity admission", Serial,
+		Label(testlabels.Update, testlabels.EnvTest, testlabels.API, testlabels.Validation, testlabels.Webhook),
+		intgTestsMutableAffinity)
 
 	Describe(
 		"Create",
@@ -66,6 +74,28 @@ func intgTests() {
 		),
 		intgTestsValidateDelete,
 	)
+	Describe(
+		"CEL: ipamModes immutability",
+		Label(
+			testlabels.Update,
+			testlabels.EnvTest,
+			testlabels.API,
+			testlabels.Validation,
+			testlabels.Webhook,
+		),
+		intgTestsValidateIPAMModesImmutability,
+	)
+	Describe(
+		"CEL: portSettingName and externalRef",
+		Label(
+			testlabels.Create,
+			testlabels.EnvTest,
+			testlabels.API,
+			testlabels.Validation,
+			testlabels.Webhook,
+		),
+		intgTestsValidatePortSettingNameExternalRef,
+	)
 }
 
 type intgValidatingWebhookContext struct {
@@ -80,6 +110,23 @@ func newIntgValidatingWebhookContext() *intgValidatingWebhookContext {
 
 	ctx.vm = builder.DummyVirtualMachine()
 	ctx.vm.Namespace = ctx.Namespace
+
+	// The storage class is required on create, and it must resolve to a
+	// storage policy that is associated with the VM's namespace via a
+	// resource quota. The storage class is cluster-scoped, so it is removed
+	// explicitly once the spec completes.
+	sc := builder.DummyStorageClass()
+	sc.Name = dummyDefaultStorageClassName
+	quota := builder.DummyResourceQuota(
+		ctx.Namespace,
+		sc.Name+".storageclass.storage.k8s.io/persistentvolumeclaims")
+	Expect(ctrlclient.IgnoreAlreadyExists(
+		ctx.Client.Create(ctx, sc))).To(Succeed())
+	DeferCleanup(func() {
+		Expect(ctx.Client.Delete(ctx, sc)).To(Succeed())
+	})
+	Expect(ctx.Client.Create(ctx, quota)).To(Succeed())
+	ctx.vm.Spec.StorageClass = sc.Name
 
 	// add controller bus number to all volumes to simulate what the mutation
 	// webhook would do. We use bus 1 because bus 0 is rejected for CREATE
@@ -327,7 +374,7 @@ func intgTestsValidateUpdate() {
 
 			It("rejects the request", func() {
 				expectedReason := field.Forbidden(field.NewPath("spec", "guestID"),
-					"updates to this field is not allowed when VM power is on").Error()
+					"updates to this field are not allowed when VM power is on").Error()
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring(expectedReason))
 			})
@@ -354,7 +401,7 @@ func intgTestsValidateUpdate() {
 
 			It("rejects the request", func() {
 				expectedReason := field.Forbidden(field.NewPath("spec", "hardware", "cdrom[0]", "image"),
-					"updates to this field is not allowed when VM power is on").Error()
+					"updates to this field are not allowed when VM power is on").Error()
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring(expectedReason))
 			})
@@ -511,7 +558,7 @@ func intgTestsValidateCdromController() {
 				Expect(err.Error()).To(ContainSubstring(field.NewPath("spec", "hardware", "cdrom[0]", "controllerType").String()))
 				Expect(err.Error()).To(ContainSubstring(field.NewPath("spec", "hardware", "cdrom[0]", "controllerBusNumber").String()))
 				Expect(err.Error()).To(ContainSubstring(field.NewPath("spec", "hardware", "cdrom[0]", "unitNumber").String()))
-				Expect(err.Error()).To(ContainSubstring("updates to this field is not allowed when VM power is on"))
+				Expect(err.Error()).To(ContainSubstring("updates to this field are not allowed when VM power is on"))
 			})
 		})
 
@@ -527,4 +574,211 @@ func intgTestsValidateCdromController() {
 			})
 		})
 	})
+}
+
+const ipamModesImmutableMsg = "ipamModes cannot be changed after creation"
+
+func intgTestsValidateIPAMModesImmutability() {
+	var (
+		ctx *intgValidatingWebhookContext
+	)
+
+	BeforeEach(func() {
+		ctx = newIntgValidatingWebhookContext()
+	})
+
+	AfterEach(func() {
+		ctx.AfterEach()
+		ctx = nil
+	})
+
+	When("ipamModes is unset at creation", func() {
+		BeforeEach(func() {
+			Expect(ctx.Client.Create(ctx, ctx.vm)).To(Succeed())
+		})
+
+		It("rejects setting ipamModes on update", func() {
+			ctx.vm.Spec.Network.Interfaces[0].IPAMModes = []corev1.IPFamily{corev1.IPv4Protocol}
+			updateErr := ctx.Client.Update(ctx, ctx.vm)
+			Expect(apierrors.IsInvalid(updateErr)).To(BeTrue())
+			Expect(updateErr.Error()).To(ContainSubstring(ipamModesImmutableMsg))
+		})
+
+		It("allows an update that leaves ipamModes unset", func() {
+			ctx.vm.Spec.MinHardwareVersion += 2
+			ctx.vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+			Expect(ctx.Client.Update(ctx, ctx.vm)).To(Succeed())
+		})
+	})
+
+	When("ipamModes is set to a single family at creation", func() {
+		BeforeEach(func() {
+			ctx.vm.Spec.Network.Interfaces[0].IPAMModes = []corev1.IPFamily{corev1.IPv4Protocol}
+			Expect(ctx.Client.Create(ctx, ctx.vm)).To(Succeed())
+		})
+
+		It("rejects converting to dual-stack", func() {
+			ctx.vm.Spec.Network.Interfaces[0].IPAMModes = []corev1.IPFamily{corev1.IPv4Protocol, corev1.IPv6Protocol}
+			updateErr := ctx.Client.Update(ctx, ctx.vm)
+			Expect(apierrors.IsInvalid(updateErr)).To(BeTrue())
+			Expect(updateErr.Error()).To(ContainSubstring(ipamModesImmutableMsg))
+		})
+
+		It("rejects converting to the other single family", func() {
+			ctx.vm.Spec.Network.Interfaces[0].IPAMModes = []corev1.IPFamily{corev1.IPv6Protocol}
+			updateErr := ctx.Client.Update(ctx, ctx.vm)
+			Expect(apierrors.IsInvalid(updateErr)).To(BeTrue())
+			Expect(updateErr.Error()).To(ContainSubstring(ipamModesImmutableMsg))
+		})
+
+		It("rejects clearing ipamModes", func() {
+			ctx.vm.Spec.Network.Interfaces[0].IPAMModes = nil
+			updateErr := ctx.Client.Update(ctx, ctx.vm)
+			Expect(apierrors.IsInvalid(updateErr)).To(BeTrue())
+			Expect(updateErr.Error()).To(ContainSubstring(ipamModesImmutableMsg))
+		})
+
+		It("allows reordering interfaces without touching ipamModes", func() {
+			ctx.vm.Spec.Network.Interfaces = append(ctx.vm.Spec.Network.Interfaces,
+				vmopv1.VirtualMachineNetworkInterfaceSpec{Name: "eth1"})
+			Expect(ctx.Client.Update(ctx, ctx.vm)).To(Succeed())
+
+			// listType=map matches by name, not position, so swapping the
+			// slice order must not trip the immutability rule.
+			ifaces := ctx.vm.Spec.Network.Interfaces
+			ifaces[0], ifaces[1] = ifaces[1], ifaces[0]
+			Expect(ctx.Client.Update(ctx, ctx.vm)).To(Succeed())
+		})
+	})
+
+	When("ipamModes is set to dual-stack at creation", func() {
+		BeforeEach(func() {
+			ctx.vm.Spec.Network.Interfaces[0].IPAMModes = []corev1.IPFamily{corev1.IPv4Protocol, corev1.IPv6Protocol}
+			Expect(ctx.Client.Create(ctx, ctx.vm)).To(Succeed())
+		})
+
+		It("allows reordering the two families since listType=set makes them order-insensitive", func() {
+			ctx.vm.Spec.Network.Interfaces[0].IPAMModes = []corev1.IPFamily{corev1.IPv6Protocol, corev1.IPv4Protocol}
+			Expect(ctx.Client.Update(ctx, ctx.vm)).To(Succeed())
+		})
+
+		It("rejects dropping to single-stack", func() {
+			ctx.vm.Spec.Network.Interfaces[0].IPAMModes = []corev1.IPFamily{corev1.IPv4Protocol}
+			updateErr := ctx.Client.Update(ctx, ctx.vm)
+			Expect(apierrors.IsInvalid(updateErr)).To(BeTrue())
+			Expect(updateErr.Error()).To(ContainSubstring(ipamModesImmutableMsg))
+		})
+	})
+
+	When("adding a new interface", func() {
+		BeforeEach(func() {
+			Expect(ctx.Client.Create(ctx, ctx.vm)).To(Succeed())
+		})
+
+		It("allows the new interface to set ipamModes since it has no prior state", func() {
+			ctx.vm.Spec.Network.Interfaces = append(ctx.vm.Spec.Network.Interfaces,
+				vmopv1.VirtualMachineNetworkInterfaceSpec{
+					Name:      "eth1",
+					IPAMModes: []corev1.IPFamily{corev1.IPv6Protocol},
+				})
+			Expect(ctx.Client.Update(ctx, ctx.vm)).To(Succeed())
+		})
+	})
+
+	When("removing an interface that had ipamModes set", func() {
+		BeforeEach(func() {
+			ctx.vm.Spec.Network.Interfaces = append(ctx.vm.Spec.Network.Interfaces,
+				vmopv1.VirtualMachineNetworkInterfaceSpec{
+					Name:      "eth1",
+					IPAMModes: []corev1.IPFamily{corev1.IPv4Protocol},
+				})
+			Expect(ctx.Client.Create(ctx, ctx.vm)).To(Succeed())
+		})
+
+		It("allows deleting the interface entry entirely", func() {
+			ctx.vm.Spec.Network.Interfaces = ctx.vm.Spec.Network.Interfaces[:1]
+			Expect(ctx.Client.Update(ctx, ctx.vm)).To(Succeed())
+		})
+	})
+}
+
+func intgTestsValidatePortSettingNameExternalRef() {
+	var (
+		ctx *intgValidatingWebhookContext
+	)
+
+	BeforeEach(func() {
+		ctx = newIntgValidatingWebhookContext()
+	})
+
+	AfterEach(func() {
+		ctx.AfterEach()
+		ctx = nil
+	})
+
+	It("rejects portSettingName together with externalRef", func() {
+		iface := &ctx.vm.Spec.Network.Interfaces[0]
+		iface.Network = nil
+		iface.ExternalRef = &vmopv1common.LocalObjectRef{
+			APIVersion: "crd.nsx.vmware.com/v1alpha1",
+			Kind:       "SubnetPort",
+			Name:       "my-subnetport",
+		}
+		iface.PortSettingName = "my-port-setting"
+
+		createErr := ctx.Client.Create(ctx, ctx.vm)
+		Expect(apierrors.IsInvalid(createErr)).To(BeTrue(), "%v", createErr)
+		Expect(createErr.Error()).To(ContainSubstring(
+			`spec.network.interfaces[0].portSettingName: Forbidden: portSettingName and externalRef are mutually exclusive`))
+	})
+}
+
+func intgTestsMutableAffinity() {
+	DescribeTable("admits valid changes and rejects invalid topology through the API server", func(power vmopv1.VirtualMachinePowerState) {
+		original := pkgcfg.FromContext(suite)
+		DeferCleanup(func() { pkgcfg.SetContext(suite, func(c *pkgcfg.Config) { *c = original }) })
+		pkgcfg.SetContext(suite, func(c *pkgcfg.Config) {
+			c.Features.TaggingAPI = false
+			c.Features.VMAffinityDuringExecution = true
+			c.Features.VMHardAffinityDuringExecution = true
+		})
+		ctx := newIntgValidatingWebhookContext()
+		DeferCleanup(ctx.AfterEach)
+		ctx.vm.Spec.PowerState = power
+		metav1.SetMetaDataLabel(&ctx.vm.ObjectMeta, "app", "nginx")
+		if ctx.vm.Annotations == nil {
+			ctx.vm.Annotations = map[string]string{}
+		}
+		ctx.vm.Annotations[pkgconst.UpgradedToBuildVersionAnnotationKey] = testBuildVersion
+		ctx.vm.Annotations[pkgconst.UpgradedToSchemaVersionAnnotationKey] = vmopv1.GroupVersion.Version
+		ctx.vm.Annotations[pkgconst.UpgradedToFeatureVersionAnnotationKey] = vmopv1util.ActivatedFeatureVersion(suite).String()
+		Expect(ctx.Client.Create(ctx, ctx.vm)).To(Succeed())
+		key := ctrlclient.ObjectKeyFromObject(ctx.vm)
+		uid := ctx.vm.UID
+		term := vmopv1.VMAffinityTerm{TopologyKey: corev1.LabelHostname,
+			LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "nginx"}}}
+		for _, affinity := range []*vmopv1.AffinitySpec{
+			testAffinityTerms(false, "preferred", term), testAffinityTerms(true, "preferred", term), {}, nil,
+		} {
+			Expect(ctx.Client.Get(ctx, key, ctx.vm)).To(Succeed())
+			ctx.vm.Spec.Affinity = affinity
+			Expect(ctx.Client.Update(ctx, ctx.vm)).To(Succeed())
+			Expect(ctx.vm.UID).To(Equal(uid))
+			if affinity != nil && affinity.VMAffinity != nil {
+				for _, label := range []string{"unrelated", vmopv1.PausedVMLabelKey} {
+					before := ctx.vm.DeepCopy()
+					metav1.SetMetaDataLabel(&ctx.vm.ObjectMeta, label, "true")
+					Expect(ctx.Client.Patch(ctx, ctx.vm, ctrlclient.MergeFrom(before))).To(Succeed())
+					before = ctx.vm.DeepCopy()
+					delete(ctx.vm.Labels, label)
+					Expect(ctx.Client.Patch(ctx, ctx.vm, ctrlclient.MergeFrom(before))).To(Succeed())
+				}
+			}
+		}
+		term.TopologyKey = "invalid-topology"
+		ctx.vm.Spec.Affinity = testAffinityTerms(false, "preferred", term)
+		Expect(ctx.Client.Update(ctx, ctx.vm)).To(MatchError(ContainSubstring("topologyKey")))
+		Expect(ctx.Client.Get(ctx, key, ctx.vm)).To(Succeed())
+		Expect(ctx.vm.Spec.Affinity).To(BeNil())
+	}, Entry("powered on", vmopv1.VirtualMachinePowerStateOn), Entry("powered off", vmopv1.VirtualMachinePowerStateOff))
 }

@@ -6,6 +6,7 @@ package validation_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -29,9 +30,12 @@ import (
 )
 
 const (
-	url           = "https://127.0.0.1:%d/getrequestedcapacityforvirtualmachine"
-	vmSnapshotURL = "https://127.0.0.1:%d/getrequestedcapacityforvirtualmachinesnapshot"
-	contentType   = "application/json"
+	url = "https://127.0.0.1:%d/getrequestedcapacityforvirtualmachine"
+	// vmVACChangeURL is written out on purpose: SPQ builds this route, so the
+	// string is part of the contract with it and must not change by accident.
+	vmVACChangeURL = "https://127.0.0.1:%d/getrequestedcapacityforvirtualmachinevacchange"
+	vmSnapshotURL  = "https://127.0.0.1:%d/getrequestedcapacityforvirtualmachinesnapshot"
+	contentType    = "application/json"
 )
 
 func intgTests() {
@@ -55,6 +59,16 @@ func intgTests() {
 			testlabels.Webhook,
 		),
 		intgTestsValidateUpdate,
+	)
+	Describe(
+		"UpdateVMVACChange",
+		Label(
+			testlabels.Update,
+			testlabels.EnvTest,
+			testlabels.Validation,
+			testlabels.Webhook,
+		),
+		intgTestsValidateUpdateVACChange,
 	)
 
 	Describe(
@@ -136,7 +150,7 @@ func intgTestsValidateCreateVM() {
 		port := suite.GetManager().GetWebhookServer().(*webhook.DefaultServer).Options.Port
 		body, _ := json.Marshal(ar)
 
-		resp, err = httpClient.Post(fmt.Sprintf(url, port), contentType, bytes.NewBuffer(body))
+		resp, err = postJSON(httpClient, fmt.Sprintf(url, port), body)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))
 
@@ -290,7 +304,7 @@ func intgTestsValidateUpdate() {
 		port := suite.GetManager().GetWebhookServer().(*webhook.DefaultServer).Options.Port
 		body, _ := json.Marshal(ar)
 
-		resp, err = httpClient.Post(fmt.Sprintf(url, port), contentType, bytes.NewBuffer(body))
+		resp, err = postJSON(httpClient, fmt.Sprintf(url, port), body)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))
 
@@ -392,11 +406,45 @@ func intgTestsValidateCreateVMSnapshot() {
 						TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 					},
 				}
-				resp, err := httpClient.Post(fmt.Sprintf(vmSnapshotURL, port), contentType, bytes.NewBuffer(body))
+				resp, err := postJSON(httpClient, fmt.Sprintf(vmSnapshotURL, port), body)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(resp.StatusCode).To(Equal(http.StatusNotFound))
 				Expect(resp.Body.Close()).To(Succeed())
 			})
 		})
 	})
+}
+
+// intgTestsValidateUpdateVACChange covers the route SPQ calls for an update that
+// changes a VM's VolumeAttributesClass. The route is only registered if the
+// StoragePolicyMutability feature is enabled when the webhook is added to the
+// manager, which it is not in this suite, so the route must not be served.
+func intgTestsValidateUpdateVACChange() {
+	When("the StoragePolicyMutability feature is disabled", func() {
+		It("should return 404 when reaching the webhook, since getrequestedcapacityforvirtualmachinevacchange is not registered", func() {
+			port := suite.GetManager().GetWebhookServer().(*webhook.DefaultServer).Options.Port
+
+			httpClient := &http.Client{
+				Transport: &http.Transport{
+					TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+				},
+			}
+
+			resp, err := postJSON(httpClient, fmt.Sprintf(vmVACChangeURL, port), []byte("{}"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.StatusCode).To(Equal(http.StatusNotFound))
+			Expect(resp.Body.Close()).To(Succeed())
+		})
+	})
+}
+
+// postJSON sends body to url as an HTTP POST request.
+func postJSON(c *http.Client, url string, body []byte) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(
+		context.Background(), http.MethodPost, url, bytes.NewBuffer(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", contentType)
+	return c.Do(req)
 }

@@ -5,8 +5,8 @@
 package crd_test
 
 import (
-	goruntime "runtime"
 	"path/filepath"
+	goruntime "runtime"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -18,8 +18,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
-	"github.com/vmware-tanzu/vm-operator/test/testutil"
 	_ "github.com/vmware-tanzu/vm-operator/test/builder/log"
+	"github.com/vmware-tanzu/vm-operator/test/testutil"
 )
 
 var (
@@ -45,6 +45,10 @@ var _ = BeforeSuite(func() {
 	envTestEnv = &envtest.Environment{
 		BinaryAssetsDirectory: filepath.Join(rootDir, "hack", "tools", "bin", goruntime.GOOS+"_"+goruntime.GOARCH),
 	}
+	// These tests exercise CRD validation, defaulting, and writes, not watch
+	// caching. Disable the watch cache so CRD finalization does not depend on
+	// cache initialization when listing custom resources during cleanup.
+	envTestEnv.ControlPlane.GetAPIServer().Configure().Set("watch-cache", "false")
 
 	cfg, err := envTestEnv.Start()
 	Expect(err).NotTo(HaveOccurred())

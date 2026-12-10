@@ -36,6 +36,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	"github.com/vmware-tanzu/vm-operator/api/v1alpha6/sysprep"
 	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
+	vspherepolv1 "github.com/vmware-tanzu/vm-operator/external/vsphere-policy/api/v1alpha1"
 	pkgbuilder "github.com/vmware-tanzu/vm-operator/pkg/builder"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
@@ -63,6 +64,7 @@ const (
 	dummyPausedVMLabelVal          = "dummy-devops"
 	dummyVmiName                   = "vmi-dummy"
 	dummyNamespaceName             = "dummy-vm-namespace-for-webhook-validation"
+	dummyDefaultStorageClassName   = "dummy-default-storage-class"
 	dummyClusterModuleAnnVal       = "dummy-cluster-module"
 	dummyGroupName                 = "dummy-group"
 	dummyPVCName                   = "dummy-pvc"
@@ -85,6 +87,80 @@ type testParams struct {
 	expectAllowed           bool
 	skipBypassUpgradeCheck  bool
 	skipSetControllerForPVC bool
+}
+
+// createVMClass creates a VirtualMachineClass named newVMClass in
+// ctx.vm.Namespace and ensures it is readable from the fake client before
+// returning.
+func createVMClass(ctx *unitValidatingWebhookContext) {
+	class := &vmopv1.VirtualMachineClass{
+		ObjectMeta: metav1.ObjectMeta{Name: newVMClass, Namespace: ctx.vm.Namespace},
+	}
+	Expect(ctx.Client.Create(ctx, class)).To(Succeed())
+	Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(class), class)).To(Succeed())
+}
+
+// createInactiveClassInstance creates a VirtualMachineClassInstance with no
+// active label and no owner reference — used to simulate an instance that has
+// not yet been marked active.
+func createInactiveClassInstance(ctx *unitValidatingWebhookContext, instanceName string) {
+	instance := &vmopv1.VirtualMachineClassInstance{
+		ObjectMeta: metav1.ObjectMeta{Name: instanceName, Namespace: ctx.vm.Namespace},
+	}
+	Expect(ctx.Client.Create(ctx, instance)).To(Succeed())
+}
+
+// createActiveClassInstance creates an active VirtualMachineClassInstance whose
+// owner reference points to className.
+func createActiveClassInstance(ctx *unitValidatingWebhookContext, instanceName, className string) {
+	instance := &vmopv1.VirtualMachineClassInstance{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      instanceName,
+			Namespace: ctx.vm.Namespace,
+			OwnerReferences: []metav1.OwnerReference{
+				{
+					APIVersion: "vmoperator.vmware.com/v1alpha6",
+					Kind:       "VirtualMachineClass",
+					Name:       className,
+				},
+			},
+			Labels: map[string]string{vmopv1.VMClassInstanceActiveLabelKey: ""},
+		},
+	}
+	Expect(ctx.Client.Create(ctx, instance)).To(Succeed())
+}
+
+// createActiveClassInstanceWithWrongOwner creates an active
+// VirtualMachineClassInstance whose owner reference points to wrongOwner
+// rather than the class named in spec.className.
+func createActiveClassInstanceWithWrongOwner(
+	ctx *unitValidatingWebhookContext, instanceName, wrongOwner string) {
+
+	instance := &vmopv1.VirtualMachineClassInstance{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            instanceName,
+			Namespace:       ctx.vm.Namespace,
+			OwnerReferences: []metav1.OwnerReference{{Name: wrongOwner}},
+			Labels:          map[string]string{vmopv1.VMClassInstanceActiveLabelKey: ""},
+		},
+	}
+	Expect(ctx.Client.Create(ctx, instance)).To(Succeed())
+}
+
+// setAdminAnnotations sets the admin-only annotations on a VM with values
+// optionally suffixed by suffix. These are the annotations that are
+// restricted to privileged users on both create and update.
+func setAdminAnnotations(vm *vmopv1.VirtualMachine, suffix string) {
+	if vm.Annotations == nil {
+		vm.Annotations = make(map[string]string)
+	}
+	vm.Annotations[vmopv1.InstanceIDAnnotation] = dummyInstanceIDVal + suffix
+	vm.Annotations[vmopv1.FirstBootDoneAnnotation] = dummyFirstBootDoneVal + suffix
+	vm.Annotations[vmopv1.RestoredVMAnnotation] = dummyRegisteredAnnVal + suffix
+	vm.Annotations[vmopv1.ImportedVMAnnotation] = dummyImportedAnnVal + suffix
+	vm.Annotations[vmopv1.FailedOverVMAnnotation] = dummyFailedOverAnnVal + suffix
+	vm.Annotations[anno2extraconfig.ManagementProxyAllowListAnnotation] = dummyVmiName + suffix
+	vm.Annotations[anno2extraconfig.ManagementProxyWatermarkAnnotation] = dummyVmiName + suffix
 }
 
 func bypassUpgradeCheck(ctx *context.Context, objects ...metav1.Object) {
@@ -113,10 +189,52 @@ func doValidateWithMsg(msgs ...string) func(admission.Response) {
 	}
 }
 
+// doValidateOnlyMsg is like doValidateWithMsg, but it also asserts that the
+// reason is not any longer than the messages, i.e. no other validation error
+// was reported, such as the same problem a second time under a different field.
+func doValidateOnlyMsg(msgs ...string) func(admission.Response) {
+	return func(response admission.Response) {
+		reasons := string(response.Result.Reason)
+		for _, m := range msgs {
+			ExpectWithOffset(1, reasons).To(ContainSubstring(m))
+			ExpectWithOffset(1, strings.Count(reasons, m)).To(Equal(1))
+			reasons = strings.Replace(reasons, m, "", 1)
+		}
+		ExpectWithOffset(1, strings.Trim(reasons, ", ")).To(BeEmpty())
+	}
+}
+
+// markStoragePolicyEncrypted records on the StoragePolicy for the profile ID
+// whether or not the storage policy is encrypted, regardless of whether the
+// profile ID comes from a StorageClass or a VolumeAttributesClass. The
+// StorageClass that is used to do so is not created since only its name and UID
+// are used to own the StoragePolicy.
+func markStoragePolicyEncrypted(
+	ctx *unitValidatingWebhookContext,
+	profileID string,
+	encrypted bool) {
+
+	GinkgoHelper()
+
+	sc := builder.DummyStorageClassWithID(profileID)
+	sc.Name = "owner-of-" + profileID
+	Expect(kubeutil.MarkEncryptedStorageClass(
+		ctx,
+		ctx.Client,
+		*sc,
+		encrypted)).To(Succeed())
+}
+
 // doTestWithContext runs a table-style validating webhook test using the provided ctx.
-// It calls ValidateUpdate when ctx.oldVM is set, otherwise ValidateCreate. Use when a nested Context owns a
-// dedicated ctx and the outer commonCreateAndUpdateValidations doTest closure would bind the wrong ctx.
+// It calls ValidateUpdate when ctx.oldVM is set, otherwise ValidateCreate.
+//
+// Use this function when a nested Context owns a dedicated ctx variable.  The outer
+// doTest closures in unitTestsValidateCreate and unitTestsValidateUpdate capture
+// their own ctx by closure and cannot be replaced by this helper without changing
+// upgrade-annotation semantics.
 func doTestWithContext(ctx *unitValidatingWebhookContext, args testParams) {
+	GinkgoHelper()
+
 	args.setup(ctx)
 
 	var err error
@@ -160,6 +278,7 @@ func unitTests() {
 		unitTestsValidateUpdate,
 	)
 	controllerTests()
+	nicUnitNumberTests()
 	Describe(
 		"Delete",
 		Label(
@@ -182,6 +301,17 @@ func newUnitTestContextForValidatingWebhook(isUpdate bool) *unitValidatingWebhoo
 	vm.Name = "dummy-vm"
 	vm.Namespace = dummyNamespaceName
 
+	defaultSC := builder.DummyStorageClass()
+	defaultSC.Name = dummyDefaultStorageClassName
+
+	// The storage class is required on create
+	vm.Spec.StorageClass = defaultSC.Name
+
+	defaultQuota := builder.DummyResourceQuota(
+		dummyNamespaceName,
+		defaultSC.Name+".storageclass.storage.k8s.io/persistentvolumeclaims")
+	defaultQuota.Name = defaultSC.Name + "-quota"
+
 	var (
 		oldVM  *vmopv1.VirtualMachine
 		oldObj *unstructured.Unstructured
@@ -200,13 +330,25 @@ func newUnitTestContextForValidatingWebhook(isUpdate bool) *unitValidatingWebhoo
 
 	az := builder.DummyAvailabilityZone()
 	zone := builder.DummyZone(dummyNamespaceName)
-	initObjects := []client.Object{az, zone}
+	initObjects := []client.Object{az, zone, defaultSC, defaultQuota}
 
 	return &unitValidatingWebhookContext{
 		UnitTestContextForValidatingWebhook: *suite.NewUnitTestContextForValidatingWebhook(obj, oldObj, initObjects...),
 		vm:                                  vm,
 		oldVM:                               oldVM,
 	}
+}
+
+func createRequiredDuringExecutionPolicy(ctx *unitValidatingWebhookContext) {
+	pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+		config.Features.VMHardAffinityDuringExecution = true
+	})
+	ExpectWithOffset(1, ctx.Client.Create(ctx, &vspherepolv1.RequiredDuringExecutionVMPlacementPolicy{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "any-name",
+			Namespace: ctx.vm.Namespace,
+		},
+	})).To(Succeed())
 }
 
 // setControllerForPVC sets controllerBusNumber and controllerType
@@ -276,6 +418,119 @@ func setControllerForPVCWithBusNumber(vm *vmopv1.VirtualMachine, defaultBusNum i
 }
 
 // Validate Create operations.
+// affinityValidationCases exercises every term list through public admission.
+func affinityValidationCases(doTest func(testParams)) {
+	Context("Integrated affinity validation", func() {
+		for _, anti := range []bool{false, true} {
+			for _, bucket := range []string{"preferred", "required", "hard"} {
+				for _, invalid := range []string{
+					"valid", "topology", "operator", "reserved label", "reserved expression",
+					"invalid label key", "invalid label value", "invalid expression key", "invalid expression value",
+					"valid qualified key and empty value",
+				} {
+					It(fmt.Sprintf("validates anti=%t %s %s", anti, bucket, invalid), func() {
+						allowed := strings.HasPrefix(invalid, "valid")
+						doTest(testParams{
+							expectAllowed: allowed,
+							setup: func(ctx *unitValidatingWebhookContext) {
+								pkgcfg.SetContext(ctx, func(c *pkgcfg.Config) {
+									c.Features.TaggingAPI = false
+									c.Features.VMAffinityDuringExecution = true
+								})
+								createRequiredDuringExecutionPolicy(ctx)
+								metav1.SetMetaDataLabel(&ctx.vm.ObjectMeta, "app", "nginx")
+								term := vmopv1.VMAffinityTerm{TopologyKey: corev1.LabelHostname,
+									LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "nginx"}}}
+								switch invalid {
+								case "topology":
+									term.TopologyKey = "invalid"
+								case "operator":
+									term.LabelSelector.MatchExpressions = []metav1.LabelSelectorRequirement{{Key: "app", Operator: metav1.LabelSelectorOpNotIn, Values: []string{"nginx"}}}
+								case "reserved label":
+									term.LabelSelector.MatchLabels = map[string]string{"vmoperator.vmware.com/test": "value"}
+								case "reserved expression":
+									term.LabelSelector.MatchExpressions = []metav1.LabelSelectorRequirement{{Key: "vmoperator.vmware.com/test", Operator: metav1.LabelSelectorOpIn, Values: []string{"value"}}}
+								case "invalid label key":
+									term.LabelSelector.MatchLabels = map[string]string{"bad:key": "nginx"}
+								case "invalid label value":
+									term.LabelSelector.MatchLabels = map[string]string{"app": "bad:value"}
+								case "invalid expression key":
+									term.LabelSelector.MatchExpressions = []metav1.LabelSelectorRequirement{{Key: "bad:key", Operator: metav1.LabelSelectorOpIn, Values: []string{"nginx"}}}
+								case "invalid expression value":
+									term.LabelSelector.MatchExpressions = []metav1.LabelSelectorRequirement{{Key: "app", Operator: metav1.LabelSelectorOpIn, Values: []string{"nginx", "bad value"}}}
+								case "valid qualified key and empty value":
+									metav1.SetMetaDataLabel(&ctx.vm.ObjectMeta, "example.com/app", "")
+									term.LabelSelector = &metav1.LabelSelector{
+										MatchLabels:      map[string]string{"example.com/app": ""},
+										MatchExpressions: []metav1.LabelSelectorRequirement{{Key: "example.com/app", Operator: metav1.LabelSelectorOpIn, Values: []string{""}}},
+									}
+								}
+								ctx.vm.Spec.Affinity = testAffinityTerms(anti, bucket, term)
+							},
+							validate: func(response admission.Response) {
+								if !allowed {
+									Expect(string(response.Result.Reason)).To(ContainSubstring("spec.affinity."))
+									Expect(string(response.Result.Reason)).ToNot(ContainSubstring("updating Affinity is not allowed"))
+								}
+								if strings.HasPrefix(invalid, "invalid") {
+									Expect(string(response.Result.Reason)).To(ContainSubstring("Invalid value:"))
+								}
+							},
+						})
+					})
+				}
+			}
+		}
+	})
+	Context("Legacy affinity selector syntax", func() {
+		It("does not validate label syntax when VMHardAffinityDuringExecution is disabled", func() {
+			doTest(testParams{
+				expectAllowed: true,
+				setup: func(ctx *unitValidatingWebhookContext) {
+					pkgcfg.SetContext(ctx, func(c *pkgcfg.Config) {
+						c.Features.VMHardAffinityDuringExecution = false
+						c.Features.VMGroups = true
+					})
+					ctx.vm.Spec.GroupName = "group"
+					ctx.vm.Spec.Affinity = testAffinityTerms(false, "preferred", vmopv1.VMAffinityTerm{
+						TopologyKey: corev1.LabelTopologyZone,
+						LabelSelector: &metav1.LabelSelector{
+							MatchLabels: map[string]string{"bad:key": "bad value"},
+						},
+					})
+					if ctx.oldVM != nil {
+						// Legacy affinity is immutable, so keep it unchanged on update.
+						ctx.oldVM.Spec.GroupName = ctx.vm.Spec.GroupName
+						ctx.oldVM.Spec.Affinity = ctx.vm.Spec.Affinity.DeepCopy()
+					}
+				},
+			})
+		})
+	})
+}
+
+func testAffinityTerms(anti bool, bucket string, term vmopv1.VMAffinityTerm) *vmopv1.AffinitySpec {
+	var preferred, required, hard []vmopv1.VMAffinityTerm
+	switch bucket {
+	case "preferred":
+		preferred = []vmopv1.VMAffinityTerm{term}
+	case "required":
+		required = []vmopv1.VMAffinityTerm{term}
+	case "hard":
+		hard = []vmopv1.VMAffinityTerm{term}
+	}
+	if anti {
+		return &vmopv1.AffinitySpec{VMAntiAffinity: &vmopv1.VMAntiAffinitySpec{
+			PreferredDuringSchedulingPreferredDuringExecution: preferred,
+			RequiredDuringSchedulingPreferredDuringExecution:  required,
+			RequiredDuringSchedulingRequiredDuringExecution:   hard}}
+	}
+	return &vmopv1.AffinitySpec{VMAffinity: &vmopv1.VMAffinitySpec{
+		PreferredDuringSchedulingPreferredDuringExecution: preferred,
+		RequiredDuringSchedulingPreferredDuringExecution:  required,
+		RequiredDuringSchedulingRequiredDuringExecution:   hard}}
+}
+
 func unitTestsValidateCreate() {
 
 	var (
@@ -416,6 +671,8 @@ func unitTestsValidateCreate() {
 	)
 
 	doTest := func(args testParams) {
+		GinkgoHelper()
+
 		args.setup(ctx)
 
 		var err error
@@ -429,6 +686,8 @@ func unitTestsValidateCreate() {
 			args.validate(response)
 		}
 	}
+
+	affinityValidationCases(doTest)
 
 	Context("PVC Volume Controller Fields", func() {
 		DescribeTable("create", doTest,
@@ -496,6 +755,43 @@ func unitTestsValidateCreate() {
 					validate: doValidateWithMsg(
 						field.Required(volPath.Index(0).Child("controllerType"), "").Error(),
 					),
+				},
+			),
+			Entry("should allow MicrosoftWSFC volume with a ReadWriteMany PVC and no controller assignment",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						// At Create time, the VM's controller topology is not
+						// yet known -- it is only discovered once backfill
+						// runs on Update. A MicrosoftWSFC volume cannot be
+						// denied here for lacking a shared controller, since
+						// nothing can assign one yet.
+						pvc := &corev1.PersistentVolumeClaim{
+							ObjectMeta: metav1.ObjectMeta{
+								Name:      "wsfc-rwx-pvc",
+								Namespace: ctx.vm.Namespace,
+							},
+							Spec: corev1.PersistentVolumeClaimSpec{
+								AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany},
+							},
+						}
+						Expect(ctx.Client.Create(ctx, pvc)).To(Succeed())
+
+						ctx.vm.Spec.Volumes = []vmopv1.VirtualMachineVolume{
+							{
+								Name: "wsfc-vol",
+								VirtualMachineVolumeSource: vmopv1.VirtualMachineVolumeSource{
+									PersistentVolumeClaim: &vmopv1.PersistentVolumeClaimVolumeSource{
+										PersistentVolumeClaimVolumeSource: corev1.PersistentVolumeClaimVolumeSource{
+											ClaimName: "wsfc-rwx-pvc",
+										},
+									},
+								},
+								ApplicationType: vmopv1.VolumeApplicationTypeMicrosoftWSFC,
+								DiskMode:        vmopv1.VolumeDiskModeIndependentPersistent,
+							},
+						}
+					},
+					expectAllowed: true,
 				},
 			),
 		)
@@ -600,12 +896,30 @@ func unitTestsValidateCreate() {
 					expectAllowed: true,
 				},
 			),
-			Entry("when WorkloadDomainIsolation capability enabled, should allow when VM created by CAPV that specifies a zone being deleted",
+			Entry("when WorkloadDomainIsolation capability enabled, should allow when VM created by CAPV (legacy NS and SA) that specifies a zone being deleted",
 				testParams{
 					setup: func(ctx *unitValidatingWebhookContext) {
 						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
 							config.Features.WorkloadDomainIsolation = true
 							ctx.UserInfo.Username = "system:serviceaccount:svc-tkg-domain-c52:default"
+						})
+						zoneName := builder.DummyZoneName
+						ctx.vm.Labels[corev1.LabelTopologyZone] = zoneName
+						zone := &topologyv1.Zone{}
+						Expect(ctx.Client.Get(ctx, client.ObjectKey{Name: zoneName, Namespace: dummyNamespaceName}, zone)).To(Succeed())
+						zone.Finalizers = []string{"test"}
+						Expect(ctx.Client.Update(ctx, zone)).To(Succeed())
+						Expect(ctx.Client.Delete(ctx, zone)).To(Succeed())
+					},
+					expectAllowed: true,
+				},
+			),
+			Entry("when WorkloadDomainIsolation capability enabled, should allow when VM created by CAPV (new NS and capv-manager SA) that specifies a zone being deleted",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.WorkloadDomainIsolation = true
+							ctx.UserInfo.Username = "system:serviceaccount:svc-tkg-123ab:capv-manager"
 						})
 						zoneName := builder.DummyZoneName
 						ctx.vm.Labels[corev1.LabelTopologyZone] = zoneName
@@ -729,7 +1043,7 @@ func unitTestsValidateCreate() {
 						Name: "new-class-instance",
 					}
 					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-						config.Features.VMResize = true
+						config.Features.VMResizeCPUMemory = true
 						config.Features.ImmutableClasses = true
 					})
 				},
@@ -742,32 +1056,11 @@ func unitTestsValidateCreate() {
 			testParams{
 				setup: func(ctx *unitValidatingWebhookContext) {
 					ctx.vm.Spec.ClassName = newVMClass
-					ctx.vm.Spec.Class = &common.LocalObjectRef{
-						Name: "new-class-instance",
-					}
-
-					// Create the class
-					class := &vmopv1.VirtualMachineClass{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      newVMClass,
-							Namespace: ctx.vm.Namespace,
-						},
-					}
-					Expect(ctx.Client.Create(ctx, class)).To(Succeed())
-					// Fetch the class so we can set an ownerref.
-					Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(class), class)).To(Succeed())
-
-					// Create the instance with the correct OwnerRef that points to the correct VM class
-					classInstance := &vmopv1.VirtualMachineClassInstance{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      "new-class-instance",
-							Namespace: ctx.vm.Namespace,
-						},
-					}
-					Expect(ctx.Client.Create(ctx, classInstance)).To(Succeed())
-
+					ctx.vm.Spec.Class = &common.LocalObjectRef{Name: "new-class-instance"}
+					createVMClass(ctx)
+					createInactiveClassInstance(ctx, "new-class-instance")
 					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-						config.Features.VMResize = true
+						config.Features.VMResizeCPUMemory = true
 						config.Features.ImmutableClasses = true
 					})
 				},
@@ -780,41 +1073,11 @@ func unitTestsValidateCreate() {
 			testParams{
 				setup: func(ctx *unitValidatingWebhookContext) {
 					ctx.vm.Spec.ClassName = newVMClass
-					ctx.vm.Spec.Class = &common.LocalObjectRef{
-						Name: "new-class-instance",
-					}
-
-					// Create the class
-					class := &vmopv1.VirtualMachineClass{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      newVMClass,
-							Namespace: ctx.vm.Namespace,
-						},
-					}
-					Expect(ctx.Client.Create(ctx, class)).To(Succeed())
-					// Fetch the class so we can set an ownerref.
-					Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(class), class)).To(Succeed())
-
-					// Create the instance without an OwnerRef that points to some other VM class
-					classInstance := &vmopv1.VirtualMachineClassInstance{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      "new-class-instance",
-							Namespace: ctx.vm.Namespace,
-							OwnerReferences: []metav1.OwnerReference{
-								{
-									Name: "random-vm-class",
-								},
-							},
-							// Set the label to mark the instance as active
-							Labels: map[string]string{
-								vmopv1.VMClassInstanceActiveLabelKey: "",
-							},
-						},
-					}
-					Expect(ctx.Client.Create(ctx, classInstance)).To(Succeed())
-
+					ctx.vm.Spec.Class = &common.LocalObjectRef{Name: "new-class-instance"}
+					createVMClass(ctx)
+					createActiveClassInstanceWithWrongOwner(ctx, "new-class-instance", "random-vm-class")
 					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-						config.Features.VMResize = true
+						config.Features.VMResizeCPUMemory = true
 						config.Features.ImmutableClasses = true
 					})
 				},
@@ -827,43 +1090,11 @@ func unitTestsValidateCreate() {
 			testParams{
 				setup: func(ctx *unitValidatingWebhookContext) {
 					ctx.vm.Spec.ClassName = newVMClass
-					ctx.vm.Spec.Class = &common.LocalObjectRef{
-						Name: "new-class-instance",
-					}
-
-					// Create the class
-					class := &vmopv1.VirtualMachineClass{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      newVMClass,
-							Namespace: ctx.vm.Namespace,
-						},
-					}
-					Expect(ctx.Client.Create(ctx, class)).To(Succeed())
-					// Fetch the class so we can set an ownerref.
-					Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(class), class)).To(Succeed())
-
-					// Create the instance with the correct OwnerRef that points to the correct VM class
-					classInstance := &vmopv1.VirtualMachineClassInstance{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      "new-class-instance",
-							Namespace: ctx.vm.Namespace,
-							OwnerReferences: []metav1.OwnerReference{
-								{
-									APIVersion: "vmoperator.vmware.com/v1alpha6",
-									Name:       newVMClass,
-									Kind:       "VirtualMachineClass",
-								},
-							},
-							// Set the label to mark the instance as active
-							Labels: map[string]string{
-								vmopv1.VMClassInstanceActiveLabelKey: "",
-							},
-						},
-					}
-					Expect(ctx.Client.Create(ctx, classInstance)).To(Succeed())
-
+					ctx.vm.Spec.Class = &common.LocalObjectRef{Name: "new-class-instance"}
+					createVMClass(ctx)
+					createActiveClassInstance(ctx, "new-class-instance", newVMClass)
 					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-						config.Features.VMResize = true
+						config.Features.VMResizeCPUMemory = true
 						config.Features.ImmutableClasses = true
 					})
 				},
@@ -1370,6 +1601,152 @@ func unitTestsValidateCreate() {
 		),
 	)
 
+	// The storage policy that decides whether or not a VM may specify an
+	// EncryptionClass comes from the VolumeAttributesClass when the VM
+	// specifies one, otherwise from the StorageClass.
+	Context("spec.crypto with spec.volumeAttributesClassName", func() {
+		const (
+			scProfileID  = "4e3c2717-1d2c-400f-a3ac-1e75d67820b9"
+			vacProfileID = "c1d3a5b7-9e2f-4a68-8b0d-7f6e5d4c3b2a"
+		)
+
+		// setupVMWithVAC creates the StorageClass and the VolumeAttributesClass
+		// the VM specifies, and records whether or not the storage policy of
+		// each is encrypted. The VolumeAttributesClass's policy is associated
+		// with the VM's namespace. The VM specifies an EncryptionClass.
+		setupVMWithVAC := func(
+			ctx *unitValidatingWebhookContext,
+			scEncrypted, vacEncrypted bool) {
+
+			sc := builder.DummyStorageClassWithID(scProfileID)
+			Expect(ctx.Client.Create(ctx, sc)).To(Succeed())
+			markStoragePolicyEncrypted(ctx, scProfileID, scEncrypted)
+
+			vac := builder.DummyVolumeAttributesClassWithID(vacProfileID)
+			Expect(ctx.Client.Create(ctx, vac)).To(Succeed())
+			markStoragePolicyEncrypted(ctx, vacProfileID, vacEncrypted)
+
+			Expect(ctx.Client.Create(ctx, builder.DummyStoragePolicyQuota(
+				vac.Name+"-storagepolicyquota",
+				ctx.vm.Namespace,
+				vacProfileID))).To(Succeed())
+
+			ctx.vm.Spec.StorageClass = sc.Name
+			ctx.vm.Spec.VolumeAttributesClassName = vac.Name
+			ctx.vm.Spec.Crypto = &vmopv1.VirtualMachineCryptoSpec{
+				EncryptionClassName: fake,
+			}
+			ctx.vm.Spec.Volumes = nil
+		}
+
+		BeforeEach(func() {
+			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+				config.Features.BringYourOwnEncryptionKey = true
+				config.Features.PodVMOnStretchedSupervisor = true
+				config.Features.StoragePolicyMutability = true
+			})
+		})
+
+		DescribeTable("create", doTest,
+			Entry("allow spec.crypto.encryptionClassName when only the VolumeAttributesClass's storage policy is encrypted",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						setupVMWithVAC(ctx, false, true)
+					},
+					expectAllowed: true,
+				},
+			),
+			Entry("disallow spec.crypto.encryptionClassName when only the StorageClass's storage policy is encrypted",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						setupVMWithVAC(ctx, true, false)
+					},
+					validate: doValidateOnlyMsg(
+						`spec.crypto.encryptionClassName: Invalid value: "fake": requires spec.volumeAttributesClassName specify an encryption storage policy`),
+				},
+			),
+			Entry("disallow spec.crypto.encryptionClassName when neither storage policy is encrypted",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						setupVMWithVAC(ctx, false, false)
+					},
+					validate: doValidateOnlyMsg(
+						`spec.crypto.encryptionClassName: Invalid value: "fake": requires spec.volumeAttributesClassName specify an encryption storage policy`),
+				},
+			),
+			Entry("allow spec.crypto.encryptionClassName when both storage policies are encrypted",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						setupVMWithVAC(ctx, true, true)
+					},
+					expectAllowed: true,
+				},
+			),
+			// A VolumeAttributesClass that does not exist is invalid on
+			// spec.volumeAttributesClassName twice: once when the
+			// VolumeAttributesClass itself is validated, and once when
+			// spec.crypto.encryptionClassName is, which cannot be done without the
+			// VM's storage policy. It is not an internal error of the
+			// EncryptionClass.
+			Entry("disallow when the VolumeAttributesClass is not found",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						setupVMWithVAC(ctx, true, true)
+						ctx.vm.Spec.VolumeAttributesClassName += "-not-found"
+					},
+					validate: doValidateOnlyMsg(
+						`spec.volumeAttributesClassName: Invalid value: "dummy-vac-not-found": volumeattributesclasses.storage.k8s.io "dummy-vac-not-found" not found`,
+						`spec.volumeAttributesClassName: Not found: "dummy-vac-not-found"`),
+				},
+			),
+			Entry("disallow when the VolumeAttributesClass has no storage policy ID",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						setupVMWithVAC(ctx, true, true)
+
+						var vac storagev1.VolumeAttributesClass
+						Expect(ctx.Client.Get(ctx, client.ObjectKey{
+							Name: ctx.vm.Spec.VolumeAttributesClassName,
+						}, &vac)).To(Succeed())
+						vac.Parameters = nil
+						Expect(ctx.Client.Update(ctx, &vac)).To(Succeed())
+					},
+					validate: doValidateOnlyMsg(
+						`spec.volumeAttributesClassName: Invalid value: "dummy-vac": VolumeAttributesClass "dummy-vac" does not have "storagePolicyID" parameter`,
+						`spec.crypto.encryptionClassName: Internal error: failed to get storage policy ID from VolumeAttributesClass "dummy-vac": VolumeAttributesClass "dummy-vac" does not have "storagePolicyID" parameter`),
+				},
+			),
+			// While the capability is not enabled the VolumeAttributesClass is rejected
+			// and not considered, so the EncryptionClass is validated against the
+			// StorageClass's storage policy.
+			Entry("disallow the VolumeAttributesClass when the StoragePolicyMutability feature is disabled",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						setupVMWithVAC(ctx, true, true)
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.StoragePolicyMutability = false
+						})
+					},
+					validate: doValidateOnlyMsg(
+						`spec.volumeAttributesClassName: Invalid value: "dummy-vac": VolumeAttributesClass "dummy-vac" object is specified but capability is not enabled`),
+				},
+			),
+			Entry("disallow the VolumeAttributesClass and the EncryptionClass when the StoragePolicyMutability feature is disabled and the StorageClass's storage policy is not encrypted",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						setupVMWithVAC(ctx, false, true)
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.StoragePolicyMutability = false
+						})
+					},
+					validate: doValidateOnlyMsg(
+						`spec.volumeAttributesClassName: Invalid value: "dummy-vac": VolumeAttributesClass "dummy-vac" object is specified but capability is not enabled`,
+						`spec.crypto.encryptionClassName: Invalid value: "fake": requires spec.storageClass specify an encryption storage class`),
+				},
+			),
+		)
+	})
+
 	Context("Annotations", func() {
 		annotationPath := field.NewPath("metadata", "annotations")
 
@@ -1377,13 +1754,7 @@ func unitTestsValidateCreate() {
 			Entry("should disallow creating VM with admin-only annotations set by SSO user",
 				testParams{
 					setup: func(ctx *unitValidatingWebhookContext) {
-						ctx.vm.Annotations[vmopv1.InstanceIDAnnotation] = dummyInstanceIDVal
-						ctx.vm.Annotations[vmopv1.FirstBootDoneAnnotation] = dummyFirstBootDoneVal
-						ctx.vm.Annotations[vmopv1.RestoredVMAnnotation] = dummyRegisteredAnnVal
-						ctx.vm.Annotations[vmopv1.ImportedVMAnnotation] = dummyImportedAnnVal
-						ctx.vm.Annotations[vmopv1.FailedOverVMAnnotation] = dummyFailedOverAnnVal
-						ctx.vm.Annotations[anno2extraconfig.ManagementProxyAllowListAnnotation] = dummyVmiName
-						ctx.vm.Annotations[anno2extraconfig.ManagementProxyWatermarkAnnotation] = dummyVmiName
+						setAdminAnnotations(ctx.vm, "")
 					},
 					validate: doValidateWithMsg(
 						field.Forbidden(annotationPath.Key(vmopv1.RestoredVMAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
@@ -1400,14 +1771,7 @@ func unitTestsValidateCreate() {
 				testParams{
 					setup: func(ctx *unitValidatingWebhookContext) {
 						ctx.IsPrivilegedAccount = true
-
-						ctx.vm.Annotations[vmopv1.InstanceIDAnnotation] = dummyInstanceIDVal
-						ctx.vm.Annotations[vmopv1.FirstBootDoneAnnotation] = dummyFirstBootDoneVal
-						ctx.vm.Annotations[vmopv1.RestoredVMAnnotation] = dummyRegisteredAnnVal
-						ctx.vm.Annotations[vmopv1.ImportedVMAnnotation] = dummyImportedAnnVal
-						ctx.vm.Annotations[vmopv1.FailedOverVMAnnotation] = dummyFailedOverAnnVal
-						ctx.vm.Annotations[anno2extraconfig.ManagementProxyAllowListAnnotation] = dummyVmiName
-						ctx.vm.Annotations[anno2extraconfig.ManagementProxyWatermarkAnnotation] = dummyVmiName
+						setAdminAnnotations(ctx.vm, "")
 					},
 					expectAllowed: true,
 				},
@@ -1423,13 +1787,7 @@ func unitTestsValidateCreate() {
 						ctx.UserInfo.Username = fakeWCPUser
 						ctx.IsPrivilegedAccount = pkgbuilder.IsPrivilegedAccount(ctx.WebhookContext, ctx.UserInfo)
 
-						ctx.vm.Annotations[vmopv1.InstanceIDAnnotation] = dummyInstanceIDVal
-						ctx.vm.Annotations[vmopv1.FirstBootDoneAnnotation] = dummyFirstBootDoneVal
-						ctx.vm.Annotations[vmopv1.RestoredVMAnnotation] = dummyRegisteredAnnVal
-						ctx.vm.Annotations[vmopv1.ImportedVMAnnotation] = dummyImportedAnnVal
-						ctx.vm.Annotations[vmopv1.FailedOverVMAnnotation] = dummyFailedOverAnnVal
-						ctx.vm.Annotations[anno2extraconfig.ManagementProxyAllowListAnnotation] = dummyVmiName
-						ctx.vm.Annotations[anno2extraconfig.ManagementProxyWatermarkAnnotation] = dummyVmiName
+						setAdminAnnotations(ctx.vm, "")
 					},
 					expectAllowed: true,
 				},
@@ -1486,7 +1844,7 @@ func unitTestsValidateCreate() {
 	Context("Readiness Probe", func() {
 
 		DescribeTable("create", doTest,
-			Entry("should fail when Readiness probe has multiple actions #2",
+			Entry("should fail when Readiness probe has multiple actions #1",
 				testParams{
 					setup: func(ctx *unitValidatingWebhookContext) {
 						cm := &corev1.ConfigMap{
@@ -1646,6 +2004,25 @@ func unitTestsValidateCreate() {
 	Context("StorageClass", func() {
 
 		DescribeTable("StorageClass create", doTest,
+			Entry("storage class is empty",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.vm.Spec.StorageClass = ""
+					},
+					validate: doValidateWithMsg(
+						`spec.storageClass: Required value`),
+				},
+			),
+			Entry("storage class is empty for a privileged user",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.IsPrivilegedAccount = true
+						ctx.vm.Spec.StorageClass = ""
+					},
+					validate: doValidateWithMsg(
+						`spec.storageClass: Required value`),
+				},
+			),
 			Entry("storage class not found",
 				testParams{
 					setup: func(ctx *unitValidatingWebhookContext) {
@@ -1754,6 +2131,23 @@ func unitTestsValidateCreate() {
 		})
 
 		DescribeTable("VolumeAttributesClass create", doTest,
+			Entry("volume attributes class specified without a storage class",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.vm.Spec.StorageClass = ""
+
+						volumeAttributesClass := builder.DummyVolumeAttributesClass()
+						Expect(ctx.Client.Create(ctx, volumeAttributesClass)).To(Succeed())
+						ctx.vm.Spec.VolumeAttributesClassName = volumeAttributesClass.Name
+
+						storagePolicyQuota := builder.DummyStoragePolicyQuota(
+							volumeAttributesClass.Name+"-storagepolicyquota", ctx.vm.Namespace, "id42")
+						Expect(ctx.Client.Create(ctx, storagePolicyQuota)).To(Succeed())
+					},
+					validate: doValidateWithMsg(
+						`spec.storageClass: Required value`),
+				},
+			),
 			Entry("volume attributes class not found",
 				testParams{
 					setup: func(ctx *unitValidatingWebhookContext) {
@@ -2265,6 +2659,319 @@ func unitTestsValidateCreate() {
 	})
 
 	Context("Network", func() {
+
+		DescribeTable("network create with external network interface", doTest,
+			Entry("allow VDS NetworkInterface",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.IsPrivilegedAccount = true
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.NetworkProviderType = pkgcfg.NetworkProviderTypeVDS
+							config.Features.BringYourOwnNetworkInterface = true
+						})
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name: "eth0",
+									ExternalRef: &common.LocalObjectRef{
+										APIVersion: "netoperator.vmware.com/v1alpha1",
+										Kind:       "NetworkInterface",
+										Name:       "my-netif",
+									},
+								},
+							},
+						}
+					},
+					expectAllowed: true,
+				},
+			),
+
+			Entry("allow VPC SubnetPort with static addresses",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.IsPrivilegedAccount = true
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.NetworkProviderType = pkgcfg.NetworkProviderTypeVPC
+							config.Features.BringYourOwnNetworkInterface = true
+						})
+						ctx.vm.Spec.Bootstrap = &vmopv1.VirtualMachineBootstrapSpec{
+							CloudInit: &vmopv1.VirtualMachineBootstrapCloudInitSpec{},
+						}
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name: "eth0",
+									ExternalRef: &common.LocalObjectRef{
+										APIVersion: "crd.nsx.vmware.com/v1alpha1",
+										Kind:       "SubnetPort",
+										Name:       "my-subnetport",
+									},
+									DHCP4:     ptr.To(false),
+									DHCP6:     ptr.To(false),
+									Addresses: []string{"192.168.1.100/24"},
+								},
+							},
+						}
+					},
+					expectAllowed: true,
+				},
+			),
+
+			Entry("disallow externalRef for non-privileged user",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.NetworkProviderType = pkgcfg.NetworkProviderTypeVDS
+							config.Features.BringYourOwnNetworkInterface = true
+						})
+						ctx.IsPrivilegedAccount = false
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name: "eth0",
+									ExternalRef: &common.LocalObjectRef{
+										APIVersion: "netoperator.vmware.com/v1alpha1",
+										Kind:       "NetworkInterface",
+										Name:       "my-netif",
+									},
+								},
+							},
+						}
+					},
+					validate: doValidateWithMsg(
+						`spec.network.interfaces[0].externalRef: Forbidden: only privileged users may set an external network interface`,
+					),
+				},
+			),
+
+			Entry("disallow when external network interfaces are not enabled",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.NetworkProviderType = pkgcfg.NetworkProviderTypeVDS
+						})
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name: "eth0",
+									ExternalRef: &common.LocalObjectRef{
+										APIVersion: "netoperator.vmware.com/v1alpha1",
+										Kind:       "NetworkInterface",
+										Name:       "my-netif",
+									},
+								},
+							},
+						}
+					},
+					validate: doValidateWithMsg(
+						`spec.network.interfaces[0].externalRef: Forbidden: external network interfaces are not enabled`,
+					),
+				},
+			),
+
+			Entry("disallow apiVersion not supported in the namespace",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.NetworkProviderType = pkgcfg.NetworkProviderTypeVDS
+							config.Features.BringYourOwnNetworkInterface = true
+						})
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name: "eth0",
+									ExternalRef: &common.LocalObjectRef{
+										APIVersion: "crd.nsx.vmware.com/v1alpha1",
+										Kind:       "SubnetPort",
+										Name:       "my-subnetport",
+									},
+								},
+							},
+						}
+					},
+					validate: doValidateWithMsg(
+						`spec.network.interfaces[0].externalRef.apiVersion: Unsupported value: "crd.nsx.vmware.com/v1alpha1": supported values: "netoperator.vmware.com/v1alpha1"`,
+					),
+				},
+			),
+
+			Entry("disallow kind not supported for the provider",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.NetworkProviderType = pkgcfg.NetworkProviderTypeVDS
+							config.Features.BringYourOwnNetworkInterface = true
+						})
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name: "eth0",
+									ExternalRef: &common.LocalObjectRef{
+										APIVersion: "netoperator.vmware.com/v1alpha1",
+										Kind:       "Network",
+										Name:       "my-netif",
+									},
+								},
+							},
+						}
+					},
+					validate: doValidateWithMsg(
+						`spec.network.interfaces[0].externalRef.kind: Unsupported value: "Network": supported values: "NetworkInterface"`,
+					),
+				},
+			),
+
+			Entry("disallow network with externalRef",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.NetworkProviderType = pkgcfg.NetworkProviderTypeVDS
+							config.Features.BringYourOwnNetworkInterface = true
+						})
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name: "eth0",
+									ExternalRef: &common.LocalObjectRef{
+										APIVersion: "netoperator.vmware.com/v1alpha1",
+										Kind:       "NetworkInterface",
+										Name:       "my-netif",
+									},
+									Network: &common.PartialObjectRef{
+										Name: "my-network",
+									},
+								},
+							},
+						}
+					},
+					validate: doValidateWithMsg(
+						`spec.network.interfaces[0].externalRef: Forbidden: network and externalRef are mutually exclusive`,
+					),
+				},
+			),
+
+			Entry("disallow macAddr with externalRef",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.NetworkProviderType = pkgcfg.NetworkProviderTypeVDS
+							config.Features.BringYourOwnNetworkInterface = true
+						})
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name: "eth0",
+									ExternalRef: &common.LocalObjectRef{
+										APIVersion: "netoperator.vmware.com/v1alpha1",
+										Kind:       "NetworkInterface",
+										Name:       "my-netif",
+									},
+									MACAddr: "00:50:56:00:00:01",
+								},
+							},
+						}
+					},
+					validate: doValidateWithMsg(
+						`spec.network.interfaces[0].externalRef: Forbidden: macAddr and externalRef are mutually exclusive`,
+					),
+				},
+			),
+
+			Entry("disallow duplicate externalRef",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.NetworkProviderType = pkgcfg.NetworkProviderTypeVDS
+							config.Features.BringYourOwnNetworkInterface = true
+						})
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name: "eth0",
+									ExternalRef: &common.LocalObjectRef{
+										APIVersion: "netoperator.vmware.com/v1alpha1",
+										Kind:       "NetworkInterface",
+										Name:       "my-netif",
+									},
+								},
+								{
+									Name: "eth1",
+									ExternalRef: &common.LocalObjectRef{
+										APIVersion: "netoperator.vmware.com/v1alpha1",
+										Kind:       "NetworkInterface",
+										Name:       "my-netif",
+									},
+								},
+							},
+						}
+					},
+					validate: doValidateWithMsg(
+						`spec.network.interfaces[1].externalRef: Duplicate value: "my-netif"`,
+					),
+				},
+			),
+
+			Entry("disallow duplicate externalRef with different API versions",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.NetworkProviderType = pkgcfg.NetworkProviderTypeVDS
+							config.Features.BringYourOwnNetworkInterface = true
+						})
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name: "eth0",
+									ExternalRef: &common.LocalObjectRef{
+										APIVersion: "netoperator.vmware.com/v1alpha1",
+										Kind:       "NetworkInterface",
+										Name:       "my-netif",
+									},
+								},
+								{
+									Name: "eth1",
+									ExternalRef: &common.LocalObjectRef{
+										APIVersion: "netoperator.vmware.com/v1alpha2",
+										Kind:       "NetworkInterface",
+										Name:       "my-netif",
+									},
+								},
+							},
+						}
+					},
+					validate: doValidateWithMsg(
+						`spec.network.interfaces[1].externalRef: Duplicate value: "my-netif"`,
+					),
+				},
+			),
+
+			Entry("disallow externalRef with the Named network provider",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.IsPrivilegedAccount = true
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.NetworkProviderType = pkgcfg.NetworkProviderTypeNamed
+							config.Features.BringYourOwnNetworkInterface = true
+						})
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name: "eth0",
+									ExternalRef: &common.LocalObjectRef{
+										APIVersion: "foo.example.com/v1",
+										Kind:       "Bar",
+										Name:       "x",
+									},
+								},
+							},
+						}
+					},
+					validate: doValidateWithMsg(
+						`spec.network.interfaces[0].externalRef: Forbidden: no network provider in the namespace supports this reference`,
+					),
+				},
+			),
+		)
 
 		DescribeTable("network create", doTest,
 			Entry("allow default",
@@ -2898,6 +3605,127 @@ func unitTestsValidateCreate() {
 				},
 			),
 
+			Entry("allow creating a VM with network interface with a portSettingName for the VPC network provider",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name: "eth0",
+									Network: &common.PartialObjectRef{
+										TypeMeta: metav1.TypeMeta{
+											APIVersion: "crd.nsx.vmware.com/v1alpha1",
+											Kind:       "Subnet",
+										},
+										Name: "vpc-subnet",
+									},
+									PortSettingName: "my-port-setting",
+								},
+							},
+						}
+					},
+					expectAllowed: true,
+				},
+			),
+
+			Entry("disallow creating a VM with network interface with a portSettingName for not supported network providers",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name: "eth0",
+									Network: &common.PartialObjectRef{
+										TypeMeta: metav1.TypeMeta{
+											APIVersion: "netoperator.vmware.com/v1alpha1",
+										},
+										Name: "vds-network",
+									},
+									PortSettingName: "my-port-setting",
+								},
+								{
+									Name: "eth1",
+									Network: &common.PartialObjectRef{
+										TypeMeta: metav1.TypeMeta{
+											APIVersion: "vmware.com/v1alpha1",
+										},
+										Name: "nsxt-network",
+									},
+									PortSettingName: "my-port-setting",
+								},
+							},
+						}
+					},
+					validate: doValidateWithMsg(
+						`spec.network.interfaces[0].portSettingName: Invalid value: "my-port-setting": portSettingName is available only with the following network providers: crd.nsx.vmware.com`,
+						`spec.network.interfaces[1].portSettingName: Invalid value: "my-port-setting": portSettingName is available only with the following network providers: crd.nsx.vmware.com`,
+					),
+				},
+			),
+
+			Entry("disallow creating a VM with network interface with a portSettingName for a VPC network that is not a Subnet",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name: "eth0",
+									Network: &common.PartialObjectRef{
+										TypeMeta: metav1.TypeMeta{
+											APIVersion: "crd.nsx.vmware.com/v1alpha1",
+											Kind:       "SubnetSet",
+										},
+										Name: "vpc-subnet-set",
+									},
+									PortSettingName: "my-port-setting",
+								},
+								{
+									Name: "eth1",
+									Network: &common.PartialObjectRef{
+										TypeMeta: metav1.TypeMeta{
+											APIVersion: "crd.nsx.vmware.com/v1alpha1",
+										},
+										Name: "vpc-no-kind",
+									},
+									PortSettingName: "my-port-setting",
+								},
+							},
+						}
+					},
+					validate: doValidateWithMsg(
+						`spec.network.interfaces[0].portSettingName: Invalid value: "my-port-setting": portSettingName is available only with the following network kinds: Subnet`,
+						`spec.network.interfaces[1].portSettingName: Invalid value: "my-port-setting": portSettingName is available only with the following network kinds: Subnet`,
+					),
+				},
+			),
+
+			Entry("disallow portSettingName with externalRef",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.NetworkProviderType = pkgcfg.NetworkProviderTypeVPC
+							config.Features.BringYourOwnNetworkInterface = true
+						})
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name: "eth0",
+									ExternalRef: &common.LocalObjectRef{
+										APIVersion: "crd.nsx.vmware.com/v1alpha1",
+										Kind:       "SubnetPort",
+										Name:       "my-subnetport",
+									},
+									PortSettingName: "my-port-setting",
+								},
+							},
+						}
+					},
+					validate: doValidateWithMsg(
+						`spec.network.interfaces[0].externalRef: Forbidden: portSettingName and externalRef are mutually exclusive`,
+					),
+				},
+			),
+
 			Entry("disallow spec.crypto when FeatureGate VMVlanSubinterface is disabled (by default)",
 				testParams{
 					setup: func(ctx *unitValidatingWebhookContext) {
@@ -3252,6 +4080,54 @@ func unitTestsValidateCreate() {
 					),
 				},
 			),
+
+			Entry("allow same VLAN ID on different parent links",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.VMVlanSubinterface = true
+						})
+						ctx.vm.Spec.Bootstrap = &vmopv1.VirtualMachineBootstrapSpec{
+							CloudInit: &vmopv1.VirtualMachineBootstrapCloudInitSpec{},
+						}
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{Name: "eth0"},
+								{Name: "eth1"},
+							},
+							VLANs: []vmopv1.VirtualMachineNetworkVLANSpec{
+								{Name: "vlan100-on-eth0", ID: 100, Link: "eth0"},
+								{Name: "vlan100-on-eth1", ID: 100, Link: "eth1"},
+							},
+						}
+					},
+					expectAllowed: true,
+				},
+			),
+
+			Entry("allow valid VLAN name that shares a prefix with an interface name",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.VMVlanSubinterface = true
+						})
+						ctx.vm.Spec.Bootstrap = &vmopv1.VirtualMachineBootstrapSpec{
+							CloudInit: &vmopv1.VirtualMachineBootstrapCloudInitSpec{},
+						}
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{Name: "eth0"},
+							},
+							VLANs: []vmopv1.VirtualMachineNetworkVLANSpec{
+								// "eth0.100" shares the "eth0" prefix but is not the
+								// same name as the parent interface.
+								{Name: "eth0.100", ID: 100, Link: "eth0"},
+							},
+						}
+					},
+					expectAllowed: true,
+				},
+			),
 		)
 
 		DescribeTableSubtree("network create - validate network provider API group and kind",
@@ -3307,6 +4183,8 @@ func unitTestsValidateCreate() {
 						wrongKind = "VirtualNetwork"
 						wrongAPIVersionMsg = `spec.network.interfaces[0].network.apiVersion: Unsupported value: "vmware.com/v1alpha1": supported values: "crd.nsx.vmware.com/v1alpha1"`
 						wrongKindMsg = `spec.network.interfaces[1].network.kind: Unsupported value: "VirtualNetwork": supported values: "Subnet", "SubnetSet"`
+					case pkgcfg.NetworkProviderTypeNamed:
+						// The named network provider is not tested here.
 					}
 
 					if enableCapability {
@@ -3412,63 +4290,63 @@ func unitTestsValidateCreate() {
 				primaryProviderType pkgcfg.NetworkProviderType,
 				legacyProviderType pkgcfg.NetworkProviderType,
 			) {
-			var (
-				primaryCapProvider netopv1alpha1.NetworkProvider
-				legacyCapProvider  netopv1alpha1.NetworkProvider
+				var (
+					primaryCapProvider netopv1alpha1.NetworkProvider
+					legacyCapProvider  netopv1alpha1.NetworkProvider
 
-				primaryAPIVersion string
-				primaryKind       string
+					primaryAPIVersion string
+					primaryKind       string
 
-				legacyAPIVersion string
-				legacyKind       string
+					legacyAPIVersion string
+					legacyKind       string
 
-				unrelatedAPIVersion    string
-				unrelatedKind          string
-				unrelatedAPIVersionMsg string
-				crossGroupKindMsg      string
-			)
+					unrelatedAPIVersion    string
+					unrelatedKind          string
+					unrelatedAPIVersionMsg string
+					crossGroupKindMsg      string
+				)
 
-			//nolint:goconst
-			BeforeEach(func() {
-				pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-					config.Features.PerNamespaceNetworkProvider = true
-				})
+				//nolint:goconst
+				BeforeEach(func() {
+					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+						config.Features.PerNamespaceNetworkProvider = true
+					})
 
-				switch primaryProviderType {
-				case pkgcfg.NetworkProviderTypeVPC:
-					primaryCapProvider = netopv1alpha1.NetworkProviderVPC
-					primaryAPIVersion = "crd.nsx.vmware.com/v1alpha1"
-					primaryKind = "SubnetSet"
-				default:
-					Fail(fmt.Sprintf("unsupported primaryProviderType: %v", primaryProviderType))
-				}
+					switch primaryProviderType {
+					case pkgcfg.NetworkProviderTypeVPC:
+						primaryCapProvider = netopv1alpha1.NetworkProviderVPC
+						primaryAPIVersion = "crd.nsx.vmware.com/v1alpha1"
+						primaryKind = "SubnetSet"
+					default:
+						Fail(fmt.Sprintf("unsupported primaryProviderType: %v", primaryProviderType))
+					}
 
-				switch legacyProviderType {
-				case pkgcfg.NetworkProviderTypeVDS:
-					legacyCapProvider = netopv1alpha1.NetworkProviderVSphereDistributed
-					legacyAPIVersion = "netoperator.vmware.com/v1alpha1"
-					legacyKind = "Network"
-					unrelatedAPIVersion = "vmware.com/v1alpha1"
-					unrelatedKind = "VirtualNetwork"
-				case pkgcfg.NetworkProviderTypeNSXT:
-					legacyCapProvider = netopv1alpha1.NetworkProviderNSXTier1
-					legacyAPIVersion = "vmware.com/v1alpha1"
-					legacyKind = "VirtualNetwork"
-					unrelatedAPIVersion = "netoperator.vmware.com/v1alpha1"
-					unrelatedKind = "Network"
-				default:
-					Fail(fmt.Sprintf("unsupported legacyProviderType: %v", legacyProviderType))
-				}
+					switch legacyProviderType {
+					case pkgcfg.NetworkProviderTypeVDS:
+						legacyCapProvider = netopv1alpha1.NetworkProviderVSphereDistributed
+						legacyAPIVersion = "netoperator.vmware.com/v1alpha1"
+						legacyKind = "Network"
+						unrelatedAPIVersion = "vmware.com/v1alpha1"
+						unrelatedKind = "VirtualNetwork"
+					case pkgcfg.NetworkProviderTypeNSXT:
+						legacyCapProvider = netopv1alpha1.NetworkProviderNSXTier1
+						legacyAPIVersion = "vmware.com/v1alpha1"
+						legacyKind = "VirtualNetwork"
+						unrelatedAPIVersion = "netoperator.vmware.com/v1alpha1"
+						unrelatedKind = "Network"
+					default:
+						Fail(fmt.Sprintf("unsupported legacyProviderType: %v", legacyProviderType))
+					}
 
-				// Both switches must run before computing derived messages.
-				unrelatedAPIVersionMsg = fmt.Sprintf(
-					`spec.network.interfaces[0].network.apiVersion: Unsupported value: %q: supported values: %q, %q`,
-					unrelatedAPIVersion, primaryAPIVersion, legacyAPIVersion)
-				crossGroupKindMsg = fmt.Sprintf(
-					`spec.network.interfaces[0].network.kind: Unsupported value: %q: supported values: %q`,
-					primaryKind, legacyKind)
+					// Both switches must run before computing derived messages.
+					unrelatedAPIVersionMsg = fmt.Sprintf(
+						`spec.network.interfaces[0].network.apiVersion: Unsupported value: %q: supported values: %q, %q`,
+						unrelatedAPIVersion, primaryAPIVersion, legacyAPIVersion)
+					crossGroupKindMsg = fmt.Sprintf(
+						`spec.network.interfaces[0].network.kind: Unsupported value: %q: supported values: %q`,
+						primaryKind, legacyKind)
 
-				Expect(ctx.Client.Create(ctx, &netopv1alpha1.NetworkSettings{
+					Expect(ctx.Client.Create(ctx, &netopv1alpha1.NetworkSettings{
 						ObjectMeta: metav1.ObjectMeta{
 							Name:      "default",
 							Namespace: ctx.vm.Namespace,
@@ -3538,10 +4416,10 @@ func unitTestsValidateCreate() {
 					var err error
 					ctx.WebhookRequestContext.Obj, err = builder.ToUnstructured(ctx.vm)
 					Expect(err).ToNot(HaveOccurred())
-				response := ctx.ValidateCreate(&ctx.WebhookRequestContext)
-				Expect(response.Allowed).To(BeFalse())
-				doValidateWithMsg(unrelatedAPIVersionMsg)(response)
-			})
+					response := ctx.ValidateCreate(&ctx.WebhookRequestContext)
+					Expect(response.Allowed).To(BeFalse())
+					doValidateWithMsg(unrelatedAPIVersionMsg)(response)
+				})
 
 				It("denies an interface whose group matches the legacy provider but whose kind belongs to the primary provider", func() {
 					// legacyAPIVersion group is valid, but primaryKind belongs to a
@@ -3564,9 +4442,9 @@ func unitTestsValidateCreate() {
 					var err error
 					ctx.WebhookRequestContext.Obj, err = builder.ToUnstructured(ctx.vm)
 					Expect(err).ToNot(HaveOccurred())
-				response := ctx.ValidateCreate(&ctx.WebhookRequestContext)
-				Expect(response.Allowed).To(BeFalse())
-				doValidateWithMsg(crossGroupKindMsg)(response)
+					response := ctx.ValidateCreate(&ctx.WebhookRequestContext)
+					Expect(response.Allowed).To(BeFalse())
+					doValidateWithMsg(crossGroupKindMsg)(response)
 				})
 			},
 
@@ -3900,6 +4778,143 @@ func unitTestsValidateCreate() {
 						fmt.Sprintf(`spec.network: Invalid value: "%[1]s.%[1]s.%[1]s.%[1]s.com": %s`, strings.Repeat("a", 63), vmopv1util.ErrInvalidHostAndDomainName),
 					),
 				},
+			),
+		)
+
+		DescribeTable("DHCP route overrides",
+			func(provider string, dhcp4, dhcp6 *bool, gateway4, gateway6 string, expectedErr string) {
+				doTest(testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.vm.Spec.Bootstrap = &vmopv1.VirtualMachineBootstrapSpec{}
+						switch provider {
+						case "CloudInit":
+							ctx.vm.Spec.Bootstrap.CloudInit = &vmopv1.VirtualMachineBootstrapCloudInitSpec{}
+						case "LinuxPrep":
+							ctx.vm.Spec.Bootstrap.LinuxPrep = &vmopv1.VirtualMachineBootstrapLinuxPrepSpec{}
+						case "Sysprep":
+							ctx.vm.Spec.Bootstrap.Sysprep = &vmopv1.VirtualMachineBootstrapSysprepSpec{Sysprep: &sysprep.Sysprep{}}
+						}
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{{
+								Name:     "eth0",
+								DHCP4:    dhcp4,
+								DHCP6:    dhcp6,
+								Gateway4: gateway4,
+								Gateway6: gateway6,
+							}},
+						}
+					},
+					expectAllowed: expectedErr == "",
+					validate: func(response admission.Response) {
+						if expectedErr != "" {
+							Expect(string(response.Result.Reason)).To(Equal(expectedErr))
+						}
+					},
+				})
+			},
+			Entry("CloudInit IPv4",
+				"CloudInit",
+				new(true),
+				new(false),
+				"None",
+				"",
+				"",
+			),
+			Entry("CloudInit IPv6",
+				"CloudInit",
+				new(false),
+				new(true),
+				"",
+				"None",
+				"",
+			),
+			Entry("CloudInit dual-stack",
+				"CloudInit",
+				new(true),
+				new(true),
+				"None",
+				"None",
+				"",
+			),
+			Entry("CloudInit dual-stack IPv4 mismatch",
+				"CloudInit",
+				new(true),
+				new(true),
+				"None",
+				"",
+				`spec.network.interfaces[0].gateway4: Invalid value: "None": dual-stack DHCP requires identical DHCP overrides; set both gateway4 and gateway6 to None to ignore DHCP routes, or omit both`,
+			),
+			Entry("CloudInit dual-stack IPv6 mismatch",
+				"CloudInit",
+				new(true),
+				new(true),
+				"",
+				"None",
+				`spec.network.interfaces[0].gateway6: Invalid value: "None": dual-stack DHCP requires identical DHCP overrides; set both gateway4 and gateway6 to None to ignore DHCP routes, or omit both`,
+			),
+			Entry("CloudInit provider-derived DHCP is checked at bootstrap",
+				"CloudInit",
+				nil,
+				nil,
+				"None",
+				"",
+				"",
+			),
+			Entry("LinuxPrep IPv4 gateway remains incompatible",
+				"LinuxPrep",
+				new(true),
+				new(false),
+				"None",
+				"",
+				`spec.network.interfaces[0].gateway4: Invalid value: "None": gateway4 is mutually exclusive with dhcp4`,
+			),
+			Entry("LinuxPrep IPv6 gateway remains incompatible",
+				"LinuxPrep",
+				new(false),
+				new(true),
+				"",
+				"None",
+				`spec.network.interfaces[0].gateway6: Invalid value: "None": gateway6 is mutually exclusive with dhcp6`,
+			),
+			Entry("Sysprep IPv4 gateway remains incompatible",
+				"Sysprep",
+				new(true),
+				new(false),
+				"None",
+				"",
+				`spec.network.interfaces[0].gateway4: Invalid value: "None": gateway4 is mutually exclusive with dhcp4`,
+			),
+			Entry("Sysprep IPv6 gateway remains incompatible",
+				"Sysprep",
+				new(false),
+				new(true),
+				"",
+				"None",
+				`spec.network.interfaces[0].gateway6: Invalid value: "None": gateway6 is mutually exclusive with dhcp6`,
+			),
+			Entry("LinuxPrep static gateway suppression",
+				"LinuxPrep",
+				new(false),
+				new(false),
+				"None",
+				"None",
+				"",
+			),
+			Entry("Sysprep static gateway suppression",
+				"Sysprep",
+				new(false),
+				new(false),
+				"None",
+				"None",
+				"",
+			),
+			Entry("concrete gateway remains incompatible",
+				"CloudInit",
+				new(true),
+				new(false),
+				"192.0.2.1",
+				"",
+				`spec.network.interfaces[0].gateway4: Invalid value: "192.0.2.1": gateway4 must have an IPv4 address in the addresses field, spec.network.interfaces[0].gateway4: Invalid value: "192.0.2.1": gateway4 is mutually exclusive with dhcp4`,
 			),
 		)
 	})
@@ -4326,10 +5341,9 @@ func unitTestsValidateCreate() {
 	Context("Affinity", func() {
 		BeforeEach(func() {
 			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-				config.Features.VMGroups = true
-				ctx.vm.Spec.GroupName = dummyGroupName
-				ctx.vm.Spec.Affinity = &vmopv1.AffinitySpec{}
+				config.Features.VMHardAffinityDuringExecution = true
 			})
+			ctx.vm.Spec.Affinity = &vmopv1.AffinitySpec{}
 		})
 
 		DescribeTable("create", doTest,
@@ -4340,12 +5354,37 @@ func unitTestsValidateCreate() {
 				},
 			),
 
-			Entry("disallow Affinity without GroupName",
+			Entry("allow Affinity without GroupName when VMHardAffinityDuringExecution is enabled",
 				testParams{
 					setup: func(ctx *unitValidatingWebhookContext) {
 						ctx.vm.Spec.GroupName = ""
 					},
+					expectAllowed: true,
+				},
+			),
+
+			Entry("disallow Affinity without GroupName when VMHardAffinityDuringExecution is disabled",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.VMHardAffinityDuringExecution = false
+						})
+						ctx.vm.Spec.GroupName = ""
+					},
 					validate: doValidateWithMsg(`spec.groupName: Required value: when setting affinity`),
+				},
+			),
+
+			Entry("allow Affinity with GroupName when VMHardAffinityDuringExecution is disabled",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.VMGroups = true
+							config.Features.VMHardAffinityDuringExecution = false
+						})
+						ctx.vm.Spec.GroupName = dummyGroupName
+					},
+					expectAllowed: true,
 				},
 			),
 
@@ -4830,7 +5869,9 @@ func unitTestsValidateCreate() {
 										},
 										MatchExpressions: []metav1.LabelSelectorRequirement{
 											{
+												Key:      "foo",
 												Operator: metav1.LabelSelectorOpIn,
+												Values:   []string{"bar"},
 											},
 										},
 									},
@@ -4843,7 +5884,9 @@ func unitTestsValidateCreate() {
 										},
 										MatchExpressions: []metav1.LabelSelectorRequirement{
 											{
+												Key:      "foo",
 												Operator: metav1.LabelSelectorOpIn,
+												Values:   []string{"bar"},
 											},
 										},
 									},
@@ -4949,6 +5992,214 @@ func unitTestsValidateCreate() {
 					},
 					validate: doValidateWithMsg(
 						`spec.affinity.vmAntiAffinity.preferredDuringSchedulingPreferredDuringExecution[0].topologyKey: Unsupported value: "unsupported-key": supported values: "topology.kubernetes.io/zone", "kubernetes.io/hostname"`),
+				},
+			),
+
+			Entry("disallow VM Affinity with RequiredDuringSchedulingRequiredDuringExecution",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.VMGroups = true
+							config.Features.VMHardAffinityDuringExecution = false
+						})
+						ctx.vm.Spec.GroupName = dummyGroupName
+						ctx.vm.Spec.Affinity.VMAffinity = &vmopv1.VMAffinitySpec{
+							RequiredDuringSchedulingRequiredDuringExecution: []vmopv1.VMAffinityTerm{
+								{
+									TopologyKey: corev1.LabelTopologyZone,
+								},
+							},
+						}
+					},
+					validate: doValidateWithMsg(
+						`spec.affinity.vmAffinity.requiredDuringSchedulingRequiredDuringExecution: Forbidden: requiredDuringSchedulingRequiredDuringExecution is not supported`),
+				},
+			),
+
+			Entry("disallow VM Anti Affinity with RequiredDuringSchedulingRequiredDuringExecution",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.VMGroups = true
+							config.Features.VMHardAffinityDuringExecution = false
+						})
+						ctx.vm.Spec.GroupName = dummyGroupName
+						ctx.vm.Spec.Affinity.VMAntiAffinity = &vmopv1.VMAntiAffinitySpec{
+							RequiredDuringSchedulingRequiredDuringExecution: []vmopv1.VMAffinityTerm{
+								{
+									TopologyKey: corev1.LabelTopologyZone,
+								},
+							},
+						}
+					},
+					validate: doValidateWithMsg(
+						`spec.affinity.vmAntiAffinity.requiredDuringSchedulingRequiredDuringExecution: Forbidden: requiredDuringSchedulingRequiredDuringExecution is not supported`),
+				},
+			),
+
+			Entry("disallow VM Affinity RequiredDuringSchedulingRequiredDuringExecution when VMHardAffinityDuringExecution is enabled but namespace has no placement policy",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.VMHardAffinityDuringExecution = true
+						})
+						ctx.vm.Spec.Affinity.VMAffinity = &vmopv1.VMAffinitySpec{
+							RequiredDuringSchedulingRequiredDuringExecution: []vmopv1.VMAffinityTerm{
+								{TopologyKey: corev1.LabelHostname},
+							},
+						}
+					},
+					validate: doValidateWithMsg(
+						`spec.affinity.vmAffinity.requiredDuringSchedulingRequiredDuringExecution: Forbidden: requiredDuringSchedulingRequiredDuringExecution requires a RequiredDuringExecutionVMPlacementPolicy in the namespace`),
+				},
+			),
+
+			Entry("disallow VM Anti Affinity RequiredDuringSchedulingRequiredDuringExecution when VMHardAffinityDuringExecution is enabled but namespace has no placement policy",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.VMHardAffinityDuringExecution = true
+						})
+						ctx.vm.Spec.Affinity.VMAntiAffinity = &vmopv1.VMAntiAffinitySpec{
+							RequiredDuringSchedulingRequiredDuringExecution: []vmopv1.VMAffinityTerm{
+								{TopologyKey: corev1.LabelHostname},
+							},
+						}
+					},
+					validate: doValidateWithMsg(
+						`spec.affinity.vmAntiAffinity.requiredDuringSchedulingRequiredDuringExecution: Forbidden: requiredDuringSchedulingRequiredDuringExecution requires a RequiredDuringExecutionVMPlacementPolicy in the namespace`),
+				},
+			),
+
+			Entry("disallow RequiredDuringSchedulingRequiredDuringExecution when the placement policy is in another namespace",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.VMHardAffinityDuringExecution = true
+						})
+						Expect(ctx.Client.Create(ctx, &vspherepolv1.RequiredDuringExecutionVMPlacementPolicy{
+							ObjectMeta: metav1.ObjectMeta{
+								Name:      "any-name",
+								Namespace: "other-namespace",
+							},
+						})).To(Succeed())
+						ctx.vm.Spec.Affinity.VMAffinity = &vmopv1.VMAffinitySpec{
+							RequiredDuringSchedulingRequiredDuringExecution: []vmopv1.VMAffinityTerm{
+								{TopologyKey: corev1.LabelHostname},
+							},
+						}
+					},
+					validate: doValidateWithMsg(
+						`spec.affinity.vmAffinity.requiredDuringSchedulingRequiredDuringExecution: Forbidden: requiredDuringSchedulingRequiredDuringExecution requires a RequiredDuringExecutionVMPlacementPolicy in the namespace`),
+				},
+			),
+
+			Entry("allow RequiredDuringSchedulingRequiredDuringExecution terms mixing host and zone topology",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						createRequiredDuringExecutionPolicy(ctx)
+						ctx.vm.Spec.Affinity.VMAffinity = &vmopv1.VMAffinitySpec{
+							RequiredDuringSchedulingRequiredDuringExecution: []vmopv1.VMAffinityTerm{
+								{TopologyKey: corev1.LabelTopologyZone},
+								{TopologyKey: corev1.LabelHostname},
+							},
+						}
+					},
+					expectAllowed: true,
+				},
+			),
+
+			Entry("allow VM Affinity and Anti Affinity RequiredDuringSchedulingRequiredDuringExecution together with host topology",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						createRequiredDuringExecutionPolicy(ctx)
+						ctx.vm.Spec.Affinity.VMAffinity = &vmopv1.VMAffinitySpec{
+							RequiredDuringSchedulingRequiredDuringExecution: []vmopv1.VMAffinityTerm{
+								{TopologyKey: corev1.LabelHostname},
+							},
+						}
+						ctx.vm.Spec.Affinity.VMAntiAffinity = &vmopv1.VMAntiAffinitySpec{
+							RequiredDuringSchedulingRequiredDuringExecution: []vmopv1.VMAffinityTerm{
+								{TopologyKey: corev1.LabelHostname},
+							},
+						}
+					},
+					expectAllowed: true,
+				},
+			),
+
+			Entry("allow VM Affinity RequiredDuringSchedulingRequiredDuringExecution with host topology when namespace has a placement policy",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						createRequiredDuringExecutionPolicy(ctx)
+						ctx.vm.Spec.Affinity.VMAffinity = &vmopv1.VMAffinitySpec{
+							RequiredDuringSchedulingRequiredDuringExecution: []vmopv1.VMAffinityTerm{
+								{TopologyKey: corev1.LabelHostname},
+							},
+						}
+					},
+					expectAllowed: true,
+				},
+			),
+
+			Entry("allow VM Anti Affinity RequiredDuringSchedulingRequiredDuringExecution with host topology when namespace has a placement policy",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						createRequiredDuringExecutionPolicy(ctx)
+						ctx.vm.Spec.Affinity.VMAntiAffinity = &vmopv1.VMAntiAffinitySpec{
+							RequiredDuringSchedulingRequiredDuringExecution: []vmopv1.VMAffinityTerm{
+								{TopologyKey: corev1.LabelHostname},
+							},
+						}
+					},
+					expectAllowed: true,
+				},
+			),
+
+			Entry("allow VM Affinity RequiredDuringSchedulingRequiredDuringExecution with zone topology when namespace has a placement policy",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						createRequiredDuringExecutionPolicy(ctx)
+						ctx.vm.Spec.Affinity.VMAffinity = &vmopv1.VMAffinitySpec{
+							RequiredDuringSchedulingRequiredDuringExecution: []vmopv1.VMAffinityTerm{
+								{TopologyKey: corev1.LabelTopologyZone},
+							},
+						}
+					},
+					expectAllowed: true,
+				},
+			),
+
+			Entry("allow VM Anti Affinity RequiredDuringSchedulingRequiredDuringExecution with zone topology when namespace has a placement policy",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						createRequiredDuringExecutionPolicy(ctx)
+						ctx.vm.Spec.Affinity.VMAntiAffinity = &vmopv1.VMAntiAffinitySpec{
+							RequiredDuringSchedulingRequiredDuringExecution: []vmopv1.VMAffinityTerm{
+								{TopologyKey: corev1.LabelTopologyZone},
+							},
+						}
+					},
+					expectAllowed: true,
+				},
+			),
+
+			Entry("disallow VM Affinity RequiredDuringSchedulingRequiredDuringExecution with zone topology when VMHardAffinityDuringExecution is disabled",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.VMGroups = true
+							config.Features.VMHardAffinityDuringExecution = false
+						})
+						ctx.vm.Spec.GroupName = dummyGroupName
+						ctx.vm.Spec.Affinity.VMAffinity = &vmopv1.VMAffinitySpec{
+							RequiredDuringSchedulingRequiredDuringExecution: []vmopv1.VMAffinityTerm{
+								{TopologyKey: corev1.LabelTopologyZone},
+							},
+						}
+					},
+					validate: doValidateWithMsg(
+						`spec.affinity.vmAffinity.requiredDuringSchedulingRequiredDuringExecution: Forbidden: requiredDuringSchedulingRequiredDuringExecution is not supported`),
 				},
 			),
 		)
@@ -5075,6 +6326,7 @@ type updateArgs struct {
 	changeImageRef              bool
 	changeImageName             bool
 	changeStorageClass          bool
+	emptyStorageClass           bool
 	changeResourcePolicy        bool
 	assignZoneName              bool
 	changeZoneName              bool
@@ -5100,6 +6352,11 @@ func setupOldVMForUpdate(ctx *unitValidatingWebhookContext, args updateArgs) {
 	ctx.oldVM.Spec.Reserved.ResourcePolicyName = "policy"
 	ctx.oldVM.Spec.InstanceUUID = args.oldInstanceUUID
 	ctx.oldVM.Spec.BiosUUID = args.oldBiosUUID
+
+	if args.emptyStorageClass {
+		// Simulate a VM created before the storage class was required.
+		ctx.oldVM.Spec.StorageClass = ""
+	}
 
 	if args.oldPowerState != "" {
 		ctx.oldVM.Spec.PowerState = args.oldPowerState
@@ -5137,6 +6394,9 @@ func setupNewVMForUpdate(ctx *unitValidatingWebhookContext, args updateArgs) {
 	}
 	if args.changeBiosUUID {
 		ctx.vm.Spec.BiosUUID += updateSuffix
+	}
+	if args.emptyStorageClass {
+		ctx.vm.Spec.StorageClass = ""
 	}
 	if args.changeStorageClass {
 		ctx.vm.Spec.StorageClass += updateSuffix
@@ -5191,6 +6451,364 @@ func setupNewVMForUpdate(ctx *unitValidatingWebhookContext, args updateArgs) {
 
 	// Set controllerBusNumber on volumes to simulate mutation webhook
 	setControllerForPVC(ctx.vm)
+}
+
+func unitTestsValidateUpdateAffinityUnchangedTerms(doTest func(testParams)) {
+	Context("Mutable affinity unchanged terms", func() {
+		var (
+			badValueTerm = vmopv1.VMAffinityTerm{
+				TopologyKey: corev1.LabelTopologyZone,
+				LabelSelector: &metav1.LabelSelector{
+					MatchLabels: map[string]string{"app": "my db!"},
+				},
+			}
+			goodTerm = vmopv1.VMAffinityTerm{
+				TopologyKey: corev1.LabelTopologyZone,
+				LabelSelector: &metav1.LabelSelector{
+					MatchLabels: map[string]string{"app": "nginx"},
+				},
+			}
+		)
+
+		setup := func(ctx *unitValidatingWebhookContext) {
+			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+				config.Features.TaggingAPI = false
+				config.Features.VMHardAffinityDuringExecution = true
+				config.Features.VMAffinityDuringExecution = true
+				config.Features.VMGroups = true
+			})
+			ctx.vm.Spec.GroupName = dummyGroupName
+			ctx.oldVM.Spec.GroupName = dummyGroupName
+		}
+
+		It("allows editing a preferred term when an unchanged required term has an invalid label value", func() {
+			doTest(testParams{
+				setup: func(ctx *unitValidatingWebhookContext) {
+					setup(ctx)
+					ctx.oldVM.Spec.Affinity = &vmopv1.AffinitySpec{VMAntiAffinity: &vmopv1.VMAntiAffinitySpec{
+						RequiredDuringSchedulingPreferredDuringExecution: []vmopv1.VMAffinityTerm{badValueTerm},
+					}}
+					ctx.vm.Spec.Affinity = &vmopv1.AffinitySpec{VMAntiAffinity: &vmopv1.VMAntiAffinitySpec{
+						RequiredDuringSchedulingPreferredDuringExecution:  []vmopv1.VMAffinityTerm{badValueTerm},
+						PreferredDuringSchedulingPreferredDuringExecution: []vmopv1.VMAffinityTerm{goodTerm},
+					}}
+				},
+				expectAllowed: true,
+			})
+		})
+
+		It("rejects a changed term with an invalid label value", func() {
+			doTest(testParams{
+				setup: func(ctx *unitValidatingWebhookContext) {
+					setup(ctx)
+					ctx.oldVM.Spec.Affinity = testAffinityTerms(true, "preferred", goodTerm)
+					ctx.vm.Spec.Affinity = testAffinityTerms(true, "preferred", badValueTerm)
+				},
+				validate: func(response admission.Response) {
+					Expect(string(response.Result.Reason)).To(ContainSubstring("my db!"))
+				},
+			})
+		})
+
+		type listCase struct {
+			anti bool
+			list string
+		}
+		// setList sets one named term list on a fresh affinity spec.
+		setList := func(c listCase, spec *vmopv1.AffinitySpec, terms []vmopv1.VMAffinityTerm) {
+			if c.anti {
+				if spec.VMAntiAffinity == nil {
+					spec.VMAntiAffinity = &vmopv1.VMAntiAffinitySpec{}
+				}
+				switch c.list {
+				case "requiredPreferred":
+					spec.VMAntiAffinity.RequiredDuringSchedulingPreferredDuringExecution = terms
+				case "preferred":
+					spec.VMAntiAffinity.PreferredDuringSchedulingPreferredDuringExecution = terms
+				case "requiredRequired":
+					spec.VMAntiAffinity.RequiredDuringSchedulingRequiredDuringExecution = terms
+				}
+				return
+			}
+			if spec.VMAffinity == nil {
+				spec.VMAffinity = &vmopv1.VMAffinitySpec{}
+			}
+			switch c.list {
+			case "requiredPreferred":
+				spec.VMAffinity.RequiredDuringSchedulingPreferredDuringExecution = terms
+			case "preferred":
+				spec.VMAffinity.PreferredDuringSchedulingPreferredDuringExecution = terms
+			case "requiredRequired":
+				spec.VMAffinity.RequiredDuringSchedulingRequiredDuringExecution = terms
+			}
+		}
+		// other returns a list that is not c.list and needs no namespace policy.
+		other := func(c listCase) listCase {
+			if c.list == "preferred" {
+				return listCase{anti: c.anti, list: "requiredPreferred"}
+			}
+			return listCase{anti: c.anti, list: "preferred"}
+		}
+
+		DescribeTable("per term list",
+			func(c listCase, unchanged bool) {
+				doTest(testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						setup(ctx)
+						oldAffinity, newAffinity := &vmopv1.AffinitySpec{}, &vmopv1.AffinitySpec{}
+						if unchanged {
+							// The list keeps an invalid value, and an unrelated list changes.
+							setList(c, oldAffinity, []vmopv1.VMAffinityTerm{badValueTerm})
+							setList(c, newAffinity, []vmopv1.VMAffinityTerm{badValueTerm})
+							setList(other(c), newAffinity, []vmopv1.VMAffinityTerm{goodTerm})
+						} else {
+							setList(c, oldAffinity, []vmopv1.VMAffinityTerm{goodTerm})
+							setList(c, newAffinity, []vmopv1.VMAffinityTerm{badValueTerm})
+						}
+						ctx.oldVM.Spec.Affinity = oldAffinity
+						ctx.vm.Spec.Affinity = newAffinity
+					},
+					expectAllowed: unchanged,
+					validate: func(response admission.Response) {
+						if !unchanged {
+							Expect(string(response.Result.Reason)).To(ContainSubstring("my db!"))
+						}
+					},
+				})
+			},
+			Entry("affinity requiredPreferred unchanged is skipped", listCase{false, "requiredPreferred"}, true),
+			Entry("affinity preferred unchanged is skipped", listCase{false, "preferred"}, true),
+			Entry("affinity requiredRequired unchanged is skipped", listCase{false, "requiredRequired"}, true),
+			Entry("anti-affinity requiredPreferred unchanged is skipped", listCase{true, "requiredPreferred"}, true),
+			Entry("anti-affinity preferred unchanged is skipped", listCase{true, "preferred"}, true),
+			Entry("anti-affinity requiredRequired unchanged is skipped", listCase{true, "requiredRequired"}, true),
+			Entry("affinity requiredPreferred changed is validated", listCase{false, "requiredPreferred"}, false),
+			Entry("affinity preferred changed is validated", listCase{false, "preferred"}, false),
+			Entry("affinity requiredRequired changed is validated", listCase{false, "requiredRequired"}, false),
+			Entry("anti-affinity requiredPreferred changed is validated", listCase{true, "requiredPreferred"}, false),
+			Entry("anti-affinity preferred changed is validated", listCase{true, "preferred"}, false),
+			Entry("anti-affinity requiredRequired changed is validated", listCase{true, "requiredRequired"}, false),
+		)
+
+		It("allows editing a preferred term when an unchanged required host term is not allowed for the user", func() {
+			hostTerm := vmopv1.VMAffinityTerm{
+				TopologyKey: corev1.LabelHostname,
+				LabelSelector: &metav1.LabelSelector{
+					MatchLabels: map[string]string{"app": "nginx"},
+				},
+			}
+			doTest(testParams{
+				setup: func(ctx *unitValidatingWebhookContext) {
+					setup(ctx)
+					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+						config.Features.VMAffinityDuringExecution = false
+					})
+					ctx.IsPrivilegedAccount = false
+					ctx.oldVM.Spec.Affinity = &vmopv1.AffinitySpec{VMAntiAffinity: &vmopv1.VMAntiAffinitySpec{
+						RequiredDuringSchedulingPreferredDuringExecution: []vmopv1.VMAffinityTerm{hostTerm},
+					}}
+					ctx.vm.Spec.Affinity = &vmopv1.AffinitySpec{VMAntiAffinity: &vmopv1.VMAntiAffinitySpec{
+						RequiredDuringSchedulingPreferredDuringExecution:  []vmopv1.VMAffinityTerm{hostTerm},
+						PreferredDuringSchedulingPreferredDuringExecution: []vmopv1.VMAffinityTerm{goodTerm},
+					}}
+				},
+				expectAllowed: true,
+			})
+		})
+	})
+}
+
+func unitTestsValidateUpdateAffinityAuthorization(doTest func(testParams)) {
+	type authorizationCase struct {
+		authorized     bool
+		hardAffinity   bool
+		expectAllowed  bool
+		expectedReason string
+	}
+
+	Context("Mutable affinity authorization", func() {
+		DescribeTableSubtree("rule type", func(antiAffinity bool) {
+			DescribeTable("namespace permission and feature gate", func(tc authorizationCase) {
+				doTest(testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						if tc.authorized {
+							createRequiredDuringExecutionPolicy(ctx)
+						}
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.TaggingAPI = false
+							config.Features.VMHardAffinityDuringExecution = tc.hardAffinity
+							config.Features.VMAffinityDuringExecution = true
+							config.Features.VMGroups = true
+						})
+
+						ctx.vm.Spec.GroupName = dummyGroupName
+						ctx.oldVM.Spec.GroupName = dummyGroupName
+						metav1.SetMetaDataLabel(&ctx.vm.ObjectMeta, "app", "nginx")
+						ctx.vm.Spec.Affinity = testAffinityTerms(antiAffinity, "hard", vmopv1.VMAffinityTerm{
+							TopologyKey: corev1.LabelHostname,
+							LabelSelector: &metav1.LabelSelector{
+								MatchLabels: map[string]string{"app": "nginx"},
+							},
+						})
+					},
+					expectAllowed: tc.expectAllowed,
+					validate: func(response admission.Response) {
+						if tc.expectedReason != "" {
+							Expect(string(response.Result.Reason)).To(ContainSubstring(tc.expectedReason))
+						}
+					},
+				})
+			},
+				Entry("allows an authorized namespace when hard affinity is enabled", authorizationCase{
+					authorized:    true,
+					hardAffinity:  true,
+					expectAllowed: true,
+				}),
+				Entry("rejects an unauthorized namespace when hard affinity is enabled", authorizationCase{
+					hardAffinity:   true,
+					expectedReason: "requiredDuringSchedulingRequiredDuringExecution",
+				}),
+				Entry("rejects an authorized namespace when hard affinity is disabled", authorizationCase{
+					authorized:     true,
+					expectedReason: "updating Affinity is not allowed",
+				}),
+				Entry("rejects an unauthorized namespace when hard affinity is disabled", authorizationCase{
+					expectedReason: "updating Affinity is not allowed",
+				}),
+			)
+		},
+			Entry("affinity", false),
+			Entry("anti-affinity", true),
+		)
+	})
+}
+
+func unitTestsValidateUpdateAffinityGate(doTest func(testParams)) {
+	type featureCase struct {
+		taggingAPI   bool
+		hardAffinity bool
+	}
+
+	Context("Mutable affinity gate", func() {
+		DescribeTableSubtree("feature flags", func(features featureCase) {
+			for _, powerState := range []vmopv1.VirtualMachinePowerState{
+				vmopv1.VirtualMachinePowerStateOff,
+				vmopv1.VirtualMachinePowerStateOn,
+			} {
+				Context(fmt.Sprintf("VM is powered %s", powerState), func() {
+					term := vmopv1.VMAffinityTerm{
+						TopologyKey: corev1.LabelHostname,
+						LabelSelector: &metav1.LabelSelector{
+							MatchLabels: map[string]string{"app": "nginx"},
+						},
+					}
+					preferred := testAffinityTerms(false, "preferred", term)
+					required := testAffinityTerms(false, "required", term)
+
+					DescribeTable("affinity changes", func(oldAffinity, newAffinity *vmopv1.AffinitySpec) {
+						doTest(testParams{
+							setup: func(ctx *unitValidatingWebhookContext) {
+								pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+									config.Features.TaggingAPI = features.taggingAPI
+									config.Features.VMHardAffinityDuringExecution = features.hardAffinity
+									config.Features.VMAffinityDuringExecution = true
+									config.Features.VMGroups = true
+								})
+
+								ctx.vm.Spec.GroupName = dummyGroupName
+								ctx.oldVM.Spec.GroupName = dummyGroupName
+								ctx.vm.Spec.PowerState = powerState
+								ctx.oldVM.Spec.PowerState = powerState
+								ctx.vm.Status.PowerState = powerState
+								ctx.oldVM.Status.PowerState = powerState
+								metav1.SetMetaDataLabel(&ctx.vm.ObjectMeta, "app", "nginx")
+								ctx.vm.Spec.Affinity = newAffinity.DeepCopy()
+								ctx.oldVM.Spec.Affinity = oldAffinity.DeepCopy()
+							},
+							expectAllowed: features.hardAffinity,
+						})
+					},
+						Entry("add affinity", nil, preferred),
+						Entry("edit affinity", preferred, required),
+						Entry("clear affinity", preferred, nil),
+						Entry("replace affinity with an empty spec", preferred, &vmopv1.AffinitySpec{}),
+						Entry("replace nil affinity with an empty spec", nil, &vmopv1.AffinitySpec{}),
+					)
+				})
+			}
+		},
+			Entry("tagging disabled, hard affinity disabled", featureCase{}),
+			Entry("tagging disabled, hard affinity enabled", featureCase{
+				hardAffinity: true,
+			}),
+			Entry("tagging enabled, hard affinity disabled", featureCase{
+				taggingAPI: true,
+			}),
+			Entry("tagging enabled, hard affinity enabled", featureCase{
+				taggingAPI:   true,
+				hardAffinity: true,
+			}),
+		)
+	})
+
+	Context("Required during execution term with no namespace policy", func() {
+		var (
+			reqTerm = vmopv1.VMAffinityTerm{
+				TopologyKey: corev1.LabelHostname,
+				LabelSelector: &metav1.LabelSelector{
+					MatchLabels: map[string]string{"app": "nginx"},
+				},
+			}
+			prefTerm = func(value string) vmopv1.VMAffinityTerm {
+				return vmopv1.VMAffinityTerm{
+					TopologyKey: corev1.LabelTopologyZone,
+					LabelSelector: &metav1.LabelSelector{
+						MatchLabels: map[string]string{"tier": value},
+					},
+				}
+			}
+			build = func(req vmopv1.VMAffinityTerm, pref string) *vmopv1.AffinitySpec {
+				return &vmopv1.AffinitySpec{
+					VMAffinity: &vmopv1.VMAffinitySpec{
+						RequiredDuringSchedulingRequiredDuringExecution:   []vmopv1.VMAffinityTerm{req},
+						PreferredDuringSchedulingPreferredDuringExecution: []vmopv1.VMAffinityTerm{prefTerm(pref)},
+					},
+				}
+			}
+			setup = func(newAff, oldAff *vmopv1.AffinitySpec) func(*unitValidatingWebhookContext) {
+				return func(ctx *unitValidatingWebhookContext) {
+					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+						config.Features.VMHardAffinityDuringExecution = true
+						config.Features.VMAffinityDuringExecution = true
+						config.Features.VMGroups = true
+					})
+					ctx.vm.Spec.GroupName = dummyGroupName
+					ctx.oldVM.Spec.GroupName = dummyGroupName
+					metav1.SetMetaDataLabel(&ctx.vm.ObjectMeta, "app", "nginx")
+					metav1.SetMetaDataLabel(&ctx.vm.ObjectMeta, "tier", "a")
+					ctx.vm.Spec.Affinity = newAff.DeepCopy()
+					ctx.oldVM.Spec.Affinity = oldAff.DeepCopy()
+				}
+			}
+		)
+
+		It("allows editing an unrelated preferred term", func() {
+			doTest(testParams{
+				setup:         setup(build(reqTerm, "b"), build(reqTerm, "a")),
+				expectAllowed: true,
+			})
+		})
+
+		It("rejects changing the required term", func() {
+			changed := reqTerm
+			changed.TopologyKey = corev1.LabelTopologyZone
+			doTest(testParams{
+				setup: setup(build(changed, "a"), build(reqTerm, "a")),
+				validate: doValidateWithMsg(
+					`spec.affinity.vmAffinity.requiredDuringSchedulingRequiredDuringExecution: Forbidden: requiredDuringSchedulingRequiredDuringExecution requires a RequiredDuringExecutionVMPlacementPolicy in the namespace`),
+			})
+		})
+	})
 }
 
 // Validate Update operations.
@@ -5268,6 +6886,8 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 		Entry("should deny instance uuid change", updateArgs{changeInstanceUUID: true, oldInstanceUUID: "uuid"}, false, msg, nil),
 		Entry("should deny bios uuid change", updateArgs{changeBiosUUID: true, oldBiosUUID: "uuid"}, false, msg, nil),
 		Entry("should deny storageClass change", updateArgs{changeStorageClass: true}, false, msg, nil),
+		Entry("should allow update of VM with empty storageClass", updateArgs{emptyStorageClass: true}, true, nil, nil),
+		Entry("should deny setting storageClass on VM with empty storageClass", updateArgs{emptyStorageClass: true, changeStorageClass: true}, false, msg, nil),
 		Entry("should deny resourcePolicy change", updateArgs{changeResourcePolicy: true}, false, msg, nil),
 
 		Entry("should allow empty instance uuid change", updateArgs{changeInstanceUUID: true}, true, nil, nil),
@@ -5346,6 +6966,457 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 		}
 	}
 
+	affinityValidationCases(doTest)
+
+	// setupVACUpdate enables the VAC features and gives the VM and its old
+	// copy the same StorageClass, which is immutable.
+	setupVACUpdate := func(ctx *unitValidatingWebhookContext) {
+		pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+			config.Features.PodVMOnStretchedSupervisor = true
+			config.Features.StoragePolicyMutability = true
+		})
+		ctx.oldVM.Spec.StorageClass = builder.DummyStorageClassName
+		ctx.vm.Spec.StorageClass = builder.DummyStorageClassName
+	}
+
+	const (
+		vacA = "vac-a"
+		vacB = "vac-b"
+	)
+
+	// setupVACChange creates VACs A and B, each with its own policy ID, and
+	// changes the VM from A to B.
+	setupVACChange := func(ctx *unitValidatingWebhookContext) {
+		for _, name := range []string{vacA, vacB} {
+			volumeAttributesClass := builder.DummyVolumeAttributesClassWithID("id-from-" + name)
+			volumeAttributesClass.Name = name
+			Expect(ctx.Client.Create(ctx, volumeAttributesClass)).To(Succeed())
+		}
+
+		ctx.oldVM.Spec.VolumeAttributesClassName = vacA
+		ctx.vm.Spec.VolumeAttributesClassName = vacB
+	}
+
+	DescribeTable(
+		"spec.volumeAttributesClassName update",
+		doTest,
+
+		Entry("should deny setting a VAC that does not exist",
+			testParams{
+				setup: func(ctx *unitValidatingWebhookContext) {
+					setupVACUpdate(ctx)
+					ctx.vm.Spec.VolumeAttributesClassName = builder.DummyVolumeAttributesClassName
+				},
+				validate: doValidateWithMsg(
+					`spec.volumeAttributesClassName: Invalid value: "dummy-vac": volumeattributesclasses.storage.k8s.io "dummy-vac" not found`),
+			},
+		),
+		Entry("should deny setting a VAC whose policy is not associated with the namespace",
+			testParams{
+				setup: func(ctx *unitValidatingWebhookContext) {
+					setupVACUpdate(ctx)
+
+					volumeAttributesClass := builder.DummyVolumeAttributesClassWithID("id-from-vac")
+					Expect(ctx.Client.Create(ctx, volumeAttributesClass)).To(Succeed())
+					ctx.vm.Spec.VolumeAttributesClassName = volumeAttributesClass.Name
+				},
+				validate: doValidateWithMsg(
+					`spec.volumeAttributesClassName: Invalid value: "dummy-vac": Storage policy is not associated with the namespace dummy-vm-namespace-for-webhook-validation by object dummy-vac`),
+			},
+		),
+		Entry("should allow setting a VAC whose policy is associated with the namespace",
+			testParams{
+				setup: func(ctx *unitValidatingWebhookContext) {
+					setupVACUpdate(ctx)
+
+					volumeAttributesClass := builder.DummyVolumeAttributesClassWithID("id-from-vac")
+					Expect(ctx.Client.Create(ctx, volumeAttributesClass)).To(Succeed())
+					ctx.vm.Spec.VolumeAttributesClassName = volumeAttributesClass.Name
+
+					storagePolicyQuota := builder.DummyStoragePolicyQuota(
+						volumeAttributesClass.Name+"-storagepolicyquota", ctx.vm.Namespace, "id-from-vac")
+					Expect(ctx.Client.Create(ctx, storagePolicyQuota)).To(Succeed())
+				},
+				expectAllowed: true,
+			},
+		),
+		Entry("should not re-validate a VAC that did not change",
+			testParams{
+				setup: func(ctx *unitValidatingWebhookContext) {
+					setupVACUpdate(ctx)
+					ctx.oldVM.Spec.VolumeAttributesClassName = builder.DummyVolumeAttributesClassName
+					ctx.vm.Spec.VolumeAttributesClassName = builder.DummyVolumeAttributesClassName
+				},
+				expectAllowed: true,
+			},
+		),
+		Entry("should allow changing a VAC to one whose policy is associated with the namespace",
+			testParams{
+				setup: func(ctx *unitValidatingWebhookContext) {
+					setupVACUpdate(ctx)
+					setupVACChange(ctx)
+
+					// Only the new VAC's policy is associated with the
+					// namespace, proving the old VAC is not what is checked.
+					storagePolicyQuota := builder.DummyStoragePolicyQuota(
+						vacB+"-storagepolicyquota", ctx.vm.Namespace, "id-from-vac-b")
+					Expect(ctx.Client.Create(ctx, storagePolicyQuota)).To(Succeed())
+				},
+				expectAllowed: true,
+			},
+		),
+		Entry("should deny changing a VAC to one whose policy is not associated with the namespace",
+			testParams{
+				setup: func(ctx *unitValidatingWebhookContext) {
+					setupVACUpdate(ctx)
+					setupVACChange(ctx)
+
+					// Only the old VAC's policy is associated with the
+					// namespace, proving the new VAC is what is checked.
+					storagePolicyQuota := builder.DummyStoragePolicyQuota(
+						vacA+"-storagepolicyquota", ctx.vm.Namespace, "id-from-vac-a")
+					Expect(ctx.Client.Create(ctx, storagePolicyQuota)).To(Succeed())
+				},
+				validate: doValidateWithMsg(
+					`spec.volumeAttributesClassName: Invalid value: "vac-b": Storage policy is not associated with the namespace dummy-vm-namespace-for-webhook-validation by object vac-b`),
+			},
+		),
+		Entry("should deny changing a VAC to one that does not exist",
+			testParams{
+				setup: func(ctx *unitValidatingWebhookContext) {
+					setupVACUpdate(ctx)
+					setupVACChange(ctx)
+					Expect(ctx.Client.Delete(ctx, &storagev1.VolumeAttributesClass{
+						ObjectMeta: metav1.ObjectMeta{Name: vacB},
+					})).To(Succeed())
+				},
+				validate: doValidateWithMsg(
+					`spec.volumeAttributesClassName: Invalid value: "vac-b": volumeattributesclasses.storage.k8s.io "vac-b" not found`),
+			},
+		),
+		Entry("should deny setting a VAC when the StoragePolicyMutability feature is disabled",
+			testParams{
+				setup: func(ctx *unitValidatingWebhookContext) {
+					setupVACUpdate(ctx)
+					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+						config.Features.StoragePolicyMutability = false
+					})
+
+					volumeAttributesClass := builder.DummyVolumeAttributesClassWithID("id-from-vac")
+					Expect(ctx.Client.Create(ctx, volumeAttributesClass)).To(Succeed())
+					ctx.vm.Spec.VolumeAttributesClassName = volumeAttributesClass.Name
+
+					storagePolicyQuota := builder.DummyStoragePolicyQuota(
+						volumeAttributesClass.Name+"-storagepolicyquota", ctx.vm.Namespace, "id-from-vac")
+					Expect(ctx.Client.Create(ctx, storagePolicyQuota)).To(Succeed())
+				},
+				validate: doValidateWithMsg(
+					`spec.volumeAttributesClassName: Invalid value: "dummy-vac": VolumeAttributesClass "dummy-vac" object is specified but capability is not enabled`),
+			},
+		),
+		Entry("should deny changing a VAC when the StoragePolicyMutability feature is disabled",
+			testParams{
+				setup: func(ctx *unitValidatingWebhookContext) {
+					setupVACUpdate(ctx)
+					setupVACChange(ctx)
+					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+						config.Features.StoragePolicyMutability = false
+					})
+				},
+				validate: doValidateWithMsg(
+					`spec.volumeAttributesClassName: Invalid value: "vac-b": VolumeAttributesClass "vac-b" object is specified but capability is not enabled`),
+			},
+		),
+		Entry("should allow leaving a VAC unchanged when the StoragePolicyMutability feature is disabled",
+			testParams{
+				setup: func(ctx *unitValidatingWebhookContext) {
+					setupVACUpdate(ctx)
+					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+						config.Features.StoragePolicyMutability = false
+					})
+					ctx.oldVM.Spec.VolumeAttributesClassName = builder.DummyVolumeAttributesClassName
+					ctx.vm.Spec.VolumeAttributesClassName = builder.DummyVolumeAttributesClassName
+				},
+				expectAllowed: true,
+			},
+		),
+		Entry("should deny removing a VAC once it is set",
+			testParams{
+				setup: func(ctx *unitValidatingWebhookContext) {
+					setupVACUpdate(ctx)
+					ctx.oldVM.Spec.VolumeAttributesClassName = builder.DummyVolumeAttributesClassName
+					ctx.vm.Spec.VolumeAttributesClassName = ""
+				},
+				validate: doValidateWithMsg(
+					`spec.volumeAttributesClassName: Forbidden: removing the volume attributes class is not allowed once it is set`),
+			},
+		),
+		Entry("should deny removing a VAC once it is set for a privileged user",
+			testParams{
+				setup: func(ctx *unitValidatingWebhookContext) {
+					setupVACUpdate(ctx)
+					ctx.IsPrivilegedAccount = true
+					ctx.oldVM.Spec.VolumeAttributesClassName = builder.DummyVolumeAttributesClassName
+					ctx.vm.Spec.VolumeAttributesClassName = ""
+				},
+				validate: doValidateWithMsg(
+					`spec.volumeAttributesClassName: Forbidden: removing the volume attributes class is not allowed once it is set`),
+			},
+		),
+		Entry("should deny removing a VAC when the StoragePolicyMutability feature is disabled",
+			testParams{
+				setup: func(ctx *unitValidatingWebhookContext) {
+					setupVACUpdate(ctx)
+					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+						config.Features.StoragePolicyMutability = false
+					})
+					ctx.oldVM.Spec.VolumeAttributesClassName = builder.DummyVolumeAttributesClassName
+					ctx.vm.Spec.VolumeAttributesClassName = ""
+				},
+				validate: doValidateWithMsg(
+					`spec.volumeAttributesClassName: Forbidden: removing the volume attributes class is not allowed once it is set`),
+			},
+		),
+	)
+	Context("Multi-volume external validation", func() {
+		const (
+			rwoPhysicalMsg = `Controller with sharing mode Physical is not allowed for ReadWriteOnce volume`
+			wsfcModeMsg    = `Controller sharing mode must be Physical for a MicrosoftWSFC volume`
+		)
+
+		// expectVolumeErrs asserts that the response reports exactly the
+		// provided volume errors. Every PVC is ReadWriteOnce behind a
+		// Physical-sharing controller, so each disk whose external state is
+		// revalidated adds an error, and the errors identify which disks were
+		// revalidated.
+		expectVolumeErrs := func(msgs ...string) func(admission.Response) {
+			return func(response admission.Response) {
+				reasons := string(response.Result.Reason)
+				for _, m := range msgs {
+					ExpectWithOffset(1, reasons).To(ContainSubstring(m))
+				}
+				ExpectWithOffset(1, strings.Count(reasons, "spec.volumes[")).To(
+					Equal(len(msgs)), reasons)
+			}
+		}
+
+		// moveVolume assigns the volume to the specified controller in both the
+		// old and new VM, so the volume itself is unchanged by the update.
+		moveVolume := func(
+			ctx *unitValidatingWebhookContext,
+			index int,
+			controllerType vmopv1.VirtualControllerType,
+			busNumber int32) {
+
+			for _, vm := range []*vmopv1.VirtualMachine{ctx.vm, ctx.oldVM} {
+				vm.Spec.Volumes[index].ControllerType = controllerType
+				vm.Spec.Volumes[index].ControllerBusNumber = ptr.To(busNumber)
+			}
+		}
+
+		BeforeEach(func() {
+			annotations := ctx.vm.Annotations
+			ctx.vm = builder.DummyBasicVirtualMachine("multi-volume-vm", dummyNamespaceName)
+			ctx.vm.Annotations = annotations
+			ctx.vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+			ctx.vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{
+				IDEControllers: []vmopv1.IDEControllerSpec{
+					{
+						BusNumber: 0,
+					},
+					{
+						BusNumber: 1,
+					},
+				},
+				SCSIControllers: []vmopv1.SCSIControllerSpec{
+					{
+						BusNumber:   0,
+						Type:        vmopv1.SCSIControllerTypeParaVirtualSCSI,
+						SharingMode: vmopv1.VirtualControllerSharingModePhysical,
+					},
+					{
+						BusNumber:   1,
+						Type:        vmopv1.SCSIControllerTypeParaVirtualSCSI,
+						SharingMode: vmopv1.VirtualControllerSharingModePhysical,
+					},
+				},
+			}
+			for i := range 3 {
+				name := fmt.Sprintf("disk-%d", i)
+				// External state is incompatible with the existing shared
+				// controller.
+				Expect(ctx.Client.Create(ctx, &corev1.PersistentVolumeClaim{
+					ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ctx.vm.Namespace},
+					Spec: corev1.PersistentVolumeClaimSpec{
+						AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+					},
+				})).To(Succeed())
+				if i < 2 {
+					ctx.vm.Spec.Volumes = append(ctx.vm.Spec.Volumes, vmopv1.VirtualMachineVolume{
+						Name:                name,
+						ApplicationType:     vmopv1.VolumeApplicationTypeMicrosoftWSFC,
+						DiskMode:            vmopv1.VolumeDiskModeIndependentPersistent,
+						ControllerType:      vmopv1.VirtualControllerTypeSCSI,
+						ControllerBusNumber: ptr.To(int32(i)),
+						UnitNumber:          ptr.To(int32(0)),
+						Removable:           ptr.To(true),
+						VirtualMachineVolumeSource: vmopv1.VirtualMachineVolumeSource{
+							PersistentVolumeClaim: &vmopv1.PersistentVolumeClaimVolumeSource{
+								PersistentVolumeClaimVolumeSource: corev1.PersistentVolumeClaimVolumeSource{ClaimName: name},
+							},
+						},
+					})
+				}
+			}
+			ctx.oldVM = ctx.vm.DeepCopy()
+		})
+
+		DescribeTable("update", func(args testParams) {
+			// Preserve the fixture's controller assignments and upgrade annotations.
+			args.skipSetControllerForPVC = true
+			args.skipBypassUpgradeCheck = true
+			doTest(args)
+		},
+			Entry("should skip external checks for all unchanged disks",
+				testParams{
+					setup:         func(*unitValidatingWebhookContext) {},
+					expectAllowed: true,
+				},
+			),
+			Entry("should revalidate every disk after a controller-only change",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.vm.Spec.Hardware.SCSIControllers[1].Type = vmopv1.SCSIControllerTypeLsiLogicSAS
+					},
+					validate: expectVolumeErrs(
+						`spec.volumes[0].controllerBusNumber: Invalid value: "SCSI:0": `+rwoPhysicalMsg,
+						`spec.volumes[1].controllerBusNumber: Invalid value: "SCSI:1": `+rwoPhysicalMsg,
+					),
+				},
+			),
+			Entry("should revalidate only the changed disk",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.vm.Spec.Volumes[1].PersistentVolumeClaim.ClaimName = "disk-2"
+					},
+					validate: expectVolumeErrs(
+						`spec.volumes[1].controllerBusNumber: Invalid value: "SCSI:1": ` + rwoPhysicalMsg,
+					),
+				},
+			),
+			Entry("should validate a new disk with unchanged hardware",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						vol := ctx.vm.Spec.Volumes[1].DeepCopy()
+						vol.Name = "disk-2"
+						vol.PersistentVolumeClaim.ClaimName = "disk-2"
+						vol.UnitNumber = ptr.To(int32(1))
+						ctx.vm.Spec.Volumes = append(ctx.vm.Spec.Volumes, *vol)
+					},
+					validate: expectVolumeErrs(
+						`spec.volumes[2].controllerBusNumber: Invalid value: "SCSI:1": ` + rwoPhysicalMsg,
+					),
+				},
+			),
+			Entry("should look up each disk's own SCSI controller",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						for _, vm := range []*vmopv1.VirtualMachine{ctx.vm, ctx.oldVM} {
+							vm.Spec.Hardware.SCSIControllers[1].SharingMode = vmopv1.VirtualControllerSharingModeNone
+						}
+					},
+					validate: expectVolumeErrs(
+						`spec.volumes[1].applicationType: Invalid value: "MicrosoftWSFC": ` + wsfcModeMsg,
+					),
+				},
+			),
+			Entry("should look up each disk's controller by type",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						for _, vm := range []*vmopv1.VirtualMachine{ctx.vm, ctx.oldVM} {
+							// NVME:0 and SATA:0 share bus number 0 with the
+							// Physical-sharing SCSI:0 controller, but they do
+							// not share their disks.
+							vm.Spec.Hardware.NVMEControllers = []vmopv1.NVMEControllerSpec{
+								{
+									BusNumber:   0,
+									SharingMode: vmopv1.VirtualControllerSharingModeNone,
+								},
+							}
+							vm.Spec.Hardware.SATAControllers = []vmopv1.SATAControllerSpec{
+								{
+									BusNumber: 0,
+								},
+							}
+						}
+						moveVolume(ctx, 0, vmopv1.VirtualControllerTypeNVME, 0)
+						moveVolume(ctx, 1, vmopv1.VirtualControllerTypeSATA, 0)
+					},
+					validate: expectVolumeErrs(
+						`spec.volumes[0].applicationType: Invalid value: "MicrosoftWSFC": `+wsfcModeMsg,
+						`spec.volumes[1].applicationType: Invalid value: "MicrosoftWSFC": `+wsfcModeMsg,
+					),
+				},
+			),
+			Entry("should look up the new VM's controllers after a hardware change",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						// Only the old VM's SCSI:1 controller is shared, so
+						// both the WSFC and the access-mode checks must use
+						// the new VM's controllers.
+						ctx.oldVM.Spec.Hardware.SCSIControllers[1].SharingMode = vmopv1.VirtualControllerSharingModePhysical
+						ctx.vm.Spec.Hardware.SCSIControllers[1].SharingMode = vmopv1.VirtualControllerSharingModeNone
+					},
+					validate: expectVolumeErrs(
+						`spec.volumes[0].controllerBusNumber: Invalid value: "SCSI:0": `+rwoPhysicalMsg,
+						`spec.volumes[1].applicationType: Invalid value: "MicrosoftWSFC": `+wsfcModeMsg,
+					),
+				},
+			),
+			Entry("should allow removing a removable disk without revalidating the remaining disk",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.vm.Spec.Volumes = ctx.vm.Spec.Volumes[:1]
+					},
+					expectAllowed: true,
+				},
+			),
+			Entry("should preserve the VM Operator account exemption",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.IsVMOperatorAccount = true
+						ctx.vm.Spec.Volumes[1].PersistentVolumeClaim.ClaimName = "disk-2"
+					},
+					expectAllowed: true,
+				},
+			),
+			Entry("should preserve the schema-upgrade exemption",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						delete(ctx.oldVM.Annotations, pkgconst.UpgradedToBuildVersionAnnotationKey)
+						delete(ctx.vm.Annotations, pkgconst.UpgradedToBuildVersionAnnotationKey)
+						// Without the exemption, this change would be
+						// revalidated and rejected.
+						ctx.vm.Spec.Volumes[1].PersistentVolumeClaim.ClaimName = "disk-2"
+					},
+					expectAllowed: true,
+				},
+			),
+			Entry("should preserve disabled shared-disk feature gates",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.VMSharedDisks = false
+							config.Features.AllDisksArePVCs = false
+						})
+						ctx.vm.Spec.Volumes[1].PersistentVolumeClaim.ClaimName = "disk-2"
+					},
+					expectAllowed: true,
+				},
+			),
+		)
+	})
+
 	DescribeTable(
 		"spec.class and spec.className update",
 		doTest,
@@ -5356,7 +7427,6 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 					ctx.oldVM.Spec.ClassName = oldVMClass
 					ctx.vm.Spec.ClassName = newVMClass
 					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-						config.Features.VMResize = false
 						config.Features.VMResizeCPUMemory = false
 					})
 				},
@@ -5365,26 +7435,12 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 				),
 			},
 		),
-		Entry("should allow className change when VMResize feature is enabled",
-			testParams{
-				setup: func(ctx *unitValidatingWebhookContext) {
-					ctx.oldVM.Spec.ClassName = oldVMClass
-					ctx.vm.Spec.ClassName = newVMClass
-					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-						config.Features.VMResize = true
-						config.Features.ImmutableClasses = false
-					})
-				},
-				expectAllowed: true,
-			},
-		),
 		Entry("should allow className change when VMResizeCPUMemory feature is enabled",
 			testParams{
 				setup: func(ctx *unitValidatingWebhookContext) {
 					ctx.oldVM.Spec.ClassName = oldVMClass
 					ctx.vm.Spec.ClassName = newVMClass
 					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-						config.Features.VMResize = false
 						config.Features.VMResizeCPUMemory = true
 						config.Features.ImmutableClasses = false
 					})
@@ -5399,7 +7455,7 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 					ctx.vm.Spec.ClassName = ""
 					ctx.IsPrivilegedAccount = false
 					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-						config.Features.VMResize = true
+						config.Features.VMResizeCPUMemory = true
 						config.Features.VMImportNewNet = false
 						config.Features.ImmutableClasses = false
 					})
@@ -5416,7 +7472,7 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 					ctx.vm.Spec.ClassName = ""
 					ctx.IsPrivilegedAccount = true
 					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-						config.Features.VMResize = true
+						config.Features.VMResizeCPUMemory = true
 						config.Features.VMImportNewNet = true
 						config.Features.ImmutableClasses = false
 					})
@@ -5433,7 +7489,7 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 						Name: "new-class-instance",
 					}
 					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-						config.Features.VMResize = true
+						config.Features.VMResizeCPUMemory = true
 						config.Features.ImmutableClasses = true
 					})
 				},
@@ -5448,32 +7504,11 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 				setup: func(ctx *unitValidatingWebhookContext) {
 					ctx.oldVM.Spec.ClassName = oldVMClass
 					ctx.vm.Spec.ClassName = newVMClass
-					ctx.vm.Spec.Class = &common.LocalObjectRef{
-						Name: "new-class-instance",
-					}
-
-					// Create the class
-					class := &vmopv1.VirtualMachineClass{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      newVMClass,
-							Namespace: ctx.vm.Namespace,
-						},
-					}
-					Expect(ctx.Client.Create(ctx, class)).To(Succeed())
-					// Fetch the class so we can set an ownerref.
-					Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(class), class)).To(Succeed())
-
-					// Create the instance with the correct OwnerRef that points to the correct VM class
-					classInstance := &vmopv1.VirtualMachineClassInstance{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      "new-class-instance",
-							Namespace: ctx.vm.Namespace,
-						},
-					}
-					Expect(ctx.Client.Create(ctx, classInstance)).To(Succeed())
-
+					ctx.vm.Spec.Class = &common.LocalObjectRef{Name: "new-class-instance"}
+					createVMClass(ctx)
+					createInactiveClassInstance(ctx, "new-class-instance")
 					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-						config.Features.VMResize = true
+						config.Features.VMResizeCPUMemory = true
 						config.Features.ImmutableClasses = true
 					})
 				},
@@ -5488,41 +7523,11 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 				setup: func(ctx *unitValidatingWebhookContext) {
 					ctx.oldVM.Spec.ClassName = oldVMClass
 					ctx.vm.Spec.ClassName = newVMClass
-					ctx.vm.Spec.Class = &common.LocalObjectRef{
-						Name: "new-class-instance",
-					}
-
-					// Create the class
-					class := &vmopv1.VirtualMachineClass{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      newVMClass,
-							Namespace: ctx.vm.Namespace,
-						},
-					}
-					Expect(ctx.Client.Create(ctx, class)).To(Succeed())
-					// Fetch the class so we can set an ownerref.
-					Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(class), class)).To(Succeed())
-
-					// Create the instance without an OwnerRef that points to some other VM class
-					classInstance := &vmopv1.VirtualMachineClassInstance{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      "new-class-instance",
-							Namespace: ctx.vm.Namespace,
-							// Set the label to mark the instance as active
-							Labels: map[string]string{
-								vmopv1.VMClassInstanceActiveLabelKey: "",
-							},
-							OwnerReferences: []metav1.OwnerReference{
-								{
-									Name: "random-vm-class",
-								},
-							},
-						},
-					}
-					Expect(ctx.Client.Create(ctx, classInstance)).To(Succeed())
-
+					ctx.vm.Spec.Class = &common.LocalObjectRef{Name: "new-class-instance"}
+					createVMClass(ctx)
+					createActiveClassInstanceWithWrongOwner(ctx, "new-class-instance", "random-vm-class")
 					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-						config.Features.VMResize = true
+						config.Features.VMResizeCPUMemory = true
 						config.Features.ImmutableClasses = true
 					})
 				},
@@ -5536,43 +7541,11 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 				setup: func(ctx *unitValidatingWebhookContext) {
 					ctx.oldVM.Spec.ClassName = oldVMClass
 					ctx.vm.Spec.ClassName = newVMClass
-					ctx.vm.Spec.Class = &common.LocalObjectRef{
-						Name: "new-class-instance",
-					}
-
-					// Create the class
-					class := &vmopv1.VirtualMachineClass{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      newVMClass,
-							Namespace: ctx.vm.Namespace,
-						},
-					}
-					Expect(ctx.Client.Create(ctx, class)).To(Succeed())
-					// Fetch the class so we can set an ownerref.
-					Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(class), class)).To(Succeed())
-
-					// Create the instance with the correct OwnerRef that points to the correct VM class
-					classInstance := &vmopv1.VirtualMachineClassInstance{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      "new-class-instance",
-							Namespace: ctx.vm.Namespace,
-							OwnerReferences: []metav1.OwnerReference{
-								{
-									APIVersion: "vmoperator.vmware.com/v1alpha6",
-									Name:       newVMClass,
-									Kind:       "VirtualMachineClass",
-								},
-							},
-							// Set the label to mark the instance as active
-							Labels: map[string]string{
-								vmopv1.VMClassInstanceActiveLabelKey: "",
-							},
-						},
-					}
-					Expect(ctx.Client.Create(ctx, classInstance)).To(Succeed())
-
+					ctx.vm.Spec.Class = &common.LocalObjectRef{Name: "new-class-instance"}
+					createVMClass(ctx)
+					createActiveClassInstance(ctx, "new-class-instance", newVMClass)
 					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-						config.Features.VMResize = true
+						config.Features.VMResizeCPUMemory = true
 						config.Features.ImmutableClasses = true
 					})
 				},
@@ -5590,26 +7563,13 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 					setup: func(ctx *unitValidatingWebhookContext) {
 						bypassUpgradeCheck(&ctx.Context, ctx.vm, ctx.oldVM)
 
-						ctx.oldVM.Annotations[vmopv1.InstanceIDAnnotation] = dummyInstanceIDVal
-						ctx.oldVM.Annotations[vmopv1.FirstBootDoneAnnotation] = dummyFirstBootDoneVal
+						setAdminAnnotations(ctx.oldVM, "")
 						ctx.oldVM.Annotations[pkgconst.CreatedAtBuildVersionAnnotationKey] = dummyCreatedAtBuildVersionVal
 						ctx.oldVM.Annotations[pkgconst.CreatedAtSchemaVersionAnnotationKey] = dummyCreatedAtSchemaVersionVal
-						ctx.oldVM.Annotations[vmopv1.RestoredVMAnnotation] = dummyRegisteredAnnVal
-						ctx.oldVM.Annotations[vmopv1.ImportedVMAnnotation] = dummyImportedAnnVal
-						ctx.oldVM.Annotations[vmopv1.FailedOverVMAnnotation] = dummyFailedOverAnnVal
-						ctx.oldVM.Annotations[anno2extraconfig.ManagementProxyAllowListAnnotation] = dummyVmiName
-						ctx.oldVM.Annotations[anno2extraconfig.ManagementProxyWatermarkAnnotation] = dummyVmiName
 
-						ctx.vm.Annotations[vmopv1.InstanceIDAnnotation] = dummyInstanceIDVal + updateSuffix
-						ctx.vm.Annotations[vmopv1.FirstBootDoneAnnotation] = dummyFirstBootDoneVal + updateSuffix
+						setAdminAnnotations(ctx.vm, updateSuffix)
 						ctx.vm.Annotations[pkgconst.CreatedAtBuildVersionAnnotationKey] = dummyCreatedAtBuildVersionVal + updateSuffix
 						ctx.vm.Annotations[pkgconst.CreatedAtSchemaVersionAnnotationKey] = dummyCreatedAtSchemaVersionVal + updateSuffix
-						ctx.vm.Annotations[vmopv1.RestoredVMAnnotation] = dummyRegisteredAnnVal + updateSuffix
-						ctx.vm.Annotations[vmopv1.ImportedVMAnnotation] = dummyImportedAnnVal + updateSuffix
-						ctx.vm.Annotations[vmopv1.FailedOverVMAnnotation] = dummyFailedOverAnnVal + updateSuffix
-						ctx.vm.Annotations[anno2extraconfig.ManagementProxyAllowListAnnotation] = dummyVmiName + updateSuffix
-						ctx.vm.Annotations[anno2extraconfig.ManagementProxyWatermarkAnnotation] = dummyVmiName + updateSuffix
-
 					},
 					validate: doValidateWithMsg(
 						field.Forbidden(annotationPath.Key(vmopv1.InstanceIDAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
@@ -5627,15 +7587,9 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 			Entry("should disallow removing admin-only annotations by SSO user",
 				testParams{
 					setup: func(ctx *unitValidatingWebhookContext) {
-						ctx.oldVM.Annotations[vmopv1.InstanceIDAnnotation] = dummyInstanceIDVal
-						ctx.oldVM.Annotations[vmopv1.FirstBootDoneAnnotation] = dummyFirstBootDoneVal
+						setAdminAnnotations(ctx.oldVM, "")
 						ctx.oldVM.Annotations[pkgconst.CreatedAtBuildVersionAnnotationKey] = dummyCreatedAtBuildVersionVal
 						ctx.oldVM.Annotations[pkgconst.CreatedAtSchemaVersionAnnotationKey] = dummyCreatedAtSchemaVersionVal
-						ctx.oldVM.Annotations[vmopv1.RestoredVMAnnotation] = dummyRegisteredAnnVal
-						ctx.oldVM.Annotations[vmopv1.ImportedVMAnnotation] = dummyImportedAnnVal
-						ctx.oldVM.Annotations[vmopv1.FailedOverVMAnnotation] = dummyFailedOverAnnVal
-						ctx.oldVM.Annotations[anno2extraconfig.ManagementProxyAllowListAnnotation] = dummyVmiName
-						ctx.oldVM.Annotations[anno2extraconfig.ManagementProxyWatermarkAnnotation] = dummyVmiName
 					},
 					validate: doValidateWithMsg(
 						field.Forbidden(annotationPath.Key(vmopv1.InstanceIDAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
@@ -5655,25 +7609,13 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 					setup: func(ctx *unitValidatingWebhookContext) {
 						ctx.IsPrivilegedAccount = true
 
-						ctx.oldVM.Annotations[vmopv1.InstanceIDAnnotation] = dummyInstanceIDVal
-						ctx.oldVM.Annotations[vmopv1.FirstBootDoneAnnotation] = dummyFirstBootDoneVal
+						setAdminAnnotations(ctx.oldVM, "")
 						ctx.oldVM.Annotations[pkgconst.CreatedAtBuildVersionAnnotationKey] = dummyCreatedAtBuildVersionVal
 						ctx.oldVM.Annotations[pkgconst.CreatedAtSchemaVersionAnnotationKey] = dummyCreatedAtSchemaVersionVal
-						ctx.oldVM.Annotations[vmopv1.RestoredVMAnnotation] = dummyRegisteredAnnVal
-						ctx.oldVM.Annotations[vmopv1.ImportedVMAnnotation] = dummyImportedAnnVal
-						ctx.oldVM.Annotations[vmopv1.FailedOverVMAnnotation] = dummyFailedOverAnnVal
-						ctx.oldVM.Annotations[anno2extraconfig.ManagementProxyAllowListAnnotation] = dummyVmiName
-						ctx.oldVM.Annotations[anno2extraconfig.ManagementProxyWatermarkAnnotation] = dummyVmiName
 
-						ctx.vm.Annotations[vmopv1.InstanceIDAnnotation] = dummyInstanceIDVal + updateSuffix
-						ctx.vm.Annotations[vmopv1.FirstBootDoneAnnotation] = dummyFirstBootDoneVal + updateSuffix
+						setAdminAnnotations(ctx.vm, updateSuffix)
 						ctx.vm.Annotations[pkgconst.CreatedAtBuildVersionAnnotationKey] = dummyCreatedAtBuildVersionVal + updateSuffix
 						ctx.vm.Annotations[pkgconst.CreatedAtSchemaVersionAnnotationKey] = dummyCreatedAtSchemaVersionVal + updateSuffix
-						ctx.vm.Annotations[vmopv1.RestoredVMAnnotation] = dummyRegisteredAnnVal + updateSuffix
-						ctx.vm.Annotations[vmopv1.ImportedVMAnnotation] = dummyImportedAnnVal + updateSuffix
-						ctx.vm.Annotations[vmopv1.FailedOverVMAnnotation] = dummyFailedOverAnnVal + updateSuffix
-						ctx.vm.Annotations[anno2extraconfig.ManagementProxyAllowListAnnotation] = dummyVmiName + updateSuffix
-						ctx.vm.Annotations[anno2extraconfig.ManagementProxyWatermarkAnnotation] = dummyVmiName + updateSuffix
 					},
 					expectAllowed: true,
 				},
@@ -5683,16 +7625,10 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 					setup: func(ctx *unitValidatingWebhookContext) {
 						ctx.IsPrivilegedAccount = true
 
-						ctx.oldVM.Annotations[vmopv1.InstanceIDAnnotation] = dummyInstanceIDVal
-						ctx.oldVM.Annotations[vmopv1.FirstBootDoneAnnotation] = dummyFirstBootDoneVal
+						setAdminAnnotations(ctx.oldVM, "")
 						ctx.oldVM.Annotations[pkgconst.CreatedAtBuildVersionAnnotationKey] = dummyCreatedAtBuildVersionVal
 						ctx.oldVM.Annotations[pkgconst.CreatedAtSchemaVersionAnnotationKey] = dummyCreatedAtSchemaVersionVal
-						ctx.oldVM.Annotations[vmopv1.RestoredVMAnnotation] = dummyRegisteredAnnVal
-						ctx.oldVM.Annotations[vmopv1.ImportedVMAnnotation] = dummyImportedAnnVal
-						ctx.oldVM.Annotations[vmopv1.FailedOverVMAnnotation] = dummyFailedOverAnnVal
 						ctx.oldVM.Annotations[pkgconst.ClusterModuleNameAnnotationKey] = dummyClusterModuleAnnVal
-						ctx.oldVM.Annotations[anno2extraconfig.ManagementProxyAllowListAnnotation] = dummyVmiName
-						ctx.oldVM.Annotations[anno2extraconfig.ManagementProxyWatermarkAnnotation] = dummyVmiName
 					},
 					expectAllowed: true,
 				},
@@ -5710,25 +7646,13 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 						ctx.UserInfo.Username = privilegedUser
 						ctx.IsPrivilegedAccount = pkgbuilder.IsPrivilegedAccount(ctx.WebhookContext, ctx.UserInfo)
 
-						ctx.oldVM.Annotations[vmopv1.InstanceIDAnnotation] = dummyInstanceIDVal
-						ctx.oldVM.Annotations[vmopv1.FirstBootDoneAnnotation] = dummyFirstBootDoneVal
+						setAdminAnnotations(ctx.oldVM, "")
 						ctx.oldVM.Annotations[pkgconst.CreatedAtBuildVersionAnnotationKey] = dummyCreatedAtBuildVersionVal
 						ctx.oldVM.Annotations[pkgconst.CreatedAtSchemaVersionAnnotationKey] = dummyCreatedAtSchemaVersionVal
-						ctx.oldVM.Annotations[vmopv1.RestoredVMAnnotation] = dummyRegisteredAnnVal
-						ctx.oldVM.Annotations[vmopv1.ImportedVMAnnotation] = dummyImportedAnnVal
-						ctx.oldVM.Annotations[vmopv1.FailedOverVMAnnotation] = dummyFailedOverAnnVal
-						ctx.oldVM.Annotations[anno2extraconfig.ManagementProxyAllowListAnnotation] = dummyVmiName
-						ctx.oldVM.Annotations[anno2extraconfig.ManagementProxyWatermarkAnnotation] = dummyVmiName
 
-						ctx.vm.Annotations[vmopv1.InstanceIDAnnotation] = dummyInstanceIDVal + updateSuffix
-						ctx.vm.Annotations[vmopv1.FirstBootDoneAnnotation] = dummyFirstBootDoneVal + updateSuffix
+						setAdminAnnotations(ctx.vm, updateSuffix)
 						ctx.vm.Annotations[pkgconst.CreatedAtBuildVersionAnnotationKey] = dummyCreatedAtBuildVersionVal + updateSuffix
 						ctx.vm.Annotations[pkgconst.CreatedAtSchemaVersionAnnotationKey] = dummyCreatedAtSchemaVersionVal + updateSuffix
-						ctx.vm.Annotations[vmopv1.RestoredVMAnnotation] = dummyRegisteredAnnVal + updateSuffix
-						ctx.vm.Annotations[vmopv1.ImportedVMAnnotation] = dummyImportedAnnVal + updateSuffix
-						ctx.vm.Annotations[vmopv1.FailedOverVMAnnotation] = dummyFailedOverAnnVal + updateSuffix
-						ctx.vm.Annotations[anno2extraconfig.ManagementProxyAllowListAnnotation] = dummyVmiName + updateSuffix
-						ctx.vm.Annotations[anno2extraconfig.ManagementProxyWatermarkAnnotation] = dummyVmiName + updateSuffix
 					},
 					expectAllowed: true,
 				},
@@ -5746,15 +7670,9 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 						ctx.UserInfo.Username = privilegedUser
 						ctx.IsPrivilegedAccount = pkgbuilder.IsPrivilegedAccount(ctx.WebhookContext, ctx.UserInfo)
 
-						ctx.oldVM.Annotations[vmopv1.InstanceIDAnnotation] = dummyInstanceIDVal
-						ctx.oldVM.Annotations[vmopv1.FirstBootDoneAnnotation] = dummyFirstBootDoneVal
+						setAdminAnnotations(ctx.oldVM, "")
 						ctx.oldVM.Annotations[pkgconst.CreatedAtBuildVersionAnnotationKey] = dummyCreatedAtBuildVersionVal
 						ctx.oldVM.Annotations[pkgconst.CreatedAtSchemaVersionAnnotationKey] = dummyCreatedAtSchemaVersionVal
-						ctx.oldVM.Annotations[vmopv1.RestoredVMAnnotation] = dummyRegisteredAnnVal
-						ctx.oldVM.Annotations[vmopv1.ImportedVMAnnotation] = dummyImportedAnnVal
-						ctx.oldVM.Annotations[vmopv1.FailedOverVMAnnotation] = dummyFailedOverAnnVal
-						ctx.oldVM.Annotations[anno2extraconfig.ManagementProxyAllowListAnnotation] = dummyVmiName
-						ctx.oldVM.Annotations[anno2extraconfig.ManagementProxyWatermarkAnnotation] = dummyVmiName
 					},
 					expectAllowed: true,
 				},
@@ -5937,6 +7855,65 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 					setup: func(ctx *unitValidatingWebhookContext) {
 						ctx.IsPrivilegedAccount = true
 						ctx.oldVM.Labels[vmopv1.PausedVMLabelKey] = dummyPausedVMLabelVal
+					},
+					expectAllowed: true,
+				},
+			),
+		)
+	})
+
+	Context("spec.powerState", func() {
+		DescribeTable("no-op and allowed transitions", doTest,
+			Entry("should allow On→On with no field changes",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.oldVM.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
+						ctx.vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
+					},
+					expectAllowed: true,
+				},
+			),
+			Entry("should allow Off→Off",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.oldVM.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+						ctx.vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+					},
+					expectAllowed: true,
+				},
+			),
+			Entry("should allow Suspended→Suspended",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.oldVM.Spec.PowerState = vmopv1.VirtualMachinePowerStateSuspended
+						ctx.vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateSuspended
+					},
+					expectAllowed: true,
+				},
+			),
+			Entry("should allow On→Off",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.oldVM.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
+						ctx.vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+					},
+					expectAllowed: true,
+				},
+			),
+			Entry("should allow On→Suspended",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.oldVM.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
+						ctx.vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateSuspended
+					},
+					expectAllowed: true,
+				},
+			),
+			Entry("should allow Off→On",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.oldVM.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+						ctx.vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
 					},
 					expectAllowed: true,
 				},
@@ -6156,49 +8133,6 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 
 		DescribeTable("class name", doTest,
 
-			Entry("disallow changing class name when FSS_WCP_VMSERVICE_RESIZE is disabled",
-				testParams{
-					setup: func(ctx *unitValidatingWebhookContext) {
-						ctx.oldVM.Spec.ClassName = "class"
-
-						ctx.vm = ctx.oldVM.DeepCopy()
-						ctx.vm.Spec.ClassName = newVMClass
-					},
-					validate: doValidateWithMsg(
-						`spec.className: Invalid value: "new-class": field is immutable`),
-				},
-			),
-
-			Entry("allow changing class name when FSS_WCP_VMSERVICE_RESIZE is enabled",
-				testParams{
-					setup: func(ctx *unitValidatingWebhookContext) {
-						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-							config.Features.VMResize = true
-						})
-
-						ctx.oldVM.Spec.ClassName = "small-class"
-						ctx.vm = ctx.oldVM.DeepCopy()
-						ctx.vm.Spec.ClassName = "big-class"
-					},
-					expectAllowed: true,
-				},
-			),
-
-			Entry("disallow changing class name to empty string when FSS_WCP_VMSERVICE_RESIZE is enabled",
-				testParams{
-					setup: func(ctx *unitValidatingWebhookContext) {
-						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-							config.Features.VMResize = true
-						})
-
-						ctx.oldVM.Spec.ClassName = "small-class"
-						ctx.vm = ctx.oldVM.DeepCopy()
-						ctx.vm.Spec.ClassName = ""
-					},
-					validate: doValidateWithMsg("spec.className: Required value"),
-				},
-			),
-
 			Entry("disallow changing class name when FSS_WCP_VMSERVICE_RESIZE_CPU_MEMORY is disabled",
 				testParams{
 					setup: func(ctx *unitValidatingWebhookContext) {
@@ -6245,6 +8179,189 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 	})
 
 	Context("Network", func() {
+
+		DescribeTable("update network with external network interface", doTest,
+			Entry("allow unchanged externalRef when external network interfaces are not enabled",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.NetworkProviderType = pkgcfg.NetworkProviderTypeVDS
+							config.Features.BringYourOwnNetworkInterface = false
+						})
+						ctx.oldVM.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name: "eth0",
+									ExternalRef: &common.LocalObjectRef{
+										APIVersion: "netoperator.vmware.com/v1alpha1",
+										Kind:       "NetworkInterface",
+										Name:       "my-netif",
+									},
+								},
+							},
+						}
+						ctx.vm = ctx.oldVM.DeepCopy()
+						ctx.vm.Labels["unrelated"] = "change"
+					},
+					expectAllowed: true,
+				},
+			),
+
+			Entry("disallow new externalRef when external network interfaces are not enabled",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.IsPrivilegedAccount = true
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.NetworkProviderType = pkgcfg.NetworkProviderTypeVDS
+							config.Features.BringYourOwnNetworkInterface = false
+						})
+						ctx.oldVM.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name: "eth0",
+									ExternalRef: &common.LocalObjectRef{
+										APIVersion: "netoperator.vmware.com/v1alpha1",
+										Kind:       "NetworkInterface",
+										Name:       "my-netif",
+									},
+								},
+							},
+						}
+						ctx.vm = ctx.oldVM.DeepCopy()
+						ctx.vm.Spec.Network.Interfaces = append(ctx.vm.Spec.Network.Interfaces,
+							vmopv1.VirtualMachineNetworkInterfaceSpec{
+								Name: "eth1",
+								ExternalRef: &common.LocalObjectRef{
+									APIVersion: "netoperator.vmware.com/v1alpha1",
+									Kind:       "NetworkInterface",
+									Name:       "my-other-netif",
+								},
+							})
+					},
+					validate: doValidateWithMsg(
+						`spec.network.interfaces[1].externalRef: Forbidden: external network interfaces are not enabled`,
+					),
+				},
+			),
+
+			Entry("allow unchanged externalRef for non-privileged user",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.NetworkProviderType = pkgcfg.NetworkProviderTypeVDS
+							config.Features.BringYourOwnNetworkInterface = true
+						})
+						ctx.IsPrivilegedAccount = false
+						ctx.oldVM.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name: "eth0",
+									ExternalRef: &common.LocalObjectRef{
+										APIVersion: "netoperator.vmware.com/v1alpha1",
+										Kind:       "NetworkInterface",
+										Name:       "my-netif",
+									},
+								},
+							},
+						}
+						ctx.vm = ctx.oldVM.DeepCopy()
+					},
+					expectAllowed: true,
+				},
+			),
+
+			Entry("disallow changing externalRef",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.NetworkProviderType = pkgcfg.NetworkProviderTypeVDS
+							config.Features.BringYourOwnNetworkInterface = true
+						})
+						ctx.oldVM.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name: "eth0",
+									ExternalRef: &common.LocalObjectRef{
+										APIVersion: "netoperator.vmware.com/v1alpha1",
+										Kind:       "NetworkInterface",
+										Name:       "my-netif",
+									},
+								},
+							},
+						}
+
+						ctx.vm = ctx.oldVM.DeepCopy()
+						ctx.vm.Spec.Network.Interfaces[0].ExternalRef.Name = "my-other-netif"
+					},
+					validate: doValidateWithMsg(
+						`spec.network.interfaces[0].externalRef: Forbidden: field is immutable`,
+					),
+				},
+			),
+
+			Entry("allow replacing externalRef with network",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.NetworkProviderType = pkgcfg.NetworkProviderTypeVDS
+							config.Features.BringYourOwnNetworkInterface = true
+							config.Features.MutableNetworks = true
+						})
+						ctx.oldVM.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name: "eth0",
+									ExternalRef: &common.LocalObjectRef{
+										APIVersion: "netoperator.vmware.com/v1alpha1",
+										Kind:       "NetworkInterface",
+										Name:       "my-netif",
+									},
+								},
+							},
+						}
+
+						ctx.vm = ctx.oldVM.DeepCopy()
+						ctx.vm.Spec.Network.Interfaces[0].ExternalRef = nil
+						ctx.vm.Spec.Network.Interfaces[0].Network = &common.PartialObjectRef{
+							Name: "my-network",
+						}
+					},
+					expectAllowed: true,
+				},
+			),
+
+			Entry("allow replacing network with externalRef",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.IsPrivilegedAccount = true
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.NetworkProviderType = pkgcfg.NetworkProviderTypeVDS
+							config.Features.BringYourOwnNetworkInterface = true
+							config.Features.MutableNetworks = true
+						})
+						ctx.oldVM.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name: "eth0",
+									Network: &common.PartialObjectRef{
+										Name: "my-network",
+									},
+								},
+							},
+						}
+
+						ctx.vm = ctx.oldVM.DeepCopy()
+						ctx.vm.Spec.Network.Interfaces[0].Network = nil
+						ctx.vm.Spec.Network.Interfaces[0].ExternalRef = &common.LocalObjectRef{
+							APIVersion: "netoperator.vmware.com/v1alpha1",
+							Kind:       "NetworkInterface",
+							Name:       "my-netif",
+						}
+					},
+					expectAllowed: true,
+				},
+			),
+		)
 
 		DescribeTable("update network", doTest,
 
@@ -6600,7 +8717,7 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 						ctx.vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
 					},
 					validate: doValidateWithMsg(
-						`spec.guestID: Forbidden: updates to this field is not allowed when VM power is on`,
+						`spec.guestID: Forbidden: updates to this field are not allowed when VM power is on`,
 					),
 					expectAllowed: false,
 				},
@@ -6674,7 +8791,7 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 						ctx.vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
 					},
 					validate: doValidateWithMsg(
-						`spec.hardware.cdrom: Forbidden: updates to this field is not allowed when VM power is on`,
+						`spec.hardware.cdrom: Forbidden: updates to this field are not allowed when VM power is on`,
 					),
 					expectAllowed: false,
 				},
@@ -6699,7 +8816,7 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 						ctx.vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
 					},
 					validate: doValidateWithMsg(
-						`spec.hardware.cdrom: Forbidden: updates to this field is not allowed when VM power is on`,
+						`spec.hardware.cdrom: Forbidden: updates to this field are not allowed when VM power is on`,
 					),
 					expectAllowed: false,
 				},
@@ -6735,7 +8852,7 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 						ctx.vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
 					},
 					validate: doValidateWithMsg(
-						`spec.hardware.cdrom: Forbidden: updates to this field is not allowed when VM power is on`,
+						`spec.hardware.cdrom: Forbidden: updates to this field are not allowed when VM power is on`,
 					),
 					expectAllowed: false,
 				},
@@ -6764,7 +8881,7 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 						ctx.vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
 					},
 					validate: doValidateWithMsg(
-						`spec.hardware.cdrom[0].image: Forbidden: updates to this field is not allowed when VM power is on`,
+						`spec.hardware.cdrom[0].image: Forbidden: updates to this field are not allowed when VM power is on`,
 					),
 					expectAllowed: false,
 				},
@@ -6840,9 +8957,9 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 						ctx.vm.Spec.Hardware.Cdrom[0].UnitNumber = ptr.To(int32(1))
 					},
 					validate: doValidateWithMsg(
-						`spec.hardware.cdrom[0].controllerType: Forbidden: updates to this field is not allowed when VM power is on`,
-						`spec.hardware.cdrom[0].controllerBusNumber: Forbidden: updates to this field is not allowed when VM power is on`,
-						`spec.hardware.cdrom[0].unitNumber: Forbidden: updates to this field is not allowed when VM power is on`,
+						`spec.hardware.cdrom[0].controllerType: Forbidden: updates to this field are not allowed when VM power is on`,
+						`spec.hardware.cdrom[0].controllerBusNumber: Forbidden: updates to this field are not allowed when VM power is on`,
+						`spec.hardware.cdrom[0].unitNumber: Forbidden: updates to this field are not allowed when VM power is on`,
 					),
 					expectAllowed: false,
 				},
@@ -6914,7 +9031,7 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 					},
 					expectAllowed: false,
 					validate: doValidateWithMsg(
-						"spec.bootOptions: Forbidden: updates to this field is not allowed when VM power is on",
+						"spec.bootOptions: Forbidden: updates to this field are not allowed when VM power is on",
 					),
 				},
 			),
@@ -6974,7 +9091,7 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 					},
 					expectAllowed: false,
 					validate: doValidateWithMsg(
-						"spec.bootOptions: Forbidden: updates to this field is not allowed when VM power is on",
+						"spec.bootOptions: Forbidden: updates to this field are not allowed when VM power is on",
 					),
 				},
 			),
@@ -7040,7 +9157,7 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 					},
 					expectAllowed: false,
 					validate: doValidateWithMsg(
-						"spec.bootOptions: Forbidden: updates to this field is not allowed when VM power is on",
+						"spec.bootOptions: Forbidden: updates to this field are not allowed when VM power is on",
 					),
 				},
 			),
@@ -7738,6 +9855,27 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 					},
 				),
 			)
+
+			DescribeTable("allow updates", doTest,
+				Entry("allow Network Interface port setting name to be set",
+					testParams{
+						setup:         portSettingNameUpdateSetup("", "my-port-setting"),
+						expectAllowed: true,
+					},
+				),
+				Entry("allow Network Interface port setting name to be changed",
+					testParams{
+						setup:         portSettingNameUpdateSetup("my-port-setting", "other-port-setting"),
+						expectAllowed: true,
+					},
+				),
+				Entry("allow Network Interface port setting name to be cleared",
+					testParams{
+						setup:         portSettingNameUpdateSetup("my-port-setting", ""),
+						expectAllowed: true,
+					},
+				),
+			)
 		})
 
 		Context("MutableNetworks is enabled", func() {
@@ -7750,7 +9888,6 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 
 			DescribeTable("allow updates", doTest,
 
-				// When Mutable_Networks Enabled
 				Entry("allow adding Network Interface",
 					testParams{
 						setup: func(ctx *unitValidatingWebhookContext) {
@@ -7885,6 +10022,27 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 						validate: doValidateWithMsg(
 							`spec.network.interfaces[0].macAddr: Invalid value: "bar": field is immutable`,
 							`spec.network.interfaces[2].macAddr: Invalid value: "my-new-mac": field is immutable`),
+					},
+				),
+
+				Entry("allow Network Interface port setting name to be set",
+					testParams{
+						setup:         portSettingNameUpdateSetup("", "my-port-setting"),
+						expectAllowed: true,
+					},
+				),
+
+				Entry("allow Network Interface port setting name to be changed",
+					testParams{
+						setup:         portSettingNameUpdateSetup("my-port-setting", "other-port-setting"),
+						expectAllowed: true,
+					},
+				),
+
+				Entry("allow Network Interface port setting name to be cleared",
+					testParams{
+						setup:         portSettingNameUpdateSetup("my-port-setting", ""),
+						expectAllowed: true,
 					},
 				),
 			)
@@ -8533,12 +10691,12 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 			},
 		),
 
-		Entry("disallow spec.advanced vmx field change when TelcoVMServiceAPI and not yet upgraded",
+		Entry("disallow spec.advanced vmx field change when VMServiceClasslessVM and not yet upgraded",
 			testParams{
 				setup: func(ctx *unitValidatingWebhookContext) {
 					ctx.IsPrivilegedAccount = false
 					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-						config.Features.TelcoVMServiceAPI = true
+						config.Features.VMServiceClasslessVM = true
 					})
 					ctx.oldVM.Annotations = map[string]string{}
 					ctx.vm.Annotations = map[string]string{}
@@ -8555,12 +10713,12 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 			},
 		),
 
-		Entry("disallow spec.advanced slice vmx field change when TelcoVMServiceAPI and not yet upgraded",
+		Entry("disallow spec.advanced slice vmx field change when VMServiceClasslessVM and not yet upgraded",
 			testParams{
 				setup: func(ctx *unitValidatingWebhookContext) {
 					ctx.IsPrivilegedAccount = false
 					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-						config.Features.TelcoVMServiceAPI = true
+						config.Features.VMServiceClasslessVM = true
 					})
 					ctx.oldVM.Annotations = map[string]string{}
 					ctx.vm.Annotations = map[string]string{}
@@ -8577,12 +10735,12 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 			},
 		),
 
-		Entry("allow spec.advanced.extraConfig change when TelcoVMServiceAPI and not yet upgraded",
+		Entry("allow spec.advanced.extraConfig change when VMServiceClasslessVM and not yet upgraded",
 			testParams{
 				setup: func(ctx *unitValidatingWebhookContext) {
 					ctx.IsPrivilegedAccount = false
 					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-						config.Features.TelcoVMServiceAPI = true
+						config.Features.VMServiceClasslessVM = true
 					})
 					ctx.oldVM.Annotations = map[string]string{}
 					ctx.vm.Annotations = map[string]string{}
@@ -8598,12 +10756,12 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 			},
 		),
 
-		Entry("disallow interfaces[i].type change when TelcoVMServiceAPI and not yet upgraded",
+		Entry("disallow interfaces[i].type change when VMServiceClasslessVM and not yet upgraded",
 			testParams{
 				setup: func(ctx *unitValidatingWebhookContext) {
 					ctx.IsPrivilegedAccount = false
 					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-						config.Features.TelcoVMServiceAPI = true
+						config.Features.VMServiceClasslessVM = true
 					})
 					ctx.oldVM.Annotations = map[string]string{}
 					ctx.vm.Annotations = map[string]string{}
@@ -8628,12 +10786,12 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 			},
 		),
 
-		Entry("disallow interfaces[i].vmxnet3 change when TelcoVMServiceAPI and not yet upgraded",
+		Entry("disallow interfaces[i].vmxnet3 change when VMServiceClasslessVM and not yet upgraded",
 			testParams{
 				setup: func(ctx *unitValidatingWebhookContext) {
 					ctx.IsPrivilegedAccount = false
 					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-						config.Features.TelcoVMServiceAPI = true
+						config.Features.VMServiceClasslessVM = true
 					})
 					ctx.oldVM.Annotations = map[string]string{}
 					ctx.vm.Annotations = map[string]string{}
@@ -8664,12 +10822,12 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 			},
 		),
 
-		Entry("disallow interfaces[i].vnumaNodeID change when TelcoVMServiceAPI and not yet upgraded",
+		Entry("disallow interfaces[i].vnumaNodeID change when VMServiceClasslessVM and not yet upgraded",
 			testParams{
 				setup: func(ctx *unitValidatingWebhookContext) {
 					ctx.IsPrivilegedAccount = false
 					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-						config.Features.TelcoVMServiceAPI = true
+						config.Features.VMServiceClasslessVM = true
 					})
 					ctx.oldVM.Annotations = map[string]string{}
 					ctx.vm.Annotations = map[string]string{}
@@ -8694,12 +10852,12 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 			},
 		),
 
-		Entry("disallow any interface field change (including non-backfilled fields) when TelcoVMServiceAPI and not yet upgraded",
+		Entry("disallow any interface field change (including non-backfilled fields) when VMServiceClasslessVM and not yet upgraded",
 			testParams{
 				setup: func(ctx *unitValidatingWebhookContext) {
 					ctx.IsPrivilegedAccount = false
 					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-						config.Features.TelcoVMServiceAPI = true
+						config.Features.VMServiceClasslessVM = true
 					})
 					ctx.oldVM.Annotations = map[string]string{}
 					ctx.vm.Annotations = map[string]string{}
@@ -8723,6 +10881,119 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 				validate: doValidateWithMsg(
 					`spec.network.interfaces: Forbidden: modifying this VM is not allowed until it is upgraded`,
 				),
+			},
+		),
+
+		Entry("disallow interfaces change when VMNetworkUnitNumbers and not yet upgraded",
+			testParams{
+				setup: func(ctx *unitValidatingWebhookContext) {
+					ctx.IsPrivilegedAccount = false
+					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+						config.Features.VMNetworkUnitNumbers = true
+					})
+					ctx.oldVM.Annotations = map[string]string{}
+					ctx.vm.Annotations = map[string]string{}
+					// A Type (not unitNumber) change isolates this guard from
+					// validateNICUnitNumbers, whose flag-off rule only rejects
+					// new/changed unitNumber values and whose powered-on rules
+					// are skipped for a not-upgraded oldVM.
+					if ctx.oldVM.Spec.Network == nil {
+						ctx.oldVM.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{}
+					}
+					ctx.oldVM.Spec.Network.Interfaces = []vmopv1.VirtualMachineNetworkInterfaceSpec{
+						{Name: "eth0"},
+					}
+					if ctx.vm.Spec.Network == nil {
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{}
+					}
+					ctx.vm.Spec.Network.Interfaces = []vmopv1.VirtualMachineNetworkInterfaceSpec{
+						{Name: "eth0", Type: vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3},
+					}
+				},
+				skipBypassUpgradeCheck: true,
+				expectAllowed:          false,
+				validate: doValidateWithMsg(
+					`spec.network.interfaces: Forbidden: modifying this VM is not allowed until it is upgraded`,
+				),
+			},
+		),
+
+		Entry("allow interfaces change by VM Operator service account when VMNetworkUnitNumbers and not yet upgraded",
+			testParams{
+				setup: func(ctx *unitValidatingWebhookContext) {
+					// Simulate the VM Operator service account: the schema-upgrade
+					// backfill records observed NIC unit numbers into the spec
+					// through this account, and validateSchemaUpgrade bypasses the
+					// not-upgraded field guards for it.
+					ctx.WebhookContext.Namespace = "vm-operator-system"
+					ctx.WebhookContext.ServiceAccountName = "vm-operator"
+					ctx.UserInfo.Username = "system:serviceaccount:vm-operator-system:vm-operator"
+					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+						config.Features.VMNetworkUnitNumbers = true
+					})
+					ctx.oldVM.Annotations = map[string]string{}
+					ctx.vm.Annotations = map[string]string{}
+					if ctx.oldVM.Spec.Network == nil {
+						ctx.oldVM.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{}
+					}
+					ctx.oldVM.Spec.Network.Interfaces = []vmopv1.VirtualMachineNetworkInterfaceSpec{
+						{Name: "eth0"},
+					}
+					if ctx.vm.Spec.Network == nil {
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{}
+					}
+					ctx.vm.Spec.Network.Interfaces = []vmopv1.VirtualMachineNetworkInterfaceSpec{
+						{Name: "eth0", Type: vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3},
+					}
+				},
+				skipBypassUpgradeCheck: true,
+				expectAllowed:          true,
+			},
+		),
+
+		Entry("allow interfaces change when upgraded with VMNetworkUnitNumbers",
+			testParams{
+				setup: func(ctx *unitValidatingWebhookContext) {
+					ctx.IsPrivilegedAccount = false
+					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+						config.Features.VMNetworkUnitNumbers = true
+					})
+					// Re-stamp the upgrade annotations now that the activated
+					// feature version includes the NIC bit, so the VMs read as
+					// upgraded and normal validation applies to the change.
+					bypassUpgradeCheck(&ctx.Context, ctx.vm, ctx.oldVM)
+					ctx.vm.Spec.Network.Interfaces[0].Type = vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3
+				},
+				skipBypassUpgradeCheck: true,
+				expectAllowed:          true,
+			},
+		),
+
+		Entry("allow interfaces change when VMNetworkUnitNumbers and VMServiceClasslessVM are disabled and not yet upgraded",
+			testParams{
+				setup: func(ctx *unitValidatingWebhookContext) {
+					ctx.IsPrivilegedAccount = false
+					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+						config.Features.VMNetworkUnitNumbers = false
+						config.Features.VMServiceClasslessVM = false
+					})
+					ctx.oldVM.Annotations = map[string]string{}
+					ctx.vm.Annotations = map[string]string{}
+					if ctx.oldVM.Spec.Network == nil {
+						ctx.oldVM.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{}
+					}
+					ctx.oldVM.Spec.Network.Interfaces = []vmopv1.VirtualMachineNetworkInterfaceSpec{
+						{Name: "eth0"},
+					}
+					if ctx.vm.Spec.Network == nil {
+						ctx.vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{}
+					}
+					ctx.vm.Spec.Network.Interfaces = []vmopv1.VirtualMachineNetworkInterfaceSpec{
+						{Name: "eth0", Type: vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3},
+					}
+				},
+				skipBypassUpgradeCheck: true,
+				expectAllowed:          true,
 			},
 		),
 	)
@@ -8825,6 +11096,9 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 		)
 	})
 
+	unitTestsValidateUpdateAffinityAuthorization(doTest)
+	unitTestsValidateUpdateAffinityUnchangedTerms(doTest)
+	unitTestsValidateUpdateAffinityGate(doTest)
 	Context("Affinity", func() {
 		DescribeTable("Updates", doTest,
 			Entry("Immutable",
@@ -9169,6 +11443,50 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 						// All fields are already set by setControllerForPVC
 					},
 					expectAllowed: true,
+				},
+			),
+			Entry("should deny MicrosoftWSFC volume with a ReadWriteMany PVC assigned to a non-shared controller",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						// Once a controller has actually been assigned to
+						// the volume, Rule 2 still applies: a WSFC/RWX
+						// volume referencing a controller whose sharing mode
+						// is not Physical/Virtual must be denied.
+						pvc := &corev1.PersistentVolumeClaim{
+							ObjectMeta: metav1.ObjectMeta{
+								Name:      "wsfc-rwx-pvc-update-2",
+								Namespace: ctx.vm.Namespace,
+							},
+							Spec: corev1.PersistentVolumeClaimSpec{
+								AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany},
+							},
+						}
+						Expect(ctx.Client.Create(ctx, pvc)).To(Succeed())
+
+						newVol := vmopv1.VirtualMachineVolume{
+							Name: newVolName,
+							VirtualMachineVolumeSource: vmopv1.VirtualMachineVolumeSource{
+								PersistentVolumeClaim: &vmopv1.PersistentVolumeClaimVolumeSource{
+									PersistentVolumeClaimVolumeSource: corev1.PersistentVolumeClaimVolumeSource{
+										ClaimName: "wsfc-rwx-pvc-update-2",
+									},
+								},
+							},
+							ApplicationType: vmopv1.VolumeApplicationTypeMicrosoftWSFC,
+							DiskMode:        vmopv1.VolumeDiskModeIndependentPersistent,
+						}
+						ctx.vm.Spec.Volumes = append(ctx.vm.Spec.Volumes, newVol)
+						// setControllerForPVC (run below, since
+						// skipSetControllerForPVC is false) assigns this
+						// volume to a SharingMode=None SCSI controller,
+						// simulating a controller explicitly referenced by
+						// the user (or otherwise assigned) that is not
+						// shared.
+					},
+					expectAllowed: false,
+					validate: doValidateWithMsg(
+						"ReadWriteMany PVC must have a shared volume or controller",
+					),
 				},
 			),
 		)
@@ -9596,14 +11914,262 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 
 	unitTestsValidateVolumeUnitNumber(doTest)
 
+	Context("spec.crypto", func() {
+		const profileID = "4e3c2717-1d2c-400f-a3ac-1e75d67820b9"
+
+		DescribeTable("update", doTest,
+			Entry("should disallow spec.crypto when FSS_WCP_VMSERVICE_BYOK is disabled",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.vm.Spec.Crypto = &vmopv1.VirtualMachineCryptoSpec{}
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.BringYourOwnEncryptionKey = false
+						})
+					},
+					validate: func(response admission.Response) {
+						Expect(string(response.Result.Reason)).To(Equal(field.Invalid(
+							field.NewPath("spec", "crypto"),
+							&vmopv1.VirtualMachineCryptoSpec{},
+							"the Bring Your Own Key (Provider) feature is not enabled").Error()))
+					},
+				},
+			),
+
+			Entry("should allow spec.crypto when BYOK is enabled and storage class is encrypted",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						sc := builder.DummyStorageClassWithID(profileID)
+						Expect(ctx.Client.Create(ctx, sc)).To(Succeed())
+						Expect(kubeutil.MarkEncryptedStorageClass(ctx, ctx.Client, *sc, true)).To(Succeed())
+
+						rlName := sc.Name + ".storageclass.storage.k8s.io/persistentvolumeclaims"
+						Expect(ctx.Client.Create(ctx, builder.DummyResourceQuota(ctx.vm.Namespace, rlName))).To(Succeed())
+
+						ctx.oldVM.Spec.StorageClass = sc.Name
+						ctx.vm.Spec.StorageClass = sc.Name
+						ctx.vm.Spec.Crypto = &vmopv1.VirtualMachineCryptoSpec{
+							EncryptionClassName: fake,
+						}
+						ctx.vm.Spec.Volumes = nil
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.BringYourOwnEncryptionKey = true
+						})
+					},
+					expectAllowed: true,
+				},
+			),
+
+			Entry("should disallow spec.crypto when BYOK is enabled but storage class is not encrypted",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						sc := builder.DummyStorageClassWithID(profileID)
+						Expect(ctx.Client.Create(ctx, sc)).To(Succeed())
+						Expect(kubeutil.MarkEncryptedStorageClass(ctx, ctx.Client, *sc, false)).To(Succeed())
+
+						rlName := sc.Name + ".storageclass.storage.k8s.io/persistentvolumeclaims"
+						Expect(ctx.Client.Create(ctx, builder.DummyResourceQuota(ctx.vm.Namespace, rlName))).To(Succeed())
+
+						ctx.oldVM.Spec.StorageClass = sc.Name
+						ctx.vm.Spec.StorageClass = sc.Name
+						ctx.vm.Spec.Crypto = &vmopv1.VirtualMachineCryptoSpec{
+							EncryptionClassName: fake,
+						}
+						ctx.vm.Spec.Volumes = nil
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.BringYourOwnEncryptionKey = true
+						})
+					},
+					validate: doValidateWithMsg(
+						`spec.crypto.encryptionClassName: Invalid value: "fake": requires spec.storageClass specify an encryption storage class`),
+				},
+			),
+		)
+	})
+
+	// The storage policy that decides whether or not a VM may specify an
+	// EncryptionClass comes from the VolumeAttributesClass when the VM
+	// specifies one, otherwise from the StorageClass.
+	Context("spec.crypto with spec.volumeAttributesClassName", func() {
+		const (
+			scProfileID  = "4e3c2717-1d2c-400f-a3ac-1e75d67820b9"
+			vacProfileID = "c1d3a5b7-9e2f-4a68-8b0d-7f6e5d4c3b2a"
+		)
+
+		// setupVMWithVAC creates the StorageClass and the VolumeAttributesClass
+		// the VM specifies, and records whether or not the storage policy of
+		// each is encrypted. Both the VM and its old copy specify the same
+		// StorageClass and VolumeAttributesClass, so neither changes. The VM
+		// specifies an EncryptionClass.
+		setupVMWithVAC := func(
+			ctx *unitValidatingWebhookContext,
+			scEncrypted, vacEncrypted bool) {
+
+			sc := builder.DummyStorageClassWithID(scProfileID)
+			Expect(ctx.Client.Create(ctx, sc)).To(Succeed())
+			markStoragePolicyEncrypted(ctx, scProfileID, scEncrypted)
+
+			vac := builder.DummyVolumeAttributesClassWithID(vacProfileID)
+			Expect(ctx.Client.Create(ctx, vac)).To(Succeed())
+			markStoragePolicyEncrypted(ctx, vacProfileID, vacEncrypted)
+
+			ctx.oldVM.Spec.StorageClass = sc.Name
+			ctx.oldVM.Spec.VolumeAttributesClassName = vac.Name
+			ctx.vm.Spec.StorageClass = sc.Name
+			ctx.vm.Spec.VolumeAttributesClassName = vac.Name
+			ctx.vm.Spec.Crypto = &vmopv1.VirtualMachineCryptoSpec{
+				EncryptionClassName: fake,
+			}
+			ctx.vm.Spec.Volumes = nil
+		}
+
+		BeforeEach(func() {
+			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+				config.Features.BringYourOwnEncryptionKey = true
+				config.Features.PodVMOnStretchedSupervisor = true
+				config.Features.StoragePolicyMutability = true
+			})
+		})
+
+		DescribeTable("update", doTest,
+			Entry("allow spec.crypto.encryptionClassName when only the VolumeAttributesClass's storage policy is encrypted",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						setupVMWithVAC(ctx, false, true)
+					},
+					expectAllowed: true,
+				},
+			),
+			Entry("disallow spec.crypto.encryptionClassName when only the StorageClass's storage policy is encrypted",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						setupVMWithVAC(ctx, true, false)
+					},
+					validate: doValidateOnlyMsg(
+						`spec.crypto.encryptionClassName: Invalid value: "fake": requires spec.volumeAttributesClassName specify an encryption storage policy`),
+				},
+			),
+
+			// While the capability is not enabled the VolumeAttributesClass is not
+			// considered, so an unchanged one does not block an update, and the
+			// EncryptionClass is validated against the StorageClass's storage policy.
+			Entry("allow an unchanged VolumeAttributesClass when the StoragePolicyMutability feature is disabled and the StorageClass's storage policy is encrypted",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						setupVMWithVAC(ctx, true, false)
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.StoragePolicyMutability = false
+						})
+					},
+					expectAllowed: true,
+				},
+			),
+			Entry("disallow spec.crypto.encryptionClassName when the StoragePolicyMutability feature is disabled and the StorageClass's storage policy is not encrypted",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						setupVMWithVAC(ctx, false, true)
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.StoragePolicyMutability = false
+						})
+					},
+					validate: doValidateOnlyMsg(
+						`spec.crypto.encryptionClassName: Invalid value: "fake": requires spec.storageClass specify an encryption storage class`),
+				},
+			),
+
+			// The VM's storage policy is needed to validate the EncryptionClass,
+			// and an error resolving it is not swallowed. So the VM cannot be
+			// updated while its unchanged VolumeAttributesClass cannot be
+			// resolved to a storage policy, even though the
+			// VolumeAttributesClass itself is not validated when it is
+			// unchanged.
+			// A VolumeAttributesClass that does not exist is invalid on
+			// spec.volumeAttributesClassName, not an internal error of the
+			// EncryptionClass.
+			Entry("disallow an unchanged VolumeAttributesClass that no longer exists",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						setupVMWithVAC(ctx, false, true)
+						Expect(ctx.Client.Delete(ctx, &storagev1.VolumeAttributesClass{
+							ObjectMeta: metav1.ObjectMeta{
+								Name: ctx.vm.Spec.VolumeAttributesClassName,
+							},
+						})).To(Succeed())
+					},
+					validate: doValidateOnlyMsg(
+						`spec.volumeAttributesClassName: Not found: "dummy-vac"`),
+				},
+			),
+			Entry("disallow an unchanged VolumeAttributesClass that no longer has a storage policy ID",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						setupVMWithVAC(ctx, false, true)
+
+						var vac storagev1.VolumeAttributesClass
+						Expect(ctx.Client.Get(ctx, client.ObjectKey{
+							Name: ctx.vm.Spec.VolumeAttributesClassName,
+						}, &vac)).To(Succeed())
+						vac.Parameters = nil
+						Expect(ctx.Client.Update(ctx, &vac)).To(Succeed())
+					},
+					validate: doValidateOnlyMsg(
+						`spec.crypto.encryptionClassName: Internal error: failed to get storage policy ID from VolumeAttributesClass "dummy-vac": VolumeAttributesClass "dummy-vac" does not have "storagePolicyID" parameter`),
+				},
+			),
+			Entry("disallow setting a VolumeAttributesClass when the StoragePolicyMutability feature is disabled",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						setupVMWithVAC(ctx, true, true)
+						ctx.oldVM.Spec.VolumeAttributesClassName = ""
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.StoragePolicyMutability = false
+						})
+					},
+					validate: doValidateOnlyMsg(
+						`spec.volumeAttributesClassName: Invalid value: "dummy-vac": VolumeAttributesClass "dummy-vac" object is specified but capability is not enabled`),
+				},
+			),
+			Entry("allow setting a VolumeAttributesClass whose storage policy is encrypted when the StorageClass's is not",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						setupVMWithVAC(ctx, false, true)
+						ctx.oldVM.Spec.VolumeAttributesClassName = ""
+
+						Expect(ctx.Client.Create(ctx, builder.DummyStoragePolicyQuota(
+							ctx.vm.Spec.VolumeAttributesClassName+"-storagepolicyquota",
+							ctx.vm.Namespace,
+							vacProfileID))).To(Succeed())
+					},
+					expectAllowed: true,
+				},
+			),
+			Entry("disallow setting a VolumeAttributesClass whose storage policy is not encrypted when the VM specifies an EncryptionClass",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						setupVMWithVAC(ctx, true, false)
+						ctx.oldVM.Spec.VolumeAttributesClassName = ""
+
+						Expect(ctx.Client.Create(ctx, builder.DummyStoragePolicyQuota(
+							ctx.vm.Spec.VolumeAttributesClassName+"-storagepolicyquota",
+							ctx.vm.Namespace,
+							vacProfileID))).To(Succeed())
+					},
+					validate: doValidateOnlyMsg(
+						`spec.crypto.encryptionClassName: Invalid value: "fake": requires spec.volumeAttributesClassName specify an encryption storage policy`),
+				},
+			),
+		)
+	})
+
 	commonCreateAndUpdateValidations(doTest)
 }
 
 func unitTestsValidateDelete() {
-	var (
-		ctx      *unitValidatingWebhookContext
-		response admission.Response
-	)
+	// ValidateDelete currently always allows deletion.  This suite provides a
+	// structured scaffold so that future validation logic (e.g. preventing
+	// deletion of a running VM, privileged-only deletion, etc.) can be wired in
+	// without restructuring the tests.
+
+	var ctx *unitValidatingWebhookContext
 
 	BeforeEach(func() {
 		ctx = newUnitTestContextForValidatingWebhook(false)
@@ -9613,16 +12179,45 @@ func unitTestsValidateDelete() {
 		ctx = nil
 	})
 
-	When("the delete is performed", func() {
-		JustBeforeEach(func() {
-			response = ctx.ValidateDelete(&ctx.WebhookRequestContext)
-		})
+	doTest := func(response admission.Response, expectAllowed bool) {
+		GinkgoHelper()
+		Expect(response.Allowed).To(Equal(expectAllowed))
+		Expect(response.Result).ToNot(BeNil())
+	}
 
-		It("should allow the request", func() {
-			Expect(response.Allowed).To(BeTrue())
-			Expect(response.Result).ToNot(BeNil())
-		})
-	})
+	DescribeTable("should allow all deletes",
+		func(setup func()) {
+			if setup != nil {
+				setup()
+			}
+			response := ctx.ValidateDelete(&ctx.WebhookRequestContext)
+			doTest(response, true)
+		},
+
+		Entry("should allow delete by SSO user",
+			func() {
+				ctx.IsPrivilegedAccount = false
+			},
+		),
+
+		Entry("should allow delete by privileged service account",
+			func() {
+				ctx.IsPrivilegedAccount = true
+			},
+		),
+
+		Entry("should allow delete of a powered-on VM",
+			func() {
+				ctx.vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
+			},
+		),
+
+		Entry("should allow delete of a powered-off VM",
+			func() {
+				ctx.vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+			},
+		),
+	)
 }
 
 func unitTestsValidateVolumeUnitNumber(
@@ -9837,32 +12432,109 @@ func commonCreateAndUpdateValidations(
 ) {
 	Context("Application type validation", func() {
 
-		var (
-			ctx *unitValidatingWebhookContext
-		)
+		// expectedNoBusNumberReason is the full denial reason for the volume
+		// added by setupSCSIVolumeWithoutBusNumber. Updates also require a
+		// unit number.
+		var expectedNoBusNumberReason string
 
-		BeforeEach(func() {
-			ctx = newUnitTestContextForValidatingWebhook(true)
+		// setupSCSIVolumeWithoutBusNumber adds a MicrosoftWSFC volume that
+		// references a SCSI controller without a bus number, which is what
+		// the validator receives when the mutation webhook does not assign a
+		// controller. The volume's PVC has the specified access mode and,
+		// optionally, an encrypted StorageClass.
+		setupSCSIVolumeWithoutBusNumber := func(
+			accessMode corev1.PersistentVolumeAccessMode,
+			encrypted bool) func(*unitValidatingWebhookContext) {
 
-			// Create a PVC for the tests
-			pvc := &corev1.PersistentVolumeClaim{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "pvc-1",
-					Namespace: ctx.vm.Namespace,
-				},
-				Spec: corev1.PersistentVolumeClaimSpec{
-					AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
-					Resources: corev1.VolumeResourceRequirements{
-						Requests: corev1.ResourceList{
-							corev1.ResourceStorage: resource.MustParse("10Gi"),
+			return func(ctx *unitValidatingWebhookContext) {
+				expectedNoBusNumberReason = "spec.volumes[0].controllerBusNumber: Required value"
+				if ctx.oldVM != nil {
+					expectedNoBusNumberReason = "spec.volumes[0].unitNumber: Required value, " +
+						expectedNoBusNumberReason
+				}
+
+				pvc := &corev1.PersistentVolumeClaim{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "no-bus-number-pvc",
+						Namespace: ctx.vm.Namespace,
+					},
+					Spec: corev1.PersistentVolumeClaimSpec{
+						AccessModes: []corev1.PersistentVolumeAccessMode{accessMode},
+					},
+				}
+				if encrypted {
+					sc := &storagev1.StorageClass{
+						ObjectMeta: metav1.ObjectMeta{
+							Name: "no-bus-number-encrypted",
+						},
+						Provisioner: "test-provisioner",
+						Parameters: map[string]string{
+							"storagePolicyID": "4b0b2c5e-7a4e-4f6e-9d0c-2b8a3c1d5e6f",
+						},
+					}
+					Expect(ctx.Client.Create(ctx, sc)).To(Succeed())
+					Expect(kubeutil.MarkEncryptedStorageClass(ctx, ctx.Client, *sc, true)).To(Succeed())
+					pvc.Spec.StorageClassName = ptr.To(sc.Name)
+				}
+				Expect(ctx.Client.Create(ctx, pvc)).To(Succeed())
+
+				ctx.vm.Spec.Hardware.SCSIControllers = nil
+				if ctx.oldVM != nil {
+					ctx.oldVM.Spec.Hardware = ctx.vm.Spec.Hardware.DeepCopy()
+					ctx.oldVM.Spec.Volumes = []vmopv1.VirtualMachineVolume{}
+				}
+				ctx.vm.Spec.Volumes = []vmopv1.VirtualMachineVolume{
+					{
+						Name:            "wsfc-volume",
+						ApplicationType: vmopv1.VolumeApplicationTypeMicrosoftWSFC,
+						DiskMode:        vmopv1.VolumeDiskModeIndependentPersistent,
+						ControllerType:  vmopv1.VirtualControllerTypeSCSI,
+						VirtualMachineVolumeSource: vmopv1.VirtualMachineVolumeSource{
+							PersistentVolumeClaim: &vmopv1.PersistentVolumeClaimVolumeSource{
+								PersistentVolumeClaimVolumeSource: corev1.PersistentVolumeClaimVolumeSource{
+									ClaimName: pvc.Name,
+								},
+							},
 						},
 					},
-				},
+				}
 			}
-			Expect(ctx.Client.Create(ctx, pvc)).To(Succeed())
+		}
 
-			bypassUpgradeCheck(&ctx.Context, ctx.vm, ctx.oldVM)
-		})
+		// validateOnlyMissingBusNumber asserts that only the missing placement
+		// fields are reported, so the unassigned controller is treated as
+		// neither a shared nor a non-shared controller.
+		validateOnlyMissingBusNumber := func(response admission.Response) {
+			Expect(string(response.Result.Reason)).To(Equal(expectedNoBusNumberReason))
+		}
+
+		DescribeTable("validate a SCSI volume without a controller bus number",
+			doTest,
+
+			Entry("should deny a ReadWriteOnce volume without panicking",
+				testParams{
+					skipSetControllerForPVC: true,
+					setup:                   setupSCSIVolumeWithoutBusNumber(corev1.ReadWriteOnce, false),
+					validate:                validateOnlyMissingBusNumber,
+				},
+			),
+
+			Entry("should deny an encrypted volume without panicking",
+				testParams{
+					skipSetControllerForPVC: true,
+					setup:                   setupSCSIVolumeWithoutBusNumber(corev1.ReadWriteOnce, true),
+					validate:                validateOnlyMissingBusNumber,
+				},
+			),
+
+			Entry("should deny a ReadWriteMany volume only for the missing bus number",
+				testParams{
+					skipSetControllerForPVC: true,
+					setup:                   setupSCSIVolumeWithoutBusNumber(corev1.ReadWriteMany, false),
+					validate:                validateOnlyMissingBusNumber,
+				},
+			),
+		)
 
 		DescribeTable("validate Microsoft WSFC controller requirements",
 			doTest,
@@ -9955,6 +12627,45 @@ func commonCreateAndUpdateValidations(
 				},
 			),
 
+			Entry("should deny MicrosoftWSFC volume with wrong DiskMode",
+				testParams{
+					skipSetControllerForPVC: true,
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.vm.Spec.Hardware.SCSIControllers = []vmopv1.SCSIControllerSpec{
+							{
+								BusNumber:   0,
+								Type:        vmopv1.SCSIControllerTypeParaVirtualSCSI,
+								SharingMode: vmopv1.VirtualControllerSharingModePhysical,
+							},
+						}
+						if ctx.oldVM != nil {
+							ctx.oldVM.Spec.Hardware = ctx.vm.Spec.Hardware.DeepCopy()
+							ctx.oldVM.Spec.Volumes = []vmopv1.VirtualMachineVolume{}
+						}
+						ctx.vm.Spec.Volumes = []vmopv1.VirtualMachineVolume{
+							{
+								Name:            "wsfc-volume",
+								ApplicationType: vmopv1.VolumeApplicationTypeMicrosoftWSFC,
+								VirtualMachineVolumeSource: vmopv1.VirtualMachineVolumeSource{
+									PersistentVolumeClaim: &vmopv1.PersistentVolumeClaimVolumeSource{
+										PersistentVolumeClaimVolumeSource: corev1.PersistentVolumeClaimVolumeSource{
+											ClaimName: "pvc-1",
+										},
+									},
+								},
+								DiskMode:            vmopv1.VolumeDiskModePersistent,
+								ControllerType:      vmopv1.VirtualControllerTypeSCSI,
+								ControllerBusNumber: ptr.To(int32(0)),
+								UnitNumber:          ptr.To(int32(0)),
+							},
+						}
+					},
+					validate: doValidateWithMsg(
+						`spec.volumes[0].diskMode: Invalid value: "Persistent": DiskMode must be IndependentPersistent for MicrosoftWSFC volumes`,
+					),
+				},
+			),
+
 			Entry("should allow MicrosoftWSFC volume with Physical controller",
 				testParams{
 					setup: func(ctx *unitValidatingWebhookContext) {
@@ -9985,6 +12696,108 @@ func commonCreateAndUpdateValidations(
 										},
 									},
 								},
+								DiskMode:            vmopv1.VolumeDiskModeIndependentPersistent,
+								ControllerType:      vmopv1.VirtualControllerTypeSCSI,
+								ControllerBusNumber: ptr.To(int32(0)),
+								UnitNumber:          ptr.To(int32(0)),
+							},
+						}
+					},
+					expectAllowed: true,
+				},
+			),
+		)
+
+		DescribeTable("validate OracleRAC application type requirements",
+			doTest,
+
+			Entry("should deny OracleRAC volume with wrong SharingMode",
+				testParams{
+					skipSetControllerForPVC: true,
+					setup: func(ctx *unitValidatingWebhookContext) {
+						if ctx.oldVM != nil {
+							ctx.oldVM.Spec.Volumes = []vmopv1.VirtualMachineVolume{}
+						}
+						ctx.vm.Spec.Volumes = []vmopv1.VirtualMachineVolume{
+							{
+								Name:            "oracle-volume",
+								ApplicationType: vmopv1.VolumeApplicationTypeOracleRAC,
+								VirtualMachineVolumeSource: vmopv1.VirtualMachineVolumeSource{
+									PersistentVolumeClaim: &vmopv1.PersistentVolumeClaimVolumeSource{
+										PersistentVolumeClaimVolumeSource: corev1.PersistentVolumeClaimVolumeSource{
+											ClaimName: "pvc-1",
+										},
+									},
+								},
+								SharingMode: vmopv1.VolumeSharingModeNone,
+								DiskMode:    vmopv1.VolumeDiskModeIndependentPersistent,
+							},
+						}
+					},
+					validate: doValidateWithMsg(
+						`spec.volumes[0].sharingMode: Invalid value: "None": SharingMode must be MultiWriter for OracleRAC volumes`,
+					),
+				},
+			),
+
+			Entry("should deny OracleRAC volume with wrong DiskMode",
+				testParams{
+					skipSetControllerForPVC: true,
+					setup: func(ctx *unitValidatingWebhookContext) {
+						if ctx.oldVM != nil {
+							ctx.oldVM.Spec.Volumes = []vmopv1.VirtualMachineVolume{}
+						}
+						ctx.vm.Spec.Volumes = []vmopv1.VirtualMachineVolume{
+							{
+								Name:            "oracle-volume",
+								ApplicationType: vmopv1.VolumeApplicationTypeOracleRAC,
+								VirtualMachineVolumeSource: vmopv1.VirtualMachineVolumeSource{
+									PersistentVolumeClaim: &vmopv1.PersistentVolumeClaimVolumeSource{
+										PersistentVolumeClaimVolumeSource: corev1.PersistentVolumeClaimVolumeSource{
+											ClaimName: "pvc-1",
+										},
+									},
+								},
+								SharingMode: vmopv1.VolumeSharingModeMultiWriter,
+								DiskMode:    vmopv1.VolumeDiskModePersistent,
+							},
+						}
+					},
+					validate: doValidateWithMsg(
+						`spec.volumes[0].diskMode: Invalid value: "Persistent": DiskMode must be IndependentPersistent for OracleRAC volumes`,
+					),
+				},
+			),
+
+			Entry("should allow valid OracleRAC volume",
+				testParams{
+					skipSetControllerForPVC: true,
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.vm.Spec.Hardware.SCSIControllers = []vmopv1.SCSIControllerSpec{
+							{
+								BusNumber:   0,
+								Type:        vmopv1.SCSIControllerTypeParaVirtualSCSI,
+								SharingMode: vmopv1.VirtualControllerSharingModeNone,
+							},
+						}
+
+						if ctx.oldVM != nil {
+							ctx.oldVM.Spec.Hardware = ctx.vm.Spec.Hardware.DeepCopy()
+							ctx.oldVM.Spec.Volumes = []vmopv1.VirtualMachineVolume{}
+						}
+
+						ctx.vm.Spec.Volumes = []vmopv1.VirtualMachineVolume{
+							{
+								Name:            "oracle-volume",
+								ApplicationType: vmopv1.VolumeApplicationTypeOracleRAC,
+								VirtualMachineVolumeSource: vmopv1.VirtualMachineVolumeSource{
+									PersistentVolumeClaim: &vmopv1.PersistentVolumeClaimVolumeSource{
+										PersistentVolumeClaimVolumeSource: corev1.PersistentVolumeClaimVolumeSource{
+											ClaimName: "pvc-1",
+										},
+									},
+								},
+								SharingMode:         vmopv1.VolumeSharingModeMultiWriter,
 								DiskMode:            vmopv1.VolumeDiskModeIndependentPersistent,
 								ControllerType:      vmopv1.VirtualControllerTypeSCSI,
 								ControllerBusNumber: ptr.To(int32(0)),
@@ -10086,6 +12899,47 @@ func commonCreateAndUpdateValidations(
 				config.Features.VMSharedDisks = false
 			})
 		})
+
+		// setupPVCWithVAC creates a PVC that specifies the non-encrypted
+		// StorageClass and a VolumeAttributesClass, whose storage policy is
+		// encrypted or not, and sets the StoragePolicyMutability capability. It
+		// returns the name of the PVC.
+		setupPVCWithVAC := func(
+			ctx *unitValidatingWebhookContext,
+			vacEncrypted, capabilityEnabled bool) string {
+
+			const (
+				vacProfileID = "5c1c9d1e-2f0d-4c19-9a52-6e3c8b2f1a77"
+				pvcName      = "pvc-with-vac"
+			)
+
+			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+				config.Features.StoragePolicyMutability = capabilityEnabled
+			})
+
+			vac := builder.DummyVolumeAttributesClassWithID(vacProfileID)
+			Expect(ctx.Client.Create(ctx, vac)).To(Succeed())
+			markStoragePolicyEncrypted(ctx, vacProfileID, vacEncrypted)
+
+			Expect(ctx.Client.Create(ctx, &corev1.PersistentVolumeClaim{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      pvcName,
+					Namespace: ctx.vm.Namespace,
+				},
+				Spec: corev1.PersistentVolumeClaimSpec{
+					StorageClassName:          ptr.To(nonEncryptedStorageClass),
+					VolumeAttributesClassName: ptr.To(vac.Name),
+					AccessModes:               []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany},
+					Resources: corev1.VolumeResourceRequirements{
+						Requests: corev1.ResourceList{
+							corev1.ResourceStorage: resource.MustParse("10Gi"),
+						},
+					},
+				},
+			})).To(Succeed())
+
+			return pvcName
+		}
 
 		DescribeTable("validate PVC access mode and sharing mode combinations",
 			func(testName string,
@@ -10408,6 +13262,74 @@ func commonCreateAndUpdateValidations(
 					validate: doValidateWithMsg(
 						"MultiWriter disk sharing is not supported for encrypted volumes",
 					),
+				},
+			),
+
+			Entry("should deny a PVC under an encrypted VolumeAttributesClass with MultiWriter when its StorageClass is not encrypted",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pvcName := setupPVCWithVAC(ctx, true, true)
+						ctx.vm.Spec.Volumes = []vmopv1.VirtualMachineVolume{
+							{
+								Name: "test-volume",
+								VirtualMachineVolumeSource: vmopv1.VirtualMachineVolumeSource{
+									PersistentVolumeClaim: &vmopv1.PersistentVolumeClaimVolumeSource{
+										PersistentVolumeClaimVolumeSource: corev1.PersistentVolumeClaimVolumeSource{
+											ClaimName: pvcName,
+										},
+									},
+								},
+								SharingMode: vmopv1.VolumeSharingModeMultiWriter,
+							},
+						}
+					},
+					validate: doValidateWithMsg(
+						"MultiWriter disk sharing is not supported for encrypted volumes",
+					),
+				},
+			),
+
+			Entry("should allow a PVC under a VolumeAttributesClass that is not encrypted with MultiWriter",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pvcName := setupPVCWithVAC(ctx, false, true)
+						ctx.vm.Spec.Volumes = []vmopv1.VirtualMachineVolume{
+							{
+								Name: "test-volume",
+								VirtualMachineVolumeSource: vmopv1.VirtualMachineVolumeSource{
+									PersistentVolumeClaim: &vmopv1.PersistentVolumeClaimVolumeSource{
+										PersistentVolumeClaimVolumeSource: corev1.PersistentVolumeClaimVolumeSource{
+											ClaimName: pvcName,
+										},
+									},
+								},
+								SharingMode: vmopv1.VolumeSharingModeMultiWriter,
+							},
+						}
+					},
+					expectAllowed: true,
+				},
+			),
+
+			Entry("should ignore the VolumeAttributesClass of a PVC with MultiWriter while the StoragePolicyMutability capability is disabled",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pvcName := setupPVCWithVAC(ctx, true, false)
+						ctx.vm.Spec.Volumes = []vmopv1.VirtualMachineVolume{
+							{
+								Name: "test-volume",
+								VirtualMachineVolumeSource: vmopv1.VirtualMachineVolumeSource{
+									PersistentVolumeClaim: &vmopv1.PersistentVolumeClaimVolumeSource{
+										PersistentVolumeClaimVolumeSource: corev1.PersistentVolumeClaimVolumeSource{
+											ClaimName: pvcName,
+										},
+									},
+								},
+								SharingMode: vmopv1.VolumeSharingModeMultiWriter,
+							},
+						}
+					},
+					expectAllowed: true,
 				},
 			),
 
@@ -11039,7 +13961,7 @@ func commonCreateAndUpdateValidations(
 		)
 	})
 
-	Context("TelcoVMServiceAPI extraConfig validation", func() {
+	Context("VMServiceClasslessVM extraConfig validation", func() {
 		var (
 			ctx *unitValidatingWebhookContext
 		)
@@ -11052,9 +13974,9 @@ func commonCreateAndUpdateValidations(
 		BeforeEach(func() {
 			ctx = newUnitTestContextForValidatingWebhook(true)
 
-			// Enable TelcoVMServiceAPI feature for all tests in this context.
+			// Enable VMServiceClasslessVM feature for all tests in this context.
 			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-				config.Features.TelcoVMServiceAPI = true
+				config.Features.VMServiceClasslessVM = true
 			})
 
 			bypassUpgradeCheck(&ctx.Context, ctx.vm, ctx.oldVM)
@@ -11085,9 +14007,7 @@ func commonCreateAndUpdateValidations(
 							}
 						},
 						expectAllowed: false,
-						validate: doValidateWithMsg("spec.advanced.extraConfig[0].key: " +
-							"Forbidden: numa.vcpu.preferHT: use the corresponding first-class field " +
-							"in spec.advanced instead"),
+						validate:      doValidateWithMsg(`spec.advanced.extraConfig[0].key: Forbidden: numa.vcpu.preferHT: use the corresponding first-class field in spec.advanced instead`),
 					},
 				),
 				Entry("should reject vmservice.* prefix",
@@ -11100,8 +14020,7 @@ func commonCreateAndUpdateValidations(
 							}
 						},
 						expectAllowed: false,
-						validate: doValidateWithMsg("spec.advanced.extraConfig[0].key: " +
-							"Forbidden: vmservice.test.key: this key is reserved for the system"),
+						validate:      doValidateWithMsg(`spec.advanced.extraConfig[0].key: Forbidden: vmservice.test.key: this key is reserved for the system`),
 					},
 				),
 				Entry("should reject guestinfo.* prefix",
@@ -11114,8 +14033,7 @@ func commonCreateAndUpdateValidations(
 							}
 						},
 						expectAllowed: false,
-						validate: doValidateWithMsg("spec.advanced.extraConfig[0].key: " +
-							"Forbidden: guestinfo.custom.data: this key is reserved for the system"),
+						validate:      doValidateWithMsg(`spec.advanced.extraConfig[0].key: Forbidden: guestinfo.custom.data: this key is reserved for the system`),
 					},
 				),
 				Entry("should reject vmx.reboot.powerCycle exact key",
@@ -11128,8 +14046,7 @@ func commonCreateAndUpdateValidations(
 							}
 						},
 						expectAllowed: false,
-						validate: doValidateWithMsg("spec.advanced.extraConfig[0].key: " +
-							"Forbidden: vmx.reboot.powerCycle: this key is reserved for the system"),
+						validate:      doValidateWithMsg(`spec.advanced.extraConfig[0].key: Forbidden: vmx.reboot.powerCycle: this key is reserved for the system`),
 					},
 				),
 				Entry("should reject GOSC reserved keys",
@@ -11142,8 +14059,7 @@ func commonCreateAndUpdateValidations(
 							}
 						},
 						expectAllowed: false,
-						validate: doValidateWithMsg("spec.advanced.extraConfig[0].key: " +
-							"Forbidden: tools.deployPkg.fileName: this key is reserved for the system"),
+						validate:      doValidateWithMsg(`spec.advanced.extraConfig[0].key: Forbidden: tools.deployPkg.fileName: this key is reserved for the system`),
 					},
 				),
 				Entry("should reject ethernet device-scoped keys",
@@ -11156,8 +14072,7 @@ func commonCreateAndUpdateValidations(
 							}
 						},
 						expectAllowed: false,
-						validate: doValidateWithMsg("spec.advanced.extraConfig[0].key: " +
-							"Forbidden: ethernet0.ctxPerDev: use spec.network.interfaces[].vmxnet3 or advancedProperties instead"),
+						validate:      doValidateWithMsg(`spec.advanced.extraConfig[0].key: Forbidden: ethernet0.ctxPerDev: use spec.network.interfaces[].vmxnet3 or advancedProperties instead`),
 					},
 				),
 			)
@@ -11200,8 +14115,7 @@ func commonCreateAndUpdateValidations(
 							}
 						},
 						expectAllowed: false,
-						validate: doValidateWithMsg("spec.network.interfaces[0].advancedProperties[0].key: " +
-							"Forbidden: ctxPerDev: use the corresponding first-class field in spec.network.interfaces[].vmxnet3 instead"),
+						validate:      doValidateWithMsg(`spec.network.interfaces[0].advancedProperties[0].key: Forbidden: ctxPerDev: use the corresponding first-class field in spec.network.interfaces[].vmxnet3 instead`),
 					},
 				),
 				Entry("should reject first-class NIC properties (device-prefixed)",
@@ -11220,8 +14134,7 @@ func commonCreateAndUpdateValidations(
 							}
 						},
 						expectAllowed: false,
-						validate: doValidateWithMsg("spec.network.interfaces[0].advancedProperties[0].key: " +
-							"Forbidden: ethernet0.ctxPerDev: use the corresponding first-class field in spec.network.interfaces[].vmxnet3 instead"),
+						validate:      doValidateWithMsg(`spec.network.interfaces[0].advancedProperties[0].key: Forbidden: ethernet0.ctxPerDev: use the corresponding first-class field in spec.network.interfaces[].vmxnet3 instead`),
 					},
 				),
 				Entry("should reject generic ethernet device-scoped keys",
@@ -11240,8 +14153,7 @@ func commonCreateAndUpdateValidations(
 							}
 						},
 						expectAllowed: false,
-						validate: doValidateWithMsg("spec.network.interfaces[0].advancedProperties[0].key: " +
-							"Forbidden: ethernet1.customSetting: use the bare key name without the network device prefix"),
+						validate:      doValidateWithMsg(`spec.network.interfaces[0].advancedProperties[0].key: Forbidden: ethernet1.customSetting: use the bare key name without the network device prefix`),
 					},
 				),
 				Entry("should reject system reserved network device properties",
@@ -11390,4 +14302,110 @@ func commonCreateAndUpdateValidations(
 		})
 
 	})
+
+	// The VMServiceClasslessVM extraConfig validation context above always uses an
+	// update context (oldVM != nil) even when called from unitTestsValidateCreate.
+	// This Context exercises the same validation on the create path (oldVM == nil).
+	Context("VMServiceClasslessVM extraConfig validation - create path", func() {
+		var ctx *unitValidatingWebhookContext
+
+		doTest := func(args testParams) {
+			doTestWithContext(ctx, args)
+		}
+
+		BeforeEach(func() {
+			ctx = newUnitTestContextForValidatingWebhook(false) // create context: oldVM is nil
+
+			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+				config.Features.VMServiceClasslessVM = true
+			})
+
+			bypassUpgradeCheck(&ctx.Context, ctx.vm)
+		})
+
+		DescribeTable("should validate VM advanced extraConfig on create", doTest,
+			Entry("should allow non-reserved extraConfig keys",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+							ExtraConfig: []common.KeyValuePair{
+								{Key: "user.custom.setting", Value: "value1"},
+								{Key: "custom.app.config", Value: "value2"},
+							},
+						}
+					},
+					expectAllowed: true,
+				},
+			),
+			Entry("should reject first-class VMX keys on create",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+							ExtraConfig: []common.KeyValuePair{
+								{Key: "numa.vcpu.preferHT", Value: "TRUE"},
+							},
+						}
+					},
+					expectAllowed: false,
+					validate:      doValidateWithMsg(`spec.advanced.extraConfig[0].key: Forbidden: numa.vcpu.preferHT: use the corresponding first-class field in spec.advanced instead`),
+				},
+			),
+			Entry("should reject vmservice.* prefix on create",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+							ExtraConfig: []common.KeyValuePair{
+								{Key: "vmservice.test.key", Value: "value"},
+							},
+						}
+					},
+					expectAllowed: false,
+					validate:      doValidateWithMsg(`spec.advanced.extraConfig[0].key: Forbidden: vmservice.test.key: this key is reserved for the system`),
+				},
+			),
+			Entry("should reject guestinfo. prefix on create",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+							ExtraConfig: []common.KeyValuePair{
+								{Key: "guestinfo.myKey", Value: "value"},
+							},
+						}
+					},
+					expectAllowed: false,
+					validate:      doValidateWithMsg(`spec.advanced.extraConfig[0].key: Forbidden: guestinfo.myKey: this key is reserved for the system`),
+				},
+			),
+		)
+	})
+}
+
+// portSettingNameUpdateSetup returns a setup function for an update of a VM's
+// only network interface, which is connected to a VPC network, from the old to
+// the new port setting name. An empty name leaves the field unset.
+func portSettingNameUpdateSetup(
+	oldName, newName string) func(*unitValidatingWebhookContext) {
+
+	newSpec := func(portSettingName string) *vmopv1.VirtualMachineNetworkSpec {
+		return &vmopv1.VirtualMachineNetworkSpec{
+			Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+				{
+					Name: "eth0",
+					Network: &common.PartialObjectRef{
+						TypeMeta: metav1.TypeMeta{
+							APIVersion: "crd.nsx.vmware.com/v1alpha1",
+							Kind:       "Subnet",
+						},
+						Name: "vpc-subnet",
+					},
+					PortSettingName: portSettingName,
+				},
+			},
+		}
+	}
+
+	return func(ctx *unitValidatingWebhookContext) {
+		ctx.oldVM.Spec.Network = newSpec(oldName)
+		ctx.vm.Spec.Network = newSpec(newName)
+	}
 }

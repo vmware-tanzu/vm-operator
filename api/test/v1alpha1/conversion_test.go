@@ -15,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	runtimeserializer "k8s.io/apimachinery/pkg/runtime/serializer"
+	"k8s.io/utils/ptr"
 	ctrlconversion "sigs.k8s.io/controller-runtime/pkg/conversion"
 	"sigs.k8s.io/randfill"
 
@@ -62,15 +63,57 @@ var _ = Describe("FuzzyConversion", Label("api", "fuzz"), func() {
 				fuzztests.HubSpokeHub(input)
 			})
 		})
+
+		Context("unitNumber round-trip", func() {
+			It("restores spec.network.interfaces[].unitNumber via the annotation", func() {
+				// v1alpha1 cannot carry the hub-only unitNumber field, but the
+				// annotation-based restore saves the interfaces list on
+				// down-conversion and restores it wholesale on up-conversion,
+				// so the field must survive the round trip.
+				hub := &vmopv1.VirtualMachine{
+					Spec: vmopv1.VirtualMachineSpec{
+						Network: &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name:       "eth0",
+									UnitNumber: ptr.To(int32(9)),
+								},
+							},
+						},
+					},
+				}
+
+				spoke := &vmopv1a1.VirtualMachine{}
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+
+				restored := &vmopv1.VirtualMachine{}
+				Expect(spoke.ConvertTo(restored)).To(Succeed())
+
+				Expect(restored.Spec.Network).NotTo(BeNil())
+				Expect(restored.Spec.Network.Interfaces).To(HaveLen(1))
+				Expect(restored.Spec.Network.Interfaces[0].Name).To(Equal("eth0"))
+				Expect(restored.Spec.Network.Interfaces[0].UnitNumber).To(Equal(ptr.To(int32(9))))
+			})
+		})
 	})
 
 	Context("VirtualMachineClass", func() {
 		BeforeEach(func() {
 			input = fuzztests.FuzzTestFuncInput{
 				Scheme: scheme,
-				Hub:    &vmopv1.VirtualMachineClass{},
-				Spoke:  &vmopv1a1.VirtualMachineClass{},
-				FuzzerFuncs: []fuzzer.FuzzerFuncs{
+				HubAfterMutation: func(h ctrlconversion.Hub) {
+					if m := h.(metav1.Object); len(m.GetAnnotations()) == 0 {
+						m.SetAnnotations(nil)
+					}
+				},
+				SpokeAfterMutation: func(h ctrlconversion.Convertible) {
+					if m := h.(metav1.Object); len(m.GetAnnotations()) == 0 {
+						m.SetAnnotations(nil)
+					}
+				},
+				Hub:   &vmopv1.VirtualMachineClass{},
+				Spoke: &vmopv1a1.VirtualMachineClass{},
+				FuzzerFuncs: []fuzzer.FuzzerFuncs{fuzztests.ClassPolicyFuzzerFuncs,
 					overrideVirtualMachineClassFieldsFuncs,
 				},
 			}
@@ -203,7 +246,7 @@ var _ = Describe("FuzzyConversion", Label("api", "fuzz"), func() {
 	})
 })
 
-// nolint:gocyclo
+//nolint:gocyclo
 func overrideVirtualMachineFieldsFuncs(codecs runtimeserializer.CodecFactory) []interface{} {
 	return []interface{}{
 		func(vmSpec *vmopv1a1.VirtualMachineSpec, c randfill.Continue) {
@@ -430,7 +473,7 @@ func overrideVirtualMachineImageFieldsFuncs(codecs runtimeserializer.CodecFactor
 			imageStatus.PowerState = ""
 
 			// This is backed from annotation.
-			imageStatus.ContentLibraryRef = nil //nolint:staticcheck
+			imageStatus.ContentLibraryRef = nil
 		},
 		func(osInfo *vmopv1.VirtualMachineImageOSInfo, c randfill.Continue) {
 			c.FillNoCustom(osInfo)

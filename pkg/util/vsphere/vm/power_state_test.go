@@ -19,6 +19,7 @@ import (
 	"github.com/vmware/govmomi/vim25/mo"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
+	vspheretask "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/task"
 	vmutil "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/vm"
 	vmutilInternal "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/vm/internal"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
@@ -113,7 +114,7 @@ func powerStateTests() {
 			ctx = suite.NewTestContextForVCSim(builder.VCSimTestConfig{})
 			vmList, err := ctx.Finder.VirtualMachineList(ctx, "*")
 			Expect(err).ToNot(HaveOccurred())
-			Expect(len(vmList)).To(BeNumerically(">", 0))
+			Expect(vmList).ToNot(BeEmpty())
 			mgdObj = vmutil.ManagedObjectFromMoRef(vmList[0].Reference())
 			simulator.TaskDelay.MethodDelay = map[string]int{}
 			obj = object.NewVirtualMachine(ctx.VCClient.Client, mgdObj.Self)
@@ -591,6 +592,15 @@ func powerStateTests() {
 					It("should suspend the VM", func() {})
 				})
 			})
+			Context("using hard standby on a powered off VM", func() {
+				BeforeEach(func() {
+					initialPowerState = vimtypes.VirtualMachinePowerStatePoweredOff
+					powerOpBehavior = vmutil.PowerOpBehaviorHard
+					mgdObj.Summary.Runtime.PowerState = initialPowerState
+					expectedErr = errors.New("hard set power state to suspended failed: *types.InvalidPowerState: *types.InvalidPowerState")
+				})
+				It("should fail because a powered off VM cannot be suspended", func() {})
+			})
 			Context("using soft standby", func() {
 				BeforeEach(func() {
 					powerOpBehavior = vmutil.PowerOpBehaviorSoft
@@ -741,7 +751,7 @@ func powerStateTests() {
 			ctx = suite.NewTestContextForVCSim(builder.VCSimTestConfig{})
 			vmList, err := ctx.Finder.VirtualMachineList(ctx, "*")
 			Expect(err).ToNot(HaveOccurred())
-			Expect(len(vmList)).To(BeNumerically(">", 0))
+			Expect(vmList).ToNot(BeEmpty())
 			mgdObj = vmutil.ManagedObjectFromMoRef(vmList[0].Reference())
 			simulator.TaskDelay.MethodDelay = map[string]int{}
 			obj = object.NewVirtualMachine(ctx.VCClient.Client, mgdObj.Self)
@@ -1031,3 +1041,97 @@ func powerStateTests() {
 		})
 	})
 }
+
+var _ = Describe("WrapHardPowerOpFailure", func() {
+
+	noCompatibleHostTaskInfoWithKey := func(key string) *vimtypes.TaskInfo {
+		return &vimtypes.TaskInfo{
+			Error: &vimtypes.LocalizedMethodFault{
+				Fault: &vimtypes.NoCompatibleHost{
+					Error: []vimtypes.LocalizedMethodFault{
+						{
+							Fault: &vimtypes.CustomizationFault{
+								VimFault: vimtypes.VimFault{
+									MethodFault: vimtypes.MethodFault{
+										FaultMessage: []vimtypes.LocalizableMessage{
+											{Key: key},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	origErr := errors.New("boom")
+
+	When("ti is nil", func() {
+		It("returns a plain wrapped error not satisfying errors.Is(ErrInfraMaintenanceFault)", func() {
+			err := vmutil.WrapHardPowerOpFailure(vimtypes.VirtualMachinePowerStatePoweredOn, nil, origErr)
+			Expect(err).To(HaveOccurred())
+			Expect(errors.Is(err, origErr)).To(BeTrue())
+			Expect(errors.Is(err, vmutil.ErrInfraMaintenanceFault)).To(BeFalse())
+		})
+	})
+
+	When("ti does not match the infra-maintenance fault", func() {
+		It("returns a wrapped error not satisfying errors.Is(ErrInfraMaintenanceFault)", func() {
+			ti := &vimtypes.TaskInfo{
+				Error: &vimtypes.LocalizedMethodFault{
+					Fault: &vimtypes.CustomizationFault{},
+				},
+			}
+			err := vmutil.WrapHardPowerOpFailure(vimtypes.VirtualMachinePowerStatePoweredOn, ti, origErr)
+			Expect(errors.Is(err, origErr)).To(BeTrue())
+			Expect(errors.Is(err, vmutil.ErrInfraMaintenanceFault)).To(BeFalse())
+		})
+	})
+
+	When("ti carries a fault message", func() {
+		ti := &vimtypes.TaskInfo{
+			Error: &vimtypes.LocalizedMethodFault{
+				LocalizedMessage: "localized",
+				Fault: &vimtypes.CustomizationFault{
+					VimFault: vimtypes.VimFault{
+						MethodFault: vimtypes.MethodFault{
+							FaultMessage: []vimtypes.LocalizableMessage{
+								{Key: "some.key", Message: "host is busy"},
+							},
+						},
+					},
+				},
+			},
+		}
+
+		It("includes the task error message and wraps the original error", func() {
+			err := vmutil.WrapHardPowerOpFailure(vimtypes.VirtualMachinePowerStatePoweredOn, ti, origErr)
+			Expect(err).To(MatchError(ContainSubstring("hard set power state to poweredOn failed: ")))
+			Expect(err).To(MatchError(ContainSubstring("host is busy")))
+			Expect(errors.Is(err, origErr)).To(BeTrue())
+			Expect(errors.Is(err, vmutil.ErrInfraMaintenanceFault)).To(BeFalse())
+		})
+	})
+
+	When("ti matches the infra-maintenance fault and carries a message", func() {
+		It("satisfies errors.Is(ErrInfraMaintenanceFault) and includes the message", func() {
+			ti := noCompatibleHostTaskInfoWithKey(vspheretask.FaultMessageKeyAutoevacHostInMaintenanceMode)
+			ti.Error.LocalizedMessage = "no compatible host"
+			err := vmutil.WrapHardPowerOpFailure(vimtypes.VirtualMachinePowerStatePoweredOn, ti, origErr)
+			Expect(errors.Is(err, vmutil.ErrInfraMaintenanceFault)).To(BeTrue())
+			Expect(errors.Is(err, origErr)).To(BeTrue())
+			Expect(err).To(MatchError(ContainSubstring("no compatible host")))
+		})
+	})
+
+	When("ti matches the infra-maintenance fault", func() {
+		It("returns an error satisfying errors.Is(ErrInfraMaintenanceFault) and wrapping the original error", func() {
+			ti := noCompatibleHostTaskInfoWithKey(vspheretask.FaultMessageKeyAutoevacHostInMaintenanceMode)
+			err := vmutil.WrapHardPowerOpFailure(vimtypes.VirtualMachinePowerStatePoweredOn, ti, origErr)
+			Expect(errors.Is(err, vmutil.ErrInfraMaintenanceFault)).To(BeTrue())
+			Expect(errors.Is(err, origErr)).To(BeTrue())
+		})
+	})
+})

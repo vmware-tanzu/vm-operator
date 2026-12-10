@@ -18,8 +18,10 @@ import (
 	"github.com/vmware/govmomi/vim25/mo"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
+	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	ctxop "github.com/vmware-tanzu/vm-operator/pkg/context/operation"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	vspheretask "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/task"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/vm/internal"
 )
@@ -61,6 +63,12 @@ func (b PowerOpBehavior) String() string {
 		return ""
 	}
 }
+
+// ErrInfraMaintenanceFault is wrapped into the error returned by a failed
+// power-state-change task when the failure is a NoCompatibleHost fault
+// indicating the VM's host is in infrastructure maintenance. Callers use
+// errors.Is to detect this condition from any call-stack depth.
+var ErrInfraMaintenanceFault = errors.New("vm power operation failed due to infrastructure in maintenance")
 
 // ErrInvalidPowerOpResult is returned if the channel returned by
 // SetPowerState and/or Restart receives a value that is a type other than
@@ -318,6 +326,30 @@ func setPowerState(
 	}
 }
 
+// WrapHardPowerOpFailure builds the error returned by doAndWaitOnHardPowerOp
+// for a failed hard power op, wrapping it with ErrInfraMaintenanceFault when
+// the provided task info indicates the failure is a NoCompatibleHost fault
+// caused by the VM's host being in infrastructure maintenance, and with the
+// task's fault message when one is available. Named for its sole caller, the
+// hard power op path. Exported so its wrapping behavior can be unit tested
+// without driving a real vCenter power-op task failure.
+func WrapHardPowerOpFailure(
+	desiredPowerState vimtypes.VirtualMachinePowerState,
+	ti *vimtypes.TaskInfo,
+	err error) error {
+
+	if ti != nil {
+		if vspheretask.IsInfraMaintenanceFault(ti) {
+			err = fmt.Errorf("%w: %w", ErrInfraMaintenanceFault, err)
+		}
+		if errMsg := vspheretask.ErrorMessageFromTaskInfo(ti); errMsg != "" {
+			return fmt.Errorf("hard set power state to %s failed: %s: %w", desiredPowerState, errMsg, err)
+		}
+	}
+
+	return fmt.Errorf("hard set power state to %s failed %w", desiredPowerState, err)
+}
+
 func doAndWaitOnHardPowerOp(
 	ctx context.Context,
 	desiredPowerState vimtypes.VirtualMachinePowerState,
@@ -341,11 +373,8 @@ func doAndWaitOnHardPowerOp(
 		}
 		if ti != nil {
 			log.Error(err, "Change power state task failed", "taskInfo", ti)
-			if errMsg := vspheretask.ErrorMessageFromTaskInfo(ti); errMsg != "" {
-				return 0, fmt.Errorf("hard set power state to %s failed: %s: %w", desiredPowerState, errMsg, err)
-			}
 		}
-		return 0, fmt.Errorf("hard set power state to %s failed %w", desiredPowerState, err)
+		return 0, WrapHardPowerOpFailure(desiredPowerState, ti, err)
 	}
 
 	switch desiredPowerState {
@@ -686,13 +715,24 @@ func setLastRestartTimeInExtraConfigAndWait(
 		"extraConfigKey", ExtraConfigKeyLastRestartTime,
 		"extraConfigValue", lastRestartTimeEpoch)
 
-	t, err := obj.Reconfigure(ctx, vimtypes.VirtualMachineConfigSpec{
+	configSpec := vimtypes.VirtualMachineConfigSpec{
 		ExtraConfig: []vimtypes.BaseOptionValue{
 			&vimtypes.OptionValue{
 				Key:   ExtraConfigKeyLastRestartTime,
 				Value: strconv.FormatInt(lastRestartTimeEpoch, 10),
 			},
-		}})
+		},
+	}
+
+	// VM Operator registered these constraints on the VM (see CreateConfigSpec
+	// and the extension compat constraint reconciler), so its own reconfigures
+	// must not be blocked by them. VM Operator holds the ExtensionCompat.Bypass
+	// privilege required for vpxd to honor this flag.
+	if pkgcfg.FromContext(ctx).Features.ExtensionCompatConstraint {
+		configSpec.SkipExtensionCompatibilityChecks = ptr.To(true)
+	}
+
+	t, err := obj.Reconfigure(ctx, configSpec)
 	if err != nil {
 		return fmt.Errorf(
 			"failed to invoke reconfigure that records extra config key=%s value=%v to vm %w",

@@ -44,13 +44,17 @@ func CreatePCIDevicesFromConfigSpec(pciDevsFromConfigSpec []*vimtypes.VirtualPCI
 	return devices
 }
 
-// CreatePCIDevicesFromVMClass creates vim25 VirtualDevices from the specified list of PCI devices from VM Class spec.
-func CreatePCIDevicesFromVMClass(pciDevicesFromVMClass vmopv1.VirtualDevices) []vimtypes.BaseVirtualDevice {
-	devices := make([]vimtypes.BaseVirtualDevice, 0, len(pciDevicesFromVMClass.VGPUDevices)+len(pciDevicesFromVMClass.DynamicDirectPathIODevices))
+// CreatePCIDevicesFromVMClass creates vim25 VirtualDevices from the default PCI
+// devices of the VM Class hardware, one device for each item.
+func CreatePCIDevicesFromVMClass(hardware vmopv1.VirtualMachineClassHardware) []vimtypes.BaseVirtualDevice {
+	vGPUs := hardware.VGPUs.GetDefault()
+	dynamicDirectPathIODevices := hardware.DynamicDirectPathIODevices.GetDefault()
+
+	devices := make([]vimtypes.BaseVirtualDevice, 0, len(vGPUs)+len(dynamicDirectPathIODevices))
 
 	deviceKey := pciDevicesStartDeviceKey
 
-	for _, vGPU := range pciDevicesFromVMClass.VGPUDevices {
+	for _, vGPU := range vGPUs {
 		backingInfo := &vimtypes.VirtualPCIPassthroughVmiopBackingInfo{
 			Vgpu: vGPU.ProfileName,
 		}
@@ -59,7 +63,7 @@ func CreatePCIDevicesFromVMClass(pciDevicesFromVMClass vmopv1.VirtualDevices) []
 		deviceKey--
 	}
 
-	for _, dynamicDirectPath := range pciDevicesFromVMClass.DynamicDirectPathIODevices {
+	for _, dynamicDirectPath := range dynamicDirectPathIODevices {
 		allowedDev := vimtypes.VirtualPCIPassthroughAllowedDevice{
 			VendorId: int32(dynamicDirectPath.VendorID), //nolint:gosec // disable G115
 			DeviceId: int32(dynamicDirectPath.DeviceID), //nolint:gosec // disable G115

@@ -17,6 +17,7 @@ const (
 	CreateVMRequeueDelay
 	PoweredOnVMHasIPRequeueDelay
 	SyncImageRequeueDelay
+	AffinityStatusPendingRequeueDelay
 	PrivilegedUsers
 	NetworkProviderType
 	LoadBalancerProvider
@@ -52,9 +53,7 @@ const (
 	WebhookSecretNamespace
 	CRDCleanupEnabled
 	FSSInstanceStorage
-	FSSK8sWorkloadMgmtAPI
 	FSSPodVMOnStretchedSupervisor
-	FSSVMResize
 	FSSVMResizeCPUMemory
 	FSSVMImportNewNet
 	FSSWorkloadDomainIsolation
@@ -85,8 +84,6 @@ func All() []VarName {
 }
 
 // String returns the stringified version of the environment variable name.
-//
-//nolint:gocyclo
 func (n VarName) String() string {
 	switch n {
 
@@ -101,6 +98,8 @@ func (n VarName) String() string {
 		return "POWERED_ON_VM_HAS_IP_REQUEUE_DELAY"
 	case SyncImageRequeueDelay:
 		return "SYNC_IMAGE_REQUEUE_DELAY"
+	case AffinityStatusPendingRequeueDelay:
+		return "AFFINITY_STATUS_PENDING_REQUEUE_DELAY"
 	case PrivilegedUsers:
 		return "PRIVILEGED_USERS"
 	case NetworkProviderType:
@@ -175,12 +174,8 @@ func (n VarName) String() string {
 	//
 	case FSSInstanceStorage:
 		return "FSS_WCP_INSTANCE_STORAGE"
-	case FSSK8sWorkloadMgmtAPI:
-		return "FSS_WCP_VMSERVICE_K8S_WORKLOAD_MGMT_API"
 	case FSSPodVMOnStretchedSupervisor:
 		return "FSS_PODVMONSTRETCHEDSUPERVISOR"
-	case FSSVMResize:
-		return "FSS_WCP_VMSERVICE_RESIZE"
 	case FSSVMResizeCPUMemory:
 		return "FSS_WCP_VMSERVICE_RESIZE_CPU_MEMORY"
 	case FSSVMImportNewNet:
@@ -195,6 +190,8 @@ func (n VarName) String() string {
 		return "FSS_WCP_SUPERVISOR_ASYNC_UPGRADE"
 	case FSSFastDeploy:
 		return "FSS_WCP_VMSERVICE_FAST_DEPLOY"
+	default:
+		// Sentinel values fall through to the panic below.
 	}
 	panic("unknown environment variable")
 }

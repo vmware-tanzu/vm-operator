@@ -714,6 +714,8 @@ func translate_v1alpha6_Conditions_To_v1alpha1_Conditions(conditions []Condition
 			vmSetResourcePolicyCond = c
 		case vmopv1.VirtualMachineConditionBootstrapReady:
 			vmBootstrapCond = c
+		default:
+			// Other conditions are not converted here.
 		}
 	}
 
@@ -1080,6 +1082,8 @@ func restore_v1alpha6_VirtualMachineAdvanced(dst, src *vmopv1.VirtualMachine) {
 }
 
 func restore_v1alpha6_VirtualMachineResources(dst, src *vmopv1.VirtualMachine) {
+	dst.Spec.CPU = src.Spec.CPU
+	dst.Spec.Memory = src.Spec.Memory
 	dst.Spec.Resources = src.Spec.Resources
 }
 
@@ -1342,6 +1346,8 @@ func (src *VirtualMachine) ConvertTo(dstRaw ctrlconversion.Hub) error {
 	}
 
 	// BEGIN RESTORE
+
+	dst.Spec.ReservedProfileName = restored.Spec.ReservedProfileName
 
 	restore_v1alpha6_VirtualMachineImage(dst, restored)
 	restore_v1alpha6_VirtualMachineBootstrapSpec(dst, restored)

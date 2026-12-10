@@ -10,15 +10,15 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
 	"github.com/vmware/govmomi/object"
 	"github.com/vmware/govmomi/vim25/types"
-	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	capiutil "sigs.k8s.io/cluster-api/util"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
-	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/common"
 	e2eConfig "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/config"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/consts"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/skipper"
@@ -43,8 +43,7 @@ type VIAdminNamespaceRoleSpecInput struct {
 
 func VIAdminNamespaceRoleSpec(ctx context.Context, inputGetter func() VIAdminNamespaceRoleSpecInput) {
 	var (
-		input        VIAdminNamespaceRoleSpecInput
-		clusterProxy *common.VMServiceClusterProxy
+		clusterProxy wcpframework.WCPClusterProxyInterface
 		config       *e2eConfig.E2EConfig
 		nsContext    wcpframework.NamespaceContext
 	)
@@ -52,16 +51,15 @@ func VIAdminNamespaceRoleSpec(ctx context.Context, inputGetter func() VIAdminNam
 	BeforeEach(func() {
 		var err error
 
-		input = inputGetter()
+		input := inputGetter()
 		skipper.SkipUnlessInfraIs(input.Config.InfraConfig.InfraName, consts.WCP)
-		clusterProxy = input.ClusterProxy.(*common.VMServiceClusterProxy)
+		clusterProxy = input.ClusterProxy
 		config = input.Config
 
 		vmsvcSpecs := wcp.NewVMServiceSpecDetails([]string{}, []string{})
 
 		nsContext, err = clusterProxy.CreateWCPNamespace(ctx, config, vmsvcSpecs,
 			config.InfraConfig.ManagementClusterConfig.Resources.StorageClassName,
-			config.InfraConfig.ManagementClusterConfig.Resources.WorkerStorageClassName,
 			fmt.Sprintf("%s-%s", nsRoleSpecName, capiutil.RandomString(6)),
 			input.ArtifactFolder)
 		Expect(err).NotTo(HaveOccurred(), "failed to create wcp namespace")
@@ -83,8 +81,7 @@ func VIAdminNamespaceRoleSpec(ctx context.Context, inputGetter func() VIAdminNam
 				To(Succeed(), "failed to list zones for namespace %s", ns.Name)
 			Expect(zoneList.Items).NotTo(BeEmpty(), "expected at least one zone in namespace %s", ns.Name)
 
-			vimClient := vcenter.NewVimClientFromKubeconfig(ctx, config.InfraConfig.KubeconfigPath)
-			defer vcenter.LogoutVimClient(vimClient)
+			vimClient := vcenter.NewVimClientFromKubeconfigWithLogout(ctx, config.InfraConfig.KubeconfigPath)
 
 			authzManager := object.NewAuthorizationManager(vimClient)
 

@@ -395,8 +395,9 @@ func validateRawConfigSpecKeys(class *vmopv1.VirtualMachineClass) field.ErrorLis
 // warnRawConfigSpecKeys warns about a raw ConfigSpec key that a typed field
 // covers but that holds a value the typed field cannot express, so it stays raw.
 func warnRawConfigSpecKeys(class *vmopv1.VirtualMachineClass) admission.Warnings {
-	var warnings admission.Warnings
-	for _, key := range vmopv1.UnexpressibleClassConfigSpecKeys(&class.Spec) {
+	keys := vmopv1.UnexpressibleClassConfigSpecKeys(&class.Spec)
+	warnings := make(admission.Warnings, 0, len(keys))
+	for _, key := range keys {
 		warnings = append(warnings, fmt.Sprintf(
 			"spec.configSpec.%s holds a value that the typed CPU and memory fields cannot express, so it stays in the raw ConfigSpec", key))
 	}

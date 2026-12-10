@@ -12,6 +12,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/computepolicies"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/devops"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/environmentbrowser"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/flexvmclasses"
 	tagcr "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/tag"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/viadmin"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/virtualmachine"
@@ -20,6 +21,21 @@ import (
 )
 
 var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label("virtualmachine"), Label("vmservice"), func() {
+	Context("FLEX-VM-CLASSES", Label(flexvmclasses.FeatureLabel), func() {
+		// Each spec registers its own BeforeEach, so give each one its own
+		// container; otherwise a BeforeEach that skips (such as the staged
+		// upgrade one) would apply to every sibling.
+		Context("VM-API", func() {
+			flexvmclasses.VMAPISpec(context.TODO(), func() flexvmclasses.SpecInput {
+				return flexvmclasses.SpecInput{
+					ClusterProxy:     svClusterProxy,
+					Config:           config,
+					WCPClient:        wcpClient,
+					WCPNamespaceName: wcpNamespaceName,
+				}
+			})
+		})
+	})
 	Context("VI-ADMIN-VM-CLASS", func() {
 		viadmin.VIAdminVMClassSpec(context.TODO(), func() viadmin.VIAdminVMClassSpecInput {
 			return viadmin.VIAdminVMClassSpecInput{
@@ -266,6 +282,32 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 			})
 		})
 
+		Context("FLEX-VM-CLASSES", Label(flexvmclasses.FeatureLabel), func() {
+			input := func() flexvmclasses.SpecInput {
+				return flexvmclasses.SpecInput{
+					ClusterProxy:     svClusterProxy,
+					Config:           config,
+					WCPClient:        wcpClient,
+					WCPNamespaceName: wcpNamespaceName,
+				}
+			}
+			// Each spec registers its own BeforeEach, so give each one its own
+			// container; otherwise the staged upgrade BeforeEach (which skips
+			// when FLEX_UPGRADE_PHASE is unset) would apply to every sibling.
+			Context("CLASS-RESOURCES", func() {
+				flexvmclasses.ClassResourcesSpec(context.TODO(), input)
+			})
+			Context("CLASS-SCHEMA", func() {
+				flexvmclasses.ClassSchemaSpec(context.TODO(), input)
+			})
+			Context("CLASS-DEVICES", func() {
+				flexvmclasses.ClassDevicesSpec(context.TODO(), input)
+			})
+			Context("STAGED-UPGRADE", func() {
+				flexvmclasses.UpgradeSpec(context.TODO(), input)
+			})
+		})
+
 		Context("ENVIRONMENT-BROWSER", func() {
 			environmentbrowser.Spec(context.TODO(), func() environmentbrowser.SpecInput {
 				return environmentbrowser.SpecInput{
@@ -334,6 +376,18 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 			})
 		})
 
+		Context("VM-FASTDEPLOY", func() {
+			virtualmachine.VMFastDeployDisksSpec(context.TODO(), func() virtualmachine.VMFastDeployDisksSpecInput {
+				return virtualmachine.VMFastDeployDisksSpecInput{
+					ClusterProxy:     svClusterProxy,
+					Config:           config,
+					ArtifactFolder:   artifactFolder,
+					SkipCleanup:      skipCleanup,
+					WCPNamespaceName: wcpNamespaceName,
+				}
+			})
+		})
+
 		Context("VM-COMPUTE-CONFIG", func() {
 			virtualmachine.VMComputeConfigSpec(context.TODO(), func() virtualmachine.VMComputeConfigSpecInput {
 				return virtualmachine.VMComputeConfigSpecInput{
@@ -352,6 +406,18 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 				return tagcr.SpecInput{
 					ClusterProxy:     svClusterProxy,
 					Config:           config,
+					WCPNamespaceName: wcpNamespaceName,
+				}
+			})
+		})
+
+		Context("VM-NIC-UNIT-NUMBERS", func() {
+			virtualmachine.VMNICUnitNumbersSpec(context.TODO(), func() virtualmachine.VMNICUnitNumbersSpecInput {
+				return virtualmachine.VMNICUnitNumbersSpecInput{
+					ClusterProxy:     svClusterProxy,
+					Config:           config,
+					ArtifactFolder:   artifactFolder,
+					SkipCleanup:      skipCleanup,
 					WCPNamespaceName: wcpNamespaceName,
 				}
 			})
@@ -376,11 +442,8 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 			return virtualmachinereplicaset.SpecInput{
 				ClusterProxy:     svClusterProxy,
 				Config:           config,
-				WCPClient:        wcpClient,
 				ArtifactFolder:   artifactFolder,
-				SkipCleanup:      skipCleanup,
 				WCPNamespaceName: wcpNamespaceName,
-				LinuxVMName:      linuxVMName,
 			}
 		})
 	})

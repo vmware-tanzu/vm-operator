@@ -113,8 +113,3 @@ func pruneStack(skip int) string {
 
 	return strings.Join(prunedStack, "\n")
 }
-
-// Skipf skips with information about why the test is being skipped.
-func Skipf(format string, args ...any) {
-	SkipInternalf(1, format, args...)
-}

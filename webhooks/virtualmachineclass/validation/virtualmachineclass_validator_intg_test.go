@@ -5,14 +5,20 @@
 package validation_test
 
 import (
+	"fmt"
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"k8s.io/apimachinery/pkg/api/resource"
-	"k8s.io/apimachinery/pkg/util/validation/field"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
 
@@ -66,8 +72,8 @@ func intgTestsValidateCreate() {
 		vmClass := ctx.vmClass.DeepCopy()
 
 		if !expectedAllowed {
-			vmClass.Spec.Policies.Resources.Requests.Memory = resource.MustParse("2Gi")
-			vmClass.Spec.Policies.Resources.Limits.Memory = resource.MustParse("1Gi")
+			vmClass.Spec.Resources.Requests.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("2Gi"))}
+			vmClass.Spec.Resources.Limits.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("1Gi"))}
 		}
 
 		err := ctx.Client.Create(ctx, vmClass)
@@ -81,6 +87,17 @@ func intgTestsValidateCreate() {
 		}
 	}
 
+	validateSchema := func(mutator func(*vmopv1.VirtualMachineClass), expectFailure bool) {
+		vmClass := ctx.vmClass.DeepCopy()
+		mutator(vmClass)
+		err := ctx.Client.Create(ctx, vmClass)
+		if expectFailure {
+			Expect(err).To(HaveOccurred())
+		} else {
+			Expect(err).ToNot(HaveOccurred())
+		}
+	}
+
 	BeforeEach(func() {
 		ctx = newIntgValidatingWebhookContext()
 	})
@@ -88,12 +105,431 @@ func intgTestsValidateCreate() {
 		ctx = nil
 	})
 
-	fieldPath := field.NewPath("spec", "policies", "resources", "requests", "memory")
-	invalidMemField := field.Invalid(fieldPath, "2Gi", "memory request must not be larger than the memory limit")
+	// The v1alpha6 schema rejects a request default above its limit default
+	// before the webhook runs; the webhook check covers writes through older
+	// API versions and is unit tested.
 	DescribeTable("create table", validateCreate,
 		Entry("should work", true, "", nil),
-		Entry("should not work for invalid", false, invalidMemField.Error(), nil),
+		Entry("should not work for invalid", false, "the memory request default must not exceed the memory limit default", nil),
 	)
+
+	DescribeTable("class policy schema", validateSchema,
+		Entry("accepts numeric and string quantities", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.CPU = &vmopv1.ResourceQuantityRange{
+				Min: ptr.To(resource.MustParse("1")), Max: ptr.To(resource.MustParse("4")), Default: ptr.To(resource.MustParse("2")),
+			}
+			class.Spec.Memory = &vmopv1.ResourceQuantityRange{
+				Min: ptr.To(resource.MustParse("1Gi")), Max: ptr.To(resource.MustParse("8Gi")), Default: ptr.To(resource.MustParse("4Gi")),
+			}
+		}, false),
+		Entry("rejects bound without default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.CPU = &vmopv1.ResourceQuantityRange{Min: ptr.To(resource.MustParse("1"))}
+		}, true),
+		Entry("rejects default below minimum", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.CPU = &vmopv1.ResourceQuantityRange{
+				Min: ptr.To(resource.MustParse("4")), Default: ptr.To(resource.MustParse("2")),
+			}
+		}, true),
+		Entry("rejects default above maximum", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.CPU = &vmopv1.ResourceQuantityRange{
+				Max: ptr.To(resource.MustParse("4")), Default: ptr.To(resource.MustParse("8")),
+			}
+		}, true),
+		Entry("rejects fractional CPU size defaults", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("1500m"))}
+		}, true),
+		Entry("rejects CPU size defaults above int32", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("2147483648"))}
+		}, true),
+		Entry("rejects a zero CPU size", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("0"))}
+		}, true),
+		Entry("rejects a zero CPU size min", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.CPU = &vmopv1.ResourceQuantityRange{
+				Min: ptr.To(resource.MustParse("0")), Default: ptr.To(resource.MustParse("2")),
+			}
+		}, true),
+		Entry("rejects a zero memory size", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("0"))}
+		}, true),
+		Entry("accepts a memory size of exactly 4Mi", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("4Mi"))}
+			class.Spec.Resources.Requests.Memory = nil
+			class.Spec.Resources.Limits.Memory = nil
+		}, false),
+		Entry("rejects a memory size below 4Mi", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("2Mi"))}
+		}, true),
+		Entry("rejects a memory size that is not a multiple of 4Mi", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("4097Mi"))}
+		}, true),
+		Entry("rejects a memory size max that is not a multiple of 4Mi", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Memory = &vmopv1.ResourceQuantityRange{
+				Min: ptr.To(resource.MustParse("4Gi")), Max: ptr.To(resource.MustParse("8G")), Default: ptr.To(resource.MustParse("4Gi")),
+			}
+		}, true),
+		Entry("rejects a negative memory size min", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Memory = &vmopv1.ResourceQuantityRange{
+				Min: ptr.To(resource.MustParse("-1Gi")), Default: ptr.To(resource.MustParse("2Gi")),
+			}
+		}, true),
+		Entry("accepts enum default in allowed values", func(class *vmopv1.VirtualMachineClass) {
+			allowed := []string{"gold", "silver"}
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold"), Allowed: &allowed}
+		}, false),
+		Entry("rejects enum default outside allowed values", func(class *vmopv1.VirtualMachineClass) {
+			allowed := []string{"silver"}
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold"), Allowed: &allowed}
+		}, true),
+		Entry("rejects a reserved profile default without allowed values", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold")}
+		}, true),
+		Entry("rejects multiple allowed profiles without a default", func(class *vmopv1.VirtualMachineClass) {
+			allowed := []string{"gold", "silver"}
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Allowed: &allowed}
+		}, true),
+		Entry("rejects a single allowed profile without an explicit default", func(class *vmopv1.VirtualMachineClass) {
+			allowed := []string{"gold"}
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Allowed: &allowed}
+		}, true),
+		Entry("accepts no profile by default with profiles a VM may choose", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To(""), Allowed: &[]string{"", "gold", "silver"}}
+		}, false),
+		Entry("accepts an empty allowed list without a default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Allowed: &[]string{}}
+		}, false),
+		Entry("rejects a required profile that allows no profile", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold"), Allowed: &[]string{"", "gold"}, Required: ptr.To(true)}
+		}, true),
+		Entry("rejects a required profile with an empty allowed list", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Allowed: &[]string{}, Required: ptr.To(true)}
+		}, true),
+		Entry("rejects a required profile with no default and no allowed list", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Required: ptr.To(true)}
+		}, true),
+		Entry("rejects a required profile whose default is empty", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To(""), Allowed: &[]string{""}, Required: ptr.To(true)}
+		}, true),
+		Entry("accepts an empty-default policy that is not required", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To(""), Allowed: &[]string{""}}
+		}, false),
+		Entry("rejects a required profile with a single allowed profile and no default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Allowed: &[]string{"gold"}, Required: ptr.To(true)}
+		}, true),
+		Entry("accepts a required profile with a default among several allowed", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold"), Allowed: &[]string{"gold", "silver"}, Required: ptr.To(true)}
+		}, false),
+		Entry("rejects more than 64 allowed profiles", func(class *vmopv1.VirtualMachineClass) {
+			allowed := make([]string, 65)
+			for i := range allowed {
+				allowed[i] = fmt.Sprintf("profile-%d", i)
+			}
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: &allowed[0], Allowed: &allowed}
+		}, true),
+		Entry("rejects duplicate allowed profiles", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold"), Allowed: &[]string{"gold", "silver", "gold"}}
+		}, true),
+		Entry("accepts 64 unique allowed profiles", func(class *vmopv1.VirtualMachineClass) {
+			allowed := make([]string, 64)
+			for i := range allowed {
+				allowed[i] = fmt.Sprintf("profile-%d", i)
+			}
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: &allowed[0], Allowed: &allowed}
+		}, false),
+		Entry("rejects an allowed profile name longer than 253 characters", func(class *vmopv1.VirtualMachineClass) {
+			allowed := []string{"a", strings.Repeat("a", 254)}
+			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("a"), Allowed: &allowed}
+		}, true),
+	)
+
+	quantityRange := func(minimum, maximum, def string) *vmopv1.ResourceQuantityRange {
+		r := &vmopv1.ResourceQuantityRange{}
+		for _, b := range []struct {
+			value string
+			field **resource.Quantity
+		}{{minimum, &r.Min}, {maximum, &r.Max}, {def, &r.Default}} {
+			if b.value != "" {
+				*b.field = ptr.To(resource.MustParse(b.value))
+			}
+		}
+		return r
+	}
+
+	// An empty wantErr means the class is admitted.
+	validateAllocation := func(mutator func(*vmopv1.VirtualMachineClass), wantErr string) {
+		vmClass := ctx.vmClass.DeepCopy()
+		mutator(vmClass)
+		err := ctx.Client.Create(ctx, vmClass)
+		if wantErr == "" {
+			Expect(err).ToNot(HaveOccurred())
+		} else {
+			Expect(err).To(MatchError(ContainSubstring(wantErr)))
+		}
+	}
+
+	DescribeTable("class requests and limits schema", validateAllocation,
+		Entry("accepts an unset limit", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Limits.CPU = nil
+		}, ""),
+		Entry("accepts a limit with no default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Limits.CPU = &vmopv1.ResourceQuantityRange{}
+		}, ""),
+		Entry("accepts a limit with no max", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.CPU = quantityRange("", "", "1")
+			class.Spec.Resources.Limits.CPU = quantityRange("2", "", "4")
+		}, ""),
+		Entry("accepts a bounded limit", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Limits.Memory = quantityRange("4Gi", "16Gi", "8Gi")
+		}, ""),
+		Entry("accepts an unset request", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.CPU = nil
+			class.Spec.Resources.Requests.Memory = nil
+		}, ""),
+		Entry("accepts a zero request min with a non-zero default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.CPU = quantityRange("0", "2", "1")
+		}, ""),
+		Entry("rejects a zero CPU request default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.CPU = quantityRange("0", "2", "0")
+		}, "a request default must be greater than 0"),
+		Entry("rejects a zero memory request default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.Memory = quantityRange("", "", "0")
+		}, "a request default must be greater than 0"),
+		Entry("accepts a request default equal to the limit default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.CPU = quantityRange("", "", "2")
+			class.Spec.Resources.Limits.CPU = quantityRange("", "", "2")
+		}, ""),
+		Entry("accepts a request default with an unlimited limit", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.CPU = quantityRange("", "", "8")
+			class.Spec.Resources.Limits.CPU = &vmopv1.ResourceQuantityRange{}
+		}, ""),
+		Entry("rejects a zero limit", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.CPU = nil
+			class.Spec.Resources.Limits.CPU = quantityRange("", "", "0")
+		}, "limits must be greater than 0"),
+		Entry("rejects a zero limit min", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Limits.CPU = quantityRange("0", "4", "4")
+		}, "limits must be greater than 0"),
+		Entry("rejects a -1 CPU limit", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.CPU = nil
+			class.Spec.Resources.Limits.CPU = quantityRange("", "", "-1")
+		}, "limits must be greater than 0"),
+		Entry("rejects a fixed -1 memory limit", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.Memory = nil
+			class.Spec.Resources.Limits.Memory = quantityRange("-1", "-1", "-1")
+		}, "limits must be greater than 0"),
+		Entry("rejects a fractional negative memory limit bound", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Limits.Memory = quantityRange("-500m", "", "8Gi")
+		}, "limits must be greater than 0"),
+		Entry("rejects a negative CPU request", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.CPU = quantityRange("", "", "-1")
+		}, "requests must not be negative"),
+		Entry("rejects a negative memory request bound", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.Memory = quantityRange("-1Gi", "", "2Gi")
+		}, "requests must not be negative"),
+		Entry("rejects a CPU request default above the CPU limit default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.CPU = quantityRange("", "", "3")
+			class.Spec.Resources.Limits.CPU = quantityRange("", "", "2")
+		}, "the CPU request default must not exceed the CPU limit default"),
+		Entry("rejects a memory request default above the memory limit default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.Memory = quantityRange("", "", "8Gi")
+			class.Spec.Resources.Limits.Memory = quantityRange("", "", "4Gi")
+		}, "the memory request default must not exceed the memory limit default"),
+	)
+
+	vgpus := func(names ...string) []vmopv1.VGPUDevice {
+		var devices []vmopv1.VGPUDevice
+		for i, name := range names {
+			devices = append(devices, vmopv1.VGPUDevice{Name: fmt.Sprintf("gpu%d", i), ProfileName: name})
+		}
+		return devices
+	}
+
+	DescribeTable("class device schema", validateAllocation,
+		Entry("accepts no device policies", func(class *vmopv1.VirtualMachineClass) {}, ""),
+		Entry("accepts one device for each item, including several of one profile", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{Default: vgpus("profile-a", "profile-a")}
+			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Default: []vmopv1.DynamicDirectPathIODevice{
+					{Name: "ddpio0", VendorID: 1, DeviceID: 2},
+					{Name: "ddpio1", VendorID: 1, DeviceID: 2},
+					{Name: "ddpio2", VendorID: 1, DeviceID: 2, CustomLabel: "label"},
+				},
+			}
+		}, ""),
+		Entry("accepts constraints with no default devices", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Count:   &vmopv1.CountRange{Min: ptr.To[int32](1), Max: ptr.To[int32](4)},
+				Allowed: &[]vmopv1.VGPUDeviceAllowed{{VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("nvidia-a100-*")}, Count: &vmopv1.CountRange{Max: ptr.To[int32](1)}}},
+				Denied:  []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To("nvidia-a100-10c")}},
+			}
+			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{{
+					DynamicDirectPathIODeviceMatcher: vmopv1.DynamicDirectPathIODeviceMatcher{VendorID: ptr.To[int64](0x8086), DeviceID: ptr.To[int64](0x1593)},
+					Count:                            &vmopv1.CountRange{Max: ptr.To[int32](1)},
+				}},
+			}
+		}, ""),
+		Entry("accepts a default within the count", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Count:   &vmopv1.CountRange{Min: ptr.To[int32](2), Max: ptr.To[int32](2)},
+				Default: vgpus("profile-a", "profile-b"),
+			}
+		}, ""),
+		Entry("rejects a default above the count max", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Count:   &vmopv1.CountRange{Max: ptr.To[int32](1)},
+				Default: vgpus("profile-a", "profile-b"),
+			}
+		}, "the default list must have at most count.max devices"),
+		Entry("rejects a default below the count min", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Count:   &vmopv1.CountRange{Min: ptr.To[int32](2)},
+				Default: []vmopv1.DynamicDirectPathIODevice{{Name: "ddpio0", VendorID: 1, DeviceID: 2}},
+			}
+		}, "the default list must have at least count.min devices"),
+		Entry("rejects a count min above its max", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Count: &vmopv1.CountRange{Min: ptr.To[int32](3), Max: ptr.To[int32](2)},
+			}
+		}, "min must not exceed max"),
+		Entry("rejects a negative entry count", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Allowed: &[]vmopv1.VGPUDeviceAllowed{{Count: &vmopv1.CountRange{Min: ptr.To[int32](-1)}}},
+			}
+		}, "spec.hardware.vGPUs.allowed[0].count.min"),
+		Entry("rejects duplicate device names", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "a"}, {Name: "gpu0", ProfileName: "b"}},
+			}
+		}, "Duplicate value"),
+		Entry("rejects an empty device name", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Default: []vmopv1.VGPUDevice{{ProfileName: "a"}},
+			}
+		}, "spec.hardware.vGPUs.default[0].name"),
+		Entry("rejects a device name that is not a DNS label", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Default: []vmopv1.DynamicDirectPathIODevice{{Name: "Not_A_Label", VendorID: 1, DeviceID: 2}},
+			}
+		}, "spec.hardware.dynamicDirectPathIODevices.default[0].name"),
+		Entry("accepts DirectPath I/O IDs up to 65535", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Default: []vmopv1.DynamicDirectPathIODevice{{Name: "ddpio0", VendorID: 65535, DeviceID: 0}},
+				Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{{
+					DynamicDirectPathIODeviceMatcher: vmopv1.DynamicDirectPathIODeviceMatcher{VendorID: ptr.To[int64](65535)},
+				}},
+			}
+		}, ""),
+		Entry("rejects a DirectPath I/O vendor ID above 65535", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Default: []vmopv1.DynamicDirectPathIODevice{{Name: "ddpio0", VendorID: 65536, DeviceID: 1}},
+			}
+		}, "spec.hardware.dynamicDirectPathIODevices.default[0].vendorID"),
+		Entry("rejects a negative DirectPath I/O device ID", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Default: []vmopv1.DynamicDirectPathIODevice{{Name: "ddpio0", VendorID: 1, DeviceID: -1}},
+			}
+		}, "spec.hardware.dynamicDirectPathIODevices.default[0].deviceID"),
+		Entry("rejects a matcher device ID above 65535", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Denied: []vmopv1.DynamicDirectPathIODeviceMatcher{{DeviceID: ptr.To[int64](65536)}},
+			}
+		}, "spec.hardware.dynamicDirectPathIODevices.denied[0].deviceID"),
+		Entry("rejects a malformed profile name pattern", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Denied: []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To("nvidia-[a100")}},
+			}
+		}, "syntax error in pattern"),
+		Entry("rejects an empty default vGPU profile name", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: ""}},
+			}
+		}, "spec.hardware.vGPUs.default[0].profileName"),
+		Entry("rejects an empty vGPU profile name matcher", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Denied: []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To("")}},
+			}
+		}, "spec.hardware.vGPUs.denied[0].profileName"),
+		Entry("accepts the Nvidia vGPU type", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "p", Type: vmopv1.VirtualMachineVGPUTypeNVIDIA}},
+			}
+		}, ""),
+		Entry("rejects an unsupported vGPU type", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "p", Type: "Amd"}},
+			}
+		}, "spec.hardware.vGPUs.default[0].type"),
+	)
+
+	It("defaults the vGPU type to Nvidia", func() {
+		ctx.vmClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+			Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "p"}},
+		}
+		Expect(ctx.Client.Create(ctx, ctx.vmClass)).To(Succeed())
+		got := &vmopv1.VirtualMachineClass{}
+		Expect(ctx.Client.Get(ctx, ctrlclient.ObjectKeyFromObject(ctx.vmClass), got)).To(Succeed())
+		Expect(got.Spec.Hardware.VGPUs.Default[0].Type).To(Equal(vmopv1.VirtualMachineVGPUTypeNVIDIA))
+	})
+
+	// An unset allowed list allows any device and an empty one allows none, so
+	// the two must stay apart through the API server and a Go client.
+	It("keeps an empty allowed list apart from an unset one", func() {
+		ctx.vmClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+			Allowed: &[]vmopv1.VGPUDeviceAllowed{},
+		}
+		ctx.vmClass.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+			Denied: []vmopv1.DynamicDirectPathIODeviceMatcher{{VendorID: ptr.To[int64](1)}},
+		}
+		Expect(ctx.Client.Create(ctx, ctx.vmClass)).To(Succeed())
+		got := &vmopv1.VirtualMachineClass{}
+		Expect(ctx.Client.Get(ctx, ctrlclient.ObjectKeyFromObject(ctx.vmClass), got)).To(Succeed())
+		Expect(got.Spec.Hardware.VGPUs.Allowed).ToNot(BeNil())
+		Expect(*got.Spec.Hardware.VGPUs.Allowed).To(BeEmpty())
+		Expect(got.Spec.Hardware.DynamicDirectPathIODevices.Allowed).To(BeNil())
+	})
+
+	// The webhook skips device checks when the policy is semantically
+	// unchanged, and apiequality.Semantic treats a nil and an empty default
+	// alike. The schema still checks an explicit empty default against
+	// count.min, so the skip opens no gap.
+	It("rejects an update from no default to an empty default below count.min", func() {
+		ctx.vmClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+			Count: &vmopv1.CountRange{Min: ptr.To[int32](1)},
+		}
+		Expect(ctx.Client.Create(ctx, ctx.vmClass)).To(Succeed())
+		obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(ctx.vmClass)
+		Expect(err).ToNot(HaveOccurred())
+		class := &unstructured.Unstructured{Object: obj}
+		class.SetAPIVersion(vmopv1.GroupVersion.String())
+		class.SetKind("VirtualMachineClass")
+		Expect(unstructured.SetNestedSlice(class.Object, []any{}, "spec", "hardware", "vGPUs", "default")).To(Succeed())
+		Expect(ctx.Client.Update(ctx, class)).To(MatchError(ContainSubstring(
+			"the default list must have at least count.min devices")))
+	})
+
+	// A v1alpha6 class may list two vGPUs of one profile, but the older API
+	// versions key their vGPU list by profile name. The API server enforces
+	// that at admission for a write through an older version, so a client of
+	// an older version cannot write back a class with two devices of one
+	// profile, even unchanged. This pins that known limit of the older
+	// schemas; the conversion itself keeps both devices (api/test).
+	It("rejects an older API version write with two vGPUs of one profile", func() {
+		class := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "vmoperator.vmware.com/v1alpha5",
+			"kind":       "VirtualMachineClass",
+			"metadata":   map[string]any{"generateName": "legacy-", "namespace": ctx.Namespace},
+			"spec": map[string]any{"hardware": map[string]any{
+				"cpus":   int64(2),
+				"memory": "1Gi",
+				"devices": map[string]any{"vgpuDevices": []any{
+					map[string]any{"profileName": "profile-a"},
+					map[string]any{"profileName": "profile-a"},
+				}},
+			}},
+		}}
+		Expect(ctx.Client.Create(ctx, class)).To(MatchError(ContainSubstring("spec.hardware.devices.vgpuDevices[1]: Duplicate value")))
+	})
 }
 
 func intgTestsValidateDelete() {

@@ -136,7 +136,7 @@ func MapEthernetDevicesToSpecIdx(
 	}
 
 	for i, interfaceSpec := range vmCtx.VM.Spec.Network.Interfaces {
-		matchingIdx := findMatchingEthCardForInterfaceSpec(vmCtx, client, interfaceSpec, ethCards)
+		matchingIdx := FindMatchingEthCardForInterfaceSpec(vmCtx, client, interfaceSpec, ethCards)
 		if matchingIdx >= 0 {
 			devKeyToSpecIdx[ethCards[matchingIdx].GetVirtualDevice().Key] = i
 			ethCards = slices.Delete(ethCards, matchingIdx, matchingIdx+1)
@@ -146,7 +146,15 @@ func MapEthernetDevicesToSpecIdx(
 	return devKeyToSpecIdx
 }
 
-func findMatchingEthCardForInterfaceSpec(
+// FindMatchingEthCardForInterfaceSpec resolves a spec interface to the index
+// of its matching ethernet device in ethCards via provider-dispatched
+// MAC/ExternalID/backing matching, returning -1 when no device satisfies the
+// network provider's criteria. It dispatches on the configured
+// NetworkProviderType: VDS, NSXT, VPC, or Named. The matcher compares the MAC
+// only when the interface specifies one, the ExternalID only when non-empty,
+// and the backing per provider — mirroring FindMatchingEthCard's predicate.
+// Shared by the reconcile-time matching and the schema-upgrade backfill.
+func FindMatchingEthCardForInterfaceSpec(
 	vmCtx pkgctx.VirtualMachineContext,
 	client ctrlclient.Client,
 	interfaceSpec vmopv1.VirtualMachineNetworkInterfaceSpec,
@@ -156,6 +164,10 @@ func findMatchingEthCardForInterfaceSpec(
 		if pkgcfg.FromContext(vmCtx).NetworkProviderType == pkgcfg.NetworkProviderTypeNamed {
 			return findMatchingEthCardNamed(vmCtx, client, interfaceSpec, ethCards)
 		}
+	}
+
+	if interfaceSpec.ExternalRef != nil {
+		return findMatchingEthCardExternal(vmCtx, client, interfaceSpec, ethCards)
 	}
 
 	matchingIdx := -1
@@ -215,6 +227,39 @@ func findMatchingEthCardVDS(
 	macAddress := interfaceSpec.MACAddr
 
 	return findMatchingEthCardNetOpNetIf(netIf, ethCards, macAddress)
+}
+
+func findMatchingEthCardExternal(
+	vmCtx pkgctx.VirtualMachineContext,
+	client ctrlclient.Client,
+	interfaceSpec vmopv1.VirtualMachineNetworkInterfaceSpec,
+	ethCards object.VirtualDeviceList) int {
+
+	group, err := getNetworkInterfaceAPIGroup(interfaceSpec)
+	if err != nil {
+		return -1
+	}
+
+	obj, err := newExternalNetworkInterfaceObject(group)
+	if err != nil {
+		return -1
+	}
+
+	key := ctrlclient.ObjectKey{Namespace: vmCtx.VM.Namespace, Name: interfaceSpec.ExternalRef.Name}
+	if err := client.Get(vmCtx, key, obj); err != nil {
+		return -1
+	}
+
+	switch netIf := obj.(type) {
+	case *netopv1alpha1.NetworkInterface:
+		return findMatchingEthCardNetOpNetIf(netIf, ethCards, interfaceSpec.MACAddr)
+	case *ncpv1alpha1.VirtualNetworkInterface:
+		return findMatchingEthCardNCPNetIf(netIf, ethCards)
+	case *vpcv1alpha1.SubnetPort:
+		return findMatchingEthCardVPCSubnetPort(netIf, ethCards)
+	}
+
+	return -1
 }
 
 func findMatchingEthCardNetOpNetIf(

@@ -20,6 +20,8 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
@@ -77,8 +79,8 @@ var _ = Describe("Update ConfigSpec", func() {
 
 		Context("Updates Hardware", func() {
 			BeforeEach(func() {
-				vmClassSpec.Hardware.Cpus = 42
-				vmClassSpec.Hardware.Memory = resource.MustParse("2000Mi")
+				vmClassSpec.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("42"))}
+				vmClassSpec.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("2000Mi"))}
 			})
 
 			It("config spec is not empty", func() {
@@ -90,9 +92,9 @@ var _ = Describe("Update ConfigSpec", func() {
 		Context("config already matches", func() {
 			BeforeEach(func() {
 				config.Hardware.NumCPU = 42
-				vmClassSpec.Hardware.Cpus = int64(config.Hardware.NumCPU)
+				vmClassSpec.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse(fmt.Sprintf("%d", config.Hardware.NumCPU)))}
 				config.Hardware.MemoryMB = 1500
-				vmClassSpec.Hardware.Memory = resource.MustParse(fmt.Sprintf("%dMi", config.Hardware.MemoryMB))
+				vmClassSpec.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse(fmt.Sprintf("%dMi", config.Hardware.MemoryMB)))}
 			})
 
 			It("config spec show no changes", func() {
@@ -549,21 +551,23 @@ var _ = Describe("Update ConfigSpec", func() {
 	Context("Create vSphere PCI device", func() {
 		var vgpuDevices = []vmopv1.VGPUDevice{
 			{
+				Name:        "gpu0",
 				ProfileName: "SampleProfile",
 			},
 		}
 		var ddpioDevices = []vmopv1.DynamicDirectPathIODevice{
 			{
+				Name:        "ddpio0",
 				VendorID:    42,
 				DeviceID:    43,
 				CustomLabel: "SampleLabel",
 			},
 		}
-		var pciDevices vmopv1.VirtualDevices
+		var pciDevices vmopv1.VirtualMachineClassHardware
 		Context("For VM Class Spec vGPU device", func() {
 			BeforeEach(func() {
-				pciDevices = vmopv1.VirtualDevices{
-					VGPUDevices: vgpuDevices,
+				pciDevices = vmopv1.VirtualMachineClassHardware{
+					VGPUs: &vmopv1.VGPUDeviceListPolicy{Default: vgpuDevices},
 				}
 			})
 			It("should create vSphere device with VmiopBackingInfo", func() {
@@ -571,13 +575,13 @@ var _ = Describe("Update ConfigSpec", func() {
 				Expect(vSphereDevices).To(HaveLen(1))
 				virtualDevice := vSphereDevices[0].GetVirtualDevice()
 				backing := virtualDevice.Backing.(*vimtypes.VirtualPCIPassthroughVmiopBackingInfo)
-				Expect(backing.Vgpu).To(Equal(pciDevices.VGPUDevices[0].ProfileName))
+				Expect(backing.Vgpu).To(Equal(pciDevices.VGPUs.Default[0].ProfileName))
 			})
 		})
 		Context("For VM Class Spec Dynamic DirectPath I/O device", func() {
 			BeforeEach(func() {
-				pciDevices = vmopv1.VirtualDevices{
-					DynamicDirectPathIODevices: ddpioDevices,
+				pciDevices = vmopv1.VirtualMachineClassHardware{
+					DynamicDirectPathIODevices: &vmopv1.DynamicDirectPathIODeviceListPolicy{Default: ddpioDevices},
 				}
 			})
 			It("should create vSphere device with DynamicBackingInfo", func() {
@@ -585,9 +589,9 @@ var _ = Describe("Update ConfigSpec", func() {
 				Expect(vSphereDevices).To(HaveLen(1))
 				virtualDevice := vSphereDevices[0].GetVirtualDevice()
 				backing := virtualDevice.Backing.(*vimtypes.VirtualPCIPassthroughDynamicBackingInfo)
-				Expect(backing.AllowedDevice[0].DeviceId).To(Equal(int32(pciDevices.DynamicDirectPathIODevices[0].DeviceID)))
-				Expect(backing.AllowedDevice[0].VendorId).To(Equal(int32(pciDevices.DynamicDirectPathIODevices[0].VendorID)))
-				Expect(backing.CustomLabel).To(Equal(pciDevices.DynamicDirectPathIODevices[0].CustomLabel))
+				Expect(backing.AllowedDevice[0].DeviceId).To(Equal(int32(pciDevices.DynamicDirectPathIODevices.Default[0].DeviceID)))
+				Expect(backing.AllowedDevice[0].VendorId).To(Equal(int32(pciDevices.DynamicDirectPathIODevices.Default[0].VendorID)))
+				Expect(backing.CustomLabel).To(Equal(pciDevices.DynamicDirectPathIODevices.Default[0].CustomLabel))
 			})
 		})
 
@@ -902,6 +906,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 			err := sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)
 			Expect(err == nil || errors.Is(err, session.ErrReconfigure)).To(BeTrue(), "update returned %v", err)
 			Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+			// Affinity is skipped while the VM is paused.
 			Expect(virtualmachine.GetVMTagsFromExtraConfig(vmCtx.MoVM.Config)).To(BeEmpty())
 			policyRecord, _ := object.OptionValueList(vmCtx.MoVM.Config.ExtraConfig).GetString(virtualmachine.ExtraConfigPlacementPoliciesKey)
 			Expect(policyRecord).To(BeEmpty())
@@ -940,6 +945,182 @@ var _ = Describe("UpdateVirtualMachine", func() {
 		Entry("suspended", true, false, "suspended"),
 		Entry("running task", true, false, "running task"),
 	)
+
+	Context("legacy affinity tag upgrade", func() {
+		var (
+			tagManager *tags.Manager
+			legacyID   string
+		)
+
+		JustBeforeEach(func() {
+			pkgcfg.SetContext(vmCtx, func(cfg *pkgcfg.Config) {
+				cfg.Features.TaggingAPI = false
+				cfg.Features.VMAffinityDuringExecution = true
+				cfg.Features.VMHardAffinityDuringExecution = true
+			})
+			vm.UID = "legacy-affinity-vm"
+			vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+			vm.Spec.Affinity = nil
+
+			// vcsim does not provision affinity tags, so create and attach a
+			// legacy "key:value" tag in the namespace category.
+			tagManager = tags.NewManager(ctx.RestClient)
+			category, err := tagManager.CreateCategory(ctx, &tags.Category{
+				Name:            vm.Namespace,
+				Cardinality:     "MULTIPLE",
+				AssociableTypes: []string{"VirtualMachine"},
+			})
+			Expect(err).ToNot(HaveOccurred())
+			legacyID, err = tagManager.CreateTag(ctx, &tags.Tag{
+				Name:       "app:nginx",
+				CategoryID: category,
+			})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(tagManager.AttachTag(ctx, legacyID, vcVM.Reference())).To(Succeed())
+			vmCtx.Context = pkgctx.WithVMTags(vmCtx.Context, []string{legacyID})
+		})
+
+		update := func() {
+			GinkgoHelper()
+
+			err := sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)
+			Expect(err == nil || errors.Is(err, session.ErrReconfigure)).To(BeTrue(), "update returned %v", err)
+			Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+		}
+
+		versionOf := func() string {
+			v, _ := object.OptionValueList(vmCtx.MoVM.Config.ExtraConfig).GetString(
+				virtualmachine.ExtraConfigAffinityTagsVersionKey)
+			return v
+		}
+
+		It("detaches the legacy tag and stamps a VM created at v1alpha5 with v2", func() {
+			metav1.SetMetaDataAnnotation(&vm.ObjectMeta, pkgconst.CreatedAtSchemaVersionAnnotationKey, "v1alpha5")
+
+			update()
+
+			Expect(versionOf()).To(Equal(virtualmachine.AffinityTagsVersion2))
+			attached, err := tagManager.GetAttachedTags(ctx, vcVM.Reference())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(attached).To(BeEmpty())
+		})
+
+		It("leaves a VM not created at v1alpha5 untouched", func() {
+			metav1.SetMetaDataAnnotation(&vm.ObjectMeta, pkgconst.CreatedAtSchemaVersionAnnotationKey, "v1alpha6")
+
+			update()
+
+			Expect(versionOf()).To(BeEmpty())
+			attached, err := tagManager.GetAttachedTags(ctx, vcVM.Reference())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(attached).To(HaveLen(1))
+		})
+	})
+
+	Context("affinity Tag resources", func() {
+		var (
+			tagCreates int
+			failCreate bool
+			declared   []vspherepolv1.Tag
+		)
+
+		affinity := func(value string) *vmopv1.AffinitySpec {
+			return &vmopv1.AffinitySpec{VMAntiAffinity: &vmopv1.VMAntiAffinitySpec{
+				RequiredDuringSchedulingPreferredDuringExecution: []vmopv1.VMAffinityTerm{{
+					TopologyKey:   corev1.LabelHostname,
+					LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": value}},
+				}},
+			}}
+		}
+
+		update := func() error {
+			err := sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)
+			if errors.Is(err, session.ErrReconfigure) || errors.Is(err, vmlifecycle.ErrBootstrapCustomize) {
+				return nil
+			}
+			return err
+		}
+
+		JustBeforeEach(func() {
+			tagCreates, failCreate = 0, false
+			pkgcfg.SetContext(vmCtx, func(cfg *pkgcfg.Config) {
+				cfg.Features.TaggingAPI = true
+				cfg.Features.VMAffinityDuringExecution = true
+				cfg.Features.VMPlacementPolicies = true
+				cfg.Features.VMHardAffinityDuringExecution = true
+			})
+			vm.UID = "tag-vm"
+			vm.Labels = nil
+			vm.Spec.Affinity = nil
+
+			// A Tag this VM owns from an earlier affinity spec.
+			prev := vm.DeepCopy()
+			prev.Spec.Affinity = affinity("old")
+			var err error
+			declared, err = virtualmachine.DesiredAffinityTags(vmCtx, prev)
+			Expect(err).ToNot(HaveOccurred())
+			var objs []ctrlclient.Object
+			for i := range declared {
+				tag := declared[i].DeepCopy()
+				Expect(controllerutil.SetOwnerReference(vm, tag, builder.NewScheme())).To(Succeed())
+				objs = append(objs, tag)
+			}
+			sess.K8sClient = builder.NewFakeClientWithInterceptors(interceptor.Funcs{
+				Create: func(ctx context.Context, c ctrlclient.WithWatch, o ctrlclient.Object, opts ...ctrlclient.CreateOption) error {
+					if _, ok := o.(*vspherepolv1.Tag); ok {
+						tagCreates++
+						if failCreate {
+							return fmt.Errorf("injected tag create failure")
+						}
+					}
+					return c.Create(ctx, o, opts...)
+				},
+			}, objs...)
+		})
+
+		owned := func() int {
+			var l vspherepolv1.TagList
+			Expect(sess.K8sClient.List(vmCtx, &l, ctrlclient.InNamespace(vm.Namespace))).To(Succeed())
+			n := 0
+			for i := range l.Items {
+				for _, r := range l.Items[i].OwnerReferences {
+					if r.UID == vm.UID {
+						n++
+					}
+				}
+			}
+			return n
+		}
+
+		It("prunes ownership when the VM has no affinity", func() {
+			Expect(owned()).To(Equal(len(declared)))
+			Expect(update()).To(Succeed())
+			Expect(owned()).To(BeZero())
+		})
+
+		It("leaves ownership of a paused VM untouched", func() {
+			metav1.SetMetaDataAnnotation(&vm.ObjectMeta, vmopv1.PauseAnnotation, "")
+			Expect(update()).To(Succeed())
+			Expect(owned()).To(Equal(len(declared)))
+		})
+
+		It("writes nothing to vCenter when ensuring Tags fails", func() {
+			vm.Spec.Affinity = affinity("db")
+			failCreate = true
+			Expect(update()).To(MatchError(ContainSubstring("injected tag create failure")))
+			Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+			Expect(virtualmachine.GetVMTagsFromExtraConfig(vmCtx.MoVM.Config)).To(BeEmpty())
+			policyRecord, _ := object.OptionValueList(vmCtx.MoVM.Config.ExtraConfig).GetString(virtualmachine.ExtraConfigPlacementPoliciesKey)
+			Expect(policyRecord).To(BeEmpty())
+		})
+
+		It("does not touch Tags when the tagging API is disabled", func() {
+			pkgcfg.SetContext(vmCtx, func(cfg *pkgcfg.Config) { cfg.Features.TaggingAPI = false })
+			Expect(update()).To(Succeed())
+			Expect(tagCreates).To(BeZero())
+			Expect(owned()).To(Equal(len(declared)))
+		})
+	})
 
 	When("VM is powered off", func() {
 		JustBeforeEach(func() {

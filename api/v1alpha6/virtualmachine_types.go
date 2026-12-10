@@ -135,6 +135,43 @@ const (
 	//  - Other properties can be modified, but the changes will not be applied until the VM is powered off and then powered on again.
 	//  - A third category of properties requires the VM to be powered off before any modification can even be made.
 	VirtualMachineConditionComputeConfigSynced = "VirtualMachineComputeConfigSynced"
+
+	// VirtualMachineConditionLifecycleHookReady reflects the last lifecycle
+	// stage with hooks that VM Operator evaluated: Create, PowerStateChange,
+	// Delete or ResourceDelete. It is True when the stage's hooks finished
+	// without failure or the hold was abandoned, False while the stage is
+	// blocked or a hook failed, and Unknown when VM Operator could not
+	// evaluate the stage's hooks (the action stays held and is retried). The
+	// condition is absent until a stage with hooks is reached, and never
+	// written for a VM in a namespace with no hooks; consumers treat absent
+	// as True.
+	VirtualMachineConditionLifecycleHookReady = "LifecycleHookReady"
+
+	// VirtualMachineLifecycleHookReadyCreateStageReason is the
+	// VirtualMachineConditionLifecycleHookReady reason when the Create stage
+	// was the last one evaluated.
+	VirtualMachineLifecycleHookReadyCreateStageReason = "CreateStage"
+
+	// VirtualMachineLifecycleHookReadyPowerStateChangeStageReason is the
+	// VirtualMachineConditionLifecycleHookReady reason when the
+	// PowerStateChange stage was the last one evaluated.
+	VirtualMachineLifecycleHookReadyPowerStateChangeStageReason = "PowerStateChangeStage"
+
+	// VirtualMachineLifecycleHookReadyDeleteStageReason is the
+	// VirtualMachineConditionLifecycleHookReady reason when the Delete stage
+	// was the last one evaluated.
+	VirtualMachineLifecycleHookReadyDeleteStageReason = "DeleteStage"
+
+	// VirtualMachineLifecycleHookReadyResourceDeleteStageReason is the
+	// VirtualMachineConditionLifecycleHookReady reason when the
+	// ResourceDelete stage was the last one evaluated.
+	VirtualMachineLifecycleHookReadyResourceDeleteStageReason = "ResourceDeleteStage"
+
+	// VirtualMachineConditionInfraMigrationReady is the mirror of the Ready
+	// condition of the VM's VirtualMachineInfraMigration, which is the resource
+	// with the same namespace and name as the VM, and indicates whether the
+	// migration has converged on its target infrastructure.
+	VirtualMachineConditionInfraMigrationReady = "VirtualMachineInfraMigrationReady"
 )
 
 const (
@@ -814,6 +851,17 @@ const (
 // VirtualMachineSpec defines the desired state of a VirtualMachine.
 type VirtualMachineSpec struct {
 	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$`
+
+	// ReservedProfileName identifies a VirtualMachineReservedProfile in this
+	// namespace. Omission inherits the class default; an explicit empty string
+	// selects no profile. A non-empty value must be a DNS-1123 subdomain. A
+	// selected profile must match the VM's CPU, memory and passthrough device
+	// configuration.
+	ReservedProfileName *string `json:"reservedProfileName,omitempty"`
+
+	// +optional
 
 	// Image describes the reference to the VirtualMachineImage or
 	// ClusterVirtualMachineImage resource used to deploy this VM.
@@ -933,6 +981,24 @@ type VirtualMachineSpec struct {
 	//
 	// Please see https://kubernetes.io/docs/concepts/storage/volume-attributes-classes/
 	// for more information on Kubernetes volume attribute classes.
+	//
+	// The storage policy that the VolumeAttributesClass refers to takes
+	// precedence over the one that spec.storageClass refers to.
+	//
+	// Please note this field is only supported when the storage policy
+	// mutability capability is enabled. A request that sets this field, or
+	// changes it to another value, while the capability is disabled is
+	// rejected. Leaving the field unchanged is always allowed.
+	//
+	// Once set, this field cannot be removed. The storage policy of the
+	// VolumeAttributesClass takes precedence over the one of the
+	// StorageClass, so removing the field would silently change the VM's
+	// effective storage policy.
+	//
+	// Changing this field on an existing VM requests a storage migration to
+	// the storage policy of the new VolumeAttributesClass. Once the migration
+	// is complete, the observed value is reported in
+	// status.volumeAttributesClassName.
 	VolumeAttributesClassName string `json:"volumeAttributesClassName,omitempty"`
 
 	// +optional
@@ -1526,6 +1592,29 @@ type VirtualMachineStatus struct {
 
 	// +optional
 
+	// VolumeAttributesClassName describes the observed name of the Kubernetes
+	// VolumeAttributesClass resource (also known as the storage profile name)
+	// that the VirtualMachine is configured to.
+	//
+	// Please see VirtualMachineSpec.VolumeAttributesClassName for the desired
+	// value.
+	//
+	// This field is only reported when the storage policy mutability
+	// capability is enabled. It is set after the VM's
+	// VirtualMachineInfraMigration, the resource with the same namespace and
+	// name as the VM, has completed, which is also when its
+	// VirtualMachineInfraMigrationReady condition becomes True. The value is
+	// the VolumeAttributesClass that refers to the storage policy the VM was
+	// migrated to, provided it is the one in
+	// spec.volumeAttributesClassName.
+	//
+	// Please note the VirtualMachineInfraMigration may be deleted after it
+	// completes. This field is not cleared when that happens, since it
+	// describes what the VM is configured to, not the migration.
+	VolumeAttributesClassName string `json:"volumeAttributesClassName,omitempty"`
+
+	// +optional
+
 	// Provider describes the observed state of the VirtualMachine from
 	// the underlying infrastructure provider (vSphere/vCenter).
 	Provider *VirtualMachineProviderStatus `json:"provider,omitempty"`
@@ -1565,6 +1654,12 @@ type VirtualMachineStatus struct {
 	// advanced properties, and spec.advanced.extraConfig.
 	// This denotes the current configuration of the VM.
 	ExtraConfig []vmopv1common.KeyValuePair `json:"extraConfig,omitempty"`
+
+	// +optional
+
+	// Affinity describes the VM Operator affinity policies that apply to
+	// this VM and the VM's compliance with each.
+	Affinity *VirtualMachineAffinityStatus `json:"affinity,omitempty"`
 }
 
 // +kubebuilder:object:root=true

@@ -26,6 +26,20 @@ import (
 )
 
 var _ = Describe("InterfaceBootstrap", func() {
+	DescribeTable("DHCP route suppression from gateway None",
+		func(gateway4, gateway6 string, ignore4, ignore6 bool) {
+			vm := &vmopv1.VirtualMachine{}
+			b := network.InterfaceBootstrap(context.Background(), vm, network.Bootstrap{DHCP4: true, DHCP6: true},
+				vmopv1.VirtualMachineNetworkInterfaceSpec{Name: "eth0", Gateway4: gateway4, Gateway6: gateway6})
+			Expect(b.IgnoreDHCP4Routes).To(Equal(ignore4))
+			Expect(b.IgnoreDHCP6Routes).To(Equal(ignore6))
+		},
+		Entry("no suppression by default", "", "", false, false),
+		Entry("IPv4 only", "None", "", true, false),
+		Entry("IPv6 only", "", "None", false, true),
+		Entry("both families", "None", "None", true, true),
+	)
+
 	var (
 		ctx           context.Context
 		vm            *vmopv1.VirtualMachine
@@ -1337,6 +1351,64 @@ var _ = Describe("VPCInterfaceBootstrap",
 				Expect(bootstrap.IPConfigs[0].IPCIDR).To(Equal("192.168.1.100/24"))
 				Expect(bootstrap.IPConfigs[0].IsIPv4).To(BeTrue())
 				Expect(bootstrap.IPConfigs[0].Gateway).To(Equal("192.168.1.1"))
+			})
+		})
+
+		Context("Nameservers", func() {
+			BeforeEach(func() {
+				subnetPort.Status.NetworkInterfaceConfig.DNSResolverIPs = []string{
+					"10.0.0.2", "fd00::2",
+				}
+				vm.Spec.Network.Nameservers = []string{"1.1.1.1"}
+				vm.Spec.Bootstrap = &vmopv1.VirtualMachineBootstrapSpec{
+					CloudInit: &vmopv1.VirtualMachineBootstrapCloudInitSpec{},
+				}
+			})
+
+			When("interfaceSpec.Nameservers is set", func() {
+				BeforeEach(func() {
+					interfaceSpec.Nameservers = []string{"9.9.9.9"}
+				})
+				It("uses the interface spec nameservers", func() {
+					Expect(bootstrap.Nameservers).To(HaveExactElements("9.9.9.9"))
+					Expect(bootstrap.ProviderNameservers).To(BeEmpty())
+				})
+			})
+
+			When("interfaceSpec.Nameservers is empty", func() {
+				It("keeps the SubnetPort DNS resolver IPs as provider nameservers, not the global ones", func() {
+					Expect(bootstrap.Nameservers).To(BeEmpty())
+					Expect(bootstrap.ProviderNameservers).To(HaveExactElements("10.0.0.2", "fd00::2"))
+				})
+			})
+
+			When("interfaceSpec.Nameservers is empty and global default is disabled", func() {
+				BeforeEach(func() {
+					vm.Spec.Bootstrap.CloudInit.UseGlobalNameserversAsDefault = ptr.To(false)
+				})
+				It("still keeps the SubnetPort DNS resolver IPs as provider nameservers", func() {
+					Expect(bootstrap.Nameservers).To(BeEmpty())
+					Expect(bootstrap.ProviderNameservers).To(HaveExactElements("10.0.0.2", "fd00::2"))
+				})
+			})
+
+			When("SubnetPort has no DNS resolver IPs", func() {
+				BeforeEach(func() {
+					subnetPort.Status.NetworkInterfaceConfig.DNSResolverIPs = nil
+				})
+				It("falls back to the global nameservers", func() {
+					Expect(bootstrap.Nameservers).To(HaveExactElements("1.1.1.1"))
+				})
+			})
+
+			When("bootstrap is not CloudInit", func() {
+				BeforeEach(func() {
+					vm.Spec.Bootstrap = nil
+				})
+				It("still keeps the SubnetPort DNS resolver IPs as provider nameservers", func() {
+					Expect(bootstrap.Nameservers).To(BeEmpty())
+					Expect(bootstrap.ProviderNameservers).To(HaveExactElements("10.0.0.2", "fd00::2"))
+				})
 			})
 		})
 

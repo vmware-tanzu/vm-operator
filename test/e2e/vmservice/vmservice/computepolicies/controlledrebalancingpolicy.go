@@ -92,8 +92,7 @@ func ControlledRebalancingSpec(ctx context.Context, inputGetter func() SpecInput
 		adminClient, err = adminProxy.GetAdminClient()
 		Expect(err).ToNot(HaveOccurred(), "failed to get admin client")
 
-		vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-		DeferCleanup(func() { vcenter.LogoutVimClient(vCenterClient) })
+		vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 		restClient, err := vcenter.NewRestClient(ctx, vCenterClient, testbed.AdminUsername, testbed.AdminPassword)
 		Expect(err).ToNot(HaveOccurred(), "failed to create rest client")
@@ -157,7 +156,7 @@ func ControlledRebalancingSpec(ctx context.Context, inputGetter func() SpecInput
 		})
 
 	It("Should re-evaluate an already-created VM when a policy's match is widened",
-		Label("core-functional", "experimental"),
+		Label("core-functional"),
 		func() {
 			suffix := capiutil.RandomString(4)
 			tagID := createVSphereTag(input.WCPClient, tagManager, tagCategoryID, "controlled-rebalancing-widen", suffix)

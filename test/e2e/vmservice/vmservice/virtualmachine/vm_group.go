@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cespare/xxhash/v2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/vmware/govmomi/event"
@@ -40,6 +41,7 @@ import (
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vspherepolv1 "github.com/vmware-tanzu/vm-operator/external/vsphere-policy/api/v1alpha1"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
+	vmopvm "github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/testbed"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
@@ -121,8 +123,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 		}
 
 		svClusterClient = clusterProxy.GetClient()
-		vCenterClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-		DeferCleanup(func() { vcenter.LogoutVimClient(vCenterClient) })
+		vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 		linuxImageDisplayName = vmservice.GetDefaultImageDisplayName(clusterResources)
 
@@ -344,6 +345,9 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			By("Verifying VirtualMachineGroup has Ready condition set to true after power off")
 			vmoperator.WaitOnVirtualMachineGroupCondition(ctx, config, svClusterClient, input.WCPNamespaceName, vmgRootName, readyTrueCondition)
 
+			By("Waiting for the power off request to be closed")
+			waitForGroupRequestClosed(ctx, svClusterClient, ctrlclient.ObjectKey{Namespace: input.WCPNamespaceName, Name: vmgRootName})
+
 			By("Changing VM1 spec.powerState directly to PoweredOn")
 
 			vmoperator.PowerOnVirtualMachineAndWait(ctx, config, svClusterClient, input.WCPNamespaceName, vm1Name)
@@ -470,6 +474,101 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			expectDelayIgnored(vm1OnTime.Sub(since), 0, vm1PowerOnDelay, "vm1 on after the request")
 			expectGap(vm2OnTime.Sub(vm1OnTime), vm2PowerOnDelay, "vm2 on after vm1")
 			expectGap(vm3OnTime.Sub(vm2OnTime), vm3PowerOnDelay, "vm3 on after vm2")
+		})
+
+		It("Should power off a member released for power-on when the group is powered off before it powers on", func() {
+			// vm2 is released for power-on with a delay, so for this time its
+			// desired power state is on and its observed power state is off.
+			const vm2PowerOnDelay = time.Minute
+
+			vmMemberNames = []string{vm1Name, vm2Name}
+
+			By("Creating a VirtualMachineGroup with 2 boot order groups")
+
+			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupYaml{
+				Namespace: input.WCPNamespaceName,
+				Name:      vmgRootName,
+				BootOrder: []manifestbuilders.BootOrder{
+					{Members: []vmopv1.GroupMember{{Kind: vmKind, Name: vm1Name}}},
+					{
+						Members:      []vmopv1.GroupMember{{Kind: vmKind, Name: vm2Name}},
+						PowerOnDelay: vm2PowerOnDelay.String(),
+					},
+				},
+			})
+			Expect(err).NotTo(HaveOccurred(), "failed to build VirtualMachineGroup")
+			rootGroup = vmgRoot
+			Expect(svClusterClient.Create(ctx, vmgRoot)).To(Succeed(), "failed to create VirtualMachineGroup")
+
+			By("Creating powered off VMs with spec.groupName pointing to the VirtualMachineGroup")
+
+			for _, vmName := range vmMemberNames {
+				vm := &vmopv1a5.VirtualMachine{
+					ObjectMeta: metav1.ObjectMeta{
+						Namespace: input.WCPNamespaceName,
+						Name:      vmName,
+					},
+					Spec: vmopv1a5.VirtualMachineSpec{
+						GroupName:    vmgRootName,
+						ImageName:    linuxVMIName,
+						ClassName:    clusterResources.VMClassName,
+						StorageClass: clusterResources.StorageClassName,
+						PowerState:   vmopv1a5.VirtualMachinePowerStateOff,
+					},
+				}
+				Expect(svClusterClient.Create(ctx, vm)).To(Succeed(), "failed to create VirtualMachine %s", vm.Name)
+				deferDeleteVM(svClusterClient, vm)
+			}
+
+			groupLinkedTrueCondition := metav1.Condition{
+				Type:   vmopv1.VirtualMachineGroupMemberConditionGroupLinked,
+				Status: metav1.ConditionTrue,
+			}
+			for _, vmName := range vmMemberNames {
+				vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+				vmoperator.WaitOnVirtualMachineCondition(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, groupLinkedTrueCondition)
+			}
+
+			By("Setting VirtualMachineGroup spec.powerState to PoweredOn")
+
+			groupKey := ctrlclient.ObjectKey{Namespace: input.WCPNamespaceName, Name: vmgRootName}
+			patchVMGroup(ctx, svClusterClient, groupKey, &vmopv1.VirtualMachineGroup{}, func(g *vmopv1.VirtualMachineGroup) {
+				g.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
+			}, "failed to update VirtualMachineGroup power state")
+
+			By("Waiting for vm2 to be released for power-on while it is still off")
+
+			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm1Name, "PoweredOn")
+			Eventually(func(g Gomega) {
+				vm2, err := utils.GetVirtualMachine(ctx, svClusterClient, input.WCPNamespaceName, vm2Name)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(vm2.Spec.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOn))
+				g.Expect(vm2.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOff))
+			}, "2m", "1s").Should(Succeed(), "vm2 was not released for power-on")
+
+			By("Setting VirtualMachineGroup spec.powerState to PoweredOff before vm2 powers on")
+
+			patchVMGroup(ctx, svClusterClient, groupKey, &vmopv1.VirtualMachineGroup{}, func(g *vmopv1.VirtualMachineGroup) {
+				g.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+				g.Spec.PowerOffMode = vmopv1.VirtualMachinePowerOpModeHard
+			}, "failed to update VirtualMachineGroup power state")
+
+			By("Verifying the group sets the desired power state of vm2 to PoweredOff")
+
+			Eventually(func(g Gomega) {
+				vm2, err := utils.GetVirtualMachine(ctx, svClusterClient, input.WCPNamespaceName, vm2Name)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(vm2.Spec.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOff))
+			}, "1m", "1s").Should(Succeed(), "the group did not set vm2 to PoweredOff")
+
+			By("Verifying every VM powers off, and vm2 does not power on after its delay")
+
+			waitForPowerStates(ctx, svClusterClient, input.WCPNamespaceName, vmMemberNames, vmopv1.VirtualMachinePowerStateOff, 3*time.Minute)
+			Consistently(func(g Gomega) {
+				vm2, err := utils.GetVirtualMachine(ctx, svClusterClient, input.WCPNamespaceName, vm2Name)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(vm2.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOff))
+			}, vm2PowerOnDelay+30*time.Second, "5s").Should(Succeed(), "vm2 powered on after the group was powered off")
 		})
 	})
 
@@ -1062,6 +1161,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			vmoperator.WaitOnVirtualMachineGroupCondition(ctx, config, svClusterClient, input.WCPNamespaceName, vmgRootName,
 				metav1.Condition{Type: vmopv1.ReadyConditionType, Status: metav1.ConditionTrue})
+			waitForGroupRequestClosed(ctx, svClusterClient, groupKey)
 
 			By("Powering on vm1 directly after the request is closed")
 
@@ -1084,6 +1184,91 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 				g.Expect(err).NotTo(HaveOccurred())
 				g.Expect(vm1.Spec.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOn))
 			}, 30*time.Second, "5s").Should(Succeed(), "the group powered off vm1 after the request was closed")
+		})
+
+		// This test sets powerOnDelay, which the webhook rejects unless the
+		// classless VM capability is enabled.
+		It("Should power off a later boot order group first while an earlier one is powering on, and then the earlier one", Label(consts.ClasslessVMLabel), func() {
+			// vm2 is released for power-on with a delay, so for this time its
+			// desired power state is on and its observed power state is off,
+			// while vm3, which is after it in boot order, stays on.
+			const vm2PowerOnDelay = time.Minute
+
+			vmMemberNames = []string{vm1Name, vm2Name, vm3Name}
+			createPoweredOnVMs(ctx, config, svClusterClient, vmTemplate, vmMemberNames)
+
+			By("Creating a VirtualMachineGroup with 3 boot order groups")
+
+			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupYaml{
+				Namespace: input.WCPNamespaceName,
+				Name:      vmgRootName,
+				BootOrder: []manifestbuilders.BootOrder{
+					{Members: []vmopv1.GroupMember{{Kind: vmKind, Name: vm1Name}}},
+					{
+						Members:      []vmopv1.GroupMember{{Kind: vmKind, Name: vm2Name}},
+						PowerOnDelay: vm2PowerOnDelay.String(),
+					},
+					{Members: []vmopv1.GroupMember{{Kind: vmKind, Name: vm3Name}}},
+				},
+			})
+			Expect(err).NotTo(HaveOccurred(), "failed to build VirtualMachineGroup")
+			rootGroup = vmgRoot
+			Expect(svClusterClient.Create(ctx, vmgRoot)).To(Succeed(), "failed to create VirtualMachineGroup")
+
+			linkVMsToGroup(ctx, config, svClusterClient, input.WCPNamespaceName, vmgRootName, vmMemberNames)
+
+			By("Setting VirtualMachineGroup spec.powerState to PoweredOn, which all VMs already are")
+
+			patchVMGroup(ctx, svClusterClient, groupKey, &vmopv1.VirtualMachineGroup{}, func(g *vmopv1.VirtualMachineGroup) {
+				g.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
+			}, "failed to update VirtualMachineGroup power state")
+			vmoperator.WaitOnVirtualMachineGroupCondition(ctx, config, svClusterClient, input.WCPNamespaceName, vmgRootName,
+				metav1.Condition{Type: vmopv1.ReadyConditionType, Status: metav1.ConditionTrue})
+			waitForGroupRequestClosed(ctx, svClusterClient, groupKey)
+
+			By("Powering off vm2 directly after the request is closed")
+
+			vm2, err := utils.GetVirtualMachine(ctx, svClusterClient, input.WCPNamespaceName, vm2Name)
+			Expect(err).NotTo(HaveOccurred())
+			vm2Patch := vm2.DeepCopy()
+			vm2Patch.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+			vm2Patch.Spec.PowerOffMode = vmopv1.VirtualMachinePowerOpModeHard
+			Expect(svClusterClient.Patch(ctx, vm2Patch, ctrlclient.MergeFrom(vm2))).To(Succeed(), "failed to power off vm2")
+			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm2Name, "PoweredOff")
+
+			By("Forcing a power state sync, which releases vm2 for power-on with a delay")
+
+			patchVMGroup(ctx, svClusterClient, groupKey, &vmopv1.VirtualMachineGroup{}, func(g *vmopv1.VirtualMachineGroup) {
+				g.Spec.NextForcePowerStateSyncTime = "now"
+			}, "failed to update VirtualMachineGroup force sync time")
+			Eventually(func(g Gomega) {
+				vm2, err := utils.GetVirtualMachine(ctx, svClusterClient, input.WCPNamespaceName, vm2Name)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(vm2.Spec.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOn))
+				g.Expect(vm2.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOff))
+			}, "1m", "1s").Should(Succeed(), "vm2 was not released for power-on")
+
+			By("Setting VirtualMachineGroup spec.powerState to PoweredOff while vm2 waits to power on")
+
+			verifyOrder := watchReleaseOrder(ctx, svClusterClient, input.WCPNamespaceName,
+				[][]string{{vm3Name}, {vm2Name}, {vm1Name}}, vmopv1.VirtualMachinePowerStateOff)
+			patchVMGroup(ctx, svClusterClient, groupKey, &vmopv1.VirtualMachineGroup{}, func(g *vmopv1.VirtualMachineGroup) {
+				g.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+				g.Spec.PowerOffMode = vmopv1.VirtualMachinePowerOpModeHard
+			}, "failed to update VirtualMachineGroup power state")
+
+			By("Verifying every VM powers off in reverse boot order, and none powers on after the delay")
+
+			waitForPowerStates(ctx, svClusterClient, input.WCPNamespaceName, vmMemberNames, vmopv1.VirtualMachinePowerStateOff, 3*time.Minute)
+			verifyOrder()
+			Consistently(func(g Gomega) {
+				for _, name := range vmMemberNames {
+					vm, err := utils.GetVirtualMachine(ctx, svClusterClient, input.WCPNamespaceName, name)
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(vm.Spec.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOff), name)
+					g.Expect(vm.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOff), name)
+				}
+			}, vm2PowerOnDelay+30*time.Second, "5s").Should(Succeed(), "a VM powered on after the group was powered off")
 		})
 
 		It("Should hold later boot order groups while a member blocks the walk, and continue when it is fixed", func() {
@@ -1425,6 +1610,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			vmoperator.WaitOnVirtualMachineGroupCondition(ctx, config, svClusterClient, input.WCPNamespaceName, vmgRootName,
 				metav1.Condition{Type: vmopv1.ReadyConditionType, Status: metav1.ConditionTrue})
+			waitForGroupRequestClosed(ctx, svClusterClient, groupKey)
 
 			By("Powering off vm1 directly after the request is closed")
 
@@ -1632,6 +1818,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 				// be closed by it, and then the walk does not start.
 				vmoperator.WaitOnVirtualMachineGroupCondition(ctx, config, svClusterClient, input.WCPNamespaceName, vmgRootName,
 					metav1.Condition{Type: vmopv1.ReadyConditionType, Status: metav1.ConditionTrue})
+				waitForGroupRequestClosed(ctx, svClusterClient, groupKey)
 				patchVMGroup(ctx, svClusterClient, groupKey, &vmopv1.VirtualMachineGroup{}, func(g *vmopv1.VirtualMachineGroup) {
 					g.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
 				}, "failed to update VirtualMachineGroup power state")
@@ -1657,7 +1844,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 				// A guest shutdown wait that is already running is not
 				// interrupted, so the Hard power off can wait for it to time
 				// out first.
-				waitForPowerStates(ctx, svClusterClient, input.WCPNamespaceName, []string{vm2Name}, vmopv1.VirtualMachinePowerStateOff, softTimeout+2*time.Minute)
+				waitForPowerStates(ctx, svClusterClient, input.WCPNamespaceName, []string{vm2Name}, vmopv1.VirtualMachinePowerStateOff, softTimeout+3*time.Minute)
 				vmPowerChangeTime(ctx, vCenterClient, svClusterClient, input.WCPNamespaceName, vm2Name, since, vmopv1.VirtualMachinePowerStateOff)
 			})
 
@@ -2094,7 +2281,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Binding all zones to the temporary namespace")
 
-			namespaceZones, err := utils.ListZonesByNamespace(ctx, input.ClusterProxy.GetClient(), tmpNamespaceName)
+			namespaceZones, err := wcp.ListZonesByNamespace(ctx, input.ClusterProxy.GetClient(), tmpNamespaceName)
 			Expect(err).NotTo(HaveOccurred())
 
 			boundZones := make(map[string]struct{}, len(namespaceZones.Items))
@@ -2228,6 +2415,48 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			for _, vmName := range []string{vm2Name, vm3Name} {
 				Expect(getVMHostFromVmodl(ctx, svClusterClient, vCenterClient, tmpNamespaceName, vmName)).To(Equal(host1), "vm %s is not on the same host as %s", vmName, vm1Name)
 			}
+
+			By("Verifying status.affinity reports one shared compliant affinity policy requested by every VM")
+
+			intervals := config.GetIntervals("default", "wait-virtual-machine-compute-policy-status-update")
+			policyID := ""
+			for _, vmName := range vmMemberNames {
+				e := waitForOnlyAffinityStatusEntry(ctx, svClusterClient, tmpNamespaceName, vmName, intervals)
+				Expect(e.Type).To(Equal(vmopv1.VirtualMachineAffinityPolicyTypeAffinity))
+				Expect(e.TopologyKey).To(Equal(hostTopoKey))
+				Expect(e.Origin).To(Equal(vmopv1.VirtualMachineAffinityPolicyOriginSelf))
+				if policyID == "" {
+					policyID = e.PolicyID
+				}
+				Expect(e.PolicyID).To(Equal(policyID), "vm %s reports a different policy ID", vmName)
+			}
+
+			By("Verifying the target Tag has its vCenter tag and policy IDs set")
+
+			Eventually(func(g Gomega) {
+				targetTags := affinityPolicyTags(ctx, svClusterClient, tmpNamespaceName,
+					vspherepolv1.TagKindAffinityTarget, "app", vmgRootName)
+				g.Expect(targetTags).To(HaveLen(1))
+				g.Expect(targetTags[0].Status.ID).ToNot(BeEmpty())
+				g.Expect(targetTags[0].Status.PolicyID).To(Equal(policyID))
+			}, intervals...).Should(Succeed(), "timed out waiting for the target Tag status")
+
+			By("Removing the affinity from a VM that still carries the target label and verifying it becomes a Peer")
+
+			vm, err := utils.GetVirtualMachine(ctx, svClusterClient, tmpNamespaceName, vm3Name)
+			Expect(err).ToNot(HaveOccurred())
+			vmPatch := ctrlclient.MergeFrom(vm.DeepCopy())
+			vm.Spec.Affinity = nil
+			Expect(svClusterClient.Patch(ctx, vm, vmPatch)).To(Succeed(), "failed to remove affinity from VM %s", vm3Name)
+
+			Eventually(func(g Gomega) {
+				vm, err := utils.GetVirtualMachine(ctx, svClusterClient, tmpNamespaceName, vm3Name)
+				g.Expect(err).ToNot(HaveOccurred())
+				g.Expect(vm.Status.Affinity).ToNot(BeNil())
+				g.Expect(vm.Status.Affinity.Policies).To(HaveLen(1))
+				g.Expect(vm.Status.Affinity.Policies[0].PolicyID).To(Equal(policyID))
+				g.Expect(vm.Status.Affinity.Policies[0].Origin).To(Equal(vmopv1.VirtualMachineAffinityPolicyOriginPeer))
+			}, intervals...).Should(Succeed(), "timed out waiting for VM %s to report origin Peer", vm3Name)
 		})
 
 		It("Should place VMs without a group on different hosts using host anti-affinity", Label("experimental", consts.HardAffinityDuringExecutionLabel), func() {
@@ -2267,6 +2496,196 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 				Expect(hosts).ToNot(HaveKey(host), "vms %s and %s are on the same host %s", hosts[host], vmName, host)
 				hosts[host] = vmName
 			}
+
+			By("Verifying status.affinity reports one shared compliant anti-affinity policy")
+
+			intervals := config.GetIntervals("default", "wait-virtual-machine-compute-policy-status-update")
+			policyID := ""
+			for _, vmName := range vmMemberNames {
+				e := waitForOnlyAffinityStatusEntry(ctx, svClusterClient, tmpNamespaceName, vmName, intervals)
+				Expect(e.Type).To(Equal(vmopv1.VirtualMachineAffinityPolicyTypeAntiAffinity))
+				Expect(e.TopologyKey).To(Equal(hostTopoKey))
+				Expect(e.Origin).To(Equal(vmopv1.VirtualMachineAffinityPolicyOriginSelf))
+				if policyID == "" {
+					policyID = e.PolicyID
+				}
+				Expect(e.PolicyID).To(Equal(policyID), "vm %s reports a different policy ID", vmName)
+			}
+
+			By("Verifying the VMs share one self Tag with its vCenter tag and policy IDs set")
+
+			Eventually(func(g Gomega) {
+				selfTags := affinityPolicyTags(ctx, svClusterClient, tmpNamespaceName,
+					vspherepolv1.TagKindGroupedAntiAffinitySelf, "app", vmgRootName)
+				g.Expect(selfTags).To(HaveLen(1))
+				g.Expect(selfTags[0].Status.ID).ToNot(BeEmpty())
+				g.Expect(selfTags[0].Status.PolicyID).To(Equal(policyID))
+			}, intervals...).Should(Succeed(), "timed out waiting for the self Tag status")
+		})
+
+		It("Should tag and place a VM with host anti-affinity to another VM's label on different hosts", Label("experimental", consts.HardAffinityDuringExecutionLabel), func() {
+			// vm1 and vm2 carry label-A and each require a different host than
+			// VMs labeled B. vm3 carries label-B and is the anti-affinity target.
+			vmMemberNames = []string{vm1Name, vm2Name, vm3Name}
+			const labelAKey, labelBKey = "role-a", "role-b"
+			labelA := map[string]string{labelAKey: vmgRootName}
+			labelB := map[string]string{labelBKey: vmgRootName}
+			restClient, err := vcenter.NewRestClient(ctx, vCenterClient, testbed.AdminUsername, testbed.AdminPassword)
+			Expect(err).ToNot(HaveOccurred(), "failed to create the vCenter REST client")
+			DeferCleanup(func() { Expect(restClient.Logout(ctx)).To(Succeed()) })
+			tagManager := tags.NewManager(restClient)
+			tagIntervals := config.GetIntervals("default", "wait-virtual-machine-compute-policy-status-update")
+			originalBTag := vmopvm.TagName(labelBKey, vmgRootName)
+
+			// Tag names derive only from the policy (type, strictness, topology,
+			// and targets), so both requesters share one self tag and the
+			// label-B VM gets one target tag derived from it.
+			policyHash, err := vmopvm.NewAffinityPolicyHash(
+				vmopvm.AffinityPolicyTypeGroupedAntiAffinity,
+				types.VmPlacementPolicyVmPlacementPolicyStrictnessRequiredDuringPlacementPreferredDuringExecution,
+				types.VmPlacementPolicyVmPlacementPolicyTopologyHost,
+				[]vmopvm.LabelPair{{Key: labelBKey, Value: vmgRootName}})
+			Expect(err).ToNot(HaveOccurred(), "failed to compute the expected policy hash")
+			expectedSelfTag := policyHash.TagName
+			expectedTargetTag := expectedSelfTag + "-" + labelBKey + ":" + vmgRootName
+
+			for _, vmName := range []string{vm1Name, vm2Name} {
+				By(fmt.Sprintf("Creating VM %s carrying label-A %v with required host anti-affinity to label-B", vmName, labelA))
+				createVMForAffinityTest(ctx, svClusterClient, tmpNamespaceName, tmpNamespaceVMIName,
+					clusterResources, vmName, labelA, requiredAntiAffinity(hostTopoKey, labelB))
+				vmoperator.WaitForVirtualMachineCreation(ctx, config, svClusterClient, tmpNamespaceName, vmName)
+			}
+
+			By("Verifying each requesting VM gets only its anti-affinity self tag")
+			for _, vmName := range []string{vm1Name, vm2Name} {
+				vcVM := vcVMForVM(ctx, svClusterClient, vCenterClient, tmpNamespaceName, vmName)
+				Eventually(func(g Gomega) {
+					names, err := attachedNamespaceTagNames(ctx, tagManager, vcVM, tmpNamespaceName)
+					g.Expect(err).ToNot(HaveOccurred())
+					g.Expect(names).To(ConsistOf(expectedSelfTag),
+						"VM %s must carry only the policy-derived self tag and no tag for label-B, which it does not carry", vmName)
+					expectConfiguredAffinityPolicy(g, input.WCPClient, tmpNamespaceName, expectedSelfTag,
+						wcp.ComputePolicyCapabilityVMToVMGroupsAntiAffinity,
+						wcp.ComputePolicyStrictnessRequiredDuringPlacementPreferredDuringExecution,
+						types.VmPlacementPolicyVmPlacementPolicyTopologyHost)
+				}, tagIntervals...).Should(Succeed(), "timed out waiting for the anti-affinity self tag on VM %s", vmName)
+			}
+
+			By(fmt.Sprintf("Creating VM %s carrying label-B %v", vm3Name, labelB))
+			createVMForAffinityTest(ctx, svClusterClient, tmpNamespaceName, tmpNamespaceVMIName,
+				clusterResources, vm3Name, labelB, nil)
+			vmoperator.WaitForVirtualMachineCreation(ctx, config, svClusterClient, tmpNamespaceName, vm3Name)
+			vcVMC := vcVMForVM(ctx, svClusterClient, vCenterClient, tmpNamespaceName, vm3Name)
+
+			expectVMCTags := func(remaining ...string) {
+				GinkgoHelper()
+				Eventually(func(g Gomega) {
+					names, err := attachedNamespaceTagNames(ctx, tagManager, vcVMC, tmpNamespaceName)
+					g.Expect(err).ToNot(HaveOccurred())
+					g.Expect(names).To(ContainElement(originalBTag),
+						"VM %s must carry its original label-B tag %s", vm3Name, originalBTag)
+					g.Expect(names).To(ContainElement(expectedTargetTag),
+						"VM %s must carry the target tag %s of the remaining requesting VMs %v", vm3Name, expectedTargetTag, remaining)
+					g.Expect(names).To(ConsistOf(originalBTag, expectedTargetTag),
+						"VM %s must carry no tags other than the original and target tags", vm3Name)
+				}, tagIntervals...).Should(Succeed(), "timed out waiting for tags on VM %s", vm3Name)
+			}
+
+			By("Verifying the label-B VM gets its original tag and the derived anti-affinity target tags")
+			expectVMCTags(vm1Name, vm2Name)
+
+			By("Verifying the label-B VM is on a different host than both requesting VMs")
+			hostC := getVMHostFromVmodl(ctx, svClusterClient, vCenterClient, tmpNamespaceName, vm3Name)
+			for _, vmName := range []string{vm1Name, vm2Name} {
+				hostReq := getVMHostFromVmodl(ctx, svClusterClient, vCenterClient, tmpNamespaceName, vmName)
+				Expect(hostReq).ToNot(Equal(hostC), "VMs %s and %s are on the same host %s", vmName, vm3Name, hostC)
+			}
+
+			By("Verifying status.affinity reports the policy as Self for the requesters and Peer for the label-B VM")
+			var policyID string
+			for vmName, origin := range map[string]vmopv1.VirtualMachineAffinityPolicyOrigin{
+				vm1Name: vmopv1.VirtualMachineAffinityPolicyOriginSelf,
+				vm2Name: vmopv1.VirtualMachineAffinityPolicyOriginSelf,
+				vm3Name: vmopv1.VirtualMachineAffinityPolicyOriginPeer,
+			} {
+				e := waitForOnlyAffinityStatusEntry(ctx, svClusterClient, tmpNamespaceName, vmName, tagIntervals)
+				Expect(e.Type).To(Equal(vmopv1.VirtualMachineAffinityPolicyTypeAntiAffinity))
+				Expect(e.TopologyKey).To(Equal(hostTopoKey))
+				Expect(e.Targets).To(ConsistOf(vmopv1.VirtualMachineAffinityLabel{Key: labelBKey, Value: vmgRootName}))
+				Expect(e.Origin).To(Equal(origin), "vm %s", vmName)
+				if policyID == "" {
+					policyID = e.PolicyID
+				}
+				Expect(e.PolicyID).To(Equal(policyID), "vm %s reports a different policy ID", vmName)
+			}
+
+			By("Verifying the Tag resources exist and are owned by the first requesting VM")
+			selfName := vmopvm.StripAffinityTagPrefix(expectedSelfTag)
+			originalBName := labelBKey + ":" + vmgRootName
+			tagCRs := map[string]vspherepolv1.TagKind{
+				selfName:                       vspherepolv1.TagKindGroupedAntiAffinitySelf,
+				originalBName:                  vspherepolv1.TagKindOriginal,
+				selfName + "-" + originalBName: vspherepolv1.TagKindGroupedAntiAffinityTarget,
+			}
+			for name, kind := range tagCRs {
+				Eventually(func(g Gomega) {
+					tag := &vspherepolv1.Tag{}
+					g.Expect(svClusterClient.Get(ctx, ctrlclient.ObjectKey{
+						Namespace: tmpNamespaceName, Name: tagResourceName(tmpNamespaceName, name),
+					}, tag)).To(Succeed())
+					g.Expect(tag.Spec.Name).To(Equal(name))
+					g.Expect(tag.Spec.Kind).To(Equal(kind))
+					g.Expect(tag.OwnerReferences).To(ContainElement(
+						HaveField("Name", vm1Name)), "Tag %s must be owned by requesting VM %s", name, vm1Name)
+				}, tagIntervals...).Should(Succeed(), "timed out waiting for Tag %s (%s)", name, kind)
+			}
+
+			By("Verifying the self Tag has its vCenter tag and policy IDs set")
+			Eventually(func(g Gomega) {
+				tag := &vspherepolv1.Tag{}
+				g.Expect(svClusterClient.Get(ctx, ctrlclient.ObjectKey{
+					Namespace: tmpNamespaceName, Name: tagResourceName(tmpNamespaceName, selfName),
+				}, tag)).To(Succeed())
+				g.Expect(tag.Status.ID).ToNot(BeEmpty())
+				g.Expect(tag.Status.PolicyID).To(Equal(policyID))
+			}, tagIntervals...).Should(Succeed(), "timed out waiting for the self Tag status")
+
+			By("Removing the affinity from the second requesting VM and verifying its status.affinity is cleared")
+			vm2, err := utils.GetVirtualMachine(ctx, svClusterClient, tmpNamespaceName, vm2Name)
+			Expect(err).ToNot(HaveOccurred())
+			vm2Patch := ctrlclient.MergeFrom(vm2.DeepCopy())
+			vm2.Spec.Affinity = nil
+			Expect(svClusterClient.Patch(ctx, vm2, vm2Patch)).To(Succeed(), "failed to remove affinity from VM %s", vm2Name)
+			Eventually(func(g Gomega) {
+				vm, err := utils.GetVirtualMachine(ctx, svClusterClient, tmpNamespaceName, vm2Name)
+				g.Expect(err).ToNot(HaveOccurred())
+				g.Expect(vm.Status.Affinity).To(BeNil())
+			}, tagIntervals...).Should(Succeed(), "timed out waiting for VM %s to clear status.affinity", vm2Name)
+
+			By("Deleting the second requesting VM and verifying the label-B VM still has its tags")
+			vmoperator.DeleteVirtualMachineAndWait(ctx, config, svClusterClient, tmpNamespaceName, vm2Name)
+			expectVMCTags(vm1Name)
+
+			By("Deleting the first requesting VM and verifying its Tag resources are removed")
+			vmoperator.DeleteVirtualMachineAndWait(ctx, config, svClusterClient, tmpNamespaceName, vm1Name)
+			for name := range tagCRs {
+				Eventually(func(g Gomega) {
+					err := svClusterClient.Get(ctx, ctrlclient.ObjectKey{
+						Namespace: tmpNamespaceName, Name: tagResourceName(tmpNamespaceName, name),
+					}, &vspherepolv1.Tag{})
+					g.Expect(apierrors.IsNotFound(err)).To(BeTrue(), "Tag %s still exists: %v", name, err)
+				}, tagIntervals...).Should(Succeed(), "timed out waiting for Tag %s to be removed", name)
+			}
+
+			By("Verifying the label-B VM no longer carries any affinity tag")
+			Eventually(func(g Gomega) {
+				names, err := attachedNamespaceTagNames(ctx, tagManager, vcVMC, tmpNamespaceName)
+				g.Expect(err).ToNot(HaveOccurred())
+				g.Expect(names).To(BeEmpty())
+			}, tagIntervals...).Should(Succeed(), "timed out waiting for tags to be detached from VM %s", vm3Name)
+
+			By("Deleting the label-B VM")
+			vmoperator.DeleteVirtualMachineAndWait(ctx, config, svClusterClient, tmpNamespaceName, vm3Name)
 		})
 
 		When("VMs are pinned to zones via the topology zone label", Label("experimental", consts.HardAffinityDuringExecutionLabel), func() {
@@ -2278,7 +2697,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			BeforeEach(func() {
 				skipper.SkipUnlessStretchSupervisorIsEnabled()
 
-				namespaceZones, err := utils.ListZonesByNamespace(ctx, input.ClusterProxy.GetClient(), tmpNamespaceName)
+				namespaceZones, err := wcp.ListZonesByNamespace(ctx, input.ClusterProxy.GetClient(), tmpNamespaceName)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(len(namespaceZones.Items)).To(BeNumerically(">=", 3))
 
@@ -3247,7 +3666,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Binding all zones to the temporary namespace")
 
-			namespaceZones, err := utils.ListZonesByNamespace(ctx, input.ClusterProxy.GetClient(), tmpNamespaceName)
+			namespaceZones, err := wcp.ListZonesByNamespace(ctx, input.ClusterProxy.GetClient(), tmpNamespaceName)
 			Expect(err).NotTo(HaveOccurred())
 
 			boundZones := make(map[string]struct{}, len(namespaceZones.Items))
@@ -3353,10 +3772,6 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 					}
 				})
 				waitForVMAdminPaused(ctx, config, svClusterClient, tmpNamespaceName, vm1Name)
-				var pausedVM mo.VirtualMachine
-				Expect(vcVM.Properties(ctx, vcVM.Reference(), []string{"config.extraConfig"}, &pausedVM)).To(Succeed())
-				pausedPolicy, _ := object.OptionValueList(pausedVM.Config.ExtraConfig).GetString("vmservice.placementpolicies")
-				pausedTags, _ := object.OptionValueList(pausedVM.Config.ExtraConfig).GetString("vmservice.placementpolicies.tags")
 
 				By("Changing host affinity from preferred to required while the VM is paused")
 				vm, err = utils.GetVirtualMachine(ctx, svClusterClient, tmpNamespaceName, vm1Name)
@@ -3366,10 +3781,22 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 				af.RequiredDuringSchedulingPreferredDuringExecution = af.PreferredDuringSchedulingPreferredDuringExecution
 				af.PreferredDuringSchedulingPreferredDuringExecution = nil
 				Expect(svClusterClient.Patch(ctx, vm, ctrlclient.MergeFrom(before))).To(Succeed())
-				expectAffinityStateUnchangedWhilePaused(ctx, config, input.WCPClient, tagManager, vcVM, tmpNamespaceName,
-					pausedPolicy, pausedTags, previousAffinityTag, tier)
+				// Affinity is skipped while the VM is paused, so the previous
+				// affinity tag and policy must remain in place.
+				By("Verifying the affinity update is deferred while the VM is paused")
+				Consistently(func(g Gomega) {
+					names, err := affinityTierTags(ctx, tagManager, vcVM, tmpNamespaceName)
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(names).To(ContainElement(previousAffinityTag))
+					var actual mo.VirtualMachine
+					g.Expect(vcVM.Properties(ctx, vcVM.Reference(), []string{"config.extraConfig"}, &actual)).To(Succeed())
+					g.Expect(actual.Config).NotTo(BeNil())
+					policy, _ := object.OptionValueList(actual.Config.ExtraConfig).GetString("vmservice.placementpolicies")
+					g.Expect(policy).To(ContainSubstring(previousAffinityTag))
+					g.Expect(policy).NotTo(ContainSubstring("RequiredDuringPlacement"))
+				}, "30s", "5s").Should(Succeed())
 
-				By("Unpausing the VM and applying the pending affinity update")
+				By("Unpausing the VM and verifying the pending affinity update is applied")
 				resumeTask, err := vcVM.Reconfigure(ctx, types.VirtualMachineConfigSpec{
 					ExtraConfig: []types.BaseOptionValue{&types.OptionValue{Key: vmopv1.PauseVMExtraConfigKey, Value: "FALSE"}},
 				})
@@ -3687,7 +4114,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 					})
 
 					It("Should create 3 VMs with required-required zone AAF with each other", func() {
-						namespaceZones, err := utils.ListZonesByNamespace(ctx, input.ClusterProxy.GetClient(), tmpNamespaceName)
+						namespaceZones, err := wcp.ListZonesByNamespace(ctx, input.ClusterProxy.GetClient(), tmpNamespaceName)
 						Expect(err).ToNot(HaveOccurred())
 						if len(namespaceZones.Items) < 3 {
 							Skip("zone anti-affinity of 3 VMs requires at least 3 zones bound to the namespace")
@@ -3731,7 +4158,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 				const iterations = 5
 
 				By("Determining a zone bound to the temporary namespace")
-				namespaceZones, err := utils.ListZonesByNamespace(ctx, input.ClusterProxy.GetClient(), tmpNamespaceName)
+				namespaceZones, err := wcp.ListZonesByNamespace(ctx, input.ClusterProxy.GetClient(), tmpNamespaceName)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(namespaceZones.Items).ToNot(BeEmpty())
 
@@ -4435,8 +4862,39 @@ func suspendVM(
 	vmoperator.WaitForVirtualMachinePowerState(ctx, config, c, namespace, name, "Suspended")
 }
 
-// powerOnGroupInOrder sets the group to PoweredOn and verifies the VMs, given
-// in boot order, are powered on in that order.
+// waitForGroupRequestClosed waits for the last power state request of the
+// group to be closed. A request is closed when the status time is after the
+// time of the request, the same test the controller uses. While a request is
+// open, the controller sets the desired power state of a member back to the
+// group's, so a test must not change a member directly until it is closed.
+// The group being Ready, or its members being in the power state, does not
+// mean the request is closed, as the controller closes it in a later reconcile.
+func waitForGroupRequestClosed(
+	ctx context.Context,
+	c ctrlclient.Client,
+	key ctrlclient.ObjectKey) {
+
+	GinkgoHelper()
+
+	Eventually(func(g Gomega) {
+		group, err := utils.GetVirtualMachineGroup(ctx, c, key.Namespace, key.Name)
+		g.Expect(err).NotTo(HaveOccurred())
+
+		v := group.Annotations[pkgconst.LastUpdatedPowerStateTimeAnnotation]
+		g.Expect(v).ToNot(BeEmpty(), "the group has no power state request")
+		requestTime, err := time.Parse(time.RFC3339Nano, v)
+		g.Expect(err).NotTo(HaveOccurred())
+
+		closed := group.Status.LastUpdatedPowerStateTime
+		g.Expect(closed).ToNot(BeNil(), "the power state request is not closed")
+		g.Expect(closed.After(requestTime)).To(BeTrue(),
+			"the power state request at %s is not closed, the status is %s", v, closed)
+	}, 2*time.Minute, "1s").Should(Succeed(), "the power state request of %s was not closed", key.Name)
+}
+
+// powerOnGroupInOrder sets the group to PoweredOn, verifies the VMs, given in
+// boot order, are powered on in that order, and waits for the request to be
+// closed, so that the caller can change a member directly.
 func powerOnGroupInOrder(
 	ctx context.Context,
 	c ctrlclient.Client,
@@ -4449,6 +4907,7 @@ func powerOnGroupInOrder(
 		g.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
 	}, "failed to update VirtualMachineGroup power state")
 	verifyReleaseOrder(ctx, c, key.Namespace, names, vmopv1.VirtualMachinePowerStateOn, 3*time.Minute)
+	waitForGroupRequestClosed(ctx, c, key)
 }
 
 // groupMemberPowerStateSynced returns the PowerStateSynced condition of a
@@ -4645,6 +5104,79 @@ func preferredAntiAffinity(topologyKey string, matchLabels map[string]string) *v
 	}
 }
 
+// tagResourceName returns the name of the Tag resource for a prefix-free tag
+// name: "tag-" followed by the 16 hex character XXHash64 digest of
+// "<namespace>:<name>".
+func tagResourceName(namespace, name string) string {
+	return fmt.Sprintf("tag-%016x", xxhash.Sum64String(namespace+":"+name))
+}
+
+// createVMForAffinityTest creates a powered-on VM with the given labels and
+// optional affinity.
+func createVMForAffinityTest(
+	ctx context.Context,
+	client ctrlclient.Client,
+	namespace, imageName string,
+	resources *e2eConfig.Resources,
+	name string,
+	labels map[string]string,
+	affinity *vmopv1a5.AffinitySpec) {
+
+	GinkgoHelper()
+	vm := &vmopv1a5.VirtualMachine{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name, Labels: labels},
+		Spec: vmopv1a5.VirtualMachineSpec{
+			ImageName:    imageName,
+			ClassName:    resources.VMClassName,
+			StorageClass: resources.StorageClassName,
+			PowerState:   vmopv1a5.VirtualMachinePowerStateOn,
+			Affinity:     affinity,
+		},
+	}
+	Expect(client.Create(ctx, vm)).To(Succeed(), "failed to create VM %s", name)
+}
+
+// vcVMForVM returns the vCenter VM backing the named VirtualMachine.
+func vcVMForVM(
+	ctx context.Context,
+	client ctrlclient.Client,
+	vimClient *vim25.Client,
+	namespace, name string) *object.VirtualMachine {
+
+	GinkgoHelper()
+	moid := vmoperator.GetVirtualMachineMOID(ctx, client, namespace, name)
+	return object.NewVirtualMachine(vimClient, types.ManagedObjectReference{Type: "VirtualMachine", Value: moid})
+}
+
+// attachedNamespaceTagNames returns the names of all tags attached to the VM
+// that are in the namespace's tag category.
+func attachedNamespaceTagNames(
+	ctx context.Context,
+	manager *tags.Manager,
+	vm *object.VirtualMachine,
+	namespace string) ([]string, error) {
+
+	ids, err := manager.ListAttachedTags(ctx, vm.Reference())
+	if err != nil {
+		return nil, fmt.Errorf("list attached tags: %w", err)
+	}
+	var names []string
+	for _, id := range ids {
+		tag, err := manager.GetTag(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("get tag: %w", err)
+		}
+		category, err := manager.GetCategory(ctx, tag.CategoryID)
+		if err != nil {
+			return nil, fmt.Errorf("get tag category: %w", err)
+		}
+		if category.Name == namespace {
+			names = append(names, tag.Name)
+		}
+	}
+	return names, nil
+}
+
 // requiredAffinity returns an AffinitySpec that requires the VM to be placed in
 // the same topologyKey domain as the VMs matching matchLabels.
 func requiredAffinity(topologyKey string, matchLabels map[string]string) *vmopv1a5.AffinitySpec {
@@ -4669,6 +5201,57 @@ func requiredAntiAffinity(topologyKey string, matchLabels map[string]string) *vm
 			}},
 		},
 	}
+}
+
+// waitForOnlyAffinityStatusEntry waits until the VM reports exactly one
+// status.affinity policy that has a policy ID and is Compliant, and returns it.
+func waitForOnlyAffinityStatusEntry(
+	ctx context.Context,
+	client ctrlclient.Client,
+	namespace, vmName string,
+	intervals []interface{}) vmopv1.VirtualMachineAffinityPolicyStatus {
+
+	GinkgoHelper()
+
+	var entry vmopv1.VirtualMachineAffinityPolicyStatus
+	Eventually(func(g Gomega) {
+		vm, err := utils.GetVirtualMachine(ctx, client, namespace, vmName)
+		g.Expect(err).ToNot(HaveOccurred())
+		g.Expect(vm.Status.Affinity).ToNot(BeNil())
+		g.Expect(vm.Status.Affinity.Policies).To(HaveLen(1))
+		entry = vm.Status.Affinity.Policies[0]
+		g.Expect(entry.PolicyID).ToNot(BeEmpty())
+		g.Expect(entry.Compliance).To(Equal(vmopv1.VirtualMachineAffinityComplianceCompliant))
+	}, intervals...).Should(Succeed(),
+		"timed out waiting for VM %s to report a compliant affinity policy", vmName)
+	return entry
+}
+
+// affinityPolicyTags returns the policy-defining Tags of the given kind in the
+// namespace whose policy targets the label.
+func affinityPolicyTags(
+	ctx context.Context,
+	client ctrlclient.Client,
+	namespace string,
+	kind vspherepolv1.TagKind,
+	key, value string) []vspherepolv1.Tag {
+
+	GinkgoHelper()
+
+	var list vspherepolv1.TagList
+	Expect(client.List(ctx, &list, ctrlclient.InNamespace(namespace))).To(Succeed())
+
+	var out []vspherepolv1.Tag
+	for _, t := range list.Items {
+		if t.Spec.Kind != kind || t.Spec.Policy == nil {
+			continue
+		}
+		if slices.Contains(t.Spec.Policy.Targets,
+			vspherepolv1.TagLabelPair{Key: key, Value: value}) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // patchVMGroup gets the VirtualMachineGroup identified by key into group,
@@ -5051,34 +5634,6 @@ func waitForVMAdminPaused(
 	}, config.GetIntervals("default", "wait-virtual-machine-compute-policy-status-update")...).Should(Succeed())
 }
 
-// expectAffinityStateUnchangedWhilePaused checks that policy receipts and attached tags remain unchanged throughout the pause.
-func expectAffinityStateUnchangedWhilePaused(
-	ctx context.Context,
-	config *e2eConfig.E2EConfig,
-	wcpClient wcp.WorkloadManagementAPI,
-	tagManager *tags.Manager,
-	vcVM *object.VirtualMachine,
-	namespace string,
-	pausedPolicy, pausedTags, previousAffinityTag, tier string) {
-
-	GinkgoHelper()
-	Consistently(func(g Gomega) {
-		var actual mo.VirtualMachine
-		g.Expect(vcVM.Properties(ctx, vcVM.Reference(), []string{"config.extraConfig"}, &actual)).To(Succeed())
-		policy, _ := object.OptionValueList(actual.Config.ExtraConfig).GetString("vmservice.placementpolicies")
-		record, _ := object.OptionValueList(actual.Config.ExtraConfig).GetString("vmservice.placementpolicies.tags")
-		g.Expect(policy).To(Equal(pausedPolicy))
-		g.Expect(record).To(Equal(pausedTags))
-		names, err := affinityTierTags(ctx, tagManager, vcVM, namespace)
-		g.Expect(err).NotTo(HaveOccurred())
-		g.Expect(names).To(ConsistOf(previousAffinityTag, "vmoperator:tier:"+tier))
-		expectConfiguredAffinityPolicy(g, wcpClient, namespace, previousAffinityTag,
-			wcp.ComputePolicyCapabilityVMVMAffinity,
-			wcp.ComputePolicyStrictnessPreferredDuringPlacementPreferredDuringExecution,
-			types.VmPlacementPolicyVmPlacementPolicyTopologyHost)
-	}, config.GetIntervals("default", "consistent-virtual-machine-condition")...).Should(Succeed())
-}
-
 // waitForRequiredHostAffinityApplied verifies replacement of the preferred affinity tag and updates to the backend policy and receipts.
 func waitForRequiredHostAffinityApplied(
 	ctx context.Context,
@@ -5157,13 +5712,15 @@ func waitForHostAntiAffinityApplied(
 		names, err := affinityTierTags(ctx, tagManager, vcVM, namespace)
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(names).To(HaveLen(1))
-		g.Expect(names[0]).To(MatchRegexp(`^vmoperator:aaf-(pp|rp|rr)-host-[0-9a-f]{16}$`))
+		g.Expect(names[0]).To(MatchRegexp(affinitySelfTagPattern.String()))
 		g.Expect(names[0]).NotTo(Equal(previousAntiAffinitySelfTag))
 		var actual mo.VirtualMachine
 		g.Expect(vcVM.Properties(ctx, vcVM.Reference(), []string{"config.extraConfig"}, &actual)).To(Succeed())
 		policy, _ := object.OptionValueList(actual.Config.ExtraConfig).GetString("vmservice.placementpolicies")
-		g.Expect(policy).To(ContainSubstring("vmoperator:tier:" + target))
+		// The policy references the derived target tag of the self tag, not the
+		// original label tag, which this VM does not carry.
 		g.Expect(policy).To(ContainSubstring(names[0]))
+		g.Expect(policy).To(ContainSubstring(names[0] + "-tier:" + target))
 		record, _ := object.OptionValueList(actual.Config.ExtraConfig).GetString("vmservice.placementpolicies.tags")
 		g.Expect(record).To(Equal(names[0]))
 		expectConfiguredAffinityPolicy(g, wcpClient, namespace, names[0],

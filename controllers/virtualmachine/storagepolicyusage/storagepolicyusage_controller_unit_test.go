@@ -16,7 +16,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -24,7 +23,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/controllers/virtualmachine/storagepolicyusage"
-	spqv1 "github.com/vmware-tanzu/vm-operator/external/storage-policy-quota/api/v1alpha2"
+	spqv1 "github.com/vmware-tanzu/vm-operator/external/storage-policy-quota/api/v1alpha3"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
@@ -60,6 +59,335 @@ func unitTests() {
 		),
 		unitTestsReconcileSPUForVMSnapshot,
 	)
+	Describe(
+		"ReconcileVolumeAttributesClass",
+		Label(
+			testlabels.Controller,
+		),
+		unitTestsReconcileVolumeAttributesClass,
+	)
+}
+
+func unitTestsReconcileVolumeAttributesClass() {
+	const (
+		namespace  = "default"
+		scName     = "my-storage-class"
+		vacName    = "my-vac"
+		oldVACName = "my-old-vac"
+	)
+
+	var (
+		ctx         *builder.UnitTestContextForController
+		reconciler  *storagepolicyusage.Reconciler
+		withObjects []ctrlclient.Object
+		mutability  bool
+		vmSnapshots bool
+		req         spqutil.SyncRequest
+		err         error
+
+		size10GB = resource.MustParse("10Gi")
+		size20GB = resource.MustParse("20Gi")
+		size30GB = resource.MustParse("30Gi")
+		zero     = resource.MustParse("0Gi")
+	)
+
+	newRequest := func(kind, name string) spqutil.SyncRequest {
+		return spqutil.SyncRequest{
+			Namespace: namespace,
+			Kind:      kind,
+			Name:      name,
+		}
+	}
+
+	newVM := func(
+		name, vac string, size resource.Quantity) *vmopv1.VirtualMachine {
+
+		vm := builder.DummyBasicVirtualMachine(name, namespace)
+		vm.Spec.StorageClass = scName
+		vm.Spec.VolumeAttributesClassName = vac
+		vm.Status = vmopv1.VirtualMachineStatus{
+			Conditions: []metav1.Condition{
+				{
+					Type:   vmopv1.VirtualMachineConditionCreated,
+					Status: metav1.ConditionTrue,
+				},
+			},
+			Storage: &vmopv1.VirtualMachineStorageStatus{
+				Total: ptr.To(size),
+			},
+		}
+		return vm
+	}
+
+	newSPU := func(name, sc, vac string) *spqv1.StoragePolicyUsage {
+		return &spqv1.StoragePolicyUsage{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: namespace,
+				Name:      name,
+			},
+			Spec: spqv1.StoragePolicyUsageSpec{
+				StoragePolicyId:           "fake",
+				StorageClassName:          sc,
+				VolumeAttributesClassName: vac,
+			},
+		}
+	}
+
+	getSPU := func(name string) spqv1.StoragePolicyUsage {
+		GinkgoHelper()
+
+		var spu spqv1.StoragePolicyUsage
+		Expect(ctx.Client.Get(
+			ctx,
+			ctrlclient.ObjectKey{Namespace: namespace, Name: name},
+			&spu)).To(Succeed())
+		return spu
+	}
+
+	BeforeEach(func() {
+		mutability = true
+		vmSnapshots = false
+		req = newRequest(spqutil.StorageClassKind, scName)
+		err = nil
+
+		oldVACUsage := newSPU(
+			spqutil.StoragePolicyUsageNameForVMVAC(oldVACName), "", oldVACName)
+		// The old VolumeAttributesClass still reports the usage of a VM that
+		// has since moved to another VolumeAttributesClass.
+		oldVACUsage.Status.ResourceTypeLevelQuotaUsage = &spqv1.QuotaUsageDetails{
+			Reserved: ptr.To(zero),
+			Used:     ptr.To(size20GB),
+		}
+
+		withObjects = []ctrlclient.Object{
+			newVM("vm-without-vac", "", size10GB),
+			newVM("vm-with-vac", vacName, size20GB),
+			newSPU(spqutil.StoragePolicyUsageNameForVM(scName), scName, ""),
+			newSPU(spqutil.StoragePolicyUsageNameForVMVAC(vacName), "", vacName),
+			oldVACUsage,
+		}
+	})
+
+	JustBeforeEach(func() {
+		ctx = suite.NewUnitTestContextForController()
+
+		// Replace the client with one that has the indexed fields.
+		ctx.Client = ctrlfake.NewClientBuilder().
+			WithScheme(builder.NewScheme()).
+			WithIndex(
+				&vmopv1.VirtualMachine{},
+				"spec.storageClass",
+				func(rawObj ctrlclient.Object) []string {
+					vm := rawObj.(*vmopv1.VirtualMachine)
+					return []string{vm.Spec.StorageClass}
+				}).
+			WithIndex(
+				&vmopv1.VirtualMachine{},
+				"spec.volumeAttributesClassName",
+				func(rawObj ctrlclient.Object) []string {
+					vm := rawObj.(*vmopv1.VirtualMachine)
+					if vm.Spec.VolumeAttributesClassName == "" {
+						return nil
+					}
+					return []string{vm.Spec.VolumeAttributesClassName}
+				}).
+			WithObjects(withObjects...).
+			WithStatusSubresource(builder.KnownObjectTypes()...).
+			Build()
+
+		reconciler = storagepolicyusage.NewReconciler(
+			pkgcfg.UpdateContext(
+				ctx,
+				func(config *pkgcfg.Config) {
+					config.Features.PodVMOnStretchedSupervisor = true
+					config.Features.VMSnapshots = vmSnapshots
+					config.Features.StoragePolicyMutability = mutability
+				},
+			),
+			ctx.Client,
+			ctx.Logger,
+			ctx.Recorder,
+		)
+
+		_, err = reconciler.Reconcile(ctx, req)
+	})
+
+	When("the StoragePolicyMutability capability is enabled", func() {
+		When("the request is for a StorageClass", func() {
+			It("does not report VMs that have a VolumeAttributesClass", func() {
+				assertReportedTotals(
+					getSPU(spqutil.StoragePolicyUsageNameForVM(scName)),
+					err, nil, zero, size10GB)
+			})
+
+			It("does not touch the usage of any VolumeAttributesClass", func() {
+				Expect(getSPU(spqutil.StoragePolicyUsageNameForVMVAC(vacName)).
+					Status.ResourceTypeLevelQuotaUsage).To(BeNil())
+			})
+		})
+
+		When("the request is for a VolumeAttributesClass", func() {
+			BeforeEach(func() {
+				req = newRequest(spqutil.VolumeAttributesClassKind, vacName)
+			})
+
+			It("reports only the VMs that use the VolumeAttributesClass", func() {
+				assertReportedTotals(
+					getSPU(spqutil.StoragePolicyUsageNameForVMVAC(vacName)),
+					err, nil, zero, size20GB)
+			})
+
+			It("does not touch the usage of the StorageClass", func() {
+				Expect(getSPU(spqutil.StoragePolicyUsageNameForVM(scName)).
+					Status.ResourceTypeLevelQuotaUsage).To(BeNil())
+			})
+		})
+
+		When("the request is for a VolumeAttributesClass that no VM uses anymore", func() {
+			BeforeEach(func() {
+				req = newRequest(spqutil.VolumeAttributesClassKind, oldVACName)
+			})
+
+			It("drops the VM that moved away from the reported usage", func() {
+				assertReportedTotals(
+					getSPU(spqutil.StoragePolicyUsageNameForVMVAC(oldVACName)),
+					err, nil, zero, zero)
+			})
+		})
+
+		When("the request is for a VolumeAttributesClass without a StoragePolicyUsage", func() {
+			BeforeEach(func() {
+				req = newRequest(spqutil.VolumeAttributesClassKind, "unknown-vac")
+			})
+
+			It("returns an error", func() {
+				Expect(err).To(MatchError(fmt.Sprintf(
+					"failed to get StoragePolicyUsage %s/vac-unknown-vac-vm-usage: "+
+						"storagepolicyusages.cns.vmware.com "+
+						"\"vac-unknown-vac-vm-usage\" not found",
+					namespace)))
+				// The quota controller may create it later, so it is retried.
+				Expect(errors.Is(err, reconcile.TerminalError(nil))).To(BeFalse())
+			})
+		})
+	})
+
+	// The usage of snapshots is still reported per StorageClass, so the
+	// snapshot of a VM that has a VolumeAttributesClass must still count toward
+	// the StorageClass even though the VM itself does not.
+	When("a VM that has a VolumeAttributesClass has a snapshot", func() {
+		size5GB := resource.MustParse("5Gi")
+
+		BeforeEach(func() {
+			vmSnapshots = true
+
+			snapshot := builder.DummyVirtualMachineSnapshot(
+				namespace, "snapshot-of-vm-with-vac", "vm-with-vac")
+			snapshot.Annotations[constants.CSIVSphereVolumeSyncAnnotationKey] =
+				constants.CSIVSphereVolumeSyncAnnotationValueCompleted
+			snapshot.Status.Storage = &vmopv1.VirtualMachineSnapshotStorageStatus{
+				Used: ptr.To(size5GB),
+			}
+
+			withObjects = append(withObjects,
+				snapshot,
+				newSPU(spqutil.StoragePolicyUsageNameForVMSnapshot(scName), scName, ""))
+		})
+
+		It("leaves the VM out of the StorageClass's VM usage but not its snapshot out of the snapshot usage", func() {
+			assertReportedTotals(
+				getSPU(spqutil.StoragePolicyUsageNameForVM(scName)),
+				err, nil, zero, size10GB)
+			assertReportedTotals(
+				getSPU(spqutil.StoragePolicyUsageNameForVMSnapshot(scName)),
+				err, nil, zero, size5GB)
+		})
+	})
+
+	When("the StoragePolicyMutability capability is disabled", func() {
+		BeforeEach(func() {
+			mutability = false
+		})
+
+		When("the request is for a StorageClass", func() {
+			It("reports every VM that uses the StorageClass", func() {
+				assertReportedTotals(
+					getSPU(spqutil.StoragePolicyUsageNameForVM(scName)),
+					err, nil, zero, size30GB)
+			})
+		})
+
+		When("the request is for a VolumeAttributesClass", func() {
+			BeforeEach(func() {
+				req = newRequest(spqutil.VolumeAttributesClassKind, vacName)
+			})
+
+			It("ignores the request", func() {
+				Expect(err).ToNot(HaveOccurred())
+				Expect(getSPU(spqutil.StoragePolicyUsageNameForVMVAC(vacName)).
+					Status.ResourceTypeLevelQuotaUsage).To(BeNil())
+			})
+		})
+	})
+
+	// A StorageClass named vac-<name> and a VolumeAttributesClass named <name>
+	// produce the same StoragePolicyUsage name, so the one that is fetched may
+	// be keyed by the other.
+	When("the name of a StoragePolicyUsage is taken by one keyed differently", func() {
+		// setKey changes what the named StoragePolicyUsage is keyed by.
+		setKey := func(name, sc, vac string) {
+			for _, obj := range withObjects {
+				if spu, ok := obj.(*spqv1.StoragePolicyUsage); ok && spu.Name == name {
+					spu.Spec.StorageClassName = sc
+					spu.Spec.VolumeAttributesClassName = vac
+				}
+			}
+		}
+
+		When("the StorageClass's is keyed by a VolumeAttributesClass", func() {
+			BeforeEach(func() {
+				setKey(spqutil.StoragePolicyUsageNameForVM(scName), "", vacName)
+			})
+
+			It("returns an error and does not report to it", func() {
+				Expect(err).To(MatchError(ContainSubstring(
+					`is not keyed by StorageClass "my-storage-class" (storageClassName="", volumeAttributesClassName="my-vac")`)))
+				Expect(errors.Is(err, reconcile.TerminalError(nil))).To(BeTrue())
+				Expect(getSPU(spqutil.StoragePolicyUsageNameForVM(scName)).
+					Status.ResourceTypeLevelQuotaUsage).To(BeNil())
+			})
+		})
+
+		When("the VolumeAttributesClass's is keyed by a StorageClass", func() {
+			BeforeEach(func() {
+				req = newRequest(spqutil.VolumeAttributesClassKind, vacName)
+				setKey(spqutil.StoragePolicyUsageNameForVMVAC(vacName), scName, "")
+			})
+
+			It("returns an error and does not report to it", func() {
+				Expect(err).To(MatchError(ContainSubstring(
+					`is not keyed by VolumeAttributesClass "my-vac" (storageClassName="my-storage-class", volumeAttributesClassName="")`)))
+				Expect(errors.Is(err, reconcile.TerminalError(nil))).To(BeTrue())
+				Expect(getSPU(spqutil.StoragePolicyUsageNameForVMVAC(vacName)).
+					Status.ResourceTypeLevelQuotaUsage).To(BeNil())
+			})
+		})
+
+		When("the VolumeAttributesClass's is keyed by another VolumeAttributesClass", func() {
+			BeforeEach(func() {
+				req = newRequest(spqutil.VolumeAttributesClassKind, vacName)
+				setKey(spqutil.StoragePolicyUsageNameForVMVAC(vacName), "", oldVACName)
+			})
+
+			It("returns an error and does not report to it", func() {
+				Expect(err).To(MatchError(ContainSubstring(
+					`is not keyed by VolumeAttributesClass "my-vac" (storageClassName="", volumeAttributesClassName="my-old-vac")`)))
+				Expect(errors.Is(err, reconcile.TerminalError(nil))).To(BeTrue())
+				Expect(getSPU(spqutil.StoragePolicyUsageNameForVMVAC(vacName)).
+					Status.ResourceTypeLevelQuotaUsage).To(BeNil())
+			})
+		})
+	})
 }
 
 func unitTestsReconcile() {
@@ -180,11 +508,11 @@ func unitTestsReconcile() {
 				ctx.Recorder,
 			)
 
-			_, err = reconciler.Reconcile(ctx, reconcile.Request{
-				NamespacedName: types.NamespacedName{
-					Namespace: inNamespace,
-					Name:      inName,
-				}})
+			_, err = reconciler.Reconcile(ctx, spqutil.SyncRequest{
+				Namespace: inNamespace,
+				Kind:      spqutil.StorageClassKind,
+				Name:      inName,
+			})
 		})
 
 		When("there is an error listing VM resources", func() {
@@ -351,7 +679,11 @@ func unitTestsReconcile() {
 				ctx.Recorder,
 			)
 
-			err = reconciler.ReconcileNormal(ctx, inNamespace, inName)
+			err = reconciler.ReconcileNormal(ctx, spqutil.SyncRequest{
+				Namespace: inNamespace,
+				Kind:      spqutil.StorageClassKind,
+				Name:      inName,
+			})
 		})
 
 		When("a VirtualMachineSnapshot is found", func() {

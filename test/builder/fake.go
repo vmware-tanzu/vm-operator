@@ -26,8 +26,10 @@ import (
 	byokv1 "github.com/vmware-tanzu/vm-operator/external/byok/api/v1alpha1"
 	capv1 "github.com/vmware-tanzu/vm-operator/external/capabilities/api/v1alpha1"
 	infrav1 "github.com/vmware-tanzu/vm-operator/external/infra/api/v1alpha1"
+	lifecyclev1 "github.com/vmware-tanzu/vm-operator/external/lifecycle/api/v1alpha1"
+	mobilityv1a4 "github.com/vmware-tanzu/vm-operator/external/mobility-operator/api/v1alpha4"
 	ncpv1alpha1 "github.com/vmware-tanzu/vm-operator/external/ncp/api/v1alpha1"
-	spqv1 "github.com/vmware-tanzu/vm-operator/external/storage-policy-quota/api/v1alpha2"
+	spqv1 "github.com/vmware-tanzu/vm-operator/external/storage-policy-quota/api/v1alpha3"
 	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
 	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 	cnsv1alpha1 "github.com/vmware-tanzu/vm-operator/external/vsphere-csi-driver/api/v1alpha1"
@@ -64,9 +66,25 @@ func NewFakeClientWithInterceptors(
 		WithObjects(objs...).
 		WithStatusSubresource(KnownObjectTypes()...).
 		WithIndex(
+			&vspherepolv1.Tag{},
+			kubeutil.TagSourceLabelIndexKey,
+			kubeutil.TagSourceLabelIndexerFunc).
+		WithIndex(
 			&vmopv1.VirtualMachineSnapshot{},
 			kubeutil.VMSnapshotVMNameFieldIndex,
 			kubeutil.VMSnapshotVMNameIndexerFunc).
+		WithIndex(
+			&vspherepolv1.Tag{},
+			kubeutil.TagOwnerReferencesUIDIndexKey,
+			kubeutil.TagOwnerReferencesUIDIndexerFunc).
+		WithIndex(
+			&vspherepolv1.Tag{},
+			kubeutil.TagPolicyIDIndexKey,
+			kubeutil.TagPolicyIDIndexerFunc).
+		WithIndex(
+			&vmopv1.VirtualMachine{},
+			kubeutil.VMLabelKeyValueIndexKey,
+			kubeutil.VMLabelKeyValueIndexerFunc).
 		Build()
 }
 
@@ -139,6 +157,7 @@ func KnownObjectTypes() []client.Object {
 		&vpcv1alpha1.SubnetSet{},
 		&vpcv1alpha1.SubnetPort{},
 		&byokv1.EncryptionClass{},
+		&lifecyclev1.LifecycleState{},
 		&capv1.Capabilities{},
 		&appv1a1.SupervisorProperties{},
 		&vspherepolv1.ComputePolicy{},
@@ -152,6 +171,7 @@ func KnownObjectTypes() []client.Object {
 		&vimv1.ConfigTarget{},
 		&vimv1.VirtualMachineConfigOptions{},
 		&vimv1.VirtualMachineGuestOptions{},
+		&mobilityv1a4.VirtualMachineInfraMigration{},
 	}
 }
 
@@ -167,6 +187,7 @@ func NewScheme() *runtime.Scheme {
 	_ = vmopapi.AddToScheme(scheme)
 	_ = capv1.AddToScheme(scheme)
 	_ = byokv1.AddToScheme(scheme)
+	_ = lifecyclev1.AddToScheme(scheme)
 	_ = appv1a1.AddToScheme(scheme)
 	_ = ncpv1alpha1.AddToScheme(scheme)
 	_ = cnsv1alpha1.AddToScheme(scheme)
@@ -179,5 +200,6 @@ func NewScheme() *runtime.Scheme {
 	_ = vspherepolv1.AddToScheme(scheme)
 	_ = infrav1.AddToScheme(scheme)
 	_ = vimv1.AddToScheme(scheme)
+	_ = mobilityv1a4.AddToScheme(scheme)
 	return scheme
 }

@@ -1013,6 +1013,67 @@ func TestVirtualMachineConversion(t *testing.T) {
 		g.Expect(hubAfter.Spec.Network.Interfaces[0].UnitNumber).To(Equal(ptrOf(int32(9))))
 	})
 
+	t.Run("spec.network.interfaces.gateway-none", func(t *testing.T) {
+		testCases := []struct {
+			name     string
+			gateway4 string
+			gateway6 string
+			dhcp4    bool
+			dhcp6    bool
+		}{
+			{name: "IPv4", gateway4: "None", dhcp4: true},
+			{name: "IPv6", gateway6: "None", dhcp6: true},
+			{name: "dual-stack", gateway4: "None", gateway6: "None", dhcp4: true, dhcp6: true},
+		}
+
+		for _, tc := range testCases {
+			t.Run(tc.name, func(t *testing.T) {
+				g := NewWithT(t)
+				hub := &vmopv1.VirtualMachine{
+					Spec: vmopv1.VirtualMachineSpec{
+						Bootstrap: &vmopv1.VirtualMachineBootstrapSpec{
+							CloudInit: &vmopv1.VirtualMachineBootstrapCloudInitSpec{},
+						},
+						Network: &vmopv1.VirtualMachineNetworkSpec{
+							Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+								{
+									Name:     "eth0",
+									Gateway4: tc.gateway4,
+									Gateway6: tc.gateway6,
+									DHCP4:    ptrOf(tc.dhcp4),
+									DHCP6:    ptrOf(tc.dhcp6),
+								},
+							},
+						},
+					},
+				}
+
+				spoke := &vmopv1a3.VirtualMachine{}
+				g.Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				g.Expect(spoke.Spec.Network).NotTo(BeNil())
+				g.Expect(spoke.Spec.Network.Interfaces).To(HaveLen(1))
+				iface := spoke.Spec.Network.Interfaces[0]
+				g.Expect(iface.Gateway4).To(Equal(tc.gateway4))
+				g.Expect(iface.Gateway6).To(Equal(tc.gateway6))
+				g.Expect(iface.DHCP4).To(Equal(tc.dhcp4))
+				g.Expect(iface.DHCP6).To(Equal(tc.dhcp6))
+
+				after := &vmopv1.VirtualMachine{}
+				g.Expect(spoke.ConvertTo(after)).To(Succeed())
+				g.Expect(apiequality.Semantic.DeepEqual(hub, after)).To(BeTrue(), cmp.Diff(hub, after))
+
+				// Verify a v1alpha3 request preserves "None" without conversion annotations.
+				spoke.Annotations = nil
+				after = &vmopv1.VirtualMachine{}
+				g.Expect(spoke.ConvertTo(after)).To(Succeed())
+				g.Expect(after.Spec.Network).NotTo(BeNil())
+				g.Expect(after.Spec.Network.Interfaces).To(HaveLen(1))
+				g.Expect(after.Spec.Network.Interfaces[0].Gateway4).To(Equal(tc.gateway4))
+				g.Expect(after.Spec.Network.Interfaces[0].Gateway6).To(Equal(tc.gateway6))
+			})
+		}
+	})
+
 	t.Run("spec.network.interfaces.dhcp-spoke-override", func(t *testing.T) {
 		// Verify that when hub has DHCP4=*false the spoke user can override it
 		// to true and the up-conversion produces *true, not *false.
@@ -1050,5 +1111,114 @@ func TestVirtualMachineConversion(t *testing.T) {
 		g.Expect(*iface.DHCP4).To(BeTrue(), "DHCP4 must be *true after spoke override")
 		g.Expect(iface.DHCP6).NotTo(BeNil(), "DHCP6 must not be nil")
 		g.Expect(*iface.DHCP6).To(BeTrue(), "DHCP6 must be *true after spoke override")
+	})
+
+	t.Run("spec.network.interfaces externalRef restored by name", func(t *testing.T) {
+		// The hub-only externalRef is restored by interface name from the
+		// annotation, so an old-version UPDATE that reorders interfaces keeps
+		// each reference with its interface.
+		g := NewWithT(t)
+
+		hub := vmopv1.VirtualMachine{
+			Spec: vmopv1.VirtualMachineSpec{
+				Network: &vmopv1.VirtualMachineNetworkSpec{
+					Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+						{
+							Name: "eth0",
+							ExternalRef: &vmopv1common.LocalObjectRef{
+								APIVersion: "crd.nsx.vmware.com/v1alpha1",
+								Kind:       "SubnetPort",
+								Name:       "my-subnetport",
+							},
+						},
+						{
+							Name: "eth1",
+							Network: &vmopv1common.PartialObjectRef{
+								Name: "my-network",
+							},
+						},
+					},
+				},
+			},
+		}
+
+		// Down-convert hub -> spoke (stores hub data in the annotation).
+		var spoke vmopv1a3.VirtualMachine
+		g.Expect(spoke.ConvertFrom(&hub)).To(Succeed())
+
+		// Simulate the old-version UPDATE: reorder the interfaces.
+		ifaces := spoke.Spec.Network.Interfaces
+		ifaces[0], ifaces[1] = ifaces[1], ifaces[0]
+
+		// Up-convert spoke -> hub: externalRef must follow eth0.
+		var hubAfter vmopv1.VirtualMachine
+		g.Expect(spoke.ConvertTo(&hubAfter)).To(Succeed())
+		g.Expect(hubAfter.Spec.Network.Interfaces).To(HaveLen(2))
+		g.Expect(hubAfter.Spec.Network.Interfaces[0].Name).To(Equal("eth1"))
+		g.Expect(hubAfter.Spec.Network.Interfaces[0].ExternalRef).To(BeNil())
+		g.Expect(hubAfter.Spec.Network.Interfaces[1].Name).To(Equal("eth0"))
+		g.Expect(hubAfter.Spec.Network.Interfaces[1].ExternalRef).To(Equal(hub.Spec.Network.Interfaces[0].ExternalRef))
+		g.Expect(hubAfter.Spec.Network.Interfaces[1].Network).To(BeNil())
+	})
+}
+
+func TestVirtualMachineConversionStatusAffinity(t *testing.T) {
+	newHub := func() *vmopv1.VirtualMachine {
+		return &vmopv1.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{Name: "vm", Namespace: "ns"},
+			Status: vmopv1.VirtualMachineStatus{
+				Affinity: &vmopv1.VirtualMachineAffinityStatus{
+					Policies: []vmopv1.VirtualMachineAffinityPolicyStatus{
+						{
+							Type: vmopv1.VirtualMachineAffinityPolicyTypeAffinity,
+							Strictness: vmopv1.
+								VirtualMachineAffinityPolicyStrictnessRequiredDuringSchedulingRequiredDuringExecution,
+							TopologyKey: "topology.kubernetes.io/zone",
+							Targets: []vmopv1.VirtualMachineAffinityLabel{
+								{Key: "app", Value: "db"},
+								{Key: "tier", Value: "backend"},
+							},
+							PolicyID:   "policy-1",
+							Compliance: vmopv1.VirtualMachineAffinityComplianceCompliant,
+							Origin:     vmopv1.VirtualMachineAffinityPolicyOriginSelf,
+						},
+						{
+							Type: vmopv1.VirtualMachineAffinityPolicyTypeAntiAffinity,
+							Strictness: vmopv1.
+								VirtualMachineAffinityPolicyStrictnessPreferredDuringSchedulingPreferredDuringExecution,
+							TopologyKey: "kubernetes.io/hostname",
+							Compliance:  vmopv1.VirtualMachineAffinityCompliancePending,
+							Origin:      vmopv1.VirtualMachineAffinityPolicyOriginPeer,
+						},
+					},
+				},
+			},
+		}
+	}
+
+	t.Run("status.affinity is restored from the annotation", func(t *testing.T) {
+		g := NewWithT(t)
+		hub := newHub()
+
+		spoke := &vmopv1a3.VirtualMachine{}
+		g.Expect(spoke.ConvertFrom(hub)).To(Succeed())
+
+		after := &vmopv1.VirtualMachine{}
+		g.Expect(spoke.ConvertTo(after)).To(Succeed())
+		g.Expect(apiequality.Semantic.DeepEqual(hub.Status.Affinity, after.Status.Affinity)).
+			To(BeTrue(), cmp.Diff(hub.Status.Affinity, after.Status.Affinity))
+	})
+
+	t.Run("status.affinity nil stays nil", func(t *testing.T) {
+		g := NewWithT(t)
+		hub := newHub()
+		hub.Status.Affinity = nil
+
+		spoke := &vmopv1a3.VirtualMachine{}
+		g.Expect(spoke.ConvertFrom(hub)).To(Succeed())
+
+		after := &vmopv1.VirtualMachine{}
+		g.Expect(spoke.ConvertTo(after)).To(Succeed())
+		g.Expect(after.Status.Affinity).To(BeNil())
 	})
 }

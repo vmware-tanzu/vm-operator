@@ -20,7 +20,7 @@ These apply to all work in this repo. Read them before making or reviewing any c
 | [e2e-sync-with-changes.md](memory/e2e-sync-with-changes.md) | When E2E coverage is mandatory and what must ship together |
 | [sdd-standards.md](memory/sdd-standards.md) | SDD workflow: when it applies, required artifacts, task format, ticket tagging |
 | [commit-message-standards.md](memory/commit-message-standards.md) | Imperative mood, 50-char subject, 72-char body wrap |
-| [pull-request-standards.md](memory/pull-request-standards.md) | Emoji prefix, release notes block, issue links, PR template |
+| [pull-request-standards.md](memory/pull-request-standards.md) | Emoji prefix, authoring rules for humans and AI agents, required and optional PR template sections |
 
 ---
 
@@ -45,7 +45,12 @@ Each spec lives under `specs/NNN-slug/`. Standard artifacts: `spec.md` (behavior
 | 012 | [lifecycle-hooks](specs/012-lifecycle-hooks/) | Blocking Lifecycle Hooks for `VirtualMachine` | Draft | vmop-3377 |
 | 013 | [spq-webhook-watch](specs/013-spq-webhook-watch/) | Consolidate storage quota webhook CA propagation | Draft | vmop-4310 |
 | 014 | [vmgroup-power-ordering](specs/014-vmgroup-power-ordering/) | VM Group Power-On and Power-Off Ordering (stateless staged release; `PowerOnDelay` and `PowerOffDelay` count from completion of the previous group) | Draft | vmop-4060 |
-| 015 | [vmclass-v2](specs/015-vmclass-v2/) | Flex VM Classes (`VirtualMachineClass` v2) — range-based classes, `governs`, zones, `externalID`, reserved profiles; replaces `VirtualMachineConfigPolicy`; [TDS](specs/015-vmclass-v2/tds.md) and [test plan](specs/015-vmclass-v2/test-plan.md); design in WIKI page 3118085463 | In Progress | vmop-4034, vmop-4038, vmop-4039, vmop-4040, vmop-4041, vmop-4201, vmop-4312 |
+| 015 | [vmclass-v2](specs/015-vmclass-v2/) | Flex VM Classes (`VirtualMachineClass` v2) — range-based classes VMs edit within, `unlistedFieldPolicy`, zones, `externalID`, reserved profiles; replaces `VirtualMachineConfigPolicy`; [TDS](specs/015-vmclass-v2/tds.md) and [test plan](specs/015-vmclass-v2/test-plan.md); design in WIKI page 3118085463 | In Progress | vmop-4034, vmop-4038, vmop-4039, vmop-4040, vmop-4041, vmop-4201, vmop-4312 |
+| 016 | [byo-network-interface](specs/016-byo-network-interface/) | Bring Your Own Network Interface CR | In Progress | vmop-2530 |
+| 017 | [e2e-isolated-testbeds](specs/017-e2e-isolated-testbeds/) | E2E Support for Isolated Testbeds | In Progress | vmop-4430 |
+| 018 | [vmim-infra-migration-status](specs/018-vmim-infra-migration-status/) | VirtualMachineInfraMigration Status on VirtualMachine | Draft | vmop-3432 |
+| 019 | [dhcp-overrides](specs/019-dhcp-overrides/) | CloudInit DHCP Route Overrides | Draft | TBD |
+| 020 | [vac-spu-reporting](specs/020-vac-spu-reporting/) | VM VolumeAttributesClass Storage Usage Reporting (design in WIKI page 3144875461, step 2) | Draft | vmop-3432 |
 
 ### Finding the right spec
 

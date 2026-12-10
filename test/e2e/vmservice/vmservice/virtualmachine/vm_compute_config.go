@@ -113,8 +113,7 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 		wcpClient = input.WCPClient
 		skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.VMServiceClasslessVMCapabilityName)
 
-		vimClient = vcenter.NewVimClientFromKubeconfig(ctx, clusterProxy.GetKubeconfigPath())
-		DeferCleanup(vcenter.LogoutVimClient, vimClient)
+		vimClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 
 		cancelPodWatches := framework.WatchPodLogsAndEventsInNamespaces(
 			ctx,
@@ -1295,7 +1294,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 				"expected condition to mention hardware version requirement")
 		})
 
-	It("sets latency sensitivity High with full CPU and memory reservation",
+	// TODO: Re-enable this test once the underlying DRS issue is resolved.
+	XIt("sets latency sensitivity High with full CPU and memory reservation",
 		Label("extended-functional", "experimental"), func() {
 
 			if vimClient == nil {

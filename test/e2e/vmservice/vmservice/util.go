@@ -729,10 +729,8 @@ func VerifyLoginAndRunCmdsInNSXSetup(ctx context.Context, config *config.E2EConf
 func VerifyLoginAndRunCmdsInVDSSetup(config *config.E2EConfig, vmIP string, cmds []string, expectedOutput []string) {
 	By(fmt.Sprintf("Verify that ssh login to VM with vmIP (ipv4): %s succeeds", vmIP))
 
-	httpProxy := os.Getenv(consts.HTTPProxyEnv)
-	Expect(httpProxy).NotTo(BeEmpty(), "%s env var is not set", consts.HTTPProxyEnv)
-
-	gatewayVMIP := strings.Split(httpProxy, ":")[0]
+	gatewayVMIP, err := e2essh.GetGatewayHost()
+	Expect(err).NotTo(HaveOccurred(), "failed to determine the gateway VM address")
 
 	gatewayCmdRunner, err := e2essh.NewSSHCommandRunner(gatewayVMIP, consts.SshPort, testbed.GatewayUsername, []ssh.AuthMethod{ssh.Password(testbed.GatewayPassword)})
 	Expect(err).NotTo(HaveOccurred())
@@ -1063,10 +1061,12 @@ func DeleteVMResource(
 		g.Expect(err).ToNot(HaveOccurred())
 		g.Expect(vm.DeletionTimestamp.IsZero()).To(BeFalse(),
 			"VM %s/%s does not have deletion timestamp set", vmNamespace, vmName)
-		controllerutil.RemoveFinalizer(vm, VMFinalizerName)
-		// Also remove the deprecated finalizer if it exists to ensure backward compatibility.
-		controllerutil.RemoveFinalizer(vm, VMFinalizerNameDeprecated)
-		g.Expect(svClusterClient.Update(ctx, vm)).To(Succeed())
+		g.Expect(vmoperator.PatchVirtualMachine(ctx, svClusterClient, vmNamespace, vmName, func(vm *vmopv1.VirtualMachine) error {
+			controllerutil.RemoveFinalizer(vm, VMFinalizerName)
+			// Also remove the deprecated finalizer if it exists to ensure backward compatibility.
+			controllerutil.RemoveFinalizer(vm, VMFinalizerNameDeprecated)
+			return nil
+		}, ctrlclient.MergeFromWithOptimisticLock{})).To(Succeed())
 	}, 30*time.Second, 3*time.Second).Should(Succeed(),
 		"failed to remove finalizer from VM '%s/%s'", vmNamespace, vmName)
 

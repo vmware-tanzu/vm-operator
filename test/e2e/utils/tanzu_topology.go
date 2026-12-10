@@ -7,12 +7,16 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/vmware/govmomi/property"
 	"github.com/vmware/govmomi/vim25"
+	"github.com/vmware/govmomi/vim25/mo"
+	vimtypes "github.com/vmware/govmomi/vim25/types"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
 )
 
 // ZoneHostInfo contains host information for a specific zone.
@@ -30,19 +34,6 @@ func ListAvailabilityZones(ctx context.Context, client ctrlclient.Client) (*topo
 	}
 
 	return availabilityZoneList, nil
-}
-
-func ListZonesByNamespace(ctx context.Context, client ctrlclient.Client, ns string) (*topologyv1.ZoneList, error) {
-	listOptions := &ctrlclient.ListOptions{Namespace: ns}
-
-	zoneList := &topologyv1.ZoneList{}
-
-	err := client.List(ctx, zoneList, listOptions)
-	if err != nil {
-		return nil, err
-	}
-
-	return zoneList, nil
 }
 
 // GetHostsPerZone returns accurate mapping of zone names to their associated host IDs.
@@ -103,4 +94,85 @@ func getHostsForAvailabilityZone(ctx context.Context, client *vim25.Client, az *
 	}
 
 	return allHostIDs, nil
+}
+
+// GetNamespaceCandidateClusterMoIDs returns the managed object IDs of the
+// clusters a VM in the namespace can be placed on. It mirrors how VM Operator
+// gets placement candidates: the namespace's resource pool(s) in each of its
+// zones, read from the namespaced Zones when workloadDomainIsolation is true or
+// from the AvailabilityZones otherwise, and then each pool's owning cluster.
+// A namespace associated with several zones yields one cluster per zone.
+func GetNamespaceCandidateClusterMoIDs(
+	ctx context.Context,
+	k8sClient ctrlclient.Client,
+	vimClient *vim25.Client,
+	namespace string,
+	workloadDomainIsolation bool) ([]string, error) {
+
+	var poolMoIDs []string
+
+	if workloadDomainIsolation {
+		zones, err := wcp.ListZonesByNamespace(ctx, k8sClient, namespace)
+		if err != nil {
+			return nil, fmt.Errorf("failed to list zones in namespace %s: %w", namespace, err)
+		}
+		for _, z := range zones.Items {
+			if !z.DeletionTimestamp.IsZero() {
+				continue
+			}
+			poolMoIDs = append(poolMoIDs, z.Spec.ManagedVMs.PoolMoIDs...)
+		}
+	} else {
+		azs, err := ListAvailabilityZones(ctx, k8sClient)
+		if err != nil {
+			return nil, fmt.Errorf("failed to list availability zones: %w", err)
+		}
+		for _, az := range azs.Items {
+			nsInfo, ok := az.Spec.Namespaces[namespace]
+			if !ok {
+				continue
+			}
+			if len(nsInfo.PoolMoIDs) != 0 {
+				poolMoIDs = append(poolMoIDs, nsInfo.PoolMoIDs...)
+			} else if nsInfo.PoolMoId != "" {
+				poolMoIDs = append(poolMoIDs, nsInfo.PoolMoId)
+			}
+		}
+	}
+
+	if len(poolMoIDs) == 0 {
+		return nil, fmt.Errorf("no resource pools found for namespace %s", namespace)
+	}
+
+	var (
+		clusterMoIDs []string
+		seen         = map[string]struct{}{}
+		pc           = property.DefaultCollector(vimClient)
+	)
+
+	for _, poolMoID := range poolMoIDs {
+		var rp mo.ResourcePool
+		if err := pc.RetrieveOne(
+			ctx,
+			vimtypes.ManagedObjectReference{Type: "ResourcePool", Value: poolMoID},
+			[]string{"owner"},
+			&rp); err != nil {
+
+			return nil, fmt.Errorf("failed to get owner of resource pool %s: %w", poolMoID, err)
+		}
+
+		if rp.Owner.Type != "ClusterComputeResource" {
+			continue
+		}
+		if _, ok := seen[rp.Owner.Value]; !ok {
+			seen[rp.Owner.Value] = struct{}{}
+			clusterMoIDs = append(clusterMoIDs, rp.Owner.Value)
+		}
+	}
+
+	if len(clusterMoIDs) == 0 {
+		return nil, fmt.Errorf("no clusters own the resource pools %v of namespace %s", poolMoIDs, namespace)
+	}
+
+	return clusterMoIDs, nil
 }

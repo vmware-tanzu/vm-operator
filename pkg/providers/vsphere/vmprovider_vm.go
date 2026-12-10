@@ -12,6 +12,7 @@ import (
 	"math/rand"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"text/template"
@@ -69,6 +70,7 @@ import (
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 	pkgvol "github.com/vmware-tanzu/vm-operator/pkg/util/volumes"
 	vmutil "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/vm"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/watcher"
 	vmconfbootoptions "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/bootoptions"
 	vmconfcrypto "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/crypto"
 	vmconfdiskpromo "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/diskpromo"
@@ -396,7 +398,7 @@ func (vs *vSphereVMProvider) DeleteVirtualMachine(
 		return err
 	} else if vcVM == nil {
 		// VM does not exist.
-		return nil
+		return vs.postDeleteVirtualMachine(vmCtx, vm)
 	}
 
 	if err := vcVM.Properties(
@@ -458,7 +460,23 @@ func (vs *vSphereVMProvider) DeleteVirtualMachine(
 		}
 	}
 
-	return virtualmachine.DeleteVirtualMachine(vmCtx, vcVM)
+	if err := virtualmachine.DeleteVirtualMachine(vmCtx, vcVM); err != nil {
+		return err
+	}
+
+	return vs.postDeleteVirtualMachine(vmCtx, vm)
+}
+
+// postDeleteVirtualMachine performs the general cleanup of resources related
+// to a VM once the VM has been deleted from, unregistered from, or is otherwise
+// gone from, vCenter. It is idempotent.
+func (vs *vSphereVMProvider) postDeleteVirtualMachine(
+	ctx context.Context,
+	vm *vmopv1.VirtualMachine) error {
+
+	// Release any external network interfaces that the VM was associated
+	// with. VM Operator does not own or delete those.
+	return network.ReleaseAllExternalNetworkInterfaces(ctx, vm, vs.k8sClient)
 }
 
 func (vs *vSphereVMProvider) PublishVirtualMachine(
@@ -948,6 +966,20 @@ var VMUpdatePropertiesSelector = []string{
 	"parent",
 }
 
+// VMUpdatePropertiesSelectorFor returns the set of VM properties fetched at
+// the start of updateVirtualMachine: VMUpdatePropertiesSelector, plus
+// computePolicies when the affinity status feature is enabled. A vCenter
+// that does not support computePolicies faults the whole request, so it is
+// requested only behind the feature gate.
+func VMUpdatePropertiesSelectorFor(ctx context.Context) []string {
+	if !virtualmachine.AffinityStatusEnabled(ctx) {
+		return VMUpdatePropertiesSelector
+	}
+	return append(
+		slices.Clone(VMUpdatePropertiesSelector),
+		watcher.ComputePoliciesPropertyPath)
+}
+
 func getReconcileErr(msg string, reconcileErr, err error) error {
 	err = fmt.Errorf("failed to reconcile %s: %w", msg, err)
 	if reconcileErr == nil {
@@ -992,7 +1024,7 @@ func (vs *vSphereVMProvider) updateVirtualMachine(
 	if err := vcVM.Properties(
 		vmCtx,
 		vcVM.Reference(),
-		VMUpdatePropertiesSelector,
+		VMUpdatePropertiesSelectorFor(vmCtx),
 		&vmCtx.MoVM); err != nil {
 
 		return fmt.Errorf("failed to fetch vm properties: %w", err)
@@ -1028,7 +1060,7 @@ func (vs *vSphereVMProvider) updateVirtualMachine(
 	//
 	// 5. Reconcile status
 	//
-	if err := vs.reconcileStatus(vmCtx, vcVM); err != nil {
+	if err := vs.reconcileStatus(vmCtx, vcVM, vcClient); err != nil {
 		if pkgerr.IsNoRequeueError(err) {
 			return errOrReconcileErr(reconcileErr, err)
 		}
@@ -1267,7 +1299,8 @@ func validateVMFolder(
 
 func (vs *vSphereVMProvider) reconcileStatus(
 	vmCtx pkgctx.VirtualMachineContext,
-	vcVM *object.VirtualMachine) error {
+	vcVM *object.VirtualMachine,
+	vcClient *vcclient.Client) error {
 
 	vmCtx.Logger.V(4).Info("Reconciling status")
 
@@ -1277,12 +1310,19 @@ func (vs *vSphereVMProvider) reconcileStatus(
 			vmCtx, vs.k8sClient, vmCtx.MoVM)
 	}
 
+	var computePolicyQuerier vmlifecycle.ComputePolicyQuerier
+	if virtualmachine.AffinityStatusEnabled(vmCtx) {
+		computePolicyQuerier = vmlifecycle.NewComputePolicyQuerier(
+			vcClient.RestClient())
+	}
+
 	return vmlifecycle.ReconcileStatus(
 		vmCtx,
 		vs.k8sClient,
 		vcVM,
 		vmlifecycle.ReconcileStatusData{
 			NetworkDeviceKeysToSpecIdx: networkDeviceKeysToSpecIdx,
+			ComputePolicyQuerier:       computePolicyQuerier,
 		})
 }
 
@@ -1871,7 +1911,8 @@ func (vs *vSphereVMProvider) vmCreateDoPlacement(
 	placementConfigSpec, err := virtualmachine.CreateConfigSpecForPlacement(
 		vmCtx,
 		createArgs.ConfigSpec,
-		createArgs.Storage.StorageClassToPolicyID)
+		createArgs.Storage.StorageClassToPolicyID,
+		vs.labelDerivedTags(vmCtx))
 	if err != nil {
 		return err
 	}
@@ -1900,6 +1941,18 @@ func (vs *vSphereVMProvider) vmCreateDoPlacement(
 	}
 
 	return processPlacementResult(vmCtx, vcClient, createArgs, *result)
+}
+
+// labelDerivedTags returns the LabelDerivedTags that enable namespace-wide
+// label-derived Tags when the tagging API is enabled, and nil otherwise. Create and
+// placement have no owned Tags; they use the Tags that already exist.
+func (vs *vSphereVMProvider) labelDerivedTags(
+	ctx context.Context) *virtualmachine.LabelDerivedTags {
+
+	if !pkgcfg.FromContext(ctx).Features.TaggingAPI {
+		return nil
+	}
+	return &virtualmachine.LabelDerivedTags{Client: vs.k8sClient}
 }
 
 // vmCreateDoPlacementByGroup places the VM from the group's placement result.
@@ -2649,19 +2702,13 @@ func (vs *vSphereVMProvider) vmCreateGenConfigSpec(
 	// TODO: This is a partial dupe of what's done in the update path in the remaining Session code. I got
 	// tired of trying to keep that in sync so we get to live with a frankenstein thing longer.
 
-	var configSpec vimtypes.VirtualMachineConfigSpec
-	if rawConfigSpec := createArgs.VMClass.Spec.ConfigSpec; len(rawConfigSpec) > 0 {
-		vmClassConfigSpec, err := GetVMClassConfigSpec(vmCtx, rawConfigSpec)
-		if err != nil {
-			return err
-		}
-		configSpec = vmClassConfigSpec
-	} else {
-		configSpec = virtualmachine.ConfigSpecFromVMClassDevices(&createArgs.VMClass.Spec)
+	configSpec, err := virtualmachine.ClassConfigSpecFromClassSpec(vmCtx, &createArgs.VMClass.Spec)
+	if err != nil {
+		return err
 	}
 
 	var minCPUFreq uint64
-	if res := createArgs.VMClass.Spec.Policies.Resources; !res.Requests.Cpu.IsZero() || !res.Limits.Cpu.IsZero() {
+	if hasCPUResourceDefaults(createArgs.VMClass.Spec.Resources) {
 		freq, err := vs.getOrComputeCPUMinFrequency(vmCtx)
 		if err != nil {
 			return err
@@ -2756,7 +2803,7 @@ func (vs *vSphereVMProvider) vmCreateGenConfigSpec(
 		return err
 	}
 
-	if err := virtualmachine.AddAffinityPoliciesToConfigSpec(vmCtx.Context, vmCtx.VM, &createArgs.ConfigSpec, false); err != nil {
+	if err := virtualmachine.AddAffinityPoliciesToConfigSpec(vmCtx.Context, vmCtx.VM, &createArgs.ConfigSpec, false, vs.labelDerivedTags(vmCtx)); err != nil {
 		return fmt.Errorf("build create affinity config: %w", err)
 	}
 	vmCtx.Logger.V(4).Info("Completed generating config spec for VM create", "ConfigSpec", createArgs.ConfigSpec)
@@ -2786,6 +2833,18 @@ func NormalizeVAppConfigExpressionProperties(configSpec *vimtypes.VirtualMachine
 			}
 		}
 	}
+}
+
+func hasCPUResourceDefaults(resources vmopv1.VirtualMachineClassResources) bool {
+	for _, valueRange := range []*vmopv1.ResourceQuantityRange{
+		resources.Requests.CPU,
+		resources.Limits.CPU,
+	} {
+		if vmopv1.ClassResourceNonZeroDefault(valueRange) != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (vs *vSphereVMProvider) vmCreateGenConfigSpecImage(
@@ -3361,7 +3420,7 @@ func (vs *vSphereVMProvider) vmUpdateGetArgs(
 	})
 	updateArgs.ExtraConfig = ecMap
 
-	if res := updateArgs.VMClass.Spec.Policies.Resources; !res.Requests.Cpu.IsZero() || !res.Limits.Cpu.IsZero() {
+	if hasCPUResourceDefaults(updateArgs.VMClass.Spec.Resources) {
 		freq, err := vs.getOrComputeCPUMinFrequency(vmCtx)
 		if err != nil {
 			return nil, err
@@ -3427,7 +3486,7 @@ func (vs *vSphereVMProvider) vmResizeGetArgs(
 	if resizeArgs.VMClass != nil {
 		var minCPUFreq uint64
 
-		if res := resizeArgs.VMClass.Spec.Policies.Resources; !res.Requests.Cpu.IsZero() || !res.Limits.Cpu.IsZero() {
+		if hasCPUResourceDefaults(resizeArgs.VMClass.Spec.Resources) {
 			freq, err := vs.getOrComputeCPUMinFrequency(vmCtx)
 			if err != nil {
 				return nil, err

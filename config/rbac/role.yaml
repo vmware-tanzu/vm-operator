@@ -228,6 +228,22 @@ rules:
   - update
   - watch
 - apiGroups:
+  - lifecycle.vcfa.vmware.com
+  resources:
+  - lifecyclestages
+  verbs:
+  - create
+  - get
+  - patch
+- apiGroups:
+  - mobility-operator.vmware.com
+  resources:
+  - virtualmachineinframigrations
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
   - netoperator.vmware.com
   resources:
   - networkinterfaces

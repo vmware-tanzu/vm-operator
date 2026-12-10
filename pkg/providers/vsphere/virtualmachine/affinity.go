@@ -12,17 +12,25 @@ import (
 	"strings"
 
 	"github.com/vmware/govmomi/object"
+	"github.com/vmware/govmomi/vapi/tags"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
 
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
+
+	vspherepolv1 "github.com/vmware-tanzu/vm-operator/external/vsphere-policy/api/v1alpha1"
+
+	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
+	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
 	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
+	"github.com/vmware-tanzu/vm-operator/pkg/vmconfig/policy"
 )
 
 // AffinityOpts defines options for configuring for affinity configuration at the topology level.
@@ -45,6 +53,71 @@ type AffinityOpts struct {
 	// vmoperator: prefix instead of the bare key:value form. It equals the
 	// VMHardAffinityDuringExecution capability.
 	ConfigureTagPrefix bool
+
+	// ConfigureDerivedAntiAffinityTargets is true when grouped anti-affinity
+	// policies target the policy's derived target tags, which label-derived Tags
+	// attach to every VM that carries the source label, instead of the
+	// original tags. At placement the original tags are targeted as well. It
+	// is honored only when ConfigureHashedTags is true.
+	ConfigureDerivedAntiAffinityTargets bool
+}
+
+// LabelDerivedTags enables namespace-wide label-derived Tags. Grouped
+// anti-affinity policies target derived tags, and the VM also carries every Tag
+// whose source label it carries. A nil *LabelDerivedTags disables this, in which
+// case the output depends only on the VM's own spec and labels.
+type LabelDerivedTags struct {
+	// Client must be a cache-backed client with the Tag indexes registered.
+	Client ctrlclient.Client
+
+	// OwnedTags are Tags created or adopted by the caller in this reconcile.
+	// They may be nil.
+	OwnedTags []vspherepolv1.Tag
+}
+
+// addTagsFromTagCRs appends to tags the vCenter names of the Tags the VM carries
+// by its labels. The tags argument holds the names calculated from the VM's own
+// spec. It returns tags unchanged when m is nil.
+//
+// A hash that is both attached and implicit must stay attached. Implicit names,
+// which vCenter attaches itself, are subtracted from the Tag-derived names only.
+// They are not removed for placement, where policies target the original
+// names.
+func (m *LabelDerivedTags) addTagsFromTagCRs(
+	ctx context.Context,
+	vm *vmopv1.VirtualMachine,
+	isPlacement bool,
+	policies []vimtypes.BaseVmPlacementPolicy,
+	tags []string) ([]string, error) {
+
+	// Nothing to add if label-derived Tags are disabled.
+	if m == nil {
+		return tags, nil
+	}
+
+	// Look up the Tag CRs this VM is a member of.
+	crs, err := ListLabelDerivedTags(ctx, m.Client, vm, m.OwnedTags)
+	if err != nil {
+		return nil, err
+	}
+
+	// Skip existing tags.
+	skip := sets.New(tags...)
+
+	// Skip names vCenter attaches itself at create time.
+	if !isPlacement {
+		skip.Insert(implicitAffinityTags(policies)...)
+	}
+
+	// Append the Tag-derived names not already covered, on a copy.
+	merged := slices.Clone(tags)
+	for _, name := range TagVCenterNames(crs) {
+		if !skip.Has(name) {
+			merged = append(merged, name)
+		}
+	}
+	// Sort and dedupe the final list.
+	return normalizeTagNames(merged), nil
 }
 
 // ExtraConfigPlacementPoliciesKey records generated affinity policies separately
@@ -52,24 +125,30 @@ type AffinityOpts struct {
 const ExtraConfigPlacementPoliciesKey = "vmservice.placementpolicies"
 
 // AddAffinityPoliciesToConfigSpec adds eligible affinity policies and tags to
-// configSpec during vm Creation & placement. isPlacement selects
-// placement (true) or creation (false). Creation records generated policies and
-// managed tags; placement preserves those receipts.
-// Generated policies replace the existing policy list, including class policies,
-// as in the legacy path. Without generated policies the existing list is retained.
+// configSpec during vm Creation & placement. Creation records generated policies and
+// managed tags.
+// Generated policies replace the existing policy list.
+// Without generated policies the existing list is retained.
+// A non-nil labelTags extends the calculation with label-derived Tags; with nil the
+// result depends only on the VM's own spec and labels.
 func AddAffinityPoliciesToConfigSpec(
 	ctx context.Context,
 	vm *vmopv1.VirtualMachine,
 	configSpec *vimtypes.VirtualMachineConfigSpec,
-	isPlacement bool) error {
+	isPlacement bool,
+	labelTags *LabelDerivedTags) error {
 
-	opts := CalculateAffinityOpts(ctx, vm, isPlacement)
+	opts := CalculateAffinityOpts(ctx, vm, isPlacement, labelTags)
 	policies, tags, err := generateAffinityPolicies(ctx, vm, isPlacement, opts)
 	if err != nil {
 		return err
 	}
 	if len(policies) != 0 {
 		configSpec.VmPlacementPolicies = policies
+	}
+
+	if !isPlacement && opts.ConfigureHashedTags {
+		setAffinityTagsVersionAsV2(configSpec)
 	}
 
 	if !opts.ConfigureHashedTags {
@@ -84,6 +163,10 @@ func AddAffinityPoliciesToConfigSpec(
 		return nil
 	}
 
+	tags, err = labelTags.addTagsFromTagCRs(ctx, vm, isPlacement, policies, tags)
+	if err != nil {
+		return err
+	}
 	setAffinityTagsDuringCreateVM(vm, configSpec, tags)
 	if isPlacement {
 		return nil
@@ -98,7 +181,8 @@ func UpdateConfigSpecAffinity(
 	ctx context.Context,
 	vm *vmopv1.VirtualMachine,
 	config *vimtypes.VirtualMachineConfigInfo,
-	spec *vimtypes.VirtualMachineConfigSpec) error {
+	spec *vimtypes.VirtualMachineConfigSpec,
+	labelTags *LabelDerivedTags) error {
 
 	features := pkgcfg.FromContext(ctx).Features
 	if !features.VMHardAffinityDuringExecution {
@@ -106,8 +190,12 @@ func UpdateConfigSpecAffinity(
 		return nil
 	}
 
-	opts := CalculateAffinityOpts(ctx, vm, false)
+	opts := CalculateAffinityOpts(ctx, vm, false, labelTags)
 	policies, tags, err := generateAffinityPolicies(ctx, vm, false, opts)
+	if err != nil {
+		return err
+	}
+	tags, err = labelTags.addTagsFromTagCRs(ctx, vm, false, policies, tags)
 	if err != nil {
 		return err
 	}
@@ -122,7 +210,8 @@ func UpdateConfigSpecAffinity(
 
 // CalculateAffinityOpts calculates the Affinity options based on the VM
 // and the workflow. isPlacement is true for placement and false for
-// creation or update.
+// creation or update. A non-nil labelTags enables
+// ConfigureDerivedAntiAffinityTargets.
 // ConfigureZoneRules is enabled when VMHardAffinityDuringExecution is enabled
 // and zone rules are considered during VM placement and  persisted during create.
 // Otherwise, ConfigureZoneRules is disabled when:
@@ -143,9 +232,12 @@ func CalculateAffinityOpts(
 	ctx context.Context,
 	vm *vmopv1.VirtualMachine,
 	isPlacement bool,
+	labelTags *LabelDerivedTags,
 ) AffinityOpts {
 	features := pkgcfg.FromContext(ctx).Features
-	opts := AffinityOpts{}
+	opts := AffinityOpts{
+		ConfigureDerivedAntiAffinityTargets: labelTags != nil,
+	}
 
 	// set base condition for zonal rules based on capability.
 	if features.VMPlacementPolicies {
@@ -240,7 +332,7 @@ func generateAffinityPolicies(
 		topology vimtypes.VmPlacementPolicyVmPlacementPolicyTopology) error {
 
 		pairs := affinityTargetsForTopology(ctx, terms, topology)
-		targets, self, attachments, err := calculateAntiAffinityTags(ctx, vm, pairs, strictness, topology, opts)
+		targets, self, attachments, err := calculateAntiAffinityTags(ctx, vm, pairs, strictness, topology, isPlacement, opts)
 		if err != nil {
 			return err
 		}
@@ -261,60 +353,25 @@ func generateAffinityPolicies(
 	// addTopology adds the affinity and anti-affinity policies for a topology.
 	// Terms required during execution are only added when the opts allow.
 	addTopology := func(topology vimtypes.VmPlacementPolicyVmPlacementPolicyTopology) error {
-		type termSet struct {
-			strictness vimtypes.VmPlacementPolicyVmPlacementPolicyStrictness
-			affinity   []vmopv1.VMAffinityTerm
-			anti       []vmopv1.VMAffinityTerm
+		if err := forEachAffinityTermSet(affinity, opts.ConfigureRequiredDuringExecution,
+			func(strictness vimtypes.VmPlacementPolicyVmPlacementPolicyStrictness,
+				terms, _ []vmopv1.VMAffinityTerm) error {
+
+				return addAffinity(terms, strictness, topology)
+			}); err != nil {
+
+			return err
 		}
-		var af vmopv1.VMAffinitySpec
-		var aaf vmopv1.VMAntiAffinitySpec
-		if affinity.VMAffinity != nil {
-			af = *affinity.VMAffinity
-		}
-		if affinity.VMAntiAffinity != nil {
-			aaf = *affinity.VMAntiAffinity
-		}
-		sets := []termSet{
-			{
-				strictness: vimtypes.VmPlacementPolicyVmPlacementPolicyStrictnessPreferredDuringPlacementPreferredDuringExecution,
-				affinity:   af.PreferredDuringSchedulingPreferredDuringExecution,
-				anti:       aaf.PreferredDuringSchedulingPreferredDuringExecution,
-			},
-			{
-				strictness: vimtypes.VmPlacementPolicyVmPlacementPolicyStrictnessRequiredDuringPlacementPreferredDuringExecution,
-				affinity:   af.RequiredDuringSchedulingPreferredDuringExecution,
-				anti:       aaf.RequiredDuringSchedulingPreferredDuringExecution,
-			},
-		}
-		if opts.ConfigureRequiredDuringExecution {
-			sets = append(sets, termSet{
-				strictness: vimtypes.VmPlacementPolicyVmPlacementPolicyStrictnessRequiredDuringPlacementRequiredDuringExecution,
-				affinity:   af.RequiredDuringSchedulingRequiredDuringExecution,
-				anti:       aaf.RequiredDuringSchedulingRequiredDuringExecution,
+		return forEachAffinityTermSet(affinity, opts.ConfigureRequiredDuringExecution,
+			func(strictness vimtypes.VmPlacementPolicyVmPlacementPolicyStrictness,
+				_, terms []vmopv1.VMAffinityTerm) error {
+
+				return addAntiAffinity(terms, strictness, topology)
 			})
-		}
-		for _, s := range sets {
-			if err := addAffinity(s.affinity, s.strictness, topology); err != nil {
-				return err
-			}
-		}
-		for _, s := range sets {
-			if err := addAntiAffinity(s.anti, s.strictness, topology); err != nil {
-				return err
-			}
-		}
-		return nil
 	}
 
-	if opts.ConfigureZoneRules {
-		if err := addTopology(
-			vimtypes.VmPlacementPolicyVmPlacementPolicyTopologyVSphereZone); err != nil {
-			return nil, nil, err
-		}
-	}
-	if opts.ConfigureHostRules {
-		if err := addTopology(
-			vimtypes.VmPlacementPolicyVmPlacementPolicyTopologyHost); err != nil {
+	for _, topology := range eligibleAffinityTopologies(opts) {
+		if err := addTopology(topology); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -326,6 +383,66 @@ func generateAffinityPolicies(
 		}
 	}
 	return policies, normalizeTagNames(tags), nil
+}
+
+// forEachAffinityTermSet calls fn once per strictness with the VM's affinity
+// and anti-affinity terms of that strictness. Terms required during execution
+// are only visited when requiredDuringExecution is true. It is shared by
+// policy generation and desired Tag calculation so they cannot drift apart.
+func forEachAffinityTermSet(
+	affinity *vmopv1.AffinitySpec,
+	requiredDuringExecution bool,
+	fn func(
+		strictness vimtypes.VmPlacementPolicyVmPlacementPolicyStrictness,
+		affinityTerms, antiTerms []vmopv1.VMAffinityTerm) error) error {
+
+	var af vmopv1.VMAffinitySpec
+	var aaf vmopv1.VMAntiAffinitySpec
+	if affinity != nil {
+		if affinity.VMAffinity != nil {
+			af = *affinity.VMAffinity
+		}
+		if affinity.VMAntiAffinity != nil {
+			aaf = *affinity.VMAntiAffinity
+		}
+	}
+
+	if err := fn(
+		vimtypes.VmPlacementPolicyVmPlacementPolicyStrictnessPreferredDuringPlacementPreferredDuringExecution,
+		af.PreferredDuringSchedulingPreferredDuringExecution,
+		aaf.PreferredDuringSchedulingPreferredDuringExecution); err != nil {
+
+		return err
+	}
+	if err := fn(
+		vimtypes.VmPlacementPolicyVmPlacementPolicyStrictnessRequiredDuringPlacementPreferredDuringExecution,
+		af.RequiredDuringSchedulingPreferredDuringExecution,
+		aaf.RequiredDuringSchedulingPreferredDuringExecution); err != nil {
+
+		return err
+	}
+	if requiredDuringExecution {
+		return fn(
+			vimtypes.VmPlacementPolicyVmPlacementPolicyStrictnessRequiredDuringPlacementRequiredDuringExecution,
+			af.RequiredDuringSchedulingRequiredDuringExecution,
+			aaf.RequiredDuringSchedulingRequiredDuringExecution)
+	}
+	return nil
+}
+
+// eligibleAffinityTopologies returns the topologies the opts allow rules for,
+// zone first and then host.
+func eligibleAffinityTopologies(
+	opts AffinityOpts) []vimtypes.VmPlacementPolicyVmPlacementPolicyTopology {
+
+	var topologies []vimtypes.VmPlacementPolicyVmPlacementPolicyTopology
+	if opts.ConfigureZoneRules {
+		topologies = append(topologies, vimtypes.VmPlacementPolicyVmPlacementPolicyTopologyVSphereZone)
+	}
+	if opts.ConfigureHostRules {
+		topologies = append(topologies, vimtypes.VmPlacementPolicyVmPlacementPolicyTopologyHost)
+	}
+	return topologies
 }
 
 // calculateAffinityTags selects the original or mutable AF tag calculation.
@@ -366,7 +483,7 @@ func calculateOriginalAffinityTags(vm *vmopv1.VirtualMachine, pairs []LabelPair,
 	return targets, tags
 }
 
-// calculateHashedAffinityTags derives AF hashes and local membership.
+// calculateHashedAffinityTags derives AF hashes and local label-derived Tags.
 // Placement targets the original names; both create and placement attach the
 // original and hashed tags when this VM carries the source label.
 func calculateHashedAffinityTags(
@@ -408,23 +525,30 @@ func calculateAntiAffinityTags(
 	pairs []LabelPair,
 	strictness vimtypes.VmPlacementPolicyVmPlacementPolicyStrictness,
 	topology vimtypes.VmPlacementPolicyVmPlacementPolicyTopology,
+	isPlacement bool,
 	opts AffinityOpts) ([]vimtypes.TagId, vimtypes.TagId, []string, error) {
 
 	if opts.ConfigureHashedTags {
-		return calculateHashedAntiAffinityTags(ctx, vm, pairs, strictness, topology)
+		return calculateHashedAntiAffinityTags(ctx, vm, pairs, strictness,
+			topology, isPlacement, opts.ConfigureDerivedAntiAffinityTargets)
 	}
 	targets, tags := calculateOriginalAffinityTags(vm, pairs, opts.ConfigureTagPrefix)
 	return targets, vimtypes.TagId{}, tags, nil
 }
 
-// calculateHashedAntiAffinityTags combines canonical original targets with a
-// hashed self tag that is always attached to the requesting VM.
+// calculateHashedAntiAffinityTags combines canonical targets with a hashed
+// self tag that is always attached to the requesting VM. The targets are the
+// original tags, or, when derived is true, the policy's derived target tags
+// plus the original tags at placement. With derived set, the requesting VM also
+// carries the derived target tag of each source label it carries.
 func calculateHashedAntiAffinityTags(
 	ctx context.Context,
 	vm *vmopv1.VirtualMachine,
 	pairs []LabelPair,
 	strictness vimtypes.VmPlacementPolicyVmPlacementPolicyStrictness,
-	topology vimtypes.VmPlacementPolicyVmPlacementPolicyTopology) ([]vimtypes.TagId, vimtypes.TagId, []string, error) {
+	topology vimtypes.VmPlacementPolicyVmPlacementPolicyTopology,
+	isPlacement bool,
+	derived bool) ([]vimtypes.TagId, vimtypes.TagId, []string, error) {
 
 	if len(pairs) == 0 {
 		return nil, vimtypes.TagId{}, nil, nil
@@ -436,6 +560,22 @@ func calculateHashedAntiAffinityTags(
 		return nil, vimtypes.TagId{}, nil, nil
 	}
 	targets, tags := calculateOriginalAffinityTags(vm, policyHash.Targets, true)
+	if derived {
+		labels := kubeutil.RemoveVMOperatorLabels(vm.Labels)
+		derivedTargets := make([]vimtypes.TagId, 0, len(targets))
+		for _, pair := range policyHash.Targets {
+			name := GroupedAntiAffinityTargetTagName(policyHash, pair)
+			derivedTargets = append(derivedTargets, affinityNameID(vm.Namespace, name))
+			if value, exists := labels[pair.Key]; exists && value == pair.Value {
+				tags = append(tags, name)
+			}
+		}
+		if isPlacement {
+			targets = slices.Concat(derivedTargets, targets)
+		} else {
+			targets = derivedTargets
+		}
+	}
 	self := affinityNameID(vm.Namespace, policyHash.TagName)
 	tags = append(tags, policyHash.TagName)
 	return targets, self, tags, nil
@@ -672,4 +812,156 @@ func reconcileAffinityPolicies(
 		&vimtypes.OptionValue{Key: ExtraConfigPlacementPoliciesKey, Value: record},
 	)
 	return nil
+}
+
+// setAffinityTagsVersion records the current affinity tag version in the
+// config spec's ExtraConfig.
+func setAffinityTagsVersionAsV2(configSpec *vimtypes.VirtualMachineConfigSpec) {
+	configSpec.ExtraConfig = pkgutil.OptionValues(configSpec.ExtraConfig).Merge(
+		&vimtypes.OptionValue{
+			Key:   ExtraConfigAffinityTagsVersionKey,
+			Value: AffinityTagsVersion2,
+		})
+}
+
+// ReconcileLegacyAffinityTagsDuringVMUpdate adds operations to the config spec
+// that detach the legacy affinity tags from a VM that has never been
+// reconciled with tag CRs. Prior to the TagCR implementation, affinity tags were
+// attached as bare "key:value" names with the category as namespace name.
+//
+// A tag is legacy affinity if satisfies all the following:
+// a. it is attached to the VM,
+// b. is not one of the tags attached by policy reconciler,
+// c. is in the VM's namespace category,
+// d. and does not have the AffinityTagPrefix.
+// The attachedTagIDs parameter is the list of
+// tag IDs attached to the VM. Once the operations are added, the VM is stamped
+// with the affinity tag version in the same config spec, so a failed
+// reconfigure is retried.
+//
+// This is a no-op unless the VMHardAffinityDuringExecution capability is
+// enabled, since only then are the new tags in use. It is also a no-op when the
+// VM was not created at v1alpha5, according to the
+// CreatedAtSchemaVersionAnnotationKey annotation, or is already at
+// AffinityTagsVersion2. A VM with no version, or with any
+// other version, is processed. The tag lookups only happen until the VM is
+// stamped with AffinityTagsVersion2.
+func ReconcileLegacyAffinityTagsDuringVMUpdate(
+	ctx context.Context,
+	mgr *tags.Manager,
+	vm *vmopv1.VirtualMachine,
+	config *vimtypes.VirtualMachineConfigInfo,
+	configSpec *vimtypes.VirtualMachineConfigSpec,
+	attachedTagIDs []string) error {
+
+	if config == nil || mgr == nil ||
+		!pkgcfg.FromContext(ctx).Features.VMHardAffinityDuringExecution {
+
+		return nil
+	}
+
+	// Only VMs first created at v1alpha5 can have legacy affinity tags.
+	if vm.Annotations[pkgconst.CreatedAtSchemaVersionAnnotationKey] !=
+		vmopv1a5.GroupVersion.Version {
+		return nil
+	}
+
+	logger := pkglog.FromContextOrDefault(ctx)
+
+	ec := object.OptionValueList(config.ExtraConfig)
+	if v, _ := ec.GetString(ExtraConfigAffinityTagsVersionKey); v == AffinityTagsVersion2 {
+		return nil
+	}
+	if _, ok := ec.GetString(ExtraConfigVMTagsKey); ok {
+		setAffinityTagsVersionAsV2(configSpec)
+		logger.Info("Marking VM with affinity tags version",
+			"key", ExtraConfigAffinityTagsVersionKey,
+			"version", AffinityTagsVersion2)
+		return nil
+	}
+
+	// lower/trim the attachedTagIDs/policyTagIDs while comparing.
+	var policyTagIDs []string
+	if v, _ := object.OptionValueList(config.ExtraConfig).GetString(
+		policy.ExtraConfigPolicyTagsKey); v != "" {
+
+		for _, id := range strings.Split(v, ",") {
+			policyTagIDs = append(policyTagIDs,
+				strings.ToLower(strings.TrimSpace(id)))
+		}
+	}
+
+	var candidates []string
+	for _, id := range attachedTagIDs {
+		if !slices.Contains(policyTagIDs,
+			strings.ToLower(strings.TrimSpace(id))) {
+			candidates = append(candidates, id)
+		}
+	}
+
+	var removed int
+	if len(candidates) > 0 {
+		// A VM's namespace category may not exist, in which case none of the
+		// attached tags are legacy affinity tags.
+		category, err := mgr.GetCategory(ctx, vm.Namespace)
+		if err == nil {
+			for _, id := range candidates {
+				tag, err := mgr.GetTag(ctx, id)
+				if err != nil {
+					return fmt.Errorf("failed to get tag %s: %w", id, err)
+				}
+				if tag.CategoryID != category.ID ||
+					strings.HasPrefix(tag.Name, AffinityTagPrefix) {
+
+					continue
+				}
+				removeLegacyAffinityTagFromVM(vm, configSpec, tag.Name)
+				removed++
+				logger.Info("Removing legacy affinity tag",
+					"tag", tag.Name, "category", vm.Namespace)
+			}
+		} else if !pkgutil.IsNotFoundError(err) {
+			return fmt.Errorf(
+				"failed to get tag category %q: %w", vm.Namespace, err)
+		}
+	}
+
+	setAffinityTagsVersionAsV2(configSpec)
+
+	logger.Info("Affinity tags successfully upgraded to v2",
+		"key", ExtraConfigAffinityTagsVersionKey,
+		"version", AffinityTagsVersion2,
+		"upgradedTagCount", removed)
+
+	return nil
+}
+
+// removeLegacyAffinityTagFromVM adds an operation to the config spec that
+// detaches the named legacy affinity tag, in the VM's namespace category, from
+// the VM. It is a no-op if the operation is already present.
+func removeLegacyAffinityTagFromVM(
+	vm *vmopv1.VirtualMachine,
+	configSpec *vimtypes.VirtualMachineConfigSpec,
+	name string) {
+
+	if !slices.ContainsFunc(configSpec.TagSpecs, func(t vimtypes.TagSpec) bool {
+		if t.Operation != vimtypes.ArrayUpdateOperationRemove {
+			return false
+		}
+		if t.Id.NameId == nil {
+			return false
+		}
+		return t.Id.NameId.Tag == name &&
+			t.Id.NameId.Category == vm.Namespace
+	}) {
+		configSpec.TagSpecs = append(configSpec.TagSpecs, vimtypes.TagSpec{
+			Operation: vimtypes.ArrayUpdateOperationRemove,
+			Id: vimtypes.TagId{
+				NameId: &vimtypes.TagIdNameId{
+					Tag:      name,
+					Category: vm.Namespace,
+				},
+			},
+		})
+	}
 }

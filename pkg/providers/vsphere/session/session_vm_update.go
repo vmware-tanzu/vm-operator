@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/vmware/govmomi/object"
+	"github.com/vmware/govmomi/vapi/tags"
 	"github.com/vmware/govmomi/vim25/mo"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 	apiEquality "k8s.io/apimachinery/pkg/api/equality"
@@ -51,6 +52,7 @@ import (
 	vmconfnetworkextraconfig "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/networkextraconfig"
 	vmconfpolicy "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/policy"
 	vmconfvirtualcontroller "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/virtualcontroller"
+	vmconfvmtags "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/vmtags"
 	vmconfunmanagedvolsreg "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/volumes/unmanaged/register"
 )
 
@@ -642,11 +644,15 @@ func UpdateHardwareConfigSpec(
 	configSpec *vimtypes.VirtualMachineConfigSpec,
 	vmClassSpec *vmopv1.VirtualMachineClassSpec) {
 
-	if nCPUs := int32(vmClassSpec.Hardware.Cpus); config.Hardware.NumCPU != nCPUs { //nolint:gosec // disable G115
-		configSpec.NumCPUs = nCPUs
+	if q := vmopv1.ClassResourceDefaultOrNil(vmClassSpec.CPU); q != nil {
+		if nCPUs := int32(q.Value()); config.Hardware.NumCPU != nCPUs { //nolint:gosec // validated as an int32 vCPU count
+			configSpec.NumCPUs = nCPUs
+		}
 	}
-	if memMB := virtualmachine.MemoryQuantityToMb(vmClassSpec.Hardware.Memory); int64(config.Hardware.MemoryMB) != memMB {
-		configSpec.MemoryMB = memMB
+	if q := vmopv1.ClassResourceDefaultOrNil(vmClassSpec.Memory); q != nil {
+		if memMB := virtualmachine.MemoryQuantityToMb(*q); int64(config.Hardware.MemoryMB) != memMB {
+			configSpec.MemoryMB = memMB
+		}
 	}
 }
 
@@ -785,12 +791,13 @@ func (s *Session) reconcileNetworkInterfaces(
 		// changes, don't list orphan interfaces because they need to hang around until
 		// the device is actually removed from the VM.
 		if vmCtx.MoVM.Runtime.PowerState == vimtypes.VirtualMachinePowerStatePoweredOff {
-			orphaned, err := network.ListOrphanedNetworkInterfaces(vmCtx, s.K8sClient, devices)
+			orphaned, external, err := network.ListAllOrphanedNetworkInterfaces(vmCtx, s.K8sClient, devices)
 			if err != nil {
 				return network.NetworkInterfaceResults{},
 					fmt.Errorf("failed to list orphaned network interfaces: %w", err)
 			}
 			results.OrphanedNetworkInterfaces = orphaned
+			results.OrphanedExternalNetworkInterfaces = external
 		}
 	}
 
@@ -1177,6 +1184,18 @@ func (s *Session) reconcileNetworkAndGuestCustomizationState(
 		}
 	}
 
+	// External network interfaces are not managed by VM Operator so they are
+	// released instead of deleted.
+	var releaseErrs []error
+	for _, obj := range networkResults.OrphanedExternalNetworkInterfaces {
+		if err := network.ReleaseExternalNetworkInterface(vmCtx, s.K8sClient, obj); err != nil {
+			releaseErrs = append(releaseErrs, err)
+		}
+	}
+	if err := errors.Join(releaseErrs...); err != nil {
+		return err
+	}
+
 	if err := s.fixupMacAddresses(
 		vmCtx,
 		vcVM,
@@ -1481,8 +1500,10 @@ func reconcileNetworkExtraConfig(
 		configSpec)
 }
 
+// reconcileAffinity reconciles the VM's affinity policies and tags.
 func reconcileAffinity(
 	ctx context.Context,
+	k8sClient ctrlclient.Client,
 	vm *vmopv1.VirtualMachine,
 	moVM mo.VirtualMachine,
 	configSpec *vimtypes.VirtualMachineConfigSpec) error {
@@ -1491,7 +1512,35 @@ func reconcileAffinity(
 		return nil
 	}
 
-	return virtualmachine.UpdateConfigSpecAffinity(ctx, vm, moVM.Config, configSpec)
+	var labelTags *virtualmachine.LabelDerivedTags
+	if pkgcfg.FromContext(ctx).Features.TaggingAPI {
+		pkglog.FromContextOrDefault(ctx).V(4).Info("Reconciling VM Tag resources")
+		ownedTags, err := vmconfvmtags.ReconcileTagCRs(ctx, k8sClient, vm)
+		if err != nil {
+			return err
+		}
+		labelTags = &virtualmachine.LabelDerivedTags{
+			Client:    k8sClient,
+			OwnedTags: ownedTags,
+		}
+	}
+
+	// Detach legacy affinity tags from VMs that predate the tag receipts.
+	if rc := pkgctx.GetRestClient(ctx); rc != nil {
+		if err := virtualmachine.ReconcileLegacyAffinityTagsDuringVMUpdate(
+			ctx,
+			tags.NewManager(rc),
+			vm,
+			moVM.Config,
+			configSpec,
+			pkgctx.GetVMTags(ctx)); err != nil {
+
+			return err
+		}
+	}
+
+	return virtualmachine.UpdateConfigSpecAffinity(
+		ctx, vm, moVM.Config, configSpec, labelTags)
 }
 
 func doReconfigure(
@@ -1614,7 +1663,7 @@ func doReconfigure(
 	}
 
 	if features.VMHardAffinityDuringExecution {
-		if err := reconcileAffinity(ctx, vm, moVM, &configSpec); err != nil {
+		if err := reconcileAffinity(ctx, k8sClient, vm, moVM, &configSpec); err != nil {
 			return err
 		}
 	}

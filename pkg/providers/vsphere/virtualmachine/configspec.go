@@ -35,10 +35,13 @@ func CreateConfigSpec(
 		// If the class ConfigSpec doesn't specify any annotations, set the default one.
 		configSpec.Annotation = constants.VCVMAnnotation
 	}
-	// CPU and Memory configurations specified in the VM Class standalone fields take
-	// precedence over values in the config spec
-	configSpec.NumCPUs = int32(vmClassSpec.Hardware.Cpus) //nolint:gosec // disable G115
-	configSpec.MemoryMB = MemoryQuantityToMb(vmClassSpec.Hardware.Memory)
+	// Explicit size defaults take precedence over values in the config spec.
+	if q := vmopv1.ClassResourceDefaultOrNil(vmClassSpec.CPU); q != nil {
+		configSpec.NumCPUs = int32(q.Value()) //nolint:gosec // validated as an int32 vCPU count
+	}
+	if q := vmopv1.ClassResourceDefaultOrNil(vmClassSpec.Memory); q != nil {
+		configSpec.MemoryMB = MemoryQuantityToMb(*q)
+	}
 	configSpec.ManagedBy = &vimtypes.ManagedByInfo{
 		ExtensionKey: vmopv1.ManagedByExtensionKey,
 		Type:         vmopv1.ManagedByExtensionType,
@@ -59,8 +62,8 @@ func CreateConfigSpec(
 		},
 	)
 
-	// Ensure ExtraConfig contains the VM Class's reservation profile ID if set.
-	if id := vmClassSpec.ReservedProfileID; id != "" {
+	// Ensure ExtraConfig contains the VM Class's reservation profile if set.
+	if id := vmopv1.ClassProfileDefault(vmClassSpec.ReservedProfileName); id != "" {
 		configSpec.ExtraConfig = util.OptionValues(configSpec.ExtraConfig).Merge(
 			&vimtypes.OptionValue{
 				Key:   constants.ExtraConfigReservedProfileID,
@@ -110,10 +113,11 @@ func CreateConfigSpec(
 		configSpec.ChangeTrackingEnabled = advanced.ChangeBlockTracking
 	}
 
-	// Populate the CPU reservation and limits in the ConfigSpec if VAPI fields specify any.
-	// VM Class VAPI does not support Limits, so they will never be non nil.
-	// TODO: Remove limits: issues/56
-	if res := vmClassSpec.Policies.Resources; !res.Requests.Cpu.IsZero() || !res.Limits.Cpu.IsZero() {
+	// Populate the CPU reservation and limits in the ConfigSpec if the class
+	// specifies any. A limit that is unset or has no default is unlimited (-1).
+	requestsCPU := vmopv1.ClassResourceNonZeroDefault(vmClassSpec.Resources.Requests.CPU)
+	limitsCPU := vmopv1.ClassResourceNonZeroDefault(vmClassSpec.Resources.Limits.CPU)
+	if requestsCPU != nil || limitsCPU != nil {
 		// TODO: Always override?
 		configSpec.CpuAllocation = &vimtypes.ResourceAllocationInfo{
 			Shares: &vimtypes.SharesInfo{
@@ -121,12 +125,12 @@ func CreateConfigSpec(
 			},
 		}
 
-		if !res.Requests.Cpu.IsZero() {
-			rsv := CPUQuantityToMhz(vmClassSpec.Policies.Resources.Requests.Cpu, minFreq)
+		if requestsCPU != nil {
+			rsv := CPUQuantityToMhz(*requestsCPU, minFreq)
 			configSpec.CpuAllocation.Reservation = &rsv
 		}
-		if !res.Limits.Cpu.IsZero() {
-			lim := CPUQuantityToMhz(vmClassSpec.Policies.Resources.Limits.Cpu, minFreq)
+		if limitsCPU != nil {
+			lim := CPUQuantityToMhz(*limitsCPU, minFreq)
 			configSpec.CpuAllocation.Limit = &lim
 		} else {
 			configSpec.CpuAllocation.Limit = ptr.To[int64](-1)
@@ -135,9 +139,12 @@ func CreateConfigSpec(
 		initResourceAllocation(&configSpec.CpuAllocation)
 	}
 
-	// Populate the memory reservation and limits in the ConfigSpec if VAPI fields specify any.
-	// TODO: Remove limits: issues/56
-	if res := vmClassSpec.Policies.Resources; !res.Requests.Memory.IsZero() || !res.Limits.Memory.IsZero() {
+	// Populate the memory reservation and limits in the ConfigSpec if the
+	// class specifies any. A limit that is unset or has no default is unlimited
+	// (-1).
+	requestsMemory := vmopv1.ClassResourceNonZeroDefault(vmClassSpec.Resources.Requests.Memory)
+	limitsMemory := vmopv1.ClassResourceNonZeroDefault(vmClassSpec.Resources.Limits.Memory)
+	if requestsMemory != nil || limitsMemory != nil {
 		// TODO: Always override?
 		configSpec.MemoryAllocation = &vimtypes.ResourceAllocationInfo{
 			Shares: &vimtypes.SharesInfo{
@@ -145,12 +152,12 @@ func CreateConfigSpec(
 			},
 		}
 
-		if !res.Requests.Memory.IsZero() {
-			rsv := MemoryQuantityToMb(vmClassSpec.Policies.Resources.Requests.Memory)
+		if requestsMemory != nil {
+			rsv := MemoryQuantityToMb(*requestsMemory)
 			configSpec.MemoryAllocation.Reservation = &rsv
 		}
-		if !res.Limits.Memory.IsZero() {
-			lim := MemoryQuantityToMb(vmClassSpec.Policies.Resources.Limits.Memory)
+		if limitsMemory != nil {
+			lim := MemoryQuantityToMb(*limitsMemory)
 			configSpec.MemoryAllocation.Limit = &lim
 		} else {
 			configSpec.MemoryAllocation.Limit = ptr.To[int64](-1)
@@ -168,7 +175,8 @@ func CreateConfigSpec(
 func CreateConfigSpecForPlacement(
 	vmCtx pkgctx.VirtualMachineContext,
 	configSpec vimtypes.VirtualMachineConfigSpec,
-	storageClassesToIDs map[string]string) (vimtypes.VirtualMachineConfigSpec, error) {
+	storageClassesToIDs map[string]string,
+	labelTags *LabelDerivedTags) (vimtypes.VirtualMachineConfigSpec, error) {
 
 	pciDevKey := pciDevicesStartDeviceKey - 28000
 
@@ -255,6 +263,16 @@ func CreateConfigSpecForPlacement(
 						case *vimtypes.VirtualDiskPartitionedRawDiskVer2BackingInfo:
 							tb.DescriptorFileName = ""
 						}
+					} else {
+						// Disks that are not FCDs may still carry a backing that points at
+						// an existing file, ex. the source VM's disk when deploying from a
+						// VM-backed (inventory) image. DRS treats a file name as an existing
+						// disk that must stay on its datastore, which fails placement when
+						// the VM's storage policy is not compatible with that datastore. Use
+						// a shallow copy of the device so the original ConfigSpec, which
+						// fast deploy needs to map the file name to its cached disk, is not
+						// modified.
+						devChange = placementDiskWithoutBackingFile(spec, d)
 					}
 				}
 			}
@@ -315,7 +333,7 @@ func CreateConfigSpecForPlacement(
 	}
 
 	// Populate affinity policies and tags for placement.
-	if err := AddAffinityPoliciesToConfigSpec(vmCtx.Context, vmCtx.VM, &configSpec, true); err != nil {
+	if err := AddAffinityPoliciesToConfigSpec(vmCtx.Context, vmCtx.VM, &configSpec, true, labelTags); err != nil {
 		return vimtypes.VirtualMachineConfigSpec{}, fmt.Errorf("build placement affinity config: %w", err)
 	}
 
@@ -397,7 +415,7 @@ func cleanupConfigSpecForPlacement(configSpec *vimtypes.VirtualMachineConfigSpec
 // the VMClass if any. This ConfigSpec will be used as the class ConfigSpec to CreateConfigSpec, with
 // the rest of the class fields - like CPU count - applied on top.
 func ConfigSpecFromVMClassDevices(vmClassSpec *vmopv1.VirtualMachineClassSpec) vimtypes.VirtualMachineConfigSpec {
-	devsFromClass := CreatePCIDevicesFromVMClass(vmClassSpec.Hardware.Devices)
+	devsFromClass := CreatePCIDevicesFromVMClass(vmClassSpec.Hardware)
 	if len(devsFromClass) == 0 {
 		return vimtypes.VirtualMachineConfigSpec{}
 	}
@@ -435,4 +453,78 @@ func initResourceAllocation(ap **vimtypes.ResourceAllocationInfo) {
 	if a.Limit == nil {
 		a.Limit = ptr.To[int64](-1)
 	}
+}
+
+// placementDiskWithoutBackingFile returns a shallow copy of the disk's device
+// config spec whose backing no longer references an existing file, parent disk,
+// or datastore. Only the spec, disk, and backing structs are copied, so the
+// copy still shares pointers with the input (ex. the spec's Profile and the
+// disk's Connectable and StorageIOAllocation), and those must not be modified
+// through the copy. The input spec and disk are never modified. If the disk's
+// backing references neither a file nor a datastore, the input spec is
+// returned as is.
+func placementDiskWithoutBackingFile(
+	spec *vimtypes.VirtualDeviceConfigSpec,
+	disk *vimtypes.VirtualDisk) vimtypes.BaseVirtualDeviceConfigSpec {
+
+	var backing vimtypes.BaseVirtualDeviceBackingInfo
+
+	switch tb := disk.Backing.(type) {
+	case *vimtypes.VirtualDiskFlatVer1BackingInfo:
+		c := *tb
+		c.FileName, c.Datastore, c.Parent = "", nil, nil
+		backing = &c
+	case *vimtypes.VirtualDiskFlatVer2BackingInfo:
+		c := *tb
+		c.FileName, c.Datastore, c.Parent = "", nil, nil
+		backing = &c
+	case *vimtypes.VirtualDiskSeSparseBackingInfo:
+		c := *tb
+		c.FileName, c.Datastore, c.Parent = "", nil, nil
+		backing = &c
+	case *vimtypes.VirtualDiskSparseVer1BackingInfo:
+		c := *tb
+		c.FileName, c.Datastore, c.Parent = "", nil, nil
+		backing = &c
+	case *vimtypes.VirtualDiskSparseVer2BackingInfo:
+		c := *tb
+		c.FileName, c.Datastore, c.Parent = "", nil, nil
+		backing = &c
+	case *vimtypes.VirtualDiskLocalPMemBackingInfo:
+		c := *tb
+		c.FileName, c.Datastore = "", nil
+		backing = &c
+	case *vimtypes.VirtualDiskRawDiskMappingVer1BackingInfo:
+		c := *tb
+		c.FileName, c.Datastore, c.Parent = "", nil, nil
+		backing = &c
+	default:
+		// TODO: VirtualDiskRawDiskVer2BackingInfo and
+		// VirtualDiskPartitionedRawDiskVer2BackingInfo reference an existing
+		// disk via DescriptorFileName rather than FileName, so they are
+		// passed to placement unchanged. Determine whether DRS also pins
+		// those disks and clear DescriptorFileName in a follow-up if so.
+		return spec
+	}
+
+	// A disk without a file name is a new disk, so ensure the operation is
+	// a create only when the original referenced a file. Otherwise leave the
+	// original operation intact.
+	var hadFile bool
+	if bfb, ok := disk.Backing.(vimtypes.BaseVirtualDeviceFileBackingInfo); ok {
+		fb := bfb.GetVirtualDeviceFileBackingInfo()
+		hadFile = fb.FileName != "" || fb.Datastore != nil
+	}
+	if !hadFile {
+		return spec
+	}
+
+	diskCopy := *disk
+	diskCopy.Backing = backing
+
+	specCopy := *spec
+	specCopy.Device = &diskCopy
+	specCopy.FileOperation = vimtypes.VirtualDeviceConfigSpecFileOperationCreate
+
+	return &specCopy
 }

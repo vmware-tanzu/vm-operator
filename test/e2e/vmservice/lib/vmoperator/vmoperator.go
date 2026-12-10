@@ -30,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/client-go/util/retry"
 	e2eframework "k8s.io/kubernetes/test/e2e/framework"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -131,14 +132,16 @@ func WaitForVirtualMachineStatusClassUpdated(ctx context.Context, config *config
 	}, config.GetIntervals("default", "wait-virtual-machine-resize")...).Should(Succeed(), "Timed out waiting for VirtualMachines %s Status.Class to be updated to %s", vmName, className)
 }
 
+// UpdateVirtualMachineClassName sets the VM's class name. The config parameter
+// is retained for callers but is no longer consulted: the patch retries on its
+// own bounded backoff rather than on the spec's wait intervals.
 func UpdateVirtualMachineClassName(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName, className string) {
-	Eventually(func(g Gomega) {
-		vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
-		g.Expect(err).NotTo(HaveOccurred())
-
-		vm.Spec.ClassName = className
-		g.Expect(client.Update(ctx, vm)).To(Succeed())
-	}, config.GetIntervals("default", "wait-virtual-machine-resize")...).Should(Succeed(), "Timed out updating VirtualMachines %s ClassName to %s", vmName, className)
+	Expect(PatchVirtualMachineWithRetry(ctx, client, ns, vmName,
+		func(vm *vmopv1.VirtualMachine) error {
+			vm.Spec.ClassName = className
+			return nil
+		})).To(Succeed(),
+		"failed to update VirtualMachine %s ClassName to %s", vmName, className)
 }
 
 // CheckVirtualMachinesConditionConsistent asserts that the named conditions on
@@ -221,9 +224,13 @@ func hasVirtualMachineIP(
 }
 
 // WaitForVirtualMachineIP checks the VirtualMachine's Status IP. If the
-// first wait times out and disk promotion has started for this VM, that is
-// a plausible cause (promotion can reset guest networking), so it waits for
-// promotion to finish and checks the IP once more.
+// first wait times out, it checks disk promotion state. When promotion has
+// started and is not yet Synced, that is a plausible cause (promotion can
+// reset guest networking), so it waits for promotion to finish and checks the
+// IP once more. The promotion wait is skipped when Synced is already True or
+// PromoteDisksMode is Disabled, since there is nothing to wait for in either
+// case. Synced can be stale for a VM that was promoted earlier and then given
+// a new child disk, until the diskpromo reconciler resets it.
 func WaitForVirtualMachineIP(
 	ctx context.Context,
 	config *config.E2EConfig,
@@ -245,25 +252,34 @@ func WaitForVirtualMachineIP(
 
 	vm, err := utils.GetVirtualMachine(ctx, svClusterClient, ns, vmName)
 	Expect(err).ToNot(HaveOccurred())
-	if !meta.IsStatusConditionTrue(vm.GetConditions(), vmopv1.VirtualMachineDiskPromotionStarted) {
-		Fail(fmt.Sprintf("Timed out waiting for disk promotion to complete while waiting for VirtualMachine %s to get an IPv4 address", vmName))
-	}
-
-	By(fmt.Sprintf("VirtualMachine '%s/%s' IP not ready yet; wait for disk promotion in case it's the cause", ns, vmName))
-	promoTimeout, promoPoll := intervalDurations(config.GetIntervals("default", "wait-virtual-machine-disk-promotion"))
-	_ = wait.PollUntilContextTimeout(ctx, promoPoll, promoTimeout, true, func(ctx context.Context) (bool, error) {
-		vm, err := utils.GetVirtualMachine(ctx, svClusterClient, ns, vmName)
-		if err != nil {
-			e2eframework.Logf("retry due to: %v", err)
-			return false, nil
+	// Synced=True means promotion already completed or was never needed. For
+	// PromoteDisksMode=Disabled, the diskpromo reconciler removes the Synced
+	// condition, so it never becomes True; skip the wait for those VMs too.
+	// Go straight to the final IP check in both cases.
+	promotionDisabled := vm.Spec.PromoteDisksMode == vmopv1.VirtualMachinePromoteDisksModeDisabled
+	if !promotionDisabled && !meta.IsStatusConditionTrue(vm.GetConditions(), vmopv1.VirtualMachineDiskPromotionSynced) {
+		if !meta.IsStatusConditionTrue(vm.GetConditions(), vmopv1.VirtualMachineDiskPromotionStarted) {
+			Fail(fmt.Sprintf("Timed out waiting for disk promotion to complete while waiting for VirtualMachine %s to get an IPv4 address", vmName))
 		}
 
-		return meta.IsStatusConditionTrue(vm.GetConditions(), vmopv1.VirtualMachineDiskPromotionSynced), nil
-	})
+		By(fmt.Sprintf("VirtualMachine '%s/%s' IP not ready yet; wait for disk promotion in case it's the cause", ns, vmName))
+		promoTimeout, promoPoll := intervalDurations(config.GetIntervals("default", "wait-virtual-machine-disk-promotion"))
+		if err := wait.PollUntilContextTimeout(ctx, promoPoll, promoTimeout, true, func(ctx context.Context) (bool, error) {
+			vm, err := utils.GetVirtualMachine(ctx, svClusterClient, ns, vmName)
+			if err != nil {
+				e2eframework.Logf("retry due to: %v", err)
+				return false, nil
+			}
+
+			return meta.IsStatusConditionTrue(vm.GetConditions(), vmopv1.VirtualMachineDiskPromotionSynced), nil
+		}); err != nil {
+			e2eframework.Logf("disk promotion did not reach Synced=True for VirtualMachine %s/%s: %v", ns, vmName, err)
+		}
+	}
 
 	By(fmt.Sprintf("Verify that an IP (ipv4) is allocated to the VirtualMachine '%s/%s'", ns, vmName))
 	Expect(hasVirtualMachineIP(ctx, svClusterClient, ns, vmName, ipTimeout, ipPoll)).To(BeTrue(),
-		"Timed out waiting for VirtualMachine %s to get an IPv4 address after waiting for disk promotion to complete", vmName)
+		"Timed out waiting for VirtualMachine %s to get an IPv4 address after checking disk promotion", vmName)
 }
 
 // GetVirtualMachineServiceEndpointsTargetRefNames returns the set of VM names
@@ -319,6 +335,13 @@ func WaitForVirtualMachineMOID(ctx context.Context, config *config.E2EConfig, sv
 	}, config.GetIntervals("default", "wait-virtual-machine-moid")...).Should(Succeed(), "Timed out waiting for VirtualMachine %s to have a MOID", vmName)
 
 	return moID
+}
+
+// WaitForVirtualMachineMoRef waits for the VirtualMachine to have a non-empty
+// status.uniqueID and returns it as a vSphere managed object reference.
+func WaitForVirtualMachineMoRef(ctx context.Context, config *config.E2EConfig, svClusterClient ctrlclient.Client, ns, vmName string) vimtypes.ManagedObjectReference {
+	moID := WaitForVirtualMachineMOID(ctx, config, svClusterClient, ns, vmName)
+	return vimtypes.ManagedObjectReference{Type: "VirtualMachine", Value: moID}
 }
 
 // WaitForPVCAttachment waits for the named PVC-backed volume to be attached
@@ -550,7 +573,8 @@ func WaitForVirtualMachineZone(ctx context.Context, config *config.E2EConfig, cl
 // changes to its spec or metadata. It never creates a VM. The callback must not
 // change the VM's name or namespace. By default, it uses a plain merge patch.
 // Pass ctrlclient.MergeFromWithOptimisticLock{} to reject concurrent changes.
-// Callers that retry must invoke this helper again to fetch the latest VM.
+// Callers that retry should use PatchVirtualMachineWithRetry, which re-fetches
+// and re-applies the mutation on retryable errors.
 func PatchVirtualMachine(
 	ctx context.Context,
 	client ctrlclient.Client,
@@ -580,17 +604,55 @@ func PatchVirtualMachine(
 	return nil
 }
 
+// patchRetryBackoff bounds PatchVirtualMachineWithRetry: ~10 retries over
+// roughly 10 seconds, enough to ride out a controller write storm without
+// eating into the spec's own wait intervals.
+var patchRetryBackoff = wait.Backoff{
+	Steps:    10,
+	Duration: 100 * time.Millisecond,
+	Factor:   1.5,
+	Jitter:   0.3,
+}
+
+// PatchVirtualMachineWithRetry behaves like PatchVirtualMachine but, similar
+// to the mutate loops in controller-runtime's CreateOrPatch helpers, re-fetches
+// the latest VM and re-applies mutateFn while the patch fails with a conflict
+// (only produced when the caller passes
+// ctrlclient.MergeFromWithOptimisticLock{}). Any other error, e.g. a webhook
+// rejection, is returned immediately without retrying. Transient connectivity
+// errors are deliberately not retried here: every e2e client is wrapped by
+// framework.NewRetryableClient, which already re-issues calls that fail
+// transiently, so classifying them here too would only nest a second retry
+// budget on top of that one. mutateFn may be invoked more than once against
+// freshly fetched VMs and must be idempotent — e.g. an append-style mutation
+// should first check whether the entry is already there.
+func PatchVirtualMachineWithRetry(
+	ctx context.Context,
+	client ctrlclient.Client,
+	ns, vmName string,
+	mutateFn func(*vmopv1.VirtualMachine) error,
+	opts ...ctrlclient.MergeFromOption) error {
+
+	return retry.OnError(patchRetryBackoff, func(err error) bool {
+		return apierrors.IsConflict(err)
+	}, func() error {
+		return PatchVirtualMachine(ctx, client, ns, vmName, mutateFn, opts...)
+	})
+}
+
 // UpdateVirtualMachinePowerState patches the desired power state of an existing
-// VM using optimistic locking, retrying with the latest VM until the patch succeeds.
+// VM, re-applying the change with the latest VM on conflict. Power state is a
+// scalar the controllers never write for an ungrouped VM, so the patch needs no
+// optimistic-lock precondition, which would only add conflicts against the
+// status churn of a reconciling VM.
 func UpdateVirtualMachinePowerState(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName string, powerState vmopv1.VirtualMachinePowerState) {
 	GinkgoHelper()
-	Eventually(func() error {
-		return PatchVirtualMachine(ctx, client, ns, vmName, func(vm *vmopv1.VirtualMachine) error {
+	Expect(PatchVirtualMachineWithRetry(ctx, client, ns, vmName,
+		func(vm *vmopv1.VirtualMachine) error {
 			vm.Spec.PowerState = powerState
 			return nil
-		}, ctrlclient.MergeFromWithOptimisticLock{})
-	}, config.GetIntervals("default", "wait-virtual-machine-powerstate")...).WithContext(ctx).Should(Succeed(),
-		"Timed out updating VirtualMachine %s/%s PowerState to %s", ns, vmName, powerState)
+		})).To(Succeed(),
+		"failed to update VirtualMachine %s/%s PowerState to %s", ns, vmName, powerState)
 }
 
 // UpdateVirtualMachinePowerStateAndWait patches the desired power state of an
@@ -623,14 +685,13 @@ func SuspendVirtualMachineAndWait(
 	suspendMode vmopv1.VirtualMachinePowerOpMode) {
 
 	GinkgoHelper()
-	Eventually(func() error {
-		return PatchVirtualMachine(ctx, client, ns, vmName, func(vm *vmopv1.VirtualMachine) error {
+	Expect(PatchVirtualMachineWithRetry(ctx, client, ns, vmName,
+		func(vm *vmopv1.VirtualMachine) error {
 			vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateSuspended
 			vm.Spec.SuspendMode = suspendMode
 			return nil
-		}, ctrlclient.MergeFromWithOptimisticLock{})
-	}, config.GetIntervals("default", "wait-virtual-machine-powerstate")...).WithContext(ctx).Should(Succeed(),
-		"Timed out suspending VirtualMachine %s/%s using %s suspend mode", ns, vmName, suspendMode)
+		})).To(Succeed(),
+		"failed to suspend VirtualMachine %s/%s using %s suspend mode", ns, vmName, suspendMode)
 	WaitForVirtualMachinePowerState(ctx, config, client, ns, vmName, vmopv1.VirtualMachinePowerStateSuspended)
 }
 
@@ -798,7 +859,12 @@ func WaitForVirtualMachineImageStatusDisks(ctx context.Context, config *framewor
 // is never set by the controller, but the webhook already skips the check for non-OVF images,
 // so WaitForVirtualMachineImageStatusDisks is sufficient there.
 func WaitForOVFVirtualMachineImageReady(ctx context.Context, config *framework.Config,
-	client ctrlclient.Client, namespace, imageName string) {
+	client ctrlclient.Client, namespace, imageName string, optSpec ...string) {
+
+	spec := "default"
+	if len(optSpec) > 0 && optSpec[0] != "" {
+		spec = optSpec[0]
+	}
 
 	objKey := ctrlclient.ObjectKey{Name: imageName, Namespace: namespace}
 
@@ -809,7 +875,7 @@ func WaitForOVFVirtualMachineImageReady(ctx context.Context, config *framework.C
 		// ProviderContentVersion must be non-empty before the validating webhook
 		// will allow a VM referencing this OVF image to be created.
 		g.Expect(vmi.Status.ProviderContentVersion).ToNot(BeEmpty())
-	}, config.GetIntervals("default", "wait-virtual-machine-image-creation")...).Should(Succeed(),
+	}, config.GetIntervals(spec, "wait-virtual-machine-image-creation")...).Should(Succeed(),
 		"failed to wait for OVF vm image %s to have Status.Disks and Status.ProviderContentVersion populated", imageName)
 }
 

@@ -4,7 +4,6 @@
 package config
 
 import (
-	"fmt"
 	"os"
 	"strings"
 
@@ -83,31 +82,6 @@ func (c *E2EConfig) GetVeeamConfig() VeeamConfig {
 	}
 
 	return *c.VeeamConfig
-}
-
-// GetIntervals returns the value in the format: "default/key: ["10m", "5s"]".
-func (c *E2EConfig) GetIntervals(spec, key string) []any {
-	intervals, ok := c.Intervals[fmt.Sprintf("%s/%s", spec, key)]
-	if !ok {
-		if intervals, ok = c.Intervals[fmt.Sprintf("default/%s", key)]; !ok {
-			return nil
-		}
-	}
-
-	intervalsInterfaces := make([]any, len(intervals))
-	for i := range intervals {
-		intervalsInterfaces[i] = intervals[i]
-	}
-
-	return intervalsInterfaces
-}
-
-// GetVariable returns a variable from the e2e config file.
-func (c *E2EConfig) GetVariable(varName string) string {
-	version, ok := c.Variables[varName]
-	Expect(ok).To(BeTrue(), "failed to get variable %q", varName)
-
-	return version
 }
 
 // LoadE2EConfig loads the configuration for the e2e test environment.

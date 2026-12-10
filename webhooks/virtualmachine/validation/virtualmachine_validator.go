@@ -5,6 +5,7 @@
 package validation
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -76,6 +77,7 @@ const (
 	addingNewCdromNotAllowedWhenPowerOn                         = "adding new CD-ROMs is not allowed when VM is powered on"
 	removingCdromNotAllowedWhenPowerOn                          = "removing CD-ROMs is not allowed when VM is powered on"
 	removingBackfilledVolumeNotAllowed                          = "removing volume backfilled from classic disk is not allowed"
+	removingVolumeAttributesClassNotAllowed                     = "removing the volume attributes class is not allowed once it is set"
 	storagePolicyNotAssociatedOnNSFmt                           = "Storage policy is not associated with the namespace %s by object %s"
 	vSphereVolumeSizeNotMBMultiple                              = "value must be a multiple of MB"
 	addingModifyingInstanceVolumesNotAllowed                    = "adding or modifying instance storage volume claim(s) is not allowed"
@@ -305,6 +307,11 @@ func (v validator) validateImageOnUpdate(ctx *pkgctx.WebhookRequestContext, vm, 
 //   - ResourcePolicyName
 //   - Minimum VM Hardware Version
 //
+// VolumeAttributesClassName cannot be removed once it has been set. Setting it
+// or changing it to another value requires the StoragePolicyMutability
+// capability to be enabled and the new class to be valid for the VM's
+// namespace. Leaving it unchanged is always allowed.
+//
 // Following fields can only be changed when the VM is powered off.
 //   - GuestID
 //   - CD-ROM (updating connection state is allowed regardless of power state)
@@ -340,6 +347,7 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 	// Validations for allowed updates. Return validation responses here for conditional updates regardless
 	// of whether the update is allowed or not.
 	fieldErrs = append(fieldErrs, v.validateCrypto(ctx, vm)...)
+	fieldErrs = append(fieldErrs, v.validateStorageFieldsOnUpdate(ctx, vm, oldVM)...)
 	fieldErrs = append(fieldErrs, v.validateAvailabilityZone(ctx, vm, oldVM)...)
 	fieldErrs = append(fieldErrs, v.validateBootstrapProviderImmutable(ctx, vm, oldVM)...)
 	fieldErrs = append(fieldErrs, v.validateBootstrap(ctx, vm)...)
@@ -758,6 +766,31 @@ func (v validator) validateClassOnUpdate(ctx *pkgctx.WebhookRequestContext, vm, 
 	return allErrs
 }
 
+// validateStorageFieldsOnUpdate validates the storage fields when the
+// VolumeAttributesClass changes. Unlike spec.storageClass, which is immutable,
+// the VolumeAttributesClass can be set or changed after create, but it cannot
+// be removed once it is set. The VolumeAttributesClass policy ID takes
+// precedence over the StorageClass policy ID, so removing the field would
+// silently change the VM's effective storage policy.
+func (v validator) validateStorageFieldsOnUpdate(
+	ctx *pkgctx.WebhookRequestContext,
+	vm, oldVM *vmopv1.VirtualMachine) field.ErrorList {
+
+	if vm.Spec.VolumeAttributesClassName == oldVM.Spec.VolumeAttributesClassName {
+		return nil
+	}
+
+	if vm.Spec.VolumeAttributesClassName == "" {
+		return field.ErrorList{
+			field.Forbidden(
+				field.NewPath("spec", "volumeAttributesClassName"),
+				removingVolumeAttributesClassNotAllowed),
+		}
+	}
+
+	return v.validateStorageFields(ctx, vm)
+}
+
 func (v validator) validateStorageFields(
 	ctx *pkgctx.WebhookRequestContext,
 	vm *vmopv1.VirtualMachine) field.ErrorList {
@@ -878,12 +911,32 @@ func (v validator) validateNetwork(
 			return nil, err
 		}
 
-		p := networkPath.Child("interfaces")
+		oldExternalRefs := map[string]*vmopv1common.LocalObjectRef{}
+		if oldVM != nil && oldVM.Spec.Network != nil {
+			for _, i := range oldVM.Spec.Network.Interfaces {
+				oldExternalRefs[i.Name] = i.ExternalRef
+			}
+		}
+		// Compare references by API group, kind, and name since the API
+		// version does not change which CR is referenced.
+		externalRefs := sets.New[string]()
 
+		p := networkPath.Child("interfaces")
 		for i, interfaceSpec := range networkSpec.Interfaces {
 			p := p.Index(i)
+
 			allErrs = append(allErrs, v.validateNetworkInterfaceSpec(ctx, p, interfaceSpec, vm.Name, providerTypes)...)
+			allErrs = append(allErrs, v.validateNetworkInterfaceExternalRef(ctx, p, interfaceSpec, oldExternalRefs[interfaceSpec.Name], providerTypes)...)
 			allErrs = append(allErrs, v.validateNetworkInterfaceSpecWithBootstrap(ctx, p, interfaceSpec, vm)...)
+
+			if ref := interfaceSpec.ExternalRef; ref != nil {
+				if key := kubeutil.NetworkInterfaceReferenceKey(ref.APIVersion, ref.Kind, ref.Name); key != "" {
+					if externalRefs.Has(key) {
+						allErrs = append(allErrs, field.Duplicate(p.Child("externalRef"), ref.Name))
+					}
+					externalRefs.Insert(key)
+				}
+			}
 		}
 
 		allErrs = append(allErrs, v.validateNICUnitNumbers(ctx, vm, oldVM, p)...)
@@ -1046,56 +1099,138 @@ var macAddressSupportNetworkGroups = []string{
 }
 
 type networkProviderValidation struct {
-	group      string
-	apiVersion string
-	kinds      []string
+	group          string
+	apiVersion     string
+	kinds          []string
+	interfaceKinds []string
 }
 
 var networkProviderValidations = map[pkgcfg.NetworkProviderType]networkProviderValidation{
 	pkgcfg.NetworkProviderTypeVDS: {
-		group:      netopv1alpha1.SchemeGroupVersion.Group,
-		apiVersion: netopv1alpha1.SchemeGroupVersion.String(),
-		kinds:      []string{"Network"},
+		group:          netopv1alpha1.SchemeGroupVersion.Group,
+		apiVersion:     netopv1alpha1.SchemeGroupVersion.String(),
+		kinds:          []string{"Network"},
+		interfaceKinds: []string{"NetworkInterface"},
 	},
 	pkgcfg.NetworkProviderTypeNSXT: {
-		group:      ncpv1alpha1.SchemeGroupVersion.Group,
-		apiVersion: ncpv1alpha1.SchemeGroupVersion.String(),
-		kinds:      []string{"VirtualNetwork"},
+		group:          ncpv1alpha1.SchemeGroupVersion.Group,
+		apiVersion:     ncpv1alpha1.SchemeGroupVersion.String(),
+		kinds:          []string{"VirtualNetwork"},
+		interfaceKinds: []string{"VirtualNetworkInterface"},
 	},
 	pkgcfg.NetworkProviderTypeVPC: {
-		group:      vpcv1alpha1.GroupVersion.Group,
-		apiVersion: vpcv1alpha1.SchemeGroupVersion.String(),
-		kinds:      []string{"Subnet", "SubnetSet"},
+		group:          vpcv1alpha1.GroupVersion.Group,
+		apiVersion:     vpcv1alpha1.SchemeGroupVersion.String(),
+		kinds:          []string{"Subnet", "SubnetSet"},
+		interfaceKinds: []string{"SubnetPort"},
 	},
 }
 
-func (v validator) validateNetworkInterfaceNetworkRef(
-	_ *pkgctx.WebhookRequestContext,
-	providerTypes []pkgcfg.NetworkProviderType,
+// validateNetworkInterfaceExternalRef validates an interface that uses an
+// external network interface CR. The CR is not required to exist yet.
+func (v validator) validateNetworkInterfaceExternalRef(
+	ctx *pkgctx.WebhookRequestContext,
 	interfacePath *field.Path,
-	networkGV schema.GroupVersion,
-	networkKind string) field.ErrorList {
+	interfaceSpec vmopv1.VirtualMachineNetworkInterfaceSpec,
+	oldRef *vmopv1common.LocalObjectRef,
+	providerTypes []pkgcfg.NetworkProviderType) field.ErrorList {
 
 	var allErrs field.ErrorList
+
+	ref := interfaceSpec.ExternalRef
+	if ref == nil {
+		return allErrs
+	}
+
+	p := interfacePath.Child("externalRef")
+
+	unchanged := oldRef != nil && *ref == *oldRef
+
+	// With the capability disabled, an unchanged stored reference is allowed
+	// so unrelated updates to the VM still succeed.
+	if !pkgcfg.FromContext(ctx).Features.BringYourOwnNetworkInterface && !unchanged {
+		allErrs = append(allErrs, field.Forbidden(p, "external network interfaces are not enabled"))
+	}
+
+	// Only privileged accounts may set or change an externalRef, since sharing
+	// a network interface between VMs is not supported. Unchanged references
+	// are allowed so non-privileged users can still update the VM.
+	if !ctx.IsPrivilegedAccount && !unchanged {
+		allErrs = append(allErrs, field.Forbidden(p, "only privileged users may set an external network interface"))
+	}
+
+	if interfaceSpec.Network != nil {
+		allErrs = append(allErrs, field.Forbidden(p, "network and externalRef are mutually exclusive"))
+	}
+
+	if interfaceSpec.MACAddr != "" {
+		allErrs = append(allErrs, field.Forbidden(p, "macAddr and externalRef are mutually exclusive"))
+	}
+
+	allErrs = append(allErrs, v.validateExternalRefKind(p, ref, providerTypes)...)
+
+	return allErrs
+}
+
+// validateExternalRefKind checks that the ExternalRef matches the API group of
+// a network provider supported in the namespace and, if so, one of that
+// provider's interface kinds. Unlike a network reference, an ExternalRef is
+// rejected when no supported provider has an external interface kind (e.g.,
+// the Named network provider).
+func (v validator) validateExternalRefKind(
+	p *field.Path,
+	ref *vmopv1common.LocalObjectRef,
+	providerTypes []pkgcfg.NetworkProviderType) field.ErrorList {
+
+	gv, err := schema.ParseGroupVersion(ref.APIVersion)
+	if err != nil {
+		return field.ErrorList{field.Invalid(p.Child("apiVersion"), ref.APIVersion, err.Error())}
+	}
+
+	return validateNetworkProviderGroupKind(
+		providerTypes,
+		p,
+		gv,
+		ref.Kind,
+		func(npv networkProviderValidation) []string { return npv.interfaceKinds },
+		true)
+}
+
+// validateNetworkProviderGroupKind checks that gv matches the API group of one
+// of the network providers in providerTypes and, if so, that kind is one of
+// the kinds returned by kindsFn for that provider. When none of providerTypes
+// has a validation, the reference is rejected if rejectNoProvider is true, and
+// otherwise allowed.
+func validateNetworkProviderGroupKind(
+	providerTypes []pkgcfg.NetworkProviderType,
+	refPath *field.Path,
+	gv schema.GroupVersion,
+	kind string,
+	kindsFn func(networkProviderValidation) []string,
+	rejectNoProvider bool) field.ErrorList {
 
 	// Collect validations for all supported provider types in this namespace.
 	var validations []networkProviderValidation
 	for _, pt := range providerTypes {
-		if v, ok := networkProviderValidations[pt]; ok {
-			validations = append(validations, v)
+		if npv, ok := networkProviderValidations[pt]; ok {
+			validations = append(validations, npv)
 		}
 	}
 
 	if len(validations) == 0 {
 		// No validation for any provider type (e.g., Named network provider).
-		return allErrs
+		if rejectNoProvider {
+			return field.ErrorList{field.Forbidden(refPath,
+				"no network provider in the namespace supports this reference")}
+		}
+		return nil
 	}
 
 	// Each entry in networkProviderValidations has a unique API group, so
 	// there is at most one match.
 	var matched *networkProviderValidation
 	for i := range validations {
-		if networkGV.Group == validations[i].group {
+		if gv.Group == validations[i].group {
 			matched = &validations[i]
 			break
 		}
@@ -1108,21 +1243,31 @@ func (v validator) validateNetworkInterfaceNetworkRef(
 		}
 		// Show the full user-provided APIVersion in the error so the message is
 		// as specific as possible, even though only the group determines matching.
-		return append(allErrs, field.NotSupported(
-			interfacePath.Child("network", "apiVersion"),
-			networkGV.String(),
-			supportedAPIVersions))
+		return field.ErrorList{field.NotSupported(refPath.Child("apiVersion"), gv.String(), supportedAPIVersions)}
 	}
 
 	// Group matched: check the kind against this provider's supported kinds.
-	if !slices.Contains(matched.kinds, networkKind) {
-		allErrs = append(allErrs, field.NotSupported(
-			interfacePath.Child("network", "kind"),
-			networkKind,
-			matched.kinds))
+	if kinds := kindsFn(*matched); !slices.Contains(kinds, kind) {
+		return field.ErrorList{field.NotSupported(refPath.Child("kind"), kind, kinds)}
 	}
 
-	return allErrs
+	return nil
+}
+
+func (v validator) validateNetworkInterfaceNetworkRef(
+	_ *pkgctx.WebhookRequestContext,
+	providerTypes []pkgcfg.NetworkProviderType,
+	interfacePath *field.Path,
+	networkGV schema.GroupVersion,
+	networkKind string) field.ErrorList {
+
+	return validateNetworkProviderGroupKind(
+		providerTypes,
+		interfacePath.Child("network"),
+		networkGV,
+		networkKind,
+		func(npv networkProviderValidation) []string { return npv.kinds },
+		false)
 }
 
 //nolint:gocyclo
@@ -1173,7 +1318,8 @@ func (v validator) validateNetworkInterfaceSpec(
 		allErrs = append(allErrs, field.Invalid(interfacePath.Child("name"), networkIfCRName, "is the resulting network interface name: "+msg))
 	}
 
-	if interfaceSpec.MACAddr != "" {
+	// The macAddr field is not allowed with an ExternalRef.
+	if interfaceSpec.MACAddr != "" && interfaceSpec.ExternalRef == nil {
 		if !slices.Contains(macAddressSupportNetworkGroups, networkGV.Group) {
 			allErrs = append(allErrs, field.Invalid(interfacePath.Child("macAddr"), interfaceSpec.MACAddr,
 				fmt.Sprintf("macAddr is available only with the following network providers: %s",
@@ -1229,7 +1375,7 @@ func (v validator) validateNetworkInterfaceSpec(
 				"dhcp4 cannot be used with IPv4 addresses in addresses field"))
 		}
 
-		if gw := interfaceSpec.Gateway4; gw != "" {
+		if gw := interfaceSpec.Gateway4; gw != "" && gw != "None" {
 			p := interfacePath.Child("gateway4")
 			allErrs = append(allErrs, field.Invalid(p, gw, "gateway4 is mutually exclusive with dhcp4"))
 		}
@@ -1242,7 +1388,7 @@ func (v validator) validateNetworkInterfaceSpec(
 				"dhcp6 cannot be used with IPv6 addresses in addresses field"))
 		}
 
-		if gw := interfaceSpec.Gateway6; gw != "" {
+		if gw := interfaceSpec.Gateway6; gw != "" && gw != "None" {
 			p := interfacePath.Child("gateway6")
 			allErrs = append(allErrs, field.Invalid(p, gw, "gateway6 is mutually exclusive with dhcp6"))
 		}
@@ -1527,7 +1673,64 @@ func (v validator) validateNetworkInterfaceSpecWithBootstrap(
 		}
 	}
 
+	dhcp4 := ptr.DerefWithDefault(interfaceSpec.DHCP4, false)
+	dhcp6 := ptr.DerefWithDefault(interfaceSpec.DHCP6, false)
+	ignoreRoutes4 := interfaceSpec.Gateway4 == "None"
+	ignoreRoutes6 := interfaceSpec.Gateway6 == "None"
+
+	if cloudInit != nil {
+		if dhcp4 && dhcp6 && ignoreRoutes4 != ignoreRoutes6 {
+			// Point at the gateway that is set to None, since that is the
+			// one that differs from the default.
+			fieldName, value := "gateway4", interfaceSpec.Gateway4
+			if ignoreRoutes6 {
+				fieldName, value = "gateway6", interfaceSpec.Gateway6
+			}
+			allErrs = append(allErrs, field.Invalid(
+				interfacePath.Child(fieldName),
+				value,
+				"dual-stack DHCP requires identical DHCP overrides; "+
+					"set both gateway4 and gateway6 to None to ignore DHCP "+
+					"routes, or omit both"))
+		}
+	} else {
+		if dhcp4 && ignoreRoutes4 {
+			allErrs = append(allErrs, field.Invalid(interfacePath.Child("gateway4"),
+				interfaceSpec.Gateway4, "gateway4 is mutually exclusive with dhcp4"))
+		}
+		if dhcp6 && ignoreRoutes6 {
+			allErrs = append(allErrs, field.Invalid(interfacePath.Child("gateway6"),
+				interfaceSpec.Gateway6, "gateway6 is mutually exclusive with dhcp6"))
+		}
+	}
+
 	return allErrs
+}
+
+// sharedVolumeChecksEnabled returns true if the feature gates that enable the
+// shared volume and controller checks are on.
+func sharedVolumeChecksEnabled(ctx context.Context) bool {
+	features := pkgcfg.FromContext(ctx).Features
+	return features.VMSharedDisks || features.AllDisksArePVCs
+}
+
+// hardwareChange reports whether spec.hardware differs between the old and new
+// VM. The comparison runs at most once per admission request, and only if a
+// volume check needs it.
+type hardwareChange struct {
+	oldVM, vm *vmopv1.VirtualMachine
+	evaluated bool
+	changed   bool
+}
+
+// Changed returns true if this is a create request or spec.hardware changed.
+func (h *hardwareChange) Changed() bool {
+	if !h.evaluated {
+		h.changed = h.oldVM == nil ||
+			!equality.Semantic.DeepEqual(h.oldVM.Spec.Hardware, h.vm.Spec.Hardware)
+		h.evaluated = true
+	}
+	return h.changed
 }
 
 func (v validator) validateVolumes(
@@ -1555,17 +1758,21 @@ func (v validator) validateVolumes(
 		volumePVCNamesSet = sets.New[string]()
 		oldVolumesMap     = map[string]*vmopv1.VirtualMachineVolume{}
 		newVolumesMap     = map[string]*vmopv1.VirtualMachineVolume{}
+		hwChange          = hardwareChange{oldVM: oldVM, vm: vm}
 	)
 
-	for _, v := range vm.Spec.Volumes {
-		if v.Name != "" {
-			newVolumesMap[v.Name] = &v
+	for i := range vm.Spec.Volumes {
+		vol := &vm.Spec.Volumes[i]
+		if vol.Name != "" {
+			newVolumesMap[vol.Name] = vol
 		}
 	}
+
 	if oldVM != nil {
-		for _, v := range oldVM.Spec.Volumes {
-			if v.Name != "" {
-				oldVolumesMap[v.Name] = &v
+		for i := range oldVM.Spec.Volumes {
+			vol := &oldVM.Spec.Volumes[i]
+			if vol.Name != "" {
+				oldVolumesMap[vol.Name] = vol
 			}
 		}
 
@@ -1627,6 +1834,7 @@ func (v validator) validateVolumes(
 				vm,
 				oldVolumesMap[vol.Name],
 				vol,
+				&hwChange,
 				volPath)...)
 
 	}
@@ -1676,7 +1884,7 @@ func (v validator) validateControllerFields(
 }
 
 func (v validator) validateApplicationFields(
-	vm *vmopv1.VirtualMachine,
+	hardware *vmopv1.VirtualMachineHardwareSpec,
 	vol vmopv1.VirtualMachineVolume,
 	volPath field.Path,
 ) field.ErrorList {
@@ -1711,9 +1919,10 @@ func (v validator) validateApplicationFields(
 		// Validate that the controller sharing mode is Physical for MicrosoftWSFC volumes
 		// if a controller is specified.
 		if vol.ControllerBusNumber != nil && vol.ControllerType != "" {
-			controllerSpecs := vmopv1util.NewControllerSpecs(*vm)
-			if controller, ok := controllerSpecs.Get(vol.ControllerType, *vol.ControllerBusNumber); ok {
-				if vmopv1util.GetControllerSharingMode(controller) != vmopv1util.MicrosoftWSFCControllerSharingMode {
+			if sharingMode, ok := vmopv1util.GetControllerSharingModeForBus(
+				hardware, vol.ControllerType, *vol.ControllerBusNumber); ok {
+
+				if sharingMode != vmopv1util.MicrosoftWSFCControllerSharingMode {
 					allErrs = append(allErrs, field.Invalid(
 						volPath.Child("applicationType"),
 						vol.ApplicationType,
@@ -1732,6 +1941,7 @@ func (v validator) validateVolume(
 	oldVM, vm *vmopv1.VirtualMachine,
 	oldVol *vmopv1.VirtualMachineVolume,
 	vol vmopv1.VirtualMachineVolume,
+	hwChange *hardwareChange,
 	volPath *field.Path) field.ErrorList {
 
 	var (
@@ -1750,9 +1960,7 @@ func (v validator) validateVolume(
 		}
 	}
 
-	if !pkgcfg.FromContext(ctx).Features.VMSharedDisks &&
-		!pkgcfg.FromContext(ctx).Features.AllDisksArePVCs {
-
+	if !sharedVolumeChecksEnabled(ctx) {
 		return allErrs
 	}
 
@@ -1763,33 +1971,20 @@ func (v validator) validateVolume(
 	}
 
 	allErrs = append(allErrs,
-		v.validateApplicationFields(vm, vol, *volPath)...,
+		v.validateApplicationFields(vm.Spec.Hardware, vol, *volPath)...,
 	)
 
 	// Validate access mode, sharing mode, and controller combinations if VM is
 	// being created or volume is being updated.
 	// Skip the validation if the volume is not being updated to avoid rejecting
 	// an update caused by an external state change.
-	var (
-		volumeChanged   bool
-		hardwareChanged bool
-	)
+	volumeChanged := oldVol == nil || !equality.Semantic.DeepEqual(*oldVol, vol)
 
-	if oldVol == nil || !equality.Semantic.DeepEqual(*oldVol, vol) {
-		volumeChanged = true
-	}
-
-	if oldVol == nil || vm == nil ||
-		!equality.Semantic.DeepEqual(oldVM.Spec.Hardware, vm.Spec.Hardware) {
-
-		hardwareChanged = true
-	}
-
-	if volumeChanged || hardwareChanged {
+	if volumeChanged || hwChange.Changed() {
 		allErrs = append(allErrs,
 			v.validateSharedVolumesOrControllers(
 				ctx,
-				*vm,
+				vm,
 				vol,
 				volPath, pvcPath,
 			)...,
@@ -1799,7 +1994,7 @@ func (v validator) validateVolume(
 			"Skipping volume access mode and sharing mode validation",
 			"volume", vol.Name,
 			"volumeChanged", volumeChanged,
-			"hardwareChanged", hardwareChanged,
+			"hardwareChanged", false,
 		)
 	}
 
@@ -1855,7 +2050,7 @@ func (v validator) validateVolumeImmutableFields(
 // - That a disk cannot be encrypted if it is shared or if the controller is shared.
 func (v validator) validateSharedVolumesOrControllers(
 	ctx *pkgctx.WebhookRequestContext,
-	vm vmopv1.VirtualMachine,
+	vm *vmopv1.VirtualMachine,
 	vol vmopv1.VirtualMachineVolume,
 	volPath, pvcPath *field.Path) field.ErrorList {
 
@@ -1918,10 +2113,14 @@ func (v validator) validateSharedVolumesOrControllers(
 
 	// Get the controller sharing mode for the specified controller
 	controllerSharingMode := v.getControllerSharingMode(
-		vm,
+		vm.Spec.Hardware,
 		vol,
 	)
+	// A controller without a bus number has not been assigned yet, so it
+	// cannot be shared. validateControllerFields reports the missing bus
+	// number.
 	controllerShared = vol.ControllerType == vmopv1.VirtualControllerTypeSCSI &&
+		vol.ControllerBusNumber != nil &&
 		(controllerSharingMode == vmopv1.VirtualControllerSharingModePhysical ||
 			controllerSharingMode == vmopv1.VirtualControllerSharingModeVirtual)
 
@@ -1980,14 +2179,16 @@ func (v validator) validateSharedVolumesOrControllers(
 	//           shared.
 	//
 	// Skip this check until a controller has actually been assigned to the
-	// volume (vol.ControllerType != ""). Controller placement is computed
-	// by the mutation webhook only after schema-upgrade backfill has
-	// populated spec.hardware.*Controllers from the VM's real,
-	// already-created state, so an unset ControllerType means placement is
-	// still pending, not invalid. Once a controller has been assigned,
-	// this rule still applies -- e.g. the user explicitly referenced an
-	// existing, non-shared controller.
-	if pvcShared && !volShared && vol.ControllerType != "" && !controllerShared {
+	// volume (vol.ControllerType != "" and vol.ControllerBusNumber != nil).
+	// Controller placement is computed by the mutation webhook only after
+	// schema-upgrade backfill has populated spec.hardware.*Controllers from
+	// the VM's real, already-created state, so an unset ControllerType or
+	// ControllerBusNumber means placement is still pending, not invalid.
+	// Once a controller has been assigned, this rule still applies -- e.g.
+	// the user explicitly referenced an existing, non-shared controller.
+	if pvcShared && !volShared && vol.ControllerType != "" &&
+		vol.ControllerBusNumber != nil && !controllerShared {
+
 		allErrs = append(allErrs,
 			field.Invalid(
 				volPath.Child("sharingMode"),
@@ -2006,7 +2207,7 @@ func (v validator) validateSharedVolumesOrControllers(
 // sharing mode, otherwise returns the default sharing mode for the volume
 // based on the application type.
 func (v validator) getControllerSharingMode(
-	vm vmopv1.VirtualMachine,
+	hardware *vmopv1.VirtualMachineHardwareSpec,
 	vol vmopv1.VirtualMachineVolume,
 ) vmopv1.VirtualControllerSharingMode {
 
@@ -2014,9 +2215,10 @@ func (v validator) getControllerSharingMode(
 	controllerBusNumber := vol.ControllerBusNumber
 
 	if controllerType != "" && controllerBusNumber != nil {
-		controllerSpecs := vmopv1util.NewControllerSpecs(vm)
-		if controller, ok := controllerSpecs.Get(controllerType, *controllerBusNumber); ok {
-			return vmopv1util.GetControllerSharingMode(controller)
+		if sharingMode, ok := vmopv1util.GetControllerSharingModeForBus(
+			hardware, controllerType, *controllerBusNumber); ok {
+
+			return sharingMode
 		}
 	}
 
@@ -2483,6 +2685,7 @@ func (v validator) validateHardware(
 
 	allErrs = append(allErrs, v.validateCdrom(ctx, newVM, oldVM)...)
 	allErrs = append(allErrs, v.validateControllers(ctx, newVM, oldVM)...)
+	allErrs = append(allErrs, v.validateFlexFields(ctx, newVM, oldVM)...)
 
 	return allErrs
 }
@@ -2589,6 +2792,9 @@ func (v validator) validateImmutableNetwork(
 		}
 		if !reflect.DeepEqual(newInterface.Network, oldInterface.Network) {
 			allErrs = append(allErrs, field.Forbidden(pi.Child("network"), validation.FieldImmutableErrorMsg))
+		}
+		if !reflect.DeepEqual(newInterface.ExternalRef, oldInterface.ExternalRef) {
+			allErrs = append(allErrs, field.Forbidden(pi.Child("externalRef"), validation.FieldImmutableErrorMsg))
 		}
 
 		allErrs = append(allErrs,
@@ -3550,7 +3756,7 @@ func (v validator) validateVMAffinityOnUpdate(
 // - vm.Spec.Bootstrap.CloudInit.InstanceID (immutable if set)
 // - vm.Spec.Hardware.*Controllers
 // - vm.Spec.Advanced.{vmx-tagged first-class fields} (VMServiceClasslessVM)
-// - vm.Spec.Network.Interfaces[i].{Type,VMXNet3,VNUMANodeID} (VMServiceClasslessVM)
+// - vm.Spec.Network.Interfaces[i] (VMServiceClasslessVM or VMNetworkUnitNumbers)
 // Fields that are immutable will not be validated.
 func (v validator) validateFieldsDuringSchemaUpgrade(
 	ctx *pkgctx.WebhookRequestContext,
@@ -3571,9 +3777,16 @@ func (v validator) validateFieldsDuringSchemaUpgrade(
 		allErrs = append(allErrs,
 			validateAdvancedVMXFieldsNotChanged(specPath, vm.Spec.Advanced, oldVM.Spec.Advanced)...)
 		allErrs = append(allErrs,
-			validateNICBackfilledFieldsNotChanged(specPath, vm, oldVM)...)
-		allErrs = append(allErrs,
 			validateComputeConfigBackfilledFieldsNotChanged(specPath, vm, oldVM)...)
+	}
+
+	// The schema upgrade records a VM's observed NIC unit numbers into
+	// spec.network.interfaces when VMNetworkUnitNumbers is enabled, so the
+	// interfaces guard applies under that capability too (G16), not only
+	// under VMServiceClasslessVM, which backfills the same fields.
+	if features := pkgcfg.FromContext(ctx).Features; features.VMServiceClasslessVM || features.VMNetworkUnitNumbers {
+		allErrs = append(allErrs,
+			validateNICBackfilledFieldsNotChanged(specPath, vm, oldVM)...)
 	}
 
 	if !pkgcfg.FromContext(ctx).Features.VMSharedDisks {

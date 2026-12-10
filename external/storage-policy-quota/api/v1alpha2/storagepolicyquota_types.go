@@ -71,7 +71,6 @@ type StoragePolicyQuotaStatus struct {
 
 //+kubebuilder:object:root=true
 //+kubebuilder:subresource:status
-//+kubebuilder:storageversion
 
 // StoragePolicyQuota is the Schema for the storagepolicyquotas API
 type StoragePolicyQuota struct {

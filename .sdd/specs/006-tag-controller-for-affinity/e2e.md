@@ -32,7 +32,7 @@ Verifying the vCenter-side tag is what actually proves the behavior; asserting o
 
 | Scenario | Verifies |
 |----------|----------|
-| creates a VM whose affinity references its own label and observes the Tag CR and the vCenter tag | US1.1 — `Tag` exists in the namespace with the derived name, `spec.key`/`spec.value`, the label mirror, and one owner reference to the VM; vCenter tag `<key>:<value>` in category `<namespace>` is attached |
+| creates a VM whose affinity references its own label and observes the Tag CR and the vCenter tag | US1.1 — `Tag` exists in the namespace with the derived name, `spec.name`/`kind`/`membership`, the source label `spec.key`/`spec.value`, the label mirror, and one owner reference to the VM; vCenter tag `<key>:<value>` in category `<namespace>` is attached |
 | adds a second VM with the same label and affinity and observes two owners on one Tag CR | US1.2 — exactly one `Tag` resource, two owner references, both VMs tagged in vCenter |
 | creates a VM with two labels but affinity referencing only one | US1.3 — a `Tag` exists for the referenced label only; the unreferenced label produces no `Tag` and no vCenter tag (spec G3) |
 | creates a VM whose affinity (a `VmToVmGroupsAntiAffinity`-style term) references a label the VM does not itself carry | US1.4 — a `Tag` is created with the VM as sole owner even though it does not carry the pair; the VM itself is **not** given the vCenter tag; a second VM created afterward carrying that label **is** tagged once the `Tag` exists (US2 mechanics) |
@@ -50,13 +50,21 @@ Verifying the vCenter-side tag is what actually proves the behavior; asserting o
 
 ### US3 — label participation changes and tag carriage converges
 
-`spec.affinity` is immutable (spec NG8), so these scenarios change a running VM's **labels**. Ownership follows the affinity reference alone, so dropping a label never drops ownership — the VM's `spec.affinity` still references the pair and cannot change — only that VM's own vCenter tag carriage reacts.
+These scenarios change a running VM's **labels**, not its `spec.affinity`. Ownership follows the affinity reference alone, so dropping a label never drops ownership — the VM's `spec.affinity` still references the pair — only that VM's own vCenter tag carriage reacts.
 
 | Scenario | Verifies |
 |----------|----------|
 | drops the label on the sole owner and observes the Tag CR survive while only the vCenter tag is removed | US3.2, SC-005 — the VM's vCenter tag is removed, but its owner reference is **unaffected** and the `Tag` is **not** deleted (its `spec.affinity` still references the pair), with no power cycle or re-create |
 | swaps a referenced label for another referenced label in one update and observes the vCenter tag follow | US3.4 and US3.5 — the VM references two pairs and carries one; after the swap it carries the gained pair's vCenter tag and not the dropped one, it still owns **both** `Tag`s, and a peer VM that carries the dropped pair keeps its own tag. The label-gain direction is what neither scenario above covers |
 | drops the label on one of two owners and observes both owners and the label-only VM keep their Tag-CR standing | US3.1 and US3.3 — the relabeled VM's owner reference is **unaffected** and both owners remain; the relabeled VM loses its vCenter tag because it no longer carries the label, the surviving owner keeps its own vCenter tag, and a third label-only VM **keeps** its tag. Assert the surviving owner and the label-only VM with `Consistently`, so a regression that untags either fails rather than racing to a pass |
+
+### US3.6 — affinity changes on a live VM
+
+Covered by the existing `updates affinity and tags` table in `test/e2e/vmservice/vmservice/virtualmachine/vm_group.go`, which runs at each power state with `HardAffinityDuringExecutionLabel`. It is not duplicated in the `Tag` suite.
+
+| Scenario | Verifies |
+|----------|----------|
+| changes host affinity and the referenced label on a running, powered-off and resized VM, and while an administrator has paused the VM the change is deferred, and replaces an anti-affinity target | US3.6 — the backend policy and the attached vCenter tags converge to the new affinity, affinity is skipped while the VM is paused, so a pending change applies once the VM is unpaused. The test asserts vCenter state (policy receipts and attached tags), not the `Tag` resource's owner references, so asserting that the VM's owner reference is removed from a `Tag` it no longer references is an extension of that test rather than a new scenario |
 
 ### Edge cases from `spec.md`
 
@@ -72,7 +80,6 @@ Verifying the vCenter-side tag is what actually proves the behavior; asserting o
 
 - Flag-off behavior (spec SC-006) is unit-tested only. Toggling `Features.TaggingAPI` requires restarting the controller manager on the Supervisor, which is outside what this suite does; the flag-off path's equivalence to today's behavior is asserted in `pkg/providers/vsphere/virtualmachine/` unit tests (tasks.md T010).
 - The concurrent-owner-reference race (two VMs patching the same `Tag` simultaneously) is covered by the envtest integration test (tasks.md T027), not E2E — reliably interleaving two reconciles against a real Supervisor is not achievable, while envtest can drive both writes deterministically.
-- `status.id` remaining empty (spec NG1) needs no scenario: it is an absence, already asserted at the unit level, with no cluster-observable consequence.
 - Admission rule V5 (resource name must equal the derived name) is unit-tested only; it can only be triggered by hand-authoring a `Tag`, which no supported workflow does.
 - Unsupported label-selector operators being ignored rather than fatal is unit-tested only — it has no cluster-observable effect beyond the absence of a tag.
 - The two accepted limitations of diffing against the ExtraConfig record rather than the live attached-tag list (spec "Edge cases": a tag detached out of band is not re-applied, and a remove may be emitted for a tag already gone) are not E2E-tested. The first would require detaching a tag directly in vCenter to assert that VM Operator does *not* react, which is a test that passes for the wrong reasons; the second has no observable effect. Both are covered at the unit level (tasks.md T014a).

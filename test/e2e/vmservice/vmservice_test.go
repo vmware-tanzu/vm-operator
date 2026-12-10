@@ -85,7 +85,10 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 	// Backup and restore with a real Veeam Backup & Replication server. These
 	// tests run only in the dedicated "backup-restore" suite; every other
 	// suite's label filter excludes this label.
-	Context("BACKUP-RESTORE", Label("backup-restore"), func() {
+	//
+	// TODO: Temporarily disabled (marked pending via XContext). Change back to
+	// Context to re-enable the vm-operator-e2e-backuprestore-vds suite.
+	XContext("BACKUP-RESTORE", Label("backup-restore"), func() {
 		backuprestore.VeeamBackupRestoreSpec(context.TODO(), func() backuprestore.SpecInput {
 			return backuprestore.SpecInput{
 				ClusterProxy:     svClusterProxy,

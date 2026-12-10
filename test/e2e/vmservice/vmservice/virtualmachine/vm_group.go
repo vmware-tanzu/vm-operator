@@ -249,7 +249,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Verifying each VM is released only after the previous one is on")
 
-			verifyReleaseOrder(ctx, svClusterClient, input.WCPNamespaceName,
+			verifyReleaseOrder(ctx, config, svClusterClient, input.WCPNamespaceName,
 				[]string{vm1Name, vm2Name, vm3Name}, vmopv1.VirtualMachinePowerStateOn, 5*time.Minute)
 
 			By("Verifying each VM powered on once, after the delay of its boot order group")
@@ -311,7 +311,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Waiting for VM4 to be created and powered on")
 			vmoperator.WaitForVirtualMachineToExist(ctx, config, svClusterClient, input.WCPNamespaceName, vm4Name)
-			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm4Name, vmopv1.VirtualMachinePowerStateOn)
+			waitForVMPowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm4Name, vmopv1.VirtualMachinePowerStateOn)
 
 			By("Setting VM4 spec.groupName to the VirtualMachineGroup")
 
@@ -339,7 +339,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			By("Waiting for all VMs to be powered off")
 
 			for _, vmName := range vmMemberNames {
-				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, vmopv1.VirtualMachinePowerStateOff)
+				waitForVMPowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, vmopv1.VirtualMachinePowerStateOff)
 			}
 
 			By("Verifying VirtualMachineGroup has Ready condition set to true after power off")
@@ -378,7 +378,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			vmoperator.WaitOnVirtualMachineGroupCondition(ctx, config, svClusterClient, input.WCPNamespaceName, vmgRootName, readyTrueCondition)
 
 			By("Verifying power state sync forces VM1 back to PoweredOff to match group state")
-			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm1Name, vmopv1.VirtualMachinePowerStateOff)
+			waitForVMPowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm1Name, vmopv1.VirtualMachinePowerStateOff)
 		})
 	})
 
@@ -461,7 +461,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Verifying each boot order group is released only after the previous one is on")
 
-			verifyReleaseOrder(ctx, svClusterClient, input.WCPNamespaceName,
+			verifyReleaseOrder(ctx, config, svClusterClient, input.WCPNamespaceName,
 				[]string{vm1Name, vm2Name, vm3Name}, vmopv1.VirtualMachinePowerStateOn, 5*time.Minute)
 
 			By("Verifying each VM powered on once, with the delay of its boot order group counted from the previous one")
@@ -538,7 +538,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Waiting for vm2 to be released for power-on while it is still off")
 
-			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm1Name, "PoweredOn")
+			waitForVMPowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm1Name, "PoweredOn")
 			Eventually(func(g Gomega) {
 				vm2, err := utils.GetVirtualMachine(ctx, svClusterClient, input.WCPNamespaceName, vm2Name)
 				g.Expect(err).NotTo(HaveOccurred())
@@ -563,7 +563,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Verifying every VM powers off, and vm2 does not power on after its delay")
 
-			waitForPowerStates(ctx, svClusterClient, input.WCPNamespaceName, vmMemberNames, vmopv1.VirtualMachinePowerStateOff, 3*time.Minute)
+			waitForPowerStates(ctx, config, svClusterClient, input.WCPNamespaceName, vmMemberNames, vmopv1.VirtualMachinePowerStateOff, 3*time.Minute)
 			Consistently(func(g Gomega) {
 				vm2, err := utils.GetVirtualMachine(ctx, svClusterClient, input.WCPNamespaceName, vm2Name)
 				g.Expect(err).NotTo(HaveOccurred())
@@ -644,7 +644,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			By("Waiting for all VMs to be powered on")
 
 			for _, vmName := range vmMemberNames {
-				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, vmopv1.VirtualMachinePowerStateOn)
+				waitForVMPowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, vmopv1.VirtualMachinePowerStateOn)
 			}
 
 			By("Waiting for all VMs to have group linked condition set to true")
@@ -671,7 +671,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Verifying each boot order group is released only after the previous one is off")
 
-			verifyReleaseOrder(ctx, svClusterClient, input.WCPNamespaceName,
+			verifyReleaseOrder(ctx, config, svClusterClient, input.WCPNamespaceName,
 				[]string{vm3Name, vm2Name, vm1Name}, vmopv1.VirtualMachinePowerStateOff, 5*time.Minute)
 
 			By("Verifying each VM powered off once, with the delay of its boot order group counted from the previous one")
@@ -707,7 +707,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			vm3Patch.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
 			vm3Patch.Spec.PowerOffMode = vmopv1.VirtualMachinePowerOpModeHard
 			Expect(svClusterClient.Patch(ctx, vm3Patch, ctrlclient.MergeFrom(vm3))).To(Succeed(), "failed to power off vm3")
-			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm3Name, "PoweredOff")
+			waitForVMPowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm3Name, "PoweredOff")
 
 			By("Adding a stale stamp to vm1, which has no delay, so the group must remove it")
 
@@ -806,7 +806,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 				g.Expect(vm1.Spec.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOff))
 				g.Expect(vm1.Annotations).ToNot(HaveKey(pkgconst.ApplyPowerStateTimeAnnotation), "vm1 was stamped")
 			}, "2m", "1s").Should(Succeed(), "vm1 was not released without a stamp")
-			waitForPowerStates(ctx, svClusterClient, input.WCPNamespaceName, vmMemberNames, vmopv1.VirtualMachinePowerStateOff, 3*time.Minute)
+			waitForPowerStates(ctx, config, svClusterClient, input.WCPNamespaceName, vmMemberNames, vmopv1.VirtualMachinePowerStateOff, 3*time.Minute)
 			verifyOrder()
 
 			By("Verifying vm4 powered off once without its delay, and vm2 once after its delay")
@@ -883,7 +883,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Verifying vm3 powers off after the delay of the child group, counted from when vm1 was off, then vm2 after its own delay")
 
-			waitForPowerStates(ctx, svClusterClient, input.WCPNamespaceName, vmMemberNames, vmopv1.VirtualMachinePowerStateOff, 3*time.Minute)
+			waitForPowerStates(ctx, config, svClusterClient, input.WCPNamespaceName, vmMemberNames, vmopv1.VirtualMachinePowerStateOff, 3*time.Minute)
 			verifyOrder()
 
 			// The delay of the first group of the child must be ignored.
@@ -941,7 +941,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Waiting for vm3 to power off and vm2 to be released with a stamp")
 
-			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm3Name, "PoweredOff")
+			waitForVMPowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm3Name, "PoweredOff")
 			var vm2Stamp string
 			Eventually(func(g Gomega) {
 				vm2, err := utils.GetVirtualMachine(ctx, svClusterClient, input.WCPNamespaceName, vm2Name)
@@ -981,7 +981,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Waiting for all VMs to power off, with vm1 held until vm2 and vm4 are off")
 
-			waitForPowerStates(ctx, svClusterClient, input.WCPNamespaceName, vmMemberNames, vmopv1.VirtualMachinePowerStateOff, 5*time.Minute)
+			waitForPowerStates(ctx, config, svClusterClient, input.WCPNamespaceName, vmMemberNames, vmopv1.VirtualMachinePowerStateOff, 5*time.Minute)
 			verifyOrder()
 
 			By("Verifying vm2 and vm4 each powered off once after the window, counted from when each was released")
@@ -1079,7 +1079,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Waiting for vm3 to power off and vm2 to be released")
 
-			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm3Name, "PoweredOff")
+			waitForVMPowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm3Name, "PoweredOff")
 			Eventually(func(g Gomega) {
 				vm2, err := utils.GetVirtualMachine(ctx, svClusterClient, input.WCPNamespaceName, vm2Name)
 				g.Expect(err).NotTo(HaveOccurred())
@@ -1102,14 +1102,14 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 				g.Expect(err).NotTo(HaveOccurred())
 				g.Expect(vm3.Spec.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOff))
 			}, "1m", "2s").Should(Succeed(), "the group did not set vm3 back to PoweredOff")
-			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm3Name, "PoweredOff")
+			waitForVMPowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm3Name, "PoweredOff")
 
 			// vm2 is still in its delay, so vm1 must stay held.
 			verifyHeld(ctx, svClusterClient, input.WCPNamespaceName, []string{vm1Name}, vmopv1.VirtualMachinePowerStateOff)
 
 			By("Waiting for all VMs to power off, with vm1 released only after vm2 is off")
 
-			waitForPowerStates(ctx, svClusterClient, input.WCPNamespaceName, vmMemberNames, vmopv1.VirtualMachinePowerStateOff, vm2PowerOffDelay+2*time.Minute)
+			waitForPowerStates(ctx, config, svClusterClient, input.WCPNamespaceName, vmMemberNames, vmopv1.VirtualMachinePowerStateOff, vm2PowerOffDelay+2*time.Minute)
 			verifyOrder()
 
 			By("Verifying vm2 powered off once, after its delay counted from when vm3 was first off")
@@ -1154,7 +1154,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Verifying each boot order group is released only after the group before it is off")
 
-			verifyReleaseOrder(ctx, svClusterClient, input.WCPNamespaceName,
+			verifyReleaseOrder(ctx, config, svClusterClient, input.WCPNamespaceName,
 				[]string{vm3Name, vm2Name, vm1Name}, vmopv1.VirtualMachinePowerStateOff, 3*time.Minute)
 
 			By("Verifying VirtualMachineGroup has Ready condition set to true")
@@ -1234,7 +1234,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			vm2Patch.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
 			vm2Patch.Spec.PowerOffMode = vmopv1.VirtualMachinePowerOpModeHard
 			Expect(svClusterClient.Patch(ctx, vm2Patch, ctrlclient.MergeFrom(vm2))).To(Succeed(), "failed to power off vm2")
-			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm2Name, "PoweredOff")
+			waitForVMPowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm2Name, "PoweredOff")
 
 			By("Forcing a power state sync, which releases vm2 for power-on with a delay")
 
@@ -1259,7 +1259,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Verifying every VM powers off in reverse boot order, and none powers on after the delay")
 
-			waitForPowerStates(ctx, svClusterClient, input.WCPNamespaceName, vmMemberNames, vmopv1.VirtualMachinePowerStateOff, 3*time.Minute)
+			waitForPowerStates(ctx, config, svClusterClient, input.WCPNamespaceName, vmMemberNames, vmopv1.VirtualMachinePowerStateOff, 3*time.Minute)
 			verifyOrder()
 			Consistently(func(g Gomega) {
 				for _, name := range vmMemberNames {
@@ -1310,7 +1310,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Verifying vm3 powers off, and vm2 and vm1 are held while vm6 is not linked")
 
-			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm3Name, "PoweredOff")
+			waitForVMPowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm3Name, "PoweredOff")
 			verifyHeld(ctx, svClusterClient, input.WCPNamespaceName, []string{vm2Name, vm1Name}, vmopv1.VirtualMachinePowerStateOff)
 
 			queued := metav1.Condition{
@@ -1363,7 +1363,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Verifying vm6 is set to PoweredOff, and vm2 and vm1 are held while vm2 and vm4 are not linked")
 
-			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm6Name, "PoweredOff")
+			waitForVMPowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm6Name, "PoweredOff")
 			verifyHeld(ctx, svClusterClient, input.WCPNamespaceName, []string{vm2Name, vm1Name}, vmopv1.VirtualMachinePowerStateOff)
 			vmoperator.WaitOnVirtualMachineGroupMemberCondition(ctx, config, svClusterClient, input.WCPNamespaceName, vmgRootName, vm4Name, vmKind,
 				metav1.Condition{
@@ -1378,7 +1378,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Verifying vm2 and vm4 power off, then vm1")
 
-			verifyReleaseOrderGroups(ctx, svClusterClient, input.WCPNamespaceName,
+			verifyReleaseOrderGroups(ctx, config, svClusterClient, input.WCPNamespaceName,
 				[][]string{{vm3Name, vm6Name}, {vm2Name, vm4Name}, {vm1Name}}, vmopv1.VirtualMachinePowerStateOff, 3*time.Minute)
 
 			By("Powering on vm1 while vm5 (missing) keeps the request open")
@@ -1396,7 +1396,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 				g.Expect(err).NotTo(HaveOccurred())
 				g.Expect(vm1.Spec.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOff))
 			}, "1m", "2s").Should(Succeed(), "the group did not set vm1 back to PoweredOff")
-			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm1Name, "PoweredOff")
+			waitForVMPowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm1Name, "PoweredOff")
 
 			By("Removing vm5 from the boot order")
 
@@ -1443,7 +1443,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Verifying vm2 powers off and vm1 is held")
 
-			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm2Name, "PoweredOff")
+			waitForVMPowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm2Name, "PoweredOff")
 			verifyHeld(ctx, svClusterClient, input.WCPNamespaceName, []string{vm1Name}, vmopv1.VirtualMachinePowerStateOff)
 
 			By("Deleting the VirtualMachineGroup while the walk is blocked")
@@ -1517,7 +1517,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			vm2Patch.Spec.PowerState = vmopv1.VirtualMachinePowerStateSuspended
 			vm2Patch.Spec.SuspendMode = vmopv1.VirtualMachinePowerOpModeHard
 			Expect(svClusterClient.Patch(ctx, vm2Patch, ctrlclient.MergeFrom(vm2))).To(Succeed(), "failed to suspend vm2")
-			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm2Name, "Suspended")
+			waitForVMPowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm2Name, "Suspended")
 
 			// The VMs are linked only after they are created. A new VM that is
 			// linked earlier waits for the group placement, which does not
@@ -1540,7 +1540,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Verifying vm2 is resumed, and vm3 is held and Queued while vm1, vm4 and vm5 are not on")
 
-			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm2Name, "PoweredOn")
+			waitForVMPowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm2Name, "PoweredOn")
 			verifyHeld(ctx, svClusterClient, input.WCPNamespaceName, []string{vm3Name}, vmopv1.VirtualMachinePowerStateOn)
 			vmoperator.WaitOnVirtualMachineGroupMemberCondition(ctx, config, svClusterClient, input.WCPNamespaceName, vmgRootName, vm3Name, vmKind,
 				metav1.Condition{
@@ -1563,13 +1563,13 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			vm1Patch := vm1Latest.DeepCopy()
 			delete(vm1Patch.Annotations, powerOnCheckAnnotation)
 			Expect(adminClient.Patch(ctx, vm1Patch, ctrlclient.MergeFrom(vm1Latest))).To(Succeed(), "failed to remove the annotation from vm1")
-			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm1Name, "PoweredOn")
+			waitForVMPowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm1Name, "PoweredOn")
 			verifyHeld(ctx, svClusterClient, input.WCPNamespaceName, []string{vm3Name}, vmopv1.VirtualMachinePowerStateOn)
 
 			By("Linking vm4 to the group")
 
 			linkVMsToGroup(ctx, config, svClusterClient, input.WCPNamespaceName, vmgRootName, []string{vm4Name})
-			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm4Name, "PoweredOn")
+			waitForVMPowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm4Name, "PoweredOn")
 			verifyHeld(ctx, svClusterClient, input.WCPNamespaceName, []string{vm3Name}, vmopv1.VirtualMachinePowerStateOn)
 
 			By("Editing the PowerOnDelay of vm3's boot order group, and adding vm6 as a new last boot order group with no delay, while vm3 is held")
@@ -1594,7 +1594,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Waiting for all VMs to power on, with vm3 released only after the first boot order group is on, and vm6 after vm3")
 
-			waitForPowerStates(ctx, svClusterClient, input.WCPNamespaceName, vmMemberNames, vmopv1.VirtualMachinePowerStateOn, 3*time.Minute)
+			waitForPowerStates(ctx, config, svClusterClient, input.WCPNamespaceName, vmMemberNames, vmopv1.VirtualMachinePowerStateOn, 3*time.Minute)
 			verifyOrder()
 
 			By("Verifying vm3 powered on once after its edited delay, counted from when vm5 was on")
@@ -1664,12 +1664,12 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 				g.Spec.SuspendMode = vmopv1.VirtualMachinePowerOpModeHard
 			}, "failed to suspend the VirtualMachineGroup")
 			for _, name := range vmMemberNames {
-				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, name, "Suspended")
+				waitForVMPowerState(ctx, config, svClusterClient, input.WCPNamespaceName, name, "Suspended")
 			}
 
 			By("Powering on the group, which resumes the suspended members in boot order")
 
-			powerOnGroupInOrder(ctx, svClusterClient, groupKey, []string{vm1Name, vm2Name, vm3Name})
+			powerOnGroupInOrder(ctx, config, svClusterClient, groupKey, []string{vm1Name, vm2Name, vm3Name})
 
 			By("Suspending vm3 directly, then powering off the group in Soft mode")
 
@@ -1681,7 +1681,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Verifying the suspended vm3 counts as off, so vm2 and then vm1 are released, and vm3 stays suspended and not synced")
 
-			verifyReleaseOrder(ctx, svClusterClient, input.WCPNamespaceName,
+			verifyReleaseOrder(ctx, config, svClusterClient, input.WCPNamespaceName,
 				[]string{vm2Name, vm1Name}, vmopv1.VirtualMachinePowerStateOff, 3*time.Minute)
 			vmoperator.WaitOnVirtualMachineGroupMemberCondition(ctx, config, svClusterClient, input.WCPNamespaceName, vmgRootName, vm3Name, vmKind,
 				metav1.Condition{
@@ -1696,7 +1696,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Powering on the group again, then suspending vm3 directly and powering off the group in Hard mode")
 
-			powerOnGroupInOrder(ctx, svClusterClient, groupKey, []string{vm1Name, vm2Name, vm3Name})
+			powerOnGroupInOrder(ctx, config, svClusterClient, groupKey, []string{vm1Name, vm2Name, vm3Name})
 			suspendVM(ctx, config, svClusterClient, input.WCPNamespaceName, vm3Name)
 			patchVMGroup(ctx, svClusterClient, groupKey, &vmopv1.VirtualMachineGroup{}, func(g *vmopv1.VirtualMachineGroup) {
 				g.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
@@ -1705,7 +1705,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Verifying vm3 is powered off, not left suspended, before vm2 and vm1")
 
-			verifyReleaseOrder(ctx, svClusterClient, input.WCPNamespaceName,
+			verifyReleaseOrder(ctx, config, svClusterClient, input.WCPNamespaceName,
 				[]string{vm3Name, vm2Name, vm1Name}, vmopv1.VirtualMachinePowerStateOff, 3*time.Minute)
 		})
 
@@ -1829,7 +1829,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 				patchVMGroup(ctx, svClusterClient, groupKey, &vmopv1.VirtualMachineGroup{}, func(g *vmopv1.VirtualMachineGroup) {
 					g.Spec.BootOrder[0], g.Spec.BootOrder[1] = g.Spec.BootOrder[1], g.Spec.BootOrder[0]
 				}, "failed to reorder the boot order")
-				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm1Name, "PoweredOff")
+				waitForVMPowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm1Name, "PoweredOff")
 				// vCenter is checked and not the status, which can trail it.
 				expectNoVMPowerTransition(ctx, vCenterClient, svClusterClient, input.WCPNamespaceName, vm2Name, since)
 
@@ -1844,7 +1844,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 				// A guest shutdown wait that is already running is not
 				// interrupted, so the Hard power off can wait for it to time
 				// out first.
-				waitForPowerStates(ctx, svClusterClient, input.WCPNamespaceName, []string{vm2Name}, vmopv1.VirtualMachinePowerStateOff, softTimeout+3*time.Minute)
+				waitForPowerStates(ctx, config, svClusterClient, input.WCPNamespaceName, []string{vm2Name}, vmopv1.VirtualMachinePowerStateOff, softTimeout+3*time.Minute)
 				vmPowerChangeTime(ctx, vCenterClient, svClusterClient, input.WCPNamespaceName, vm2Name, since, vmopv1.VirtualMachinePowerStateOff)
 			})
 
@@ -1870,7 +1870,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 				By("Verifying vm2 powers off hard after the soft timeout, then vm1")
 
-				waitForPowerStates(ctx, svClusterClient, input.WCPNamespaceName, vmMemberNames, vmopv1.VirtualMachinePowerStateOff, softTimeout+3*time.Minute)
+				waitForPowerStates(ctx, config, svClusterClient, input.WCPNamespaceName, vmMemberNames, vmopv1.VirtualMachinePowerStateOff, softTimeout+3*time.Minute)
 				verifyOrder()
 
 				// The guest shutdown starts after the request, so vm2 powers
@@ -2013,7 +2013,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Verifying VM2 is released only after VM1 is on")
 
-			verifyReleaseOrder(ctx, svClusterClient, input.WCPNamespaceName,
+			verifyReleaseOrder(ctx, config, svClusterClient, input.WCPNamespaceName,
 				[]string{vm1Name, vm2Name}, vmopv1.VirtualMachinePowerStateOn, 5*time.Minute)
 
 			By("Verifying VM2 powered on once, after the delay of the child group counted from when VM1 was on")
@@ -2034,7 +2034,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			By("Waiting for all VMs to be powered off")
 
 			for _, vmName := range vmMemberNames {
-				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, vmopv1.VirtualMachinePowerStateOff)
+				waitForVMPowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, vmopv1.VirtualMachinePowerStateOff)
 			}
 
 			By("Verifying both VirtualMachineGroups are ready after power off")
@@ -2118,7 +2118,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Verifying vm1 powers on first, then vm2, then vm3, across the nested groups")
 
-			waitForPowerStates(ctx, svClusterClient, input.WCPNamespaceName, vmMemberNames, vmopv1.VirtualMachinePowerStateOn, 5*time.Minute)
+			waitForPowerStates(ctx, config, svClusterClient, input.WCPNamespaceName, vmMemberNames, vmopv1.VirtualMachinePowerStateOn, 5*time.Minute)
 			verifyOrder()
 
 			By("Verifying vm2 powers on after the delay of the child group, counted from when vm1 was on, and not after its own delay")
@@ -2148,7 +2148,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Verifying vm3 (grandchild) powers off first, then vm2 (child), then vm1 (root)")
 
-			verifyReleaseOrder(ctx, svClusterClient, input.WCPNamespaceName,
+			verifyReleaseOrder(ctx, config, svClusterClient, input.WCPNamespaceName,
 				[]string{vm3Name, vm2Name, vm1Name}, vmopv1.VirtualMachinePowerStateOff, 3*time.Minute)
 
 			By("Powering on vm3 directly while the root request is still pending")
@@ -2166,7 +2166,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 				g.Expect(err).NotTo(HaveOccurred())
 				g.Expect(vm3.Spec.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOff))
 			}, "2m", "2s").Should(Succeed(), "the group did not set vm3 back to PoweredOff")
-			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm3Name, "PoweredOff")
+			waitForVMPowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vm3Name, "PoweredOff")
 		})
 	})
 
@@ -3478,7 +3478,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 				powerOnVMFunc(vmName)
 			}
 			for _, vmName := range vmMemberNames {
-				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, tmpNamespaceName, vmName, vmopv1.VirtualMachinePowerStateOn)
+				waitForVMPowerState(ctx, config, svClusterClient, tmpNamespaceName, vmName, vmopv1.VirtualMachinePowerStateOn)
 			}
 
 			By("Verifying vm.Status.Host is populated for all VMs after power-on")
@@ -3705,7 +3705,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 				before := vm.DeepCopy()
 				vm.Spec.PowerState = powerState
 				Expect(svClusterClient.Patch(ctx, vm, ctrlclient.MergeFrom(before))).To(Succeed())
-				vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, tmpNamespaceName, vm1Name, vm.Spec.PowerState)
+				waitForVMPowerState(ctx, config, svClusterClient, tmpNamespaceName, vm1Name, vm.Spec.PowerState)
 
 				vm, err = utils.GetVirtualMachine(ctx, svClusterClient, tmpNamespaceName, vm1Name)
 				Expect(err).NotTo(HaveOccurred())
@@ -4030,7 +4030,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 						By("Powering on the VM")
 						powerOnVMFunc(vm1Name)
-						vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, tmpNamespaceName, vm1Name, vmopv1.VirtualMachinePowerStateOn)
+						waitForVMPowerState(ctx, config, svClusterClient, tmpNamespaceName, vm1Name, vmopv1.VirtualMachinePowerStateOn)
 					})
 				})
 
@@ -4101,7 +4101,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 						By("Verifying the existing VM can still be powered on")
 						powerOnVMFunc(vm1Name)
-						vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, tmpNamespaceName, vm1Name, vmopv1.VirtualMachinePowerStateOn)
+						waitForVMPowerState(ctx, config, svClusterClient, tmpNamespaceName, vm1Name, vmopv1.VirtualMachinePowerStateOn)
 					})
 
 					It("Should create 4 VMs with required-required zone AF with each other", func() {
@@ -4421,7 +4421,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 					powerOnVMFunc(vmName)
 				}
 				for _, vmName := range vmMemberNames {
-					vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, tmpNamespaceName, vmName, vmopv1.VirtualMachinePowerStateOn)
+					waitForVMPowerState(ctx, config, svClusterClient, tmpNamespaceName, vmName, vmopv1.VirtualMachinePowerStateOn)
 				}
 
 				By("Verifying vm.Status.Zone is populated for all VMs after power-on")
@@ -4578,6 +4578,7 @@ func expectDelayIgnored(gap, applied, ignored time.Duration, desc string) {
 // target power state.
 func waitForPowerStates(
 	ctx context.Context,
+	config *e2eConfig.E2EConfig,
 	c ctrlclient.Client,
 	namespace string,
 	names []string,
@@ -4586,13 +4587,64 @@ func waitForPowerStates(
 
 	GinkgoHelper()
 
-	Eventually(func(g Gomega) {
-		for _, name := range names {
-			vm, err := utils.GetVirtualMachine(ctx, c, namespace, name)
-			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(vm.Status.PowerState).To(Equal(target), "%s has not reached %q", name, target)
+	retryAfterDiskPromotion(ctx, config, c, namespace, names, func(gm Gomega) {
+		gm.Eventually(func(g Gomega) {
+			for _, name := range names {
+				vm, err := utils.GetVirtualMachine(ctx, c, namespace, name)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(vm.Status.PowerState).To(Equal(target), "%s has not reached %q", name, target)
+			}
+		}, timeout, "2s").Should(Succeed(), "the VMs did not all reach %q", target)
+	})
+}
+
+// waitForVMPowerState waits for the named VM to be observed in the target
+// power state, see retryAfterDiskPromotion.
+func waitForVMPowerState(
+	ctx context.Context,
+	config *e2eConfig.E2EConfig,
+	c ctrlclient.Client,
+	namespace, name string,
+	target vmopv1.VirtualMachinePowerState) {
+
+	GinkgoHelper()
+
+	retryAfterDiskPromotion(ctx, config, c, namespace, []string{name}, func(gm Gomega) {
+		vmoperator.WaitForVirtualMachinePowerStateWithGomega(gm, ctx, config, c, namespace, name, target)
+	})
+}
+
+// retryAfterDiskPromotion runs the wait, which must use the given Gomega. A
+// VM's disk promotion, and the registration of the promoted disks, start
+// after its first power on, and its power state does not change until they
+// finish. When the wait fails, it waits for the disk promotion of the named
+// VMs, which returns at once for a VM that has finished it, and runs the wait
+// once more.
+func retryAfterDiskPromotion(
+	ctx context.Context,
+	config *e2eConfig.E2EConfig,
+	c ctrlclient.Client,
+	namespace string,
+	names []string,
+	wait func(Gomega)) {
+
+	GinkgoHelper()
+
+	var failure string
+	wait(NewGomega(func(message string, _ ...int) {
+		if failure == "" {
+			failure = message
 		}
-	}, timeout, "2s").Should(Succeed(), "the VMs did not all reach %q", target)
+	}))
+	if failure == "" {
+		return
+	}
+
+	By(fmt.Sprintf("The wait failed, waiting for the disk promotion of %v and waiting again: %s", names, failure))
+	for _, name := range names {
+		vmoperator.WaitForVirtualMachineDiskPromotion(ctx, config, c, namespace, name)
+	}
+	wait(Default)
 }
 
 // releaseOrderViolation returns a description of a boot order group that is
@@ -4713,6 +4765,7 @@ func watchReleaseOrder(
 // vCenter times, so it holds when the power state changes take only seconds.
 func verifyReleaseOrder(
 	ctx context.Context,
+	config *e2eConfig.E2EConfig,
 	c ctrlclient.Client,
 	namespace string,
 	names []string,
@@ -4725,7 +4778,7 @@ func verifyReleaseOrder(
 	for i, name := range names {
 		groups[i] = []string{name}
 	}
-	verifyReleaseOrderGroups(ctx, c, namespace, groups, target, timeout)
+	verifyReleaseOrderGroups(ctx, config, c, namespace, groups, target, timeout)
 }
 
 // verifyReleaseOrderGroups is verifyReleaseOrder for boot order groups that
@@ -4733,6 +4786,7 @@ func verifyReleaseOrder(
 // in the target.
 func verifyReleaseOrderGroups(
 	ctx context.Context,
+	config *e2eConfig.E2EConfig,
 	c ctrlclient.Client,
 	namespace string,
 	groups [][]string,
@@ -4741,20 +4795,32 @@ func verifyReleaseOrderGroups(
 
 	GinkgoHelper()
 
-	Eventually(func(g Gomega) {
-		v, err := releaseOrderViolation(ctx, c, namespace, groups, target)
-		g.Expect(err).NotTo(HaveOccurred())
-		if v != "" {
-			StopTrying(v).Now()
-		}
-		for _, names := range groups {
-			for _, name := range names {
+	var all []string
+	for _, names := range groups {
+		all = append(all, names...)
+	}
+
+	// A violation fails at once, and is not tried again after the disk
+	// promotion.
+	var violation string
+	retryAfterDiskPromotion(ctx, config, c, namespace, all, func(gm Gomega) {
+		gm.Eventually(func(g Gomega) {
+			v, err := releaseOrderViolation(ctx, c, namespace, groups, target)
+			g.Expect(err).NotTo(HaveOccurred())
+			if v != "" {
+				violation = v
+				StopTrying(v).Now()
+			}
+			for _, name := range all {
 				vm, err := utils.GetVirtualMachine(ctx, c, namespace, name)
 				g.Expect(err).NotTo(HaveOccurred())
 				g.Expect(vm.Status.PowerState).To(Equal(target), "%s has not reached %q", name, target)
 			}
+		}, timeout, "1s").Should(Succeed(), "boot order groups did not all reach %q in order", target)
+		if violation != "" {
+			Fail(violation)
 		}
-	}, timeout, "1s").Should(Succeed(), "boot order groups did not all reach %q in order", target)
+	})
 }
 
 // verifyHeld verifies none of the given VMs is released to the given power
@@ -4859,7 +4925,7 @@ func suspendVM(
 	vmPatch.Spec.PowerState = vmopv1.VirtualMachinePowerStateSuspended
 	vmPatch.Spec.SuspendMode = vmopv1.VirtualMachinePowerOpModeHard
 	Expect(c.Patch(ctx, vmPatch, ctrlclient.MergeFrom(vm))).To(Succeed(), "failed to suspend %s", name)
-	vmoperator.WaitForVirtualMachinePowerState(ctx, config, c, namespace, name, "Suspended")
+	waitForVMPowerState(ctx, config, c, namespace, name, "Suspended")
 }
 
 // waitForGroupRequestClosed waits for the last power state request of the
@@ -4897,6 +4963,7 @@ func waitForGroupRequestClosed(
 // closed, so that the caller can change a member directly.
 func powerOnGroupInOrder(
 	ctx context.Context,
+	config *e2eConfig.E2EConfig,
 	c ctrlclient.Client,
 	key ctrlclient.ObjectKey,
 	names []string) {
@@ -4906,7 +4973,7 @@ func powerOnGroupInOrder(
 	patchVMGroup(ctx, c, key, &vmopv1.VirtualMachineGroup{}, func(g *vmopv1.VirtualMachineGroup) {
 		g.Spec.PowerState = vmopv1.VirtualMachinePowerStateOn
 	}, "failed to update VirtualMachineGroup power state")
-	verifyReleaseOrder(ctx, c, key.Namespace, names, vmopv1.VirtualMachinePowerStateOn, 3*time.Minute)
+	verifyReleaseOrder(ctx, config, c, key.Namespace, names, vmopv1.VirtualMachinePowerStateOn, 3*time.Minute)
 	waitForGroupRequestClosed(ctx, c, key)
 }
 
@@ -4943,7 +5010,10 @@ func deferDeleteVM(c ctrlclient.Client, vm *vmopv1a5.VirtualMachine) {
 }
 
 // createPoweredOnVMs creates a powered on VM from the template for each of
-// the given names, and waits for them to be powered on.
+// the given names, and waits for them to be powered on and for their disk
+// promotion to finish. The template must not set spec.groupName: a member
+// is not placed while another member of its group is missing, so it is not
+// powered on. Use linkVMsToGroup to add the VMs to a group.
 func createPoweredOnVMs(
 	ctx context.Context,
 	config *e2eConfig.E2EConfig,
@@ -4952,6 +5022,9 @@ func createPoweredOnVMs(
 	names []string) {
 
 	GinkgoHelper()
+
+	Expect(template.Spec.GroupName).To(BeEmpty(),
+		"createPoweredOnVMs needs a template with no spec.groupName, use linkVMsToGroup")
 
 	for _, name := range names {
 		vm := template.DeepCopy()
@@ -4962,6 +5035,10 @@ func createPoweredOnVMs(
 
 	for _, name := range names {
 		vmoperator.WaitForVirtualMachinePowerState(ctx, config, c, template.Namespace, name, "PoweredOn")
+	}
+
+	for _, name := range names {
+		vmoperator.WaitForVirtualMachineDiskPromotion(ctx, config, c, template.Namespace, name)
 	}
 }
 

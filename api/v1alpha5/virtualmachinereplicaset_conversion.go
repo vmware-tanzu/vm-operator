@@ -16,6 +16,11 @@ func restore_v1alpha6_VirtualMachineReplicaSetTemplateFlex(dst, src *vmopv1.Virt
 	srcSpec := &src.Spec.Template.Spec
 
 	dstSpec.ReservedProfileName = srcSpec.ReservedProfileName
+	dstSpec.CPU = srcSpec.CPU
+	dstSpec.Memory = srcSpec.Memory
+	dstSpec.Resources = srcSpec.Resources
+	dstSpec.CPUAdvanced = srcSpec.CPUAdvanced
+	dstSpec.MemoryAdvanced = srcSpec.MemoryAdvanced
 
 	if srcSpec.Hardware == nil {
 		return

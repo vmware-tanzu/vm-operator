@@ -137,6 +137,8 @@ func restore_v1alpha6_VirtualMachineAdvanced(dst, src *vmopv1.VirtualMachine) {
 }
 
 func restore_v1alpha6_VirtualMachineResources(dst, src *vmopv1.VirtualMachine) {
+	dst.Spec.CPU = src.Spec.CPU
+	dst.Spec.Memory = src.Spec.Memory
 	dst.Spec.Resources = src.Spec.Resources
 }
 
@@ -166,6 +168,7 @@ func restore_v1alpha6_VirtualMachineNetworkInterfaces(dst, src *vmopv1.VirtualMa
 		}
 		dstIface := &dst.Spec.Network.Interfaces[i]
 		dstIface.ExternalRef = srcIface.ExternalRef
+		dstIface.PortSettingName = srcIface.PortSettingName
 		dstIface.IPAMModes = append([]corev1.IPFamily(nil), srcIface.IPAMModes...)
 		dstIface.Type = srcIface.Type
 		dstIface.VNUMANodeID = srcIface.VNUMANodeID

@@ -2736,6 +2736,7 @@ func autoConvert_v1alpha6_VirtualMachineNetworkInterfaceSpec_To_v1alpha2_Virtual
 	// WARNING: in.ExternalRef requires manual conversion: does not exist in peer-type
 	out.GuestDeviceName = in.GuestDeviceName
 	out.MACAddr = in.MACAddr
+	// WARNING: in.PortSettingName requires manual conversion: does not exist in peer-type
 	out.Addresses = *(*[]string)(unsafe.Pointer(&in.Addresses))
 	if err := v1.Convert_Pointer_bool_To_bool(&in.DHCP4, &out.DHCP4, s); err != nil {
 		return err
@@ -3630,6 +3631,8 @@ func autoConvert_v1alpha6_VirtualMachineSpec_To_v1alpha2_VirtualMachineSpec(in *
 	out.GroupName = in.GroupName
 	// WARNING: in.Hardware requires manual conversion: does not exist in peer-type
 	// WARNING: in.Policies requires manual conversion: does not exist in peer-type
+	// WARNING: in.CPU requires manual conversion: does not exist in peer-type
+	// WARNING: in.Memory requires manual conversion: does not exist in peer-type
 	// WARNING: in.Resources requires manual conversion: does not exist in peer-type
 	// WARNING: in.CPUAdvanced requires manual conversion: does not exist in peer-type
 	// WARNING: in.MemoryAdvanced requires manual conversion: does not exist in peer-type

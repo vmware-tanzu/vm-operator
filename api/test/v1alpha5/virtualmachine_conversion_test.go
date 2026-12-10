@@ -205,15 +205,11 @@ func TestVirtualMachineConversion(t *testing.T) {
 				},
 			},
 			{
-				name: "spec.resources.size",
+				name: "spec.cpu and spec.memory",
 				hub: &vmopv1.VirtualMachine{
 					Spec: vmopv1.VirtualMachineSpec{
-						Resources: &vmopv1.VirtualMachineResourcesSpec{
-							Size: &vmopv1.VirtualMachineResourceQuantity{
-								CPU:    ptr.To(resource.MustParse("4")),
-								Memory: ptr.To(resource.MustParse("8Gi")),
-							},
-						},
+						CPU:    ptr.To(resource.MustParse("4")),
+						Memory: ptr.To(resource.MustParse("8Gi")),
 					},
 				},
 			},
@@ -244,14 +240,12 @@ func TestVirtualMachineConversion(t *testing.T) {
 				},
 			},
 			{
-				name: "spec.resources size + requests + limits",
+				name: "spec.cpu, spec.memory, and spec.resources requests + limits",
 				hub: &vmopv1.VirtualMachine{
 					Spec: vmopv1.VirtualMachineSpec{
+						CPU:    ptr.To(resource.MustParse("8")),
+						Memory: ptr.To(resource.MustParse("16Gi")),
 						Resources: &vmopv1.VirtualMachineResourcesSpec{
-							Size: &vmopv1.VirtualMachineResourceQuantity{
-								CPU:    ptr.To(resource.MustParse("8")),
-								Memory: ptr.To(resource.MustParse("16Gi")),
-							},
 							Requests: &vmopv1.VirtualMachineResourceQuantity{
 								CPU:    ptr.To(resource.MustParse("2000")),
 								Memory: ptr.To(resource.MustParse("8Gi")),
@@ -359,11 +353,9 @@ func TestVirtualMachineConversion(t *testing.T) {
 				name: "spec.resources + spec.cpuAdvanced + spec.memoryAdvanced combined",
 				hub: &vmopv1.VirtualMachine{
 					Spec: vmopv1.VirtualMachineSpec{
+						CPU:    ptr.To(resource.MustParse("4")),
+						Memory: ptr.To(resource.MustParse("8Gi")),
 						Resources: &vmopv1.VirtualMachineResourcesSpec{
-							Size: &vmopv1.VirtualMachineResourceQuantity{
-								CPU:    ptr.To(resource.MustParse("4")),
-								Memory: ptr.To(resource.MustParse("8Gi")),
-							},
 							Requests: &vmopv1.VirtualMachineResourceQuantity{
 								Memory: ptr.To(resource.MustParse("8Gi")),
 							},
@@ -846,6 +838,47 @@ func TestVirtualMachineConversion(t *testing.T) {
 		g.Expect(hubAfter.Spec.Network.Interfaces[1].ExternalRef).To(Equal(hub.Spec.Network.Interfaces[0].ExternalRef))
 		g.Expect(hubAfter.Spec.Network.Interfaces[1].Network).To(BeNil())
 	})
+
+	t.Run("spec.network.interfaces portSettingName restored by name", func(t *testing.T) {
+		// The hub-only portSettingName is restored by interface name from the
+		// annotation, so an old-version UPDATE that reorders interfaces keeps
+		// each value with its interface, and an interface without a value
+		// remains unset.
+		g := NewWithT(t)
+
+		hub := vmopv1.VirtualMachine{
+			Spec: vmopv1.VirtualMachineSpec{
+				Network: &vmopv1.VirtualMachineNetworkSpec{
+					Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+						{
+							Name:            "eth0",
+							PortSettingName: "my-port-setting",
+						},
+						{
+							Name: "eth1",
+						},
+					},
+				},
+			},
+		}
+
+		// Down-convert hub -> spoke (stores hub data in the annotation).
+		var spoke vmopv1a5.VirtualMachine
+		g.Expect(spoke.ConvertFrom(&hub)).To(Succeed())
+
+		// Simulate the old-version UPDATE: reorder the interfaces.
+		ifaces := spoke.Spec.Network.Interfaces
+		ifaces[0], ifaces[1] = ifaces[1], ifaces[0]
+
+		// Up-convert spoke -> hub: portSettingName must follow eth0.
+		var hubAfter vmopv1.VirtualMachine
+		g.Expect(spoke.ConvertTo(&hubAfter)).To(Succeed())
+		g.Expect(hubAfter.Spec.Network.Interfaces).To(HaveLen(2))
+		g.Expect(hubAfter.Spec.Network.Interfaces[0].Name).To(Equal("eth1"))
+		g.Expect(hubAfter.Spec.Network.Interfaces[0].PortSettingName).To(BeEmpty())
+		g.Expect(hubAfter.Spec.Network.Interfaces[1].Name).To(Equal("eth0"))
+		g.Expect(hubAfter.Spec.Network.Interfaces[1].PortSettingName).To(Equal("my-port-setting"))
+	})
 }
 
 func TestVirtualMachineFlexAPIRoundTrip(t *testing.T) {
@@ -957,6 +990,20 @@ func TestVirtualMachineReplicaSetFlexAPIRoundTrip(t *testing.T) {
 						Template: vmopv1.VirtualMachineTemplateSpec{
 							Spec: vmopv1.VirtualMachineSpec{
 								ReservedProfileName: profile,
+								CPU:                 ptr.To(resource.MustParse("4")),
+								Memory:              ptr.To(resource.MustParse("8Gi")),
+								Resources: &vmopv1.VirtualMachineResourcesSpec{
+									Requests: &vmopv1.VirtualMachineResourceQuantity{
+										CPU:    ptr.To(resource.MustParse("2000")),
+										Memory: ptr.To(resource.MustParse("4Gi")),
+									},
+								},
+								CPUAdvanced: &vmopv1.VirtualMachineCPUAdvancedSpec{
+									LatencySensitivity: ptr.To(vmopv1.VirtualMachineLatencySensitivityHigh),
+								},
+								MemoryAdvanced: &vmopv1.VirtualMachineMemoryAdvancedSpec{
+									HotAddEnabled: ptr.To(true),
+								},
 								Hardware: &vmopv1.VirtualMachineHardwareSpec{
 									VGPUs: []vmopv1.VirtualMachineVGPUDevice{
 										{Name: "gpu-0", Type: vmopv1.VirtualMachineVGPUTypeNVIDIA, ProfileName: "gpu-small", EnableUVM: ptr.To(false)},
@@ -982,6 +1029,19 @@ func TestVirtualMachineReplicaSetFlexAPIRoundTrip(t *testing.T) {
 				g.Expect(tmpl.Hardware).NotTo(BeNil())
 				g.Expect(tmpl.Hardware.VGPUs).To(Equal(original.Spec.Template.Spec.Hardware.VGPUs))
 				g.Expect(tmpl.Hardware.DynamicDirectPathIODevices).To(Equal(original.Spec.Template.Spec.Hardware.DynamicDirectPathIODevices))
+				orig := original.Spec.Template.Spec
+				for _, f := range []struct {
+					name      string
+					got, want any
+				}{
+					{"cpu", tmpl.CPU, orig.CPU},
+					{"memory", tmpl.Memory, orig.Memory},
+					{"resources", tmpl.Resources, orig.Resources},
+					{"cpuAdvanced", tmpl.CPUAdvanced, orig.CPUAdvanced},
+					{"memoryAdvanced", tmpl.MemoryAdvanced, orig.MemoryAdvanced},
+				} {
+					g.Expect(apiequality.Semantic.DeepEqual(f.got, f.want)).To(BeTrue(), f.name+": "+cmp.Diff(f.want, f.got))
+				}
 			})
 		}
 	}

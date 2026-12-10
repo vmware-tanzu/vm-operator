@@ -67,12 +67,19 @@ func jumpboxPod(name, namespace string) *corev1.Pod {
 						},
 					},
 					// Prepare the container to act as a jumpbox and keep it
-					// running. Packages come from the image's built-in Photon 5 repos.
+					// running. Packages come from the Photon 5 updates mirror.
 					Command: []string{"/bin/bash", "-c", `set -ex
-rm -f /etc/yum.repos.d/photon-extras.repo
+rm -f /etc/yum.repos.d/*.repo
+cat > /etc/yum.repos.d/photon-mirror.repo <<'EOF'
+[photon-mirror]
+name=Photon Linux 5.0 (x86_64) Updates
+baseurl=https://packages.vcfd.broadcom.net/artifactory/photonos-official-generic-prod-local/$releasever/photon_updates_$releasever_$basearch
+enabled=1
+gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/VMWARE-RPM-GPG-KEY-4096
+EOF
 echo "$(date -u +%FT%TZ) tdnf install starting"
 tdnf -4 -v -d debug install -y openssh-clients sshpass
-echo "$(date -u +%FT%TZ) tdnf install finished"
 mkdir -p /root/.ssh
 while true; do sleep 30; done
 `},

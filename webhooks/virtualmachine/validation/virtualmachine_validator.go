@@ -2082,6 +2082,12 @@ func (v validator) validateVolumeImmutableFields(
 	return allErrs
 }
 
+// vmHasSnapshot returns true if the VM has any observed snapshot. The current
+// snapshot can be unset while root snapshots still exist, so both are checked.
+func vmHasSnapshot(vm *vmopv1.VirtualMachine) bool {
+	return vm.Status.CurrentSnapshot != nil || len(vm.Status.RootSnapshots) > 0
+}
+
 // validateSharedVolumesOrControllers validates:
 // - That a RWX PVC can only be used with a MultiWriter volume or a shared controller.
 // - That a RWO PVC can only be used with a MultiWriter volume.
@@ -2093,11 +2099,10 @@ func (v validator) validateSharedVolumesOrControllers(
 	volPath, pvcPath *field.Path) field.ErrorList {
 
 	var (
-		allErrs          field.ErrorList
-		volShared        bool
-		pvcShared        bool
-		pvcEncrypted     bool
-		controllerShared bool
+		allErrs      field.ErrorList
+		volShared    bool
+		pvcShared    bool
+		pvcEncrypted bool
 	)
 
 	if vol.SharingMode != "" {
@@ -2159,12 +2164,12 @@ func (v validator) validateSharedVolumesOrControllers(
 	// A controller without a bus number has not been assigned yet, so it
 	// cannot be shared. validateControllerFields reports the missing bus
 	// number.
-	controllerShared = vol.ControllerType == vmopv1.VirtualControllerTypeSCSI &&
+	controllerShared := vol.ControllerType == vmopv1.VirtualControllerTypeSCSI &&
 		vol.ControllerBusNumber != nil &&
 		(controllerSharingMode == vmopv1.VirtualControllerSharingModePhysical ||
 			controllerSharingMode == vmopv1.VirtualControllerSharingModeVirtual)
 
-	if vm.Status.CurrentSnapshot != nil {
+	if vmHasSnapshot(vm) {
 		// A MultiWriter disk only conflicts with a snapshot when the disk
 		// uses a dependent mode (Persistent/NonPersistent): a snapshot's
 		// redo log can't be shared across concurrent writers
@@ -2189,14 +2194,9 @@ func (v validator) validateSharedVolumesOrControllers(
 		// and vm-operator has no way to recover other than the snapshot
 		// being removed.
 		if controllerShared {
-			var busNumber string
-			if vol.ControllerBusNumber != nil {
-				busNumber = strconv.Itoa(int(*vol.ControllerBusNumber))
-			}
-
 			allErrs = append(allErrs, field.Invalid(
 				volPath.Child("controllerBusNumber"),
-				fmt.Sprintf("%s:%s", vol.ControllerType, busNumber),
+				fmt.Sprintf("%s:%d", vol.ControllerType, *vol.ControllerBusNumber),
 				fmt.Sprintf("Controller with sharing mode %s is not supported for a VM that has a snapshot",
 					controllerSharingMode)))
 		}
@@ -2764,6 +2764,52 @@ func (v validator) validateHardware(
 	allErrs = append(allErrs, v.validateCdrom(ctx, newVM, oldVM)...)
 	allErrs = append(allErrs, v.validateControllers(ctx, newVM, oldVM)...)
 	allErrs = append(allErrs, v.validateFlexFields(ctx, newVM, oldVM)...)
+	allErrs = append(allErrs, v.validateSnapshotBusSharingControllers(newVM, oldVM)...)
+
+	return allErrs
+}
+
+// validateSnapshotBusSharingControllers rejects adding a bus-sharing
+// (Physical/Virtual) SCSI controller, or switching an existing controller to
+// one of those modes, directly via spec.hardware.scsiControllers on a VM that
+// has a snapshot. vSphere never allows a bus-sharing controller on a VM with a
+// snapshot (https://knowledge.broadcom.com/external/article/314360). Existing
+// bus-sharing controllers that are unchanged are left alone to avoid rejecting
+// updates caused by an external state change.
+func (v validator) validateSnapshotBusSharingControllers(
+	newVM, oldVM *vmopv1.VirtualMachine) field.ErrorList {
+
+	if oldVM == nil || newVM.Spec.Hardware == nil || !vmHasSnapshot(newVM) {
+		return nil
+	}
+
+	isBusSharing := func(m vmopv1.VirtualControllerSharingMode) bool {
+		return m == vmopv1.VirtualControllerSharingModePhysical ||
+			m == vmopv1.VirtualControllerSharingModeVirtual
+	}
+
+	oldModes := map[int32]vmopv1.VirtualControllerSharingMode{}
+	if oldVM.Spec.Hardware != nil {
+		for _, c := range oldVM.Spec.Hardware.SCSIControllers {
+			oldModes[c.BusNumber] = c.SharingMode
+		}
+	}
+
+	var allErrs field.ErrorList
+	p := field.NewPath("spec", "hardware", "scsiControllers")
+	for i, c := range newVM.Spec.Hardware.SCSIControllers {
+		if !isBusSharing(c.SharingMode) {
+			continue
+		}
+		if oldMode, ok := oldModes[c.BusNumber]; ok && oldMode == c.SharingMode {
+			continue
+		}
+		allErrs = append(allErrs, field.Invalid(
+			p.Index(i).Child("sharingMode"),
+			c.SharingMode,
+			fmt.Sprintf("Controller with sharing mode %s is not supported for a VM that has a snapshot",
+				c.SharingMode)))
+	}
 
 	return allErrs
 }

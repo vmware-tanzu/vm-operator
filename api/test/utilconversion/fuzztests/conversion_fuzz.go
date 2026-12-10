@@ -171,6 +171,28 @@ func ClassPolicyFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 				panic(err)
 			}
 		},
+		// Half of the device policies have the fixed shape a converted class
+		// gets, so the fuzzer exercises it alongside arbitrary policies.
+		func(in *vmopv1.VGPUDeviceListPolicy, c randfill.Continue) {
+			c.FillNoCustom(in)
+			if c.Bool() {
+				var devices []vmopv1.VGPUDevice
+				c.Fill(&devices)
+				if p := vmopv1.ClassVGPUPolicy(devices); p != nil {
+					*in = *p
+				}
+			}
+		},
+		func(in *vmopv1.DynamicDirectPathIODeviceListPolicy, c randfill.Continue) {
+			c.FillNoCustom(in)
+			if c.Bool() {
+				var devices []vmopv1.DynamicDirectPathIODevice
+				c.Fill(&devices)
+				if p := vmopv1.ClassDynamicDirectPathIOPolicy(devices); p != nil {
+					*in = *p
+				}
+			}
+		},
 		// Only the Nvidia vGPU type exists, and an older version has no type.
 		func(in *vmopv1.VGPUDevice, c randfill.Continue) {
 			c.FillNoCustom(in)

@@ -6,6 +6,7 @@ package v1alpha5_test
 
 import (
 	"encoding/json"
+	"path"
 
 	"github.com/vmware-tanzu/vm-operator/api/utilconversion"
 	vmopv1a1 "github.com/vmware-tanzu/vm-operator/api/v1alpha1"
@@ -323,13 +324,17 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(*hub.Spec.ReservedProfileName.Required).To(BeTrue())
 				Expect(hub.Spec.ReservedSlots).To(BeZero()) //nolint:staticcheck // Deprecated field must round trip.
 				Expect(hub.Spec.Hardware.VGPUs).To(Equal(&vmopv1.VGPUDeviceListPolicy{
+					Count:   fixedCount(1),
 					Default: []vmopv1.VGPUDevice{{Name: "vgpu-0", ProfileName: "gpu-a"}},
+					Allowed: &[]vmopv1.VGPUDeviceAllowed{vgpuEntry("gpu-a", 1)},
 				}))
 				Expect(hub.Spec.Hardware.DynamicDirectPathIODevices).To(Equal(&vmopv1.DynamicDirectPathIODeviceListPolicy{
+					Count: fixedCount(2),
 					Default: []vmopv1.DynamicDirectPathIODevice{
 						{Name: "ddpio-0", VendorID: 1, DeviceID: 2, CustomLabel: "a"},
 						{Name: "ddpio-1", VendorID: 1, DeviceID: 2, CustomLabel: "b"},
 					},
+					Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{ddpioEntry(1, 2, 2)},
 				}))
 				Expect(hub.Spec.Hardware.InstanceStorage.StorageClass).To(Equal("local"))
 				Expect(hub.Spec.Hardware.InstanceStorage.Volumes[0].Size.String()).To(Equal("16Gi"))
@@ -521,17 +526,23 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				var hub vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&hub)).To(Succeed())
 				Expect(hub.Spec.Hardware.VGPUs).To(Equal(&vmopv1.VGPUDeviceListPolicy{
+					Count: fixedCount(2),
 					Default: []vmopv1.VGPUDevice{
 						{Name: "vgpu-0", ProfileName: "gpu-a"},
 						{Name: "vgpu-1", ProfileName: "gpu-b"},
 					},
+					Allowed: &[]vmopv1.VGPUDeviceAllowed{vgpuEntry("gpu-a", 1), vgpuEntry("gpu-b", 1)},
 				}))
+				// Devices that differ only by label share one entry, because the
+				// label is not a key and the first matching entry applies.
 				Expect(hub.Spec.Hardware.DynamicDirectPathIODevices).To(Equal(&vmopv1.DynamicDirectPathIODeviceListPolicy{
+					Count: fixedCount(3),
 					Default: []vmopv1.DynamicDirectPathIODevice{
 						{Name: "ddpio-0", VendorID: 1, DeviceID: 2, CustomLabel: "same"},
 						{Name: "ddpio-1", VendorID: 1, DeviceID: 2, CustomLabel: "same"},
 						{Name: "ddpio-2", VendorID: 1, DeviceID: 2},
 					},
+					Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{ddpioEntry(1, 2, 3)},
 				}))
 
 				By("converting the same legacy list again yields the same names")
@@ -744,8 +755,144 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				var restored vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&restored)).To(Succeed())
 				Expect(restored.Spec.Hardware.VGPUs).To(Equal(&vmopv1.VGPUDeviceListPolicy{
+					Count:   fixedCount(1),
 					Default: []vmopv1.VGPUDevice{{Name: "vgpu-0", ProfileName: "gpu-new"}},
+					Allowed: &[]vmopv1.VGPUDeviceAllowed{vgpuEntry("gpu-new", 1)},
 				}))
+			})
+
+			Context("fixed policies of a converted class", func() {
+				convert := func(raw string) *vmopv1.VirtualMachineClass {
+					spoke := version.newSpoke()
+					ExpectWithOffset(1, json.Unmarshal([]byte(`{
+						"metadata":{"name":"legacy","namespace":"tenant"},
+						"spec":{"hardware":{"cpus":4,"memory":"4Gi","devices":`+raw+`}}}`), spoke)).To(Succeed())
+					hub := &vmopv1.VirtualMachineClass{}
+					ExpectWithOffset(1, spoke.ConvertTo(hub)).To(Succeed())
+					return hub
+				}
+
+				// A class with no devices has no device policy at all.
+				It("gives a class without devices no device policy", func() {
+					hub := convert(`{}`)
+					Expect(hub.Spec.Hardware.VGPUs).To(BeNil())
+					Expect(hub.Spec.Hardware.DynamicDirectPathIODevices).To(BeNil())
+				})
+
+				It("fixes several vGPUs of different and equal profiles", func() {
+					hub := convert(`{"vgpuDevices":[{"profileName":"a"},{"profileName":"b"},{"profileName":"a"}]}`)
+					Expect(hub.Spec.Hardware.VGPUs.Count).To(Equal(fixedCount(3)))
+					Expect(*hub.Spec.Hardware.VGPUs.Allowed).To(Equal([]vmopv1.VGPUDeviceAllowed{
+						vgpuEntry("a", 2), vgpuEntry("b", 1),
+					}))
+				})
+
+				It("matches a profile name with pattern characters exactly", func() {
+					name := `gpu-*[1]?\x`
+					hub := &vmopv1.VirtualMachineClass{}
+					spoke := version.newSpoke()
+					Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"cpus":4,"memory":"4Gi","devices":{"vgpuDevices":[{"profileName":"gpu-*[1]?\\x"}]}}}}`), spoke)).To(Succeed())
+					Expect(spoke.ConvertTo(hub)).To(Succeed())
+					Expect(hub.Spec.Hardware.VGPUs.Default[0].ProfileName).To(Equal(name))
+					entry := (*hub.Spec.Hardware.VGPUs.Allowed)[0]
+					matched, err := path.Match(*entry.ProfileName, name)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(matched).To(BeTrue())
+					matched, err = path.Match(*entry.ProfileName, `gpu-a[1]?\x`)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(matched).To(BeFalse())
+				})
+
+				It("fixes a mix of vGPU and DirectPath I/O devices independently", func() {
+					hub := convert(`{
+						"vgpuDevices":[{"profileName":"a"}],
+						"dynamicDirectPathIODevices":[{"vendorID":1,"deviceID":2},{"vendorID":3,"deviceID":4}]}`)
+					Expect(hub.Spec.Hardware.VGPUs.Count).To(Equal(fixedCount(1)))
+					Expect(hub.Spec.Hardware.DynamicDirectPathIODevices.Count).To(Equal(fixedCount(2)))
+					Expect(*hub.Spec.Hardware.DynamicDirectPathIODevices.Allowed).To(Equal(
+						[]vmopv1.DynamicDirectPathIODeviceAllowed{ddpioEntry(1, 2, 1), ddpioEntry(3, 4, 1)}))
+				})
+
+				It("is stable through a round trip and a repeated conversion", func() {
+					raw := `{
+						"vgpuDevices":[{"profileName":"a"},{"profileName":"b"}],
+						"dynamicDirectPathIODevices":[{"vendorID":1,"deviceID":2,"customLabel":"x"}]}`
+					hub := convert(raw)
+					Expect(convert(raw).Spec.Hardware).To(Equal(hub.Spec.Hardware))
+					spoke := version.newSpoke()
+					Expect(spoke.ConvertFrom(hub)).To(Succeed())
+					var restored vmopv1.VirtualMachineClass
+					Expect(spoke.ConvertTo(&restored)).To(Succeed())
+					Expect(restored.Spec.Hardware).To(Equal(hub.Spec.Hardware))
+					again := version.newSpoke()
+					Expect(again.ConvertFrom(&restored)).To(Succeed())
+					Expect(apiequality.Semantic.DeepEqual(again, spoke)).To(BeTrue())
+				})
+
+				It("keeps the fixed policy when an older writer leaves the devices alone", func() {
+					hub := convert(`{"vgpuDevices":[{"profileName":"a"},{"profileName":"b"}]}`)
+					spoke := version.newSpoke()
+					Expect(spoke.ConvertFrom(hub)).To(Succeed())
+					Expect(json.Unmarshal([]byte(`{"spec":{"description":"edited"}}`), spoke)).To(Succeed())
+					var restored vmopv1.VirtualMachineClass
+					Expect(spoke.ConvertTo(&restored)).To(Succeed())
+					Expect(restored.Spec.Hardware).To(Equal(hub.Spec.Hardware))
+				})
+
+				It("re-fixes the policy to the list an older writer changes", func() {
+					hub := convert(`{
+						"vgpuDevices":[{"profileName":"a"},{"profileName":"b"}],
+						"dynamicDirectPathIODevices":[{"vendorID":1,"deviceID":2}]}`)
+					spoke := version.newSpoke()
+					Expect(spoke.ConvertFrom(hub)).To(Succeed())
+					Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"devices":{
+						"vgpuDevices":[{"profileName":"b"},{"profileName":"c"},{"profileName":"c"}],
+						"dynamicDirectPathIODevices":[{"vendorID":1,"deviceID":2},{"vendorID":5,"deviceID":6}]}}}}`), spoke)).To(Succeed())
+					var restored vmopv1.VirtualMachineClass
+					Expect(spoke.ConvertTo(&restored)).To(Succeed())
+					Expect(restored.Spec.Hardware.VGPUs).To(Equal(&vmopv1.VGPUDeviceListPolicy{
+						Count: fixedCount(3),
+						Default: []vmopv1.VGPUDevice{
+							{Name: "vgpu-1", ProfileName: "b"},
+							{Name: "vgpu-0", ProfileName: "c"},
+							{Name: "vgpu-2", ProfileName: "c"},
+						},
+						Allowed: &[]vmopv1.VGPUDeviceAllowed{vgpuEntry("b", 1), vgpuEntry("c", 2)},
+					}))
+					Expect(restored.Spec.Hardware.DynamicDirectPathIODevices).To(Equal(&vmopv1.DynamicDirectPathIODeviceListPolicy{
+						Count: fixedCount(2),
+						Default: []vmopv1.DynamicDirectPathIODevice{
+							{Name: "ddpio-0", VendorID: 1, DeviceID: 2},
+							{Name: "ddpio-1", VendorID: 5, DeviceID: 6},
+						},
+						Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{ddpioEntry(1, 2, 1), ddpioEntry(5, 6, 1)},
+					}))
+				})
+
+				It("removes the policy when an older writer clears the devices", func() {
+					hub := convert(`{
+						"vgpuDevices":[{"profileName":"a"}],
+						"dynamicDirectPathIODevices":[{"vendorID":1,"deviceID":2}]}`)
+					spoke := version.newSpoke()
+					Expect(spoke.ConvertFrom(hub)).To(Succeed())
+					Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"devices":{"vgpuDevices":[],"dynamicDirectPathIODevices":null}}}}`), spoke)).To(Succeed())
+					var restored vmopv1.VirtualMachineClass
+					Expect(spoke.ConvertTo(&restored)).To(Succeed())
+					Expect(restored.Spec.Hardware.VGPUs).To(BeNil())
+					Expect(restored.Spec.Hardware.DynamicDirectPathIODevices).To(BeNil())
+				})
+
+				It("does not re-fix a policy someone customized through v1alpha6", func() {
+					hub := convert(`{"vgpuDevices":[{"profileName":"a"}]}`)
+					hub.Spec.Hardware.VGPUs.Count = &vmopv1.CountRange{Min: ptrTo[int32](1), Max: ptrTo[int32](4)}
+					spoke := version.newSpoke()
+					Expect(spoke.ConvertFrom(hub)).To(Succeed())
+					Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"devices":{"vgpuDevices":[{"profileName":"a"},{"profileName":"b"}]}}}}`), spoke)).To(Succeed())
+					var restored vmopv1.VirtualMachineClass
+					Expect(spoke.ConvertTo(&restored)).To(Succeed())
+					Expect(restored.Spec.Hardware.VGPUs.Count).To(Equal(hub.Spec.Hardware.VGPUs.Count))
+					Expect(restored.Spec.Hardware.VGPUs.Allowed).To(Equal(hub.Spec.Hardware.VGPUs.Allowed))
+				})
 			})
 
 			It("keeps a device policy without defaults through an older write", func() {
@@ -1104,3 +1251,24 @@ var _ = Describe("VMClass default helpers", Label("api"), func() {
 })
 
 func ptrTo[T any](v T) *T { return &v }
+
+func fixedCount(n int32) *vmopv1.CountRange {
+	return &vmopv1.CountRange{Min: ptrTo(n), Max: ptrTo(n)}
+}
+
+func vgpuEntry(profile string, n int32) vmopv1.VGPUDeviceAllowed {
+	return vmopv1.VGPUDeviceAllowed{
+		VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptrTo(profile)},
+		Count:             fixedCount(n),
+	}
+}
+
+func ddpioEntry(vendor, device int64, n int32) vmopv1.DynamicDirectPathIODeviceAllowed {
+	return vmopv1.DynamicDirectPathIODeviceAllowed{
+		DynamicDirectPathIODeviceMatcher: vmopv1.DynamicDirectPathIODeviceMatcher{
+			VendorID: ptrTo(vendor),
+			DeviceID: ptrTo(device),
+		},
+		Count: fixedCount(n),
+	}
+}

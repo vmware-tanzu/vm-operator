@@ -70,7 +70,9 @@ func jumpboxPod(name, namespace string) *corev1.Pod {
 					// running. Packages come from the image's built-in Photon 5 repos.
 					Command: []string{"/bin/bash", "-c", `set -ex
 rm -f /etc/yum.repos.d/photon-extras.repo
+echo "$(date -u +%FT%TZ) tdnf install starting"
 tdnf -4 -v -d debug install -y openssh-clients sshpass
+echo "$(date -u +%FT%TZ) tdnf install finished"
 mkdir -p /root/.ssh
 while true; do sleep 30; done
 `},

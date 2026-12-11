@@ -247,15 +247,16 @@ The `updateVirtualMachine` method in the vSphere provider follows a strict, inte
 ```
  1. Fetch properties        — get the VM's current state from vCenter
  2. Fetch recent tasks      — check for in-flight vSphere tasks
- 3. Fetch attached tags      — get tags for policy evaluation
- 4. Fetch volume info        — get disk/volume metadata
- 5. Reconcile status         — sync k8s status from vCenter state (MUST be before schema upgrade)
- 6. Reconcile schema upgrade — backfill/upgrade spec fields using status data from step 5
- 7. Reconcile backup state   — backup ExtraConfig/annotations
- 8. Reconcile snapshot revert — revert BEFORE config changes (restores VM to snapshot state first)
- 9. Reconcile config         — apply desired config (hardware, crypto, boot options, etc.)
-10. Reconcile power state    — power on/off after config is applied
-11. Reconcile snapshot create — snapshot AFTER power state (captures final desired state)
+ 3. Fetch attached tags     — get tags for policy evaluation
+ 4. Fetch volume info       — get disk/volume metadata
+ 5. Reconcile status        — sync k8s status from vCenter state (MUST be before schema upgrade)
+ 6. Reconcile location      — validate the VM is in its expected RP/folder hierarchy
+ 7. Reconcile schema upgrade — backfill/upgrade spec fields using status data from step 5
+ 8. Reconcile backup state  — backup ExtraConfig/annotations
+ 9. Reconcile snapshot revert — revert BEFORE config changes (restores VM to snapshot state first)
+10. Reconcile config        — apply desired config (hardware, crypto, boot options, etc.)
+11. Reconcile power state   — power on/off after config is applied
+12. Reconcile snapshot create — snapshot AFTER power state (captures final desired state)
 ```
 
 Key ordering rationale:

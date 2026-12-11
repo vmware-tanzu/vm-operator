@@ -33,7 +33,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	apierrorsutil "k8s.io/apimachinery/pkg/util/errors"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	imgregv1a1 "github.com/vmware-tanzu/image-registry-operator-api/api/v1alpha1"
@@ -1908,11 +1907,19 @@ func (vs *vSphereVMProvider) vmCreateDoPlacement(
 		}
 	}
 
-	placementConfigSpec, err := virtualmachine.CreateConfigSpecForPlacement(
-		vmCtx,
-		createArgs.ConfigSpec,
-		createArgs.Storage.StorageClassToPolicyID,
-		vs.labelDerivedTags(vmCtx))
+	var needHostLocalPlacement bool
+	if pkgcfg.FromContext(vmCtx).Features.HostLocalStorage {
+		need, err := hostLocalPlacementNeeded(
+			vmCtx, vs.k8sClient, createArgs.Storage)
+		if err != nil {
+			// The VM is reconciled again when its PVCs change.
+			return pkgerr.NoRequeueNoErr(err.Error())
+		}
+		needHostLocalPlacement = need
+	}
+
+	placementConfigSpec, err := vs.vmCreatePlacementConfigSpec(
+		vmCtx, vcClient, createArgs)
 	if err != nil {
 		return err
 	}
@@ -1925,8 +1932,9 @@ func (vs *vSphereVMProvider) vmCreateDoPlacement(
 	}
 
 	constraints := placement.Constraints{
-		ChildRPName: createArgs.ChildResourcePoolName,
-		Zones:       pvcZones,
+		ChildRPName:            createArgs.ChildResourcePoolName,
+		Zones:                  pvcZones,
+		NeedHostLocalPlacement: needHostLocalPlacement,
 	}
 
 	result, err := placement.Placement(
@@ -2052,6 +2060,20 @@ func (vs *vSphereVMProvider) vmCreateDoPlacementByGroup(
 		}
 	}
 
+	// A VM with host-local storage must be created on the host its group's
+	// placement recommended, since that is the host that can reach its
+	// volumes. Group placement always asks for a host, so this only guards
+	// against a placement status that is missing one.
+	if pkgcfg.FromContext(vmCtx).Features.HostLocalStorage {
+		need, err := hostLocalPlacementNeeded(
+			vmCtx, vs.k8sClient, createArgs.Storage)
+		if err != nil {
+			// The VM is reconciled again when its PVCs change.
+			return pkgerr.NoRequeueNoErr(err.Error())
+		}
+		result.HostLocalPlacement = need
+	}
+
 	return processPlacementResult(vmCtx, vcClient, createArgs, result)
 }
 
@@ -2133,6 +2155,17 @@ func processPlacementResult(
 		}
 		vmCtx.VM.Annotations[constants.InstanceStorageSelectedNodeMOIDAnnotationKey] = hostMoID
 		vmCtx.VM.Annotations[constants.InstanceStorageSelectedNodeAnnotationKey] = hostFQDN
+	}
+
+	if result.HostLocalPlacement && createArgs.HostMoID == "" {
+		// Nothing is recorded on the VM here. The host chosen for a pending
+		// host-local volume is only a candidate until the VM is actually
+		// created on it, and placement may be re-entered several times before
+		// then. It is stamped onto the VM's host-local PVCs after a successful
+		// create instead, which is both the handoff to CNS and how a later
+		// reconcile recovers the decision.
+		return fmt.Errorf(
+			"placement result missing host required for host-local storage")
 	}
 
 	return nil
@@ -2224,25 +2257,19 @@ func (vs *vSphereVMProvider) vmCreateGetSourceFilePaths(
 	)
 
 	// Create/patch/get the VirtualMachineImageCache resource.
-	obj := vmopv1.VirtualMachineImageCache{
-		ObjectMeta: metav1.ObjectMeta{
+	obj, err := vmopv1util.EnsureImageCacheLocation(
+		vmCtx,
+		vs.k8sClient,
+		ctrlclient.ObjectKey{
 			Namespace: pkgcfg.FromContext(vmCtx).PodNamespace,
 			Name:      pkgutil.VMIName(itemID),
 		},
-	}
-	if _, err := controllerutil.CreateOrPatch(
-		vmCtx,
-		vs.k8sClient,
-		&obj,
-		func() error {
-			obj.Spec.ProviderID = itemID
-			obj.Spec.ProviderVersion = itemVersion
-			obj.AddLocation(
-				datacenterID,
-				datastoreID,
-				profileID)
-			return nil
-		}); err != nil {
+		itemID,
+		itemVersion,
+		datacenterID,
+		datastoreID,
+		profileID)
+	if err != nil {
 		return fmt.Errorf(
 			"failed to createOrPatch image cache resource: %w", err)
 	}

@@ -17830,6 +17830,11 @@ spec:
                   information on the topic of a VM's hardware version.
                 format: int32
                 type: integer
+              hostID:
+                description: |-
+                  HostID describes the observed managed object ID of the ESXi host on
+                  which the VirtualMachine is scheduled.
+                type: string
               instanceUUID:
                 description: |-
                   InstanceUUID describes the unique instance UUID provided by the

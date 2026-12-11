@@ -82,6 +82,8 @@ func vmCreateTests() {
 		By("has expected Status values", func() {
 			Expect(vm.Status.PowerState).To(Equal(vm.Spec.PowerState))
 			Expect(vm.Status.NodeName).ToNot(BeEmpty())
+			Expect(o.Runtime.Host).ToNot(BeNil())
+			Expect(vm.Status.HostID).To(Equal(o.Runtime.Host.Value))
 			Expect(vm.Status.InstanceUUID).To(And(Not(BeEmpty()), Equal(o.Config.InstanceUuid)))
 			Expect(vm.Status.BiosUUID).To(And(Not(BeEmpty()), Equal(o.Config.Uuid)))
 

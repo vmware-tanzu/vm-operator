@@ -113,9 +113,11 @@ var legacyCases = []legacyCase{
 			Expect(rec.Compute.MemoryReservation).To(BeEquivalentTo(rec.Compute.MemoryMB / 2))
 		},
 		VerifyConverted: func(class *vmopv1.VirtualMachineClass, rec legacyRecord) {
-			// A legacy CPU reservation is in cores, which has no frequency in
-			// v1alpha6 until the class upgrade step converts it.
-			Expect(class.Spec.Resources.Requests.CPUFrequency).To(BeNil())
+			// A legacy CPU reservation is in cores. The conversion turns it
+			// into a fixed frequency range with the cluster minimum host
+			// frequency.
+			Expect(class.Spec.Resources.Requests.CPUFrequency).NotTo(BeNil())
+			Expect(class.Spec.Resources.Requests.CPUFrequency.Default).NotTo(BeNil())
 			Expect(class.Spec.Resources.Requests.Memory).NotTo(BeNil())
 			Expect(class.Spec.Resources.Requests.Memory.Default.Value()).To(BeEquivalentTo(rec.Compute.MemoryReservation * mib))
 		},
@@ -540,10 +542,8 @@ func verifyLegacyCase(
 	Expect(string(class.UID)).To(Equal(rec.ClassUID))
 	expectFixedRange(class.Spec.CPU, *resource.NewQuantity(rec.CPUs, resource.DecimalSI), "size cpu")
 	expectFixedRange(class.Spec.Memory, rec.Memory, "size memory")
-	// A legacy CPU request or limit is in cores, which has no frequency in
-	// v1alpha6 until the class upgrade step converts it.
-	Expect(class.Spec.Resources.Requests.CPUFrequency).To(BeNil())
-	Expect(class.Spec.Resources.Limits.CPUFrequency).To(BeNil())
+	// A legacy CPU request or limit is in cores and converts to a frequency
+	// with the cluster minimum host frequency, so each case checks its own.
 	expectLegacyAllocation(class.Spec.Resources.Requests.Memory, rec.MemoryRequest, "requests memory")
 	expectLegacyAllocation(class.Spec.Resources.Limits.Memory, rec.MemoryLimit, "limits memory")
 	expectClassDevicesOrNone(class, rec.Devices)

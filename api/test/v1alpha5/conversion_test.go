@@ -296,6 +296,9 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 		{"v1alpha5", func() ctrlconversion.Convertible { return &vmopv1a5.VirtualMachineClass{} }},
 	} {
 		Context(version.name, func() {
+			BeforeEach(func() { vmopv1.SetClassCPUHostFrequencyMHz(2000) })
+			AfterEach(func() { vmopv1.SetClassCPUHostFrequencyMHz(0) })
+
 			It("moves legacy scalars without changing units, devices, storage or reservation slots", func() {
 				spoke := version.newSpoke()
 				Expect(json.Unmarshal([]byte(`{
@@ -316,12 +319,15 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(hub.Spec.CPU.Min.Cmp(*hub.Spec.CPU.Default)).To(BeZero())
 				Expect(hub.Spec.CPU.Max.Cmp(*hub.Spec.CPU.Default)).To(BeZero())
 				Expect(hub.Spec.Memory.Default.String()).To(Equal("4Gi"))
-				// The legacy CPU is in cores, which the conversion cannot turn
-				// into a frequency without host data; it stays unset and the
-				// conversion annotation keeps it.
-				Expect(hub.Spec.Resources.Requests.CPUFrequency).To(BeNil())
+				// The legacy CPU is in cores, so the conversion turns it into a
+				// frequency with the host frequency, 2000 MHz here.
+				Expect(hub.Spec.Resources.Requests.CPUFrequency).To(Equal(&vmopv1.CPUFrequencyRange{
+					Min: ptr.To(vmopv1.CPUFrequency("4000MHz")), Max: ptr.To(vmopv1.CPUFrequency("4000MHz")), Default: ptr.To(vmopv1.CPUFrequency("4000MHz")),
+				}))
 				Expect(hub.Spec.Resources.Requests.Memory.Default.String()).To(Equal("1Gi"))
-				Expect(hub.Spec.Resources.Limits.CPUFrequency).To(BeNil())
+				Expect(hub.Spec.Resources.Limits.CPUFrequency).To(Equal(&vmopv1.CPUFrequencyRange{
+					Min: ptr.To(vmopv1.CPUFrequency("8000MHz")), Max: ptr.To(vmopv1.CPUFrequency("8000MHz")), Default: ptr.To(vmopv1.CPUFrequency("8000MHz")),
+				}))
 				Expect(hub.Spec.Resources.Limits.Memory.Default.String()).To(Equal("8Gi"))
 				Expect(*hub.Spec.ReservedProfileName.Default).To(Equal("profile-a"))
 				Expect(*hub.Spec.ReservedProfileName.Allowed).To(Equal([]string{"profile-a"}))
@@ -362,16 +368,15 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 					}}`), spoke)).To(Succeed())
 				var hub vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&hub)).To(Succeed())
-				// A limit without a default is unlimited. The CPU in cores has
-				// no frequency until the class upgrade step, so it stays unset.
-				Expect(hub.Spec.Resources.Limits.CPUFrequency).To(BeNil())
+				// A limit without a default is unlimited.
+				Expect(hub.Spec.Resources.Limits.CPUFrequency).To(Equal(&vmopv1.CPUFrequencyRange{}))
 				Expect(hub.Spec.Resources.Limits.Memory).To(Equal(&vmopv1.ResourceQuantityRange{}))
 				Expect(hub.Spec.Resources.Requests.CPUFrequency).To(BeNil())
 				Expect(hub.Spec.Resources.Requests.Memory.Default.String()).To(Equal("1Gi"))
 
 				down := version.newSpoke()
 				Expect(down.ConvertFrom(&hub)).To(Succeed())
-				Expect(legacyLimits(down)).To(Equal(map[string]any{"cpu": "0", "memory": "-1"}))
+				Expect(legacyLimits(down)).To(Equal(map[string]any{"cpu": "-1", "memory": "-1"}))
 			})
 
 			It("reads a legacy zero limit back as zero", func() {
@@ -403,13 +408,12 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				var hub vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&hub)).To(Succeed())
 				hub.Spec.Resources.Limits.Memory = vmopv1.FixedClassResource(resource.MustParse("2Gi"))
-				// A CPU frequency has no equivalent in cores, so the older
-				// view leaves the CPU limit unset.
+				// 2GHz is 1 core at the 2000 MHz host frequency.
 				hub.Spec.Resources.Limits.CPUFrequency = &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("2GHz"))}
 
 				down := version.newSpoke()
 				Expect(down.ConvertFrom(&hub)).To(Succeed())
-				Expect(legacyLimits(down)).To(Equal(map[string]any{"cpu": "0", "memory": "2Gi"}))
+				Expect(legacyLimits(down)).To(Equal(map[string]any{"cpu": "1", "memory": "2Gi"}))
 			})
 
 			It("keeps size ranges through an older-client write that changes another field", func() {
@@ -446,7 +450,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(hub.Annotations).NotTo(HaveKey(utilconversion.AnnotationKey))
 			})
 
-			It("keeps the CPU frequency when an older client writes the CPU in cores", func() {
+			It("replaces a CPU frequency when an older client changes the CPU in cores and keeps the other", func() {
 				hub := classWithPolicies()
 				spoke := version.newSpoke()
 				Expect(spoke.ConvertFrom(hub)).To(Succeed())
@@ -462,9 +466,12 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 
 				var restored vmopv1.VirtualMachineClass
 				Expect(edited.ConvertTo(&restored)).To(Succeed())
-				// The cores have no frequency until the class upgrade step, so
-				// the preserved frequency stays.
-				Expect(restored.Spec.Resources.Requests.CPUFrequency).To(Equal(hub.Spec.Resources.Requests.CPUFrequency))
+				// The older client changed the request to 4 cores, which is
+				// 8000 MHz at the 2000 MHz host frequency. The limit it did
+				// not change keeps its preserved frequency.
+				Expect(restored.Spec.Resources.Requests.CPUFrequency).To(Equal(&vmopv1.CPUFrequencyRange{
+					Min: ptr.To(vmopv1.CPUFrequency("8000MHz")), Max: ptr.To(vmopv1.CPUFrequency("8000MHz")), Default: ptr.To(vmopv1.CPUFrequency("8000MHz")),
+				}))
 				Expect(restored.Spec.Resources.Limits.CPUFrequency).To(Equal(hub.Spec.Resources.Limits.CPUFrequency))
 			})
 
@@ -1721,11 +1728,11 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 					}}`), spoke)).To(Succeed())
 				var hub vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&hub)).To(Succeed())
-				// The legacy CPU is in cores, which converts to no frequency
-				// until the class upgrade step; the annotation keeps it.
+				// A zero request is unset. The 2 core limit is 4000 MHz at the
+				// 2000 MHz host frequency.
 				Expect(hub.Spec.Resources.Requests.CPUFrequency).To(BeNil())
 				Expect(hub.Spec.Resources.Requests.Memory.Default.String()).To(Equal("1Gi"))
-				Expect(hub.Spec.Resources.Limits.CPUFrequency).To(BeNil())
+				Expect(hub.Spec.Resources.Limits.CPUFrequency.Default).To(Equal(ptr.To(vmopv1.CPUFrequency("4000MHz"))))
 				Expect(hub.Spec.Resources.Limits.Memory).To(BeNil())
 				Expect(hub.Spec.CPU).NotTo(BeNil())
 
@@ -1948,6 +1955,9 @@ var _ = Describe("VMClass allocation conversions", Label("api"), func() {
 		{"v1alpha5", func() any { return &vmopv1a5.VirtualMachineClassResources{} }},
 	} {
 		Context(version.name, func() {
+			BeforeEach(func() { vmopv1.SetClassCPUHostFrequencyMHz(2000) })
+			AfterEach(func() { vmopv1.SetClassCPUHostFrequencyMHz(0) })
+
 			It("converts allocations and isolates quantity storage", func() {
 				scheme := runtime.NewScheme()
 				Expect(vmopv1a1.AddToScheme(scheme)).To(Succeed())
@@ -2292,9 +2302,9 @@ var _ = Describe("Class ConfigSpec projection errors", Label("api"), func() {
 })
 
 // legacyClassCPUFuzzerFuncs leaves the CPU of a legacy class allocation unset.
-// It is in cores, which the conversion cannot turn into a CPU frequency
-// without host data. The class upgrade step converts it later, so until then a
-// legacy CPU does not survive a round trip through the hub version.
+// It is in cores, which the conversion turns into a CPU frequency with the host
+// frequency. That is not set in a fuzz round trip, and an arbitrary core
+// count does not survive the rounding, so the fuzzer does not fill it.
 func legacyClassCPUFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 	return []interface{}{
 		func(in *vmopv1a5.VirtualMachineResourceSpec, c randfill.Continue) {

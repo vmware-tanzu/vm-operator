@@ -109,10 +109,10 @@ func unitTestsValidateCreate() {
 			ctx.vmClass.Spec.Resources.Limits.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("1Gi"))}
 		}
 		if args.noCPULimit {
-			ctx.vmClass.Spec.Resources.Limits.CPUFrequency = &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("0MHz"))}
+			ctx.vmClass.Spec.Resources.Limits.CPUFrequency = nil
 		}
 		if args.noMemoryLimit {
-			ctx.vmClass.Spec.Resources.Limits.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("0"))}
+			ctx.vmClass.Spec.Resources.Limits.Memory = nil
 		}
 
 		if len(args.vGPUPatterns)+len(args.deniedVGPUPatterns) > 0 {

@@ -81,10 +81,12 @@ type VirtualMachineClassResources struct {
 	// +optional
 	Requests VirtualMachineClassResourceSpec `json:"requests,omitempty"`
 
-	// +kubebuilder:validation:XValidation:rule="[?self.?memory.?min, ?self.?memory.?max, ?self.?memory.?default].all(q, quantity(string(q)).compareTo(quantity('0')) >= 0)",message="limits must not be negative"
-	// Limits describes CPU and memory limits. A limit without a default is
-	// unlimited, and a limit without a max lets a VM choose any limit,
-	// including unlimited.
+	// +kubebuilder:validation:XValidation:rule="[?self.?memory.?min, ?self.?memory.?max, ?self.?memory.?default].all(q, quantity(string(q)).compareTo(quantity('0')) > 0)",message="limits must be greater than 0"
+	// +kubebuilder:validation:XValidation:rule="!has(self.cpuFrequency) || ((!has(self.cpuFrequency.min) || quantity(self.cpuFrequency.min.replace('Hz', '')).compareTo(quantity('0')) > 0) && (!has(self.cpuFrequency.max) || quantity(self.cpuFrequency.max.replace('Hz', '')).compareTo(quantity('0')) > 0) && (!has(self.cpuFrequency.default) || quantity(self.cpuFrequency.default.replace('Hz', '')).compareTo(quantity('0')) > 0))",message="limits must be greater than 0"
+	// Limits describes CPU and memory limits. A limit of 0 is invalid, because
+	// vCenter rejects it; leave a limit unset for unlimited. A limit without a
+	// default is unlimited, and a limit without a max lets a VM choose any
+	// limit, including unlimited.
 	// +optional
 	Limits VirtualMachineClassResourceSpec `json:"limits,omitempty"`
 }

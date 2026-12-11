@@ -1983,9 +1983,10 @@ _Appears in:_
 | `requests` _[VirtualMachineClassResourceSpec](#virtualmachineclassresourcespec)_ | Requests describes CPU and memory reservations. A request default must
 be greater than 0; leave a request unset for no reservation from the
 class. A min of 0 lets a VM reserve anything from nothing up to max. |
-| `limits` _[VirtualMachineClassResourceSpec](#virtualmachineclassresourcespec)_ | Limits describes CPU and memory limits. A limit without a default is
-unlimited, and a limit without a max lets a VM choose any limit,
-including unlimited. |
+| `limits` _[VirtualMachineClassResourceSpec](#virtualmachineclassresourcespec)_ | Limits describes CPU and memory limits. A limit of 0 is invalid, because
+vCenter rejects it; leave a limit unset for unlimited. A limit without a
+default is unlimited, and a limit without a max lets a VM choose any
+limit, including unlimited. |
 
 ### VirtualMachineClassSpec
 

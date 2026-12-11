@@ -354,17 +354,23 @@ func intgTestsValidateCreate() {
 			class.Spec.Resources.Requests.CPUFrequency = cpuFrequencyRange("", "", "8GHz")
 			class.Spec.Resources.Limits.CPUFrequency = &vmopv1.CPUFrequencyRange{}
 		}, ""),
-		Entry("accepts a limit of zero", func(class *vmopv1.VirtualMachineClass) {
+		Entry("rejects a CPU limit of zero", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Resources.Requests.CPUFrequency = nil
 			class.Spec.Resources.Limits.CPUFrequency = cpuFrequencyRange("", "", "0MHz")
-		}, ""),
-		Entry("accepts a memory limit of zero", func(class *vmopv1.VirtualMachineClass) {
+		}, "limits must be greater than 0"),
+		Entry("rejects a memory limit of zero", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Resources.Requests.Memory = nil
 			class.Spec.Resources.Limits.Memory = quantityRange("", "", "0")
-		}, ""),
-		Entry("accepts a limit min of zero", func(class *vmopv1.VirtualMachineClass) {
+		}, "limits must be greater than 0"),
+		Entry("rejects a CPU limit min of zero", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Resources.Limits.CPUFrequency = cpuFrequencyRange("0MHz", "4GHz", "4GHz")
+		}, "limits must be greater than 0"),
+		Entry("rejects a memory limit min of zero", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Resources.Limits.Memory = quantityRange("0", "8Gi", "4Gi")
+		}, "limits must be greater than 0"),
+		Entry("accepts a positive limit with a min", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Limits.CPUFrequency = cpuFrequencyRange("200MHz", "4GHz", "4GHz")
+			class.Spec.Resources.Limits.Memory = quantityRange("1Gi", "8Gi", "4Gi")
 		}, ""),
 		Entry("rejects a -1 CPU limit", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Resources.Requests.CPUFrequency = nil
@@ -373,10 +379,10 @@ func intgTestsValidateCreate() {
 		Entry("rejects a fixed -1 memory limit", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Resources.Requests.Memory = nil
 			class.Spec.Resources.Limits.Memory = quantityRange("-1", "-1", "-1")
-		}, "limits must not be negative"),
+		}, "limits must be greater than 0"),
 		Entry("rejects a fractional negative memory limit bound", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Resources.Limits.Memory = quantityRange("-500m", "", "8Gi")
-		}, "limits must not be negative"),
+		}, "limits must be greater than 0"),
 		Entry("rejects a negative CPU request", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Resources.Requests.CPUFrequency = cpuFrequencyRange("", "", "-1MHz")
 		}, "should match"),

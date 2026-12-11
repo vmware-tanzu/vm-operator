@@ -163,6 +163,27 @@ func TestVirtualMachineConversion(t *testing.T) {
 				},
 			},
 			{
+				name: "spec.advanced.directBoot",
+				hub: &vmopv1.VirtualMachine{
+					Spec: vmopv1.VirtualMachineSpec{
+						Advanced: &vmopv1.VirtualMachineAdvancedSpec{
+							DirectBoot: &vmopv1.VirtualMachineAdvancedDirectBootSpec{
+								LinuxImage: vmopv1.VirtualMachineAdvancedDirectBootImage{
+									Name: "vmlinuz",
+								},
+								Initrds: []vmopv1.VirtualMachineAdvancedDirectBootImage{
+									{Name: "initrd0.img"},
+									{Name: "initrd1.img"},
+								},
+								InitrdPagesShared: ptr.To(true),
+								Cmdline:           []string{"quiet", "console=ttyS0"},
+								Initargs:          []string{"--debug"},
+							},
+						},
+					},
+				},
+			},
+			{
 				name: "spec.network.interfaces advanced nic fields",
 				hub: &vmopv1.VirtualMachine{
 					Spec: vmopv1.VirtualMachineSpec{

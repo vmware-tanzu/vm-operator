@@ -1603,6 +1603,7 @@ func autoConvert_v1alpha6_VirtualMachineAdvancedSpec_To_v1alpha2_VirtualMachineA
 	// WARNING: in.VMXSwapEnabled requires manual conversion: does not exist in peer-type
 	// WARNING: in.PNUMANodeAffinity requires manual conversion: does not exist in peer-type
 	// WARNING: in.ExtraConfig requires manual conversion: does not exist in peer-type
+	// WARNING: in.DirectBoot requires manual conversion: does not exist in peer-type
 	return nil
 }
 

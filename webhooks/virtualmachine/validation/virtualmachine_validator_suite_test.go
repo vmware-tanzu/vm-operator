@@ -27,6 +27,7 @@ func TestWebhook(t *testing.T) {
 		config.Features.WorkloadIPv6 = true
 		config.Features.MutableNetworks = true
 		config.Features.VMNetworkUnitNumbers = true
+		config.Features.PodVMV2 = true
 		config.BuildVersion = testBuildVersion // Match annotations set in test VMs
 	})
 

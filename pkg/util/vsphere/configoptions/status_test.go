@@ -120,3 +120,33 @@ var _ = Describe("hardware version formatting", Label(testlabels.API), func() {
 		Entry("two digits are unchanged", int32(22), "vmx-22"),
 	)
 })
+
+var _ = Describe("firmware mapping", Label(testlabels.API), func() {
+	It("drops firmware types the API does not define instead of producing an invalid status", func() {
+		got := configoptions.GuestStatus("vmx-11", vimtypes.GuestOsDescriptor{
+			SupportedFirmware:   []string{"bios", "csm", "efi"},
+			RecommendedFirmware: "csm",
+		})
+		Expect(got.SupportedFirmware).To(Equal([]vimv1.Firmware{vimv1.FirmwareBIOS, vimv1.FirmwareEFI}))
+		Expect(got.RecommendedFirmware).To(BeEmpty())
+	})
+
+	It("keeps an absent list absent and normalizes case", func() {
+		none := configoptions.GuestStatus("vmx-22", vimtypes.GuestOsDescriptor{})
+		Expect(none.SupportedFirmware).To(BeNil())
+
+		upper := configoptions.GuestStatus("vmx-22", vimtypes.GuestOsDescriptor{
+			SupportedFirmware: []string{"EFI"}, RecommendedFirmware: "Bios",
+		})
+		Expect(upper.SupportedFirmware).To(Equal([]vimv1.Firmware{vimv1.FirmwareEFI}))
+		Expect(upper.RecommendedFirmware).To(Equal(vimv1.FirmwareBIOS))
+	})
+
+	It("drops undefined firmware types from hardware options too", func() {
+		obj := &vimv1.VirtualMachineConfigOptions{}
+		configoptions.PopulateStatus(obj, &vimtypes.VirtualMachineConfigOption{
+			HardwareOptions: vimtypes.VirtualHardwareOption{AcpiHostBridgesFirmware: []string{"efi", "csm"}},
+		})
+		Expect(obj.Status.HardwareOptions.AcpiHostBridgesFirmware).To(Equal([]vimv1.Firmware{vimv1.FirmwareEFI}))
+	})
+})

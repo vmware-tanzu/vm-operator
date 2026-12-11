@@ -116,16 +116,7 @@ func convertVirtualHardwareOption(in vimtypes.VirtualHardwareOption) vimv1.Virtu
 		out := quantityOption(*v, 1024*1024)
 		return &out
 	}(in.EpcMemoryMB)
-	out.AcpiHostBridgesFirmware = func(in []string) []vimv1.Firmware {
-		if in == nil {
-			return nil
-		}
-		out := make([]vimv1.Firmware, len(in))
-		for i, item := range in {
-			out[i] = vimv1.Firmware(strings.ToUpper(item))
-		}
-		return out
-	}(in.AcpiHostBridgesFirmware)
+	out.AcpiHostBridgesFirmware = convertFirmwares(in.AcpiHostBridgesFirmware)
 	out.DeviceGroupTypes = slices.Clone(in.DeviceGroupTypes)
 	out.LicensingLimit = slices.Clone(in.LicensingLimit)
 	return out
@@ -312,17 +303,10 @@ func convertVirtualMachineGuestOptionsHardwareVersionStatus(in vimtypes.GuestOsD
 		}
 		return out
 	}(in.WakeOnLanEthernetCard)
-	out.RecommendedFirmware = vimv1.Firmware(strings.ToUpper(in.RecommendedFirmware))
-	out.SupportedFirmware = func(in []string) []vimv1.Firmware {
-		if in == nil {
-			return nil
-		}
-		out := make([]vimv1.Firmware, len(in))
-		for i, item := range in {
-			out[i] = vimv1.Firmware(strings.ToUpper(item))
-		}
-		return out
-	}(in.SupportedFirmware)
+	if fw, ok := convertFirmware(in.RecommendedFirmware); ok {
+		out.RecommendedFirmware = fw
+	}
+	out.SupportedFirmware = convertFirmwares(in.SupportedFirmware)
 	out.VRAMSize = ptr.To(quantityOption(vimtypes.LongOption{
 		OptionType:   in.VRAMSizeInKB.OptionType,
 		Min:          int64(in.VRAMSizeInKB.Min),
@@ -393,6 +377,34 @@ func convertHostCPUIDInfo(in vimtypes.HostCpuIdInfo) vimv1.HostCpuIdInfo {
 	out.Ebx = in.Ebx
 	out.Ecx = in.Ecx
 	out.Edx = in.Edx
+	return out
+}
+
+// convertFirmware maps a vSphere firmware type to the API enum. It reports
+// false for a value the API does not define. vSphere documents only "bios" and
+// "efi", but some guests are reported with others (for example "csm" on a
+// Windows 8 Server guest), and an out-of-enum value would make the whole
+// object invalid and impossible to write.
+func convertFirmware(in string) (vimv1.Firmware, bool) {
+	switch fw := vimv1.Firmware(strings.ToUpper(in)); fw {
+	case vimv1.FirmwareBIOS, vimv1.FirmwareEFI:
+		return fw, true
+	}
+	return "", false
+}
+
+// convertFirmwares maps firmware types, dropping values the API does not
+// define. A nil input stays nil.
+func convertFirmwares(in []string) []vimv1.Firmware {
+	if in == nil {
+		return nil
+	}
+	out := make([]vimv1.Firmware, 0, len(in))
+	for _, item := range in {
+		if fw, ok := convertFirmware(item); ok {
+			out = append(out, fw)
+		}
+	}
 	return out
 }
 

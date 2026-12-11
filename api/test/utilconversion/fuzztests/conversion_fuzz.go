@@ -165,7 +165,11 @@ func ClassPolicyFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 			// Keep projection-dependent fields within their representable domain.
 			if cpu := in.Spec.CPUAdvanced; cpu != nil {
 				if cpu.LatencySensitivity != nil {
-					levels := []string{"Normal", "High", "HighWithHyperthreading"}
+					levels := []string{
+						string(vmopv1.VirtualMachineLatencySensitivityNormal),
+						string(vmopv1.VirtualMachineLatencySensitivityHigh),
+						string(vmopv1.VirtualMachineLatencySensitivityHighWithHyperthreading),
+					}
 					value := levels[c.Intn(len(levels))]
 					policy := &vmopv1.EnumPolicy{Default: &value}
 					if c.Intn(2) == 0 {

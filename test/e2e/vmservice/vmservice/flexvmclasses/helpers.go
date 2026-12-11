@@ -34,8 +34,11 @@ type computeSnapshot struct {
 
 	CoresPerSocket int32 `json:"coresPerSocket"`
 	CPUHotAdd      bool  `json:"cpuHotAdd"`
-	CPUHotRemove   bool  `json:"cpuHotRemove"`
-	MemoryHotAdd   bool  `json:"memoryHotAdd"`
+	// CPUHotRemove has no typed class or VM field. It is the legacy class's raw
+	// cpuHotRemoveEnabled key as vSphere reports it, so the upgrade specs can
+	// check that a key with no typed counterpart still reaches the VM.
+	CPUHotRemove bool `json:"cpuHotRemove"`
+	MemoryHotAdd bool `json:"memoryHotAdd"`
 }
 
 // getComputeSnapshot reads the VM's hardware and allocations through the

@@ -2529,7 +2529,6 @@ func Convert_v1alpha5_VirtualMachineCPUAllocationStatus_To_v1alpha6_VirtualMachi
 }
 
 func autoConvert_v1alpha6_VirtualMachineCPUAllocationStatus_To_v1alpha5_VirtualMachineCPUAllocationStatus(in *v1alpha6.VirtualMachineCPUAllocationStatus, out *VirtualMachineCPUAllocationStatus, s conversion.Scope) error {
-	// WARNING: in.HotRemoveEnabled requires manual conversion: does not exist in peer-type
 	out.Total = in.Total
 	out.Reservation = in.Reservation
 	// WARNING: in.Limit requires manual conversion: does not exist in peer-type

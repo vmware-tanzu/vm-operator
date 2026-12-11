@@ -17667,10 +17667,6 @@ spec:
                           HotAddEnabled describes whether CPU hot-add is observed as enabled.
                           Maps to VirtualMachineConfigInfo.cpuHotAddEnabled.
                         type: boolean
-                      hotRemoveEnabled:
-                        description: HotRemoveEnabled reports whether CPU hot-remove
-                          is enabled.
-                        type: boolean
                       iommuEnabled:
                         description: |-
                           IOMMUEnabled describes whether Intel VT-d (IOMMU) is observed as enabled.

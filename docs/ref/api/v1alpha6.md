@@ -1739,7 +1739,6 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `hotRemoveEnabled` _boolean_ | HotRemoveEnabled reports whether CPU hot-remove is enabled. |
 | `total` _integer_ | Total describes the observed number of processors. |
 | `reservation` _integer_ | Reservation describes the observed CPU reservation in MHz. |
 | `limit` _integer_ | Limit describes the observed CPU limit in MHz. A nil value indicates

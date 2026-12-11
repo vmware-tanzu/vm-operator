@@ -1913,7 +1913,6 @@ var _ = Describe("Flex VM API schema", Ordered, Label(testlabels.API, testlabels
 		expectedSpec := vm.Object["spec"]
 		hardware := map[string]any{
 			"firmware": "efi", "sevEnabled": false, "sevSnpEnabled": true, "tdxEnabled": false, "smcPresent": true,
-			"cpu": map[string]any{"hotRemoveEnabled": false},
 		}
 		status := map[string]any{
 			"changeBlockTracking": false, "hardware": hardware,

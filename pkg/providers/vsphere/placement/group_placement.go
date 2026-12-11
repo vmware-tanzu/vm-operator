@@ -53,6 +53,14 @@ func GroupPlacement(
 	}
 
 	needDatastorePlacement := pkgcfg.FromContext(ctx).Features.FastDeploy
+	if pkgcfg.FromContext(ctx).Features.CDROMPlacement {
+		for _, input := range vmPlacementInputs {
+			if hasISOBacking(input.ConfigSpec) {
+				needDatastorePlacement = true
+				break
+			}
+		}
+	}
 
 	// Build the mappings sent to PlaceVmsXCluster, where ZoneName is the VM's
 	// candidate zone. A VM's zone must be a key in candidates (zone name to RP

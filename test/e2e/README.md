@@ -269,6 +269,8 @@ Suite setup snapshots capabilities in `config.SupervisorCapabilities`; treat the
 
 Prefer a direct `vmopv1.VirtualMachine` literal for ordinary VM fixtures. Use `CreateVirtualMachine` to create it and immediately register failure diagnostics and deferred cleanup. Pass the same cluster proxy used by the test's kubectl operations: its client loads that proxy's kubeconfig and current context, without overriding the Kubernetes user. When refactoring an existing fixture, preserve its API version using the corresponding versioned Go type.
 
+When a VM hardware spec (`vmservice/virtualmachine/vm_hardware.go`, including "Adding/Deleting controllers") fails, its VM cleanup also saves a `vm-support` bundle for the VM, before the VM is deleted (or kept, with `SkipCleanup`). Other specs do not collect bundles; add `vmoperator.CollectVMSupportBundle` to a spec's dumps to opt in. The bundle comes from the ESX host that currently runs the VM, via `https://<host>/cgi-bin/vm-support.cgi`, and includes the VM's `vmware.log`. It is written to `<e2e.artifactFolder>/vm-hardware/vm-support-bundles/<namespace>-<vm>-<timestamp>.tgz`. Authentication is a vCenter-issued service ticket, falling back to `ESX_USER`/`ESX_PWD` when set. Requests honor `HTTPS_PROXY`, so isolated testbeds work through the gateway. Collection is best effort: a failure is logged and never changes the spec result or skips cleanup.
+
 ```go
 vm := &vmopv1.VirtualMachine{
     ObjectMeta: metav1.ObjectMeta{

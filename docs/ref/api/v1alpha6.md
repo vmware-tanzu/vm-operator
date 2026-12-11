@@ -2541,10 +2541,6 @@ _Appears in:_
 | Field | Description |
 | --- | --- |
 | `firmware` _[VirtualMachineBootOptionsFirmwareType](#virtualmachinebootoptionsfirmwaretype)_ | Firmware describes the observed VM firmware. |
-| `sevEnabled` _boolean_ | SEVEnabled reports whether AMD Secure Encrypted Virtualization is enabled. |
-| `sevSnpEnabled` _boolean_ | SEVSNPEnabled reports whether AMD SEV Secure Nested Paging is enabled. |
-| `tdxEnabled` _boolean_ | TDXEnabled reports whether Intel Trust Domain Extensions is enabled. |
-| `smcPresent` _boolean_ | SMCPresent reports whether the virtual System Management Controller is present. |
 | `controllers` _[VirtualControllerStatus](#virtualcontrollerstatus) array_ | Controllers describes the observed list of virtual controllers for the
 VM. |
 | `cpu` _[VirtualMachineCPUAllocationStatus](#virtualmachinecpuallocationstatus)_ | CPU describes the observed CPU allocation of the VM. |

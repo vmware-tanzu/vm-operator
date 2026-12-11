@@ -915,7 +915,6 @@ func TestVirtualMachineFlexAPIRoundTrip(t *testing.T) {
 						ChangeBlockTracking: ptr.To(false),
 						Hardware: &vmopv1.VirtualMachineHardwareStatus{
 							Firmware:   vmopv1.VirtualMachineBootOptionsFirmwareTypeEFI,
-							SEVEnabled: ptr.To(false), SEVSNPEnabled: ptr.To(true), TDXEnabled: ptr.To(false), SMCPresent: ptr.To(true),
 						},
 					},
 				}
@@ -943,21 +942,16 @@ func TestVirtualMachineFlexAPIDeepCopy(t *testing.T) {
 			VGPUs:                      []vmopv1.VirtualMachineVGPUDevice{{Name: "gpu-0", ProfileName: "gpu", EnableUVM: ptr.To(false)}},
 			DynamicDirectPathIODevices: []vmopv1.VirtualMachineDynamicDirectPathIODevice{{Name: "pci-0", VendorID: ptr.To[int64](1)}},
 		}},
-		Status: vmopv1.VirtualMachineStatus{Hardware: &vmopv1.VirtualMachineHardwareStatus{
-			SEVEnabled: ptr.To(false),
-		}},
 	}
 	copied := original.DeepCopy()
 	*copied.Spec.ReservedProfileName = "changed"
 	copied.Spec.Hardware.VGPUs[0].ProfileName = "changed"
 	*copied.Spec.Hardware.VGPUs[0].EnableUVM = true
 	*copied.Spec.Hardware.DynamicDirectPathIODevices[0].VendorID = 2
-	*copied.Status.Hardware.SEVEnabled = true
 	g.Expect(*original.Spec.ReservedProfileName).To(BeEmpty())
 	g.Expect(original.Spec.Hardware.VGPUs[0].ProfileName).To(Equal("gpu"))
 	g.Expect(*original.Spec.Hardware.VGPUs[0].EnableUVM).To(BeFalse())
 	g.Expect(*original.Spec.Hardware.DynamicDirectPathIODevices[0].VendorID).To(Equal(int64(1)))
-	g.Expect(*original.Status.Hardware.SEVEnabled).To(BeFalse())
 	wire, err := json.Marshal(original.Spec)
 	g.Expect(err).NotTo(HaveOccurred())
 	g.Expect(string(wire)).To(ContainSubstring(`"reservedProfileName":""`))

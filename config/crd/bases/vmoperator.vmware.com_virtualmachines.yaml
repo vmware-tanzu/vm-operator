@@ -17779,22 +17779,6 @@ spec:
                         pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                         x-kubernetes-int-or-string: true
                     type: object
-                  sevEnabled:
-                    description: SEVEnabled reports whether AMD Secure Encrypted Virtualization
-                      is enabled.
-                    type: boolean
-                  sevSnpEnabled:
-                    description: SEVSNPEnabled reports whether AMD SEV Secure Nested
-                      Paging is enabled.
-                    type: boolean
-                  smcPresent:
-                    description: SMCPresent reports whether the virtual System Management
-                      Controller is present.
-                    type: boolean
-                  tdxEnabled:
-                    description: TDXEnabled reports whether Intel Trust Domain Extensions
-                      is enabled.
-                    type: boolean
                   vGPUs:
                     description: VGPUs describes the observed vGPUs used by this VM.
                     items:

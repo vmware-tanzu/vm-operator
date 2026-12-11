@@ -5,6 +5,7 @@
 package ssh_test
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"net"
@@ -42,7 +43,8 @@ func newFakeSSHServer() *fakeSSHServer {
 	config := &ssh.ServerConfig{NoClientAuth: true}
 	config.AddHostKey(signer)
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	var lc net.ListenConfig
+	listener, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
 	Expect(err).ToNot(HaveOccurred(), "listen for the fake SSH server")
 
 	s := &fakeSSHServer{listener: listener}

@@ -103,3 +103,20 @@ var _ = Describe("Flex class discovery inputs", Label(testlabels.API), func() {
 		}
 	})
 })
+
+var _ = Describe("hardware version formatting", Label(testlabels.API), func() {
+	DescribeTable("matches the vSphere descriptor key used as the object name",
+		func(hwVersion int32, expected string) {
+			obj := &vimv1.VirtualMachineConfigOptions{}
+			configoptions.PopulateStatus(obj, &vimtypes.VirtualMachineConfigOption{
+				HardwareOptions: vimtypes.VirtualHardwareOption{HwVersion: hwVersion},
+			})
+			Expect(obj.Status.HardwareOptions.HardwareVersion).To(Equal(expected))
+		},
+		Entry("below ten is zero-padded", int32(3), "vmx-03"),
+		Entry("seven is zero-padded", int32(7), "vmx-07"),
+		Entry("nine is zero-padded", int32(9), "vmx-09"),
+		Entry("ten is not padded", int32(10), "vmx-10"),
+		Entry("two digits are unchanged", int32(22), "vmx-22"),
+	)
+})

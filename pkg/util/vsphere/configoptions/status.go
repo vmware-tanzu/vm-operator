@@ -85,7 +85,9 @@ func quantityOption(in vimtypes.LongOption, scale int64) vimv1.ResourceQuantityO
 }
 func convertVirtualHardwareOption(in vimtypes.VirtualHardwareOption) vimv1.VirtualHardwareOption {
 	var out vimv1.VirtualHardwareOption
-	out.HardwareVersion = fmt.Sprintf("vmx-%d", in.HwVersion)
+	// vSphere keys versions below 10 with a leading zero (for example "vmx-07"),
+	// and this value must match the VirtualMachineConfigOptions spec key.
+	out.HardwareVersion = fmt.Sprintf("vmx-%02d", in.HwVersion)
 	out.DeviceListReadonly = in.DeviceListReadonly
 	out.NumCPU = slices.Clone(in.NumCPU)
 	out.NumCoresPerSocket = ptr.To(convertIntOption(in.NumCoresPerSocket))

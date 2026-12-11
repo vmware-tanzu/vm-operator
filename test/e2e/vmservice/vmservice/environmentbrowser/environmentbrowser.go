@@ -14,6 +14,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -107,6 +108,10 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 		cfg.Insecure, cfg.CAData, cfg.CAFile = true, nil, ""
 		adminDynamic, err := dynamic.NewForConfig(cfg)
 		Expect(err).NotTo(HaveOccurred())
+		// SubjectAccessReview is not registered in the cluster proxy's scheme,
+		// so use a typed clientset for authorization checks.
+		adminKube, err := kubernetes.NewForConfig(cfg)
+		Expect(err).NotTo(HaveOccurred())
 		resources := []string{"configtargets", "virtualmachineconfigoptions", "virtualmachineguestoptions"}
 		names := map[string]string{}
 		for _, name := range resources {
@@ -133,7 +138,8 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 					Groups:             []string{"system:authenticated", "system:serviceaccounts", "system:serviceaccounts:" + deployment.Namespace},
 					ResourceAttributes: &authv1.ResourceAttributes{Group: vimv1.GroupName, Resource: name, Verb: verb},
 				}}
-				Expect(adminClient.Create(ctx, review)).To(Succeed())
+				review, err = adminKube.AuthorizationV1().SubjectAccessReviews().Create(ctx, review, metav1.CreateOptions{})
+				Expect(err).ToNot(HaveOccurred(), "operator access review for %s %s", verb, name)
 				Expect(review.Status.Allowed).To(BeTrue(), "operator must retain %s on %s: %s", verb, name, review.Status.Reason)
 			}
 		}
@@ -164,14 +170,16 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 					User: tenantConfig.Impersonate.UserName, Groups: tenantConfig.Impersonate.Groups,
 					ResourceAttributes: &authv1.ResourceAttributes{Namespace: account.Namespace, Resource: "pods", Verb: "get"},
 				}}
-				g.Expect(adminClient.Create(ctx, review)).To(Succeed())
-				g.Expect(review.Status.Allowed).To(BeTrue())
+				created, err := adminKube.AuthorizationV1().SubjectAccessReviews().Create(ctx, review, metav1.CreateOptions{})
+				g.Expect(err).ToNot(HaveOccurred())
+				g.Expect(created.Status.Allowed).To(BeTrue())
 			}, input.Config.GetIntervals("default", "wait-config-target-condition-update")...).Should(Succeed())
 
 			for _, name := range resources {
 				for _, verb := range []string{"create", "update", "patch", "delete"} {
 					review := &authv1.SubjectAccessReview{Spec: authv1.SubjectAccessReviewSpec{User: tenantConfig.Impersonate.UserName, Groups: tenantConfig.Impersonate.Groups, ResourceAttributes: &authv1.ResourceAttributes{Group: vimv1.GroupName, Resource: name, Verb: verb}}}
-					Expect(adminClient.Create(ctx, review)).To(Succeed())
+					review, err = adminKube.AuthorizationV1().SubjectAccessReviews().Create(ctx, review, metav1.CreateOptions{})
+					Expect(err).ToNot(HaveOccurred(), "%s access review for %s %s", role, verb, name)
 					Expect(review.Status.Allowed).To(BeFalse(), "%s must not %s %s", role, verb, name)
 				}
 				api := tenant.Resource(schema.GroupVersionResource{Group: vimv1.GroupName, Version: vimv1.GroupVersion.Version, Resource: name})

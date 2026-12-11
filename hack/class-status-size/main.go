@@ -11,6 +11,8 @@
 //	       from a live vCenter and write it as JSON (real device counts).
 //	       Pass -testbed <descriptor.json> (a Nimbus testbed file) or set
 //	       GOVC_URL, GOVC_USERNAME and GOVC_PASSWORD.
+//	report write report.md: sizes of v1alpha5 and v1alpha6 VMs and classes at
+//	       the low, typical, high and x-high tiers (see report.go).
 //	model  build a draft per-zone status, marshal it and compare its size with
 //	       the etcd and budget limits (see model.go).
 package main
@@ -34,6 +36,10 @@ import (
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "model" {
 		runModel(os.Args[2:])
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "report" {
+		runReport(os.Args[2:])
 		return
 	}
 	args := os.Args[1:]

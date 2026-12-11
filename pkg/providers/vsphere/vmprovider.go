@@ -528,25 +528,6 @@ func (vs *vSphereVMProvider) getVM(
 	return vcVM, nil
 }
 
-func (vs *vSphereVMProvider) getOrComputeCPUMinFrequency(ctx context.Context) (uint64, error) {
-	minFreq := atomic.LoadUint64(&vs.minCPUFreq)
-	if minFreq == 0 {
-		// The infra controller hasn't finished ComputeCPUMinFrequency() yet, so try to
-		// compute that value now.
-		var err error
-		minFreq, err = vs.computeCPUMinFrequency(ctx)
-		if err != nil {
-			// minFreq may be non-zero in case of partial success.
-			return minFreq, err
-		}
-
-		// Update value if not updated already.
-		atomic.CompareAndSwapUint64(&vs.minCPUFreq, 0, minFreq)
-	}
-
-	return minFreq, nil
-}
-
 func (vs *vSphereVMProvider) ComputeCPUMinFrequency(ctx context.Context) error {
 	minFreq, err := vs.computeCPUMinFrequency(ctx)
 	if err != nil {

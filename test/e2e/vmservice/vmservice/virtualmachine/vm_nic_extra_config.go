@@ -540,18 +540,18 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 					"ethernet0.pnicFeatures": "4",
 				})
 
-			By("Step A: adding AdvancedProperties bag key innerRSS=TRUE")
+			By("Step A: adding AdvancedProperties bag key innerRSS=1")
 
 			vm = getExtraConfigVM(ctx, svClusterClient, vmKey)
 			vmPatch := vm.DeepCopy()
 			vmPatch.Spec.Network.Interfaces[0].AdvancedProperties = []vmopv1common.KeyValuePair{
-				{Key: "innerRSS", Value: "TRUE"},
+				{Key: "innerRSS", Value: "1"},
 			}
 			Expect(svClusterClient.Patch(ctx, vmPatch, ctrlclient.MergeFrom(vm))).To(Succeed(),
 				"failed to patch VM %s AdvancedProperties add", vmName)
 
 			waitForNICExtraConfigSyncedWithExtraConfig(ctx, svClusterClient, config, vmKey,
-				"ethernet0.innerRSS", "TRUE")
+				"ethernet0.innerRSS", "1")
 
 			By("Step B: removing AdvancedProperties bag key and verifying it disappears from status.extraConfig")
 

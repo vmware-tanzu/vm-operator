@@ -34,7 +34,7 @@ import (
 	providerfake "github.com/vmware-tanzu/vm-operator/pkg/providers/fake"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/environmentbrowser"
+	envbrowser "github.com/vmware-tanzu/vm-operator/pkg/util/environmentbrowser"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
 
@@ -214,7 +214,7 @@ func unitTests() {
 			It("populates status, sets Ready=True, and fans out VirtualMachineConfigOptions", func() {
 				result, err := reconciler.Reconcile(ctx, objReq)
 				Expect(err).ToNot(HaveOccurred())
-				Expect(result.RequeueAfter).To(Equal(environmentbrowser.RefreshInterval))
+				Expect(result.RequeueAfter).To(Equal(envbrowser.RefreshInterval))
 
 				var got vimv1.ConfigTarget
 				Expect(client.Get(ctx, ctrlclient.ObjectKeyFromObject(obj), &got)).To(Succeed())
@@ -727,6 +727,27 @@ func unitTests() {
 				var vmcoList vimv1.VirtualMachineConfigOptionsList
 				Expect(client.List(ctx, &vmcoList)).To(Succeed())
 				Expect(vmcoList.Items).To(BeEmpty())
+			})
+		})
+
+		When("the cluster inventory cannot be read", func() {
+			It("marks Ready=False with ClusterInventoryFailed and does not query the config target", func() {
+				queried := false
+				provider.GetEnvironmentBrowserInventoryFn = func(context.Context, string) (providers.EnvironmentBrowserInventory, error) {
+					return providers.EnvironmentBrowserInventory{}, errors.New("property collector unavailable")
+				}
+				provider.GetVirtualMachineConfigTargetFn = func(context.Context, string) (*vimtypes.ConfigTarget, []vimtypes.VirtualMachineConfigOptionDescriptor, error) {
+					queried = true
+					return configTargetResult, descriptorsResult, nil
+				}
+
+				_, err := reconciler.Reconcile(ctx, objReq)
+				Expect(err).To(MatchError(ContainSubstring("property collector unavailable")))
+				Expect(queried).To(BeFalse())
+
+				var got vimv1.ConfigTarget
+				Expect(client.Get(ctx, ctrlclient.ObjectKeyFromObject(obj), &got)).To(Succeed())
+				Expect(pkgcond.GetReason(&got, vimv1.ReadyConditionType)).To(Equal(configtarget.ClusterInventoryFailedReason))
 			})
 		})
 	})

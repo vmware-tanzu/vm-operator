@@ -386,19 +386,59 @@ func unitTestsReconcile() {
 				initObjects = append(initObjects, configOptions)
 			})
 
-			It("should mark Ready=False with QueryFailed reason and return an error", func() {
+			It("treats the deleted owner as absent instead of failing", func() {
 				// First reconcile adds finalizer.
 				_, err := doReconcile()
 				Expect(err).ToNot(HaveOccurred())
-				// Second reconcile fails to resolve the owning ConfigTarget.
-				_, err = doReconcile()
-				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("failed to get ConfigTarget"))
+
+				// The owner reference can outlive its ConfigTarget until garbage
+				// collection removes it, so this is a wait, not an error.
+				result, err := doReconcile()
+				Expect(err).ToNot(HaveOccurred())
+				Expect(result.RequeueAfter).To(BeNumerically(">", 0))
 
 				current := &vimv1.VirtualMachineConfigOptions{}
 				Expect(ctx.Client.Get(ctx, objKey, current)).To(Succeed())
 				Expect(pkgcond.IsFalse(current, vimv1.ReadyConditionType)).To(BeTrue())
-				Expect(pkgcond.GetReason(current, vimv1.ReadyConditionType)).To(Equal(vmconfigoptions.QueryFailedReason))
+				Expect(pkgcond.GetReason(current, vimv1.ReadyConditionType)).To(Equal(vmconfigoptions.ConfigTargetNotFoundReason))
+			})
+		})
+
+		When("fanning out VirtualMachineGuestOptions fails", func() {
+			It("reports GuestOptionsReconcileFailed instead of leaving a stale Ready condition", func() {
+				configOptions.Finalizers = []string{vmconfigoptions.Finalizer}
+				fakeVMProvider.QueryConfigOptionExFn = func(_ context.Context, _, _ string) (*vimtypes.VirtualMachineConfigOption, error) {
+					return &vimtypes.VirtualMachineConfigOption{
+						GuestOSDescriptor: []vimtypes.GuestOsDescriptor{
+							{Id: "otherLinux64Guest", FullName: "Other Linux (64-bit)", Family: "linuxGuest"},
+						},
+					}, nil
+				}
+
+				failingClient := fake.NewClientBuilder().
+					WithScheme(ctx.Client.Scheme()).
+					WithStatusSubresource(builder.KnownObjectTypes()...).
+					WithInterceptorFuncs(interceptor.Funcs{
+						Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+							if _, ok := obj.(*vimv1.VirtualMachineGuestOptions); ok {
+								return errors.New("simulated create failure")
+							}
+							return c.Create(ctx, obj, opts...)
+						},
+					}).
+					WithObjects(configTarget, configOptions).
+					Build()
+
+				failingReconciler := vmconfigoptions.NewReconciler(
+					ctx, failingClient, ctx.Logger, ctx.Recorder, ctx.VMProvider)
+
+				_, err := failingReconciler.Reconcile(cource.WithContext(ctx), reconcile.Request{NamespacedName: objKey})
+				Expect(err).To(MatchError(ContainSubstring("simulated create failure")))
+
+				current := &vimv1.VirtualMachineConfigOptions{}
+				Expect(failingClient.Get(ctx, objKey, current)).To(Succeed())
+				Expect(pkgcond.IsFalse(current, vimv1.ReadyConditionType)).To(BeTrue())
+				Expect(pkgcond.GetReason(current, vimv1.ReadyConditionType)).To(Equal(vmconfigoptions.GuestOptionsReconcileFailedReason))
 			})
 		})
 
@@ -677,7 +717,16 @@ func unitTestsReconcile() {
 			})
 
 			It("selects the oldest host version and build, and refreshes when any owner changes", func() {
-				revision := "initial"
+				// Each cluster reports its own revision so that a change to a
+				// non-selected owner can be told apart from a change to the
+				// selected one.
+				revisions := map[string]string{}
+				revisionOf := func(id string) string {
+					if r, ok := revisions[id]; ok {
+						return r
+					}
+					return "initial"
+				}
 				calls := 0
 				fakeVMProvider.GetEnvironmentBrowserInventoryFn = func(_ context.Context, id string) (providers.EnvironmentBrowserInventory, error) {
 					v, build := "9.0.0", uint64(100)
@@ -687,12 +736,12 @@ func unitTestsReconcile() {
 					if id == lowerClusterMoID {
 						v, build = "8.0.3", 100
 					}
-					return providers.EnvironmentBrowserInventory{Revision: revision, MinHostVersion: v, MinHostBuild: build}, nil
+					return providers.EnvironmentBrowserInventory{Revision: revisionOf(id), MinHostVersion: v, MinHostBuild: build}, nil
 				}
 				fakeVMProvider.QueryConfigOptionExFn = func(_ context.Context, id, _ string) (*vimtypes.VirtualMachineConfigOption, error) {
 					calls++
 					queriedClusterMoID = id
-					return &vimtypes.VirtualMachineConfigOption{Description: revision}, nil
+					return &vimtypes.VirtualMachineConfigOption{Description: revisionOf(id)}, nil
 				}
 				for range 3 {
 					_, err := doReconcile()
@@ -700,14 +749,59 @@ func unitTestsReconcile() {
 				}
 				Expect(queriedClusterMoID).To(Equal(higherClusterMoID))
 				Expect(calls).To(Equal(1))
-				revision = "host-added"
+
+				// Only a non-selected owner changes; the selected cluster's
+				// own revision is untouched.
+				revisions[lowerClusterMoID] = "host-added"
 				_, err := doReconcile()
 				Expect(err).NotTo(HaveOccurred())
 				Expect(calls).To(Equal(2))
+
 				var got vimv1.VirtualMachineConfigOptions
 				Expect(ctx.Client.Get(ctx, objKey, &got)).To(Succeed())
-				Expect(got.Status.Description).To(Equal(revision))
-				Expect(got.Annotations["vmoperator.vmware.com/environment-browser-cluster"]).To(Equal(higherClusterMoID))
+				Expect(got.Status.SourceClusterID).To(Equal(higherClusterMoID))
+				Expect(got.Annotations).ToNot(HaveKey("vmoperator.vmware.com/environment-browser-cluster"))
+			})
+
+			When("one owner's ConfigTarget has been deleted but its owner reference remains", func() {
+				BeforeEach(func() {
+					configOptions.OwnerReferences = append(configOptions.OwnerReferences, metav1.OwnerReference{
+						APIVersion: vimv1.GroupVersion.String(),
+						Kind:       vmconfigoptions.ConfigTargetKind,
+						Name:       "deleted-config-target",
+						UID:        "deleted-uid",
+					})
+				})
+
+				It("keeps reconciling from the live owners", func() {
+					_, err := doReconcile()
+					Expect(err).ToNot(HaveOccurred())
+					_, err = doReconcile()
+					Expect(err).ToNot(HaveOccurred())
+
+					Expect(queriedClusterMoID).To(Equal(lowerClusterMoID))
+
+					var got vimv1.VirtualMachineConfigOptions
+					Expect(ctx.Client.Get(ctx, objKey, &got)).To(Succeed())
+					Expect(pkgcond.IsTrue(&got, vimv1.ReadyConditionType)).To(BeTrue())
+					Expect(got.Status.SourceClusterID).To(Equal(lowerClusterMoID))
+				})
+			})
+
+			When("reading an owner's cluster inventory fails", func() {
+				It("reports ClusterInventoryFailed", func() {
+					fakeVMProvider.GetEnvironmentBrowserInventoryFn = func(_ context.Context, _ string) (providers.EnvironmentBrowserInventory, error) {
+						return providers.EnvironmentBrowserInventory{}, errors.New("inventory unavailable")
+					}
+					_, err := doReconcile()
+					Expect(err).ToNot(HaveOccurred())
+					_, err = doReconcile()
+					Expect(err).To(MatchError(ContainSubstring("inventory unavailable")))
+
+					var got vimv1.VirtualMachineConfigOptions
+					Expect(ctx.Client.Get(ctx, objKey, &got)).To(Succeed())
+					Expect(pkgcond.GetReason(&got, vimv1.ReadyConditionType)).To(Equal(vmconfigoptions.ClusterInventoryFailedReason))
+				})
 			})
 
 			It("deterministically queries the lexicographically lowest cluster MoID", func() {

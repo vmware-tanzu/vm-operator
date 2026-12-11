@@ -32,7 +32,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/patch"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers"
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/environmentbrowser"
+	envbrowser "github.com/vmware-tanzu/vm-operator/pkg/util/environmentbrowser"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/configtarget"
 )
 
@@ -45,10 +45,15 @@ const (
 	// EnvironmentBrowser.QueryConfigTarget returns a transient error.
 	QueryConfigTargetFailedReason = "QueryConfigTargetFailed"
 
-	// QueryConfigOptionDescriptorFailedReason is the Ready condition reason
-	// used when EnvironmentBrowser.QueryConfigOptionDescriptor returns a
-	// transient error.
-	QueryConfigOptionDescriptorFailedReason = "QueryConfigOptionDescriptorFailed"
+	// ClusterInventoryFailedReason is the Ready condition reason used when the
+	// cluster's host and datacenter inventory, which determines the discovery
+	// cache revision, cannot be read from vCenter.
+	ClusterInventoryFailedReason = "ClusterInventoryFailed"
+
+	// ConfigOptionsReconcileFailedReason is the Ready condition reason used
+	// when the per-hardware-version VirtualMachineConfigOptions objects cannot
+	// be created, patched or garbage-collected.
+	ConfigOptionsReconcileFailedReason = "ConfigOptionsReconcileFailed"
 )
 
 // SkipNameValidation is used for testing to allow multiple controllers with the
@@ -111,7 +116,7 @@ type Reconciler struct {
 	Logger     logr.Logger
 	Recorder   record.Recorder
 	VMProvider providers.VirtualMachineProviderInterface
-	queries    environmentbrowser.Cache[configTargetQuery]
+	queries    envbrowser.VersionedCache[configTargetQuery]
 }
 
 type configTargetQuery struct {
@@ -169,7 +174,7 @@ func (r *Reconciler) Reconcile(
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	return ctrl.Result{RequeueAfter: environmentbrowser.RefreshInterval}, nil
+	return ctrl.Result{RequeueAfter: envbrowser.RefreshInterval}, nil
 }
 
 // ReconcileNormal reconciles the cluster-scope path of a ConfigTarget:
@@ -181,10 +186,12 @@ func (r *Reconciler) ReconcileNormal(
 	obj *vimv1.ConfigTarget) error {
 	logger := pkglog.FromContextOrDefault(ctx)
 
+	// This is the vim API's ManagedObjectID, whose identifier field is named
+	// ID, not the infra API type of the same name.
 	clusterMoID := obj.Spec.ID.ID
 	inventory, err := r.VMProvider.GetEnvironmentBrowserInventory(ctx, clusterMoID)
 	if err != nil {
-		reason := QueryConfigTargetFailedReason
+		reason := ClusterInventoryFailedReason
 		var notFound *vimtypes.ManagedObjectNotFound
 		if _, ok := fault.As(err, &notFound); ok {
 			reason = ClusterNotFoundReason
@@ -199,7 +206,6 @@ func (r *Reconciler) ReconcileNormal(
 		}
 		return configTargetQuery{target: target, descriptors: descriptors}, err
 	})
-	configTarget, configOptionDescriptors := result.target, result.descriptors
 	if err != nil {
 		reason := QueryConfigTargetFailedReason
 
@@ -213,13 +219,14 @@ func (r *Reconciler) ReconcileNormal(
 		return fmt.Errorf("failed to get virtual machine config target: %w", err)
 	}
 
+	configTarget, configOptionDescriptors := result.target, result.descriptors
 	configtarget.PopulateStatus(obj, configTarget, configOptionDescriptors)
 	// The inventory is read on every reconcile, so this value is never served
 	// from the discovery cache.
 	obj.Status.MinHostCPUMHz = inventory.MinHostCPUMHz
 
 	if err = r.reconcileConfigOptions(ctx, obj, configOptionDescriptors); err != nil {
-		pkgcond.MarkError(obj, vimv1.ReadyConditionType, QueryConfigOptionDescriptorFailedReason, err)
+		pkgcond.MarkError(obj, vimv1.ReadyConditionType, ConfigOptionsReconcileFailedReason, err)
 		return fmt.Errorf("failed to reconcile config options: %w", err)
 	}
 

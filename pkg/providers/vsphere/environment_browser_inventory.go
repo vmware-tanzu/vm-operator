@@ -27,7 +27,7 @@ func (vs *vSphereVMProvider) GetEnvironmentBrowserInventory(ctx context.Context,
 	var result providers.EnvironmentBrowserInventory
 	c, err := vs.getVcClient(ctx)
 	if err != nil {
-		return result, err
+		return result, fmt.Errorf("get vCenter client for cluster %s: %w", clusterMoID, err)
 	}
 	pc := property.DefaultCollector(c.VimClient())
 	var cluster mo.ClusterComputeResource

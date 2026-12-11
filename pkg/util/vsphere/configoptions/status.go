@@ -78,7 +78,7 @@ func deviceType(in string) string {
 }
 func quantityOption(in vimtypes.LongOption, scale int64) vimv1.ResourceQuantityOption {
 	return vimv1.ResourceQuantityOption{
-		BaseOptionType:        vimv1.BaseOptionType{ValueIsReadonly: in.ValueIsReadonly},
+		BaseOptionType:        convertBaseOptionType(in.OptionType),
 		ResourceQuantityRange: vimv1.ResourceQuantityRange{Min: *resource.NewQuantity(in.Min*scale, resource.BinarySI), Max: *resource.NewQuantity(in.Max*scale, resource.BinarySI)},
 		Default:               *resource.NewQuantity(in.DefaultValue*scale, resource.BinarySI),
 	}
@@ -92,10 +92,7 @@ func convertVirtualHardwareOption(in vimtypes.VirtualHardwareOption) vimv1.Virtu
 	out.AutoCoresPerSocket = mapPointer(in.AutoCoresPerSocket, convertBoolOption)
 	out.NumCpuReadonly = in.NumCpuReadonly
 	out.NumCPUSimultaneousThreads = mapPointer(in.NumCpuSimultaneousThreads, convertIntOption)
-	out.Memory = func(v vimtypes.LongOption) *vimv1.ResourceQuantityOption {
-		out := quantityOption(v, 1024*1024)
-		return &out
-	}(in.MemoryMB)
+	out.Memory = ptr.To(quantityOption(in.MemoryMB, 1024*1024))
 	out.NumNumaNodes = mapPointer(in.NumNumaNodes, convertIntOption)
 	out.NumPCIControllers = ptr.To(convertIntOption(in.NumPCIControllers))
 	out.NumIDEControllers = ptr.To(convertIntOption(in.NumIDEControllers))
@@ -204,9 +201,9 @@ func convertVirtualMachineConfigCapability(in vimtypes.VirtualMachineCapability)
 	out.SEVSupported = clonePointer(in.SevSupported)
 	out.SEVSNPSupported = clonePointer(in.SevSnpSupported)
 	out.TDXSupported = clonePointer(in.TdxSupported)
-	out.DisableSnapshotsSupported = func(v bool) *bool { out := v; return &out }(in.DisableSnapshotsSupported)
+	out.DisableSnapshotsSupported = ptr.To(in.DisableSnapshotsSupported)
 	out.PMEMFailoverSupported = clonePointer(in.PmemFailoverSupported)
-	out.RecordReplaySupported = func(v bool) *bool { out := v; return &out }(in.RecordReplaySupported)
+	out.RecordReplaySupported = ptr.To(in.RecordReplaySupported)
 	return out
 }
 
@@ -324,10 +321,12 @@ func convertVirtualMachineGuestOptionsHardwareVersionStatus(in vimtypes.GuestOsD
 		}
 		return out
 	}(in.SupportedFirmware)
-	out.VRAMSize = func(v vimtypes.IntOption) *vimv1.ResourceQuantityOption {
-		out := quantityOption(vimtypes.LongOption{OptionType: v.OptionType, Min: int64(v.Min), Max: int64(v.Max), DefaultValue: int64(v.DefaultValue)}, 1024)
-		return &out
-	}(in.VRAMSizeInKB)
+	out.VRAMSize = ptr.To(quantityOption(vimtypes.LongOption{
+		OptionType:   in.VRAMSizeInKB.OptionType,
+		Min:          int64(in.VRAMSizeInKB.Min),
+		Max:          int64(in.VRAMSizeInKB.Max),
+		DefaultValue: int64(in.VRAMSizeInKB.DefaultValue),
+	}, 1024))
 	out.NumSupportedFloppyDevices = in.NumSupportedFloppyDevices
 	out.NumRecommendedPhysicalSockets = in.NumRecommendedPhysicalSockets
 	out.NumRecommendedCoresPerSocket = in.NumRecommendedCoresPerSocket

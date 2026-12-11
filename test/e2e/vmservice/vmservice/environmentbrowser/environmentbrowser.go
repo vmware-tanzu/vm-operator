@@ -97,21 +97,26 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 		skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.VMServiceClasslessVMCapabilityName)
 		adminProxy, err := svClusterProxy.NewAdminClusterProxy(ctx)
 		Expect(err).NotTo(HaveOccurred())
-		defer adminProxy.Dispose(ctx)
+		// Registered first so it runs last: the cleanups below delete objects
+		// through this proxy, and a plain defer would dispose it before they run.
+		DeferCleanup(func() { adminProxy.Dispose(ctx) })
 		adminClient, err := adminProxy.GetAdminClient()
 		Expect(err).NotTo(HaveOccurred())
 		cfg := rest.CopyConfig(adminProxy.GetRESTConfig())
-		cfg.Insecure, cfg.CAData = true, nil
+		// client-go rejects Insecure alongside any CA, so clear both forms.
+		cfg.Insecure, cfg.CAData, cfg.CAFile = true, nil, ""
 		adminDynamic, err := dynamic.NewForConfig(cfg)
 		Expect(err).NotTo(HaveOccurred())
 		resources := []string{"configtargets", "virtualmachineconfigoptions", "virtualmachineguestoptions"}
 		names := map[string]string{}
 		for _, name := range resources {
 			api := adminDynamic.Resource(schema.GroupVersionResource{Group: vimv1.GroupName, Version: vimv1.GroupVersion.Version, Resource: name})
-			objects, err := api.List(ctx, metav1.ListOptions{})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(objects.Items).NotTo(BeEmpty(), "discovery must have converged before checking authorization")
-			names[name] = objects.Items[0].GetName()
+			Eventually(func(g Gomega) {
+				objects, err := api.List(ctx, metav1.ListOptions{})
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(objects.Items).NotTo(BeEmpty(), "discovery must have converged before checking authorization")
+				names[name] = objects.Items[0].GetName()
+			}, input.Config.GetIntervals("default", "wait-config-target-condition-update")...).Should(Succeed())
 			_, err = api.Get(ctx, names[name], metav1.GetOptions{})
 			Expect(err).NotTo(HaveOccurred())
 			watch, err := api.Watch(ctx, metav1.ListOptions{})
@@ -248,6 +253,8 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 							"ConfigTarget %q status.numCPUs should be populated from QueryConfigTarget", name)
 						g.Expect(ct.Status.MaxCPUsPerVM).To(BeNumerically(">", 0),
 							"ConfigTarget %q status.maxCPUsPerVM should be populated from QueryConfigTarget", name)
+						g.Expect(ct.Status.MinHostCPUMHz).To(BeNumerically(">", 0),
+							"ConfigTarget %q status.minHostCPUMHz should be populated from the cluster's hosts", name)
 					}, input.Config.GetIntervals("default", "wait-config-target-condition-update")...).Should(Succeed())
 				}
 			})
@@ -367,7 +374,7 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 						g.Expect(vco.Status.ObservedGeneration).To(Equal(vco.Generation),
 							"VirtualMachineConfigOptions %q status.observedGeneration should match metadata.generation", name)
 
-						g.Expect(vco.Annotations["vmoperator.vmware.com/environment-browser-cluster"]).NotTo(BeEmpty())
+						g.Expect(vco.Status.SourceClusterID).NotTo(BeEmpty(), "VirtualMachineConfigOptions %q should report its source cluster", name)
 						g.Expect(vco.Status.HardwareOptions).NotTo(BeNil())
 						g.Expect(vco.Status.HardwareOptions.HardwareVersion).To(Equal(vco.Spec.HardwareVersion))
 						g.Expect(vco.Status.HardwareOptions.NumCPU).NotTo(BeEmpty())

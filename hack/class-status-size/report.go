@@ -266,14 +266,14 @@ func zoneStatusFor(name string, h hostLimits, allow bool, vgpus, dps, listed int
 		},
 		"reservedProfileNames": []any{"gold", "silver", "bronze"},
 	}
-	nv, nd := vgpus, dps
+	nv, ndp := vgpus, dps
 	if !allow {
-		nv, nd = min(vgpus, listed), min(dps, listed)
+		nv, ndp = min(vgpus, listed), min(dps, listed)
 	}
 	vg := devices(h, nv)
 	z["hardware"] = obj{
 		"vGPUs":                      obj{"count": rng(0, 4), "devices": vg},
-		"dynamicDirectPathIODevices": obj{"count": rng(0, 4), "devices": directPath(nd)},
+		"dynamicDirectPathIODevices": obj{"count": rng(0, 4), "devices": directPath(ndp)},
 	}
 	if allow {
 		z["resources"].(obj)["shares"] = obj{

@@ -1452,11 +1452,6 @@ func (in *VirtualMachineCPUAdvancedSpec) DeepCopyInto(out *VirtualMachineCPUAdva
 		*out = new(bool)
 		**out = **in
 	}
-	if in.HotRemoveEnabled != nil {
-		in, out := &in.HotRemoveEnabled, &out.HotRemoveEnabled
-		*out = new(bool)
-		**out = **in
-	}
 	if in.IOMMUEnabled != nil {
 		in, out := &in.IOMMUEnabled, &out.IOMMUEnabled
 		*out = new(bool)
@@ -1647,11 +1642,6 @@ func (in *VirtualMachineClassCPUAdvancedSpec) DeepCopyInto(out *VirtualMachineCl
 	}
 	if in.HotAddEnabled != nil {
 		in, out := &in.HotAddEnabled, &out.HotAddEnabled
-		*out = new(BoolPolicy)
-		(*in).DeepCopyInto(*out)
-	}
-	if in.HotRemoveEnabled != nil {
-		in, out := &in.HotRemoveEnabled, &out.HotRemoveEnabled
 		*out = new(BoolPolicy)
 		(*in).DeepCopyInto(*out)
 	}

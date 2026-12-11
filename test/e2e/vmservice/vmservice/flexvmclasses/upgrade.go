@@ -224,12 +224,11 @@ func expectComputePresetOneCopy(g Gomega, class *vmopv1.VirtualMachineClass) {
 	cpu, memory := class.Spec.CPUAdvanced, class.Spec.MemoryAdvanced
 
 	var (
-		hotAdd, hotRemove, memoryHotAdd *bool
-		coresPerSocket                  *int32
+		hotAdd, memoryHotAdd *bool
+		coresPerSocket       *int32
 	)
 	if cpu != nil {
 		hotAdd = vmopv1.ClassBoolDefault(cpu.HotAddEnabled)
-		hotRemove = vmopv1.ClassBoolDefault(cpu.HotRemoveEnabled)
 		if cpu.Topology != nil {
 			coresPerSocket = vmopv1.ClassIntDefault(cpu.Topology.CoresPerSocket)
 		}
@@ -244,7 +243,7 @@ func expectComputePresetOneCopy(g Gomega, class *vmopv1.VirtualMachineClass) {
 		want  any
 	}{
 		{"cpuHotAddEnabled", hotAdd != nil, false},
-		{"cpuHotRemoveEnabled", hotRemove != nil, false},
+		{"cpuHotRemoveEnabled", false, false},
 		{"memoryHotAddEnabled", memoryHotAdd != nil, false},
 		{"numCoresPerSocket", coresPerSocket != nil, float64(2)},
 	} {
@@ -257,9 +256,6 @@ func expectComputePresetOneCopy(g Gomega, class *vmopv1.VirtualMachineClass) {
 	}
 	if hotAdd != nil {
 		g.Expect(*hotAdd).To(BeFalse())
-	}
-	if hotRemove != nil {
-		g.Expect(*hotRemove).To(BeFalse())
 	}
 	if memoryHotAdd != nil {
 		g.Expect(*memoryHotAdd).To(BeFalse())

@@ -34,9 +34,6 @@ type VirtualMachineClassCPUAdvancedSpec struct {
 	// HotAddEnabled controls the cpuHotAddEnabled setting.
 	// +optional
 	HotAddEnabled *BoolPolicy `json:"hotAddEnabled,omitempty"`
-	// HotRemoveEnabled controls the cpuHotRemoveEnabled setting.
-	// +optional
-	HotRemoveEnabled *BoolPolicy `json:"hotRemoveEnabled,omitempty"`
 	// IOMMUEnabled controls the flags.vvtdEnabled setting.
 	// +optional
 	IOMMUEnabled *BoolPolicy `json:"iommuEnabled,omitempty"`

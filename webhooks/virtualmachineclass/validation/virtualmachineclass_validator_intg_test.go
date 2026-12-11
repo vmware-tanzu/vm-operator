@@ -174,7 +174,7 @@ func intgTestsValidateCreate() {
 			}
 		}, true),
 		Entry("accepts explicit false compute defaults", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotRemoveEnabled: vmopv1.FixedClassBool(false)}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(false)}
 		}, false),
 		Entry("rejects fixed boolean without a default", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: &vmopv1.BoolPolicy{AllowOverride: ptr.To(false)}}

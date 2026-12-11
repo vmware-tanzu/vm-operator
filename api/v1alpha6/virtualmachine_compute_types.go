@@ -154,13 +154,6 @@ type VirtualMachineCPUAdvancedSpec struct {
 	// Requires power-off to apply.
 	HotAddEnabled *bool `json:"hotAddEnabled,omitempty"`
 
-	// HotRemoveEnabled enables the CPU hot-remove capability. Changing this
-	// flag requires power-off; CPU size decreases still require power-off.
-	// Omission leaves existing configuration unchanged; explicit false disables it.
-	// Maps to ConfigSpec.CpuHotRemoveEnabled.
-	// +optional
-	HotRemoveEnabled *bool `json:"hotRemoveEnabled,omitempty"`
-
 	// +optional
 
 	// IOMMUEnabled enables Intel Virtualization Technology for Directed I/O

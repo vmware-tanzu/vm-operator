@@ -1278,21 +1278,6 @@ spec:
                     x-kubernetes-validations:
                     - message: a fixed boolean requires a default
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
-                  hotRemoveEnabled:
-                    description: HotRemoveEnabled controls the cpuHotRemoveEnabled
-                      setting.
-                    properties:
-                      allowOverride:
-                        description: AllowOverride permits a different value below
-                          this class.
-                        type: boolean
-                      default:
-                        description: Default is the value supplied by the class.
-                        type: boolean
-                    type: object
-                    x-kubernetes-validations:
-                    - message: a fixed boolean requires a default
-                      rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                   iommuEnabled:
                     description: IOMMUEnabled controls the flags.vvtdEnabled setting.
                     properties:

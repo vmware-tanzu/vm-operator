@@ -47,7 +47,6 @@ func trimClassCompute(spec *VirtualMachineClassSpec) {
 func classComputeBoolFields(spec *VirtualMachineClassSpec) []classComputeBoolField {
 	return []classComputeBoolField{
 		{"cpuHotAddEnabled", &spec.CPUAdvanced.HotAddEnabled},
-		{"cpuHotRemoveEnabled", &spec.CPUAdvanced.HotRemoveEnabled},
 		{"flags.vvtdEnabled", &spec.CPUAdvanced.IOMMUEnabled},
 		{"nestedHVEnabled", &spec.CPUAdvanced.NestedHardwareVirtualizationEnabled},
 		{"vPMCEnabled", &spec.CPUAdvanced.PerformanceCountersEnabled},

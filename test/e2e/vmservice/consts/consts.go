@@ -26,7 +26,7 @@ const (
 	CmdRestartSSHD        = "systemctl restart sshd"
 	SshPort               = 22
 
-	JumpboxPodVMName = "jumpbox"
+	JumpboxPodName = "jumpbox"
 
 	// WindowsSysprepLabel decorates the Windows guest-customization specs
 	// (see vm_guestcustomization.go's "Sysprep" Context) so the suite setup

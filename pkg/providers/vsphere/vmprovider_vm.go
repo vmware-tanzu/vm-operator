@@ -112,8 +112,13 @@ type VMCreateArgs struct {
 	ImageSpec      vmopv1.VirtualMachineImageSpec
 	ImageStatus    vmopv1.VirtualMachineImageStatus
 
-	Storage               storage.VMStorageData
-	HasInstanceStorage    bool
+	Storage            storage.VMStorageData
+	HasInstanceStorage bool
+
+	// VolumeAttributesClassName is the VAC captured when the args were built,
+	// since the spec may change during an async create.
+	VolumeAttributesClassName string
+
 	ChildResourcePoolName string
 	ChildFolderName       string
 	ClusterMoRef          vimtypes.ManagedObjectReference
@@ -883,6 +888,9 @@ func (vs *vSphereVMProvider) createVirtualMachine(
 	}
 
 	ctx.VM.Status.UniqueID = moRef.Reference().Value
+	if pkgcfg.FromContext(ctx).Features.StoragePolicyMutability {
+		setStatusVolumeAttributesClassName(ctx.VM, args)
+	}
 	pkgcond.MarkTrue(ctx.VM, vmopv1.VirtualMachineConditionCreated)
 
 	if pkgcfg.FromContext(ctx).Features.FastDeploy {
@@ -895,6 +903,17 @@ func (vs *vSphereVMProvider) createVirtualMachine(
 	}
 
 	return object.NewVirtualMachine(vcClient.VimClient(), *moRef), ErrCreate
+}
+
+// setStatusVolumeAttributesClassName records the VAC the VM was created from.
+// Callers must check the StoragePolicyMutability capability first.
+func setStatusVolumeAttributesClassName(
+	vm *vmopv1.VirtualMachine,
+	args *VMCreateArgs) {
+
+	if args.VolumeAttributesClassName != "" {
+		vm.Status.VolumeAttributesClassName = args.VolumeAttributesClassName
+	}
 }
 
 func (vs *vSphereVMProvider) createVirtualMachineAsync(
@@ -943,6 +962,9 @@ func (vs *vSphereVMProvider) createVirtualMachineAsync(
 		}
 
 		ctx.VM.Status.UniqueID = moRef.Reference().Value
+		if pkgcfg.FromContext(ctx).Features.StoragePolicyMutability {
+			setStatusVolumeAttributesClassName(ctx.VM, args)
+		}
 		pkgcond.MarkTrue(ctx.VM, vmopv1.VirtualMachineConditionCreated)
 	}
 
@@ -2660,6 +2682,7 @@ func (vs *vSphereVMProvider) vmCreateGetStoragePrereqs(
 	createArgs.StorageProvisioning = provisioningType
 	createArgs.StorageProfileID = storageProfileID
 	createArgs.IsEncryptedStorageProfile = isEnc
+	createArgs.VolumeAttributesClassName = vmCtx.VM.Spec.VolumeAttributesClassName
 	pkgcond.MarkTrue(vmCtx.VM, vmopv1.VirtualMachineConditionStorageReady)
 
 	return nil

@@ -18701,12 +18701,13 @@ spec:
                   value.
 
                   This field is only reported when the storage policy mutability
-                  capability is enabled. It is set after the VM's
-                  VirtualMachineInfraMigration, the resource with the same namespace and
-                  name as the VM, has completed, which is also when its
-                  VirtualMachineInfraMigrationReady condition becomes True. The value is
-                  the VolumeAttributesClass that refers to the storage policy the VM was
-                  migrated to, provided it is the one in
+                  capability is enabled. It is set to the value of
+                  spec.volumeAttributesClassName when the VM is created with one. After
+                  that, it is set after the VM's VirtualMachineInfraMigration, the resource
+                  with the same namespace and name as the VM, has completed, which is also
+                  when its VirtualMachineInfraMigrationReady condition becomes True. The
+                  value is the VolumeAttributesClass that refers to the storage policy the
+                  VM was migrated to, provided it is the one in
                   spec.volumeAttributesClassName.
 
                   Please note the VirtualMachineInfraMigration may be deleted after it

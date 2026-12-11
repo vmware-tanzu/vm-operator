@@ -11,6 +11,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	storagev1 "k8s.io/api/storage/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -161,6 +162,76 @@ func vmCreateTests() {
 		})
 
 		// TODO: More assertions!
+	})
+
+	Context("status.volumeAttributesClassName", func() {
+		const vacName = "create-vac"
+
+		createVAC := func() {
+			Expect(ctx.Client.Create(ctx, &storagev1.VolumeAttributesClass{
+				ObjectMeta: metav1.ObjectMeta{Name: vacName},
+				Parameters: map[string]string{
+					"storagePolicyID": ctx.StorageProfileID,
+				},
+			})).To(Succeed())
+		}
+
+		When("capability is disabled and spec has no VAC", func() {
+			It("does not set the field", func() {
+				Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+				Expect(conditions.IsTrue(vm, vmopv1.VirtualMachineConditionCreated)).To(BeTrue())
+				Expect(vm.Status.VolumeAttributesClassName).To(BeEmpty())
+			})
+		})
+
+		When("capability is enabled", func() {
+			JustBeforeEach(func() {
+				pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+					config.Features.StoragePolicyMutability = true
+				})
+			})
+
+			When("spec has no VAC", func() {
+				It("does not set the field", func() {
+					Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+					Expect(conditions.IsTrue(vm, vmopv1.VirtualMachineConditionCreated)).To(BeTrue())
+					Expect(vm.Status.VolumeAttributesClassName).To(BeEmpty())
+				})
+			})
+
+			When("spec has a VAC", func() {
+				JustBeforeEach(func() {
+					createVAC()
+					vm.Spec.VolumeAttributesClassName = vacName
+				})
+
+				It("sets the field when the create completes", func() {
+					Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+					Expect(conditions.IsTrue(vm, vmopv1.VirtualMachineConditionCreated)).To(BeTrue())
+					Expect(vm.Status.VolumeAttributesClassName).To(Equal(vacName))
+				})
+
+				When("using async create", func() {
+					BeforeEach(func() {
+						pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
+							config.AsyncCreateEnabled = true
+							config.AsyncSignalEnabled = true
+						})
+					})
+					JustBeforeEach(func() {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.MaxDeployThreadsOnProvider = 16
+						})
+					})
+
+					It("sets the field when the create completes", func() {
+						Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+						Expect(vm.Status.UniqueID).ToNot(BeEmpty())
+						Expect(vm.Status.VolumeAttributesClassName).To(Equal(vacName))
+					})
+				})
+			})
+		})
 	})
 
 	When("using async create", func() {

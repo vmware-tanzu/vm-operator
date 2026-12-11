@@ -109,7 +109,6 @@ Open decisions and blockers remain visible. Mark only the affected variants bloc
 - T014 (reserved-profile discovery): RP3/RP8.
 - T018 (F30, F31): live profile/slot semantics.
 - T029 (F22): resolved-limits status shape and write rate.
-- T034 (F06): the name `unlistedFieldPolicy`.
 - T039 (F12): the `VirtualMachineClassConfigurationSynced` reason for an edit within bounds.
 - T108a (F38, F40, F52, F59): the per-type VM device lists are merged (T020, decided); `unitNumber` assignment, the 128-device cap across lists, status lists and whether an explicit `[]` survives are still open, and VM admission of the lists waits for it.
 - T110b (F58, F69): resetting an existing VM's live `low` or `medium` latency level is fixed outside this spec; only that variant is blocked.

@@ -1587,6 +1587,37 @@ spec:
                     - message: the default list must have at most count.max devices
                       rule: '!has(self.default) || !has(self.count) || !has(self.count.max)
                         || size(self.default) <= self.count.max'
+                  version:
+                    description: |-
+                      Version bounds the virtual hardware version of a VM of this class. The
+                      default is the version the class supplies and the bounds limit the
+                      VM's spec.minHardwareVersion. An unset field lists no version, and a
+                      converted class that sets no version lists it as {}.
+                    properties:
+                      default:
+                        description: Default is the value supplied by this class.
+                        format: int32
+                        type: integer
+                      max:
+                        description: Max is the inclusive upper bound.
+                        format: int32
+                        type: integer
+                      min:
+                        description: Min is the inclusive lower bound.
+                        format: int32
+                        type: integer
+                    type: object
+                    x-kubernetes-validations:
+                    - message: a bounded range requires a default
+                      rule: (!has(self.min) && !has(self.max)) || has(self.default)
+                    - message: min must not exceed max
+                      rule: '!has(self.min) || !has(self.max) || self.min <= self.max'
+                    - message: default must not be below min
+                      rule: '!has(self.min) || !has(self.default) || self.default
+                        >= self.min'
+                    - message: default must not exceed max
+                      rule: '!has(self.max) || !has(self.default) || self.default
+                        <= self.max'
                 type: object
               memory:
                 description: |-
@@ -1865,6 +1896,17 @@ spec:
                   rule: '!self.?requests.?memory.?default.hasValue() || !self.?limits.?memory.?default.hasValue()
                     || quantity(string(self.requests.memory.default)).compareTo(quantity(string(self.limits.memory.default)))
                     <= 0'
+              unlistedFieldPolicy:
+                description: |-
+                  UnlistedFieldPolicy describes what a VM of this class may do with a
+                  field the class does not list. Deny requires the VM to leave such a
+                  field unset, and Allow lets the VM set it within the bounds of the
+                  zone's environment browser. When unset, the class mutating webhook sets
+                  Deny.
+                enum:
+                - Deny
+                - Allow
+                type: string
             type: object
           status:
             description: VirtualMachineClassStatus defines the observed state of VirtualMachineClass.

@@ -19,6 +19,8 @@ import (
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
+	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
 
@@ -182,6 +184,39 @@ func unitTestsReconcile() {
 						}
 					}
 					Expect(active).To(Equal(1))
+				})
+			})
+
+			Context("when the hardware version moves from the configSpec to hardware.version", func() {
+				It("should keep the same instance", func() {
+					vmClass.Spec.Hardware.Version = &vmopv1.IntRange{Default: ptr.To[int32](19)}
+					Expect(ctx.Client.Update(ctx, vmClass)).To(Succeed())
+					vmClassCtx.VMClass = vmClass
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+
+					list := &vmopv1.VirtualMachineClassInstanceList{}
+					Expect(ctx.Client.List(ctx, list, client.InNamespace(vmClass.Namespace))).To(Succeed())
+					Expect(list.Items).To(HaveLen(1))
+					hash := list.Items[0].Annotations[pkgconst.VirtualMachineClassHashAnnotationKey]
+					Expect(hash).ToNot(BeEmpty())
+
+					// Store the version in the configSpec instead, as a class
+					// that was not converted has it.
+					vmClass.Spec.Hardware.Version = &vmopv1.IntRange{}
+					spec, err := pkgutil.UnmarshalConfigSpecFromJSON(vmClass.Spec.ConfigSpec)
+					Expect(err).ToNot(HaveOccurred())
+					spec.Version = "vmx-19"
+					vmClass.Spec.ConfigSpec, err = pkgutil.MarshalConfigSpecToJSON(spec)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(ctx.Client.Update(ctx, vmClass)).To(Succeed())
+					vmClassCtx.VMClass = vmClass
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+
+					list = &vmopv1.VirtualMachineClassInstanceList{}
+					Expect(ctx.Client.List(ctx, list, client.InNamespace(vmClass.Namespace))).To(Succeed())
+					Expect(list.Items).To(HaveLen(1))
+					Expect(list.Items[0].Annotations).To(HaveKeyWithValue(
+						pkgconst.VirtualMachineClassHashAnnotationKey, hash))
 				})
 			})
 

@@ -45,34 +45,37 @@
 
 # Fallback helpers so the library works when executed on its own or sourced by
 # a script (run-e2e.sh) that does not define them.
-if ! declare -F _log >/dev/null 2>&1; then
+if ! typeset -f _log >/dev/null 2>&1; then
     _log()  { printf '%s\n' "$*" >&2; }
     _warn() { printf 'Warning: %s\n' "$*" >&2; }
     _err()  { printf 'Error: %s\n' "$*" >&2; }
 fi
-if ! declare -F _export >/dev/null 2>&1; then
+if ! typeset -f _export >/dev/null 2>&1; then
     _export() { export "$1=$2"; }
 fi
-if ! declare -F _unexport >/dev/null 2>&1; then
+if ! typeset -f _unexport >/dev/null 2>&1; then
     _unexport() { unset "$1"; }
 fi
 
 # Every variable the tunnel exports. Unset when the tunnel goes away so that no
 # later command (or later setup in the same shell) inherits a dead proxy port or
 # a deleted ssh_config.
-_ISO_EXPORTED_VARS="E2E_ISOLATED_STATE_DIR E2E_SSH_CONFIG E2E_MGMT_CIDR E2E_MGMT_IP_PREFIX ALL_PROXY all_proxy HTTPS_PROXY https_proxy HTTP_PROXY http_proxy NO_PROXY no_proxy"
+#
+# An array, not a space-separated string: zsh does not word-split unquoted
+# expansions, so a string would be unset as one invalid name.
+_ISO_EXPORTED_VARS=(E2E_ISOLATED_STATE_DIR E2E_SSH_CONFIG E2E_MGMT_CIDR E2E_MGMT_IP_PREFIX ALL_PROXY all_proxy HTTPS_PROXY https_proxy HTTP_PROXY http_proxy NO_PROXY no_proxy)
 
 # _iso_ip_to_int <a.b.c.d>: prints the address as a 32-bit integer.
 _iso_ip_to_int() {
-    local IFS=.
-    # shellcheck disable=SC2206
-    local -a o=($1)
-    [[ ${#o[@]} -eq 4 ]] || return 1
-    local x
-    for x in "${o[@]}"; do
+    # Split with read rather than an unquoted array expansion: zsh does not
+    # word-split unquoted parameters, so "$1" must not be relied on to split.
+    local a b c d extra x
+    IFS=. read -r a b c d extra <<< "$1"
+    [[ -z "${extra:-}" ]] || return 1
+    for x in "${a:-}" "${b:-}" "${c:-}" "${d:-}"; do
         [[ "${x}" =~ ^[0-9]+$ ]] && (( x <= 255 )) || return 1
     done
-    printf '%s\n' $(( (o[0] << 24) | (o[1] << 16) | (o[2] << 8) | o[3] ))
+    printf '%s\n' $(( (a << 24) | (b << 16) | (c << 8) | d ))
 }
 
 # _iso_ip_in_cidr <ip> <a.b.c.d/n>: succeeds when <ip> lies inside the CIDR.
@@ -100,15 +103,14 @@ _iso_prefix_to_cidr() {
         bits="${p#*/}"
         _iso_ip_to_int "${p%/*}" >/dev/null || return 1
     else
-        local IFS=.
-        # shellcheck disable=SC2206
-        local -a o=(${p})
-        unset IFS
-        (( ${#o[@]} >= 1 && ${#o[@]} <= 3 )) || return 1
-        bits=$(( ${#o[@]} * 8 ))
+        # Count octets by counting dots (portable across bash and zsh).
+        local dots="${p//[^.]/}" octets
+        octets=$(( ${#dots} + 1 ))
+        (( octets >= 1 && octets <= 3 )) || return 1
+        bits=$(( octets * 8 ))
         local net="${p}"
         local i
-        for (( i = ${#o[@]}; i < 4; i++ )); do net+=".0"; done
+        for (( i = octets; i < 4; i++ )); do net+=".0"; done
         _iso_ip_to_int "${net}" >/dev/null || return 1
         cidr="${net}/${bits}"
     fi
@@ -426,7 +428,7 @@ SSHCFG
     local no_proxy="localhost,127.0.0.1,.broadcom.net,.vmware.com" u h
     for u in "$@"; do
         h="$(_iso_url_host "${u}")"
-        h="${h#[}"; h="${h%]}"
+        h="${h#\[}"; h="${h%\]}"
         [[ -n "${h}" ]] && no_proxy+=",${h}"
     done
     _export E2E_SSH_CONFIG "${state_dir}/ssh_config"
@@ -513,7 +515,7 @@ _iso_stop_tunnel() {
     fi
 
     local v
-    for v in ${_ISO_EXPORTED_VARS}; do
+    for v in "${_ISO_EXPORTED_VARS[@]}"; do
         _unexport "${v}"
     done
 }

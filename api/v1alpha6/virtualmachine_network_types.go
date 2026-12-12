@@ -26,7 +26,47 @@ type VirtualMachineNetworkRouteSpec struct {
 	Metric int32 `json:"metric,omitempty"`
 }
 
+// VirtualMachineNetworkInterfaceTemplate holds the network interface fields
+// shared by a VirtualMachine and the default network interfaces of a
+// VirtualMachineClass. VirtualMachineNetworkInterfaceSpec embeds it inline, so
+// the VirtualMachine's JSON and CRD schema do not change.
+//
+// Only fields that are valid on a class belong here: a class schema field that
+// validation always rejects is not acceptable. Fields can be added later; that
+// is additive for both the VM and the class.
+//
 // +kubebuilder:validation:XValidation:rule="!has(self.vmxnet3) || self.type == 'VMXNet3'",message="vmxnet3 tuning fields require interface type VMXNet3"
+type VirtualMachineNetworkInterfaceTemplate struct {
+	// +optional
+	// +kubebuilder:validation:Enum=VMXNet3;SRIOV;E1000;E1000e;VMXNet2;PCNet32
+
+	// Type is the NIC device model when set (VMXNet3, SRIOV, or legacy vSphere
+	// types: E1000, E1000e, VMXNet2, PCNet32). If omitted, VMXNet3 will be used
+	// for new network interfaces. When vmxnet3 tuning is present, Type must be
+	// VMXNet3.
+	Type VirtualMachineNetworkInterfaceType `json:"type,omitempty"`
+
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+
+	// VNUMANodeID assigns this interface to a specific virtual NUMA node.
+	// The value must match a virtual NUMA node ID configured in the VM's
+	// CPU topology (spec.cpuAdvanced.topology.vnumaNodeCount). Co-locating a NIC with the
+	// vCPUs that process its traffic reduces cross-NUMA memory latency for
+	// latency-sensitive workloads.
+	// Requires EFI firmware (spec.hardware.firmware=EFI); Legacy BIOS does
+	// not support device assignment.
+	// Requires spec.minHardwareVersion >= 20.
+	// Cannot be changed while the VM is powered on.
+	VNUMANodeID *int32 `json:"vnumaNodeID,omitempty"`
+
+	// +optional
+
+	// VMXNet3 contains configuration options specific to VMXNet3 interfaces.
+	// API validation requires Type to be VMXNet3 when this field is set.
+	VMXNet3 *VirtualMachineNetworkInterfaceVMXNet3Spec `json:"vmxnet3,omitempty"`
+}
+
 // +kubebuilder:validation:XValidation:rule="!has(self.ipamModes) || self.ipamModes.all(m, m == 'IPv4' || m == 'IPv6')",message="each ipamModes entry must be IPv4 or IPv6"
 // +kubebuilder:validation:XValidation:rule="(!has(oldSelf.ipamModes) && !has(self.ipamModes)) || (has(oldSelf.ipamModes) && has(self.ipamModes) && self.ipamModes == oldSelf.ipamModes)",message="ipamModes cannot be changed after creation"
 // +kubebuilder:validation:XValidation:rule="!has(self.externalRef) || !has(self.network)",message="network and externalRef are mutually exclusive"
@@ -47,6 +87,13 @@ type VirtualMachineNetworkInterfaceSpec struct {
 	// Please note it is up to the user to ensure the provided name does not
 	// conflict with any other devices inside the guest, ex. dvd, cdrom, sda, etc.
 	Name string `json:"name"`
+
+	// +optional
+
+	// VirtualMachineNetworkInterfaceTemplate holds the fields a
+	// VirtualMachineClass can also set on its default network interfaces. It is
+	// inlined, so the fields appear directly on the interface.
+	VirtualMachineNetworkInterfaceTemplate `json:",inline"`
 
 	// +optional
 
@@ -253,29 +300,6 @@ type VirtualMachineNetworkInterfaceSpec struct {
 	SearchDomains []string `json:"searchDomains,omitempty"`
 
 	// +optional
-	// +kubebuilder:validation:Enum=VMXNet3;SRIOV;E1000;E1000e;VMXNet2;PCNet32
-
-	// Type is the NIC device model when set (VMXNet3, SRIOV, or legacy vSphere
-	// types: E1000, E1000e, VMXNet2, PCNet32). If omitted, VMXNet3 will be used
-	// for new network interfaces. When vmxnet3 tuning is present, Type must be
-	// VMXNet3.
-	Type VirtualMachineNetworkInterfaceType `json:"type,omitempty"`
-
-	// +optional
-	// +kubebuilder:validation:Minimum=0
-
-	// VNUMANodeID assigns this interface to a specific virtual NUMA node.
-	// The value must match a virtual NUMA node ID configured in the VM's
-	// CPU topology (spec.cpuAdvanced.topology.vnumaNodeCount). Co-locating a NIC with the
-	// vCPUs that process its traffic reduces cross-NUMA memory latency for
-	// latency-sensitive workloads.
-	// Requires EFI firmware (spec.hardware.firmware=EFI); Legacy BIOS does
-	// not support device assignment.
-	// Requires spec.minHardwareVersion >= 20.
-	// Cannot be changed while the VM is powered on.
-	VNUMANodeID *int32 `json:"vnumaNodeID,omitempty"`
-
-	// +optional
 	// +kubebuilder:validation:Minimum=7
 	// +kubebuilder:validation:Maximum=16
 
@@ -313,12 +337,6 @@ type VirtualMachineNetworkInterfaceSpec struct {
 	// by replacing the device at this unit number rather than by modifying
 	// it in place, and so carry the same new-key/new-MAC caveat.
 	UnitNumber *int32 `json:"unitNumber,omitempty"`
-
-	// +optional
-
-	// VMXNet3 contains configuration options specific to VMXNet3 interfaces.
-	// API validation requires Type to be VMXNet3 when this field is set.
-	VMXNet3 *VirtualMachineNetworkInterfaceVMXNet3Spec `json:"vmxnet3,omitempty"`
 
 	// +optional
 	// +listType=map

@@ -241,3 +241,27 @@ type DynamicDirectPathIODeviceListPolicy struct {
 	// +listType=atomic
 	Denied []DynamicDirectPathIODeviceMatcher `json:"denied,omitempty"`
 }
+
+// NetworkInterfaceListPolicy describes the network interfaces of a class. It
+// mirrors the VM's one network.interfaces list.
+// +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.min) || size(self.default) >= self.count.min",message="the default list must have at least count.min interfaces"
+// +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.max) || size(self.default) <= self.count.max",message="the default list must have at most count.max interfaces"
+type NetworkInterfaceListPolicy struct {
+	// Count bounds how many interfaces a VM may have, including the default
+	// interface the VM gets when it sets none. The VM API allows at most 10.
+	// Not yet enforced against VMs: the class stores and validates its shape,
+	// and the checks against VMs are a later change.
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="(!has(self.min) || self.min <= 10) && (!has(self.max) || self.max <= 10)",message="a VM can have at most 10 network interfaces"
+	Count *CountRange `json:"count,omitempty"`
+
+	// Default is the ordered list of interfaces a VM gets when it omits
+	// network.interfaces. An explicit list is never merged with it. The VM
+	// mutation webhook names the interfaces eth0, eth1, and so on, and attaches
+	// each to the namespace's default network, so neither a name nor a network
+	// is set here.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=10
+	Default []VirtualMachineNetworkInterfaceTemplate `json:"default,omitempty"`
+}

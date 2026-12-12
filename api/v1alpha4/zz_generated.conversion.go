@@ -2302,6 +2302,7 @@ func autoConvert_v1alpha6_VirtualMachineClassSpec_To_v1alpha4_VirtualMachineClas
 	if err := Convert_v1alpha6_VirtualMachineClassHardware_To_v1alpha4_VirtualMachineClassHardware(&in.Hardware, &out.Hardware, s); err != nil {
 		return err
 	}
+	// WARNING: in.Network requires manual conversion: does not exist in peer-type
 	// WARNING: in.CPU requires manual conversion: does not exist in peer-type
 	// WARNING: in.Memory requires manual conversion: does not exist in peer-type
 	// WARNING: in.Resources requires manual conversion: does not exist in peer-type
@@ -3333,6 +3334,7 @@ func autoConvert_v1alpha4_VirtualMachineNetworkInterfaceSpec_To_v1alpha6_Virtual
 
 func autoConvert_v1alpha6_VirtualMachineNetworkInterfaceSpec_To_v1alpha4_VirtualMachineNetworkInterfaceSpec(in *v1alpha6.VirtualMachineNetworkInterfaceSpec, out *VirtualMachineNetworkInterfaceSpec, s conversion.Scope) error {
 	out.Name = in.Name
+	// WARNING: in.VirtualMachineNetworkInterfaceTemplate requires manual conversion: does not exist in peer-type
 	out.Network = (*common.PartialObjectRef)(unsafe.Pointer(in.Network))
 	// WARNING: in.ExternalRef requires manual conversion: does not exist in peer-type
 	out.GuestDeviceName = in.GuestDeviceName
@@ -3351,10 +3353,7 @@ func autoConvert_v1alpha6_VirtualMachineNetworkInterfaceSpec_To_v1alpha4_Virtual
 	out.Nameservers = *(*[]string)(unsafe.Pointer(&in.Nameservers))
 	out.Routes = *(*[]VirtualMachineNetworkRouteSpec)(unsafe.Pointer(&in.Routes))
 	out.SearchDomains = *(*[]string)(unsafe.Pointer(&in.SearchDomains))
-	// WARNING: in.Type requires manual conversion: does not exist in peer-type
-	// WARNING: in.VNUMANodeID requires manual conversion: does not exist in peer-type
 	// WARNING: in.UnitNumber requires manual conversion: does not exist in peer-type
-	// WARNING: in.VMXNet3 requires manual conversion: does not exist in peer-type
 	// WARNING: in.AdvancedProperties requires manual conversion: does not exist in peer-type
 	// WARNING: in.IPAMModes requires manual conversion: does not exist in peer-type
 	return nil

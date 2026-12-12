@@ -1,6 +1,6 @@
 module github.com/vmware-tanzu/vm-operator/api/test
 
-go 1.24.13
+go 1.27.5
 
 replace github.com/vmware-tanzu/vm-operator/api => ../
 

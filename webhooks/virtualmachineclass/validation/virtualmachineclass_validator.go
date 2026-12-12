@@ -78,7 +78,7 @@ func (v validator) ValidateCreate(ctx *pkgctx.WebhookRequestContext) admission.R
 	fieldErrs = append(fieldErrs, vGPUErrs...)
 	fieldErrs = append(fieldErrs, v.validateDirectPathIODevices(vmClass.Spec.Hardware.DynamicDirectPathIODevices)...)
 	fieldErrs = append(fieldErrs, validateComputePolicies(vmClass)...)
-	fieldErrs = append(fieldErrs, validateAdvancedPolicies(vmClass)...)
+	fieldErrs = append(fieldErrs, validateAdvancedPolicies(vmClass, nil)...)
 	fieldErrs = append(fieldErrs, validateRawConfigSpecKeys(vmClass)...)
 	warnings = append(warnings, warnRawConfigSpecKeys(vmClass)...)
 
@@ -137,7 +137,7 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 		fieldErrs = append(fieldErrs, validateComputePolicies(vmClass)...)
 	}
 	if !apiequality.Semantic.DeepEqual(vmClass.Spec.Advanced, oldVMClass.Spec.Advanced) {
-		fieldErrs = append(fieldErrs, validateAdvancedPolicies(vmClass)...)
+		fieldErrs = append(fieldErrs, validateAdvancedPolicies(vmClass, oldVMClass)...)
 	}
 	if !apiequality.Semantic.DeepEqual(vmClass.Spec.ConfigSpec, oldVMClass.Spec.ConfigSpec) {
 		fieldErrs = append(fieldErrs, validateRawConfigSpecKeys(vmClass)...)

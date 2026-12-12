@@ -11,13 +11,14 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation/field"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 )
 
 // validateAdvancedPolicies checks the relationships between the fields of
 // spec.advanced that CEL cannot evaluate: string patterns use path.Match, and
 // every default must satisfy the policy that surrounds it.
-func validateAdvancedPolicies(class *vmopv1.VirtualMachineClass) field.ErrorList {
+func validateAdvancedPolicies(class, old *vmopv1.VirtualMachineClass) field.ErrorList {
 	advanced := class.Spec.Advanced
 	if advanced == nil {
 		return nil
@@ -26,7 +27,7 @@ func validateAdvancedPolicies(class *vmopv1.VirtualMachineClass) field.ErrorList
 	p := field.NewPath("spec", "advanced")
 	var errs field.ErrorList
 	errs = append(errs, validatePNUMANodeAffinity(p.Child("pnumaNodeAffinity"), advanced.PNUMANodeAffinity)...)
-	errs = append(errs, validateExtraConfig(p.Child("extraConfig"), advanced.ExtraConfig)...)
+	errs = append(errs, validateExtraConfig(p.Child("extraConfig"), advanced.ExtraConfig, oldExtraConfigKeys(old))...)
 	return errs
 }
 
@@ -57,7 +58,20 @@ func containsInt32(values []int32, value int32) bool {
 	return false
 }
 
-func validateExtraConfig(p *field.Path, policy *vmopv1.ExtraConfigListPolicy) field.ErrorList {
+// oldExtraConfigKeys returns the default keys already stored on a class, which
+// an update does not hold to the key ownership rules again: conversion can have
+// promoted them, and an edit elsewhere must not be refused for them.
+func oldExtraConfigKeys(old *vmopv1.VirtualMachineClass) map[string]bool {
+	keys := map[string]bool{}
+	if old != nil && old.Spec.Advanced != nil && old.Spec.Advanced.ExtraConfig != nil {
+		for _, item := range old.Spec.Advanced.ExtraConfig.Default {
+			keys[item.Key] = true
+		}
+	}
+	return keys
+}
+
+func validateExtraConfig(p *field.Path, policy *vmopv1.ExtraConfigListPolicy, stored map[string]bool) field.ErrorList {
 	if policy == nil {
 		return nil
 	}
@@ -72,13 +86,24 @@ func validateExtraConfig(p *field.Path, policy *vmopv1.ExtraConfigListPolicy) fi
 	for i, entry := range policy.Denied {
 		errs = append(errs, validateProfileNamePattern(p.Child("denied").Index(i).Child("key"), entry.Key)...)
 	}
-	if len(policy.Default) > 0 || policy.Count != nil {
+	if len(policy.Default) > 0 {
 		errs = append(errs, validateDefaultCount(p, policy.Count, len(policy.Default), "items")...)
 	}
 
 	typedKeys := vmopv1util.AdvancedVMXKeyMap()
+	seenKeys := map[string]bool{}
 	for i, item := range policy.Default {
 		ip := p.Child("default").Index(i)
+		if item.Key == "" || seenKeys[item.Key] {
+			errs = append(errs, field.Invalid(ip.Child("key"), item.Key, "default keys must be non-empty and unique"))
+			continue
+		}
+		seenKeys[item.Key] = true
+		if stored[item.Key] {
+			// Already on the class; only the policy relations below apply.
+			errs = append(errs, validateExtraConfigDefault(ip, policy, allowed, item)...)
+			continue
+		}
 		// A VM cannot set these through extraConfig, so a class cannot default
 		// them there either: a typed field, or the system, owns the key.
 		if _, typed := typedKeys[item.Key]; typed {
@@ -90,21 +115,30 @@ func validateExtraConfig(p *field.Path, policy *vmopv1.ExtraConfigListPolicy) fi
 			errs = append(errs, field.Invalid(ip.Child("key"), item.Key, "key is reserved"))
 			continue
 		}
-		if matchesAnyExtraConfig(policy.Denied, item.Key) {
-			errs = append(errs, field.Invalid(ip.Child("key"), item.Key, "default key is denied"))
-			continue
-		}
-		if allowed == nil {
-			continue
-		}
-		entry := firstExtraConfigEntry(*allowed, item.Key)
-		if entry == nil {
-			errs = append(errs, field.Invalid(ip.Child("key"), item.Key, "default key is not allowed"))
-			continue
-		}
-		errs = append(errs, validateValueAgainstPolicy(ip.Child("value"), entry.Value, item.Value)...)
+		errs = append(errs, validateExtraConfigDefault(ip, policy, allowed, item)...)
 	}
 	return errs
+}
+
+// validateExtraConfigDefault checks one default item against the denied
+// matchers, the first matching allowed entry and that entry's value policy.
+func validateExtraConfigDefault(
+	ip *field.Path,
+	policy *vmopv1.ExtraConfigListPolicy,
+	allowed *[]vmopv1.ExtraConfigAllowed,
+	item vmopv1common.KeyValuePair) field.ErrorList {
+
+	if matchesAnyExtraConfig(policy.Denied, item.Key) {
+		return field.ErrorList{field.Invalid(ip.Child("key"), item.Key, "default key is denied")}
+	}
+	if allowed == nil {
+		return nil
+	}
+	entry := firstExtraConfigEntry(*allowed, item.Key)
+	if entry == nil {
+		return field.ErrorList{field.Invalid(ip.Child("key"), item.Key, "default key is not allowed")}
+	}
+	return validateValueAgainstPolicy(ip.Child("value"), entry.Value, item.Value)
 }
 
 func policyAllowed(allowed *[]vmopv1.ExtraConfigAllowed) []vmopv1.ExtraConfigAllowed {

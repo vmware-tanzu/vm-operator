@@ -487,6 +487,19 @@ func unitTestsValidateCreate() {
 			Expect(allowed).To(BeFalse())
 			Expect(message).To(ContainSubstring("value matches no allowed pattern"))
 		})
+		It("allows a count min with no default", func() {
+			extraConfig(&vmopv1.ExtraConfigListPolicy{Count: &vmopv1.CountRange{Min: ptr.To[int32](2), Max: ptr.To[int32](5)}})
+			allowed, message := create()
+			Expect(allowed).To(BeTrue(), message)
+		})
+		It("denies duplicate default keys", func() {
+			extraConfig(&vmopv1.ExtraConfigListPolicy{
+				Default: []vmopv1common.KeyValuePair{{Key: "example.a", Value: "1"}, {Key: "example.a", Value: "2"}},
+			})
+			allowed, message := create()
+			Expect(allowed).To(BeFalse())
+			Expect(message).To(ContainSubstring("non-empty and unique"))
+		})
 		It("denies a default count outside the list count", func() {
 			extraConfig(&vmopv1.ExtraConfigListPolicy{
 				Count:   &vmopv1.CountRange{Max: ptr.To[int32](1)},
@@ -733,6 +746,23 @@ func unitTestsValidateUpdate() {
 			ctx.vmClass.Spec.Advanced = bad()
 			ctx.vmClass.Spec.Description = "changed"
 			Expect(update()).To(BeTrue())
+		})
+		It("allows an edit of the policies that keeps a stored reserved default key", func() {
+			stored := func() *vmopv1.VirtualMachineClassAdvancedSpec {
+				return &vmopv1.VirtualMachineClassAdvancedSpec{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
+					Default: []vmopv1common.KeyValuePair{{Key: "ethernet0.foo", Value: "x"}},
+				}}
+			}
+			ctx.oldVMClass.Spec.Advanced = stored()
+			ctx.vmClass.Spec.Advanced = stored()
+			ctx.vmClass.Spec.Advanced.PreferHTEnabled = &vmopv1.BoolPolicy{Default: ptr.To(true)}
+			Expect(update()).To(BeTrue())
+		})
+		It("denies a write that adds a reserved default key", func() {
+			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
+				Default: []vmopv1common.KeyValuePair{{Key: "ethernet0.foo", Value: "x"}},
+			}}
+			Expect(update()).To(BeFalse())
 		})
 		It("denies a write that changes the advanced policies to an invalid state", func() {
 			ctx.vmClass.Spec.Advanced = bad()

@@ -212,7 +212,7 @@ func ClassPolicyFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 					seen := map[string]bool{}
 					defaults := []vmopv1common.KeyValuePair{}
 					for i, item := range adv.ExtraConfig.Default {
-						item.Key = fmt.Sprintf("guestinfo.fuzz%d", i)
+						item.Key = fmt.Sprintf("example.fuzz%d", i)
 						if !seen[item.Key] {
 							seen[item.Key] = true
 							defaults = append(defaults, item)

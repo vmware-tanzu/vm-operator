@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -66,9 +67,13 @@ func promoteClassAdvanced(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDoc
 			if key != f.key {
 				continue
 			}
-			v, err := strconv.ParseBool(value)
-			if err == nil {
-				*f.policy = FixedClassBool(v)
+			// Only the spellings that projection writes round trip.
+			switch strings.ToLower(value) {
+			case "true":
+				*f.policy = FixedClassBool(true)
+				promoted = true
+			case "false":
+				*f.policy = FixedClassBool(false)
 				promoted = true
 			}
 			supported = false
@@ -87,6 +92,12 @@ func promoteClassAdvanced(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDoc
 			continue
 		}
 		if !supported {
+			residual = append(residual, raw)
+			continue
+		}
+		// Keys the VM API reserves, and lists longer than the CRD allows,
+		// stay in the raw ConfigSpec as they were.
+		if classExtraConfigKeyStaysRaw(key) || len(defaults) >= classExtraConfigMaxDefaults {
 			residual = append(residual, raw)
 			continue
 		}
@@ -321,4 +332,19 @@ func classExtraConfigUnprojectable(raw json.RawMessage) bool {
 	var entries []json.RawMessage
 	present, err := doc.Get("extraConfig", &entries)
 	return err != nil || (present && entries == nil)
+}
+
+// classExtraConfigMaxDefaults is the MaxItems of ExtraConfigListPolicy.Default.
+const classExtraConfigMaxDefaults = 256
+
+var classEthernetKeyRE = regexp.MustCompile(`^ethernet\d+\.`)
+
+// classExtraConfigKeyStaysRaw reports whether a key is in a namespace that the
+// VM's spec.advanced.extraConfig does not accept, so it is not promoted into a
+// class default. The class webhook refuses the exact reserved keys with the
+// VM webhook's own list.
+func classExtraConfigKeyStaysRaw(key string) bool {
+	return strings.HasPrefix(key, "guestinfo.") ||
+		strings.HasPrefix(key, "vmservice.") ||
+		classEthernetKeyRE.MatchString(key)
 }

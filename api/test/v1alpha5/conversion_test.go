@@ -347,6 +347,30 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"changeTrackingEnabled":true,"extraConfig":{"legacy":true}}`))
 				Expect(version.newSpoke().ConvertFrom(&hub)).To(Succeed())
 			})
+			It("leaves reserved namespaces, non-canonical booleans and over-long lists in the raw ConfigSpec", func() {
+				spoke := version.newSpoke()
+				Expect(json.Unmarshal([]byte(`{"spec":{"configSpec":{"extraConfig":[`+
+					`{"key":"ethernet0.foo","value":"x"},{"key":"guestinfo.a","value":"x"},{"key":"vmservice.a","value":"x"},`+
+					`{"key":"sched.mem.lpage.enable1GPage","value":"1"},{"key":"example.ok","value":"y"}]}}}`), spoke)).To(Succeed())
+				var hub vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&hub)).To(Succeed())
+				Expect(hub.Spec.Advanced).NotTo(BeNil())
+				Expect(hub.Spec.Advanced.HugePages1GEnabled).To(BeNil())
+				Expect(hub.Spec.Advanced.ExtraConfig.Default).To(Equal([]common.KeyValuePair{{Key: "example.ok", Value: "y"}}))
+				for _, key := range []string{"ethernet0.foo", "guestinfo.a", "vmservice.a", "sched.mem.lpage.enable1GPage"} {
+					Expect(string(hub.Spec.ConfigSpec)).To(ContainSubstring(key))
+				}
+
+				var many []string
+				for i := range 300 {
+					many = append(many, fmt.Sprintf(`{"key":"example.k%d","value":"v"}`, i))
+				}
+				Expect(json.Unmarshal([]byte(`{"spec":{"configSpec":{"extraConfig":[`+strings.Join(many, ",")+`]}}}`), spoke)).To(Succeed())
+				hub = vmopv1.VirtualMachineClass{}
+				Expect(spoke.ConvertTo(&hub)).To(Succeed())
+				Expect(hub.Spec.Advanced.ExtraConfig.Default).To(HaveLen(256))
+				Expect(string(hub.Spec.ConfigSpec)).To(ContainSubstring("example.k299"))
+			})
 			It("preserves unsupported duplicate NUMA members and null ExtraConfig values", func() {
 				spoke := version.newSpoke()
 				Expect(json.Unmarshal([]byte(`{"spec":{"configSpec":{"extraConfig":[{"key":"numa.nodeAffinity","value":"0,0"},{"key":"null.raw","value":null},{"key":"null.typed","value":{"_typeName":"string","_value":null}}]}}}`), spoke)).To(Succeed())
@@ -392,13 +416,13 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 
 			It("elevates advanced values while retaining unknown and non-string ExtraConfig", func() {
 				spoke := version.newSpoke()
-				Expect(json.Unmarshal([]byte(`{"spec":{"configSpec":{"_typeName":"VirtualMachineConfigSpec","changeTrackingEnabled":false,"futureField":{"n":9007199254740993},"extraConfig":[{"_typeName":"OptionValue","key":"numa.vcpu.preferHT","value":{"_typeName":"string","_value":"TRUE"}},{"key":"numa.nodeAffinity","value":"0,2"},{"key":"guestinfo.example","value":{"_typeName":"string","_value":"hello"}},{"key":"future.numeric","value":9007199254740993},{"key":"future.opaque","value":"hello","futureProperty":true}]}}}`), spoke)).To(Succeed())
+				Expect(json.Unmarshal([]byte(`{"spec":{"configSpec":{"_typeName":"VirtualMachineConfigSpec","changeTrackingEnabled":false,"futureField":{"n":9007199254740993},"extraConfig":[{"_typeName":"OptionValue","key":"numa.vcpu.preferHT","value":{"_typeName":"string","_value":"TRUE"}},{"key":"numa.nodeAffinity","value":"0,2"},{"key":"example.thing","value":{"_typeName":"string","_value":"hello"}},{"key":"future.numeric","value":9007199254740993},{"key":"future.opaque","value":"hello","futureProperty":true}]}}}`), spoke)).To(Succeed())
 				var hub vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&hub)).To(Succeed())
 				Expect(hub.Spec.Advanced).NotTo(BeNil())
 				Expect(hub.Spec.Advanced.PreferHTEnabled.Default).To(HaveValue(BeTrue()))
 				Expect(*hub.Spec.Advanced.PNUMANodeAffinity.Default).To(Equal([]int32{0, 2}))
-				Expect(hub.Spec.Advanced.ExtraConfig.Default[0].Key).To(Equal("guestinfo.example"))
+				Expect(hub.Spec.Advanced.ExtraConfig.Default[0].Key).To(Equal("example.thing"))
 				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec","changeTrackingEnabled":false,"futureField":{"n":9007199254740993},"extraConfig":[{"key":"future.numeric","value":9007199254740993},{"key":"future.opaque","value":"hello","futureProperty":true}]}`))
 			})
 			It("preserves advanced policy metadata and honors one older field edit", func() {

@@ -145,8 +145,11 @@ func ClassProfileDefault(value *EnumPolicy) string {
 // class converted down and back up without its conversion annotation.
 func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
 	// An older API cannot see or edit the unlisted-field policy, so the
-	// preserved one always wins, even when empty.
+	// preserved one always wins. An unset policy restores as Deny.
 	dst.UnlistedFieldPolicy = preserved.UnlistedFieldPolicy
+	if dst.UnlistedFieldPolicy == "" {
+		dst.UnlistedFieldPolicy = UnlistedFieldPolicyDeny
+	}
 	restoreClassHardwareVersion(dst, preserved, projected)
 	restoreClassDevices(&dst.Hardware, &preserved.Hardware, &projected.Hardware)
 	restoreUnchangedClassPolicy(&dst.CPU, preserved.CPU, projected.CPU)

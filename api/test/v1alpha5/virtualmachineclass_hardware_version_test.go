@@ -199,7 +199,12 @@ var _ = Describe("VMClass unlistedFieldPolicy and hardware.version conversion", 
 								hub.Spec.ConfigSpec = json.RawMessage(cs)
 							}
 							back := toHub(fromHub(hub))
-							Expect(back.Spec.UnlistedFieldPolicy).To(Equal(policy))
+							// An unset policy restores as Deny.
+							want := policy
+							if want == "" {
+								want = vmopv1.UnlistedFieldPolicyDeny
+							}
+							Expect(back.Spec.UnlistedFieldPolicy).To(Equal(want))
 							Expect(back.Spec.Hardware.Version).To(Equal(hub.Spec.Hardware.Version))
 							if cs == "" {
 								Expect(back.Spec.ConfigSpec).To(BeNil())

@@ -783,8 +783,9 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 
 			It("projects unset requests and limits to zero legacy values", func() {
 				hub := &vmopv1.VirtualMachineClass{Spec: vmopv1.VirtualMachineClassSpec{
-					CPU:    vmopv1.FixedClassResource(resource.MustParse("2")),
-					Memory: vmopv1.FixedClassResource(resource.MustParse("2Gi")),
+					UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyDeny,
+					CPU:                 vmopv1.FixedClassResource(resource.MustParse("2")),
+					Memory:              vmopv1.FixedClassResource(resource.MustParse("2Gi")),
 				}}
 				spoke := version.newSpoke()
 				Expect(spoke.ConvertFrom(hub)).To(Succeed())
@@ -861,7 +862,8 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 			It("preserves nil, explicit zero and empty list policy values", func() {
 				zero := resource.MustParse("0")
 				hub := &vmopv1.VirtualMachineClass{Spec: vmopv1.VirtualMachineClassSpec{
-					Resources: vmopv1.VirtualMachineClassResources{Requests: vmopv1.VirtualMachineClassResourceSpec{CPU: &vmopv1.ResourceQuantityRange{Default: &zero}}},
+					UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyDeny,
+					Resources:           vmopv1.VirtualMachineClassResources{Requests: vmopv1.VirtualMachineClassResourceSpec{CPU: &vmopv1.ResourceQuantityRange{Default: &zero}}},
 					Hardware: vmopv1.VirtualMachineClassHardware{
 						VGPUs: &vmopv1.VGPUDeviceListPolicy{Default: []vmopv1.VGPUDevice{}},
 					},
@@ -1047,8 +1049,9 @@ func classWithPolicies() *vmopv1.VirtualMachineClass {
 	return &vmopv1.VirtualMachineClass{
 		ObjectMeta: metav1.ObjectMeta{Name: "class", Namespace: "tenant"},
 		Spec: vmopv1.VirtualMachineClassSpec{
-			CPU:    &vmopv1.ResourceQuantityRange{Min: &minimum, Max: &maximum, Default: &def},
-			Memory: &vmopv1.ResourceQuantityRange{Default: &memory},
+			UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyDeny,
+			CPU:                 &vmopv1.ResourceQuantityRange{Min: &minimum, Max: &maximum, Default: &def},
+			Memory:              &vmopv1.ResourceQuantityRange{Default: &memory},
 			Hardware: vmopv1.VirtualMachineClassHardware{
 				VGPUs: &vmopv1.VGPUDeviceListPolicy{
 					Count:   &count,

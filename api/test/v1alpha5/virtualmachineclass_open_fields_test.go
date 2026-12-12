@@ -41,12 +41,7 @@ var (
 	// with the class path it will use. The class path must not exist yet.
 	classPathPending = map[string]string{
 		"spec.network.interfaces":              "network.interfaces",
-		"spec.advanced.changeBlockTracking":    "advanced.changeBlockTracking",
 		"spec.bootOptions.firmware":            "bootOptions.firmware",
-		"spec.bootOptions.efiSecureBoot":       "bootOptions.efiSecureBoot",
-		"spec.bootOptions.bootDelay":           "bootOptions.bootDelay",
-		"spec.bootOptions.bootRetry":           "bootOptions.bootRetry",
-		"spec.bootOptions.bootRetryDelay":      "bootOptions.bootRetryDelay",
 		"spec.bootOptions.networkBootProtocol": "bootOptions.networkBootProtocol",
 	}
 
@@ -54,6 +49,11 @@ var (
 	// are never checked against a class, with the reason. model.md ("Per-field
 	// reference") names every one of them as having no class counterpart.
 	classPathExcluded = map[string]string{
+		"spec.advanced.changeBlockTracking":           "not governed by the class: already shipped, not telco-required (vmop decision 2026-12-11)",
+		"spec.bootOptions.efiSecureBoot":              "not governed by the class: already shipped, not telco-required (vmop decision 2026-12-11)",
+		"spec.bootOptions.bootDelay":                  "not governed by the class: already shipped, not telco-required (vmop decision 2026-12-11)",
+		"spec.bootOptions.bootRetry":                  "not governed by the class: already shipped, not telco-required (vmop decision 2026-12-11)",
+		"spec.bootOptions.bootRetryDelay":             "not governed by the class: already shipped, not telco-required (vmop decision 2026-12-11)",
 		"spec.image":                                  "per-VM input: the image",
 		"spec.imageName":                              "per-VM input: the image",
 		"spec.className":                              "selects the class",

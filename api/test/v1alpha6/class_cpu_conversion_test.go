@@ -17,7 +17,7 @@ import (
 // These tests set the package-level host frequency, so they must not run in
 // parallel with each other or use t.Parallel.
 func TestClassCPUConversion(t *testing.T) {
-	cores := func(s string) resource.Quantity { return resource.MustParse(s) }
+	cores := resource.MustParse
 	mhz := func(s string) *vmopv1.CPUFrequencyRange {
 		f := vmopv1.CPUFrequency(s)
 		a, b, c := f, f, f

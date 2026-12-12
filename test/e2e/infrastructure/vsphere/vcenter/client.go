@@ -6,11 +6,13 @@ package vcenter
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/antchfx/htmlquery"
 	"github.com/onsi/ginkgo/v2"
@@ -82,18 +84,34 @@ func NewVimClient(vCenterHost string, username string, password string) (*vim25.
 		return nil, err
 	}
 
+	// Retry calls that fail with a temporary network error or a dropped
+	// connection, so a blip in the connection to vCenter does not fail the
+	// whole spec. Other errors, including SOAP faults, are returned unchanged.
+	client.RoundTripper = vim25.Retry(
+		client.RoundTripper, retryTransientVimError, 3)
+
 	loginRequest := types.Login{
 		This:     *client.ServiceContent.SessionManager,
 		UserName: username,
 		Password: password,
 	}
 
-	_, err = methods.Login(ctx, sc, &loginRequest)
+	_, err = methods.Login(ctx, client.RoundTripper, &loginRequest)
 	if err != nil {
 		return nil, err
 	}
 
 	return client, nil
+}
+
+// retryTransientVimError retries temporary network errors as well as io.EOF
+// and io.ErrUnexpectedEOF, which vCenter connections can return when the
+// connection is dropped mid-call.
+func retryTransientVimError(err error) (bool, time.Duration) {
+	if retry, delay := vim25.RetryTemporaryNetworkError(err); retry {
+		return retry, delay
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF), 0
 }
 
 // NewVimClientWithLogout is NewVimClient that registers a DeferCleanup which

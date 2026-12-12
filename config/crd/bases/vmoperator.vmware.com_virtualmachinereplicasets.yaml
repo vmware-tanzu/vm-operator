@@ -10901,7 +10901,8 @@ spec:
                                 rule: '!has(self.externalRef) || !has(self.portSettingName)'
                               - message: vmxnet3 tuning fields require interface type
                                   VMXNet3
-                                rule: '!has(self.vmxnet3) || self.type == ''VMXNet3'''
+                                rule: '!has(self.vmxnet3) || (has(self.type) && self.type
+                                  == ''VMXNet3'')'
                             maxItems: 10
                             type: array
                             x-kubernetes-list-map-keys:

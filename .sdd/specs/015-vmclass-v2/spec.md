@@ -149,7 +149,7 @@ Personas are those in [`constitution.md`](../../memory/constitution.md). Everyth
 4. **Given** a namespace user, **when** they read the class status or a rejection message, **then** they see per-VM limits and what the class permits, never pool totals or devices the class doesn't allow.
 5. **Given** a DevOps user, **when** they read `ConfigTarget`, `VirtualMachineConfigOptions` or `VirtualMachineGuestOptions`, **then** the request is forbidden; only admins and vm-operator can read them.
 6. **Given** a resync with no cluster change, **when** the environment-browser controllers reconcile, **then** vCenter is not queried again; a cluster change triggers a new query.
-7. **In this release; display only.** **Given** a class, **when** the class controller reconciles, **then** `status.zones[]` lists, for every field a VM of the class can set, the values a VM can get in that zone: what the environment browser reports, within the class (and the parent in Milestone 2), with the entry's display fields. With `unlistedFieldPolicy: Allow`, an unlisted field is limited by the environment browser alone; with `Deny`, it is not listed. A form renders its options from this status, or, for a new class with nothing above it, from the environment-browser objects an admin can read; it never combines restrictions itself. Admission and placement never read this status; they compute the same limits live from the class spec and the environment-browser objects. The final shape is set after the T029 performance test. [NEEDS CLARIFICATION: status size and write rate at scale (T029).]
+7. **In this release; display only.** **Given** a class, **when** the class controller reconciles, **then** `status.zones[]` lists, for every field a VM of the class can set, the values a VM can get in that zone: what the environment browser reports, within the class (and the parent in Milestone 2). Device entries carry key fields only. With `unlistedFieldPolicy: Allow`, an unlisted field is limited by the environment browser alone; with `Deny`, it is not listed. A form renders its options from this status, or, for a new class with nothing above it, from the environment-browser objects an admin can read; it never combines restrictions itself. Admission and placement never read this status; they compute the same limits live from the class spec and the environment-browser objects. The status is stored per class, and unchanged status is not rewritten (T029, research.md Finding 18).
 
 ### US8 — Admin: a VM with a passthrough device has its memory fully reserved (P1)
 
@@ -429,7 +429,7 @@ One spec, one release (decided 2026-12-08). Everything in this spec ships in thi
 - Provider-side open items (platform behavior on a changed profile or a resize, profile naming across Supervisors, external readers of `reservedSlots`, the class API generator, namespace-copy sign-off, default classes, the vpxd config field drift check) are tracked in the provider's spec; vm-operator tasks that depend on them say so.
 - [NEEDS CLARIFICATION: the environment-browser capability names for the vmx-23 fields in 9.2 (model.md, "vmx-23 fields"; T119).]
 - [NEEDS CLARIFICATION: the `VirtualMachineClassConfigurationSynced` reason for an edit within bounds (T039).]
-- [NEEDS CLARIFICATION: class status size and write rate at scale, and how to bound them (T029).]
+- [NEEDS CLARIFICATION: how to bound `unlistedFieldPolicy: Allow` classes at typical and high zone sizes, where all-`Allow` totals break the 500 MiB budget (T029, research.md Finding 18).]
 
 ---
 

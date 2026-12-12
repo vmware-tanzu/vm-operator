@@ -162,6 +162,9 @@ func ClassPolicyFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 	return []interface{}{
 		func(in *vmopv1.VirtualMachineClass, c randfill.Continue) {
 			c.FillNoCustom(in)
+			// An older version has no status. The API server keeps the stored
+			// status when an older client writes, so down conversion drops it.
+			in.Status = vmopv1.VirtualMachineClassStatus{}
 			// Keep projection-dependent fields within their representable domain.
 			if cpu := in.Spec.CPUAdvanced; cpu != nil {
 				if cpu.LatencySensitivity != nil {

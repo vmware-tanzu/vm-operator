@@ -8,13 +8,14 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/go-logr/logr"
 	"github.com/vmware/govmomi/property"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
+	"k8s.io/apimachinery/pkg/util/wait"
 	ctrl "sigs.k8s.io/controller-runtime"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -35,17 +36,43 @@ import (
 )
 
 func init() {
-	sync.OnceFunc(func() {
-		// Every 30m print the cache statistics.
-		ticker := time.NewTicker(30 * time.Minute)
-		logger := ctrl.Log.WithName("vm-watcher-cache-stats")
-		go func() {
-			for range ticker.C {
-				kvp := watcher.CacheGetStats()
-				logger.Info("VM watcher cache stats", kvp...)
-			}
-		}()
-	})
+	// Every 30m print the cache statistics.
+	ticker := time.NewTicker(30 * time.Minute)
+	logger := ctrl.Log.WithName("vm-watcher-cache-stats")
+	go func() {
+		for range ticker.C {
+			kvp := watcher.CacheGetStats()
+			logger.Info("VM watcher cache stats", kvp...)
+		}
+	}()
+}
+
+const (
+	// restartBackoffInitial is how long the service waits before it restarts
+	// the watcher after the first failure.
+	restartBackoffInitial = 500 * time.Millisecond
+
+	// restartBackoffMax is the longest the service waits before it restarts
+	// the watcher.
+	restartBackoffMax = 2 * time.Minute
+
+	// restartBackoffResetAfter is how long one attempt must have run before
+	// its failure no longer counts toward the backoff. An attempt that ran
+	// this long is not part of a fast failure loop, so the next restart starts
+	// again from restartBackoffInitial.
+	restartBackoffResetAfter = 2 * time.Minute
+)
+
+// newRestartBackoff returns the backoff used between attempts to start the
+// watcher.
+func newRestartBackoff() wait.Backoff {
+	return wait.Backoff{
+		Duration: restartBackoffInitial,
+		Factor:   2,
+		Jitter:   0.1,
+		Steps:    math.MaxInt32,
+		Cap:      restartBackoffMax,
+	}
 }
 
 // AddToManager adds this package's runnable to the provided manager.
@@ -103,29 +130,49 @@ func (s Service) Start(ctx context.Context) error {
 
 	logger.Info("Starting VM watcher service")
 
+	backoff := newRestartBackoff()
+
 	for ctx.Err() == nil {
-		if err := s.waitForChanges(ctx); err != nil {
+		started := time.Now()
+		err := s.waitForChanges(ctx)
+		if ctx.Err() != nil {
+			break
+		}
 
-			// If waitForChanges failed because of an invalid login or auth
-			// error, then do not treat the error as fatal. This allows the
-			// loop to run again, kicking off another watcher with what should
-			// be updated credentials.
-			if vsphereclient.IsInvalidLogin(err) ||
-				vsphereclient.IsNotAuthenticatedError(err) {
+		// An attempt that ran for a while, such as a watcher that was
+		// healthy until its session was logged out for a credential
+		// rotation, resets the backoff so the restart is quick.
+		if time.Since(started) >= restartBackoffResetAfter {
+			backoff = newRestartBackoff()
+		}
+		delay := backoff.Step()
 
-				logger.V(4).Error(
-					err,
-					"Authn/authz issue trying start vm watcher service")
+		switch {
+		case err == nil:
+			logger.Info("VM watcher stopped, restarting",
+				"delay", delay)
+		case vsphereclient.IsInvalidLogin(err) ||
+			vsphereclient.IsNotAuthenticatedError(err):
 
-			} else {
-				// Log unexpected error.
-				logger.Error(
-					err,
-					"Unexpected error trying to start vm watcher service")
-			}
+			// An invalid login or auth error is not fatal. Restarting
+			// creates another watcher with what should be updated
+			// credentials.
+			// TODO: Might want even longer deploy to prevent lockout.
+			logger.Info("Authn/authz issue with vm watcher, restarting",
+				"delay", delay, "error", err.Error())
+		default:
+			logger.Error(err, "Unexpected error with vm watcher, restarting",
+				"delay", delay)
+		}
 
-			// TODO: We might want to sleep a bit here so we don't spin if like we
-			// cannot get a VC client.
+		// Wait before restarting so a persistent failure, such as an
+		// unreachable vCenter or invalid credentials, does not spin and
+		// repeatedly log in to vCenter.
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+		case <-timer.C:
 		}
 	}
 	return ctx.Err()

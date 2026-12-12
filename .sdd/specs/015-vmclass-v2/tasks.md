@@ -155,18 +155,18 @@ The resource migration (A1) targets spec PR #2067. The device policy (A2) and cl
 
 ### Story — Remove VirtualMachineConfigPolicy (vmop-4318)
 
-- [ ] T111 [P] [US11] [vmop-4318] Remove the `Zone` controller's policy fan-out and its tests — `controllers/infra/zone/zone_controller.go`, `zone_controller_test.go`
-- [ ] T112 [P] [US11] [vmop-4318] Remove the policy types and CRD; retain the shared `Features.VMServiceClasslessVM` gate for flex classes and the environment-browser pipeline — `external/vim/api/v1alpha1/virtualmachine_config_policy_types.go`, `config/crd/external-crds/`, the embedded CRD list
-- [ ] T113 [P] [US11] [vmop-4318] Remove the `virtualmachineconfigpolicies` RBAC rules — `config/rbac/role.yaml` (from markers)
-- [ ] T114 [US11] [vmop-4318] E2E: remove the policy assertions, keep the environment-browser specs, and assert no policy exists after upgrade — `test/e2e/vmservice/vmservice/configpolicy/`
+- [x] T111 [P] [US11] [vmop-4318] Remove the `Zone` controller's policy fan-out and its tests — `controllers/infra/zone/zone_controller.go`, `zone_controller_test.go`
+- [x] T112 [P] [US11] [vmop-4318] Remove the policy types and CRD; retain the shared `Features.VMServiceClasslessVM` gate for flex classes and the environment-browser pipeline — `external/vim/api/v1alpha1/virtualmachine_config_policy_types.go`, `config/crd/external-crds/`, the embedded CRD list
+- [x] T113 [P] [US11] [vmop-4318] Remove the `virtualmachineconfigpolicies` RBAC rules — `config/rbac/role.yaml` (from markers)
+- [x] T114 [US11] [vmop-4318] E2E: remove the policy assertions, keep the environment-browser specs, and assert no policy exists after upgrade — `test/e2e/vmservice/vmservice/configpolicy/`
 
 ### Story — Environment browser completion (vmop-4319, includes vmop-3964)
 
-- [ ] T107 [US7] [vmop-4319] Restrict `ConfigTarget`, `VirtualMachineConfigOptions` and `VirtualMachineGuestOptions` to admins and the vm-operator service account — `config/rbac`
-- [ ] T115 [US7] [vmop-4319] Maximum hardware version per cluster, and a conservative cluster choice for options co-owned by several `ConfigTarget`s (vmop-3964) — `controllers/vim/*`, `controllers/virtualmachineconfigoptions`
-- [ ] T115a [US7] [vmop-4319] Publish the minimum host CPU MHz in the `ConfigTarget` CR status (proposed field `minHostCPUMHz`, int64, per cluster; a zone's minimum is the lowest across its clusters), so clients and the webhook can convert legacy cores to MHz (T022) and check `requests.cpuFrequency ≤ cpu × minimum host MHz` (model.md, "Size, requests and limits"); `QueryConfigTarget` doesn't expose CPU frequency, so it is read from host `summary.hardware.cpuMhz` as `pkg/providers/vsphere/vcenter/cluster.go` does — `external/vim/api/v1alpha1/config_target_types.go`, `controllers/vim/*`
-- [ ] T116 [US7] [vmop-4319] No EnvironmentBrowser query on resync when the cluster is unchanged; a cluster change re-queries. Unit test on fake-provider call counts
-- [ ] T117 [US7] [vmop-4319] E2E: a DevOps user gets 403 on the three CRDs; admins succeed
+- [x] T107 [US7] [vmop-4319] Restrict `ConfigTarget`, `VirtualMachineConfigOptions` and `VirtualMachineGuestOptions` to admins and the vm-operator service account — `config/rbac`
+- [x] T115 [US7] [vmop-4319] Maximum hardware version per cluster, and a conservative cluster choice for options co-owned by several `ConfigTarget`s (vmop-3964) — `controllers/vim/*`, `controllers/virtualmachineconfigoptions`
+- [x] T115a [US7] [vmop-4319] Publish the minimum host CPU MHz in the `ConfigTarget` CR status (proposed field `minHostCPUMHz`, int64, per cluster; a zone's minimum is the lowest across its clusters), so clients and the webhook can convert legacy cores to MHz (T022) and check `requests.cpuFrequency ≤ cpu × minimum host MHz` (model.md, "Size, requests and limits"); `QueryConfigTarget` doesn't expose CPU frequency, so it is read from host `summary.hardware.cpuMhz` as `pkg/providers/vsphere/vcenter/cluster.go` does — `external/vim/api/v1alpha1/config_target_types.go`, `controllers/vim/*`
+- [x] T116 [US7] [vmop-4319] No EnvironmentBrowser query on resync when the cluster is unchanged; a cluster change re-queries. Unit test on fake-provider call counts
+- [x] T117 [US7] [vmop-4319] E2E: a DevOps user gets 403 on the three CRDs; admins succeed
 
 ### Story — vmx-23 CPU fields (vmop-4428)
 

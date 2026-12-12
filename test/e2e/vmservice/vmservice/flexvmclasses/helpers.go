@@ -12,10 +12,11 @@ import (
 	"github.com/vmware/govmomi/property"
 	"github.com/vmware/govmomi/vim25"
 	"github.com/vmware/govmomi/vim25/mo"
-	"github.com/vmware/govmomi/vim25/types"
+	vimtypes "github.com/vmware/govmomi/vim25/types"
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
 
 const mib = 1024 * 1024
@@ -30,6 +31,14 @@ type computeSnapshot struct {
 	CPULimit          int64 `json:"cpuLimit"`
 	MemoryReservation int64 `json:"memoryReservation"`
 	MemoryLimit       int64 `json:"memoryLimit"`
+
+	CoresPerSocket int32 `json:"coresPerSocket"`
+	CPUHotAdd      bool  `json:"cpuHotAdd"`
+	// CPUHotRemove has no typed class or VM field. It is the legacy class's raw
+	// cpuHotRemoveEnabled key as vSphere reports it, so the upgrade specs can
+	// check that a key with no typed counterpart still reaches the VM.
+	CPUHotRemove bool `json:"cpuHotRemove"`
+	MemoryHotAdd bool `json:"memoryHotAdd"`
 }
 
 // getComputeSnapshot reads the VM's hardware and allocations through the
@@ -38,11 +47,11 @@ func getComputeSnapshot(ctx context.Context, vimClient *vim25.Client, moID strin
 	ginkgo.GinkgoHelper()
 
 	var vmMO mo.VirtualMachine
-	ref := types.ManagedObjectReference{Type: "VirtualMachine", Value: moID}
+	ref := vimtypes.ManagedObjectReference{Type: "VirtualMachine", Value: moID}
 	Expect(property.DefaultCollector(vimClient).RetrieveOne(ctx, ref, []string{"config"}, &vmMO)).To(Succeed(), "failed to retrieve config of VM %s", moID)
 	Expect(vmMO.Config).NotTo(BeNil(), "VM %s has no config", moID)
 
-	alloc := func(a *types.ResourceAllocationInfo) (reservation, limit int64) {
+	alloc := func(a *vimtypes.ResourceAllocationInfo) (reservation, limit int64) {
 		limit = -1
 		if a == nil {
 			return
@@ -56,7 +65,14 @@ func getComputeSnapshot(ctx context.Context, vimClient *vim25.Client, moID strin
 		return
 	}
 
-	s := computeSnapshot{NumCPU: vmMO.Config.Hardware.NumCPU, MemoryMB: vmMO.Config.Hardware.MemoryMB}
+	s := computeSnapshot{
+		NumCPU:         vmMO.Config.Hardware.NumCPU,
+		MemoryMB:       vmMO.Config.Hardware.MemoryMB,
+		CoresPerSocket: ptr.DerefWithDefault(vmMO.Config.Hardware.NumCoresPerSocket, 0),
+		CPUHotAdd:      ptr.DerefWithDefault(vmMO.Config.CpuHotAddEnabled, false),
+		CPUHotRemove:   ptr.DerefWithDefault(vmMO.Config.CpuHotRemoveEnabled, false),
+		MemoryHotAdd:   ptr.DerefWithDefault(vmMO.Config.MemoryHotAddEnabled, false),
+	}
 	s.CPUReservation, s.CPULimit = alloc(vmMO.Config.CpuAllocation)
 	s.MemoryReservation, s.MemoryLimit = alloc(vmMO.Config.MemoryAllocation)
 	return s

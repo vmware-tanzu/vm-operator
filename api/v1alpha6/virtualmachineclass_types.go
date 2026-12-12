@@ -53,40 +53,47 @@ type VirtualMachineClassHardware struct {
 	InstanceStorage InstanceStorage `json:"instanceStorage,omitempty"`
 }
 
-// VirtualMachineClassResourceSpec describes CPU and memory value ranges for
-// requests or limits.
+// VirtualMachineClassResourceSpec describes CPU frequency and memory value
+// ranges for requests or limits.
 type VirtualMachineClassResourceSpec struct {
-	// CPU is measured in cores, where millicores are allowed.
+	// CPUFrequency is a CPU frequency with a required MHz or GHz unit, for
+	// example "200MHz" or "2.4GHz". It is the host CPU capacity a VM reserves
+	// or is limited to, and it is not a count of vCPUs.
 	// +optional
-	CPU *ResourceQuantityRange `json:"cpu,omitempty"`
+	CPUFrequency *CPUFrequencyRange `json:"cpuFrequency,omitempty"`
 
 	// Memory is measured in bytes.
 	// +optional
 	Memory *ResourceQuantityRange `json:"memory,omitempty"`
 }
 
-// VirtualMachineClassResources describes reservations and limits.
-//
-// +kubebuilder:validation:XValidation:rule="!self.?requests.?cpu.?default.hasValue() || !self.?limits.?cpu.?default.hasValue() || quantity(string(self.requests.cpu.default)).compareTo(quantity(string(self.limits.cpu.default))) <= 0",message="the CPU request default must not exceed the CPU limit default"
+// +kubebuilder:validation:XValidation:rule="!has(self.requests) || !has(self.limits) || !has(self.requests.cpuFrequency) || !has(self.limits.cpuFrequency) || !has(self.requests.cpuFrequency.default) || !has(self.limits.cpuFrequency.default) || quantity(self.requests.cpuFrequency.default.replace('Hz', '')).compareTo(quantity(self.limits.cpuFrequency.default.replace('Hz', ''))) <= 0",message="the CPU request default must not exceed the CPU limit default"
 // +kubebuilder:validation:XValidation:rule="!self.?requests.?memory.?default.hasValue() || !self.?limits.?memory.?default.hasValue() || quantity(string(self.requests.memory.default)).compareTo(quantity(string(self.limits.memory.default))) <= 0",message="the memory request default must not exceed the memory limit default"
+
+// VirtualMachineClassResources describes reservations and limits.
 type VirtualMachineClassResources struct {
-	// +kubebuilder:validation:XValidation:rule="[?self.?cpu.?min, ?self.?cpu.?max, ?self.?cpu.?default, ?self.?memory.?min, ?self.?memory.?max, ?self.?memory.?default].all(q, quantity(string(q)).compareTo(quantity('0')) >= 0)",message="requests must not be negative"
-	// +kubebuilder:validation:XValidation:rule="[?self.?cpu.?default, ?self.?memory.?default].all(q, quantity(string(q)).compareTo(quantity('0')) > 0)",message="a request default must be greater than 0; leave the request unset for no reservation"
+	// +kubebuilder:validation:XValidation:rule="[?self.?memory.?min, ?self.?memory.?max, ?self.?memory.?default].all(q, quantity(string(q)).compareTo(quantity('0')) >= 0)",message="requests must not be negative"
+	// +kubebuilder:validation:XValidation:rule="[?self.?memory.?default].all(q, quantity(string(q)).compareTo(quantity('0')) > 0)",message="a request default must be greater than 0; leave the request unset for no reservation"
+	// +kubebuilder:validation:XValidation:rule="!has(self.cpuFrequency) || !has(self.cpuFrequency.default) || quantity(self.cpuFrequency.default.replace('Hz', '')).compareTo(quantity('0')) > 0",message="a request default must be greater than 0; leave the request unset for no reservation"
 	// Requests describes CPU and memory reservations. A request default must
 	// be greater than 0; leave a request unset for no reservation from the
 	// class. A min of 0 lets a VM reserve anything from nothing up to max.
 	// +optional
 	Requests VirtualMachineClassResourceSpec `json:"requests,omitempty"`
 
-	// +kubebuilder:validation:XValidation:rule="[?self.?cpu.?min, ?self.?cpu.?max, ?self.?cpu.?default, ?self.?memory.?min, ?self.?memory.?max, ?self.?memory.?default].all(q, quantity(string(q)).compareTo(quantity('0')) > 0)",message="limits must be greater than 0"
-	// Limits describes CPU and memory limits. A limit without a default is
-	// unlimited, and a limit without a max lets a VM choose any limit,
-	// including unlimited.
+	// +kubebuilder:validation:XValidation:rule="[?self.?memory.?min, ?self.?memory.?max, ?self.?memory.?default].all(q, quantity(string(q)).compareTo(quantity('0')) > 0)",message="limits must be greater than 0"
+	// +kubebuilder:validation:XValidation:rule="!has(self.cpuFrequency) || ((!has(self.cpuFrequency.min) || quantity(self.cpuFrequency.min.replace('Hz', '')).compareTo(quantity('0')) > 0) && (!has(self.cpuFrequency.max) || quantity(self.cpuFrequency.max.replace('Hz', '')).compareTo(quantity('0')) > 0) && (!has(self.cpuFrequency.default) || quantity(self.cpuFrequency.default.replace('Hz', '')).compareTo(quantity('0')) > 0))",message="limits must be greater than 0"
+	// Limits describes CPU and memory limits. A limit of 0 is invalid, because
+	// vCenter rejects it; leave a limit unset for unlimited. A limit without a
+	// default is unlimited, and a limit without a max lets a VM choose any
+	// limit, including unlimited.
 	// +optional
 	Limits VirtualMachineClassResourceSpec `json:"limits,omitempty"`
 }
 
 // VirtualMachineClassSpec defines the desired state of VirtualMachineClass.
+// The class webhook, not CEL, checks the vNUMA node count against the CPU size
+// and the cores per socket, for every API version.
 type VirtualMachineClassSpec struct {
 	// +optional
 
@@ -128,6 +135,13 @@ type VirtualMachineClassSpec struct {
 
 	// Resources describes reservations and limits.
 	Resources VirtualMachineClassResources `json:"resources,omitempty"`
+
+	// CPUAdvanced describes advanced CPU presets and policies.
+	// +optional
+	CPUAdvanced *VirtualMachineClassCPUAdvancedSpec `json:"cpuAdvanced,omitempty"`
+	// MemoryAdvanced describes advanced memory presets and policies.
+	// +optional
+	MemoryAdvanced *VirtualMachineClassMemoryAdvancedSpec `json:"memoryAdvanced,omitempty"`
 
 	// +optional
 

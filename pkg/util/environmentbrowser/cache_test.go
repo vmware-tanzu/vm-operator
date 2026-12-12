@@ -158,17 +158,19 @@ var _ = Describe("VersionedCache", Label(testlabels.API), func() {
 	It("serializes concurrent queries for one key so the second reuses the first", func() {
 		started, release := make(chan struct{}), make(chan struct{})
 		results := make(chan int, 2)
-		query := func() (int, error) {
+		query := func() int {
 			n := int(calls.Add(1))
 			if n == 1 {
 				close(started)
 				<-release
 			}
-			return n, nil
+			return n
 		}
 		get := func() {
 			defer GinkgoRecover()
-			v, err := cache.Get("a", "r1", query)
+			v, err := cache.Get("a", "r1", func() (int, error) {
+				return query(), nil
+			})
 			Expect(err).ToNot(HaveOccurred())
 			results <- v
 		}

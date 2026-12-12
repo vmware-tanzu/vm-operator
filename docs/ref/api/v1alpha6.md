@@ -1739,7 +1739,6 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `hotRemoveEnabled` _boolean_ | HotRemoveEnabled reports whether CPU hot-remove is enabled. |
 | `total` _integer_ | Total describes the observed number of processors. |
 | `reservation` _integer_ | Reservation describes the observed CPU reservation in MHz. |
 | `limit` _integer_ | Limit describes the observed CPU limit in MHz. A nil value indicates
@@ -1984,9 +1983,10 @@ _Appears in:_
 | `requests` _[VirtualMachineClassResourceSpec](#virtualmachineclassresourcespec)_ | Requests describes CPU and memory reservations. A request default must
 be greater than 0; leave a request unset for no reservation from the
 class. A min of 0 lets a VM reserve anything from nothing up to max. |
-| `limits` _[VirtualMachineClassResourceSpec](#virtualmachineclassresourcespec)_ | Limits describes CPU and memory limits. A limit without a default is
-unlimited, and a limit without a max lets a VM choose any limit,
-including unlimited. |
+| `limits` _[VirtualMachineClassResourceSpec](#virtualmachineclassresourcespec)_ | Limits describes CPU and memory limits. A limit of 0 is invalid, because
+vCenter rejects it; leave a limit unset for unlimited. A limit without a
+default is unlimited, and a limit without a max lets a VM choose any
+limit, including unlimited. |
 
 ### VirtualMachineClassSpec
 
@@ -2542,10 +2542,6 @@ _Appears in:_
 | Field | Description |
 | --- | --- |
 | `firmware` _[VirtualMachineBootOptionsFirmwareType](#virtualmachinebootoptionsfirmwaretype)_ | Firmware describes the observed VM firmware. |
-| `sevEnabled` _boolean_ | SEVEnabled reports whether AMD Secure Encrypted Virtualization is enabled. |
-| `sevSnpEnabled` _boolean_ | SEVSNPEnabled reports whether AMD SEV Secure Nested Paging is enabled. |
-| `tdxEnabled` _boolean_ | TDXEnabled reports whether Intel Trust Domain Extensions is enabled. |
-| `smcPresent` _boolean_ | SMCPresent reports whether the virtual System Management Controller is present. |
 | `controllers` _[VirtualControllerStatus](#virtualcontrollerstatus) array_ | Controllers describes the observed list of virtual controllers for the
 VM. |
 | `cpu` _[VirtualMachineCPUAllocationStatus](#virtualmachinecpuallocationstatus)_ | CPU describes the observed CPU allocation of the VM. |

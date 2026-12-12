@@ -45,15 +45,6 @@ func LegacyClassLimit(value resource.Quantity) *ResourceQuantityRange {
 
 var legacyUnlimited = resource.MustParse("-1")
 
-// LegacyClassLimitPair converts legacy CPU and memory limits to class ranges.
-// See LegacyClassLimit.
-func LegacyClassLimitPair(cpu, memory resource.Quantity) VirtualMachineClassResourceSpec {
-	return VirtualMachineClassResourceSpec{
-		CPU:    LegacyClassLimit(cpu),
-		Memory: LegacyClassLimit(memory),
-	}
-}
-
 // ClassLimitDefault projects a class limit into a legacy limit. An unset limit
 // projects to zero and a limit without a default, which is unlimited, projects
 // to -1, so a legacy -1 or zero limit reads back unchanged.
@@ -62,21 +53,6 @@ func ClassLimitDefault(value *ResourceQuantityRange) resource.Quantity {
 		return legacyUnlimited.DeepCopy()
 	}
 	return ClassResourceDefault(value)
-}
-
-// ClassLimitPairDefaults projects CPU and memory limits into independent
-// legacy quantities. See ClassLimitDefault.
-func ClassLimitPairDefaults(in VirtualMachineClassResourceSpec) (cpu, memory resource.Quantity) {
-	return ClassLimitDefault(in.CPU), ClassLimitDefault(in.Memory)
-}
-
-// LegacyClassAllocationPair converts legacy CPU and memory requests or limits
-// to class ranges, leaving zero or empty values unset.
-func LegacyClassAllocationPair(cpu, memory resource.Quantity) VirtualMachineClassResourceSpec {
-	return VirtualMachineClassResourceSpec{
-		CPU:    LegacyClassAllocation(cpu),
-		Memory: LegacyClassAllocation(memory),
-	}
 }
 
 // ClassResourceDefault returns a class range's default for an older API.
@@ -106,21 +82,6 @@ func ClassResourceNonZeroDefault(value *ResourceQuantityRange) *resource.Quantit
 	return nil
 }
 
-// FixedClassResourcePair converts legacy CPU and memory quantities to fixed
-// ranges with independent copies of their bounds and defaults.
-func FixedClassResourcePair(cpu, memory resource.Quantity) VirtualMachineClassResourceSpec {
-	return VirtualMachineClassResourceSpec{
-		CPU:    FixedClassResource(cpu),
-		Memory: FixedClassResource(memory),
-	}
-}
-
-// ClassResourcePairDefaults projects CPU and memory defaults into independent
-// legacy quantities. Missing defaults project to zero quantities.
-func ClassResourcePairDefaults(in VirtualMachineClassResourceSpec) (cpu, memory resource.Quantity) {
-	return ClassResourceDefault(in.CPU), ClassResourceDefault(in.Memory)
-}
-
 // FixedClassProfile converts a legacy reserved profile ID to a policy.
 func FixedClassProfile(value string) *EnumPolicy {
 	if value == "" {
@@ -140,6 +101,79 @@ func ClassProfileDefault(value *EnumPolicy) string {
 	return *value.Default
 }
 
+// FixedClassBool converts a legacy preset into a fixed boolean policy. An
+// upgraded class keeps supplying what it supplied before, and a VM, which had
+// no such field in the older API, cannot change it.
+func FixedClassBool(value bool) *BoolPolicy {
+	allowOverride := false
+	return &BoolPolicy{Default: &value, AllowOverride: &allowOverride}
+}
+
+// ClassBoolDefault returns an isolated boolean default, preserving omission.
+func ClassBoolDefault(policy *BoolPolicy) *bool {
+	if policy == nil {
+		return nil
+	}
+	return classScalarCopy(policy.Default)
+}
+
+// FixedClassInt converts a legacy 32-bit preset into a fixed range.
+func FixedClassInt(value int32) *IntRange {
+	minimum, maximum, def := value, value, value
+	return &IntRange{Min: &minimum, Max: &maximum, Default: &def}
+}
+
+// ClassIntDefault returns an isolated integer default, preserving omission.
+func ClassIntDefault(policy *IntRange) *int32 {
+	if policy == nil {
+		return nil
+	}
+	return classScalarCopy(policy.Default)
+}
+
+// FixedClassLong converts a legacy 64-bit preset into a fixed range.
+func FixedClassLong(value int64) *LongRange {
+	minimum, maximum, def := value, value, value
+	return &LongRange{Min: &minimum, Max: &maximum, Default: &def}
+}
+
+// ClassLongDefault returns an isolated integer default, preserving omission.
+func ClassLongDefault(policy *LongRange) *int64 {
+	if policy == nil {
+		return nil
+	}
+	return classScalarCopy(policy.Default)
+}
+
+// FixedClassEnum converts a legacy preset into a fixed enum policy: the one
+// allowed value is the default.
+func FixedClassEnum(value string) *EnumPolicy {
+	allowed := []string{value}
+	return &EnumPolicy{Default: &value, Allowed: &allowed}
+}
+
+// ClassEnumDefault returns the explicit or sole allowed scalar default.
+func ClassEnumDefault(policy *EnumPolicy) *string {
+	if policy == nil {
+		return nil
+	}
+	if policy.Default != nil {
+		return classScalarCopy(policy.Default)
+	}
+	if policy.Allowed != nil && len(*policy.Allowed) == 1 {
+		return classScalarCopy(&(*policy.Allowed)[0])
+	}
+	return nil
+}
+
+func classScalarCopy[T ~bool | ~int32 | ~int64 | ~string](value *T) *T {
+	if value == nil {
+		return nil
+	}
+	result := *value
+	return &result
+}
+
 // RestoreClassPolicies restores fields an older API cannot represent unless
 // that API's writer changed their projected value. Projected is the preserved
 // class converted down and back up without its conversion annotation.
@@ -153,9 +187,10 @@ func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
 		{&dst.Resources.Requests, &preserved.Resources.Requests, &projected.Resources.Requests},
 		{&dst.Resources.Limits, &preserved.Resources.Limits, &projected.Resources.Limits},
 	} {
-		restoreUnchangedClassPolicy(&group.dst.CPU, group.preserved.CPU, group.projected.CPU)
+		restoreUnchangedClassPolicy(&group.dst.CPUFrequency, group.preserved.CPUFrequency, group.projected.CPUFrequency)
 		restoreUnchangedClassPolicy(&group.dst.Memory, group.preserved.Memory, group.projected.Memory)
 	}
+	restoreClassCompute(dst, preserved, projected)
 	restoreUnchangedClassPolicy(&dst.ReservedProfileName, preserved.ReservedProfileName, projected.ReservedProfileName)
 }
 
@@ -211,6 +246,7 @@ func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.Object
 	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName
 	data.Spec.Hardware.VGPUs = in.Spec.Hardware.VGPUs
 	data.Spec.Hardware.DynamicDirectPathIODevices = in.Spec.Hardware.DynamicDirectPathIODevices
+	preserveClassCompute(&data.Spec, &in.Spec)
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClass")
 }
 
@@ -223,6 +259,7 @@ func PreserveClassInstanceConversionData(in *VirtualMachineClassInstance, outMet
 	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName
 	data.Spec.Hardware.VGPUs = in.Spec.Hardware.VGPUs
 	data.Spec.Hardware.DynamicDirectPathIODevices = in.Spec.Hardware.DynamicDirectPathIODevices
+	preserveClassCompute(&data.Spec.VirtualMachineClassSpec, &in.Spec.VirtualMachineClassSpec)
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClassInstance")
 }
 

@@ -2127,6 +2127,8 @@ func autoConvert_v1alpha6_VirtualMachineClassSpec_To_v1alpha3_VirtualMachineClas
 	// WARNING: in.CPU requires manual conversion: does not exist in peer-type
 	// WARNING: in.Memory requires manual conversion: does not exist in peer-type
 	// WARNING: in.Resources requires manual conversion: does not exist in peer-type
+	// WARNING: in.CPUAdvanced requires manual conversion: does not exist in peer-type
+	// WARNING: in.MemoryAdvanced requires manual conversion: does not exist in peer-type
 	out.Description = in.Description
 	out.ConfigSpec = *(*json.RawMessage)(unsafe.Pointer(&in.ConfigSpec))
 	// WARNING: in.ReservedProfileName requires manual conversion: does not exist in peer-type

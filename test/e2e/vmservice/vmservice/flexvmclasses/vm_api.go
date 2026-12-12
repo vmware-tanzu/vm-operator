@@ -126,10 +126,6 @@ func VMAPISpec(ctx context.Context, inputGetter func() SpecInput) {
 			Expect(vgpuType).To(HaveKeyWithValue("default", "Nvidia"))
 			Expect(flexAPIField(vm, "status", "hardware", "firmware")).To(HaveKeyWithValue("enum", []any{"bios", "efi"}))
 			Expect(flexAPIField(vm, "status", "changeBlockTracking")).To(HaveKeyWithValue("type", "boolean"))
-			Expect(flexAPIField(vm, "status", "hardware", "cpu", "hotRemoveEnabled")).To(HaveKeyWithValue("type", "boolean"))
-			for _, field := range []string{"sevEnabled", "sevSnpEnabled", "tdxEnabled", "smcPresent"} {
-				Expect(flexAPIField(vm, "status", "hardware", field)).To(HaveKeyWithValue("type", "boolean"))
-			}
 		})
 
 	// New behavior: the webhook gate. The VM validating webhook declares

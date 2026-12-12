@@ -41,14 +41,14 @@ import (
 
 const (
 	// CPU allocation values sized for a 2-vCPU VMClass (≤ 2000 MHz total).
-	cpuReservationP1 = "500"  // MHz — initial reservation (250 MHz/vCPU)
-	cpuLimitP1       = "1000" // MHz — initial limit       (500 MHz/vCPU)
-	cpuReservationP2 = "750"  // MHz — updated reservation
-	cpuLimitP2       = "1500" // MHz
+	cpuReservationP1 = "500MHz"  // MHz — initial reservation (250 MHz/vCPU)
+	cpuLimitP1       = "1000MHz" // MHz — initial limit       (500 MHz/vCPU)
+	cpuReservationP2 = "750MHz"  // MHz — updated reservation
+	cpuLimitP2       = "1500MHz" // MHz
 	// cpuReservationP3 bumps alongside a power-off-required field;
 	// triggers doReconfigure so watcher fires.
-	cpuReservationP3 = "1000" // MHz
-	cpuLimitP3       = "2000" // MHz — ceiling for 2 vCPUs @ ~1 GHz/vCPU
+	cpuReservationP3 = "1000MHz" // MHz
+	cpuLimitP3       = "2000MHz" // MHz — ceiling for 2 vCPUs @ ~1 GHz/vCPU
 
 	// Memory reservation values for hot-plug tests (well below the 2 GiB class total).
 	memReservationP1 = "512Mi" // initial reservation
@@ -135,11 +135,11 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			vm := buildComputeConfigVM(vmName, vmNamespace, vmClassName, linuxVMIName, storageClass,
 				&vmopv1.VirtualMachineResourcesSpec{
 					Requests: &vmopv1.VirtualMachineResourceQuantity{
-						CPU:    ptr.To(resource.MustParse(cpuReservationP1)),
-						Memory: ptr.To(resource.MustParse(memReservationP1)),
+						CPUFrequency: ptr.To(vmopv1.CPUFrequency(cpuReservationP1)),
+						Memory:       ptr.To(resource.MustParse(memReservationP1)),
 					},
 					Limits: &vmopv1.VirtualMachineResourceQuantity{
-						CPU: ptr.To(resource.MustParse(cpuLimitP1)),
+						CPUFrequency: ptr.To(vmopv1.CPUFrequency(cpuLimitP1)),
 					},
 				},
 				nil, nil,
@@ -184,11 +184,11 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			patch := ctrlclient.MergeFrom(latest.DeepCopy())
 			latest.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
 				Requests: &vmopv1.VirtualMachineResourceQuantity{
-					CPU:    ptr.To(resource.MustParse(cpuReservationP2)),
-					Memory: ptr.To(resource.MustParse(memReservationP2)),
+					CPUFrequency: ptr.To(vmopv1.CPUFrequency(cpuReservationP2)),
+					Memory:       ptr.To(resource.MustParse(memReservationP2)),
 				},
 				Limits: &vmopv1.VirtualMachineResourceQuantity{
-					CPU: ptr.To(resource.MustParse(cpuLimitP2)),
+					CPUFrequency: ptr.To(vmopv1.CPUFrequency(cpuLimitP2)),
 				},
 			}
 			Expect(svClusterClient.Patch(ctx, latest, patch)).To(Succeed(),
@@ -226,10 +226,10 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			vm := buildComputeConfigVM(vmName, vmNamespace, vmClassName, linuxVMIName, storageClass,
 				&vmopv1.VirtualMachineResourcesSpec{
 					Requests: &vmopv1.VirtualMachineResourceQuantity{
-						CPU: ptr.To(resource.MustParse(cpuReservationP2)),
+						CPUFrequency: ptr.To(vmopv1.CPUFrequency(cpuReservationP2)),
 					},
 					Limits: &vmopv1.VirtualMachineResourceQuantity{
-						CPU: ptr.To(resource.MustParse(cpuLimitP2)),
+						CPUFrequency: ptr.To(vmopv1.CPUFrequency(cpuLimitP2)),
 					},
 				},
 				nil, nil,
@@ -251,10 +251,10 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			patch := ctrlclient.MergeFrom(latest.DeepCopy())
 			latest.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
 				Requests: &vmopv1.VirtualMachineResourceQuantity{
-					CPU: ptr.To(resource.MustParse(cpuReservationP3)),
+					CPUFrequency: ptr.To(vmopv1.CPUFrequency(cpuReservationP3)),
 				},
 				Limits: &vmopv1.VirtualMachineResourceQuantity{
-					CPU: ptr.To(resource.MustParse(cpuLimitP3)),
+					CPUFrequency: ptr.To(vmopv1.CPUFrequency(cpuLimitP3)),
 				},
 			}
 			latest.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
@@ -293,7 +293,7 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			vm := buildComputeConfigVM(vmName, vmNamespace, vmClassName, linuxVMIName, storageClass,
 				&vmopv1.VirtualMachineResourcesSpec{
 					Requests: &vmopv1.VirtualMachineResourceQuantity{
-						CPU: ptr.To(resource.MustParse(cpuReservationP3)),
+						CPUFrequency: ptr.To(vmopv1.CPUFrequency(cpuReservationP3)),
 					},
 				},
 				nil, nil,
@@ -412,7 +412,7 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			vm := buildComputeConfigVM(vmName, vmNamespace, vmClassName, linuxVMIName, storageClass,
 				&vmopv1.VirtualMachineResourcesSpec{
 					Requests: &vmopv1.VirtualMachineResourceQuantity{
-						CPU: ptr.To(resource.MustParse(cpuReservationP1)),
+						CPUFrequency: ptr.To(vmopv1.CPUFrequency(cpuReservationP1)),
 					},
 				},
 				nil, nil,
@@ -532,7 +532,7 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			}
 			latest.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
 				Limits: &vmopv1.VirtualMachineResourceQuantity{
-					CPU: ptr.To(resource.MustParse(cpuLimitP3)),
+					CPUFrequency: ptr.To(vmopv1.CPUFrequency(cpuLimitP3)),
 				},
 			}
 			Expect(svClusterClient.Patch(ctx, latest, patch)).To(Succeed(),
@@ -774,7 +774,7 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 				return buildComputeConfigVM(vmName, vmNamespace, vmClassName, linuxVMIName, storageClass,
 					&vmopv1.VirtualMachineResourcesSpec{
 						Requests: &vmopv1.VirtualMachineResourceQuantity{
-							CPU: ptr.To(resource.MustParse(cpuReservationP2)),
+							CPUFrequency: ptr.To(vmopv1.CPUFrequency(cpuReservationP2)),
 						},
 					},
 					&vmopv1.VirtualMachineCPUAdvancedSpec{
@@ -833,7 +833,7 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			vm := buildComputeConfigVM(vmName, vmNamespace, vmClassName, linuxVMIName, storageClass,
 				&vmopv1.VirtualMachineResourcesSpec{
 					Requests: &vmopv1.VirtualMachineResourceQuantity{
-						CPU: ptr.To(resource.MustParse(cpuReservationP2)),
+						CPUFrequency: ptr.To(vmopv1.CPUFrequency(cpuReservationP2)),
 					},
 				},
 				nil, nil,
@@ -855,7 +855,7 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			patch := ctrlclient.MergeFrom(latest.DeepCopy())
 			latest.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
 				Requests: &vmopv1.VirtualMachineResourceQuantity{
-					CPU: ptr.To(resource.MustParse(cpuReservationP3)),
+					CPUFrequency: ptr.To(vmopv1.CPUFrequency(cpuReservationP3)),
 				},
 			}
 			latest.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
@@ -918,7 +918,7 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			vm := buildComputeConfigVM(vmName, vmNamespace, vmClassName, linuxVMIName, storageClass,
 				&vmopv1.VirtualMachineResourcesSpec{
 					Requests: &vmopv1.VirtualMachineResourceQuantity{
-						CPU: ptr.To(resource.MustParse(cpuReservationP2)),
+						CPUFrequency: ptr.To(vmopv1.CPUFrequency(cpuReservationP2)),
 					},
 				},
 				&vmopv1.VirtualMachineCPUAdvancedSpec{
@@ -1005,7 +1005,7 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			vm := buildComputeConfigVM(vmName, vmNamespace, vmClassName, linuxVMIName, storageClass,
 				&vmopv1.VirtualMachineResourcesSpec{
 					Requests: &vmopv1.VirtualMachineResourceQuantity{
-						CPU: ptr.To(resource.MustParse(cpuReservationP3)),
+						CPUFrequency: ptr.To(vmopv1.CPUFrequency(cpuReservationP3)),
 					},
 				},
 				&vmopv1.VirtualMachineCPUAdvancedSpec{
@@ -1095,10 +1095,10 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			vm := buildComputeConfigVM(vmName, vmNamespace, vmClassName, linuxVMIName, storageClass,
 				&vmopv1.VirtualMachineResourcesSpec{
 					Requests: &vmopv1.VirtualMachineResourceQuantity{
-						CPU: ptr.To(resource.MustParse(cpuReservationP1)),
+						CPUFrequency: ptr.To(vmopv1.CPUFrequency(cpuReservationP1)),
 					},
 					Limits: &vmopv1.VirtualMachineResourceQuantity{
-						CPU: ptr.To(resource.MustParse("800")),
+						CPUFrequency: ptr.To(vmopv1.CPUFrequency("800MHz")),
 					},
 				},
 				nil, nil,
@@ -1347,7 +1347,7 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			}
 			latest.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
 				Requests: &vmopv1.VirtualMachineResourceQuantity{
-					CPU: ptr.To(resource.MustParse(fmt.Sprintf("%d", fullCPURes))),
+					CPUFrequency: ptr.To(vmopv1.CPUFrequency(fmt.Sprintf("%dMHz", fullCPURes))),
 				},
 			}
 			latest.Spec.MemoryAdvanced = &vmopv1.VirtualMachineMemoryAdvancedSpec{

@@ -21,6 +21,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
+	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine"
@@ -41,7 +42,6 @@ var _ = Describe("CreateConfigSpec", func() {
 		vmCtx           pkgctx.VirtualMachineContext
 		vmClassSpec     vmopv1.VirtualMachineClassSpec
 		vmImageStatus   vmopv1.VirtualMachineImageStatus
-		minCPUFreq      uint64
 		configSpec      vimtypes.VirtualMachineConfigSpec
 		classConfigSpec vimtypes.VirtualMachineConfigSpec
 		pvcVolume       = vmopv1.VirtualMachineVolume{
@@ -60,7 +60,6 @@ var _ = Describe("CreateConfigSpec", func() {
 		vmClass := builder.DummyVirtualMachineClass("my-class")
 		vmClassSpec = vmClass.Spec
 		vmImageStatus = vmopv1.VirtualMachineImageStatus{Firmware: "efi"}
-		minCPUFreq = 2500
 
 		vm = builder.DummyVirtualMachine()
 		vm.Name = vmName
@@ -82,8 +81,7 @@ var _ = Describe("CreateConfigSpec", func() {
 			vmCtx,
 			classConfigSpec,
 			vmClassSpec,
-			vmImageStatus,
-			minCPUFreq)
+			vmImageStatus)
 		Expect(configSpec).ToNot(BeNil())
 	})
 
@@ -103,8 +101,8 @@ var _ = Describe("CreateConfigSpec", func() {
 				Expect(configSpec.MemoryMB).To(BeEquivalentTo(4 * 1024))
 				Expect(configSpec.CpuAllocation.Shares).ToNot(BeNil())
 				Expect(configSpec.CpuAllocation.Shares.Level).To(Equal(vimtypes.SharesLevelNormal))
-				Expect(configSpec.CpuAllocation.Limit).To(HaveValue(BeEquivalentTo(5368709120000)))
-				Expect(configSpec.CpuAllocation.Reservation).To(HaveValue(BeEquivalentTo(2684354560000)))
+				Expect(configSpec.CpuAllocation.Limit).To(HaveValue(BeEquivalentTo(2000)))
+				Expect(configSpec.CpuAllocation.Reservation).To(HaveValue(BeEquivalentTo(1000)))
 				Expect(configSpec.MemoryAllocation.Shares).ToNot(BeNil())
 				Expect(configSpec.MemoryAllocation.Shares.Level).To(Equal(vimtypes.SharesLevelNormal))
 				Expect(configSpec.MemoryAllocation.Limit).To(HaveValue(BeEquivalentTo(4096)))
@@ -133,14 +131,14 @@ var _ = Describe("CreateConfigSpec", func() {
 			Context("VM Class has limits with no default", func() {
 				BeforeEach(func() {
 					vmClassSpec.Resources.Limits = vmopv1.VirtualMachineClassResourceSpec{
-						CPU:    &vmopv1.ResourceQuantityRange{},
-						Memory: &vmopv1.ResourceQuantityRange{},
+						CPUFrequency: &vmopv1.CPUFrequencyRange{},
+						Memory:       &vmopv1.ResourceQuantityRange{},
 					}
 				})
 
 				It("returns unlimited limits", func() {
 					Expect(configSpec.CpuAllocation.Limit).To(HaveValue(BeEquivalentTo(-1)))
-					Expect(configSpec.CpuAllocation.Reservation).To(HaveValue(BeEquivalentTo(2684354560000)))
+					Expect(configSpec.CpuAllocation.Reservation).To(HaveValue(BeEquivalentTo(1000)))
 					Expect(configSpec.MemoryAllocation.Limit).To(HaveValue(BeEquivalentTo(-1)))
 					Expect(configSpec.MemoryAllocation.Reservation).To(HaveValue(BeEquivalentTo(2048)))
 				})
@@ -155,7 +153,7 @@ var _ = Describe("CreateConfigSpec", func() {
 					Expect(configSpec.CpuAllocation.Shares).ToNot(BeNil())
 					Expect(configSpec.CpuAllocation.Shares.Level).To(Equal(vimtypes.SharesLevelNormal))
 					Expect(configSpec.CpuAllocation.Limit).To(HaveValue(BeEquivalentTo(-1)))
-					Expect(configSpec.CpuAllocation.Reservation).To(HaveValue(BeEquivalentTo(2684354560000)))
+					Expect(configSpec.CpuAllocation.Reservation).To(HaveValue(BeEquivalentTo(1000)))
 					Expect(configSpec.MemoryAllocation.Shares).ToNot(BeNil())
 					Expect(configSpec.MemoryAllocation.Shares.Level).To(Equal(vimtypes.SharesLevelNormal))
 					Expect(configSpec.MemoryAllocation.Limit).To(HaveValue(BeEquivalentTo(-1)))
@@ -317,8 +315,8 @@ var _ = Describe("CreateConfigSpec", func() {
 			Expect(configSpec.CpuAllocation).ToNot(BeNil())
 			Expect(configSpec.CpuAllocation.Shares).ToNot(BeNil())
 			Expect(configSpec.CpuAllocation.Shares.Level).To(Equal(vimtypes.SharesLevelNormal))
-			Expect(configSpec.CpuAllocation.Reservation).To(HaveValue(BeEquivalentTo(2684354560000)))
-			Expect(configSpec.CpuAllocation.Limit).To(HaveValue(BeEquivalentTo(5368709120000)))
+			Expect(configSpec.CpuAllocation.Reservation).To(HaveValue(BeEquivalentTo(1000)))
+			Expect(configSpec.CpuAllocation.Limit).To(HaveValue(BeEquivalentTo(2000)))
 			Expect(configSpec.MemoryAllocation).ToNot(BeNil())
 			Expect(configSpec.MemoryAllocation.Shares).ToNot(BeNil())
 			Expect(configSpec.MemoryAllocation.Shares.Level).To(Equal(vimtypes.SharesLevelNormal))
@@ -576,9 +574,11 @@ var _ = Describe("CreateConfigSpec", func() {
 			Context("with explicit zero allocation defaults", func() {
 				BeforeEach(func() {
 					zero := vmopv1.FixedClassResource(resource.MustParse("0"))
-					vmClassSpec.Resources.Requests.CPU = zero.DeepCopy()
+					zeroMHz := vmopv1.CPUFrequency("0MHz")
+					zeroCPU := &vmopv1.CPUFrequencyRange{Min: &zeroMHz, Max: &zeroMHz, Default: &zeroMHz}
+					vmClassSpec.Resources.Requests.CPUFrequency = zeroCPU.DeepCopy()
 					vmClassSpec.Resources.Requests.Memory = zero.DeepCopy()
-					vmClassSpec.Resources.Limits.CPU = zero.DeepCopy()
+					vmClassSpec.Resources.Limits.CPUFrequency = zeroCPU.DeepCopy()
 					vmClassSpec.Resources.Limits.Memory = zero.DeepCopy()
 					classConfigSpec.CpuAllocation.Limit = ptr.To[int64](300)
 					classConfigSpec.MemoryAllocation.Limit = ptr.To[int64](400)
@@ -3425,3 +3425,191 @@ func expectedAffinitySelfTag(vmCtx pkgctx.VirtualMachineContext, strictness, top
 	Expect(err).NotTo(HaveOccurred())
 	return vimtypes.TagId{NameId: &vimtypes.TagIdNameId{Tag: policyHash.TagName, Category: vmCtx.VM.Namespace}}
 }
+
+var _ = Describe("Typed class compute configuration", Label(testlabels.API), func() {
+	It("uses the shared projection and preserves raw unrelated values", func() {
+		spec := &vmopv1.VirtualMachineClassSpec{
+			ConfigSpec:     []byte(`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep","cpuHotRemoveEnabled":true,"virtualNuma":{"exposeVnumaOnCpuHotadd":true},"flags":{"vvtdEnabled":true}}`),
+			CPUAdvanced:    &vmopv1.VirtualMachineClassCPUAdvancedSpec{IOMMUEnabled: vmopv1.FixedClassBool(false)},
+			MemoryAdvanced: &vmopv1.VirtualMachineClassMemoryAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)},
+		}
+		actual, err := virtualmachine.ClassConfigSpecFromClassSpec(context.Background(), spec)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(actual.Annotation).To(Equal("keep"))
+		// The CPU hot-remove flag has no typed field, so it stays raw.
+		Expect(actual.CpuHotRemoveEnabled).To(Equal(ptr.To(true)))
+		Expect(actual.Flags.VvtdEnabled).To(Equal(ptr.To(false)))
+		Expect(actual.MemoryHotAddEnabled).To(Equal(ptr.To(true)))
+		Expect(actual.VirtualNuma.ExposeVnumaOnCpuHotadd).To(Equal(ptr.To(true)))
+	})
+})
+
+var _ = Describe("Class vNUMA for the VM's CPU count", Label(testlabels.API), func() {
+	var (
+		vm    *vmopv1.VirtualMachine
+		vmCtx pkgctx.VirtualMachineContext
+		spec  vmopv1.VirtualMachineClassSpec
+	)
+
+	BeforeEach(func() {
+		vm = builder.DummyVirtualMachine()
+		vm.Spec.Resources = nil
+		vm.Spec.CPUAdvanced = nil
+		vmCtx = pkgctx.VirtualMachineContext{
+			Context: pkgcfg.NewContext(),
+			Logger:  suite.GetLogger().WithValues("vmName", vm.GetName()),
+			VM:      vm,
+		}
+		pkgcfg.SetContext(vmCtx, func(c *pkgcfg.Config) { c.Features.VMServiceClasslessVM = true })
+
+		// Class cpu 4 with two nodes projects two cores per node.
+		spec = vmopv1.VirtualMachineClassSpec{
+			CPU: vmopv1.FixedClassResource(resource.MustParse("4")),
+			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+				Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+					CoresPerSocket: vmopv1.FixedClassInt(2),
+					VNUMANodeCount: vmopv1.FixedClassInt(2),
+				},
+			},
+		}
+	})
+
+	coresPerNode := func() *int32 {
+		GinkgoHelper()
+		classConfigSpec, err := virtualmachine.ClassConfigSpecFromClassSpec(vmCtx, &spec)
+		Expect(err).ToNot(HaveOccurred())
+		out := virtualmachine.CreateConfigSpec(vmCtx, classConfigSpec, spec, vmopv1.VirtualMachineImageStatus{})
+		if out.VirtualNuma == nil {
+			return nil
+		}
+		return out.VirtualNuma.CoresPerNumaNode
+	}
+
+	setVMCPU := func(cpu string) {
+		q := resource.MustParse(cpu)
+		vm.Spec.CPU = &q
+	}
+
+	It("keeps the class cores per node when the VM sets no CPU count", func() {
+		Expect(coresPerNode()).To(HaveValue(BeEquivalentTo(2)))
+	})
+
+	It("keeps the class cores per node when the VM CPU count equals the class's", func() {
+		setVMCPU("4")
+		Expect(coresPerNode()).To(HaveValue(BeEquivalentTo(2)))
+	})
+
+	It("keeps the node count for a VM with its own CPU count", func() {
+		setVMCPU("8")
+		Expect(coresPerNode()).To(HaveValue(BeEquivalentTo(4)))
+	})
+
+	It("leaves vNUMA to vSphere when the VM CPU count does not divide by the node count", func() {
+		setVMCPU("6")
+		spec.CPUAdvanced.Topology.VNUMANodeCount = vmopv1.FixedClassInt(4)
+		spec.CPUAdvanced.Topology.CoresPerSocket = vmopv1.FixedClassInt(1)
+		spec.CPU = vmopv1.FixedClassResource(resource.MustParse("8"))
+		Expect(coresPerNode()).To(BeNil())
+	})
+
+	It("leaves vNUMA to vSphere when the cores per node do not fit the cores per socket", func() {
+		// Class cpu 4, two cores per socket, two nodes; the VM's six CPUs give
+		// three cores per node, which neither divides nor is divided by two.
+		setVMCPU("6")
+		Expect(coresPerNode()).To(BeNil())
+	})
+
+	It("checks the VM's own cores per socket even when its CPU count is the class's", func() {
+		// Class cpu 8 with two nodes gives four cores per node; a VM that keeps
+		// cpu 8 but sets three cores per socket cannot use it.
+		spec.CPU = vmopv1.FixedClassResource(resource.MustParse("8"))
+		setVMCPU("8")
+		vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
+			Topology: &vmopv1.VirtualMachineCPUTopologySpec{CoresPerSocket: ptr.To(int32(3))},
+		}
+		Expect(coresPerNode()).To(BeNil())
+	})
+
+	It("checks the VM's own cores per socket when the VM sets no CPU count", func() {
+		spec.CPU = vmopv1.FixedClassResource(resource.MustParse("8"))
+		vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
+			Topology: &vmopv1.VirtualMachineCPUTopologySpec{CoresPerSocket: ptr.To(int32(3))},
+		}
+		Expect(coresPerNode()).To(BeNil())
+	})
+
+	It("uses the VM's own cores per socket when it sets one", func() {
+		setVMCPU("6")
+		vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
+			Topology: &vmopv1.VirtualMachineCPUTopologySpec{CoresPerSocket: ptr.To(int32(3))},
+		}
+		Expect(coresPerNode()).To(HaveValue(BeEquivalentTo(3)))
+	})
+
+	It("does not touch a VM that sets its own node count", func() {
+		setVMCPU("8")
+		vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
+			Topology: &vmopv1.VirtualMachineCPUTopologySpec{VNUMANodeCount: ptr.To(int32(2))},
+		}
+		Expect(coresPerNode()).To(HaveValue(BeEquivalentTo(2)))
+	})
+
+	It("does nothing without the classless VM capability", func() {
+		pkgcfg.SetContext(vmCtx, func(c *pkgcfg.Config) { c.Features.VMServiceClasslessVM = false })
+		setVMCPU("8")
+		Expect(coresPerNode()).To(HaveValue(BeEquivalentTo(2)))
+	})
+})
+
+var _ = Describe("Class hardware devices with typed presets", Label(testlabels.API), func() {
+	vGPUs := &vmopv1.VGPUDeviceListPolicy{
+		Default: []vmopv1.VGPUDevice{{Name: "vgpu-0", ProfileName: "profile-a"}},
+	}
+
+	It("adds class devices and applies typed presets when the class has no raw ConfigSpec", func() {
+		spec := &vmopv1.VirtualMachineClassSpec{
+			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)},
+		}
+		spec.Hardware.VGPUs = vGPUs.DeepCopy()
+		actual, err := virtualmachine.ClassConfigSpecFromClassSpec(context.Background(), spec)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(actual.CpuHotAddEnabled).To(Equal(ptr.To(true)))
+		Expect(actual.DeviceChange).NotTo(BeEmpty())
+	})
+
+	It("does not add class devices when the class has a raw ConfigSpec", func() {
+		spec := &vmopv1.VirtualMachineClassSpec{
+			ConfigSpec:  []byte(`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep"}`),
+			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)},
+		}
+		spec.Hardware.VGPUs = vGPUs.DeepCopy()
+		actual, err := virtualmachine.ClassConfigSpecFromClassSpec(context.Background(), spec)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(actual.CpuHotAddEnabled).To(Equal(ptr.To(true)))
+		Expect(actual.DeviceChange).To(BeEmpty())
+	})
+
+	It("adds class devices to a legacy class whose raw ConfigSpec held only promotable keys", func() {
+		// A class like this was stored as {"cpuHotAddEnabled": true} with
+		// hardware.devices. Main ignored the devices, because the raw ConfigSpec
+		// was not empty; once an older write promotes the key, the raw ConfigSpec
+		// is empty and the devices are added. This pins that edge case.
+		spec := &vmopv1.VirtualMachineClassSpec{
+			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)},
+		}
+		spec.Hardware.VGPUs = vGPUs.DeepCopy()
+		Expect(spec.ConfigSpec).To(BeEmpty())
+		actual, err := virtualmachine.ClassConfigSpecFromClassSpec(context.Background(), spec)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(actual.CpuHotAddEnabled).To(Equal(ptr.To(true)))
+		Expect(actual.DeviceChange).NotTo(BeEmpty())
+	})
+
+	It("adds class devices when the class has no ConfigSpec content", func() {
+		spec := &vmopv1.VirtualMachineClassSpec{}
+		spec.Hardware.VGPUs = vGPUs.DeepCopy()
+		actual, err := virtualmachine.ClassConfigSpecFromClassSpec(context.Background(), spec)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(actual.DeviceChange).NotTo(BeEmpty())
+	})
+})

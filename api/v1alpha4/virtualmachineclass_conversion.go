@@ -48,10 +48,13 @@ func Convert_v1alpha4_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClassSpe
 	if err := autoConvert_v1alpha4_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClassSpec(in, out, s); err != nil {
 		return err
 	}
-	size := vmopv1.FixedClassResourcePair(*resource.NewQuantity(in.Hardware.Cpus, resource.DecimalSI), in.Hardware.Memory)
-	out.CPU, out.Memory = size.CPU, size.Memory
+	out.CPU = vmopv1.FixedClassResource(*resource.NewQuantity(in.Hardware.Cpus, resource.DecimalSI))
+	out.Memory = vmopv1.FixedClassResource(in.Hardware.Memory)
 	out.ReservedProfileName = vmopv1.FixedClassProfile(in.ReservedProfileID)
-	return Convert_v1alpha4_VirtualMachineClassResources_To_v1alpha6_VirtualMachineClassResources(&in.Policies.Resources, &out.Resources, s)
+	if err := Convert_v1alpha4_VirtualMachineClassResources_To_v1alpha6_VirtualMachineClassResources(&in.Policies.Resources, &out.Resources, s); err != nil {
+		return err
+	}
+	return vmopv1.PromoteClassConfigSpec(out)
 }
 
 // Convert_v1alpha6_VirtualMachineClassSpec_To_v1alpha4_VirtualMachineClassSpec projects class defaults into legacy fields.
@@ -59,11 +62,15 @@ func Convert_v1alpha6_VirtualMachineClassSpec_To_v1alpha4_VirtualMachineClassSpe
 	if err := autoConvert_v1alpha6_VirtualMachineClassSpec_To_v1alpha4_VirtualMachineClassSpec(in, out, s); err != nil {
 		return err
 	}
-	cpu, memory := vmopv1.ClassResourcePairDefaults(vmopv1.VirtualMachineClassResourceSpec{CPU: in.CPU, Memory: in.Memory})
+	cpu, memory := vmopv1.ClassResourceDefault(in.CPU), vmopv1.ClassResourceDefault(in.Memory)
 	out.Hardware.Cpus = cpu.Value()
 	out.Hardware.Memory = memory
 	out.ReservedProfileID = vmopv1.ClassProfileDefault(in.ReservedProfileName)
-	return Convert_v1alpha6_VirtualMachineClassResources_To_v1alpha4_VirtualMachineClassResources(&in.Resources, &out.Policies.Resources, s)
+	if err := Convert_v1alpha6_VirtualMachineClassResources_To_v1alpha4_VirtualMachineClassResources(&in.Resources, &out.Policies.Resources, s); err != nil {
+		return err
+	}
+	out.ConfigSpec = vmopv1.ProjectClassConfigSpecForOlderAPI(in)
+	return nil
 }
 
 // Convert_v1alpha4_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClassHardware converts hardware presets; resources are moved by the spec conversion, and the legacy device lists become the default of the device policies.
@@ -112,7 +119,10 @@ func Convert_v1alpha4_VirtualMachineClassResources_To_v1alpha6_VirtualMachineCla
 	if err := Convert_v1alpha4_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourceSpec(&in.Requests, &out.Requests, s); err != nil {
 		return err
 	}
-	out.Limits = vmopv1.LegacyClassLimitPair(in.Limits.Cpu, in.Limits.Memory)
+	out.Limits = vmopv1.VirtualMachineClassResourceSpec{
+		CPUFrequency: vmopv1.LegacyClassCPULimit(in.Limits.Cpu),
+		Memory:       vmopv1.LegacyClassLimit(in.Limits.Memory),
+	}
 	return nil
 }
 
@@ -121,18 +131,23 @@ func Convert_v1alpha6_VirtualMachineClassResources_To_v1alpha4_VirtualMachineCla
 	if err := Convert_v1alpha6_VirtualMachineClassResourceSpec_To_v1alpha4_VirtualMachineResourceSpec(&in.Requests, &out.Requests, s); err != nil {
 		return err
 	}
-	out.Limits.Cpu, out.Limits.Memory = vmopv1.ClassLimitPairDefaults(in.Limits)
+	out.Limits.Cpu = vmopv1.ClassCPULimitDefault(in.Limits.CPUFrequency)
+	out.Limits.Memory = vmopv1.ClassLimitDefault(in.Limits.Memory)
 	return nil
 }
 
 // Convert_v1alpha4_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourceSpec converts legacy allocations to fixed ranges, leaving zero or empty values unset.
 func Convert_v1alpha4_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourceSpec(in *VirtualMachineResourceSpec, out *vmopv1.VirtualMachineClassResourceSpec, _ apiconversion.Scope) error {
-	*out = vmopv1.LegacyClassAllocationPair(in.Cpu, in.Memory)
+	*out = vmopv1.VirtualMachineClassResourceSpec{
+		CPUFrequency: vmopv1.LegacyClassCPUAllocation(in.Cpu),
+		Memory:       vmopv1.LegacyClassAllocation(in.Memory),
+	}
 	return nil
 }
 
 // Convert_v1alpha6_VirtualMachineClassResourceSpec_To_v1alpha4_VirtualMachineResourceSpec projects allocation defaults.
 func Convert_v1alpha6_VirtualMachineClassResourceSpec_To_v1alpha4_VirtualMachineResourceSpec(in *vmopv1.VirtualMachineClassResourceSpec, out *VirtualMachineResourceSpec, _ apiconversion.Scope) error {
-	out.Cpu, out.Memory = vmopv1.ClassResourcePairDefaults(*in)
+	out.Cpu = vmopv1.ClassCPUDefault(in.CPUFrequency)
+	out.Memory = vmopv1.ClassResourceDefault(in.Memory)
 	return nil
 }

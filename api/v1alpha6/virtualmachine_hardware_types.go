@@ -426,11 +426,6 @@ type VirtualMachineVNUMATopologyStatus struct {
 type VirtualMachineCPUAllocationStatus struct {
 	// +optional
 
-	// HotRemoveEnabled reports whether CPU hot-remove is enabled.
-	HotRemoveEnabled *bool `json:"hotRemoveEnabled,omitempty"`
-
-	// +optional
-
 	// Total describes the observed number of processors.
 	Total int32 `json:"total,omitempty"`
 
@@ -573,26 +568,6 @@ type VirtualMachineHardwareStatus struct {
 
 	// Firmware describes the observed VM firmware.
 	Firmware VirtualMachineBootOptionsFirmwareType `json:"firmware,omitempty"`
-
-	// +optional
-
-	// SEVEnabled reports whether AMD Secure Encrypted Virtualization is enabled.
-	SEVEnabled *bool `json:"sevEnabled,omitempty"`
-
-	// +optional
-
-	// SEVSNPEnabled reports whether AMD SEV Secure Nested Paging is enabled.
-	SEVSNPEnabled *bool `json:"sevSnpEnabled,omitempty"`
-
-	// +optional
-
-	// TDXEnabled reports whether Intel Trust Domain Extensions is enabled.
-	TDXEnabled *bool `json:"tdxEnabled,omitempty"`
-
-	// +optional
-
-	// SMCPresent reports whether the virtual System Management Controller is present.
-	SMCPresent *bool `json:"smcPresent,omitempty"`
 
 	// +optional
 	// +listType=map

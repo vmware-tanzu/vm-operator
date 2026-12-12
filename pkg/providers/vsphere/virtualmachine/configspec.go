@@ -27,8 +27,7 @@ func CreateConfigSpec(
 	vmCtx pkgctx.VirtualMachineContext,
 	configSpec vimtypes.VirtualMachineConfigSpec,
 	vmClassSpec vmopv1.VirtualMachineClassSpec,
-	vmImageStatus vmopv1.VirtualMachineImageStatus,
-	minFreq uint64) vimtypes.VirtualMachineConfigSpec {
+	vmImageStatus vmopv1.VirtualMachineImageStatus) vimtypes.VirtualMachineConfigSpec {
 
 	configSpec.Name = vmCtx.VM.Name
 	if configSpec.Annotation == "" {
@@ -42,6 +41,7 @@ func CreateConfigSpec(
 	if q := vmopv1.ClassResourceDefaultOrNil(vmClassSpec.Memory); q != nil {
 		configSpec.MemoryMB = MemoryQuantityToMb(*q)
 	}
+	adjustClassVNUMA(vmCtx, vmClassSpec, &configSpec)
 	configSpec.ManagedBy = &vimtypes.ManagedByInfo{
 		ExtensionKey: vmopv1.ManagedByExtensionKey,
 		Type:         vmopv1.ManagedByExtensionType,
@@ -115,8 +115,8 @@ func CreateConfigSpec(
 
 	// Populate the CPU reservation and limits in the ConfigSpec if the class
 	// specifies any. A limit that is unset or has no default is unlimited (-1).
-	requestsCPU := vmopv1.ClassResourceNonZeroDefault(vmClassSpec.Resources.Requests.CPU)
-	limitsCPU := vmopv1.ClassResourceNonZeroDefault(vmClassSpec.Resources.Limits.CPU)
+	requestsCPU := nonZeroMHzDefault(vmClassSpec.Resources.Requests.CPUFrequency)
+	limitsCPU := nonZeroMHzDefault(vmClassSpec.Resources.Limits.CPUFrequency)
 	if requestsCPU != nil || limitsCPU != nil {
 		// TODO: Always override?
 		configSpec.CpuAllocation = &vimtypes.ResourceAllocationInfo{
@@ -126,12 +126,10 @@ func CreateConfigSpec(
 		}
 
 		if requestsCPU != nil {
-			rsv := CPUQuantityToMhz(*requestsCPU, minFreq)
-			configSpec.CpuAllocation.Reservation = &rsv
+			configSpec.CpuAllocation.Reservation = requestsCPU
 		}
 		if limitsCPU != nil {
-			lim := CPUQuantityToMhz(*limitsCPU, minFreq)
-			configSpec.CpuAllocation.Limit = &lim
+			configSpec.CpuAllocation.Limit = limitsCPU
 		} else {
 			configSpec.CpuAllocation.Limit = ptr.To[int64](-1)
 		}
@@ -167,6 +165,15 @@ func CreateConfigSpec(
 	}
 
 	return configSpec
+}
+
+// nonZeroMHzDefault returns a pointer to the default of a class CPU frequency
+// range in MHz, or nil when the range or its default is unset, invalid or zero.
+func nonZeroMHzDefault(r *vmopv1.CPUFrequencyRange) *int64 {
+	if mhz, ok := r.MHzDefault(); ok && mhz > 0 {
+		return &mhz
+	}
+	return nil
 }
 
 // CreateConfigSpecForPlacement creates a ConfigSpec that is suitable for

@@ -25,6 +25,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"k8s.io/apimachinery/pkg/api/apitesting/fuzzer"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metafuzzer "k8s.io/apimachinery/pkg/apis/meta/fuzzer"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -161,7 +162,43 @@ func ClassPolicyFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 	return []interface{}{
 		func(in *vmopv1.VirtualMachineClass, c randfill.Continue) {
 			c.FillNoCustom(in)
-			in.Spec.ConfigSpec = json.RawMessage(`{"_typeName":"VirtualMachineConfigSpec"}`)
+			// Keep projection-dependent fields within their representable domain.
+			if cpu := in.Spec.CPUAdvanced; cpu != nil {
+				if cpu.LatencySensitivity != nil {
+					levels := []string{
+						string(vmopv1.VirtualMachineLatencySensitivityNormal),
+						string(vmopv1.VirtualMachineLatencySensitivityHigh),
+						string(vmopv1.VirtualMachineLatencySensitivityHighWithHyperthreading),
+					}
+					value := levels[c.Intn(len(levels))]
+					policy := &vmopv1.EnumPolicy{Default: &value}
+					if c.Intn(2) == 0 {
+						// Keep an allowed list that contains the default.
+						allowed := append([]string(nil), levels...)
+						policy.Allowed = &allowed
+					}
+					if c.Intn(2) == 0 {
+						required := c.Intn(2) == 0
+						policy.Required = &required
+					}
+					cpu.LatencySensitivity = policy
+				}
+				if cpu.Topology != nil && cpu.Topology.VNUMANodeCount != nil {
+					counts := []int32{0, 1, 2, 4}
+					cpu.Topology.VNUMANodeCount = vmopv1.FixedClassInt(counts[c.Intn(len(counts))])
+					cpu.Topology.CoresPerSocket = vmopv1.FixedClassInt(2)
+					in.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("4"))
+				}
+			}
+			// A hub class holds no raw key that a typed field can express: up
+			// conversion promotes it, and the class webhook rejects it. Include
+			// ConfigSpecs with other raw keys, with and without typed policies.
+			configSpecs := []string{
+				`{"_typeName":"VirtualMachineConfigSpec"}`,
+				`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep"}`,
+				`{"_typeName":"VirtualMachineConfigSpec","memoryAllocation":{"limit":-1,"reservation":512}}`,
+			}
+			in.Spec.ConfigSpec = json.RawMessage(configSpecs[c.Intn(len(configSpecs))])
 			data, err := json.Marshal(in)
 			if err != nil {
 				panic(err)

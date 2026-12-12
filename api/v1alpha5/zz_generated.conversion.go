@@ -2529,7 +2529,6 @@ func Convert_v1alpha5_VirtualMachineCPUAllocationStatus_To_v1alpha6_VirtualMachi
 }
 
 func autoConvert_v1alpha6_VirtualMachineCPUAllocationStatus_To_v1alpha5_VirtualMachineCPUAllocationStatus(in *v1alpha6.VirtualMachineCPUAllocationStatus, out *VirtualMachineCPUAllocationStatus, s conversion.Scope) error {
-	// WARNING: in.HotRemoveEnabled requires manual conversion: does not exist in peer-type
 	out.Total = in.Total
 	out.Reservation = in.Reservation
 	// WARNING: in.Limit requires manual conversion: does not exist in peer-type
@@ -2796,6 +2795,8 @@ func autoConvert_v1alpha6_VirtualMachineClassSpec_To_v1alpha5_VirtualMachineClas
 	// WARNING: in.CPU requires manual conversion: does not exist in peer-type
 	// WARNING: in.Memory requires manual conversion: does not exist in peer-type
 	// WARNING: in.Resources requires manual conversion: does not exist in peer-type
+	// WARNING: in.CPUAdvanced requires manual conversion: does not exist in peer-type
+	// WARNING: in.MemoryAdvanced requires manual conversion: does not exist in peer-type
 	out.Description = in.Description
 	out.ConfigSpec = *(*json.RawMessage)(unsafe.Pointer(&in.ConfigSpec))
 	// WARNING: in.ReservedProfileName requires manual conversion: does not exist in peer-type
@@ -3255,10 +3256,6 @@ func Convert_v1alpha5_VirtualMachineHardwareStatus_To_v1alpha6_VirtualMachineHar
 
 func autoConvert_v1alpha6_VirtualMachineHardwareStatus_To_v1alpha5_VirtualMachineHardwareStatus(in *v1alpha6.VirtualMachineHardwareStatus, out *VirtualMachineHardwareStatus, s conversion.Scope) error {
 	// WARNING: in.Firmware requires manual conversion: does not exist in peer-type
-	// WARNING: in.SEVEnabled requires manual conversion: does not exist in peer-type
-	// WARNING: in.SEVSNPEnabled requires manual conversion: does not exist in peer-type
-	// WARNING: in.TDXEnabled requires manual conversion: does not exist in peer-type
-	// WARNING: in.SMCPresent requires manual conversion: does not exist in peer-type
 	out.Controllers = *(*[]VirtualControllerStatus)(unsafe.Pointer(&in.Controllers))
 	if in.CPU != nil {
 		in, out := &in.CPU, &out.CPU

@@ -54,8 +54,8 @@ func ClassResourcesSpec(ctx context.Context, inputGetter func() SpecInput) {
 
 		skipper.SkipUnlessInfraIs(input.Config.InfraConfig.InfraName, consts.WCP)
 		skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.VMServiceClasslessVMCapabilityName)
-		if phase := stagedUpgradePhase(); phase != "" {
-			ginkgo.Skip(fmt.Sprintf("%s=%s selects the staged upgrade specs only", upgradePhaseEnv, phase))
+		if phase := StagedUpgradePhase(); phase != "" {
+			ginkgo.Skip(fmt.Sprintf("%s=%s selects the staged upgrade specs only", UpgradePhaseEnv, phase))
 		}
 
 		proxy = input.ClusterProxy.(*common.VMServiceClusterProxy)
@@ -145,9 +145,14 @@ func ClassResourcesSpec(ctx context.Context, inputGetter func() SpecInput) {
 		Expect(client.Get(ctx, classKey, a6)).To(Succeed())
 		expectFixedRange(a6.Spec.CPU, *resource.NewQuantity(cpuCount, resource.DecimalSI), "size cpu")
 		expectFixedRange(a6.Spec.Memory, a5.Spec.Hardware.Memory, "size memory")
-		expectLegacyAllocation(a6.Spec.Resources.Requests.CPU, requests.Cpu, "requests cpu")
+		// A legacy CPU request is in cores. The conversion turns it into a
+		// fixed frequency range with the cluster minimum host frequency.
+		Expect(a6.Spec.Resources.Requests.CPUFrequency).NotTo(BeNil(), "a legacy CPU request must convert to a frequency")
+		Expect(a6.Spec.Resources.Requests.CPUFrequency.Default).NotTo(BeNil())
+		Expect(a6.Spec.Resources.Requests.CPUFrequency.Min).To(Equal(a6.Spec.Resources.Requests.CPUFrequency.Default))
+		Expect(a6.Spec.Resources.Requests.CPUFrequency.Max).To(Equal(a6.Spec.Resources.Requests.CPUFrequency.Default))
 		expectLegacyAllocation(a6.Spec.Resources.Requests.Memory, requests.Memory, "requests memory")
-		Expect(a6.Spec.Resources.Limits.CPU).To(BeNil())
+		Expect(a6.Spec.Resources.Limits.CPUFrequency).To(BeNil())
 		Expect(a6.Spec.Resources.Limits.Memory).To(BeNil())
 
 		ginkgo.By("creating a v1alpha5 VirtualMachine from the class")

@@ -47,6 +47,20 @@ type VirtualMachineNetworkInterfaceTemplate struct {
 	Type VirtualMachineNetworkInterfaceType `json:"type,omitempty"`
 
 	// +optional
+	// +kubebuilder:validation:Minimum=0
+
+	// VNUMANodeID assigns this interface to a specific virtual NUMA node.
+	// The value must match a virtual NUMA node ID configured in the VM's
+	// CPU topology (spec.cpuAdvanced.topology.vnumaNodeCount). Co-locating a NIC with the
+	// vCPUs that process its traffic reduces cross-NUMA memory latency for
+	// latency-sensitive workloads.
+	// Requires EFI firmware (spec.hardware.firmware=EFI); Legacy BIOS does
+	// not support device assignment.
+	// Requires spec.minHardwareVersion >= 20.
+	// Cannot be changed while the VM is powered on.
+	VNUMANodeID *int32 `json:"vnumaNodeID,omitempty"`
+
+	// +optional
 
 	// VMXNet3 contains configuration options specific to VMXNet3 interfaces.
 	// API validation requires Type to be VMXNet3 when this field is set.
@@ -284,20 +298,6 @@ type VirtualMachineNetworkInterfaceSpec struct {
 	// or true, if search domains is not provided, the global search domains
 	// will be used instead.
 	SearchDomains []string `json:"searchDomains,omitempty"`
-
-	// +optional
-	// +kubebuilder:validation:Minimum=0
-
-	// VNUMANodeID assigns this interface to a specific virtual NUMA node.
-	// The value must match a virtual NUMA node ID configured in the VM's
-	// CPU topology (spec.cpuAdvanced.topology.vnumaNodeCount). Co-locating a NIC with the
-	// vCPUs that process its traffic reduces cross-NUMA memory latency for
-	// latency-sensitive workloads.
-	// Requires EFI firmware (spec.hardware.firmware=EFI); Legacy BIOS does
-	// not support device assignment.
-	// Requires spec.minHardwareVersion >= 20.
-	// Cannot be changed while the VM is powered on.
-	VNUMANodeID *int32 `json:"vnumaNodeID,omitempty"`
 
 	// +optional
 	// +kubebuilder:validation:Minimum=7

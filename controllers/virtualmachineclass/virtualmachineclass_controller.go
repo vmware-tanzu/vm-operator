@@ -160,6 +160,13 @@ func vmClassHash(ctx *pkgctx.VirtualMachineClassContext, class *vmopv1.VirtualMa
 		return "", err
 	}
 
+	// Conversion moves the configSpec version into hardware.version. Hash
+	// the version back in so a class's hash does not depend on where it is
+	// stored.
+	if v := vmopv1.ClassHardwareVersionString(&class.Spec); v != "" {
+		spec.Version = v
+	}
+
 	data := struct {
 		Reserved bool                              `json:"reserved"`
 		Spec     vimtypes.VirtualMachineConfigSpec `json:"spec"`

@@ -144,6 +144,13 @@ func ClassProfileDefault(value *EnumPolicy) string {
 // that API's writer changed their projected value. Projected is the preserved
 // class converted down and back up without its conversion annotation.
 func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
+	// An older API cannot see or edit the unlisted-field policy, so the
+	// preserved one always wins. An unset policy restores as Deny.
+	dst.UnlistedFieldPolicy = preserved.UnlistedFieldPolicy
+	if dst.UnlistedFieldPolicy == "" {
+		dst.UnlistedFieldPolicy = UnlistedFieldPolicyDeny
+	}
+	restoreClassHardwareVersion(dst, preserved, projected)
 	restoreClassDevices(&dst.Hardware, &preserved.Hardware, &projected.Hardware)
 	restoreUnchangedClassPolicy(&dst.CPU, preserved.CPU, projected.CPU)
 	restoreUnchangedClassPolicy(&dst.Memory, preserved.Memory, projected.Memory)
@@ -211,6 +218,7 @@ func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.Object
 	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName
 	data.Spec.Hardware.VGPUs = in.Spec.Hardware.VGPUs
 	data.Spec.Hardware.DynamicDirectPathIODevices = in.Spec.Hardware.DynamicDirectPathIODevices
+	preserveClassHardwareVersionData(&data.Spec, &in.Spec)
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClass")
 }
 
@@ -223,7 +231,19 @@ func PreserveClassInstanceConversionData(in *VirtualMachineClassInstance, outMet
 	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName
 	data.Spec.Hardware.VGPUs = in.Spec.Hardware.VGPUs
 	data.Spec.Hardware.DynamicDirectPathIODevices = in.Spec.Hardware.DynamicDirectPathIODevices
+	preserveClassHardwareVersionData(&data.Spec.VirtualMachineClassSpec, &in.Spec.VirtualMachineClassSpec)
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClassInstance")
+}
+
+// preserveClassHardwareVersionData stores the unlisted-field policy, the
+// hardware version range and, when it holds nothing else, the configSpec the
+// version is rendered into, so an older API's round trip restores them.
+func preserveClassHardwareVersionData(data, in *VirtualMachineClassSpec) {
+	data.UnlistedFieldPolicy = in.UnlistedFieldPolicy
+	data.Hardware.Version = in.Hardware.Version
+	if len(in.ConfigSpec) > 0 && isBareClassConfigSpec(in.ConfigSpec) {
+		data.ConfigSpec = in.ConfigSpec
+	}
 }
 
 func preserveClassData(in metav1.Object, inMeta, outMeta *metav1.ObjectMeta, kind string) error {

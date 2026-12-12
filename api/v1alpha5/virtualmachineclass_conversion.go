@@ -60,6 +60,8 @@ func Convert_v1alpha5_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClassSpe
 	if err := autoConvert_v1alpha5_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClassSpec(in, out, s); err != nil {
 		return err
 	}
+	out.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+	out.Hardware.Version, out.ConfigSpec = vmopv1.ClassHardwareVersionFromConfigSpec(in.ConfigSpec)
 	size := vmopv1.FixedClassResourcePair(*resource.NewQuantity(in.Hardware.Cpus, resource.DecimalSI), in.Hardware.Memory)
 	out.CPU, out.Memory = size.CPU, size.Memory
 	out.ReservedProfileName = vmopv1.FixedClassProfile(in.ReservedProfileID)
@@ -71,6 +73,7 @@ func Convert_v1alpha6_VirtualMachineClassSpec_To_v1alpha5_VirtualMachineClassSpe
 	if err := autoConvert_v1alpha6_VirtualMachineClassSpec_To_v1alpha5_VirtualMachineClassSpec(in, out, s); err != nil {
 		return err
 	}
+	out.ConfigSpec = vmopv1.ClassConfigSpecWithHardwareVersion(in.ConfigSpec, in.Hardware.Version)
 	cpu, memory := vmopv1.ClassResourcePairDefaults(vmopv1.VirtualMachineClassResourceSpec{CPU: in.CPU, Memory: in.Memory})
 	out.Hardware.Cpus = cpu.Value()
 	out.Hardware.Memory = memory

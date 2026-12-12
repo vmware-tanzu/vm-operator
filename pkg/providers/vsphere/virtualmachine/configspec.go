@@ -42,6 +42,11 @@ func CreateConfigSpec(
 	if q := vmopv1.ClassResourceDefaultOrNil(vmClassSpec.Memory); q != nil {
 		configSpec.MemoryMB = MemoryQuantityToMb(*q)
 	}
+	// The class's hardware version default takes the place of a version in the
+	// class's ConfigSpec, which conversion moves out of it.
+	if v := vmopv1.ClassHardwareVersionString(&vmClassSpec); v != "" {
+		configSpec.Version = v
+	}
 	configSpec.ManagedBy = &vimtypes.ManagedByInfo{
 		ExtensionKey: vmopv1.ManagedByExtensionKey,
 		Type:         vmopv1.ManagedByExtensionType,

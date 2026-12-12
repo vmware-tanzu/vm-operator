@@ -548,6 +548,22 @@ _Appears in:_
 the backing storage for this instance storage volume. |
 | `size` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Size is the size of the requested instance storage volume. |
 
+### IntRange
+
+
+
+IntRange describes a default with optional inclusive bounds for a 32-bit
+integer. An omitted bound is open. Bounds do not supply an implicit default.
+
+_Appears in:_
+- [VirtualMachineClassHardware](#virtualmachineclasshardware)
+
+| Field | Description |
+| --- | --- |
+| `min` _integer_ | Min is the inclusive lower bound. |
+| `max` _integer_ | Max is the inclusive upper bound. |
+| `default` _integer_ | Default is the value supplied by this class. |
+
 ### LoadBalancerIngress
 
 
@@ -869,6 +885,18 @@ interface.
 
 _Appears in:_
 - [VirtualMachineNetworkInterfaceVMXNet3Spec](#virtualmachinenetworkinterfacevmxnet3spec)
+
+
+### UnlistedFieldPolicy
+
+_Underlying type:_ `string`
+
+UnlistedFieldPolicy describes what a VM of a class may do with a field the
+class does not list.
+
+_Appears in:_
+- [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
+- [VirtualMachineClassSpec](#virtualmachineclassspec)
 
 
 ### VGPUDevice
@@ -1896,6 +1924,10 @@ VM's, with one item for each device. |
 VM gets by default and the devices a VM may have. The devices are one list
 at the same path as the VM's, with one item for each device. |
 | `instanceStorage` _[InstanceStorage](#instancestorage)_ | InstanceStorage describes instance storage volumes. |
+| `version` _[IntRange](#intrange)_ | Version bounds the virtual hardware version of a VM of this class. The
+default is the version the class supplies and the bounds limit the
+VM's spec.minHardwareVersion. An unset field lists no version, and a
+converted class that sets no version lists it as {}. |
 
 ### VirtualMachineClassInstanceSpec
 
@@ -1920,6 +1952,11 @@ defined or empty, it defaults to vmoperator.vmware.com/vsphere.
 
 Once a non-empty value is assigned to this field, attempts to set this
 field to an empty value will be silently ignored. |
+| `unlistedFieldPolicy` _[UnlistedFieldPolicy](#unlistedfieldpolicy)_ | UnlistedFieldPolicy describes what a VM of this class may do with a
+field the class does not list. Deny requires the VM to leave such a
+field unset, and Allow lets the VM set it within the bounds of the
+zone's environment browser. When unset, the class mutating webhook sets
+Deny. |
 | `hardware` _[VirtualMachineClassHardware](#virtualmachineclasshardware)_ | Hardware describes the configuration of the VirtualMachineClass
 attributes related to virtual hardware. The configuration specified in
 this field is used to customize the virtual hardware characteristics of
@@ -2011,6 +2048,11 @@ defined or empty, it defaults to vmoperator.vmware.com/vsphere.
 
 Once a non-empty value is assigned to this field, attempts to set this
 field to an empty value will be silently ignored. |
+| `unlistedFieldPolicy` _[UnlistedFieldPolicy](#unlistedfieldpolicy)_ | UnlistedFieldPolicy describes what a VM of this class may do with a
+field the class does not list. Deny requires the VM to leave such a
+field unset, and Allow lets the VM set it within the bounds of the
+zone's environment browser. When unset, the class mutating webhook sets
+Deny. |
 | `hardware` _[VirtualMachineClassHardware](#virtualmachineclasshardware)_ | Hardware describes the configuration of the VirtualMachineClass
 attributes related to virtual hardware. The configuration specified in
 this field is used to customize the virtual hardware characteristics of

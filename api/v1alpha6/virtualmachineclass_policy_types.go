@@ -23,6 +23,39 @@ type ResourceQuantityRange struct {
 	Default *resource.Quantity `json:"default,omitempty"`
 }
 
+// IntRange describes a default with optional inclusive bounds for a 32-bit
+// integer. An omitted bound is open. Bounds do not supply an implicit default.
+// +kubebuilder:validation:XValidation:rule="(!has(self.min) && !has(self.max)) || has(self.default)",message="a bounded range requires a default"
+// +kubebuilder:validation:XValidation:rule="!has(self.min) || !has(self.max) || self.min <= self.max",message="min must not exceed max"
+// +kubebuilder:validation:XValidation:rule="!has(self.min) || !has(self.default) || self.default >= self.min",message="default must not be below min"
+// +kubebuilder:validation:XValidation:rule="!has(self.max) || !has(self.default) || self.default <= self.max",message="default must not exceed max"
+type IntRange struct {
+	// Min is the inclusive lower bound.
+	// +optional
+	Min *int32 `json:"min,omitempty"`
+	// Max is the inclusive upper bound.
+	// +optional
+	Max *int32 `json:"max,omitempty"`
+	// Default is the value supplied by this class.
+	// +optional
+	Default *int32 `json:"default,omitempty"`
+}
+
+// UnlistedFieldPolicy describes what a VM of a class may do with a field the
+// class does not list.
+// +kubebuilder:validation:Enum=Deny;Allow
+type UnlistedFieldPolicy string
+
+const (
+	// UnlistedFieldPolicyDeny requires a VM to leave a field the class does
+	// not list unset.
+	UnlistedFieldPolicyDeny UnlistedFieldPolicy = "Deny"
+
+	// UnlistedFieldPolicyAllow lets a VM set a field the class does not list
+	// within the bounds of the zone's environment browser.
+	UnlistedFieldPolicyAllow UnlistedFieldPolicy = "Allow"
+)
+
 // EnumPolicy describes a default and the permitted scalar values. An unset
 // allowed list permits any value and an empty one permits none. A non-empty
 // allowed list requires an explicit default, so no value is supplied to VMs

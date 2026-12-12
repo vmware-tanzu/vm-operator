@@ -51,6 +51,14 @@ type VirtualMachineClassHardware struct {
 	// InstanceStorage describes instance storage volumes.
 	// +optional
 	InstanceStorage InstanceStorage `json:"instanceStorage,omitempty"`
+
+	// Version bounds the virtual hardware version of a VM of this class. The
+	// default is the version the class supplies and the bounds limit the
+	// VM's spec.minHardwareVersion. An unset field lists no version, and a
+	// converted class that sets no version lists it as {}.
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="(!has(self.min) || self.min >= 1) && (!has(self.max) || self.max >= 1) && (!has(self.default) || self.default >= 1)",message="hardware version must be at least 1"
+	Version *IntRange `json:"version,omitempty"`
 }
 
 // VirtualMachineClassResourceSpec describes CPU and memory value ranges for
@@ -102,6 +110,15 @@ type VirtualMachineClassSpec struct {
 	// Once a non-empty value is assigned to this field, attempts to set this
 	// field to an empty value will be silently ignored.
 	ControllerName string `json:"controllerName,omitempty"`
+
+	// +optional
+
+	// UnlistedFieldPolicy describes what a VM of this class may do with a
+	// field the class does not list. Deny requires the VM to leave such a
+	// field unset, and Allow lets the VM set it within the bounds of the
+	// zone's environment browser. When unset, the class mutating webhook sets
+	// Deny.
+	UnlistedFieldPolicy UnlistedFieldPolicy `json:"unlistedFieldPolicy,omitempty"`
 
 	// +optional
 

@@ -162,6 +162,11 @@ func ClassPolicyFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 		func(in *vmopv1.VirtualMachineClass, c randfill.Continue) {
 			c.FillNoCustom(in)
 			in.Spec.ConfigSpec = json.RawMessage(`{"_typeName":"VirtualMachineConfigSpec"}`)
+			// An unset policy restores as Deny, so only valid values round trip.
+			in.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+			if c.Bool() {
+				in.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyAllow
+			}
 			data, err := json.Marshal(in)
 			if err != nil {
 				panic(err)

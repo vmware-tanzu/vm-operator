@@ -151,3 +151,9 @@ func Convert_v1alpha6_VirtualMachineClassResourceSpec_To_v1alpha4_VirtualMachine
 	out.Memory = vmopv1.ClassResourceDefault(in.Memory)
 	return nil
 }
+
+// Convert_v1alpha6_VirtualMachineClassStatus_To_v1alpha4_VirtualMachineClassStatus
+// drops the status, since this version has no status fields.
+func Convert_v1alpha6_VirtualMachineClassStatus_To_v1alpha4_VirtualMachineClassStatus(in *vmopv1.VirtualMachineClassStatus, out *VirtualMachineClassStatus, s apiconversion.Scope) error {
+	return autoConvert_v1alpha6_VirtualMachineClassStatus_To_v1alpha4_VirtualMachineClassStatus(in, out, s)
+}

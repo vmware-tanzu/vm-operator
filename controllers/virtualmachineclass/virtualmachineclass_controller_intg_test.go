@@ -140,5 +140,79 @@ func intgTestsReconcile() {
 				}).Should(Succeed())
 			})
 		})
+
+		When("the status is written", func() {
+			var zone vmopv1.VirtualMachineClassZoneStatus
+
+			BeforeEach(func() {
+				zone = vmopv1.VirtualMachineClassZoneStatus{
+					Name: "zone-a",
+					CPU: &vmopv1.QuantityLimits{
+						Min: ptr.To(resource.MustParse("1")),
+						Max: ptr.To(resource.MustParse("6")),
+					},
+					CPUAdvanced: &vmopv1.VirtualMachineClassZoneCPUAdvanced{
+						IOMMUEnabled:       []bool{true, false},
+						LatencySensitivity: []string{"Normal", "High"},
+						Topology: &vmopv1.VirtualMachineClassZoneCPUTopology{
+							CoresPerSocket: &vmopv1.IntLimits{Min: ptr.To[int32](1), Max: ptr.To[int32](6)},
+						},
+					},
+					Conditions: []metav1.Condition{{
+						Type:               vmopv1.VirtualMachineClassConditionCompatible,
+						Status:             metav1.ConditionFalse,
+						Reason:             "DeviceNotAvailable",
+						Message:            "hardware.vGPUs.default[0]: profile is not available",
+						LastTransitionTime: metav1.Now(),
+					}},
+					Resources: &vmopv1.VirtualMachineClassZoneResources{
+						Requests: &vmopv1.VirtualMachineClassZoneResourceLimits{
+							CPUFrequency: &vmopv1.CPUFrequencyLimits{Min: ptr.To(vmopv1.CPUFrequency("200MHz")), Max: ptr.To(vmopv1.CPUFrequency("2.4GHz"))},
+						},
+					},
+					ReservedProfileNames: []string{"gold", "silver"},
+					Hardware: &vmopv1.VirtualMachineClassZoneHardware{
+						VGPUs: &vmopv1.VirtualMachineClassZoneVGPUs{
+							Count:   &vmopv1.CountRange{Min: ptr.To[int32](0), Max: ptr.To[int32](4)},
+							Devices: []vmopv1.VirtualMachineClassZoneVGPUDevice{{ProfileName: "profile-a"}},
+						},
+						DynamicDirectPathIODevices: &vmopv1.VirtualMachineClassZoneDirectPathIODevices{
+							Devices: []vmopv1.VirtualMachineClassZoneDirectPathIODevice{
+								{VendorID: 4318, DeviceID: 8000, CustomLabel: "gpu-0"},
+							},
+						},
+					},
+				}
+			})
+
+			updateStatus := func() error {
+				obj := &vmopv1.VirtualMachineClass{}
+				if err := ctx.Client.Get(ctx, client.ObjectKeyFromObject(vmClass), obj); err != nil {
+					return err
+				}
+				obj.Status.ObservedGeneration = obj.Generation
+				obj.Status.Zones = []vmopv1.VirtualMachineClassZoneStatus{zone}
+				return ctx.Client.Status().Update(ctx, obj)
+			}
+
+			It("Should persist the zones", func() {
+				Expect(updateStatus()).To(Succeed())
+
+				obj := &vmopv1.VirtualMachineClass{}
+				Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(vmClass), obj)).To(Succeed())
+				Expect(obj.Status.Zones).To(HaveLen(1))
+				Expect(obj.Status.Zones[0].CPUAdvanced.IOMMUEnabled).To(ConsistOf(true, false))
+				Expect(obj.Status.Zones[0].Conditions).To(HaveLen(1))
+				Expect(obj.Status.Zones[0].Resources.Requests.CPUFrequency.Max).To(HaveValue(Equal(vmopv1.CPUFrequency("2.4GHz"))))
+				Expect(obj.Status.Zones[0].ReservedProfileNames).To(ConsistOf("gold", "silver"))
+				Expect(obj.Status.Zones[0].Hardware.VGPUs.Devices).To(HaveLen(1))
+				Expect(obj.Status.Zones[0].Hardware.DynamicDirectPathIODevices.Devices[0].CustomLabel).To(Equal("gpu-0"))
+			})
+
+			It("Should reject a duplicate in a set", func() {
+				zone.CPUAdvanced.IOMMUEnabled = []bool{true, true}
+				Expect(updateStatus()).To(MatchError(ContainSubstring("Duplicate value")))
+			})
+		})
 	})
 }

@@ -185,6 +185,24 @@ type VirtualMachineClassSpec struct {
 
 // VirtualMachineClassStatus defines the observed state of VirtualMachineClass.
 type VirtualMachineClassStatus struct {
+	// ObservedGeneration is the generation of the class the status describes.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// Conditions describes the observed conditions of the class:
+	// VirtualMachineClassReady and VirtualMachineClassCompatible. They are
+	// display only.
+	// +optional
+	// +listType=map
+	// +listMapKey=type
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// Zones describes, for each zone the class covers, what a VM of the class
+	// can get there.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	Zones []VirtualMachineClassZoneStatus `json:"zones,omitempty"`
 }
 
 // +kubebuilder:object:root=true

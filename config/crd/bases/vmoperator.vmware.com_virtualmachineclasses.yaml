@@ -2090,6 +2090,465 @@ spec:
             type: object
           status:
             description: VirtualMachineClassStatus defines the observed state of VirtualMachineClass.
+            properties:
+              conditions:
+                description: |-
+                  Conditions describes the observed conditions of the class:
+                  VirtualMachineClassReady and VirtualMachineClassCompatible. They are
+                  display only.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              observedGeneration:
+                description: ObservedGeneration is the generation of the class the
+                  status describes.
+                format: int64
+                type: integer
+              zones:
+                description: |-
+                  Zones describes, for each zone the class covers, what a VM of the class
+                  can get there.
+                items:
+                  description: |-
+                    VirtualMachineClassZoneStatus is what a VM of the class can get in one
+                    zone: the zone's hardware, filtered and intersected with the class and its
+                    parent. A field the class doesn't allow is omitted. It never holds pool
+                    totals.
+                  properties:
+                    conditions:
+                      description: |-
+                        Conditions describes the observed conditions of the class in the zone:
+                        VirtualMachineClassReady and VirtualMachineClassCompatible. They are
+                        display only.
+                      items:
+                        description: Condition contains details for one aspect of
+                          the current state of this API Resource.
+                        properties:
+                          lastTransitionTime:
+                            description: |-
+                              lastTransitionTime is the last time the condition transitioned from one status to another.
+                              This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                            format: date-time
+                            type: string
+                          message:
+                            description: |-
+                              message is a human readable message indicating details about the transition.
+                              This may be an empty string.
+                            maxLength: 32768
+                            type: string
+                          observedGeneration:
+                            description: |-
+                              observedGeneration represents the .metadata.generation that the condition was set based upon.
+                              For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                              with respect to the current state of the instance.
+                            format: int64
+                            minimum: 0
+                            type: integer
+                          reason:
+                            description: |-
+                              reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                              Producers of specific condition types may define expected values and meanings for this field,
+                              and whether the values are considered a guaranteed API.
+                              The value should be a CamelCase string.
+                              This field may not be empty.
+                            maxLength: 1024
+                            minLength: 1
+                            pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                            type: string
+                          status:
+                            description: status of the condition, one of True, False,
+                              Unknown.
+                            enum:
+                            - "True"
+                            - "False"
+                            - Unknown
+                            type: string
+                          type:
+                            description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                            maxLength: 316
+                            pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                            type: string
+                        required:
+                        - lastTransitionTime
+                        - message
+                        - reason
+                        - status
+                        - type
+                        type: object
+                      type: array
+                      x-kubernetes-list-map-keys:
+                      - type
+                      x-kubernetes-list-type: map
+                    cpu:
+                      description: CPU is the range of vCPUs.
+                      properties:
+                        max:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          description: Max is the inclusive upper limit.
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                        min:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          description: Min is the inclusive lower limit.
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                      type: object
+                    cpuAdvanced:
+                      description: CPUAdvanced describes the advanced CPU options.
+                      properties:
+                        hotAddEnabled:
+                          items:
+                            type: boolean
+                          type: array
+                          x-kubernetes-list-type: set
+                        iommuEnabled:
+                          items:
+                            type: boolean
+                          type: array
+                          x-kubernetes-list-type: set
+                        latencySensitivity:
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: set
+                        nestedHardwareVirtualizationEnabled:
+                          items:
+                            type: boolean
+                          type: array
+                          x-kubernetes-list-type: set
+                        performanceCountersEnabled:
+                          items:
+                            type: boolean
+                          type: array
+                          x-kubernetes-list-type: set
+                        topology:
+                          description: Topology describes the CPU topology limits.
+                          properties:
+                            coresPerSocket:
+                              description: CoresPerSocket is the range of cores per
+                                socket. Zero means automatic.
+                              properties:
+                                max:
+                                  description: Max is the inclusive upper limit.
+                                  format: int32
+                                  type: integer
+                                min:
+                                  description: Min is the inclusive lower limit.
+                                  format: int32
+                                  type: integer
+                              type: object
+                            vnumaNodeCount:
+                              description: VNUMANodeCount is the range of virtual
+                                NUMA nodes. Zero means automatic.
+                              properties:
+                                max:
+                                  description: Max is the inclusive upper limit.
+                                  format: int32
+                                  type: integer
+                                min:
+                                  description: Min is the inclusive lower limit.
+                                  format: int32
+                                  type: integer
+                              type: object
+                          type: object
+                      type: object
+                    hardware:
+                      description: Hardware describes the hardware limits.
+                      properties:
+                        dynamicDirectPathIODevices:
+                          description: DynamicDirectPathIODevices describes the Dynamic
+                            DirectPath I/O limits.
+                          properties:
+                            count:
+                              description: |-
+                                Count is how many devices a VM can have. It is the class's CountRange,
+                                as is: the status adds no default.
+                              properties:
+                                max:
+                                  description: Max is the inclusive upper bound.
+                                  format: int32
+                                  minimum: 0
+                                  type: integer
+                                min:
+                                  description: Min is the inclusive lower bound.
+                                  format: int32
+                                  minimum: 0
+                                  type: integer
+                              type: object
+                              x-kubernetes-validations:
+                              - message: min must not exceed max
+                                rule: '!has(self.min) || !has(self.max) || self.min
+                                  <= self.max'
+                            devices:
+                              description: |-
+                                Devices are the devices a VM of the class can get in the zone: the zone's
+                                devices, filtered by the class and its parent.
+                              items:
+                                description: |-
+                                  VirtualMachineClassZoneDirectPathIODevice is a Dynamic DirectPath I/O device
+                                  a VM of the class can get in a zone.
+                                properties:
+                                  customLabel:
+                                    description: CustomLabel is the device backing
+                                      label.
+                                    type: string
+                                  deviceID:
+                                    description: DeviceID identifies the device model.
+                                    format: int64
+                                    type: integer
+                                  vendorID:
+                                    description: VendorID identifies the device vendor.
+                                    format: int64
+                                    type: integer
+                                required:
+                                - deviceID
+                                - vendorID
+                                type: object
+                              type: array
+                              x-kubernetes-list-type: atomic
+                          type: object
+                        vGPUs:
+                          description: VGPUs describes the vGPU limits.
+                          properties:
+                            count:
+                              description: |-
+                                Count is how many devices a VM can have. It is the class's CountRange,
+                                as is: the status adds no default.
+                              properties:
+                                max:
+                                  description: Max is the inclusive upper bound.
+                                  format: int32
+                                  minimum: 0
+                                  type: integer
+                                min:
+                                  description: Min is the inclusive lower bound.
+                                  format: int32
+                                  minimum: 0
+                                  type: integer
+                              type: object
+                              x-kubernetes-validations:
+                              - message: min must not exceed max
+                                rule: '!has(self.min) || !has(self.max) || self.min
+                                  <= self.max'
+                            devices:
+                              description: |-
+                                Devices are the devices a VM of the class can get in the zone: the zone's
+                                devices, filtered by the class and its parent.
+                              items:
+                                description: |-
+                                  VirtualMachineClassZoneVGPUDevice is a vGPU device a VM of the class can
+                                  get in a zone.
+                                properties:
+                                  profileName:
+                                    description: ProfileName identifies the vGPU profile.
+                                    type: string
+                                required:
+                                - profileName
+                                type: object
+                              type: array
+                              x-kubernetes-list-type: atomic
+                          type: object
+                        version:
+                          description: Version is the virtual hardware version range.
+                          properties:
+                            max:
+                              description: Max is the inclusive upper limit.
+                              format: int32
+                              type: integer
+                            min:
+                              description: Min is the inclusive lower limit.
+                              format: int32
+                              type: integer
+                          type: object
+                      type: object
+                    memory:
+                      description: Memory is the range of memory, in bytes.
+                      properties:
+                        max:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          description: Max is the inclusive upper limit.
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                        min:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          description: Min is the inclusive lower limit.
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                      type: object
+                    memoryAdvanced:
+                      description: MemoryAdvanced describes the advanced memory options.
+                      properties:
+                        hotAddEnabled:
+                          items:
+                            type: boolean
+                          type: array
+                          x-kubernetes-list-type: set
+                        reservationLockedToMax:
+                          items:
+                            type: boolean
+                          type: array
+                          x-kubernetes-list-type: set
+                      type: object
+                    name:
+                      description: Name is the name of the zone.
+                      type: string
+                    reservedProfileNames:
+                      description: ReservedProfileNames lists the reserved profile
+                        names a VM can have.
+                      items:
+                        type: string
+                      type: array
+                      x-kubernetes-list-type: set
+                    resources:
+                      description: Resources describes the reservations, limits and
+                        shares.
+                      properties:
+                        limits:
+                          description: Limits describes the limits a VM can have.
+                          properties:
+                            cpuFrequency:
+                              description: CPUFrequency is the CPU frequency, not
+                                a count of vCPUs.
+                              properties:
+                                max:
+                                  description: Max is the inclusive upper limit.
+                                  maxLength: 20
+                                  pattern: ^([0-9]+MHz|[0-9]+(\.[0-9]{1,3})?GHz)$
+                                  type: string
+                                min:
+                                  description: Min is the inclusive lower limit.
+                                  maxLength: 20
+                                  pattern: ^([0-9]+MHz|[0-9]+(\.[0-9]{1,3})?GHz)$
+                                  type: string
+                              type: object
+                            memory:
+                              description: Memory is measured in bytes.
+                              properties:
+                                max:
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  description: Max is the inclusive upper limit.
+                                  pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                  x-kubernetes-int-or-string: true
+                                min:
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  description: Min is the inclusive lower limit.
+                                  pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                  x-kubernetes-int-or-string: true
+                              type: object
+                          type: object
+                        requests:
+                          description: Requests describes the reservations a VM can
+                            have.
+                          properties:
+                            cpuFrequency:
+                              description: CPUFrequency is the CPU frequency, not
+                                a count of vCPUs.
+                              properties:
+                                max:
+                                  description: Max is the inclusive upper limit.
+                                  maxLength: 20
+                                  pattern: ^([0-9]+MHz|[0-9]+(\.[0-9]{1,3})?GHz)$
+                                  type: string
+                                min:
+                                  description: Min is the inclusive lower limit.
+                                  maxLength: 20
+                                  pattern: ^([0-9]+MHz|[0-9]+(\.[0-9]{1,3})?GHz)$
+                                  type: string
+                              type: object
+                            memory:
+                              description: Memory is measured in bytes.
+                              properties:
+                                max:
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  description: Max is the inclusive upper limit.
+                                  pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                  x-kubernetes-int-or-string: true
+                                min:
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  description: Min is the inclusive lower limit.
+                                  pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                  x-kubernetes-int-or-string: true
+                              type: object
+                          type: object
+                      type: object
+                  required:
+                  - name
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
             type: object
         type: object
     served: true

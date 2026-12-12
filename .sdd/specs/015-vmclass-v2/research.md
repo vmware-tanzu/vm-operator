@@ -171,3 +171,20 @@ v1alpha6 keeps what and the reset for requests, limits and shares, and the recon
 - **Round 3 (2026-12-09).** Unlimited CPU is an unset field; nothing shipped with v1alpha6, so no migration; a limit of 0 was assumed supported as today (T101h stays a test; reversed 2026-12-11, when T101h showed vpxd 9.2 rejects a limit of 0); CPU down-conversion writes MHz into `configSpec.cpuAllocation` and leaves `policies.resources` CPU unset; Milestone 2 has no separate capability; extraConfig in the chain warns rather than rejects; the class label is `vmoperator.vmware.com/updated-at-schema-version`; device groups are not in this version.
 - **Conditions (2026-12-09, corrected).** One error condition and one compatibility condition with the same keys on the VM and the class: `VirtualMachineClassReady` and `VirtualMachineClassCompatible` (which replaces `ClassCompliant`), on the class `status.conditions` (Milestone 2 cases) and on `status.zones[].conditions`. Reasons are examples, not an enum. An earlier single-`Ready` model and `HardwareCompatible`, `DevicePolicyResolved`, `ParentCompliant` and `ZoneAvailable` are dropped.
 - **Status is display only.** Admission and placement compute zone limits live from the class spec and the environment-browser objects; they never read class status. A cached status would lag the class and the hardware by several cache hops (the old Design §8.3 argument).
+
+## Finding 18: class status size and write rate (2026-12-08)
+
+`hack/class-status-size` builds a draft per-zone status and compares its size with the etcd request limit (1.5 MiB), the apiserver body limit (3 MiB), a proposed per-class budget (100 KiB) and a proposed total budget (500 MiB). Scale: 1,000 namespaces × 20 classes × 3 zones = 20,000 classes, 5% `Allow` classes, 5 listed entries per list. The draft used `{min, max, default}` ranges, `{allowed, default}` enums, `{count, allowed}` device lists with key fields only and per-zone conditions. The settled status is smaller: `{min, max}` ranges, plain value sets, `{count, devices}` lists and no `default`, so the figures slightly overstate it.
+
+| Zone size | `Allow` class | `Deny` class | Total | All `Deny` | All `Allow` |
+|---|---|---|---|---|---|
+| low | 8.3 KiB | 7.8 KiB | 153 MiB | 153 MiB | 163 MiB |
+| typical | 37.7 KiB | 9.5 KiB | 213 MiB | 185 MiB | 737 MiB |
+| high | 201.8 KiB | 14.6 KiB | 467 MiB | 285 MiB | 3.85 GiB |
+
+- **Per object.** The largest class (high-size `Allow`) is 13% of the etcd limit. No class is near a per-object limit.
+- **Total.** Volume is the risk. All-`Allow` breaks the 500 MiB budget at typical and high size; at typical size the budget holds up to 57% `Allow` classes, at high size up to 6%.
+- **Where the bytes are.** Device lists are 80 to 95% of an `Allow` class.
+- **Write rate.** One environment-browser event rewrites all 20,000 classes unless unchanged writes are skipped.
+- **Limits of the estimate.** Zone size presets, DirectPath, SR-IOV, range, enum and extraConfig counts are assumptions; only vGPU profile names come from a real dump. The budgets and the 5% `Allow` share are proposals.
+- **Decision.** Keep resolved limits in the class status; device entries carry key fields only; skip unchanged writes. How to bound `Allow` classes stays open (spec.md).

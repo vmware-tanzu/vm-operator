@@ -914,7 +914,7 @@ func TestVirtualMachineFlexAPIRoundTrip(t *testing.T) {
 					Status: vmopv1.VirtualMachineStatus{
 						ChangeBlockTracking: ptr.To(false),
 						Hardware: &vmopv1.VirtualMachineHardwareStatus{
-							Firmware:   vmopv1.VirtualMachineBootOptionsFirmwareTypeEFI,
+							Firmware: vmopv1.VirtualMachineBootOptionsFirmwareTypeEFI,
 						},
 					},
 				}

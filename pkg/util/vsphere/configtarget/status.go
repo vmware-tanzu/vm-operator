@@ -88,7 +88,7 @@ func PopulateStatus(
 // Descriptors with an empty or unparsable Key are skipped rather than
 // treated as an error, since a malformed descriptor should not prevent
 // computing a value from the rest.
-func computeMaxHardwareVersion(descriptors []vimtypes.VirtualMachineConfigOptionDescriptor) string {
+func computeMaxHardwareVersion(descriptors []vimtypes.VirtualMachineConfigOptionDescriptor) int32 {
 	var maxVer vimtypes.HardwareVersion
 
 	for _, d := range descriptors {
@@ -106,7 +106,7 @@ func computeMaxHardwareVersion(descriptors []vimtypes.VirtualMachineConfigOption
 		}
 	}
 
-	return maxVer.String()
+	return int32(maxVer)
 }
 
 // computeDefaultHardwareVersion returns the hardware version vSphere marks as
@@ -118,8 +118,8 @@ func computeMaxHardwareVersion(descriptors []vimtypes.VirtualMachineConfigOption
 // environment could report more than one. In that case the lowest flagged
 // version is returned: it is the one every flagged host can run, and it keeps
 // the result independent of the order vSphere returns descriptors in. An
-// empty string is returned when no valid descriptor is flagged.
-func computeDefaultHardwareVersion(descriptors []vimtypes.VirtualMachineConfigOptionDescriptor) string {
+// zero is returned when no valid descriptor is flagged.
+func computeDefaultHardwareVersion(descriptors []vimtypes.VirtualMachineConfigOptionDescriptor) int32 {
 	var (
 		lowest vimtypes.HardwareVersion
 		found  bool
@@ -141,8 +141,8 @@ func computeDefaultHardwareVersion(descriptors []vimtypes.VirtualMachineConfigOp
 	}
 
 	if !found {
-		return ""
+		return 0
 	}
 
-	return lowest.String()
+	return int32(lowest)
 }

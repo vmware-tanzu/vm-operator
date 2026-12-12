@@ -94,14 +94,14 @@ type ConfigTargetStatus struct {
 	// +optional
 
 	// MaxHardwareVersion describes the maximum hardware version supported by
-	// the config target.
-	MaxHardwareVersion string `json:"maxHardwareVersion,omitempty"`
+	// the config target as a number, ex. 21 for vmx-21. Zero means unknown.
+	MaxHardwareVersion int32 `json:"maxHardwareVersion,omitempty"`
 
 	// +optional
 
 	// DefaultHardwareVersion describes the default hardware version supported
-	// by the config target.
-	DefaultHardwareVersion string `json:"defaultHardwareVersion,omitempty"`
+	// by the config target as a number, ex. 21 for vmx-21. Zero means unknown.
+	DefaultHardwareVersion int32 `json:"defaultHardwareVersion,omitempty"`
 
 	// +optional
 

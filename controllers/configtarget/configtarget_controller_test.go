@@ -198,8 +198,8 @@ func unitTests() {
 			Expect(calls).To(Equal(2))
 			var got vimv1.ConfigTarget
 			Expect(client.Get(ctx, objReq.NamespacedName, &got)).To(Succeed())
-			Expect(got.Status.MaxHardwareVersion).To(Equal("vmx-23"))
-			Expect(got.Status.DefaultHardwareVersion).To(Equal("vmx-23"))
+			Expect(got.Status.MaxHardwareVersion).To(Equal(int32(23)))
+			Expect(got.Status.DefaultHardwareVersion).To(Equal(int32(23)))
 			revision = "hosts-3"
 			queryErr = errors.New("temporary failure")
 			_, err = reconciler.Reconcile(ctx, objReq)
@@ -241,7 +241,7 @@ func unitTests() {
 				Expect(got.Status.ConfigTargetDevices.SRIOV).To(BeEmpty())
 				Expect(got.Status.ConfigTargetDevices.CDROM).To(BeEmpty())
 
-				Expect(got.Status.MaxHardwareVersion).To(Equal("vmx-20"))
+				Expect(got.Status.MaxHardwareVersion).To(Equal(int32(20)))
 
 				Expect(got.Status.ObservedGeneration).To(Equal(got.Generation))
 				Expect(pkgcond.IsTrue(&got, vimv1.ReadyConditionType)).To(BeTrue())
@@ -646,7 +646,7 @@ func unitTests() {
 
 					var got vimv1.ConfigTarget
 					Expect(client.Get(ctx, ctrlclient.ObjectKeyFromObject(obj), &got)).To(Succeed())
-					Expect(got.Status.MaxHardwareVersion).To(Equal("vmx-19"))
+					Expect(got.Status.MaxHardwareVersion).To(Equal(int32(19)))
 				})
 			})
 
@@ -661,7 +661,7 @@ func unitTests() {
 
 					var got vimv1.ConfigTarget
 					Expect(client.Get(ctx, ctrlclient.ObjectKeyFromObject(obj), &got)).To(Succeed())
-					Expect(got.Status.MaxHardwareVersion).To(BeEmpty())
+					Expect(got.Status.MaxHardwareVersion).To(BeZero())
 				})
 			})
 
@@ -679,7 +679,7 @@ func unitTests() {
 
 					var got vimv1.ConfigTarget
 					Expect(client.Get(ctx, ctrlclient.ObjectKeyFromObject(obj), &got)).To(Succeed())
-					Expect(got.Status.MaxHardwareVersion).To(Equal("vmx-18"))
+					Expect(got.Status.MaxHardwareVersion).To(Equal(int32(18)))
 				})
 			})
 		})
@@ -826,16 +826,15 @@ func vcsimTests() {
 			// VirtualMachineConfigOptions key fanned out is real,
 			// vcsim-computed proof of the same multi-host aggregation
 			// Status.MaxHardwareVersion performs.
-			Expect(got.Status.MaxHardwareVersion).ToNot(BeEmpty())
-			maxHV, err := vimtypes.ParseHardwareVersion(got.Status.MaxHardwareVersion)
-			Expect(err).ToNot(HaveOccurred())
+			Expect(got.Status.MaxHardwareVersion).ToNot(BeZero())
+			maxHV := vimtypes.HardwareVersion(got.Status.MaxHardwareVersion)
 			Expect(maxHV.IsValid()).To(BeTrue())
 
 			for _, vmco := range vmcoList.Items {
 				hv, err := vimtypes.ParseHardwareVersion(vmco.Name)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(hv).To(BeNumerically("<=", maxHV),
-					"VirtualMachineConfigOptions %q exceeds Status.MaxHardwareVersion %q", vmco.Name, got.Status.MaxHardwareVersion)
+					"VirtualMachineConfigOptions %q exceeds Status.MaxHardwareVersion %d", vmco.Name, got.Status.MaxHardwareVersion)
 			}
 
 			Expect(maxHV).To(Equal(highestOf(vmcoList.Items)))

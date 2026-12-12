@@ -97,7 +97,7 @@ var _ = Describe("Start when the vSphere client cannot be created", Label(testla
 		}
 
 		// The manager passes Start its own context, separate from the one
-		// given to New. Joining a context with itself deadlocks.
+		// given to New.
 		var startCtx context.Context
 		startCtx, cancel = context.WithCancel(context.Background())
 		DeferCleanup(cancel)

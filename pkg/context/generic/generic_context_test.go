@@ -27,7 +27,6 @@ const (
 	simpleContextValue2
 )
 
-//nolint:unparam
 func simpleSetContext(parent context.Context, newVal simpleContextValueType) {
 	ctxgen.SetContext(
 		parent,
@@ -261,6 +260,47 @@ var _ = Describe("SimpleType", func() {
 				Expect(simpleValidateContext(ctx)).To(BeTrue())
 				Expect(ctx).To(Equal(left))
 				Expect(simpleFromContext(left)).To(Equal(v0))
+			})
+		})
+		When("both contexts share the same value", func() {
+			// joinAsync runs the join in a goroutine so a deadlock fails the
+			// test instead of hanging the suite.
+			joinAsync := func() <-chan context.Context {
+				ch := make(chan context.Context, 1)
+				go func() {
+					ch <- simpleJoinContext(left, right)
+				}()
+				return ch
+			}
+
+			When("they are the same context", func() {
+				BeforeEach(func() {
+					left = simpleNewContext()
+					right = left
+					simpleSetContext(left, simpleContextValue1)
+				})
+				It("should return the left context without deadlocking", func() {
+					var ctx context.Context
+					Eventually(joinAsync()).Should(Receive(&ctx))
+					Expect(ctx).To(Equal(left))
+					Expect(simpleFromContext(ctx)).To(Equal(simpleContextValue1))
+				})
+			})
+
+			When("the left context is derived from the right", func() {
+				BeforeEach(func() {
+					right = simpleNewContext()
+					var cancel context.CancelFunc
+					left, cancel = context.WithCancel(right)
+					DeferCleanup(cancel)
+					simpleSetContext(right, simpleContextValue2)
+				})
+				It("should return the left context without deadlocking", func() {
+					var ctx context.Context
+					Eventually(joinAsync()).Should(Receive(&ctx))
+					Expect(ctx).To(Equal(left))
+					Expect(simpleFromContext(ctx)).To(Equal(simpleContextValue2))
+				})
 			})
 		})
 	})

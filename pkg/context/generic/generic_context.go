@@ -158,6 +158,13 @@ func JoinContext[T any, K comparable](
 	leftVal := leftObj.(*contextData[T])
 	rightVal := rightObj.(*contextData[T])
 
+	// Both contexts already share the same data, for example when they are
+	// the same context or one is derived from the other, so there is nothing
+	// to copy. Locking the same mutex twice below would deadlock.
+	if leftVal == rightVal {
+		return left
+	}
+
 	leftVal.Lock()
 	rightVal.Lock()
 	defer leftVal.Unlock()

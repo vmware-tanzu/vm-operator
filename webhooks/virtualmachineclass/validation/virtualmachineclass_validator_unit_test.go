@@ -17,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
@@ -369,6 +370,161 @@ func unitTestsValidateCreate() {
 			Expect(warnings[0]).To(ContainSubstring("v1alpha2 to v1alpha5"))
 		})
 	})
+
+	Context("advanced policies", func() {
+		create := func() (allowed bool, message string) {
+			var err error
+			ctx.WebhookRequestContext.Obj, err = builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			response := ctx.ValidateCreate(&ctx.WebhookRequestContext)
+			if response.Result != nil {
+				message = response.Result.Message + string(response.Result.Reason)
+			}
+			return response.Allowed, message
+		}
+
+		extraConfig := func(policy *vmopv1.ExtraConfigListPolicy) {
+			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{ExtraConfig: policy}
+		}
+
+		It("allows a class with no advanced policies", func() {
+			allowed, _ := create()
+			Expect(allowed).To(BeTrue())
+		})
+		It("allows defaults that pass their policies", func() {
+			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{
+				PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
+					Count:   &vmopv1.CountRange{Min: ptr.To[int32](1), Max: ptr.To[int32](2)},
+					Default: &[]int32{0, 1},
+					Allowed: &[]int32{0, 1, 2, 3},
+					Denied:  []int32{7},
+				},
+				ExtraConfig: &vmopv1.ExtraConfigListPolicy{
+					Default: []vmopv1common.KeyValuePair{{Key: "example.a", Value: "on"}},
+					Allowed: &[]vmopv1.ExtraConfigAllowed{{
+						ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("example.*")},
+						Value:              &vmopv1.StringPolicy{Allowed: &[]string{"on", "off"}, Default: ptr.To("on")},
+					}},
+					Denied: []vmopv1.ExtraConfigMatcher{{Key: ptr.To("example.secret")}},
+				},
+			}
+			allowed, message := create()
+			Expect(allowed).To(BeTrue(), message)
+		})
+		It("denies a pNUMA default above the count max", func() {
+			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{
+				PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
+					Count:   &vmopv1.CountRange{Max: ptr.To[int32](1)},
+					Default: &[]int32{0, 1},
+				},
+			}
+			allowed, message := create()
+			Expect(allowed).To(BeFalse())
+			Expect(message).To(ContainSubstring("spec.advanced.pnumaNodeAffinity.default"))
+			Expect(message).To(ContainSubstring("at most count.max values (1)"))
+		})
+		It("denies a pNUMA default that is not allowed", func() {
+			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{
+				PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Default: &[]int32{4}, Allowed: &[]int32{0, 1}},
+			}
+			allowed, message := create()
+			Expect(allowed).To(BeFalse())
+			Expect(message).To(ContainSubstring("default value is not allowed"))
+		})
+		It("denies a pNUMA default that is denied", func() {
+			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{
+				PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Default: &[]int32{1}, Denied: []int32{1}},
+			}
+			allowed, message := create()
+			Expect(allowed).To(BeFalse())
+			Expect(message).To(ContainSubstring("default value is denied"))
+		})
+		It("denies a malformed ExtraConfig key pattern", func() {
+			extraConfig(&vmopv1.ExtraConfigListPolicy{
+				Allowed: &[]vmopv1.ExtraConfigAllowed{{ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("example.[")}}},
+				Denied:  []vmopv1.ExtraConfigMatcher{{Key: ptr.To(`trailing\`)}},
+			})
+			allowed, message := create()
+			Expect(allowed).To(BeFalse())
+			Expect(message).To(ContainSubstring("spec.advanced.extraConfig.allowed[0].key"))
+			Expect(message).To(ContainSubstring("spec.advanced.extraConfig.denied[0].key"))
+		})
+		It("denies a malformed value pattern", func() {
+			extraConfig(&vmopv1.ExtraConfigListPolicy{
+				Allowed: &[]vmopv1.ExtraConfigAllowed{{Value: &vmopv1.StringPolicy{Denied: []string{"["}}}},
+			})
+			allowed, message := create()
+			Expect(allowed).To(BeFalse())
+			Expect(message).To(ContainSubstring("spec.advanced.extraConfig.allowed[0].value.denied[0]"))
+		})
+		It("denies a default key that is denied", func() {
+			extraConfig(&vmopv1.ExtraConfigListPolicy{
+				Default: []vmopv1common.KeyValuePair{{Key: "example.secret", Value: "x"}},
+				Denied:  []vmopv1.ExtraConfigMatcher{{Key: ptr.To("example.*")}},
+			})
+			allowed, message := create()
+			Expect(allowed).To(BeFalse())
+			Expect(message).To(ContainSubstring("default key is denied"))
+		})
+		It("denies a default key that no allowed entry matches", func() {
+			extraConfig(&vmopv1.ExtraConfigListPolicy{
+				Default: []vmopv1common.KeyValuePair{{Key: "other.key", Value: "x"}},
+				Allowed: &[]vmopv1.ExtraConfigAllowed{{ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("example.*")}}},
+			})
+			allowed, message := create()
+			Expect(allowed).To(BeFalse())
+			Expect(message).To(ContainSubstring("default key is not allowed"))
+		})
+		It("denies a default value that its matching entry does not allow", func() {
+			extraConfig(&vmopv1.ExtraConfigListPolicy{
+				Default: []vmopv1common.KeyValuePair{{Key: "example.a", Value: "maybe"}},
+				Allowed: &[]vmopv1.ExtraConfigAllowed{{
+					ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("example.*")},
+					Value:              &vmopv1.StringPolicy{Allowed: &[]string{"on", "off"}, Default: ptr.To("on")},
+				}},
+			})
+			allowed, message := create()
+			Expect(allowed).To(BeFalse())
+			Expect(message).To(ContainSubstring("value matches no allowed pattern"))
+		})
+		It("allows a count min with no default", func() {
+			extraConfig(&vmopv1.ExtraConfigListPolicy{Count: &vmopv1.CountRange{Min: ptr.To[int32](2), Max: ptr.To[int32](5)}})
+			allowed, message := create()
+			Expect(allowed).To(BeTrue(), message)
+		})
+		It("denies duplicate default keys", func() {
+			extraConfig(&vmopv1.ExtraConfigListPolicy{
+				Default: []vmopv1common.KeyValuePair{{Key: "example.a", Value: "1"}, {Key: "example.a", Value: "2"}},
+			})
+			allowed, message := create()
+			Expect(allowed).To(BeFalse())
+			Expect(message).To(ContainSubstring("non-empty and unique"))
+		})
+		It("denies a default count outside the list count", func() {
+			extraConfig(&vmopv1.ExtraConfigListPolicy{
+				Count:   &vmopv1.CountRange{Max: ptr.To[int32](1)},
+				Default: []vmopv1common.KeyValuePair{{Key: "example.a", Value: "1"}, {Key: "example.b", Value: "2"}},
+			})
+			allowed, message := create()
+			Expect(allowed).To(BeFalse())
+			Expect(message).To(ContainSubstring("spec.advanced.extraConfig.default"))
+		})
+		DescribeTable("denies a default key that another field owns",
+			func(key string) {
+				extraConfig(&vmopv1.ExtraConfigListPolicy{
+					Default: []vmopv1common.KeyValuePair{{Key: key, Value: "x"}},
+				})
+				allowed, message := create()
+				Expect(allowed).To(BeFalse())
+				Expect(message).To(ContainSubstring("spec.advanced.extraConfig.default[0].key"))
+			},
+			Entry("typed field", "numa.vcpu.preferHT"),
+			Entry("typed NUMA field", "numa.nodeAffinity"),
+			Entry("vmservice prefix", "vmservice.custom"),
+			Entry("guestinfo prefix", "guestinfo.custom"),
+			Entry("ethernet device", "ethernet0.ctxPerDev"),
+		)
+	})
 }
 
 func vGPUPolicy(allowed, denied []string) *vmopv1.VGPUDeviceListPolicy {
@@ -567,6 +723,50 @@ func unitTestsValidateUpdate() {
 			allowed, warnings := update()
 			Expect(allowed).To(BeTrue())
 			Expect(warnings).To(BeEmpty())
+		})
+	})
+
+	Context("advanced policies", func() {
+		update := func() bool {
+			var err error
+			ctx.WebhookRequestContext.OldObj, err = builder.ToUnstructured(ctx.oldVMClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.Obj, err = builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			return ctx.ValidateUpdate(&ctx.WebhookRequestContext).Allowed
+		}
+		bad := func() *vmopv1.VirtualMachineClassAdvancedSpec {
+			return &vmopv1.VirtualMachineClassAdvancedSpec{
+				PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Default: &[]int32{4}, Allowed: &[]int32{0}},
+			}
+		}
+
+		It("allows an edit elsewhere when an invalid advanced policy is already stored", func() {
+			ctx.oldVMClass.Spec.Advanced = bad()
+			ctx.vmClass.Spec.Advanced = bad()
+			ctx.vmClass.Spec.Description = "changed"
+			Expect(update()).To(BeTrue())
+		})
+		It("allows an edit of the policies that keeps a stored reserved default key", func() {
+			stored := func() *vmopv1.VirtualMachineClassAdvancedSpec {
+				return &vmopv1.VirtualMachineClassAdvancedSpec{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
+					Default: []vmopv1common.KeyValuePair{{Key: "ethernet0.foo", Value: "x"}},
+				}}
+			}
+			ctx.oldVMClass.Spec.Advanced = stored()
+			ctx.vmClass.Spec.Advanced = stored()
+			ctx.vmClass.Spec.Advanced.PreferHTEnabled = &vmopv1.BoolPolicy{Default: ptr.To(true)}
+			Expect(update()).To(BeTrue())
+		})
+		It("denies a write that adds a reserved default key", func() {
+			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
+				Default: []vmopv1common.KeyValuePair{{Key: "ethernet0.foo", Value: "x"}},
+			}}
+			Expect(update()).To(BeFalse())
+		})
+		It("denies a write that changes the advanced policies to an invalid state", func() {
+			ctx.vmClass.Spec.Advanced = bad()
+			Expect(update()).To(BeFalse())
 		})
 	})
 

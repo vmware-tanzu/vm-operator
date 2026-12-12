@@ -139,6 +139,30 @@ func intgTestsReconcile() {
 					g.Expect(inactiveCount).To(Equal(1))
 				}).Should(Succeed())
 			})
+
+			It("creates a new instance for an advanced policy-only edit", func() {
+				// Instances of a deleted class from an earlier test can remain,
+				// since envtest has no garbage collector.
+				var before int
+				Eventually(func(g Gomega) {
+					var list vmopv1.VirtualMachineClassInstanceList
+					g.Expect(ctx.Client.List(ctx, &list, client.InNamespace(vmClass.Namespace))).To(Succeed())
+					g.Expect(list.Items).NotTo(BeEmpty())
+					before = len(list.Items)
+				}).Should(Succeed())
+
+				By("Modify only the advanced policies")
+				vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{
+					PreferHTEnabled: &vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(true)},
+				}
+				Expect(ctx.Client.Update(ctx, vmClass)).To(Succeed())
+
+				Eventually(func(g Gomega) {
+					var list vmopv1.VirtualMachineClassInstanceList
+					g.Expect(ctx.Client.List(ctx, &list, client.InNamespace(vmClass.Namespace))).To(Succeed())
+					g.Expect(list.Items).To(HaveLen(before + 1))
+				}).Should(Succeed())
+			})
 		})
 	})
 }

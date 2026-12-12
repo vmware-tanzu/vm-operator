@@ -6,6 +6,7 @@ package virtualmachine_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -20,6 +21,7 @@ import (
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
@@ -2919,6 +2921,47 @@ var _ = Describe("ConfigSpecFromVMClassDevices", func() {
 })
 
 var _ = Describe("ClassConfigSpecFromClassSpec", func() {
+	It("renders advanced defaults into the ConfigSpec and leaves changeTrackingEnabled raw", func() {
+		ctx := pkgcfg.NewContextWithDefaultConfig()
+		class := &vmopv1.VirtualMachineClassSpec{
+			ConfigSpec: json.RawMessage(`{"changeTrackingEnabled":true,"annotation":"keep"}`),
+			Advanced: &vmopv1.VirtualMachineClassAdvancedSpec{
+				PreferHTEnabled:   &vmopv1.BoolPolicy{Default: ptr.To(true)},
+				PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Default: ptr.To([]int32{0, 2})},
+				ExtraConfig: &vmopv1.ExtraConfigListPolicy{Default: []vmopv1common.KeyValuePair{
+					{Key: "example.class", Value: "retained"},
+				}},
+			},
+		}
+		config, err := virtualmachine.ClassConfigSpecFromClassSpec(ctx, class)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(config.Annotation).To(Equal("keep"))
+		Expect(config.ChangeTrackingEnabled).To(HaveValue(BeTrue()))
+		extra := map[string]interface{}{}
+		for _, entry := range config.ExtraConfig {
+			v := entry.GetOptionValue()
+			extra[v.Key] = v.Value
+		}
+		Expect(extra).To(HaveKeyWithValue("numa.vcpu.preferHT", "TRUE"))
+		Expect(extra).To(HaveKeyWithValue("numa.nodeAffinity", "0,2"))
+		Expect(extra).To(HaveKeyWithValue("example.class", "retained"))
+	})
+
+	It("renders nothing for advanced policies without a default", func() {
+		ctx := pkgcfg.NewContextWithDefaultConfig()
+		class := &vmopv1.VirtualMachineClassSpec{
+			ConfigSpec: json.RawMessage(`{"annotation":"keep"}`),
+			Advanced: &vmopv1.VirtualMachineClassAdvancedSpec{
+				PreferHTEnabled:   &vmopv1.BoolPolicy{AllowOverride: ptr.To(true)},
+				PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1}},
+				ExtraConfig:       &vmopv1.ExtraConfigListPolicy{Denied: []vmopv1.ExtraConfigMatcher{{Key: ptr.To("example.*")}}},
+			},
+		}
+		config, err := virtualmachine.ClassConfigSpecFromClassSpec(ctx, class)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(config.ExtraConfig).To(BeEmpty())
+	})
+
 	It("preserves raw ConfigSpec device precedence over typed defaults", func() {
 		classConfig := vimtypes.VirtualMachineConfigSpec{
 			Annotation: "class annotation",

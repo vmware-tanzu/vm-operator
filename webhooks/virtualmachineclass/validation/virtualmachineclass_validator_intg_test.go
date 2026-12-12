@@ -17,6 +17,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
@@ -111,6 +112,78 @@ func intgTestsValidateCreate() {
 	DescribeTable("create table", validateCreate,
 		Entry("should work", true, "", nil),
 		Entry("should not work for invalid", false, "the memory request default must not exceed the memory limit default", nil),
+	)
+
+	DescribeTable("advanced policy schema", validateSchema,
+		Entry("accepts a keyless list policy", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
+				Count:   &vmopv1.CountRange{Min: ptr.To[int32](1), Max: ptr.To[int32](2)},
+				Default: ptr.To([]int32{0, 1}),
+				Allowed: ptr.To([]int32{0, 1, 2, 3}),
+			}}
+		}, false),
+		Entry("accepts an empty policy", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{}}
+		}, false),
+		Entry("rejects negative default NUMA node IDs", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Default: ptr.To([]int32{-1})}}
+		}, true),
+		Entry("rejects negative allowed NUMA node IDs", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Allowed: ptr.To([]int32{-1})}}
+		}, true),
+		Entry("rejects a NUMA default outside the allowed values", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
+				Default: ptr.To([]int32{1}), Allowed: ptr.To([]int32{0, 2}),
+			}}
+		}, true),
+		Entry("rejects a NUMA default that is denied", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
+				Default: ptr.To([]int32{1}), Denied: []int32{1},
+			}}
+		}, true),
+		Entry("rejects a NUMA default above the count max", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
+				Count: &vmopv1.CountRange{Max: ptr.To[int32](1)}, Default: ptr.To([]int32{0, 1}),
+			}}
+		}, true),
+		Entry("rejects a NUMA count with min above max", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
+				Count: &vmopv1.CountRange{Min: ptr.To[int32](2), Max: ptr.To[int32](1)},
+			}}
+		}, true),
+		Entry("accepts ExtraConfig key patterns and a value policy", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
+				Default: []vmopv1common.KeyValuePair{{Key: "example.a", Value: "on"}},
+				Allowed: ptr.To([]vmopv1.ExtraConfigAllowed{
+					{
+						ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("example.*")},
+						Count:              &vmopv1.CountRange{Max: ptr.To[int32](4)},
+						Value:              &vmopv1.StringPolicy{Allowed: ptr.To([]string{"on", "off"}), Default: ptr.To("on")},
+					},
+					{},
+				}),
+				Denied: []vmopv1.ExtraConfigMatcher{{Key: ptr.To("example.secret")}},
+			}}
+		}, false),
+		Entry("rejects an empty ExtraConfig key pattern", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
+				Allowed: ptr.To([]vmopv1.ExtraConfigAllowed{{ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("")}}}),
+			}}
+		}, true),
+		Entry("rejects an ExtraConfig default above the count max", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
+				Count:   &vmopv1.CountRange{Max: ptr.To[int32](1)},
+				Default: []vmopv1common.KeyValuePair{{Key: "example.a", Value: "1"}, {Key: "example.b", Value: "2"}},
+			}}
+		}, true),
+		Entry("rejects a non-empty allowed value list without a default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
+				Allowed: ptr.To([]vmopv1.ExtraConfigAllowed{{Value: &vmopv1.StringPolicy{Allowed: ptr.To([]string{"on"})}}}),
+			}}
+		}, true),
+		Entry("rejects a fixed boolean without a default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{PreferHTEnabled: &vmopv1.BoolPolicy{AllowOverride: ptr.To(false)}}
+		}, true),
 	)
 
 	DescribeTable("class policy schema", validateSchema,

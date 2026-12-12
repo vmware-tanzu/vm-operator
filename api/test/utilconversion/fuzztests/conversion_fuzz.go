@@ -15,7 +15,9 @@ package fuzztests
 
 import (
 	"encoding/json"
+	"fmt"
 	"math/rand"
+	"slices"
 	"time"
 
 	//nolint:depguard
@@ -35,6 +37,7 @@ import (
 
 	"github.com/vmware-tanzu/vm-operator/api/utilconversion"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 )
 
 // GetFuzzer returns a new fuzzer to be used for testing.
@@ -188,6 +191,34 @@ func ClassPolicyFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 					cpu.Topology.VNUMANodeCount = vmopv1.FixedClassInt(counts[c.Intn(len(counts))])
 					cpu.Topology.CoresPerSocket = vmopv1.FixedClassInt(2)
 					in.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("4"))
+				}
+			}
+			if adv := in.Spec.Advanced; adv != nil {
+				// Node IDs are unique and nonnegative, and ExtraConfig defaults
+				// use unique keys that no typed field owns.
+				if adv.PNUMANodeAffinity != nil && adv.PNUMANodeAffinity.Default != nil {
+					members := []int32{}
+					for _, n := range *adv.PNUMANodeAffinity.Default {
+						if n < 0 {
+							n = -n
+						}
+						if !slices.Contains(members, n) {
+							members = append(members, n)
+						}
+					}
+					adv.PNUMANodeAffinity.Default = &members
+				}
+				if adv.ExtraConfig != nil {
+					seen := map[string]bool{}
+					defaults := []vmopv1common.KeyValuePair{}
+					for i, item := range adv.ExtraConfig.Default {
+						item.Key = fmt.Sprintf("example.fuzz%d", i)
+						if !seen[item.Key] {
+							seen[item.Key] = true
+							defaults = append(defaults, item)
+						}
+					}
+					adv.ExtraConfig.Default = defaults
 				}
 			}
 			// A hub class holds no raw key that a typed field can express: up

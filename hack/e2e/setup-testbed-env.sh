@@ -115,7 +115,7 @@ fi
 # chained with "&&" in the E2E container's entrypoint), so without this the
 # callback URL would never hear anything but the container's bare exit code.
 _report_setup_failure() {
-    if declare -F report_callback >/dev/null 2>&1; then
+    if typeset -f report_callback >/dev/null 2>&1; then
         report_callback "Failed" "${_LAST_ERR}"
     fi
     # A failed setup never reaches run-e2e.sh, which would otherwise own the
@@ -123,7 +123,7 @@ _report_setup_failure() {
     # invocation opened: a tunnel inherited from an earlier setup in the same
     # shell is left alone. This is done after the callback, which may itself
     # be sent through the tunnel.
-    if [[ "${_ISO_STARTED}" == "true" ]] && declare -F _iso_stop_tunnel >/dev/null 2>&1; then
+    if [[ "${_ISO_STARTED}" == "true" ]] && typeset -f _iso_stop_tunnel >/dev/null 2>&1; then
         _iso_stop_tunnel
     fi
     return 0
@@ -456,7 +456,7 @@ _ensure_sshpass() {
 # ---------------------------------------------------------------------------
 _reset_isolated_state() {
     [[ -n "${E2E_ISOLATED_STATE_DIR:-}" ]] || return 0
-    declare -F _iso_stop_tunnel >/dev/null 2>&1 || return 0
+    typeset -f _iso_stop_tunnel >/dev/null 2>&1 || return 0
     _log "Replacing isolated-testbed state left by an earlier setup (${E2E_ISOLATED_STATE_DIR})"
     _iso_stop_tunnel
 }
@@ -473,7 +473,7 @@ _reset_isolated_state() {
 _setup_isolated_connectivity() {
     local -r testbed_source="$1"
     mgmt_ip_prefix="10." mgmt_cidr="10.0.0.0/8"
-    declare -F _iso_is_isolated >/dev/null 2>&1 || return 0
+    typeset -f _iso_is_isolated >/dev/null 2>&1 || return 0
 
     local reason
     case "${E2E_ISOLATED:-}" in

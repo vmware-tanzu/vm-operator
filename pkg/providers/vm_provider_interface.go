@@ -92,6 +92,10 @@ type VirtualMachineProviderInterface interface {
 	// SyncVMSnapshotTreeStatus syncs the VM's current and root snapshots status.
 	SyncVMSnapshotTreeStatus(ctx context.Context, vm *vmopv1.VirtualMachine) error
 
+	// GetEnvironmentBrowserInventory reads inventory through the property collector,
+	// without issuing EnvironmentBrowser RPCs.
+	GetEnvironmentBrowserInventory(ctx context.Context, clusterMoID string) (EnvironmentBrowserInventory, error)
+
 	// GetVirtualMachineConfigTarget returns the vSphere cluster's
 	// EnvironmentBrowser QueryConfigTarget and QueryConfigOptionDescriptor
 	// results for the cluster identified by clusterMoID.
@@ -111,4 +115,16 @@ type VirtualMachineProviderInterface interface {
 	// and the map has no entries. The object, which may be nil, is the one
 	// being reconciled and is used to correlate the request with vCenter logs.
 	ResolveTagIDs(ctx context.Context, obj ctrlclient.Object, category string, names []string) (string, map[string]string, error)
+}
+
+// EnvironmentBrowserInventory identifies the inputs to environment discovery.
+// Revision changes when cluster membership, host software or hardware changes.
+// MinHostVersion and MinHostBuild identify the oldest host software in the cluster.
+// MinHostCPUMHz is the lowest CPU frequency across the hosts, or zero if no host
+// reports one.
+type EnvironmentBrowserInventory struct {
+	Revision       string
+	MinHostVersion string
+	MinHostBuild   uint64
+	MinHostCPUMHz  int64
 }

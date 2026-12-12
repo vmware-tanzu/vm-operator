@@ -627,6 +627,13 @@ spec:
                   available.
                 format: int32
                 type: integer
+              minHostCPUMHz:
+                description: |-
+                  MinHostCPUMHz describes the lowest CPU frequency, in MHz, across the
+                  hosts of the compute resource. Clients use it to convert a number of
+                  cores to MHz, since QueryConfigTarget does not report CPU frequency.
+                format: int64
+                type: integer
               numCPUCores:
                 description: NumCPUCores describes the number of physical CPU cores
                   available.

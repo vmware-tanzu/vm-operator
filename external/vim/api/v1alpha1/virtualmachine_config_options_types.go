@@ -34,6 +34,14 @@ type VirtualMachineConfigOptionsStatus struct {
 
 	// +optional
 
+	// SourceClusterID is the managed object ID of the vSphere cluster whose
+	// environment browser produced this object's status. When more than one
+	// ConfigTarget owns this object, it is the cluster whose hosts run the
+	// oldest software version, so the options are valid for every owner.
+	SourceClusterID string `json:"sourceClusterID,omitempty"`
+
+	// +optional
+
 	// Description provides a human-readable description of this configuration option.
 	Description string `json:"description,omitempty"`
 

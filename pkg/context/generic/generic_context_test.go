@@ -262,6 +262,30 @@ var _ = Describe("SimpleType", func() {
 				Expect(simpleFromContext(left)).To(Equal(v0))
 			})
 		})
+		When("two contexts are joined concurrently in opposite orders", func() {
+			BeforeEach(func() {
+				left = simpleNewContext()
+				right = simpleNewContext()
+			})
+			It("should not deadlock", func() {
+				const iterations = 10000
+
+				done := make(chan struct{}, 2)
+				join := func(a, b context.Context) {
+					defer GinkgoRecover()
+					for range iterations {
+						_ = simpleJoinContext(a, b)
+					}
+					done <- struct{}{}
+				}
+				go join(left, right)
+				go join(right, left)
+
+				Eventually(done, "10s").Should(Receive())
+				Eventually(done, "10s").Should(Receive())
+			})
+		})
+
 		When("both contexts share the same value", func() {
 			// joinAsync runs the join in a goroutine so a deadlock fails the
 			// test instead of hanging the suite.

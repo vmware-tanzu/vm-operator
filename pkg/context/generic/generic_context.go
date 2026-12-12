@@ -7,10 +7,18 @@ package generic
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 )
+
+// nextContextDataID is the source of contextData IDs.
+var nextContextDataID atomic.Uint64
 
 type contextData[T any] struct {
 	sync.Mutex
+
+	// id is unique per contextData and orders lock acquisition when two of
+	// them must be locked at once.
+	id   uint64
 	data T
 }
 
@@ -70,6 +78,7 @@ func WithContext[T any, K comparable](
 		parent,
 		key,
 		&contextData[T]{
+			id:   nextContextDataID.Add(1),
 			data: newT(),
 		},
 	)
@@ -165,10 +174,17 @@ func JoinContext[T any, K comparable](
 		return left
 	}
 
-	leftVal.Lock()
-	rightVal.Lock()
-	defer leftVal.Unlock()
-	defer rightVal.Unlock()
+	// Always lock the data with the lower ID first. Otherwise, concurrent
+	// joins of (a, b) and (b, a) could each hold one lock while waiting on
+	// the other.
+	first, second := leftVal, rightVal
+	if second.id < first.id {
+		first, second = second, first
+	}
+	first.Lock()
+	second.Lock()
+	defer first.Unlock()
+	defer second.Unlock()
 
 	leftVal.data = copyT(leftVal.data, rightVal.data)
 

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	ginkgo "github.com/onsi/ginkgo/v2"
@@ -128,6 +129,7 @@ var legacyCases = []legacyCase{
 	},
 	deviceLegacyCase,
 	computeLegacyCase,
+	advancedLegacyCase,
 }
 
 var deviceLegacyCase = legacyCase{
@@ -210,6 +212,96 @@ var computeLegacyCase = legacyCase{
 	VerifyEdited: func(g Gomega, class *vmopv1.VirtualMachineClass, _ legacyRecord, _ wcp.VMClassSpec) {
 		expectComputePresetOneCopy(g, class)
 	},
+}
+
+// advancedLegacyCase covers advanced presets that live in the legacy class's
+// raw ConfigSpec ExtraConfig. As for the compute presets, each setting must be
+// in exactly one of the typed policy and the raw ConfigSpec, with its original
+// value. changeTrackingEnabled has no class policy, so it always stays raw.
+var advancedLegacyCase = legacyCase{
+	Suffix: "ad",
+	Build: func(className string) wcp.VMClassSpec {
+		return wcp.VMClassSpec{
+			ID: className, CPUCount: new(2), MemoryMB: new(2048),
+			ConfigSpec: &vimtypes.VirtualMachineConfigSpec{
+				ChangeTrackingEnabled: ptr.To(false),
+				ExtraConfig: []vimtypes.BaseOptionValue{
+					&vimtypes.OptionValue{Key: "numa.vcpu.preferHT", Value: "FALSE"},
+					&vimtypes.OptionValue{Key: "example.vmclass-upgrade", Value: "preserved"},
+				},
+			},
+		}
+	},
+	Edit: func(created wcp.VMClassSpec) wcp.VMClassSpec {
+		created.CPUCount = new(*created.CPUCount + 2)
+		return created
+	},
+	VerifyConverted: func(class *vmopv1.VirtualMachineClass, _ legacyRecord) {
+		expectAdvancedPresetOneCopy(Default, class)
+	},
+	VerifyEdited: func(g Gomega, class *vmopv1.VirtualMachineClass, _ legacyRecord, _ wcp.VMClassSpec) {
+		expectAdvancedPresetOneCopy(g, class)
+	},
+}
+
+// expectAdvancedPresetOneCopy checks the "ad" legacy case after the upgrade and
+// after an older-API write: each ExtraConfig setting is either a typed policy
+// default or a raw ConfigSpec entry, never both and never neither.
+func expectAdvancedPresetOneCopy(g Gomega, class *vmopv1.VirtualMachineClass) {
+	var raw struct {
+		ChangeTrackingEnabled *bool `json:"changeTrackingEnabled"`
+		ExtraConfig           []struct {
+			Key   string `json:"key"`
+			Value struct {
+				Value string `json:"_value"`
+			} `json:"value"`
+		} `json:"extraConfig"`
+	}
+	if len(class.Spec.ConfigSpec) > 0 {
+		g.Expect(json.Unmarshal(class.Spec.ConfigSpec, &raw)).To(Succeed())
+	}
+	g.Expect(raw.ChangeTrackingEnabled).To(HaveValue(BeFalse()), "changeTrackingEnabled stays in the configSpec")
+
+	rawValue := func(key string) (string, bool) {
+		for _, entry := range raw.ExtraConfig {
+			if entry.Key == key {
+				return entry.Value.Value, true
+			}
+		}
+		return "", false
+	}
+
+	var typedPreferHT *bool
+	var typedExtra string
+	var typedExtraFound bool
+	if advanced := class.Spec.Advanced; advanced != nil {
+		typedPreferHT = vmopv1.ClassBoolDefault(advanced.PreferHTEnabled)
+		if advanced.ExtraConfig != nil {
+			for _, item := range advanced.ExtraConfig.Default {
+				if item.Key == "example.vmclass-upgrade" {
+					typedExtra, typedExtraFound = item.Value, true
+				}
+			}
+		}
+	}
+
+	value, inRaw := rawValue("numa.vcpu.preferHT")
+	g.Expect(typedPreferHT != nil || inRaw).To(BeTrue(), "preferHtEnabled is in neither the typed policy nor the configSpec")
+	g.Expect(typedPreferHT != nil && inRaw).To(BeFalse(), "preferHtEnabled is both a typed policy and a configSpec entry")
+	if typedPreferHT != nil {
+		g.Expect(*typedPreferHT).To(BeFalse())
+	} else {
+		g.Expect(strings.EqualFold(value, "false")).To(BeTrue())
+	}
+
+	value, inRaw = rawValue("example.vmclass-upgrade")
+	g.Expect(typedExtraFound || inRaw).To(BeTrue(), "example.vmclass-upgrade is in neither the typed policy nor the configSpec")
+	g.Expect(typedExtraFound && inRaw).To(BeFalse(), "example.vmclass-upgrade is both a typed default and a configSpec entry")
+	if typedExtraFound {
+		g.Expect(typedExtra).To(Equal("preserved"))
+	} else {
+		g.Expect(value).To(Equal("preserved"))
+	}
 }
 
 // expectComputePresetOneCopy checks the "cp" legacy case after the upgrade and

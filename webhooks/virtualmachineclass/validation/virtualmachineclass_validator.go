@@ -78,6 +78,7 @@ func (v validator) ValidateCreate(ctx *pkgctx.WebhookRequestContext) admission.R
 	fieldErrs = append(fieldErrs, vGPUErrs...)
 	fieldErrs = append(fieldErrs, v.validateDirectPathIODevices(vmClass.Spec.Hardware.DynamicDirectPathIODevices)...)
 	fieldErrs = append(fieldErrs, validateComputePolicies(vmClass)...)
+	fieldErrs = append(fieldErrs, validateAdvancedPolicies(vmClass)...)
 	fieldErrs = append(fieldErrs, validateRawConfigSpecKeys(vmClass)...)
 	warnings = append(warnings, warnRawConfigSpecKeys(vmClass)...)
 
@@ -134,6 +135,9 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 		!apiequality.Semantic.DeepEqual(vmClass.Spec.ConfigSpec, oldVMClass.Spec.ConfigSpec) {
 
 		fieldErrs = append(fieldErrs, validateComputePolicies(vmClass)...)
+	}
+	if !apiequality.Semantic.DeepEqual(vmClass.Spec.Advanced, oldVMClass.Spec.Advanced) {
+		fieldErrs = append(fieldErrs, validateAdvancedPolicies(vmClass)...)
 	}
 	if !apiequality.Semantic.DeepEqual(vmClass.Spec.ConfigSpec, oldVMClass.Spec.ConfigSpec) {
 		fieldErrs = append(fieldErrs, validateRawConfigSpecKeys(vmClass)...)
@@ -198,7 +202,7 @@ func (v validator) validateVGPUs(policy *vmopv1.VGPUDeviceListPolicy) (field.Err
 			p.Child("denied").Index(i).Child("profileName"), entry.ProfileName)...)
 	}
 	if policy.Default != nil {
-		allErrs = append(allErrs, validateDefaultCount(p, policy.Count, len(policy.Default))...)
+		allErrs = append(allErrs, validateDefaultCount(p, policy.Count, len(policy.Default), "devices")...)
 	}
 
 	seen := map[string]struct{}{}
@@ -225,7 +229,7 @@ func (v validator) validateDirectPathIODevices(policy *vmopv1.DynamicDirectPathI
 		return nil
 	}
 	return validateDefaultCount(
-		field.NewPath("spec", "hardware", "dynamicDirectPathIODevices"), policy.Count, len(policy.Default))
+		field.NewPath("spec", "hardware", "dynamicDirectPathIODevices"), policy.Count, len(policy.Default), "devices")
 }
 
 // validateDefaultCount checks that the number of default devices is within the
@@ -233,18 +237,18 @@ func (v validator) validateDirectPathIODevices(policy *vmopv1.DynamicDirectPathI
 // default is valid, because it means the VM must choose the devices. The v1alpha6 CRD has the same rule in CEL, but a write through an
 // older API version skips it: the older version carries only the default
 // devices, and the conversion restores the count from the earlier class.
-func validateDefaultCount(p *field.Path, count *vmopv1.CountRange, n int) field.ErrorList {
+func validateDefaultCount(p *field.Path, count *vmopv1.CountRange, n int, unit string) field.ErrorList {
 	if count == nil {
 		return nil
 	}
 	var allErrs field.ErrorList
 	if count.Min != nil && int64(n) < int64(*count.Min) {
 		allErrs = append(allErrs, field.Invalid(p.Child("default"), n,
-			fmt.Sprintf("the default list must have at least count.min devices (%d)", *count.Min)))
+			fmt.Sprintf("the default list must have at least count.min %s (%d)", unit, *count.Min)))
 	}
 	if count.Max != nil && int64(n) > int64(*count.Max) {
 		allErrs = append(allErrs, field.Invalid(p.Child("default"), n,
-			fmt.Sprintf("the default list must have at most count.max devices (%d)", *count.Max)))
+			fmt.Sprintf("the default list must have at most count.max %s (%d)", unit, *count.Max)))
 	}
 	return allErrs
 }

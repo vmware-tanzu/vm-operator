@@ -88,7 +88,7 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 	//
 	// TODO: Temporarily disabled (marked pending via XContext). Change back to
 	// Context to re-enable the vm-operator-e2e-backuprestore-vds suite.
-	XContext("BACKUP-RESTORE", Label("backup-restore"), func() {
+	Context("BACKUP-RESTORE", Label("backup-restore"), func() {
 		backuprestore.VeeamBackupRestoreSpec(context.TODO(), func() backuprestore.SpecInput {
 			return backuprestore.SpecInput{
 				ClusterProxy:     svClusterProxy,

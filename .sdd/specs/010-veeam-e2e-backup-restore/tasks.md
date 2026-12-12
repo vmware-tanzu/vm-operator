@@ -55,6 +55,10 @@
 - [x] T022b Register the testbed vCenter on the appliance when it is not already registered. CI provisions a new vCenter for each run, and `FindVM` fails when the appliance does not know the vCenter. Add it as a managed server by PNID, and on cleanup remove only a managed server (and credentials) that the suite added itself. Never touch a registration the suite did not create. See `research.md` for the registration calls.
 - [x] T023 [vmop-4146] Skip gate in the suite's `BeforeEach` (T007).
 
+- [x] T022c Isolated testbeds: relay the testbed's vCenter (offered on 10443, registered with that port) and ESXi hosts (902) to the appliance over SSH through the runner and the jumphost tunnel (`infrastructure/veeam/relay.go`), and serialize relays with a lock on the appliance. Under the lock, replace a stale suite-owned registration for the same PNID together with its jobs. Resolve the PNID from vCenter when `VCSA_IP` is an address. Unit tests run against an in-process SSH server. See `plan.md` "Isolated testbeds".
+- [x] T022e Appliance one-time setup done (OpenSSH server already present, `vmop-e2e-loopback` adapter added, IP Helper running, `ClientAliveInterval 60`). The relay was checked end to end against the appliance with a stand-in testbed endpoint: name resolution, 10443 and 902 through port proxy and the runner, and cleanup.
+- [ ] T022d Isolated testbeds: SSH from CI pods to the appliance, `VEEAM_SSH_*` in the internal CI suite if needed, then a green `make e2e-backup-restore` on an isolated testbed. Re-enable the `BACKUP-RESTORE` context in `vmservice_test.go` (disabled by #2218) once it passes.
+
 ## Phase 7 — Rollout and deprecation
 
 - [x] T026a Mark the replaced simulated contexts in `registervm.go` as `Deprecated:` ("Incremental Restore - Register VM with pre-existing VM CR", "... and PVCs", "RegisterVM - Restore to new", "RegisterVM Alarm").

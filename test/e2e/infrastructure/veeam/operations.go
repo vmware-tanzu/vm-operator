@@ -6,6 +6,7 @@ package veeam
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -440,9 +441,63 @@ func (c *Client) waitForGone(ctx context.Context, path, what string, opts WaitOp
 	}
 }
 
+// jobNamePrefix starts the name of every job the E2E suite creates.
+const jobNamePrefix = "vmop-e2e-"
+
+// SuiteJobsForVCenter returns the jobs the E2E suite created (see JobName)
+// that back up a VM of the given vCenter. It finds jobs that a run which died
+// left behind, which keep VBR from removing the vCenter.
+func (c *Client) SuiteJobsForVCenter(ctx context.Context, vcName string) ([]Job, error) {
+	var resp page[struct {
+		Job
+
+		VirtualMachines struct {
+			Includes []json.RawMessage `json:"includes"`
+		} `json:"virtualMachines"`
+	}]
+
+	path := "/api/v1/jobs?limit=1000&nameFilter=" + url.QueryEscape(jobNamePrefix+"*")
+	if err := c.do(ctx, "GET", path, nil, &resp); err != nil {
+		return nil, fmt.Errorf("failed to list veeam jobs: %w", err)
+	}
+
+	var jobs []Job
+
+	for _, j := range resp.Data {
+		if !strings.HasPrefix(j.Name, jobNamePrefix) {
+			continue
+		}
+
+		for _, raw := range j.VirtualMachines.Includes {
+			// A job lists its VMs either as inventory objects or, in newer
+			// API versions, wrapped with their size.
+			var inc struct {
+				HostName        string           `json:"hostName"`
+				InventoryObject *InventoryObject `json:"inventoryObject"`
+			}
+
+			if err := json.Unmarshal(raw, &inc); err != nil {
+				continue
+			}
+
+			host := inc.HostName
+			if inc.InventoryObject != nil {
+				host = inc.InventoryObject.HostName
+			}
+
+			if strings.EqualFold(host, vcName) {
+				jobs = append(jobs, j.Job)
+				break
+			}
+		}
+	}
+
+	return jobs, nil
+}
+
 // JobName returns the name of the backup job the E2E suite creates for a VM.
 // The run ID keeps concurrent runs against a shared appliance apart and lets
 // leaked jobs be traced back to the run that created them.
 func JobName(runID, vmName string) string {
-	return "vmop-e2e-" + runID + "-" + vmName
+	return jobNamePrefix + runID + "-" + vmName
 }

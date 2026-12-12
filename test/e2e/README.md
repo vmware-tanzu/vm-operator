@@ -80,7 +80,7 @@ make e2e-core
 make e2e-extended
 ```
 
-**Backup/Restore Tests** (real backups and restores with Veeam Backup & Replication; needs a Veeam server that can reach the testbed's vCenter on port 443 and its ESXi hosts on port 902):
+**Backup/Restore Tests** (real backups and restores with Veeam Backup & Replication; needs a Veeam server that can reach the testbed's vCenter on port 443 and its ESXi hosts on port 902, directly or, on an isolated testbed, through the relay described below):
 ```bash
 VEEAM_SERVER=<vbr-host> VEEAM_USERNAME=<user> VEEAM_PASSWORD=<password> \
   make e2e-backup-restore
@@ -88,7 +88,43 @@ VEEAM_SERVER=<vbr-host> VEEAM_USERNAME=<user> VEEAM_PASSWORD=<password> \
 
 The tests are skipped only when `VEEAM_SERVER` is unset. When it is set, a server that cannot be reached, speaks no supported REST API version, or rejects the credentials fails the tests, so a misconfigured suite is visible instead of passing silently. The Veeam client never uses `HTTP_PROXY`/`HTTPS_PROXY`, which `setup-testbed-env.sh` points at the testbed gateway.
 
-Before the first test, the suite registers the testbed vCenter with Veeam by its PNID, using the vCenter administrator credentials, unless Veeam already manages it. After the last test it removes the registration and its credentials again, but only if it added them; an existing registration is never changed. A failed registration fails the tests.
+Before the first test, the suite registers the testbed vCenter with Veeam by its PNID, using the vCenter administrator credentials, unless Veeam already manages it. With the relay (below), when `VCSA_IP` holds an address rather than a name (as `setup-testbed-env.sh` sets it), the PNID is read from the vCenter `VirtualCenter.FQDN` setting instead, because an isolated vCenter's certificate only names its PNID ("Remote certificate name mismatch"). After the last test it removes the registration and its credentials again, but only if it added them; an existing registration is never changed, except as described for isolated testbeds below. A failed registration fails the tests.
+
+##### Backup/restore on isolated testbeds (Veeam relay)
+
+On an [isolated testbed](#isolated-testbeds-hacke2eisolatedsh), Veeam cannot reach the vCenter or the ESXi hosts: they sit on the private network behind the jumphost, the vCenter PNID (a `*.nimbus.internal` name) only resolves inside the testbed, and the jumphost's Nimbus port mappings neither cover ESXi port 902 (NBD disk transfer) nor keep the PNID, which Veeam's certificate check requires. The suite therefore relays the testbed to the Veeam host through the E2E runner, which reaches the testbed through the jumphost tunnel. The relay is on when the tunnel is up (`E2E_ISOLATED_STATE_DIR` is set), or as `VEEAM_RELAY` says.
+
+Before the first test the suite logs in to the Veeam host over SSH and, as an administrator:
+
+1. Takes the relay lock: a remote forward on loopback port `39419` of the Veeam host. Isolated testbeds reuse addresses and PNIDs, so only one relay can be up at a time; another run waits for up to `wait-veeam-relay-lock` (1 hour) and names the run holding it. The wait counts against `GINKGO_TIMEOUT` (2 hours by default), so raise both if more than one isolated pipeline at a time is expected. SSH releases the lock when the runner disconnects, even if it dies.
+2. Removes whatever an earlier relay left behind, adds the vCenter and ESXi addresses as `/32` addresses on a dedicated loopback adapter, adds hosts-file entries for the PNID (and for ESXi hosts vCenter knows by name), and forwards the vCenter and every ESXi host on 902 with Windows port proxy to SSH remote forwards. The runner dials the real address through the jumphost tunnel, so Veeam talks to the testbed by its real names and addresses. The vCenter is offered on port `10443`, not 443, and registered with that port: on Veeam Backup & Replication 13 the Veeam Reverse Proxy Service, the server's gateway for consoles, sign-in, and Enterprise Manager, holds 443 exclusively on every address of the Veeam host. ESXi 443 is not relayed, since Veeam does not use it for hosts it manages through vCenter.
+3. Removes a vCenter registration the suite added in an earlier run for the same PNID, and that run's `vmop-e2e-*` jobs and backups: with the lock held, it can only belong to a run that died, and it points at a vCenter that is gone.
+
+After the last test the relay removes everything it added and releases the lock. Backup data flows Veeam host → runner → jumphost → ESXi, so backups and restores are slower than on a routed testbed. From a laptop on VPN a restore of the suite's VM moved about 0.5 MB/s and took about 30 minutes: set `VEEAM_SESSION_TIMEOUT` (for example `60m`), and keep the laptop from sleeping (`caffeinate -i make …`), since sleep drops the relay's SSH connection. A dropped SSH connection to the Veeam host is not re-established; the remaining Veeam operations fail.
+
+One-time setup of the Veeam host (as an administrator):
+
+```powershell
+# OpenSSH server.
+Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
+Set-Service sshd -StartupType Automatic; Start-Service sshd
+# Drop a dead runner's session (and so the relay lock) within ~3 minutes:
+# add "ClientAliveInterval 60" and "ClientAliveCountMax 3" to
+# C:\ProgramData\ssh\sshd_config, then Restart-Service sshd.
+
+# A dedicated loopback adapter named vmop-e2e-loopback, e.g. with devcon:
+#   devcon install %windir%\inf\netloop.inf *msloop
+# then rename the new "Microsoft KM-TEST Loopback Adapter":
+Rename-NetAdapter -InterfaceDescription 'Microsoft KM-TEST Loopback*' `
+  -NewName vmop-e2e-loopback
+Set-DnsClient -InterfaceAlias vmop-e2e-loopback `
+  -RegisterThisConnectionsAddress $false
+
+# Windows port proxy needs the IP Helper service.
+Set-Service iphlpsvc -StartupType Automatic; Start-Service iphlpsvc
+```
+
+Do not move the Veeam Reverse Proxy Service off 443 to make room: consoles and other Veeam components connect through it. The relay removes every `/32` address on that adapter, so do not use it for anything else. Port `10443` must be free on the Veeam host. Inbound SSH (`22`) must be reachable from the runners, like the REST API (`9419`). The jobs let Veeam pick the backup proxy, and only the Veeam host itself can reach a relayed testbed, so the built-in VMware backup proxy on the Veeam host must be its only VMware backup proxy.
 
 #### Focused Test Execution
 
@@ -187,6 +223,11 @@ The primary configuration is in `vmservice/config/wcp.yaml`:
 | `VEEAM_USERNAME` / `VEEAM_PASSWORD` | Veeam B&R credentials | Unset | ❌ |
 | `VEEAM_REPOSITORY` | Name of the backup repository the tests' jobs write to | First repository | ❌ |
 | `E2E_RUN_ID` | ID folded into the names of Veeam jobs (`vmop-e2e-<run-id>-<vm>`) so runs sharing a server don't collide | Random | ❌ |
+| `VEEAM_SESSION_TIMEOUT` | How long one Veeam backup or restore may run (Go duration) | `20m` | ❌ |
+| `VEEAM_RELAY` | `auto`, `true`, or `false`: relay an isolated testbed to the Veeam host (see "Backup/restore on isolated testbeds") | `auto` (on when the jumphost tunnel is up) | ❌ |
+| `VEEAM_SSH_ADDRESS` | SSH server of the Veeam host for the relay: `host` or `host:port` | `VEEAM_SERVER`'s host, port `22` | ❌ |
+| `VEEAM_SSH_USERNAME` / `VEEAM_SSH_PASSWORD` | Administrator of the Veeam host for the relay | `VEEAM_USERNAME` / `VEEAM_PASSWORD` | ❌ |
+| `VEEAM_LOOPBACK_ADAPTER` | Dedicated loopback adapter on the Veeam host for the relay | `vmop-e2e-loopback` | ❌ |
 | `FLEX_UPGRADE_PHASE` | `prepare` creates the legacy Flex VM Classes fixtures; `verify` checks them after the external operator upgrade | Unset | ❌ |
 | `FLEX_UPGRADE_RUN_ID` | Unique DNS label used for fixture names and the cross-run checkpoint; must be identical in both phases | Unset | ❌ |
 

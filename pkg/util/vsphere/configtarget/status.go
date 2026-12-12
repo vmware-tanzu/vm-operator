@@ -30,6 +30,7 @@ func PopulateStatus(
 	ct *vimtypes.ConfigTarget,
 	descriptors []vimtypes.VirtualMachineConfigOptionDescriptor) {
 	obj.Status.MaxHardwareVersion = computeMaxHardwareVersion(descriptors)
+	obj.Status.DefaultHardwareVersion = computeDefaultHardwareVersion(descriptors)
 
 	if ct == nil {
 		return
@@ -106,4 +107,42 @@ func computeMaxHardwareVersion(descriptors []vimtypes.VirtualMachineConfigOption
 	}
 
 	return maxVer.String()
+}
+
+// computeDefaultHardwareVersion returns the hardware version vSphere marks as
+// the default for new virtual machines in the environment.
+//
+// vSphere marks the latest version as the default unless the cluster or
+// datacenter overrides it, so exactly one descriptor is expected to be flagged.
+// The API does not state that this is guaranteed, though, and a mixed-version
+// environment could report more than one. In that case the lowest flagged
+// version is returned: it is the one every flagged host can run, and it keeps
+// the result independent of the order vSphere returns descriptors in. An
+// empty string is returned when no valid descriptor is flagged.
+func computeDefaultHardwareVersion(descriptors []vimtypes.VirtualMachineConfigOptionDescriptor) string {
+	var (
+		lowest vimtypes.HardwareVersion
+		found  bool
+	)
+
+	for _, d := range descriptors {
+		if !d.DefaultConfigOption {
+			continue
+		}
+
+		hv, err := vimtypes.ParseHardwareVersion(d.Key)
+		if err != nil || !hv.IsValid() {
+			continue
+		}
+
+		if !found || hv < lowest {
+			lowest, found = hv, true
+		}
+	}
+
+	if !found {
+		return ""
+	}
+
+	return lowest.String()
 }

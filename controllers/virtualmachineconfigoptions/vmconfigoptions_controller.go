@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -18,7 +17,6 @@ import (
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -36,6 +34,8 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/providers"
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
+	envbrowser "github.com/vmware-tanzu/vm-operator/pkg/util/environmentbrowser"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/configoptions"
 )
 
 const (
@@ -51,9 +51,19 @@ const (
 	// VirtualMachineConfigOptions has no ConfigTarget owner reference yet.
 	ConfigTargetNotFoundReason = "ConfigTargetNotFound"
 
-	// QueryFailedReason is the Ready condition reason used when resolving the
-	// owning cluster or querying QueryConfigOptionEx fails.
+	// ClusterInventoryFailedReason is the Ready condition reason used when the
+	// owning ConfigTargets or their cluster inventory cannot be read, so the
+	// source cluster and cache revision cannot be determined.
+	ClusterInventoryFailedReason = "ClusterInventoryFailed"
+
+	// QueryFailedReason is the Ready condition reason used when
+	// QueryConfigOptionEx fails.
 	QueryFailedReason = "QueryFailed"
+
+	// GuestOptionsReconcileFailedReason is the Ready condition reason used
+	// when the VirtualMachineGuestOptions fanned out from this object cannot
+	// be created, patched or garbage-collected.
+	GuestOptionsReconcileFailedReason = "GuestOptionsReconcileFailed"
 
 	// NotFoundReason is the Ready condition reason used when
 	// QueryConfigOptionEx reports no config option for the requested
@@ -120,6 +130,7 @@ type Reconciler struct {
 	Logger     logr.Logger
 	Recorder   record.Recorder
 	VMProvider providers.VirtualMachineProviderInterface
+	queries    envbrowser.VersionedCache[*vimtypes.VirtualMachineConfigOption]
 }
 
 // +kubebuilder:rbac:groups=vim.vmware.com,resources=virtualmachineconfigoptions,verbs=get;list;watch;create;update;patch;delete
@@ -133,10 +144,17 @@ func (r *Reconciler) Reconcile(
 	req ctrl.Request) (_ ctrl.Result, reterr error) {
 
 	ctx = pkgcfg.JoinContext(ctx, r.Context)
+	if !pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
+		return ctrl.Result{}, nil
+	}
 
 	var obj vimv1.VirtualMachineConfigOptions
 	if err := r.Get(ctx, req.NamespacedName, &obj); err != nil {
-		return ctrl.Result{}, client.IgnoreNotFound(err)
+		if apierrors.IsNotFound(err) {
+			r.queries.Delete(req.Name)
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, err
 	}
 
 	patchHelper, err := patch.NewHelper(&obj, r.Client)
@@ -156,7 +174,14 @@ func (r *Reconciler) Reconcile(
 	if !obj.DeletionTimestamp.IsZero() {
 		return r.ReconcileDelete(ctx, &obj)
 	}
-	return r.ReconcileNormal(ctx, &obj)
+	result, err := r.ReconcileNormal(ctx, &obj)
+	if err != nil {
+		return result, err
+	}
+	if result.RequeueAfter == 0 {
+		result.RequeueAfter = envbrowser.RefreshInterval
+	}
+	return result, nil
 }
 
 // ReconcileDelete handles deletion of a VirtualMachineConfigOptions object.
@@ -171,6 +196,7 @@ func (r *Reconciler) ReconcileDelete(
 	ctx context.Context,
 	obj *vimv1.VirtualMachineConfigOptions) (ctrl.Result, error) {
 
+	r.queries.Delete(obj.Name)
 	if err := r.garbageCollectGuestOptions(ctx, obj.Spec.HardwareVersion, sets.New[string]()); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -190,9 +216,9 @@ func (r *Reconciler) ReconcileNormal(
 		return ctrl.Result{}, nil
 	}
 
-	clusterMoID, err := r.findClusterMoID(ctx, obj)
+	clusterMoID, revision, err := r.findClusterMoID(ctx, obj)
 	if err != nil {
-		pkgcond.MarkError(obj, vimv1.ReadyConditionType, QueryFailedReason, err)
+		pkgcond.MarkError(obj, vimv1.ReadyConditionType, ClusterInventoryFailedReason, err)
 		return ctrl.Result{}, err
 	}
 	if clusterMoID == "" {
@@ -203,13 +229,19 @@ func (r *Reconciler) ReconcileNormal(
 		return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
 	}
 
-	configOption, err := r.VMProvider.QueryConfigOptionEx(ctx, clusterMoID, obj.Spec.HardwareVersion)
+	configOption, err := r.queries.Get(obj.Name, revision, func() (*vimtypes.VirtualMachineConfigOption, error) {
+		return r.VMProvider.QueryConfigOptionEx(ctx, clusterMoID, obj.Spec.HardwareVersion)
+	})
 	if err != nil {
 		pkgcond.MarkError(obj, vimv1.ReadyConditionType, QueryFailedReason, err)
 		return ctrl.Result{}, fmt.Errorf("failed to query config option ex: %w", err)
 	}
 
 	if configOption == nil {
+		obj.Status = vimv1.VirtualMachineConfigOptionsStatus{
+			Conditions:      obj.Status.Conditions,
+			SourceClusterID: clusterMoID,
+		}
 		// A nil, error-free result from QueryConfigOptionEx is vSphere's
 		// positive answer that this hardware version has no config option in
 		// this environment -- not a transient/unknown signal, which would
@@ -221,6 +253,7 @@ func (r *Reconciler) ReconcileNormal(
 		pkgcond.MarkFalse(obj, vimv1.ReadyConditionType, NotFoundReason,
 			"config option not found for hardware version %s", obj.Spec.HardwareVersion)
 		if err := r.fanOutGuestOptions(ctx, obj.Spec.HardwareVersion, nil); err != nil {
+			pkgcond.MarkError(obj, vimv1.ReadyConditionType, GuestOptionsReconcileFailedReason, err)
 			return ctrl.Result{}, err
 		}
 		obj.Status.ObservedGeneration = obj.Generation
@@ -228,8 +261,10 @@ func (r *Reconciler) ReconcileNormal(
 	}
 
 	applyStatus(obj, configOption)
+	obj.Status.SourceClusterID = clusterMoID
 
 	if err := r.fanOutGuestOptions(ctx, obj.Spec.HardwareVersion, configOption.GuestOSDescriptor); err != nil {
+		pkgcond.MarkError(obj, vimv1.ReadyConditionType, GuestOptionsReconcileFailedReason, err)
 		return ctrl.Result{}, err
 	}
 
@@ -238,50 +273,54 @@ func (r *Reconciler) ReconcileNormal(
 	return ctrl.Result{}, nil
 }
 
-// findClusterMoID looks up a cluster managed object ID from the owner
-// references of the given VirtualMachineConfigOptions. It returns an empty
-// string (with no error) when no ConfigTarget owner is found.
-//
-// A hardware-version-keyed VirtualMachineConfigOptions may legitimately be
-// co-owned by more than one ConfigTarget (see
-// controllers/configtarget's reconcileConfigOptions), since multiple
-// clusters can report supporting the same hardware version. vSphere's own
-// EnvironmentBrowser.QueryConfigOptionEx does not aggregate across hosts in
-// this situation either: it resolves to exactly one host's real, internally
-// consistent ConfigOption, chosen deterministically as the host running the
-// lowest product version among those supporting the requested key. We have
-// no comparable per-cluster signal to replicate that "most conservative"
-// selection today (that would need something like each ConfigTarget's ESXi
-// version, which this design deliberately does not expose -- see the
-// retired HostSystem CRD). So, among co-owners, this picks the
-// lexicographically smallest cluster MoID: an arbitrary but stable and
-// reproducible tie-break, not a proxy for "most conservative".
-//
-// TODO(vmop-3964): Replace this tie-break with a real conservative-selection
-// signal (e.g. minimum ESXi build across co-owning ConfigTargets) and record
-// the selected cluster in VirtualMachineConfigOptions.Status for debugging.
-func (r *Reconciler) findClusterMoID(
-	ctx context.Context,
-	obj *vimv1.VirtualMachineConfigOptions) (string, error) {
+// findClusterMoID returns the ID of the cluster whose status this object reports
+// and the revision of the owner set the result depends on. It selects the owner with the oldest host product version and
+// build, with cluster ID as a stable tie-break. It keeps one real ConfigOption
+// rather than constructing an inconsistent cross-cluster mixture of fields.
+func (r *Reconciler) findClusterMoID(ctx context.Context, obj *vimv1.VirtualMachineConfigOptions) (string, string, error) {
+	var candidates []envbrowser.Cluster
 
-	clusterMoIDs := make([]string, 0, len(obj.OwnerReferences))
 	for _, ref := range obj.OwnerReferences {
-		if ref.Kind != ConfigTargetKind {
+		if ref.Kind != ConfigTargetKind || ref.APIVersion != vimv1.GroupVersion.String() {
 			continue
 		}
 		var ct vimv1.ConfigTarget
-		if err := r.Client.Get(ctx, client.ObjectKey{Name: ref.Name}, &ct); err != nil {
-			return "", fmt.Errorf("failed to get ConfigTarget %s: %w", ref.Name, err)
+		if err := r.Get(ctx, client.ObjectKey{Name: ref.Name}, &ct); err != nil {
+			// The owner reference can outlive its ConfigTarget until garbage
+			// collection removes it. Skip it, as a deleting or replaced owner
+			// is skipped below, so a live co-owner still drives reconciliation.
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return "", "", fmt.Errorf("failed to get ConfigTarget %s: %w", ref.Name, err)
 		}
-		clusterMoIDs = append(clusterMoIDs, ct.Spec.ID.ID)
+		if !ct.DeletionTimestamp.IsZero() || ct.UID != ref.UID {
+			continue
+		}
+		inventory, err := r.VMProvider.GetEnvironmentBrowserInventory(ctx, ct.Spec.ID.ID)
+		if err != nil {
+			return "", "", fmt.Errorf("failed to read ConfigTarget %s inventory: %w", ref.Name, err)
+		}
+		candidates = append(candidates, envbrowser.Cluster{ID: ct.Spec.ID.ID, UID: string(ct.UID), Inventory: inventory})
 	}
-
-	if len(clusterMoIDs) == 0 {
-		return "", nil
+	id, ownersRevision, err := envbrowser.SelectCluster(candidates)
+	if err != nil {
+		return "", "", fmt.Errorf("failed to select source cluster for %s: %w", obj.Name, err)
 	}
+	return id, cacheRevision(obj, ownersRevision), nil
+}
 
-	sort.Strings(clusterMoIDs)
-	return clusterMoIDs[0], nil
+// cacheRevision derives the QueryConfigOptionEx cache revision from the owner
+// set's revision. It also covers the object identity and hardware version so
+// that replacing the object or changing what is queried invalidates the cache.
+// Changing the format invalidates every cached entry, which is safe but costs
+// one rediscovery per object, so change it only when the inputs change.
+func cacheRevision(obj *vimv1.VirtualMachineConfigOptions, ownersRevision string) string {
+	if ownersRevision == "" {
+		// An unknown owner inventory must keep caching disabled.
+		return ""
+	}
+	return string(obj.UID) + ":" + obj.Spec.HardwareVersion + ":" + ownersRevision
 }
 
 // applyStatus maps configOption fields onto obj.Status. It has no side
@@ -291,6 +330,7 @@ func applyStatus(
 	obj *vimv1.VirtualMachineConfigOptions,
 	configOption *vimtypes.VirtualMachineConfigOption) {
 
+	configoptions.PopulateStatus(obj, configOption)
 	obj.Status.Description = configOption.Description
 	obj.Status.GuestOSDefaultIndex = configOption.GuestOSDefaultIndex
 	obj.Status.SupportedMonitorTypes = configOption.SupportedMonitorType
@@ -511,38 +551,5 @@ func buildHardwareVersionStatus(
 	hardwareVersion string,
 	desc vimtypes.GuestOsDescriptor) vimv1.VirtualMachineGuestOptionsHardwareVersionStatus {
 
-	s := vimv1.VirtualMachineGuestOptionsHardwareVersionStatus{
-		HardwareVersion:             hardwareVersion,
-		SupportedMaxCPUs:            desc.SupportedMaxCPUs,
-		NumSupportedPhysicalSockets: desc.NumSupportedPhysicalSockets,
-		NumSupportedCoresPerSocket:  desc.NumSupportedCoresPerSocket,
-		RecommendedColorDepth:       desc.RecommendedColorDepth,
-		SupportedNumDisks:           desc.SupportedNumDisks,
-		RecommendedDiskController:   vimv1.VirtualControllerType(desc.RecommendedDiskController),
-		RecommendedSCSIController:   vimv1.VirtualControllerType(desc.RecommendedSCSIController),
-		RecommendedCdromController:  vimv1.VirtualControllerType(desc.RecommendedCdromController),
-		RecommendedEthernetCard:     vimv1.EthernetCardType(desc.RecommendedEthernetCard),
-		SupportsWakeOnLan:           desc.SupportsWakeOnLan,
-		SmcRequired:                 desc.SmcRequired,
-		SmcRecommended:              desc.SmcRecommended,
-		UsbRecommended:              desc.UsbRecommended,
-		SupportsVMI:                 desc.SupportsVMI,
-		SupportedForCreate:          desc.SupportedForCreate,
-	}
-	s.SupportLevel.FromVimType(desc.SupportLevel)
-
-	if desc.SupportedMaxMemMB > 0 {
-		q := resource.NewQuantity(int64(desc.SupportedMaxMemMB)*1024*1024, resource.BinarySI)
-		s.SupportedMaxMem = q
-	}
-	if desc.SupportedMinMemMB > 0 {
-		q := resource.NewQuantity(int64(desc.SupportedMinMemMB)*1024*1024, resource.BinarySI)
-		s.SupportedMinMem = q
-	}
-	if desc.RecommendedMemMB > 0 {
-		q := resource.NewQuantity(int64(desc.RecommendedMemMB)*1024*1024, resource.BinarySI)
-		s.RecommendedMem = q
-	}
-
-	return s
+	return configoptions.GuestStatus(hardwareVersion, desc)
 }

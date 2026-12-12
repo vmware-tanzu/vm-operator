@@ -105,6 +105,13 @@ type ConfigTargetStatus struct {
 
 	// +optional
 
+	// MinHostCPUMHz describes the lowest CPU frequency, in MHz, across the
+	// hosts of the compute resource. Clients use it to convert a number of
+	// cores to MHz, since QueryConfigTarget does not report CPU frequency.
+	MinHostCPUMHz int64 `json:"minHostCPUMHz,omitempty"`
+
+	// +optional
+
 	// AvailablePersistentMemoryReservation describes the maximum available
 	// persistent memory reservation on a compute resource.
 	AvailablePersistentMemoryReservation *resource.Quantity `json:"availablePersistentMemoryReservation,omitempty"`

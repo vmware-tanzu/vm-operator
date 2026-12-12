@@ -28,14 +28,9 @@ type VirtualMachineNetworkRouteSpec struct {
 
 // VirtualMachineNetworkInterfaceTemplate holds the network interface fields
 // shared by a VirtualMachine and the default network interfaces of a
-// VirtualMachineClass. VirtualMachineNetworkInterfaceSpec embeds it inline, so
-// the VirtualMachine's JSON and CRD schema do not change.
+// VirtualMachineClass.
 //
-// Only fields that are valid on a class belong here: a class schema field that
-// validation always rejects is not acceptable. Fields can be added later; that
-// is additive for both the VM and the class.
-//
-// +kubebuilder:validation:XValidation:rule="!has(self.vmxnet3) || self.type == 'VMXNet3'",message="vmxnet3 tuning fields require interface type VMXNet3"
+// +kubebuilder:validation:XValidation:rule="!has(self.vmxnet3) || (has(self.type) && self.type == 'VMXNet3')",message="vmxnet3 tuning fields require interface type VMXNet3"
 type VirtualMachineNetworkInterfaceTemplate struct {
 	// +optional
 	// +kubebuilder:validation:Enum=VMXNet3;SRIOV;E1000;E1000e;VMXNet2;PCNet32

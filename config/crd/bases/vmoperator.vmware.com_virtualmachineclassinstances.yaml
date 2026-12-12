@@ -992,12 +992,7 @@ spec:
                           description: |-
                             VirtualMachineNetworkInterfaceTemplate holds the network interface fields
                             shared by a VirtualMachine and the default network interfaces of a
-                            VirtualMachineClass. VirtualMachineNetworkInterfaceSpec embeds it inline, so
-                            the VirtualMachine's JSON and CRD schema do not change.
-
-                            Only fields that are valid on a class belong here: a class schema field that
-                            validation always rejects is not acceptable. Fields can be added later; that
-                            is additive for both the VM and the class.
+                            VirtualMachineClass.
                           properties:
                             type:
                               description: |-
@@ -1133,7 +1128,8 @@ spec:
                           x-kubernetes-validations:
                           - message: vmxnet3 tuning fields require interface type
                               VMXNet3
-                            rule: '!has(self.vmxnet3) || self.type == ''VMXNet3'''
+                            rule: '!has(self.vmxnet3) || (has(self.type) && self.type
+                              == ''VMXNet3'')'
                         maxItems: 10
                         type: array
                         x-kubernetes-list-type: atomic

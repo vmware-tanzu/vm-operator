@@ -53,6 +53,15 @@ type VirtualMachineClassHardware struct {
 	InstanceStorage InstanceStorage `json:"instanceStorage,omitempty"`
 }
 
+// VirtualMachineClassNetwork describes network presets and constraints for a
+// class.
+type VirtualMachineClassNetwork struct {
+	// Interfaces describes the network interfaces a VM gets by default and how
+	// many a VM may have.
+	// +optional
+	Interfaces *NetworkInterfaceListPolicy `json:"interfaces,omitempty"`
+}
+
 // VirtualMachineClassResourceSpec describes CPU and memory value ranges for
 // requests or limits.
 type VirtualMachineClassResourceSpec struct {
@@ -110,6 +119,12 @@ type VirtualMachineClassSpec struct {
 	// this field is used to customize the virtual hardware characteristics of
 	// any VirtualMachine associated with this VirtualMachineClass.
 	Hardware VirtualMachineClassHardware `json:"hardware,omitempty"`
+
+	// +optional
+
+	// Network describes the network presets and constraints of the
+	// VirtualMachineClass.
+	Network VirtualMachineClassNetwork `json:"network,omitempty"`
 
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="[?self.?min, ?self.?max, ?self.?default].all(q, quantity(string(q)).isInteger() && quantity(string(q)).asInteger() >= 1 && quantity(string(q)).asInteger() <= 2147483647)",message="CPU must be a whole number of vCPUs between 1 and 2147483647"

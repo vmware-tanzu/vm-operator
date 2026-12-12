@@ -1043,6 +1043,7 @@ func autoConvert_v1alpha6_VirtualMachineClassSpec_To_v1alpha1_VirtualMachineClas
 	if err := Convert_v1alpha6_VirtualMachineClassHardware_To_v1alpha1_VirtualMachineClassHardware(&in.Hardware, &out.Hardware, s); err != nil {
 		return err
 	}
+	// WARNING: in.Network requires manual conversion: does not exist in peer-type
 	// WARNING: in.CPU requires manual conversion: does not exist in peer-type
 	// WARNING: in.Memory requires manual conversion: does not exist in peer-type
 	// WARNING: in.Resources requires manual conversion: does not exist in peer-type

@@ -387,6 +387,50 @@ func intgTestsValidateCreate() {
 				Default: []vmopv1.DynamicDirectPathIODevice{{Name: "ddpio0", VendorID: 1, DeviceID: 2}},
 			}
 		}, "the default list must have at least count.min devices"),
+		Entry("accepts network interface defaults within the count", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Network.Interfaces = &vmopv1.NetworkInterfaceListPolicy{
+				Count: &vmopv1.CountRange{Min: ptr.To[int32](1), Max: ptr.To[int32](4)},
+				Default: []vmopv1.VirtualMachineNetworkInterfaceTemplate{
+					{Type: vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3},
+					{Type: vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3, VMXNet3: &vmopv1.VirtualMachineNetworkInterfaceVMXNet3Spec{UPTv2Enabled: ptr.To(true)}},
+				},
+			}
+		}, ""),
+		Entry("rejects network interface defaults above the count max", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Network.Interfaces = &vmopv1.NetworkInterfaceListPolicy{
+				Count:   &vmopv1.CountRange{Max: ptr.To[int32](1)},
+				Default: []vmopv1.VirtualMachineNetworkInterfaceTemplate{{}, {}},
+			}
+		}, "the default list must have at most count.max interfaces"),
+		Entry("rejects network interface defaults below the count min", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Network.Interfaces = &vmopv1.NetworkInterfaceListPolicy{
+				Count:   &vmopv1.CountRange{Min: ptr.To[int32](2)},
+				Default: []vmopv1.VirtualMachineNetworkInterfaceTemplate{{}},
+			}
+		}, "the default list must have at least count.min interfaces"),
+		Entry("rejects a network interface count max above the VM API cap", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Network.Interfaces = &vmopv1.NetworkInterfaceListPolicy{
+				Count: &vmopv1.CountRange{Max: ptr.To[int32](11)},
+			}
+		}, "a VM can have at most 10 network interfaces"),
+		Entry("rejects a network interface count min above the VM API cap", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Network.Interfaces = &vmopv1.NetworkInterfaceListPolicy{
+				Count: &vmopv1.CountRange{Min: ptr.To[int32](11)},
+			}
+		}, "a VM can have at most 10 network interfaces"),
+		Entry("rejects a default network interface with an unknown type", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Network.Interfaces = &vmopv1.NetworkInterfaceListPolicy{
+				Default: []vmopv1.VirtualMachineNetworkInterfaceTemplate{{Type: "Bogus"}},
+			}
+		}, "Unsupported value"),
+		Entry("rejects default network interface vmxnet3 tuning on another type", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Network.Interfaces = &vmopv1.NetworkInterfaceListPolicy{
+				Default: []vmopv1.VirtualMachineNetworkInterfaceTemplate{{
+					Type:    vmopv1.VirtualMachineNetworkInterfaceTypeE1000,
+					VMXNet3: &vmopv1.VirtualMachineNetworkInterfaceVMXNet3Spec{UPTv2Enabled: ptr.To(true)},
+				}},
+			}
+		}, "vmxnet3 tuning fields require interface type VMXNet3"),
 		Entry("rejects a count min above its max", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
 				Count: &vmopv1.CountRange{Min: ptr.To[int32](3), Max: ptr.To[int32](2)},

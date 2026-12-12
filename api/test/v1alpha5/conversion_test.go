@@ -483,6 +483,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(restored.Spec.Memory).To(Equal(hub.Spec.Memory))
 				Expect(restored.Spec.Hardware.VGPUs).To(Equal(hub.Spec.Hardware.VGPUs))
 				Expect(restored.Spec.Hardware.DynamicDirectPathIODevices).To(Equal(hub.Spec.Hardware.DynamicDirectPathIODevices))
+				Expect(restored.Spec.Network).To(Equal(hub.Spec.Network))
 				Expect(*restored.Spec.ReservedProfileName.Default).To(Equal("profile-b"))
 				Expect(*restored.Spec.ReservedProfileName.Allowed).To(Equal([]string{"profile-b"}))
 				Expect(*restored.Spec.ReservedProfileName.Required).To(BeTrue())
@@ -1071,6 +1072,15 @@ func classWithPolicies() *vmopv1.VirtualMachineClass {
 					}},
 				},
 			},
+			Network: vmopv1.VirtualMachineClassNetwork{
+				Interfaces: &vmopv1.NetworkInterfaceListPolicy{
+					Count: &vmopv1.CountRange{Min: ptrTo[int32](1), Max: ptrTo[int32](2)},
+					Default: []vmopv1.VirtualMachineNetworkInterfaceTemplate{
+						{Type: vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3, VMXNet3: &vmopv1.VirtualMachineNetworkInterfaceVMXNet3Spec{UPTv2Enabled: ptrTo(true)}},
+						{Type: vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3},
+					},
+				},
+			},
 			ReservedProfileName: &vmopv1.EnumPolicy{Default: &profile, Allowed: &profiles, Required: &required},
 			ReservedSlots:       4, //nolint:staticcheck // Deprecated field must round trip.
 		},
@@ -1104,3 +1114,22 @@ var _ = Describe("VMClass default helpers", Label("api"), func() {
 })
 
 func ptrTo[T any](v T) *T { return &v }
+
+var _ = Describe("VirtualMachineNetworkInterfaceTemplate", Label("api"), func() {
+	It("is embedded inline so the VM network interface JSON stays flat", func() {
+		nic := vmopv1.VirtualMachineNetworkInterfaceSpec{
+			Name: "eth0",
+			VirtualMachineNetworkInterfaceTemplate: vmopv1.VirtualMachineNetworkInterfaceTemplate{
+				Type:    vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3,
+				VMXNet3: &vmopv1.VirtualMachineNetworkInterfaceVMXNet3Spec{UPTv2Enabled: ptrTo(true)},
+			},
+		}
+		data, err := json.Marshal(nic)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(data).To(MatchJSON(`{"name":"eth0","type":"VMXNet3","vmxnet3":{"uptv2Enabled":true}}`))
+
+		var out vmopv1.VirtualMachineNetworkInterfaceSpec
+		Expect(json.Unmarshal(data, &out)).To(Succeed())
+		Expect(out).To(Equal(nic))
+	})
+})

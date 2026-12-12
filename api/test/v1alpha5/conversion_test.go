@@ -1077,7 +1077,7 @@ func classWithPolicies() *vmopv1.VirtualMachineClass {
 					Count: &vmopv1.CountRange{Min: ptrTo[int32](1), Max: ptrTo[int32](2)},
 					Default: []vmopv1.VirtualMachineNetworkInterfaceTemplate{
 						{Type: vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3, VMXNet3: &vmopv1.VirtualMachineNetworkInterfaceVMXNet3Spec{UPTv2Enabled: ptrTo(true)}},
-						{Type: vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3},
+						{Type: vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3, VNUMANodeID: ptrTo[int32](1)},
 					},
 				},
 			},
@@ -1120,13 +1120,14 @@ var _ = Describe("VirtualMachineNetworkInterfaceTemplate", Label("api"), func() 
 		nic := vmopv1.VirtualMachineNetworkInterfaceSpec{
 			Name: "eth0",
 			VirtualMachineNetworkInterfaceTemplate: vmopv1.VirtualMachineNetworkInterfaceTemplate{
-				Type:    vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3,
-				VMXNet3: &vmopv1.VirtualMachineNetworkInterfaceVMXNet3Spec{UPTv2Enabled: ptrTo(true)},
+				Type:        vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3,
+				VNUMANodeID: ptrTo[int32](1),
+				VMXNet3:     &vmopv1.VirtualMachineNetworkInterfaceVMXNet3Spec{UPTv2Enabled: ptrTo(true)},
 			},
 		}
 		data, err := json.Marshal(nic)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(data).To(MatchJSON(`{"name":"eth0","type":"VMXNet3","vmxnet3":{"uptv2Enabled":true}}`))
+		Expect(data).To(MatchJSON(`{"name":"eth0","type":"VMXNet3","vnumaNodeID":1,"vmxnet3":{"uptv2Enabled":true}}`))
 
 		var out vmopv1.VirtualMachineNetworkInterfaceSpec
 		Expect(json.Unmarshal(data, &out)).To(Succeed())

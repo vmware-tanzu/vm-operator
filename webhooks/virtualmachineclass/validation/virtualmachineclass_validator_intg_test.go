@@ -423,6 +423,11 @@ func intgTestsValidateCreate() {
 				Default: []vmopv1.VirtualMachineNetworkInterfaceTemplate{{Type: "Bogus"}},
 			}
 		}, "Unsupported value"),
+		Entry("rejects a negative default network interface vnumaNodeID", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Network.Interfaces = &vmopv1.NetworkInterfaceListPolicy{
+				Default: []vmopv1.VirtualMachineNetworkInterfaceTemplate{{VNUMANodeID: ptr.To[int32](-1)}},
+			}
+		}, "should be greater than or equal to 0"),
 		Entry("rejects default network interface vmxnet3 tuning on another type", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Network.Interfaces = &vmopv1.NetworkInterfaceListPolicy{
 				Default: []vmopv1.VirtualMachineNetworkInterfaceTemplate{{

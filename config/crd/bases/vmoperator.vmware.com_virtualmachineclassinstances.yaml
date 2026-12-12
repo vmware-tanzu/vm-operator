@@ -1115,6 +1115,20 @@ spec:
                               - message: coalescingParams must have length < 128
                                 rule: '!has(self.coalescingParams) || size(self.coalescingParams)
                                   < 128'
+                            vnumaNodeID:
+                              description: |-
+                                VNUMANodeID assigns this interface to a specific virtual NUMA node.
+                                The value must match a virtual NUMA node ID configured in the VM's
+                                CPU topology (spec.cpuAdvanced.topology.vnumaNodeCount). Co-locating a NIC with the
+                                vCPUs that process its traffic reduces cross-NUMA memory latency for
+                                latency-sensitive workloads.
+                                Requires EFI firmware (spec.hardware.firmware=EFI); Legacy BIOS does
+                                not support device assignment.
+                                Requires spec.minHardwareVersion >= 20.
+                                Cannot be changed while the VM is powered on.
+                              format: int32
+                              minimum: 0
+                              type: integer
                           type: object
                           x-kubernetes-validations:
                           - message: vmxnet3 tuning fields require interface type

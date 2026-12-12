@@ -2750,7 +2750,6 @@ func autoConvert_v1alpha6_VirtualMachineNetworkInterfaceSpec_To_v1alpha2_Virtual
 	out.Nameservers = *(*[]string)(unsafe.Pointer(&in.Nameservers))
 	out.Routes = *(*[]VirtualMachineNetworkRouteSpec)(unsafe.Pointer(&in.Routes))
 	out.SearchDomains = *(*[]string)(unsafe.Pointer(&in.SearchDomains))
-	// WARNING: in.VNUMANodeID requires manual conversion: does not exist in peer-type
 	// WARNING: in.UnitNumber requires manual conversion: does not exist in peer-type
 	// WARNING: in.AdvancedProperties requires manual conversion: does not exist in peer-type
 	// WARNING: in.IPAMModes requires manual conversion: does not exist in peer-type

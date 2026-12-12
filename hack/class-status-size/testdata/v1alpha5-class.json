@@ -1,0 +1,27 @@
+{
+  "apiVersion": "vmoperator.vmware.com/v1alpha5",
+  "kind": "VirtualMachineClass",
+  "metadata": {
+    "name": "best-effort-medium",
+    "namespace": "team-a-ns-0042",
+    "uid": "0b7e2a91-5c3d-4f68-b214-9a6e8d1c3f57",
+    "resourceVersion": "31870244",
+    "generation": 2,
+    "creationTimestamp": "2026-02-10T08:00:12Z",
+    "labels": {"vmoperator.vmware.com/class-source": "wcp"},
+    "annotations": {"vmoperator.vmware.com/class-description": "Best effort, 2 vCPU, 4 GiB"},
+    "ownerReferences": []
+  },
+  "spec": {
+    "description": "Best effort, 2 vCPU, 4 GiB",
+    "hardware": {
+      "cpus": 2,
+      "memory": "4Gi",
+      "devices": {},
+      "instanceStorage": {}
+    },
+    "policies": {"resources": {"requests": {}, "limits": {}}},
+    "reservedSlots": 0
+  },
+  "status": {}
+}

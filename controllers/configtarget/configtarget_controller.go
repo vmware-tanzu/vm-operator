@@ -32,6 +32,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/patch"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers"
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
+	envbrowser "github.com/vmware-tanzu/vm-operator/pkg/util/environmentbrowser"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/configtarget"
 )
 
@@ -44,10 +45,15 @@ const (
 	// EnvironmentBrowser.QueryConfigTarget returns a transient error.
 	QueryConfigTargetFailedReason = "QueryConfigTargetFailed"
 
-	// QueryConfigOptionDescriptorFailedReason is the Ready condition reason
-	// used when EnvironmentBrowser.QueryConfigOptionDescriptor returns a
-	// transient error.
-	QueryConfigOptionDescriptorFailedReason = "QueryConfigOptionDescriptorFailed"
+	// ClusterInventoryFailedReason is the Ready condition reason used when the
+	// cluster's host and datacenter inventory, which determines the discovery
+	// cache revision, cannot be read from vCenter.
+	ClusterInventoryFailedReason = "ClusterInventoryFailed"
+
+	// ConfigOptionsReconcileFailedReason is the Ready condition reason used
+	// when the per-hardware-version VirtualMachineConfigOptions objects cannot
+	// be created, patched or garbage-collected.
+	ConfigOptionsReconcileFailedReason = "ConfigOptionsReconcileFailed"
 )
 
 // SkipNameValidation is used for testing to allow multiple controllers with the
@@ -110,6 +116,12 @@ type Reconciler struct {
 	Logger     logr.Logger
 	Recorder   record.Recorder
 	VMProvider providers.VirtualMachineProviderInterface
+	queries    envbrowser.VersionedCache[configTargetQuery]
+}
+
+type configTargetQuery struct {
+	target      *vimtypes.ConfigTarget
+	descriptors []vimtypes.VirtualMachineConfigOptionDescriptor
 }
 
 // +kubebuilder:rbac:groups=vim.vmware.com,resources=configtargets,verbs=get;list;watch;create;update;patch;delete
@@ -121,6 +133,9 @@ func (r *Reconciler) Reconcile(
 	ctx context.Context,
 	req ctrl.Request) (_ ctrl.Result, reterr error) {
 	ctx = pkgcfg.JoinContext(ctx, r.Context)
+	if !pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
+		return ctrl.Result{}, nil
+	}
 
 	logger := pkglog.FromContextOrDefault(ctx)
 	logger = logger.WithName(req.Name)
@@ -129,6 +144,9 @@ func (r *Reconciler) Reconcile(
 	var obj vimv1.ConfigTarget
 
 	if err := r.Get(ctx, req.NamespacedName, &obj); err != nil {
+		if apierrors.IsNotFound(err) {
+			r.queries.Delete(req.Name)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
@@ -148,10 +166,15 @@ func (r *Reconciler) Reconcile(
 	}()
 
 	if !obj.DeletionTimestamp.IsZero() {
+		r.queries.Delete(obj.Name)
 		return ctrl.Result{}, nil
 	}
 
-	return ctrl.Result{}, r.ReconcileNormal(ctx, &obj)
+	err = r.ReconcileNormal(ctx, &obj)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: envbrowser.RefreshInterval}, nil
 }
 
 // ReconcileNormal reconciles the cluster-scope path of a ConfigTarget:
@@ -163,9 +186,26 @@ func (r *Reconciler) ReconcileNormal(
 	obj *vimv1.ConfigTarget) error {
 	logger := pkglog.FromContextOrDefault(ctx)
 
-	clusterMoID := obj.Name
-
-	configTarget, configOptionDescriptors, err := r.VMProvider.GetVirtualMachineConfigTarget(ctx, clusterMoID)
+	// This is the vim API's ManagedObjectID, whose identifier field is named
+	// ID, not the infra API type of the same name.
+	clusterMoID := obj.Spec.ID.ID
+	inventory, err := r.VMProvider.GetEnvironmentBrowserInventory(ctx, clusterMoID)
+	if err != nil {
+		reason := ClusterInventoryFailedReason
+		var notFound *vimtypes.ManagedObjectNotFound
+		if _, ok := fault.As(err, &notFound); ok {
+			reason = ClusterNotFoundReason
+		}
+		pkgcond.MarkError(obj, vimv1.ReadyConditionType, reason, err)
+		return fmt.Errorf("failed to read cluster inventory: %w", err)
+	}
+	result, err := r.queries.Get(obj.Name, inventory.Revision, func() (configTargetQuery, error) {
+		target, descriptors, err := r.VMProvider.GetVirtualMachineConfigTarget(ctx, clusterMoID)
+		if err == nil && target == nil {
+			err = fmt.Errorf("cluster %s returned no config target", clusterMoID)
+		}
+		return configTargetQuery{target: target, descriptors: descriptors}, err
+	})
 	if err != nil {
 		reason := QueryConfigTargetFailedReason
 
@@ -179,10 +219,14 @@ func (r *Reconciler) ReconcileNormal(
 		return fmt.Errorf("failed to get virtual machine config target: %w", err)
 	}
 
+	configTarget, configOptionDescriptors := result.target, result.descriptors
 	configtarget.PopulateStatus(obj, configTarget, configOptionDescriptors)
+	// The inventory is read on every reconcile, so this value is never served
+	// from the discovery cache.
+	obj.Status.MinHostCPUMHz = inventory.MinHostCPUMHz
 
 	if err = r.reconcileConfigOptions(ctx, obj, configOptionDescriptors); err != nil {
-		pkgcond.MarkError(obj, vimv1.ReadyConditionType, QueryConfigOptionDescriptorFailedReason, err)
+		pkgcond.MarkError(obj, vimv1.ReadyConditionType, ConfigOptionsReconcileFailedReason, err)
 		return fmt.Errorf("failed to reconcile config options: %w", err)
 	}
 
@@ -313,7 +357,7 @@ func (r *Reconciler) removeOwnerRefAndDeleteIfOrphaned(
 	// If obj is the sole owner reference, the object can be deleted outright
 	// without first mutating its owner references.
 	if len(vmco.OwnerReferences) == 1 && vmco.OwnerReferences[0].UID == obj.GetUID() {
-		if err := r.Delete(ctx, vmco); err != nil && !apierrors.IsNotFound(err) {
+		if err := r.Delete(ctx, vmco, client.Preconditions{ResourceVersion: &vmco.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
 			return fmt.Errorf("failed to delete orphaned VirtualMachineConfigOptions %q: %w", vmco.Name, err)
 		}
 

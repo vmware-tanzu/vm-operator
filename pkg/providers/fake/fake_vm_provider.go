@@ -68,9 +68,10 @@ type funcs struct {
 	GetSnapshotSizeFn          func(ctx context.Context, vmSnapshotName string, vm *vmopv1.VirtualMachine) (int64, error)
 	SyncVMSnapshotTreeStatusFn func(ctx context.Context, vm *vmopv1.VirtualMachine) error
 
-	GetVirtualMachineConfigTargetFn func(ctx context.Context, clusterMoID string) (*vimtypes.ConfigTarget, []vimtypes.VirtualMachineConfigOptionDescriptor, error)
-	QueryConfigOptionExFn           func(ctx context.Context, clusterMoID, hardwareVersion string) (*vimtypes.VirtualMachineConfigOption, error)
-	ResolveTagIDsFn                 func(ctx context.Context, obj client.Object, category string, names []string) (string, map[string]string, error)
+	GetEnvironmentBrowserInventoryFn func(context.Context, string) (providers.EnvironmentBrowserInventory, error)
+	GetVirtualMachineConfigTargetFn  func(ctx context.Context, clusterMoID string) (*vimtypes.ConfigTarget, []vimtypes.VirtualMachineConfigOptionDescriptor, error)
+	QueryConfigOptionExFn            func(ctx context.Context, clusterMoID, hardwareVersion string) (*vimtypes.VirtualMachineConfigOption, error)
+	ResolveTagIDsFn                  func(ctx context.Context, obj client.Object, category string, names []string) (string, map[string]string, error)
 }
 
 type VMProvider struct {
@@ -560,4 +561,14 @@ func SetCreateOrUpdateFunction(
 	}
 
 	provider.CreateOrUpdateVirtualMachineFn = fn
+}
+
+// GetEnvironmentBrowserInventory returns the fake cluster inventory.
+func (s *VMProvider) GetEnvironmentBrowserInventory(ctx context.Context, clusterMoID string) (providers.EnvironmentBrowserInventory, error) {
+	s.Lock()
+	defer s.Unlock()
+	if s.GetEnvironmentBrowserInventoryFn != nil {
+		return s.GetEnvironmentBrowserInventoryFn(ctx, clusterMoID)
+	}
+	return providers.EnvironmentBrowserInventory{}, nil
 }

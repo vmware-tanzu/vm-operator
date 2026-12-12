@@ -825,13 +825,7 @@ func runGuestCmd(
 
 	vmIP := vmoperator.GetVirtualMachineIP(ctx, clusterProxy.GetClient(), ns, vmName)
 
-	switch config.InfraConfig.NetworkingTopology {
-	case consts.NSX:
-		vmservice.WaitForPodReady(ctx, config, clusterProxy.GetClient(), ns, consts.JumpboxPodVMName)
-		vmservice.VerifyLoginAndRunCmdsInNSXSetup(ctx, config, clusterProxy, ns, consts.JumpboxPodVMName, vmIP, []string{cmd}, []string{want})
-	default:
-		vmservice.VerifyLoginAndRunCmdsInVDSSetup(config, vmIP, []string{cmd}, []string{want})
-	}
+	vmservice.VerifyLoginAndRunCmds(ctx, config, clusterProxy, ns, vmIP, []string{cmd}, []string{want})
 }
 
 // findVMsByName returns the managed object IDs of all vSphere VMs with the

@@ -59,7 +59,7 @@ if [ -f "${_SCRIPT_DIR}/isolated.sh" ]; then
     source "${_SCRIPT_DIR}/isolated.sh"
 fi
 stop_isolated_tunnel() {
-    if declare -F _iso_stop_tunnel >/dev/null 2>&1; then
+    if typeset -f _iso_stop_tunnel >/dev/null 2>&1; then
         _iso_stop_tunnel || true
     fi
 }
@@ -160,7 +160,7 @@ report_result() {
         ')
     fi
 
-    if declare -F report_callback >/dev/null 2>&1; then
+    if typeset -f report_callback >/dev/null 2>&1; then
         report_callback "${result}" "${syndrome}" "${subtest_details}"
     else
         echo "[run-e2e] WARNING: report_callback unavailable (callback.sh not found); skipping callback" >&2

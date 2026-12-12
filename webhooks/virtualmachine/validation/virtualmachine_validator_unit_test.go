@@ -27,6 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	netopv1alpha1 "github.com/vmware-tanzu/net-operator-api/api/v1alpha1"
@@ -49,6 +50,7 @@ import (
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 	"github.com/vmware-tanzu/vm-operator/pkg/vmconfig/anno2extraconfig"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
+	vmvalidation "github.com/vmware-tanzu/vm-operator/webhooks/virtualmachine/validation"
 )
 
 const (
@@ -12815,6 +12817,7 @@ func commonCreateAndUpdateValidations(
 		const (
 			encryptedStorageClass    = "encrypted-storage-class"
 			nonEncryptedStorageClass = "non-encrypted-storage-class"
+			failingStorageClass      = "failing-storage-class"
 			encryptionClassName      = "my-encryption-class"
 			instanceStoragePVCName   = "instance-storage-pvc"
 			nonEncryptedPVCName      = "non-encrypted-pvc"
@@ -12823,13 +12826,24 @@ func commonCreateAndUpdateValidations(
 
 		var (
 			ctx *unitValidatingWebhookContext
+
+			// storageClassGets counts StorageClass reads by name. It is only
+			// populated by entries that call countClassGets.
+			storageClassGets map[string]int
+
+			// vacGets counts VolumeAttributesClass reads by name. It is
+			// populated alongside storageClassGets.
+			vacGets map[string]int
 		)
 
 		BeforeEach(func() {
 			ctx = newUnitTestContextForValidatingWebhook(true)
+			storageClassGets = nil
+			vacGets = nil
 
 			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
 				config.Features.VMSharedDisks = true
+				config.Features.StoragePolicyMutability = true
 			})
 
 			// Create encrypted storage class.
@@ -12856,6 +12870,7 @@ func commonCreateAndUpdateValidations(
 				},
 			}
 			Expect(ctx.Client.Create(ctx, nonEncSC)).To(Succeed())
+			Expect(kubeutil.MarkEncryptedStorageClass(ctx, ctx.Client, *nonEncSC, false)).To(Succeed())
 
 			// Create the PVC with non-encrypted storage class.
 			nonEncryptedPVC := &corev1.PersistentVolumeClaim{
@@ -12899,6 +12914,149 @@ func commonCreateAndUpdateValidations(
 				config.Features.VMSharedDisks = false
 			})
 		})
+
+		// countClassGets replaces the validator's client with one that
+		// counts StorageClass and VolumeAttributesClass reads by name in
+		// storageClassGets and vacGets, and that
+		// fails reads of failingStorageClass with an error other than
+		// NotFound.
+		countClassGets := func(ctx *unitValidatingWebhookContext) {
+			storageClassGets = map[string]int{}
+			vacGets = map[string]int{}
+			ctx.Client = interceptor.NewClient(
+				ctx.Client.(client.WithWatch),
+				interceptor.Funcs{
+					Get: func(
+						c context.Context,
+						cli client.WithWatch,
+						key client.ObjectKey,
+						obj client.Object,
+						opts ...client.GetOption) error {
+
+						if _, ok := obj.(*storagev1.VolumeAttributesClass); ok {
+							vacGets[key.Name]++
+						}
+						if _, ok := obj.(*storagev1.StorageClass); ok {
+							storageClassGets[key.Name]++
+							if key.Name == failingStorageClass {
+								return fmt.Errorf("fake error reading %s", key.Name)
+							}
+						}
+						return cli.Get(c, key, obj, opts...)
+					},
+				})
+			ctx.Validator = vmvalidation.NewValidator(ctx.Client)
+		}
+
+		// pvcClasses is the StorageClass and VolumeAttributesClass of a PVC.
+		// Either may be empty.
+		type pvcClasses struct {
+			storageClass string
+			vac          string
+		}
+
+		// createVAC creates a VolumeAttributesClass with the given name whose
+		// storage policy is the one of the encrypted or non-encrypted
+		// StorageClass.
+		createVAC := func(
+			ctx *unitValidatingWebhookContext,
+			name string,
+			encrypted bool) {
+
+			scName := nonEncryptedStorageClass
+			if encrypted {
+				scName = encryptedStorageClass
+			}
+			var sc storagev1.StorageClass
+			Expect(ctx.Client.Get(ctx, client.ObjectKey{Name: scName}, &sc)).To(Succeed())
+			vac := builder.DummyVolumeAttributesClassWithID(sc.Parameters["storagePolicyID"])
+			vac.Name = name
+			Expect(ctx.Client.Create(ctx, vac)).To(Succeed())
+		}
+
+		// multiWriterPVCVolumesWithClasses is like multiWriterPVCVolumes, but
+		// each PVC may also specify a VolumeAttributesClass.
+		multiWriterPVCVolumesWithClasses := func(
+			ctx *unitValidatingWebhookContext,
+			classes ...pvcClasses,
+		) []vmopv1.VirtualMachineVolume {
+
+			vols := make([]vmopv1.VirtualMachineVolume, len(classes))
+			for i, c := range classes {
+				pvc := &corev1.PersistentVolumeClaim{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      fmt.Sprintf("multi-pvc-%d", i),
+						Namespace: ctx.vm.Namespace,
+					},
+					Spec: corev1.PersistentVolumeClaimSpec{
+						StorageClassName:          new(c.storageClass),
+						VolumeAttributesClassName: new(c.vac),
+						AccessModes: []corev1.PersistentVolumeAccessMode{
+							corev1.ReadWriteMany,
+						},
+					},
+				}
+				if c.storageClass == "" {
+					pvc.Spec.StorageClassName = nil
+				}
+				if c.vac == "" {
+					pvc.Spec.VolumeAttributesClassName = nil
+				}
+				Expect(ctx.Client.Create(ctx, pvc)).To(Succeed())
+
+				vols[i] = vmopv1.VirtualMachineVolume{
+					Name: fmt.Sprintf("vol-%d", i),
+					VirtualMachineVolumeSource: vmopv1.VirtualMachineVolumeSource{
+						PersistentVolumeClaim: &vmopv1.PersistentVolumeClaimVolumeSource{
+							PersistentVolumeClaimVolumeSource: corev1.PersistentVolumeClaimVolumeSource{
+								ClaimName: pvc.Name,
+							},
+						},
+					},
+					SharingMode: vmopv1.VolumeSharingModeMultiWriter,
+				}
+			}
+			return vols
+		}
+
+		// multiWriterPVCVolumes creates one ReadWriteMany PVC per entry in
+		// storageClassNames, each using that storage class, and returns a
+		// MultiWriter volume for every PVC. Each volume gets its own PVC so
+		// the only thing shared between volumes is the storage class.
+		multiWriterPVCVolumes := func(
+			ctx *unitValidatingWebhookContext,
+			storageClassNames ...string,
+		) []vmopv1.VirtualMachineVolume {
+
+			classes := make([]pvcClasses, len(storageClassNames))
+			for i, scName := range storageClassNames {
+				classes[i] = pvcClasses{storageClass: scName}
+			}
+			return multiWriterPVCVolumesWithClasses(ctx, classes...)
+		}
+
+		// expectVolumeErrors asserts that the response denies exactly
+		// the volumes at wantIdx with the MultiWriter encryption error.
+		// Each assertion pins the complete error string, so a different
+		// rule failing on the same path cannot satisfy it.
+		expectVolumeErrors := func(
+			response admission.Response, total int, wantIdx ...int) {
+
+			GinkgoHelper()
+
+			reasons := string(response.Result.Reason)
+			for i := range total {
+				expectedErr := fmt.Sprintf(
+					"spec.volumes[%d].sharingMode: Invalid value: \"MultiWriter\": "+
+						"MultiWriter disk sharing is not supported for encrypted volumes",
+					i)
+				if slices.Contains(wantIdx, i) {
+					Expect(reasons).To(ContainSubstring(expectedErr))
+				} else {
+					Expect(reasons).ToNot(ContainSubstring(expectedErr))
+				}
+			}
+		}
 
 		// setupPVCWithVAC creates a PVC that specifies the non-encrypted
 		// StorageClass and a VolumeAttributesClass, whose storage policy is
@@ -13372,6 +13530,194 @@ func commonCreateAndUpdateValidations(
 						}
 					},
 					expectAllowed: true,
+				},
+			),
+
+			Entry("should deny only the encrypted PVC volumes when encrypted and non-encrypted storage classes are interleaved",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						countClassGets(ctx)
+						ctx.vm.Spec.Volumes = multiWriterPVCVolumes(
+							ctx,
+							nonEncryptedStorageClass, encryptedStorageClass, nonEncryptedStorageClass, encryptedStorageClass, nonEncryptedStorageClass,
+						)
+					},
+					validate: func(response admission.Response) {
+						expectVolumeErrors(response, 5, 1, 3)
+						Expect(storageClassGets).To(HaveKeyWithValue(nonEncryptedStorageClass, 1))
+						Expect(storageClassGets).To(HaveKeyWithValue(encryptedStorageClass, 1))
+					},
+				},
+			),
+
+			Entry("should deny only the encrypted PVC volume when it follows several non-encrypted volumes sharing a storage class",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.vm.Spec.Volumes = multiWriterPVCVolumes(
+							ctx,
+							nonEncryptedStorageClass, nonEncryptedStorageClass, nonEncryptedStorageClass, encryptedStorageClass,
+						)
+					},
+					validate: func(response admission.Response) {
+						expectVolumeErrors(response, 4, 3)
+					},
+				},
+			),
+
+			Entry("should allow multiple non-encrypted PVC volumes sharing a storage class",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						countClassGets(ctx)
+						ctx.vm.Spec.Volumes = multiWriterPVCVolumes(
+							ctx,
+							nonEncryptedStorageClass, nonEncryptedStorageClass, nonEncryptedStorageClass,
+						)
+					},
+					validate: func(admission.Response) {
+						Expect(storageClassGets).To(HaveKeyWithValue(nonEncryptedStorageClass, 1))
+					},
+					expectAllowed: true,
+				},
+			),
+
+			Entry("should treat a missing storage class as not encrypted",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						countClassGets(ctx)
+						ctx.vm.Spec.Volumes = multiWriterPVCVolumes(
+							ctx,
+							"missing-storage-class", "missing-storage-class", encryptedStorageClass, "missing-storage-class",
+						)
+					},
+					validate: func(response admission.Response) {
+						expectVolumeErrors(response, 4, 2)
+						Expect(storageClassGets).To(HaveKeyWithValue("missing-storage-class", 1))
+					},
+				},
+			),
+
+			Entry("should not cache a failed storage class lookup or let it affect other volumes",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						countClassGets(ctx)
+						ctx.vm.Spec.Volumes = multiWriterPVCVolumes(
+							ctx,
+							failingStorageClass, failingStorageClass, encryptedStorageClass, failingStorageClass,
+						)
+					},
+					validate: func(response admission.Response) {
+						expectVolumeErrors(response, 4, 2)
+						Expect(storageClassGets).To(HaveKeyWithValue(failingStorageClass, 3))
+					},
+				},
+			),
+
+			Entry("should use the VolumeAttributesClass's storage policy, not the StorageClass's, for a PVC under a VolumeAttributesClass",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						createVAC(ctx, "enc-vac", true)
+						createVAC(ctx, "plain-vac", false)
+						ctx.vm.Spec.Volumes = multiWriterPVCVolumesWithClasses(
+							ctx,
+							pvcClasses{nonEncryptedStorageClass, "enc-vac"},
+							pvcClasses{encryptedStorageClass, "plain-vac"},
+						)
+					},
+					validate: func(response admission.Response) {
+						expectVolumeErrors(response, 2, 0)
+					},
+				},
+			),
+
+			Entry("should look up each VolumeAttributesClass once for PVCs sharing it",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						createVAC(ctx, "enc-vac", true)
+						createVAC(ctx, "plain-vac", false)
+						countClassGets(ctx)
+						ctx.vm.Spec.Volumes = multiWriterPVCVolumesWithClasses(
+							ctx,
+							pvcClasses{nonEncryptedStorageClass, "enc-vac"},
+							pvcClasses{nonEncryptedStorageClass, "plain-vac"},
+							pvcClasses{encryptedStorageClass, "enc-vac"},
+							pvcClasses{encryptedStorageClass, "plain-vac"},
+							pvcClasses{nonEncryptedStorageClass, "enc-vac"},
+						)
+					},
+					validate: func(response admission.Response) {
+						expectVolumeErrors(response, 5, 0, 2, 4)
+						Expect(vacGets).To(HaveKeyWithValue("enc-vac", 1))
+						Expect(vacGets).To(HaveKeyWithValue("plain-vac", 1))
+						// The VolumeAttributesClass takes precedence, so no
+						// StorageClass is read.
+						Expect(storageClassGets).ToNot(HaveKey(nonEncryptedStorageClass))
+						Expect(storageClassGets).ToNot(HaveKey(encryptedStorageClass))
+					},
+				},
+			),
+
+			Entry("should not mix up a StorageClass and a VolumeAttributesClass that share a name",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						// The VolumeAttributesClass has the same name as the
+						// encrypted StorageClass, but its policy is not
+						// encrypted.
+						createVAC(ctx, encryptedStorageClass, false)
+						countClassGets(ctx)
+						ctx.vm.Spec.Volumes = multiWriterPVCVolumesWithClasses(
+							ctx,
+							pvcClasses{storageClass: encryptedStorageClass},
+							pvcClasses{nonEncryptedStorageClass, encryptedStorageClass},
+							pvcClasses{storageClass: encryptedStorageClass},
+							pvcClasses{nonEncryptedStorageClass, encryptedStorageClass},
+						)
+					},
+					validate: func(response admission.Response) {
+						expectVolumeErrors(response, 4, 0, 2)
+						Expect(storageClassGets).To(HaveKeyWithValue(encryptedStorageClass, 1))
+						Expect(vacGets).To(HaveKeyWithValue(encryptedStorageClass, 1))
+					},
+				},
+			),
+
+			Entry("should ignore the VolumeAttributesClass of a PVC when the StoragePolicyMutability feature is disabled",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.StoragePolicyMutability = false
+						})
+						createVAC(ctx, "plain-vac", false)
+						countClassGets(ctx)
+						ctx.vm.Spec.Volumes = multiWriterPVCVolumesWithClasses(
+							ctx,
+							pvcClasses{encryptedStorageClass, "plain-vac"},
+						)
+					},
+					validate: func(response admission.Response) {
+						expectVolumeErrors(response, 1, 0)
+						Expect(vacGets).To(BeEmpty())
+						Expect(storageClassGets).To(HaveKeyWithValue(encryptedStorageClass, 1))
+					},
+				},
+			),
+
+			Entry("should not cache a failed VolumeAttributesClass lookup or let it affect other volumes",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						createVAC(ctx, "enc-vac", true)
+						countClassGets(ctx)
+						ctx.vm.Spec.Volumes = multiWriterPVCVolumesWithClasses(
+							ctx,
+							pvcClasses{nonEncryptedStorageClass, "missing-vac"},
+							pvcClasses{nonEncryptedStorageClass, "enc-vac"},
+							pvcClasses{nonEncryptedStorageClass, "missing-vac"},
+						)
+					},
+					validate: func(response admission.Response) {
+						expectVolumeErrors(response, 3, 1)
+						Expect(vacGets).To(HaveKeyWithValue("missing-vac", 2))
+						Expect(vacGets).To(HaveKeyWithValue("enc-vac", 1))
+					},
 				},
 			),
 

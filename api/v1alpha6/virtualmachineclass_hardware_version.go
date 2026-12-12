@@ -127,7 +127,7 @@ func isBareClassConfigSpec(raw json.RawMessage) bool {
 		return true
 	}
 	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &obj); err != nil {
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
 		return false
 	}
 	for k := range obj {

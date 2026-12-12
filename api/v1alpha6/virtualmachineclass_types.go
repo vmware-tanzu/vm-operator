@@ -57,6 +57,7 @@ type VirtualMachineClassHardware struct {
 	// VM's spec.minHardwareVersion. An unset field lists no version, and a
 	// converted class that sets no version lists it as {}.
 	// +optional
+	// +kubebuilder:validation:XValidation:rule="(!has(self.min) || self.min >= 1) && (!has(self.max) || self.max >= 1) && (!has(self.default) || self.default >= 1)",message="hardware version must be at least 1"
 	Version *IntRange `json:"version,omitempty"`
 }
 

@@ -1608,6 +1608,9 @@ spec:
                         type: integer
                     type: object
                     x-kubernetes-validations:
+                    - message: hardware version must be at least 1
+                      rule: (!has(self.min) || self.min >= 1) && (!has(self.max) ||
+                        self.max >= 1) && (!has(self.default) || self.default >= 1)
                     - message: a bounded range requires a default
                       rule: (!has(self.min) && !has(self.max)) || has(self.default)
                     - message: min must not exceed max

@@ -527,7 +527,7 @@ var _ = Describe("CreateConfigSpec", func() {
 				})
 			})
 
-			Context("hardware.version has bounds but no default", func() {
+			Context("hardware.version is set without a default", func() {
 				BeforeEach(func() {
 					vmClassSpec.Hardware.Version = &vmopv1.IntRange{}
 					vm.Spec.MinHardwareVersion = int32(vimtypes.MaxValidHardwareVersion - 1)

@@ -144,7 +144,19 @@ var _ = Describe("VMClass unlistedFieldPolicy and hardware.version conversion", 
 							},
 						},
 					}
-					back := toHub(fromHub(hub))
+					spoke := fromHub(hub)
+					out, err := json.Marshal(spoke)
+					Expect(err).NotTo(HaveOccurred())
+					var obj struct {
+						Spec struct {
+							ConfigSpec json.RawMessage `json:"configSpec"`
+						} `json:"spec"`
+					}
+					Expect(json.Unmarshal(out, &obj)).To(Succeed())
+					Expect(obj.Spec.ConfigSpec).To(MatchJSON(
+						`{"_typeName":"VirtualMachineConfigSpec","version":"vmx-20"}`))
+
+					back := toHub(spoke)
 					Expect(back.Spec.ConfigSpec).To(BeNil())
 					Expect(back.Spec.Hardware.Version).To(Equal(hub.Spec.Hardware.Version))
 				})

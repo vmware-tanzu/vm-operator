@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 )
@@ -15,6 +16,28 @@ import (
 // OptionValues simplifies manipulation of properties that are arrays of
 // vimtypes.BaseOptionValue, such as ExtraConfig.
 type OptionValues []vimtypes.BaseOptionValue
+
+// directBootExtraConfigPrefix is the lower-cased prefix of the ExtraConfig keys
+// that configure direct boot. vm-operator sets direct boot only through
+// ConfigSpec.DirectBootInfo, so it never writes these keys.
+const directBootExtraConfigPrefix = "directboot."
+
+// IsDirectBootExtraConfigKey returns true if the key has the direct boot
+// prefix, compared case-insensitively.
+func IsDirectBootExtraConfigKey(key string) bool {
+	return strings.HasPrefix(strings.ToLower(key), directBootExtraConfigPrefix)
+}
+
+// WithoutDirectBoot returns a copy of the list without the direct boot keys.
+func (ov OptionValues) WithoutDirectBoot() OptionValues {
+	if ov == nil {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(ov), func(e vimtypes.BaseOptionValue) bool {
+		o := e.GetOptionValue()
+		return o != nil && IsDirectBootExtraConfigKey(o.Key)
+	})
+}
 
 // OptionValuesFromMap returns a new OptionValues object from the provided map.
 func OptionValuesFromMap[T any](in map[string]T) OptionValues {

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -30,9 +31,11 @@ import (
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/constants"
+	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/contentlibrary"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/vmlifecycle"
 	"github.com/vmware-tanzu/vm-operator/pkg/util"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/blobtemplate"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/cloudinit"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/kube"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/linuxprep"
@@ -648,7 +651,7 @@ func GetConfigSpecFromOVFCache(
 
 	var ovfEnvelope ovf.Envelope
 	if err := yaml.Unmarshal(
-		[]byte(ovfConfigMap.Data["value"]), &ovfEnvelope); err != nil {
+		[]byte(ovfConfigMap.Data[contentlibrary.ConfigMapValueKey]), &ovfEnvelope); err != nil {
 
 		return vimtypes.VirtualMachineConfigSpec{},
 			fmt.Errorf("failed to unmarshal ovf yaml into envelope: %w", err)
@@ -663,13 +666,71 @@ func GetConfigSpecFromOVFCache(
 	return configSpec, nil
 }
 
+// imageTypeBlob is the image status type of a blob image. It equals the
+// content library item type, whose case may differ from the image status type,
+// so compare with isBlobImageType.
+const imageTypeBlob = contentlibrary.ItemTypeBlob
+
+// isBlobImageType returns true if the image status type is a blob type.
+func isBlobImageType(imageType string) bool {
+	return strings.EqualFold(imageType, imageTypeBlob)
+}
+
+// errBlobImageCachedAsOVF is returned when an image has the BLOB status type
+// but its VirtualMachineImageCache is ready with an OVF status and no blob
+// status, which means the content library item is not a blob item.
+var errBlobImageCachedAsOVF = errors.New(
+	"image type is BLOB but the content library item is cached as OVF")
+
+// GetBlobMetadataFromCache reads and parses the metadata.json of a blob image
+// from the ConfigMap named by the VirtualMachineImageCache's status.blob.
+func GetBlobMetadataFromCache(
+	ctx context.Context,
+	k8sClient ctrlclient.Client,
+	vmiCache vmopv1.VirtualMachineImageCache) (*blobtemplate.Metadata, error) {
+
+	if vmiCache.Status.Blob == nil {
+		return nil, pkgerr.VMICacheNotReadyError{
+			Message: "blob status not set",
+			Name:    vmiCache.Name,
+		}
+	}
+
+	var configMap corev1.ConfigMap
+	if err := k8sClient.Get(
+		ctx,
+		ctrlclient.ObjectKey{
+			Namespace: vmiCache.Namespace,
+			Name:      vmiCache.Status.Blob.ConfigMapName,
+		},
+		&configMap); err != nil {
+
+		return nil, fmt.Errorf(
+			"failed to get blob metadata configmap: %w, %w",
+			err,
+			pkgerr.VMICacheNotReadyError{Name: vmiCache.Name})
+	}
+
+	md, err := blobtemplate.Parse(configMap.Data[contentlibrary.ConfigMapValueKey])
+	if err != nil {
+		return nil, fmt.Errorf(
+			"failed to parse blob metadata from configmap %s: %w",
+			configMap.Name, err)
+	}
+
+	return md, nil
+}
+
 // GetVirtualMachineImageCache retrieves and validates a
 // VirtualMachineImageCache resource. It fetches the cache object using the
 // provided itemID and podNamespace, then validates that the hardware is ready
 // by checking the HardwareReady condition. For OVF image types, it also
 // ensures the OVF status exists and the provider version matches the expected
-// itemVersion. Returns the validated cache object or an error if the cache is
-// not found or not ready.
+// itemVersion. For blob image types, it does the same for the blob status, and
+// returns an error naming both types if the cache is ready with an OVF status
+// but no blob status, which means the vCenter item is not a blob item. Returns
+// the validated cache object or an error if the cache is not found or not
+// ready.
 func GetVirtualMachineImageCache(
 	ctx context.Context,
 	k8sClient ctrlclient.Client,
@@ -698,6 +759,15 @@ func GetVirtualMachineImageCache(
 		vmopv1.VirtualMachineImageCacheConditionHardwareReady)
 
 	switch {
+	case isBlobImageType(imageType) &&
+		hardwareReadyCondition != nil &&
+		hardwareReadyCondition.Status == metav1.ConditionTrue &&
+		vmiCache.Status.Blob == nil &&
+		vmiCache.Status.OVF != nil:
+
+		return vmopv1.VirtualMachineImageCache{},
+			fmt.Errorf("%w: %s", errBlobImageCachedAsOVF, vmiCache.Name)
+
 	case hardwareReadyCondition != nil &&
 		hardwareReadyCondition.Status == metav1.ConditionFalse:
 
@@ -709,7 +779,9 @@ func GetVirtualMachineImageCache(
 	case hardwareReadyCondition == nil,
 		hardwareReadyCondition.Status != metav1.ConditionTrue,
 		imageType == "ovf" && vmiCache.Status.OVF == nil,
-		imageType == "ovf" && vmiCache.Status.OVF.ProviderVersion != itemVersion:
+		imageType == "ovf" && vmiCache.Status.OVF.ProviderVersion != itemVersion,
+		isBlobImageType(imageType) && vmiCache.Status.Blob == nil,
+		isBlobImageType(imageType) && vmiCache.Status.Blob.ProviderVersion != itemVersion:
 
 		return vmopv1.VirtualMachineImageCache{},
 			pkgerr.VMICacheNotReadyError{

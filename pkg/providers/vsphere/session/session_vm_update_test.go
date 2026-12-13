@@ -145,6 +145,20 @@ var _ = Describe("Update ConfigSpec", func() {
 			})
 		})
 
+		When("globalExtraConfig has direct boot keys", func() {
+			BeforeEach(func() {
+				globalExtraConfig["guestinfo.test"] = "test"
+				globalExtraConfig["directBoot.linux"] = "/vmfs/volumes/x/vmlinuz"
+				globalExtraConfig["DIRECTBOOT.initrd0"] = "/vmfs/volumes/x/initrd"
+			})
+
+			It("does not write the direct boot keys", func() {
+				Expect(ecMap).To(HaveKeyWithValue("guestinfo.test", "test"))
+				Expect(ecMap).ToNot(HaveKey("directBoot.linux"))
+				Expect(ecMap).ToNot(HaveKey("DIRECTBOOT.initrd0"))
+			})
+		})
+
 		Context("Updates configSpec.ExtraConfig", func() {
 			BeforeEach(func() {
 				config.ExtraConfig = append(config.ExtraConfig, &vimtypes.OptionValue{

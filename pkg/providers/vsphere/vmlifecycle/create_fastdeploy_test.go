@@ -12,6 +12,9 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/vmware/govmomi/object"
+	"github.com/vmware/govmomi/simulator"
+	"github.com/vmware/govmomi/vapi/library"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	corev1 "k8s.io/api/core/v1"
@@ -20,9 +23,11 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
+	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/vmlifecycle"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
 
@@ -226,6 +231,147 @@ var _ = Describe("createFastDeploy", func() {
 				// DatastoreFileExists returns nil when file exists, os.ErrNotExist when it doesn't
 				err = pkgutil.DatastoreFileExists(ctx, ctx.VCClient.Client, vmDirPath, ctx.Datacenter)
 				Expect(errors.Is(err, os.ErrNotExist)).To(BeTrue(), "Directory should be cleaned up after error (should not exist)")
+			})
+		})
+	})
+
+	Context("direct boot", func() {
+		const blobItemName = "blob-item"
+
+		var (
+			libMgr     *library.Manager
+			createArgs *vmlifecycle.CreateArgs
+			directBoot *vimtypes.VirtualMachineDirectBootInfo
+			imageType  string
+			itemType   string
+		)
+
+		BeforeEach(func() {
+			libMgr = library.NewManager(ctx.RestClient)
+			imageType = "BLOB"
+			itemType = "BLOB"
+			directBoot = &vimtypes.VirtualMachineDirectBootInfo{
+				LinuxImage: &vimtypes.VirtualMachineDirectBootInfoImageSpec{
+					Path:   "[ds] dir/vmlinuz",
+					Shared: ptr.To(true),
+				},
+			}
+		})
+
+		JustBeforeEach(func() {
+			blobItemID, err := libMgr.CreateLibraryItem(ctx, library.Item{
+				LibraryID: ctx.LocalContentLibraryID,
+				Name:      blobItemName,
+				Type:      itemType,
+			})
+			Expect(err).ToNot(HaveOccurred())
+
+			vmDirName := string(vm.UID)
+
+			folder, err := ctx.Finder.DefaultFolder(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			ccr := ctx.GetFirstClusterFromFirstZone()
+			pool, err := ccr.ResourcePool(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			createArgs = &vmlifecycle.CreateArgs{
+				UseContentLibrary: true,
+				ProviderItemID:    blobItemID,
+				ImageType:         imageType,
+				ConfigSpec: vimtypes.VirtualMachineConfigSpec{
+					Name:    vm.Name,
+					GuestId: string(vimtypes.VirtualMachineGuestOsIdentifierOtherGuest64),
+					Files: &vimtypes.VirtualMachineFileInfo{
+						VmPathName: fmt.Sprintf("[%s] %s/%s.vmx",
+							ctx.Datastore.Name(), vmDirName, vm.Name),
+					},
+					DirectBootInfo: directBoot,
+				},
+				Datastores: []vmlifecycle.DatastoreRef{
+					{
+						MoRef:                            ctx.Datastore.Reference(),
+						TopLevelDirectoryCreateSupported: true,
+					},
+				},
+				DatacenterMoID:   ctx.Datacenter.Reference().Value,
+				FolderMoID:       folder.Reference().Value,
+				ResourcePoolMoID: pool.Reference().Value,
+			}
+		})
+
+		create := func() error {
+			_, err := vmlifecycle.CreateVirtualMachine(
+				vmCtx,
+				ctx.Client,
+				ctx.RestClient,
+				ctx.VCClient.Client,
+				ctx.Finder,
+				createArgs)
+			return err
+		}
+
+		// The pinned simulator does not store the direct boot info, so these
+		// cases only assert that a VM with no disks is created for each mode.
+		DescribeTable("deploys a blob item as a VM with no image disks",
+			func(mode string) {
+				pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+					config.FastDeployMode = mode
+				})
+				Expect(create()).To(Succeed())
+
+				vms := ctx.SimulatorContext().Map.All(
+					string(vimtypes.ManagedObjectTypeVirtualMachine))
+				var found bool
+				for _, obj := range vms {
+					if sim, ok := obj.(*simulator.VirtualMachine); ok &&
+						sim.Name == vm.Name {
+
+						found = true
+
+						devices := object.VirtualDeviceList(
+							sim.Config.Hardware.Device)
+						Expect(devices.SelectByType(
+							(*vimtypes.VirtualDisk)(nil))).To(BeEmpty())
+					}
+				}
+				Expect(found).To(BeTrue())
+			},
+			Entry("direct", pkgconst.FastDeployModeDirect),
+			Entry("linked", pkgconst.FastDeployModeLinked),
+		)
+
+		When("the image type is not BLOB", func() {
+			BeforeEach(func() {
+				imageType = "OVF"
+			})
+
+			It("refuses to deploy and names both types", func() {
+				err := create()
+				Expect(err).To(MatchError(ContainSubstring("blob")))
+				Expect(err).To(MatchError(ContainSubstring("BLOB")))
+			})
+		})
+
+		When("the direct boot info is not set", func() {
+			BeforeEach(func() {
+				directBoot = nil
+			})
+
+			It("refuses to deploy", func() {
+				err := create()
+				Expect(err).To(MatchError(ContainSubstring("direct boot info")))
+			})
+		})
+
+		When("the item is not a blob item but has direct boot info", func() {
+			BeforeEach(func() {
+				itemType = library.ItemTypeOVF
+				imageType = "OVF"
+			})
+
+			It("refuses to deploy", func() {
+				err := create()
+				Expect(err).To(MatchError(ContainSubstring("cannot be deployed with direct boot info")))
 			})
 		})
 	})

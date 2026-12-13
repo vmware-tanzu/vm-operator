@@ -11,6 +11,7 @@ import (
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
 
 func vmGuestIDTests() {
@@ -62,5 +63,55 @@ func vmGuestIDTests() {
 			ubuntu64, ubuntu64, ubuntu64,
 			false, ubuntu64,
 		),
+	)
+
+	DescribeTable("DefaultGuestIDIfEmptyTo otherGuest64 (blob image)",
+		func(
+			vmSpecGuestID string,
+			createGuestID string,
+			imgGuestID string,
+			wantChanged bool,
+			wantGuestID string,
+		) {
+			configSpec := vimtypes.VirtualMachineConfigSpec{
+				GuestId: createGuestID,
+			}
+
+			got := vsphere.DefaultGuestIDIfEmptyTo(
+				vmSpecGuestID,
+				imgGuestID,
+				vimtypes.VirtualMachineGuestOsIdentifierOtherGuest64,
+				&configSpec)
+			Expect(got).To(Equal(wantChanged))
+			Expect(configSpec.GuestId).To(Equal(wantGuestID))
+		},
+		Entry("defaults to otherGuest64 when all are empty",
+			"", "", "",
+			true, otherGuest64,
+		),
+		Entry("defaults to otherGuest64 when the class has otherGuest64",
+			"", otherGuest64, "",
+			true, otherGuest64,
+		),
+		Entry("no change when the class has a specific guest ID",
+			"", string(vimtypes.VirtualMachineGuestOsIdentifierUbuntu64Guest), "",
+			false, string(vimtypes.VirtualMachineGuestOsIdentifierUbuntu64Guest),
+		),
+	)
+
+	DescribeTable("BlobHardwareVersion",
+		func(
+			configSpecVersion string,
+			imageVersion *int32,
+			want string,
+		) {
+			Expect(vsphere.BlobHardwareVersion(
+				configSpecVersion, imageVersion)).To(Equal(want))
+		},
+		Entry("image 23, class vmx-21", "vmx-21", ptr.To(int32(23)), "vmx-23"),
+		Entry("image 21, no class version", "", ptr.To(int32(21)), "vmx-21"),
+		Entry("image 23, class vmx-25", "vmx-25", ptr.To(int32(23)), "vmx-25"),
+		Entry("no image version, class vmx-21", "vmx-21", nil, "vmx-21"),
+		Entry("no image version, no class version", "", nil, ""),
 	)
 }

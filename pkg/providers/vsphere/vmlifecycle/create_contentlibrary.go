@@ -7,6 +7,7 @@ package vmlifecycle
 import (
 	"encoding/base64"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/vmware/govmomi/object"
@@ -133,7 +134,39 @@ func deployFromContentLibrary(
 		return nil, err
 	}
 
-	switch item.Type {
+	// Normalize the item type so a blob item is recognized regardless of case,
+	// as it is everywhere else.
+	itemType := item.Type
+	isBlobItem := strings.EqualFold(itemType, contentlibrary.ItemTypeBlob)
+	if isBlobItem {
+		itemType = contentlibrary.ItemTypeBlob
+	}
+
+	// A direct boot configuration is only built for a blob image, so refuse
+	// it for any other item type rather than deploy a VM that boots from files
+	// meant for a different image.
+	if !isBlobItem && createArgs.ConfigSpec.DirectBootInfo != nil {
+		return nil, fmt.Errorf(
+			"item %s of type %s cannot be deployed with direct boot info: "+
+				"only %s images support it",
+			item.Name, item.Type, contentlibrary.ItemTypeBlob)
+	}
+
+	switch itemType {
+	case contentlibrary.ItemTypeBlob:
+		// The vCenter item type and the image type must agree, and the
+		// provider must have built the direct boot info.
+		if !strings.EqualFold(createArgs.ImageType, contentlibrary.ItemTypeBlob) ||
+			createArgs.ConfigSpec.DirectBootInfo == nil {
+
+			return nil, fmt.Errorf(
+				"item %s has vCenter type %s but image type %q "+
+					"(direct boot info set: %t); "+
+					"expected image type %s with direct boot info",
+				item.Name, item.Type, createArgs.ImageType,
+				createArgs.ConfigSpec.DirectBootInfo != nil, contentlibrary.ItemTypeBlob)
+		}
+		return fastDeploy(vmCtx, vimClient, createArgs)
 	case library.ItemTypeOVF:
 		if pkgcfg.FromContext(vmCtx).Features.FastDeploy {
 			return fastDeploy(vmCtx, vimClient, createArgs)

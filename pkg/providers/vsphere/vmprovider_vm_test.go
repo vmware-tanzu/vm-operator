@@ -36,6 +36,7 @@ var _ = Describe("VirtualMachine", Label(testlabels.VCSim), func() {
 	Describe("Group", Label(testlabels.Group), vmGroupTests)
 	Describe("GuestHeartbeat", vmGuestHeartbeatTests)
 	Describe("GuestID", vmGuestIDTests)
+	Describe("DirectBoot", vmDirectBootTests)
 	Describe("HardwareVersion", vmHardwareVersionTests)
 	Describe("ISO", vmISOTests)
 	Describe("InstanceStorage", vmInstanceStorageTests)

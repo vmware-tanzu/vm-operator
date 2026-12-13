@@ -1409,6 +1409,166 @@ func vmFastDeployTests() {
 			false,
 		),
 	)
+
+	Context("blob image", func() {
+
+		const blobMetadata = `{
+  "files": [
+    {"name": "vmlinuz", "type": "kernel", "shared": true},
+    {"name": "initrd.img", "type": "initrd", "shared": true, "order": 1}
+  ],
+  "directBoot": {"cmdline": ["console=ttyS0"]}
+}`
+
+		var (
+			blobConfigMapName string
+		)
+
+		BeforeEach(func() {
+			blobConfigMapName = ""
+			libItemID = "blob-item-id"
+			libItemVersion = "1"
+		})
+
+		JustBeforeEach(func() {
+			By("Creating vmi", func() {
+				vmi = builder.DummyClusterVirtualMachineImage(libItemName)
+				vmi.Spec.ProviderRef = &vmopv1common.LocalObjectRef{
+					Kind: "ClusterContentLibraryItem",
+				}
+				Expect(ctx.Client.Create(ctx, vmi)).To(Succeed())
+				vmi.Status.ProviderItemID = libItemID
+				vmi.Status.ProviderContentVersion = libItemVersion
+				vmi.Status.Type = "BLOB"
+				conditions.MarkTrue(vmi, vmopv1.ReadyConditionType)
+				Expect(ctx.Client.Status().Update(ctx, vmi)).To(Succeed())
+
+				vm.Spec.ImageName = vmi.Name
+				vm.Spec.Image.Name = vmi.Name
+				vm.Spec.Image.Kind = cvmiKind
+			})
+
+			By("Creating vmic", func() {
+				vmic = vmopv1.VirtualMachineImageCache{
+					ObjectMeta: metav1.ObjectMeta{
+						Namespace: pkgcfg.FromContext(ctx).PodNamespace,
+						Name:      pkgutil.VMIName(libItemID),
+					},
+					Spec: vmopv1.VirtualMachineImageCacheSpec{
+						ProviderID: libItemID,
+					},
+				}
+				Expect(ctx.Client.Create(ctx, &vmic)).To(Succeed())
+
+				vmic.Status = vmopv1.VirtualMachineImageCacheStatus{
+					Conditions: []metav1.Condition{
+						{
+							Type:   vmopv1.VirtualMachineImageCacheConditionHardwareReady,
+							Status: metav1.ConditionTrue,
+						},
+					},
+				}
+				if blobConfigMapName != "" {
+					vmic.Status.Blob = &vmopv1.VirtualMachineImageCacheBlobStatus{
+						ConfigMapName:   blobConfigMapName,
+						ProviderVersion: libItemVersion,
+					}
+				} else {
+					vmic.Status.OVF = &vmopv1.VirtualMachineImageCacheOVFStatus{
+						ConfigMapName:   vmic.Name,
+						ProviderVersion: libItemVersion,
+					}
+				}
+				Expect(ctx.Client.Status().Update(ctx, &vmic)).To(Succeed())
+			})
+		})
+
+		When("the PodVMV2 capability is not activated", func() {
+			BeforeEach(func() {
+				blobConfigMapName = "blob-md"
+				pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
+					config.Features.PodVMV2 = false
+				})
+			})
+
+			It("marks Created false and names the capability", func() {
+				_, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+				Expect(err).To(MatchError(ContainSubstring("supports_podvm_v2")))
+
+				c := conditions.Get(vm, vmopv1.VirtualMachineConditionCreated)
+				Expect(c).ToNot(BeNil())
+				Expect(c.Status).To(Equal(metav1.ConditionFalse))
+				Expect(c.Message).To(ContainSubstring("supports_podvm_v2"))
+			})
+		})
+
+		When("the PodVMV2 capability is activated", func() {
+			BeforeEach(func() {
+				pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
+					config.Features.PodVMV2 = true
+				})
+			})
+
+			When("the VMIC is cached as OVF", func() {
+				It("marks Created false and names both types", func() {
+					_, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+					Expect(err).To(HaveOccurred())
+
+					c := conditions.Get(vm, vmopv1.VirtualMachineConditionCreated)
+					Expect(c).ToNot(BeNil())
+					Expect(c.Status).To(Equal(metav1.ConditionFalse))
+					Expect(c.Message).To(ContainSubstring("BLOB"))
+					Expect(c.Message).To(ContainSubstring("OVF"))
+				})
+			})
+
+			When("a boot file has no cached path", func() {
+				BeforeEach(func() {
+					blobConfigMapName = "blob-md"
+				})
+
+				JustBeforeEach(func() {
+					vmicm = corev1.ConfigMap{
+						ObjectMeta: metav1.ObjectMeta{
+							Namespace: vmic.Namespace,
+							Name:      blobConfigMapName,
+						},
+						Data: map[string]string{"value": blobMetadata},
+					}
+					Expect(ctx.Client.Create(ctx, &vmicm)).To(Succeed())
+
+					// The location is ready, but caches none of the files.
+					vmic.Status.Locations = []vmopv1.VirtualMachineImageCacheLocationStatus{
+						{
+							DatacenterID: ctx.Datacenter.Reference().Value,
+							DatastoreID:  ctx.Datastore.Reference().Value,
+							ProfileID:    ctx.StorageProfileID,
+							Conditions: []metav1.Condition{
+								{
+									Type:   vmopv1.ReadyConditionType,
+									Status: metav1.ConditionTrue,
+								},
+							},
+						},
+					}
+					Expect(ctx.Client.Status().Update(ctx, &vmic)).To(Succeed())
+				})
+
+				It("marks Created false and names the files", func() {
+					_, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+					Expect(err).To(MatchError(ContainSubstring("vmlinuz")))
+
+					c := conditions.Get(vm, vmopv1.VirtualMachineConditionCreated)
+					Expect(c).ToNot(BeNil())
+					Expect(c.Status).To(Equal(metav1.ConditionFalse))
+					Expect(c.Message).To(ContainSubstring("vmlinuz"))
+					Expect(c.Message).To(ContainSubstring("initrd.img"))
+				})
+			})
+
+		})
+
+	})
 }
 
 func shuffleSlice[T any](a []T) {

@@ -14232,6 +14232,130 @@ func commonCreateAndUpdateValidations(
 			),
 		)
 	})
+
+	Context("directBoot extraConfig validation", func() {
+		const msgFmt = `spec.advanced.extraConfig[0].key: Forbidden: %s: keys with the prefix directBoot. are managed by the system`
+
+		withKeys := func(kvs ...common.KeyValuePair) *vmopv1.VirtualMachineAdvancedSpec {
+			return &vmopv1.VirtualMachineAdvancedSpec{ExtraConfig: kvs}
+		}
+
+		for _, classless := range []bool{false, true} {
+
+			Context(fmt.Sprintf("VMServiceClasslessVM=%v", classless), func() {
+				var ctx *unitValidatingWebhookContext
+
+				doTest := func(args testParams) {
+					doTestWithContext(ctx, args)
+				}
+
+				Context("create", func() {
+					BeforeEach(func() {
+						ctx = newUnitTestContextForValidatingWebhook(false)
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.VMServiceClasslessVM = classless
+						})
+						bypassUpgradeCheck(&ctx.Context, ctx.vm)
+					})
+
+					DescribeTable("rejects directBoot keys", doTest,
+						Entry("exact case",
+							testParams{
+								setup: func(ctx *unitValidatingWebhookContext) {
+									ctx.vm.Spec.Advanced = withKeys(common.KeyValuePair{Key: "directBoot.linuxImage", Value: "x"})
+								},
+								validate: doValidateWithMsg(fmt.Sprintf(msgFmt, "directBoot.linuxImage")),
+							},
+						),
+						Entry("upper case",
+							testParams{
+								setup: func(ctx *unitValidatingWebhookContext) {
+									ctx.vm.Spec.Advanced = withKeys(common.KeyValuePair{Key: "DIRECTBOOT.cmdline", Value: "x"})
+								},
+								validate: doValidateWithMsg(fmt.Sprintf(msgFmt, "DIRECTBOOT.cmdline")),
+							},
+						),
+					)
+
+					DescribeTable("allows other keys", doTest,
+						Entry("similar prefix without the dot",
+							testParams{
+								setup: func(ctx *unitValidatingWebhookContext) {
+									ctx.vm.Spec.Advanced = withKeys(common.KeyValuePair{Key: "directbootfoo", Value: "x"})
+								},
+								expectAllowed: true,
+							},
+						),
+						Entry("prefix not at the start of the key",
+							testParams{
+								setup: func(ctx *unitValidatingWebhookContext) {
+									ctx.vm.Spec.Advanced = withKeys(common.KeyValuePair{Key: "my.directBoot.key", Value: "x"})
+								},
+								expectAllowed: true,
+							},
+						),
+					)
+				})
+
+				Context("update", func() {
+					BeforeEach(func() {
+						ctx = newUnitTestContextForValidatingWebhook(true)
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.VMServiceClasslessVM = classless
+						})
+						bypassUpgradeCheck(&ctx.Context, ctx.vm, ctx.oldVM)
+					})
+
+					DescribeTable("validates directBoot keys on update", doTest,
+						Entry("rejects an added key",
+							testParams{
+								setup: func(ctx *unitValidatingWebhookContext) {
+									ctx.vm.Spec.Advanced = withKeys(common.KeyValuePair{Key: "directBoot.initargs", Value: "x"})
+								},
+								validate: doValidateWithMsg(fmt.Sprintf(msgFmt, "directBoot.initargs")),
+							},
+						),
+						Entry("rejects a changed value",
+							testParams{
+								setup: func(ctx *unitValidatingWebhookContext) {
+									ctx.oldVM.Spec.Advanced = withKeys(common.KeyValuePair{Key: "directBoot.initargs", Value: "x"})
+									ctx.vm.Spec.Advanced = withKeys(common.KeyValuePair{Key: "directBoot.initargs", Value: "y"})
+								},
+								validate: doValidateWithMsg(fmt.Sprintf(msgFmt, "directBoot.initargs")),
+							},
+						),
+						Entry("rejects the same key re-cased",
+							testParams{
+								setup: func(ctx *unitValidatingWebhookContext) {
+									ctx.oldVM.Spec.Advanced = withKeys(common.KeyValuePair{Key: "directBoot.initargs", Value: "x"})
+									ctx.vm.Spec.Advanced = withKeys(common.KeyValuePair{Key: "DIRECTBOOT.initargs", Value: "x"})
+								},
+								validate: doValidateWithMsg(fmt.Sprintf(msgFmt, "DIRECTBOOT.initargs")),
+							},
+						),
+						Entry("allows an unchanged key",
+							testParams{
+								setup: func(ctx *unitValidatingWebhookContext) {
+									ctx.oldVM.Spec.Advanced = withKeys(common.KeyValuePair{Key: "directBoot.initargs", Value: "x"})
+									ctx.vm.Spec.Advanced = withKeys(common.KeyValuePair{Key: "directBoot.initargs", Value: "x"})
+								},
+								expectAllowed: true,
+							},
+						),
+						Entry("allows removing the key",
+							testParams{
+								setup: func(ctx *unitValidatingWebhookContext) {
+									ctx.oldVM.Spec.Advanced = withKeys(common.KeyValuePair{Key: "directBoot.initargs", Value: "x"})
+									ctx.vm.Spec.Advanced = withKeys()
+								},
+								expectAllowed: true,
+							},
+						),
+					)
+				})
+			})
+		}
+	})
 }
 
 // portSettingNameUpdateSetup returns a setup function for an update of a VM's

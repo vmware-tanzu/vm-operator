@@ -117,6 +117,7 @@ const (
 	extraConfigReservedForSystemFmt        = "%s: this key is reserved for the system"
 	extraConfigUseSpecNetworkInterfacesFmt = "%s: use spec.network.interfaces[].vmxnet3 or advancedProperties instead"
 	extraConfigUseBareKeyNameFmt           = "%s: use the bare key name without the network device prefix"
+	extraConfigDirectBootFmt               = "%s: keys with the prefix directBoot. are managed by the system"
 )
 
 var (
@@ -242,7 +243,7 @@ func (v validator) ValidateCreate(ctx *pkgctx.WebhookRequestContext) admission.R
 	}
 	fieldErrs = append(fieldErrs, probeFieldErrs...)
 
-	fieldErrs = append(fieldErrs, v.validateAdvanced(ctx, vm)...)
+	fieldErrs = append(fieldErrs, v.validateAdvanced(ctx, vm, nil)...)
 	fieldErrs = append(fieldErrs, v.validateComputeConfig(ctx, vm)...)
 	fieldErrs = append(fieldErrs, v.validatePowerStateOnCreate(ctx, vm)...)
 	fieldErrs = append(fieldErrs, v.validateNextRestartTimeOnCreate(ctx, vm)...)
@@ -367,7 +368,7 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 	}
 	fieldErrs = append(fieldErrs, probeFieldErrs...)
 
-	fieldErrs = append(fieldErrs, v.validateAdvanced(ctx, vm)...)
+	fieldErrs = append(fieldErrs, v.validateAdvanced(ctx, vm, oldVM)...)
 	fieldErrs = append(fieldErrs, v.validateComputeConfig(ctx, vm)...)
 	fieldErrs = append(fieldErrs, v.validateNextRestartTimeOnUpdate(ctx, vm, oldVM)...)
 	fieldErrs = append(fieldErrs, v.validateAnnotation(ctx, vm, oldVM)...)
@@ -2406,9 +2407,10 @@ func (v validator) validateReadinessProbe(
 
 var megaByte = resource.MustParse("1Mi")
 
+// validateAdvanced validates spec.advanced. The oldVM is nil on create.
 func (v validator) validateAdvanced(
 	ctx *pkgctx.WebhookRequestContext,
-	vm *vmopv1.VirtualMachine) field.ErrorList {
+	vm, oldVM *vmopv1.VirtualMachine) field.ErrorList {
 
 	var allErrs field.ErrorList
 
@@ -2426,11 +2428,48 @@ func (v validator) validateAdvanced(
 		}
 	}
 
+	// Reject direct-boot keys regardless of any capability.
+	allErrs = append(allErrs,
+		validateAdvancedExtraConfigDirectBoot(advancedPath, vm, oldVM)...)
+
 	// Validate extraConfig when VMServiceClasslessVM is enabled
 	if pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
 		allErrs = append(allErrs, v.validateAdvancedExtraConfig(ctx, advancedPath, advanced)...)
 	}
 
+	return allErrs
+}
+
+// validateAdvancedExtraConfigDirectBoot rejects spec.advanced.extraConfig keys
+// with the directBoot. prefix, compared case-insensitively. These keys are
+// reserved: direct boot is configured only through the image. On create every
+// such key is rejected. On update only a key that is new or whose value
+// changed is rejected, so a VM that already has one can still be updated and
+// the key can be removed.
+func validateAdvancedExtraConfigDirectBoot(
+	advancedPath *field.Path,
+	vm, oldVM *vmopv1.VirtualMachine) field.ErrorList {
+
+	var oldValues map[string]string
+	if oldVM != nil && oldVM.Spec.Advanced != nil {
+		oldValues = make(map[string]string, len(oldVM.Spec.Advanced.ExtraConfig))
+		for _, kv := range oldVM.Spec.Advanced.ExtraConfig {
+			oldValues[kv.Key] = kv.Value
+		}
+	}
+
+	var allErrs field.ErrorList
+	for i, kv := range vm.Spec.Advanced.ExtraConfig {
+		if !pkgutil.IsDirectBootExtraConfigKey(kv.Key) {
+			continue
+		}
+		if oldVal, ok := oldValues[kv.Key]; ok && oldVal == kv.Value {
+			continue
+		}
+		allErrs = append(allErrs, field.Forbidden(
+			advancedPath.Child("extraConfig").Index(i).Child("key"),
+			fmt.Sprintf(extraConfigDirectBootFmt, kv.Key)))
+	}
 	return allErrs
 }
 

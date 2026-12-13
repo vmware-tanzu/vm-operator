@@ -5,6 +5,7 @@
 package vsphere_test
 
 import (
+	"errors"
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -22,6 +23,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
+	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
 	"github.com/vmware-tanzu/vm-operator/pkg/util"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
@@ -1623,6 +1625,86 @@ var _ = Describe("Utils", func() {
 		})
 	})
 
+	Context("GetBlobMetadataFromCache", func() {
+		const md = `{
+  "files": [
+    {"name": "vmlinuz", "type": "kernel", "shared": true},
+    {"name": "initrd.img", "type": "initrd", "shared": true, "order": 1}
+  ],
+  "directBoot": {"cmdline": ["console=ttyS0"]}
+}`
+
+		var vmiCache vmopv1.VirtualMachineImageCache
+
+		BeforeEach(func() {
+			vmiCache = vmopv1.VirtualMachineImageCache{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "vmic",
+					Namespace: vmCtx.VM.Namespace,
+				},
+				Status: vmopv1.VirtualMachineImageCacheStatus{
+					Blob: &vmopv1.VirtualMachineImageCacheBlobStatus{
+						ConfigMapName: "vmic-md",
+					},
+				},
+			}
+		})
+
+		When("status.blob is unset", func() {
+			It("returns a not ready error", func() {
+				vmiCache.Status.Blob = nil
+				_, err := vsphere.GetBlobMetadataFromCache(vmCtx, k8sClient, vmiCache)
+				var e pkgerr.VMICacheNotReadyError
+				Expect(errors.As(err, &e)).To(BeTrue())
+			})
+		})
+
+		When("the ConfigMap does not exist", func() {
+			It("returns a not ready error", func() {
+				_, err := vsphere.GetBlobMetadataFromCache(vmCtx, k8sClient, vmiCache)
+				var e pkgerr.VMICacheNotReadyError
+				Expect(errors.As(err, &e)).To(BeTrue())
+			})
+		})
+
+		When("the ConfigMap holds invalid metadata", func() {
+			BeforeEach(func() {
+				initObjects = append(initObjects, &corev1.ConfigMap{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "vmic-md",
+						Namespace: vmCtx.VM.Namespace,
+					},
+					Data: map[string]string{"value": "{}"},
+				})
+			})
+
+			It("returns a parse error", func() {
+				_, err := vsphere.GetBlobMetadataFromCache(vmCtx, k8sClient, vmiCache)
+				Expect(err).To(MatchError(ContainSubstring("exactly one kernel")))
+			})
+		})
+
+		When("the ConfigMap holds valid metadata", func() {
+			BeforeEach(func() {
+				initObjects = append(initObjects, &corev1.ConfigMap{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "vmic-md",
+						Namespace: vmCtx.VM.Namespace,
+					},
+					Data: map[string]string{"value": md},
+				})
+			})
+
+			It("returns the parsed metadata", func() {
+				m, err := vsphere.GetBlobMetadataFromCache(vmCtx, k8sClient, vmiCache)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(m.Kernel().Name).To(Equal("vmlinuz"))
+				Expect(m.Initrds()).To(HaveLen(1))
+				Expect(m.DirectBoot.Cmdline).To(Equal([]string{"console=ttyS0"}))
+			})
+		})
+	})
+
 	Context("GetVirtualMachineImageCache", func() {
 		var (
 			vmiCache     *vmopv1.VirtualMachineImageCache
@@ -1704,6 +1786,95 @@ var _ = Describe("Utils", func() {
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("hardware not ready"))
 				Expect(cache).To(Equal(vmopv1.VirtualMachineImageCache{}))
+			})
+		})
+
+		When("blob image type", func() {
+			BeforeEach(func() {
+				imageType = "BLOB"
+				vmiCache.Status.OVF = nil
+				vmiCache.Status.Blob = &vmopv1.VirtualMachineImageCacheBlobStatus{
+					ProviderVersion: itemVersion,
+				}
+				conditions.MarkTrue(vmiCache, vmopv1.VirtualMachineImageCacheConditionHardwareReady)
+			})
+
+			When("status.blob is at the item version", func() {
+				BeforeEach(func() {
+					initObjects = append(initObjects, vmiCache)
+				})
+
+				It("returns the cache", func() {
+					cache, err := vsphere.GetVirtualMachineImageCache(
+						vmCtx, k8sClient, itemID, itemVersion, imageType, podNamespace)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(cache.Name).To(Equal(util.VMIName(itemID)))
+				})
+			})
+
+			When("status.blob is at a stale version", func() {
+				BeforeEach(func() {
+					vmiCache.Status.Blob.ProviderVersion = "2.0.0"
+					initObjects = append(initObjects, vmiCache)
+				})
+
+				It("returns a not ready error", func() {
+					cache, err := vsphere.GetVirtualMachineImageCache(
+						vmCtx, k8sClient, itemID, itemVersion, imageType, podNamespace)
+					Expect(err).To(HaveOccurred())
+					Expect(err.Error()).To(ContainSubstring("hardware not ready"))
+					Expect(cache).To(Equal(vmopv1.VirtualMachineImageCache{}))
+				})
+			})
+
+			When("status.blob and status.ovf are unset", func() {
+				BeforeEach(func() {
+					vmiCache.Status.Blob = nil
+					initObjects = append(initObjects, vmiCache)
+				})
+
+				It("returns a not ready error", func() {
+					_, err := vsphere.GetVirtualMachineImageCache(
+						vmCtx, k8sClient, itemID, itemVersion, imageType, podNamespace)
+					Expect(err).To(HaveOccurred())
+					Expect(err.Error()).To(ContainSubstring("hardware not ready"))
+				})
+			})
+
+			When("hardware is not ready and status.blob is unset", func() {
+				BeforeEach(func() {
+					vmiCache.Status.Blob = nil
+					conditions.MarkFalse(vmiCache,
+						vmopv1.VirtualMachineImageCacheConditionHardwareReady,
+						"NotReady", "still working")
+					initObjects = append(initObjects, vmiCache)
+				})
+
+				It("returns the hardware error", func() {
+					_, err := vsphere.GetVirtualMachineImageCache(
+						vmCtx, k8sClient, itemID, itemVersion, imageType, podNamespace)
+					Expect(err).To(HaveOccurred())
+					Expect(err.Error()).To(ContainSubstring("failed to get hardware"))
+				})
+			})
+
+			When("hardware is ready with status.ovf set and status.blob unset", func() {
+				BeforeEach(func() {
+					vmiCache.Status.Blob = nil
+					vmiCache.Status.OVF = &vmopv1.VirtualMachineImageCacheOVFStatus{
+						ProviderVersion: itemVersion,
+					}
+					initObjects = append(initObjects, vmiCache)
+				})
+
+				It("returns an error naming both types", func() {
+					cache, err := vsphere.GetVirtualMachineImageCache(
+						vmCtx, k8sClient, itemID, itemVersion, imageType, podNamespace)
+					Expect(err).To(HaveOccurred())
+					Expect(err.Error()).To(ContainSubstring("BLOB"))
+					Expect(err.Error()).To(ContainSubstring("OVF"))
+					Expect(cache).To(Equal(vmopv1.VirtualMachineImageCache{}))
+				})
 			})
 		})
 

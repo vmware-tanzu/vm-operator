@@ -92,6 +92,39 @@ var _ = Describe("OptionValues", func() {
 		})
 	})
 
+	Context("IsDirectBootExtraConfigKey", func() {
+		DescribeTable("matches the prefix case-insensitively",
+			func(key string, want bool) {
+				Expect(pkgutil.IsDirectBootExtraConfigKey(key)).To(Equal(want))
+			},
+			Entry("lower case", "directboot.linux", true),
+			Entry("mixed case", "directBoot.linux", true),
+			Entry("upper case", "DIRECTBOOT.initrd0", true),
+			Entry("no dot", "directboot", false),
+			Entry("different prefix", "guestinfo.directboot.linux", false),
+			Entry("empty", "", false),
+		)
+	})
+
+	Context("WithoutDirectBoot", func() {
+		It("should return nil for a nil receiver", func() {
+			var left pkgutil.OptionValues
+			Expect(left.WithoutDirectBoot()).To(BeNil())
+		})
+
+		It("should remove direct boot keys and keep the rest", func() {
+			left := pkgutil.OptionValues{
+				&vimtypes.OptionValue{Key: sza, Value: sz1},
+				&vimtypes.OptionValue{Key: "directBoot.linux", Value: sz2},
+				&vimtypes.OptionValue{Key: "DIRECTBOOT.initrd0", Value: sz3},
+			}
+			Expect(left.WithoutDirectBoot()).To(ConsistOf(
+				&vimtypes.OptionValue{Key: sza, Value: sz1},
+			))
+			Expect(left).To(HaveLen(3), "must not modify the receiver")
+		})
+	})
+
 	Context("Delete", func() {
 		When("receiver is nil", func() {
 			It("should return nil", func() {

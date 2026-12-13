@@ -21,6 +21,9 @@ type CreateArgs struct {
 	UseContentLibrary bool
 	ProviderItemID    string
 
+	// ImageType is the status type of the image, ex. OVF, ISO, VM, or BLOB.
+	ImageType string
+
 	ConfigSpec                vimtypes.VirtualMachineConfigSpec
 	StorageProvisioning       string
 	DatacenterMoID            string

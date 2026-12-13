@@ -104,3 +104,7 @@ const (
 	// BringYourOwnNetworkInterfaceCapabilityName gates externally managed NICs.
 	BringYourOwnNetworkInterfaceCapabilityName = "supports_vm_service_byo_network_interface"
 )
+
+// PodVMV2CapabilityName gates creating direct-boot VMs from blob-type images;
+// must match pkg/config/capabilities.CapabilityKeyPodVMV2.
+const PodVMV2CapabilityName = "supports_podvm_v2"

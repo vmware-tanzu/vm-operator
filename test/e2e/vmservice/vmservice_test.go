@@ -426,6 +426,18 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 			})
 		})
 
+		Context("VM-DIRECTBOOT", func() {
+			virtualmachine.VMDirectBootSpec(context.TODO(), func() virtualmachine.VMDirectBootSpecInput {
+				return virtualmachine.VMDirectBootSpecInput{
+					ClusterProxy:     svClusterProxy,
+					Config:           config,
+					ArtifactFolder:   artifactFolder,
+					SkipCleanup:      skipCleanup,
+					WCPNamespaceName: wcpNamespaceName,
+				}
+			})
+		})
+
 		Context("VM-NIC-EXTRA-CONFIG", func() {
 			virtualmachine.VMNICExtraConfigSpec(context.TODO(), func() virtualmachine.VMNICExtraConfigSpecInput {
 				return virtualmachine.VMNICExtraConfigSpecInput{

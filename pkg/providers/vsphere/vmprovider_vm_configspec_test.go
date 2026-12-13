@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/vmware/govmomi/vapi/tags"
 
@@ -505,6 +506,33 @@ func vmConfigSpecTests() {
 			Expect(o.Config.Annotation).To(Equal(constants.VCVMAnnotation))
 			Expect(o.Summary.Config.NumCpu).To(BeEquivalentTo(vmClass.Spec.CPU.Default.Value()))
 			Expect(o.Summary.Config.MemorySizeMB).To(BeEquivalentTo(vmClass.Spec.Memory.Default.Value() / 1024 / 1024))
+		})
+	})
+
+	Context("ConfigSpec specifies direct boot ExtraConfig keys", func() {
+		BeforeEach(func() {
+			configSpec = &vimtypes.VirtualMachineConfigSpec{
+				ExtraConfig: []vimtypes.BaseOptionValue{
+					&vimtypes.OptionValue{Key: "my.key", Value: "my-value"},
+					&vimtypes.OptionValue{Key: "directBoot.linux", Value: "/vmfs/volumes/x/vmlinuz"},
+					&vimtypes.OptionValue{Key: "DIRECTBOOT.initrd0", Value: "/vmfs/volumes/x/initrd"},
+				},
+			}
+		})
+
+		It("creates the VM without the direct boot keys", func() {
+			Expect(conditions.IsTrue(vm, vmopv1.VirtualMachineConditionCreated)).To(BeTrue())
+
+			var o mo.VirtualMachine
+			Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
+			ec := object.OptionValueList(o.Config.ExtraConfig)
+			v, ok := ec.GetString("my.key")
+			Expect(ok).To(BeTrue())
+			Expect(v).To(Equal("my-value"))
+			for _, kv := range o.Config.ExtraConfig {
+				Expect(strings.ToLower(kv.GetOptionValue().Key)).
+					ToNot(HavePrefix("directboot."))
+			}
 		})
 	})
 

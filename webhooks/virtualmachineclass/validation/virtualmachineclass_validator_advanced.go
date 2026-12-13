@@ -112,7 +112,10 @@ func validateExtraConfig(p *field.Path, policy *vmopv1.ExtraConfigListPolicy, st
 				"set this value with the typed field in spec.advanced instead"))
 			continue
 		}
-		if vmopv1.IsSystemReservedExtraConfigKey(item.Key) || vmopv1.IsEthernetDeviceKey(item.Key) {
+		if vmopv1.IsSystemReservedExtraConfigKey(item.Key) ||
+			vmopv1.IsEthernetDeviceKey(item.Key) ||
+			vmopv1.IsDirectBootExtraConfigKey(item.Key) {
+
 			errs = append(errs, field.Invalid(ip.Child("key"), item.Key, "key is reserved"))
 			continue
 		}

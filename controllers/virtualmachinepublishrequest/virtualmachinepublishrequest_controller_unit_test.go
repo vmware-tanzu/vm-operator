@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/google/uuid"
 	"github.com/vmware/govmomi/object"
@@ -213,6 +214,43 @@ func unitTestsReconcile() {
 				Expect(conditions.IsTrue(vmpub,
 					vmopv1.VirtualMachinePublishRequestConditionSourceValid)).To(BeFalse())
 			})
+
+			DescribeTable("Source VM's image",
+				func(imageType string, createImage, expectRefused bool) {
+					if createImage {
+						cvmi := &vmopv1.ClusterVirtualMachineImage{
+							ObjectMeta: metav1.ObjectMeta{Name: "dummy-image"},
+						}
+						Expect(ctx.Client.Create(ctx, cvmi)).To(Succeed())
+						cvmi.Status.Type = imageType
+						Expect(ctx.Client.Status().Update(ctx, cvmi)).To(Succeed())
+					}
+
+					// The target library does not exist, so an accepted source
+					// VM still fails, but on the target.
+					vm.Spec.Image = &vmopv1.VirtualMachineImageRef{
+						Kind: "ClusterVirtualMachineImage",
+						Name: "dummy-image",
+					}
+					vmpubCtx.VM = vm
+
+					_, err := reconciler.ReconcileNormal(vmpubCtx)
+
+					c := conditions.Get(vmpub, vmopv1.VirtualMachinePublishRequestConditionSourceValid)
+					Expect(c).ToNot(BeNil())
+					if expectRefused {
+						Expect(err).To(MatchError(reconcile.TerminalError(nil)))
+						Expect(c.Status).To(Equal(metav1.ConditionFalse))
+						Expect(c.Reason).To(Equal(vmopv1.SourceVirtualMachineDirectBootReason))
+						Expect(c.Message).To(ContainSubstring("direct boot VM"))
+					} else {
+						Expect(c.Status).To(Equal(metav1.ConditionTrue))
+					}
+				},
+				Entry("refuses a VM from a blob image", "BLOB", true, true),
+				Entry("accepts a VM from an OVF image", "OVF", true, false),
+				Entry("accepts a VM whose image no longer exists", "", false, false),
+			)
 
 			When("Source VM has empty uniqueID", func() {
 				BeforeEach(func() {

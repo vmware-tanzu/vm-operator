@@ -81,6 +81,7 @@ func TestClassExtraConfigNotPromotedWhenReserved(t *testing.T) {
 			classExtraConfigItem("disk.enableUUID", "TRUE") + `,` +
 			classExtraConfigItem("pciPassthru.use64bitMMIO", "TRUE") + `,` +
 			classExtraConfigItem("ethernet0.ctxPerDev", "1") + `,` +
+			classExtraConfigItem("directBoot.linux", "x") + `,` +
 			classExtraConfigItem("example.thing", "x") + `]}`),
 	}
 	g.Expect(vmopv1.PromoteClassConfigSpec(spec)).To(Succeed())
@@ -91,6 +92,7 @@ func TestClassExtraConfigNotPromotedWhenReserved(t *testing.T) {
 	g.Expect(string(spec.ConfigSpec)).To(ContainSubstring("disk.enableUUID"))
 	g.Expect(string(spec.ConfigSpec)).To(ContainSubstring("pciPassthru.use64bitMMIO"))
 	g.Expect(string(spec.ConfigSpec)).To(ContainSubstring("ethernet0.ctxPerDev"))
+	g.Expect(string(spec.ConfigSpec)).To(ContainSubstring("directBoot.linux"))
 }
 
 // A null extraConfig is an absent one, so the typed default is written as a new

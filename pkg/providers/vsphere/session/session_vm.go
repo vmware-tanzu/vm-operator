@@ -10,12 +10,16 @@ import (
 	"github.com/vmware/govmomi/object"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
+
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
+	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 	pkgvol "github.com/vmware-tanzu/vm-operator/pkg/util/volumes"
 )
 
 func updateVirtualDiskDeviceChanges(
 	vmCtx pkgctx.VirtualMachineContext,
+	k8sClient ctrlclient.Client,
 	virtualDisks object.VirtualDeviceList) ([]vimtypes.BaseVirtualDeviceConfigSpec, error) {
 
 	advanced := vmCtx.VM.Spec.Advanced
@@ -31,6 +35,16 @@ func updateVirtualDiskDeviceChanges(
 	// Skip resizing ISO VMs with attached CD-ROMs as their boot disks are FCDs
 	// and should be managed by PVCs.
 	if hw := vmCtx.VM.Spec.Hardware; hw != nil && len(hw.Cdrom) > 0 {
+		return nil, nil
+	}
+
+	// Skip resizing direct boot VMs, as they boot from a kernel and initrds and
+	// have no boot disk. Any disks they have are data disks managed by PVCs.
+	directBoot, err := isDirectBootVM(vmCtx, k8sClient)
+	if err != nil {
+		return nil, err
+	}
+	if directBoot {
 		return nil, nil
 	}
 
@@ -100,6 +114,19 @@ func updateVirtualDiskDeviceChanges(
 	}
 
 	return deviceChanges, nil
+}
+
+// isDirectBootVM returns true if the VM boots from a kernel and initrds. vCenter
+// may not return config.directBootInfo for such a VM, so also check whether the
+// VM's image is a blob image.
+func isDirectBootVM(
+	vmCtx pkgctx.VirtualMachineContext,
+	k8sClient ctrlclient.Client) (bool, error) {
+
+	if config := vmCtx.MoVM.Config; config != nil && config.DirectBootInfo != nil {
+		return true, nil
+	}
+	return vmopv1util.IsImageRefBlob(vmCtx, k8sClient, *vmCtx.VM)
 }
 
 // getBootDiskInfo returns the first disk, which is assumed to be the boot disk,

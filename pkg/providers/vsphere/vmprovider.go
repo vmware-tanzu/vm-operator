@@ -47,7 +47,6 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
 	"github.com/vmware-tanzu/vm-operator/pkg/topology"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/blobtemplate"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ovfcache"
 	vsclient "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/client"
 	storutil "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/storage"
@@ -347,35 +346,9 @@ func (vs *vSphereVMProvider) syncVirtualMachineImageFastDeployBlob(
 		return pkgerr.VMICacheNotReadyError{Name: vmiCache.Name}
 	}
 
-	// Get the blob metadata.
-	var (
-		blobConfigMap    corev1.ConfigMap
-		blobConfigMapKey = ctrlclient.ObjectKey{
-			Namespace: vmiCache.Namespace,
-			Name:      vmiCache.Status.Blob.ConfigMapName,
-		}
-	)
-	if err := vs.k8sClient.Get(
-		ctx,
-		blobConfigMapKey,
-		&blobConfigMap); err != nil {
-
-		return fmt.Errorf(
-			"failed to get blob configmap: %w, %w",
-			err,
-			pkgerr.VMICacheNotReadyError{Name: vmiCache.Name})
-	}
-
-	// The ConfigMap is written before the VMIC status update becomes visible.
-	if blobConfigMap.Data[contentlibrary.ConfigMapContentVersionKey] != itemVersion {
-		return pkgerr.VMICacheNotReadyError{Name: vmiCache.Name}
-	}
-
-	md, err := blobtemplate.Parse(blobConfigMap.Data[contentlibrary.ConfigMapValueKey])
+	md, err := GetBlobMetadataFromCache(ctx, vs.k8sClient, vmiCache)
 	if err != nil {
-		return fmt.Errorf(
-			"invalid blob configmap %s: %w",
-			blobConfigMapKey, err)
+		return err
 	}
 
 	contentlibrary.UpdateVmiWithBlobMetadata(vmi, md)

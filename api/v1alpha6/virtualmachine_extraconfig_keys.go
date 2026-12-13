@@ -36,6 +36,17 @@ func IsSystemReservedExtraConfigKey(key string) bool {
 		strings.HasPrefix(key, "guestinfo.")
 }
 
+// directBootExtraConfigPrefix is the lower-cased prefix of the ExtraConfig keys
+// that configure direct boot.
+const directBootExtraConfigPrefix = "directboot."
+
+// IsDirectBootExtraConfigKey reports whether key has the "directBoot." prefix,
+// compared case-insensitively. Direct boot is configured only through the image,
+// so users must not set these keys.
+func IsDirectBootExtraConfigKey(key string) bool {
+	return strings.HasPrefix(strings.ToLower(key), directBootExtraConfigPrefix)
+}
+
 var ethernetDeviceKeyRE = regexp.MustCompile(`^ethernet\d+\.`)
 
 // IsEthernetDeviceKey reports whether key is a live VMX ExtraConfig key in the

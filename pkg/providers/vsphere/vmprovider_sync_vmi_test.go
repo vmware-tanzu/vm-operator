@@ -79,7 +79,7 @@ var _ = Describe("SyncVirtualMachineImage", func() {
 			blobItemID  = "blob-item-id"
 			blobVersion = "v1"
 			blobData    = `{"compatibility":{"minHardwareVersion":23},` +
-				`"files":[{"name":"vmlinuz","type":"kernel"}]}`
+				`"files":[{"name":"vmlinuz","type":"kernel","shared":true}]}`
 		)
 
 		var (

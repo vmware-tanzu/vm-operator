@@ -46,6 +46,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
 	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
 	pkgnil "github.com/vmware-tanzu/vm-operator/pkg/util/nil"
+	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 )
 
 const (
@@ -200,6 +201,7 @@ func requeueResult(ctx *pkgctx.VirtualMachinePublishRequestContext) ctrl.Result 
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachinepublishrequests,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachinepublishrequests/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachines,verbs=get;list
+// +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineimages;clustervirtualmachineimages,verbs=get;list;watch
 // +kubebuilder:rbac:groups=imageregistry.vmware.com,resources=contentlibraries,verbs=get;list;watch
 // +kubebuilder:rbac:groups=imageregistry.vmware.com,resources=contentlibraries/status,verbs=get;
 
@@ -403,6 +405,23 @@ func (r *Reconciler) checkIsSourceValid(ctx *pkgctx.VirtualMachinePublishRequest
 		conditions.MarkError(vmPubReq,
 			vmopv1.VirtualMachinePublishRequestConditionSourceValid,
 			vmopv1.SourceVirtualMachineNotCreatedReason,
+			err)
+		return err
+	}
+
+	// A direct boot VM boots from cached files that are not part of the VM, and
+	// vCenter rejects its configuration in template operations.
+	isBlob, err := vmopv1util.IsImageRefBlob(ctx, r.Client, *ctx.VM)
+	if err != nil {
+		return fmt.Errorf("failed to check if source VM is a direct boot VM: %w", err)
+	}
+	if isBlob {
+		err := pkgerr.NoRequeueError{
+			Message: "source VM is a direct boot VM, which cannot be published",
+		}
+		conditions.MarkError(vmPubReq,
+			vmopv1.VirtualMachinePublishRequestConditionSourceValid,
+			vmopv1.SourceVirtualMachineDirectBootReason,
 			err)
 		return err
 	}

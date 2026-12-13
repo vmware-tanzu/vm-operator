@@ -35,6 +35,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
 	"github.com/vmware-tanzu/vm-operator/pkg/util"
 	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
+	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 )
 
 const (
@@ -281,8 +282,8 @@ func (h *VMRequestedCapacityHandler) HandleCreate(ctx *pkgctx.WebhookRequestCont
 			)}
 	}
 
-	// Skip ISO images as they don't have boot disks.
-	if imageStatus.Type == "ISO" {
+	// Skip ISO and blob images as they don't have boot disks.
+	if imageStatus.Type == "ISO" || vmopv1util.IsBlobImageType(imageStatus.Type) {
 		return CapacityResponse{Response: webhook.Allowed("")}
 	}
 

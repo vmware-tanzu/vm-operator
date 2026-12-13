@@ -273,6 +273,50 @@ var _ = DescribeTable("GetStorageURIsForLibraryItemDisks",
 	),
 )
 
+var _ = Describe("IsImageRefBlob", func() {
+	const ns = "my-namespace"
+
+	image := func(imageType string) *vmopv1.VirtualMachineImage {
+		return &vmopv1.VirtualMachineImage{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "my-image"},
+			Status:     vmopv1.VirtualMachineImageStatus{Type: imageType},
+		}
+	}
+	vmWithImage := func(ref *vmopv1.VirtualMachineImageRef) vmopv1.VirtualMachine {
+		return vmopv1.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "my-vm"},
+			Spec:       vmopv1.VirtualMachineSpec{Image: ref},
+		}
+	}
+	ref := &vmopv1.VirtualMachineImageRef{Kind: "VirtualMachineImage", Name: "my-image"}
+
+	DescribeTable("returns whether the image is a blob image",
+		func(ref *vmopv1.VirtualMachineImageRef, expected bool, objs ...ctrlclient.Object) {
+			got, err := vmopv1util.IsImageRefBlob(
+				context.Background(), builder.NewFakeClient(objs...), vmWithImage(ref))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(got).To(Equal(expected))
+		},
+		Entry("blob image", ref, true, image("BLOB")),
+		Entry("blob image with a lower case type", ref, true, image("blob")),
+		Entry("OVF image", ref, false, image("OVF")),
+		Entry("no image", nil, false),
+		Entry("image that does not exist", ref, false),
+		Entry("reference without a kind",
+			&vmopv1.VirtualMachineImageRef{Name: "my-image"}, false, image("BLOB")),
+	)
+
+	It("returns an error if the image cannot be read", func() {
+		c := builder.NewFakeClientWithInterceptors(interceptor.Funcs{
+			Get: func(context.Context, ctrlclient.WithWatch, ctrlclient.ObjectKey, ctrlclient.Object, ...ctrlclient.GetOption) error {
+				return errors.New("fake get error")
+			},
+		})
+		_, err := vmopv1util.IsImageRefBlob(context.Background(), c, vmWithImage(ref))
+		Expect(err).To(MatchError(ContainSubstring("fake get error")))
+	})
+})
+
 var _ = Describe("GetContentLibraryItemForImage", func() {
 	const (
 		vmiName       = builder.DummyVMIName

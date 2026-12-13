@@ -102,6 +102,7 @@ func extraConfigTests() {
 				&vimtypes.OptionValue{Key: strings.ToUpper("guestinfo.v1"), Value: "v1"},
 				&vimtypes.OptionValue{Key: "vmservice.v2", Value: "v2"},
 				&vimtypes.OptionValue{Key: "imageregistry.itemSeed", Value: "1234"},
+				&vimtypes.OptionValue{Key: "directBoot.linux", Value: "path"},
 			}
 		)
 		BeforeEach(func() {

@@ -1421,7 +1421,8 @@ spec:
                           item must be permitted by denied and by the allowed entry that applies to
                           it, and the number of items must be within count and within the count of
                           each allowed entry. A key that a typed field of advanced covers, a key
-                          reserved for the system and a network device key are not permitted.
+                          reserved for the system, a network device key and a key with the prefix
+                          "directBoot.", in any case, are not permitted.
                           If unset, a VM gets no items by default.
                         items:
                           description: KeyValuePair is a key with an optional value.

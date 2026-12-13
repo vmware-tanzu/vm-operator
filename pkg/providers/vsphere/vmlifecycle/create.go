@@ -5,6 +5,7 @@
 package vmlifecycle
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/vmware/govmomi/find"
@@ -14,12 +15,16 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
+	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/contentlibrary"
 )
 
 // CreateArgs contains the arguments needed to create a VM.
 type CreateArgs struct {
 	UseContentLibrary bool
 	ProviderItemID    string
+
+	// ImageType is the status type of the image, ex. OVF, ISO, VM, or BLOB.
+	ImageType string
 
 	ConfigSpec                vimtypes.VirtualMachineConfigSpec
 	StorageProvisioning       string
@@ -60,7 +65,14 @@ func CreateVirtualMachine(
 
 	if strings.HasPrefix(createArgs.ProviderItemID, "vm-") {
 		// This is a VM-backed image, and it can only be provisioned via fast
-		// deploy.
+		// deploy. It has no direct boot files, so refuse a direct boot
+		// configuration, which can only have come from the VM class.
+		if createArgs.ConfigSpec.DirectBootInfo != nil {
+			return nil, fmt.Errorf(
+				"VM-backed image %s cannot be deployed with the direct boot "+
+					"info set by the VM class: only %s images support it",
+				createArgs.ProviderItemID, contentlibrary.ItemTypeBlob)
+		}
 		return fastDeploy(vmCtx, vimClient, createArgs)
 	}
 

@@ -5,7 +5,9 @@
 package contentlibrary_test
 
 import (
+	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -14,6 +16,7 @@ import (
 	"github.com/vmware/govmomi/vapi/library"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/contentlibrary"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
@@ -76,6 +79,114 @@ func clTests() {
 				ovfEnvelope, err := clProvider.RetrieveOvfEnvelopeFromLibraryItem(ctx, item)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(ovfEnvelope).ToNot(BeNil())
+			})
+		})
+
+		Context("ListLibraryItemFileNames", func() {
+
+			It("returns the names of the item's files", func() {
+				item, err := clProvider.GetLibraryItem(ctx, ctx.ContentLibraryID, ctx.ContentLibraryItem1Name, true)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(item).ToNot(BeNil())
+
+				names, err := clProvider.ListLibraryItemFileNames(ctx, item.ID)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(names).To(ContainElement(HaveSuffix(".ovf")))
+			})
+
+			It("returns an error for an unknown item", func() {
+				names, err := clProvider.ListLibraryItemFileNames(ctx, "dummy-item-id")
+				Expect(err).To(MatchError(ContainSubstring("failed to list files of library item dummy-item-id")))
+				Expect(names).To(BeNil())
+			})
+		})
+
+		Context("RetrieveBlobMetadataFromLibraryItem", func() {
+
+			// createBlobItem creates a blob-type item that contains a single
+			// file with the given name and content, and returns the item.
+			createBlobItem := func(fileName, content string) *library.Item {
+				dir := GinkgoT().TempDir()
+				filePath := filepath.Join(dir, fileName)
+				Expect(os.WriteFile(filePath, []byte(content), 0o600)).To(Succeed())
+
+				itemName := strings.ReplaceAll(fileName, ".", "-") + "-item"
+				Expect(clProvider.CreateLibraryItem(
+					ctx,
+					library.Item{
+						Name:      itemName,
+						Type:      contentlibrary.ItemTypeBlob,
+						LibraryID: ctx.LocalContentLibraryID,
+					},
+					filePath)).To(Succeed())
+
+				item, err := clProvider.GetLibraryItem(
+					ctx, ctx.LocalContentLibraryID, itemName, true)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(item).ToNot(BeNil())
+				return item
+			}
+
+			It("returns the content of metadata.json", func() {
+				const content = `{"files":[{"name":"vmlinuz","type":"kernel"}]}`
+				item := createBlobItem(contentlibrary.BlobMetadataFileName, content)
+
+				data, err := clProvider.RetrieveBlobMetadataFromLibraryItem(ctx, item)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(data).To(Equal(content))
+			})
+
+			It("returns an error when metadata.json is larger than 1 MiB", func() {
+				item := createBlobItem(
+					contentlibrary.BlobMetadataFileName,
+					strings.Repeat("a", 1024*1024+1))
+
+				data, err := clProvider.RetrieveBlobMetadataFromLibraryItem(ctx, item)
+				Expect(pkgerr.IsNoRequeueError(err)).To(BeTrue())
+				Expect(err).To(MatchError(ContainSubstring("exceeds the maximum size")))
+				Expect(data).To(BeEmpty())
+			})
+
+			It("returns an error when the item has no metadata.json", func() {
+				item := createBlobItem("vmlinuz", "kernel")
+
+				data, err := clProvider.RetrieveBlobMetadataFromLibraryItem(ctx, item)
+				Expect(pkgerr.IsNoRequeueError(err)).To(BeTrue())
+				Expect(err).To(MatchError(ContainSubstring(
+					`file "metadata.json" is not available for download for ` + item.ID)))
+				Expect(data).To(BeEmpty())
+			})
+
+			It("returns an error when the item is not a blob", func() {
+				item, err := clProvider.GetLibraryItem(ctx, ctx.ContentLibraryID, ctx.ContentLibraryItem1Name, true)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(item).ToNot(BeNil())
+
+				data, err := clProvider.RetrieveBlobMetadataFromLibraryItem(ctx, item)
+				Expect(err).To(MatchError(ContainSubstring("is not a blob")))
+				Expect(data).To(BeEmpty())
+			})
+
+			It("returns ErrContentVersionMismatch when the download session serves a different version", func() {
+				item := createBlobItem(
+					contentlibrary.BlobMetadataFileName,
+					`{"files":[{"name":"vmlinuz","type":"kernel"}]}`)
+				stale := *item
+				stale.ContentVersion = "stale-version"
+
+				data, err := clProvider.RetrieveBlobMetadataFromLibraryItem(ctx, &stale)
+				Expect(errors.Is(err, contentlibrary.ErrContentVersionMismatch)).To(BeTrue(), "%v", err)
+				Expect(data).To(BeEmpty())
+			})
+
+			It("returns an error for an unknown item", func() {
+				data, err := clProvider.RetrieveBlobMetadataFromLibraryItem(ctx, &library.Item{
+					ID: "dummy-item-id", Type: contentlibrary.ItemTypeBlob,
+				})
+				Expect(pkgerr.IsNoRequeueError(err)).To(BeFalse())
+				Expect(err).To(MatchError(ContainSubstring("failed to create download session for dummy-item-id")))
+				Expect(err).To(MatchError(ContainSubstring("404 Not Found")))
+				Expect(data).To(BeEmpty())
 			})
 		})
 

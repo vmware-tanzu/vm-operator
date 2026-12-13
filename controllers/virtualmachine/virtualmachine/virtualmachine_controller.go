@@ -931,6 +931,22 @@ func (r *Reconciler) isVMICacheReady(ctx *pkgctx.VirtualMachineContext) (bool, e
 		ctx.Logger.V(4).Info(
 			"Skipping due to missing true condition",
 			"conditionType", vmopv1.VirtualMachineImageCacheConditionHardwareReady)
+
+		// The user cannot normally read the VMI cache object, so report why it
+		// failed on the VM.
+		if pkgcond.IsFalse(
+			vmic,
+			vmopv1.VirtualMachineImageCacheConditionHardwareReady) {
+
+			pkgcond.MarkFalse(
+				ctx.VM,
+				vmopv1.VirtualMachineConditionImageCacheReady,
+				"NotReady",
+				"failed to get hardware: %s",
+				pkgcond.GetMessage(
+					vmic,
+					vmopv1.VirtualMachineImageCacheConditionHardwareReady))
+		}
 		return false, nil
 	}
 

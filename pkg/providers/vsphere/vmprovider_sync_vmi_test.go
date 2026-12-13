@@ -24,6 +24,7 @@ import (
 	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
+	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/contentlibrary"
 	"github.com/vmware-tanzu/vm-operator/pkg/util"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
@@ -70,6 +71,194 @@ var _ = Describe("SyncVirtualMachineImage", func() {
 			var vmi vmopv1.VirtualMachineImage
 			Expect(vmProvider.SyncVirtualMachineImage(ctx, isoItem, &vmi)).To(Succeed())
 			Expect(vmi.Status).To(Equal(vmopv1.VirtualMachineImageStatus{}))
+		})
+	})
+
+	When("content library item is a blob type", func() {
+		const (
+			blobItemID  = "blob-item-id"
+			blobVersion = "v1"
+			blobData    = `{"compatibility":{"minHardwareVersion":23},` +
+				`"files":[{"name":"vmlinuz","type":"kernel"}]}`
+		)
+
+		var (
+			err        error
+			cli        imgregv1a1.ContentLibraryItem
+			vmi        vmopv1.VirtualMachineImage
+			vmicStatus *vmopv1.VirtualMachineImageCacheStatus
+			cmData     map[string]string
+			vmicName   string
+		)
+
+		BeforeEach(func() {
+			cli = imgregv1a1.ContentLibraryItem{
+				Spec: imgregv1a1.ContentLibraryItemSpec{
+					UUID: types.UID(blobItemID),
+				},
+				Status: imgregv1a1.ContentLibraryItemStatus{
+					ContentVersion: blobVersion,
+					Type:           imgregv1a1.ContentLibraryItemType("blob"),
+				},
+			}
+			vmi = vmopv1.VirtualMachineImage{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: "my-namespace",
+					Name:      "my-vmi",
+				},
+			}
+
+			vmicName = util.VMIName(blobItemID)
+			vmicStatus = &vmopv1.VirtualMachineImageCacheStatus{
+				Blob: &vmopv1.VirtualMachineImageCacheBlobStatus{
+					ConfigMapName:   vmicName,
+					ProviderVersion: blobVersion,
+				},
+				Conditions: []metav1.Condition{
+					{
+						Type:   vmopv1.VirtualMachineImageCacheConditionHardwareReady,
+						Status: metav1.ConditionTrue,
+					},
+				},
+			}
+			cmData = map[string]string{
+				contentlibrary.ConfigMapValueKey:          blobData,
+				contentlibrary.ConfigMapContentVersionKey: blobVersion,
+			}
+		})
+
+		JustBeforeEach(func() {
+			ns := pkgcfg.FromContext(ctx).PodNamespace
+			if cmData != nil {
+				Expect(ctx.Client.Create(ctx, &corev1.ConfigMap{
+					ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: vmicName},
+					Data:       cmData,
+				})).To(Succeed())
+			}
+
+			vmic := vmopv1.VirtualMachineImageCache{
+				ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: vmicName},
+			}
+			Expect(ctx.Client.Create(ctx, &vmic)).To(Succeed())
+			vmic.Status = *vmicStatus
+			Expect(ctx.Client.Status().Update(ctx, &vmic)).To(Succeed())
+
+			err = vmProvider.SyncVirtualMachineImage(ctx, &cli, &vmi)
+		})
+
+		When("FSS WCP_VMService_FastDeploy is disabled", func() {
+			BeforeEach(func() {
+				pkgcfg.UpdateContext(ctx, func(config *pkgcfg.Config) {
+					config.Features.FastDeploy = false
+				})
+			})
+			It("should skip the item without updating the VMI", func() {
+				Expect(err).ToNot(HaveOccurred())
+				Expect(vmi.Status).To(Equal(vmopv1.VirtualMachineImageStatus{}))
+			})
+		})
+
+		When("capability supports_podvm_v2 is disabled", func() {
+			BeforeEach(func() {
+				pkgcfg.UpdateContext(ctx, func(config *pkgcfg.Config) {
+					config.Features.FastDeploy = true
+					config.Features.PodVMV2 = false
+				})
+			})
+			It("should skip the item without updating the VMI", func() {
+				Expect(err).ToNot(HaveOccurred())
+				Expect(vmi.Status).To(Equal(vmopv1.VirtualMachineImageStatus{}))
+			})
+		})
+
+		When("FSS WCP_VMService_FastDeploy is enabled", func() {
+			BeforeEach(func() {
+				pkgcfg.UpdateContext(ctx, func(config *pkgcfg.Config) {
+					config.Features.FastDeploy = true
+					config.Features.PodVMV2 = true
+				})
+			})
+
+			It("should set the hardware version from the metadata", func() {
+				Expect(err).ToNot(HaveOccurred())
+				Expect(vmi.Status.HardwareVersion).ToNot(BeNil())
+				Expect(*vmi.Status.HardwareVersion).To(Equal(int32(23)))
+			})
+
+			When("the type differs in case", func() {
+				BeforeEach(func() {
+					cli.Status.Type = imgregv1a1.ContentLibraryItemType("BLOB")
+				})
+				It("should set the hardware version from the metadata", func() {
+					Expect(err).ToNot(HaveOccurred())
+					Expect(vmi.Status.HardwareVersion).ToNot(BeNil())
+					Expect(*vmi.Status.HardwareVersion).To(Equal(int32(23)))
+				})
+			})
+
+			for _, tc := range []struct {
+				name   string
+				mutate func(*vmopv1.VirtualMachineImageCacheStatus)
+			}{
+				{
+					name: "the blob status is missing",
+					mutate: func(s *vmopv1.VirtualMachineImageCacheStatus) {
+						s.Blob = nil
+					},
+				},
+				{
+					name: "the cached version does not match the item version",
+					mutate: func(s *vmopv1.VirtualMachineImageCacheStatus) {
+						s.Blob.ProviderVersion = "stale"
+					},
+				},
+			} {
+				When(tc.name, func() {
+					BeforeEach(func() {
+						tc.mutate(vmicStatus)
+					})
+					It("should return ErrVMICacheNotReady", func() {
+						var e pkgerr.VMICacheNotReadyError
+						Expect(errors.As(err, &e)).To(BeTrue())
+						Expect(e.Name).To(Equal(vmicName))
+						Expect(vmi.Status.HardwareVersion).To(BeNil())
+					})
+				})
+			}
+
+			When("the blob configmap does not exist", func() {
+				BeforeEach(func() {
+					// A nil map skips creating the ConfigMap.
+					cmData = nil
+				})
+				It("should return ErrVMICacheNotReady", func() {
+					Expect(err).To(MatchError(ContainSubstring("failed to get blob configmap")))
+					var e pkgerr.VMICacheNotReadyError
+					Expect(errors.As(err, &e)).To(BeTrue())
+					Expect(e.Name).To(Equal(vmicName))
+					Expect(vmi.Status.HardwareVersion).To(BeNil())
+				})
+			})
+
+			When("the ConfigMap already contains the next version", func() {
+				BeforeEach(func() {
+					cmData[contentlibrary.ConfigMapContentVersionKey] = "v2"
+				})
+				It("should wait for matching cache status", func() {
+					var e pkgerr.VMICacheNotReadyError
+					Expect(errors.As(err, &e)).To(BeTrue())
+					Expect(vmi.Status.HardwareVersion).To(BeNil())
+				})
+			})
+
+			When("the cached metadata cannot be parsed", func() {
+				BeforeEach(func() {
+					cmData[contentlibrary.ConfigMapValueKey] = "{"
+				})
+				It("should return an error", func() {
+					Expect(err).To(MatchError(ContainSubstring("failed to parse blob metadata")))
+				})
+			})
 		})
 	})
 

@@ -407,3 +407,21 @@ var _ = DescribeTable("GetCachedFileName",
 		"",
 	),
 )
+
+var _ = DescribeTable("SourceFile.IsDisk",
+	func(f clsutil.SourceFile, expected bool) {
+		Expect(f.IsDisk()).To(Equal(expected))
+	},
+	Entry("lower-case .vmdk",
+		clsutil.SourceFile{Path: "[ds] lib/disk1.vmdk"}, true),
+	Entry("upper-case .VMDK",
+		clsutil.SourceFile{Path: "[ds] lib/disk1.VMDK"}, true),
+	Entry("opaque file with a .vmdk suffix",
+		clsutil.SourceFile{Path: "[ds] lib/disk1.vmdk", Opaque: true}, false),
+	Entry("opaque file with an upper-case .VMDK suffix",
+		clsutil.SourceFile{Path: "[ds] lib/disk1.VMDK", Opaque: true}, false),
+	Entry("non-disk file",
+		clsutil.SourceFile{Path: "[ds] lib/vm.nvram"}, false),
+	Entry("file without an extension",
+		clsutil.SourceFile{Path: "[ds] lib/vmlinuz"}, false),
+)

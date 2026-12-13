@@ -205,6 +205,9 @@ var _ = Describe("UpdateCapabilities", func() {
 						capabilities.CapabilityKeyLifecycleHooks: {
 							Activated: true,
 						},
+						capabilities.CapabilityKeyPodVMV2: {
+							Activated: true,
+						},
 					}
 					Expect(client.Status().Patch(ctx, &obj, objPatch)).To(Succeed())
 				})
@@ -235,6 +238,7 @@ var _ = Describe("UpdateCapabilities", func() {
 							config.Features.ControlledRebalancingPolicy = true
 							config.Features.CSIBackupAPI = true
 							config.Features.LifecycleHooks = true
+							config.Features.PodVMV2 = true
 						})
 					})
 					Specify("capabilities did not change", func() {
@@ -311,6 +315,9 @@ var _ = Describe("UpdateCapabilities", func() {
 					})
 					Specify(capabilities.CapabilityKeyLifecycleHooks, func() {
 						Expect(pkgcfg.FromContext(ctx).Features.LifecycleHooks).To(BeTrue())
+					})
+					Specify(capabilities.CapabilityKeyPodVMV2, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.PodVMV2).To(BeTrue())
 					})
 				})
 
@@ -389,6 +396,9 @@ var _ = Describe("UpdateCapabilities", func() {
 					})
 					Specify(capabilities.CapabilityKeyLifecycleHooks, func() {
 						Expect(pkgcfg.FromContext(ctx).Features.LifecycleHooks).To(BeTrue())
+					})
+					Specify(capabilities.CapabilityKeyPodVMV2, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.PodVMV2).To(BeTrue())
 					})
 				})
 			})
@@ -476,6 +486,9 @@ var _ = Describe("UpdateCapabilities", func() {
 						capabilities.CapabilityKeyLifecycleHooks: {
 							Activated: false,
 						},
+						capabilities.CapabilityKeyPodVMV2: {
+							Activated: false,
+						},
 					}
 					Expect(client.Status().Patch(ctx, &obj, objPatch)).To(Succeed())
 				})
@@ -555,6 +568,9 @@ var _ = Describe("UpdateCapabilities", func() {
 					Specify(capabilities.CapabilityKeyLifecycleHooks, func() {
 						Expect(pkgcfg.FromContext(ctx).Features.LifecycleHooks).To(BeFalse())
 					})
+					Specify(capabilities.CapabilityKeyPodVMV2, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.PodVMV2).To(BeFalse())
+					})
 				})
 
 				When("the capabilities are different", func() {
@@ -571,6 +587,7 @@ var _ = Describe("UpdateCapabilities", func() {
 							config.Features.StoragePolicyMutability = true
 							config.Features.VMVlanSubinterface = true
 							config.Features.WorkloadIPv6 = true
+							config.Features.PodVMV2 = true
 						})
 					})
 					Specify("capabilities changed", func() {
@@ -647,6 +664,9 @@ var _ = Describe("UpdateCapabilities", func() {
 					})
 					Specify(capabilities.CapabilityKeyLifecycleHooks, func() {
 						Expect(pkgcfg.FromContext(ctx).Features.LifecycleHooks).To(BeFalse())
+					})
+					Specify(capabilities.CapabilityKeyPodVMV2, func() {
+						Expect(pkgcfg.FromContext(ctx).Features.PodVMV2).To(BeFalse())
 					})
 				})
 			})

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -37,7 +38,9 @@ type Provider interface {
 	UpdateLibraryItem(ctx context.Context, itemID, newName string, newDescription *string) error
 	RetrieveOvfEnvelopeFromLibraryItem(ctx context.Context, item *library.Item) (*ovf.Envelope, error)
 	RetrieveOvfEnvelopeByLibraryItemID(ctx context.Context, itemID string) (*ovf.Envelope, error)
+	RetrieveBlobMetadataByLibraryItemID(ctx context.Context, itemID string) (string, error)
 	SyncLibraryItem(ctx context.Context, item *library.Item, force bool) error
+	ListLibraryItemFileNames(ctx context.Context, itemID string) ([]string, error)
 	ListLibraryItemStorage(ctx context.Context, itemID string) ([]library.Storage, error)
 	ResolveLibraryItemStorage(ctx context.Context, datacenter *object.Datacenter, storage []library.Storage) error
 
@@ -52,6 +55,21 @@ type provider struct {
 
 const (
 	DefaultContentLibAPIWaitSecs = 5
+
+	// ItemTypeBlob is the content library item type for opaque, non-OVF items.
+	ItemTypeBlob = "blob"
+
+	// BlobMetadataFileName is the name of the file in a blob-type library item
+	// that describes the item's other files.
+	BlobMetadataFileName = "metadata.json"
+
+	// ConfigMapValueKey is the key of the ConfigMap entry that holds the
+	// cached OVF envelope or blob metadata of a VirtualMachineImageCache.
+	ConfigMapValueKey = "value"
+
+	// maxBlobMetadataSize is the maximum size in bytes of a metadata.json file.
+	// The content is stored in a ConfigMap, which is limited to 1 MiB.
+	maxBlobMetadataSize = 1024 * 1024
 )
 
 func IsSupportedDeployType(t string) bool {
@@ -187,10 +205,82 @@ func readerFromURL(ctx context.Context, c *rest.Client, url *url.URL) (io.ReadCl
 // RetrieveOvfEnvelopeFromLibraryItem downloads the supported file from content library.
 // parses the downloaded ovf and returns the OVF Envelope descriptor for consumption.
 func (cs *provider) RetrieveOvfEnvelopeFromLibraryItem(ctx context.Context, item *library.Item) (*ovf.Envelope, error) {
+	var envelope *ovf.Envelope
+	if err := cs.downloadLibraryItemFile(ctx, item, "", func(ctx context.Context, r io.Reader) error {
+		// OVF file is validated during upload, err here can be internet error.
+		var err error
+		if envelope, err = ovf.Unmarshal(r); err != nil {
+			pkglog.FromContextOrDefault(ctx).Error(err, "error parsing the OVF envelope")
+			return err
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
+	return envelope, nil
+}
+
+// RetrieveBlobMetadataByLibraryItemID downloads the metadata.json file of the
+// blob-type library item with the given ID and returns its content as a
+// string. It returns an error if the item is not a blob or does not have a
+// metadata.json file.
+func (cs *provider) RetrieveBlobMetadataByLibraryItemID(
+	ctx context.Context,
+	itemID string) (string, error) {
+
+	libItem, err := cs.libMgr.GetLibraryItem(ctx, itemID)
+	if err != nil {
+		return "", err
+	}
+
+	if libItem == nil || !strings.EqualFold(libItem.Type, ItemTypeBlob) {
+		return "", fmt.Errorf("library item %s is not a blob", itemID)
+	}
+
+	var data []byte
+	if err := cs.downloadLibraryItemFile(
+		ctx,
+		libItem,
+		BlobMetadataFileName,
+		func(_ context.Context, r io.Reader) error {
+			var err error
+			// Read one byte past the limit to detect oversized files.
+			if data, err = io.ReadAll(
+				io.LimitReader(r, maxBlobMetadataSize+1)); err != nil {
+
+				return fmt.Errorf("failed to read %s: %w", BlobMetadataFileName, err)
+			}
+			if len(data) > maxBlobMetadataSize {
+				return fmt.Errorf(
+					"%s exceeds the maximum size of %d bytes",
+					BlobMetadataFileName, maxBlobMetadataSize)
+			}
+			return nil
+		}); err != nil {
+
+		return "", err
+	}
+
+	return string(data), nil
+}
+
+// downloadLibraryItemFile downloads a file of the library item and passes its
+// content to fn, along with a context whose logger carries the download session
+// and item values. If fileName is empty, the first file with a supported deploy
+// type is downloaded, otherwise the file with the exact name is downloaded. The
+// content is only valid for the duration of fn because the download session is
+// deleted when this function returns.
+func (cs *provider) downloadLibraryItemFile(
+	ctx context.Context,
+	item *library.Item,
+	fileName string,
+	fn func(context.Context, io.Reader) error) error {
+
 	// Create a download session for the file referred to by item id.
 	sessionID, err := cs.libMgr.CreateLibraryItemDownloadSession(ctx, library.Session{LibraryItemID: item.ID})
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	logger := pkglog.FromContextOrDefault(ctx).WithValues("sessionID", sessionID, "itemID", item.ID, "itemName", item.Name)
@@ -203,16 +293,16 @@ func (cs *provider) RetrieveOvfEnvelopeFromLibraryItem(ctx context.Context, item
 		}
 	}()
 
-	// Download ovf from the library item.
-	fileURL, err := cs.generateDownloadURLForLibraryItem(ctx, sessionID, item)
+	// Download the file from the library item.
+	fileURL, err := cs.generateDownloadURLForLibraryItem(ctx, sessionID, item, fileName)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	downloadedFileContent, err := readerFromURL(ctx, cs.libMgr.Client, fileURL)
 	if err != nil {
 		logger.Error(err, "error downloading file from library item")
-		return nil, err
+		return err
 	}
 
 	logger.V(4).Info("downloaded library item")
@@ -220,14 +310,7 @@ func (cs *provider) RetrieveOvfEnvelopeFromLibraryItem(ctx context.Context, item
 		_ = downloadedFileContent.Close()
 	}()
 
-	// OVF file is validated during upload, err here can be internet error.
-	envelope, err := ovf.Unmarshal(downloadedFileContent)
-	if err != nil {
-		logger.Error(err, "error parsing the OVF envelope")
-		return nil, err
-	}
-
-	return envelope, nil
+	return fn(ctx, downloadedFileContent)
 }
 
 // UpdateLibraryItem updates the content library item's name and description.
@@ -321,13 +404,15 @@ func (cs *provider) CreateLibraryItem(ctx context.Context, libraryItem library.I
 }
 
 // generateDownloadURLForLibraryItem downloads the file from content library in 3 steps:
-// 1. list the available files and downloads only the ovf files based on filename suffix
-// 2. prepare the download session and fetch the url to be used for download
-// 3. download the file.
+//  1. list the available files and select the file with the given name, or if
+//     the name is empty, the first file with a supported deploy type suffix
+//  2. prepare the download session and fetch the url to be used for download
+//  3. download the file.
 func (cs *provider) generateDownloadURLForLibraryItem(
 	ctx context.Context,
 	sessionID string,
-	item *library.Item) (*url.URL, error) {
+	item *library.Item,
+	fileName string) (*url.URL, error) {
 
 	logger := pkglog.FromContextOrDefault(ctx).WithValues("sessionID", sessionID)
 
@@ -340,12 +425,20 @@ func (cs *provider) generateDownloadURLForLibraryItem(
 	var fileToDownload string
 	for _, file := range files {
 		logger.V(4).Info("Library Item file", "fileName", file.Name)
-		if ext := filepath.Ext(file.Name); ext != "" && IsSupportedDeployType(ext[1:]) {
+		if fileName != "" {
+			if file.Name == fileName {
+				fileToDownload = file.Name
+				break
+			}
+		} else if ext := filepath.Ext(file.Name); ext != "" && IsSupportedDeployType(ext[1:]) {
 			fileToDownload = file.Name
 			break
 		}
 	}
 	if fileToDownload == "" {
+		if fileName != "" {
+			return nil, fmt.Errorf("file %q is not available for download for %s", fileName, item.ID)
+		}
 		return nil, fmt.Errorf("no files with supported deploy type are available for download for %s", item.ID)
 	}
 
@@ -397,6 +490,26 @@ func (cs *provider) generateDownloadURLForLibraryItem(
 	}
 
 	return url.Parse(fileURL)
+}
+
+// ListLibraryItemFileNames returns the names of the files in the library item.
+// Unlike ListLibraryItemStorage, it does not require the item to be cached.
+func (cs *provider) ListLibraryItemFileNames(
+	ctx context.Context,
+	itemID string) ([]string, error) {
+
+	files, err := cs.libMgr.ListLibraryItemFiles(ctx, itemID)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"failed to list files of library item %s: %w", itemID, err)
+	}
+
+	names := make([]string, len(files))
+	for i := range files {
+		names[i] = files[i].Name
+	}
+
+	return names, nil
 }
 
 func (cs *provider) ListLibraryItemStorage(

@@ -1022,6 +1022,24 @@ spec:
               VirtualMachineImageCacheStatus defines the observed state of
               VirtualMachineImageCache.
             properties:
+              blob:
+                description: |-
+                  Blob describes the observed status of the cached metadata of a blob-type
+                  library item.
+                properties:
+                  configMapName:
+                    description: |-
+                      ConfigMapName describes the name of the ConfigMap resource that contains
+                      the blob item's metadata.json file. The data is located in the ConfigMap
+                      key "value".
+                    type: string
+                  providerVersion:
+                    description: |-
+                      ProviderVersion describes the observed provider version at which the
+                      metadata is cached.
+                      The provider is Content Library, the version is the content version.
+                    type: string
+                type: object
               conditions:
                 description: |-
                   Conditions describes any conditions associated with this cached image.

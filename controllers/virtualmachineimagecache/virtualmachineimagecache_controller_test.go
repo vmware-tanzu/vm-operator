@@ -7,9 +7,11 @@ package virtualmachineimagecache_test
 import (
 	"context"
 	"errors"
+	"os"
 	"path"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -23,6 +25,7 @@ import (
 	"github.com/vmware/govmomi/vim25"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/klog/v2/textlogger"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -547,10 +550,10 @@ var _ = Describe(
 							fakeString,
 							fakeString)
 					},
-					false, "failed to create or patch ovf configmap: failed to retrieve ovf envelope:", // HardwareReady
+					false, "failed to get library item:", // HardwareReady
 					false, "", // ProviderReady
 					false, "", "", // FilesReady
-					false, "0 of 1 completed", // Ready
+					false, "failed to get library item:", // Ready
 				),
 
 				Entry(
@@ -751,6 +754,650 @@ var _ = Describe(
 					true, "", // Ready
 				),
 			)
+
+			Context("Blob", func() {
+
+				const (
+					blobItemID   = "blob-item-id"
+					blobMetadata = `{
+  "compatibility": {"minHardwareVersion": 23},
+  "files": [
+    {"name": "vmlinuz", "type": "kernel"},
+    {"name": "initrd-0", "type": "initrd", "order": 0},
+    {"name": "initrd-1", "type": "initrd", "order": 1}
+  ],
+  "directBoot": {"initargs": ["crxrun=/bin/x"]}
+}`
+				)
+
+				BeforeEach(func() {
+					faker.fakeCLSProvdr = true
+					faker.listLibraryItemFileNamesFn = func(
+						context.Context,
+						string) ([]string, error) {
+
+						return []string{
+							"metadata.json", "vmlinuz", "initrd-0", "initrd-1",
+						}, nil
+					}
+					faker.getLibraryItemIDFn = func(
+						_ context.Context,
+						itemID string) (*library.Item, error) {
+
+						return &library.Item{
+							ID:     itemID,
+							Type:   clprov.ItemTypeBlob,
+							Cached: true,
+						}, nil
+					}
+				})
+
+				It("should cache metadata.json in a ConfigMap and skip the OVF", func() {
+					// The fakes run on the reconciler goroutine, so record the
+					// item ID and assert it from the spec goroutine.
+					var retrievedItemID atomic.Value
+					faker.retrieveBlobMetadataByLibraryItemIDFn = func(
+						_ context.Context,
+						itemID string) (string, error) {
+
+						retrievedItemID.Store(itemID)
+						return blobMetadata, nil
+					}
+					var ovfRetrievals atomic.Int32
+					faker.retrieveOvfEnvelopeByLibraryItemIDFn = func(
+						context.Context,
+						string) (*ovf.Envelope, error) {
+
+						// This runs on the reconciler goroutine, so count the
+						// calls instead of failing the spec from here.
+						ovfRetrievals.Add(1)
+						return nil, nil
+					}
+
+					obj := getVMICacheObj(nsInfo.Namespace, blobItemID, fakeString)
+					Expect(vcSimCtx.Client.Create(ctx, &obj)).To(Succeed())
+					key := ctrlclient.ObjectKeyFromObject(&obj)
+
+					Eventually(func(g Gomega) {
+						var obj vmopv1.VirtualMachineImageCache
+						g.Expect(vcSimCtx.Client.Get(ctx, key, &obj)).To(Succeed())
+						assertCondTrue(g, obj, cndHdwReady)
+
+						g.Expect(obj.Status.OVF).To(BeNil())
+						g.Expect(obj.Status.Blob).ToNot(BeNil())
+						g.Expect(obj.Status.Blob.ConfigMapName).To(Equal(obj.Name))
+						g.Expect(obj.Status.Blob.ProviderVersion).To(Equal(fakeString))
+
+						var cm corev1.ConfigMap
+						g.Expect(vcSimCtx.Client.Get(ctx, key, &cm)).To(Succeed())
+						g.Expect(cm.Data["value"]).To(Equal(blobMetadata))
+						g.Expect(cm.Data["contentVersion"]).To(Equal(fakeString))
+					}, 5*time.Second, 1*time.Second).Should(Succeed())
+
+					Expect(retrievedItemID.Load()).To(Equal(blobItemID))
+					Expect(ovfRetrievals.Load()).To(BeZero(),
+						"blob items must not retrieve an OVF envelope")
+				})
+
+				It("should block the cache when metadata.json cannot be retrieved", func() {
+					faker.retrieveBlobMetadataByLibraryItemIDFn = func(
+						context.Context,
+						string) (string, error) {
+
+						return "", errors.New("file \"metadata.json\" is not available")
+					}
+
+					obj := getVMICacheObj(
+						nsInfo.Namespace,
+						blobItemID,
+						fakeString,
+						vmopv1.VirtualMachineImageCacheLocationSpec{
+							DatacenterID: vcSimCtx.Datacenter.Reference().Value,
+							DatastoreID:  vcSimCtx.Datastore.Reference().Value,
+							ProfileID:    vcSimCtx.StorageProfileID,
+						})
+					Expect(vcSimCtx.Client.Create(ctx, &obj)).To(Succeed())
+					key := ctrlclient.ObjectKeyFromObject(&obj)
+
+					Eventually(func(g Gomega) {
+						var obj vmopv1.VirtualMachineImageCache
+						g.Expect(vcSimCtx.Client.Get(ctx, key, &obj)).To(Succeed())
+						assertCondFalse(
+							g,
+							obj,
+							cndHdwReady,
+							"Failed",
+							"failed to create or patch blob configmap: failed to retrieve blob metadata")
+						assertCondFalse(g, obj, cndRdyReady, "Failed", "")
+						g.Expect(obj.Status.Blob).To(BeNil())
+						assertCondFalse(g, obj, cndPrvReady, "Blocked", "waiting for the hardware stage")
+						assertCondFalse(g, obj, cndFilReady, "Blocked", "waiting for the hardware stage")
+					}, 5*time.Second, 1*time.Second).Should(Succeed())
+				})
+
+				var (
+					metadataMu sync.Mutex
+					metadata   string
+
+					copiedMu sync.Mutex
+					copied   []string
+
+					fetches int
+				)
+
+				setMetadata := func(s string) {
+					metadataMu.Lock()
+					defer metadataMu.Unlock()
+					metadata = s
+				}
+
+				getFetches := func() int {
+					metadataMu.Lock()
+					defer metadataMu.Unlock()
+					return fetches
+				}
+
+				blobFileNames := []string{
+					"metadata.json", "vmlinuz", "initrd-0", "initrd-1",
+				}
+
+				blobSourcePath := func(name string) string {
+					return "[LocalDS_0] blob/" + name
+				}
+
+				BeforeEach(func() {
+					setMetadata(blobMetadata)
+					metadataMu.Lock()
+					fetches = 0
+					metadataMu.Unlock()
+
+					copiedMu.Lock()
+					copied = nil
+					copiedMu.Unlock()
+
+					faker.retrieveBlobMetadataByLibraryItemIDFn = func(
+						context.Context,
+						string) (string, error) {
+
+						metadataMu.Lock()
+						defer metadataMu.Unlock()
+						fetches++
+						return metadata, nil
+					}
+				})
+
+				getObj := func(key ctrlclient.ObjectKey) vmopv1.VirtualMachineImageCache {
+					var obj vmopv1.VirtualMachineImageCache
+					ExpectWithOffset(1, vcSimCtx.Client.Get(ctx, key, &obj)).To(Succeed())
+					return obj
+				}
+
+				locSpec := func(profileID string) vmopv1.VirtualMachineImageCacheLocationSpec {
+					return vmopv1.VirtualMachineImageCacheLocationSpec{
+						DatacenterID: vcSimCtx.Datacenter.Reference().Value,
+						DatastoreID:  vcSimCtx.Datastore.Reference().Value,
+						ProfileID:    profileID,
+					}
+				}
+
+				// assertBlobLocation verifies that every file of the blob item
+				// is cached at the location and reported as an opaque file.
+				assertBlobLocation := func(
+					g Gomega,
+					obj vmopv1.VirtualMachineImageCache,
+					spec vmopv1.VirtualMachineImageCacheLocationSpec) {
+
+					var status *vmopv1.VirtualMachineImageCacheLocationStatus
+					for i := range obj.Status.Locations {
+						s := &obj.Status.Locations[i]
+						if s.DatacenterID == spec.DatacenterID &&
+							s.DatastoreID == spec.DatastoreID &&
+							s.ProfileID == spec.ProfileID {
+
+							status = s
+						}
+					}
+					g.ExpectWithOffset(1, status).ToNot(BeNil())
+					assertCondTrue(g, status, cndRdyReady)
+
+					ds := object.NewDatastore(
+						vcSimCtx.VCClient.Client,
+						vimtypes.ManagedObjectReference{
+							Type:  "Datastore",
+							Value: spec.DatastoreID,
+						})
+					dsName, err := ds.ObjectName(ctx)
+					g.ExpectWithOffset(1, err).ToNot(HaveOccurred())
+
+					cacheDir := clsutil.GetCacheDirectory(
+						dsName,
+						obj.Name,
+						spec.ProfileID,
+						obj.Spec.ProviderVersion)
+
+					g.ExpectWithOffset(1, status.Files).To(HaveLen(len(blobFileNames)))
+					for _, name := range blobFileNames {
+						src := blobSourcePath(name)
+						expID := path.Join(
+							cacheDir,
+							clsutil.GetCachedFileName(path.Base(src))+path.Ext(src))
+
+						var found *vmopv1.VirtualMachineImageCacheFileStatus
+						for i := range status.Files {
+							if status.Files[i].Name == name {
+								found = &status.Files[i]
+							}
+						}
+						g.ExpectWithOffset(1, found).ToNot(BeNil(), name)
+						g.ExpectWithOffset(1, found.ID).To(Equal(expID))
+						g.ExpectWithOffset(1, found.Type).To(Equal(vmopv1.VirtualMachineImageCacheFileTypeOther))
+						g.ExpectWithOffset(1, found.DiskType).To(BeEmpty())
+					}
+				}
+
+				It("should not refetch metadata.json until the provider version changes", func() {
+					obj := getVMICacheObj(nsInfo.Namespace, blobItemID, fakeString)
+					Expect(vcSimCtx.Client.Create(ctx, &obj)).To(Succeed())
+					key := ctrlclient.ObjectKeyFromObject(&obj)
+
+					Eventually(func(g Gomega) {
+						obj := getObj(key)
+						assertCondTrue(g, obj, cndHdwReady)
+						g.Expect(obj.Status.Blob).ToNot(BeNil())
+					}, 10*time.Second, 1*time.Second).Should(Succeed())
+
+					// Wait for the number of fetches to settle. The first
+					// reconcile may fetch more than once if the cached client
+					// does not see the new ConfigMap yet.
+					last := -1
+					Eventually(func() bool {
+						n := getFetches()
+						stable := n == last
+						last = n
+						return stable
+					}, 10*time.Second, 1*time.Second).Should(BeTrue())
+					baseline := last
+					Expect(baseline).To(BeNumerically(">=", 1))
+
+					// Trigger more reconciles.
+					Eventually(func(g Gomega) {
+						obj := getObj(key)
+						obj.Annotations = map[string]string{"hello": "world"}
+						g.Expect(vcSimCtx.Client.Update(ctx, &obj)).To(Succeed())
+					}).Should(Succeed())
+
+					Consistently(func(g Gomega) {
+						g.Expect(getFetches()).To(Equal(baseline))
+					}, 3*time.Second, 1*time.Second).Should(Succeed())
+
+					// A new content version causes a refetch.
+					Eventually(func(g Gomega) {
+						obj := getObj(key)
+						obj.Spec.ProviderVersion = "fake2"
+						g.Expect(vcSimCtx.Client.Update(ctx, &obj)).To(Succeed())
+					}).Should(Succeed())
+
+					Eventually(func(g Gomega) {
+						obj := getObj(key)
+						g.Expect(obj.Status.Blob).ToNot(BeNil())
+						g.Expect(obj.Status.Blob.ProviderVersion).To(Equal("fake2"))
+						g.Expect(getFetches()).To(BeNumerically(">", baseline))
+
+						var cm corev1.ConfigMap
+						g.Expect(vcSimCtx.Client.Get(ctx, key, &cm)).To(Succeed())
+						g.Expect(cm.Data["contentVersion"]).To(Equal("fake2"))
+					}, 10*time.Second, 1*time.Second).Should(Succeed())
+				})
+
+				It("should not look up the item again until the provider version changes", func() {
+					var lookups atomic.Int32
+					faker.getLibraryItemIDFn = func(
+						_ context.Context,
+						itemID string) (*library.Item, error) {
+
+						lookups.Add(1)
+						return &library.Item{
+							ID:     itemID,
+							Type:   clprov.ItemTypeBlob,
+							Cached: true,
+						}, nil
+					}
+
+					obj := getVMICacheObj(nsInfo.Namespace, blobItemID, fakeString)
+					Expect(vcSimCtx.Client.Create(ctx, &obj)).To(Succeed())
+					key := ctrlclient.ObjectKeyFromObject(&obj)
+
+					Eventually(func(g Gomega) {
+						obj := getObj(key)
+						assertCondTrue(g, obj, cndHdwReady)
+						g.Expect(obj.Status.Blob).ToNot(BeNil())
+						g.Expect(obj.Status.Blob.ProviderVersion).To(Equal(fakeString))
+					}, 10*time.Second, 1*time.Second).Should(Succeed())
+
+					baseline := lookups.Load()
+					Expect(baseline).To(BeNumerically(">=", 1))
+
+					// Trigger more reconciles.
+					Eventually(func(g Gomega) {
+						obj := getObj(key)
+						obj.Annotations = map[string]string{"hello": "world"}
+						g.Expect(vcSimCtx.Client.Update(ctx, &obj)).To(Succeed())
+					}).Should(Succeed())
+
+					Consistently(func(g Gomega) {
+						g.Expect(lookups.Load()).To(Equal(baseline))
+					}, 3*time.Second, 1*time.Second).Should(Succeed())
+
+					// A new provider version causes a lookup.
+					Eventually(func(g Gomega) {
+						obj := getObj(key)
+						obj.Spec.ProviderVersion = "fake2"
+						g.Expect(vcSimCtx.Client.Update(ctx, &obj)).To(Succeed())
+					}).Should(Succeed())
+
+					Eventually(func(g Gomega) {
+						g.Expect(lookups.Load()).To(BeNumerically(">", baseline))
+						g.Expect(getObj(key).Status.Blob.ProviderVersion).To(Equal("fake2"))
+					}, 10*time.Second, 1*time.Second).Should(Succeed())
+				})
+
+				It("should recreate the ConfigMap when it is deleted", func() {
+					obj := getVMICacheObj(nsInfo.Namespace, blobItemID, fakeString)
+					Expect(vcSimCtx.Client.Create(ctx, &obj)).To(Succeed())
+					key := ctrlclient.ObjectKeyFromObject(&obj)
+
+					Eventually(func(g Gomega) {
+						obj := getObj(key)
+						assertCondTrue(g, obj, cndHdwReady)
+						var cm corev1.ConfigMap
+						g.Expect(vcSimCtx.Client.Get(ctx, key, &cm)).To(Succeed())
+					}, 10*time.Second, 1*time.Second).Should(Succeed())
+
+					Expect(vcSimCtx.Client.Delete(ctx, &corev1.ConfigMap{
+						ObjectMeta: metav1.ObjectMeta{
+							Namespace: key.Namespace,
+							Name:      key.Name,
+						},
+					})).To(Succeed())
+
+					// Trigger a reconcile.
+					Eventually(func(g Gomega) {
+						obj := getObj(key)
+						obj.Annotations = map[string]string{"hello": "world"}
+						g.Expect(vcSimCtx.Client.Update(ctx, &obj)).To(Succeed())
+					}).Should(Succeed())
+
+					Eventually(func(g Gomega) {
+						var cm corev1.ConfigMap
+						g.Expect(vcSimCtx.Client.Get(ctx, key, &cm)).To(Succeed())
+						g.Expect(cm.Data["value"]).To(Equal(blobMetadata))
+						assertCondTrue(g, getObj(key), cndHdwReady)
+					}, 10*time.Second, 1*time.Second).Should(Succeed())
+				})
+
+				It("should not reconcile the item when its type cannot be read", func() {
+					faker.getLibraryItemIDFn = func(
+						context.Context,
+						string) (*library.Item, error) {
+
+						return nil, errors.New("lookup failed")
+					}
+					faker.retrieveOvfEnvelopeByLibraryItemIDFn = func(
+						context.Context,
+						string) (*ovf.Envelope, error) {
+
+						return nil, errors.New("ovf unavailable")
+					}
+					var ovfCalled atomic.Bool
+					origOvf := faker.retrieveOvfEnvelopeByLibraryItemIDFn
+					faker.retrieveOvfEnvelopeByLibraryItemIDFn = func(
+						ctx context.Context,
+						id string) (*ovf.Envelope, error) {
+
+						ovfCalled.Store(true)
+						return origOvf(ctx, id)
+					}
+
+					obj := getVMICacheObj(nsInfo.Namespace, blobItemID, fakeString)
+					Expect(vcSimCtx.Client.Create(ctx, &obj)).To(Succeed())
+					key := ctrlclient.ObjectKeyFromObject(&obj)
+
+					Eventually(func(g Gomega) {
+						obj := getObj(key)
+						c := pkgcond.Get(obj, cndHdwReady)
+						g.Expect(c).ToNot(BeNil())
+						g.Expect(c.Status).To(Equal(metav1.ConditionFalse))
+						g.Expect(c.Message).To(ContainSubstring("failed to get library item"))
+						g.Expect(c.Message).ToNot(ContainSubstring("ovf"))
+						g.Expect(obj.Status.Blob).To(BeNil())
+						g.Expect(obj.Status.OVF).To(BeNil())
+					}, 10*time.Second, 1*time.Second).Should(Succeed())
+
+					Expect(ovfCalled.Load()).To(BeFalse())
+
+					Expect(getFetches()).To(BeZero())
+				})
+
+				It("should reject metadata that references files not in the item and cache nothing", func() {
+					setMetadata(blobMetadata)
+					faker.listLibraryItemFileNamesFn = func(
+						context.Context,
+						string) ([]string, error) {
+
+						return []string{"metadata.json", "vmlinuz", "initrd-0"}, nil
+					}
+
+					obj := getVMICacheObj(
+						nsInfo.Namespace,
+						blobItemID,
+						fakeString,
+						locSpec(vcSimCtx.StorageProfileID))
+					Expect(vcSimCtx.Client.Create(ctx, &obj)).To(Succeed())
+					key := ctrlclient.ObjectKeyFromObject(&obj)
+
+					Eventually(func(g Gomega) {
+						obj := getObj(key)
+						assertCondFalse(g, obj, cndHdwReady, "Failed",
+							"failed to create or patch blob configmap: blob metadata references files that are not in the library item: initrd-1")
+						assertCondFalse(g, obj, cndRdyReady, "Failed", "")
+						assertCondFalse(g, obj, cndPrvReady, "Blocked", "waiting for the hardware stage")
+						assertCondFalse(g, obj, cndFilReady, "Blocked", "waiting for the hardware stage")
+						g.Expect(obj.Status.Blob).To(BeNil())
+						g.Expect(obj.Status.Locations).To(BeEmpty())
+
+						// The bad metadata is never stored.
+						var cm corev1.ConfigMap
+						err := vcSimCtx.Client.Get(ctx, key, &cm)
+						g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+					}, 10*time.Second, 1*time.Second).Should(Succeed())
+				})
+
+				Context("with cache locations", func() {
+
+					BeforeEach(func() {
+						faker.fakeSRIClient = true
+						faker.datastoreFileExistsFn = func(
+							context.Context,
+							string,
+							*object.Datacenter) error {
+
+							return os.ErrNotExist
+						}
+						faker.copyDatastoreFileFn = func(
+							_ context.Context,
+							srcName string, _ *object.Datacenter,
+							_ string, _ *object.Datacenter,
+							_ bool) (*object.Task, error) {
+
+							copiedMu.Lock()
+							defer copiedMu.Unlock()
+							copied = append(copied, srcName)
+							return nil, nil
+						}
+						faker.listLibraryItemStorageFn = func(
+							context.Context,
+							string) ([]library.Storage, error) {
+
+							var storage []library.Storage
+							for _, name := range blobFileNames {
+								storage = append(storage, library.Storage{
+									Name:        name,
+									StorageURIs: []string{blobSourcePath(name)},
+									Cached:      true,
+								})
+							}
+							return storage, nil
+						}
+					})
+
+					It("should cache every file as an opaque file", func() {
+						spec := locSpec(vcSimCtx.StorageProfileID)
+						obj := getVMICacheObj(
+							nsInfo.Namespace, blobItemID, fakeString, spec)
+						Expect(vcSimCtx.Client.Create(ctx, &obj)).To(Succeed())
+						key := ctrlclient.ObjectKeyFromObject(&obj)
+
+						Eventually(func(g Gomega) {
+							obj := getObj(key)
+							assertCondTrue(g, obj, cndHdwReady)
+							assertCondTrue(g, obj, cndPrvReady)
+							assertCondTrue(g, obj, cndFilReady)
+							assertCondTrue(g, obj, cndRdyReady)
+							g.Expect(obj.Status.Locations).To(HaveLen(1))
+							assertBlobLocation(g, obj, spec)
+						}, 10*time.Second, 1*time.Second).Should(Succeed())
+
+						copiedMu.Lock()
+						defer copiedMu.Unlock()
+						var expected []string
+						for _, name := range blobFileNames {
+							expected = append(expected, blobSourcePath(name))
+						}
+						// The fake reports every file as not cached, so a file
+						// may be copied again by a later reconcile.
+						Expect(copied).To(ContainElements(expected))
+						Expect(copied).To(HaveEach(BeElementOf(expected)))
+					})
+
+					It("should cache to a location added after creation", func() {
+						obj := getVMICacheObj(nsInfo.Namespace, blobItemID, fakeString)
+						Expect(vcSimCtx.Client.Create(ctx, &obj)).To(Succeed())
+						key := ctrlclient.ObjectKeyFromObject(&obj)
+
+						Eventually(func(g Gomega) {
+							obj := getObj(key)
+							assertCondTrue(g, obj, cndHdwReady)
+							g.Expect(obj.Status.Locations).To(BeEmpty())
+						}, 10*time.Second, 1*time.Second).Should(Succeed())
+
+						// Simulate an external writer adding a location.
+						spec := locSpec(vcSimCtx.StorageProfileID)
+						Eventually(func(g Gomega) {
+							obj := getObj(key)
+							obj.Spec.Locations = []vmopv1.VirtualMachineImageCacheLocationSpec{spec}
+							g.Expect(vcSimCtx.Client.Update(ctx, &obj)).To(Succeed())
+						}).Should(Succeed())
+
+						Eventually(func(g Gomega) {
+							obj := getObj(key)
+							assertCondTrue(g, obj, cndFilReady)
+							assertCondTrue(g, obj, cndRdyReady)
+							g.Expect(obj.Status.Locations).To(HaveLen(1))
+							assertBlobLocation(g, obj, spec)
+						}, 10*time.Second, 1*time.Second).Should(Succeed())
+					})
+
+					It("should cache to each of two locations separately", func() {
+						spec1 := locSpec(vcSimCtx.StorageProfileID)
+						spec2 := locSpec(vcSimCtx.EncryptedStorageProfileID)
+						obj := getVMICacheObj(
+							nsInfo.Namespace, blobItemID, fakeString, spec1, spec2)
+						Expect(vcSimCtx.Client.Create(ctx, &obj)).To(Succeed())
+						key := ctrlclient.ObjectKeyFromObject(&obj)
+
+						Eventually(func(g Gomega) {
+							obj := getObj(key)
+							assertCondTrue(g, obj, cndFilReady)
+							g.Expect(obj.Status.Locations).To(HaveLen(2))
+							assertBlobLocation(g, obj, spec1)
+							assertBlobLocation(g, obj, spec2)
+
+							// The cache directories differ by profile.
+							g.Expect(obj.Status.Locations[0].Files[0].ID).
+								ToNot(Equal(obj.Status.Locations[1].Files[0].ID))
+						}, 10*time.Second, 1*time.Second).Should(Succeed())
+					})
+
+					It("should cache a location once the metadata is fixed by a new version", func() {
+						setMetadata(`{"files":[]}`)
+
+						spec := locSpec(vcSimCtx.StorageProfileID)
+						obj := getVMICacheObj(
+							nsInfo.Namespace, blobItemID, fakeString, spec)
+						Expect(vcSimCtx.Client.Create(ctx, &obj)).To(Succeed())
+						key := ctrlclient.ObjectKeyFromObject(&obj)
+
+						Eventually(func(g Gomega) {
+							obj := getObj(key)
+							assertCondFalse(g, obj, cndHdwReady, "Failed", "")
+							g.Expect(obj.Status.Locations).To(BeEmpty())
+						}, 10*time.Second, 1*time.Second).Should(Succeed())
+
+						setMetadata(blobMetadata)
+						Eventually(func(g Gomega) {
+							obj := getObj(key)
+							obj.Spec.ProviderVersion = "fake2"
+							g.Expect(vcSimCtx.Client.Update(ctx, &obj)).To(Succeed())
+						}).Should(Succeed())
+
+						Eventually(func(g Gomega) {
+							obj := getObj(key)
+							assertCondTrue(g, obj, cndHdwReady)
+							assertCondTrue(g, obj, cndFilReady)
+							g.Expect(obj.Status.Locations).To(HaveLen(1))
+							assertBlobLocation(g, obj, spec)
+						}, 10*time.Second, 1*time.Second).Should(Succeed())
+					})
+
+					It("should leave the previous state in place when a new version has invalid metadata", func() {
+						spec := locSpec(vcSimCtx.StorageProfileID)
+						obj := getVMICacheObj(
+							nsInfo.Namespace, blobItemID, fakeString, spec)
+						Expect(vcSimCtx.Client.Create(ctx, &obj)).To(Succeed())
+						key := ctrlclient.ObjectKeyFromObject(&obj)
+
+						Eventually(func(g Gomega) {
+							obj := getObj(key)
+							assertCondTrue(g, obj, cndRdyReady)
+							assertBlobLocation(g, obj, spec)
+						}, 10*time.Second, 1*time.Second).Should(Succeed())
+
+						setMetadata(`{"files":[`)
+						Eventually(func(g Gomega) {
+							obj := getObj(key)
+							obj.Spec.ProviderVersion = "fake2"
+							g.Expect(vcSimCtx.Client.Update(ctx, &obj)).To(Succeed())
+						}).Should(Succeed())
+
+						Eventually(func(g Gomega) {
+							obj := getObj(key)
+							assertCondFalse(g, obj, cndHdwReady, "Failed", "failed to create or patch blob configmap: failed to parse blob metadata")
+							assertCondFalse(g, obj, cndRdyReady, "Failed", "")
+
+							// The previous state is not cleared.
+							g.Expect(obj.Status.Blob).ToNot(BeNil())
+							g.Expect(obj.Status.Blob.ProviderVersion).To(Equal(fakeString))
+							g.Expect(obj.Status.Locations).To(HaveLen(1))
+							g.Expect(obj.Status.Locations[0].Files).To(HaveLen(len(blobFileNames)))
+
+							var cm corev1.ConfigMap
+							g.Expect(vcSimCtx.Client.Get(ctx, key, &cm)).To(Succeed())
+							g.Expect(cm.Data["value"]).To(Equal(blobMetadata))
+							g.Expect(cm.Data["contentVersion"]).To(Equal(fakeString))
+						}, 10*time.Second, 1*time.Second).Should(Succeed())
+					})
+				})
+			})
 
 			Context("Cleanup Empty ProfileIDs", func() {
 				It("should remove spec locations with empty profileID and requeue", func() {
@@ -1064,6 +1711,14 @@ type fakeClient struct {
 		ctx context.Context,
 		itemID string) (*ovf.Envelope, error)
 
+	retrieveBlobMetadataByLibraryItemIDFn func(
+		ctx context.Context,
+		itemID string) (string, error)
+
+	listLibraryItemFileNamesFn func(
+		ctx context.Context,
+		itemID string) ([]string, error)
+
 	syncLibraryItemFn func(
 		ctx context.Context,
 		item *library.Item,
@@ -1103,6 +1758,8 @@ func (m *fakeClient) reset() {
 	m.updateLibraryItemFn = nil
 	m.retrieveOvfEnvelopeFromLibraryItemFn = nil
 	m.retrieveOvfEnvelopeByLibraryItemIDFn = nil
+	m.retrieveBlobMetadataByLibraryItemIDFn = nil
+	m.listLibraryItemFileNamesFn = nil
 	m.syncLibraryItemFn = nil
 	m.listLibraryItemStorageFn = nil
 	m.resolveLibraryItemStorageFn = nil
@@ -1300,6 +1957,19 @@ func (m *fakeClient) RetrieveOvfEnvelopeByLibraryItemID(
 	return nil, nil
 }
 
+func (m *fakeClient) RetrieveBlobMetadataByLibraryItemID(
+	ctx context.Context,
+	itemID string) (string, error) {
+
+	m.RLock()
+	defer m.RUnlock()
+
+	if fn := m.retrieveBlobMetadataByLibraryItemIDFn; fn != nil {
+		return fn(ctx, itemID)
+	}
+	return "", nil
+}
+
 func (m *fakeClient) SyncLibraryItem(
 	ctx context.Context,
 	item *library.Item,
@@ -1312,6 +1982,19 @@ func (m *fakeClient) SyncLibraryItem(
 		return fn(ctx, item, force)
 	}
 	return nil
+}
+
+func (m *fakeClient) ListLibraryItemFileNames(
+	ctx context.Context,
+	itemID string) ([]string, error) {
+
+	m.RLock()
+	defer m.RUnlock()
+
+	if fn := m.listLibraryItemFileNamesFn; fn != nil {
+		return fn(ctx, itemID)
+	}
+	return nil, nil
 }
 
 func (m *fakeClient) ListLibraryItemStorage(

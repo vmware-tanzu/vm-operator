@@ -6,6 +6,7 @@ package contentlibrary_test
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -76,6 +77,96 @@ func clTests() {
 				ovfEnvelope, err := clProvider.RetrieveOvfEnvelopeFromLibraryItem(ctx, item)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(ovfEnvelope).ToNot(BeNil())
+			})
+		})
+
+		Context("ListLibraryItemFileNames", func() {
+
+			It("returns the names of the item's files", func() {
+				item, err := clProvider.GetLibraryItem(ctx, ctx.ContentLibraryID, ctx.ContentLibraryItem1Name, true)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(item).ToNot(BeNil())
+
+				names, err := clProvider.ListLibraryItemFileNames(ctx, item.ID)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(names).To(ContainElement(HaveSuffix(".ovf")))
+			})
+
+			It("returns an error for an unknown item", func() {
+				names, err := clProvider.ListLibraryItemFileNames(ctx, "dummy-item-id")
+				Expect(err).To(MatchError(ContainSubstring("failed to list files of library item dummy-item-id")))
+				Expect(names).To(BeNil())
+			})
+		})
+
+		Context("RetrieveBlobMetadataByLibraryItemID", func() {
+
+			// createBlobItem creates a blob-type item that contains a single
+			// file with the given name and content, and returns its ID.
+			createBlobItem := func(fileName, content string) string {
+				dir := GinkgoT().TempDir()
+				filePath := filepath.Join(dir, fileName)
+				Expect(os.WriteFile(filePath, []byte(content), 0o600)).To(Succeed())
+
+				itemName := strings.ReplaceAll(fileName, ".", "-") + "-item"
+				Expect(clProvider.CreateLibraryItem(
+					ctx,
+					library.Item{
+						Name:      itemName,
+						Type:      contentlibrary.ItemTypeBlob,
+						LibraryID: ctx.LocalContentLibraryID,
+					},
+					filePath)).To(Succeed())
+
+				item, err := clProvider.GetLibraryItem(
+					ctx, ctx.LocalContentLibraryID, itemName, true)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(item).ToNot(BeNil())
+				return item.ID
+			}
+
+			It("returns the content of metadata.json", func() {
+				const content = `{"files":[{"name":"vmlinuz","type":"kernel"}]}`
+				itemID := createBlobItem(contentlibrary.BlobMetadataFileName, content)
+
+				data, err := clProvider.RetrieveBlobMetadataByLibraryItemID(ctx, itemID)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(data).To(Equal(content))
+			})
+
+			It("returns an error when metadata.json is larger than 1 MiB", func() {
+				itemID := createBlobItem(
+					contentlibrary.BlobMetadataFileName,
+					strings.Repeat("a", 1024*1024+1))
+
+				data, err := clProvider.RetrieveBlobMetadataByLibraryItemID(ctx, itemID)
+				Expect(err).To(MatchError(ContainSubstring("exceeds the maximum size")))
+				Expect(data).To(BeEmpty())
+			})
+
+			It("returns an error when the item has no metadata.json", func() {
+				itemID := createBlobItem("vmlinuz", "kernel")
+
+				data, err := clProvider.RetrieveBlobMetadataByLibraryItemID(ctx, itemID)
+				Expect(err).To(MatchError(ContainSubstring(
+					`file "metadata.json" is not available for download for ` + itemID)))
+				Expect(data).To(BeEmpty())
+			})
+
+			It("returns an error when the item is not a blob", func() {
+				item, err := clProvider.GetLibraryItem(ctx, ctx.ContentLibraryID, ctx.ContentLibraryItem1Name, true)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(item).ToNot(BeNil())
+
+				data, err := clProvider.RetrieveBlobMetadataByLibraryItemID(ctx, item.ID)
+				Expect(err).To(MatchError(ContainSubstring("is not a blob")))
+				Expect(data).To(BeEmpty())
+			})
+
+			It("returns an error for an unknown item", func() {
+				data, err := clProvider.RetrieveBlobMetadataByLibraryItemID(ctx, "dummy-item-id")
+				Expect(err).To(MatchError(ContainSubstring("404 Not Found")))
+				Expect(data).To(BeEmpty())
 			})
 		})
 

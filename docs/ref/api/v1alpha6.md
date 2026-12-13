@@ -2569,6 +2569,25 @@ _Appears in:_
 Please note, this is only applicable to Nvidia vGPUs. |
 | `migrationType` _[VirtualMachineVGPUMigrationType](#virtualmachinevgpumigrationtype)_ | MigrationType describes the vGPU's observed vMotion support. |
 
+### VirtualMachineImageCacheBlobStatus
+
+
+
+VirtualMachineImageCacheBlobStatus describes the observed status of the cached
+metadata of a blob-type library item.
+
+_Appears in:_
+- [VirtualMachineImageCacheStatus](#virtualmachineimagecachestatus)
+
+| Field | Description |
+| --- | --- |
+| `configMapName` _string_ | ConfigMapName describes the name of the ConfigMap resource that contains
+the blob item's metadata.json file. The data is located in the ConfigMap
+key "value". |
+| `providerVersion` _string_ | ProviderVersion describes the observed provider version at which the
+metadata is cached.
+The provider is Content Library, the version is the content version. |
+
 ### VirtualMachineImageCacheFileStatus
 
 
@@ -2699,6 +2718,8 @@ _Appears in:_
 | --- | --- |
 | `locations` _[VirtualMachineImageCacheLocationStatus](#virtualmachineimagecachelocationstatus) array_ | Locations describe the observed locations where the image is cached. |
 | `ovf` _[VirtualMachineImageCacheOVFStatus](#virtualmachineimagecacheovfstatus)_ | OVF describes the observed status of the cached OVF content. |
+| `blob` _[VirtualMachineImageCacheBlobStatus](#virtualmachineimagecacheblobstatus)_ | Blob describes the observed status of the cached metadata of a blob-type
+library item. |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#condition-v1-meta) array_ | Conditions describes any conditions associated with this cached image.
 
 Generally this should just include the ReadyType condition, which will

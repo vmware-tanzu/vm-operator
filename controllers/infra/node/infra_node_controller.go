@@ -22,11 +22,18 @@ import (
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
 
 type provider interface {
 	ComputeCPUMinFrequency(ctx context.Context) error
 }
+
+// SkipNameValidation is used for testing to allow multiple controllers with the
+// same name since Controller-Runtime has a global singleton registry to
+// prevent controllers with the same name, even if attached to different
+// managers.
+var SkipNameValidation *bool
 
 // AddToManager adds this package's controller to the provided manager.
 func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) error {
@@ -68,8 +75,15 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 			},
 		).
 		WithOptions(controller.Options{
+			SkipNameValidation:      SkipNameValidation,
 			MaxConcurrentReconciles: ctx.GetMaxConcurrentReconciles(controllerNameShort, 0),
-			LogConstructor:          pkglog.ControllerLogConstructor(controllerNameShort, controlledType, mgr.GetScheme()),
+			// Run in every pod, not just the leader. The reconciler only
+			// computes a process-local value (the minimum CPU frequency used
+			// to convert legacy VM class CPU values) and writes nothing to the
+			// cluster. The conversion webhook serves requests from every pod,
+			// so every pod needs the value, not just the leader.
+			NeedLeaderElection: ptr.To(false),
+			LogConstructor:     pkglog.ControllerLogConstructor(controllerNameShort, controlledType, mgr.GetScheme()),
 		}).
 		Complete(r)
 }

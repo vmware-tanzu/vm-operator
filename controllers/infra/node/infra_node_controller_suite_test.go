@@ -14,6 +14,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/controllers/infra/node"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	providerfake "github.com/vmware-tanzu/vm-operator/pkg/providers/fake"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
 
@@ -31,6 +32,9 @@ func TestInfraNodeProvider(t *testing.T) {
 	suite.Register(t, "Infra Node Controller suite", intgTests, nil)
 }
 
-var _ = BeforeSuite(suite.BeforeSuite)
+var _ = BeforeSuite(func() {
+	node.SkipNameValidation = ptr.To(true)
+	suite.BeforeSuite()
+})
 
 var _ = AfterSuite(suite.AfterSuite)

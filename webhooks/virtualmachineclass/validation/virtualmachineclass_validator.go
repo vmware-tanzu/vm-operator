@@ -77,6 +77,9 @@ func (v validator) ValidateCreate(ctx *pkgctx.WebhookRequestContext) admission.R
 	vGPUErrs, warnings := v.validateVGPUs(vmClass.Spec.Hardware.VGPUs)
 	fieldErrs = append(fieldErrs, vGPUErrs...)
 	fieldErrs = append(fieldErrs, v.validateDirectPathIODevices(vmClass.Spec.Hardware.DynamicDirectPathIODevices)...)
+	fieldErrs = append(fieldErrs, validateComputePolicies(vmClass)...)
+	fieldErrs = append(fieldErrs, validateRawConfigSpecKeys(vmClass)...)
+	warnings = append(warnings, warnRawConfigSpecKeys(vmClass)...)
 
 	validationErrs := make([]string, 0, len(fieldErrs))
 	for _, fieldErr := range fieldErrs {
@@ -123,6 +126,20 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 		fieldErrs = append(fieldErrs, v.validateDirectPathIODevices(vmClass.Spec.Hardware.DynamicDirectPathIODevices)...)
 	}
 
+	// Check the compute policies only when something they depend on changes,
+	// for the same reason.
+	if !apiequality.Semantic.DeepEqual(vmClass.Spec.CPUAdvanced, oldVMClass.Spec.CPUAdvanced) ||
+		!apiequality.Semantic.DeepEqual(vmClass.Spec.MemoryAdvanced, oldVMClass.Spec.MemoryAdvanced) ||
+		!apiequality.Semantic.DeepEqual(vmClass.Spec.CPU, oldVMClass.Spec.CPU) ||
+		!apiequality.Semantic.DeepEqual(vmClass.Spec.ConfigSpec, oldVMClass.Spec.ConfigSpec) {
+
+		fieldErrs = append(fieldErrs, validateComputePolicies(vmClass)...)
+	}
+	if !apiequality.Semantic.DeepEqual(vmClass.Spec.ConfigSpec, oldVMClass.Spec.ConfigSpec) {
+		fieldErrs = append(fieldErrs, validateRawConfigSpecKeys(vmClass)...)
+		warnings = append(warnings, warnRawConfigSpecKeys(vmClass)...)
+	}
+
 	validationErrs := make([]string, 0, len(fieldErrs))
 	for _, fieldErr := range fieldErrs {
 		validationErrs = append(validationErrs, fieldErr.Error())
@@ -137,10 +154,13 @@ func (v validator) validatePolicies(ctx *pkgctx.WebhookRequestContext, vmClass *
 	request, limits := vmClass.Spec.Resources.Requests, vmClass.Spec.Resources.Limits
 	reqPath := field.NewPath("spec", "resources", "requests")
 
-	// Validate the CPU request.
-	cpuRequest, cpuLimit := vmopv1.ClassResourceDefault(request.CPU), vmopv1.ClassResourceDefault(limits.CPU)
-	if !isRequestLimitValid(cpuRequest, cpuLimit) {
-		allErrs = append(allErrs, field.Invalid(reqPath.Child("cpu"), cpuRequest.String(), invalidCPUReqMsg))
+	// Validate the CPU request. The frequencies are compared as MHz.
+	cpuRequest, _ := request.CPUFrequency.MHzDefault()
+	cpuLimit, _ := limits.CPUFrequency.MHzDefault()
+	if cpuRequest != 0 && cpuLimit != 0 && cpuRequest > cpuLimit {
+		allErrs = append(allErrs, field.Invalid(
+			reqPath.Child("cpuFrequency"),
+			string(*request.CPUFrequency.Default), invalidCPUReqMsg))
 	}
 
 	// Validate the memory request.
@@ -250,4 +270,139 @@ func (v validator) vmClassFromUnstructured(obj runtime.Unstructured) (*vmopv1.Vi
 
 func isRequestLimitValid(request, limit resource.Quantity) bool {
 	return request.IsZero() || limit.IsZero() || request.Cmp(limit) <= 0
+}
+
+func validateComputePolicies(class *vmopv1.VirtualMachineClass) field.ErrorList {
+	cpu := class.Spec.CPUAdvanced
+	if cpu == nil && class.Spec.MemoryAdvanced == nil {
+		return nil
+	}
+
+	var errors field.ErrorList
+	if cpu != nil {
+		errors = append(errors, validateCPUTopology(class)...)
+		errors = append(errors, validateLatencyThreads(class)...)
+	}
+
+	// The provider renders the typed presets into the ConfigSpec with strict
+	// projection, so a class it cannot render would fail every VM of the class.
+	if len(errors) == 0 {
+		if _, err := vmopv1.ProjectClassConfigSpec(&class.Spec); err != nil {
+			errors = append(errors, field.Invalid(
+				field.NewPath("spec", "configSpec"), string(class.Spec.ConfigSpec),
+				"the typed CPU and memory presets cannot be rendered into it: "+err.Error()))
+		}
+	}
+	if cpu == nil {
+		return errors
+	}
+	if cpu.LatencySensitivity == nil || cpu.LatencySensitivity.Allowed == nil {
+		return errors
+	}
+	path := field.NewPath("spec", "cpuAdvanced", "latencySensitivity", "allowed")
+	valid := []string{"Normal", "High", "HighWithHyperthreading"}
+	for i, value := range *cpu.LatencySensitivity.Allowed {
+		switch vmopv1.VirtualMachineLatencySensitivityLevel(value) {
+		case vmopv1.VirtualMachineLatencySensitivityNormal, vmopv1.VirtualMachineLatencySensitivityHigh, vmopv1.VirtualMachineLatencySensitivityHighWithHyperthreading:
+		default:
+			errors = append(errors, field.NotSupported(path.Index(i), value, valid))
+		}
+	}
+	return errors
+}
+
+// validateCPUTopology checks the cross-field topology invariant that the class
+// schema also enforces with CEL. Writes through older API versions skip the
+// CEL rule, and conversion can restore a topology next to a CPU size the older
+// writer changed, so the webhook repeats the check for every version.
+func validateCPUTopology(class *vmopv1.VirtualMachineClass) field.ErrorList {
+	topology := class.Spec.CPUAdvanced.Topology
+	if topology == nil {
+		return nil
+	}
+	nodes := vmopv1.ClassIntDefault(topology.VNUMANodeCount)
+	if nodes == nil || *nodes <= 0 {
+		return nil
+	}
+	path := field.NewPath("spec", "cpuAdvanced", "topology", "vnumaNodeCount")
+	cores := vmopv1.ClassIntDefault(topology.CoresPerSocket)
+	if cores == nil || *cores <= 0 {
+		return field.ErrorList{field.Invalid(path, *nodes,
+			"a positive vnumaNodeCount default requires positive coresPerSocket default")}
+	}
+	size := vmopv1.ClassResourceDefault(class.Spec.CPU)
+	count, whole := size.AsInt64()
+	if !whole || count <= 0 || count%int64(*nodes) != 0 {
+		return field.ErrorList{field.Invalid(path, *nodes,
+			"a positive vnumaNodeCount default requires a divisible CPU size default")}
+	}
+	perNode := count / int64(*nodes)
+	if perNode%int64(*cores) != 0 && int64(*cores)%perNode != 0 {
+		return field.ErrorList{field.Invalid(path, *nodes,
+			"the cores per NUMA node, the CPU size divided by vnumaNodeCount, must be a multiple or divisor of the coresPerSocket default")}
+	}
+	return nil
+}
+
+// validateLatencyThreads rejects a Normal or High latency default next to a raw
+// simultaneousThreads other than 1, which would mean hyperthreading. Conversion
+// and the provider do not rewrite the raw value, so the contradiction must not
+// be written; HighWithHyperthreading is the typed way to ask for it. It only
+// applies when a typed latency default is set, so a class that does not use the
+// typed field keeps whatever ConfigSpec it had.
+func validateLatencyThreads(class *vmopv1.VirtualMachineClass) field.ErrorList {
+	policy := class.Spec.CPUAdvanced.LatencySensitivity
+	value := vmopv1.ClassEnumDefault(policy)
+	if value == nil ||
+		vmopv1.VirtualMachineLatencySensitivityLevel(*value) == vmopv1.VirtualMachineLatencySensitivityHighWithHyperthreading ||
+		len(class.Spec.ConfigSpec) == 0 {
+
+		return nil
+	}
+	path := field.NewPath("spec", "cpuAdvanced", "latencySensitivity")
+	doc, err := vmopv1.ParseClassConfigSpec(class.Spec.ConfigSpec)
+	if err != nil {
+		return field.ErrorList{field.Invalid(path, *value,
+			"spec.configSpec must be a JSON object to check simultaneousThreads: "+err.Error())}
+	}
+	var threads int32
+	ok, err := doc.Get("simultaneousThreads", &threads)
+	if err != nil {
+		return field.ErrorList{field.Invalid(path, *value,
+			"spec.configSpec.simultaneousThreads must be an integer: "+err.Error())}
+	}
+	if !ok || threads == 1 {
+		return nil
+	}
+	return field.ErrorList{field.Invalid(path, *value,
+		"must be HighWithHyperthreading when spec.configSpec.simultaneousThreads is not 1")}
+}
+
+// validateRawConfigSpecKeys rejects a raw ConfigSpec key that a typed field
+// covers when the key holds a value the typed field can express and the typed
+// field has no default. A write through an older API version never reaches
+// here with such a key, because conversion has already promoted it.
+func validateRawConfigSpecKeys(class *vmopv1.VirtualMachineClass) field.ErrorList {
+	spec := class.Spec.DeepCopy()
+	vmopv1.DropElevatedClassConfigSpecKeys(spec)
+
+	var errs field.ErrorList
+	for _, key := range vmopv1.ExpressibleClassConfigSpecKeys(spec) {
+		errs = append(errs, field.Invalid(
+			field.NewPath("spec", "configSpec", key), "",
+			"set this value with the typed field in spec.cpuAdvanced or spec.memoryAdvanced instead"))
+	}
+	return errs
+}
+
+// warnRawConfigSpecKeys warns about a raw ConfigSpec key that a typed field
+// covers but that holds a value the typed field cannot express, so it stays raw.
+func warnRawConfigSpecKeys(class *vmopv1.VirtualMachineClass) admission.Warnings {
+	keys := vmopv1.UnexpressibleClassConfigSpecKeys(&class.Spec)
+	warnings := make(admission.Warnings, 0, len(keys))
+	for _, key := range keys {
+		warnings = append(warnings, fmt.Sprintf(
+			"spec.configSpec.%s holds a value that the typed CPU and memory fields cannot express, so it stays in the raw ConfigSpec", key))
+	}
+	return warnings
 }

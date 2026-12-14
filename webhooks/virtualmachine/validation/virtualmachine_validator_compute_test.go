@@ -32,6 +32,12 @@ var _ = Describe(
 			return &p
 		}
 
+		// f returns a pointer to a CPUFrequency.
+		f := func(s string) *vmopv1.CPUFrequency {
+			p := vmopv1.CPUFrequency(s)
+			return &p
+		}
+
 		BeforeEach(func() {
 			ctx = newUnitTestContextForValidatingWebhook(true)
 			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
@@ -218,15 +224,15 @@ var _ = Describe(
 		Context("limits field validations", func() {
 			DescribeTable("limits.{cpu,memory} must be > 0 when set (nil = unlimited)",
 				doTest,
-				Entry("limits.cpu = 0 → rejected",
+				Entry("limits.cpuFrequency = 0MHz → rejected",
 					testParams{
 						setup: func(ctx *unitValidatingWebhookContext) {
 							ctx.vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
-								Limits: &vmopv1.VirtualMachineResourceQuantity{CPU: q("0")},
+								Limits: &vmopv1.VirtualMachineResourceQuantity{CPUFrequency: f("0MHz")},
 							}
 						},
 						expectAllowed: false,
-						validate:      doValidateWithMsg("spec.resources.limits.cpu: Invalid value", "must be greater than 0 or -1 (unlimited) when set"),
+						validate:      doValidateWithMsg("spec.resources.limits.cpuFrequency: Invalid value", "must be greater than 0 when set"),
 					},
 				),
 				Entry("limits.memory = 0 → rejected",
@@ -240,11 +246,11 @@ var _ = Describe(
 						validate:      doValidateWithMsg("spec.resources.limits.memory: Invalid value", "must be greater than 0 or -1 (unlimited) when set"),
 					},
 				),
-				Entry("limits.cpu = -1 (unlimited sentinel) → accepted",
+				Entry("limits.cpuFrequency unset (unlimited) → accepted",
 					testParams{
 						setup: func(ctx *unitValidatingWebhookContext) {
 							ctx.vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
-								Limits: &vmopv1.VirtualMachineResourceQuantity{CPU: q("-1")},
+								Limits: &vmopv1.VirtualMachineResourceQuantity{Memory: q("8Gi")},
 							}
 						},
 						expectAllowed: true,
@@ -260,15 +266,47 @@ var _ = Describe(
 						expectAllowed: true,
 					},
 				),
-				Entry("limits.cpu = -2 (negative, not the -1 sentinel) → rejected",
+				Entry("limits.cpuFrequency = -2MHz → rejected",
 					testParams{
 						setup: func(ctx *unitValidatingWebhookContext) {
 							ctx.vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
-								Limits: &vmopv1.VirtualMachineResourceQuantity{CPU: q("-2")},
+								Limits: &vmopv1.VirtualMachineResourceQuantity{CPUFrequency: f("-2MHz")},
 							}
 						},
 						expectAllowed: false,
-						validate:      doValidateWithMsg("spec.resources.limits.cpu: Invalid value", "must be greater than 0 or -1 (unlimited) when set"),
+						validate:      doValidateWithMsg("spec.resources.limits.cpuFrequency: Invalid value", "invalid CPU frequency"),
+					},
+				),
+				Entry("limits.cpuFrequency = bare integer → rejected",
+					testParams{
+						setup: func(ctx *unitValidatingWebhookContext) {
+							ctx.vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
+								Limits: &vmopv1.VirtualMachineResourceQuantity{CPUFrequency: f("2000")},
+							}
+						},
+						expectAllowed: false,
+						validate:      doValidateWithMsg("spec.resources.limits.cpuFrequency: Invalid value", "a MHz or GHz unit is required"),
+					},
+				),
+				Entry("limits.cpuFrequency = milli suffix → rejected",
+					testParams{
+						setup: func(ctx *unitValidatingWebhookContext) {
+							ctx.vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
+								Limits: &vmopv1.VirtualMachineResourceQuantity{CPUFrequency: f("2000m")},
+							}
+						},
+						expectAllowed: false,
+						validate:      doValidateWithMsg("spec.resources.limits.cpuFrequency: Invalid value", "a MHz or GHz unit is required"),
+					},
+				),
+				Entry("limits.cpuFrequency = decimal GHz → accepted",
+					testParams{
+						setup: func(ctx *unitValidatingWebhookContext) {
+							ctx.vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
+								Limits: &vmopv1.VirtualMachineResourceQuantity{CPUFrequency: f("2.4GHz")},
+							}
+						},
+						expectAllowed: true,
 					},
 				),
 				Entry("limits.memory = -100 (negative, not the -1 sentinel) → rejected",
@@ -292,15 +330,15 @@ var _ = Describe(
 		Context("requests field validations", func() {
 			DescribeTable("requests.{cpu,memory} must not be negative when set",
 				doTest,
-				Entry("requests.cpu = -1 → rejected",
+				Entry("requests.cpuFrequency = -1MHz → rejected",
 					testParams{
 						setup: func(ctx *unitValidatingWebhookContext) {
 							ctx.vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
-								Requests: &vmopv1.VirtualMachineResourceQuantity{CPU: q("-1")},
+								Requests: &vmopv1.VirtualMachineResourceQuantity{CPUFrequency: f("-1MHz")},
 							}
 						},
 						expectAllowed: false,
-						validate:      doValidateWithMsg("spec.resources.requests.cpu: Invalid value", "must not be negative when set"),
+						validate:      doValidateWithMsg("spec.resources.requests.cpuFrequency: Invalid value", "invalid CPU frequency"),
 					},
 				),
 				Entry("requests.memory = -1 → rejected",
@@ -314,11 +352,11 @@ var _ = Describe(
 						validate:      doValidateWithMsg("spec.resources.requests.memory: Invalid value", "must not be negative when set"),
 					},
 				),
-				Entry("requests.cpu = 0 → accepted",
+				Entry("requests.cpuFrequency = 0MHz → accepted",
 					testParams{
 						setup: func(ctx *unitValidatingWebhookContext) {
 							ctx.vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
-								Requests: &vmopv1.VirtualMachineResourceQuantity{CPU: q("0")},
+								Requests: &vmopv1.VirtualMachineResourceQuantity{CPUFrequency: f("0MHz")},
 							}
 						},
 						expectAllowed: true,
@@ -344,16 +382,16 @@ var _ = Describe(
 		Context("ordering validations", func() {
 			DescribeTable("requests/size/limits ordering constraints",
 				doTest,
-				Entry("requests.cpu > limits.cpu → rejected",
+				Entry("requests.cpuFrequency > limits.cpuFrequency → rejected",
 					testParams{
 						setup: func(ctx *unitValidatingWebhookContext) {
 							ctx.vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
-								Requests: &vmopv1.VirtualMachineResourceQuantity{CPU: q("3000")},
-								Limits:   &vmopv1.VirtualMachineResourceQuantity{CPU: q("2000")},
+								Requests: &vmopv1.VirtualMachineResourceQuantity{CPUFrequency: f("3000MHz")},
+								Limits:   &vmopv1.VirtualMachineResourceQuantity{CPUFrequency: f("2000MHz")},
 							}
 						},
 						expectAllowed: false,
-						validate:      doValidateWithMsg("spec.resources.requests.cpu: Invalid value", "must be less than or equal to limits.cpu"),
+						validate:      doValidateWithMsg("spec.resources.requests.cpuFrequency: Invalid value", "must be less than or equal to limits.cpuFrequency"),
 					},
 				),
 				Entry("requests.memory > spec.memory → rejected",
@@ -391,12 +429,12 @@ var _ = Describe(
 						expectAllowed: true,
 					},
 				),
-				Entry("requests.cpu > 0 with limits.cpu = -1 (unlimited) → accepted",
+				Entry("requests.cpuFrequency > 0 with no limit (unlimited) → accepted",
 					testParams{
 						setup: func(ctx *unitValidatingWebhookContext) {
 							ctx.vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
-								Requests: &vmopv1.VirtualMachineResourceQuantity{CPU: q("3000")},
-								Limits:   &vmopv1.VirtualMachineResourceQuantity{CPU: q("-1")},
+								Requests: &vmopv1.VirtualMachineResourceQuantity{CPUFrequency: f("3000MHz")},
+								Limits:   &vmopv1.VirtualMachineResourceQuantity{Memory: q("8Gi")},
 							}
 						},
 						expectAllowed: true,
@@ -438,14 +476,14 @@ var _ = Describe(
 						validate:      doValidateWithMsg("spec.cpuAdvanced.latencySensitivity: Invalid value", "requires full memory reservation"),
 					},
 				),
-				Entry("High + requests.memory == spec.memory + requests.cpu > 0 → accepted",
+				Entry("High + requests.memory == spec.memory + requests.cpuFrequency > 0 → accepted",
 					testParams{
 						setup: func(ctx *unitValidatingWebhookContext) {
 							ctx.vm.Spec.Memory = q("8Gi")
 							ctx.vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
 								Requests: &vmopv1.VirtualMachineResourceQuantity{
-									Memory: q("8Gi"),
-									CPU:    q("2000"),
+									Memory:       q("8Gi"),
+									CPUFrequency: f("2000MHz"),
 								},
 							}
 							ctx.vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
@@ -455,11 +493,11 @@ var _ = Describe(
 						expectAllowed: true,
 					},
 				),
-				Entry("High + memoryAdvanced.reservationLockedToMax=true + requests.cpu > 0 → accepted",
+				Entry("High + memoryAdvanced.reservationLockedToMax=true + requests.cpuFrequency > 0 → accepted",
 					testParams{
 						setup: func(ctx *unitValidatingWebhookContext) {
 							ctx.vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
-								Requests: &vmopv1.VirtualMachineResourceQuantity{CPU: q("2000")},
+								Requests: &vmopv1.VirtualMachineResourceQuantity{CPUFrequency: f("2000MHz")},
 							}
 							ctx.vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
 								LatencySensitivity: ptr.To(vmopv1.VirtualMachineLatencySensitivityHigh),
@@ -1020,12 +1058,12 @@ var _ = Describe(
 						ctx.vm.Spec.Memory = q("32Gi")
 						ctx.vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
 							Requests: &vmopv1.VirtualMachineResourceQuantity{
-								CPU:    q("4000"),
-								Memory: q("8Gi"),
+								CPUFrequency: f("4000MHz"),
+								Memory:       q("8Gi"),
 							},
 							Limits: &vmopv1.VirtualMachineResourceQuantity{
-								CPU:    q("8000"),
-								Memory: q("16Gi"),
+								CPUFrequency: f("8000MHz"),
+								Memory:       q("16Gi"),
 							},
 						}
 						// coresPerSocket=4, vnumaNodeCount=4: coresPerNumaNode = 16/4 = 4, 4%4==0 → valid

@@ -62,13 +62,17 @@ func (m mutator) Mutate(ctx *pkgctx.WebhookRequestContext) admission.Response {
 
 	switch ctx.Op {
 	case admissionv1.Create:
-		// No-op
+		wasMutated = vmopv1.DropElevatedClassConfigSpecKeys(&modified.Spec)
 	case admissionv1.Update:
 		oldObj, err := m.vmClassFromUnstructured(ctx.OldObj)
 		if err != nil {
 			return admission.Errored(http.StatusInternalServerError, err)
 		}
 		if SetControllerName(modified, oldObj) {
+			wasMutated = true
+		}
+		// A typed default supplies the raw key's value, so remove the raw key.
+		if vmopv1.DropElevatedClassConfigSpecKeys(&modified.Spec) {
 			wasMutated = true
 		}
 	case admissionv1.Delete, admissionv1.Connect:

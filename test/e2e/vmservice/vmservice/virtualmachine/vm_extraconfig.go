@@ -886,7 +886,7 @@ func VMExtraConfigSpec(ctx context.Context, inputGetter func() VMExtraConfigSpec
 				latest.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{}
 			}
 			latest.Spec.Resources.Requests = &vmopv1.VirtualMachineResourceQuantity{
-				CPU: ptr.To(resource.MustParse(fmt.Sprintf("%d", fullCPURes))),
+				CPUFrequency: ptr.To(vmopv1.CPUFrequency(fmt.Sprintf("%dMHz", fullCPURes))),
 			}
 			latest.Spec.Resources.Limits = &vmopv1.VirtualMachineResourceQuantity{
 				Memory: memStatus.Total,

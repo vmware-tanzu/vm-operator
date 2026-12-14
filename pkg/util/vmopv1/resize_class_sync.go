@@ -10,6 +10,7 @@ import (
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
 
 // ─── Design note ────────────────────────────────────────────────────────────
@@ -66,22 +67,22 @@ func syncClassAllocationToSpec(vm *vmopv1.VirtualMachine, cs vimtypes.VirtualMac
 		if res := a.Reservation; res != nil {
 			if *res > 0 {
 				ensureRequests(vm)
-				vm.Spec.Resources.Requests.CPU = resource.NewQuantity(*res, resource.DecimalSI)
+				vm.Spec.Resources.Requests.CPUFrequency = ptr.To(vmopv1.NewCPUFrequencyMHz(*res))
 			} else if vm.Spec.Resources != nil && vm.Spec.Resources.Requests != nil {
 				// Class sets no CPU reservation (best-effort, Reservation=0): clear any
 				// previously backfilled or user-specified reservation so that
 				// OverwriteSpecComputeConfig does not re-apply the old value.
-				vm.Spec.Resources.Requests.CPU = nil
+				vm.Spec.Resources.Requests.CPUFrequency = nil
 			}
 		}
 		if lim := a.Limit; lim != nil {
 			if *lim > 0 {
 				ensureLimits(vm)
-				vm.Spec.Resources.Limits.CPU = resource.NewQuantity(*lim, resource.DecimalSI)
+				vm.Spec.Resources.Limits.CPUFrequency = ptr.To(vmopv1.NewCPUFrequencyMHz(*lim))
 			} else if *lim < 0 && vm.Spec.Resources != nil && vm.Spec.Resources.Limits != nil {
 				// Class sets unlimited CPU (Limit=-1): clear any previously backfilled
 				// or user-specified limit so the VM is uncapped in vSphere.
-				vm.Spec.Resources.Limits.CPU = nil
+				vm.Spec.Resources.Limits.CPUFrequency = nil
 			}
 		}
 	}

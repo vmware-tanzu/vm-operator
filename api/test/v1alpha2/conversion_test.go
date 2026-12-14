@@ -13,6 +13,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"k8s.io/apimachinery/pkg/api/apitesting/fuzzer"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/runtime"
 	runtimeserializer "k8s.io/apimachinery/pkg/runtime/serializer"
 	ctrlconversion "sigs.k8s.io/controller-runtime/pkg/conversion"
@@ -87,7 +88,7 @@ var _ = Describe("FuzzyConversion", Label("api", "fuzz"), func() {
 				},
 				Hub:   &vmopv1.VirtualMachineClass{},
 				Spoke: &vmopv1a2.VirtualMachineClass{},
-				FuzzerFuncs: []fuzzer.FuzzerFuncs{fuzztests.ClassPolicyFuzzerFuncs,
+				FuzzerFuncs: []fuzzer.FuzzerFuncs{fuzztests.ClassPolicyFuzzerFuncs, legacyClassCPUFuzzerFuncs,
 					overrideVirtualMachineFieldsFuncs,
 				},
 			}
@@ -345,4 +346,17 @@ func overrideVirtualMachineImageFieldsFuncs(codecs runtimeserializer.CodecFactor
 
 func ptrOf[T any](v T) *T {
 	return &v
+}
+
+// legacyClassCPUFuzzerFuncs leaves the CPU of a legacy class allocation unset.
+// It is in cores, which the conversion cannot turn into a CPU frequency
+// without host data. The class upgrade step converts it later, so until then a
+// legacy CPU does not survive a round trip through the hub version.
+func legacyClassCPUFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
+	return []interface{}{
+		func(in *vmopv1a2.VirtualMachineResourceSpec, c randfill.Continue) {
+			c.FillNoCustom(in)
+			in.Cpu = resource.Quantity{}
+		},
+	}
 }

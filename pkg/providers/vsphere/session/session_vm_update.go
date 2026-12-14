@@ -65,7 +65,6 @@ var (
 type VMUpdateArgs struct {
 	VMClass        vmopv1.VirtualMachineClass
 	ResourcePolicy *vmopv1.VirtualMachineSetResourcePolicy
-	MinCPUFreq     uint64
 	ExtraConfig    map[string]string
 	BootstrapData  vmlifecycle.BootstrapData
 	ConfigSpec     vimtypes.VirtualMachineConfigSpec

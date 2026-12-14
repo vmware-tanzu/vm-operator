@@ -141,6 +141,15 @@ func (c *Client) APIVersion() string {
 	return c.apiVersion
 }
 
+// ServerHost returns the host part of a Config.Server value.
+func ServerHost(server string) string {
+	if u, err := url.Parse(baseURL(server)); err == nil {
+		return u.Hostname()
+	}
+
+	return server
+}
+
 func baseURL(server string) string {
 	if strings.Contains(server, "://") {
 		return strings.TrimSuffix(server, "/")

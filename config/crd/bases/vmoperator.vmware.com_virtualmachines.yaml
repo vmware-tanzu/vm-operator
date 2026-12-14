@@ -15301,7 +15301,7 @@ spec:
                       level. Maps to ConfigSpec.LatencySensitivity.Level and
                       ConfigSpec.SimultaneousThreads (for HighWithHyperthreading).
                       Requires full CPU and memory reservation when set to High or
-                      HighWithHyperthreading: spec.resources.requests.cpu must be set to the
+                      HighWithHyperthreading: spec.resources.requests.cpuFrequency must be set to the
                       full capacity of the vCPUs in MHz, and spec.resources.requests.memory
                       must equal spec.memory unless spec.memoryAdvanced.reservationLockedToMax
                       is true.
@@ -15333,8 +15333,8 @@ spec:
                     type: boolean
                   topology:
                     description: |-
-                      Topology describes CPU topology configuration (cores per socket,
-                      cores per NUMA node, vNUMA exposure on hot-add). All sub-fields are
+                      Topology describes CPU topology configuration (cores per socket
+                      and the number of virtual NUMA nodes). All sub-fields are
                       optional and used together to define the guest CPU layout.
                     properties:
                       coresPerSocket:
@@ -16961,31 +16961,27 @@ spec:
                   limits:
                     description: |-
                       Limits is the host-level resource allocation ceiling.
-                      limits.cpu is in MHz (e.g. "2000"); limits.memory is in bytes
-                      (e.g. "8Gi").
-                      Each must be either greater than 0, or -1 to explicitly request no
-                      ceiling; a nil value also means unlimited, deferring to the VM Class
-                      or vSphere default. No other negative value is valid.
+                      limits.cpuFrequency is a frequency with a MHz or GHz unit
+                      (e.g. "2000MHz"); limits.memory is in bytes (e.g. "8Gi").
+                      A memory limit must be either greater than 0, or -1 to explicitly
+                      request no ceiling; a nil value also means unlimited, deferring to the
+                      VM Class or vSphere default. No other negative value is valid. A CPU
+                      frequency limit has no -1; leave it unset for unlimited.
                       Maps to CpuAllocation.Limit and MemoryAllocation.Limit.
                       Can be reconfigured while the VM is powered on.
                     properties:
-                      cpu:
-                        anyOf:
-                        - type: integer
-                        - type: string
+                      cpuFrequency:
                         description: |-
-                          CPU is a CPU resource quantity.
+                          CPUFrequency is a host-level CPU frequency allocation with a required
+                          MHz or GHz unit (e.g. "2000MHz" or "2GHz"). It is not a count of vCPUs;
+                          spec.cpu is the vCPU count.
 
-                          The value represents a host-level CPU allocation in MHz (e.g. "2000"
-                          for 2 GHz). For spec.resources.requests and spec.resources.limits, it
-                          maps to CpuAllocation.Reservation and CpuAllocation.Limit
-                          respectively.
-                        pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                        x-kubernetes-int-or-string: true
-                        x-kubernetes-validations:
-                        - message: CPU must be a whole number (e.g. '2000' for 2000
-                            MHz). The 'm' (milli) suffix is not supported.
-                          rule: type(self) != string || !self.endsWith('m')
+                          For spec.resources.requests and spec.resources.limits, it maps to
+                          CpuAllocation.Reservation and CpuAllocation.Limit respectively, in MHz.
+                          An unset limit means unlimited.
+                        maxLength: 20
+                        pattern: ^([0-9]+MHz|[0-9]+(\.[0-9]{1,3})?GHz)$
+                        type: string
                       memory:
                         anyOf:
                         - type: integer
@@ -17001,28 +16997,23 @@ spec:
                   requests:
                     description: |-
                       Requests is the host-level resource reservation (host guarantee).
-                      requests.cpu is in MHz (e.g. "2000"); requests.memory is in bytes
-                      (e.g. "8Gi").
+                      requests.cpuFrequency is a frequency with a MHz or GHz unit
+                      (e.g. "2000MHz"); requests.memory is in bytes (e.g. "8Gi").
                       Maps to CpuAllocation.Reservation and MemoryAllocation.Reservation.
                       Can be reconfigured while the VM is powered on.
                     properties:
-                      cpu:
-                        anyOf:
-                        - type: integer
-                        - type: string
+                      cpuFrequency:
                         description: |-
-                          CPU is a CPU resource quantity.
+                          CPUFrequency is a host-level CPU frequency allocation with a required
+                          MHz or GHz unit (e.g. "2000MHz" or "2GHz"). It is not a count of vCPUs;
+                          spec.cpu is the vCPU count.
 
-                          The value represents a host-level CPU allocation in MHz (e.g. "2000"
-                          for 2 GHz). For spec.resources.requests and spec.resources.limits, it
-                          maps to CpuAllocation.Reservation and CpuAllocation.Limit
-                          respectively.
-                        pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                        x-kubernetes-int-or-string: true
-                        x-kubernetes-validations:
-                        - message: CPU must be a whole number (e.g. '2000' for 2000
-                            MHz). The 'm' (milli) suffix is not supported.
-                          rule: type(self) != string || !self.endsWith('m')
+                          For spec.resources.requests and spec.resources.limits, it maps to
+                          CpuAllocation.Reservation and CpuAllocation.Limit respectively, in MHz.
+                          An unset limit means unlimited.
+                        maxLength: 20
+                        pattern: ^([0-9]+MHz|[0-9]+(\.[0-9]{1,3})?GHz)$
+                        type: string
                       memory:
                         anyOf:
                         - type: integer
@@ -17036,6 +17027,13 @@ spec:
                         x-kubernetes-int-or-string: true
                     type: object
                 type: object
+                x-kubernetes-validations:
+                - message: spec.resources.requests.cpuFrequency must be less than
+                    or equal to spec.resources.limits.cpuFrequency
+                  rule: '!has(self.requests) || !has(self.limits) || !has(self.requests.cpuFrequency)
+                    || !has(self.limits.cpuFrequency) || quantity(self.requests.cpuFrequency.replace(''Hz'',
+                    '''')).compareTo(quantity(self.limits.cpuFrequency.replace(''Hz'',
+                    ''''))) <= 0'
               restartMode:
                 default: TrySoft
                 description: |-
@@ -17669,10 +17667,6 @@ spec:
                           HotAddEnabled describes whether CPU hot-add is observed as enabled.
                           Maps to VirtualMachineConfigInfo.cpuHotAddEnabled.
                         type: boolean
-                      hotRemoveEnabled:
-                        description: HotRemoveEnabled reports whether CPU hot-remove
-                          is enabled.
-                        type: boolean
                       iommuEnabled:
                         description: |-
                           IOMMUEnabled describes whether Intel VT-d (IOMMU) is observed as enabled.
@@ -17785,22 +17779,6 @@ spec:
                         pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                         x-kubernetes-int-or-string: true
                     type: object
-                  sevEnabled:
-                    description: SEVEnabled reports whether AMD Secure Encrypted Virtualization
-                      is enabled.
-                    type: boolean
-                  sevSnpEnabled:
-                    description: SEVSNPEnabled reports whether AMD SEV Secure Nested
-                      Paging is enabled.
-                    type: boolean
-                  smcPresent:
-                    description: SMCPresent reports whether the virtual System Management
-                      Controller is present.
-                    type: boolean
-                  tdxEnabled:
-                    description: TDXEnabled reports whether Intel Trust Domain Extensions
-                      is enabled.
-                    type: boolean
                   vGPUs:
                     description: VGPUs describes the observed vGPUs used by this VM.
                     items:

@@ -64,7 +64,7 @@ var _ = Describe("SyncClassSizeAndAllocationToSpec", func() {
 		It("syncs only size and allocation — leaves topology and flags untouched", func() {
 			Expect(vm.Spec.CPU.Value()).To(Equal(int64(16)))
 			Expect(vm.Spec.Memory.Value()).To(Equal(int64(32768 * 1024 * 1024)))
-			Expect(vm.Spec.Resources.Requests.CPU.Value()).To(Equal(int64(3200)))
+			Expect(vm.Spec.Resources.Requests.CPUFrequency).To(HaveValue(Equal(vmopv1.CPUFrequency("3200MHz"))))
 			Expect(vm.Spec.Resources.Requests.Memory.Value()).To(Equal(int64(16384 * 1024 * 1024)))
 			if vm.Spec.CPUAdvanced != nil && vm.Spec.CPUAdvanced.Topology != nil {
 				Expect(vm.Spec.CPUAdvanced.Topology.CoresPerSocket).To(BeNil())
@@ -95,7 +95,7 @@ var _ = Describe("SyncClassSizeAndAllocationToSpec", func() {
 		It("sets size, full reservations, and memory reservation lock", func() {
 			Expect(vm.Spec.CPU.Value()).To(Equal(int64(2)))
 			Expect(vm.Spec.Memory.Value()).To(Equal(int64(2048 * 1024 * 1024)))
-			Expect(vm.Spec.Resources.Requests.CPU.Value()).To(Equal(int64(2000)))
+			Expect(vm.Spec.Resources.Requests.CPUFrequency).To(HaveValue(Equal(vmopv1.CPUFrequency("2000MHz"))))
 			Expect(vm.Spec.Resources.Requests.Memory.Value()).To(Equal(int64(2048 * 1024 * 1024)))
 			Expect(vm.Spec.MemoryAdvanced.ReservationLockedToMax).To(Equal(ptr.To(true)))
 			Expect(vm.Spec.CPUAdvanced).To(BeNil())
@@ -109,8 +109,8 @@ var _ = Describe("SyncClassSizeAndAllocationToSpec", func() {
 			vm.Spec.Memory = ptr.To(resource.MustParse("2Gi"))
 			vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
 				Requests: &vmopv1.VirtualMachineResourceQuantity{
-					CPU:    ptr.To(resource.MustParse("2000")),
-					Memory: ptr.To(resource.MustParse("2Gi")),
+					CPUFrequency: ptr.To(vmopv1.CPUFrequency("2000MHz")),
+					Memory:       ptr.To(resource.MustParse("2Gi")),
 				},
 			}
 			vm.Spec.MemoryAdvanced = &vmopv1.VirtualMachineMemoryAdvancedSpec{
@@ -132,7 +132,7 @@ var _ = Describe("SyncClassSizeAndAllocationToSpec", func() {
 
 		It("clears CPU and memory reservations and the memory reservation lock", func() {
 			Expect(vm.Spec.CPU.Value()).To(Equal(int64(2)))
-			Expect(vm.Spec.Resources.Requests.CPU).To(BeNil())
+			Expect(vm.Spec.Resources.Requests.CPUFrequency).To(BeNil())
 			Expect(vm.Spec.Resources.Requests.Memory).To(BeNil())
 			Expect(vm.Spec.MemoryAdvanced.ReservationLockedToMax).To(Equal(ptr.To(false)))
 			Expect(vm.Spec.CPUAdvanced).To(BeNil())

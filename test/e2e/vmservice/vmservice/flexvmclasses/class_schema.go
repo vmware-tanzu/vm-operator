@@ -27,8 +27,8 @@ func ClassSchemaSpec(ctx context.Context, inputGetter func() SpecInput) {
 	var client ctrlclient.Client
 
 	ginkgo.BeforeEach(func() {
-		if phase := stagedUpgradePhase(); phase != "" {
-			ginkgo.Skip(fmt.Sprintf("%s=%s selects the staged upgrade specs only", upgradePhaseEnv, phase))
+		if phase := StagedUpgradePhase(); phase != "" {
+			ginkgo.Skip(fmt.Sprintf("%s=%s selects the staged upgrade specs only", UpgradePhaseEnv, phase))
 		}
 		input := inputGetter()
 		Expect(input.Config).NotTo(BeNil())

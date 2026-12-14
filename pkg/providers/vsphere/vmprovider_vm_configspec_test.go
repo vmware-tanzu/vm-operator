@@ -548,8 +548,8 @@ func vmConfigSpecTests() {
 
 	Context("VM Class spec CPU reservation & limits are non-zero and ConfigSpec specifies CPU reservation", func() {
 		BeforeEach(func() {
-			vmClass.Spec.Resources.Requests.CPU.Default = ptr.To(resource.MustParse("2"))
-			vmClass.Spec.Resources.Limits.CPU.Default = ptr.To(resource.MustParse("3"))
+			vmClass.Spec.Resources.Requests.CPUFrequency.Default = ptr.To(vmopv1.CPUFrequency("2GHz"))
+			vmClass.Spec.Resources.Limits.CPUFrequency.Default = ptr.To(vmopv1.CPUFrequency("3GHz"))
 
 			// Specify a CPU reservation via ConfigSpec. This value should not be honored.
 			configSpec = &vimtypes.VirtualMachineConfigSpec{
@@ -562,26 +562,24 @@ func vmConfigSpecTests() {
 		It("VM gets CPU reservation from VM Class spec", func() {
 			Expect(conditions.IsTrue(vm, vmopv1.VirtualMachineConditionCreated)).To(BeTrue())
 
-			resources := &vmClass.Spec.Resources
-
 			var o mo.VirtualMachine
 			Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &o)).To(Succeed())
 
 			reservation := o.Config.CpuAllocation.Reservation
 			Expect(reservation).ToNot(BeNil())
-			Expect(*reservation).To(Equal(virtualmachine.CPUQuantityToMhz(*resources.Requests.CPU.Default, vcsimCPUFreq)))
+			Expect(*reservation).To(Equal(int64(2000)))
 			Expect(*reservation).ToNot(Equal(*configSpec.CpuAllocation.Reservation))
 
 			limit := o.Config.CpuAllocation.Limit
 			Expect(limit).ToNot(BeNil())
-			Expect(*limit).To(Equal(virtualmachine.CPUQuantityToMhz(*resources.Limits.CPU.Default, vcsimCPUFreq)))
+			Expect(*limit).To(Equal(int64(3000)))
 		})
 	})
 
 	Context("VM Class spec CPU reservation is zero and ConfigSpec specifies CPU reservation", func() {
 		BeforeEach(func() {
-			vmClass.Spec.Resources.Requests.CPU.Default = ptr.To(resource.MustParse("0"))
-			vmClass.Spec.Resources.Limits.CPU.Default = ptr.To(resource.MustParse("0"))
+			vmClass.Spec.Resources.Requests.CPUFrequency.Default = ptr.To(vmopv1.CPUFrequency("0MHz"))
+			vmClass.Spec.Resources.Limits.CPUFrequency.Default = ptr.To(vmopv1.CPUFrequency("0MHz"))
 
 			// Specify a CPU reservation via ConfigSpec
 			configSpec = &vimtypes.VirtualMachineConfigSpec{
@@ -601,6 +599,23 @@ func vmConfigSpecTests() {
 			Expect(reservation).ToNot(BeNil())
 			Expect(*reservation).ToNot(BeZero())
 			Expect(*reservation).To(Equal(*configSpec.CpuAllocation.Reservation))
+		})
+	})
+
+	Context("VM Class guarantees all guest memory with the reservation lock", func() {
+		BeforeEach(func() {
+			vmClass.Spec.Memory = vmopv1.FixedClassResource(resource.MustParse("4Gi"))
+			vmClass.Spec.Resources.Requests.Memory = vmopv1.FixedClassResource(resource.MustParse("4Gi"))
+			vmClass.Spec.Resources.Limits.Memory = vmopv1.FixedClassResource(resource.MustParse("4Gi"))
+			vmClass.Spec.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvancedSpec{ReservationLockedToMax: vmopv1.FixedClassBool(true)}
+		})
+		It("realizes full reservation through the shared provider projection", func() {
+			Expect(conditions.IsTrue(vm, vmopv1.VirtualMachineConditionCreated)).To(BeTrue())
+			var actual mo.VirtualMachine
+			Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &actual)).To(Succeed())
+			Expect(actual.Config.MemoryReservationLockedToMax).To(Equal(ptr.To(true)))
+			Expect(actual.Config.MemoryAllocation.Reservation).NotTo(BeNil())
+			Expect(*actual.Config.MemoryAllocation.Reservation).To(BeEquivalentTo(actual.Config.Hardware.MemoryMB))
 		})
 	})
 

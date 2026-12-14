@@ -14,6 +14,7 @@ import (
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/vmware/govmomi/vim25"
+	vimtypes "github.com/vmware/govmomi/vim25/types"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -22,6 +23,7 @@ import (
 
 	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/manifestbuilders"
@@ -33,14 +35,16 @@ import (
 )
 
 const (
-	upgradePhaseEnv      = "FLEX_UPGRADE_PHASE"
+	// UpgradePhaseEnv selects the staged upgrade phase. Specs outside the
+	// staged upgrade skip while it is set.
+	UpgradePhaseEnv      = "FLEX_UPGRADE_PHASE"
 	upgradeRunIDEnv      = "FLEX_UPGRADE_RUN_ID"
 	upgradeCheckpointPre = "flex-"
 )
 
-// stagedUpgradePhase returns the staged upgrade phase, or "" when the staged
+// StagedUpgradePhase returns the staged upgrade phase, or "" when the staged
 // upgrade is not being run.
-func stagedUpgradePhase() string { return os.Getenv(upgradePhaseEnv) }
+func StagedUpgradePhase() string { return os.Getenv(UpgradePhaseEnv) }
 
 // legacyCase is a legacy class fixture. Later stories (devices, instance
 // storage, reserved classes, shares) add entries to legacyCases. The generic
@@ -83,11 +87,11 @@ var legacyCases = []legacyCase{
 			Expect(rec.Compute.MemoryReservation).To(BeZero())
 		},
 		VerifyConverted: func(class *vmopv1.VirtualMachineClass, _ legacyRecord) {
-			Expect(class.Spec.Resources.Requests.CPU).To(BeNil())
+			Expect(class.Spec.Resources.Requests.CPUFrequency).To(BeNil())
 			Expect(class.Spec.Resources.Requests.Memory).To(BeNil())
 		},
 		VerifyEdited: func(g Gomega, class *vmopv1.VirtualMachineClass, _ legacyRecord, _ wcp.VMClassSpec) {
-			g.Expect(class.Spec.Resources.Requests.CPU).To(BeNil())
+			g.Expect(class.Spec.Resources.Requests.CPUFrequency).To(BeNil())
 			g.Expect(class.Spec.Resources.Requests.Memory).To(BeNil())
 		},
 	},
@@ -109,7 +113,11 @@ var legacyCases = []legacyCase{
 			Expect(rec.Compute.MemoryReservation).To(BeEquivalentTo(rec.Compute.MemoryMB / 2))
 		},
 		VerifyConverted: func(class *vmopv1.VirtualMachineClass, rec legacyRecord) {
-			Expect(class.Spec.Resources.Requests.CPU).NotTo(BeNil())
+			// A legacy CPU reservation is in cores. The conversion turns it
+			// into a fixed frequency range with the cluster minimum host
+			// frequency.
+			Expect(class.Spec.Resources.Requests.CPUFrequency).NotTo(BeNil())
+			Expect(class.Spec.Resources.Requests.CPUFrequency.Default).NotTo(BeNil())
 			Expect(class.Spec.Resources.Requests.Memory).NotTo(BeNil())
 			Expect(class.Spec.Resources.Requests.Memory.Default.Value()).To(BeEquivalentTo(rec.Compute.MemoryReservation * mib))
 		},
@@ -119,6 +127,7 @@ var legacyCases = []legacyCase{
 		},
 	},
 	deviceLegacyCase,
+	computeLegacyCase,
 }
 
 var deviceLegacyCase = legacyCase{
@@ -161,6 +170,101 @@ var deviceLegacyCase = legacyCase{
 		g.Expect(class.Spec.Hardware.VGPUs.GetDefault()[0].ProfileName).To(Equal("mockup-vmiop-edited"))
 		g.Expect(class.Spec.Hardware.DynamicDirectPathIODevices.GetDefault()).To(BeEmpty())
 	},
+}
+
+// computeLegacyCase covers compute presets that live in the legacy class's
+// raw ConfigSpec. PromoteClassConfigSpec runs on every v1alpha5 to v1alpha6
+// conversion, so a v1alpha6 read of a class still stored as v1alpha5 shows the
+// presets promoted to typed policies, and the same read after an older-API
+// write, here the VI admin edit, shows them promoted or restored as stored
+// depending on whether the edit changes anything else in the ConfigSpec. In
+// every form each setting must be in exactly one place with its original
+// value. Explicit false values and a topology avoid host-specific CPU feature
+// prerequisites.
+var computeLegacyCase = legacyCase{
+	Suffix: "cp",
+	Build: func(className string) wcp.VMClassSpec {
+		return wcp.VMClassSpec{
+			ID: className, CPUCount: new(2), MemoryMB: new(2048),
+			ConfigSpec: &vimtypes.VirtualMachineConfigSpec{
+				NumCoresPerSocket:   ptr.To(int32(2)),
+				CpuHotAddEnabled:    ptr.To(false),
+				CpuHotRemoveEnabled: ptr.To(false),
+				MemoryHotAddEnabled: ptr.To(false),
+			},
+		}
+	},
+	Edit: func(created wcp.VMClassSpec) wcp.VMClassSpec {
+		created.CPUCount = new(*created.CPUCount + 2)
+		return created
+	},
+	VerifyPrepared: func(rec legacyRecord) {
+		Expect(rec.Compute.CoresPerSocket).To(BeEquivalentTo(2))
+		Expect(rec.Compute.CPUHotAdd).To(BeFalse())
+		Expect(rec.Compute.CPUHotRemove).To(BeFalse())
+		Expect(rec.Compute.MemoryHotAdd).To(BeFalse())
+	},
+	VerifyConverted: func(class *vmopv1.VirtualMachineClass, _ legacyRecord) {
+		expectComputePresetOneCopy(Default, class)
+	},
+	VerifyEdited: func(g Gomega, class *vmopv1.VirtualMachineClass, _ legacyRecord, _ wcp.VMClassSpec) {
+		expectComputePresetOneCopy(g, class)
+	},
+}
+
+// expectComputePresetOneCopy checks the "cp" legacy case after the upgrade and
+// after an older-API write. Conversion promotes the raw keys to typed policies
+// when it changes anything else in the ConfigSpec, and the class is restored
+// as stored when it does not, so either form is right. What must hold is that
+// each setting is in exactly one of them, with its original value: never
+// both, never neither.
+func expectComputePresetOneCopy(g Gomega, class *vmopv1.VirtualMachineClass) {
+	var raw map[string]any
+	if len(class.Spec.ConfigSpec) > 0 {
+		g.Expect(json.Unmarshal(class.Spec.ConfigSpec, &raw)).To(Succeed())
+	}
+	cpu, memory := class.Spec.CPUAdvanced, class.Spec.MemoryAdvanced
+
+	var (
+		hotAdd, memoryHotAdd *bool
+		coresPerSocket       *int32
+	)
+	if cpu != nil {
+		hotAdd = vmopv1.ClassBoolDefault(cpu.HotAddEnabled)
+		if cpu.Topology != nil {
+			coresPerSocket = vmopv1.ClassIntDefault(cpu.Topology.CoresPerSocket)
+		}
+	}
+	if memory != nil {
+		memoryHotAdd = vmopv1.ClassBoolDefault(memory.HotAddEnabled)
+	}
+
+	for _, setting := range []struct {
+		key   string
+		typed bool
+		want  any
+	}{
+		{"cpuHotAddEnabled", hotAdd != nil, false},
+		{"cpuHotRemoveEnabled", false, false},
+		{"memoryHotAddEnabled", memoryHotAdd != nil, false},
+		{"numCoresPerSocket", coresPerSocket != nil, float64(2)},
+	} {
+		_, inRaw := raw[setting.key]
+		g.Expect(setting.typed || inRaw).To(BeTrue(), "%s is in neither the typed policies nor the configSpec", setting.key)
+		g.Expect(setting.typed && inRaw).To(BeFalse(), "%s is both a typed policy and a configSpec key", setting.key)
+		if inRaw {
+			g.Expect(raw[setting.key]).To(Equal(setting.want), setting.key)
+		}
+	}
+	if hotAdd != nil {
+		g.Expect(*hotAdd).To(BeFalse())
+	}
+	if memoryHotAdd != nil {
+		g.Expect(*memoryHotAdd).To(BeFalse())
+	}
+	if coresPerSocket != nil {
+		g.Expect(*coresPerSocket).To(BeEquivalentTo(2))
+	}
 }
 
 // legacyRecord is what the prepare phase records for one legacy case.
@@ -222,9 +326,9 @@ func UpgradeSpec(ctx context.Context, inputGetter func() SpecInput) {
 	vmName := func(c legacyCase) string { return "flex-vm-" + c.Suffix + "-" + checkpoint.RunID }
 
 	ginkgo.BeforeEach(func() {
-		phase := stagedUpgradePhase()
+		phase := StagedUpgradePhase()
 		if phase == "" {
-			ginkgo.Skip("set " + upgradePhaseEnv + " to run the staged upgrade fixture")
+			ginkgo.Skip("set " + UpgradePhaseEnv + " to run the staged upgrade fixture")
 		}
 		input = inputGetter()
 		Expect(input.Config).NotTo(BeNil())
@@ -235,7 +339,7 @@ func UpgradeSpec(ctx context.Context, inputGetter func() SpecInput) {
 		checkpoint.RunID = os.Getenv(upgradeRunIDEnv)
 		Expect(validation.IsDNS1123Label(checkpoint.RunID)).To(BeEmpty(), "%s must be a DNS label", upgradeRunIDEnv)
 		Expect(len(checkpoint.RunID)).To(BeNumerically("<=", 31), "%s must be at most 31 characters", upgradeRunIDEnv)
-		Expect([]string{"prepare", "verify"}).To(ContainElement(phase), "%s must be prepare or verify", upgradePhaseEnv)
+		Expect([]string{"prepare", "verify"}).To(ContainElement(phase), "%s must be prepare or verify", UpgradePhaseEnv)
 		checkpoint.Namespace = input.WCPNamespaceName
 		checkpointKey = ctrlclient.ObjectKey{Namespace: input.WCPNamespaceName, Name: upgradeCheckpointPre + checkpoint.RunID}
 		proxy = input.ClusterProxy.(*common.VMServiceClusterProxy)
@@ -245,8 +349,8 @@ func UpgradeSpec(ctx context.Context, inputGetter func() SpecInput) {
 	})
 
 	ginkgo.It("prepares legacy Flex VM Classes fixtures for an operator upgrade", ginkgo.Label(FeatureLabel, "core-functional", "experimental"), func() {
-		if stagedUpgradePhase() != "prepare" {
-			ginkgo.Skip("set " + upgradePhaseEnv + "=prepare to create the pre-upgrade fixtures")
+		if StagedUpgradePhase() != "prepare" {
+			ginkgo.Skip("set " + UpgradePhaseEnv + "=prepare to create the pre-upgrade fixtures")
 		}
 
 		ginkgo.By("recording the namespace's pre-existing class access list")
@@ -298,8 +402,8 @@ func UpgradeSpec(ctx context.Context, inputGetter func() SpecInput) {
 	})
 
 	ginkgo.It("verifies legacy Flex VM Classes fixtures after an operator upgrade", ginkgo.Label(FeatureLabel, "core-functional", "experimental"), func() {
-		if stagedUpgradePhase() != "verify" {
-			ginkgo.Skip("set " + upgradePhaseEnv + "=verify after deploying the candidate operator")
+		if StagedUpgradePhase() != "verify" {
+			ginkgo.Skip("set " + UpgradePhaseEnv + "=verify after deploying the candidate operator")
 		}
 
 		ginkgo.By("loading the pre-upgrade checkpoint")
@@ -438,9 +542,9 @@ func verifyLegacyCase(
 	Expect(string(class.UID)).To(Equal(rec.ClassUID))
 	expectFixedRange(class.Spec.CPU, *resource.NewQuantity(rec.CPUs, resource.DecimalSI), "size cpu")
 	expectFixedRange(class.Spec.Memory, rec.Memory, "size memory")
-	expectLegacyAllocation(class.Spec.Resources.Requests.CPU, rec.CPURequest, "requests cpu")
+	// A legacy CPU request or limit is in cores and converts to a frequency
+	// with the cluster minimum host frequency, so each case checks its own.
 	expectLegacyAllocation(class.Spec.Resources.Requests.Memory, rec.MemoryRequest, "requests memory")
-	expectLegacyAllocation(class.Spec.Resources.Limits.CPU, rec.CPULimit, "limits cpu")
 	expectLegacyAllocation(class.Spec.Resources.Limits.Memory, rec.MemoryLimit, "limits memory")
 	expectClassDevicesOrNone(class, rec.Devices)
 	if c.VerifyConverted != nil {
@@ -453,9 +557,7 @@ func verifyLegacyCase(
 	Expect(string(legacy.UID)).To(Equal(rec.ClassUID))
 	Expect(legacy.Spec.Hardware.Cpus).To(Equal(rec.CPUs))
 	Expect(legacy.Spec.Hardware.Memory.Cmp(rec.Memory)).To(BeZero())
-	Expect(legacy.Spec.Policies.Resources.Requests.Cpu.Cmp(rec.CPURequest)).To(BeZero())
 	Expect(legacy.Spec.Policies.Resources.Requests.Memory.Cmp(rec.MemoryRequest)).To(BeZero())
-	Expect(legacy.Spec.Policies.Resources.Limits.Cpu.Cmp(rec.CPULimit)).To(BeZero())
 	Expect(legacy.Spec.Policies.Resources.Limits.Memory.Cmp(rec.MemoryLimit)).To(BeZero())
 	Expect(legacy.Spec.Hardware.Devices).To(Equal(rec.Devices))
 

@@ -101,18 +101,18 @@ func unitTestsValidateCreate() {
 		var err error
 
 		if args.invalidCPURequest {
-			ctx.vmClass.Spec.Resources.Requests.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("2Gi"))}
-			ctx.vmClass.Spec.Resources.Limits.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("1Gi"))}
+			ctx.vmClass.Spec.Resources.Requests.CPUFrequency = &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("2GHz"))}
+			ctx.vmClass.Spec.Resources.Limits.CPUFrequency = &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("1GHz"))}
 		}
 		if args.invalidMemoryRequest {
 			ctx.vmClass.Spec.Resources.Requests.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("2Gi"))}
 			ctx.vmClass.Spec.Resources.Limits.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("1Gi"))}
 		}
 		if args.noCPULimit {
-			ctx.vmClass.Spec.Resources.Limits.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("0"))}
+			ctx.vmClass.Spec.Resources.Limits.CPUFrequency = nil
 		}
 		if args.noMemoryLimit {
-			ctx.vmClass.Spec.Resources.Limits.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("0"))}
+			ctx.vmClass.Spec.Resources.Limits.Memory = nil
 		}
 
 		if len(args.vGPUPatterns)+len(args.deniedVGPUPatterns) > 0 {
@@ -140,8 +140,141 @@ func unitTestsValidateCreate() {
 	})
 
 	reqPath := field.NewPath("spec", "resources", "requests")
-	invalidCPUField := field.Invalid(reqPath.Child("cpu"), "2Gi", "CPU request must not be larger than the CPU limit")
+	invalidCPUField := field.Invalid(reqPath.Child("cpuFrequency"), "2GHz", "CPU request must not be larger than the CPU limit")
 	invalidMemField := field.Invalid(reqPath.Child("memory"), "2Gi", "memory request must not be larger than the memory limit")
+	When("typed presets cannot be rendered into the raw configSpec", func() {
+		It("denies a class the provider could not render", func() {
+			ctx.vmClass.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","flags":1}`)
+			ctx.vmClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+				IOMMUEnabled: vmopv1.FixedClassBool(true),
+			}
+			obj, err := builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.Obj = obj
+			response := ctx.ValidateCreate(&ctx.WebhookRequestContext)
+			Expect(response.Allowed).To(BeFalse())
+			Expect(string(response.Result.Reason)).To(ContainSubstring("cannot be rendered"))
+		})
+
+		It("denies a memory preset the provider could not render", func() {
+			ctx.vmClass.Spec.ConfigSpec = []byte(`[1]`)
+			ctx.vmClass.Spec.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvancedSpec{
+				HotAddEnabled: vmopv1.FixedClassBool(true),
+			}
+			obj, err := builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.Obj = obj
+			Expect(ctx.ValidateCreate(&ctx.WebhookRequestContext).Allowed).To(BeFalse())
+		})
+
+		It("allows the same configSpec without typed presets", func() {
+			ctx.vmClass.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","flags":1}`)
+			obj, err := builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.Obj = obj
+			Expect(ctx.ValidateCreate(&ctx.WebhookRequestContext).Allowed).To(BeTrue())
+		})
+	})
+
+	DescribeTable("vNUMA topology against the CPU size",
+		func(cpu *int, nodes, cores *int32, expectedAllowed bool, expectedReason string) {
+			if cpu == nil {
+				ctx.vmClass.Spec.CPU = nil
+			} else {
+				ctx.vmClass.Spec.CPU = vmopv1.FixedClassResource(*resource.NewQuantity(int64(*cpu), resource.DecimalSI))
+			}
+			topology := &vmopv1.VirtualMachineClassCPUTopologySpec{}
+			if nodes != nil {
+				topology.VNUMANodeCount = vmopv1.FixedClassInt(*nodes)
+			}
+			if cores != nil {
+				topology.CoresPerSocket = vmopv1.FixedClassInt(*cores)
+			}
+			ctx.vmClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{Topology: topology}
+			obj, err := builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.Obj = obj
+
+			response := ctx.ValidateCreate(&ctx.WebhookRequestContext)
+			Expect(response.Allowed).To(Equal(expectedAllowed))
+			if expectedReason != "" {
+				Expect(string(response.Result.Reason)).To(ContainSubstring(expectedReason))
+			}
+		},
+		Entry("allows no node count", ptr.To(8), nil, ptr.To(int32(2)), true, ""),
+		Entry("allows a zero node count without cores per socket", ptr.To(8), ptr.To(int32(0)), nil, true, ""),
+		Entry("allows a CPU size that divides into the nodes and sockets", ptr.To(8), ptr.To(int32(2)), ptr.To(int32(2)), true, ""),
+		Entry("allows cores per socket equal to the cores per node", ptr.To(8), ptr.To(int32(2)), ptr.To(int32(4)), true, ""),
+		Entry("allows cores per socket that divide the cores per node", ptr.To(8), ptr.To(int32(2)), ptr.To(int32(1)), true, ""),
+		Entry("allows cores per socket that are a multiple of the cores per node", ptr.To(8), ptr.To(int32(4)), ptr.To(int32(4)), true, ""),
+		Entry("denies nodes without cores per socket", ptr.To(8), ptr.To(int32(2)), nil, false, "requires positive coresPerSocket"),
+		Entry("denies nodes with a zero cores per socket", ptr.To(8), ptr.To(int32(2)), ptr.To(int32(0)), false, "requires positive coresPerSocket"),
+		Entry("denies nodes without a CPU size", nil, ptr.To(int32(2)), ptr.To(int32(2)), false, "divisible CPU size"),
+		Entry("denies a CPU size the nodes do not divide", ptr.To(7), ptr.To(int32(2)), ptr.To(int32(1)), false, "divisible CPU size"),
+		Entry("denies cores per socket unrelated to the cores per node", ptr.To(12), ptr.To(int32(2)), ptr.To(int32(4)), false, "multiple or divisor"),
+	)
+
+	When("the raw configSpec holds a key a typed field covers", func() {
+		create := func(configSpec string, typed *vmopv1.VirtualMachineClassCPUAdvancedSpec) admission.Response {
+			ctx.vmClass.Spec.CPUAdvanced = typed
+			ctx.vmClass.Spec.ConfigSpec = []byte(configSpec)
+			obj, err := builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.Obj = obj
+			return ctx.ValidateCreate(&ctx.WebhookRequestContext)
+		}
+
+		It("denies an expressible value and names the path", func() {
+			response := create(`{"_typeName":"VirtualMachineConfigSpec","numCoresPerSocket":4}`, nil)
+			Expect(response.Allowed).To(BeFalse())
+			Expect(string(response.Result.Reason)).To(ContainSubstring("spec.configSpec.numCoresPerSocket"))
+		})
+		It("denies an expressible boolean", func() {
+			response := create(`{"_typeName":"VirtualMachineConfigSpec","nestedHVEnabled":true}`, nil)
+			Expect(response.Allowed).To(BeFalse())
+			Expect(string(response.Result.Reason)).To(ContainSubstring("spec.configSpec.nestedHVEnabled"))
+		})
+		It("allows a latency level the typed field does not support, with a warning", func() {
+			response := create(`{"_typeName":"VirtualMachineConfigSpec","latencySensitivity":{"level":"low"}}`, nil)
+			Expect(response.Allowed).To(BeTrue())
+			Expect(response.Warnings).To(ConsistOf(ContainSubstring("spec.configSpec.latencySensitivity.level")))
+		})
+		It("allows an unrelated key without a warning", func() {
+			response := create(`{"_typeName":"VirtualMachineConfigSpec","annotation":"x"}`, nil)
+			Expect(response.Allowed).To(BeTrue())
+			Expect(response.Warnings).To(BeEmpty())
+		})
+	})
+
+	When("a typed latency default depends on the raw configSpec", func() {
+		create := func(configSpec string, typed bool) bool {
+			if typed {
+				ctx.vmClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+					LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Normal")},
+				}
+			}
+			ctx.vmClass.Spec.ConfigSpec = []byte(configSpec)
+			obj, err := builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.Obj = obj
+			return ctx.ValidateCreate(&ctx.WebhookRequestContext).Allowed
+		}
+
+		It("denies a configSpec that is not an object", func() {
+			Expect(create(`[1]`, true)).To(BeFalse())
+		})
+		It("denies a simultaneousThreads of the wrong type", func() {
+			Expect(create(`{"simultaneousThreads":"two"}`, true)).To(BeFalse())
+		})
+		It("denies a hyperthreading value with Normal latency", func() {
+			Expect(create(`{"simultaneousThreads":2}`, true)).To(BeFalse())
+		})
+		It("allows the same configSpec without a typed latency default", func() {
+			Expect(create(`[1]`, false)).To(BeTrue())
+			Expect(create(`{"simultaneousThreads":"two"}`, false)).To(BeTrue())
+		})
+	})
+
 	DescribeTable("create table", validateCreate,
 		Entry("should allow valid", createArgs{}, true, nil, nil),
 		Entry("should allow no cpu limit", createArgs{noCPULimit: true}, true, nil, nil),
@@ -280,8 +413,8 @@ func unitTestsValidateUpdate() {
 
 		if args.oldInvalidCPURequest {
 			// The stored class already has a CPU request above its limit.
-			ctx.oldVMClass.Spec.Resources.Requests.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("2"))}
-			ctx.oldVMClass.Spec.Resources.Limits.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("1"))}
+			ctx.oldVMClass.Spec.Resources.Requests.CPUFrequency = &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("2GHz"))}
+			ctx.oldVMClass.Spec.Resources.Limits.CPUFrequency = &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("1GHz"))}
 			ctx.WebhookRequestContext.OldObj, err = builder.ToUnstructured(ctx.oldVMClass)
 			Expect(err).ToNot(HaveOccurred())
 			ctx.vmClass.Spec.Resources = *ctx.oldVMClass.Spec.Resources.DeepCopy()
@@ -297,8 +430,8 @@ func unitTestsValidateUpdate() {
 			ctx.vmClass.Spec.Hardware.VGPUs = vGPUPolicy(args.vGPUPatterns, nil)
 		}
 		if args.invalidCPURequest {
-			ctx.vmClass.Spec.Resources.Requests.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("2"))}
-			ctx.vmClass.Spec.Resources.Limits.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("1"))}
+			ctx.vmClass.Spec.Resources.Requests.CPUFrequency = &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("2GHz"))}
+			ctx.vmClass.Spec.Resources.Limits.CPUFrequency = &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("1GHz"))}
 		}
 		if args.invalidMemoryRequest {
 			ctx.vmClass.Spec.Resources.Requests.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("2Gi"))}
@@ -311,8 +444,8 @@ func unitTestsValidateUpdate() {
 			ctx.vmClass.Spec.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("5Gi"))}
 		}
 		if args.changeCPU {
-			ctx.vmClass.Spec.Resources.Requests.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("5Gi"))}
-			ctx.vmClass.Spec.Resources.Limits.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("10Gi"))}
+			ctx.vmClass.Spec.Resources.Requests.CPUFrequency = &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("5GHz"))}
+			ctx.vmClass.Spec.Resources.Limits.CPUFrequency = &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("10GHz"))}
 		}
 		if args.changeMemory {
 			ctx.vmClass.Spec.Resources.Requests.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("5Gi"))}
@@ -348,7 +481,7 @@ func unitTestsValidateUpdate() {
 	)
 
 	reqPath := field.NewPath("spec", "resources", "requests")
-	invalidCPUField := field.Invalid(reqPath.Child("cpu"), "2", "CPU request must not be larger than the CPU limit")
+	invalidCPUField := field.Invalid(reqPath.Child("cpuFrequency"), "2GHz", "CPU request must not be larger than the CPU limit")
 	invalidMemField := field.Invalid(reqPath.Child("memory"), "2Gi", "memory request must not be larger than the memory limit")
 	DescribeTable("update requests and limits", validateUpdate,
 		Entry("should deny a CPU request raised above its limit", updateArgs{invalidCPURequest: true}, false, invalidCPUField.Error(), nil),
@@ -434,6 +567,53 @@ func unitTestsValidateUpdate() {
 			allowed, warnings := update()
 			Expect(allowed).To(BeTrue())
 			Expect(warnings).To(BeEmpty())
+		})
+	})
+
+	When("the class has compute policies that fail the new checks", func() {
+		var invalidLatency = func() *vmopv1.VirtualMachineClassCPUAdvancedSpec {
+			allowed := []string{"Normal", "Low"}
+			return &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+				LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Normal"), Allowed: &allowed},
+			}
+		}
+
+		update := func() admission.Response {
+			var err error
+			ctx.WebhookRequestContext.Obj, err = builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			return ctx.ValidateUpdate(&ctx.WebhookRequestContext)
+		}
+
+		BeforeEach(func() {
+			ctx.oldVMClass.Spec.CPUAdvanced = invalidLatency()
+			var err error
+			ctx.WebhookRequestContext.OldObj, err = builder.ToUnstructured(ctx.oldVMClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.vmClass.Spec.CPUAdvanced = invalidLatency()
+		})
+
+		It("allows a description-only update of a class the provider could not render", func() {
+			bad := []byte(`{"_typeName":"VirtualMachineConfigSpec","flags":1}`)
+			ctx.oldVMClass.Spec.ConfigSpec = bad
+			ctx.oldVMClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{IOMMUEnabled: vmopv1.FixedClassBool(true)}
+			var err error
+			ctx.WebhookRequestContext.OldObj, err = builder.ToUnstructured(ctx.oldVMClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.vmClass.Spec.ConfigSpec = bad
+			ctx.vmClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{IOMMUEnabled: vmopv1.FixedClassBool(true)}
+			ctx.vmClass.Spec.Description = "changed"
+			Expect(update().Allowed).To(BeTrue())
+		})
+
+		It("allows a description-only update", func() {
+			ctx.vmClass.Spec.Description = "changed"
+			Expect(update().Allowed).To(BeTrue())
+		})
+
+		It("denies an update that changes the compute policies", func() {
+			ctx.vmClass.Spec.CPUAdvanced.HotAddEnabled = vmopv1.FixedClassBool(true)
+			Expect(update().Allowed).To(BeFalse())
 		})
 	})
 

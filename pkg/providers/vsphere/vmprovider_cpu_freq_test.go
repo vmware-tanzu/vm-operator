@@ -8,6 +8,9 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"k8s.io/apimachinery/pkg/api/resource"
+
+	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
@@ -38,6 +41,15 @@ var _ = Describe("CPU Frequency", func() {
 	Context("ComputeCPUMinFrequency", func() {
 		It("returns success", func() {
 			Expect(vmProvider.ComputeCPUMinFrequency(ctx)).To(Succeed())
+		})
+
+		It("sets the host frequency that the legacy class CPU conversion uses", func() {
+			vmopv1.SetClassCPUHostFrequencyMHz(0)
+			DeferCleanup(vmopv1.SetClassCPUHostFrequencyMHz, uint64(0))
+			Expect(vmopv1.LegacyClassCPUAllocation(resource.MustParse("1"))).To(BeNil())
+
+			Expect(vmProvider.ComputeCPUMinFrequency(ctx)).To(Succeed())
+			Expect(vmopv1.LegacyClassCPUAllocation(resource.MustParse("1"))).ToNot(BeNil())
 		})
 	})
 })

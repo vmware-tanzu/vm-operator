@@ -282,6 +282,53 @@ _Appears in:_
 | `vmAntiAffinity` _[VMAntiAffinitySpec](#vmantiaffinityspec)_ | VMAntiAffinity describes anti-affinity scheduling rules related to other
 VMs. |
 
+### BoolPolicy
+
+
+
+BoolPolicy describes a boolean default and whether it can be overridden.
+
+_Appears in:_
+- [VirtualMachineClassCPUAdvancedSpec](#virtualmachineclasscpuadvancedspec)
+- [VirtualMachineClassMemoryAdvancedSpec](#virtualmachineclassmemoryadvancedspec)
+
+| Field | Description |
+| --- | --- |
+| `default` _boolean_ | Default is the value supplied by the class. |
+| `allowOverride` _boolean_ | AllowOverride permits a different value below this class. |
+
+### CPUFrequency
+
+_Underlying type:_ `string`
+
+CPUFrequency is a CPU frequency with a required unit, either MHz or GHz,
+for example "200MHz" or "2.4GHz". The unit is case-sensitive. A GHz value
+may have up to three decimal places, so it always resolves to a whole number
+of MHz ("2.4GHz" is 2400 MHz). A bare integer, the Kubernetes "m" (milli)
+suffix and every other quantity suffix are rejected.
+
+_Appears in:_
+- [CPUFrequencyRange](#cpufrequencyrange)
+- [VirtualMachineResourceQuantity](#virtualmachineresourcequantity)
+
+
+### CPUFrequencyRange
+
+
+
+CPUFrequencyRange describes a CPU frequency default with optional inclusive
+bounds. An omitted bound is open. Bounds do not supply an implicit default.
+
+_Appears in:_
+- [VirtualMachineClassResourceSpec](#virtualmachineclassresourcespec)
+
+| Field | Description |
+| --- | --- |
+| `min` _[CPUFrequency](#cpufrequency)_ | Min is the inclusive lower bound. |
+| `max` _[CPUFrequency](#cpufrequency)_ | Max is the inclusive upper bound. |
+| `default` _[CPUFrequency](#cpufrequency)_ | Default is the value supplied by this class. |
+
+
 ### CoalescingScheme
 
 _Underlying type:_ `string`
@@ -403,6 +450,7 @@ allowed list requires an explicit default, so no value is supplied to VMs
 unless the class names it.
 
 _Appears in:_
+- [VirtualMachineClassCPUAdvancedSpec](#virtualmachineclasscpuadvancedspec)
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
 - [VirtualMachineClassSpec](#virtualmachineclassspec)
 
@@ -552,17 +600,17 @@ the backing storage for this instance storage volume. |
 
 
 
-IntRange describes a default with optional inclusive bounds for a 32-bit
-integer. An omitted bound is open. Bounds do not supply an implicit default.
+IntRange describes a 32-bit integer default and optional inclusive bounds.
 
 _Appears in:_
+- [VirtualMachineClassCPUTopologySpec](#virtualmachineclasscputopologyspec)
 - [VirtualMachineClassHardware](#virtualmachineclasshardware)
 
 | Field | Description |
 | --- | --- |
 | `min` _integer_ | Min is the inclusive lower bound. |
 | `max` _integer_ | Max is the inclusive upper bound. |
-| `default` _integer_ | Default is the value supplied by this class. |
+| `default` _integer_ | Default is the value supplied by the class. |
 
 ### LoadBalancerIngress
 
@@ -597,6 +645,7 @@ _Appears in:_
 | `ingress` _[LoadBalancerIngress](#loadbalanceringress) array_ | Ingress is a list containing ingress addresses for the load balancer.
 Traffic intended for the service should be sent to any of these ingress
 points. |
+
 
 ### NVMEControllerSpec
 
@@ -1720,14 +1769,14 @@ _Appears in:_
 level. Maps to ConfigSpec.LatencySensitivity.Level and
 ConfigSpec.SimultaneousThreads (for HighWithHyperthreading).
 Requires full CPU and memory reservation when set to High or
-HighWithHyperthreading: spec.resources.requests.cpu must be set to the
+HighWithHyperthreading: spec.resources.requests.cpuFrequency must be set to the
 full capacity of the vCPUs in MHz, and spec.resources.requests.memory
 must equal spec.memory unless spec.memoryAdvanced.reservationLockedToMax
 is true.
 When unset, the setting is cleared, reverting to the vSphere default.
 Can be reconfigured while the VM is powered on. |
-| `topology` _[VirtualMachineCPUTopologySpec](#virtualmachinecputopologyspec)_ | Topology describes CPU topology configuration (cores per socket,
-cores per NUMA node, vNUMA exposure on hot-add). All sub-fields are
+| `topology` _[VirtualMachineCPUTopologySpec](#virtualmachinecputopologyspec)_ | Topology describes CPU topology configuration (cores per socket
+and the number of virtual NUMA nodes). All sub-fields are
 optional and used together to define the guest CPU layout. |
 | `hotAddEnabled` _boolean_ | HotAddEnabled allows vCPUs to be added to the VM while it is powered
 on (CPU hot-add). Maps to ConfigSpec.CpuHotAddEnabled.
@@ -1767,7 +1816,6 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `hotRemoveEnabled` _boolean_ | HotRemoveEnabled reports whether CPU hot-remove is enabled. |
 | `total` _integer_ | Total describes the observed number of processors. |
 | `reservation` _integer_ | Reservation describes the observed CPU reservation in MHz. |
 | `limit` _integer_ | Limit describes the observed CPU limit in MHz. A nil value indicates
@@ -1904,6 +1952,39 @@ may be used to connect/disconnect the CD-ROM device.
 
 Defaults to true if omitted. |
 
+### VirtualMachineClassCPUAdvancedSpec
+
+
+
+VirtualMachineClassCPUAdvancedSpec describes class cpu presets and policy.
+
+_Appears in:_
+- [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
+- [VirtualMachineClassSpec](#virtualmachineclassspec)
+
+| Field | Description |
+| --- | --- |
+| `topology` _[VirtualMachineClassCPUTopologySpec](#virtualmachineclasscputopologyspec)_ | Topology describes guest CPU topology. |
+| `latencySensitivity` _[EnumPolicy](#enumpolicy)_ | LatencySensitivity selects Normal, High or HighWithHyperthreading. |
+| `hotAddEnabled` _[BoolPolicy](#boolpolicy)_ | HotAddEnabled controls the cpuHotAddEnabled setting. |
+| `iommuEnabled` _[BoolPolicy](#boolpolicy)_ | IOMMUEnabled controls the flags.vvtdEnabled setting. |
+| `nestedHardwareVirtualizationEnabled` _[BoolPolicy](#boolpolicy)_ | NestedHardwareVirtualizationEnabled controls the nestedHVEnabled setting. |
+| `performanceCountersEnabled` _[BoolPolicy](#boolpolicy)_ | PerformanceCountersEnabled controls the vPMCEnabled setting. |
+
+### VirtualMachineClassCPUTopologySpec
+
+
+
+VirtualMachineClassCPUTopologySpec describes permitted guest CPU topology.
+
+_Appears in:_
+- [VirtualMachineClassCPUAdvancedSpec](#virtualmachineclasscpuadvancedspec)
+
+| Field | Description |
+| --- | --- |
+| `coresPerSocket` _[IntRange](#intrange)_ | CoresPerSocket is the number of cores per virtual socket; zero means auto. |
+| `vnumaNodeCount` _[IntRange](#intrange)_ | VNUMANodeCount is the number of virtual NUMA nodes; zero means auto. |
+
 ### VirtualMachineClassHardware
 
 
@@ -1965,6 +2046,8 @@ any VirtualMachine associated with this VirtualMachineClass. |
 | `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the guest-visible memory, in bytes. vSphere requires a
 multiple of 4 MiB. |
 | `resources` _[VirtualMachineClassResources](#virtualmachineclassresources)_ | Resources describes reservations and limits. |
+| `cpuAdvanced` _[VirtualMachineClassCPUAdvancedSpec](#virtualmachineclasscpuadvancedspec)_ | CPUAdvanced describes advanced CPU presets and policies. |
+| `memoryAdvanced` _[VirtualMachineClassMemoryAdvancedSpec](#virtualmachineclassmemoryadvancedspec)_ | MemoryAdvanced describes advanced memory presets and policies. |
 | `description` _string_ | Description describes the configuration of the VirtualMachineClass which
 is not related to virtual hardware or infrastructure policy. This field
 is used to address remaining specs about this VirtualMachineClass. |
@@ -1991,19 +2074,36 @@ _Appears in:_
 - [VirtualMachineClassInstance](#virtualmachineclassinstance)
 
 
+### VirtualMachineClassMemoryAdvancedSpec
+
+
+
+VirtualMachineClassMemoryAdvancedSpec describes class memory presets and policy.
+
+_Appears in:_
+- [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
+- [VirtualMachineClassSpec](#virtualmachineclassspec)
+
+| Field | Description |
+| --- | --- |
+| `hotAddEnabled` _[BoolPolicy](#boolpolicy)_ | HotAddEnabled controls the memoryHotAddEnabled setting. |
+| `reservationLockedToMax` _[BoolPolicy](#boolpolicy)_ | ReservationLockedToMax controls the memoryReservationLockedToMax setting. |
+
 ### VirtualMachineClassResourceSpec
 
 
 
-VirtualMachineClassResourceSpec describes CPU and memory value ranges for
-requests or limits.
+VirtualMachineClassResourceSpec describes CPU frequency and memory value
+ranges for requests or limits.
 
 _Appears in:_
 - [VirtualMachineClassResources](#virtualmachineclassresources)
 
 | Field | Description |
 | --- | --- |
-| `cpu` _[ResourceQuantityRange](#resourcequantityrange)_ | CPU is measured in cores, where millicores are allowed. |
+| `cpuFrequency` _[CPUFrequencyRange](#cpufrequencyrange)_ | CPUFrequency is a CPU frequency with a required MHz or GHz unit, for
+example "200MHz" or "2.4GHz". It is the host CPU capacity a VM reserves
+or is limited to, and it is not a count of vCPUs. |
 | `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is measured in bytes. |
 
 ### VirtualMachineClassResources
@@ -2021,15 +2121,18 @@ _Appears in:_
 | `requests` _[VirtualMachineClassResourceSpec](#virtualmachineclassresourcespec)_ | Requests describes CPU and memory reservations. A request default must
 be greater than 0; leave a request unset for no reservation from the
 class. A min of 0 lets a VM reserve anything from nothing up to max. |
-| `limits` _[VirtualMachineClassResourceSpec](#virtualmachineclassresourcespec)_ | Limits describes CPU and memory limits. A limit without a default is
-unlimited, and a limit without a max lets a VM choose any limit,
-including unlimited. |
+| `limits` _[VirtualMachineClassResourceSpec](#virtualmachineclassresourcespec)_ | Limits describes CPU and memory limits. A limit of 0 is invalid, because
+vCenter rejects it; leave a limit unset for unlimited. A limit without a
+default is unlimited, and a limit without a max lets a VM choose any
+limit, including unlimited. |
 
 ### VirtualMachineClassSpec
 
 
 
 VirtualMachineClassSpec defines the desired state of VirtualMachineClass.
+The class webhook, not CEL, checks the vNUMA node count against the CPU size
+and the cores per socket, for every API version.
 
 _Appears in:_
 - [VirtualMachineClass](#virtualmachineclass)
@@ -2061,6 +2164,8 @@ any VirtualMachine associated with this VirtualMachineClass. |
 | `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the guest-visible memory, in bytes. vSphere requires a
 multiple of 4 MiB. |
 | `resources` _[VirtualMachineClassResources](#virtualmachineclassresources)_ | Resources describes reservations and limits. |
+| `cpuAdvanced` _[VirtualMachineClassCPUAdvancedSpec](#virtualmachineclasscpuadvancedspec)_ | CPUAdvanced describes advanced CPU presets and policies. |
+| `memoryAdvanced` _[VirtualMachineClassMemoryAdvancedSpec](#virtualmachineclassmemoryadvancedspec)_ | MemoryAdvanced describes advanced memory presets and policies. |
 | `description` _string_ | Description describes the configuration of the VirtualMachineClass which
 is not related to virtual hardware or infrastructure policy. This field
 is used to address remaining specs about this VirtualMachineClass. |
@@ -2584,10 +2689,6 @@ _Appears in:_
 | Field | Description |
 | --- | --- |
 | `firmware` _[VirtualMachineBootOptionsFirmwareType](#virtualmachinebootoptionsfirmwaretype)_ | Firmware describes the observed VM firmware. |
-| `sevEnabled` _boolean_ | SEVEnabled reports whether AMD Secure Encrypted Virtualization is enabled. |
-| `sevSnpEnabled` _boolean_ | SEVSNPEnabled reports whether AMD SEV Secure Nested Paging is enabled. |
-| `tdxEnabled` _boolean_ | TDXEnabled reports whether Intel Trust Domain Extensions is enabled. |
-| `smcPresent` _boolean_ | SMCPresent reports whether the virtual System Management Controller is present. |
 | `controllers` _[VirtualControllerStatus](#virtualcontrollerstatus) array_ | Controllers describes the observed list of virtual controllers for the
 VM. |
 | `cpu` _[VirtualMachineCPUAllocationStatus](#virtualmachinecpuallocationstatus)_ | CPU describes the observed CPU allocation of the VM. |
@@ -4226,8 +4327,8 @@ _Appears in:_
 
 
 
-VirtualMachineResourceQuantity holds a pair of CPU and memory resource
-quantities. It is used for spec.resources.requests and
+VirtualMachineResourceQuantity holds a pair of CPU frequency and memory
+resource quantities. It is used for spec.resources.requests and
 spec.resources.limits.
 
 _Appears in:_
@@ -4235,12 +4336,13 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `cpu` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | CPU is a CPU resource quantity.
+| `cpuFrequency` _[CPUFrequency](#cpufrequency)_ | CPUFrequency is a host-level CPU frequency allocation with a required
+MHz or GHz unit (e.g. "2000MHz" or "2GHz"). It is not a count of vCPUs;
+spec.cpu is the vCPU count.
 
-The value represents a host-level CPU allocation in MHz (e.g. "2000"
-for 2 GHz). For spec.resources.requests and spec.resources.limits, it
-maps to CpuAllocation.Reservation and CpuAllocation.Limit
-respectively. |
+For spec.resources.requests and spec.resources.limits, it maps to
+CpuAllocation.Reservation and CpuAllocation.Limit respectively, in MHz.
+An unset limit means unlimited. |
 | `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Memory is a memory resource quantity in bytes (e.g. "8Gi").
 
 For spec.resources.requests and spec.resources.limits, maps to
@@ -4274,16 +4376,17 @@ _Appears in:_
 | Field | Description |
 | --- | --- |
 | `requests` _[VirtualMachineResourceQuantity](#virtualmachineresourcequantity)_ | Requests is the host-level resource reservation (host guarantee).
-requests.cpu is in MHz (e.g. "2000"); requests.memory is in bytes
-(e.g. "8Gi").
+requests.cpuFrequency is a frequency with a MHz or GHz unit
+(e.g. "2000MHz"); requests.memory is in bytes (e.g. "8Gi").
 Maps to CpuAllocation.Reservation and MemoryAllocation.Reservation.
 Can be reconfigured while the VM is powered on. |
 | `limits` _[VirtualMachineResourceQuantity](#virtualmachineresourcequantity)_ | Limits is the host-level resource allocation ceiling.
-limits.cpu is in MHz (e.g. "2000"); limits.memory is in bytes
-(e.g. "8Gi").
-Each must be either greater than 0, or -1 to explicitly request no
-ceiling; a nil value also means unlimited, deferring to the VM Class
-or vSphere default. No other negative value is valid.
+limits.cpuFrequency is a frequency with a MHz or GHz unit
+(e.g. "2000MHz"); limits.memory is in bytes (e.g. "8Gi").
+A memory limit must be either greater than 0, or -1 to explicitly
+request no ceiling; a nil value also means unlimited, deferring to the
+VM Class or vSphere default. No other negative value is valid. A CPU
+frequency limit has no -1; leave it unset for unlimited.
 Maps to CpuAllocation.Limit and MemoryAllocation.Limit.
 Can be reconfigured while the VM is powered on. |
 

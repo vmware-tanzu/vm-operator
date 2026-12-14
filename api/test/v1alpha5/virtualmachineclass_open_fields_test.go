@@ -220,7 +220,7 @@ var _ = Describe("VMClass open fields", Label("api"), func() {
 		for classPath := range mapped {
 			Expect(listed).To(ContainElement(Or(Equal(classPath), HavePrefix(classPath+"."))), "a converted class does not list %s", classPath)
 		}
-		Expect(hub.Spec.Hardware.Version).To(Equal(&vmopv1.IntRange{Default: ptrTo[int32](19)}))
+		Expect(hub.Spec.Hardware.Version).To(Equal(&vmopv1.IntRange{Default: int32Ptr(19)}))
 	})
 })
 

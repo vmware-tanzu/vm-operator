@@ -173,6 +173,45 @@ func intgTestsValidateCreate() {
 				Min: ptr.To(resource.MustParse("-1Gi")), Default: ptr.To(resource.MustParse("2Gi")),
 			}
 		}, true),
+		Entry("accepts explicit false compute defaults", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(false)}
+		}, false),
+		Entry("rejects fixed boolean without a default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: &vmopv1.BoolPolicy{AllowOverride: ptr.To(false)}}
+		}, true),
+		Entry("rejects negative topology defaults", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(-1)}}
+		}, true),
+		Entry("rejects positive NUMA node default without cores per socket", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{VNUMANodeCount: vmopv1.FixedClassInt(2)}}
+		}, true),
+		Entry("rejects unsupported latency defaults", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Low")}}
+		}, true),
+		Entry("rejects NUMA defaults without divisible guest CPU size", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("3"))
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(1), VNUMANodeCount: vmopv1.FixedClassInt(2)}}
+		}, true),
+		Entry("rejects multiple allowed latency levels without a default", func(class *vmopv1.VirtualMachineClass) {
+			values := []string{"Normal", "High"}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{LatencySensitivity: &vmopv1.EnumPolicy{Allowed: &values}}
+		}, true),
+		Entry("rejects Normal latency next to raw hyperthreading", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","simultaneousThreads":2}`)
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Normal")}}
+		}, true),
+		Entry("accepts HighWithHyperthreading next to raw hyperthreading", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","simultaneousThreads":2}`)
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("HighWithHyperthreading")}}
+		}, false),
+		Entry("rejects unsupported allowed latency levels", func(class *vmopv1.VirtualMachineClass) {
+			values := []string{"Normal", "Low"}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Normal"), Allowed: &values}}
+		}, true),
+		Entry("rejects CPU and NUMA topology with incompatible socket divisibility", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("6"))
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(2), VNUMANodeCount: vmopv1.FixedClassInt(2)}}
+		}, true),
 		Entry("accepts enum default in allowed values", func(class *vmopv1.VirtualMachineClass) {
 			allowed := []string{"gold", "silver"}
 			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold"), Allowed: &allowed}
@@ -267,52 +306,76 @@ func intgTestsValidateCreate() {
 		}
 	}
 
+	cpuFrequencyRange := func(minimum, maximum, def string) *vmopv1.CPUFrequencyRange {
+		r := &vmopv1.CPUFrequencyRange{}
+		for _, b := range []struct {
+			value string
+			field **vmopv1.CPUFrequency
+		}{{minimum, &r.Min}, {maximum, &r.Max}, {def, &r.Default}} {
+			if b.value != "" {
+				*b.field = ptr.To(vmopv1.CPUFrequency(b.value))
+			}
+		}
+		return r
+	}
+
 	DescribeTable("class requests and limits schema", validateAllocation,
 		Entry("accepts an unset limit", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Resources.Limits.CPU = nil
+			class.Spec.Resources.Limits.CPUFrequency = nil
 		}, ""),
 		Entry("accepts a limit with no default", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Resources.Limits.CPU = &vmopv1.ResourceQuantityRange{}
+			class.Spec.Resources.Limits.CPUFrequency = &vmopv1.CPUFrequencyRange{}
 		}, ""),
 		Entry("accepts a limit with no max", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Resources.Requests.CPU = quantityRange("", "", "1")
-			class.Spec.Resources.Limits.CPU = quantityRange("2", "", "4")
+			class.Spec.Resources.Requests.CPUFrequency = cpuFrequencyRange("", "", "1GHz")
+			class.Spec.Resources.Limits.CPUFrequency = cpuFrequencyRange("2GHz", "", "4GHz")
 		}, ""),
 		Entry("accepts a bounded limit", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Resources.Limits.Memory = quantityRange("4Gi", "16Gi", "8Gi")
 		}, ""),
 		Entry("accepts an unset request", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Resources.Requests.CPU = nil
+			class.Spec.Resources.Requests.CPUFrequency = nil
 			class.Spec.Resources.Requests.Memory = nil
 		}, ""),
 		Entry("accepts a zero request min with a non-zero default", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Resources.Requests.CPU = quantityRange("0", "2", "1")
+			class.Spec.Resources.Requests.CPUFrequency = cpuFrequencyRange("0MHz", "2GHz", "1GHz")
 		}, ""),
 		Entry("rejects a zero CPU request default", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Resources.Requests.CPU = quantityRange("0", "2", "0")
+			class.Spec.Resources.Requests.CPUFrequency = cpuFrequencyRange("0MHz", "2GHz", "0MHz")
 		}, "a request default must be greater than 0"),
 		Entry("rejects a zero memory request default", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Resources.Requests.Memory = quantityRange("", "", "0")
 		}, "a request default must be greater than 0"),
 		Entry("accepts a request default equal to the limit default", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Resources.Requests.CPU = quantityRange("", "", "2")
-			class.Spec.Resources.Limits.CPU = quantityRange("", "", "2")
+			class.Spec.Resources.Requests.CPUFrequency = cpuFrequencyRange("", "", "2GHz")
+			class.Spec.Resources.Limits.CPUFrequency = cpuFrequencyRange("", "", "2000MHz")
 		}, ""),
 		Entry("accepts a request default with an unlimited limit", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Resources.Requests.CPU = quantityRange("", "", "8")
-			class.Spec.Resources.Limits.CPU = &vmopv1.ResourceQuantityRange{}
+			class.Spec.Resources.Requests.CPUFrequency = cpuFrequencyRange("", "", "8GHz")
+			class.Spec.Resources.Limits.CPUFrequency = &vmopv1.CPUFrequencyRange{}
 		}, ""),
-		Entry("rejects a zero limit", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Resources.Requests.CPU = nil
-			class.Spec.Resources.Limits.CPU = quantityRange("", "", "0")
+		Entry("rejects a CPU limit of zero", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.CPUFrequency = nil
+			class.Spec.Resources.Limits.CPUFrequency = cpuFrequencyRange("", "", "0MHz")
 		}, "limits must be greater than 0"),
-		Entry("rejects a zero limit min", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Resources.Limits.CPU = quantityRange("0", "4", "4")
+		Entry("rejects a memory limit of zero", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.Memory = nil
+			class.Spec.Resources.Limits.Memory = quantityRange("", "", "0")
 		}, "limits must be greater than 0"),
+		Entry("rejects a CPU limit min of zero", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Limits.CPUFrequency = cpuFrequencyRange("0MHz", "4GHz", "4GHz")
+		}, "limits must be greater than 0"),
+		Entry("rejects a memory limit min of zero", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Limits.Memory = quantityRange("0", "8Gi", "4Gi")
+		}, "limits must be greater than 0"),
+		Entry("accepts a positive limit with a min", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Limits.CPUFrequency = cpuFrequencyRange("200MHz", "4GHz", "4GHz")
+			class.Spec.Resources.Limits.Memory = quantityRange("1Gi", "8Gi", "4Gi")
+		}, ""),
 		Entry("rejects a -1 CPU limit", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Resources.Requests.CPU = nil
-			class.Spec.Resources.Limits.CPU = quantityRange("", "", "-1")
-		}, "limits must be greater than 0"),
+			class.Spec.Resources.Requests.CPUFrequency = nil
+			class.Spec.Resources.Limits.CPUFrequency = cpuFrequencyRange("", "", "-1MHz")
+		}, "should match"),
 		Entry("rejects a fixed -1 memory limit", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Resources.Requests.Memory = nil
 			class.Spec.Resources.Limits.Memory = quantityRange("-1", "-1", "-1")
@@ -321,19 +384,46 @@ func intgTestsValidateCreate() {
 			class.Spec.Resources.Limits.Memory = quantityRange("-500m", "", "8Gi")
 		}, "limits must be greater than 0"),
 		Entry("rejects a negative CPU request", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Resources.Requests.CPU = quantityRange("", "", "-1")
-		}, "requests must not be negative"),
+			class.Spec.Resources.Requests.CPUFrequency = cpuFrequencyRange("", "", "-1MHz")
+		}, "should match"),
 		Entry("rejects a negative memory request bound", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Resources.Requests.Memory = quantityRange("-1Gi", "", "2Gi")
 		}, "requests must not be negative"),
 		Entry("rejects a CPU request default above the CPU limit default", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Resources.Requests.CPU = quantityRange("", "", "3")
-			class.Spec.Resources.Limits.CPU = quantityRange("", "", "2")
+			class.Spec.Resources.Requests.CPUFrequency = cpuFrequencyRange("", "", "3GHz")
+			class.Spec.Resources.Limits.CPUFrequency = cpuFrequencyRange("", "", "2GHz")
 		}, "the CPU request default must not exceed the CPU limit default"),
 		Entry("rejects a memory request default above the memory limit default", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Resources.Requests.Memory = quantityRange("", "", "8Gi")
 			class.Spec.Resources.Limits.Memory = quantityRange("", "", "4Gi")
 		}, "the memory request default must not exceed the memory limit default"),
+		Entry("accepts a decimal GHz CPU frequency", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.CPUFrequency = cpuFrequencyRange("", "", "1.5GHz")
+		}, ""),
+		Entry("rejects a bare integer CPU frequency", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.CPUFrequency = cpuFrequencyRange("", "", "2000")
+		}, "should match"),
+		Entry("rejects a milli suffix CPU frequency", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.CPUFrequency = cpuFrequencyRange("", "", "200m")
+		}, "should match"),
+		Entry("rejects another quantity suffix CPU frequency", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.CPUFrequency = cpuFrequencyRange("", "", "2G")
+		}, "should match"),
+		Entry("rejects a lower case unit", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.CPUFrequency = cpuFrequencyRange("", "", "2ghz")
+		}, "should match"),
+		Entry("rejects a GHz value that is not a whole number of MHz", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.CPUFrequency = cpuFrequencyRange("", "", "2.4005GHz")
+		}, "should match"),
+		Entry("rejects a CPU frequency default below the min", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.CPUFrequency = cpuFrequencyRange("2GHz", "4GHz", "1500MHz")
+		}, "default must not be below min"),
+		Entry("rejects a CPU frequency default above the max", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.CPUFrequency = cpuFrequencyRange("1GHz", "2GHz", "2001MHz")
+		}, "default must not exceed max"),
+		Entry("rejects a bounded CPU frequency range with no default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Requests.CPUFrequency = cpuFrequencyRange("1GHz", "", "")
+		}, "a bounded range requires a default"),
 	)
 
 	vgpus := func(names ...string) []vmopv1.VGPUDevice {

@@ -52,12 +52,12 @@ func intgTestsReconcile() {
 				Memory: &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("1Gi"))},
 				Resources: vmopv1.VirtualMachineClassResources{
 					Requests: vmopv1.VirtualMachineClassResourceSpec{
-						CPU:    &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("1000m"))},
-						Memory: &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("100Mi"))},
+						CPUFrequency: &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("1000MHz"))},
+						Memory:       &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("100Mi"))},
 					},
 					Limits: vmopv1.VirtualMachineClassResourceSpec{
-						CPU:    &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("2000m"))},
-						Memory: &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("200Mi"))},
+						CPUFrequency: &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("2000MHz"))},
+						Memory:       &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("200Mi"))},
 					},
 				},
 			},

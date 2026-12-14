@@ -2707,21 +2707,11 @@ func (vs *vSphereVMProvider) vmCreateGenConfigSpec(
 		return err
 	}
 
-	var minCPUFreq uint64
-	if hasCPUResourceDefaults(createArgs.VMClass.Spec.Resources) {
-		freq, err := vs.getOrComputeCPUMinFrequency(vmCtx)
-		if err != nil {
-			return err
-		}
-		minCPUFreq = freq
-	}
-
 	createArgs.ConfigSpec = virtualmachine.CreateConfigSpec(
 		vmCtx,
 		configSpec,
 		createArgs.VMClass.Spec,
-		createArgs.ImageStatus,
-		minCPUFreq)
+		createArgs.ImageStatus)
 
 	features := pkgcfg.FromContext(vmCtx).Features
 	if features.FastDeploy {
@@ -2833,18 +2823,6 @@ func NormalizeVAppConfigExpressionProperties(configSpec *vimtypes.VirtualMachine
 			}
 		}
 	}
-}
-
-func hasCPUResourceDefaults(resources vmopv1.VirtualMachineClassResources) bool {
-	for _, valueRange := range []*vmopv1.ResourceQuantityRange{
-		resources.Requests.CPU,
-		resources.Limits.CPU,
-	} {
-		if vmopv1.ClassResourceNonZeroDefault(valueRange) != nil {
-			return true
-		}
-	}
-	return false
 }
 
 func (vs *vSphereVMProvider) vmCreateGenConfigSpecImage(
@@ -3420,29 +3398,16 @@ func (vs *vSphereVMProvider) vmUpdateGetArgs(
 	})
 	updateArgs.ExtraConfig = ecMap
 
-	if hasCPUResourceDefaults(updateArgs.VMClass.Spec.Resources) {
-		freq, err := vs.getOrComputeCPUMinFrequency(vmCtx)
-		if err != nil {
-			return nil, err
-		}
-		updateArgs.MinCPUFreq = freq
-	}
-
-	var configSpec vimtypes.VirtualMachineConfigSpec
-	if rawConfigSpec := updateArgs.VMClass.Spec.ConfigSpec; len(rawConfigSpec) > 0 {
-		vmClassConfigSpec, err := GetVMClassConfigSpec(vmCtx, rawConfigSpec)
-		if err != nil {
-			return nil, err
-		}
-		configSpec = vmClassConfigSpec
+	configSpec, err := GetProjectedVMClassConfigSpec(vmCtx, &updateArgs.VMClass.Spec)
+	if err != nil {
+		return nil, err
 	}
 
 	updateArgs.ConfigSpec = virtualmachine.CreateConfigSpec(
 		vmCtx,
 		configSpec,
 		updateArgs.VMClass.Spec,
-		vmopv1.VirtualMachineImageStatus{},
-		updateArgs.MinCPUFreq)
+		vmopv1.VirtualMachineImageStatus{})
 
 	return updateArgs, nil
 }
@@ -3484,31 +3449,16 @@ func (vs *vSphereVMProvider) vmResizeGetArgs(
 	resizeArgs.BootstrapData = bsData
 
 	if resizeArgs.VMClass != nil {
-		var minCPUFreq uint64
-
-		if hasCPUResourceDefaults(resizeArgs.VMClass.Spec.Resources) {
-			freq, err := vs.getOrComputeCPUMinFrequency(vmCtx)
-			if err != nil {
-				return nil, err
-			}
-			minCPUFreq = freq
-		}
-
-		var configSpec vimtypes.VirtualMachineConfigSpec
-		if rawConfigSpec := resizeArgs.VMClass.Spec.ConfigSpec; len(rawConfigSpec) > 0 {
-			vmClassConfigSpec, err := GetVMClassConfigSpec(vmCtx, rawConfigSpec)
-			if err != nil {
-				return nil, err
-			}
-			configSpec = vmClassConfigSpec
+		configSpec, err := GetProjectedVMClassConfigSpec(vmCtx, &resizeArgs.VMClass.Spec)
+		if err != nil {
+			return nil, err
 		}
 
 		resizeArgs.ConfigSpec = virtualmachine.CreateConfigSpec(
 			vmCtx,
 			configSpec,
 			resizeArgs.VMClass.Spec,
-			vmopv1.VirtualMachineImageStatus{},
-			minCPUFreq)
+			vmopv1.VirtualMachineImageStatus{})
 
 	}
 

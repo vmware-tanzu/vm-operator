@@ -1453,6 +1453,40 @@ func testVMRequestedCapacityHandlerHandleCreate() {
 						})
 					})
 
+					When("config spec is nil and the class has typed presets", func() {
+						BeforeEach(func() {
+							vmi.Status.Disks = []vmopv1.VirtualMachineImageDiskInfo{
+								{
+									Name:  disk0,
+									Limit: resource.NewQuantity(10*1024*1024*1024, resource.BinarySI),
+								},
+							}
+
+							// Conversion left no raw ConfigSpec because it promoted every key.
+							vmClass.Spec.ConfigSpec = nil
+							vmClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+								HotAddEnabled: vmopv1.FixedClassBool(true),
+							}
+
+							expected = validation.CapacityResponse{
+								RequestedCapacities: []*validation.RequestedCapacity{
+									{
+										Capacity:         *resource.NewQuantity(10*1024*1024*1024, resource.BinarySI),
+										StoragePolicyID:  "id42",
+										StorageClassName: "dummy-storage-class",
+									},
+								},
+							}
+						})
+
+						It("should allow the request and not add swap space to RequestedCapacity", func() {
+							Expect(resp.Allowed).To(BeTrue())
+							Expect(int(resp.Result.Code)).To(Equal(http.StatusOK))
+							Expect(resp.RequestedCapacities).To(HaveLen(1))
+							Expect(resp.RequestedCapacities[0].Capacity.String()).To(Equal(expected.RequestedCapacities[0].Capacity.String()))
+						})
+					})
+
 					When("VM class does not exist", func() {
 						BeforeEach(func() {
 							vmi.Status.Disks = []vmopv1.VirtualMachineImageDiskInfo{

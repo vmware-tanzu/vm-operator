@@ -52,8 +52,8 @@ func ClassDevicesSpec(ctx context.Context, inputGetter func() SpecInput) {
 
 		skipper.SkipUnlessInfraIs(input.Config.InfraConfig.InfraName, consts.WCP)
 		skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.VMServiceClasslessVMCapabilityName)
-		if phase := stagedUpgradePhase(); phase != "" {
-			ginkgo.Skip(fmt.Sprintf("%s=%s selects the staged upgrade specs only", upgradePhaseEnv, phase))
+		if phase := StagedUpgradePhase(); phase != "" {
+			ginkgo.Skip(fmt.Sprintf("%s=%s selects the staged upgrade specs only", UpgradePhaseEnv, phase))
 		}
 
 		client = input.ClusterProxy.(*common.VMServiceClusterProxy).GetClient()

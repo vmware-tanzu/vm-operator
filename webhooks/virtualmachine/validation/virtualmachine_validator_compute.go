@@ -20,7 +20,7 @@ import (
 )
 
 // unlimitedSentinel is the -1 quantity used as the "unlimited" sentinel for
-// limits.cpu and limits.memory.
+// limits.memory.
 var unlimitedSentinel = resource.MustParse("-1")
 
 // isUnlimitedSentinel reports whether q is exactly the -1 unlimited sentinel.
@@ -158,18 +158,25 @@ func validateComputeSize(specPath *field.Path, vm *vmopv1.VirtualMachine) field.
 	return allErrs
 }
 
-// validateComputeLimits checks that limits.{cpu,memory} are greater than 0 or
-// the -1 unlimited sentinel when set (nil also means unlimited).
+// validateComputeLimits checks that limits.cpuFrequency is a valid frequency
+// greater than 0 when set, and that limits.memory is greater than 0 or the -1
+// unlimited sentinel when set (nil also means unlimited).
 func validateComputeLimits(limPath *field.Path, lim *vmopv1.VirtualMachineResourceQuantity) field.ErrorList {
 	if lim == nil {
 		return nil
 	}
 
 	var allErrs field.ErrorList
-	if lim.CPU != nil && !isUnlimitedSentinel(lim.CPU) && lim.CPU.Value() <= 0 {
-		allErrs = append(allErrs, field.Invalid(
-			limPath.Child("cpu"), lim.CPU.String(),
-			"must be greater than 0 or -1 (unlimited) when set (nil = unlimited)"))
+	if lim.CPUFrequency != nil {
+		if mhz, err := lim.CPUFrequency.MHz(); err != nil {
+			allErrs = append(allErrs, field.Invalid(
+				limPath.Child("cpuFrequency"), lim.CPUFrequency.String(),
+				err.Error()))
+		} else if mhz <= 0 {
+			allErrs = append(allErrs, field.Invalid(
+				limPath.Child("cpuFrequency"), lim.CPUFrequency.String(),
+				"must be greater than 0 when set (nil = unlimited)"))
+		}
 	}
 	if lim.Memory != nil && !isUnlimitedSentinel(lim.Memory) && lim.Memory.Value() <= 0 {
 		allErrs = append(allErrs, field.Invalid(
@@ -179,18 +186,21 @@ func validateComputeLimits(limPath *field.Path, lim *vmopv1.VirtualMachineResour
 	return allErrs
 }
 
-// validateComputeRequests checks that requests.{cpu,memory} are not negative
-// when set (0 is a valid explicit reservation, unlike size).
+// validateComputeRequests checks that requests.cpuFrequency is a valid
+// frequency and that requests.memory is not negative when set (0 is a valid
+// explicit reservation, unlike size).
 func validateComputeRequests(reqPath *field.Path, req *vmopv1.VirtualMachineResourceQuantity) field.ErrorList {
 	if req == nil {
 		return nil
 	}
 
 	var allErrs field.ErrorList
-	if req.CPU != nil && req.CPU.Value() < 0 {
-		allErrs = append(allErrs, field.Invalid(
-			reqPath.Child("cpu"), req.CPU.String(),
-			"must not be negative when set"))
+	if req.CPUFrequency != nil {
+		if _, err := req.CPUFrequency.MHz(); err != nil {
+			allErrs = append(allErrs, field.Invalid(
+				reqPath.Child("cpuFrequency"), req.CPUFrequency.String(),
+				err.Error()))
+		}
 	}
 	if req.Memory != nil && req.Memory.Value() < 0 {
 		allErrs = append(allErrs, field.Invalid(
@@ -200,7 +210,8 @@ func validateComputeRequests(reqPath *field.Path, req *vmopv1.VirtualMachineReso
 	return allErrs
 }
 
-// validateComputeRequestBounds checks requests.cpu <= limits.cpu,
+// validateComputeRequestBounds checks requests.cpuFrequency <=
+// limits.cpuFrequency,
 // requests.memory <= spec.memory, and requests.memory <= limits.memory.
 // A limits comparison is skipped when the limit is the -1 unlimited sentinel.
 func validateComputeRequestBounds(specPath *field.Path, vm *vmopv1.VirtualMachine) field.ErrorList {
@@ -212,12 +223,14 @@ func validateComputeRequestBounds(specPath *field.Path, vm *vmopv1.VirtualMachin
 		lim     = vm.Spec.Resources.Limits
 	)
 
-	if req != nil && lim != nil &&
-		req.CPU != nil && lim.CPU != nil && !isUnlimitedSentinel(lim.CPU) &&
-		req.CPU.Cmp(*lim.CPU) > 0 {
-		allErrs = append(allErrs, field.Invalid(
-			reqPath.Child("cpu"), req.CPU.String(),
-			"must be less than or equal to limits.cpu"))
+	if req != nil && lim != nil {
+		reqMHz, reqOK := req.CPUFrequency.MHzValue()
+		limMHz, limOK := lim.CPUFrequency.MHzValue()
+		if reqOK && limOK && reqMHz > limMHz {
+			allErrs = append(allErrs, field.Invalid(
+				reqPath.Child("cpuFrequency"), req.CPUFrequency.String(),
+				"must be less than or equal to limits.cpuFrequency"))
+		}
 	}
 
 	if req != nil && mem != nil &&
@@ -246,7 +259,8 @@ func validateComputeRequestBounds(specPath *field.Path, vm *vmopv1.VirtualMachin
 //   - requests.memory != nil AND spec.memory != nil AND requests.memory == spec.memory
 //   - OR memoryAdvanced.reservationLockedToMax == true
 //
-// CPU reservation invariant is satisfied when requests.cpu is set and > 0.
+// CPU reservation invariant is satisfied when requests.cpuFrequency is set
+// and > 0.
 // The webhook cannot verify that the value equals 100% of vCPU capacity
 // (which depends on the host CPU speed), so it only checks that a non-zero
 // reservation is explicitly provided.
@@ -278,14 +292,15 @@ func validateComputeLatencySensitivity(specPath *field.Path, vm *vmopv1.VirtualM
 				"or spec.memoryAdvanced.reservationLockedToMax must be true"))
 	}
 
-	// Full CPU reservation: requests.cpu must be explicitly set to > 0.
+	// Full CPU reservation: requests.cpuFrequency must be explicitly set to > 0.
 	// The webhook cannot verify the exact MHz value equals 100% of vCPU
 	// capacity (which depends on host CPU speed at placement time), so it
 	// only checks that a non-zero reservation is explicitly provided.
-	cpuReservationMet := resources != nil &&
-		resources.Requests != nil &&
-		resources.Requests.CPU != nil &&
-		!resources.Requests.CPU.IsZero()
+	cpuReservationMet := false
+	if resources != nil && resources.Requests != nil {
+		mhz, ok := resources.Requests.CPUFrequency.MHzValue()
+		cpuReservationMet = ok && mhz > 0
+	}
 	if !cpuReservationMet {
 		allErrs = append(allErrs, field.Invalid(lsPath, string(ls),
 			"High Latency Sensitivity requires you to set 100% CPU reservation for this VM"))

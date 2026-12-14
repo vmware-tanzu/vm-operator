@@ -74,7 +74,7 @@ func backfillSize(vm *vmopv1.VirtualMachine, ci *vimtypes.VirtualMachineConfigIn
 	return mutated
 }
 
-// backfillAllocation populates spec.resources.{requests,limits}.{cpu,memory}
+// backfillAllocation populates spec.resources.{requests,limits}.{cpuFrequency,memory}
 // from CpuAllocation and MemoryAllocation.
 //
 // Zero reservations and non-positive limits (including the -1 "unlimited"
@@ -86,20 +86,20 @@ func backfillAllocation(vm *vmopv1.VirtualMachine, ci *vimtypes.VirtualMachineCo
 		if res := a.Reservation; res != nil && *res > 0 {
 			if vm.Spec.Resources == nil ||
 				vm.Spec.Resources.Requests == nil ||
-				vm.Spec.Resources.Requests.CPU == nil {
+				vm.Spec.Resources.Requests.CPUFrequency == nil {
 
 				initRequests(vm)
-				vm.Spec.Resources.Requests.CPU = resource.NewQuantity(*res, resource.DecimalSI)
+				vm.Spec.Resources.Requests.CPUFrequency = ptr.To(vmopv1.NewCPUFrequencyMHz(*res))
 				mutated = true
 			}
 		}
 		if lim := a.Limit; lim != nil && *lim > 0 {
 			if vm.Spec.Resources == nil ||
 				vm.Spec.Resources.Limits == nil ||
-				vm.Spec.Resources.Limits.CPU == nil {
+				vm.Spec.Resources.Limits.CPUFrequency == nil {
 
 				initLimits(vm)
-				vm.Spec.Resources.Limits.CPU = resource.NewQuantity(*lim, resource.DecimalSI)
+				vm.Spec.Resources.Limits.CPUFrequency = ptr.To(vmopv1.NewCPUFrequencyMHz(*lim))
 				mutated = true
 			}
 		}

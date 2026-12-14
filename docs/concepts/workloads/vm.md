@@ -454,12 +454,12 @@ When a VM is [resized](#resizing) onto a new `VirtualMachineClass`, the new clas
 
 | Sub-field | Description |
 |-----------|-------------|
-| `spec.resources.requests` | VM resource reservation (guaranteed). `cpu` is in MHz (e.g. `"2000"` for 2 GHz); `memory` is in bytes (e.g. `"4Gi"`). Maps to `CpuAllocation.Reservation` and `MemoryAllocation.Reservation`. Can be reconfigured while the VM is powered on. |
-| `spec.resources.limits` | VM resource limits. `cpu` is in MHz (`nil` or `-1` = unlimited); `memory` is in bytes (`nil` or `-1` = unlimited). Maps to `CpuAllocation.Limit` and `MemoryAllocation.Limit`. Can be reconfigured while the VM is powered on. |
+| `spec.resources.requests` | VM resource reservation (guaranteed). `cpuFrequency` is a frequency with a required `MHz` or `GHz` unit (e.g. `"2000MHz"` or `"2GHz"`); `memory` is in bytes (e.g. `"4Gi"`). Maps to `CpuAllocation.Reservation` and `MemoryAllocation.Reservation`. Can be reconfigured while the VM is powered on. |
+| `spec.resources.limits` | VM resource limits. `cpuFrequency` is a frequency with a required `MHz` or `GHz` unit (`nil` = unlimited); `memory` is in bytes (`nil` or `-1` = unlimited). Maps to `CpuAllocation.Limit` and `MemoryAllocation.Limit`. Can be reconfigured while the VM is powered on. |
 
 !!! note "CPU units differ between `spec.cpu` and `requests`/`limits`"
 
-    `spec.cpu` is a **vCPU count** (whole number, e.g. `"4"`). `spec.resources.requests.cpu` and `spec.resources.limits.cpu` are **MHz** values (e.g. `"2000"` for 2 GHz). The `m` (milli) suffix is not supported for CPU in any of these fields.
+    `spec.cpu` is a **vCPU count** (whole number, e.g. `"4"`). `spec.resources.requests.cpuFrequency` and `spec.resources.limits.cpuFrequency` are **frequencies** with a required `MHz` or `GHz` unit (e.g. `"2000MHz"` or `"2.4GHz"`; the unit is case-sensitive). A bare integer, the `m` (milli) suffix and other quantity suffixes are not supported for CPU frequencies.
 
 ```yaml
 apiVersion: vmoperator.vmware.com/v1alpha6
@@ -471,10 +471,10 @@ spec:
   memory: 16Gi
   resources:
     requests:
-      cpu: "8000"
+      cpuFrequency: 8000MHz
       memory: 16Gi
     limits:
-      cpu: "8000"
+      cpuFrequency: 8000MHz
       memory: 16Gi
 ```
 
@@ -484,7 +484,7 @@ spec:
 
 | Sub-field | Description | Hot-reconfigurable |
 |-----------|-------------|--------------------|
-| `latencySensitivity` | vSphere CPU scheduler latency sensitivity. One of `Normal`, `High`, or `HighWithHyperthreading`. `High` and `HighWithHyperthreading` require full CPU reservation (`spec.resources.requests.cpu` set to 100% of the VM's vCPU capacity in MHz) and full memory reservation (`spec.resources.requests.memory == spec.memory`, or `spec.memoryAdvanced.reservationLockedToMax: true`). `HighWithHyperthreading` also sets `ConfigSpec.SimultaneousThreads=2`. | Yes |
+| `latencySensitivity` | vSphere CPU scheduler latency sensitivity. One of `Normal`, `High`, or `HighWithHyperthreading`. `High` and `HighWithHyperthreading` require full CPU reservation (`spec.resources.requests.cpuFrequency` set to 100% of the VM's vCPU capacity in MHz) and full memory reservation (`spec.resources.requests.memory == spec.memory`, or `spec.memoryAdvanced.reservationLockedToMax: true`). `HighWithHyperthreading` also sets `ConfigSpec.SimultaneousThreads=2`. | Yes |
 | `topology.coresPerSocket` | Number of cores per virtual socket. Maps to `ConfigSpec.NumCoresPerSocket`. `0` is a sentinel for "auto" (equivalent to leaving the field unset). | No — requires power-off |
 | `topology.vnumaNodeCount` | Sets the number of virtual NUMA nodes. When set to a value > 0, `topology.coresPerSocket` must also be set to a non-zero value. The vCPU count should be evenly divisible by this value. `0` is a sentinel for "auto" (equivalent to leaving the field unset). Requires hardware version 20 or later. | No — requires power-off |
 | `hotAddEnabled` | Enables CPU hot-add (adding vCPUs while the VM is powered on). Maps to `ConfigSpec.CpuHotAddEnabled`. Requires hardware version 11 or later. | No — requires power-off |
@@ -510,7 +510,7 @@ spec:
       memory: 16Gi
       resources:
         requests:
-          cpu: "16000"     # 100% of an 8-vCPU class at 2GHz/core, illustrative
+          cpuFrequency: 16GHz  # 100% of 8 vCPUs at 2GHz/core, illustrative
           memory: 16Gi     # equals spec.memory
       cpuAdvanced:
         latencySensitivity: HighWithHyperthreading

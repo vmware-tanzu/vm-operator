@@ -6,20 +6,20 @@ package v1alpha6
 
 import "k8s.io/apimachinery/pkg/api/resource"
 
-// VirtualMachineResourceQuantity holds a pair of CPU and memory resource
-// quantities. It is used for spec.resources.requests and
+// VirtualMachineResourceQuantity holds a pair of CPU frequency and memory
+// resource quantities. It is used for spec.resources.requests and
 // spec.resources.limits.
 type VirtualMachineResourceQuantity struct {
 	// +optional
-	// +kubebuilder:validation:XValidation:rule="type(self) != string || !self.endsWith('m')",message="CPU must be a whole number (e.g. '2000' for 2000 MHz). The 'm' (milli) suffix is not supported."
 
-	// CPU is a CPU resource quantity.
+	// CPUFrequency is a host-level CPU frequency allocation with a required
+	// MHz or GHz unit (e.g. "2000MHz" or "2GHz"). It is not a count of vCPUs;
+	// spec.cpu is the vCPU count.
 	//
-	// The value represents a host-level CPU allocation in MHz (e.g. "2000"
-	// for 2 GHz). For spec.resources.requests and spec.resources.limits, it
-	// maps to CpuAllocation.Reservation and CpuAllocation.Limit
-	// respectively.
-	CPU *resource.Quantity `json:"cpu,omitempty"`
+	// For spec.resources.requests and spec.resources.limits, it maps to
+	// CpuAllocation.Reservation and CpuAllocation.Limit respectively, in MHz.
+	// An unset limit means unlimited.
+	CPUFrequency *CPUFrequency `json:"cpuFrequency,omitempty"`
 
 	// +optional
 
@@ -30,6 +30,8 @@ type VirtualMachineResourceQuantity struct {
 	Memory *resource.Quantity `json:"memory,omitempty"`
 }
 
+// +kubebuilder:validation:XValidation:rule="!has(self.requests) || !has(self.limits) || !has(self.requests.cpuFrequency) || !has(self.limits.cpuFrequency) || quantity(self.requests.cpuFrequency.replace('Hz', '')).compareTo(quantity(self.limits.cpuFrequency.replace('Hz', ''))) <= 0",message="spec.resources.requests.cpuFrequency must be less than or equal to spec.resources.limits.cpuFrequency"
+
 // VirtualMachineResourcesSpec describes the desired compute resource
 // allocation for a VirtualMachine. All sub-fields are optional; a nil
 // sub-field defers to the VirtualMachineClass value via field-level merge.
@@ -37,8 +39,8 @@ type VirtualMachineResourcesSpec struct {
 	// +optional
 
 	// Requests is the host-level resource reservation (host guarantee).
-	// requests.cpu is in MHz (e.g. "2000"); requests.memory is in bytes
-	// (e.g. "8Gi").
+	// requests.cpuFrequency is a frequency with a MHz or GHz unit
+	// (e.g. "2000MHz"); requests.memory is in bytes (e.g. "8Gi").
 	// Maps to CpuAllocation.Reservation and MemoryAllocation.Reservation.
 	// Can be reconfigured while the VM is powered on.
 	Requests *VirtualMachineResourceQuantity `json:"requests,omitempty"`
@@ -46,11 +48,12 @@ type VirtualMachineResourcesSpec struct {
 	// +optional
 
 	// Limits is the host-level resource allocation ceiling.
-	// limits.cpu is in MHz (e.g. "2000"); limits.memory is in bytes
-	// (e.g. "8Gi").
-	// Each must be either greater than 0, or -1 to explicitly request no
-	// ceiling; a nil value also means unlimited, deferring to the VM Class
-	// or vSphere default. No other negative value is valid.
+	// limits.cpuFrequency is a frequency with a MHz or GHz unit
+	// (e.g. "2000MHz"); limits.memory is in bytes (e.g. "8Gi").
+	// A memory limit must be either greater than 0, or -1 to explicitly
+	// request no ceiling; a nil value also means unlimited, deferring to the
+	// VM Class or vSphere default. No other negative value is valid. A CPU
+	// frequency limit has no -1; leave it unset for unlimited.
 	// Maps to CpuAllocation.Limit and MemoryAllocation.Limit.
 	// Can be reconfigured while the VM is powered on.
 	Limits *VirtualMachineResourceQuantity `json:"limits,omitempty"`
@@ -68,7 +71,7 @@ const (
 
 	// VirtualMachineLatencySensitivityHigh minimizes scheduling latency at
 	// the cost of throughput. Requires full CPU and memory reservation:
-	// spec.resources.requests.cpu must be set to the full capacity of the
+	// spec.resources.requests.cpuFrequency must be set to the full capacity of the
 	// vCPUs in MHz, and spec.resources.requests.memory must equal
 	// spec.memory unless spec.memoryAdvanced.reservationLockedToMax is true.
 	// Recommended for latency-sensitive Telco VNF workloads.
@@ -78,7 +81,7 @@ const (
 	// latency sensitivity with simultaneous multi-threading (HT). Sets
 	// ConfigSpec.LatencySensitivity.Level=High and
 	// ConfigSpec.SimultaneousThreads=2. Requires full CPU and memory
-	// reservation: spec.resources.requests.cpu must be set to the full
+	// reservation: spec.resources.requests.cpuFrequency must be set to the full
 	// capacity of the vCPUs in MHz, and spec.resources.requests.memory must
 	// equal spec.memory unless spec.memoryAdvanced.reservationLockedToMax is
 	// true.
@@ -128,7 +131,7 @@ type VirtualMachineCPUAdvancedSpec struct {
 	// level. Maps to ConfigSpec.LatencySensitivity.Level and
 	// ConfigSpec.SimultaneousThreads (for HighWithHyperthreading).
 	// Requires full CPU and memory reservation when set to High or
-	// HighWithHyperthreading: spec.resources.requests.cpu must be set to the
+	// HighWithHyperthreading: spec.resources.requests.cpuFrequency must be set to the
 	// full capacity of the vCPUs in MHz, and spec.resources.requests.memory
 	// must equal spec.memory unless spec.memoryAdvanced.reservationLockedToMax
 	// is true.
@@ -138,8 +141,8 @@ type VirtualMachineCPUAdvancedSpec struct {
 
 	// +optional
 
-	// Topology describes CPU topology configuration (cores per socket,
-	// cores per NUMA node, vNUMA exposure on hot-add). All sub-fields are
+	// Topology describes CPU topology configuration (cores per socket
+	// and the number of virtual NUMA nodes). All sub-fields are
 	// optional and used together to define the guest CPU layout.
 	Topology *VirtualMachineCPUTopologySpec `json:"topology,omitempty"`
 

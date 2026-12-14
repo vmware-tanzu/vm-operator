@@ -68,7 +68,7 @@ var _ = Describe("VMClass unlistedFieldPolicy and hardware.version conversion", 
 
 					hub := toHub(spoke)
 					Expect(hub.Spec.UnlistedFieldPolicy).To(Equal(vmopv1.UnlistedFieldPolicyDeny))
-					Expect(hub.Spec.Hardware.Version).To(Equal(&vmopv1.IntRange{Default: ptrTo[int32](19)}))
+					Expect(hub.Spec.Hardware.Version).To(Equal(&vmopv1.IntRange{Default: int32Ptr(19)}))
 					Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep"}`))
 
 					// The older object is not modified.
@@ -113,7 +113,7 @@ var _ = Describe("VMClass unlistedFieldPolicy and hardware.version conversion", 
 							UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyAllow,
 							Hardware: vmopv1.VirtualMachineClassHardware{
 								Version: &vmopv1.IntRange{
-									Min: ptrTo[int32](15), Max: ptrTo[int32](21), Default: ptrTo[int32](19),
+									Min: int32Ptr(15), Max: int32Ptr(21), Default: int32Ptr(19),
 								},
 							},
 							ConfigSpec: json.RawMessage(`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep"}`),
@@ -140,7 +140,7 @@ var _ = Describe("VMClass unlistedFieldPolicy and hardware.version conversion", 
 						ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "ns"},
 						Spec: vmopv1.VirtualMachineClassSpec{
 							Hardware: vmopv1.VirtualMachineClassHardware{
-								Version: &vmopv1.IntRange{Default: ptrTo[int32](20)},
+								Version: &vmopv1.IntRange{Default: int32Ptr(20)},
 							},
 						},
 					}
@@ -165,9 +165,9 @@ var _ = Describe("VMClass unlistedFieldPolicy and hardware.version conversion", 
 					for _, v := range []*vmopv1.IntRange{
 						nil,
 						{},
-						{Min: ptrTo[int32](10)},
-						{Default: ptrTo[int32](0)},
-						{Default: ptrTo[int32](-4)},
+						{Min: int32Ptr(10)},
+						{Default: int32Ptr(0)},
+						{Default: int32Ptr(-4)},
 					} {
 						hub := &vmopv1.VirtualMachineClass{
 							ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "ns"},
@@ -194,7 +194,6 @@ var _ = Describe("VMClass unlistedFieldPolicy and hardware.version conversion", 
 						for _, cs := range []string{
 							``, `{}`, `{"_typeName":"VirtualMachineConfigSpec"}`,
 							`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep"}`,
-							`{"annotation":"keep"}`,
 						} {
 							hub := &vmopv1.VirtualMachineClass{
 								ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "ns"},
@@ -202,7 +201,7 @@ var _ = Describe("VMClass unlistedFieldPolicy and hardware.version conversion", 
 									UnlistedFieldPolicy: policy,
 									Hardware: vmopv1.VirtualMachineClassHardware{
 										Version: &vmopv1.IntRange{
-											Min: ptrTo[int32](15), Max: ptrTo[int32](21), Default: ptrTo[int32](19),
+											Min: int32Ptr(15), Max: int32Ptr(21), Default: int32Ptr(19),
 										},
 									},
 								},
@@ -233,7 +232,7 @@ var _ = Describe("VMClass unlistedFieldPolicy and hardware.version conversion", 
 						Spec: vmopv1.VirtualMachineClassSpec{
 							UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyAllow,
 							Hardware: vmopv1.VirtualMachineClassHardware{
-								Version: &vmopv1.IntRange{Max: ptrTo[int32](21), Default: ptrTo[int32](19)},
+								Version: &vmopv1.IntRange{Max: int32Ptr(21), Default: int32Ptr(19)},
 							},
 						},
 					}
@@ -255,7 +254,7 @@ var _ = Describe("VMClass unlistedFieldPolicy and hardware.version conversion", 
 							UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyAllow,
 							Hardware: vmopv1.VirtualMachineClassHardware{
 								Version: &vmopv1.IntRange{
-									Min: ptrTo[int32](15), Max: ptrTo[int32](21), Default: ptrTo[int32](19),
+									Min: int32Ptr(15), Max: int32Ptr(21), Default: int32Ptr(19),
 								},
 							},
 							ConfigSpec: json.RawMessage(`{"_typeName":"VirtualMachineConfigSpec"}`),
@@ -277,22 +276,22 @@ var _ = Describe("VMClass unlistedFieldPolicy and hardware.version conversion", 
 					hub := toHub(spoke)
 					Expect(hub.Spec.UnlistedFieldPolicy).To(Equal(vmopv1.UnlistedFieldPolicyAllow))
 					Expect(hub.Spec.Hardware.Version).To(Equal(&vmopv1.IntRange{
-						Min: ptrTo[int32](15), Max: ptrTo[int32](21), Default: ptrTo[int32](20),
+						Min: int32Ptr(15), Max: int32Ptr(21), Default: int32Ptr(20),
 					}))
 					Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec"}`))
 				})
 
-				It("drops a bound its new default violates", func() {
+				It("resets the range to the new default when it leaves the preserved bounds", func() {
 					spoke := fromHub(classWithRange())
 					patchSpoke(spoke, `{"spec":{"configSpec":{"_typeName":"VirtualMachineConfigSpec","version":"vmx-22"}}}`)
 					Expect(toHub(spoke).Spec.Hardware.Version).To(Equal(&vmopv1.IntRange{
-						Min: ptrTo[int32](15), Default: ptrTo[int32](22),
+						Default: int32Ptr(22),
 					}))
 
 					spoke = fromHub(classWithRange())
 					patchSpoke(spoke, `{"spec":{"configSpec":{"_typeName":"VirtualMachineConfigSpec","version":"vmx-13"}}}`)
 					Expect(toHub(spoke).Spec.Hardware.Version).To(Equal(&vmopv1.IntRange{
-						Max: ptrTo[int32](21), Default: ptrTo[int32](13),
+						Default: int32Ptr(13),
 					}))
 				})
 
@@ -302,7 +301,7 @@ var _ = Describe("VMClass unlistedFieldPolicy and hardware.version conversion", 
 					spoke := fromHub(hub)
 					patchSpoke(spoke, `{"spec":{"configSpec":{"_typeName":"VirtualMachineConfigSpec","version":"vmx-17"}}}`)
 					Expect(toHub(spoke).Spec.Hardware.Version).To(Equal(
-						&vmopv1.IntRange{Default: ptrTo[int32](17)}))
+						&vmopv1.IntRange{Default: int32Ptr(17)}))
 				})
 
 				It("leaves {} when it removes the version, since bounds need a default", func() {
@@ -334,7 +333,7 @@ var _ = Describe("VMClassInstance unlistedFieldPolicy and hardware.version conve
 							UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyAllow,
 							Hardware: vmopv1.VirtualMachineClassHardware{
 								Version: &vmopv1.IntRange{
-									Min: ptrTo[int32](15), Max: ptrTo[int32](21), Default: ptrTo[int32](19),
+									Min: int32Ptr(15), Max: int32Ptr(21), Default: int32Ptr(19),
 								},
 							},
 							ConfigSpec: json.RawMessage(`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep"}`),
@@ -363,9 +362,11 @@ var _ = Describe("VMClassInstance unlistedFieldPolicy and hardware.version conve
 				var hub vmopv1.VirtualMachineClassInstance
 				Expect(spoke.ConvertTo(&hub)).To(Succeed())
 				Expect(hub.Spec.UnlistedFieldPolicy).To(Equal(vmopv1.UnlistedFieldPolicyDeny))
-				Expect(hub.Spec.Hardware.Version).To(Equal(&vmopv1.IntRange{Default: ptrTo[int32](18)}))
+				Expect(hub.Spec.Hardware.Version).To(Equal(&vmopv1.IntRange{Default: int32Ptr(18)}))
 				Expect(string(hub.Spec.ConfigSpec)).NotTo(ContainSubstring("version"))
 			})
 		})
 	}
 })
+
+func int32Ptr(v int32) *int32 { return &v }

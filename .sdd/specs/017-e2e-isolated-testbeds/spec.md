@@ -21,7 +21,7 @@ VM Operator E2E setup and several framework helpers assume direct access to the 
 ## Non-goals
 
 - Provisioning the testbed or the jumphost.
-- Veeam appliance-to-vCenter/ESXi reachability.
+- Veeam appliance-to-vCenter/ESXi reachability. **Amended:** this is handled by the backup/restore suite itself, with a relay over SSH to the appliance through the jumphost tunnel; see spec 010 `plan.md` "Isolated testbeds".
 - Running the E2E image as a UID with no `/etc/passwd` entry. All shell `ssh`/`scp` in the harness, isolated or not, already assumes the UID has an entry (OpenSSH exits with `No user exists for uid`); this is a pre-existing property of the image and out of scope here.
 
 ## Acceptance criteria

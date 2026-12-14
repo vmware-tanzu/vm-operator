@@ -45,6 +45,7 @@ func DefaultWatchedPropertyPaths() []string {
 		"config.changeTrackingEnabled",
 		"config.cpuAllocation",
 		"config.cpuHotAddEnabled",
+		"config.cpuHotRemoveEnabled",
 		"config.extraConfig",
 		"config.flags.vvtdEnabled",
 		"config.hardware.autoCoresPerSocket",

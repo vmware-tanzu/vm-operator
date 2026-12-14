@@ -131,10 +131,10 @@ func vmCreateTests() {
 
 			reservation := o.Config.CpuAllocation.Reservation
 			Expect(reservation).ToNot(BeNil())
-			Expect(*reservation).To(Equal(virtualmachine.CPUQuantityToMhz(*vmClassRes.Requests.CPU.Default, vcsimCPUFreq)))
+			Expect(*reservation).To(Equal(int64(1000)))
 			limit := o.Config.CpuAllocation.Limit
 			Expect(limit).ToNot(BeNil())
-			Expect(*limit).To(Equal(virtualmachine.CPUQuantityToMhz(*vmClassRes.Limits.CPU.Default, vcsimCPUFreq)))
+			Expect(*limit).To(Equal(int64(2000)))
 		})
 
 		By("has expected MemoryAllocation", func() {

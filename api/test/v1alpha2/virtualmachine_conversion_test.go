@@ -1180,8 +1180,8 @@ func TestVirtualMachineConversion(t *testing.T) {
 			Spec: vmopv1.VirtualMachineSpec{
 				Resources: &vmopv1.VirtualMachineResourcesSpec{
 					Requests: &vmopv1.VirtualMachineResourceQuantity{
-						CPU:    ptrOf(resource.MustParse("2000")),
-						Memory: ptrOf(resource.MustParse("4Gi")),
+						CPUFrequency: ptrOf(vmopv1.CPUFrequency("2000MHz")),
+						Memory:       ptrOf(resource.MustParse("4Gi")),
 					},
 				},
 			},
@@ -1195,8 +1195,8 @@ func TestVirtualMachineConversion(t *testing.T) {
 			Spec: vmopv1.VirtualMachineSpec{
 				Resources: &vmopv1.VirtualMachineResourcesSpec{
 					Limits: &vmopv1.VirtualMachineResourceQuantity{
-						CPU:    ptrOf(resource.MustParse("4000")),
-						Memory: ptrOf(resource.MustParse("8Gi")),
+						CPUFrequency: ptrOf(vmopv1.CPUFrequency("4000MHz")),
+						Memory:       ptrOf(resource.MustParse("8Gi")),
 					},
 				},
 			},
@@ -1212,12 +1212,12 @@ func TestVirtualMachineConversion(t *testing.T) {
 				Memory: ptrOf(resource.MustParse("16Gi")),
 				Resources: &vmopv1.VirtualMachineResourcesSpec{
 					Requests: &vmopv1.VirtualMachineResourceQuantity{
-						CPU:    ptrOf(resource.MustParse("2000")),
-						Memory: ptrOf(resource.MustParse("8Gi")),
+						CPUFrequency: ptrOf(vmopv1.CPUFrequency("2000MHz")),
+						Memory:       ptrOf(resource.MustParse("8Gi")),
 					},
 					Limits: &vmopv1.VirtualMachineResourceQuantity{
-						CPU:    ptrOf(resource.MustParse("4000")),
-						Memory: ptrOf(resource.MustParse("16Gi")),
+						CPUFrequency: ptrOf(vmopv1.CPUFrequency("4000MHz")),
+						Memory:       ptrOf(resource.MustParse("16Gi")),
 					},
 				},
 			},

@@ -162,6 +162,11 @@ func ClassPolicyFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 	return []interface{}{
 		func(in *vmopv1.VirtualMachineClass, c randfill.Continue) {
 			c.FillNoCustom(in)
+			// An unset policy restores as Deny, so only valid values round trip.
+			in.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+			if c.Bool() {
+				in.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyAllow
+			}
 			// Keep projection-dependent fields within their representable domain.
 			if cpu := in.Spec.CPUAdvanced; cpu != nil {
 				if cpu.LatencySensitivity != nil {

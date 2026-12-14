@@ -35,7 +35,7 @@ var _ = Describe("PopulateStatus hardware versions", Label(testlabels.API), func
 			descriptor("vmx-23", true, true),
 			descriptor("vmx-24", false, false),
 		)
-		Expect(status.MaxHardwareVersion).To(Equal("vmx-23"))
+		Expect(status.MaxHardwareVersion).To(Equal(int32(23)))
 	})
 
 	It("reports the single default version", func() {
@@ -44,16 +44,16 @@ var _ = Describe("PopulateStatus hardware versions", Label(testlabels.API), func
 			descriptor("vmx-22", true, true),
 			descriptor("vmx-23", true, false),
 		)
-		Expect(status.DefaultHardwareVersion).To(Equal("vmx-22"))
+		Expect(status.DefaultHardwareVersion).To(Equal(int32(22)))
 	})
 
 	It("clears the default when no descriptor is flagged", func() {
 		var obj vimv1.ConfigTarget
-		obj.Status.DefaultHardwareVersion = "vmx-19"
+		obj.Status.DefaultHardwareVersion = 19
 		configtarget.PopulateStatus(&obj, nil, []vimtypes.VirtualMachineConfigOptionDescriptor{
 			descriptor("vmx-22", true, false),
 		})
-		Expect(obj.Status.DefaultHardwareVersion).To(BeEmpty())
+		Expect(obj.Status.DefaultHardwareVersion).To(BeZero())
 	})
 
 	It("picks the lowest flagged version when more than one is flagged", func() {
@@ -67,8 +67,8 @@ var _ = Describe("PopulateStatus hardware versions", Label(testlabels.API), func
 			descriptor("vmx-23", true, false),
 			descriptor("vmx-22", true, true),
 		)
-		Expect(a.DefaultHardwareVersion).To(Equal("vmx-20"))
-		Expect(b.DefaultHardwareVersion).To(Equal("vmx-20"))
+		Expect(a.DefaultHardwareVersion).To(Equal(int32(20)))
+		Expect(b.DefaultHardwareVersion).To(Equal(int32(20)))
 	})
 
 	It("compares flagged versions numerically", func() {
@@ -76,7 +76,7 @@ var _ = Describe("PopulateStatus hardware versions", Label(testlabels.API), func
 			descriptor("vmx-9", true, true),
 			descriptor("vmx-13", true, true),
 		)
-		Expect(status.DefaultHardwareVersion).To(Equal("vmx-9"))
+		Expect(status.DefaultHardwareVersion).To(Equal(int32(9)))
 	})
 
 	It("ignores a flagged descriptor with an invalid key", func() {
@@ -84,6 +84,6 @@ var _ = Describe("PopulateStatus hardware versions", Label(testlabels.API), func
 			descriptor("garbage", true, true),
 			descriptor("vmx-21", true, true),
 		)
-		Expect(status.DefaultHardwareVersion).To(Equal("vmx-21"))
+		Expect(status.DefaultHardwareVersion).To(Equal(int32(21)))
 	})
 })

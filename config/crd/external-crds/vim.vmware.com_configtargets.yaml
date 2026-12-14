@@ -145,8 +145,9 @@ spec:
               defaultHardwareVersion:
                 description: |-
                   DefaultHardwareVersion describes the default hardware version supported
-                  by the config target.
-                type: string
+                  by the config target as a number, ex. 21 for vmx-21. Zero means unknown.
+                format: int32
+                type: integer
               dvxClassInfo:
                 description: |-
                   DVXClassInfo describes the desired state for Device Virtualization
@@ -612,8 +613,9 @@ spec:
               maxHardwareVersion:
                 description: |-
                   MaxHardwareVersion describes the maximum hardware version supported by
-                  the config target.
-                type: string
+                  the config target as a number, ex. 21 for vmx-21. Zero means unknown.
+                format: int32
+                type: integer
               maxMemOptimalPerf:
                 anyOf:
                 - type: integer

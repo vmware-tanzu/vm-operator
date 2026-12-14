@@ -57,7 +57,7 @@ A CSP admin creates a `Zone` on a Supervisor. Without any further action, the sy
 1. **Given** a `Zone` with a valid `spec.namespace.poolMoIDs`, **when** the Zone controller reconciles, **then** a `ConfigTarget` with `metadata.name` equal to the derived cluster MoID exists.
 2. **Given** a `ConfigTarget` exists, **when** the ConfigTarget controller reconciles, **then** `status.numCPUs`, `status.maxCPUsPerVM`, and security flags (`sevSupported`, `tdxSupported`, etc.) are populated from `QueryConfigTarget`.
 3. **Given** a cluster with N supported hardware versions, **when** the ConfigTarget controller reconciles, **then** N `VirtualMachineConfigOptions` objects exist, one per version key (e.g. `vmx-21`, `vmx-22`).
-4. **Given** descriptors with create-supported keys `vmx-21`, `vmx-22`, and `vmx-23`, **when** discovery reconciles, **then** `status.maxHardwareVersion` is `vmx-23`. Deprecated/non-creatable and malformed keys do not contribute. `status.defaultHardwareVersion` comes from the descriptor marked default, independently of the maximum.
+4. **Given** descriptors with create-supported keys `vmx-21`, `vmx-22`, and `vmx-23`, **when** discovery reconciles, **then** `status.maxHardwareVersion` is the number `23`. Deprecated/non-creatable and malformed keys do not contribute. `status.defaultHardwareVersion` comes from the descriptor marked default, independently of the maximum.
 5. **Given** a cluster with SR-IOV-capable hosts, **when** the ConfigTarget controller reconciles, **then** `ConfigTarget.status.sriov` contains one entry per (host, SR-IOV NIC) pair, populated by walking each host's `HostConfigInfo.pciPassthruInfo` (entries where `sriovCapable=true`), with each entry enriched from `HostHardwareInfo.dvxClasses` where `sriovNic=true`, and each entry carrying `hostMoID`, `active`, `maxVFs`, `numVFs`, and `dvxClass*` fields. The cluster-scope `QueryConfigTarget` call is never used for SR-IOV discovery.
 6. **Given** the per-host RPC for one host transiently fails while the others succeed, **when** the ConfigTarget controller reconciles, **then** the failing host's SR-IOV entries are absent from `ConfigTarget.status.sriov` for this pass, the controller records a warning event referencing the host, and the reconcile is requeued so the missing data lands on a later pass. The successful hosts' data is still written.
 
@@ -73,7 +73,7 @@ A CSP admin or an admission webhook needs to know the hardware capabilities of a
 
 **Acceptance scenarios**:
 
-1. **Given** the cluster supports creation at `vmx-21`, `vmx-22`, and `vmx-23`, **when** the ConfigTarget controller reconciles, **then** `ConfigTarget.status.maxHardwareVersion = vmx-23`.
+1. **Given** the cluster supports creation at `vmx-21`, `vmx-22`, and `vmx-23`, **when** the ConfigTarget controller reconciles, **then** `ConfigTarget.status.maxHardwareVersion = 23`.
 2. **Given** a host upgrade changes the cluster's create-supported hardware versions, **when** the next ConfigTarget reconcile completes, **then** `ConfigTarget.status.maxHardwareVersion` is recomputed and reflects the new max.
 3. **Given** a host is removed from the cluster, **when** the next ConfigTarget reconcile completes, **then** its SR-IOV entries are gone from `ConfigTarget.status.sriov` and any reduction in `maxHardwareVersion` is reflected.
 
@@ -102,7 +102,7 @@ A VM requesting a hardware version unavailable in its zone is rejected with an a
 
 **Acceptance scenarios**:
 
-1. **Given** the cluster's `ConfigTarget.status.maxHardwareVersion = vmx-21`, **when** a VM requests features requiring `vmx-23`, **then** admission rejects the request with the maximum available hardware version.
+1. **Given** the cluster's `ConfigTarget.status.maxHardwareVersion = 21`, **when** a VM requests features requiring `vmx-23`, **then** admission rejects the request with the maximum available hardware version.
 2. **Given** the cluster's `ConfigTarget` is missing or not ready, **when** feasibility is checked, **then** admission fails closed.
 
 ---

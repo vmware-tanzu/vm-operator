@@ -66,6 +66,7 @@ func Convert_v1alpha3_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClassSpe
 	if err := Convert_v1alpha3_VirtualMachineClassResources_To_v1alpha6_VirtualMachineClassResources(&in.Policies.Resources, &out.Resources, s); err != nil {
 		return err
 	}
+	out.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
 	return vmopv1.PromoteClassConfigSpec(out)
 }
 

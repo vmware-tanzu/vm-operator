@@ -36,7 +36,7 @@ Every field a class can bound has one shape. Each shape is a concrete, named Go 
 
 - A field the class lists always follows its own policy; the flag never changes it.
 - A child class's `Allow` means its unlisted fields follow its parent's evaluated policy; a child can't open what its parent closes. A child's `Deny` closes them ("Class hierarchy (Milestone 2)").
-- A VM must have CPU and memory, so a `Deny` class must list `cpu` and `memory` (`{}` lets the VM choose); the class webhook rejects one that doesn't. An `Allow` class that doesn't list them requires every VM of the class to set them.
+- A VM must have CPU and memory, so a `Deny` class must list `cpu` and `memory` (`{}` lets the VM choose, up to the zone's hardware maximum); the class webhook rejects one that doesn't, so a `Deny` class never leaves the VM's size unbounded by omission. An `Allow` class that doesn't list them requires every VM of the class to set them.
 - A field added in a later release is closed in every `Deny` class until an admin lists it, and open in every `Allow` class.
 
 ### List policies

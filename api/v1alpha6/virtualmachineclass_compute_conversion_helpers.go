@@ -264,7 +264,9 @@ const classConfigSpecCreated = `"vmoperator.vmware.com/class-configspec-created"
 // when there was none.
 func preserveClassCompute(data, in *VirtualMachineClassSpec) {
 	data.CPUAdvanced, data.MemoryAdvanced = in.CPUAdvanced, in.MemoryAdvanced
-	if in.CPUAdvanced == nil && in.MemoryAdvanced == nil {
+	// The hardware version is rendered into the ConfigSpec too, so a class
+	// that has a default needs its ConfigSpec stored like one with presets.
+	if in.CPUAdvanced == nil && in.MemoryAdvanced == nil && ClassHardwareVersionDefault(in) == 0 {
 		return
 	}
 	switch {
@@ -405,12 +407,12 @@ func restoreEnumPolicy(dst **EnumPolicy, preserved, projected *EnumPolicy) {
 // a default supplies nothing, and a raw simultaneousThreads is owned by the
 // typed latency only for HighWithHyperthreading, as in projection.
 func ElevatedClassConfigSpecKeys(spec *VirtualMachineClassSpec) []string {
+	var keys []string
 	if spec.CPUAdvanced == nil && spec.MemoryAdvanced == nil {
-		return nil
+		return appendClassHardwareVersionKey(keys, spec)
 	}
 	probe := spec.DeepCopy()
 	initClassCompute(probe)
-	var keys []string
 	for _, field := range classComputeBoolFields(probe) {
 		if ClassBoolDefault(*field.policy) != nil {
 			keys = append(keys, field.path)
@@ -427,6 +429,15 @@ func ElevatedClassConfigSpecKeys(spec *VirtualMachineClassSpec) []string {
 		if VirtualMachineLatencySensitivityLevel(*level) == VirtualMachineLatencySensitivityHighWithHyperthreading {
 			keys = append(keys, "simultaneousThreads")
 		}
+	}
+	return appendClassHardwareVersionKey(keys, spec)
+}
+
+// appendClassHardwareVersionKey adds the ConfigSpec version when the class's
+// hardware version default supplies it.
+func appendClassHardwareVersionKey(keys []string, spec *VirtualMachineClassSpec) []string {
+	if ClassHardwareVersionDefault(spec) != 0 {
+		keys = append(keys, classConfigSpecVersionKey)
 	}
 	return keys
 }
@@ -516,6 +527,8 @@ func UnexpressibleClassConfigSpecKeys(spec *VirtualMachineClassSpec) []string {
 	all.CPUAdvanced.Topology.CoresPerSocket = FixedClassInt(1)
 	all.CPUAdvanced.Topology.VNUMANodeCount = FixedClassInt(1)
 	all.CPUAdvanced.LatencySensitivity = FixedClassEnum(string(VirtualMachineLatencySensitivityHighWithHyperthreading))
+	one := int32(1)
+	all.Hardware.Version = &IntRange{Default: &one}
 
 	expressible := map[string]bool{}
 	for _, key := range ExpressibleClassConfigSpecKeys(spec) {

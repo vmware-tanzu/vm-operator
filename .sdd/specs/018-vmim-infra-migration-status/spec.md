@@ -37,7 +37,7 @@ The migration also applies the encryption that its target storage policy require
 
 The behavior is inert unless the `StoragePolicyMutability` capability is enabled for the Supervisor.
 
-The `VirtualMachineInfraMigration` `v1alpha4` CRD is guaranteed to be installed when the `StoragePolicyMutability` capability is enabled.
+The `VirtualMachineInfraMigration` `v1alpha4` CRD is installed by the mobility operator, and VM Operator and the mobility operator upgrade in no defined order, so the CRD is not guaranteed to be installed when the `StoragePolicyMutability` capability is enabled. During an upgrade the capability can be activated before the mobility operator serves the CRD. VM Operator therefore checks that the API is served when it starts. While it is not, the `StoragePolicyMutability` feature is off, and VM Operator restarts itself once the API is served.
 
 ---
 
@@ -56,6 +56,9 @@ The `VirtualMachineInfraMigration` `v1alpha4` CRD is guaranteed to be installed 
 - If the VirtualMachine is created after the migration's `Ready` condition was set, the condition MUST still be mirrored once the VirtualMachine exists.
 - When the `VirtualMachineInfraMigration` is deleted, VM Operator MUST remove the `VirtualMachineInfraMigrationReady` condition from the VirtualMachine, because it would otherwise describe a resource that no longer exists, and this includes a migration that was deleted while VM Operator was not running. It MUST NOT clear `status.volumeAttributesClassName` in any case, because that field describes what the VirtualMachine is configured to, not the migration.
 - When the capability is disabled, VM Operator MUST NOT start the controller and MUST NOT require the `VirtualMachineInfraMigration` API to be present.
+- When the capability is enabled but the `VirtualMachineInfraMigration` `v1alpha4` API is not served when VM Operator starts, VM Operator MUST start with `StoragePolicyMutability` off, as if the capability were disabled, and MUST log why. A failure to determine whether the API is served MUST stop VM Operator from starting, so that it is retried, rather than turn the feature off.
+- While the feature is off because the API is not served, a change to the capabilities MUST NOT turn `StoragePolicyMutability` on or trigger a restart for it, so that the capability being active while the API is missing does not cause a restart loop.
+- VM Operator MUST re-check whether the API is served at least once a minute while the feature is off because it is not, and MUST restart once it is, so that the feature is on and the controller starts. Only the leader restarts VM Operator.
 - For an existing VirtualMachine that specifies `spec.volumeAttributesClassName`, and for the disk of an attached PVC that specifies it, VM Operator MUST NOT encrypt the VirtualMachine or the disk because the storage policy of the VolumeAttributesClass is encrypted, and MUST NOT write a storage policy on its disks, since the migration does both for the VM home and PVC-backed disks. A disk with no PVC is not covered by the migration, and is left as it is. It MUST still encrypt a VirtualMachine for a vTPM, as under a StorageClass. A VirtualMachine that is being created is not affected, and is encrypted from its storage policy as before.
 - Whether a VirtualMachine or an attached PVC is encrypted MUST be taken from the storage policy of its VolumeAttributesClass when it specifies one and the capability is enabled, and otherwise from its StorageClass, so that a VirtualMachine the migration encrypted is not reported as invalid for lacking an encrypted StorageClass or a vTPM. `spec.crypto.encryptionClassName` MUST be validated against that storage policy. An error resolving the VolumeAttributesClass MUST be returned, not ignored.
 - VM Operator MUST re-key an encrypted VM home, and the disk of an encrypted attached PVC, whose key differs from the one VM Operator resolves, and MUST NOT write a storage policy when it does. The key is resolved as without a VolumeAttributesClass: for the VM home, the EncryptionClass in `spec.crypto.encryptionClassName`, else the default key provider when `spec.crypto.useDefaultKeyProvider` is true; for a PVC, the EncryptionClass in its `csi.vsphere.encryption-class` annotation, else the default key provider. The VirtualMachine's EncryptionClass does not apply to its PVCs.
@@ -77,6 +80,8 @@ The `VirtualMachineInfraMigration` `v1alpha4` CRD is guaranteed to be installed 
 - Encrypting a disk that has no PVC, such as a fast-deploy disk, for a VirtualMachine under a VolumeAttributesClass. The migration does not cover it either, and the mobility operator's design lists that as a limitation, so it is left as it is.
 - Assigning the namespace's default EncryptionClass to a VirtualMachine created with an encrypted VolumeAttributesClass on a StorageClass that is not encrypted. The mobility operator's design applies the default class only to objects created on an encrypted StorageClass.
 - Checks on a PVC's VolumeAttributesClass in the VirtualMachine webhooks, other than whether the PVC is encrypted in the shared volumes and controllers check.
+- Changing the order in which the Supervisor components upgrade, or failing the readiness of VM Operator while the API is missing. A pod that is not ready is removed from the webhook service, so the webhooks would stop working.
+- Waiting for any API other than `VirtualMachineInfraMigration` `v1alpha4`.
 - E2E coverage. It will be added after all the components are ready, and is tracked by vmop-4499.
 
 ---
@@ -101,7 +106,10 @@ As a DevOps user, I want the VirtualMachine to tell me the state of its infrastr
 ### CSP admin: rollout safety
 
 1. With the capability disabled, VM Operator starts and runs on a Supervisor that has no `VirtualMachineInfraMigration` CRD installed.
-2. For a VirtualMachine or a PVC that does not specify a VolumeAttributesClass, encryption and re-keying are unchanged and follow the StorageClass. While the capability is disabled, the `spec.volumeAttributesClassName` of a VirtualMachine or a PVC is ignored for encryption and re-keying, so a VirtualMachine that kept one after the capability was disabled can still be updated and reconciled.
+2. Given the capability is enabled and the `VirtualMachineInfraMigration` `v1alpha4` API is not served, VM Operator starts and stays running instead of exiting, logs that `StoragePolicyMutability` has been disabled because the supported CRD version is not served, and does not start the controller. The VirtualMachine webhooks behave as when the capability is disabled.
+3. Given the state of the previous criterion, when the API becomes served, VM Operator restarts within about a minute, and the new pod starts with `StoragePolicyMutability` on and the controller running.
+4. Given the state of criterion 2, a capability change, for example the capability being activated again, does not turn `StoragePolicyMutability` on or restart VM Operator because of it.
+5. For a VirtualMachine or a PVC that does not specify a VolumeAttributesClass, encryption and re-keying are unchanged and follow the StorageClass. While the capability is disabled, the `spec.volumeAttributesClassName` of a VirtualMachine or a PVC is ignored for encryption and re-keying, so a VirtualMachine that kept one after the capability was disabled can still be updated and reconciled.
 
 ### DevOps user: encryption under a VolumeAttributesClass
 

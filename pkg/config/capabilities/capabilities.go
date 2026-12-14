@@ -262,6 +262,14 @@ func updateCapabilitiesFeatures[T updateCapTypes](
 		newFeat = updateCapabilitiesFeaturesFromCRD(tObj, oldFeat)
 	}
 
+	// oldFeat is already gated on the mobility API, so gate newFeat the same
+	// way. Otherwise a capability that is activated while the API is missing
+	// would differ from oldFeat on every reconcile and restart the pod in a
+	// loop.
+	if pkgcfg.FromContext(ctx).MobilityAPIMissing {
+		newFeat = newFeat.WithoutMobility()
+	}
+
 	if oldFeat != newFeat {
 		if !dryRun {
 			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {

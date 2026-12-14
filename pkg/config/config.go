@@ -181,6 +181,13 @@ type Config struct {
 	// Please note, this field has no effect if a CRD is being installed for the
 	// first time.
 	CRDCleanupEnabled bool
+
+	// MobilityAPIMissing is set when the mobility operator API version this
+	// binary is compiled against was not served at startup, while the
+	// StoragePolicyMutability feature was enabled. While it is set,
+	// StoragePolicyMutability is forced off, see FeatureStates.WithoutMobility,
+	// and the pod restarts once the API is served.
+	MobilityAPIMissing bool
 }
 
 // GetMaxDeployThreadsOnProvider returns MaxDeployThreadsOnProvider if it is >0
@@ -193,6 +200,17 @@ func (c Config) GetMaxDeployThreadsOnProvider() int {
 	return int(
 		float64(c.MaxConcurrentReconciles) /
 			(float64(100) / float64(c.MaxCreateVMsOnProvider)))
+}
+
+// WithoutMobility returns the features with every feature turned off that
+// requires the mobility operator API.
+//
+// VM Operator and the mobility operator upgrade in no defined order, so VM
+// Operator can start before the mobility operator serves the API version this
+// binary is compiled against.
+func (f FeatureStates) WithoutMobility() FeatureStates {
+	f.StoragePolicyMutability = false
+	return f
 }
 
 type FeatureStates struct {

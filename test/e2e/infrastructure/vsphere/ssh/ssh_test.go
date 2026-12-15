@@ -49,10 +49,13 @@ var _ = Describe("DialSSH", func() {
 		accepted chan net.Conn
 	)
 
-	BeforeEach(func() {
+	BeforeEach(func(ctx SpecContext) {
 		// A SOCKS5 proxy that accepts connections and then never answers.
-		var err error
-		listener, err = net.Listen("tcp", "127.0.0.1:0")
+		var (
+			err error
+			lc  net.ListenConfig
+		)
+		listener, err = lc.Listen(ctx, "tcp", "127.0.0.1:0")
 		Expect(err).ToNot(HaveOccurred(), "listen for the stalling SOCKS5 proxy")
 		DeferCleanup(listener.Close)
 

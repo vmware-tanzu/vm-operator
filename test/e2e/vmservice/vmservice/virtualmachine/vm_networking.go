@@ -38,6 +38,7 @@ import (
 )
 
 type VMNetworkSpecInput struct {
+	SkipCleanup      bool
 	Config           *e2eConfig.E2EConfig
 	ClusterProxy     wcpframework.WCPClusterProxyInterface
 	WCPClient        wcp.WorkloadManagementAPI
@@ -82,6 +83,63 @@ func VMNetworkSpec(ctx context.Context, inputGetter func() VMNetworkSpecInput) {
 		vmName = fmt.Sprintf("%s-%s", specName, capiutil.RandomString(4))
 
 		linuxVMIName = vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, svClusterClient, input.WCPNamespaceName, linuxImageDisplayName)
+	})
+
+	It("honors requested NIC models on create and later addition", Label("core-functional", "experimental"), func() {
+		caps := config.SupervisorCapabilities
+		if !caps[consts.VMServiceClasslessVMCapabilityName] && !caps[consts.VMNetworkInterfaceUnitNumbersCapabilityName] {
+			Skip("The VM CRD does not expose the NIC type")
+		}
+		skipper.SkipUnlessSupervisorCapabilityEnabled(caps, consts.MutableNetworksCapabilityName)
+
+		vm := &vmopv1.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{Namespace: input.WCPNamespaceName, Name: vmName},
+			Spec: vmopv1.VirtualMachineSpec{
+				ImageName:    linuxVMIName,
+				ClassName:    clusterResources.VMClassName,
+				StorageClass: clusterResources.StorageClassName,
+				PowerState:   vmopv1.VirtualMachinePowerStateOff,
+				Network: &vmopv1.VirtualMachineNetworkSpec{
+					Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+						{Name: "eth0", Type: vmopv1.VirtualMachineNetworkInterfaceTypeE1000e},
+					},
+				},
+			},
+		}
+		vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vm, input.SkipCleanup)
+		Expect(vm.Spec.Network.Interfaces).To(HaveLen(1))
+		Expect(vm.Spec.Network.Interfaces[0].Type).To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeE1000e))
+		id := vmoperator.WaitForVirtualMachineMOID(ctx, config, svClusterClient, vm.Namespace, vm.Name)
+		ref := types.ManagedObjectReference{Type: "VirtualMachine", Value: id}
+		collector := property.DefaultCollector(vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath()))
+
+		By("Checking that vCenter created an E1000e")
+		Eventually(func(g Gomega) {
+			cards, err := getEthCards(ctx, collector, ref)
+			g.Expect(err).ToNot(HaveOccurred(), "read the initial NICs of %s", vmName)
+			g.Expect(cards).To(ConsistOf(BeAssignableToTypeOf(&types.VirtualE1000e{})))
+		}, config.GetIntervals("default", "wait-virtual-machine-creation")...).Should(Succeed())
+
+		By("Adding an E1000 and checking both models in vCenter")
+		Eventually(func(g Gomega) {
+			current, err := utils.GetVirtualMachine(ctx, svClusterClient, vm.Namespace, vm.Name)
+			g.Expect(err).ToNot(HaveOccurred())
+			if len(current.Spec.Network.Interfaces) == 1 {
+				patch := ctrlclient.MergeFrom(current.DeepCopy())
+				current.Spec.Network.Interfaces = append(current.Spec.Network.Interfaces,
+					vmopv1.VirtualMachineNetworkInterfaceSpec{Name: "eth1", Type: vmopv1.VirtualMachineNetworkInterfaceTypeE1000})
+				g.Expect(svClusterClient.Patch(ctx, current, patch)).To(Succeed())
+			}
+			g.Expect(current.Spec.Network.Interfaces).To(HaveLen(2))
+			g.Expect(current.Spec.Network.Interfaces[0].Type).To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeE1000e))
+			g.Expect(current.Spec.Network.Interfaces[1].Type).To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeE1000))
+		}, config.GetIntervals("default", "wait-virtual-machine-resize")...).Should(Succeed(), "add E1000 to %s", vmName)
+
+		Eventually(func(g Gomega) {
+			cards, err := getEthCards(ctx, collector, ref)
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(cards).To(ConsistOf(BeAssignableToTypeOf(&types.VirtualE1000e{}), BeAssignableToTypeOf(&types.VirtualE1000{})))
+		}, config.GetIntervals("default", "wait-virtual-machine-resize")...).Should(Succeed())
 	})
 
 	It("Should allow network interface to be added to VirtualMachine when mutability cap is enabled", Label("smoke"), func() {

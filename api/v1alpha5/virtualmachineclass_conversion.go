@@ -67,6 +67,9 @@ func Convert_v1alpha5_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClassSpe
 		return err
 	}
 	out.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+	// A v1alpha5 VM could set its own network interfaces, so a converted class
+	// lists them with no bounds.
+	out.Network.Interfaces = &vmopv1.NetworkInterfaceListPolicy{}
 	return vmopv1.PromoteClassConfigSpec(out)
 }
 

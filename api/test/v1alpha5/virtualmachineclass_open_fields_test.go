@@ -34,13 +34,13 @@ var (
 	// v1alpha6 class, and what a converted class holds there.
 	classPathMapped = map[string]string{
 		"spec.minHardwareVersion": "hardware.version",
+		"spec.network.interfaces": "network.interfaces",
 	}
 
 	// classPathPending lists VM spec paths whose class policy is planned but
 	// not in the v1alpha6 class schema yet (model.md, "Per-field reference"),
 	// with the class path it will use. The class path must not exist yet.
 	classPathPending = map[string]string{
-		"spec.network.interfaces":              "network.interfaces",
 		"spec.bootOptions.firmware":            "bootOptions.firmware",
 		"spec.bootOptions.networkBootProtocol": "bootOptions.networkBootProtocol",
 	}

@@ -1526,6 +1526,15 @@ type VirtualMachineProviderStatus struct {
 	// This value should be immutable, but ultimately it is up to the
 	// provider as to whether or not the value ever changes.
 	CreationTimestamp *metav1.Time `json:"creationTimestamp,omitempty"`
+
+	// +optional
+
+	// HostID describes the observed managed object ID of the ESXi host on
+	// which the VirtualMachine is scheduled, ex. host-42.
+	//
+	// Unlike status.nodeName, which is the host's name in vCenter, this is the
+	// host's vSphere managed object ID.
+	HostID string `json:"hostID,omitempty"`
 }
 
 // VirtualMachineStatus defines the observed state of a VirtualMachine instance.
@@ -1541,12 +1550,6 @@ type VirtualMachineStatus struct {
 	// NodeName describes the observed name of the node where the VirtualMachine
 	// is scheduled.
 	NodeName string `json:"nodeName,omitempty"`
-
-	// +optional
-
-	// HostID describes the observed managed object ID of the ESXi host on
-	// which the VirtualMachine is scheduled.
-	HostID string `json:"hostID,omitempty"`
 
 	// +optional
 

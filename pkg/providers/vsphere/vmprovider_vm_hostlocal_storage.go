@@ -12,7 +12,6 @@ import (
 	storagehelpers "k8s.io/component-helpers/storage/volume"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
-	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/storage"
 	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
@@ -23,27 +22,27 @@ import (
 // host matches the disk path in the ConfigSpec, and for an unprovisioned one so
 // the chosen host can be published back to the PVC.
 //
+// hostLocalPVCs are the VM's host-local PVCs, as resolved by
+// vmCreateGetStoragePrereqs. Resolving them reads the StoragePolicy objects,
+// which can fail for reasons unrelated to the PVCs themselves, so that is done
+// there, where a failure is returned as an ordinary error.
+//
 // Nothing about the host is derived or recorded here. It is DRS's decision, and
 // it is only published to the PVC, by the volume controllers, once the VM
 // actually exists on it, so a VM whose create fails is free to be placed
 // elsewhere next time.
 //
 // It returns an error while a host-local PVC has been given a host but is not
-// Bound yet. The caller decides how to wait: the VirtualMachine controller
+// Bound yet. That is the only error it returns, and it clears only when the PVC
+// changes. The caller decides how to wait: the VirtualMachine controller
 // watches PVCs, so it does not need to requeue, but the VirtualMachineGroup
 // controller does not.
 //
 // Callers are responsible for checking the HostLocalStorage capability before
 // calling this.
 func hostLocalPlacementNeeded(
-	vmCtx pkgctx.VirtualMachineContext,
-	k8sClient ctrlclient.Client,
-	storageData storage.VMStorageData) (bool, error) {
+	hostLocalPVCs []corev1.PersistentVolumeClaim) (bool, error) {
 
-	hostLocalPVCs, err := hostLocalPVCsForVM(vmCtx, k8sClient, storageData)
-	if err != nil {
-		return false, err
-	}
 	if len(hostLocalPVCs) == 0 {
 		return false, nil
 	}
@@ -69,6 +68,9 @@ func hostLocalPlacementNeeded(
 
 // hostLocalPVCsForVM returns the VM's PVCs whose storage policy requires
 // host-local storage.
+//
+// Callers are responsible for checking the HostLocalStorage capability before
+// calling this.
 func hostLocalPVCsForVM(
 	ctx context.Context,
 	k8sClient ctrlclient.Client,

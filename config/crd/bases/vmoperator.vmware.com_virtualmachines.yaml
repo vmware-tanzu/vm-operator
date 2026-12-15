@@ -17809,11 +17809,6 @@ spec:
                   information on the topic of a VM's hardware version.
                 format: int32
                 type: integer
-              hostID:
-                description: |-
-                  HostID describes the observed managed object ID of the ESXi host on
-                  which the VirtualMachine is scheduled.
-                type: string
               instanceUUID:
                 description: |-
                   InstanceUUID describes the unique instance UUID provided by the
@@ -18560,6 +18555,14 @@ spec:
                       This value should be immutable, but ultimately it is up to the
                       provider as to whether or not the value ever changes.
                     format: date-time
+                    type: string
+                  hostID:
+                    description: |-
+                      HostID describes the observed managed object ID of the ESXi host on
+                      which the VirtualMachine is scheduled, ex. host-42.
+
+                      Unlike status.nodeName, which is the host's name in vCenter, this is the
+                      host's vSphere managed object ID.
                     type: string
                 type: object
               rootSnapshots:

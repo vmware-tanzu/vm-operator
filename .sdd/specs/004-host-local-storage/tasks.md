@@ -169,7 +169,7 @@ In vCenter 9.2 and later, `PlaceVmsXCluster` treats a disk whose backing names a
 
 ## Phase 10 — Code review rework, third round
 
-- [x] T062 Move the host handoff out of `updateVirtualMachine`, where it ran ahead of steps such as schema upgrade. The provider records the managed object ID of the host the VM runs on in the new `VirtualMachineStatus.HostID` (`api/v1alpha6`), next to `NodeName`, which is the host's vCenter name rather than its Supervisor node name. `handlePVCWithWFFC` in both volume reconcilers maps it to the Supervisor node with `kubeutil.GetNodeNameForESXHostMoID` and stamps the node on an unbound host-local `WaitForFirstConsumer` PVC, so they are the only writer of a PVC's selected node. Until `status.hostID` is set they return a `NoRequeueError`, since an update to the VM reconciles it again
+- [x] T062 Move the host handoff out of `updateVirtualMachine`, where it ran ahead of steps such as schema upgrade. The provider records the managed object ID of the host the VM runs on in the new `VirtualMachineStatus.HostID` (`api/v1alpha6`), next to `NodeName`, which is the host's vCenter name rather than its Supervisor node name. `handlePVCWithWFFC` in both volume reconcilers maps it to the Supervisor node with `kubeutil.GetNodeNameForESXHostMoID` and stamps the node on an unbound host-local `WaitForFirstConsumer` PVC, so they are the only writer of a PVC's selected node. Until `status.hostID` is set they return a `NoRequeueError`, since an update to the VM reconciles it again. **Moved to `status.provider.hostID` by T070**
 - [x] T063 A host-local PVC that has a selected node but is not Bound makes VM placement return a `NoRequeueError` rather than a timed `RequeueError`, since the VirtualMachine controller watches PVCs. Group placement returns an ordinary error instead, since the VirtualMachineGroup controller does not watch PVCs
 - [x] T064 `StoragePolicyStatus.HostLocal` becomes a `*bool` that is unset until the policy has been reconciled, and `StoragePolicyStatus.ObservedGeneration` is added. `IsHostLocalStorageProfile` returns an error while `HostLocal` is unset
 - [x] T065 `IsHostLocalStorageProfile` no longer panics on nil arguments, and returns an error for an empty profile ID
@@ -177,6 +177,17 @@ In vCenter 9.2 and later, `PlaceVmsXCluster` treats a disk whose backing names a
 - [x] T067 `VirtualMachineImageCache.AddLocation` returns whether it added the location, and `EnsureImageCacheLocation` uses that instead of comparing the specs
 - [x] T068 The vcsim test context creates a Supervisor Node for each ESXi host and exposes `NodeNameForHost`, and the host-local provider tests use the shared VM test setup and the StoragePolicy the test context already creates
 - [x] T069 The `VM-HOSTLOCAL-STORAGE` E2E specs are labeled `experimental` again
+
+## Phase 11 — Code review rework, fourth round
+
+- [x] T070 Move `HostID` from `VirtualMachineStatus` to `VirtualMachineProviderStatus` (`status.provider.hostID`) in `api/v1alpha6`. It is set in `reconcileStatusPlatform`, which already manages the provider status. v1alpha5 has `VirtualMachineProviderStatus` without the field, so it is dropped by a manual conversion and restored with the rest of the status
+- [x] T071 In both volume reconcilers, `handlePVCWithWFFC` checks for host-local before the zonal `WaitForFirstConsumer` handling, so host-local no longer needs the `VMWaitForFirstConsumerPVC` capability. Both paths compute the selected node and fall through to one shared annotate-and-update
+- [x] T072 Resolve the VM's host-local PVCs in `vmCreateGetStoragePrereqs` rather than during placement. That lookup reads StoragePolicy objects and can fail for reasons unrelated to the PVCs, which a PVC watch would never retry, so it now fails with an ordinary error. `hostLocalPlacementNeeded` only checks the resolved PVCs, and its one failure, a PVC waiting to bind, stays a `NoRequeueError` in the VirtualMachine controller
+- [x] T073 An `Immediate` PVC that is not Bound yet makes placement wait, whatever its storage, in `pvcDiskPaths`, which both single-VM and group placement use. Single-VM placement already failed on this later, in `GetPVCZoneConstraints`; group placement did not, so a host-local volume CSI was still provisioning could end up on a host other than the one DRS chose
+- [x] T074 `isVMICacheReady` confirms a location missing from the cached `VirtualMachineImageCache` spec with an uncached read through the manager's API reader before it removes the VM's label and annotation, since the provider adds the location just before labeling the VM and the cache may lag. It then returns not-ready, and the label removal triggers the next reconcile
+- [x] T075 `getPlacementRecommendation` takes separate booleans for each kind of placement it needs again, rather than the whole `Result`
+- [x] T076 `GetPVCZoneConstraints` skips a PVC whose data source is the VM in its loop, rather than filtering a copy of the list
+- [x] T077 Wrap the host-local section of `docs/concepts/workloads/vm-placement.md` like the rest of that file
 
 ## Known limitations
 

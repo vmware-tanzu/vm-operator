@@ -106,14 +106,14 @@ pkg/providers/vsphere/virtualmachine/configspec_test.go MODIFY
 
 pkg/providers/vsphere/vmprovider_vm_hostlocal_storage.go NEW   — hostLocalPlacementNeeded,
                                                                  hostLocalPVCsForVM
-pkg/providers/vsphere/vmlifecycle/update_status.go      MODIFY — status.hostID
+pkg/providers/vsphere/vmlifecycle/update_status.go      MODIFY — status.provider.hostID
 pkg/util/kube/node.go                                   NEW    — GetNodeNameForESXHostMoID
 pkg/providers/vsphere/vmprovider_vm_hostlocal_test.go   NEW    — vcsim end-to-end coverage
 pkg/providers/vsphere/vmprovider_vm.go                  MODIFY — call site in vmCreateDoPlacement,
                                                                    new branch in processPlacementResult
 pkg/providers/vsphere/vmprovider_vmgroup.go             MODIFY — thread new CreateConfigSpecForPlacement param
 
-api/v1alpha6/virtualmachine_types.go                              MODIFY — VirtualMachineStatus.HostID
+api/v1alpha6/virtualmachine_types.go                              MODIFY — VirtualMachineProviderStatus.HostID
 
 controllers/virtualmachine/volume/volume_controller.go            MODIFY — handlePVCWithWFFC, setHostLocalSelectedNode
 controllers/virtualmachine/volume/volume_controller_unit_test.go  MODIFY
@@ -226,7 +226,7 @@ required; Phase 6 above only adds a documentation marker.
 | DRS puts the VM's home on the first disk it places, not by `vmProfile` | The placement ConfigSpec always leads with a disk carrying the VM's own policy: the image's disks, or a small placement-only disk ahead of the PVC disks. Before vCenter 9.2, `files.vmPathName` could name an arbitrary one of the VM's datastores when its disks spanned several |
 | VM-VM affinity or anti-affinity conflicts with where group members' volumes are | DRS fails the linked VMs with `NoCompatibleHost`; documented as a limitation in `spec.md` |
 | A volume told which host to use but not yet bound | It has no datastore for the ConfigSpec, so placement waits for it to bind rather than letting DRS pick a different host |
-| A tentative DRS host choice becoming permanently stuck on the VM | Nothing about the host is recorded on the VM's spec or annotations; the host is only observed in `status.hostID` once the VM exists, and only then published to the PVC |
+| A tentative DRS host choice becoming permanently stuck on the VM | Nothing about the host is recorded on the VM's spec or annotations; the host is only observed in `status.provider.hostID` once the VM exists, and only then published to the PVC |
 
 **Disable path**: set `supports_host_local_storage` to `false` on the
 Supervisor. All new code paths become no-ops; VMs revert to zone-only

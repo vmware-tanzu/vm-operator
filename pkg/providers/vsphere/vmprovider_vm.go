@@ -112,6 +112,7 @@ type VMCreateArgs struct {
 	ImageStatus    vmopv1.VirtualMachineImageStatus
 
 	Storage               storage.VMStorageData
+	HostLocalPVCs         []corev1.PersistentVolumeClaim
 	HasInstanceStorage    bool
 	ChildResourcePoolName string
 	ChildFolderName       string
@@ -1909,10 +1910,10 @@ func (vs *vSphereVMProvider) vmCreateDoPlacement(
 
 	var needHostLocalPlacement bool
 	if pkgcfg.FromContext(vmCtx).Features.HostLocalStorage {
-		need, err := hostLocalPlacementNeeded(
-			vmCtx, vs.k8sClient, createArgs.Storage)
+		need, err := hostLocalPlacementNeeded(createArgs.HostLocalPVCs)
 		if err != nil {
-			// The VM is reconciled again when its PVCs change.
+			// The only failure is a host-local PVC waiting to bind, and the
+			// VM is reconciled again when its PVCs change.
 			return pkgerr.NoRequeueNoErr(err.Error())
 		}
 		needHostLocalPlacement = need
@@ -2065,10 +2066,10 @@ func (vs *vSphereVMProvider) vmCreateDoPlacementByGroup(
 	// volumes. Group placement always asks for a host, so this only guards
 	// against a placement status that is missing one.
 	if pkgcfg.FromContext(vmCtx).Features.HostLocalStorage {
-		need, err := hostLocalPlacementNeeded(
-			vmCtx, vs.k8sClient, createArgs.Storage)
+		need, err := hostLocalPlacementNeeded(createArgs.HostLocalPVCs)
 		if err != nil {
-			// The VM is reconciled again when its PVCs change.
+			// The only failure is a host-local PVC waiting to bind, and the
+			// VM is reconciled again when its PVCs change.
 			return pkgerr.NoRequeueNoErr(err.Error())
 		}
 		result.HostLocalPlacement = need
@@ -2675,6 +2676,19 @@ func (vs *vSphereVMProvider) vmCreateGetStoragePrereqs(
 		return err
 	}
 
+	var hostLocalPVCs []corev1.PersistentVolumeClaim
+	if pkgcfg.FromContext(vmCtx).Features.HostLocalStorage {
+		// Which PVCs are host-local is resolved here rather than during
+		// placement. Resolving it reads the StoragePolicy objects, which may
+		// be missing or not reconciled yet. Failing here returns an ordinary
+		// error, so the VM is retried with backoff instead of waiting on a PVC
+		// change that may never come.
+		hostLocalPVCs, err = hostLocalPVCsForVM(vmCtx, vs.k8sClient, vmStorage)
+		if err != nil {
+			return fmt.Errorf("failed to determine host-local PVCs: %w", err)
+		}
+	}
+
 	provisioningType, err := virtualmachine.GetDefaultDiskProvisioningType(
 		vmCtx, vcClient, storageProfileID)
 	if err != nil {
@@ -2684,6 +2698,7 @@ func (vs *vSphereVMProvider) vmCreateGetStoragePrereqs(
 	}
 
 	createArgs.Storage = vmStorage
+	createArgs.HostLocalPVCs = hostLocalPVCs
 	createArgs.StorageProvisioning = provisioningType
 	createArgs.StorageProfileID = storageProfileID
 	createArgs.IsEncryptedStorageProfile = isEnc

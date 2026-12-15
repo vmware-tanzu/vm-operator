@@ -130,11 +130,14 @@ func GetPVCZoneConstraints(
 
 	var zones sets.Set[string]
 
-	// A PVC whose data source is the VM itself is one of the VM's own disks,
-	// so it does not constrain where the VM can be placed.
-	pvcs = slices.DeleteFunc(slices.Clone(pvcs), HasVirtualMachineDataSourceRef)
-
 	for _, pvc := range pvcs {
+		if HasVirtualMachineDataSourceRef(pvc) {
+			// Skip the zonal constraint check for PVCs with us as the DataSourceRef since
+			// those disks are in the placement ConfigSpec. Note that the reference may
+			// point to another object type such as VolumeSnapshot.
+			continue
+		}
+
 		var z sets.Set[string]
 
 		// We don't expect anything else but check since we check CSI specific annotations below.

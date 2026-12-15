@@ -37,14 +37,14 @@ const (
 // NOT be treated as host-local.
 // This function does NOT match vSAN Direct or vSAN locality/SNA policies.
 func IsHostLocalStorageCapabilityPolicy(
-	subprofiles *pbmtypes.PbmCapabilitySubProfileConstraints) bool {
+	subProfiles *pbmtypes.PbmCapabilitySubProfileConstraints) bool {
 
-	if subprofiles == nil {
+	if subProfiles == nil {
 		return false
 	}
 
-	for _, subprofile := range subprofiles.SubProfiles {
-		for _, capability := range subprofile.Capability {
+	for _, subProfile := range subProfiles.SubProfiles {
+		for _, capability := range subProfile.Capability {
 			if capabilityIsHostLocalStorage(capability) {
 				return true
 			}

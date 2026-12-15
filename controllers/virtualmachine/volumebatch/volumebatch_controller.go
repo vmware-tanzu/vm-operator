@@ -934,43 +934,57 @@ func (r *Reconciler) handlePVCWithWFFC(
 		return nil
 	}
 
-	if !pkgcfg.FromContext(ctx).Features.VMWaitForFirstConsumerPVC {
-		return errors.New("PVC with WFFC storage class support is not enabled")
-	}
+	var (
+		hostLocal          bool
+		selectedNode       string
+		selectedNodeIsZone string
+		err                error
+	)
 
 	if pkgcfg.FromContext(ctx).Features.HostLocalStorage {
-		policyID, err := kubeutil.GetStoragePolicyIDFromStorageClass(*sc)
-		if err != nil {
+		if hostLocal, err = r.isHostLocalStorageClass(ctx, *sc); err != nil {
 			return err
-		}
-		hostLocal, err := kubeutil.IsHostLocalStorageProfile(
-			ctx, r.Client, policyID)
-		if err != nil {
-			return err
-		}
-		if hostLocal {
-			// A host-local volume can only be reached from a single host, so
-			// it must be provisioned on the host the VM was created on rather
-			// than anywhere in the VM's zone.
-			return r.setHostLocalSelectedNode(ctx, &pvc)
 		}
 	}
 
-	zoneName := ctx.VM.Status.Zone
-	if zoneName == "" {
-		// Fallback to the label value if Status hasn't been updated yet.
-		zoneName = ctx.VM.Labels[corev1.LabelTopologyZone]
-		if zoneName == "" {
-			// The VM is reconciled again once its zone is set.
-			return pkgerr.NoRequeueNoErr("VM does not have Zone set")
+	if hostLocal {
+		// A host-local volume can only be reached from a single host, so it
+		// must be provisioned on the host the VM was created on rather than
+		// anywhere in the VM's zone. This is just another flavor of WFFC, so
+		// it does not depend on the VMWaitForFirstConsumerPVC capability.
+		if kubeutil.HasVirtualMachineDataSourceRef(pvc) {
+			// The PVC describes one of the VM's own disks, which already
+			// exists wherever the VM does, so there is no host to hand off.
+			return nil
 		}
+
+		if selectedNode, err = r.getHostLocalSelectedNode(ctx); err != nil {
+			return err
+		}
+		selectedNodeIsZone = "false"
+	} else {
+		if !pkgcfg.FromContext(ctx).Features.VMWaitForFirstConsumerPVC {
+			return errors.New("PVC with WFFC storage class support is not enabled")
+		}
+
+		zoneName := ctx.VM.Status.Zone
+		if zoneName == "" {
+			// Fallback to the label value if Status hasn't been updated yet.
+			zoneName = ctx.VM.Labels[corev1.LabelTopologyZone]
+			if zoneName == "" {
+				// The VM is reconciled again once its zone is set.
+				return pkgerr.NoRequeueNoErr("VM does not have Zone set")
+			}
+		}
+
+		selectedNode, selectedNodeIsZone = zoneName, "true"
 	}
 
 	if pvc.Annotations == nil {
 		pvc.Annotations = map[string]string{}
 	}
-	pvc.Annotations[constants.CNSSelectedNodeIsZoneAnnotationKey] = "true"
-	pvc.Annotations[storagehelpers.AnnSelectedNode] = zoneName
+	pvc.Annotations[constants.CNSSelectedNodeIsZoneAnnotationKey] = selectedNodeIsZone
+	pvc.Annotations[storagehelpers.AnnSelectedNode] = selectedNode
 
 	if err := r.Client.Update(ctx, &pvc); err != nil {
 		return fmt.Errorf("cannot update PVC to add selected-node annotation: %w", err)
@@ -979,44 +993,48 @@ func (r *Reconciler) handlePVCWithWFFC(
 	return nil
 }
 
-// setHostLocalSelectedNode sets the selected-node annotation on an unbound
-// host-local PVC to the Supervisor Node of the ESXi host the VM runs on, so
-// that CSI provisions the volume on a datastore that host can reach.
+// isHostLocalStorageClass returns true if the given StorageClass's storage
+// policy requires host-local storage.
+//
+// Callers are responsible for checking the HostLocalStorage capability before
+// calling this.
+func (r *Reconciler) isHostLocalStorageClass(
+	ctx *pkgctx.VolumeContext,
+	sc storagev1.StorageClass) (bool, error) {
+
+	policyID, err := kubeutil.GetStoragePolicyIDFromStorageClass(sc)
+	if err != nil {
+		return false, err
+	}
+
+	return kubeutil.IsHostLocalStorageProfile(ctx, r.Client, policyID)
+}
+
+// getHostLocalSelectedNode returns the name of the Supervisor Node of the ESXi
+// host the VM runs on, which is the node an unbound host-local PVC must be
+// provisioned on so that host can reach the volume.
 //
 // The host is taken from where the VM actually is, rather than from the host
 // placement recommended, so nothing is committed to before the VM exists.
-func (r *Reconciler) setHostLocalSelectedNode(
-	ctx *pkgctx.VolumeContext,
-	pvc *corev1.PersistentVolumeClaim) error {
+func (r *Reconciler) getHostLocalSelectedNode(
+	ctx *pkgctx.VolumeContext) (string, error) {
 
-	if kubeutil.HasVirtualMachineDataSourceRef(*pvc) {
-		// The PVC describes one of the VM's own disks, which already exists
-		// wherever the VM does, so there is no host to hand off.
-		return nil
+	var hostID string
+	if p := ctx.VM.Status.Provider; p != nil {
+		hostID = p.HostID
 	}
-
-	hostID := ctx.VM.Status.HostID
 	if hostID == "" {
 		// The VM is reconciled again once its status names its host.
-		return pkgerr.NoRequeueNoErr("VM does not have a host set")
+		return "", pkgerr.NoRequeueNoErr("VM does not have a host set")
 	}
 
 	nodeName, err := kubeutil.GetNodeNameForESXHostMoID(ctx, r.Client, hostID)
 	if err != nil {
-		return fmt.Errorf("failed to resolve node for host %s: %w", hostID, err)
+		return "", fmt.Errorf(
+			"failed to resolve node for host %q: %w", hostID, err)
 	}
 
-	if pvc.Annotations == nil {
-		pvc.Annotations = map[string]string{}
-	}
-	pvc.Annotations[constants.CNSSelectedNodeIsZoneAnnotationKey] = "false"
-	pvc.Annotations[storagehelpers.AnnSelectedNode] = nodeName
-
-	if err := r.Client.Update(ctx, pvc); err != nil {
-		return fmt.Errorf("cannot update PVC to add selected-node annotation: %w", err)
-	}
-
-	return nil
+	return nodeName, nil
 }
 
 // validateHardwareVersion validates that the VM hardware version supports requested features.

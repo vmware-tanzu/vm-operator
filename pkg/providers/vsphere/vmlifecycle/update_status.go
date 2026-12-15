@@ -422,7 +422,8 @@ func reconcileStatusPowerState(
 
 // reconcileStatusPlatform updates the VM's status with immutable metadata
 // from vCenter, including identifiers (UniqueID, BiosUUID, InstanceUUID)
-// and provider-specific information like the creation timestamp.
+// and provider-specific information like the creation timestamp and the
+// managed object ID of the host the VM runs on.
 func reconcileStatusPlatform(
 	vmCtx pkgctx.VirtualMachineContext,
 	_ ctrlclient.Client,
@@ -442,6 +443,14 @@ func reconcileStatusPlatform(
 		if config := vmCtx.MoVM.Config; config != nil && config.CreateDate != nil {
 			vmCtx.VM.Status.Provider.CreationTimestamp = &metav1.Time{Time: *config.CreateDate}
 		}
+	}
+
+	// The host's managed object ID is what the volume controllers map back to
+	// the Supervisor Node a host-local PVC must be provisioned on.
+	if host := vmCtx.MoVM.Summary.Runtime.Host; host != nil {
+		vmCtx.VM.Status.Provider.HostID = host.Value
+	} else {
+		vmCtx.VM.Status.Provider.HostID = ""
 	}
 
 	return nil
@@ -576,21 +585,12 @@ func reconcileStatusNodeName(
 
 	var errs []error
 
-	host := vmCtx.MoVM.Summary.Runtime.Host
-
-	nodeName, err := getRuntimeHostHostname(vmCtx, vcVM, host)
+	nodeName, err := getRuntimeHostHostname(
+		vmCtx, vcVM, vmCtx.MoVM.Summary.Runtime.Host)
 	if err != nil {
 		errs = append(errs, err)
 	} else {
 		vmCtx.VM.Status.NodeName = nodeName
-	}
-
-	// The host's managed object ID is what the volume controllers map back to
-	// the Supervisor Node a host-local PVC must be provisioned on.
-	if host != nil {
-		vmCtx.VM.Status.HostID = host.Value
-	} else {
-		vmCtx.VM.Status.HostID = ""
 	}
 
 	return errs

@@ -263,13 +263,16 @@ const classConfigSpecCreated = `"vmoperator.vmware.com/class-configspec-created"
 // no setting, is stored so that restore can put it back as it was: a marker
 // when there was none.
 func preserveClassCompute(data, in *VirtualMachineClassSpec) {
-	data.CPUAdvanced, data.MemoryAdvanced = in.CPUAdvanced, in.MemoryAdvanced
+	data.Advanced, data.CPUAdvanced, data.MemoryAdvanced = in.Advanced, in.CPUAdvanced, in.MemoryAdvanced
 	// The hardware version is rendered into the ConfigSpec too, so a class
 	// that has a default needs its ConfigSpec stored like one with presets.
-	if in.CPUAdvanced == nil && in.MemoryAdvanced == nil && ClassHardwareVersionDefault(in) == 0 {
+	if in.Advanced == nil && in.CPUAdvanced == nil && in.MemoryAdvanced == nil &&
+		ClassHardwareVersionDefault(in) == 0 {
 		return
 	}
 	switch {
+	case in.Advanced != nil && classExtraConfigUnprojectable(in.ConfigSpec):
+		data.ConfigSpec = in.ConfigSpec
 	case len(in.ConfigSpec) == 0:
 		data.ConfigSpec = json.RawMessage(classConfigSpecCreated)
 	case classConfigSpecHoldsNothing(in.ConfigSpec):
@@ -488,7 +491,7 @@ func ExpressibleClassConfigSpecKeys(spec *VirtualMachineClassSpec) []string {
 		return nil
 	}
 	probe := spec.DeepCopy()
-	probe.CPUAdvanced, probe.MemoryAdvanced = nil, nil
+	probe.Advanced, probe.CPUAdvanced, probe.MemoryAdvanced = nil, nil, nil
 	if err := PromoteClassConfigSpec(probe); err != nil {
 		return nil
 	}

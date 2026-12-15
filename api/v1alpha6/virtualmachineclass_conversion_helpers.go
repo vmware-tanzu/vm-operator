@@ -178,6 +178,7 @@ func classScalarCopy[T ~bool | ~int32 | ~int64 | ~string](value *T) *T {
 // that API's writer changed their projected value. Projected is the preserved
 // class converted down and back up without its conversion annotation.
 func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
+	restoreClassAdvanced(dst, preserved, projected)
 	// An older API cannot see or edit the unlisted-field policy, so the
 	// preserved one wins. An unset policy restores as Deny.
 	dst.UnlistedFieldPolicy = preserved.UnlistedFieldPolicy
@@ -303,8 +304,15 @@ func restoreClassSpec[S any](
 	up func(*S, *VirtualMachineClassSpec, apiconversion.Scope) error,
 	s apiconversion.Scope,
 ) error {
+	// The marker for a ConfigSpec that conversion created is not a ConfigSpec, so
+	// the baseline starts from none, as the class did before conversion.
+	base := preserved
+	if string(preserved.ConfigSpec) == classConfigSpecCreated {
+		base = preserved.DeepCopy()
+		base.ConfigSpec = nil
+	}
 	var spoke S
-	if err := down(preserved, &spoke, s); err != nil {
+	if err := down(base, &spoke, s); err != nil {
 		return err
 	}
 	var projected VirtualMachineClassSpec

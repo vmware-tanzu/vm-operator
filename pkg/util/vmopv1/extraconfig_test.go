@@ -12,6 +12,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	vsphereconst "github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/constants"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 )
 
@@ -344,5 +345,53 @@ var _ = Describe("ExtractEthernetDeviceProperty", func() {
 		Entry("valid key ethernet3.rssoffload", "ethernet3.rssoffload", "rssoffload", true),
 		Entry("non-ethernet key is rejected", "someOtherKey", "", false),
 		Entry("empty string is rejected", "", "", false),
+	)
+})
+
+var _ = Describe("IsSystemReservedExtraConfigKey", func() {
+	// The rule lives in the API package so class conversion can share it. This
+	// keeps it in step with the keys the controllers manage.
+	DescribeTable("reserves every key the controllers manage",
+		func(key string) {
+			Expect(vmopv1util.IsSystemReservedExtraConfigKey(key)).To(BeTrue())
+			Expect(vmopv1.IsSystemReservedExtraConfigKey(key)).To(BeTrue())
+		},
+		Entry("disk.enableUUID", vsphereconst.EnableDiskUUIDExtraConfigKey),
+		Entry("reboot power cycle", vsphereconst.ExtraConfigReservedKeyVMXRebootPowerCycle),
+		Entry("profile ID", vsphereconst.ExtraConfigReservedProfileID),
+		Entry("run container", vsphereconst.ExtraConfigRunContainerKey),
+		Entry("namespaced name", vsphereconst.ExtraConfigVMServiceNamespacedName),
+		Entry("GOSC pending", vsphereconst.GOSCPendingExtraConfigKey),
+		Entry("GOSC ignore tools check", vsphereconst.GOSCIgnoreToolsCheckExtraConfigKey),
+		Entry("maintenance mode power off", vsphereconst.MMPowerOffVMExtraConfigKey),
+		Entry("PCI passthru MMIO", vsphereconst.PCIPassthruMMIOExtraConfigKey),
+		Entry("PCI passthru MMIO size", vsphereconst.PCIPassthruMMIOSizeExtraConfigKey),
+		Entry("vmservice prefix", vsphereconst.ExtraConfigReservedPrefixVMService+"anything"),
+		Entry("guestinfo prefix", vsphereconst.ExtraConfigGuestInfoPrefix+"anything"),
+	)
+
+	DescribeTable("does not reserve other keys",
+		func(key string) {
+			Expect(vmopv1util.IsSystemReservedExtraConfigKey(key)).To(BeFalse())
+		},
+		Entry("a custom key", "example.thing"),
+		Entry("an empty key", ""),
+	)
+})
+
+var _ = Describe("IsEthernetDeviceKey", func() {
+	// The API package holds the pattern; the live-key pattern here also
+	// extracts the property name, so the two must agree.
+	DescribeTable("agrees with the live key pattern",
+		func(key string, want bool) {
+			Expect(vmopv1util.IsEthernetDeviceKey(key)).To(Equal(want))
+			_, extracted := vmopv1util.ExtractEthernetDeviceProperty(key)
+			Expect(extracted).To(Equal(want))
+		},
+		Entry("ethernet0.ctxPerDev", "ethernet0.ctxPerDev", true),
+		Entry("ethernet12.rssoffload", "ethernet12.rssoffload", true),
+		Entry("ethernet without index", "ethernet.foo", false),
+		Entry("ethernet0 without property", "ethernet0", false),
+		Entry("other key", "example.thing", false),
 	)
 })

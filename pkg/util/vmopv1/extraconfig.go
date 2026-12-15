@@ -19,7 +19,6 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
-	vsphereconst "github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/constants"
 )
 
 // EthernetDeviceKeyBase is the vSphere device key base offset for ethernet
@@ -157,7 +156,7 @@ func ExtractEthernetDeviceProperty(key string) (string, bool) {
 // IsEthernetDeviceKey reports whether key is a live VMX ExtraConfig key in the
 // ethernetN namespace (e.g. "ethernet0.ctxPerDev").
 func IsEthernetDeviceKey(key string) bool {
-	return ethernetLiveKeyRE.MatchString(key)
+	return vmopv1.IsEthernetDeviceKey(key)
 }
 
 // EthernetTemplateKey returns the template-form VMX key for a bare NIC property
@@ -722,28 +721,10 @@ func encodeUDPRSSMode(val bool) string {
 	return "2"
 }
 
-// systemReservedExtraConfigKeys is the set of exact ExtraConfig keys managed
-// internally by vm-operator and not settable by users via spec.advanced.extraConfig.
-var systemReservedExtraConfigKeys = map[string]bool{
-	vsphereconst.EnableDiskUUIDExtraConfigKey:              true,
-	vsphereconst.ExtraConfigReservedKeyVMXRebootPowerCycle: true,
-	vsphereconst.ExtraConfigReservedProfileID:              true,
-	vsphereconst.ExtraConfigRunContainerKey:                true,
-	vsphereconst.ExtraConfigVMServiceNamespacedName:        true,
-	vsphereconst.GOSCPendingExtraConfigKey:                 true,
-	vsphereconst.GOSCIgnoreToolsCheckExtraConfigKey:        true,
-	vsphereconst.MMPowerOffVMExtraConfigKey:                true,
-	vsphereconst.PCIPassthruMMIOExtraConfigKey:             true,
-	vsphereconst.PCIPassthruMMIOSizeExtraConfigKey:         true,
-}
-
 // IsSystemReservedExtraConfigKey reports whether key is reserved for internal
 // vm-operator use and must not be set by users via spec.advanced.extraConfig.
 // Keys matching the "vmservice." or "guestinfo." prefixes are also reserved.
+// The rule lives in the API package so that class conversion can share it.
 func IsSystemReservedExtraConfigKey(key string) bool {
-	if systemReservedExtraConfigKeys[key] {
-		return true
-	}
-	return strings.HasPrefix(key, vsphereconst.ExtraConfigReservedPrefixVMService) ||
-		strings.HasPrefix(key, vsphereconst.ExtraConfigGuestInfoPrefix)
+	return vmopv1.IsSystemReservedExtraConfigKey(key)
 }

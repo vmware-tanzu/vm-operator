@@ -62,7 +62,7 @@ func (m mutator) Mutate(ctx *pkgctx.WebhookRequestContext) admission.Response {
 
 	switch ctx.Op {
 	case admissionv1.Create:
-		wasMutated = vmopv1.DropElevatedClassConfigSpecKeys(&modified.Spec)
+		wasMutated = dropElevatedKeys(&modified.Spec)
 	case admissionv1.Update:
 		oldObj, err := m.vmClassFromUnstructured(ctx.OldObj)
 		if err != nil {
@@ -72,7 +72,7 @@ func (m mutator) Mutate(ctx *pkgctx.WebhookRequestContext) admission.Response {
 			wasMutated = true
 		}
 		// A typed default supplies the raw key's value, so remove the raw key.
-		if vmopv1.DropElevatedClassConfigSpecKeys(&modified.Spec) {
+		if dropElevatedKeys(&modified.Spec) {
 			wasMutated = true
 		}
 	case admissionv1.Delete, admissionv1.Connect:
@@ -88,6 +88,13 @@ func (m mutator) Mutate(ctx *pkgctx.WebhookRequestContext) admission.Response {
 		return admission.Errored(http.StatusInternalServerError, err)
 	}
 	return admission.PatchResponseFromRaw(ctx.RawObj, rawModified)
+}
+
+// dropElevatedKeys removes the raw ConfigSpec keys and extraConfig items that a
+// typed default supplies, and reports whether it removed any.
+func dropElevatedKeys(spec *vmopv1.VirtualMachineClassSpec) bool {
+	dropped := vmopv1.DropElevatedClassConfigSpecKeys(spec)
+	return vmopv1.DropElevatedClassExtraConfig(spec) || dropped
 }
 
 func (m mutator) For() schema.GroupVersionKind {

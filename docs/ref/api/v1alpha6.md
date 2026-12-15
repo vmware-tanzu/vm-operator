@@ -289,6 +289,7 @@ VMs. |
 BoolPolicy describes a boolean default and whether it can be overridden.
 
 _Appears in:_
+- [VirtualMachineClassAdvancedSpec](#virtualmachineclassadvancedspec)
 - [VirtualMachineClassCPUAdvancedSpec](#virtualmachineclasscpuadvancedspec)
 - [VirtualMachineClassMemoryAdvancedSpec](#virtualmachineclassmemoryadvancedspec)
 
@@ -352,6 +353,10 @@ An unset bound sets no class limit.
 _Appears in:_
 - [DynamicDirectPathIODeviceAllowed](#dynamicdirectpathiodeviceallowed)
 - [DynamicDirectPathIODeviceListPolicy](#dynamicdirectpathiodevicelistpolicy)
+- [ExtraConfigAllowed](#extraconfigallowed)
+- [ExtraConfigListPolicy](#extraconfiglistpolicy)
+- [Int32ListPolicy](#int32listpolicy)
+- [NetworkInterfaceListPolicy](#networkinterfacelistpolicy)
 - [VGPUDeviceAllowed](#vgpudeviceallowed)
 - [VGPUDeviceListPolicy](#vgpudevicelistpolicy)
 
@@ -463,6 +468,72 @@ The list and its items are bounded so the CEL rules that range over them
 have a fixed worst-case cost. Values are names of namespaced objects, so
 253 (a DNS subdomain) covers any name. |
 | `required` _boolean_ | Required disallows an empty value after defaulting. |
+
+### ExtraConfigAllowed
+
+
+
+ExtraConfigAllowed permits the ExtraConfig items its key field matches.
+
+_Appears in:_
+- [ExtraConfigListPolicy](#extraconfiglistpolicy)
+
+| Field | Description |
+| --- | --- |
+| `key` _string_ | Key is a pattern with path.Match semantics. A key without any of the
+characters *, ?, [ and \ matches exactly, and \* matches a literal
+asterisk. A * or ? does not match a /, and a pattern that ends in a lone \
+is invalid. |
+| `count` _[CountRange](#countrange)_ | Count bounds how many items this entry matches. Not yet enforced against
+VMs: the class stores and validates its shape, and the checks against
+VMs are a later change. |
+| `value` _[StringPolicy](#stringpolicy)_ | Value bounds the value of the items this entry matches. Not yet enforced
+against VMs: the class stores and validates its shape, and the checks
+against VMs are a later change. |
+
+### ExtraConfigListPolicy
+
+
+
+ExtraConfigListPolicy describes the ExtraConfig of a class. Entries match
+items by key.
+
+_Appears in:_
+- [VirtualMachineClassAdvancedSpec](#virtualmachineclassadvancedspec)
+
+| Field | Description |
+| --- | --- |
+| `count` _[CountRange](#countrange)_ | Count bounds how many items a VM may have. Not yet enforced against VMs:
+the class stores and validates its shape, and the checks against VMs are a
+later change. |
+| `default` _KeyValuePair array_ | Default is the list a VM gets when it omits the list. An explicit list is
+never merged with it. |
+| `allowed` _[ExtraConfigAllowed](#extraconfigallowed)_ | Allowed lists the items a VM may have. The first entry that matches an
+item applies to it. When set, an item that no entry matches is rejected;
+when unset, any item is allowed; when empty, no item is allowed. Not yet
+enforced against VMs: the class stores and validates its shape, and the
+checks against VMs are a later change. |
+| `denied` _[ExtraConfigMatcher](#extraconfigmatcher) array_ | Denied lists the items a VM may not have. It is checked before Allowed.
+Not yet enforced against VMs: the class stores and validates its shape,
+and the checks against VMs are a later change. |
+
+### ExtraConfigMatcher
+
+
+
+ExtraConfigMatcher matches ExtraConfig items by their key field. An unset
+key field matches any item.
+
+_Appears in:_
+- [ExtraConfigAllowed](#extraconfigallowed)
+- [ExtraConfigListPolicy](#extraconfiglistpolicy)
+
+| Field | Description |
+| --- | --- |
+| `key` _string_ | Key is a pattern with path.Match semantics. A key without any of the
+characters *, ?, [ and \ matches exactly, and \* matches a literal
+asterisk. A * or ? does not match a /, and a pattern that ends in a lone \
+is invalid. |
 
 ### GroupMember
 
@@ -596,6 +667,28 @@ _Appears in:_
 the backing storage for this instance storage volume. |
 | `size` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Size is the size of the requested instance storage volume. |
 
+### Int32ListPolicy
+
+
+
+Int32ListPolicy describes a list of unique, non-negative 32-bit integer
+values, such as a list of node IDs. It is the keyless variant of a list
+policy: the item is the value itself, so there is no per-entry count or field
+policy.
+
+_Appears in:_
+- [VirtualMachineClassAdvancedSpec](#virtualmachineclassadvancedspec)
+
+| Field | Description |
+| --- | --- |
+| `count` _[CountRange](#countrange)_ | Count bounds how many values a VM may have. |
+| `default` _integer_ | Default is the list a VM gets when it omits the list. An explicit list is
+never merged with it. |
+| `allowed` _integer_ | Allowed lists the values a VM may have. When set, a value that is not
+listed is rejected; when unset, any valid value is allowed; when empty, no
+value is allowed. |
+| `denied` _integer array_ | Denied lists the values a VM may not have. It is checked before Allowed. |
+
 ### IntRange
 
 
@@ -686,6 +779,28 @@ network device in CIDR notation, ex. "192.0.2.1/16". |
 network device in CIDR notation, ex. "2001:db8::1/64". This is not
 filtered for link-local, loopback, or unspecified addresses; use the
 IsUsableIP template function to filter those out explicitly. |
+
+### NetworkInterfaceListPolicy
+
+
+
+NetworkInterfaceListPolicy describes the network interfaces of a class. It
+mirrors the VM's one network.interfaces list.
+
+_Appears in:_
+- [VirtualMachineClassNetwork](#virtualmachineclassnetwork)
+
+| Field | Description |
+| --- | --- |
+| `count` _[CountRange](#countrange)_ | Count bounds how many interfaces a VM may have, including the default
+interface the VM gets when it sets none. The VM API allows at most 10.
+Not yet enforced against VMs: the class stores and validates its shape,
+and the checks against VMs are a later change. |
+| `default` _[VirtualMachineNetworkInterfaceTemplate](#virtualmachinenetworkinterfacetemplate) array_ | Default is the ordered list of interfaces a VM gets when it omits
+network.interfaces. An explicit list is never merged with it. The VM
+mutation webhook names the interfaces eth0, eth1, and so on, and attaches
+each to the namespace's default network, so neither a name nor a network
+is set here. |
 
 ### NetworkStatus
 
@@ -896,6 +1011,27 @@ _Underlying type:_ `string`
 _Appears in:_
 - [SCSIControllerSpec](#scsicontrollerspec)
 
+
+### StringPolicy
+
+
+
+StringPolicy describes a free-form string. Allowed and denied are string
+matchers with path.Match semantics: a string without any of the characters
+*, ?, [ and \ matches exactly, and \* matches a literal asterisk. A * or ?
+does not match a /, and a pattern that ends in a lone \ is invalid. Denied is
+checked first.
+
+_Appears in:_
+- [ExtraConfigAllowed](#extraconfigallowed)
+
+| Field | Description |
+| --- | --- |
+| `default` _string_ | Default is the value supplied by this class. |
+| `allowed` _string_ | Allowed contains the permitted values. Unset permits any value that is
+not denied; an empty list permits none. |
+| `denied` _string array_ | Denied contains the prohibited values. It is checked before Allowed. |
+| `required` _boolean_ | Required disallows an empty value after defaulting. |
 
 ### TCPSocketAction
 
@@ -1952,6 +2088,27 @@ may be used to connect/disconnect the CD-ROM device.
 
 Defaults to true if omitted. |
 
+### VirtualMachineClassAdvancedSpec
+
+
+
+VirtualMachineClassAdvancedSpec describes advanced VM configuration
+policies. Each field sits at the same path as the VM's spec.advanced.
+
+_Appears in:_
+- [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
+- [VirtualMachineClassSpec](#virtualmachineclassspec)
+
+| Field | Description |
+| --- | --- |
+| `preferHtEnabled` _[BoolPolicy](#boolpolicy)_ | PreferHTEnabled prefers hyperthreads of the same physical core. |
+| `hugePages1GEnabled` _[BoolPolicy](#boolpolicy)_ | HugePages1GEnabled enables 1 GB huge-page memory backing. |
+| `timeTrackerLowLatencyEnabled` _[BoolPolicy](#boolpolicy)_ | TimeTrackerLowLatencyEnabled enables low-latency time tracking. |
+| `cpuAffinityExclusiveNoStatsEnabled` _[BoolPolicy](#boolpolicy)_ | CPUAffinityExclusiveNoStatsEnabled disables per-VM CPU accounting. |
+| `vmxSwapEnabled` _[BoolPolicy](#boolpolicy)_ | VMXSwapEnabled permits swapping the VMX process's memory. |
+| `pnumaNodeAffinity` _[Int32ListPolicy](#int32listpolicy)_ | PNUMANodeAffinity pins the VM to physical NUMA node IDs. |
+| `extraConfig` _[ExtraConfigListPolicy](#extraconfiglistpolicy)_ | ExtraConfig describes VMX properties without a typed policy. |
+
 ### VirtualMachineClassCPUAdvancedSpec
 
 
@@ -2042,10 +2199,13 @@ Deny. |
 attributes related to virtual hardware. The configuration specified in
 this field is used to customize the virtual hardware characteristics of
 any VirtualMachine associated with this VirtualMachineClass. |
+| `network` _[VirtualMachineClassNetwork](#virtualmachineclassnetwork)_ | Network describes the network presets and constraints of the
+VirtualMachineClass. |
 | `cpu` _[ResourceQuantityRange](#resourcequantityrange)_ | CPU is the guest-visible vCPU count. |
 | `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the guest-visible memory, in bytes. vSphere requires a
 multiple of 4 MiB. |
 | `resources` _[VirtualMachineClassResources](#virtualmachineclassresources)_ | Resources describes reservations and limits. |
+| `advanced` _[VirtualMachineClassAdvancedSpec](#virtualmachineclassadvancedspec)_ | Advanced describes advanced VM configuration policies. |
 | `cpuAdvanced` _[VirtualMachineClassCPUAdvancedSpec](#virtualmachineclasscpuadvancedspec)_ | CPUAdvanced describes advanced CPU presets and policies. |
 | `memoryAdvanced` _[VirtualMachineClassMemoryAdvancedSpec](#virtualmachineclassmemoryadvancedspec)_ | MemoryAdvanced describes advanced memory presets and policies. |
 | `description` _string_ | Description describes the configuration of the VirtualMachineClass which
@@ -2088,6 +2248,22 @@ _Appears in:_
 | --- | --- |
 | `hotAddEnabled` _[BoolPolicy](#boolpolicy)_ | HotAddEnabled controls the memoryHotAddEnabled setting. |
 | `reservationLockedToMax` _[BoolPolicy](#boolpolicy)_ | ReservationLockedToMax controls the memoryReservationLockedToMax setting. |
+
+### VirtualMachineClassNetwork
+
+
+
+VirtualMachineClassNetwork describes network presets and constraints for a
+class.
+
+_Appears in:_
+- [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
+- [VirtualMachineClassSpec](#virtualmachineclassspec)
+
+| Field | Description |
+| --- | --- |
+| `interfaces` _[NetworkInterfaceListPolicy](#networkinterfacelistpolicy)_ | Interfaces describes the network interfaces a VM gets by default and how
+many a VM may have. |
 
 ### VirtualMachineClassResourceSpec
 
@@ -2160,10 +2336,13 @@ Deny. |
 attributes related to virtual hardware. The configuration specified in
 this field is used to customize the virtual hardware characteristics of
 any VirtualMachine associated with this VirtualMachineClass. |
+| `network` _[VirtualMachineClassNetwork](#virtualmachineclassnetwork)_ | Network describes the network presets and constraints of the
+VirtualMachineClass. |
 | `cpu` _[ResourceQuantityRange](#resourcequantityrange)_ | CPU is the guest-visible vCPU count. |
 | `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the guest-visible memory, in bytes. vSphere requires a
 multiple of 4 MiB. |
 | `resources` _[VirtualMachineClassResources](#virtualmachineclassresources)_ | Resources describes reservations and limits. |
+| `advanced` _[VirtualMachineClassAdvancedSpec](#virtualmachineclassadvancedspec)_ | Advanced describes advanced VM configuration policies. |
 | `cpuAdvanced` _[VirtualMachineClassCPUAdvancedSpec](#virtualmachineclasscpuadvancedspec)_ | CPUAdvanced describes advanced CPU presets and policies. |
 | `memoryAdvanced` _[VirtualMachineClassMemoryAdvancedSpec](#virtualmachineclassmemoryadvancedspec)_ | MemoryAdvanced describes advanced memory presets and policies. |
 | `description` _string_ | Description describes the configuration of the VirtualMachineClass which
@@ -3372,6 +3551,21 @@ When the bootstrap provider is Cloud-Init and GuestDeviceName is not
 specified, the device inside the guest will be renamed to this value.
 Please note it is up to the user to ensure the provided name does not
 conflict with any other devices inside the guest, ex. dvd, cdrom, sda, etc. |
+| `type` _[VirtualMachineNetworkInterfaceType](#virtualmachinenetworkinterfacetype)_ | Type is the NIC device model when set (VMXNet3, SRIOV, or legacy vSphere
+types: E1000, E1000e, VMXNet2, PCNet32). If omitted, VMXNet3 will be used
+for new network interfaces. When vmxnet3 tuning is present, Type must be
+VMXNet3. |
+| `vnumaNodeID` _integer_ | VNUMANodeID assigns this interface to a specific virtual NUMA node.
+The value must match a virtual NUMA node ID configured in the VM's
+CPU topology (spec.cpuAdvanced.topology.vnumaNodeCount). Co-locating a NIC with the
+vCPUs that process its traffic reduces cross-NUMA memory latency for
+latency-sensitive workloads.
+Requires EFI firmware (spec.hardware.firmware=EFI); Legacy BIOS does
+not support device assignment.
+Requires spec.minHardwareVersion >= 20.
+Cannot be changed while the VM is powered on. |
+| `vmxnet3` _[VirtualMachineNetworkInterfaceVMXNet3Spec](#virtualmachinenetworkinterfacevmxnet3spec)_ | VMXNet3 contains configuration options specific to VMXNet3 interfaces.
+API validation requires Type to be VMXNet3 when this field is set. |
 | `network` _[PartialObjectRef](#partialobjectref)_ | Network is the name of the network resource to which this interface is
 connected.
 
@@ -3517,19 +3711,6 @@ providers: CloudInit.
 When using CloudInit and UseGlobalSearchDomainsAsDefault is either unset
 or true, if search domains is not provided, the global search domains
 will be used instead. |
-| `type` _[VirtualMachineNetworkInterfaceType](#virtualmachinenetworkinterfacetype)_ | Type is the NIC device model when set (VMXNet3, SRIOV, or legacy vSphere
-types: E1000, E1000e, VMXNet2, PCNet32). If omitted, VMXNet3 will be used
-for new network interfaces. When vmxnet3 tuning is present, Type must be
-VMXNet3. |
-| `vnumaNodeID` _integer_ | VNUMANodeID assigns this interface to a specific virtual NUMA node.
-The value must match a virtual NUMA node ID configured in the VM's
-CPU topology (spec.cpuAdvanced.topology.vnumaNodeCount). Co-locating a NIC with the
-vCPUs that process its traffic reduces cross-NUMA memory latency for
-latency-sensitive workloads.
-Requires EFI firmware (spec.hardware.firmware=EFI); Legacy BIOS does
-not support device assignment.
-Requires spec.minHardwareVersion >= 20.
-Cannot be changed while the VM is powered on. |
 | `unitNumber` _integer_ | UnitNumber is the slot on the virtual PCI bus for this network
 interface. Values 7-16 are valid: the virtual PCI bus is shared with
 other devices (video card, controllers, etc.) that occupy the lower
@@ -3563,8 +3744,6 @@ Note that once this field is set, other changes to the interface --
 such as re-pointing it at a different network -- are likewise applied
 by replacing the device at this unit number rather than by modifying
 it in place, and so carry the same new-key/new-MAC caveat. |
-| `vmxnet3` _[VirtualMachineNetworkInterfaceVMXNet3Spec](#virtualmachinenetworkinterfacevmxnet3spec)_ | VMXNet3 contains configuration options specific to VMXNet3 interfaces.
-API validation requires Type to be VMXNet3 when this field is set. |
 | `advancedProperties` _KeyValuePair array_ | AdvancedProperties is a fallback for device-specific VMX properties not
 yet exposed as first-class fields. Each key is the bare property name
 without the ethernetX. prefix; the device index is injected at runtime
@@ -3625,6 +3804,36 @@ interface. Unset if the interface has no NUMA node affinity configured. |
 | `vmxnet3` _[VirtualMachineNetworkInterfaceVMXNet3Status](#virtualmachinenetworkinterfacevmxnet3status)_ | VMXNet3 reflects the observed VMXNet3-specific device properties for
 this interface. Unset if the interface is not a VMXNet3 adapter. |
 
+### VirtualMachineNetworkInterfaceTemplate
+
+
+
+VirtualMachineNetworkInterfaceTemplate holds the network interface fields
+shared by a VirtualMachine and the default network interfaces of a
+VirtualMachineClass.
+
+_Appears in:_
+- [NetworkInterfaceListPolicy](#networkinterfacelistpolicy)
+- [VirtualMachineNetworkInterfaceSpec](#virtualmachinenetworkinterfacespec)
+
+| Field | Description |
+| --- | --- |
+| `type` _[VirtualMachineNetworkInterfaceType](#virtualmachinenetworkinterfacetype)_ | Type is the NIC device model when set (VMXNet3, SRIOV, or legacy vSphere
+types: E1000, E1000e, VMXNet2, PCNet32). If omitted, VMXNet3 will be used
+for new network interfaces. When vmxnet3 tuning is present, Type must be
+VMXNet3. |
+| `vnumaNodeID` _integer_ | VNUMANodeID assigns this interface to a specific virtual NUMA node.
+The value must match a virtual NUMA node ID configured in the VM's
+CPU topology (spec.cpuAdvanced.topology.vnumaNodeCount). Co-locating a NIC with the
+vCPUs that process its traffic reduces cross-NUMA memory latency for
+latency-sensitive workloads.
+Requires EFI firmware (spec.hardware.firmware=EFI); Legacy BIOS does
+not support device assignment.
+Requires spec.minHardwareVersion >= 20.
+Cannot be changed while the VM is powered on. |
+| `vmxnet3` _[VirtualMachineNetworkInterfaceVMXNet3Spec](#virtualmachinenetworkinterfacevmxnet3spec)_ | VMXNet3 contains configuration options specific to VMXNet3 interfaces.
+API validation requires Type to be VMXNet3 when this field is set. |
+
 ### VirtualMachineNetworkInterfaceType
 
 _Underlying type:_ `string`
@@ -3633,6 +3842,7 @@ VirtualMachineNetworkInterfaceType specifies the NIC device type.
 
 _Appears in:_
 - [VirtualMachineNetworkInterfaceSpec](#virtualmachinenetworkinterfacespec)
+- [VirtualMachineNetworkInterfaceTemplate](#virtualmachinenetworkinterfacetemplate)
 
 
 ### VirtualMachineNetworkInterfaceVMXNet3Spec
@@ -3649,6 +3859,7 @@ value.
 
 _Appears in:_
 - [VirtualMachineNetworkInterfaceSpec](#virtualmachinenetworkinterfacespec)
+- [VirtualMachineNetworkInterfaceTemplate](#virtualmachinenetworkinterfacetemplate)
 
 | Field | Description |
 | --- | --- |

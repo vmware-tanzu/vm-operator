@@ -103,6 +103,36 @@ func unitTestsMutating() {
 		}
 	})
 
+	Describe("raw extraConfig items a typed advanced default supplies", func() {
+		item := func(key, value string) string {
+			return `{"_typeName":"OptionValue","key":"` + key + `","value":{"_typeName":"string","_value":"` + value + `"}}`
+		}
+		for _, op := range []admissionv1.Operation{admissionv1.Create, admissionv1.Update} {
+			It("removes the shadowed item and keeps others on "+string(op), func() {
+				ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{
+					PreferHTEnabled: vmopv1.FixedClassBool(true),
+				}
+				ctx.vmClass.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","extraConfig":[` +
+					item("numa.vcpu.preferHT", "FALSE") + `,` + item("example.keep", "x") + `]}`)
+				obj, err := builder.ToUnstructured(ctx.vmClass)
+				Expect(err).ToNot(HaveOccurred())
+				ctx.WebhookRequestContext.Obj = obj
+				ctx.WebhookRequestContext.OldObj = obj.DeepCopyObject().(*unstructured.Unstructured)
+				ctx.WebhookRequestContext.Op = op
+				ctx.WebhookRequestContext.RawObj, err = json.Marshal(ctx.vmClass)
+				Expect(err).ToNot(HaveOccurred())
+
+				response := ctx.Mutate(&ctx.WebhookRequestContext)
+				Expect(response.Allowed).To(BeTrue())
+				Expect(response.Patches).ToNot(BeEmpty())
+				patched, err := json.Marshal(response.Patches)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(string(patched)).To(ContainSubstring("example.keep"))
+				Expect(string(patched)).ToNot(ContainSubstring("preferHT"))
+			})
+		}
+	})
+
 	Describe("SetControllerName", func() {
 		When("an update attempts to set an empty spec.controllerName field to empty", func() {
 			It("should not indicate anything was mutated", func() {

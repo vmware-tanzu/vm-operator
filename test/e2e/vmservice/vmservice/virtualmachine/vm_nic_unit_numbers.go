@@ -24,13 +24,16 @@ import (
 	capiutil "sigs.k8s.io/cluster-api/util"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
+	vpcv1alpha1 "github.com/vmware-tanzu/nsx-operator/pkg/apis/vpc/v1alpha1"
 	vmopv1a2 "github.com/vmware-tanzu/vm-operator/api/v1alpha2"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/manifestbuilders"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/utils"
 	e2eConfig "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/config"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/consts"
@@ -337,6 +340,21 @@ func (e *nicUnitNumbersEnv) baselineNICs(
 	return e.waitForNICs(ctx, moRef, func(g Gomega, nics []nicHardware) {
 		g.Expect(hardwareUnitNumbers(nics)).To(Equal(units))
 	})
+}
+
+// logicalSwitchID resolves the actual VPC backing, including a DVPG on a stretched Supervisor.
+func (e *nicUnitNumbersEnv) logicalSwitchID(ctx context.Context, g Gomega, nic nicHardware) string {
+	GinkgoHelper()
+
+	if nic.OpaqueNetwork != "" {
+		return nic.OpaqueNetwork
+	}
+	g.Expect(nic.Portgroup).ToNot(BeEmpty(), "missing network backing at unit %d", nic.Unit)
+	ref := vimtypes.ManagedObjectReference{Type: "DistributedVirtualPortgroup", Value: nic.Portgroup}
+	var pg mo.DistributedVirtualPortgroup
+	g.Expect(e.propCollector.RetrieveOne(ctx, ref, []string{"config.logicalSwitchUuid"}, &pg)).To(Succeed(),
+		"read logical switch for portgroup %s", nic.Portgroup)
+	return pg.Config.LogicalSwitchUuid
 }
 
 // nicAt returns the card at unit, failing if there is none.
@@ -1062,5 +1080,110 @@ func VMNICUnitNumbersSpec(ctx context.Context, inputGetter func() VMNICUnitNumbe
 				Expect(nicAt(after, n.Unit)).To(Equal(n), "an original card changed")
 			}
 			env.expectStatusUnitNumbers(ctx, key, moRef, "eth0", "eth1", "ethadded")
+		})
+
+	It("keeps the interface type through admission and the backfill with unit numbers enabled",
+		Label("core-functional", "experimental"), func() {
+			// Verify type retention even on clusters where Classless is disabled.
+			key, _ := env.createPoweredOffVM(ctx, "nic-un-type-", 2)
+
+			By("Verifying the type is present after creation")
+			vm, err := utils.GetVirtualMachine(ctx, env.client, key.Namespace, key.Name)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(vm.Spec.Network.Interfaces).To(HaveLen(2))
+			for _, iface := range vm.Spec.Network.Interfaces {
+				Expect(iface.Type).To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3),
+					"type of %s was pruned or changed on create", iface.Name)
+			}
+
+			By("Verifying the type survived the backfill patch")
+			vm = env.waitForBackfill(ctx, key, 2)
+			for _, iface := range vm.Spec.Network.Interfaces {
+				Expect(iface.Type).To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3),
+					"type of %s was pruned or changed by the backfill", iface.Name)
+			}
+		})
+
+	It("reconfigures the card at the same unit number when the network of a powered off VM changes",
+		Label("extended-functional", "experimental"), func() {
+			skipper.SkipUnlessSupervisorCapabilityEnabled(
+				input.Config.SupervisorCapabilities, consts.MutableNetworksCapabilityName)
+			// Only VPC has a second network that a test can create from the
+			// namespace (a SubnetSet). VDS would need a pre-provisioned one.
+			if !vmoperator.IsNetworkNsxtVPC(ctx, env.client, input.Config) {
+				Skip("Test requires VPC networking to create a second network")
+			}
+
+			subnetSetName := "nic-un-" + capiutil.RandomString(5)
+			By("Creating a second SubnetSet")
+			Eventually(func(g Gomega) {
+				subnetSet, err := manifestbuilders.DHCPSubnetOrSubnetSet(manifestbuilders.SubnetOrSubnetSet{
+					Kind:      utils.SubnetSetKind,
+					Name:      subnetSetName,
+					Namespace: input.WCPNamespaceName,
+				}, true)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(env.client.Create(ctx, subnetSet)).To(Succeed())
+			}, input.Config.GetIntervals("default", "wait-subnet-creation")...).Should(Succeed())
+			// Register before creating the VM so LIFO cleanup removes its ports first.
+			if !input.SkipCleanup {
+				DeferCleanup(vmoperator.DeleteSubnetOrSubnetSetAndWait, ctx, input.Config, env.client,
+					input.WCPNamespaceName, subnetSetName, utils.SubnetSetKind)
+			}
+			vmservice.VerifySubnetOrSubnetSetCreation(
+				ctx, input.Config, env.client, input.WCPNamespaceName, subnetSetName, utils.SubnetSetKind)
+
+			key, moRef := env.createPoweredOffVM(ctx, "nic-un-net-", 2)
+
+			backfilled := env.waitForBackfill(ctx, key, 2)
+			byName := specUnitsByName(Default, backfilled)
+			units := specUnitNumbers(Default, backfilled)
+			baseline := env.baselineNICs(ctx, moRef, units)
+			target := nicAt(baseline, byName["eth0"])
+			other := nicAt(baseline, byName["eth1"])
+
+			By("Moving eth0 to the second SubnetSet")
+			env.mutateInterfaces(ctx, key,
+				func(ifaces []vmopv1.VirtualMachineNetworkInterfaceSpec) []vmopv1.VirtualMachineNetworkInterfaceSpec {
+					Expect(ifaces[0].Name).To(Equal("eth0"))
+					ifaces[0].Network = &vmopv1common.PartialObjectRef{
+						TypeMeta: metav1.TypeMeta{
+							Kind:       utils.SubnetSetKind,
+							APIVersion: "crd.nsx.vmware.com/v1alpha1",
+						},
+						Name: subnetSetName,
+					}
+					return ifaces
+				})
+
+			By("Checking the hardware against the new SubnetPort and its logical switch")
+			after := env.waitForNICs(ctx, moRef, func(g Gomega, nics []nicHardware) {
+				g.Expect(hardwareUnitNumbers(nics)).To(Equal(units))
+				var ports vpcv1alpha1.SubnetPortList
+				g.Expect(env.client.List(ctx, &ports, ctrlclient.InNamespace(key.Namespace))).To(Succeed())
+				i := slices.IndexFunc(ports.Items, func(port vpcv1alpha1.SubnetPort) bool {
+					return port.Spec.SubnetSet == subnetSetName && metav1.IsControlledBy(&port, backfilled)
+				})
+				g.Expect(i).To(BeNumerically(">=", 0), "waiting for a port on %s", subnetSetName)
+				port := &ports.Items[i]
+				want := port.Status.NetworkInterfaceConfig.LogicalSwitchUUID
+				g.Expect(want).ToNot(BeEmpty())
+				g.Expect(port.Status.Attachment.ID).ToNot(BeEmpty())
+				moved := nicAt(nics, target.Unit)
+				g.Expect(moved.ExternalID).To(Equal(port.Status.Attachment.ID))
+				g.Expect(moved.MAC).To(Equal(networkInterfaceMAC(port)))
+				g.Expect(env.logicalSwitchID(ctx, g, moved)).To(Equal(want))
+			})
+			Expect(nicAt(after, other.Unit)).To(Equal(other), "the other card must not be touched")
+
+			By("Verifying the spec unit numbers are unchanged and stable")
+			current, err := utils.GetVirtualMachine(ctx, env.client, key.Namespace, key.Name)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(specUnitsByName(Default, current)).To(Equal(byName))
+			env.expectStable(ctx, key, moRef, after, units)
+
+			By("Powering on and verifying status reports the unit numbers")
+			vmoperator.PowerOnVirtualMachineAndWait(ctx, input.Config, env.client, key.Namespace, key.Name)
+			env.expectStatusUnitNumbers(ctx, key, moRef, "eth0")
 		})
 }

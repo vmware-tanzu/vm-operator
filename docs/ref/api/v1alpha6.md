@@ -356,6 +356,7 @@ _Appears in:_
 - [ExtraConfigAllowed](#extraconfigallowed)
 - [ExtraConfigListPolicy](#extraconfiglistpolicy)
 - [Int32ListPolicy](#int32listpolicy)
+- [NetworkInterfaceListPolicy](#networkinterfacelistpolicy)
 - [VGPUDeviceAllowed](#vgpudeviceallowed)
 - [VGPUDeviceListPolicy](#vgpudevicelistpolicy)
 
@@ -778,6 +779,28 @@ network device in CIDR notation, ex. "192.0.2.1/16". |
 network device in CIDR notation, ex. "2001:db8::1/64". This is not
 filtered for link-local, loopback, or unspecified addresses; use the
 IsUsableIP template function to filter those out explicitly. |
+
+### NetworkInterfaceListPolicy
+
+
+
+NetworkInterfaceListPolicy describes the network interfaces of a class. It
+mirrors the VM's one network.interfaces list.
+
+_Appears in:_
+- [VirtualMachineClassNetwork](#virtualmachineclassnetwork)
+
+| Field | Description |
+| --- | --- |
+| `count` _[CountRange](#countrange)_ | Count bounds how many interfaces a VM may have, including the default
+interface the VM gets when it sets none. The VM API allows at most 10.
+Not yet enforced against VMs: the class stores and validates its shape,
+and the checks against VMs are a later change. |
+| `default` _[VirtualMachineNetworkInterfaceTemplate](#virtualmachinenetworkinterfacetemplate) array_ | Default is the ordered list of interfaces a VM gets when it omits
+network.interfaces. An explicit list is never merged with it. The VM
+mutation webhook names the interfaces eth0, eth1, and so on, and attaches
+each to the namespace's default network, so neither a name nor a network
+is set here. |
 
 ### NetworkStatus
 
@@ -2176,6 +2199,8 @@ Deny. |
 attributes related to virtual hardware. The configuration specified in
 this field is used to customize the virtual hardware characteristics of
 any VirtualMachine associated with this VirtualMachineClass. |
+| `network` _[VirtualMachineClassNetwork](#virtualmachineclassnetwork)_ | Network describes the network presets and constraints of the
+VirtualMachineClass. |
 | `cpu` _[ResourceQuantityRange](#resourcequantityrange)_ | CPU is the guest-visible vCPU count. |
 | `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the guest-visible memory, in bytes. vSphere requires a
 multiple of 4 MiB. |
@@ -2223,6 +2248,22 @@ _Appears in:_
 | --- | --- |
 | `hotAddEnabled` _[BoolPolicy](#boolpolicy)_ | HotAddEnabled controls the memoryHotAddEnabled setting. |
 | `reservationLockedToMax` _[BoolPolicy](#boolpolicy)_ | ReservationLockedToMax controls the memoryReservationLockedToMax setting. |
+
+### VirtualMachineClassNetwork
+
+
+
+VirtualMachineClassNetwork describes network presets and constraints for a
+class.
+
+_Appears in:_
+- [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
+- [VirtualMachineClassSpec](#virtualmachineclassspec)
+
+| Field | Description |
+| --- | --- |
+| `interfaces` _[NetworkInterfaceListPolicy](#networkinterfacelistpolicy)_ | Interfaces describes the network interfaces a VM gets by default and how
+many a VM may have. |
 
 ### VirtualMachineClassResourceSpec
 
@@ -2295,6 +2336,8 @@ Deny. |
 attributes related to virtual hardware. The configuration specified in
 this field is used to customize the virtual hardware characteristics of
 any VirtualMachine associated with this VirtualMachineClass. |
+| `network` _[VirtualMachineClassNetwork](#virtualmachineclassnetwork)_ | Network describes the network presets and constraints of the
+VirtualMachineClass. |
 | `cpu` _[ResourceQuantityRange](#resourcequantityrange)_ | CPU is the guest-visible vCPU count. |
 | `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the guest-visible memory, in bytes. vSphere requires a
 multiple of 4 MiB. |
@@ -3508,6 +3551,21 @@ When the bootstrap provider is Cloud-Init and GuestDeviceName is not
 specified, the device inside the guest will be renamed to this value.
 Please note it is up to the user to ensure the provided name does not
 conflict with any other devices inside the guest, ex. dvd, cdrom, sda, etc. |
+| `type` _[VirtualMachineNetworkInterfaceType](#virtualmachinenetworkinterfacetype)_ | Type is the NIC device model when set (VMXNet3, SRIOV, or legacy vSphere
+types: E1000, E1000e, VMXNet2, PCNet32). If omitted, VMXNet3 will be used
+for new network interfaces. When vmxnet3 tuning is present, Type must be
+VMXNet3. |
+| `vnumaNodeID` _integer_ | VNUMANodeID assigns this interface to a specific virtual NUMA node.
+The value must match a virtual NUMA node ID configured in the VM's
+CPU topology (spec.cpuAdvanced.topology.vnumaNodeCount). Co-locating a NIC with the
+vCPUs that process its traffic reduces cross-NUMA memory latency for
+latency-sensitive workloads.
+Requires EFI firmware (spec.hardware.firmware=EFI); Legacy BIOS does
+not support device assignment.
+Requires spec.minHardwareVersion >= 20.
+Cannot be changed while the VM is powered on. |
+| `vmxnet3` _[VirtualMachineNetworkInterfaceVMXNet3Spec](#virtualmachinenetworkinterfacevmxnet3spec)_ | VMXNet3 contains configuration options specific to VMXNet3 interfaces.
+API validation requires Type to be VMXNet3 when this field is set. |
 | `network` _[PartialObjectRef](#partialobjectref)_ | Network is the name of the network resource to which this interface is
 connected.
 
@@ -3653,19 +3711,6 @@ providers: CloudInit.
 When using CloudInit and UseGlobalSearchDomainsAsDefault is either unset
 or true, if search domains is not provided, the global search domains
 will be used instead. |
-| `type` _[VirtualMachineNetworkInterfaceType](#virtualmachinenetworkinterfacetype)_ | Type is the NIC device model when set (VMXNet3, SRIOV, or legacy vSphere
-types: E1000, E1000e, VMXNet2, PCNet32). If omitted, VMXNet3 will be used
-for new network interfaces. When vmxnet3 tuning is present, Type must be
-VMXNet3. |
-| `vnumaNodeID` _integer_ | VNUMANodeID assigns this interface to a specific virtual NUMA node.
-The value must match a virtual NUMA node ID configured in the VM's
-CPU topology (spec.cpuAdvanced.topology.vnumaNodeCount). Co-locating a NIC with the
-vCPUs that process its traffic reduces cross-NUMA memory latency for
-latency-sensitive workloads.
-Requires EFI firmware (spec.hardware.firmware=EFI); Legacy BIOS does
-not support device assignment.
-Requires spec.minHardwareVersion >= 20.
-Cannot be changed while the VM is powered on. |
 | `unitNumber` _integer_ | UnitNumber is the slot on the virtual PCI bus for this network
 interface. Values 7-16 are valid: the virtual PCI bus is shared with
 other devices (video card, controllers, etc.) that occupy the lower
@@ -3699,8 +3744,6 @@ Note that once this field is set, other changes to the interface --
 such as re-pointing it at a different network -- are likewise applied
 by replacing the device at this unit number rather than by modifying
 it in place, and so carry the same new-key/new-MAC caveat. |
-| `vmxnet3` _[VirtualMachineNetworkInterfaceVMXNet3Spec](#virtualmachinenetworkinterfacevmxnet3spec)_ | VMXNet3 contains configuration options specific to VMXNet3 interfaces.
-API validation requires Type to be VMXNet3 when this field is set. |
 | `advancedProperties` _KeyValuePair array_ | AdvancedProperties is a fallback for device-specific VMX properties not
 yet exposed as first-class fields. Each key is the bare property name
 without the ethernetX. prefix; the device index is injected at runtime
@@ -3761,6 +3804,36 @@ interface. Unset if the interface has no NUMA node affinity configured. |
 | `vmxnet3` _[VirtualMachineNetworkInterfaceVMXNet3Status](#virtualmachinenetworkinterfacevmxnet3status)_ | VMXNet3 reflects the observed VMXNet3-specific device properties for
 this interface. Unset if the interface is not a VMXNet3 adapter. |
 
+### VirtualMachineNetworkInterfaceTemplate
+
+
+
+VirtualMachineNetworkInterfaceTemplate holds the network interface fields
+shared by a VirtualMachine and the default network interfaces of a
+VirtualMachineClass.
+
+_Appears in:_
+- [NetworkInterfaceListPolicy](#networkinterfacelistpolicy)
+- [VirtualMachineNetworkInterfaceSpec](#virtualmachinenetworkinterfacespec)
+
+| Field | Description |
+| --- | --- |
+| `type` _[VirtualMachineNetworkInterfaceType](#virtualmachinenetworkinterfacetype)_ | Type is the NIC device model when set (VMXNet3, SRIOV, or legacy vSphere
+types: E1000, E1000e, VMXNet2, PCNet32). If omitted, VMXNet3 will be used
+for new network interfaces. When vmxnet3 tuning is present, Type must be
+VMXNet3. |
+| `vnumaNodeID` _integer_ | VNUMANodeID assigns this interface to a specific virtual NUMA node.
+The value must match a virtual NUMA node ID configured in the VM's
+CPU topology (spec.cpuAdvanced.topology.vnumaNodeCount). Co-locating a NIC with the
+vCPUs that process its traffic reduces cross-NUMA memory latency for
+latency-sensitive workloads.
+Requires EFI firmware (spec.hardware.firmware=EFI); Legacy BIOS does
+not support device assignment.
+Requires spec.minHardwareVersion >= 20.
+Cannot be changed while the VM is powered on. |
+| `vmxnet3` _[VirtualMachineNetworkInterfaceVMXNet3Spec](#virtualmachinenetworkinterfacevmxnet3spec)_ | VMXNet3 contains configuration options specific to VMXNet3 interfaces.
+API validation requires Type to be VMXNet3 when this field is set. |
+
 ### VirtualMachineNetworkInterfaceType
 
 _Underlying type:_ `string`
@@ -3769,6 +3842,7 @@ VirtualMachineNetworkInterfaceType specifies the NIC device type.
 
 _Appears in:_
 - [VirtualMachineNetworkInterfaceSpec](#virtualmachinenetworkinterfacespec)
+- [VirtualMachineNetworkInterfaceTemplate](#virtualmachinenetworkinterfacetemplate)
 
 
 ### VirtualMachineNetworkInterfaceVMXNet3Spec
@@ -3785,6 +3859,7 @@ value.
 
 _Appears in:_
 - [VirtualMachineNetworkInterfaceSpec](#virtualmachinenetworkinterfacespec)
+- [VirtualMachineNetworkInterfaceTemplate](#virtualmachinenetworkinterfacetemplate)
 
 | Field | Description |
 | --- | --- |

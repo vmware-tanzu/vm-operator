@@ -389,12 +389,18 @@ func validateLatencyThreads(class *vmopv1.VirtualMachineClass) field.ErrorList {
 func validateRawConfigSpecKeys(class *vmopv1.VirtualMachineClass) field.ErrorList {
 	spec := class.Spec.DeepCopy()
 	vmopv1.DropElevatedClassConfigSpecKeys(spec)
+	vmopv1.DropElevatedClassExtraConfig(spec)
 
 	var errs field.ErrorList
 	for _, key := range vmopv1.ExpressibleClassConfigSpecKeys(spec) {
 		errs = append(errs, field.Invalid(
 			field.NewPath("spec", "configSpec", key), "",
 			"set this value with the typed field in spec.cpuAdvanced or spec.memoryAdvanced instead"))
+	}
+	for _, key := range vmopv1.ExpressibleClassExtraConfigKeys(spec) {
+		errs = append(errs, field.Invalid(
+			field.NewPath("spec", "configSpec", "extraConfig").Key(key), "",
+			"set this value with the typed field in spec.advanced instead"))
 	}
 	return errs
 }
@@ -407,6 +413,10 @@ func warnRawConfigSpecKeys(class *vmopv1.VirtualMachineClass) admission.Warnings
 	for _, key := range keys {
 		warnings = append(warnings, fmt.Sprintf(
 			"spec.configSpec.%s holds a value that the typed CPU and memory fields cannot express, so it stays in the raw ConfigSpec", key))
+	}
+	for _, key := range vmopv1.UnexpressibleClassExtraConfigKeys(&class.Spec) {
+		warnings = append(warnings, fmt.Sprintf(
+			"spec.configSpec.extraConfig item %q holds a value that the typed advanced fields cannot express, so it stays in the raw ConfigSpec", key))
 	}
 	return warnings
 }

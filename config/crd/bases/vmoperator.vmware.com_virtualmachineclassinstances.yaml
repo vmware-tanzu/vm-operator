@@ -573,7 +573,9 @@ spec:
                             key:
                               description: |-
                                 Key is a pattern with path.Match semantics. A key without any of the
-                                characters *, ? and [ matches exactly, and \* matches a literal asterisk.
+                                characters *, ?, [ and \ matches exactly, and \* matches a literal
+                                asterisk. A * or ? does not match a /, and a pattern that ends in a lone \
+                                is invalid.
                               maxLength: 512
                               minLength: 1
                               type: string
@@ -677,7 +679,9 @@ spec:
                             key:
                               description: |-
                                 Key is a pattern with path.Match semantics. A key without any of the
-                                characters *, ? and [ matches exactly, and \* matches a literal asterisk.
+                                characters *, ?, [ and \ matches exactly, and \* matches a literal
+                                asterisk. A * or ? does not match a /, and a pattern that ends in a lone \
+                                is invalid.
                               maxLength: 512
                               minLength: 1
                               type: string

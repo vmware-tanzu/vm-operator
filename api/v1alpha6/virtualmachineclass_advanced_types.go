@@ -8,7 +8,8 @@ import vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 
 // StringPolicy describes a free-form string. Allowed and denied are string
 // matchers with path.Match semantics: a string without any of the characters
-// *, ? and [ matches exactly, and \* matches a literal asterisk. Denied is
+// *, ?, [ and \ matches exactly, and \* matches a literal asterisk. A * or ?
+// does not match a /, and a pattern that ends in a lone \ is invalid. Denied is
 // checked first.
 // +kubebuilder:validation:XValidation:rule="!has(self.allowed) || size(self.allowed) == 0 || has(self.default)",message="a non-empty allowed list requires a default"
 type StringPolicy struct {
@@ -37,9 +38,10 @@ type StringPolicy struct {
 	Required *bool `json:"required,omitempty"`
 }
 
-// Int32ListPolicy describes a list of unique 32-bit integer values, such as a
-// list of node IDs. It is the keyless variant of a list policy: the item is the
-// value itself, so there is no per-entry count or field policy.
+// Int32ListPolicy describes a list of unique, non-negative 32-bit integer
+// values, such as a list of node IDs. It is the keyless variant of a list
+// policy: the item is the value itself, so there is no per-entry count or field
+// policy.
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.min) || size(self.default) >= self.count.min",message="the default list must have at least count.min values"
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.max) || size(self.default) <= self.count.max",message="the default list must have at most count.max values"
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.allowed) || self.default.all(x, x in self.allowed)",message="every default value must be allowed"
@@ -78,7 +80,9 @@ type Int32ListPolicy struct {
 // key field matches any item.
 type ExtraConfigMatcher struct {
 	// Key is a pattern with path.Match semantics. A key without any of the
-	// characters *, ? and [ matches exactly, and \* matches a literal asterisk.
+	// characters *, ?, [ and \ matches exactly, and \* matches a literal
+	// asterisk. A * or ? does not match a /, and a pattern that ends in a lone \
+	// is invalid.
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=512

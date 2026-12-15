@@ -289,6 +289,7 @@ VMs. |
 BoolPolicy describes a boolean default and whether it can be overridden.
 
 _Appears in:_
+- [VirtualMachineClassAdvancedSpec](#virtualmachineclassadvancedspec)
 - [VirtualMachineClassCPUAdvancedSpec](#virtualmachineclasscpuadvancedspec)
 - [VirtualMachineClassMemoryAdvancedSpec](#virtualmachineclassmemoryadvancedspec)
 
@@ -352,6 +353,9 @@ An unset bound sets no class limit.
 _Appears in:_
 - [DynamicDirectPathIODeviceAllowed](#dynamicdirectpathiodeviceallowed)
 - [DynamicDirectPathIODeviceListPolicy](#dynamicdirectpathiodevicelistpolicy)
+- [ExtraConfigAllowed](#extraconfigallowed)
+- [ExtraConfigListPolicy](#extraconfiglistpolicy)
+- [Int32ListPolicy](#int32listpolicy)
 - [VGPUDeviceAllowed](#vgpudeviceallowed)
 - [VGPUDeviceListPolicy](#vgpudevicelistpolicy)
 
@@ -463,6 +467,72 @@ The list and its items are bounded so the CEL rules that range over them
 have a fixed worst-case cost. Values are names of namespaced objects, so
 253 (a DNS subdomain) covers any name. |
 | `required` _boolean_ | Required disallows an empty value after defaulting. |
+
+### ExtraConfigAllowed
+
+
+
+ExtraConfigAllowed permits the ExtraConfig items its key field matches.
+
+_Appears in:_
+- [ExtraConfigListPolicy](#extraconfiglistpolicy)
+
+| Field | Description |
+| --- | --- |
+| `key` _string_ | Key is a pattern with path.Match semantics. A key without any of the
+characters *, ?, [ and \ matches exactly, and \* matches a literal
+asterisk. A * or ? does not match a /, and a pattern that ends in a lone \
+is invalid. |
+| `count` _[CountRange](#countrange)_ | Count bounds how many items this entry matches. Not yet enforced against
+VMs: the class stores and validates its shape, and the checks against
+VMs are a later change. |
+| `value` _[StringPolicy](#stringpolicy)_ | Value bounds the value of the items this entry matches. Not yet enforced
+against VMs: the class stores and validates its shape, and the checks
+against VMs are a later change. |
+
+### ExtraConfigListPolicy
+
+
+
+ExtraConfigListPolicy describes the ExtraConfig of a class. Entries match
+items by key.
+
+_Appears in:_
+- [VirtualMachineClassAdvancedSpec](#virtualmachineclassadvancedspec)
+
+| Field | Description |
+| --- | --- |
+| `count` _[CountRange](#countrange)_ | Count bounds how many items a VM may have. Not yet enforced against VMs:
+the class stores and validates its shape, and the checks against VMs are a
+later change. |
+| `default` _KeyValuePair array_ | Default is the list a VM gets when it omits the list. An explicit list is
+never merged with it. |
+| `allowed` _[ExtraConfigAllowed](#extraconfigallowed)_ | Allowed lists the items a VM may have. The first entry that matches an
+item applies to it. When set, an item that no entry matches is rejected;
+when unset, any item is allowed; when empty, no item is allowed. Not yet
+enforced against VMs: the class stores and validates its shape, and the
+checks against VMs are a later change. |
+| `denied` _[ExtraConfigMatcher](#extraconfigmatcher) array_ | Denied lists the items a VM may not have. It is checked before Allowed.
+Not yet enforced against VMs: the class stores and validates its shape,
+and the checks against VMs are a later change. |
+
+### ExtraConfigMatcher
+
+
+
+ExtraConfigMatcher matches ExtraConfig items by their key field. An unset
+key field matches any item.
+
+_Appears in:_
+- [ExtraConfigAllowed](#extraconfigallowed)
+- [ExtraConfigListPolicy](#extraconfiglistpolicy)
+
+| Field | Description |
+| --- | --- |
+| `key` _string_ | Key is a pattern with path.Match semantics. A key without any of the
+characters *, ?, [ and \ matches exactly, and \* matches a literal
+asterisk. A * or ? does not match a /, and a pattern that ends in a lone \
+is invalid. |
 
 ### GroupMember
 
@@ -595,6 +665,28 @@ _Appears in:_
 | `storageClass` _string_ | StorageClass is the name of the Kubernetes StorageClass that provides
 the backing storage for this instance storage volume. |
 | `size` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Size is the size of the requested instance storage volume. |
+
+### Int32ListPolicy
+
+
+
+Int32ListPolicy describes a list of unique, non-negative 32-bit integer
+values, such as a list of node IDs. It is the keyless variant of a list
+policy: the item is the value itself, so there is no per-entry count or field
+policy.
+
+_Appears in:_
+- [VirtualMachineClassAdvancedSpec](#virtualmachineclassadvancedspec)
+
+| Field | Description |
+| --- | --- |
+| `count` _[CountRange](#countrange)_ | Count bounds how many values a VM may have. |
+| `default` _integer_ | Default is the list a VM gets when it omits the list. An explicit list is
+never merged with it. |
+| `allowed` _integer_ | Allowed lists the values a VM may have. When set, a value that is not
+listed is rejected; when unset, any valid value is allowed; when empty, no
+value is allowed. |
+| `denied` _integer array_ | Denied lists the values a VM may not have. It is checked before Allowed. |
 
 ### IntRange
 
@@ -896,6 +988,27 @@ _Underlying type:_ `string`
 _Appears in:_
 - [SCSIControllerSpec](#scsicontrollerspec)
 
+
+### StringPolicy
+
+
+
+StringPolicy describes a free-form string. Allowed and denied are string
+matchers with path.Match semantics: a string without any of the characters
+*, ?, [ and \ matches exactly, and \* matches a literal asterisk. A * or ?
+does not match a /, and a pattern that ends in a lone \ is invalid. Denied is
+checked first.
+
+_Appears in:_
+- [ExtraConfigAllowed](#extraconfigallowed)
+
+| Field | Description |
+| --- | --- |
+| `default` _string_ | Default is the value supplied by this class. |
+| `allowed` _string_ | Allowed contains the permitted values. Unset permits any value that is
+not denied; an empty list permits none. |
+| `denied` _string array_ | Denied contains the prohibited values. It is checked before Allowed. |
+| `required` _boolean_ | Required disallows an empty value after defaulting. |
 
 ### TCPSocketAction
 
@@ -1952,6 +2065,27 @@ may be used to connect/disconnect the CD-ROM device.
 
 Defaults to true if omitted. |
 
+### VirtualMachineClassAdvancedSpec
+
+
+
+VirtualMachineClassAdvancedSpec describes advanced VM configuration
+policies. Each field sits at the same path as the VM's spec.advanced.
+
+_Appears in:_
+- [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
+- [VirtualMachineClassSpec](#virtualmachineclassspec)
+
+| Field | Description |
+| --- | --- |
+| `preferHtEnabled` _[BoolPolicy](#boolpolicy)_ | PreferHTEnabled prefers hyperthreads of the same physical core. |
+| `hugePages1GEnabled` _[BoolPolicy](#boolpolicy)_ | HugePages1GEnabled enables 1 GB huge-page memory backing. |
+| `timeTrackerLowLatencyEnabled` _[BoolPolicy](#boolpolicy)_ | TimeTrackerLowLatencyEnabled enables low-latency time tracking. |
+| `cpuAffinityExclusiveNoStatsEnabled` _[BoolPolicy](#boolpolicy)_ | CPUAffinityExclusiveNoStatsEnabled disables per-VM CPU accounting. |
+| `vmxSwapEnabled` _[BoolPolicy](#boolpolicy)_ | VMXSwapEnabled permits swapping the VMX process's memory. |
+| `pnumaNodeAffinity` _[Int32ListPolicy](#int32listpolicy)_ | PNUMANodeAffinity pins the VM to physical NUMA node IDs. |
+| `extraConfig` _[ExtraConfigListPolicy](#extraconfiglistpolicy)_ | ExtraConfig describes VMX properties without a typed policy. |
+
 ### VirtualMachineClassCPUAdvancedSpec
 
 
@@ -2046,6 +2180,7 @@ any VirtualMachine associated with this VirtualMachineClass. |
 | `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the guest-visible memory, in bytes. vSphere requires a
 multiple of 4 MiB. |
 | `resources` _[VirtualMachineClassResources](#virtualmachineclassresources)_ | Resources describes reservations and limits. |
+| `advanced` _[VirtualMachineClassAdvancedSpec](#virtualmachineclassadvancedspec)_ | Advanced describes advanced VM configuration policies. |
 | `cpuAdvanced` _[VirtualMachineClassCPUAdvancedSpec](#virtualmachineclasscpuadvancedspec)_ | CPUAdvanced describes advanced CPU presets and policies. |
 | `memoryAdvanced` _[VirtualMachineClassMemoryAdvancedSpec](#virtualmachineclassmemoryadvancedspec)_ | MemoryAdvanced describes advanced memory presets and policies. |
 | `description` _string_ | Description describes the configuration of the VirtualMachineClass which
@@ -2164,6 +2299,7 @@ any VirtualMachine associated with this VirtualMachineClass. |
 | `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the guest-visible memory, in bytes. vSphere requires a
 multiple of 4 MiB. |
 | `resources` _[VirtualMachineClassResources](#virtualmachineclassresources)_ | Resources describes reservations and limits. |
+| `advanced` _[VirtualMachineClassAdvancedSpec](#virtualmachineclassadvancedspec)_ | Advanced describes advanced VM configuration policies. |
 | `cpuAdvanced` _[VirtualMachineClassCPUAdvancedSpec](#virtualmachineclasscpuadvancedspec)_ | CPUAdvanced describes advanced CPU presets and policies. |
 | `memoryAdvanced` _[VirtualMachineClassMemoryAdvancedSpec](#virtualmachineclassmemoryadvancedspec)_ | MemoryAdvanced describes advanced memory presets and policies. |
 | `description` _string_ | Description describes the configuration of the VirtualMachineClass which

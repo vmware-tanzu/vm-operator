@@ -339,12 +339,15 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				// Promoting an independent supported leaf must not make an
 				// unsupported ExtraConfig shape fail the return projection.
 				spoke := version.newSpoke()
-				Expect(json.Unmarshal([]byte(`{"spec":{"configSpec":{"changeTrackingEnabled":true,"extraConfig":{"legacy":true}}}}`), spoke)).To(Succeed())
+				Expect(json.Unmarshal([]byte(`{"spec":{"configSpec":{"cpuHotAddEnabled":true,"extraConfig":{"legacy":true}}}}`), spoke)).To(Succeed())
 				var hub vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&hub)).To(Succeed())
-				// changeTrackingEnabled has no class policy, so it stays raw.
+				// cpuHotAddEnabled is promoted to its class policy; the bag is
+				// not a list, so it stays raw and spec.advanced stays empty.
+				Expect(hub.Spec.CPUAdvanced).ToNot(BeNil())
+				Expect(hub.Spec.CPUAdvanced.HotAddEnabled).ToNot(BeNil())
 				Expect(hub.Spec.Advanced).To(BeNil())
-				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"changeTrackingEnabled":true,"extraConfig":{"legacy":true}}`))
+				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"extraConfig":{"legacy":true}}`))
 				Expect(version.newSpoke().ConvertFrom(&hub)).To(Succeed())
 			})
 			It("leaves reserved namespaces, non-canonical booleans and over-long lists in the raw ConfigSpec", func() {

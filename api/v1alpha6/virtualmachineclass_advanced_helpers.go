@@ -8,7 +8,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"regexp"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -17,19 +18,31 @@ import (
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 )
 
-func classAdvancedBoolFields(a *VirtualMachineClassAdvancedSpec) []struct {
+// classVMXKey returns the ConfigSpec extraConfig key of a class advanced
+// field. The key is the vmx tag of the VM spec's field of the same name, so a
+// class and a VM always name the same setting.
+func classVMXKey(fieldName string) string {
+	f, ok := reflect.TypeOf(VirtualMachineAdvancedSpec{}).FieldByName(fieldName)
+	if !ok || f.Tag.Get("vmx") == "" {
+		panic(fmt.Sprintf("VirtualMachineAdvancedSpec has no vmx field %q", fieldName))
+	}
+	return f.Tag.Get("vmx")
+}
+
+var classPNUMANodeAffinityKey = classVMXKey("PNUMANodeAffinity")
+
+type classAdvancedBoolField struct {
 	key    string
 	policy **BoolPolicy
-} {
-	return []struct {
-		key    string
-		policy **BoolPolicy
-	}{
-		{"numa.vcpu.preferHT", &a.PreferHTEnabled},
-		{"sched.mem.lpage.enable1GPage", &a.HugePages1GEnabled},
-		{"timeTracker.lowLatency", &a.TimeTrackerLowLatencyEnabled},
-		{"sched.cpu.affinity.exclusiveNoStats", &a.CPUAffinityExclusiveNoStatsEnabled},
-		{"sched.swap.vmxSwapEnabled", &a.VMXSwapEnabled},
+}
+
+func classAdvancedBoolFields(a *VirtualMachineClassAdvancedSpec) []classAdvancedBoolField {
+	return []classAdvancedBoolField{
+		{classVMXKey("PreferHTEnabled"), &a.PreferHTEnabled},
+		{classVMXKey("HugePages1GEnabled"), &a.HugePages1GEnabled},
+		{classVMXKey("TimeTrackerLowLatencyEnabled"), &a.TimeTrackerLowLatencyEnabled},
+		{classVMXKey("CPUAffinityExclusiveNoStatsEnabled"), &a.CPUAffinityExclusiveNoStatsEnabled},
+		{classVMXKey("VMXSwapEnabled"), &a.VMXSwapEnabled},
 	}
 }
 
@@ -79,7 +92,7 @@ func promoteClassAdvanced(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDoc
 			supported = false
 			break
 		}
-		if key == "numa.nodeAffinity" {
+		if key == classPNUMANodeAffinityKey {
 
 			if members := classNUMAMembers(value); members != nil {
 				a.PNUMANodeAffinity = &Int32ListPolicy{Default: members}
@@ -146,18 +159,18 @@ func projectClassAdvanced(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDoc
 		for _, n := range *a.PNUMANodeAffinity.Default {
 			parts = append(parts, strconv.FormatInt(int64(n), 10))
 		}
-		values = append(values, vmopv1common.KeyValuePair{Key: "numa.nodeAffinity", Value: strings.Join(parts, ",")})
+		values = append(values, vmopv1common.KeyValuePair{Key: classPNUMANodeAffinityKey, Value: strings.Join(parts, ",")})
 	}
 
 	if len(values) == 0 {
 		return nil
 	}
-	var entries []json.RawMessage
-	if _, err := doc.Get("extraConfig", &entries); err != nil {
+	entries, ok := classExtraConfigEntries(doc)
+	if !ok {
 		// An older writer may have stored an unsupported bag shape. Keep it
 		// intact instead of fabricating a valid replacement; the conversion
 		// annotation retains policies that cannot be projected into this bag.
-		return nil //nolint:nilerr // Unsupported legacy shapes must remain readable; annotation preserves unprojectable policies.
+		return nil
 	}
 	entries, err := overlayClassExtraConfig(entries, values)
 	if err != nil {
@@ -253,17 +266,17 @@ func overlayClassExtraConfig(entries []json.RawMessage, values []vmopv1common.Ke
 		}
 		key, err := json.Marshal(value.Key)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("encode class ExtraConfig key %q: %w", value.Key, err)
 		}
 		item["key"] = key
 		encodedValue, err := json.Marshal(map[string]string{"_typeName": "string", "_value": value.Value})
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("encode class ExtraConfig value of key %q: %w", value.Key, err)
 		}
 		item["value"] = encodedValue
 		raw, err := json.Marshal(item)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("encode class ExtraConfig item %q: %w", value.Key, err)
 		}
 		result = append(result, raw)
 	}
@@ -316,6 +329,18 @@ func classNUMAMembers(value string) *[]int32 {
 	return &members
 }
 
+// classExtraConfigEntries returns the raw extraConfig list of a ConfigSpec
+// document. A missing or null extraConfig is an empty list. It reports false
+// when extraConfig is present but is not a list, such as an object, which typed
+// defaults cannot be written into.
+func classExtraConfigEntries(doc *ClassConfigSpecDocument) ([]json.RawMessage, bool) {
+	var entries []json.RawMessage
+	if _, err := doc.Get("extraConfig", &entries); err != nil {
+		return nil, false
+	}
+	return entries, true
+}
+
 // classExtraConfigUnprojectable reports whether the raw ConfigSpec has an
 // extraConfig that typed advanced defaults cannot be written into, because the
 // ConfigSpec is unreadable or extraConfig is not a list. Conversion keeps such a
@@ -329,22 +354,157 @@ func classExtraConfigUnprojectable(raw json.RawMessage) bool {
 	if err != nil {
 		return true
 	}
-	var entries []json.RawMessage
-	present, err := doc.Get("extraConfig", &entries)
-	return err != nil || (present && entries == nil)
+	_, ok := classExtraConfigEntries(doc)
+	return !ok
 }
 
 // classExtraConfigMaxDefaults is the MaxItems of ExtraConfigListPolicy.Default.
 const classExtraConfigMaxDefaults = 256
 
-var classEthernetKeyRE = regexp.MustCompile(`^ethernet\d+\.`)
-
-// classExtraConfigKeyStaysRaw reports whether a key is in a namespace that the
-// VM's spec.advanced.extraConfig does not accept, so it is not promoted into a
-// class default. The class webhook refuses the exact reserved keys with the
-// VM webhook's own list.
+// classExtraConfigKeyStaysRaw reports whether a key is one the VM's
+// spec.advanced.extraConfig does not accept, so it is not promoted into a class
+// default: a key the system reserves, or one in the per-NIC namespace. The rules
+// are the VM webhook's own.
 func classExtraConfigKeyStaysRaw(key string) bool {
-	return strings.HasPrefix(key, "guestinfo.") ||
-		strings.HasPrefix(key, "vmservice.") ||
-		classEthernetKeyRE.MatchString(key)
+	return IsSystemReservedExtraConfigKey(key) || IsEthernetDeviceKey(key)
+}
+
+// classAdvancedSuppliedKeys returns the extraConfig keys that a typed default in
+// spec.advanced supplies, so a raw copy of the same key is stale.
+func classAdvancedSuppliedKeys(a *VirtualMachineClassAdvancedSpec) []string {
+	if a == nil {
+		return nil
+	}
+	var keys []string
+	for _, f := range classAdvancedBoolFields(a) {
+		if ClassBoolDefault(*f.policy) != nil {
+			keys = append(keys, f.key)
+		}
+	}
+	if a.PNUMANodeAffinity != nil && a.PNUMANodeAffinity.Default != nil {
+		keys = append(keys, classPNUMANodeAffinityKey)
+	}
+	if a.ExtraConfig != nil {
+		for _, item := range a.ExtraConfig.Default {
+			keys = append(keys, item.Key)
+		}
+	}
+	return keys
+}
+
+// DropElevatedClassExtraConfig removes from the class's raw ConfigSpec every
+// extraConfig item whose key a typed default in spec.advanced supplies, and
+// reports whether it removed any. A ConfigSpec that cannot be edited is left as
+// it is.
+func DropElevatedClassExtraConfig(spec *VirtualMachineClassSpec) bool {
+	supplied := classAdvancedSuppliedKeys(spec.Advanced)
+	if len(supplied) == 0 || len(spec.ConfigSpec) == 0 {
+		return false
+	}
+	doc, err := ParseClassConfigSpec(spec.ConfigSpec)
+	if err != nil {
+		return false
+	}
+	entries, ok := classExtraConfigEntries(doc)
+	if !ok || len(entries) == 0 {
+		return false
+	}
+	kept := make([]json.RawMessage, 0, len(entries))
+	for _, raw := range entries {
+		var item struct {
+			Key *string `json:"key"`
+		}
+		if json.Unmarshal(raw, &item) == nil && item.Key != nil && slices.Contains(supplied, *item.Key) {
+			continue
+		}
+		kept = append(kept, raw)
+	}
+	if len(kept) == len(entries) {
+		return false
+	}
+	if len(kept) > 0 {
+		err = doc.Set("extraConfig", kept)
+	} else {
+		err = doc.Delete("extraConfig")
+	}
+	if err != nil {
+		return false
+	}
+	out, err := doc.Marshal()
+	if err != nil {
+		return false
+	}
+	spec.ConfigSpec = out
+	return true
+}
+
+// classAdvancedRawKeys splits the raw extraConfig keys that a typed field in
+// spec.advanced covers: the ones whose value the typed field can express, and
+// the ones it cannot, such as a duplicated key or a value of "AUTO".
+func classAdvancedRawKeys(spec *VirtualMachineClassSpec) (expressible, unexpressible []string) {
+	if len(spec.ConfigSpec) == 0 {
+		return nil, nil
+	}
+	doc, err := ParseClassConfigSpec(spec.ConfigSpec)
+	if err != nil {
+		return nil, nil
+	}
+	entries, ok := classExtraConfigEntries(doc)
+	if !ok || len(entries) == 0 {
+		return nil, nil
+	}
+	typed := []string{classPNUMANodeAffinityKey}
+	for _, f := range classAdvancedBoolFields(&VirtualMachineClassAdvancedSpec{}) {
+		typed = append(typed, f.key)
+	}
+	probe := &VirtualMachineClassSpec{ConfigSpec: spec.ConfigSpec}
+	probeDoc, err := ParseClassConfigSpec(probe.ConfigSpec)
+	if err != nil {
+		return nil, nil
+	}
+	if err := promoteClassAdvanced(probe, probeDoc); err != nil {
+		return nil, nil
+	}
+	promoted := classAdvancedSuppliedKeys(probe.Advanced)
+	for _, key := range typed {
+		if slices.Contains(classAdvancedSuppliedKeys(spec.Advanced), key) {
+			continue
+		}
+		present := false
+		for _, raw := range entries {
+			var item struct {
+				Key *string `json:"key"`
+			}
+			if json.Unmarshal(raw, &item) == nil && item.Key != nil && *item.Key == key {
+				present = true
+				break
+			}
+		}
+		switch {
+		case !present:
+		case slices.Contains(promoted, key):
+			expressible = append(expressible, key)
+		default:
+			unexpressible = append(unexpressible, key)
+		}
+	}
+	return expressible, unexpressible
+}
+
+// ExpressibleClassExtraConfigKeys returns the raw extraConfig keys that hold a
+// value a typed field in spec.advanced can express. A v1alpha6 write must use
+// the typed field for these. Call it after DropElevatedClassExtraConfig to see
+// only the keys the typed fields do not already supply.
+func ExpressibleClassExtraConfigKeys(spec *VirtualMachineClassSpec) []string {
+	expressible, _ := classAdvancedRawKeys(spec)
+	return expressible
+}
+
+// UnexpressibleClassExtraConfigKeys returns the raw extraConfig keys that a
+// typed field in spec.advanced covers, but whose value in the class is one the
+// typed field cannot express. They stay raw, so a write that keeps them gets a
+// warning that names the key.
+func UnexpressibleClassExtraConfigKeys(spec *VirtualMachineClassSpec) []string {
+	_, unexpressible := classAdvancedRawKeys(spec)
+	return unexpressible
 }

@@ -6,6 +6,7 @@ package validation_test
 
 import (
 	"path"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -523,7 +524,101 @@ func unitTestsValidateCreate() {
 			Entry("vmservice prefix", "vmservice.custom"),
 			Entry("guestinfo prefix", "guestinfo.custom"),
 			Entry("ethernet device", "ethernet0.ctxPerDev"),
+			Entry("exact system key", "disk.enableUUID"),
+			Entry("exact PCI passthru key", "pciPassthru.use64bitMMIO"),
 		)
+
+		It("indexes each pNUMA default value in its error", func() {
+			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{
+				PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
+					Default: &[]int32{0, 1},
+					Denied:  []int32{1, 1},
+				},
+			}
+			allowed, message := create()
+			Expect(allowed).To(BeFalse())
+			Expect(message).To(ContainSubstring("spec.advanced.pnumaNodeAffinity.default[1]"))
+			Expect(message).ToNot(ContainSubstring("spec.advanced.pnumaNodeAffinity.default[0]"))
+		})
+
+		Context("an allowed entry's count", func() {
+			policy := func(count *vmopv1.CountRange, keys ...string) *vmopv1.ExtraConfigListPolicy {
+				defaults := make([]vmopv1common.KeyValuePair, 0, len(keys))
+				for _, key := range keys {
+					defaults = append(defaults, vmopv1common.KeyValuePair{Key: key, Value: "x"})
+				}
+				return &vmopv1.ExtraConfigListPolicy{
+					Default: defaults,
+					Allowed: &[]vmopv1.ExtraConfigAllowed{
+						{ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("example.a.*")}, Count: count},
+						{},
+					},
+				}
+			}
+
+			It("denies a default list with more matching items than count.max", func() {
+				extraConfig(policy(&vmopv1.CountRange{Max: ptr.To[int32](1)}, "example.a.1", "example.a.2"))
+				allowed, message := create()
+				Expect(allowed).To(BeFalse())
+				Expect(message).To(ContainSubstring("spec.advanced.extraConfig.allowed[0].count.max"))
+			})
+			It("denies a default list with fewer matching items than count.min", func() {
+				extraConfig(policy(&vmopv1.CountRange{Min: ptr.To[int32](2)}, "example.a.1", "example.b"))
+				allowed, message := create()
+				Expect(allowed).To(BeFalse())
+				Expect(message).To(ContainSubstring("spec.advanced.extraConfig.allowed[0].count.min"))
+			})
+			It("counts an item only for the first entry that matches it", func() {
+				extraConfig(policy(&vmopv1.CountRange{Min: ptr.To[int32](1), Max: ptr.To[int32](1)}, "example.a.1", "example.b"))
+				allowed, message := create()
+				Expect(allowed).To(BeTrue(), message)
+			})
+			It("does not apply when the class supplies no default list", func() {
+				extraConfig(policy(&vmopv1.CountRange{Min: ptr.To[int32](2)}))
+				allowed, message := create()
+				Expect(allowed).To(BeTrue(), message)
+			})
+		})
+	})
+
+	When("the raw configSpec holds an extraConfig item a typed advanced field covers", func() {
+		createRaw := func(configSpec string, typed *vmopv1.VirtualMachineClassAdvancedSpec) admission.Response {
+			ctx.vmClass.Spec.Advanced = typed
+			ctx.vmClass.Spec.ConfigSpec = []byte(configSpec)
+			obj, err := builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.Obj = obj
+			return ctx.ValidateCreate(&ctx.WebhookRequestContext)
+		}
+		item := func(key, value string) string {
+			return `{"_typeName":"OptionValue","key":"` + key + `","value":{"_typeName":"string","_value":"` + value + `"}}`
+		}
+		raw := func(items ...string) string {
+			return `{"_typeName":"VirtualMachineConfigSpec","extraConfig":[` + strings.Join(items, ",") + `]}`
+		}
+
+		It("denies an expressible value and names the key", func() {
+			response := createRaw(raw(item("numa.vcpu.preferHT", "TRUE")), nil)
+			Expect(response.Allowed).To(BeFalse())
+			Expect(string(response.Result.Reason)).To(ContainSubstring("spec.configSpec.extraConfig[numa.vcpu.preferHT]"))
+			Expect(string(response.Result.Reason)).To(ContainSubstring("spec.advanced"))
+		})
+		It("allows the item when a typed default supplies it", func() {
+			response := createRaw(raw(item("numa.vcpu.preferHT", "TRUE")), &vmopv1.VirtualMachineClassAdvancedSpec{
+				PreferHTEnabled: vmopv1.FixedClassBool(true),
+			})
+			Expect(response.Allowed).To(BeTrue())
+		})
+		It("allows a value the typed field cannot express, with a warning", func() {
+			response := createRaw(raw(item("numa.vcpu.preferHT", "AUTO")), nil)
+			Expect(response.Allowed).To(BeTrue())
+			Expect(response.Warnings).To(ConsistOf(ContainSubstring("numa.vcpu.preferHT")))
+		})
+		It("allows an unrelated item without a warning", func() {
+			response := createRaw(raw(item("example.thing", "x")), nil)
+			Expect(response.Allowed).To(BeTrue())
+			Expect(response.Warnings).To(BeEmpty())
+		})
 	})
 }
 

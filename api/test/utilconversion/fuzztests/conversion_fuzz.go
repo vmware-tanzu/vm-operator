@@ -205,7 +205,8 @@ func ClassPolicyFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 					members := []int32{}
 					for _, n := range *adv.PNUMANodeAffinity.Default {
 						if n < 0 {
-							n = -n
+							// Not -n, which overflows for math.MinInt32.
+							n = -(n + 1)
 						}
 						if !slices.Contains(members, n) {
 							members = append(members, n)

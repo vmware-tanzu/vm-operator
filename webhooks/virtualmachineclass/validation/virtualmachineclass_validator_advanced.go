@@ -36,14 +36,13 @@ func validatePNUMANodeAffinity(p *field.Path, policy *vmopv1.Int32ListPolicy) fi
 		return nil
 	}
 	errs := validateDefaultCount(p, policy.Count, len(*policy.Default), "values")
-	for _, value := range *policy.Default {
-		for _, denied := range policy.Denied {
-			if value == denied {
-				errs = append(errs, field.Invalid(p.Child("default"), value, "default value is denied"))
-			}
+	for i, value := range *policy.Default {
+		ip := p.Child("default").Index(i)
+		if containsInt32(policy.Denied, value) {
+			errs = append(errs, field.Invalid(ip, value, "default value is denied"))
 		}
 		if policy.Allowed != nil && !containsInt32(*policy.Allowed, value) {
-			errs = append(errs, field.Invalid(p.Child("default"), value, "default value is not allowed"))
+			errs = append(errs, field.Invalid(ip, value, "default value is not allowed"))
 		}
 	}
 	return errs
@@ -90,6 +89,8 @@ func validateExtraConfig(p *field.Path, policy *vmopv1.ExtraConfigListPolicy, st
 		errs = append(errs, validateDefaultCount(p, policy.Count, len(policy.Default), "items")...)
 	}
 
+	errs = append(errs, validateAllowedCounts(p, policy)...)
+
 	typedKeys := vmopv1util.AdvancedVMXKeyMap()
 	seenKeys := map[string]bool{}
 	for i, item := range policy.Default {
@@ -111,11 +112,47 @@ func validateExtraConfig(p *field.Path, policy *vmopv1.ExtraConfigListPolicy, st
 				"set this value with the typed field in spec.advanced instead"))
 			continue
 		}
-		if vmopv1util.IsSystemReservedExtraConfigKey(item.Key) || vmopv1util.IsEthernetDeviceKey(item.Key) {
+		if vmopv1.IsSystemReservedExtraConfigKey(item.Key) || vmopv1.IsEthernetDeviceKey(item.Key) {
 			errs = append(errs, field.Invalid(ip.Child("key"), item.Key, "key is reserved"))
 			continue
 		}
 		errs = append(errs, validateExtraConfigDefault(ip, policy, allowed, item)...)
+	}
+	return errs
+}
+
+// validateAllowedCounts checks the count of each allowed entry against the
+// default items it applies to. The first entry that matches an item applies to
+// it, as for the item's value. Like the list's own count, it applies only when
+// the class supplies a default list.
+func validateAllowedCounts(p *field.Path, policy *vmopv1.ExtraConfigListPolicy) field.ErrorList {
+	if len(policy.Default) == 0 || policy.Allowed == nil {
+		return nil
+	}
+	matched := make([]int, len(*policy.Allowed))
+	for _, item := range policy.Default {
+		for i := range *policy.Allowed {
+			if matchesKey((*policy.Allowed)[i].Key, item.Key) {
+				matched[i]++
+				break
+			}
+		}
+	}
+	var errs field.ErrorList
+	for i, entry := range *policy.Allowed {
+		count := entry.Count
+		if count == nil {
+			continue
+		}
+		cp := p.Child("allowed").Index(i).Child("count")
+		if count.Min != nil && int64(matched[i]) < int64(*count.Min) {
+			errs = append(errs, field.Invalid(cp.Child("min"), *count.Min,
+				fmt.Sprintf("the default list has %d matching items, fewer than count.min", matched[i])))
+		}
+		if count.Max != nil && int64(matched[i]) > int64(*count.Max) {
+			errs = append(errs, field.Invalid(cp.Child("max"), *count.Max,
+				fmt.Sprintf("the default list has %d matching items, more than count.max", matched[i])))
+		}
 	}
 	return errs
 }

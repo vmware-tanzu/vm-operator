@@ -421,7 +421,6 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 					ClusterProxy:     svClusterProxy,
 					Config:           config,
 					ArtifactFolder:   artifactFolder,
-					SkipCleanup:      skipCleanup,
 					WCPNamespaceName: wcpNamespaceName,
 				}
 			})

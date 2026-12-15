@@ -430,10 +430,11 @@ func findMatchingSriovEthCard(
 // only when the desired state specifies one (non-empty). Fields the desired
 // state does not specify are not compared and must not trigger a change.
 //
-// Device type is deliberately excluded: the desired device is always built
-// as the default type (vmxnet3), so comparing type would churn every
-// class-ConfigSpec E1000/SR-IOV device on the first reconcile after the
-// feature is enabled. A located device of a differing type is left alone.
+// Device type is deliberately excluded: converging the device type is out
+// of scope. The interface type is often unset for a class-ConfigSpec
+// E1000/SR-IOV device, so comparing type would churn those devices on the
+// first reconcile after the feature is enabled. A located device of a
+// differing type is left alone.
 func ethCardMatchesDesired(ethDev, curDev *vimtypes.VirtualEthernetCard) bool {
 	if ethDev.AddressType == string(vimtypes.VirtualEthernetCardMacTypeManual) {
 		if !strings.EqualFold(ethDev.MacAddress, curDev.MacAddress) {

@@ -850,11 +850,17 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 	// identity. See DefaultNICMatcher (nic_matcher.go) and the unit-level
 	// characterization test in nic_test.go. With the capability enabled,
 	// numbered interfaces match by unit number and are not cross-wired, so
-	// this test only holds while the capability is disabled on the cluster;
-	// it must be rewritten to assert no cross-wiring once the capability is
-	// enabled for E2E runs.
+	// this test only holds while the capability is disabled on the cluster.
 	It("cross-wires ExtraConfig when spec.network.interfaces entries are reordered",
 		Label("core-functional", "experimental"), func() {
+			// With unit numbers enabled the backfill numbers the interfaces and
+			// they match by unit number, so there is no cross-wiring. The
+			// "keeps each interface on its own device and ExtraConfig" spec in
+			// vm_nic_unit_numbers.go covers that case.
+			if input.Config.SupervisorCapabilities[consts.VMNetworkInterfaceUnitNumbersCapabilityName] {
+				Skip("interfaces are matched by unit number when the unit numbers capability is enabled")
+			}
+
 			vmName := "nic-ec-reorder-" + capiutil.RandomString(5)
 			vmKey := types.NamespacedName{Namespace: vmNamespace, Name: vmName}
 

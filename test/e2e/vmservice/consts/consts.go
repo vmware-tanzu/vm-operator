@@ -17,14 +17,11 @@ const (
 
 	VMServiceCLName = "vmservice"
 
-	HTTPProxyEnv          = "HTTP_PROXY"
-	GatewayIPEnv          = "GATEWAY_IP"
-	DefaultVMUserName     = "vmware"
-	DefaultVMPassword     = "Admin!23"
-	AllowTCPForwardingKey = "AllowTcpForwarding"
-	SshdConfig            = "/etc/ssh/sshd_config"
-	CmdRestartSSHD        = "systemctl restart sshd"
-	SshPort               = 22
+	HTTPProxyEnv      = "HTTP_PROXY"
+	GatewayIPEnv      = "GATEWAY_IP"
+	DefaultVMUserName = "vmware"
+	DefaultVMPassword = "Admin!23"
+	SshPort           = 22
 
 	JumpboxPodName = "jumpbox"
 

@@ -19,20 +19,10 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"golang.org/x/crypto/ssh"
 	e2eframework "k8s.io/kubernetes/test/e2e/framework"
 
-	e2essh "github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/ssh"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/redact"
-)
-
-const (
-	tcpForwardEnabled  = "\"AllowTcpForwarding yes\""
-	tcpForwardDisabled = "\"AllowTcpForwarding no\""
-	configCheckCmd     = "grep -Fx %s /etc/ssh/sshd_config"
-	configChangeCmd    = "sed -i s/%s/%s/g /etc/ssh/sshd_config"
-	restartServiceCmd  = "systemctl restart sshd"
 )
 
 // PackerBuildCmdOpts contains the options to run a packer build command.
@@ -214,36 +204,4 @@ func recordForward(forwardsFile, spec string) error {
 
 	_, err = fmt.Fprintln(f, spec)
 	return err
-}
-
-// VerifyTCPForwarding checks the TCP forwarding config on the given gateway VM.
-// If disabled, it will enable it and restart the sshd service to allow Packer access to source VMs.
-func VerifyTCPForwarding(gatewayIP, gatewayUsername, gatewayPassword string) error {
-	authPassword := []ssh.AuthMethod{ssh.Password(gatewayPassword)}
-
-	gatewayCmdRunner, err := e2essh.NewSSHCommandRunner(gatewayIP, 22, gatewayUsername, authPassword)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = gatewayCmdRunner.Close() }()
-
-	checkDisabledCmd := fmt.Sprintf(configCheckCmd, tcpForwardDisabled)
-
-	disabledOut, err := gatewayCmdRunner.RunCommand(checkDisabledCmd)
-	if err == nil && len(disabledOut) != 0 {
-		e2eframework.Logf("TCP forwarding is disabled on the gateway VM, enabling it now...")
-
-		enableConfigCmd := fmt.Sprintf(configChangeCmd, tcpForwardDisabled, tcpForwardEnabled)
-		if _, err := gatewayCmdRunner.RunCommand(enableConfigCmd); err != nil {
-			return fmt.Errorf("failed to enable tcp forwarding config on gateway VM: %w", err)
-		}
-
-		if _, err := gatewayCmdRunner.RunCommand(restartServiceCmd); err != nil {
-			return fmt.Errorf("failed to restart sshd service on gateway VM: %w", err)
-		}
-
-		time.Sleep(10 * time.Second) // time buffer for sshd service fully restarted
-	}
-
-	return nil
 }

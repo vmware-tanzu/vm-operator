@@ -121,8 +121,6 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(templatePath).NotTo(BeEmpty())
 
-		By("Ensure the gateway VM has TCP forwarding enabled to allow SSH access")
-
 		gatewayIP := os.Getenv("GATEWAY_IP")
 		Expect(gatewayIP).NotTo(BeEmpty(), "GATEWAY_IP environment variable is not set")
 
@@ -131,8 +129,6 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 
 		gatewayPassword := os.Getenv("GATEWAY_VM_PASSWORD")
 		Expect(gatewayPassword).NotTo(BeEmpty(), "GATEWAY_VM_PASSWORD environment variable is not set")
-
-		Expect(VerifyTCPForwarding(gatewayIP, gatewayUsername, gatewayPassword)).To(Succeed())
 
 		// Packer dials the bastion directly, so on an isolated testbed it must go through a local forward.
 		bastionHost, bastionPort, cancelBastion, err := BastionEndpoint(gatewayIP)

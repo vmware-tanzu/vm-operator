@@ -78,15 +78,20 @@ func RunPackerBuildCmd(ctx context.Context, opts PackerBuildCmdOpts) ([]byte, er
 
 	out, err := cmd.Output()
 
-	// Output only captures stderr in the ExitError, so add it to the returned error.
-	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && len(exitErr.Stderr) > 0 {
-		err = fmt.Errorf("%w: stderr: %s", err, strings.TrimSpace(string(exitErr.Stderr)))
+	// Gomega dumps an *exec.ExitError field by field (pid, rusage, ...), which
+	// buries the useful details. Flatten it to a message-only error, and add
+	// the stderr, which Output only captures in the ExitError.
+	if err != nil {
+		msg := err.Error()
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && len(exitErr.Stderr) > 0 {
+			msg = fmt.Sprintf("%s: stderr: %s", msg, strings.TrimSpace(string(exitErr.Stderr)))
+		}
+		if ctx.Err() != nil {
+			return out, fmt.Errorf("packer build did not finish (timeout %s): %w: %s", opts.Timeout, ctx.Err(), msg)
+		}
+		return out, fmt.Errorf("packer build failed: %s", msg) //nolint:err113
 	}
-
-	if err != nil && ctx.Err() != nil {
-		return out, fmt.Errorf("packer build did not finish (timeout %s): %w: %w", opts.Timeout, ctx.Err(), err)
-	}
-	return out, err
+	return out, nil
 }
 
 // WriteTemplateToDir writes the embedded Packer HCL template with the given

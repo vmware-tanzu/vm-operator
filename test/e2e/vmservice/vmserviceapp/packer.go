@@ -41,12 +41,15 @@ const (
 	vmSSHUsername = "packer"
 	vmSSHPassword = "packer"
 
-	// packerBuildTimeout bounds each packer build run. A build takes one to
-	// five minutes depending on the testbed, and Packer gives up waiting for
-	// SSH after 5 minutes. The limit is above the template's
-	// watch_source_timeout_sec so Packer can report its own timeout error
-	// first, and it keeps a hung build from consuming the suite timeout.
-	packerBuildTimeout = 20 * time.Minute
+	// packerSSHTimeout is how long Packer waits for SSH on the source VM. It
+	// must cover slow testbeds, where the default 5 minutes was exceeded.
+	packerSSHTimeout = "10m"
+
+	// packerBuildTimeout bounds each packer build run. It must exceed the
+	// source readiness wait (watch_source_timeout_sec), packerSSHTimeout, and
+	// the publish wait, so Packer can report its own timeout error first. It
+	// also keeps a hung build from consuming the suite timeout.
+	packerBuildTimeout = 40 * time.Minute
 )
 
 // SpecInput is the input for the Packer spec.
@@ -153,6 +156,7 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 			"ssh_bastion_port":      strconv.Itoa(bastionPort),
 			"ssh_bastion_username":  gatewayUsername,
 			"ssh_bastion_password":  gatewayPassword,
+			"ssh_timeout":           packerSSHTimeout,
 			"publish_location_name": "",
 			"publish_image_name":    "",
 		}
@@ -169,7 +173,13 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 				ObjectMeta: metav1.ObjectMeta{Name: vmName, Namespace: input.WCPNamespaceName},
 			}))).To(Succeed(), "failed to delete VirtualMachineService %s", vmName)
 			vmoperator.DeleteVirtualMachineAndWait(ctx, config, k8sClient, input.WCPNamespaceName, vmName)
-		}, vmoperator.DescribeResource(kubeconfigPath, "vm", input.WCPNamespaceName, vmName))
+		},
+			vmoperator.DescribeResource(kubeconfigPath, "vm", input.WCPNamespaceName, vmName),
+			// Packer reaches the source VM over SSH through this service's ingress IP.
+			vmoperator.DescribeResource(kubeconfigPath, "virtualmachineservice", input.WCPNamespaceName, vmName),
+			// The VirtualMachineService is realized as a Service and Endpoints of the same name.
+			vmoperator.DescribeResource(kubeconfigPath, "service", input.WCPNamespaceName, vmName),
+			vmoperator.DescribeResource(kubeconfigPath, "endpoints", input.WCPNamespaceName, vmName))
 
 		// Copy the shared variables so a spec can change them without affecting the others.
 		templateVars := maps.Clone(baseTemplateVars)

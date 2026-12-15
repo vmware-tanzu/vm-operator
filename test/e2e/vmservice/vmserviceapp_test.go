@@ -12,7 +12,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmserviceapp"
 )
 
-var _ = Describe("Packer vsphere-supervisor builder", Label("packer"), Label("vmserviceapp"), func() {
+var _ = Describe("Packer vsphere-supervisor builder", Label("packer"), Label("vmserviceapp"), Label("extended-functional"), func() {
 	ctx := context.TODO()
 	specInputFunc := func() vmserviceapp.SpecInput {
 		return vmserviceapp.SpecInput{

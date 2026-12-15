@@ -292,10 +292,12 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 					descriptors, err := browser.QueryConfigOptionDescriptor(ctx)
 					Expect(err).NotTo(HaveOccurred())
 					var expectedMax vimtypes.HardwareVersion
-					var expectedDefault string
+					var expectedDefault int32
 					for _, descriptor := range descriptors {
 						if descriptor.DefaultConfigOption {
-							expectedDefault = descriptor.Key
+							if hv, err := vimtypes.ParseHardwareVersion(descriptor.Key); err == nil && hv.IsValid() {
+								expectedDefault = int32(hv)
+							}
 						}
 						if !descriptor.CreateSupported {
 							continue
@@ -311,12 +313,11 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 						g.Expect(svClusterClient.Get(ctx, ctrlclient.ObjectKey{Name: name}, ct)).To(Succeed())
 
 						g.Expect(ct.Status.DefaultHardwareVersion).To(Equal(expectedDefault))
-						g.Expect(ct.Status.MaxHardwareVersion).To(Equal(expectedMax.String()))
-						g.Expect(ct.Status.MaxHardwareVersion).ToNot(BeEmpty(),
+						g.Expect(ct.Status.MaxHardwareVersion).To(Equal(int32(expectedMax)))
+						g.Expect(ct.Status.MaxHardwareVersion).ToNot(BeZero(),
 							"ConfigTarget %q status.maxHardwareVersion should be populated", name)
-						_, err := vimtypes.ParseHardwareVersion(ct.Status.MaxHardwareVersion)
-						g.Expect(err).ToNot(HaveOccurred(),
-							"ConfigTarget %q status.maxHardwareVersion %q should be a valid hardware version",
+						g.Expect(vimtypes.HardwareVersion(ct.Status.MaxHardwareVersion).IsValid()).To(BeTrue(),
+							"ConfigTarget %q status.maxHardwareVersion %d should be a valid hardware version",
 							name, ct.Status.MaxHardwareVersion)
 
 						// Assert presence-parity against the cluster's real,

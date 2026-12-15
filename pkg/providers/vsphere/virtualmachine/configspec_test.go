@@ -495,6 +495,56 @@ var _ = Describe("CreateConfigSpec", func() {
 			})
 		})
 
+		When("VM Class hardware.version has a default instead of a ConfigSpec version", func() {
+			BeforeEach(func() {
+				classConfigSpec.Version = ""
+				vmClassSpec.Hardware.Version = &vmopv1.IntRange{
+					Default: ptr.To(int32(vimtypes.MaxValidHardwareVersion - 2)),
+				}
+				// The class's ConfigSpec is derived from the class spec, which
+				// renders the hardware version default into it.
+				derived, err := virtualmachine.ClassConfigSpecFromClassSpec(context.Background(), &vmClassSpec)
+				Expect(err).ToNot(HaveOccurred())
+				classConfigSpec.Version = derived.Version
+			})
+
+			It("config spec has the class default version", func() {
+				Expect(configSpec.Version).To(Equal((vimtypes.MaxValidHardwareVersion - 2).String()))
+			})
+
+			Context("VM MinHardwareVersion is greater", func() {
+				BeforeEach(func() {
+					vm.Spec.MinHardwareVersion = int32(vimtypes.MaxValidHardwareVersion)
+				})
+
+				It("config spec has the VM version", func() {
+					Expect(configSpec.Version).To(Equal(vimtypes.MaxValidHardwareVersion.String()))
+				})
+			})
+
+			Context("VM Image HardwareVersion is greater", func() {
+				BeforeEach(func() {
+					vmImageStatus.HardwareVersion = ptr.To(int32(vimtypes.MaxValidHardwareVersion))
+				})
+
+				It("config spec ignores the image, as it does for a ConfigSpec version", func() {
+					Expect(configSpec.Version).To(Equal((vimtypes.MaxValidHardwareVersion - 2).String()))
+				})
+			})
+
+			Context("hardware.version is set without a default", func() {
+				BeforeEach(func() {
+					vmClassSpec.Hardware.Version = &vmopv1.IntRange{}
+					classConfigSpec.Version = ""
+					vm.Spec.MinHardwareVersion = int32(vimtypes.MaxValidHardwareVersion - 1)
+				})
+
+				It("config spec has the VM version", func() {
+					Expect(configSpec.Version).To(Equal((vimtypes.MaxValidHardwareVersion - 1).String()))
+				})
+			})
+		})
+
 		When("VM spec has guestID set", func() {
 			BeforeEach(func() {
 				vm.Spec.GuestID = fakeGuestID

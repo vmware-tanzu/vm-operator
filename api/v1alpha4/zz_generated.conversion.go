@@ -2111,6 +2111,7 @@ func autoConvert_v1alpha6_VirtualMachineClassHardware_To_v1alpha4_VirtualMachine
 	if err := Convert_v1alpha6_InstanceStorage_To_v1alpha4_InstanceStorage(&in.InstanceStorage, &out.InstanceStorage, s); err != nil {
 		return err
 	}
+	// WARNING: in.Version requires manual conversion: does not exist in peer-type
 	return nil
 }
 
@@ -2299,6 +2300,7 @@ func autoConvert_v1alpha4_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClas
 
 func autoConvert_v1alpha6_VirtualMachineClassSpec_To_v1alpha4_VirtualMachineClassSpec(in *v1alpha6.VirtualMachineClassSpec, out *VirtualMachineClassSpec, s conversion.Scope) error {
 	out.ControllerName = in.ControllerName
+	// WARNING: in.UnlistedFieldPolicy requires manual conversion: does not exist in peer-type
 	if err := Convert_v1alpha6_VirtualMachineClassHardware_To_v1alpha4_VirtualMachineClassHardware(&in.Hardware, &out.Hardware, s); err != nil {
 		return err
 	}

@@ -179,6 +179,13 @@ func classScalarCopy[T ~bool | ~int32 | ~int64 | ~string](value *T) *T {
 // class converted down and back up without its conversion annotation.
 func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
 	restoreClassAdvanced(dst, preserved, projected)
+	// An older API cannot see or edit the unlisted-field policy, so the
+	// preserved one wins. An unset policy restores as Deny.
+	dst.UnlistedFieldPolicy = preserved.UnlistedFieldPolicy
+	if dst.UnlistedFieldPolicy == "" {
+		dst.UnlistedFieldPolicy = UnlistedFieldPolicyDeny
+	}
+	restoreIntRange(&dst.Hardware.Version, preserved.Hardware.Version, projected.Hardware.Version)
 	restoreClassDevices(&dst.Hardware, &preserved.Hardware, &projected.Hardware)
 	restoreUnchangedClassPolicy(&dst.CPU, preserved.CPU, projected.CPU)
 	restoreUnchangedClassPolicy(&dst.Memory, preserved.Memory, projected.Memory)
@@ -247,6 +254,8 @@ func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.Object
 	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName
 	data.Spec.Hardware.VGPUs = in.Spec.Hardware.VGPUs
 	data.Spec.Hardware.DynamicDirectPathIODevices = in.Spec.Hardware.DynamicDirectPathIODevices
+	data.Spec.UnlistedFieldPolicy = in.Spec.UnlistedFieldPolicy
+	data.Spec.Hardware.Version = in.Spec.Hardware.Version
 	preserveClassCompute(&data.Spec, &in.Spec)
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClass")
 }
@@ -260,6 +269,8 @@ func PreserveClassInstanceConversionData(in *VirtualMachineClassInstance, outMet
 	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName
 	data.Spec.Hardware.VGPUs = in.Spec.Hardware.VGPUs
 	data.Spec.Hardware.DynamicDirectPathIODevices = in.Spec.Hardware.DynamicDirectPathIODevices
+	data.Spec.UnlistedFieldPolicy = in.Spec.UnlistedFieldPolicy
+	data.Spec.Hardware.Version = in.Spec.Hardware.Version
 	preserveClassCompute(&data.Spec.VirtualMachineClassSpec, &in.Spec.VirtualMachineClassSpec)
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClassInstance")
 }

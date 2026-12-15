@@ -166,6 +166,7 @@ func PromoteClassConfigSpec(spec *VirtualMachineClassSpec) error {
 		// Start from the old wire's values, as a successful promotion does.
 		spec.ConfigSpec = original
 		spec.Advanced, spec.CPUAdvanced, spec.MemoryAdvanced = nil, nil, nil
+		spec.Hardware.Version = &IntRange{}
 		return nil
 	}
 
@@ -177,6 +178,9 @@ func PromoteClassConfigSpec(spec *VirtualMachineClassSpec) error {
 		return leaveUnpromoted()
 	}
 	if err := promoteClassCompute(spec, doc); err != nil {
+		return leaveUnpromoted()
+	}
+	if err := promoteClassHardwareVersion(spec, doc); err != nil {
 		return leaveUnpromoted()
 	}
 	raw, err := doc.Marshal()
@@ -201,6 +205,9 @@ func ProjectClassConfigSpec(spec *VirtualMachineClassSpec) (json.RawMessage, err
 	if err := projectClassCompute(spec, doc, false); err != nil {
 		return nil, err
 	}
+	if err := (classProjection{doc: doc}).projectHardwareVersion(spec); err != nil {
+		return nil, err
+	}
 	return doc.Marshal()
 }
 
@@ -215,6 +222,7 @@ func ProjectClassConfigSpecForOlderAPI(spec *VirtualMachineClassSpec) json.RawMe
 	}
 	_ = projectClassAdvanced(spec, doc)
 	_ = projectClassCompute(spec, doc, true)
+	_ = (classProjection{doc: doc, lenient: true}).projectHardwareVersion(spec)
 	raw, err := doc.Marshal()
 	if err != nil {
 		return append(json.RawMessage(nil), spec.ConfigSpec...)

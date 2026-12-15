@@ -44,6 +44,7 @@ func TestVirtualMachineClassConversion(t *testing.T) {
 					Namespace: "my-namespace",
 				},
 			}
+			hub.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
 			hubSpokeHub(g, &hub, &vmopv1.VirtualMachineClass{}, &vmopv1a1.VirtualMachineClass{})
 		})
 		t.Run("empty class w some annotations", func(t *testing.T) {
@@ -57,6 +58,7 @@ func TestVirtualMachineClassConversion(t *testing.T) {
 					},
 				},
 			}
+			hub.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
 			hubSpokeHub(g, &hub, &vmopv1.VirtualMachineClass{}, &vmopv1a1.VirtualMachineClass{})
 		})
 		t.Run("class w some annotations and reserved profile ID and slots", func(t *testing.T) {
@@ -74,6 +76,7 @@ func TestVirtualMachineClassConversion(t *testing.T) {
 					ReservedSlots:       4, //nolint:staticcheck // Deprecated field must round trip.
 				},
 			}
+			hub.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
 			hubSpokeHub(g, &hub, &vmopv1.VirtualMachineClass{}, &vmopv1a1.VirtualMachineClass{})
 		})
 		t.Run("class w reserved profile ID and slots", func(t *testing.T) {
@@ -88,6 +91,7 @@ func TestVirtualMachineClassConversion(t *testing.T) {
 					ReservedSlots:       4, //nolint:staticcheck // Deprecated field must round trip.
 				},
 			}
+			hub.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
 			hubSpokeHub(g, &hub, &vmopv1.VirtualMachineClass{}, &vmopv1a1.VirtualMachineClass{})
 		})
 
@@ -102,6 +106,7 @@ func TestVirtualMachineClassConversion(t *testing.T) {
 					ReservedSlots: -1, //nolint:staticcheck // Deprecated field must round trip.
 				},
 			}
+			hub.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
 			hubSpokeHub(g, &hub, &vmopv1.VirtualMachineClass{}, &vmopv1a1.VirtualMachineClass{})
 		})
 	})

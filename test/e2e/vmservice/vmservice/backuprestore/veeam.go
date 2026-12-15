@@ -107,7 +107,9 @@ func VeeamBackupRestoreSpec(ctx context.Context, inputGetter func() SpecInput) {
 			t               *testEnv
 		)
 
-		BeforeAll(func() {
+		// SpecContext lets a suite timeout interrupt the wait for the relay
+		// lock (see startRelay).
+		BeforeAll(func(ctx SpecContext) {
 			input = inputGetter()
 			Expect(input.Config).ToNot(BeNil(), "Invalid argument. input.Config can't be nil when calling %s spec", specName)
 			Expect(input.Config.InfraConfig).ToNot(BeNil(), "Invalid argument. input.Config.InfraConfig can't be nil when calling %s spec", specName)
@@ -258,6 +260,8 @@ type testEnv struct {
 	clusterProxy *common.VMServiceClusterProxy
 	client       ctrlclient.Client
 	vbr          *veeam.Client
+	// relay is set when VBR reaches an isolated testbed through the relay.
+	relay        *veeam.Relay
 	vcPNID       string
 	repositoryID string
 	runID        string
@@ -284,6 +288,12 @@ func newTestEnv(ctx context.Context, input SpecInput, clusterProxy *common.VMSer
 		t.runID = strings.ToLower(capiutil.RandomString(6))
 	}
 
+	if relayEnabled(veeamCfg) {
+		vimClient := vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
+		t.vcPNID = resolveVCPNID(ctx, vimClient, t.vcPNID)
+		t.startRelay(ctx, vimClient)
+	}
+
 	var err error
 
 	t.repositoryID, err = t.vbr.RepositoryID(ctx, veeamCfg.Repository)
@@ -299,11 +309,21 @@ func newTestEnv(ctx context.Context, input SpecInput, clusterProxy *common.VMSer
 // PNID unless Veeam already manages it, so Veeam can see the test VMs. It
 // removes the registration after the last spec only if it added it: the
 // appliance is shared, and other runs may rely on an existing registration.
+// The exception is a relayed, isolated testbed: there a registration the
+// suite added for the same PNID belongs to a run that died, and is replaced.
 // A failed registration fails the specs rather than skipping them, because
 // it means the appliance cannot reach the testbed.
 func (t *testEnv) ensureVCenterRegistered(ctx context.Context) {
 	server, err := t.vbr.FindManagedServer(ctx, t.vcPNID)
 	Expect(err).ToNot(HaveOccurred())
+
+	if server != nil && t.relay != nil && strings.HasPrefix(server.Description, registrationDescriptionPrefix) {
+		// Isolated testbeds reuse PNIDs, and the relay lock means no other
+		// run is using this one, so the registration was left behind by a
+		// run that died and points at a vCenter that is gone.
+		t.removeStaleRegistration(ctx, *server)
+		server = nil
+	}
 
 	if server != nil {
 		// A registration left behind by an earlier testbed with the same PNID
@@ -322,7 +342,8 @@ func (t *testEnv) ensureVCenterRegistered(ctx context.Context) {
 		Name:        t.vcPNID,
 		Username:    testbed.AdminUsername,
 		Password:    testbed.AdminPassword,
-		Description: fmt.Sprintf("Registered by the VM Operator E2E suite for vCenter %s, run %s.", t.vcPNID, t.runID),
+		Description: fmt.Sprintf("%s for vCenter %s, run %s.", registrationDescriptionPrefix, t.vcPNID, t.runID),
+		Port:        t.vCenterPort(),
 	}, t.waitOpts)
 	Expect(err).ToNot(HaveOccurred(), "failed to register vCenter %s with Veeam; the appliance must reach it on port 443 and its ESXi hosts on port 902", t.vcPNID)
 	framework.Logf("Registered vCenter %s with Veeam as managed server %s", t.vcPNID, added.ID)
@@ -722,23 +743,27 @@ func connectVeeam(ctx context.Context, cfg e2econfig.VeeamConfig) *veeam.Client 
 }
 
 func waitOptions(config *e2econfig.E2EConfig) veeam.WaitOptions {
-	parse := func(key string) (time.Duration, time.Duration) {
-		intervals := config.GetIntervals("default", key)
-		Expect(intervals).To(HaveLen(2), "interval %s must have a timeout and a poll interval", key)
-
-		timeout, err := time.ParseDuration(intervals[0].(string))
-		Expect(err).ToNot(HaveOccurred())
-
-		poll, err := time.ParseDuration(intervals[1].(string))
-		Expect(err).ToNot(HaveOccurred())
-
-		return timeout, poll
-	}
-
-	timeout, poll := parse("wait-veeam-session")
-	startTimeout, _ := parse("wait-veeam-session-start")
+	timeout, poll := parseInterval(config, "wait-veeam-session")
+	startTimeout, _ := parseInterval(config, "wait-veeam-session-start")
 
 	return veeam.WaitOptions{Timeout: timeout, StartTimeout: startTimeout, Interval: poll}
+}
+
+// parseInterval returns the timeout and poll interval of a default/<key>
+// interval in the E2E config.
+func parseInterval(config *e2econfig.E2EConfig, key string) (time.Duration, time.Duration) {
+	GinkgoHelper()
+
+	intervals := config.GetIntervals("default", key)
+	Expect(intervals).To(HaveLen(2), "interval %s must have a timeout and a poll interval", key)
+
+	timeout, err := time.ParseDuration(intervals[0].(string))
+	Expect(err).ToNot(HaveOccurred())
+
+	poll, err := time.ParseDuration(intervals[1].(string))
+	Expect(err).ToNot(HaveOccurred())
+
+	return timeout, poll
 }
 
 func logSessionResult(s veeam.Session) {

@@ -19,7 +19,8 @@ const (
 	// standalone ESXi host.
 	managedServerTypeViHost = "ViHost"
 
-	vCenterPort = 443
+	// DefaultVCenterPort is the port VBR connects to a vCenter on.
+	DefaultVCenterPort = 443
 
 	// ManagedServerStatusAvailable is the status of a managed server VBR can
 	// connect to.
@@ -44,6 +45,8 @@ type VCenterSpec struct {
 	Username    string
 	Password    string
 	Description string
+	// Port defaults to DefaultVCenterPort.
+	Port int
 }
 
 // FindManagedServer returns the vSphere managed server with the given name,
@@ -102,6 +105,11 @@ func (c *Client) RegisterVCenter(ctx context.Context, spec VCenterSpec, opts Wai
 }
 
 func (c *Client) addVCenter(ctx context.Context, spec VCenterSpec, credentialsID string, opts WaitOptions) (ManagedServer, error) {
+	port := spec.Port
+	if port == 0 {
+		port = DefaultVCenterPort
+	}
+
 	// VBR only accepts the thumbprint in the form it computes itself.
 	var cert struct {
 		Certificate struct {
@@ -113,7 +121,7 @@ func (c *Client) addVCenter(ctx context.Context, spec VCenterSpec, credentialsID
 		"serverName":    spec.Name,
 		"type":          managedServerTypeViHost,
 		"credentialsId": credentialsID,
-		"port":          vCenterPort,
+		"port":          port,
 	}, &cert); err != nil {
 		return ManagedServer{}, fmt.Errorf("failed to get the certificate of vCenter %s: %w", spec.Name, err)
 	}
@@ -128,7 +136,7 @@ func (c *Client) addVCenter(ctx context.Context, spec VCenterSpec, credentialsID
 		"name":                  spec.Name,
 		"description":           spec.Description,
 		"credentialsId":         credentialsID,
-		"port":                  vCenterPort,
+		"port":                  port,
 		"certificateThumbprint": cert.Certificate.Thumbprint,
 	}, &s); err != nil {
 		return ManagedServer{}, fmt.Errorf("failed to add vCenter %s to veeam: %w", spec.Name, err)

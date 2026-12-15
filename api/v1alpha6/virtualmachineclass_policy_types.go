@@ -50,6 +50,21 @@ type IntRange struct {
 	Default *int32 `json:"default,omitempty"`
 }
 
+// UnlistedFieldPolicy describes what a VM of a class may do with a field the
+// class does not list.
+// +kubebuilder:validation:Enum=Deny;Allow
+type UnlistedFieldPolicy string
+
+const (
+	// UnlistedFieldPolicyDeny requires a VM to leave a field the class does
+	// not list unset.
+	UnlistedFieldPolicyDeny UnlistedFieldPolicy = "Deny"
+
+	// UnlistedFieldPolicyAllow lets a VM set a field the class does not list
+	// within the bounds of the zone's environment browser.
+	UnlistedFieldPolicyAllow UnlistedFieldPolicy = "Allow"
+)
+
 // LongRange describes a 64-bit integer default and optional inclusive bounds.
 // +kubebuilder:validation:XValidation:rule="(!has(self.min) && !has(self.max)) || has(self.default)",message="a bounded range requires a default"
 // +kubebuilder:validation:XValidation:rule="!has(self.min) || !has(self.default) || self.default >= self.min",message="default must not be below min"

@@ -48,11 +48,14 @@ wired outside this repository) is activated for the Supervisor.
 ```
 VirtualMachine + PersistentVolumeClaim(s) on a host-local StorageClass
   │
+  ├─vmCreateGetStoragePrereqs─▶ hostLocalPVCsForVM   (reads StoragePolicy; failure = ordinary error)
+  │
   └─vmCreateDoPlacement / group placement─▶ hostLocalPlacementNeeded  (capability checked by caller)
         │
         ├─ A Bound PVC ────────────────────────────────────────▶ its real disk path goes in the ConfigSpec;
         │                                                        DRS returns the one host that can reach it
         ├─ A Pending PVC already told a host ──────────────────▶ no datastore yet, so wait for it to bind
+        ├─ A Pending Immediate PVC (any storage) ──────────────▶ CSI is choosing its datastore, so wait for it to bind
         └─ A Pending/WFFC PVC has no host anywhere ────────────▶ Constraints.NeedHostLocalPlacement = true
                                                                       │
                                                                       ▼
@@ -70,7 +73,7 @@ VirtualMachine + PersistentVolumeClaim(s) on a host-local StorageClass
                                           recorded about the host on the VM
                                                                       │
                                                                       ▼
-                              the provider records the VM's host in status.hostID; the
+                              the provider records the VM's host in status.provider.hostID; the
                               volume controllers map it back to its Supervisor node and stamp
                               PVC.selected-node = node, selected-node-is-zone = "false"
 ```
@@ -234,11 +237,19 @@ and `cns.vmware.com/selected-node-is-zone: "false"`.
 - **Placement faults are all or nothing.** `PlaceVmsXCluster` stops at the first VM it cannot place and returns only that VM's faults, which name the VM, the disk and its datastore (for example `ExistingDiskProfileMismatch`, or `NoCompatibleHost` with `ExistingDiskDatastoreNotAccessible`). The failing member's `PlacementReady` condition shows them, and the other members report that another member could not be placed.
 - `VirtualMachineStatus.NodeName` (`api/v1alpha6`) already exists but is the
   host's name in vCenter, not the Supervisor node's name, so it is not reused by
-  this feature. `VirtualMachineStatus.HostID` is added instead: the observed
-  managed object ID of the host the VM runs on. The volume controllers map it
-  to the Supervisor node through the node's `vmware-system-esxi-node-moid`
-  annotation and publish that node to the pending PVC. No annotation is
-  written on the VirtualMachine.
+  this feature. `VirtualMachineProviderStatus.HostID` (`status.provider.hostID`)
+  is added instead: the observed managed object ID of the host the VM runs on.
+  The volume controllers map it to the Supervisor node through the node's
+  `vmware-system-esxi-node-moid` annotation and publish that node to the
+  pending PVC. No annotation is written on the VirtualMachine.
+- Host-local is treated as another flavor of `WaitForFirstConsumer`. The
+  volume controllers check for it before the zonal `WaitForFirstConsumer`
+  handling, so stamping a host on a host-local PVC does not require the
+  `VMWaitForFirstConsumerPVC` capability.
+- An `Immediate` PVC that is not Bound yet holds up placement, for a VM placed
+  on its own and for a group member alike, whatever its storage. CSI is
+  provisioning its volume on a datastore of its own choosing, so placing the VM
+  before it binds could pick a host that cannot reach the volume.
 
 ---
 

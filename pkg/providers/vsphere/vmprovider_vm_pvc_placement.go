@@ -14,11 +14,14 @@ import (
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	vcclient "github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/client"
+	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/storage"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine"
+	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
 )
 
 // vmCreatePlacementConfigSpec returns the ConfigSpec used to place the VM,
@@ -36,7 +39,7 @@ func (vs *vSphereVMProvider) vmCreatePlacementConfigSpec(
 	createArgs *VMCreateArgs) (vimtypes.VirtualMachineConfigSpec, error) {
 
 	diskPaths, err := pvcDiskPaths(
-		vmCtx, vcClient.VimClient(), vs.k8sClient, createArgs.Storage.PVCs)
+		vmCtx, vcClient.VimClient(), vs.k8sClient, createArgs.Storage)
 	if err != nil {
 		return vimtypes.VirtualMachineConfigSpec{}, err
 	}
@@ -50,8 +53,17 @@ func (vs *vSphereVMProvider) vmCreatePlacementConfigSpec(
 }
 
 // pvcDiskPaths returns the datastore path of each Bound PVC's volume, keyed by
-// PVC name. PVCs that are not Bound are skipped, since nothing is provisioned
-// for them yet.
+// PVC name. WaitForFirstConsumer PVCs that are not Bound are skipped, since
+// nothing is provisioned for them yet: they wait for the VM to be placed.
+//
+// An Immediate PVC that is not Bound yet is different. CSI is provisioning its
+// volume on a datastore of its own choosing, so placing the VM now, with the
+// disk treated as a new one, could pick a host that cannot reach where the
+// volume ends up. That matters for host-local storage, where the volume can
+// only be reached from one host. An error is returned instead, so placement
+// waits for the PVC to bind, as GetPVCZoneConstraints already does for a VM
+// placed on its own. PVCs whose data source is the VM itself are exempt, since
+// they are the VM's own disks.
 //
 // This does not care whether a volume is host-local. A path on shared storage
 // names a datastore every host can reach and so constrains nothing, while a
@@ -66,11 +78,15 @@ func pvcDiskPaths(
 	ctx context.Context,
 	vimClient *vim25.Client,
 	k8sClient ctrlclient.Client,
-	pvcs []corev1.PersistentVolumeClaim) (map[string]string, error) {
+	storageData storage.VMStorageData) (map[string]string, error) {
 
 	volumeIDToPVC := map[string]string{}
 
-	for _, pvc := range pvcs {
+	for _, pvc := range storageData.PVCs {
+		if isPendingImmediatePVC(pvc, storageData.StorageClasses) {
+			return nil, fmt.Errorf("PVC %s is not bound", pvc.Name)
+		}
+
 		if pvc.Status.Phase == corev1.ClaimBound && pvc.Spec.VolumeName != "" {
 			var pv corev1.PersistentVolume
 			if err := k8sClient.Get(
@@ -122,4 +138,32 @@ func pvcDiskPaths(
 	}
 
 	return paths, nil
+}
+
+// isPendingImmediatePVC returns true if the PVC is Pending, its StorageClass
+// binds volumes immediately, and its data source is not the VM itself. A
+// StorageClass without a binding mode binds immediately, which is the
+// Kubernetes default. This is the same rule GetPVCZoneConstraints applies.
+func isPendingImmediatePVC(
+	pvc corev1.PersistentVolumeClaim,
+	storageClasses map[string]storagev1.StorageClass) bool {
+
+	if pvc.Status.Phase != corev1.ClaimPending ||
+		kubeutil.HasVirtualMachineDataSourceRef(pvc) {
+
+		return false
+	}
+
+	scName := pvc.Spec.StorageClassName
+	if scName == nil || *scName == "" {
+		return false
+	}
+
+	sc, ok := storageClasses[*scName]
+	if !ok {
+		return false
+	}
+
+	return sc.VolumeBindingMode == nil ||
+		*sc.VolumeBindingMode == storagev1.VolumeBindingImmediate
 }

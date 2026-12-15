@@ -129,7 +129,8 @@ func unitTestsReconcile() {
 			ctx.Logger,
 			ctx.Recorder,
 			ctx.VMProvider,
-			fakeProbeManagerIf)
+			fakeProbeManagerIf,
+			ctx.Client)
 		fakeVMProvider = ctx.VMProvider.(*providerfake.VMProvider)
 		fakeProbeManager = fakeProbeManagerIf.(*proberfake.ProberManager)
 
@@ -975,19 +976,65 @@ func unitTestsReconcile() {
 					}
 				})
 
-				It("stops waiting so the provider adds the location again", func() {
-					var providerCalled bool
-					providerfake.SetCreateOrUpdateFunction(vmCtx, fakeVMProvider,
-						func(ctx context.Context, vm *vmopv1.VirtualMachine) error {
-							providerCalled = true
-							ctxop.MarkCreate(ctx)
-							return nil
-						})
+				It("stops waiting on the location so the next reconcile adds it again", func() {
+					fakeVMProvider.CreateOrUpdateVirtualMachineFn = func(context.Context, *vmopv1.VirtualMachine) error {
+						Fail("provider called before image cache became ready")
+						return nil
+					}
 
-					Expect(reconciler.ReconcileNormal(vmCtx)).To(Succeed())
-					Expect(providerCalled).To(BeTrue())
+					// The VMI cache is not ready. Removing the label and
+					// annotation from the VM triggers the next reconcile,
+					// which is when the provider adds the location again.
+					err := reconciler.ReconcileNormal(vmCtx)
+					Expect(err).To(MatchError("disk image cache is not ready"))
+					Expect(pkgerr.IsNoRequeueError(err)).To(BeTrue())
 					Expect(vm.Labels).ToNot(HaveKey(pkgconst.VMICacheLabelKey))
 					Expect(vm.Annotations).ToNot(HaveKey(pkgconst.VMICacheLocationAnnotationKey))
+				})
+
+				When("the live VMI cache spec has the location but the cached one does not yet", func() {
+					JustBeforeEach(func() {
+						// The provider added the location just before labeling
+						// the VM, so the API server has it while the cache may
+						// still lag behind.
+						vmic := &vmopv1.VirtualMachineImageCache{}
+						Expect(ctx.Client.Get(ctx, client.ObjectKey{
+							Namespace: pkgcfg.FromContext(vmCtx).PodNamespace,
+							Name:      vmicName,
+						}, vmic)).To(Succeed())
+						vmic.ResourceVersion = ""
+						vmic.Spec.Locations = append(vmic.Spec.Locations,
+							vmopv1.VirtualMachineImageCacheLocationSpec{
+								DatacenterID: dcID, DatastoreID: dsID, ProfileID: pID,
+							})
+						reconciler.APIReader = builder.NewFakeClient(vmic)
+					})
+
+					It("keeps waiting for the location to become ready", func() {
+						fakeVMProvider.CreateOrUpdateVirtualMachineFn = func(context.Context, *vmopv1.VirtualMachine) error {
+							Fail("provider called before image cache became ready")
+							return nil
+						}
+
+						err := reconciler.ReconcileNormal(vmCtx)
+						Expect(err).To(MatchError("disk image cache is not ready"))
+						Expect(pkgerr.IsNoRequeueError(err)).To(BeTrue())
+						Expect(vm.Labels).To(HaveKeyWithValue(pkgconst.VMICacheLabelKey, vmicName))
+						Expect(vm.Annotations).To(HaveKey(pkgconst.VMICacheLocationAnnotationKey))
+					})
+				})
+
+				When("the live VMI cache object cannot be read", func() {
+					JustBeforeEach(func() {
+						reconciler.APIReader = builder.NewFakeClient()
+					})
+
+					It("keeps waiting rather than removing the label on a guess", func() {
+						err := reconciler.ReconcileNormal(vmCtx)
+						Expect(err).To(MatchError("disk image cache is not ready"))
+						Expect(vm.Labels).To(HaveKeyWithValue(pkgconst.VMICacheLabelKey, vmicName))
+						Expect(vm.Annotations).To(HaveKey(pkgconst.VMICacheLocationAnnotationKey))
+					})
 				})
 			})
 

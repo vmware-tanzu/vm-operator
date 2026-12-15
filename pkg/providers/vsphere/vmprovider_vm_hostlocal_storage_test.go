@@ -34,6 +34,7 @@ func vmHostLocalStorageTests() {
 	const (
 		hostLocalStorageClassName          = "host-local-storage-class"
 		hostLocalImmediateStorageClassName = "host-local-immediate-storage-class"
+		sharedImmediateStorageClassName    = "shared-immediate-storage-class"
 		volumeName                         = "hostlocal-volume-1"
 		pvcName                            = "hostlocal-pvc-1"
 	)
@@ -103,6 +104,29 @@ func vmHostLocalStorageTests() {
 			VolumeBindingMode: ptr.To(storagev1.VolumeBindingWaitForFirstConsumer),
 			Parameters: map[string]string{
 				"storagePolicyID": ctx.StorageProfileID,
+			},
+		})).To(Succeed())
+
+		// An Immediate class for a policy that is not host-local.
+		sharedPolicyID := "shared-immediate-policy-id"
+		sharedPolicy := &infrav1.StoragePolicy{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: pkgcfg.FromContext(ctx).PodNamespace,
+				Name:      kubeutil.GetStoragePolicyObjectName(sharedPolicyID),
+			},
+			Spec: infrav1.StoragePolicySpec{ID: sharedPolicyID},
+		}
+		Expect(ctx.Client.Create(ctx, sharedPolicy)).To(Succeed())
+		sharedPolicy.Status.HostLocal = new(false)
+		Expect(ctx.Client.Status().Update(ctx, sharedPolicy)).To(Succeed())
+		Expect(ctx.Client.Create(ctx, &storagev1.StorageClass{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: sharedImmediateStorageClassName,
+			},
+			Provisioner:       "csi.vsphere.vmware.com",
+			VolumeBindingMode: ptr.To(storagev1.VolumeBindingImmediate),
+			Parameters: map[string]string{
+				"storagePolicyID": sharedPolicyID,
 			},
 		})).To(Succeed())
 
@@ -234,8 +258,8 @@ func vmHostLocalStorageTests() {
 		Expect(vcVM.Properties(
 			ctx, vcVM.Reference(), []string{"runtime.host"}, &moVM)).To(Succeed())
 		Expect(moVM.Runtime.Host).ToNot(BeNil())
-		Expect(vm.Status.HostID).To(Equal(moVM.Runtime.Host.Value))
-		Expect(ctx.NodeNameForHost).To(HaveKey(vm.Status.HostID))
+		Expect(vm.Status.Provider.HostID).To(Equal(moVM.Runtime.Host.Value))
+		Expect(ctx.NodeNameForHost).To(HaveKey(vm.Status.Provider.HostID))
 
 		// The provider itself does not touch the PVC.
 		var pvc corev1.PersistentVolumeClaim
@@ -248,9 +272,9 @@ func vmHostLocalStorageTests() {
 
 	It("waits for a pending Immediate host-local PVC to bind", func() {
 		// CNS provisions an Immediate volume without waiting to be told a
-		// node, so it picks its own host and there is nothing to publish. The
-		// VM cannot even be placed while such a PVC is unbound, since zone
-		// constraints cannot be derived from it, so the VM waits for CNS
+		// node, so it picks its own host and there is nothing to publish.
+		// Placing the VM while such a PVC is unbound could pick a host that
+		// cannot reach where the volume ends up, so the VM waits for CNS
 		// rather than the other way round.
 		addHostLocalVolume(&corev1.PersistentVolumeClaim{
 			ObjectMeta: metav1.ObjectMeta{
@@ -274,6 +298,36 @@ func vmHostLocalStorageTests() {
 			ctrlclient.ObjectKey{Namespace: nsInfo.Namespace, Name: pvcName},
 			&pvc)).To(Succeed())
 		Expect(pvc.Annotations).ToNot(HaveKey(storagehelpers.AnnSelectedNode))
+	})
+
+	It("returns an ordinary error while a PVC's StoragePolicy has not been reconciled", func() {
+		addHostLocalVolume(&corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      pvcName,
+				Namespace: nsInfo.Namespace,
+			},
+			Spec: corev1.PersistentVolumeClaimSpec{
+				StorageClassName: ptr.To(hostLocalStorageClassName),
+			},
+			Status: corev1.PersistentVolumeClaimStatus{
+				Phase: corev1.ClaimPending,
+			},
+		})
+
+		policy := &infrav1.StoragePolicy{}
+		Expect(ctx.Client.Get(ctx, ctrlclient.ObjectKey{
+			Namespace: pkgcfg.FromContext(ctx).PodNamespace,
+			Name:      kubeutil.GetStoragePolicyObjectName(ctx.StorageProfileID),
+		}, policy)).To(Succeed())
+		policy.Status.HostLocal = nil
+		Expect(ctx.Client.Status().Update(ctx, policy)).To(Succeed())
+
+		// This is not about the PVC itself, so a PVC change may never come.
+		// It fails before placement with an ordinary error, which is retried
+		// with backoff.
+		err := createOrUpdateVM(ctx, vmProvider, vm)
+		Expect(err).To(MatchError(ContainSubstring("has not been reconciled yet")))
+		Expect(pkgerr.IsNoRequeueError(err)).To(BeFalse())
 	})
 
 	Context("when the VM is a VirtualMachineGroup member", func() {
@@ -382,6 +436,38 @@ func vmHostLocalStorageTests() {
 				Expect(vmg.Status.Members).To(HaveLen(1))
 				Expect(vmg.Status.Members[0].Placement).To(BeNil())
 			})
+
+			// An Immediate PVC that is not Bound yet is being provisioned on a
+			// datastore of CSI's choosing, so group placement waits for it, the
+			// same as for a VM placed on its own, whatever its storage class.
+			DescribeTable("waits for a pending Immediate PVC to bind",
+				func(storageClassName func() string) {
+					addHostLocalVolume(&corev1.PersistentVolumeClaim{
+						ObjectMeta: metav1.ObjectMeta{
+							Name:      pvcName,
+							Namespace: nsInfo.Namespace,
+						},
+						Spec: corev1.PersistentVolumeClaimSpec{
+							StorageClassName: ptr.To(storageClassName()),
+						},
+						Status: corev1.PersistentVolumeClaimStatus{
+							Phase: corev1.ClaimPending,
+						},
+					})
+
+					err := placeGroup()
+					Expect(err).To(MatchError(vsphere.ErrVMGroupPlacementConfigSpec))
+					Expect(err).To(MatchError(ContainSubstring(
+						"PVC " + pvcName + " is not bound")))
+
+					Expect(vmg.Status.Members).To(HaveLen(1))
+					Expect(vmg.Status.Members[0].Placement).To(BeNil())
+				},
+				Entry("when the PVC is host-local",
+					func() string { return hostLocalImmediateStorageClassName }),
+				Entry("when the PVC is on shared storage",
+					func() string { return sharedImmediateStorageClassName }),
+			)
 
 			// Every PVC in the VM's spec is included in placement, and a Bound
 			// PVC's disk is named by its datastore path, whatever its storage

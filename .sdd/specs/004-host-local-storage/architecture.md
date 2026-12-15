@@ -121,11 +121,11 @@ flowchart LR
 | `pkg/config/capabilities` | Maps the `supports_host_local_storage` capability to `pkgcfg.Features.HostLocalStorage`. |
 | `pkg/util/kube` | `IsHostLocalStorageProfile`, `HasVirtualMachineDataSourceRef`, `GetNodeNameForESXHostMoID`. |
 | `pkg/providers/vsphere/vmprovider_vm_hostlocal_storage.go`, `vmprovider_vm_pvc_placement.go` | Resolves each bound volume's disk path from CNS, adds the per-PVC placement disks, and decides whether placement must return a host. |
-| `pkg/providers/vsphere/vmlifecycle` | Records the managed object ID of the host the VM runs on in `status.hostID`. |
+| `pkg/providers/vsphere/vmlifecycle` | Records the managed object ID of the host the VM runs on in `status.provider.hostID`. |
 | `pkg/providers/vsphere/placement` | Requests a DRS host recommendation via `PlaceVmsXCluster` (`HostRecommRequired=true`) when the VM has host-local storage. `PlaceVm` remains only for instance storage. |
 | `pkg/providers/vsphere/vmprovider_vmgroup.go` | Resolves each group member's bound volume paths for the group's single `PlaceVmsXCluster` call, so each member is limited to the hosts that can reach its own volumes. |
 | `pkg/providers/vsphere/virtualmachine` | Expresses storage-policy requirements to DRS via a placement-only disk. |
-| `controllers/virtualmachine/volume`, `.../volumebatch` | Maps the VM's `status.hostID` to its Supervisor node and publishes that node to CNS/CSI on the PVC. |
+| `controllers/virtualmachine/volume`, `.../volumebatch` | Maps the VM's `status.provider.hostID` to its Supervisor node and publishes that node to CNS/CSI on the PVC. |
 
 ### 3.2 API surface
 
@@ -376,12 +376,14 @@ sequenceDiagram
 For a pending volume, the host decision must reach CNS before provisioning.
 Because a host-local volume cannot be moved once provisioned, the decision is
 published only **after** the VM has actually been created. The provider records
-the managed object ID of the host the VM really runs on in `status.hostID`,
-next to `status.nodeName`. The volume reconcilers, which already stamp a zone
+the managed object ID of the host the VM really runs on in
+`status.provider.hostID`. The volume reconcilers, which already stamp a zone
 onto ordinary `WaitForFirstConsumer` PVCs, map that ID back to its Supervisor
 node through the node's `vmware-system-esxi-node-moid` annotation and stamp
 the node onto the VM's unprovisioned host-local PVCs instead of a zone. They
-are the only writer of a PVC's selected node.
+are the only writer of a PVC's selected node. Host-local is checked before the
+zonal handling, as another flavor of `WaitForFirstConsumer`, so it does not
+depend on the `VMWaitForFirstConsumerPVC` capability.
 
 The volume reconcilers are triggered by changes to the VM, so the handoff
 happens as soon as the VM's status names its host. Until then they return a
@@ -394,7 +396,7 @@ flowchart TD
     B -- no --> Z[Nothing to do]
     B -- yes --> C{Host-local policy?}
     C -- no --> Y["Stamp the VM's zone<br/>(unchanged)"]
-    C -- yes --> D{status.hostID set?}
+    C -- yes --> D{status.provider.hostID set?}
     D -- no --> W[Wait for the VM update]
     D -- yes --> E[Map the host MoID<br/>to its Supervisor node]
     E --> F["Stamp the PVC:<br/>selected-node = node<br/>selected-node-is-zone = false"]
@@ -462,7 +464,7 @@ sequenceDiagram
     Note over Prov: Nothing recorded yet; H is only a candidate until now
     Prov->>VC: Read the host the VM actually runs on
     VC-->>Prov: Host H
-    Prov-->>VMC: status.hostID = H
+    Prov-->>VMC: status.provider.hostID = H
     VMC-->>VolC: VM updated
     VolC->>CSI: Stamp the PVC: selected-node = H's node, selected-node-is-zone false
     CSI->>CSI: Provision the volume on H's host-local datastore

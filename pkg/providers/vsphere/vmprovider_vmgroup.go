@@ -307,7 +307,7 @@ func (vs *vSphereVMProvider) vmGroupGetVMPlacementConfigSpec(
 			// The VirtualMachineGroup controller does not watch PVCs, so the
 			// error is returned as is and the group is retried with backoff.
 			if _, err := hostLocalPlacementNeeded(
-				vmCtx, vs.k8sClient, createArgs.Storage); err != nil {
+				createArgs.HostLocalPVCs); err != nil {
 				return nil, err
 			}
 		}

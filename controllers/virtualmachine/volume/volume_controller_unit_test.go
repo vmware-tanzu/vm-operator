@@ -825,7 +825,9 @@ func unitTestsReconcile() {
 								},
 							},
 						})).To(Succeed())
-						volCtx.VM.Status.HostID = "host-42"
+						volCtx.VM.Status.Provider = &vmopv1.VirtualMachineProviderStatus{
+							HostID: "host-42",
+						}
 					})
 
 					It("sets the selected node to the host's Node", func() {
@@ -836,6 +838,47 @@ func unitTestsReconcile() {
 						Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(wffcPVC), pvc)).To(Succeed())
 						Expect(pvc.Annotations).To(HaveKeyWithValue(storagehelpers.AnnSelectedNode, "esx-host-42.example.com"))
 						Expect(pvc.Annotations).To(HaveKeyWithValue(constants.CNSSelectedNodeIsZoneAnnotationKey, "false"))
+					})
+
+					When("the VMWaitForFirstConsumerPVC feature is disabled", func() {
+						JustBeforeEach(func() {
+							pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+								config.Features.VMWaitForFirstConsumerPVC = false
+							})
+						})
+
+						// Host-local is just another flavor of WFFC and does not
+						// depend on the zonal WFFC feature.
+						It("still sets the selected node to the host's Node", func() {
+							err := reconciler.ReconcileNormal(volCtx)
+							Expect(err).ToNot(HaveOccurred())
+
+							pvc := &corev1.PersistentVolumeClaim{}
+							Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(wffcPVC), pvc)).To(Succeed())
+							Expect(pvc.Annotations).To(HaveKeyWithValue(storagehelpers.AnnSelectedNode, "esx-host-42.example.com"))
+							Expect(pvc.Annotations).To(HaveKeyWithValue(constants.CNSSelectedNodeIsZoneAnnotationKey, "false"))
+						})
+					})
+
+					When("the PVC's data source is the VM itself", func() {
+						JustBeforeEach(func() {
+							pvc := &corev1.PersistentVolumeClaim{}
+							Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(wffcPVC), pvc)).To(Succeed())
+							pvc.Spec.DataSourceRef = &corev1.TypedObjectReference{
+								APIGroup: ptr.To(vmopv1.GroupVersion.Group),
+								Kind:     "VirtualMachine",
+								Name:     volCtx.VM.Name,
+							}
+							Expect(ctx.Client.Update(ctx, pvc)).To(Succeed())
+						})
+
+						It("does not set the selected node", func() {
+							Expect(reconciler.ReconcileNormal(volCtx)).To(Succeed())
+
+							pvc := &corev1.PersistentVolumeClaim{}
+							Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(wffcPVC), pvc)).To(Succeed())
+							Expect(pvc.Annotations).ToNot(HaveKey(storagehelpers.AnnSelectedNode))
+						})
 					})
 				})
 

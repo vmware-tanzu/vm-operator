@@ -339,7 +339,7 @@ func getPlacementRecommendation(
 	finder *find.Finder,
 	candidates map[string][]string,
 	configSpec vimtypes.VirtualMachineConfigSpec,
-	curResult Result) (Recommendation, error) {
+	needsInstanceStoragePlacement, needDatastorePlacement, needHostLocalPlacement bool) (Recommendation, error) {
 
 	candidateRPMoRefs := make([]vimtypes.ManagedObjectReference, 0, len(candidates))
 	for _, rpMoIDs := range candidates {
@@ -355,7 +355,7 @@ func getPlacementRecommendation(
 	var recommendation Recommendation
 
 	switch {
-	case curResult.needInstanceStoragePlacement:
+	case needsInstanceStoragePlacement:
 		// PlaceVmsXCluster does not support the magic instance storage disk
 		// ID, so fall back to PlaceVm. PlaceVm always returns a host
 		// recommendation, which instance storage requires.
@@ -365,9 +365,7 @@ func getPlacementRecommendation(
 		}
 		recommendation = rec
 
-	case len(candidates) > 1 ||
-		curResult.needDatastorePlacement ||
-		curResult.needHostLocalPlacement:
+	case len(candidates) > 1 || needDatastorePlacement || needHostLocalPlacement:
 		//
 		// Host-local storage asks for a host recommendation, because the VM
 		// must land on a host that can reach its volumes. PlaceVmsXCluster
@@ -396,8 +394,8 @@ func getPlacementRecommendation(
 				// We do not set ZoneName here as the candidateRPMorefs limited to
 				// the required zone.
 			}},
-			curResult.needHostLocalPlacement,
-			curResult.needDatastorePlacement)
+			needHostLocalPlacement,
+			needDatastorePlacement)
 		if err != nil {
 			return Recommendation{}, fmt.Errorf("PlaceVmsXCluster failed: %w", err)
 		}
@@ -486,7 +484,9 @@ func Placement(
 		finder,
 		candidates,
 		configSpec,
-		curResult)
+		curResult.needInstanceStoragePlacement,
+		curResult.needDatastorePlacement,
+		curResult.needHostLocalPlacement)
 	if err != nil {
 		return nil, err
 	}

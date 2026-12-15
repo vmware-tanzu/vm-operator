@@ -4820,6 +4820,40 @@ var _ = Describe("UpdateStatus", func() {
 				})
 			})
 		})
+
+		Context("Provider.HostID", func() {
+			When("the VM runs on a host", func() {
+				var hostRef vimtypes.ManagedObjectReference
+
+				BeforeEach(func() {
+					host, err := vcVM.HostSystem(vmCtx)
+					Expect(err).ToNot(HaveOccurred())
+					hostRef = host.Reference()
+
+					vmCtx.VM.Status.Provider = nil
+					vmCtx.MoVM.Summary.Runtime.Host = &hostRef
+				})
+
+				It("should set Provider.HostID to the host's managed object ID", func() {
+					Expect(vmCtx.VM.Status.Provider).ToNot(BeNil())
+					Expect(vmCtx.VM.Status.Provider.HostID).To(Equal(hostRef.Value))
+				})
+			})
+
+			When("the VM does not run on a host", func() {
+				BeforeEach(func() {
+					vmCtx.VM.Status.Provider = &vmopv1.VirtualMachineProviderStatus{
+						HostID: "host-42",
+					}
+					vmCtx.MoVM.Summary.Runtime.Host = nil
+				})
+
+				It("should clear Provider.HostID", func() {
+					Expect(vmCtx.VM.Status.Provider).ToNot(BeNil())
+					Expect(vmCtx.VM.Status.Provider.HostID).To(BeEmpty())
+				})
+			})
+		})
 	})
 
 	Context("Misc Status fields", func() {

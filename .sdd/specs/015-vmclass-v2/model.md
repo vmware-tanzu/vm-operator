@@ -184,7 +184,7 @@ A VM with `network.disabled: true`, or with the v1alpha1 annotation `vmoperator.
 | Dynamic DirectPath I/O | ConfigTarget `dynamicPassthroughDevices[]`: `vendorID`, `deviceID` (+ `vendorName`, `deviceName`, `customLabel`) | `vendorID`, `deviceID` (both required) | `name`, `vendorID` and `deviceID` (both required), `customLabel`, per-device fields |
 | vGPU | ConfigTarget `vgpuProfile[]`: `profileName` (+ display fields) | `profileName` | `name`, `profileName`, `enableUVM`, per-device fields |
 | Device group (not in this version; see model.md, Not in this version) | config options `deviceGroupTypes`: `vendorGroupName` | `vendorGroupName` | `name`, `vendorGroupName` |
-| pNUMA node | ConfigTarget `numNumaNodes` (IDs 0..n-1) | node ID | `pnumaNodeAffinity []int32` |
+| pNUMA node | ConfigTarget `maxHostNumaNodes` (IDs 0..n-1; `numNumaNodes` is the total across the cluster's hosts, so it can't bound node IDs) | node ID | `pnumaNodeAffinity []int32` |
 
 `vendorID` and `deviceID` are required on both the class item and the VM item, because vpxd's `VirtualPCIPassthroughAllowedDevice` requires both (T108d, vmop-3791). A vGPU class item carries `type` as the VM item does. The class item's `type` is optional, an enum with the single value `Nvidia` and default `Nvidia`, matching the VM item (decided, implemented in #2194); matchers stay keyed by `profileName`.
 
@@ -511,6 +511,7 @@ Other API surface named by this spec:
 | `iaas.vmware.com/vmclass-source`, `iaas.vmware.com/vmclass-diverged`, `iaas.vmware.com/vmclass-allow-incompatible` | Class annotations (provider) | Written and read by the provider's class ownership change; vm-operator neither reads nor writes them (decided 2026-12-09; T304 obsolete). |
 | `ClassInstance` hash | Class instance | Covers the fields that shape a VM; excludes `zones`, `unlistedFieldPolicy`, `parentClassRefs`, `description` and `externalID` (T122, US3.6). |
 | Minimum host CPU MHz | `ConfigTarget` status | Proposed `minHostCPUMHz` (int64): the lowest `summary.hardware.cpuMhz` across the cluster's hosts, because the environment browser has no CPU speed. A `ConfigTarget` is per cluster, so a zone's minimum is the lowest across its clusters (T115a). |
+| Largest host NUMA node count | `ConfigTarget` status | `maxHostNumaNodes` (int32): the largest `hardware.numaInfo.numNodes` across the cluster's hosts, read with the host inventory on every reconcile. The environment browser's `numNumaNodes` is the total across the hosts when queried on a cluster, so it can't bound node IDs. A `pnumaNodeAffinity` node ID is valid when it is below this value, which matches the vSphere meaning of a cluster limit: what fits on at least one host. A zone's value is the largest across its clusters. Zero means no host reported it (T115c). |
 
 ## Not in this version
 

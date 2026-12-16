@@ -221,9 +221,10 @@ func (r *Reconciler) ReconcileNormal(
 
 	configTarget, configOptionDescriptors := result.target, result.descriptors
 	configtarget.PopulateStatus(obj, configTarget, configOptionDescriptors)
-	// The inventory is read on every reconcile, so this value is never served
-	// from the discovery cache.
+	// The inventory is read on every reconcile, so these values are never
+	// served from the discovery cache.
 	obj.Status.MinHostCPUMHz = inventory.MinHostCPUMHz
+	obj.Status.MaxHostNumaNodes = inventory.MaxHostNumaNodes
 
 	if err = r.reconcileConfigOptions(ctx, obj, configOptionDescriptors); err != nil {
 		pkgcond.MarkError(obj, vimv1.ReadyConditionType, ConfigOptionsReconcileFailedReason, err)

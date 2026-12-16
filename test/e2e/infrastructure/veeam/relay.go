@@ -7,8 +7,10 @@ package veeam
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 
@@ -33,14 +36,17 @@ const (
 	// finds on it.
 	DefaultLoopbackAdapter = "vmop-e2e-loopback"
 
-	// DefaultRelayLockPort is the loopback port on the VBR host whose
-	// remote forward serves as the relay lock. See StartRelay.
-	DefaultRelayLockPort = 39419
-
 	// relayMarker tags the hosts-file lines the relay adds.
 	relayMarker = "vmop-e2e-veeam-relay"
 
+	// relayKeepAlive is how often the keep-alive runs: it pings the SSH
+	// connection and refreshes the relay lease (see acquireLock).
 	relayKeepAlive = 30 * time.Second
+
+	// relayLeaseTTL is how long a lease stays valid without a refresh: a few
+	// keep-alive periods, so a missed refresh or two is tolerated before
+	// another run may reclaim it.
+	relayLeaseTTL = 3 * relayKeepAlive
 )
 
 // RelayTarget is a testbed address VBR must reach, with the TCP ports to
@@ -73,11 +79,10 @@ type RelayConfig struct {
 	// hosts that vCenter knows by name) to addresses in Targets.
 	HostNames map[string]string
 
-	// Owner identifies the run, in the lock-holder message other runs log.
+	// Owner identifies the run. It is recorded in the relay lease and named
+	// in the message another run logs while it waits for the lease.
 	Owner string
 
-	// LockPort defaults to DefaultRelayLockPort.
-	LockPort int
 	// LockTimeout is how long to wait for a relay another run holds.
 	LockTimeout  time.Duration
 	LockInterval time.Duration
@@ -94,7 +99,8 @@ type RelayConfig struct {
 type Relay struct {
 	cfg       RelayConfig
 	client    *ssh.Client
-	lock      net.Listener
+	runID     string
+	held      atomic.Bool
 	listeners []net.Listener
 	done      chan struct{}
 	wg        sync.WaitGroup
@@ -119,13 +125,15 @@ type relayHostEntry struct {
 
 // relayParams is what the PowerShell script on the VBR host receives.
 type relayParams struct {
-	Mode      string           `json:"mode"`
-	Adapter   string           `json:"adapter"`
-	Marker    string           `json:"marker"`
-	Owner     string           `json:"owner,omitempty"`
-	Addresses []string         `json:"addresses,omitempty"`
-	Hosts     []relayHostEntry `json:"hosts,omitempty"`
-	Forwards  []relayForward   `json:"forwards,omitempty"`
+	Mode            string           `json:"mode"`
+	Adapter         string           `json:"adapter"`
+	Marker          string           `json:"marker"`
+	Owner           string           `json:"owner,omitempty"`
+	RunID           string           `json:"runID,omitempty"`
+	LeaseTTLSeconds int              `json:"leaseTTLSeconds,omitempty"`
+	Addresses       []string         `json:"addresses,omitempty"`
+	Hosts           []relayHostEntry `json:"hosts,omitempty"`
+	Forwards        []relayForward   `json:"forwards,omitempty"`
 }
 
 // StartRelay makes the testbed addresses in cfg reachable from the VBR host,
@@ -144,14 +152,18 @@ type relayParams struct {
 //     with cfg.Dial.
 //
 // Isolated testbeds reuse addresses and PNIDs, so only one relay can be up
-// on a VBR host at a time. The lock is a remote forward on a fixed loopback
-// port of the VBR host: SSH releases it when the runner disconnects, even if
-// the runner dies. A relay waits up to cfg.LockTimeout for another run's
-// relay to go away, and then removes whatever a run that died left behind on
-// the VBR host before it adds its own.
+// on a VBR host at a time. The relay holds a lease to serialize runs: a lock
+// file on the VBR host that names the holding run and carries a timestamp the
+// keep-alive refreshes. A run takes the lease by creating the file when it is
+// absent, or by reclaiming it when its timestamp has gone stale, so a run
+// that died frees the lease with no cleanup of its own. A relay waits up to
+// cfg.LockTimeout for the lease, then removes whatever a dead run left behind
+// before it adds its own. Setting up and cleaning up each act only while the
+// lock file still names this run, so a run that lost the lease while paused
+// changes nothing.
 //
-// Close removes everything again. A dropped SSH connection takes the relay
-// down; it is not re-established.
+// Close removes everything again and releases the lease. A dropped SSH
+// connection takes the relay down; it is not re-established.
 func StartRelay(ctx context.Context, cfg RelayConfig) (*Relay, error) {
 	if cfg.Dial == nil {
 		return nil, errors.New("veeam relay: no dialer for the testbed")
@@ -165,12 +177,13 @@ func StartRelay(ctx context.Context, cfg RelayConfig) (*Relay, error) {
 		cfg.LoopbackAdapter = DefaultLoopbackAdapter
 	}
 
-	if cfg.LockPort == 0 {
-		cfg.LockPort = DefaultRelayLockPort
-	}
-
 	if cfg.Logf == nil {
 		cfg.Logf = func(string, ...any) {}
+	}
+
+	runID, err := newRunID()
+	if err != nil {
+		return nil, err
 	}
 
 	addr := cfg.Address
@@ -183,7 +196,7 @@ func StartRelay(ctx context.Context, cfg RelayConfig) (*Relay, error) {
 		return nil, err
 	}
 
-	r := &Relay{cfg: cfg, client: client, done: make(chan struct{})}
+	r := &Relay{cfg: cfg, client: client, runID: runID, done: make(chan struct{})}
 
 	r.wg.Add(1)
 
@@ -241,6 +254,16 @@ func dialRelaySSH(ctx context.Context, addr, user, password string) (*ssh.Client
 	return ssh.NewClient(c, chans, reqs), nil
 }
 
+// newRunID returns a random token that identifies this relay's lease holder.
+func newRunID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("veeam relay: failed to generate a lease token: %w", err)
+	}
+
+	return hex.EncodeToString(b[:]), nil
+}
+
 func (r *Relay) start(ctx context.Context) error {
 	// Windows only checks that its side of each forward listens, so check
 	// the runner's side here: every target must be reachable from the
@@ -258,6 +281,7 @@ func (r *Relay) start(ctx context.Context) error {
 		Adapter: r.cfg.LoopbackAdapter,
 		Marker:  relayMarker,
 		Owner:   r.cfg.Owner,
+		RunID:   r.runID,
 	}
 
 	seen := map[string]bool{}
@@ -347,42 +371,44 @@ func (r *Relay) checkTargets(ctx context.Context) error {
 	return nil
 }
 
-// acquireLock takes the relay lock, waiting for a relay another run holds.
+// acquireLock takes the relay lease, waiting for one that another run holds.
+// The acquire script reports "acquired" when it takes or reclaims the lease,
+// or "held" and the holder's owner when another run's lease is still valid.
 func (r *Relay) acquireLock(ctx context.Context) error {
-	lockAddr := "127.0.0.1:" + strconv.Itoa(r.cfg.LockPort)
 	deadline := time.Now().Add(r.cfg.LockTimeout)
 	logged := false
+	holder := "its owner is unknown"
 
 	for {
-		l, err := r.client.Listen("tcp", lockAddr)
-		if err == nil {
-			r.lock = l
-			r.wg.Add(1)
+		out, err := r.runScript(ctx, relayParams{
+			Mode:            "acquire",
+			Adapter:         r.cfg.LoopbackAdapter,
+			Marker:          relayMarker,
+			Owner:           r.cfg.Owner,
+			RunID:           r.runID,
+			LeaseTTLSeconds: int(relayLeaseTTL / time.Second),
+		})
+		if err != nil {
+			return fmt.Errorf("veeam relay: failed to take the relay lease on the VBR host: %w", err)
+		}
 
-			// Nothing should connect, but do not leave a connection hanging.
-			go func() {
-				defer r.wg.Done()
-
-				for {
-					c, err := l.Accept()
-					if err != nil {
-						return
-					}
-
-					_ = c.Close()
-				}
-			}()
-
+		line := strings.TrimSpace(string(out))
+		if line == "acquired" {
+			r.held.Store(true)
 			return nil
 		}
 
+		if owner := strings.TrimSpace(strings.TrimPrefix(line, "held")); owner != "" {
+			holder = "it is held by " + owner
+		}
+
 		if time.Now().After(deadline) {
-			return fmt.Errorf("veeam relay: another run held the relay on the VBR host (lock port %s) for over %s; %s: %w",
-				lockAddr, r.cfg.LockTimeout, r.lockHolder(ctx), err)
+			return fmt.Errorf("veeam relay: another run held the relay on the VBR host for over %s; %s",
+				r.cfg.LockTimeout, holder)
 		}
 
 		if !logged {
-			r.cfg.Logf("Veeam relay: waiting up to %s for another run's relay on the VBR host to go away; %s", r.cfg.LockTimeout, r.lockHolder(ctx))
+			r.cfg.Logf("Veeam relay: waiting up to %s for another run's relay on the VBR host to go away; %s", r.cfg.LockTimeout, holder)
 			logged = true
 		}
 
@@ -392,16 +418,6 @@ func (r *Relay) acquireLock(ctx context.Context) error {
 		case <-time.After(r.cfg.LockInterval):
 		}
 	}
-}
-
-// lockHolder describes the run that last set the relay up, for diagnostics.
-func (r *Relay) lockHolder(ctx context.Context) string {
-	out, err := r.runScript(ctx, relayParams{Mode: "owner", Adapter: r.cfg.LoopbackAdapter, Marker: relayMarker})
-	if owner := strings.TrimSpace(string(out)); err == nil && owner != "" {
-		return "it was last set up by " + owner
-	}
-
-	return "its owner is unknown"
 }
 
 func (r *Relay) serve(l net.Listener, target string) {
@@ -485,34 +501,79 @@ func (r *Relay) keepAlive() {
 		case <-r.done:
 			return
 		case <-t.C:
-			if _, _, err := r.client.SendRequest("keepalive@openssh.com", true, nil); err != nil {
-				r.cfg.Logf("Veeam relay: lost the SSH connection to the VBR host: %v", err)
+			if !r.keepAlivePing() {
 				return
+			}
+
+			if r.held.Load() {
+				r.refreshLease()
 			}
 		}
 	}
 }
 
-// Close removes what the relay added to the VBR host, then disconnects,
-// which also releases the lock. It is safe to call more than once.
+// keepAlivePing sends one SSH keepalive, bounded by relayKeepAlive so a
+// wedged connection cannot stall the lease refresh, and reports whether
+// the connection is still usable.
+func (r *Relay) keepAlivePing() bool {
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := r.client.SendRequest("keepalive@openssh.com", true, nil)
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			r.cfg.Logf("Veeam relay: lost the SSH connection to the VBR host: %v", err)
+			return false
+		}
+
+		return true
+	case <-time.After(relayKeepAlive):
+		r.cfg.Logf("Veeam relay: SSH keepalive to the VBR host timed out; treating the connection as lost")
+		return false
+	}
+}
+
+// refreshLease bumps the lease timestamp so another run does not reclaim it.
+// A failure is logged, not fatal: a few missed refreshes are tolerated.
+func (r *Relay) refreshLease() {
+	ctx, cancel := context.WithTimeout(context.Background(), relayKeepAlive)
+	defer cancel()
+
+	if _, err := r.runScript(ctx, relayParams{
+		Mode:    "refresh",
+		Adapter: r.cfg.LoopbackAdapter,
+		Marker:  relayMarker,
+		RunID:   r.runID,
+	}); err != nil {
+		r.cfg.Logf("Veeam relay: failed to refresh the relay lease on the VBR host: %v", err)
+	}
+}
+
+// Close removes what the relay added to the VBR host and releases the lease,
+// then disconnects. It is safe to call more than once.
 func (r *Relay) Close(ctx context.Context) error {
 	r.closeOnce.Do(func() {
-		// Only the lock holder may clean up: the host's state belongs to the
-		// run that holds it.
-		if r.lock != nil {
-			if _, err := r.runScript(ctx, relayParams{Mode: "cleanup", Adapter: r.cfg.LoopbackAdapter, Marker: relayMarker}); err != nil {
+		// Stop refreshing, then clean up and release the lease. Only a run that
+		// still holds it cleans up; cleanup re-checks ownership on the VBR host.
+		held := r.held.Swap(false)
+		close(r.done)
+
+		if held {
+			if _, err := r.runScript(ctx, relayParams{
+				Mode:    "cleanup",
+				Adapter: r.cfg.LoopbackAdapter,
+				Marker:  relayMarker,
+				RunID:   r.runID,
+			}); err != nil {
 				r.closeErr = fmt.Errorf("veeam relay: failed to clean up the VBR host: %w", err)
 			}
 		}
 
-		close(r.done)
-
 		for _, l := range r.listeners {
 			_ = l.Close()
-		}
-
-		if r.lock != nil {
-			_ = r.lock.Close()
 		}
 
 		_ = r.client.Close()
@@ -619,27 +680,93 @@ func encodePowerShell(script string) string {
 	return base64.StdEncoding.EncodeToString(b)
 }
 
-// relayScript sets up ("apply"), removes ("cleanup"), or describes ("owner")
-// the relay on the VBR host. It records what it adds in a state file before
-// adding it, so a later run can remove what a run that died left behind.
-// Apply removes any earlier relay first, and before it returns checks that
-// every forwarded endpoint accepts connections on the VBR host. (Port proxy
-// accepts a connection before it connects onward, so this does not prove the
-// runner's side; StartRelay checks that separately.)
+// relayScript serves four modes on the VBR host. "acquire" and "refresh"
+// manage the relay lease, a lock file that is also the mutex guarding it:
+// acquire takes the lease by creating the file or reclaiming a stale one,
+// refresh bumps its timestamp. "apply" sets the relay up and "cleanup" removes
+// it, each only while the lock file still names this run, and cleanup also
+// releases the lease. Apply records what it adds in a state file before
+// adding it, so a later run can remove what a run that died left behind,
+// removes any earlier relay first, and before it returns checks that every
+// forwarded endpoint accepts connections on the VBR host. (Port proxy accepts
+// a connection before it connects onward, so this does not prove the runner's
+// side; StartRelay checks that separately.)
 const relayScript = `
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $p = $relayParams
 $stateDir = Join-Path $env:ProgramData 'vmop-e2e'
 $stateFile = Join-Path $stateDir 'veeam-relay.json'
+$lockFile = Join-Path $stateDir 'veeam-relay.lock'
 $hostsFile = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
 $markerPattern = '#\s*' + [regex]::Escape($p.marker) + '\s*$'
 
-if ($p.mode -eq 'owner') {
-    if (Test-Path $stateFile) {
-        $s = Get-Content -Raw $stateFile | ConvertFrom-Json
-        Write-Output $s.owner
+# The lock file is both the relay lease and the mutex that guards it. Opening
+# it with no sharing is a cross-run critical section, so only one run reads,
+# decides, and writes the lease at a time. The lease is the file's contents: a
+# run token, its owner, and a UTC timestamp in Unix seconds that the holder
+# refreshes. An empty token, or a timestamp older than the TTL, means free.
+function Open-Lock([System.IO.FileMode] $fileMode, [int] $maxTries) {
+    for ($i = 0; ; $i++) {
+        try {
+            return [System.IO.File]::Open($lockFile, $fileMode, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        } catch [System.IO.FileNotFoundException] {
+            return $null
+        } catch [System.IO.IOException] {
+            if ($i -ge $maxTries) { throw }
+            Start-Sleep -Milliseconds 100
+        }
     }
+}
+
+function Read-Lease($fs) {
+    $fs.Position = 0
+    $reader = New-Object System.IO.StreamReader($fs, [Text.Encoding]::ASCII, $false, 1024, $true)
+    $text = $reader.ReadToEnd()
+    $reader.Dispose()
+    if ([string]::IsNullOrWhiteSpace($text)) { return $null }
+    try { return ($text | ConvertFrom-Json) } catch { return $null }
+}
+
+function Write-Lease($fs, [string] $runID, [string] $owner, [int64] $heartbeat) {
+    $json = [Text.Encoding]::ASCII.GetBytes(([ordered]@{ runID = $runID; owner = $owner; heartbeat = $heartbeat } | ConvertTo-Json -Compress))
+    $fs.SetLength(0)
+    $fs.Position = 0
+    $fs.Write($json, 0, $json.Length)
+    $fs.Flush()
+}
+
+function Get-NowUnix { [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
+
+if ($p.mode -eq 'acquire') {
+    New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
+    try { $fs = Open-Lock ([System.IO.FileMode]::OpenOrCreate) 1200 }
+    catch [System.IO.IOException] { Write-Output ('held' + [char]9); exit 0 }
+    try {
+        $lease = Read-Lease $fs
+        $mine = $lease -and ($lease.runID -eq $p.runID)
+        $free = (-not $lease) -or (-not $lease.runID) -or
+            (((Get-NowUnix) - [int64]$lease.heartbeat) -ge [int64]$p.leaseTTLSeconds)
+        if ($mine -or $free) {
+            Write-Lease $fs $p.runID $p.owner (Get-NowUnix)
+            Write-Output 'acquired'
+        } else {
+            Write-Output ('held' + [char]9 + [string]$lease.owner)
+        }
+    } finally { $fs.Dispose() }
+    exit 0
+}
+
+if ($p.mode -eq 'refresh') {
+    try { $fs = Open-Lock ([System.IO.FileMode]::Open) 20 }
+    catch [System.IO.IOException] { exit 0 }
+    if ($null -eq $fs) { exit 0 }
+    try {
+        $lease = Read-Lease $fs
+        if ($lease -and ($lease.runID -eq $p.runID)) {
+            Write-Lease $fs $lease.runID $lease.owner (Get-NowUnix)
+        }
+    } finally { $fs.Dispose() }
     exit 0
 }
 
@@ -647,7 +774,7 @@ $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw "the SSH user must be an administrator of the VBR host"
 }
-if (-not (Get-NetAdapter -Name $p.adapter -ErrorAction SilentlyContinue)) {
+if ($p.mode -eq 'apply' -and -not (Get-NetAdapter -Name $p.adapter -ErrorAction SilentlyContinue)) {
     throw ("network adapter '" + $p.adapter + "' does not exist; create a dedicated loopback adapter with that name (see test/e2e/README.md)")
 }
 
@@ -681,49 +808,84 @@ function Remove-Relay {
     Clear-DnsClientCache
 }
 
-Remove-Relay
-if ($p.mode -eq 'cleanup') { exit 0 }
+function Apply-Relay {
+    if ((Get-Service iphlpsvc).Status -ne 'Running') {
+        throw "the IP Helper service (iphlpsvc), which Windows port proxy needs, is not running"
+    }
 
-if ((Get-Service iphlpsvc).Status -ne 'Running') {
-    throw "the IP Helper service (iphlpsvc), which Windows port proxy needs, is not running"
+    New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
+    $p | ConvertTo-Json -Depth 5 | Set-Content -Path $stateFile -Encoding ASCII
+
+    # Not SkipAsSource: a local connection to an address that may not be a
+    # source has no source address, and fails as "unreachable host". Other
+    # traffic still leaves from the real NIC, as only these /32s route here.
+    foreach ($ip in $p.addresses) {
+        New-NetIPAddress -InterfaceAlias $p.adapter -IPAddress $ip -PrefixLength 32 -PolicyStore ActiveStore | Out-Null
+    }
+    foreach ($ip in $p.addresses) {
+        for ($i = 0; (Get-NetIPAddress -InterfaceAlias $p.adapter -IPAddress $ip).AddressState -ne 'Preferred'; $i++) {
+            if ($i -ge 30) { throw ("address " + $ip + " did not become usable on adapter " + $p.adapter) }
+            Start-Sleep -Seconds 1
+        }
+    }
+
+    foreach ($f in $p.forwards) {
+        $out = netsh interface portproxy add v4tov4 listenaddress=$($f.listenAddress) listenport=$($f.listenPort) connectaddress=127.0.0.1 connectport=$($f.connectPort)
+        if ($LASTEXITCODE -ne 0) { throw ("netsh portproxy add " + $f.listenAddress + ":" + $f.listenPort + " failed: " + $out) }
+    }
+
+    $lines = @()
+    if (Test-Path $hostsFile) { $lines = @(Get-Content $hostsFile) }
+    $tab = [char]9
+    foreach ($h in $p.hosts) { $lines += ($h.ip + $tab + $h.name + $tab + "# " + $p.marker) }
+    Write-Hosts $lines
+    Clear-DnsClientCache
 }
 
-New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
-$p | ConvertTo-Json -Depth 5 | Set-Content -Path $stateFile -Encoding ASCII
-
-# Not SkipAsSource: a local connection to an address that may not be a
-# source has no source address, and fails as "unreachable host". Other
-# traffic still leaves from the real NIC, as only these /32s route here.
-foreach ($ip in $p.addresses) {
-    New-NetIPAddress -InterfaceAlias $p.adapter -IPAddress $ip -PrefixLength 32 -PolicyStore ActiveStore | Out-Null
-}
-foreach ($ip in $p.addresses) {
-    for ($i = 0; (Get-NetIPAddress -InterfaceAlias $p.adapter -IPAddress $ip).AddressState -ne 'Preferred'; $i++) {
-        if ($i -ge 30) { throw ("address " + $ip + " did not become usable on adapter " + $p.adapter) }
-        Start-Sleep -Seconds 1
+function Test-Forwards {
+    foreach ($f in $p.forwards) {
+        $ok = $false
+        for ($i = 0; $i -lt 5 -and -not $ok; $i++) {
+            $c = New-Object Net.Sockets.TcpClient
+            try { $ok = $c.ConnectAsync($f.listenAddress, [int]$f.listenPort).Wait(5000) -and $c.Connected } catch { $ok = $false }
+            finally { $c.Dispose() }
+            if (-not $ok) { Start-Sleep -Seconds 2 }
+        }
+        if (-not $ok) { throw ("cannot connect to " + $f.listenAddress + ":" + $f.listenPort + " through the relay") }
     }
 }
 
-foreach ($f in $p.forwards) {
-    $out = netsh interface portproxy add v4tov4 listenaddress=$($f.listenAddress) listenport=$($f.listenPort) connectaddress=127.0.0.1 connectport=$($f.connectPort)
-    if ($LASTEXITCODE -ne 0) { throw ("netsh portproxy add " + $f.listenAddress + ":" + $f.listenPort + " failed: " + $out) }
+# Hold the lease mutex, re-check this run still holds the lease, then change
+# the host. A run that lost the lease while paused finds another run's token
+# and changes nothing. cleanup also releases the lease, clearing its token so
+# a waiting run takes it at once.
+$fs = Open-Lock ([System.IO.FileMode]::Open) 1200
+if ($null -eq $fs) {
+    if ($p.mode -eq 'cleanup') { exit 0 }
+    throw "the relay lease is gone; another run may hold it"
 }
-
-$lines = @()
-if (Test-Path $hostsFile) { $lines = @(Get-Content $hostsFile) }
-$tab = [char]9
-foreach ($h in $p.hosts) { $lines += ($h.ip + $tab + $h.name + $tab + "# " + $p.marker) }
-Write-Hosts $lines
-Clear-DnsClientCache
-
-foreach ($f in $p.forwards) {
-    $ok = $false
-    for ($i = 0; $i -lt 5 -and -not $ok; $i++) {
-        $c = New-Object Net.Sockets.TcpClient
-        try { $ok = $c.ConnectAsync($f.listenAddress, [int]$f.listenPort).Wait(5000) -and $c.Connected } catch { $ok = $false }
-        finally { $c.Dispose() }
-        if (-not $ok) { Start-Sleep -Seconds 2 }
+$owned = $false
+try {
+    $lease = Read-Lease $fs
+    $owned = $lease -and ($lease.runID -eq $p.runID)
+    if ($owned) {
+        Write-Lease $fs $lease.runID $lease.owner (Get-NowUnix)
+        Remove-Relay
+        if ($p.mode -eq 'cleanup') {
+            Write-Lease $fs '' '' 0
+        } else {
+            Apply-Relay
+            # Refresh again: apply can run for a while, and the lease must be
+            # fresh when the mutex is released, so no run reclaims it next.
+            Write-Lease $fs $lease.runID $lease.owner (Get-NowUnix)
+        }
     }
-    if (-not $ok) { throw ("cannot connect to " + $f.listenAddress + ":" + $f.listenPort + " through the relay") }
+} finally { $fs.Dispose() }
+
+if (-not $owned) {
+    if ($p.mode -eq 'cleanup') { exit 0 }
+    throw "the relay lease is no longer held by this run"
 }
+
+if ($p.mode -eq 'apply') { Test-Forwards }
 `

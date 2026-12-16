@@ -739,8 +739,19 @@ type fakeSSHHost struct {
 	params   []map[string]any
 	// failMode makes the relay script fail in that mode.
 	failMode string
-	// owner is what the "owner" mode prints.
-	owner string
+	// lease models the lock file on the VBR host. The relay's PowerShell
+	// keeps the real one; the fake runs no PowerShell, so it models the same
+	// acquire, refresh, apply, and cleanup lease semantics here.
+	lease *fakeLease
+	// now overrides the clock the lease reads, for staleness tests.
+	now func() time.Time
+}
+
+// fakeLease is the fake host's in-memory stand-in for the relay lock file.
+type fakeLease struct {
+	runID     string
+	owner     string
+	heartbeat time.Time
 }
 
 var relayParamsPattern = regexp.MustCompile(`FromBase64String\('([^']*)'\)`)
@@ -956,13 +967,58 @@ func (h *fakeSSHHost) run(out io.Writer, command, script string) uint32 {
 	h.modes = append(h.modes, mode)
 	h.params = append(h.params, params)
 
-	if mode == "owner" {
-		_, _ = io.WriteString(out, h.owner+"\r\n")
+	runID, _ := params["runID"].(string)
+	owner, _ := params["owner"].(string)
+
+	now := time.Now()
+	if h.now != nil {
+		now = h.now()
+	}
+
+	switch mode {
+	case "acquire":
+		var ttl time.Duration
+		if s, ok := params["leaseTTLSeconds"].(float64); ok {
+			ttl = time.Duration(s) * time.Second
+		}
+
+		free := h.lease == nil || h.lease.runID == "" || now.Sub(h.lease.heartbeat) >= ttl
+		mine := h.lease != nil && h.lease.runID == runID
+
+		if free || mine {
+			h.lease = &fakeLease{runID: runID, owner: owner, heartbeat: now}
+			_, _ = io.WriteString(out, "acquired\r\n")
+		} else {
+			_, _ = io.WriteString(out, "held\t"+h.lease.owner+"\r\n")
+		}
+
+		return 0
+	case "refresh":
+		if h.lease != nil && h.lease.runID == runID {
+			h.lease.heartbeat = now
+		}
+
+		return 0
+	}
+
+	// apply and cleanup act only while the lease still names this run.
+	if h.lease == nil || h.lease.runID != runID {
+		if mode == "cleanup" {
+			return 0
+		}
+
+		_, _ = io.WriteString(out, "the relay lease is no longer held by this run")
+
+		return 1
 	}
 
 	if mode == h.failMode {
 		_, _ = io.WriteString(out, "boom")
 		return 1
+	}
+
+	if mode == "cleanup" {
+		h.lease = nil
 	}
 
 	return 0
@@ -973,6 +1029,26 @@ func (h *fakeSSHHost) recorded() ([]string, []map[string]any, []string) {
 	defer h.mu.Unlock()
 
 	return append([]string(nil), h.modes...), append([]map[string]any(nil), h.params...), append([]string(nil), h.commands...)
+}
+
+// setLease seeds the lease, standing in for another run's lock file.
+func (h *fakeSSHHost) setLease(runID, owner string, heartbeat time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	h.lease = &fakeLease{runID: runID, owner: owner, heartbeat: heartbeat}
+}
+
+// leaseOwner returns the owner named in the lease, or "" when it is free.
+func (h *fakeSSHHost) leaseOwner() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if h.lease == nil {
+		return ""
+	}
+
+	return h.lease.owner
 }
 
 // newEchoTarget is a testbed endpoint that echoes what it receives.
@@ -1024,7 +1100,7 @@ func freePort(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
-func relayConfig(h *fakeSSHHost, lockPort int, targets ...veeam.RelayTarget) veeam.RelayConfig {
+func relayConfig(h *fakeSSHHost, targets ...veeam.RelayTarget) veeam.RelayConfig {
 	var d net.Dialer
 
 	return veeam.RelayConfig{
@@ -1034,7 +1110,6 @@ func relayConfig(h *fakeSSHHost, lockPort int, targets ...veeam.RelayTarget) vee
 		Targets:      targets,
 		HostNames:    map[string]string{"vc.nimbus.internal": "127.0.0.1"},
 		Owner:        "run test",
-		LockPort:     lockPort,
 		LockTimeout:  time.Second,
 		LockInterval: 50 * time.Millisecond,
 		Dial:         d.DialContext,
@@ -1045,14 +1120,14 @@ func TestRelayForwardsAndCleansUp(t *testing.T) {
 	h := newFakeSSHHost(t)
 	target := newEchoTarget(t)
 
-	r, err := veeam.StartRelay(t.Context(), relayConfig(h, freePort(t), veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}}))
+	r, err := veeam.StartRelay(t.Context(), relayConfig(h, veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}}))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	modes, params, commands := h.recorded()
-	if strings.Join(modes, ",") != "apply" {
-		t.Fatalf("modes = %v, want [apply]", modes)
+	if strings.Join(modes, ",") != "acquire,apply" {
+		t.Fatalf("modes = %v, want [acquire apply]", modes)
 	}
 
 	// The command line is a short bootstrap that reads the script from
@@ -1066,7 +1141,8 @@ func TestRelayForwardsAndCleansUp(t *testing.T) {
 		t.Errorf("bootstrap = %q", got)
 	}
 
-	p := params[0]
+	// params[0] is the acquire; params[1] is the apply that sets the host up.
+	p := params[1]
 	if p["adapter"] != veeam.DefaultLoopbackAdapter || p["owner"] != "run test" {
 		t.Errorf("params = %v", p)
 	}
@@ -1113,8 +1189,8 @@ func TestRelayForwardsAndCleansUp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if modes, _, _ := h.recorded(); strings.Join(modes, ",") != "apply,cleanup" {
-		t.Errorf("modes = %v, want [apply cleanup]", modes)
+	if modes, _, _ := h.recorded(); strings.Join(modes, ",") != "acquire,apply,cleanup" {
+		t.Errorf("modes = %v, want [acquire apply cleanup]", modes)
 	}
 
 	if err := r.Close(t.Context()); err != nil {
@@ -1127,7 +1203,7 @@ func TestRelayListenPort(t *testing.T) {
 	target := newEchoTarget(t)
 	listen := freePort(t)
 
-	r, err := veeam.StartRelay(t.Context(), relayConfig(h, freePort(t), veeam.RelayTarget{
+	r, err := veeam.StartRelay(t.Context(), relayConfig(h, veeam.RelayTarget{
 		IP: "127.0.0.1", Ports: []int{target}, ListenPorts: map[int]int{target: listen},
 	}))
 	if err != nil {
@@ -1136,8 +1212,9 @@ func TestRelayListenPort(t *testing.T) {
 
 	defer func() { _ = r.Close(t.Context()) }()
 
+	// params[0] is the acquire; params[1] is the apply with the forwards.
 	_, params, _ := h.recorded()
-	forwards, _ := params[0]["forwards"].([]any)
+	forwards, _ := params[1]["forwards"].([]any)
 	f, _ := forwards[0].(map[string]any)
 
 	// VBR connects to the listen port; the runner dials the target port.
@@ -1170,50 +1247,55 @@ func TestRelayListenPort(t *testing.T) {
 
 func TestRelayLockSerializesRuns(t *testing.T) {
 	h := newFakeSSHHost(t)
-	h.owner = "run first"
 	target := newEchoTarget(t)
-	lockPort := freePort(t)
 	tgt := veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}}
 
-	first, err := veeam.StartRelay(t.Context(), relayConfig(h, lockPort, tgt))
+	firstCfg := relayConfig(h, tgt)
+	firstCfg.Owner = "run first"
+
+	first, err := veeam.StartRelay(t.Context(), firstCfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	cfg := relayConfig(h, lockPort, tgt)
+	// A second run cannot take a lease the first still holds. It waits, then
+	// times out naming the holder.
+	cfg := relayConfig(h, tgt)
 	cfg.LockTimeout = 200 * time.Millisecond
 
 	var logs []string
 
 	cfg.Logf = func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
 
-	if _, err := veeam.StartRelay(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "another run held the relay") ||
+	if _, err := veeam.StartRelay(t.Context(), cfg); err == nil ||
+		!strings.Contains(err.Error(), "another run held the relay") ||
 		!strings.Contains(err.Error(), "run first") {
-		t.Fatalf("expected a lock timeout naming the holder, got %v", err)
+		t.Fatalf("expected a lease timeout naming the holder, got %v", err)
 	}
 
 	if len(logs) == 0 || !strings.Contains(logs[0], "waiting") {
 		t.Errorf("logs = %v", logs)
 	}
 
-	// The run that timed out only asked who holds the lock.
+	// The first run's acquire and apply are modes[0] and modes[1]; the run
+	// that timed out only tried to acquire, and never changed the host.
 	modes, _, _ := h.recorded()
-	if modes[0] != "apply" || len(modes) < 2 {
-		t.Errorf("modes = %v", modes)
+	if len(modes) < 3 || modes[0] != "acquire" || modes[1] != "apply" {
+		t.Fatalf("modes = %v", modes)
 	}
 
-	for _, m := range modes[1:] {
-		if m != "owner" {
+	for _, m := range modes[2:] {
+		if m != "acquire" {
 			t.Errorf("modes = %v; the waiting run changed the host", modes)
 		}
 	}
 
-	// A run waiting for the lock gets it once the holder goes away.
+	// It gets the lease once the holder releases it.
 	cfg.LockTimeout = 5 * time.Second
 	cfg.Logf = nil
 
 	go func() {
-		time.Sleep(300 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond)
 		_ = first.Close(context.Background())
 	}()
 
@@ -1225,31 +1307,88 @@ func TestRelayLockSerializesRuns(t *testing.T) {
 	_ = second.Close(t.Context())
 }
 
+func TestRelayLockReclaimsStaleLease(t *testing.T) {
+	h := newFakeSSHHost(t)
+	target := newEchoTarget(t)
+	tgt := veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}}
+
+	// A run that died left a lease whose timestamp is far older than the TTL.
+	h.setLease("dead-run", "run dead", time.Now().Add(-time.Hour))
+
+	cfg := relayConfig(h, tgt)
+	// Do not wait: a stale lease is reclaimed on the first try.
+	cfg.LockTimeout = 0
+	cfg.Owner = "run live"
+
+	r, err := veeam.StartRelay(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("a stale lease should be reclaimed without waiting: %v", err)
+	}
+
+	defer func() { _ = r.Close(t.Context()) }()
+
+	if modes, _, _ := h.recorded(); strings.Join(modes, ",") != "acquire,apply" {
+		t.Errorf("modes = %v, want [acquire apply]", modes)
+	}
+
+	if owner := h.leaseOwner(); owner != "run live" {
+		t.Errorf("lease owner = %q, want \"run live\"", owner)
+	}
+}
+
+func TestRelayCleanupKeepsAnotherRunsLease(t *testing.T) {
+	h := newFakeSSHHost(t)
+	target := newEchoTarget(t)
+	tgt := veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}}
+
+	r, err := veeam.StartRelay(t.Context(), relayConfig(h, tgt))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Another run reclaimed the lease while this one was paused (its lease
+	// went stale). Close must not tear down the other run's relay: cleanup
+	// sees the lease no longer names this run and changes nothing.
+	h.setLease("other-run", "run other", time.Now())
+
+	if err := r.Close(t.Context()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	if owner := h.leaseOwner(); owner != "run other" {
+		t.Errorf("lease owner = %q; cleanup released another run's lease", owner)
+	}
+}
+
 func TestRelaySetupFailureCleansUpAndReleasesLock(t *testing.T) {
 	h := newFakeSSHHost(t)
 	h.failMode = "apply"
 	target := newEchoTarget(t)
-	lockPort := freePort(t)
 	tgt := veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}}
 
-	if _, err := veeam.StartRelay(t.Context(), relayConfig(h, lockPort, tgt)); err == nil || !strings.Contains(err.Error(), "boom") {
+	if _, err := veeam.StartRelay(t.Context(), relayConfig(h, tgt)); err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("expected the setup error, got %v", err)
 	}
 
-	if modes, _, _ := h.recorded(); strings.Join(modes, ",") != "apply,cleanup" {
-		t.Errorf("modes = %v, want [apply cleanup]", modes)
+	if modes, _, _ := h.recorded(); strings.Join(modes, ",") != "acquire,apply,cleanup" {
+		t.Errorf("modes = %v, want [acquire apply cleanup]", modes)
+	}
+
+	// Setup failed while this run held the lease, so cleanup released it.
+	if owner := h.leaseOwner(); owner != "" {
+		t.Errorf("lease owner = %q; a failed setup did not release the lease", owner)
 	}
 
 	h.mu.Lock()
 	h.failMode = ""
 	h.mu.Unlock()
 
-	cfg := relayConfig(h, lockPort, tgt)
+	cfg := relayConfig(h, tgt)
 	cfg.LockTimeout = 0
 
 	r, err := veeam.StartRelay(t.Context(), cfg)
 	if err != nil {
-		t.Fatalf("the lock was not released: %v", err)
+		t.Fatalf("the lease was not released: %v", err)
 	}
 
 	_ = r.Close(t.Context())
@@ -1258,7 +1397,7 @@ func TestRelaySetupFailureCleansUpAndReleasesLock(t *testing.T) {
 func TestRelayUnreachableTarget(t *testing.T) {
 	h := newFakeSSHHost(t)
 
-	_, err := veeam.StartRelay(t.Context(), relayConfig(h, freePort(t), veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{freePort(t)}}))
+	_, err := veeam.StartRelay(t.Context(), relayConfig(h, veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{freePort(t)}}))
 	if err == nil || !strings.Contains(err.Error(), "cannot reach") {
 		t.Fatalf("expected an unreachable-target error, got %v", err)
 	}
@@ -1273,19 +1412,19 @@ func TestRelayRejectsBadConfig(t *testing.T) {
 	h := newFakeSSHHost(t)
 	target := newEchoTarget(t)
 
-	cfg := relayConfig(h, freePort(t), veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}})
+	cfg := relayConfig(h, veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}})
 	cfg.HostNames = map[string]string{"esx.nimbus.internal": "10.9.9.9"}
 
 	if _, err := veeam.StartRelay(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "not relayed") {
 		t.Errorf("expected an unrelayed host name error, got %v", err)
 	}
 
-	cfg = relayConfig(h, freePort(t), veeam.RelayTarget{IP: "::1", Ports: []int{target}})
+	cfg = relayConfig(h, veeam.RelayTarget{IP: "::1", Ports: []int{target}})
 	if _, err := veeam.StartRelay(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "not an IPv4 address") {
 		t.Errorf("expected an IPv4 error, got %v", err)
 	}
 
-	cfg = relayConfig(h, freePort(t), veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}})
+	cfg = relayConfig(h, veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}})
 	cfg.Password = "wrong"
 
 	if _, err := veeam.StartRelay(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "failed to log in") {

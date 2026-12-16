@@ -127,6 +127,36 @@ func unitTestsReconcile() {
 				Expect(instance.Labels).To(HaveKey(vmopv1.VMClassInstanceActiveLabelKey))
 			})
 
+			Context("legacy CPU annotation", func() {
+				listInstances := func() []vmopv1.VirtualMachineClassInstance {
+					list := &vmopv1.VirtualMachineClassInstanceList{}
+					ExpectWithOffset(1, ctx.Client.List(ctx, list, client.InNamespace(vmClassCtx.VMClass.Namespace))).To(Succeed())
+					return list.Items
+				}
+
+				It("copies the annotation onto the instance", func() {
+					const val = `{"requests":{"cores":"2","mhz":2000}}`
+					vmClassCtx.VMClass.Annotations = map[string]string{
+						vmopv1.ClassLegacyCPUAnnotationKey: val,
+					}
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+
+					items := listInstances()
+					Expect(items).To(HaveLen(1))
+					Expect(items[0].Annotations).To(HaveKeyWithValue(
+						vmopv1.ClassLegacyCPUAnnotationKey, val))
+				})
+
+				It("does not set the annotation when the class has none", func() {
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+
+					items := listInstances()
+					Expect(items).To(HaveLen(1))
+					Expect(items[0].Annotations).ToNot(HaveKey(
+						vmopv1.ClassLegacyCPUAnnotationKey))
+				})
+			})
+
 			Context("class hash and promoted CPU and memory presets", func() {
 				hashOf := func(class *vmopv1.VirtualMachineClass) string {
 					GinkgoHelper()

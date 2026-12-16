@@ -528,24 +528,26 @@ func (vs *vSphereVMProvider) getVM(
 	return vcVM, nil
 }
 
+// ComputeCPUMinFrequency computes the minimum CPU frequency across the hosts of
+// all the zones' clusters and caches it for CPUMinFrequencyMHz.
 func (vs *vSphereVMProvider) ComputeCPUMinFrequency(ctx context.Context) error {
 	minFreq, err := vs.computeCPUMinFrequency(ctx)
 	if err != nil {
 		// Might have a partial success (non-zero freq): store that if we haven't updated
 		// the min freq yet, and let the controller retry. This whole min CPU freq thing
 		// is kind of unfortunate & busted.
-		if atomic.CompareAndSwapUint64(&vs.minCPUFreq, 0, minFreq) {
-			vmopv1.SetClassCPUHostFrequencyMHz(minFreq)
-		}
+		atomic.CompareAndSwapUint64(&vs.minCPUFreq, 0, minFreq)
 		return err
 	}
 
 	atomic.StoreUint64(&vs.minCPUFreq, minFreq)
-	// Let the class conversions turn a legacy CPU, in cores, into a frequency
-	// without reading vCenter. This is temporary until the frequency comes
-	// from the ConfigTarget.
-	vmopv1.SetClassCPUHostFrequencyMHz(minFreq)
 	return nil
+}
+
+// CPUMinFrequencyMHz returns the minimum CPU frequency, in MHz, that
+// ComputeCPUMinFrequency last cached, or zero if it has not cached one.
+func (vs *vSphereVMProvider) CPUMinFrequencyMHz() uint64 {
+	return atomic.LoadUint64(&vs.minCPUFreq)
 }
 
 func (vs *vSphereVMProvider) computeCPUMinFrequency(ctx context.Context) (uint64, error) {

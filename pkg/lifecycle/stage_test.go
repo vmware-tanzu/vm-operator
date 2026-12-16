@@ -988,6 +988,87 @@ var _ = Describe("MarkUnknown", Label(testlabels.Controller), func() {
 	})
 })
 
+var _ = Describe("GetOrCreateLifecycleState EvaluationFailed", Label(testlabels.Controller), func() {
+	var (
+		vm     *vmopv1.VirtualMachine
+		getErr error
+		c      ctrlclient.Client
+	)
+
+	BeforeEach(func() {
+		vm = newVM()
+		getErr = nil
+		c = nil
+	})
+
+	JustBeforeEach(func() {
+		c = builder.NewFakeClientWithInterceptors(interceptor.Funcs{
+			Get: func(
+				ctx context.Context,
+				cl ctrlclient.WithWatch,
+				key ctrlclient.ObjectKey,
+				obj ctrlclient.Object,
+				opts ...ctrlclient.GetOption) error {
+
+				if getErr != nil {
+					return getErr
+				}
+				return cl.Get(ctx, key, obj, opts...)
+			},
+		})
+	})
+
+	It("sets Unknown with the EvaluationFailed reason on an error", func() {
+		getErr = errors.New("boom")
+		_, err := lifecycle.GetOrCreateLifecycleState(ctxOn(), c, vm)
+		Expect(err).To(HaveOccurred())
+		Expect(cond(vm).Status).To(Equal(metav1.ConditionUnknown))
+		Expect(cond(vm).Reason).To(Equal("EvaluationFailed"))
+		Expect(cond(vm).Message).To(HavePrefix("Could not evaluate lifecycle hooks: "))
+		Expect(cond(vm).Message).To(ContainSubstring("boom"))
+	})
+
+	It("writes nothing for a conflict", func() {
+		getErr = apierrors.NewConflict(
+			schema.GroupResource{Resource: "lifecyclestates"}, "x", errors.New("c"))
+		_, err := lifecycle.GetOrCreateLifecycleState(ctxOn(), c, vm)
+		Expect(err).To(HaveOccurred())
+		Expect(cond(vm)).To(BeNil())
+	})
+
+	It("removes its own condition on success", func() {
+		getErr = errors.New("boom")
+		_, err := lifecycle.GetOrCreateLifecycleState(ctxOn(), c, vm)
+		Expect(err).To(HaveOccurred())
+
+		getErr = nil
+		_, err = lifecycle.GetOrCreateLifecycleState(ctxOn(), c, vm)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(cond(vm)).To(BeNil())
+	})
+
+	It("leaves a stage condition alone on success", func() {
+		lifecycle.MarkUnknown(vm, lifecycle.StageDelete, errors.New("boom"))
+		_, err := lifecycle.GetOrCreateLifecycleState(ctxOn(), c, vm)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(cond(vm)).ToNot(BeNil())
+		Expect(cond(vm).Reason).To(Equal("DeleteStage"))
+	})
+
+	It("writes and removes nothing with the capability off", func() {
+		conditions.Set(vm, &metav1.Condition{
+			Type:   vmopv1.VirtualMachineConditionLifecycleHookReady,
+			Status: metav1.ConditionUnknown,
+			Reason: vmopv1.VirtualMachineLifecycleHookReadyEvaluationFailedReason,
+		})
+		getErr = errors.New("boom")
+		_, err := lifecycle.GetOrCreateLifecycleState(ctxOff(), c, vm)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(cond(vm)).ToNot(BeNil())
+		Expect(cond(vm).Reason).To(Equal("EvaluationFailed"))
+	})
+})
+
 var _ = Describe("ReleaseLifecycleState", Label(testlabels.Controller), func() {
 	var (
 		vm  *vmopv1.VirtualMachine
@@ -1006,7 +1087,7 @@ var _ = Describe("ReleaseLifecycleState", Label(testlabels.Controller), func() {
 			newState(
 				stage(lifecycle.StageDelete, true, false),
 				stage(lifecycle.StageCreate, false, true)))
-		Expect(lifecycle.ReleaseLifecycleState(ctxOn(), c, c, vm, nil)).To(Succeed())
+		Expect(lifecycle.ReleaseLifecycleState(ctxOn(), c, vm, nil)).To(Succeed())
 
 		got := getState(c)
 		Expect(got.Finalizers).To(ConsistOf(otherFin))
@@ -1019,7 +1100,7 @@ var _ = Describe("ReleaseLifecycleState", Label(testlabels.Controller), func() {
 	It("is a no-op, and creates nothing, when the VM has no LifecycleState", func() {
 		c = builder.NewFakeClientWithInterceptors(countingFuncs(cnt, interceptor.Funcs{}))
 
-		Expect(lifecycle.ReleaseLifecycleState(ctxOn(), c, c, vm, nil)).To(Succeed())
+		Expect(lifecycle.ReleaseLifecycleState(ctxOn(), c, vm, nil)).To(Succeed())
 		Expect(cnt.create.Load()).To(BeZero())
 		Expect(cnt.patch.Load()).To(BeZero())
 	})
@@ -1030,14 +1111,14 @@ var _ = Describe("ReleaseLifecycleState", Label(testlabels.Controller), func() {
 		c = builder.NewFakeClientWithInterceptors(
 			countingFuncs(cnt, interceptor.Funcs{}), s)
 
-		Expect(lifecycle.ReleaseLifecycleState(ctxOn(), c, c, vm, nil)).To(Succeed())
+		Expect(lifecycle.ReleaseLifecycleState(ctxOn(), c, vm, nil)).To(Succeed())
 		Expect(cnt.patch.Load()).To(BeZero())
 	})
 
 	It("returns a conflict and keeps the other writer's finalizer", func() {
 		c = builder.NewFakeClientWithInterceptors(
 			conflictOnPatch(), newState())
-		err := lifecycle.ReleaseLifecycleState(ctxOn(), c, c, vm, nil)
+		err := lifecycle.ReleaseLifecycleState(ctxOn(), c, vm, nil)
 		Expect(apierrors.IsConflict(err)).To(BeTrue())
 		Expect(getState(c).Finalizers).To(ConsistOf(finalizer, otherFin))
 	})
@@ -1049,7 +1130,7 @@ var _ = Describe("ReleaseLifecycleState", Label(testlabels.Controller), func() {
 				countingFuncs(cnt, interceptor.Funcs{}), state)
 
 			Expect(lifecycle.ReleaseLifecycleState(
-				ctxOn(), c, c, vm, state)).To(Succeed())
+				ctxOn(), c, vm, state)).To(Succeed())
 			Expect(cnt.get.Load()).To(BeZero())
 			Expect(cnt.patch.Load()).To(Equal(int32(1)))
 			Expect(getState(c).Finalizers).To(ConsistOf(otherFin))
@@ -1075,7 +1156,7 @@ var _ = Describe("ReleaseLifecycleState", Label(testlabels.Controller), func() {
 			// The release reuses the state that holds the resume write's
 			// resourceVersion, so it neither reads nor conflicts.
 			Expect(lifecycle.ReleaseLifecycleState(
-				ctxOn(), c, c, vm, state)).To(Succeed())
+				ctxOn(), c, vm, state)).To(Succeed())
 			Expect(cnt.patch.Load()).To(Equal(int32(1)))
 			Expect(cnt.get.Load()).To(BeZero())
 			Expect(getState(c).Finalizers).To(ConsistOf(otherFin))
@@ -1088,65 +1169,36 @@ var _ = Describe("ReleaseLifecycleState", Label(testlabels.Controller), func() {
 				countingFuncs(cnt, interceptor.Funcs{}), state)
 
 			Expect(lifecycle.ReleaseLifecycleState(
-				ctxOn(), c, c, vm, state)).To(Succeed())
+				ctxOn(), c, vm, state)).To(Succeed())
 			Expect(cnt.patch.Load()).To(BeZero())
-		})
-
-		It("does not read through the API reader with the capability off", func() {
-			state := newState()
-			c = builder.NewFakeClientWithInterceptors(
-				countingFuncs(cnt, interceptor.Funcs{}), state)
-			reader := &counts{}
-			apiReader := builder.NewFakeClientWithInterceptors(
-				countingFuncs(reader, interceptor.Funcs{}))
-
-			Expect(lifecycle.ReleaseLifecycleState(
-				ctxOff(), c, apiReader, vm, state)).To(Succeed())
-			Expect(reader.get.Load()).To(BeZero())
-			Expect(getState(c).Finalizers).To(ConsistOf(otherFin))
 		})
 	})
 
 	When("the capability is off", func() {
-		It("reads through the API reader and removes the finalizer", func() {
+		It("makes no read and no write, with or without a supplied state", func() {
+			state := newState(stage(lifecycle.StageDelete, true, false))
 			c = builder.NewFakeClientWithInterceptors(
-				countingFuncs(cnt, interceptor.Funcs{}), newState())
-			reader := &counts{}
-			apiReader := builder.NewFakeClientWithInterceptors(
-				countingFuncs(reader, interceptor.Funcs{}), newState())
+				countingFuncs(cnt, interceptor.Funcs{}), state)
 
-			// With the capability off the object must come from the API reader.
-			Expect(lifecycle.ReleaseLifecycleState(
-				ctxOff(), c, apiReader, vm, nil)).To(Succeed())
-			Expect(reader.get.Load()).To(Equal(int32(1)))
+			Expect(lifecycle.ReleaseLifecycleState(ctxOff(), c, vm, nil)).To(Succeed())
+			Expect(lifecycle.ReleaseLifecycleState(ctxOff(), c, vm, state)).To(Succeed())
 			Expect(cnt.get.Load()).To(BeZero())
-			Expect(getState(c).Finalizers).To(ConsistOf(otherFin))
+			Expect(cnt.create.Load()).To(BeZero())
+			Expect(cnt.patch.Load()).To(BeZero())
+			Expect(getState(c).Finalizers).To(ConsistOf(finalizer, otherFin))
 		})
+	})
 
-		It("is a no-op when the object is not found", func() {
-			c = builder.NewFakeClient()
-			Expect(lifecycle.ReleaseLifecycleState(
-				ctxOff(), c, c, vm, nil)).To(Succeed())
-		})
+	When("the capability is on and the object is not bound to the VM", func() {
+		It("returns an error and keeps the finalizer", func() {
+			state := newState()
+			state.OwnerReferences = nil
+			c = builder.NewFakeClientWithInterceptors(
+				countingFuncs(cnt, interceptor.Funcs{}), state)
 
-		It("is a no-op when the CRD is not installed", func() {
-			c = builder.NewFakeClient()
-			noMatch := builder.NewFakeClientWithInterceptors(interceptor.Funcs{
-				Get: func(
-					_ context.Context,
-					_ ctrlclient.WithWatch,
-					_ ctrlclient.ObjectKey,
-					_ ctrlclient.Object,
-					_ ...ctrlclient.GetOption) error {
-
-					return &apimeta.NoKindMatchError{
-						GroupKind: schema.GroupKind{
-							Group: lifecycle.TargetGroup, Kind: "LifecycleState"},
-					}
-				},
-			})
-			Expect(lifecycle.ReleaseLifecycleState(
-				ctxOff(), c, noMatch, vm, nil)).To(Succeed())
+			Expect(lifecycle.ReleaseLifecycleState(ctxOn(), c, vm, nil)).To(
+				MatchError(ContainSubstring("is not bound to VirtualMachine")))
+			Expect(cnt.patch.Load()).To(BeZero())
 		})
 	})
 })

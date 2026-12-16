@@ -91,7 +91,7 @@ var _ = Describe("FuzzyConversion", Label("api", "fuzz"), func() {
 				},
 				Hub:         &vmopv1.VirtualMachineClass{},
 				Spoke:       &vmopv1a5.VirtualMachineClass{},
-				FuzzerFuncs: []fuzzer.FuzzerFuncs{fuzztests.ClassPolicyFuzzerFuncs, legacyClassCPUFuzzerFuncs, overrideVirtualMachineFieldsFuncs},
+				FuzzerFuncs: []fuzzer.FuzzerFuncs{fuzztests.ClassPolicyFuzzerFuncs, overrideVirtualMachineFieldsFuncs},
 			}
 		})
 		Context("Spoke-Hub-Spoke", func() {
@@ -298,8 +298,6 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 		{"v1alpha5", func() ctrlconversion.Convertible { return &vmopv1a5.VirtualMachineClass{} }},
 	} {
 		Context(version.name, func() {
-			BeforeEach(func() { vmopv1.SetClassCPUHostFrequencyMHz(2000) })
-			AfterEach(func() { vmopv1.SetClassCPUHostFrequencyMHz(0) })
 			It("retains typed policies alongside unprojectable raw ExtraConfig", func() {
 				for _, raw := range []string{`{"extraConfig":{"legacy":true}}`, `{"extraConfig":"legacy"}`} {
 					hub := classWithPolicies()
@@ -488,15 +486,17 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(hub.Spec.CPU.Min.Cmp(*hub.Spec.CPU.Default)).To(BeZero())
 				Expect(hub.Spec.CPU.Max.Cmp(*hub.Spec.CPU.Default)).To(BeZero())
 				Expect(hub.Spec.Memory.Default.String()).To(Equal("4Gi"))
-				// The legacy CPU is in cores, so the conversion turns it into a
-				// frequency with the host frequency, 2000 MHz here.
-				Expect(hub.Spec.Resources.Requests.CPUFrequency).To(Equal(&vmopv1.CPUFrequencyRange{
-					Min: ptr.To(vmopv1.CPUFrequency("4000MHz")), Max: ptr.To(vmopv1.CPUFrequency("4000MHz")), Default: ptr.To(vmopv1.CPUFrequency("4000MHz")),
+				// The legacy CPU is in cores, which a conversion cannot turn into
+				// a frequency because it cannot read the host frequency. It
+				// records the cores in an annotation for the class mutation
+				// webhook and leaves the frequency unset.
+				Expect(hub.Spec.Resources.Requests.CPUFrequency).To(BeNil())
+				Expect(hub.Spec.Resources.Limits.CPUFrequency).To(BeNil())
+				Expect(vmopv1.ParseClassLegacyCPU(hub.Annotations)).To(Equal(vmopv1.ClassLegacyCPU{
+					Requests: vmopv1.ClassLegacyCPUValue{Cores: "2"},
+					Limits:   vmopv1.ClassLegacyCPUValue{Cores: "4"},
 				}))
 				Expect(hub.Spec.Resources.Requests.Memory.Default.String()).To(Equal("1Gi"))
-				Expect(hub.Spec.Resources.Limits.CPUFrequency).To(Equal(&vmopv1.CPUFrequencyRange{
-					Min: ptr.To(vmopv1.CPUFrequency("8000MHz")), Max: ptr.To(vmopv1.CPUFrequency("8000MHz")), Default: ptr.To(vmopv1.CPUFrequency("8000MHz")),
-				}))
 				Expect(hub.Spec.Resources.Limits.Memory.Default.String()).To(Equal("8Gi"))
 				Expect(*hub.Spec.ReservedProfileName.Default).To(Equal("profile-a"))
 				Expect(*hub.Spec.ReservedProfileName.Allowed).To(Equal([]string{"profile-a"}))
@@ -577,12 +577,25 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				var hub vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&hub)).To(Succeed())
 				hub.Spec.Resources.Limits.Memory = vmopv1.FixedClassResource(resource.MustParse("2Gi"))
-				// 2GHz is 1 core at the 2000 MHz host frequency.
+				// 2GHz is 1 core at the 2000 MHz host frequency, which the class
+				// mutation webhook records when it sets a frequency.
 				hub.Spec.Resources.Limits.CPUFrequency = &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("2GHz"))}
+				vmopv1.SetClassLegacyCPU(&hub.ObjectMeta, vmopv1.ClassLegacyCPU{
+					Limits: vmopv1.ClassLegacyCPUValue{MHz: 2000},
+				})
 
 				down := version.newSpoke()
 				Expect(down.ConvertFrom(&hub)).To(Succeed())
 				Expect(legacyLimits(down)).To(Equal(map[string]any{"cpu": "1", "memory": "2Gi"}))
+			})
+
+			It("reads a frequency with no recorded host frequency back as no limit cores", func() {
+				hub := classWithPolicies()
+				hub.Spec.Resources.Limits.CPUFrequency = &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("2GHz"))}
+
+				down := version.newSpoke()
+				Expect(down.ConvertFrom(hub)).To(Succeed())
+				Expect(legacyLimits(down)["cpu"]).To(Equal("0"))
 			})
 
 			It("keeps size ranges through an older-client write that changes another field", func() {
@@ -619,8 +632,13 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(hub.Annotations).NotTo(HaveKey(utilconversion.AnnotationKey))
 			})
 
-			It("replaces a CPU frequency when an older client changes the CPU in cores and keeps the other", func() {
+			It("records cores an older client sets, unsets that frequency and keeps the other", func() {
 				hub := classWithPolicies()
+				// The class mutation webhook recorded the host frequency it used.
+				vmopv1.SetClassLegacyCPU(&hub.ObjectMeta, vmopv1.ClassLegacyCPU{
+					Requests: vmopv1.ClassLegacyCPUValue{MHz: 2000},
+					Limits:   vmopv1.ClassLegacyCPUValue{MHz: 2000},
+				})
 				spoke := version.newSpoke()
 				Expect(spoke.ConvertFrom(hub)).To(Succeed())
 				data, err := json.Marshal(spoke)
@@ -632,16 +650,34 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(err).NotTo(HaveOccurred())
 				edited := version.newSpoke()
 				Expect(json.Unmarshal(data, edited)).To(Succeed())
+				Expect(edited.(metav1.Object).GetAnnotations()).NotTo(HaveKey(vmopv1.ClassLegacyCPUAnnotationKey))
 
 				var restored vmopv1.VirtualMachineClass
 				Expect(edited.ConvertTo(&restored)).To(Succeed())
-				// The older client changed the request to 4 cores, which is
-				// 8000 MHz at the 2000 MHz host frequency. The limit it did
-				// not change keeps its preserved frequency.
-				Expect(restored.Spec.Resources.Requests.CPUFrequency).To(Equal(&vmopv1.CPUFrequencyRange{
-					Min: ptr.To(vmopv1.CPUFrequency("8000MHz")), Max: ptr.To(vmopv1.CPUFrequency("8000MHz")), Default: ptr.To(vmopv1.CPUFrequency("8000MHz")),
-				}))
+				// The older client changed the request to 4 cores. The
+				// conversion cannot turn that into a frequency, so it records
+				// the cores, and the class mutation webhook computes it. The
+				// limit it did not change keeps its preserved frequency.
+				Expect(restored.Spec.Resources.Requests.CPUFrequency).To(BeNil())
+				legacy := vmopv1.ParseClassLegacyCPU(restored.Annotations)
+				Expect(legacy.Requests).To(Equal(vmopv1.ClassLegacyCPUValue{Cores: "4"}))
+				Expect(legacy.Limits.MHz).To(Equal(int64(2000)))
 				Expect(restored.Spec.Resources.Limits.CPUFrequency).To(Equal(hub.Spec.Resources.Limits.CPUFrequency))
+			})
+
+			It("restores the legacy CPU annotation through an unchanged older-client write", func() {
+				hub := classWithPolicies()
+				vmopv1.SetClassLegacyCPU(&hub.ObjectMeta, vmopv1.ClassLegacyCPU{
+					Requests: vmopv1.ClassLegacyCPUValue{Cores: "2", MHz: 2000},
+				})
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub)).To(Succeed())
+				Expect(spoke.(metav1.Object).GetAnnotations()).NotTo(HaveKey(vmopv1.ClassLegacyCPUAnnotationKey))
+
+				var restored vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Annotations).To(Equal(hub.Annotations))
+				Expect(restored.Spec.Resources).To(Equal(hub.Spec.Resources))
 			})
 
 			It("stores only the resources and device policies in the conversion annotation", func() {
@@ -1898,11 +1934,14 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 					}}`), spoke)).To(Succeed())
 				var hub vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&hub)).To(Succeed())
-				// A zero request is unset. The 2 core limit is 4000 MHz at the
-				// 2000 MHz host frequency.
+				// A zero request is unset. The 2 core limit is recorded as cores
+				// until the class mutation webhook sets the frequency.
 				Expect(hub.Spec.Resources.Requests.CPUFrequency).To(BeNil())
 				Expect(hub.Spec.Resources.Requests.Memory.Default.String()).To(Equal("1Gi"))
-				Expect(hub.Spec.Resources.Limits.CPUFrequency.Default).To(Equal(ptr.To(vmopv1.CPUFrequency("4000MHz"))))
+				Expect(hub.Spec.Resources.Limits.CPUFrequency).To(BeNil())
+				Expect(vmopv1.ParseClassLegacyCPU(hub.Annotations)).To(Equal(vmopv1.ClassLegacyCPU{
+					Limits: vmopv1.ClassLegacyCPUValue{Cores: "2"},
+				}))
 				Expect(hub.Spec.Resources.Limits.Memory).To(BeNil())
 				Expect(hub.Spec.CPU).NotTo(BeNil())
 
@@ -1911,6 +1950,18 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				var restored vmopv1.VirtualMachineClass
 				Expect(down.ConvertTo(&restored)).To(Succeed())
 				Expect(apiequality.Semantic.DeepEqual(restored.Spec.Resources, hub.Spec.Resources)).To(BeTrue())
+				Expect(restored.Annotations).To(Equal(hub.Annotations))
+				legacyLimits := func() string {
+					data, err := json.Marshal(down)
+					Expect(err).NotTo(HaveOccurred())
+					var obj map[string]any
+					Expect(json.Unmarshal(data, &obj)).To(Succeed())
+					limits, _, err := unstructured.NestedMap(obj, "spec", "policies", "resources", "limits")
+					Expect(err).NotTo(HaveOccurred())
+					return limits["cpu"].(string)
+				}
+				// An older client still reads the cores it wrote.
+				Expect(legacyLimits()).To(Equal("2"))
 			})
 
 			It("projects unset requests and limits to zero legacy values", func() {
@@ -2127,8 +2178,6 @@ var _ = Describe("VMClass allocation conversions", Label("api"), func() {
 		{"v1alpha5", func() any { return &vmopv1a5.VirtualMachineClassResources{} }},
 	} {
 		Context(version.name, func() {
-			BeforeEach(func() { vmopv1.SetClassCPUHostFrequencyMHz(2000) })
-			AfterEach(func() { vmopv1.SetClassCPUHostFrequencyMHz(0) })
 
 			It("converts allocations and isolates quantity storage", func() {
 				scheme := runtime.NewScheme()
@@ -2482,19 +2531,6 @@ var _ = Describe("Class ConfigSpec projection errors", Label("api"), func() {
 		Expect(older.ConvertTo(&restored)).To(Succeed())
 	})
 })
-
-// legacyClassCPUFuzzerFuncs leaves the CPU of a legacy class allocation unset.
-// It is in cores, which the conversion turns into a CPU frequency with the host
-// frequency. That is not set in a fuzz round trip, and an arbitrary core
-// count does not survive the rounding, so the fuzzer does not fill it.
-func legacyClassCPUFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
-	return []interface{}{
-		func(in *vmopv1a5.VirtualMachineResourceSpec, c randfill.Continue) {
-			c.FillNoCustom(in)
-			in.Cpu = resource.Quantity{}
-		},
-	}
-}
 
 var _ = Describe("Indexed class ExtraConfig overlay", Label("api"), func() {
 	It("merges many keys once while preserving residual duplicates and typed precedence", func() {

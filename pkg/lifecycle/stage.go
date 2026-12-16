@@ -106,11 +106,21 @@ type Result struct {
 func GetOrCreateLifecycleState(
 	ctx context.Context,
 	k8sClient ctrlclient.Client,
-	vm *vmopv1.VirtualMachine) (*lifecyclev1.LifecycleState, error) {
+	vm *vmopv1.VirtualMachine) (_ *lifecyclev1.LifecycleState, retErr error) {
 
 	if !pkgcfg.FromContext(ctx).Features.LifecycleHooks {
 		return nil, nil
 	}
+
+	// No stage is known here, so a failure is recorded with its own reason. A
+	// call site at a checkpoint replaces it with the stage reason.
+	defer func() {
+		if retErr != nil {
+			markEvaluationFailed(vm, retErr)
+		} else {
+			clearEvaluationFailed(vm)
+		}
+	}()
 
 	state, err := getState(ctx, k8sClient, vm)
 	if err != nil {
@@ -367,36 +377,63 @@ func MarkUnknown(
 	})
 }
 
+// markEvaluationFailed records that the VM's hooks could not be evaluated
+// before any stage was known, such as when getting or creating its
+// LifecycleState fails. Nothing is written for a conflict, which the caller's
+// requeue retries.
+func markEvaluationFailed(vm *vmopv1.VirtualMachine, err error) {
+	if err == nil || apierrors.IsConflict(err) {
+		return
+	}
+	conditions.Set(vm, &metav1.Condition{
+		Type:   conditionType,
+		Status: metav1.ConditionUnknown,
+		Reason: vmopv1.VirtualMachineLifecycleHookReadyEvaluationFailedReason,
+		Message: fmt.Sprintf(
+			"Could not evaluate lifecycle hooks: %v", err),
+	})
+}
+
+// clearEvaluationFailed removes the condition set by markEvaluationFailed. A
+// condition written for a stage is left untouched.
+func clearEvaluationFailed(vm *vmopv1.VirtualMachine) {
+	c := conditions.Get(vm, conditionType)
+	if c != nil &&
+		c.Reason == vmopv1.VirtualMachineLifecycleHookReadyEvaluationFailedReason {
+
+		conditions.Delete(vm, conditionType)
+	}
+}
+
 // ReleaseLifecycleState removes VM Operator's finalizer from the VM's
 // LifecycleState, and releases any stage still paused in the same write. It
-// never creates or deletes the object. It is a no-op if the VM has no
-// LifecycleState or the finalizer is already gone.
+// never creates or deletes the object. It is a no-op if the capability is off,
+// the VM has no LifecycleState, or the finalizer is already gone.
+//
+// With the capability off nothing is read or written, so a VM delete costs no
+// call on a Supervisor that never enabled it. A LifecycleState that still
+// carries the finalizer when the capability is turned off is removed by the
+// operator, as documented.
 //
 // If state is not nil, it is used as is and nothing is read. Pass the state a
 // preceding ReconcileStage wrote to: that call leaves it holding the new
 // resourceVersion, whereas a read through the cache can be stale and conflict
-// with that write. If state is nil, the existing object is read; with the
-// capability off that is through apiReader so that no informer is started,
-// which keeps an object created while the capability was on from blocking VM
-// and namespace deletion.
+// with that write. If state is nil, the existing object is read through the
+// cache.
 func ReleaseLifecycleState(
 	ctx context.Context,
 	k8sClient ctrlclient.Client,
-	apiReader ctrlclient.Reader,
 	vm *vmopv1.VirtualMachine,
 	state *lifecyclev1.LifecycleState) error {
 
+	if !pkgcfg.FromContext(ctx).Features.LifecycleHooks {
+		return nil
+	}
+
 	if state == nil {
-		reader := ctrlclient.Reader(k8sClient)
-		if !pkgcfg.FromContext(ctx).Features.LifecycleHooks {
-			reader = apiReader
-		}
 		var err error
-		state, err = getState(ctx, reader, vm)
+		state, err = getState(ctx, k8sClient, vm)
 		if err != nil {
-			if apimeta.IsNoMatchError(err) {
-				return nil
-			}
 			return err
 		}
 	}

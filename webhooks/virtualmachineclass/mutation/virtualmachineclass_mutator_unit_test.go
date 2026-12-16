@@ -6,6 +6,7 @@ package mutation_test
 
 import (
 	"encoding/json"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -13,8 +14,13 @@ import (
 	admissionv1 "k8s.io/api/admission/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
+
+	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 	"github.com/vmware-tanzu/vm-operator/webhooks/virtualmachineclass/mutation"
@@ -133,6 +139,200 @@ func unitTestsMutating() {
 		}
 	})
 
+	Describe("legacy CPU", func() {
+		var (
+			classless bool
+			targets   []client.Object
+			cached    func() uint64
+		)
+
+		BeforeEach(func() {
+			classless = true
+			targets = nil
+			cached = nil
+		})
+
+		// mutate runs the mutator for the class and returns the class the
+		// patches produce.
+		mutate := func(op admissionv1.Operation, class *vmopv1.VirtualMachineClass) (*vmopv1.VirtualMachineClass, admission.Response) {
+			obj, err := builder.ToUnstructured(class)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.Obj = obj
+			ctx.WebhookRequestContext.OldObj = obj.DeepCopyObject().(*unstructured.Unstructured)
+			ctx.WebhookRequestContext.Op = op
+			ctx.WebhookRequestContext.RawObj, err = json.Marshal(class)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.WebhookContext.Context = pkgcfg.UpdateContext(
+				pkgcfg.NewContext(),
+				func(config *pkgcfg.Config) { config.Features.VMServiceClasslessVM = classless })
+
+			m := mutation.NewMutatorWithMinCPUFrequency(builder.NewFakeClient(targets...), cached)
+			response := m.Mutate(&ctx.WebhookRequestContext)
+			Expect(response.Allowed).To(BeTrue())
+
+			var doc map[string]any
+			Expect(json.Unmarshal(ctx.WebhookRequestContext.RawObj, &doc)).To(Succeed())
+			for _, patch := range response.Patches {
+				applyPatch(doc, patch.Operation, patch.Path, patch.Value)
+			}
+			raw, err := json.Marshal(doc)
+			Expect(err).ToNot(HaveOccurred())
+			result := &vmopv1.VirtualMachineClass{}
+			Expect(json.Unmarshal(raw, result)).To(Succeed())
+			return result, response
+		}
+
+		// baseClass is the dummy class without CPU or memory resources.
+		baseClass := func() *vmopv1.VirtualMachineClass {
+			class := ctx.vmClass.DeepCopy()
+			class.Spec.Resources.Requests = vmopv1.VirtualMachineClassResourceSpec{}
+			class.Spec.Resources.Limits = vmopv1.VirtualMachineClassResourceSpec{}
+			return class
+		}
+
+		withCores := func(requests, limits string) *vmopv1.VirtualMachineClass {
+			class := baseClass()
+			vmopv1.SetClassLegacyCPU(&class.ObjectMeta, vmopv1.ClassLegacyCPU{
+				Requests: vmopv1.ClassLegacyCPUValue{Cores: requests},
+				Limits:   vmopv1.ClassLegacyCPUValue{Cores: limits},
+			})
+			return class
+		}
+
+		configTarget := func(name string, mhz int64) *vimv1.ConfigTarget {
+			target := &vimv1.ConfigTarget{}
+			target.Name = name
+			target.Status.MinHostCPUMHz = mhz
+			return target
+		}
+
+		for _, op := range []admissionv1.Operation{admissionv1.Create, admissionv1.Update} {
+			Context("on "+string(op), func() {
+				When("the classless VM capability is enabled", func() {
+					It("sets the frequency from the lowest ConfigTarget minimum and records it", func() {
+						targets = []client.Object{
+							configTarget("domain-c1", 2400),
+							configTarget("domain-c2", 2000),
+							configTarget("domain-c3", 0),
+						}
+						result, response := mutate(op, withCores("2", "4"))
+						Expect(response.Patches).ToNot(BeEmpty())
+						Expect(result.Spec.Resources.Requests.CPUFrequency).To(Equal(vmopv1.FixedClassCPUFrequency(4000)))
+						Expect(result.Spec.Resources.Limits.CPUFrequency).To(Equal(vmopv1.FixedClassCPUFrequency(8000)))
+						Expect(vmopv1.ParseClassLegacyCPU(result.Annotations)).To(Equal(vmopv1.ClassLegacyCPU{
+							Requests: vmopv1.ClassLegacyCPUValue{Cores: "2", MHz: 2000},
+							Limits:   vmopv1.ClassLegacyCPUValue{Cores: "4", MHz: 2000},
+						}))
+					})
+
+					It("ignores the provider's cached frequency", func() {
+						targets = []client.Object{configTarget("domain-c1", 2000)}
+						cached = func() uint64 { return 3000 }
+						result, _ := mutate(op, withCores("2", ""))
+						Expect(result.Spec.Resources.Requests.CPUFrequency).To(Equal(vmopv1.FixedClassCPUFrequency(4000)))
+					})
+
+					It("leaves the class unchanged until a ConfigTarget publishes a minimum", func() {
+						targets = []client.Object{configTarget("domain-c1", 0)}
+						class := withCores("2", "4")
+						result, response := mutate(op, class)
+						Expect(response.Patches).To(BeEmpty())
+						Expect(result.Spec.Resources.Requests.CPUFrequency).To(BeNil())
+						Expect(vmopv1.ParseClassLegacyCPU(result.Annotations)).To(Equal(vmopv1.ParseClassLegacyCPU(class.Annotations)))
+					})
+				})
+
+				When("the classless VM capability is disabled", func() {
+					BeforeEach(func() { classless = false })
+
+					It("sets the frequency from the provider's cached minimum", func() {
+						targets = []client.Object{configTarget("domain-c1", 2400)}
+						cached = func() uint64 { return 3000 }
+						result, _ := mutate(op, withCores("2", "4"))
+						Expect(result.Spec.Resources.Requests.CPUFrequency).To(Equal(vmopv1.FixedClassCPUFrequency(6000)))
+						Expect(result.Spec.Resources.Limits.CPUFrequency).To(Equal(vmopv1.FixedClassCPUFrequency(12000)))
+						Expect(vmopv1.ParseClassLegacyCPU(result.Annotations).Requests.MHz).To(Equal(int64(3000)))
+					})
+
+					It("rounds fractional cores up to a whole MHz", func() {
+						cached = func() uint64 { return 2001 }
+						result, _ := mutate(op, withCores("500m", ""))
+						Expect(result.Spec.Resources.Requests.CPUFrequency).To(Equal(vmopv1.FixedClassCPUFrequency(1001)))
+					})
+
+					It("leaves the class unchanged until the provider has a minimum", func() {
+						cached = func() uint64 { return 0 }
+						_, response := mutate(op, withCores("2", "4"))
+						Expect(response.Patches).To(BeEmpty())
+					})
+
+					It("leaves the class unchanged without a provider", func() {
+						_, response := mutate(op, withCores("2", "4"))
+						Expect(response.Patches).To(BeEmpty())
+					})
+				})
+
+				It("keeps the recorded frequency and the frequency of a class it already resolved", func() {
+					targets = []client.Object{configTarget("domain-c1", 1000)}
+					class := withCores("2", "")
+					class.Spec.Resources.Requests.CPUFrequency = vmopv1.FixedClassCPUFrequency(4800)
+					vmopv1.SetClassLegacyCPU(&class.ObjectMeta, vmopv1.ClassLegacyCPU{
+						Requests: vmopv1.ClassLegacyCPUValue{Cores: "2", MHz: 2400},
+					})
+					result, response := mutate(op, class)
+					Expect(response.Patches).To(BeEmpty())
+					Expect(result.Spec.Resources.Requests.CPUFrequency).To(Equal(vmopv1.FixedClassCPUFrequency(4800)))
+				})
+
+				It("records the minimum for a frequency a v1alpha6 writer set", func() {
+					targets = []client.Object{configTarget("domain-c1", 2400)}
+					class := baseClass()
+					class.Spec.Resources.Requests.CPUFrequency = vmopv1.FixedClassCPUFrequency(4800)
+					result, _ := mutate(op, class)
+					Expect(result.Spec.Resources.Requests.CPUFrequency).To(Equal(vmopv1.FixedClassCPUFrequency(4800)))
+					Expect(vmopv1.ParseClassLegacyCPU(result.Annotations)).To(Equal(vmopv1.ClassLegacyCPU{
+						Requests: vmopv1.ClassLegacyCPUValue{MHz: 2400},
+					}))
+				})
+
+				It("does not record a minimum for an unlimited limit", func() {
+					targets = []client.Object{configTarget("domain-c1", 2400)}
+					class := baseClass()
+					class.Spec.Resources.Limits.CPUFrequency = &vmopv1.CPUFrequencyRange{}
+					result, response := mutate(op, class)
+					Expect(response.Patches).To(BeEmpty())
+					Expect(result.Annotations).ToNot(HaveKey(vmopv1.ClassLegacyCPUAnnotationKey))
+				})
+
+				It("drops the record of a frequency a v1alpha6 writer cleared", func() {
+					targets = []client.Object{configTarget("domain-c1", 2400)}
+					class := baseClass()
+					vmopv1.SetClassLegacyCPU(&class.ObjectMeta, vmopv1.ClassLegacyCPU{
+						Requests: vmopv1.ClassLegacyCPUValue{Cores: "2", MHz: 2400},
+						Limits:   vmopv1.ClassLegacyCPUValue{Cores: "4", MHz: 2400},
+					})
+					class.Spec.Resources.Limits.CPUFrequency = &vmopv1.CPUFrequencyRange{}
+					result, _ := mutate(op, class)
+					Expect(result.Spec.Resources.Requests.CPUFrequency).To(BeNil())
+					Expect(result.Spec.Resources.Limits.CPUFrequency).To(Equal(&vmopv1.CPUFrequencyRange{}))
+					Expect(result.Annotations).ToNot(HaveKey(vmopv1.ClassLegacyCPUAnnotationKey))
+				})
+
+				It("does nothing for a class with no CPU frequency and no legacy CPU", func() {
+					targets = []client.Object{configTarget("domain-c1", 2400)}
+					_, response := mutate(op, baseClass())
+					Expect(response.Patches).To(BeEmpty())
+				})
+			})
+		}
+
+		It("does not resolve on delete", func() {
+			targets = []client.Object{configTarget("domain-c1", 2400)}
+			_, response := mutate(admissionv1.Delete, withCores("2", "4"))
+			Expect(response.Patches).To(BeEmpty())
+		})
+	})
+
 	Describe("SetControllerName", func() {
 		When("an update attempts to set an empty spec.controllerName field to empty", func() {
 			It("should not indicate anything was mutated", func() {
@@ -162,4 +362,28 @@ func unitTestsMutating() {
 			})
 		})
 	})
+}
+
+// applyPatch applies one JSON patch operation, on an object member, to the
+// document.
+func applyPatch(doc map[string]any, op, path string, value any) {
+	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	for i := range parts {
+		parts[i] = strings.NewReplacer("~1", "/", "~0", "~").Replace(parts[i])
+	}
+	parent := doc
+	for _, part := range parts[:len(parts)-1] {
+		next, ok := parent[part].(map[string]any)
+		if !ok {
+			next = map[string]any{}
+			parent[part] = next
+		}
+		parent = next
+	}
+	last := parts[len(parts)-1]
+	if op == "remove" {
+		delete(parent, last)
+		return
+	}
+	parent[last] = value
 }

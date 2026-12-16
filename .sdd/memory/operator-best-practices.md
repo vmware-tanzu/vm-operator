@@ -240,6 +240,18 @@ For direct child-object writes, use `client.MergeFromWithOptimisticLock` at the 
 
 Do **not** enable this option for every status patch: the resourceVersion precondition covers the whole object, so concurrent annotation, spec, or unrelated status writes can also cause conflicts. A deferred patch conflict returns as a reconcile error with rate-limited backoff. The option locks all non-condition status changes in that call, rather than only the shared list.
 
+## Conversion Functions Stay Pure
+
+API version conversions (`ConvertTo` / `ConvertFrom` and helpers under `api/`) MUST NOT use a client, read another resource, call vSphere, or depend on process state set from outside (a package-level variable a controller updates). They run on every read and write on every replica, so impure inputs make the same object convert differently by caller and time (constitution, "API compatibility").
+
+When a conversion needs a value it cannot compute from the object, record the input the object has and resolve it elsewhere:
+
+- The conversion stores the raw input, for example in an annotation, and leaves the dependent field unset.
+- A mutating webhook or a controller, which may use a client, computes the dependent field and records the basis it used.
+- Down-conversion inverts using the recorded basis only.
+
+Example: a legacy VM class CPU in cores is recorded in the `vmoperator.vmware.com/class-legacy-cpu` annotation; the class mutating webhook sets `cpuFrequency` from the `ConfigTarget` minimum host CPU MHz.
+
 ## VM Update Reconcile Order
 
 The `updateVirtualMachine` method in the vSphere provider follows a strict, intentional ordering. Each step depends on the state established by prior steps. Do NOT reorder these without understanding the dependencies:

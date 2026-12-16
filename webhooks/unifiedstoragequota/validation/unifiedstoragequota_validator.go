@@ -26,15 +26,19 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	"github.com/go-logr/logr"
+	vimtypes "github.com/vmware/govmomi/vim25/types"
+
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/pkg/builder"
 	pkgcond "github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
+	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine"
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
 	"github.com/vmware-tanzu/vm-operator/pkg/util"
 	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
 
 const (
@@ -740,35 +744,119 @@ type unversionedAdmissionReview struct {
 
 var _ runtime.Object = &unversionedAdmissionReview{}
 
+// getSwapCapacity returns the size of the swap file a new VM needs, which is
+// its memory size minus its memory reservation. It returns nil when there is
+// no swap file to account for.
+//
+// The VM's own spec.memory and spec.resources.requests.memory take
+// precedence. Only a value the VM does not set falls back to the class, where
+// the typed fields win over the raw spec.configSpec, as they do when the
+// provider builds the ConfigSpec for the new VM.
 func getSwapCapacity(ctx *pkgctx.WebhookRequestContext, k8sClient client.Client, vm *vmopv1.VirtualMachine) (*resource.Quantity, error) {
 	vmClass := &vmopv1.VirtualMachineClass{}
 	if err := k8sClient.Get(ctx, client.ObjectKey{Name: vm.Spec.ClassName, Namespace: vm.Namespace}, vmClass); err != nil {
 		return nil, fmt.Errorf("failed to get VM class: %w", err)
 	}
 
-	// Conversion can leave a class without a raw ConfigSpec when it promoted
-	// every key; there is then no memory allocation to account for.
-	if len(vmClass.Spec.ConfigSpec) == 0 {
+	// A VM that pins its memory reservation to its size never needs a swap
+	// file.
+	if memoryReservationLocked(vm, vmClass) {
 		return nil, nil
 	}
 
-	configSpec, err := util.UnmarshalConfigSpecFromJSON(vmClass.Spec.ConfigSpec)
-	if err != nil {
-		if pkgcfg.FromContext(ctx).LogSensitiveData {
-			// The raw ConfigSpec may contain sensitive data, so include it
-			// only when sensitive data logging is enabled.
-			return nil, fmt.Errorf("failed to unmarshal ConfigSpec for VM class %s with error: %w; raw spec.configSpec: %s", vm.Spec.ClassName, err, vmClass.Spec.ConfigSpec)
+	// Conversion can leave a class without a raw ConfigSpec when it promoted
+	// every key, in which case only the typed class fields apply.
+	var configSpec vimtypes.VirtualMachineConfigSpec
+	if len(vmClass.Spec.ConfigSpec) > 0 {
+		var err error
+		configSpec, err = util.UnmarshalConfigSpecFromJSON(vmClass.Spec.ConfigSpec)
+		if err != nil {
+			if pkgcfg.FromContext(ctx).LogSensitiveData {
+				// The raw ConfigSpec may contain sensitive data, so include
+				// it only when sensitive data logging is enabled.
+				return nil, fmt.Errorf("failed to unmarshal ConfigSpec for VM class %s with error: %w; raw spec.configSpec: %s", vm.Spec.ClassName, err, vmClass.Spec.ConfigSpec)
+			}
+			return nil, fmt.Errorf("failed to unmarshal ConfigSpec for VM class %s with error: %w", vm.Spec.ClassName, err)
 		}
-		return nil, fmt.Errorf("failed to unmarshal ConfigSpec for VM class %s with error: %w", vm.Spec.ClassName, err)
-	}
-	util.SanitizeVMClassConfigSpec(ctx, &configSpec)
-
-	if configSpec.MemoryAllocation != nil && configSpec.MemoryAllocation.Reservation != nil {
-		swap := (configSpec.MemoryMB - *configSpec.MemoryAllocation.Reservation) * int64(1024*1024)
-
-		return resource.NewQuantity(swap, resource.BinarySI), nil
+		util.SanitizeVMClassConfigSpec(ctx, &configSpec)
 	}
 
-	// No memory reservation, so no swap file to account for
-	return nil, nil
+	memoryMB := effectiveMemoryMB(vm, vmClass, configSpec)
+	reservationMB := effectiveMemoryReservationMB(vm, vmClass, configSpec)
+
+	// Known undercharge (vmop-4561): a VM with no memory reservation at all
+	// has a swap file of its full size, but is not charged for one yet.
+	if reservationMB == nil {
+		return nil, nil
+	}
+
+	swap := max(memoryMB-*reservationMB, 0) * int64(1024*1024)
+
+	return resource.NewQuantity(swap, resource.BinarySI), nil
+}
+
+// memoryReservationLocked reports whether the VM pins its memory reservation
+// to its size. The VM's own setting wins over the class default.
+func memoryReservationLocked(
+	vm *vmopv1.VirtualMachine,
+	vmClass *vmopv1.VirtualMachineClass) bool {
+
+	if m := vm.Spec.MemoryAdvanced; m != nil && m.ReservationLockedToMax != nil {
+		return *m.ReservationLockedToMax
+	}
+	if m := vmClass.Spec.MemoryAdvanced; m != nil {
+		return ptr.DerefWithDefault(vmopv1.ClassBoolDefault(m.ReservationLockedToMax), false)
+	}
+	return false
+}
+
+// effectiveMemoryMB returns the memory size of the VM in MiB, from the VM,
+// then the typed class default, and finally the raw class ConfigSpec.
+func effectiveMemoryMB(
+	vm *vmopv1.VirtualMachine,
+	vmClass *vmopv1.VirtualMachineClass,
+	classConfigSpec vimtypes.VirtualMachineConfigSpec) int64 {
+
+	if vm.Spec.Memory != nil {
+		return quantityToMB(*vm.Spec.Memory)
+	}
+	if q := vmopv1.ClassResourceDefaultOrNil(vmClass.Spec.Memory); q != nil {
+		return virtualmachine.MemoryQuantityToMb(*q)
+	}
+	return classConfigSpec.MemoryMB
+}
+
+// effectiveMemoryReservationMB returns the memory reservation of the VM in
+// MiB, or nil if there is none. It comes from the VM, then the non-zero typed
+// class request. As when the provider builds the ConfigSpec, a typed class
+// limit with no request replaces the whole raw allocation, so the provider
+// reserves 0. Otherwise it is the reservation in the raw ConfigSpec.
+func effectiveMemoryReservationMB(
+	vm *vmopv1.VirtualMachine,
+	vmClass *vmopv1.VirtualMachineClass,
+	classConfigSpec vimtypes.VirtualMachineConfigSpec) *int64 {
+
+	if r := vm.Spec.Resources; r != nil && r.Requests != nil && r.Requests.Memory != nil {
+		return ptr.To(quantityToMB(*r.Requests.Memory))
+	}
+
+	if q := vmopv1.ClassResourceNonZeroDefault(vmClass.Spec.Resources.Requests.Memory); q != nil {
+		return ptr.To(virtualmachine.MemoryQuantityToMb(*q))
+	}
+
+	if vmopv1.ClassResourceNonZeroDefault(vmClass.Spec.Resources.Limits.Memory) != nil {
+
+		return ptr.To(int64(0))
+	}
+
+	if a := classConfigSpec.MemoryAllocation; a != nil {
+		return a.Reservation
+	}
+	return nil
+}
+
+// quantityToMB converts a quantity of bytes to MiB, rounding down as the
+// provider does when it applies a VM's memory to its ConfigSpec.
+func quantityToMB(q resource.Quantity) int64 {
+	return q.Value() / (1024 * 1024)
 }

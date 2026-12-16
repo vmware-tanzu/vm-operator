@@ -25,6 +25,7 @@ import (
 	pbmtypes "github.com/vmware/govmomi/pbm/types"
 	"github.com/vmware/govmomi/property"
 	"github.com/vmware/govmomi/vapi/tags"
+	"github.com/vmware/govmomi/vim25"
 	"github.com/vmware/govmomi/vim25/mo"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 	corev1 "k8s.io/api/core/v1"
@@ -32,6 +33,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	apierrorsutil "k8s.io/apimachinery/pkg/util/errors"
+	"k8s.io/apimachinery/pkg/util/sets"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
@@ -772,6 +774,17 @@ func (vs *vSphereVMProvider) vmCreatePathName(
 	}
 
 	hubs := res.CompatibleDatastores()
+
+	if createArgs.HostMoID != "" {
+		// The VM is created on the host placement chose, so its home must be
+		// on a datastore that host can reach. This matters for host-local
+		// storage, whose datastores are each mounted on a single host.
+		hubs, err = hubsOnHost(vmCtx, vc, hubs, createArgs.HostMoID)
+		if err != nil {
+			return err
+		}
+	}
+
 	if len(hubs) == 0 {
 		return nil
 	}
@@ -785,6 +798,43 @@ func (vs *vSphereVMProvider) vmCreatePathName(
 	vmCtx.Logger.Info("vmCreatePathName", "VmPathName", createArgs.ConfigSpec.Files.VmPathName)
 
 	return nil
+}
+
+// hubsOnHost returns the given placement hubs whose datastores are mounted on
+// the host with the given managed object ID.
+func hubsOnHost(
+	ctx context.Context,
+	vimClient *vim25.Client,
+	hubs []pbmtypes.PbmPlacementHub,
+	hostMoID string) ([]pbmtypes.PbmPlacementHub, error) {
+
+	var host mo.HostSystem
+	if err := property.DefaultCollector(vimClient).RetrieveOne(
+		ctx,
+		vimtypes.ManagedObjectReference{
+			Type:  string(vimtypes.ManagedObjectTypeHostSystem),
+			Value: hostMoID,
+		},
+		[]string{"datastore"},
+		&host); err != nil {
+
+		return nil, fmt.Errorf(
+			"failed to get the datastores of host %q: %w", hostMoID, err)
+	}
+
+	mounted := sets.New[string]()
+	for _, ds := range host.Datastore {
+		mounted.Insert(ds.Value)
+	}
+
+	onHost := make([]pbmtypes.PbmPlacementHub, 0, len(hubs))
+	for _, hub := range hubs {
+		if mounted.Has(hub.HubId) {
+			onHost = append(onHost, hub)
+		}
+	}
+
+	return onHost, nil
 }
 
 func (vs *vSphereVMProvider) vmCreatePathNameFromDatastoreRecommendation(
@@ -1936,7 +1986,8 @@ func (vs *vSphereVMProvider) vmCreateDoPlacement(
 
 	pvcZones, err := kubeutil.GetPVCZoneConstraints(
 		createArgs.Storage.StorageClasses,
-		createArgs.Storage.PVCs)
+		createArgs.Storage.PVCs,
+		vmCtx.VM.Name)
 	if err != nil {
 		return err
 	}
@@ -2082,6 +2133,20 @@ func (vs *vSphereVMProvider) vmCreateDoPlacementByGroup(
 			return pkgerr.NoRequeueNoErr(err.Error())
 		}
 		result.HostLocalPlacement = need
+
+		// The group's placement may predate a change to the VM's volumes, so
+		// confirm the host it chose can still reach them.
+		if need && result.HostMoRef != nil {
+			if err := vs.vmGroupCheckHostLocalPlacement(
+				vmCtx,
+				vcClient.VimClient(),
+				createArgs,
+				&vmg,
+				result.HostMoRef.Value); err != nil {
+
+				return err
+			}
+		}
 	}
 
 	return processPlacementResult(vmCtx, vcClient, createArgs, result)
@@ -2692,9 +2757,13 @@ func (vs *vSphereVMProvider) vmCreateGetStoragePrereqs(
 		// be missing or not reconciled yet. Failing here returns an ordinary
 		// error, so the VM is retried with backoff instead of waiting on a PVC
 		// change that may never come.
-		hostLocalPVCs, err = hostLocalPVCsForVM(vmCtx, vs.k8sClient, vmStorage)
+		hostLocalPVCs, err = hostLocalPVCsForVM(
+			vmCtx, vs.k8sClient, vmCtx.VM.Name, vmStorage)
 		if err != nil {
-			return fmt.Errorf("failed to determine host-local PVCs: %w", err)
+			err = fmt.Errorf("failed to determine host-local PVCs: %w", err)
+			reason, msg := errToConditionReasonAndMessage(err)
+			pkgcond.MarkFalse(vmCtx.VM, vmopv1.VirtualMachineConditionStorageReady, reason, "%s", msg)
+			return err
 		}
 	}
 

@@ -25,7 +25,11 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 
 	features := pkgcfg.FromContext(ctx).Features
 
-	if features.BringYourOwnEncryptionKey || features.FastDeploy {
+	// Host-local storage classifies a volume by its storage policy's
+	// StoragePolicy object, which these controllers create and reconcile.
+	if features.BringYourOwnEncryptionKey ||
+		features.FastDeploy ||
+		features.HostLocalStorage {
 
 		if err := storageclass.AddToManager(ctx, mgr); err != nil {
 			return fmt.Errorf("failed to initialize StorageClass controller: %w", err)
@@ -35,7 +39,8 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 	if features.BringYourOwnEncryptionKey ||
 		features.FastDeploy ||
 		features.VMSharedDisks ||
-		features.AllDisksArePVCs {
+		features.AllDisksArePVCs ||
+		features.HostLocalStorage {
 
 		if err := storagepolicy.AddToManager(ctx, mgr); err != nil {
 			return fmt.Errorf("failed to initialize StoragePolicy controller: %w", err)

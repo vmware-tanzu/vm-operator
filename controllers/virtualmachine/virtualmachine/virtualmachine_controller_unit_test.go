@@ -1029,9 +1029,12 @@ func unitTestsReconcile() {
 						reconciler.APIReader = builder.NewFakeClient()
 					})
 
-					It("keeps waiting rather than removing the label on a guess", func() {
+					It("keeps the label but returns an error so the VM is retried", func() {
 						err := reconciler.ReconcileNormal(vmCtx)
-						Expect(err).To(MatchError("disk image cache is not ready"))
+						Expect(err).To(MatchError(ContainSubstring("failed to get vmicache")))
+						// An ordinary error, so the VM is retried with backoff
+						// instead of waiting on a cache update.
+						Expect(pkgerr.IsNoRequeueError(err)).To(BeFalse())
 						Expect(vm.Labels).To(HaveKeyWithValue(pkgconst.VMICacheLabelKey, vmicName))
 						Expect(vm.Annotations).To(HaveKey(pkgconst.VMICacheLocationAnnotationKey))
 					})

@@ -6,7 +6,6 @@ package volume
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -476,7 +475,15 @@ func (r *Reconciler) processAttachments(
 		}
 
 		if err := r.handlePVCWithWFFC(ctx, volume); err != nil {
-			createErrs = append(createErrs, err)
+			if pkgerr.IsNoRequeueNoError(err) {
+				// An expected wait, such as for the VM's host or zone to be
+				// set. The VM is reconciled again once its status changes, so
+				// this is not reported as an error.
+				ctx.Logger.V(4).Info("Waiting to set the selected node of PVC",
+					"volume", volume.Name, "reason", err.Error())
+			} else {
+				createErrs = append(createErrs, err)
+			}
 			// Must mark this as true now so that if a later PVC is bound we do not create the attachment
 			// for it.
 			hasPendingAttachment = true
@@ -606,53 +613,20 @@ func (r *Reconciler) handlePVCWithWFFC(
 		return fmt.Errorf("cannot get StorageClass for PVC %s: %w", pvc.Name, err)
 	}
 
-	if mode := sc.VolumeBindingMode; mode == nil || *mode != storagev1.VolumeBindingWaitForFirstConsumer {
+	// Which node to hand off, if any, is decided in kubeutil so both volume
+	// controllers agree on it.
+	selectedNode, isZone, err := kubeutil.GetSelectedNodeForWFFCPVC(
+		ctx, r.Client, ctx.VM, pvc, *sc)
+	if err != nil {
+		return err
+	}
+	if selectedNode == "" {
 		return nil
 	}
 
-	var (
-		hostLocal          bool
-		selectedNode       string
-		selectedNodeIsZone string
-		err                error
-	)
-
-	if pkgcfg.FromContext(ctx).Features.HostLocalStorage {
-		if hostLocal, err = r.isHostLocalStorageClass(ctx, *sc); err != nil {
-			return err
-		}
-	}
-
-	if hostLocal {
-		// A host-local volume can only be reached from a single host, so it
-		// must be provisioned on the host the VM was created on rather than
-		// anywhere in the VM's zone. This is just another flavor of WFFC, so
-		// it does not depend on the VMWaitForFirstConsumerPVC capability.
-		if kubeutil.HasVirtualMachineDataSourceRef(pvc) {
-			// The PVC describes one of the VM's own disks, which already
-			// exists wherever the VM does, so there is no host to hand off.
-			return nil
-		}
-
-		if selectedNode, err = r.getHostLocalSelectedNode(ctx); err != nil {
-			return err
-		}
-		selectedNodeIsZone = "false"
-	} else {
-		if !pkgcfg.FromContext(ctx).Features.VMWaitForFirstConsumerPVC {
-			return errors.New("PVC with WFFC storage class support is not enabled")
-		}
-
-		zoneName := ctx.VM.Status.Zone
-		if zoneName == "" {
-			// Fallback to the label value if Status hasn't been updated yet.
-			zoneName = ctx.VM.Labels[corev1.LabelTopologyZone]
-			if zoneName == "" {
-				return errors.New("VM does not have Zone set")
-			}
-		}
-
-		selectedNode, selectedNodeIsZone = zoneName, "true"
+	selectedNodeIsZone := "false"
+	if isZone {
+		selectedNodeIsZone = "true"
 	}
 
 	if pvc.Annotations == nil {
@@ -666,50 +640,6 @@ func (r *Reconciler) handlePVCWithWFFC(
 	}
 
 	return nil
-}
-
-// isHostLocalStorageClass returns true if the given StorageClass's storage
-// policy requires host-local storage.
-//
-// Callers are responsible for checking the HostLocalStorage capability before
-// calling this.
-func (r *Reconciler) isHostLocalStorageClass(
-	ctx *pkgctx.VolumeContext,
-	sc storagev1.StorageClass) (bool, error) {
-
-	policyID, err := kubeutil.GetStoragePolicyIDFromStorageClass(sc)
-	if err != nil {
-		return false, err
-	}
-
-	return kubeutil.IsHostLocalStorageProfile(ctx, r.Client, policyID)
-}
-
-// getHostLocalSelectedNode returns the name of the Supervisor Node of the ESXi
-// host the VM runs on, which is the node an unbound host-local PVC must be
-// provisioned on so that host can reach the volume.
-//
-// The host is taken from where the VM actually is, rather than from the host
-// placement recommended, so nothing is committed to before the VM exists.
-func (r *Reconciler) getHostLocalSelectedNode(
-	ctx *pkgctx.VolumeContext) (string, error) {
-
-	var hostID string
-	if p := ctx.VM.Status.Provider; p != nil {
-		hostID = p.HostID
-	}
-	if hostID == "" {
-		// The VM is reconciled again once its status names its host.
-		return "", pkgerr.NoRequeueNoErr("VM does not have a host set")
-	}
-
-	nodeName, err := kubeutil.GetNodeNameForESXHostMoID(ctx, r.Client, hostID)
-	if err != nil {
-		return "", fmt.Errorf(
-			"failed to resolve node for host %q: %w", hostID, err)
-	}
-
-	return nodeName, nil
 }
 
 // createCNSAttachmentButAlreadyExists tries to handle various conditions when a CnsNodeVmAttachment

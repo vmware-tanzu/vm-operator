@@ -24,8 +24,8 @@ is published back to the PVC as `selected-node` so CNS provisions there.
 > interaction (tasks.md Phase 7–8), the ordering of the PVC handoff (Phase 9),
 > the removal of the caller-supplied annotation (Phase 10), and finally the
 > move from deriving the host ourselves to letting DRS derive it from the
-> ConfigSpec (Phase 11). Where this file and tasks.md disagree, tasks.md is
-> correct.
+> ConfigSpec (Phase 11), and the review reworks after it (Phases 10–12).
+> Where this file and tasks.md disagree, tasks.md is correct.
 
 ---
 

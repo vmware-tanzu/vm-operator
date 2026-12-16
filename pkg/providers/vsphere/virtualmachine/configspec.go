@@ -338,7 +338,16 @@ func CreateConfigSpecForPlacement(
 	// accounts for their storage policies and, for the volumes that already
 	// exist, for where they actually live. These are added after the VM's own
 	// disks; see the dummy disk above for why the order matters.
-	addPVCPlacementDisks(&configSpec, storageData, diskPaths)
+	//
+	// This is only done when host-local storage is supported, which also means
+	// vCenter 9.2 or later. Only from that release does placement keep a disk
+	// named by its existing path where it is, and keep the VM's home off that
+	// disk's datastore. On earlier releases, the VM's home could land on the
+	// datastore of one of its PVCs, so the placement ConfigSpec is left as it
+	// was before PVC disks were added to it.
+	if pkgcfg.FromContext(vmCtx).Features.HostLocalStorage {
+		addPVCPlacementDisks(&configSpec, storageData, diskPaths, vmCtx.VM.Name)
+	}
 
 	if pkgcfg.FromContext(vmCtx).Features.InstanceStorage {
 		isVolumes := vmopv1util.FilterInstanceStorageVolumes(vmCtx.VM)
@@ -571,21 +580,26 @@ func placementDiskWithoutBackingFile(
 // datastore, so naming the path narrows placement to that host without
 // placement having to be told which host to use.
 //
-// PVCs whose data source is the VM itself are skipped: those disks originate
-// from the image and are already present in the ConfigSpec, where
-// vmCreateGenConfigSpecImagePVCDataSourceRefs applies their policy and size.
-// Adding them again would count the same storage twice.
+// Each disk carries the PVC's effective storage policy, which is the policy of
+// its VolumeAttributesClass when one applies (see storageData.PVCToPolicyID).
+//
+// PVCs whose data source is the VM itself, named vmName, are skipped: those
+// disks originate from the image and are already present in the ConfigSpec,
+// where vmCreateGenConfigSpecImagePVCDataSourceRefs applies their policy and
+// size. Adding them again would count the same storage twice. A PVC whose data
+// source is another VM is an ordinary volume to this one, so it is kept.
 //
 // Controllers for these disks are not created here. The caller runs
 // EnsureDisksHaveControllers once for the whole ConfigSpec.
 func addPVCPlacementDisks(
 	configSpec *vimtypes.VirtualMachineConfigSpec,
 	storageData storage.VMStorageData,
-	diskPaths map[string]string) {
+	diskPaths map[string]string,
+	vmName string) {
 
 	pvcs := make([]corev1.PersistentVolumeClaim, 0, len(storageData.PVCs))
 	for _, pvc := range storageData.PVCs {
-		if !kubeutil.HasVirtualMachineDataSourceRef(pvc) {
+		if !kubeutil.IsVirtualMachineDataSourceRef(pvc, vmName) {
 			pvcs = append(pvcs, pvc)
 		}
 	}
@@ -600,10 +614,7 @@ func addPVCPlacementDisks(
 			capacity = pvc.Spec.Resources.Requests[corev1.ResourceStorage]
 		}
 
-		var policyID string
-		if scName := pvc.Spec.StorageClassName; scName != nil {
-			policyID = storageData.StorageClassToPolicyID[*scName]
-		}
+		policyID := storageData.PVCToPolicyID[pvc.Name]
 
 		backing := &vimtypes.VirtualDiskFlatVer2BackingInfo{
 			ThinProvisioned: new(false),

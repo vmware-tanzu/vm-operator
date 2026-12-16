@@ -109,29 +109,38 @@ func IsHostLocalStorageProfile(
 	return *obj.Status.HostLocal, nil
 }
 
-// HasVirtualMachineDataSourceRef returns true if the given PVC's data source is
-// a VirtualMachine, i.e. the volume is one of a VM's own disks. Such disks are
-// already in the placement ConfigSpec and must not be counted twice.
+// IsVirtualMachineDataSourceRef returns true if the given PVC's data source is
+// the VirtualMachine with the given name, i.e. the volume is one of that VM's
+// own disks. Such disks are already in the VM's placement ConfigSpec and must
+// not be counted twice.
 //
-// Only the API group and kind are compared, not the name.
-func HasVirtualMachineDataSourceRef(pvc corev1.PersistentVolumeClaim) bool {
+// The name is compared as well as the API group and kind. A PVC that was
+// registered from one VM's disk keeps that VM as its data source even after it
+// is detached and attached to another VM, and to the other VM it is an ordinary
+// volume.
+func IsVirtualMachineDataSourceRef(
+	pvc corev1.PersistentVolumeClaim,
+	vmName string) bool {
+
 	dsRef := pvc.Spec.DataSourceRef
 	if dsRef == nil || dsRef.APIGroup == nil {
 		return false
 	}
 
 	return *dsRef.APIGroup == vmopv1.GroupVersion.Group &&
-		dsRef.Kind == "VirtualMachine"
+		dsRef.Kind == "VirtualMachine" &&
+		dsRef.Name == vmName
 }
 
 func GetPVCZoneConstraints(
 	storageClasses map[string]storagev1.StorageClass,
-	pvcs []corev1.PersistentVolumeClaim) (sets.Set[string], error) {
+	pvcs []corev1.PersistentVolumeClaim,
+	vmName string) (sets.Set[string], error) {
 
 	var zones sets.Set[string]
 
 	for _, pvc := range pvcs {
-		if HasVirtualMachineDataSourceRef(pvc) {
+		if IsVirtualMachineDataSourceRef(pvc, vmName) {
 			// Skip the zonal constraint check for PVCs with us as the DataSourceRef since
 			// those disks are in the placement ConfigSpec. Note that the reference may
 			// point to another object type such as VolumeSnapshot.
@@ -515,6 +524,77 @@ func IsPVCUnderVAC(
 		pkgcfg.FromContext(ctx).Features.StoragePolicyMutability
 }
 
+// GetStoragePolicyIDForPVC returns the ID of the storage policy that applies to
+// the provided PVC, or "" if the PVC has no StorageClass.
+//
+// When the PVC specifies spec.volumeAttributesClassName and the
+// StoragePolicyMutability capability is enabled, the policy is the one of the
+// VolumeAttributesClass, which takes precedence over the StorageClass's. This
+// is the same precedence IsEncryptedStoragePolicyForPVC applies.
+func GetStoragePolicyIDForPVC(
+	ctx context.Context,
+	k8sClient ctrlclient.Client,
+	pvc corev1.PersistentVolumeClaim) (string, error) {
+
+	if IsPVCUnderVAC(ctx, &pvc) {
+		return getStoragePolicyIDFromVACName(
+			ctx, k8sClient, ptr.Deref(pvc.Spec.VolumeAttributesClassName))
+	}
+
+	scName := ptr.Deref(pvc.Spec.StorageClassName)
+	if scName == "" {
+		return "", nil
+	}
+
+	var sc storagev1.StorageClass
+	if err := k8sClient.Get(
+		ctx,
+		ctrlclient.ObjectKey{Name: scName},
+		&sc); err != nil {
+
+		return "", fmt.Errorf(
+			"failed to get storage policy ID from %s %q: %w",
+			internal.StorageClassKind, scName, err)
+	}
+
+	profileID, err := GetStoragePolicyIDFromStorageClass(sc)
+	if err != nil {
+		return "", fmt.Errorf(
+			"failed to get storage policy ID from %s %q: %w",
+			internal.StorageClassKind, scName, err)
+	}
+
+	return profileID, nil
+}
+
+// getStoragePolicyIDFromVACName returns the ID of the storage policy of the
+// VolumeAttributesClass with the given name.
+func getStoragePolicyIDFromVACName(
+	ctx context.Context,
+	k8sClient ctrlclient.Client,
+	vacName string) (string, error) {
+
+	var vac storagev1.VolumeAttributesClass
+	if err := k8sClient.Get(
+		ctx,
+		ctrlclient.ObjectKey{Name: vacName},
+		&vac); err != nil {
+
+		return "", fmt.Errorf(
+			"failed to get storage policy ID from %s %q: %w",
+			internal.VolumeAttributesClassKind, vacName, err)
+	}
+
+	profileID, err := GetStoragePolicyIDFromVAC(vac)
+	if err != nil {
+		return "", fmt.Errorf(
+			"failed to get storage policy ID from %s %q: %w",
+			internal.VolumeAttributesClassKind, vacName, err)
+	}
+
+	return profileID, nil
+}
+
 // IsEncryptedStoragePolicyForPVC returns true if the storage policy that
 // applies to the provided PVC is marked as encrypted. If the policy is
 // resolved, its profile ID is also returned. That includes the error case
@@ -541,22 +621,9 @@ func IsEncryptedStoragePolicyForPVC(
 	// VolumeAttributeClass's policyID trumps StorageClass's policyID.
 
 	vacName := ptr.Deref(pvc.Spec.VolumeAttributesClassName)
-	var vac storagev1.VolumeAttributesClass
-	if err := k8sClient.Get(
-		ctx,
-		ctrlclient.ObjectKey{Name: vacName},
-		&vac); err != nil {
-
-		return false, "", fmt.Errorf(
-			"failed to get storage policy ID from %s %q: %w",
-			internal.VolumeAttributesClassKind, vacName, err)
-	}
-
-	profileID, err := GetStoragePolicyIDFromVAC(vac)
+	profileID, err := getStoragePolicyIDFromVACName(ctx, k8sClient, vacName)
 	if err != nil {
-		return false, "", fmt.Errorf(
-			"failed to get storage policy ID from %s %q: %w",
-			internal.VolumeAttributesClassKind, vacName, err)
+		return false, "", err
 	}
 
 	// The profile ID was just resolved from the VolumeAttributesClass, so there

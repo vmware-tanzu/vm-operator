@@ -776,10 +776,10 @@ func unitTestsReconcile() {
 					vm.Status.Zone = ""
 				})
 
-				It("returns error", func() {
-					err := reconciler.ReconcileNormal(volCtx)
-					Expect(err).To(HaveOccurred())
-					Expect(err.Error()).To(ContainSubstring("VM does not have Zone set"))
+				It("waits without an error", func() {
+					// The VM is reconciled again once its zone is set, so this
+					// is an expected wait rather than an error to retry.
+					Expect(reconciler.ReconcileNormal(volCtx)).To(Succeed())
 
 					By("Did not create CnsNodeVmAttachment", func() {
 						Expect(getCNSAttachmentForVolumeName(vm, vmVol.Name)).To(BeNil())
@@ -883,13 +883,15 @@ func unitTestsReconcile() {
 				})
 
 				When("the VM's status does not name its host yet", func() {
-					It("does not set the selected node", func() {
-						err := reconciler.ReconcileNormal(volCtx)
-						Expect(err).To(MatchError(ContainSubstring("VM does not have a host set")))
+					It("waits without an error and does not set the selected node", func() {
+						// The VM is reconciled again once its status names its
+						// host, so this is not returned as an error.
+						Expect(reconciler.ReconcileNormal(volCtx)).To(Succeed())
 
 						pvc := &corev1.PersistentVolumeClaim{}
 						Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(wffcPVC), pvc)).To(Succeed())
 						Expect(pvc.Annotations).ToNot(HaveKey(storagehelpers.AnnSelectedNode))
+						Expect(getCNSAttachmentForVolumeName(vm, vmVol.Name)).To(BeNil())
 					})
 				})
 

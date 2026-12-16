@@ -105,7 +105,9 @@ func (a reconcileArgs) encryptForStorage() bool {
 // vacChangeInProgress returns true if the VM is under a VolumeAttributesClass,
 // see underVAC, and the VMIM has not yet finished moving the VM to it. This
 // reconciler does not re-key the VM until then, or else the re-key could race
-// with the VMIM.
+// with the VMIM. It also reports VirtualMachineEncryptionSynced from the VMIM
+// until then, see reportInfraMigration, since the VM's crypto state does not
+// yet describe the result of the move.
 //
 // Unlike for a PVC, an empty status.volumeAttributesClassName counts as a
 // change in progress, since only a completed migration records it. So a VM
@@ -234,6 +236,17 @@ func (r reconciler) Reconcile(
 		return err
 	}
 
+	// Record whether the existing VM is under a VolumeAttributesClass, in which
+	// case the VMIM, not this reconciler, applies its storage policy and
+	// encryption, see reconcileArgs.underVAC. A new VM is never under one.
+	//
+	// This precedes the check for a task below, since the VMIM moves the VM with
+	// a task that runs on it. That is when the status has to be reported from the
+	// VMIM, see reportInfraMigration.
+	if args.moVM.Config != nil {
+		args.underVAC = kubeutil.IsVMUnderVAC(ctx, vm)
+	}
+
 	if paused.ByAdmin(moVM) ||
 		paused.ByDevOps(vm) ||
 		pkgctx.HasVMRunningTask(ctx, false) {
@@ -249,11 +262,6 @@ func (r reconciler) Reconcile(
 		// A new VM is being created.
 		return r.reconcileCreate(ctx, args)
 	}
-
-	// Record whether the existing VM is under a VolumeAttributesClass, in which
-	// case the VMIM, not this reconciler, applies its storage policy and
-	// encryption, see reconcileArgs.underVAC. A new VM is never under one.
-	args.underVAC = kubeutil.IsVMUnderVAC(ctx, vm)
 
 	// An existing VM is being updated.
 	return r.reconcileUpdate(ctx, args)
@@ -529,7 +537,9 @@ func (r reconciler) reconcileUpdateDefaultKeyProvider(
 // true, unless the change to the VM's VolumeAttributesClass is in progress.
 func recryptVM(ctx context.Context, args reconcileArgs) (bool, error) {
 	if args.vacChangeInProgress() {
-		// TODO: Update EncryptionSynced, which is not touched here and still reports from the crypto state.
+		// VirtualMachineEncryptionSynced is not touched here. Since nothing was
+		// changed, the caller goes on to updateStatus, which reports it from the
+		// VMIM while the change is in progress, see reportInfraMigration.
 		pkglog.FromContextOrDefault(ctx).V(4).Info(
 			"Skipping VM recrypt while the VolumeAttributesClass change is in progress",
 			"volumeAttributesClassName", args.vm.Spec.VolumeAttributesClassName,
@@ -775,6 +785,14 @@ func updateStatus(
 	args reconcileArgs,
 	doValidation bool) error {
 
+	// While the VMIM is moving the VM to the VolumeAttributesClass in its spec,
+	// the condition reports the VMIM, not the crypto state, which is still
+	// recorded below.
+	fromVMIM, err := reportInfraMigration(ctx, args)
+	if err != nil {
+		return err
+	}
+
 	if args.curKey.provider == "" {
 
 		//
@@ -782,7 +800,9 @@ func updateStatus(
 		//
 
 		args.vm.Status.Crypto = nil
-		conditions.Delete(args.vm, vmopv1.VirtualMachineEncryptionSynced)
+		if !fromVMIM {
+			conditions.Delete(args.vm, vmopv1.VirtualMachineEncryptionSynced)
+		}
 		return nil
 	}
 
@@ -790,7 +810,9 @@ func updateStatus(
 	// The existing VM is encrypted.
 	//
 
-	conditions.MarkTrue(args.vm, vmopv1.VirtualMachineEncryptionSynced)
+	if !fromVMIM {
+		conditions.MarkTrue(args.vm, vmopv1.VirtualMachineEncryptionSynced)
+	}
 
 	if args.vm.Status.Crypto == nil {
 		args.vm.Status.Crypto = &vmopv1.VirtualMachineCryptoStatus{}
@@ -812,7 +834,9 @@ func updateStatus(
 		)
 	}
 
-	if !doValidation {
+	if !doValidation || fromVMIM {
+		// The validation only matters once the VM has the storage policy it is
+		// validated against, which is when the VMIM is done.
 		return nil
 	}
 

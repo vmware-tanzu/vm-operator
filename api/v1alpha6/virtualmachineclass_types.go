@@ -221,6 +221,34 @@ type VirtualMachineClassSpec struct {
 
 // VirtualMachineClassStatus defines the observed state of VirtualMachineClass.
 type VirtualMachineClassStatus struct {
+	// ObservedGeneration is the generation of the class the status describes.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// Conditions describes the observed conditions of the class:
+	// VirtualMachineClassReady and VirtualMachineClassCompatible. They are
+	// display only.
+	// +optional
+	// +listType=map
+	// +listMapKey=type
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// TODO: Raise MaxItems once the CEL cost of the reused spec types is
+	// bounded. The quantity rules of ResourceQuantityRange (default within
+	// min and max, request within limit) parse int-or-string values with no
+	// maxLength, so the API server prices each parse at the request size
+	// limit. With 5 or more zones, the total cost of the CRD's rules exceeds
+	// the budget. A namespace can use at most 3 zones today. Options: add
+	// maxLength to the quantity fields after controller-gen runs, or move
+	// the type-level rules to the spec fields.
+
+	// Zones describes, for each zone the class covers, what a VM of the class
+	// can get there.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=4
+	Zones []VirtualMachineClassZoneStatus `json:"zones,omitempty"`
 }
 
 // +kubebuilder:object:root=true

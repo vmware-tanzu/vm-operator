@@ -170,6 +170,9 @@ func ClassPolicyFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 			if c.Bool() {
 				in.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyAllow
 			}
+			// An older version has no status. The API server keeps the stored
+			// status when an older client writes, so down conversion drops it.
+			in.Status = vmopv1.VirtualMachineClassStatus{}
 			// Keep projection-dependent fields within their representable domain.
 			if cpu := in.Spec.CPUAdvanced; cpu != nil {
 				if cpu.LatencySensitivity != nil {

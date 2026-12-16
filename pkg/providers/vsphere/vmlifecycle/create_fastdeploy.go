@@ -24,6 +24,7 @@ import (
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
+	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/internal"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
@@ -530,7 +531,7 @@ func fastDeployCreateVM(
 	host *object.HostSystem,
 	configSpec vimtypes.VirtualMachineConfigSpec) (*vimtypes.ManagedObjectReference, error) {
 
-	logger.Info("Creating VM", "configSpec", vimtypes.ToString(configSpec))
+	internal.LogSanitized(ctx, logger, "Creating VM", "configSpec", configSpec, pkgutil.SanitizeConfigSpec)
 
 	createTask, err := folder.CreateVM(
 		ctx,

@@ -36,6 +36,7 @@ import (
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
 	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
+	taskutil "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/task"
 	vmconfunmanagedvolsfil "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/volumes/unmanaged/backfill"
 	vmconfunmanagedvolsreg "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/volumes/unmanaged/register"
 )
@@ -565,8 +566,8 @@ func (vs *vSphereVMProvider) performSnapshotRevert(
 			conditionMessage,
 		)
 
-		return fmt.Errorf("failed to revert snapshot %q, taskInfo=%+v: %w",
-			snapshotName, taskInfo, err)
+		return fmt.Errorf("failed to revert snapshot %q, taskInfo=%s: %w",
+			snapshotName, taskutil.SafeTaskInfoString(taskInfo), err)
 	}
 
 	logger.Info("Successfully reverted VM to snapshot")
@@ -759,7 +760,8 @@ func getVMYamlFromSnapshotFromSynthesizedSpec(
 	vmYAML, err := k8syaml.Marshal(vm)
 	if err != nil {
 		return "", fmt.Errorf(
-			"failed to marshal VM into YAML %+v: %w", vm, err)
+			"failed to marshal VM %s/%s into YAML: %w",
+			vm.Namespace, vm.Name, err)
 	}
 
 	return string(vmYAML), nil

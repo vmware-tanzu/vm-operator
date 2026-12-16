@@ -3,6 +3,7 @@
 - **Feature branch**: `add-support-for-hostlocalstorage`
 - **Created**: 2026-07-25
 - **Status**: Draft
+- **Epic**: vmop-3902
 - **Architecture**: [`architecture.md`](architecture.md)
 
 ---
@@ -112,9 +113,10 @@ the datastore the volume lives on.
    is created, **then** none of the host-local behavior applies: placement
    does not require a host recommendation, the VM is not required to be
    created on a placement-recommended host, and no host is published to the
-   PVC. The VM's PVCs are still included in placement, with each provisioned
-   volume named by its disk path, since that applies to every PVC regardless
-   of the capability (see Edge cases).
+   PVC. Placement is exactly as it was before this feature: the VM's PVCs are
+   not added to the placement ConfigSpec. Pinning an existing disk by its path
+   needs vCenter 9.2, which the capability implies, so an older vCenter is
+   never sent a ConfigSpec it does not support.
 
 ---
 
@@ -170,9 +172,26 @@ and `cns.vmware.com/selected-node-is-zone: "false"`.
 ## Edge cases
 
 - A VM with volumes on **both** a host-local `StorageClass` and an ordinary
-  zone-based `StorageClass` is unaffected for the zone-based volume. Every
-  volume's disk path goes into the placement ConfigSpec regardless; only the
-  host-local one narrows the result to a single host.
+  zone-based `StorageClass` is unaffected for the zone-based volume. With the
+  capability on, every volume's disk path goes into the placement ConfigSpec;
+  only the host-local one narrows the result to a single host.
+- A PVC's storage policy is its *effective* policy: the
+  `VolumeAttributesClass`'s policy when the PVC is under one, otherwise the
+  `StorageClass`'s. A PVC is host-local, and its placement disk carries a
+  policy, according to that effective policy.
+- Only a PVC whose `dataSourceRef` names *this* VM is left out of placement and
+  never given a selected node, since its disk is one of the VM's own image
+  disks. A PVC whose data source is another VM is treated like any other PVC.
+- A Bound host-local PVC whose disk path cannot be resolved from CNS fails
+  placement with an ordinary error and is retried, rather than being placed as
+  a new disk that DRS could put on any host.
+- A group member is created on the host its group placement recorded. Before
+  that, the provider checks that the host mounts the datastore of each of the
+  member's Bound host-local volumes. If it does not, for example because a
+  volume was swapped after the group was placed, the member's `PlacementReady`
+  condition in the group's status becomes `False` with reason
+  `HostLocalVolumeNotReachable`, the VM's create fails, and the group places
+  that member again.
 - Multiple host-local volumes on one VM that already live on different hosts
   leave DRS no host that can reach all of them, so placement fails rather than
   creating a VM that cannot attach its disks — see US1 scenario 2.

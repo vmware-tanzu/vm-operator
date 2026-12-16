@@ -119,13 +119,13 @@ flowchart LR
 | Component | Responsibility |
 |---|---|
 | `pkg/config/capabilities` | Maps the `supports_host_local_storage` capability to `pkgcfg.Features.HostLocalStorage`. |
-| `pkg/util/kube` | `IsHostLocalStorageProfile`, `HasVirtualMachineDataSourceRef`, `GetNodeNameForESXHostMoID`. |
+| `pkg/util/kube` | `IsHostLocalStorageProfile`, `GetStoragePolicyIDForPVC` (the PVC's effective policy: its VolumeAttributesClass's, else its StorageClass's), `IsVirtualMachineDataSourceRef` (the PVC's data source is this VM), `GetNodeNameForESXHostMoID`, and `GetSelectedNodeForWFFCPVC`, which decides the selected node for both volume controllers. |
 | `pkg/providers/vsphere/vmprovider_vm_hostlocal_storage.go`, `vmprovider_vm_pvc_placement.go` | Resolves each bound volume's disk path from CNS, adds the per-PVC placement disks, and decides whether placement must return a host. |
 | `pkg/providers/vsphere/vmlifecycle` | Records the managed object ID of the host the VM runs on in `status.provider.hostID`. |
 | `pkg/providers/vsphere/placement` | Requests a DRS host recommendation via `PlaceVmsXCluster` (`HostRecommRequired=true`) when the VM has host-local storage. `PlaceVm` remains only for instance storage. |
-| `pkg/providers/vsphere/vmprovider_vmgroup.go` | Resolves each group member's bound volume paths for the group's single `PlaceVmsXCluster` call, so each member is limited to the hosts that can reach its own volumes. |
+| `pkg/providers/vsphere/vmprovider_vmgroup.go` | Resolves each group member's bound volume paths for the group's single `PlaceVmsXCluster` call, so each member is limited to the hosts that can reach its own volumes. Before a member is created, `vmGroupCheckHostLocalPlacement` checks that its recorded host still mounts each Bound host-local volume's datastore, and otherwise clears the member's `PlacementReady` so the group places it again. |
 | `pkg/providers/vsphere/virtualmachine` | Expresses storage-policy requirements to DRS via a placement-only disk. |
-| `controllers/virtualmachine/volume`, `.../volumebatch` | Maps the VM's `status.provider.hostID` to its Supervisor node and publishes that node to CNS/CSI on the PVC. |
+| `controllers/virtualmachine/volume`, `.../volumebatch` | Publish the node `kubeutil.GetSelectedNodeForWFFCPVC` returns — the Supervisor node for the VM's `status.provider.hostID`, or the VM's zone — to CNS/CSI on the PVC. |
 
 ### 3.2 API surface
 

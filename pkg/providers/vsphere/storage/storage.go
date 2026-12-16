@@ -21,6 +21,12 @@ type VMStorageData struct {
 	StorageClasses         map[string]storagev1.StorageClass
 	StorageClassToPolicyID map[string]string
 	PVCs                   []corev1.PersistentVolumeClaim
+
+	// PVCToPolicyID maps the name of each of the VM's PVCs to the PVC's
+	// effective storage policy ID. That is the policy of the PVC's
+	// VolumeAttributesClass when one applies, and otherwise the policy of its
+	// StorageClass. See kubeutil.GetStoragePolicyIDForPVC.
+	PVCToPolicyID map[string]string
 }
 
 func getStorageClassAndPolicyID(
@@ -50,6 +56,7 @@ func GetVMStorageData(
 		StorageClasses:         map[string]storagev1.StorageClass{},
 		StorageClassToPolicyID: map[string]string{},
 		PVCs:                   pvcs,
+		PVCToPolicyID:          map[string]string{},
 	}
 
 	for _, name := range storageClassNames {
@@ -62,6 +69,14 @@ func GetVMStorageData(
 			data.StorageClasses[name] = *storageClass
 			data.StorageClassToPolicyID[name] = policyID
 		}
+	}
+
+	for _, pvc := range pvcs {
+		policyID, err := kubeutil.GetStoragePolicyIDForPVC(vmCtx, client, pvc)
+		if err != nil {
+			return VMStorageData{}, err
+		}
+		data.PVCToPolicyID[pvc.Name] = policyID
 	}
 
 	return data, nil

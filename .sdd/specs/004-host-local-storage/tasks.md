@@ -6,6 +6,8 @@
 
 Tasks are listed against the design as implemented. `[P]` marks work that could proceed in parallel with its siblings.
 
+All tasks are tracked under the epic vmop-3902. [NEEDS CLARIFICATION: story tickets to be filed under vmop-3902 and tagged on each task.]
+
 ## Phase 1 — Feature gate
 
 - [x] T001 Add `CapabilityKeyHostLocalStorage` and its `updateCapabilitiesFeaturesFromCRD` mapping in `pkg/config/capabilities/capabilities.go`
@@ -188,6 +190,22 @@ In vCenter 9.2 and later, `PlaceVmsXCluster` treats a disk whose backing names a
 - [x] T075 `getPlacementRecommendation` takes separate booleans for each kind of placement it needs again, rather than the whole `Result`
 - [x] T076 `GetPVCZoneConstraints` skips a PVC whose data source is the VM in its loop, rather than filtering a copy of the list
 - [x] T077 Wrap the host-local section of `docs/concepts/workloads/vm-placement.md` like the rest of that file
+
+## Phase 12 — Code review rework, fifth round
+
+- [x] T078 [US1] `pvcDiskPaths` fails with an ordinary error when a Bound host-local PVC has no disk path: no CSI volume handle, no CNS volume, or an empty `BackingDiskPath`. Placing it as a new disk would let DRS pick a host that cannot reach the volume. A shared PVC still falls back to a new disk, which constrains nothing. vcsim test with a test-only CNS endpoint in `pkg/providers/vsphere/vmprovider_vm_hostlocal_storage_test.go`, since the govmomi CNS simulator does not return a backing disk path
+- [x] T079 [US2] The content library ISO path without fast deploy (`createVM` in `pkg/providers/vsphere/vmlifecycle/create_contentlibrary.go`) creates the VM on `createArgs.HostMoID`, like fast deploy and OVF deploy. `vmCreatePathName` picks the VM's home only from datastores mounted on that host. Test in `pkg/providers/vsphere/vmlifecycle/create_contentlibrary_test.go`
+- [x] T080 Add the PVC placement disks, and resolve their disk paths from CNS, only with the `HostLocalStorage` capability, checked at the call sites in `CreateConfigSpecForPlacement` and `vmCreatePlacementConfigSpec`. Pinning an existing disk by path needs vCenter 9.2, which the capability implies, so placement against an older vCenter is unchanged. With the capability on, every PVC is still included
+- [x] T081 Use a PVC's effective storage policy: the VolumeAttributesClass's when `IsPVCUnderVAC` holds, otherwise the StorageClass's (`kubeutil.GetStoragePolicyIDForPVC`). `storage.VMStorageData.PVCToPolicyID` carries it to `addPVCPlacementDisks` and `isHostLocalPVC`
+- [x] T082 Replace `HasVirtualMachineDataSourceRef` with `IsVirtualMachineDataSourceRef(pvc, vmName)`, so only a PVC whose data source is this VM is left out of placement, zone constraints, and selected-node stamping
+- [x] T083 [US1] Before a group member is created on its recorded host, `vmGroupCheckHostLocalPlacement` checks that the host mounts the datastore of each of its Bound host-local volumes. If not, it sets the member's `PlacementReady` to `False` with reason `HostLocalVolumeNotReachable` in the group's status, with an optimistic lock, and fails the create, so the group places the member again
+- [x] T084 Register the StorageClass and StoragePolicy controllers when the `HostLocalStorage` capability is on (`controllers/storage/controllers.go`), since `StoragePolicyStatus.HostLocal` is what classifies a policy
+- [x] T085 [US2] Move the selected-node decision for a `WaitForFirstConsumer` PVC into `kubeutil.GetSelectedNodeForWFFCPVC` (`pkg/util/kube/selected_node.go`). Both volume controllers only fetch the PVC and StorageClass, call it, and annotate the PVC. Tests in `pkg/util/kube/selected_node_test.go`
+- [x] T086 `isVMICacheReady` returns an ordinary error when the uncached read of the `VirtualMachineImageCache` fails, and keeps the VM's label, so the reconcile is retried with backoff rather than stopped
+- [x] T087 [US2] The legacy volume controller does not report the "VM has no host or zone yet" `NoRequeueNoErr` as an error, and still holds back later attachments. The VM update that sets the host or zone reconciles it again
+- [x] T088 A failed host-local PVC lookup in `vmCreateGetStoragePrereqs` sets the VM's `StorageReady` condition to `False`, like the adjacent storage data failure
+- [x] T089 Record the epic vmop-3902 in `spec.md` and this file
+- [x] T090 Add `model.md` for the API fields, PVC annotations, and group member condition this feature uses
 
 ## Known limitations
 

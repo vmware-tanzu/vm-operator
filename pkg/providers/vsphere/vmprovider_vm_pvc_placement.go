@@ -17,6 +17,7 @@ import (
 	storagev1 "k8s.io/api/storage/v1"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
+	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	vcclient "github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/client"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/storage"
@@ -27,21 +28,34 @@ import (
 // vmCreatePlacementConfigSpec returns the ConfigSpec used to place the VM,
 // whether it is placed on its own or as a member of a VirtualMachineGroup.
 //
-// It includes a placement-only disk for every PVC in the VM's spec, and names
-// each provisioned volume's disk by its real datastore path. This is done for
-// all of the VM's volumes, not only host-local ones, and regardless of whether
-// host-local storage is supported: it lets DRS account for all of the VM's
-// storage, and a path on host-local storage is what lets DRS work out the
-// host, so no host or datastore has to be passed to placement.
+// When host-local storage is supported, it includes a placement-only disk for
+// every PVC in the VM's spec, and names each provisioned volume's disk by its
+// real datastore path. This is done for all of the VM's volumes, not only
+// host-local ones: it lets DRS account for all of the VM's storage, and a path
+// on host-local storage is what lets DRS work out the host, so no host or
+// datastore has to be passed to placement.
+//
+// Without host-local storage support, which also means a vCenter older than
+// 9.2, the ConfigSpec has no PVC disks, as before this was added. See
+// CreateConfigSpecForPlacement.
 func (vs *vSphereVMProvider) vmCreatePlacementConfigSpec(
 	vmCtx pkgctx.VirtualMachineContext,
 	vcClient *vcclient.Client,
 	createArgs *VMCreateArgs) (vimtypes.VirtualMachineConfigSpec, error) {
 
-	diskPaths, err := pvcDiskPaths(
-		vmCtx, vcClient.VimClient(), vs.k8sClient, createArgs.Storage)
-	if err != nil {
-		return vimtypes.VirtualMachineConfigSpec{}, err
+	var diskPaths map[string]string
+	if pkgcfg.FromContext(vmCtx).Features.HostLocalStorage {
+		var err error
+		diskPaths, err = pvcDiskPaths(
+			vmCtx,
+			vcClient.VimClient(),
+			vs.k8sClient,
+			vmCtx.VM.Name,
+			createArgs.Storage,
+			createArgs.HostLocalPVCs)
+		if err != nil {
+			return vimtypes.VirtualMachineConfigSpec{}, err
+		}
 	}
 
 	return virtualmachine.CreateConfigSpecForPlacement(
@@ -65,11 +79,17 @@ func (vs *vSphereVMProvider) vmCreatePlacementConfigSpec(
 // placed on its own. PVCs whose data source is the VM itself are exempt, since
 // they are the VM's own disks.
 //
-// This does not care whether a volume is host-local. A path on shared storage
-// names a datastore every host can reach and so constrains nothing, while a
-// path on host-local storage names one only a single host can reach. Handing
-// DRS the true location of every existing disk is what lets it work the host
-// out, with no need to classify the volumes first.
+// Resolving a path does not care whether a volume is host-local. A path on
+// shared storage names a datastore every host can reach and so constrains
+// nothing, while a path on host-local storage names one only a single host can
+// reach. Handing DRS the true location of every existing disk is what lets it
+// work the host out, with no need to classify the volumes first.
+//
+// A Bound PVC whose path cannot be resolved is placed as a new disk instead,
+// which is harmless for shared storage. It is not for host-local storage: the
+// disk would carry no constraint, and DRS could pick a host that cannot reach
+// the volume. So an error is returned if any of hostLocalPVCs is Bound but has
+// no path, and placement is retried.
 //
 // The path is not recorded on any Kubernetes object: the PV's volume attributes
 // and the CnsVolumeInfo both omit it. The PV's volumeHandle is the FCD ID
@@ -78,12 +98,14 @@ func pvcDiskPaths(
 	ctx context.Context,
 	vimClient *vim25.Client,
 	k8sClient ctrlclient.Client,
-	storageData storage.VMStorageData) (map[string]string, error) {
+	vmName string,
+	storageData storage.VMStorageData,
+	hostLocalPVCs []corev1.PersistentVolumeClaim) (map[string]string, error) {
 
 	volumeIDToPVC := map[string]string{}
 
 	for _, pvc := range storageData.PVCs {
-		if isPendingImmediatePVC(pvc, storageData.StorageClasses) {
+		if isPendingImmediatePVC(pvc, vmName, storageData.StorageClasses) {
 			return nil, fmt.Errorf("PVC %s is not bound", pvc.Name)
 		}
 
@@ -105,7 +127,7 @@ func pvcDiskPaths(
 	}
 
 	if len(volumeIDToPVC) == 0 {
-		return nil, nil
+		return nil, checkHostLocalDiskPaths(hostLocalPVCs, nil)
 	}
 
 	cnsClient, err := cns.NewClient(ctx, vimClient)
@@ -137,19 +159,43 @@ func pvcDiskPaths(
 		}
 	}
 
+	if err := checkHostLocalDiskPaths(hostLocalPVCs, paths); err != nil {
+		return nil, err
+	}
+
 	return paths, nil
 }
 
+// checkHostLocalDiskPaths returns an error if any of the given host-local PVCs
+// is Bound but has no path in paths. That happens when its PV has no CSI
+// volume handle, CNS does not return its volume, or CNS returns no backing
+// disk path for it.
+func checkHostLocalDiskPaths(
+	hostLocalPVCs []corev1.PersistentVolumeClaim,
+	paths map[string]string) error {
+
+	for _, pvc := range hostLocalPVCs {
+		if pvc.Status.Phase == corev1.ClaimBound && paths[pvc.Name] == "" {
+			return fmt.Errorf(
+				"failed to find the disk path of host-local PVC %q", pvc.Name)
+		}
+	}
+
+	return nil
+}
+
 // isPendingImmediatePVC returns true if the PVC is Pending, its StorageClass
-// binds volumes immediately, and its data source is not the VM itself. A
+// binds volumes immediately, and its data source is not the VM itself, named
+// vmName. A
 // StorageClass without a binding mode binds immediately, which is the
 // Kubernetes default. This is the same rule GetPVCZoneConstraints applies.
 func isPendingImmediatePVC(
 	pvc corev1.PersistentVolumeClaim,
+	vmName string,
 	storageClasses map[string]storagev1.StorageClass) bool {
 
 	if pvc.Status.Phase != corev1.ClaimPending ||
-		kubeutil.HasVirtualMachineDataSourceRef(pvc) {
+		kubeutil.IsVirtualMachineDataSourceRef(pvc, vmName) {
 
 		return false
 	}

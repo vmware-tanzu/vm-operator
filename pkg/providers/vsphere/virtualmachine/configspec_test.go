@@ -3761,6 +3761,9 @@ var _ = Describe("CreateConfigSpecForPlacement PVC disks", func() {
 				"my-sc": "my-policy-id",
 				"vm-sc": "vm-policy-id",
 			},
+			PVCToPolicyID: map[string]string{
+				"pvc-1": "my-policy-id",
+			},
 			PVCs: []corev1.PersistentVolumeClaim{
 				{
 					ObjectMeta: metav1.ObjectMeta{Name: "pvc-1"},
@@ -3779,9 +3782,13 @@ var _ = Describe("CreateConfigSpecForPlacement PVC disks", func() {
 		vm := builder.DummyVirtualMachine()
 		vm.Spec.StorageClass = "vm-sc"
 		vmCtx = pkgctx.VirtualMachineContext{
-			Context: pkgcfg.NewContext(),
-			Logger:  suite.GetLogger().WithValues("vmName", vm.GetName()),
-			VM:      vm,
+			Context: pkgcfg.UpdateContext(
+				pkgcfg.NewContext(),
+				func(config *pkgcfg.Config) {
+					config.Features.HostLocalStorage = true
+				}),
+			Logger: suite.GetLogger().WithValues("vmName", vm.GetName()),
+			VM:     vm,
 		}
 	})
 
@@ -3790,6 +3797,46 @@ var _ = Describe("CreateConfigSpecForPlacement PVC disks", func() {
 		configSpec, err = virtualmachine.CreateConfigSpecForPlacement(
 			vmCtx, baseConfigSpec, storageData, diskPaths, nil)
 		Expect(err).ToNot(HaveOccurred())
+	})
+
+	When("host-local storage is not supported", func() {
+		BeforeEach(func() {
+			diskPaths = map[string]string{"pvc-1": "[my-ds] fcd/abc.vmdk"}
+			pkgcfg.SetContext(vmCtx, func(config *pkgcfg.Config) {
+				config.Features.HostLocalStorage = false
+			})
+		})
+
+		It("adds no PVC disks, as on vCenter releases before 9.2", func() {
+			Expect(pvcDiskChanges(configSpec)).To(BeEmpty())
+		})
+	})
+
+	When("the PVC is under a VolumeAttributesClass with another policy", func() {
+		BeforeEach(func() {
+			storageData.PVCToPolicyID["pvc-1"] = "vac-policy-id"
+		})
+
+		It("carries the PVC's effective policy rather than its StorageClass's", func() {
+			changes := pvcDiskChanges(configSpec)
+			Expect(changes).To(HaveLen(1))
+			Expect(changes[0].Profile[0].(*vimtypes.VirtualMachineDefinedProfileSpec).
+				ProfileId).To(Equal("vac-policy-id"))
+		})
+	})
+
+	When("the PVC's data source is another VM", func() {
+		BeforeEach(func() {
+			storageData.PVCs[0].Spec.DataSourceRef = &corev1.TypedObjectReference{
+				APIGroup: ptr.To(vmopv1.GroupVersion.Group),
+				Kind:     "VirtualMachine",
+				Name:     "some-other-vm",
+			}
+		})
+
+		It("adds a PVC disk, since the volume is not one of this VM's disks", func() {
+			Expect(pvcDiskChanges(configSpec)).To(HaveLen(1))
+		})
 	})
 
 	When("the PVC is not provisioned", func() {

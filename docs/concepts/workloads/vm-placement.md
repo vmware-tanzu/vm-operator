@@ -199,7 +199,12 @@ required, for a VM placed on its own and for the members of a
 `VirtualMachineGroup` alike. Each provisioned volume is sent by its real
 datastore path, which DRS keeps in place, recommending only hosts that can reach
 it. This requires vCenter 9.2 or later, the release that introduces host-local
-storage support. VMs linked by a VM-VM affinity policy are placed together, so
+storage support; without the capability, placement does not include the VM's
+volumes at all. A PVC's storage policy is its `VolumeAttributesClass`'s when it
+has one, and its `StorageClass`'s otherwise. Before a group member is created on
+the host its group placement recorded, VM Operator checks that the host can
+still reach the member's host-local volumes, and has the group place that member
+again if it cannot. VMs linked by a VM-VM affinity policy are placed together, so
 affine group members whose host-local volumes are on different hosts cannot be
 placed; likewise for anti-affine members whose volumes are on the same
 host-local datastore.

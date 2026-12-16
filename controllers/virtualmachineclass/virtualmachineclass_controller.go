@@ -230,6 +230,14 @@ func (r *Reconciler) reconcileInstance(ctx *pkgctx.VirtualMachineClassContext) e
 		}
 		vmClassInstance.Annotations[pkgconst.VirtualMachineClassHashAnnotationKey] = hash
 
+		// Copy the legacy CPU annotation, which an older API version needs to
+		// read the instance's CPU in cores, see vmopv1.ProjectClassCPUCores.
+		if legacyCPU, ok := ctx.VMClass.Annotations[vmopv1.ClassLegacyCPUAnnotationKey]; ok {
+			vmClassInstance.Annotations[vmopv1.ClassLegacyCPUAnnotationKey] = legacyCPU
+		} else {
+			delete(vmClassInstance.Annotations, vmopv1.ClassLegacyCPUAnnotationKey)
+		}
+
 		// Set a label to mark the instance as active.
 		if vmClassInstance.Labels == nil {
 			vmClassInstance.Labels = make(map[string]string)

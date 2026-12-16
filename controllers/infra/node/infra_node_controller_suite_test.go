@@ -29,7 +29,7 @@ var suite = builder.NewTestSuiteForController(
 )
 
 func TestInfraNodeProvider(t *testing.T) {
-	suite.Register(t, "Infra Node Controller suite", intgTests, nil)
+	suite.Register(t, "Infra Node Controller suite", intgTests, unitTests)
 }
 
 var _ = BeforeSuite(func() {

@@ -35,6 +35,14 @@ type provider interface {
 // managers.
 var SkipNameValidation *bool
 
+// Enabled returns whether the controller should run. It caches the minimum host
+// CPU frequency that the class mutation webhook uses to resolve a legacy class
+// CPU. With the classless VM capability enabled the ConfigTargets publish that
+// frequency instead, so the controller is not needed.
+func Enabled(ctx context.Context) bool {
+	return !pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM
+}
+
 // AddToManager adds this package's controller to the provided manager.
 func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) error {
 	var (

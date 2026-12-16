@@ -8,6 +8,10 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
+
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
@@ -67,6 +71,46 @@ func intgTestsMutating() {
 			It("should work", func() {
 				err := ctx.Client.Create(ctx, vmClass)
 				Expect(err).ToNot(HaveOccurred())
+			})
+		})
+
+		Context("legacy CPU", func() {
+			var target *vimv1.ConfigTarget
+
+			BeforeEach(func() {
+				target = &vimv1.ConfigTarget{}
+				target.Name = "domain-c-" + ctx.Namespace
+				Expect(ctx.Client.Create(ctx, target)).To(Succeed())
+				target.Status.MinHostCPUMHz = 2000
+				Expect(ctx.Client.Status().Update(ctx, target)).To(Succeed())
+
+				// The webhook reads the ConfigTarget from the manager's
+				// cache, so wait for it to see the minimum.
+				Eventually(func(g Gomega) {
+					var list vimv1.ConfigTargetList
+					g.Expect(ctx.Client.List(ctx, &list)).To(Succeed())
+					g.Expect(list.Items).ToNot(BeEmpty())
+				}).Should(Succeed())
+			})
+			AfterEach(func() {
+				Expect(client.IgnoreNotFound(ctx.Client.Delete(ctx, target))).To(Succeed())
+			})
+
+			It("sets the frequency of cores an older API version wrote", func() {
+				vmClass.Spec.Resources.Requests.CPUFrequency = nil
+				vmClass.Spec.Resources.Limits.CPUFrequency = nil
+				vmopv1.SetClassLegacyCPU(&vmClass.ObjectMeta, vmopv1.ClassLegacyCPU{
+					Requests: vmopv1.ClassLegacyCPUValue{Cores: "2"},
+				})
+				Expect(ctx.Client.Create(ctx, vmClass)).To(Succeed())
+
+				Eventually(func(g Gomega) {
+					obj := &vmopv1.VirtualMachineClass{}
+					g.Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(vmClass), obj)).To(Succeed())
+					g.Expect(obj.Spec.Resources.Requests.CPUFrequency).To(Equal(vmopv1.FixedClassCPUFrequency(4000)))
+					g.Expect(vmopv1.ParseClassLegacyCPU(obj.Annotations).Requests).
+						To(Equal(vmopv1.ClassLegacyCPUValue{Cores: "2", MHz: 2000}))
+				}).Should(Succeed())
 			})
 		})
 	})

@@ -721,23 +721,13 @@ func VerifyLoginAndRunCmdsInNSXSetup(
 // corresponding expected outputs.
 // For VDS setup, VMs will be inaccessible directly,
 // the gateway VM will be used as a jumpbox to create connection with VM.
+// SSH TCP forwarding must already be enabled on the gateway VM, which
+// hack/e2e/setup-testbed-env.sh does as part of the testbed setup.
 func VerifyLoginAndRunCmdsInVDSSetup(config *config.E2EConfig, vmIP string, cmds []string, expectedOutput []string) {
 	By(fmt.Sprintf("Verify that ssh login to VM with vmIP (ipv4): %s succeeds", vmIP))
 
 	gatewayVMIP, err := e2essh.GetGatewayHost()
 	Expect(err).NotTo(HaveOccurred(), "failed to determine the gateway VM address")
-
-	gatewayCmdRunner, err := e2essh.NewSSHCommandRunner(gatewayVMIP, consts.SshPort, testbed.GatewayUsername, []ssh.AuthMethod{ssh.Password(testbed.GatewayPassword)})
-	Expect(err).NotTo(HaveOccurred())
-	Expect(gatewayCmdRunner).NotTo(BeNil())
-	defer func() { _ = gatewayCmdRunner.Close() }()
-
-	findTCPForwardingEntity := fmt.Sprintf("line=$(sed -n '/%s/=' %s | tail -1)", consts.AllowTCPForwardingKey, consts.SshdConfig)
-	enableTCPForwarding := fmt.Sprintf("sed -i \"${line}s/no/yes/\" %s", consts.SshdConfig)
-	enableTCPForwardingCmd := fmt.Sprintf("%s;%s;%s", findTCPForwardingEntity, enableTCPForwarding, consts.CmdRestartSSHD)
-	_, err = gatewayCmdRunner.RunCommand(enableTCPForwardingCmd)
-	Expect(err).NotTo(HaveOccurred())
-	time.Sleep(10 * time.Second)
 
 	gw := e2essh.Gateway{
 		Hostname:    gatewayVMIP,
@@ -779,10 +769,6 @@ func VerifyLoginAndRunCmdsInVDSSetup(config *config.E2EConfig, vmIP string, cmds
 		}
 	}
 
-	disableForwarding := fmt.Sprintf("sed -i \"${line}s/yes/no/\" %s", consts.SshdConfig)
-	disableForwardingCmd := fmt.Sprintf("%s;%s;%s", findTCPForwardingEntity, disableForwarding, consts.CmdRestartSSHD)
-	_, err = gatewayCmdRunner.RunCommand(disableForwardingCmd)
-	Expect(err).NotTo(HaveOccurred())
 }
 
 // decodeGzipBase64 decodes a gzip-compressed and base64-encoded string.

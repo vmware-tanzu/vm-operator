@@ -690,6 +690,52 @@ _probe_gateway_ssh() {
 }
 
 # ---------------------------------------------------------------------------
+# _enable_gateway_tcp_forwarding <host> <password>
+#
+# Ensures sshd on the gateway VM allows TCP forwarding, restarting sshd only
+# when a change was needed, and verifies the effective setting with sshd -T.
+# The first occurrence of a keyword wins in sshd_config, so existing
+# AllowTcpForwarding lines are rewritten in place and, when there are none, the
+# directive is prepended ahead of any Match blocks. Returns 1 if the effective
+# setting is still not "yes".
+# ---------------------------------------------------------------------------
+_enable_gateway_tcp_forwarding() {
+    local -r host="$1" password="$2"
+    local -r remote_script='
+set -e
+cfg=/etc/ssh/sshd_config
+effective() { sshd -T 2>/dev/null | grep -qix "allowtcpforwarding yes"; }
+if effective; then exit 0; fi
+if grep -qiE "^[[:space:]]*#?[[:space:]]*AllowTcpForwarding" "$cfg"; then
+  sed -i -E "s/^[[:space:]]*#?[[:space:]]*AllowTcpForwarding.*/AllowTcpForwarding yes/I" "$cfg"
+else
+  sed -i "1i AllowTcpForwarding yes" "$cfg"
+fi
+sshd -t
+systemctl restart sshd
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if effective; then echo changed; exit 0; fi
+  sleep 1
+done
+exit 1
+'
+    _log "Ensuring SSH TCP forwarding is enabled on gateway VM..."
+    local out
+    if ! out=$(sshpass -p "$password" ssh -T "${_SSH_OPTS[@]}" "root@$host" \
+            "bash -s" <<<"$remote_script" 2>&1); then
+        _err "Could not enable AllowTcpForwarding on gateway VM $host: $out"
+        return 1
+    fi
+    if [[ "$out" == *changed* ]]; then
+        # Give the restarted sshd a moment before anything connects to it.
+        sleep 5
+        _log "✓ Enabled AllowTcpForwarding on gateway VM"
+    else
+        _log "✓ AllowTcpForwarding already enabled on gateway VM"
+    fi
+}
+
+# ---------------------------------------------------------------------------
 # _setup_kms_providers <script_dir> <govc_url> <cidr> <gw_password> <mode>
 #
 # Configures KMS key providers on vCenter.
@@ -801,6 +847,11 @@ _setup_gateway_and_proxy() {
     else
         _warn "Could not resolve ${pkg_host} on gateway VM — skipping DNS fix"
     fi
+
+    # E2E specs reach VMs on VDS testbeds by tunnelling SSH through the gateway
+    # VM (and Packer uses it as a bastion), which requires AllowTcpForwarding.
+    # Enable it once here so specs never have to modify the gateway's sshd.
+    _enable_gateway_tcp_forwarding "${gateway_ip}" "${_gw_password}" || return
 
     _log "Installing squid proxy on gateway VM..."
     GOVC_USERNAME="${vc_vim_username}" GOVC_PASSWORD="${vc_vim_password}" \

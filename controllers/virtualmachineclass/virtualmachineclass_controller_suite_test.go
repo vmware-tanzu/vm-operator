@@ -15,11 +15,14 @@ import (
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	"github.com/vmware-tanzu/vm-operator/pkg/manager"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/kube/cource"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
 
 var suite = builder.NewTestSuiteForControllerWithContext(
-	pkgcfg.NewContextWithDefaultConfig(),
+	cource.WithContext(
+		pkgcfg.NewContextWithDefaultConfig(),
+	),
 	virtualmachineclass.AddToManager,
 	manager.InitializeProvidersNoopFn)
 

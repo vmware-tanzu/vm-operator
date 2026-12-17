@@ -17,6 +17,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/classcpu"
 )
 
 const (
@@ -26,16 +27,21 @@ const (
 
 	pendingLegacyCPUIndexValue = "true"
 
-	// PendingLegacyCPURequeueAfter is how long to wait before trying again to
-	// resolve the CPU of a class that is still waiting for the minimum host CPU
-	// frequency.
+	// PendingLegacyCPURetryAfter is how long to wait before healing a class
+	// again that stayed waiting for the minimum host CPU frequency although
+	// this pod knew it.
 	//
-	// With the classless VM capability disabled the frequency comes from the VM
-	// provider's cache, which has nothing to watch. With it enabled, a
-	// ConfigTarget watch heals a class as soon as a frequency is published, and
-	// the requeue only covers a webhook in another pod that has not seen it
-	// yet. Only a class that is still waiting is requeued.
-	PendingLegacyCPURequeueAfter = 30 * time.Second
+	// That happens when the class mutation webhook that served the heal runs in
+	// another pod, which has not seen the frequency yet. The pods catch up
+	// within seconds, so the retry is short, and it is bounded by
+	// MaxLegacyCPUHealRetries so that a class that never resolves cannot make
+	// this loop.
+	PendingLegacyCPURetryAfter = 10 * time.Second
+
+	// MaxLegacyCPUHealRetries is how many times in a row a class is healed
+	// again after it stayed waiting while the frequency was known. After that
+	// the class is left until the next event reconciles it.
+	MaxLegacyCPUHealRetries = 5
 )
 
 // PendingLegacyCPUIndexFunc returns the field index value of a class: it
@@ -71,10 +77,12 @@ func ConfigTargetPredicate() predicate.Predicate {
 	}
 }
 
-// ConfigTargetToPendingClassesMapper returns a mapper from a ConfigTarget to
-// the classes that are waiting for a minimum host CPU frequency. The list is
-// filtered by the PendingLegacyCPUIndexKey field index.
-func ConfigTargetToPendingClassesMapper(
+// PendingClassesMapper returns a mapper from what announces a minimum host CPU
+// frequency, a ConfigTarget or the infra node controller's signal, to the
+// classes that are waiting for it. The list is filtered by the
+// PendingLegacyCPUIndexKey field index, so a frequency that arrives while
+// nothing waits costs one cached index lookup.
+func PendingClassesMapper(
 	c client.Client) func(context.Context, client.Object) []reconcile.Request {
 
 	return func(ctx context.Context, _ client.Object) []reconcile.Request {
@@ -99,25 +107,44 @@ func ConfigTargetToPendingClassesMapper(
 
 // healLegacyCPU gives a class that has CPU waiting for the minimum host CPU
 // frequency the chance to resolve it. It returns the class as the API server
-// has it afterwards, or the same class if nothing is waiting.
+// has it afterwards, which is the same class if nothing is waiting, and how
+// long to wait before healing it again, which is zero unless the class stayed
+// waiting.
 //
 // A conversion records the cores of an older API version in an annotation and
 // the class mutation webhook turns them into a frequency, but the webhook can
 // only do that on a write and the frequency may not be known when the class is
 // written. This sends a patch that changes nothing, which the API server still
-// admits as an UPDATE, so the webhook runs again, and reads the frequency if it
+// admits as an UPDATE, so the webhook runs again and reads the frequency, if it
 // is known by now. If the webhook resolves the class, the API server stores
 // the result, otherwise the patch changes nothing and writes nothing.
+//
+// It only does that if this pod can read the frequency itself, using the same
+// lookup as the webhook. If it cannot, nothing could be resolved, so it does
+// nothing and does not ask to be called again: the class controller reconciles
+// the waiting classes when the frequency arrives, see PendingClassesMapper.
 //
 // The patch carries the resource version it was built from, so that it fails
 // with a conflict instead of overwriting a concurrent write, and the class is
 // reconciled again.
+//
+// If the frequency is known here but the class stays waiting, the webhook that
+// served the patch runs in a pod that has not seen it yet. The class is healed
+// again after a short delay, at most MaxLegacyCPUHealRetries times in a row.
 func (r *Reconciler) healLegacyCPU(
 	ctx context.Context,
-	class *vmopv1.VirtualMachineClass) (*vmopv1.VirtualMachineClass, error) {
+	class *vmopv1.VirtualMachineClass) (*vmopv1.VirtualMachineClass, time.Duration, error) {
+
+	key := client.ObjectKeyFromObject(class)
 
 	if !vmopv1.ClassLegacyCPUPending(&class.Spec, class.Annotations) {
-		return class, nil
+		r.healRetries.Delete(key)
+		return class, 0, nil
+	}
+
+	if classcpu.MinHostMHz(ctx, r.Client, r.minCPUFrequencyMHz) <= 0 {
+		r.healRetries.Delete(key)
+		return class, 0, nil
 	}
 
 	healed := class.DeepCopy()
@@ -126,8 +153,26 @@ func (r *Reconciler) healLegacyCPU(
 		healed,
 		client.MergeFromWithOptions(class, client.MergeFromWithOptimisticLock{})); err != nil {
 
-		return nil, err
+		return nil, 0, err
 	}
 
-	return healed, nil
+	if !vmopv1.ClassLegacyCPUPending(&healed.Spec, healed.Annotations) {
+		r.healRetries.Delete(key)
+		return healed, 0, nil
+	}
+
+	retries := 1
+	if v, ok := r.healRetries.Load(key); ok {
+		retries = v.(int) + 1 //nolint:forcetypeassert // Only ints are stored.
+	}
+	if retries > MaxLegacyCPUHealRetries {
+		r.healRetries.Delete(key)
+		pkglog.FromContextOrDefault(ctx).Info(
+			"VirtualMachineClass is still waiting for the minimum host CPU frequency",
+			"class", key.String(), "retries", MaxLegacyCPUHealRetries)
+		return healed, 0, nil
+	}
+	r.healRetries.Store(key, retries)
+
+	return healed, PendingLegacyCPURetryAfter, nil
 }

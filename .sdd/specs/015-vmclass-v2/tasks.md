@@ -206,8 +206,8 @@ The class APIs, their generation and the namespace-copy integration are provider
 
 ### Story — Class mutating webhook (vmop-4324)
 
-- [ ] T300 [US2/US8] [vmop-4324] Set `unlistedFieldPolicy: Deny` when unset and the memory reservation lock on a class whose defaults attach devices; number ranges are not completed — `webhooks/virtualmachineclass/mutation`
-- [ ] T300a [US2/US8] [vmop-4324] E2E: a class written without `unlistedFieldPolicy` reads back with `Deny`, and a device class with the memory lock set
+- [x] T300 [US2/US8] [vmop-4324] Set `unlistedFieldPolicy: Deny` when unset and the memory reservation lock on a class whose defaults attach devices; number ranges are not completed — `webhooks/virtualmachineclass/mutation`. Delivered: enabled the class mutating webhook (it was not routed before), registered for v1alpha6 only (`matchPolicy: Exact`) so older API versions behave as before; defaulting runs only with `VMServiceClasslessVM`, on create and on updates that change the spec, never on a class being deleted; an author's explicit lock value is kept for the class validating webhook (T301) to judge
+- [x] T300a [US2/US8] [vmop-4324] E2E: a class written without `unlistedFieldPolicy` reads back with `Deny`, and a device class with the memory lock set. Delivered as far as the E2E user can reach: the E2E user cannot write classes, so the specs check that a VI admin device class reads back with `Deny` and that the v1alpha6-only webhook is registered on the Supervisor; envtest covers the defaulting and the lock. A live Supervisor run is pending the capability pipeline (T101)
 
 ### Story — Class validating webhook (vmop-4325)
 

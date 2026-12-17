@@ -335,7 +335,7 @@ func newWatcher(
 	watchedPropertyPaths []string,
 	additionalIgnoredExtraConfigKeys []string,
 	lookupNamespacedName lookupNamespacedNameFn,
-	containerRefsWithIDs map[moRef][]string) (*Watcher, error) {
+	containerRefsWithIDs map[moRef][]string) (_ *Watcher, retErr error) {
 
 	if watchedPropertyPaths == nil {
 		watchedPropertyPaths = DefaultWatchedPropertyPaths()
@@ -354,15 +354,38 @@ func newWatcher(
 		return nil, err
 	}
 
+	var (
+		lv *view.ListView
+		pc *property.Collector
+	)
+
+	// The views and property collector are server-side objects that live as
+	// long as the client's session. If a later step fails, destroy the ones
+	// already created so a caller that retries does not leak them.
+	defer func() {
+		if retErr == nil {
+			return
+		}
+		if pc != nil {
+			_ = pc.Destroy(context.Background())
+		}
+		if lv != nil {
+			_ = lv.Destroy(context.Background())
+		}
+		for _, cv := range cvs {
+			_ = cv.Destroy(context.Background())
+		}
+	}()
+
 	// Create a new list view used to monitor all of the containers to which
 	// VM Service VMs belong.
-	lv, err := vm.CreateListView(ctx, toMoRefs(cvs))
+	lv, err = vm.CreateListView(ctx, toMoRefs(cvs))
 	if err != nil {
 		return nil, err
 	}
 
 	// Create a new property collector to watch for changes.
-	pc, err := property.DefaultCollector(client).Create(ctx)
+	pc, err = property.DefaultCollector(client).Create(ctx)
 	if err != nil {
 		return nil, err
 	}

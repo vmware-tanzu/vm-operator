@@ -23,6 +23,8 @@ import (
 	"github.com/vmware/govmomi/find"
 	"github.com/vmware/govmomi/object"
 	"github.com/vmware/govmomi/simulator"
+	"github.com/vmware/govmomi/vim25/methods"
+	"github.com/vmware/govmomi/vim25/soap"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
@@ -762,5 +764,130 @@ var _ = Describe("Start", func() {
 				})
 			})
 		})
+	})
+})
+
+// faultingRoundTripper records the vSphere methods it sees and returns a fault
+// for CreateFilter.
+type faultingRoundTripper struct {
+	soap.RoundTripper
+
+	mu    sync.Mutex
+	calls map[string]int
+}
+
+func (rt *faultingRoundTripper) RoundTrip(
+	ctx context.Context,
+	req, res soap.HasFault) error {
+
+	var name string
+	switch req.(type) {
+	case *methods.CreateContainerViewBody:
+		name = "CreateContainerView"
+	case *methods.CreateListViewBody:
+		name = "CreateListView"
+	case *methods.CreatePropertyCollectorBody:
+		name = "CreatePropertyCollector"
+	case *methods.CreateFilterBody:
+		name = "CreateFilter"
+	case *methods.DestroyViewBody:
+		name = "DestroyView"
+	case *methods.DestroyPropertyCollectorBody:
+		name = "DestroyPropertyCollector"
+	}
+
+	if name != "" {
+		rt.mu.Lock()
+		rt.calls[name]++
+		rt.mu.Unlock()
+	}
+
+	if name == "CreateFilter" {
+		return soap.WrapVimFault(&vimtypes.InvalidProperty{
+			Name: watcher.ComputePoliciesPropertyPath,
+		})
+	}
+
+	return rt.RoundTripper.RoundTrip(ctx, req, res)
+}
+
+func (rt *faultingRoundTripper) count(name string) int {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	return rt.calls[name]
+}
+
+var _ = Describe("Start when the property filter cannot be created", func() {
+	var (
+		ctx    context.Context
+		model  *simulator.Model
+		server *simulator.Server
+		client *govmomi.Client
+		rt     *faultingRoundTripper
+	)
+
+	BeforeEach(func() {
+		ctx = pkgcfg.NewContextWithDefaultConfig()
+		ctx = logr.NewContext(ctx, testutil.GinkgoLogr(5))
+		ctx = watcher.WithContext(ctx)
+
+		model = simulator.VPX()
+		model.Cluster = 2
+		Expect(model.Create()).To(Succeed())
+		model.Service.TLS = &tls.Config{}
+		server = model.Service.NewServer()
+
+		var err error
+		client, err = govmomi.NewClient(ctx, server.URL, true)
+		Expect(err).ToNot(HaveOccurred())
+
+		rt = &faultingRoundTripper{
+			RoundTripper: client.Client.RoundTripper,
+			calls:        map[string]int{},
+		}
+		client.Client.RoundTripper = rt
+	})
+
+	AfterEach(func() {
+		client.Client.RoundTripper = rt.RoundTripper
+		_ = client.Logout(ctx)
+		server.Close()
+		model.Remove()
+	})
+
+	It("destroys the views and property collector it created", func() {
+		clusters, err := find.NewFinder(client.Client).
+			ClusterComputeResourceList(ctx, "*")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(clusters).To(HaveLen(2))
+
+		w, err := watcher.Start(
+			ctx,
+			client.Client,
+			nil,
+			nil,
+			func(
+				_ context.Context,
+				_ vimtypes.ManagedObjectReference,
+				_, _ string) watcher.LookupNamespacedNameResult {
+
+				return watcher.LookupNamespacedNameResult{}
+			},
+			map[vimtypes.ManagedObjectReference][]string{
+				clusters[0].Reference(): {idStr(0)},
+				clusters[1].Reference(): {idStr(1)},
+			},
+		)
+		Expect(err).To(HaveOccurred())
+		Expect(w).To(BeNil())
+
+		Expect(rt.count("CreateFilter")).To(Equal(1))
+		Expect(rt.count("CreateContainerView")).To(Equal(2))
+		Expect(rt.count("CreateListView")).To(Equal(1))
+		Expect(rt.count("CreatePropertyCollector")).To(Equal(1))
+
+		// Two container views plus the list view.
+		Expect(rt.count("DestroyView")).To(Equal(3))
+		Expect(rt.count("DestroyPropertyCollector")).To(Equal(1))
 	})
 })

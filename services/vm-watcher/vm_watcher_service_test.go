@@ -6,6 +6,7 @@ package vmwatcher_test
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -60,6 +61,72 @@ var _ = Describe("WatchedPropertyPaths", Label(testlabels.Service), func() {
 		Entry("only VMHardAffinityDuringExecution enabled", false, true, false),
 		Entry("gate off", false, false, false),
 	)
+})
+
+var _ = Describe("Start when the vSphere client cannot be created", Label(testlabels.Service), func() {
+	var (
+		ctx      context.Context
+		numCalls *atomic.Int32
+		cancel   context.CancelFunc
+		done     chan error
+	)
+
+	BeforeEach(func() {
+		// Each spec gets its own counter and channel. A goroutine from a
+		// previous spec may still be running, so it must not share the
+		// variables that this spec reassigns.
+		calls := new(atomic.Int32)
+		numCalls = calls
+		errCh := make(chan error, 1)
+		done = errCh
+
+		ctx = pkgcfg.NewContextWithDefaultConfig()
+		ctx = logr.NewContext(
+			ctx,
+			textlogger.NewLogger(textlogger.NewConfig(
+				textlogger.Verbosity(5),
+				textlogger.Output(GinkgoWriter),
+			)))
+		ctx = cource.WithContext(ctx)
+		ctx = watcher.WithContext(ctx)
+
+		provider := providerfake.NewVMProvider()
+		provider.VSphereClientFn = func(context.Context) (*vsclient.Client, error) {
+			calls.Add(1)
+			return nil, errors.New("vCenter is unreachable")
+		}
+
+		// The manager passes Start its own context, separate from the one
+		// given to New.
+		var startCtx context.Context
+		startCtx, cancel = context.WithCancel(context.Background())
+		DeferCleanup(cancel)
+
+		svc := vmwatcher.New(ctx, builder.NewFakeClient(), provider)
+		go func(c chan error) {
+			c <- svc.Start(startCtx)
+		}(errCh)
+	})
+
+	It("backs off between attempts instead of spinning", func() {
+		// Attempts start at 0s, ~0.5s, ~1.5s and ~3.5s, so a window of
+		// 2.5s sees three. Without a backoff it would see thousands.
+		Eventually(func() int32 {
+			return numCalls.Load()
+		}).Should(BeNumerically(">=", 2))
+		Consistently(func() int32 {
+			return numCalls.Load()
+		}, "2.5s").Should(BeNumerically("<=", 4))
+	})
+
+	It("stops promptly when the context is cancelled during a backoff", func() {
+		Eventually(func() int32 {
+			return numCalls.Load()
+		}).Should(BeNumerically(">=", 2))
+
+		cancel()
+		Eventually(done, "1s").Should(Receive(MatchError(context.Canceled)))
+	})
 })
 
 var _ = Describe(
@@ -242,7 +309,7 @@ var _ = Describe(
 					g.Expect(vsClient.Valid()).To(BeTrue())
 					g.Expect(vsClient).ToNot(BeIdenticalTo(oldVSClient))
 					g.Expect(atomic.LoadInt32(&numNewClientCalls)).To(BeNumerically(">=", int32(3)))
-				}).Should(Succeed())
+				}, "5s").Should(Succeed()) // Allow for the restart backoff.
 			})
 		})
 
@@ -299,7 +366,7 @@ var _ = Describe(
 					defer vsClientMu.RUnlock()
 
 					g.Expect(atomic.LoadInt32(&numNewClientCalls)).To(BeNumerically(">=", int32(3)))
-				}).Should(Succeed())
+				}, "5s").Should(Succeed()) // Allow for the restart backoff.
 
 				Consistently(func(g Gomega) {
 					g.Expect(vcSimCtx.Suite.StartErr()).ToNot(HaveOccurred())

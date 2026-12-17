@@ -17,9 +17,7 @@ import (
 
 func TestClassCPUConversion(t *testing.T) {
 	cores := resource.MustParse
-	fixed := func(mhz int64) *vmopv1.CPUFrequencyRange {
-		return vmopv1.FixedClassCPUFrequency(mhz)
-	}
+	fixed := vmopv1.FixedClassCPUFrequency
 	spec := func(requests, limits *vmopv1.CPUFrequencyRange) *vmopv1.VirtualMachineClassSpec {
 		s := &vmopv1.VirtualMachineClassSpec{}
 		s.Resources.Requests.CPUFrequency = requests
@@ -154,5 +152,31 @@ func TestClassCPUConversion(t *testing.T) {
 		g.Expect(s.Resources.Limits.CPUFrequency).To(BeNil())
 		g.Expect(vmopv1.ParseClassLegacyCPU(meta.Annotations).Limits).
 			To(Equal(vmopv1.ClassLegacyCPUValue{Cores: "4"}))
+	})
+
+	t.Run("a class is pending while its cores or frequency are not resolved", func(t *testing.T) {
+		g := NewWithT(t)
+		// Cores with no frequency wait, until the webhook records the basis.
+		g.Expect(vmopv1.ClassLegacyCPUPending(spec(nil, nil), annotated(vmopv1.ClassLegacyCPU{
+			Requests: vmopv1.ClassLegacyCPUValue{Cores: "2"},
+		}))).To(BeTrue())
+		g.Expect(vmopv1.ClassLegacyCPUPending(spec(nil, nil), annotated(vmopv1.ClassLegacyCPU{
+			Limits: vmopv1.ClassLegacyCPUValue{Cores: "4"},
+		}))).To(BeTrue())
+		// A frequency a v1alpha6 writer set has no basis yet.
+		g.Expect(vmopv1.ClassLegacyCPUPending(spec(fixed(4000), nil), nil)).To(BeTrue())
+		// Resolved: the basis is recorded.
+		g.Expect(vmopv1.ClassLegacyCPUPending(spec(fixed(4000), nil), annotated(vmopv1.ClassLegacyCPU{
+			Requests: vmopv1.ClassLegacyCPUValue{Cores: "2", MHz: 2000},
+		}))).To(BeFalse())
+		// Nothing to resolve.
+		g.Expect(vmopv1.ClassLegacyCPUPending(spec(nil, nil), nil)).To(BeFalse())
+		// An unlimited limit has no default and needs no basis.
+		g.Expect(vmopv1.ClassLegacyCPUPending(spec(nil, &vmopv1.CPUFrequencyRange{}), nil)).To(BeFalse())
+		// Cores that are not a positive quantity never resolve, so never wait.
+		g.Expect(vmopv1.ClassLegacyCPUPending(spec(nil, nil), annotated(vmopv1.ClassLegacyCPU{
+			Requests: vmopv1.ClassLegacyCPUValue{Cores: "0"},
+			Limits:   vmopv1.ClassLegacyCPUValue{Cores: "garbage"},
+		}))).To(BeFalse())
 	})
 }

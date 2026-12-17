@@ -189,16 +189,9 @@ func hasDefault(freq *vmopv1.CPUFrequencyRange) bool {
 }
 
 // needsMinHostCPUMHz reports whether the value needs the minimum host CPU
-// frequency: cores recorded with no frequency, or a frequency with no recorded
-// minimum host frequency.
+// frequency, see vmopv1.ClassLegacyCPUValue.NeedsMinHostMHz.
 func needsMinHostCPUMHz(freq *vmopv1.CPUFrequencyRange, value vmopv1.ClassLegacyCPUValue) bool {
-	if value.MHz != 0 {
-		return false
-	}
-	if freq == nil {
-		return value.Cores != ""
-	}
-	return hasDefault(freq)
+	return value.NeedsMinHostMHz(freq)
 }
 
 // isStaleLegacyCPU reports whether the value records a frequency that the class

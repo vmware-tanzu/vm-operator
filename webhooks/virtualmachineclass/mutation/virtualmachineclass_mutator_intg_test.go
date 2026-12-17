@@ -74,6 +74,48 @@ func intgTestsMutating() {
 			})
 		})
 
+		Context("legacy CPU that waits for a minimum host CPU frequency", func() {
+			It("resolves when a patch that changes nothing finds the frequency", func() {
+				vmClass.Spec.Resources.Requests.CPUFrequency = nil
+				vmClass.Spec.Resources.Limits.CPUFrequency = nil
+				vmopv1.SetClassLegacyCPU(&vmClass.ObjectMeta, vmopv1.ClassLegacyCPU{
+					Requests: vmopv1.ClassLegacyCPUValue{Cores: "2"},
+				})
+				// No ConfigTarget publishes a frequency, so the class waits.
+				Expect(ctx.Client.Create(ctx, vmClass)).To(Succeed())
+				obj := &vmopv1.VirtualMachineClass{}
+				Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(vmClass), obj)).To(Succeed())
+				Expect(obj.Spec.Resources.Requests.CPUFrequency).To(BeNil())
+				Expect(vmopv1.ClassLegacyCPUPending(&obj.Spec, obj.Annotations)).To(BeTrue())
+
+				target := &vimv1.ConfigTarget{}
+				target.Name = "domain-c-heal-" + ctx.Namespace
+				Expect(ctx.Client.Create(ctx, target)).To(Succeed())
+				// The shared context is cleared before the cleanup runs.
+				testCtx := ctx
+				DeferCleanup(func() {
+					Expect(client.IgnoreNotFound(testCtx.Client.Delete(testCtx, target))).To(Succeed())
+				})
+				target.Status.MinHostCPUMHz = 2000
+				Expect(ctx.Client.Status().Update(ctx, target)).To(Succeed())
+
+				// The webhook reads the ConfigTarget from the manager's cache.
+				// A patch with only the resource version, as the class
+				// controller sends to heal the class, still reaches the
+				// webhook as an update, which resolves the class.
+				Eventually(func(g Gomega) {
+					g.Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(vmClass), obj)).To(Succeed())
+					healed := obj.DeepCopy()
+					g.Expect(ctx.Client.Patch(ctx, healed,
+						client.MergeFromWithOptions(obj, client.MergeFromWithOptimisticLock{}))).To(Succeed())
+					g.Expect(healed.Spec.Resources.Requests.CPUFrequency).To(Equal(vmopv1.FixedClassCPUFrequency(4000)))
+					g.Expect(vmopv1.ParseClassLegacyCPU(healed.Annotations).Requests).
+						To(Equal(vmopv1.ClassLegacyCPUValue{Cores: "2", MHz: 2000}))
+					g.Expect(vmopv1.ClassLegacyCPUPending(&healed.Spec, healed.Annotations)).To(BeFalse())
+				}).Should(Succeed())
+			})
+		})
+
 		Context("legacy CPU", func() {
 			var target *vimv1.ConfigTarget
 

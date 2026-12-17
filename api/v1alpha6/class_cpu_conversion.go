@@ -81,7 +81,7 @@ func SetClassLegacyCPU(meta *metav1.ObjectMeta, legacy ClassLegacyCPU) {
 		return
 	}
 	// Marshaling a struct of strings and integers cannot fail.
-	raw, _ := json.Marshal(legacy)
+	raw, _ := json.Marshal(legacy) //nolint:errchkjson // Strings and integers cannot fail.
 	if meta.Annotations == nil {
 		meta.Annotations = map[string]string{}
 	}
@@ -115,6 +115,31 @@ func ClassCPUFrequencyToCores(freq, mhz int64) resource.Quantity {
 func FixedClassCPUFrequency(mhz int64) *CPUFrequencyRange {
 	minimum, maximum, def := NewCPUFrequencyMHz(mhz), NewCPUFrequencyMHz(mhz), NewCPUFrequencyMHz(mhz)
 	return &CPUFrequencyRange{Min: &minimum, Max: &maximum, Default: &def}
+}
+
+// NeedsMinHostMHz reports whether the value still needs the minimum host CPU
+// frequency to be resolved: valid cores recorded with no frequency, or a
+// frequency with no recorded minimum host frequency. The frequency is the
+// class's range for the value, which is nil when it is unset. Cores that are
+// not a positive quantity never resolve, so they do not need the minimum.
+func (v ClassLegacyCPUValue) NeedsMinHostMHz(freq *CPUFrequencyRange) bool {
+	if v.MHz != 0 {
+		return false
+	}
+	if freq == nil {
+		cores := parseCores(v.Cores)
+		return cores.Sign() > 0
+	}
+	return freq.Default != nil
+}
+
+// ClassLegacyCPUPending reports whether a class has CPU that is waiting for
+// the minimum host CPU frequency, see ClassLegacyCPUValue.NeedsMinHostMHz. The
+// class mutation webhook resolves it as soon as the frequency is known.
+func ClassLegacyCPUPending(spec *VirtualMachineClassSpec, annotations map[string]string) bool {
+	legacy := ParseClassLegacyCPU(annotations)
+	return legacy.Requests.NeedsMinHostMHz(spec.Resources.Requests.CPUFrequency) ||
+		legacy.Limits.NeedsMinHostMHz(spec.Resources.Limits.CPUFrequency)
 }
 
 func parseCores(s string) resource.Quantity {

@@ -2500,6 +2500,13 @@ func (vs *vSphereVMProvider) vmCreateGetVirtualMachineClass(
 		return err
 	}
 
+	if !IsVirtualMachineClassReady(vmCtx, &vmClass) {
+		return pkgerr.RequeueError{
+			After:   classNotReadyRequeueAfter,
+			Message: "class is not ready",
+		}
+	}
+
 	createArgs.VMClass = vmClass
 
 	return nil
@@ -3425,7 +3432,10 @@ func (vs *vSphereVMProvider) vmResizeGetArgs(
 			if !apierrors.IsNotFound(err) {
 				return nil, err
 			}
-		} else {
+		} else if IsVirtualMachineClassReady(vmCtx, &vmClass) {
+			// A class that is not ready cannot resize the VM yet, but it
+			// must not hold back the rest of the update, so it is skipped
+			// like a missing class until it is ready.
 			resizeArgs.VMClass = &vmClass
 		}
 	}

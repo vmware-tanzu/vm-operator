@@ -57,6 +57,70 @@ var _ = Describe("Utils", func() {
 		initObjects = nil
 	})
 
+	Context("IsVirtualMachineClassReady", func() {
+		var class *vmopv1.VirtualMachineClass
+
+		BeforeEach(func() {
+			class = builder.DummyVirtualMachineClass("dummy-vm-class")
+		})
+
+		assertNotReady := func() {
+			ExpectWithOffset(1, vsphere.IsVirtualMachineClassReady(vmCtx, class)).To(BeFalse())
+			c := conditions.Get(vmCtx.VM, vmopv1.VirtualMachineConditionClassReady)
+			ExpectWithOffset(1, c).ToNot(BeNil())
+			ExpectWithOffset(1, c.Status).To(Equal(metav1.ConditionFalse))
+			ExpectWithOffset(1, c.Reason).To(Equal(vsphere.ClassNotReadyReason))
+		}
+
+		assertReady := func() {
+			ExpectWithOffset(1, vsphere.IsVirtualMachineClassReady(vmCtx, class)).To(BeTrue())
+			ExpectWithOffset(1, conditions.Get(vmCtx.VM, vmopv1.VirtualMachineConditionClassReady)).To(BeNil())
+		}
+
+		It("is ready when the class has a frequency with no recorded basis", func() {
+			// The dummy class is a class a v1alpha6 writer created: its
+			// frequencies are known and it records no legacy cores.
+			Expect(class.Spec.Resources.Requests.CPUFrequency).ToNot(BeNil())
+			Expect(class.Annotations).ToNot(HaveKey(vmopv1.ClassLegacyCPUAnnotationKey))
+			assertReady()
+		})
+
+		It("is ready when the class has no CPU request or limit", func() {
+			class.Spec.Resources.Requests.CPUFrequency = nil
+			class.Spec.Resources.Limits.CPUFrequency = nil
+			assertReady()
+		})
+
+		It("is ready when the class has an unlimited CPU limit", func() {
+			class.Spec.Resources.Limits.CPUFrequency = &vmopv1.CPUFrequencyRange{}
+			assertReady()
+		})
+
+		It("is ready when the cores resolved to a frequency", func() {
+			class.Spec.Resources.Requests.CPUFrequency = vmopv1.FixedClassCPUFrequency(4800)
+			vmopv1.SetClassLegacyCPU(&class.ObjectMeta, vmopv1.ClassLegacyCPU{
+				Requests: vmopv1.ClassLegacyCPUValue{Cores: "2", MHz: 2400},
+			})
+			assertReady()
+		})
+
+		It("is not ready when cores are recorded with no frequency", func() {
+			class.Spec.Resources.Requests.CPUFrequency = nil
+			vmopv1.SetClassLegacyCPU(&class.ObjectMeta, vmopv1.ClassLegacyCPU{
+				Requests: vmopv1.ClassLegacyCPUValue{Cores: "2"},
+			})
+			assertNotReady()
+		})
+
+		It("is not ready when a limit's cores are recorded with no frequency", func() {
+			class.Spec.Resources.Limits.CPUFrequency = nil
+			vmopv1.SetClassLegacyCPU(&class.ObjectMeta, vmopv1.ClassLegacyCPU{
+				Limits: vmopv1.ClassLegacyCPUValue{Cores: "4"},
+			})
+			assertNotReady()
+		})
+	})
+
 	Context("GetVirtualMachineClass", func() {
 		var (
 			vmClass *vmopv1.VirtualMachineClass

@@ -10,16 +10,22 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/cespare/xxhash/v2"
 	"github.com/go-logr/logr"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
+	ctrlbuilder "sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	ctrlutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
+
+	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
@@ -47,8 +53,29 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 		record.New(mgr.GetEventRecorder(controllerNameShort)),
 	)
 
-	return ctrl.NewControllerManagedBy(mgr).
-		For(controlledType).
+	builder := ctrl.NewControllerManagedBy(mgr).
+		For(controlledType)
+
+	if pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
+		// A class that is waiting for the minimum host CPU frequency, which
+		// the ConfigTarget publishes, resolves when it is written again. Watch
+		// the ConfigTargets so that happens as soon as a frequency is known.
+		if err := mgr.GetFieldIndexer().IndexField(
+			ctx,
+			controlledType,
+			PendingLegacyCPUIndexKey,
+			PendingLegacyCPUIndexFunc); err != nil {
+
+			return err
+		}
+		builder = builder.Watches(
+			&vimv1.ConfigTarget{},
+			handler.EnqueueRequestsFromMapFunc(
+				ConfigTargetToPendingClassesMapper(mgr.GetClient())),
+			ctrlbuilder.WithPredicates(ConfigTargetPredicate()))
+	}
+
+	return builder.
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: ctx.GetMaxConcurrentReconciles(controllerNameShort, 1),
 			LogConstructor:          pkglog.ControllerLogConstructor(controllerNameShort, controlledType, mgr.GetScheme()),
@@ -81,6 +108,7 @@ type Reconciler struct {
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclasses/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclassinstances,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclassinstances/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=vim.vmware.com,resources=configtargets,verbs=get;list;watch
 
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result, reterr error) {
 	ctx = pkgcfg.JoinContext(ctx, r.Context)
@@ -88,6 +116,24 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 	vmClass := &vmopv1.VirtualMachineClass{}
 	if err := r.Get(ctx, req.NamespacedName, vmClass); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+
+	var requeueAfter time.Duration
+	if vmClass.DeletionTimestamp.IsZero() {
+		// Resolve CPU that is waiting for the minimum host CPU frequency
+		// before the rest, which then works on the resolved class.
+		healed, err := r.healLegacyCPU(ctx, vmClass)
+		if err != nil {
+			if apierrors.IsConflict(err) {
+				return ctrl.Result{Requeue: true}, nil
+			}
+			return ctrl.Result{}, fmt.Errorf(
+				"failed to resolve the legacy CPU of VirtualMachineClass %s: %w", req.NamespacedName, err)
+		}
+		vmClass = healed
+		if vmopv1.ClassLegacyCPUPending(&vmClass.Spec, vmClass.Annotations) {
+			requeueAfter = PendingLegacyCPURequeueAfter
+		}
 	}
 
 	vmClassCtx := &pkgctx.VirtualMachineClassContext{
@@ -119,7 +165,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 		return ctrl.Result{}, err
 	}
 
-	return ctrl.Result{}, nil
+	return ctrl.Result{RequeueAfter: requeueAfter}, nil
 }
 
 func (r *Reconciler) ReconcileNormal(vmClassCtx *pkgctx.VirtualMachineClassContext) error {

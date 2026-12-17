@@ -5,12 +5,24 @@
 package virtualmachineclass_test
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+
+	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 
 	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
@@ -32,6 +44,13 @@ func unitTests() {
 			testlabels.Controller,
 		),
 		unitTestsReconcile,
+	)
+	Describe(
+		"legacy CPU that waits for the minimum host CPU frequency",
+		Label(
+			testlabels.Controller,
+		),
+		unitTestsLegacyCPU,
 	)
 }
 
@@ -351,6 +370,235 @@ func unitTestsReconcile() {
 					Expect(reconciler.ReconcileNormal(vmClassCtx)).NotTo(Succeed())
 				})
 			})
+		})
+	})
+}
+
+func unitTestsLegacyCPU() {
+	const (
+		namespace = "dummy-ns"
+		name      = "dummy-vmclass"
+	)
+
+	var (
+		patches    []string
+		patchErr   error
+		reconciler *virtualmachineclass.Reconciler
+		ctx        context.Context
+		c          client.Client
+		pending    *vmopv1.VirtualMachineClass
+	)
+
+	pendingClass := func() *vmopv1.VirtualMachineClass {
+		class := &vmopv1.VirtualMachineClass{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+		}
+		setConfigSpec(class)
+		vmopv1.SetClassLegacyCPU(&class.ObjectMeta, vmopv1.ClassLegacyCPU{
+			Requests: vmopv1.ClassLegacyCPUValue{Cores: "2"},
+		})
+		return class
+	}
+
+	reconcile := func() (ctrl.Result, error) {
+		return reconciler.Reconcile(ctx, ctrl.Request{
+			NamespacedName: client.ObjectKey{Namespace: namespace, Name: name},
+		})
+	}
+
+	BeforeEach(func() {
+		ctx = pkgcfg.NewContextWithDefaultConfig()
+		patches = nil
+		patchErr = nil
+		pending = pendingClass()
+	})
+
+	JustBeforeEach(func() {
+		c = builder.NewFakeClientWithInterceptors(interceptor.Funcs{
+			Patch: func(
+				ctx context.Context,
+				c client.WithWatch,
+				obj client.Object,
+				patch client.Patch,
+				opts ...client.PatchOption) error {
+
+				data, err := patch.Data(obj)
+				Expect(err).ToNot(HaveOccurred())
+				patches = append(patches, string(data))
+				if patchErr != nil {
+					return patchErr
+				}
+				return c.Patch(ctx, obj, patch, opts...)
+			},
+		}, pending)
+		reconciler = virtualmachineclass.NewReconciler(
+			ctx, c, suite.GetLogger(), nil)
+	})
+
+	When("the class has CPU cores that are not resolved", func() {
+		It("sends a patch that changes nothing but the resource version, and requeues", func() {
+			result, err := reconcile()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(virtualmachineclass.PendingLegacyCPURequeueAfter))
+
+			Expect(patches).To(HaveLen(1))
+			var body map[string]any
+			Expect(json.Unmarshal([]byte(patches[0]), &body)).To(Succeed())
+			Expect(body).To(HaveLen(1))
+			Expect(body["metadata"]).To(HaveKey("resourceVersion"))
+			Expect(body["metadata"]).To(HaveLen(1))
+		})
+
+		It("requeues immediately on a conflict instead of failing", func() {
+			patchErr = apierrors.NewConflict(
+				schema.GroupResource{Group: "vmoperator.vmware.com", Resource: "virtualmachineclasses"},
+				name, nil)
+
+			result, err := reconcile()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(result.Requeue).To(BeTrue())
+			Expect(result.RequeueAfter).To(BeZero())
+		})
+
+		It("returns other errors", func() {
+			patchErr = errors.New("boom")
+
+			_, err := reconcile()
+			Expect(err).To(HaveOccurred())
+		})
+
+		It("stops requeuing once the class is resolved", func() {
+			// The webhook has recorded the frequency, which the fake client
+			// does not run, so write what it would.
+			Expect(c.Get(ctx, client.ObjectKeyFromObject(pending), pending)).To(Succeed())
+			pending.Spec.Resources.Requests.CPUFrequency = vmopv1.FixedClassCPUFrequency(4000)
+			vmopv1.SetClassLegacyCPU(&pending.ObjectMeta, vmopv1.ClassLegacyCPU{
+				Requests: vmopv1.ClassLegacyCPUValue{Cores: "2", MHz: 2000},
+			})
+			Expect(c.Update(ctx, pending)).To(Succeed())
+
+			result, err := reconcile()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(result).To(Equal(ctrl.Result{}))
+			Expect(patches).To(BeEmpty())
+		})
+	})
+
+	When("the class is not waiting for anything", func() {
+		BeforeEach(func() {
+			pending = &vmopv1.VirtualMachineClass{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+			}
+			setConfigSpec(pending)
+		})
+
+		It("neither patches nor requeues", func() {
+			result, err := reconcile()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(result).To(Equal(ctrl.Result{}))
+			Expect(patches).To(BeEmpty())
+		})
+	})
+
+	When("the cores are not a positive quantity", func() {
+		BeforeEach(func() {
+			pending = pendingClass()
+			vmopv1.SetClassLegacyCPU(&pending.ObjectMeta, vmopv1.ClassLegacyCPU{
+				Requests: vmopv1.ClassLegacyCPUValue{Cores: "0"},
+				Limits:   vmopv1.ClassLegacyCPUValue{Cores: "garbage"},
+			})
+		})
+
+		It("never resolves, so it does not poll", func() {
+			result, err := reconcile()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(result).To(Equal(ctrl.Result{}))
+			Expect(patches).To(BeEmpty())
+		})
+	})
+
+	When("the class is being deleted", func() {
+		BeforeEach(func() {
+			pending.Finalizers = []string{"test.vmoperator.vmware.com/keep"}
+			now := metav1.Now()
+			pending.DeletionTimestamp = &now
+		})
+
+		It("does not patch or requeue", func() {
+			result, err := reconcile()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(result).To(Equal(ctrl.Result{}))
+			Expect(patches).To(BeEmpty())
+		})
+	})
+
+	Describe("the field index", func() {
+		It("only has a class that is waiting", func() {
+			Expect(virtualmachineclass.PendingLegacyCPUIndexFunc(pending)).To(Equal([]string{"true"}))
+
+			resolved := pendingClass()
+			resolved.Spec.Resources.Requests.CPUFrequency = vmopv1.FixedClassCPUFrequency(4000)
+			vmopv1.SetClassLegacyCPU(&resolved.ObjectMeta, vmopv1.ClassLegacyCPU{
+				Requests: vmopv1.ClassLegacyCPUValue{Cores: "2", MHz: 2000},
+			})
+			Expect(virtualmachineclass.PendingLegacyCPUIndexFunc(resolved)).To(BeEmpty())
+
+			Expect(virtualmachineclass.PendingLegacyCPUIndexFunc(&vmopv1.VirtualMachineClass{})).To(BeEmpty())
+			Expect(virtualmachineclass.PendingLegacyCPUIndexFunc(&vimv1.ConfigTarget{})).To(BeEmpty())
+		})
+	})
+
+	Describe("the ConfigTarget mapper and predicate", func() {
+		target := func(mhz int64) *vimv1.ConfigTarget {
+			t := &vimv1.ConfigTarget{}
+			t.Name = "domain-c1"
+			t.Status.MinHostCPUMHz = mhz
+			return t
+		}
+
+		It("enqueues only the classes that are waiting", func() {
+			other := pendingClass()
+			other.Namespace = "other-ns"
+			other.Name = "other"
+			resolved := pendingClass()
+			resolved.Name = "resolved"
+			resolved.Spec.Resources.Requests.CPUFrequency = vmopv1.FixedClassCPUFrequency(4000)
+			vmopv1.SetClassLegacyCPU(&resolved.ObjectMeta, vmopv1.ClassLegacyCPU{
+				Requests: vmopv1.ClassLegacyCPUValue{Cores: "2", MHz: 2000},
+			})
+			plain := &vmopv1.VirtualMachineClass{
+				ObjectMeta: metav1.ObjectMeta{Name: "plain", Namespace: namespace},
+			}
+
+			indexed := fake.NewClientBuilder().
+				WithScheme(builder.NewScheme()).
+				WithObjects(pending, other, resolved, plain).
+				WithIndex(
+					&vmopv1.VirtualMachineClass{},
+					virtualmachineclass.PendingLegacyCPUIndexKey,
+					virtualmachineclass.PendingLegacyCPUIndexFunc).
+				Build()
+
+			requests := virtualmachineclass.ConfigTargetToPendingClassesMapper(indexed)(ctx, target(2000))
+			Expect(requests).To(ConsistOf(
+				ctrl.Request{NamespacedName: client.ObjectKey{Namespace: namespace, Name: name}},
+				ctrl.Request{NamespacedName: client.ObjectKey{Namespace: "other-ns", Name: "other"}},
+			))
+		})
+
+		It("only passes a published or lowered frequency", func() {
+			p := virtualmachineclass.ConfigTargetPredicate()
+
+			Expect(p.Create(event.CreateEvent{Object: target(2000)})).To(BeTrue())
+			Expect(p.Create(event.CreateEvent{Object: target(0)})).To(BeFalse())
+
+			Expect(p.Update(event.UpdateEvent{ObjectOld: target(0), ObjectNew: target(2000)})).To(BeTrue())
+			Expect(p.Update(event.UpdateEvent{ObjectOld: target(3000), ObjectNew: target(2000)})).To(BeFalse())
+			Expect(p.Update(event.UpdateEvent{ObjectOld: target(2000), ObjectNew: target(2000)})).To(BeFalse())
+			Expect(p.Update(event.UpdateEvent{ObjectOld: target(2000), ObjectNew: target(0)})).To(BeFalse())
+
+			Expect(p.Delete(event.DeleteEvent{Object: target(2000)})).To(BeFalse())
+			Expect(p.Generic(event.GenericEvent{Object: target(2000)})).To(BeFalse())
 		})
 	})
 }

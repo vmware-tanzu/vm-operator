@@ -142,6 +142,20 @@ func ClassLegacyCPUPending(spec *VirtualMachineClassSpec, annotations map[string
 		legacy.Limits.NeedsMinHostMHz(spec.Resources.Limits.CPUFrequency)
 }
 
+// ClassLegacyCPUUnresolved reports whether a class has a legacy CPU value that
+// has no frequency, so the class does not yet say what CPU a VM gets. That is
+// when cores are recorded for a side and its frequency is unset. An unset
+// frequency alone is not unresolved: it is what a class with no CPU request or
+// limit has. A frequency that has no recorded basis is also not unresolved, since
+// its value is known, see ClassLegacyCPUPending. This is the check that decides
+// whether a VM may use the class; it reads only the class, never a condition.
+func ClassLegacyCPUUnresolved(spec *VirtualMachineClassSpec, annotations map[string]string) bool {
+	legacy := ParseClassLegacyCPU(annotations)
+	requests, limits := parseCores(legacy.Requests.Cores), parseCores(legacy.Limits.Cores)
+	return (spec.Resources.Requests.CPUFrequency == nil && requests.Sign() > 0) ||
+		(spec.Resources.Limits.CPUFrequency == nil && limits.Sign() > 0)
+}
+
 func parseCores(s string) resource.Quantity {
 	if s == "" {
 		return resource.Quantity{}

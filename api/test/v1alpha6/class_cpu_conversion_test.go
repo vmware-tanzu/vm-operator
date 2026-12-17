@@ -179,4 +179,31 @@ func TestClassCPUConversion(t *testing.T) {
 			Limits:   vmopv1.ClassLegacyCPUValue{Cores: "garbage"},
 		}))).To(BeFalse())
 	})
+
+	t.Run("a class is unresolved only when cores have no frequency", func(t *testing.T) {
+		g := NewWithT(t)
+		unresolved := func(sp *vmopv1.VirtualMachineClassSpec, a map[string]string) bool {
+			return vmopv1.ClassLegacyCPUUnresolved(sp, a)
+		}
+		// No CPU request or limit: an unset frequency is empty, not unknown.
+		g.Expect(unresolved(spec(nil, nil), nil)).To(BeFalse())
+		g.Expect(unresolved(spec(nil, nil), annotated(vmopv1.ClassLegacyCPU{
+			Requests: vmopv1.ClassLegacyCPUValue{Cores: "0"},
+		}))).To(BeFalse())
+		// Unlimited limit.
+		g.Expect(unresolved(spec(nil, &vmopv1.CPUFrequencyRange{}), nil)).To(BeFalse())
+		// A frequency a v1alpha6 writer set is known, though it has no basis.
+		g.Expect(unresolved(spec(fixed(4000), nil), nil)).To(BeFalse())
+		// Cores recorded and the frequency resolved.
+		g.Expect(unresolved(spec(fixed(4000), nil), annotated(vmopv1.ClassLegacyCPU{
+			Requests: vmopv1.ClassLegacyCPUValue{Cores: "2", MHz: 2000},
+		}))).To(BeFalse())
+		// Cores recorded and no frequency: unknown, on either side.
+		g.Expect(unresolved(spec(nil, nil), annotated(vmopv1.ClassLegacyCPU{
+			Requests: vmopv1.ClassLegacyCPUValue{Cores: "2"},
+		}))).To(BeTrue())
+		g.Expect(unresolved(spec(nil, nil), annotated(vmopv1.ClassLegacyCPU{
+			Limits: vmopv1.ClassLegacyCPUValue{Cores: "4"},
+		}))).To(BeTrue())
+	})
 }

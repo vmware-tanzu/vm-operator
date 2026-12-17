@@ -14,8 +14,11 @@ import (
 
 	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
+	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 
 	"github.com/vmware-tanzu/vm-operator/controllers/virtualmachineclass"
+	pkgcond "github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
@@ -87,6 +90,124 @@ func unitTestsReconcile() {
 	Context("ReconcileNormal", func() {
 		BeforeEach(func() {
 			initObjects = append(initObjects, vmClass)
+		})
+
+		Context("zone status", func() {
+			newZone := func(name string, moIDs ...string) *topologyv1.Zone {
+				return &topologyv1.Zone{
+					ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: vmClass.Namespace},
+					Spec: topologyv1.ZoneSpec{
+						ManagedVMs: topologyv1.VSphereEntityInfo{ClusterMoIDs: moIDs},
+					},
+				}
+			}
+			newConfigTarget := func(moID string, ready bool, maxCPUs int32) *vimv1.ConfigTarget {
+				ct := &vimv1.ConfigTarget{ObjectMeta: metav1.ObjectMeta{Name: moID}}
+				ct.Status.MaxCPUsPerVM = maxCPUs
+				status := metav1.ConditionFalse
+				if ready {
+					status = metav1.ConditionTrue
+				}
+				ct.Status.Conditions = []metav1.Condition{{
+					Type:               vimv1.ReadyConditionType,
+					Status:             status,
+					Reason:             "Test",
+					LastTransitionTime: metav1.Now(),
+				}}
+				return ct
+			}
+			classCond := func(t string) *metav1.Condition {
+				return pkgcond.Conditions(vmClass.Status.Conditions).Get(t)
+			}
+			zoneCond := func(z vmopv1.VirtualMachineClassZoneStatus, t string) *metav1.Condition {
+				return pkgcond.Conditions(z.Conditions).Get(t)
+			}
+
+			BeforeEach(func() {
+				vmClass.Generation = 2
+				vmClass.Spec.CPU = &vmopv1.ResourceQuantityRange{Default: resource.NewQuantity(2, resource.DecimalSI)}
+				initObjects = append(initObjects,
+					newZone("zone-b", "domain-c2"),
+					newZone("zone-a", "domain-c1"),
+					newConfigTarget("domain-c1", true, 64),
+				)
+			})
+
+			When("the feature is disabled", func() {
+				It("leaves the status empty", func() {
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+					Expect(vmClass.Status.Zones).To(BeEmpty())
+					Expect(vmClass.Status.ObservedGeneration).To(BeZero())
+				})
+			})
+
+			When("the feature is enabled", func() {
+				BeforeEach(func() {
+					pkgcfg.SetContext(vmClassCtx, func(config *pkgcfg.Config) {
+						config.Features.VMServiceClasslessVM = true
+					})
+				})
+
+				It("reports each zone of the namespace", func() {
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+
+					Expect(vmClass.Status.ObservedGeneration).To(Equal(int64(2)))
+					Expect(classCond(vmopv1.VirtualMachineClassConditionCompatible)).To(BeNil())
+					ready := classCond(vmopv1.VirtualMachineClassConditionReady)
+					Expect(ready.Status).To(Equal(metav1.ConditionFalse))
+					Expect(ready.Reason).To(Equal(vmopv1.VirtualMachineClassReasonZonesNotReady))
+					Expect(ready.Message).To(ContainSubstring("zone-b"))
+
+					Expect(vmClass.Status.Zones).To(HaveLen(2))
+
+					a := vmClass.Status.Zones[0]
+					Expect(a.Name).To(Equal("zone-a"))
+					Expect(a.CPU.Max.String()).To(Equal("64"))
+					Expect(zoneCond(a, vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionTrue))
+					Expect(zoneCond(a, vmopv1.VirtualMachineClassConditionCompatible).Status).To(Equal(metav1.ConditionTrue))
+
+					// zone-b has no ConfigTarget.
+					b := vmClass.Status.Zones[1]
+					Expect(b.Name).To(Equal("zone-b"))
+					Expect(b.CPU).To(BeNil())
+					Expect(zoneCond(b, vmopv1.VirtualMachineClassConditionReady).Reason).To(
+						Equal(vmopv1.VirtualMachineClassReasonZoneNotReady))
+					Expect(zoneCond(b, vmopv1.VirtualMachineClassConditionCompatible)).To(BeNil())
+				})
+
+				It("treats a ConfigTarget that is not ready as missing", func() {
+					ct := &vimv1.ConfigTarget{}
+					Expect(ctx.Client.Get(ctx, client.ObjectKey{Name: "domain-c1"}, ct)).To(Succeed())
+					ct.Status.Conditions[0].Status = metav1.ConditionFalse
+					Expect(ctx.Client.Status().Update(ctx, ct)).To(Succeed())
+
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+					Expect(vmClass.Status.Zones[0].CPU).To(BeNil())
+					Expect(zoneCond(vmClass.Status.Zones[0], vmopv1.VirtualMachineClassConditionReady).Reason).To(
+						Equal(vmopv1.VirtualMachineClassReasonZoneNotReady))
+				})
+
+				It("reports Ready when every zone is ready", func() {
+					Expect(ctx.Client.Create(ctx, newConfigTarget("domain-c2", true, 32))).To(Succeed())
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+					Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionTrue))
+					Expect(vmClass.Status.Zones[1].CPU.Max.String()).To(Equal("32"))
+				})
+
+				It("keeps the status when nothing changed", func() {
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+					first := vmClass.DeepCopy()
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+					Expect(vmClass.Status).To(Equal(first.Status))
+				})
+
+				It("reports no zones when the namespace has none", func() {
+					vmClass.Namespace = "other-ns"
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+					Expect(vmClass.Status.Zones).To(BeEmpty())
+					Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionTrue))
+				})
+			})
 		})
 
 		Context("when ImmutableClasses feature is disabled", func() {

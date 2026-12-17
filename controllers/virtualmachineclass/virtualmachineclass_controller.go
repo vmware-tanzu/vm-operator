@@ -7,6 +7,7 @@ package virtualmachineclass
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -14,14 +15,20 @@ import (
 	"github.com/cespare/xxhash/v2"
 	"github.com/go-logr/logr"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	ctrlutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
+	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
+	pkgcond "github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
@@ -29,6 +36,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/patch"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
+	pkgvmclass "github.com/vmware-tanzu/vm-operator/pkg/vmclass"
 )
 
 // AddToManager adds this package's controller to the provided manager.
@@ -47,13 +55,88 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 		record.New(mgr.GetEventRecorder(controllerNameShort)),
 	)
 
-	return ctrl.NewControllerManagedBy(mgr).
+	builder := ctrl.NewControllerManagedBy(mgr).
 		For(controlledType).
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: ctx.GetMaxConcurrentReconciles(controllerNameShort, 1),
 			LogConstructor:          pkglog.ControllerLogConstructor(controllerNameShort, controlledType, mgr.GetScheme()),
-		}).
-		Complete(r)
+		})
+
+	// The zone status reads the ConfigTarget of each cluster of each zone. The
+	// zone controller only creates ConfigTargets when this feature is on.
+	if pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
+		if err := mgr.GetFieldIndexer().IndexField(
+			ctx,
+			&topologyv1.Zone{},
+			zoneClusterMoIDsField,
+			func(o client.Object) []string {
+				return o.(*topologyv1.Zone).Spec.ManagedVMs.ClusterMoIDs
+			}); err != nil {
+			return err
+		}
+
+		builder = builder.
+			Watches(
+				&topologyv1.Zone{},
+				handler.EnqueueRequestsFromMapFunc(zoneToClasses(mgr.GetClient()))).
+			Watches(
+				&vimv1.ConfigTarget{},
+				handler.EnqueueRequestsFromMapFunc(configTargetToClasses(mgr.GetClient())))
+	}
+
+	return builder.Complete(r)
+}
+
+// zoneClusterMoIDsField indexes Zones by the MoIDs of their clusters.
+const zoneClusterMoIDsField = "spec.managedVMs.clusterMoIDs"
+
+// zoneToClasses maps a Zone to the classes of its namespace.
+func zoneToClasses(c client.Client) handler.MapFunc {
+	return func(ctx context.Context, o client.Object) []reconcile.Request {
+		return classesInNamespace(ctx, c, o.GetNamespace())
+	}
+}
+
+// configTargetToClasses maps a ConfigTarget, named by its cluster's MoID, to
+// the classes of the namespaces whose zones include that cluster.
+func configTargetToClasses(c client.Client) handler.MapFunc {
+	return func(ctx context.Context, o client.Object) []reconcile.Request {
+		var zones topologyv1.ZoneList
+		if err := c.List(ctx, &zones,
+			client.MatchingFields{zoneClusterMoIDsField: o.GetName()}); err != nil {
+			return nil
+		}
+
+		namespaces := map[string]struct{}{}
+		for i := range zones.Items {
+			namespaces[zones.Items[i].Namespace] = struct{}{}
+		}
+
+		var requests []reconcile.Request
+		for ns := range namespaces {
+			requests = append(requests, classesInNamespace(ctx, c, ns)...)
+		}
+		return requests
+	}
+}
+
+func classesInNamespace(
+	ctx context.Context,
+	c client.Client,
+	namespace string) []reconcile.Request {
+
+	var list vmopv1.VirtualMachineClassList
+	if err := c.List(ctx, &list, client.InNamespace(namespace)); err != nil {
+		return nil
+	}
+
+	requests := make([]reconcile.Request, len(list.Items))
+	for i := range list.Items {
+		requests[i] = reconcile.Request{
+			NamespacedName: client.ObjectKeyFromObject(&list.Items[i]),
+		}
+	}
+	return requests
 }
 
 func NewReconciler(
@@ -102,6 +185,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 	}
 	defer func() {
 		if err := patchHelper.Patch(ctx, vmClass); err != nil {
+			// The class was deleted while its status was computed. The patch
+			// helper aggregates errors, so look the class up again.
+			if apierrors.IsNotFound(r.Get(ctx, req.NamespacedName, &vmopv1.VirtualMachineClass{})) {
+				return
+			}
 			if reterr == nil {
 				reterr = err
 			}
@@ -123,15 +211,81 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 }
 
 func (r *Reconciler) ReconcileNormal(vmClassCtx *pkgctx.VirtualMachineClassContext) error {
+	// The status is display only, so a failure to compute it does not stop
+	// the instances below from being reconciled.
+	var statusErr error
+	if pkgcfg.FromContext(vmClassCtx).Features.VMServiceClasslessVM {
+		statusErr = r.reconcileStatus(vmClassCtx)
+	}
+
 	// Reconcile VM class instances if the Supervisor supports it.
 	if pkgcfg.FromContext(vmClassCtx).Features.ImmutableClasses {
 		vmClassCtx.Logger.Info("Reconciling VirtualMachineClassInstances for VM class")
 		if err := r.reconcileInstance(vmClassCtx); err != nil {
-			return err
+			return errors.Join(statusErr, err)
 		}
 	}
 
+	return statusErr
+}
+
+// reconcileStatus sets what a VM of the class can get in each zone of the
+// class's namespace. When the zones cannot be read, the class is marked not
+// ready and its earlier zones are kept.
+func (r *Reconciler) reconcileStatus(vmClassCtx *pkgctx.VirtualMachineClassContext) error {
+	zones, err := r.zones(vmClassCtx, vmClassCtx.VMClass.Namespace)
+	if err != nil {
+		pkgvmclass.SetEvaluationFailed(vmClassCtx.VMClass, err)
+		return err
+	}
+	pkgvmclass.SetStatus(vmClassCtx.VMClass, zones)
 	return nil
+}
+
+// zones returns the zones of the namespace with the ConfigTargets of their
+// clusters. A zone is not ready when it has no cluster, or a cluster has no
+// ready ConfigTarget. A zone being deleted is left out.
+func (r *Reconciler) zones(ctx context.Context, namespace string) ([]pkgvmclass.Zone, error) {
+	var list topologyv1.ZoneList
+	if err := r.List(ctx, &list, client.InNamespace(namespace)); err != nil {
+		return nil, fmt.Errorf("failed to list zones in %s: %w", namespace, err)
+	}
+
+	zones := make([]pkgvmclass.Zone, 0, len(list.Items))
+	for i := range list.Items {
+		obj := &list.Items[i]
+		if !obj.DeletionTimestamp.IsZero() {
+			continue
+		}
+
+		zone := pkgvmclass.Zone{Name: obj.Name}
+		var missing []string
+		for _, moID := range obj.Spec.ManagedVMs.ClusterMoIDs {
+			var ct vimv1.ConfigTarget
+			if err := r.Get(ctx, client.ObjectKey{Name: moID}, &ct); err != nil {
+				if !apierrors.IsNotFound(err) {
+					return nil, fmt.Errorf("failed to get ConfigTarget %s: %w", moID, err)
+				}
+				missing = append(missing, moID)
+				continue
+			}
+			if !pkgcond.IsTrue(&ct, vimv1.ReadyConditionType) {
+				missing = append(missing, moID)
+				continue
+			}
+			zone.ConfigTargets = append(zone.ConfigTargets, ct)
+		}
+
+		switch {
+		case len(obj.Spec.ManagedVMs.ClusterMoIDs) == 0:
+			zone.NotReady = "the zone has no cluster"
+		case len(missing) > 0:
+			zone.NotReady = "no ready ConfigTarget for clusters: " + strings.Join(missing, ", ")
+		}
+		zones = append(zones, zone)
+	}
+
+	return zones, nil
 }
 
 // TODO: copied from pkg/providers/vsphere/vmlifecycle/bootstrap.go.

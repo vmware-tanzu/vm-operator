@@ -18,13 +18,10 @@ import (
 	ctrlmgr "sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
-	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
-
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/pkg/builder"
-	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
-	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/classcpu"
 )
 
 const (
@@ -242,35 +239,9 @@ func resolveLegacyCPUValue(
 }
 
 // getMinHostCPUMHz returns the minimum host CPU frequency, in MHz, or zero if it
-// is not known. With the classless VM capability enabled it is the lowest
-// non-zero frequency across the ConfigTargets, which the ConfigTarget
-// controller publishes per cluster. Otherwise it is the frequency the VM
-// provider cached.
+// is not known, see classcpu.MinHostMHz.
 func (m mutator) getMinHostCPUMHz(ctx *pkgctx.WebhookRequestContext) int64 {
-	if !pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
-		if m.minCPUFrequencyMHz == nil {
-			return 0
-		}
-		return int64(m.minCPUFrequencyMHz()) //nolint:gosec // A frequency in MHz fits.
-	}
-
-	if m.client == nil {
-		return 0
-	}
-
-	var list vimv1.ConfigTargetList
-	if err := m.client.List(ctx, &list); err != nil {
-		pkglog.FromContextOrDefault(ctx).Error(err, "Failed to list ConfigTargets for the minimum host CPU frequency")
-		return 0
-	}
-
-	var minMHz int64
-	for i := range list.Items {
-		if mhz := list.Items[i].Status.MinHostCPUMHz; mhz > 0 && (minMHz == 0 || mhz < minMHz) {
-			minMHz = mhz
-		}
-	}
-	return minMHz
+	return classcpu.MinHostMHz(ctx, m.client, m.minCPUFrequencyMHz)
 }
 
 // dropElevatedKeys removes the raw ConfigSpec keys and extraConfig items that a

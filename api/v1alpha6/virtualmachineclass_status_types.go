@@ -10,13 +10,24 @@ import (
 
 const (
 	// VirtualMachineClassConditionReady is the condition type that reports
-	// whether the class, or the class in a zone, can be evaluated. On a zone
-	// it is False when the class is not available in the zone.
+	// whether the class is available. On a zone it is False when the class is
+	// not available in the zone. On the class it is True when the class can
+	// be evaluated and is available in every zone it covers. It is False when
+	// the class cannot be evaluated, for example when its parent is missing,
+	// or when at least one zone does not have the class. The message names
+	// the zones. It does not include VirtualMachineClassCompatible.
 	VirtualMachineClassConditionReady = "VirtualMachineClassReady"
 
 	// VirtualMachineClassConditionCompatible is the condition type that
-	// reports whether the class fits. On a zone it is False when the class does
-	// not fit the zone's hardware, and its message names each failing field.
+	// reports whether what the class asks for is what a VM gets in a zone. It
+	// is only set on a zone. It is False when any part of the class cannot be
+	// delivered in the zone, within its parent, for any reason, for example a
+	// default device the zone lacks, a bound above the zone's hardware, or a
+	// bound that exceeds the parent's and is clamped. Its message names each
+	// failing field. A section that is clamped still shows the clamped limits.
+	// The condition is the latest observation: it turns False when the
+	// parent or the zone changes, and True again when the difference goes
+	// away.
 	VirtualMachineClassConditionCompatible = "VirtualMachineClassCompatible"
 
 	// VirtualMachineClassReasonNotCompliant is the reason for a False
@@ -44,8 +55,10 @@ type VirtualMachineClassZoneStatus struct {
 	Name string `json:"name"`
 
 	// Conditions describes the observed conditions of the class in the zone:
-	// VirtualMachineClassReady and VirtualMachineClassCompatible. They are
-	// display only.
+	// VirtualMachineClassReady (the class is available in the zone) and
+	// VirtualMachineClassCompatible (the class is deliverable in the zone).
+	// VirtualMachineClassCompatible is not set when the class is not
+	// available in the zone. The conditions are display only.
 	// +optional
 	// +listType=map
 	// +listMapKey=type

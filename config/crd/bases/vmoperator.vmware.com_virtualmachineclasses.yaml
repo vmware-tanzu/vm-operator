@@ -2642,8 +2642,11 @@ spec:
               conditions:
                 description: |-
                   Conditions describes the observed conditions of the class:
-                  VirtualMachineClassReady and VirtualMachineClassCompatible. They are
-                  display only.
+                  VirtualMachineClassReady. It is True when the class can be evaluated
+                  and is available in every zone it covers. It does not include
+                  VirtualMachineClassCompatible, which is reported per zone in zones. A
+                  consumer that needs per-zone detail reads zones[].conditions. The
+                  condition is display only.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -3054,8 +3057,10 @@ spec:
                     conditions:
                       description: |-
                         Conditions describes the observed conditions of the class in the zone:
-                        VirtualMachineClassReady and VirtualMachineClassCompatible. They are
-                        display only.
+                        VirtualMachineClassReady (the class is available in the zone) and
+                        VirtualMachineClassCompatible (the class is deliverable in the zone).
+                        VirtualMachineClassCompatible is not set when the class is not
+                        available in the zone. The conditions are display only.
                       items:
                         description: Condition contains details for one aspect of
                           the current state of this API Resource.

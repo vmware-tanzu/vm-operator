@@ -226,8 +226,11 @@ type VirtualMachineClassStatus struct {
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
 	// Conditions describes the observed conditions of the class:
-	// VirtualMachineClassReady and VirtualMachineClassCompatible. They are
-	// display only.
+	// VirtualMachineClassReady. It is True when the class can be evaluated
+	// and is available in every zone it covers. It does not include
+	// VirtualMachineClassCompatible, which is reported per zone in zones. A
+	// consumer that needs per-zone detail reads zones[].conditions. The
+	// condition is display only.
 	// +optional
 	// +listType=map
 	// +listMapKey=type

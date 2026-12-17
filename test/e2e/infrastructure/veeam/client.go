@@ -31,6 +31,10 @@ const (
 	// tokenMaxAge is how long an access token is reused before the client
 	// logs in again. VBR issues tokens that expire after 900 seconds.
 	tokenMaxAge = 10 * time.Minute
+
+	// requestTimeout bounds one VBR request, from dialing to reading the
+	// response.
+	requestTimeout = 2 * time.Minute
 )
 
 // SupportedAPIVersions lists the x-api-version values this client knows how
@@ -110,7 +114,7 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 		username: cfg.Username,
 		password: cfg.Password,
 		httpClient: &http.Client{
-			Timeout: 2 * time.Minute,
+			Timeout: requestTimeout,
 			Transport: &http.Transport{
 				// Never route through HTTP(S)_PROXY. The E2E environment
 				// points those at the testbed gateway, which cannot reach
@@ -141,19 +145,56 @@ func (c *Client) APIVersion() string {
 	return c.apiVersion
 }
 
-// RequestGuard decides whether the client may send a request to VBR, where
-// mutating is set for a request that changes VBR and an error stops it.
+// RequestGuard is a function that decides whether the client may send a
+// request to VBR, where mutating is set for a request that changes VBR and an
+// error stops it.
 type RequestGuard func(ctx context.Context, mutating bool) error
 
 // SetRequestGuard makes the client ask guard before every request it sends,
-// including logins; call it before the client is shared.
+// including logins, replacing any guard set before, or removing it when guard
+// is nil; call it before the client is shared.
 func (c *Client) SetRequestGuard(guard RequestGuard) {
 	base := c.httpClient.Transport
+	if g, ok := base.(*guardedTransport); ok {
+		base = g.base
+	}
+
+	if guard == nil {
+		c.httpClient.Transport = base
+		return
+	}
+
+	// A client built without New has no transport; never fall back to one
+	// that uses a proxy.
 	if base == nil {
-		base = http.DefaultTransport
+		base = &http.Transport{}
 	}
 
 	c.httpClient.Transport = &guardedTransport{base: base, guard: guard}
+}
+
+// readOnlyKey marks a request context whose POST changes nothing in VBR.
+type readOnlyKey struct{}
+
+// readOnly returns ctx marked so that the request guard treats a POST sent
+// with it as a read.
+func readOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, readOnlyKey{}, true)
+}
+
+// ownObjectsKey marks a request context that touches only objects this run
+// created.
+type ownObjectsKey struct{}
+
+// ForOwnObjects marks ctx for requests that touch only objects this run
+// created, by their IDs.
+func ForOwnObjects(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ownObjectsKey{}, true)
+}
+
+// ownObjects reports whether ForOwnObjects marked ctx.
+func ownObjects(ctx context.Context) bool {
+	return ctx.Value(ownObjectsKey{}) != nil
 }
 
 // guardedTransport sends a request only after its RequestGuard allows it.
@@ -162,8 +203,11 @@ type guardedTransport struct {
 	guard RequestGuard
 }
 
+// RoundTrip sends r once its request guard allows it.
 func (t *guardedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	mutating := r.Method != http.MethodGet && r.Method != http.MethodHead
+	// Every request but a GET, a HEAD, or a POST marked read-only changes VBR.
+	mutating := r.Method != http.MethodGet && r.Method != http.MethodHead &&
+		r.Context().Value(readOnlyKey{}) == nil
 
 	if err := t.guard(r.Context(), mutating); err != nil {
 		// A RoundTripper closes the request body, even on error.
@@ -171,11 +215,23 @@ func (t *guardedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 			_ = r.Body.Close()
 		}
 
-		return nil, err
+		return nil, &refusedError{err: err}
 	}
 
 	return t.base.RoundTrip(r)
 }
+
+// refusedError is a request that the request guard stopped before it was
+// sent.
+type refusedError struct {
+	err error
+}
+
+// Error returns the reason the request guard gave.
+func (e *refusedError) Error() string { return e.err.Error() }
+
+// Unwrap returns the reason the request guard gave.
+func (e *refusedError) Unwrap() error { return e.err }
 
 // ServerHost returns the host part of a Config.Server value.
 func ServerHost(server string) string {
@@ -238,7 +294,9 @@ func (c *Client) login(ctx context.Context) error {
 		"password":   {c.password},
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/oauth2/token", strings.NewReader(form.Encode()))
+	// A login changes nothing in VBR, so the request guard treats it as a read.
+	req, err := http.NewRequestWithContext(readOnly(ctx), http.MethodPost,
+		c.baseURL+"/api/oauth2/token", strings.NewReader(form.Encode()))
 	if err != nil {
 		return err
 	}
@@ -248,6 +306,11 @@ func (c *Client) login(ctx context.Context) error {
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
+		// A login the request guard stopped never reached VBR.
+		if refused := (*refusedError)(nil); errors.As(err, &refused) {
+			return fmt.Errorf("logging in to VBR: %w", refused.err)
+		}
+
 		return &ConnectError{Kind: ErrorKindUnreachable, Server: c.baseURL, Err: err}
 	}
 	defer func() { _ = resp.Body.Close() }()

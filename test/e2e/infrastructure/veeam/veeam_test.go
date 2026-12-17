@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf16"
@@ -255,6 +256,22 @@ func (f *fakeVBR) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
+}
+
+// changes returns how many requests other than GET the fake has seen.
+func (f *fakeVBR) changes() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	var n int
+
+	for _, r := range f.requests {
+		if !strings.HasPrefix(r, "GET ") {
+			n++
+		}
+	}
+
+	return n
 }
 
 func (f *fakeVBR) saw(req string) bool {
@@ -739,12 +756,12 @@ type fakeSSHHost struct {
 	params   []map[string]any
 	// failMode makes the relay script fail in that mode.
 	failMode string
+	// blankMode makes the relay script succeed in that mode with no output.
+	blankMode string
 	// lease models the lock file on the VBR host. The relay's PowerShell
 	// keeps the real one; the fake runs no PowerShell, so it models the same
 	// acquire, refresh, apply, and cleanup lease semantics here.
 	lease *fakeLease
-	// now overrides the clock the lease reads, for staleness tests.
-	now func() time.Time
 	// busy makes acquire report the lock file busy, as while another run
 	// sets up or removes its relay.
 	busy bool
@@ -755,6 +772,19 @@ type fakeSSHHost struct {
 	stallMode string
 	stalled   chan struct{}
 	resume    chan struct{}
+	// failNext makes the next scripts in a mode fail, as many as its count.
+	failNext map[string]int
+	// holdSessions leaves new sessions unanswered, as a wedged connection
+	// does; sessionHeld, once armed, receives for each session it holds.
+	holdSessions bool
+	sessionHeld  chan struct{}
+	heldChans    []ssh.NewChannel
+	// holdGlobal leaves global requests, such as keepalives and forward
+	// cancellations, unanswered.
+	holdGlobal bool
+	// stallClosed, once armed, receives when the client closes a session
+	// whose reply the host holds.
+	stallClosed chan struct{}
 }
 
 // fakeLease is the fake host's in-memory stand-in for the relay lock file.
@@ -837,6 +867,15 @@ func (h *fakeSSHHost) serveConn(conn net.Conn, config *ssh.ServerConfig) {
 
 	go func() {
 		for req := range reqs {
+			h.mu.Lock()
+			holdGlobal := h.holdGlobal
+			h.mu.Unlock()
+
+			if holdGlobal {
+				// No reply: the client waits, as on a wedged connection.
+				continue
+			}
+
 			switch req.Type {
 			case "tcpip-forward":
 				var p struct {
@@ -874,6 +913,24 @@ func (h *fakeSSHHost) serveConn(conn net.Conn, config *ssh.ServerConfig) {
 	}()
 
 	for nc := range chans {
+		h.mu.Lock()
+		hold, signal := h.holdSessions, h.sessionHeld
+		h.mu.Unlock()
+
+		if hold {
+			// Neither accept nor reject: the client waits for an answer.
+			h.mu.Lock()
+			h.heldChans = append(h.heldChans, nc)
+			h.mu.Unlock()
+
+			select {
+			case signal <- struct{}{}:
+			default:
+			}
+
+			continue
+		}
+
 		if nc.ChannelType() != "session" {
 			_ = nc.Reject(ssh.UnknownChannelType, "unsupported")
 			continue
@@ -941,9 +998,19 @@ func (h *fakeSSHHost) serveSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
 
 		script, _ := io.ReadAll(ch)
 
+		// The request channel closes when the client closes the session.
+		closed := make(chan struct{})
+
+		go func() {
+			for range reqs {
+			}
+
+			close(closed)
+		}()
+
 		status, mode := h.run(ch, p.Command, string(script))
 
-		h.stallIfAsked(mode)
+		h.stallIfAsked(mode, closed)
 
 		_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))
 
@@ -979,13 +1046,21 @@ func (h *fakeSSHHost) run(out io.Writer, command, script string) (uint32, string
 	h.modes = append(h.modes, mode)
 	h.params = append(h.params, params)
 
+	if h.failNext[mode] > 0 {
+		h.failNext[mode]--
+		_, _ = io.WriteString(out, "boom")
+
+		return 1, mode
+	}
+
+	if mode == h.blankMode {
+		return 0, mode
+	}
+
 	runID, _ := params["runID"].(string)
 	owner, _ := params["owner"].(string)
 
 	now := time.Now()
-	if h.now != nil {
-		now = h.now()
-	}
 
 	mine := h.lease != nil && h.lease.runID == runID
 
@@ -1044,13 +1119,14 @@ func (h *fakeSSHHost) run(out io.Writer, command, script string) (uint32, string
 		return 1, mode
 	}
 
+	if mode == "cleanup" {
+		// The script releases the lease even when removing the relay fails.
+		h.lease = nil
+	}
+
 	if mode == h.failMode {
 		_, _ = io.WriteString(out, "boom")
 		return 1, mode
-	}
-
-	if mode == "cleanup" {
-		h.lease = nil
 	}
 
 	return 0, mode
@@ -1093,9 +1169,9 @@ func (h *fakeSSHHost) stall(mode string) (<-chan struct{}, func()) {
 }
 
 // stallIfAsked holds the reply to a script in the stalled mode.
-func (h *fakeSSHHost) stallIfAsked(mode string) {
+func (h *fakeSSHHost) stallIfAsked(mode string, closed <-chan struct{}) {
 	h.mu.Lock()
-	stalled, resume := h.stalled, h.resume
+	stalled, resume, closedSignal := h.stalled, h.resume, h.stallClosed
 	match := mode != "" && mode == h.stallMode
 	h.mu.Unlock()
 
@@ -1108,7 +1184,34 @@ func (h *fakeSSHHost) stallIfAsked(mode string) {
 	default:
 	}
 
-	<-resume
+	select {
+	case <-resume:
+	case <-closed:
+		select {
+		case closedSignal <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// setHoldGlobal makes the host leave global requests unanswered, or answer
+// them again.
+func (h *fakeSSHHost) setHoldGlobal(hold bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	h.holdGlobal = hold
+}
+
+// armStallClosed returns a channel that receives when the client closes a
+// session whose reply the host holds.
+func (h *fakeSSHHost) armStallClosed() <-chan struct{} {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	h.stallClosed = make(chan struct{}, 1)
+
+	return h.stallClosed
 }
 
 // setBusy makes acquire report the lock file busy, or free again.
@@ -1125,6 +1228,106 @@ func (h *fakeSSHHost) setFailMode(mode string) {
 	defer h.mu.Unlock()
 
 	h.failMode = mode
+}
+
+// setBlankMode makes the relay script print nothing and succeed in mode.
+func (h *fakeSSHHost) setBlankMode(mode string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	h.blankMode = mode
+}
+
+// holdNewSessions makes the host leave new sessions unanswered, and returns a
+// channel that receives for each session it holds.
+func (h *fakeSSHHost) holdNewSessions() <-chan struct{} {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	h.holdSessions = true
+	h.sessionHeld = make(chan struct{}, 1)
+
+	return h.sessionHeld
+}
+
+// releaseHeldSessions answers the sessions the host held, and returns a
+// channel that closes once they all ended.
+func (h *fakeSSHHost) releaseHeldSessions() <-chan struct{} {
+	h.mu.Lock()
+	held := h.heldChans
+	h.heldChans = nil
+	h.holdSessions = false
+	h.mu.Unlock()
+
+	var wg sync.WaitGroup
+
+	for _, nc := range held {
+		ch, reqs, err := nc.Accept()
+		if err != nil {
+			continue
+		}
+
+		wg.Go(func() { h.serveSession(ch, reqs) })
+	}
+
+	ended := make(chan struct{})
+
+	go func() {
+		wg.Wait()
+		close(ended)
+	}()
+
+	return ended
+}
+
+// failNextRuns makes the next n scripts in mode fail.
+func (h *fakeSSHHost) failNextRuns(mode string, n int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if h.failNext == nil {
+		h.failNext = map[string]int{}
+	}
+
+	h.failNext[mode] = n
+}
+
+// countMode returns how many scripts in mode the host has run.
+func (h *fakeSSHHost) countMode(mode string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	var n int
+
+	for _, m := range h.modes {
+		if m == mode {
+			n++
+		}
+	}
+
+	return n
+}
+
+// fakeClock is a clock a test moves forward by hand.
+type fakeClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+// Now returns the clock's current time.
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.now
+}
+
+// advance moves the clock forward by d.
+func (c *fakeClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.now = c.now.Add(d)
 }
 
 // leaseState returns a copy of the lease, or the zero lease when it is free.
@@ -1392,16 +1595,16 @@ func TestRelayLockSerializesRuns(t *testing.T) {
 		t.Errorf("logs = %v", logs)
 	}
 
-	// The first run's acquire and apply are modes[0] and modes[1]. The run
-	// that timed out only asked for the lease, and gave back any lease it
-	// might hold, which leaves another run's lease alone.
+	// The first run's acquire and apply are modes[0] and modes[1]. Every
+	// attempt of the run that timed out got an answer, so it only asked for
+	// the lease.
 	modes, _, _ := h.recorded()
 	if len(modes) < 3 || modes[0] != "acquire" || modes[1] != "apply" {
 		t.Fatalf("modes = %v", modes)
 	}
 
 	for _, m := range modes[2:] {
-		if m != "acquire" && m != "release" {
+		if m != "acquire" {
 			t.Errorf("modes = %v; the waiting run changed the host", modes)
 		}
 	}
@@ -1641,13 +1844,23 @@ func TestRelayLockAttemptEndsAtDeadline(t *testing.T) {
 	target := newEchoTarget(t)
 	tgt := veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}}
 
-	// Another run holds the lease, so the first attempt is refused.
+	// Another run holds the lease, so the first attempt is refused, and the
+	// run logs that it waits only once that reply arrived.
 	h.setLease("other-run", "run other", time.Now())
-	refused := h.armRefused()
+
+	waiting := make(chan struct{}, 1)
 
 	cfg := relayConfig(h, tgt)
 	cfg.LockTimeout = time.Second
 	cfg.LockInterval = 100 * time.Millisecond
+	cfg.Logf = func(format string, _ ...any) {
+		if strings.Contains(format, "waiting") {
+			select {
+			case waiting <- struct{}{}:
+			default:
+			}
+		}
+	}
 
 	results := make(chan error, 1)
 
@@ -1660,9 +1873,9 @@ func TestRelayLockAttemptEndsAtDeadline(t *testing.T) {
 	defer cancel()
 
 	select {
-	case <-refused:
+	case <-waiting:
 	case <-ctx.Done():
-		t.Fatal("the run never asked for the lease")
+		t.Fatal("the run never waited for the lease")
 	}
 
 	// Later replies hang, so a later attempt is still running at the
@@ -1729,6 +1942,66 @@ func TestRelayLockReleasesInterruptedAcquire(t *testing.T) {
 		t.Errorf("lease owner = %q; the interrupted run left its lease behind", owner)
 	}
 
+	if modes, _, _ := h.recorded(); strings.Join(modes, ",") != "acquire,release" {
+		t.Errorf("modes = %v, want [acquire release]", modes)
+	}
+}
+
+func TestRelayLockKeepsLeaseOfUnansweredAttempt(t *testing.T) {
+	h := newFakeSSHHost(t)
+	target := newEchoTarget(t)
+
+	// The VBR host takes the lease for the run, but the reply to the first
+	// attempt never arrives, so that attempt ends after a keep-alive period.
+	// The next attempt gets its reply at once.
+	_, resume := h.stall("acquire")
+	t.Cleanup(resume)
+
+	closed := h.armStallClosed()
+
+	go func() {
+		select {
+		case <-closed:
+			resume()
+		case <-t.Context().Done():
+		}
+	}()
+
+	cfg := relayConfig(h, veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}})
+	cfg.LockTimeout = 2 * time.Minute
+
+	r, err := veeam.StartRelay(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = r.Close(context.Background()) })
+
+	// No release between the attempts: the VBR host could run it after the
+	// next attempt took the lease, and free the lease.
+	modes, _, _ := h.recorded()
+	if got := strings.Join(modes[:min(3, len(modes))], ","); got != "acquire,acquire,apply" {
+		t.Errorf("modes = %v, want two acquire attempts, then apply", modes)
+	}
+
+	if owner := h.leaseOwner(); owner != "run test" {
+		t.Errorf("lease owner = %q, want the run", owner)
+	}
+}
+
+func TestRelayLockFailsOnEmptyReply(t *testing.T) {
+	h := newFakeSSHHost(t)
+
+	// The script on the VBR host ran, but its reply never reached the run.
+	h.setBlankMode("acquire")
+
+	_, err := veeam.StartRelay(t.Context(), relayConfig(h, veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{newEchoTarget(t)}}))
+	if err == nil || !strings.Contains(err.Error(), "no reply") {
+		t.Fatalf("StartRelay = %v, want a failure for the missing reply", err)
+	}
+
+	// The run fails at once, and gives back a lease the attempt may have
+	// taken.
 	if modes, _, _ := h.recorded(); strings.Join(modes, ",") != "acquire,release" {
 		t.Errorf("modes = %v, want [acquire release]", modes)
 	}
@@ -1813,13 +2086,24 @@ func TestRelayLeaseLossIsPermanent(t *testing.T) {
 		t.Errorf("Guard for a read = %v, want ErrLeaseLost", err)
 	}
 
-	// Close leaves the lock file alone: this run no longer holds the lease.
+	if after, _, _ := h.recorded(); len(after) != len(before) {
+		t.Errorf("modes = %v; a relay that lost its lease still asked the host", after[len(before):])
+	}
+
+	// Close still sends its cleanup, which the VBR host refuses while the
+	// lock file names another run, so the other run's lease survives.
+	h.setLease("other-run", "run other", time.Now())
+
 	if err := r.Close(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
-	if after, _, _ := h.recorded(); len(after) != len(before) {
-		t.Errorf("modes = %v; a relay that lost its lease still changed the host", after[len(before):])
+	if after, _, _ := h.recorded(); strings.Join(after[len(before):], ",") != "cleanup" {
+		t.Errorf("modes = %v, want one cleanup from Close", after[len(before):])
+	}
+
+	if owner := h.leaseOwner(); owner != "run other" {
+		t.Errorf("lease owner = %q; Close changed another run's lease", owner)
 	}
 }
 
@@ -1936,6 +2220,687 @@ func TestClientGuardFailsClosed(t *testing.T) {
 	// Reads need no lease check, so they still work.
 	if _, err := c.RepositoryID(t.Context(), ""); err != nil {
 		t.Errorf("RepositoryID: %v", err)
+	}
+}
+
+func TestRelayLockIntervalDefault(t *testing.T) {
+	h := newFakeSSHHost(t)
+	target := newEchoTarget(t)
+
+	// Another run has the lock file open, and the caller set no interval:
+	// the run must not start one attempt after another on the VBR host.
+	h.setBusy(true)
+
+	cfg := relayConfig(h, veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}})
+	cfg.LockTimeout = 300 * time.Millisecond
+	cfg.LockInterval = 0
+
+	if _, err := veeam.StartRelay(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "another run held the relay") {
+		t.Fatalf("expected a lease timeout, got %v", err)
+	}
+
+	if n := h.countMode("acquire"); n != 1 {
+		t.Errorf("acquire attempts = %d, want 1 within the default interval", n)
+	}
+}
+
+func TestRelayStartCancelledCleansUp(t *testing.T) {
+	h := newFakeSSHHost(t)
+	target := newEchoTarget(t)
+
+	// The VBR host sets the relay up, but its reply is late.
+	stalled, resume := h.stall("apply")
+	t.Cleanup(resume)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	results := make(chan error, 1)
+
+	go func() {
+		_, err := veeam.StartRelay(ctx, relayConfig(h, veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}}))
+		results <- err
+	}()
+
+	wait, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+
+	select {
+	case <-stalled:
+	case <-wait.Done():
+		t.Fatal("the run never set the relay up")
+	}
+
+	// The caller gives up while setup is in flight.
+	cancel()
+
+	select {
+	case err := <-results:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+	case <-wait.Done():
+		t.Fatal("the run did not give up in time")
+	}
+
+	// Cleanup ran anyway and released the lease.
+	if modes, _, _ := h.recorded(); strings.Join(modes, ",") != "acquire,apply,cleanup" {
+		t.Errorf("modes = %v, want [acquire apply cleanup]", modes)
+	}
+
+	if owner := h.leaseOwner(); owner != "" {
+		t.Errorf("lease owner = %q; the cancelled run kept its lease", owner)
+	}
+}
+
+func TestRelayLeaseExpiresUnconfirmed(t *testing.T) {
+	h := newFakeSSHHost(t)
+	target := newEchoTarget(t)
+	clock := &fakeClock{now: time.Now()}
+
+	cfg := relayConfig(h, veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}})
+	cfg.Now = clock.Now
+
+	r, err := veeam.StartRelay(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := r.Err(); err != nil {
+		t.Fatalf("Err right after start = %v", err)
+	}
+
+	// Each confirmed check restarts the clock: 8 minutes with a check in the
+	// middle never leaves the lease unconfirmed for long.
+	clock.advance(4 * time.Minute)
+
+	if err := r.CheckLease(t.Context()); err != nil {
+		t.Fatalf("CheckLease: %v", err)
+	}
+
+	clock.advance(4 * time.Minute)
+
+	if err := r.Err(); err != nil {
+		t.Fatalf("Err 4 minutes after a confirmed check = %v", err)
+	}
+
+	// The VBR host stops confirming the lease, and long enough passes that
+	// another run could reclaim it.
+	h.setFailMode("refresh")
+	clock.advance(10 * time.Minute)
+
+	if err := r.CheckLease(t.Context()); !errors.Is(err, veeam.ErrLeaseLost) {
+		t.Fatalf("CheckLease = %v, want ErrLeaseLost", err)
+	}
+
+	if err := r.Guard(t.Context(), false); !errors.Is(err, veeam.ErrLeaseLost) {
+		t.Errorf("Guard for a read = %v, want ErrLeaseLost", err)
+	}
+
+	// Close still cleans up: the lock file names this run, so the VBR host
+	// lets the cleanup release it.
+	if err := r.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if n := h.countMode("cleanup"); n != 1 {
+		t.Errorf("cleanup runs = %d, want 1", n)
+	}
+
+	if owner := h.leaseOwner(); owner != "" {
+		t.Errorf("lease owner = %q; Close did not release the lease", owner)
+	}
+}
+
+func TestClientGuardTreatsLoginAsRead(t *testing.T) {
+	h := newFakeSSHHost(t)
+	f, c := guardedClient(t, h)
+
+	// The VBR host cannot confirm the lease, and the access token expired.
+	h.setFailMode("refresh")
+	f.expireTokens = true
+
+	// Logging in again changes nothing in VBR, so the read goes ahead.
+	if _, err := c.RepositoryID(t.Context(), ""); err != nil {
+		t.Fatalf("RepositoryID: %v", err)
+	}
+
+	if f.logins != 2 {
+		t.Errorf("logins = %d, want 2", f.logins)
+	}
+
+	if n := h.countMode("refresh"); n != 0 {
+		t.Errorf("lease checks = %d, want none for a login", n)
+	}
+}
+
+func TestClientGuardRefusedLoginIsNotUnreachable(t *testing.T) {
+	f, srv := newFakeVBR(t, "1.3-rev2")
+	c := mustConnect(t, srv)
+
+	// The read reaches VBR, which rejects the expired access token, and the
+	// request guard then stops the login that follows.
+	var calls atomic.Int32
+
+	c.SetRequestGuard(func(context.Context, bool) error {
+		if calls.Add(1) > 1 {
+			return veeam.ErrLeaseLost
+		}
+
+		return nil
+	})
+
+	f.expireTokens = true
+
+	_, err := c.RepositoryID(t.Context(), "")
+	if !errors.Is(err, veeam.ErrLeaseLost) {
+		t.Fatalf("RepositoryID = %v, want ErrLeaseLost", err)
+	}
+
+	var connErr *veeam.ConnectError
+	if errors.As(err, &connErr) {
+		t.Errorf("a login the request guard stopped reads as %v, want no ConnectError", connErr.Kind)
+	}
+}
+
+func TestClientGuardRetriesUnconfirmedLease(t *testing.T) {
+	h := newFakeSSHHost(t)
+	f, c := guardedClient(t, h)
+
+	// One lease check fails without the lease being lost; the next confirms
+	// it, so the change goes ahead.
+	h.failNextRuns("refresh", 1)
+
+	if err := c.DeleteJob(t.Context(), "job-1", fastWait); err != nil {
+		t.Fatalf("DeleteJob: %v", err)
+	}
+
+	if !f.saw("DELETE /api/v1/jobs/job-1") {
+		t.Error("the job was not deleted after a confirmed lease")
+	}
+
+	// A VBR host that never confirms the lease gets a fixed number of checks.
+	h.setFailMode("refresh")
+
+	before := h.countMode("refresh")
+	changes := f.changes()
+
+	if err := c.DeleteJob(t.Context(), "job-1", fastWait); err == nil || errors.Is(err, veeam.ErrLeaseLost) {
+		t.Fatalf("DeleteJob = %v, want an error other than ErrLeaseLost", err)
+	}
+
+	if n := h.countMode("refresh") - before; n != 3 {
+		t.Errorf("lease checks for one change = %d, want 3", n)
+	}
+
+	if f.changes() != changes {
+		t.Error("a change went ahead without a confirmed lease")
+	}
+}
+
+func TestClientGuardReplaced(t *testing.T) {
+	h := newFakeSSHHost(t)
+	f, c := guardedClient(t, h)
+
+	// A second guard replaces the first rather than adding another check.
+	c.SetRequestGuard(func(context.Context, bool) error { return nil })
+
+	if err := c.DeleteJob(t.Context(), "job-1", fastWait); err != nil {
+		t.Fatalf("DeleteJob: %v", err)
+	}
+
+	if !f.saw("DELETE /api/v1/jobs/job-1") {
+		t.Error("the job was not deleted")
+	}
+
+	if n := h.countMode("refresh"); n != 0 {
+		t.Errorf("lease checks = %d; the replaced guard still ran", n)
+	}
+}
+
+func TestRelayWedgedConnectionDoesNotBlock(t *testing.T) {
+	h := newFakeSSHHost(t)
+	target := newEchoTarget(t)
+
+	r, err := veeam.StartRelay(t.Context(), relayConfig(h, veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The connection wedges: the VBR host answers no new session.
+	h.holdNewSessions()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+
+	// A lease check gives up at its deadline instead of waiting for the
+	// session to open.
+	results := make(chan error, 1)
+
+	go func() { results <- r.CheckLease(ctx) }()
+
+	wait, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+
+	select {
+	case err := <-results:
+		if err == nil || errors.Is(err, veeam.ErrLeaseLost) {
+			t.Fatalf("CheckLease = %v, want an error other than ErrLeaseLost", err)
+		}
+	case <-wait.Done():
+		t.Fatal("CheckLease blocked on a wedged connection")
+	}
+
+	// A check that holds the lease lock while its session hangs does not
+	// make the next check wait past that check's own deadline.
+	long, cancelLong := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancelLong()
+
+	first := make(chan error, 1)
+
+	// A fresh signal, so it reports this check's session, not an earlier one.
+	held := h.holdNewSessions()
+
+	go func() { first <- r.CheckLease(long) }()
+
+	select {
+	case <-held:
+	case <-wait.Done():
+		t.Fatal("the first check never opened a session")
+	}
+
+	short, cancelShort := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancelShort()
+
+	if err := r.CheckLease(short); err == nil || !strings.Contains(err.Error(), "waiting for another lease check") {
+		t.Errorf("CheckLease while another check holds the lock = %v, want it to give up waiting", err)
+	}
+
+	cancelLong()
+
+	if err := <-first; err == nil {
+		t.Error("the first check reported success on a wedged connection")
+	}
+
+	// Close returns too, with its cleanup cut off at the context deadline.
+	cctx, ccancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer ccancel()
+
+	closed := make(chan error, 1)
+
+	go func() { closed <- r.Close(cctx) }()
+
+	select {
+	case err := <-closed:
+		if err == nil {
+			t.Error("Close reported a cleanup that never ran")
+		}
+	case <-wait.Done():
+		t.Fatal("Close blocked on a wedged connection")
+	}
+}
+
+func TestRelayCleanupFailureReleasesLease(t *testing.T) {
+	h := newFakeSSHHost(t)
+	target := newEchoTarget(t)
+
+	r, err := veeam.StartRelay(t.Context(), relayConfig(h, veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Removing the relay fails on the VBR host.
+	h.setFailMode("cleanup")
+
+	if err := r.Close(t.Context()); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("Close = %v, want the cleanup error", err)
+	}
+
+	// The lease is free anyway, so the next run need not wait for it.
+	if owner := h.leaseOwner(); owner != "" {
+		t.Errorf("lease owner = %q; a failed cleanup kept the lease", owner)
+	}
+}
+
+func TestClientGuardLoginReadUnderPathPrefix(t *testing.T) {
+	h := newFakeSSHHost(t)
+	f, srv := newFakeVBR(t, "1.3-rev2")
+
+	// The VBR server sits behind a path prefix.
+	prefixed := httptest.NewTLSServer(http.StripPrefix("/vbr", srv.Config.Handler))
+	t.Cleanup(prefixed.Close)
+
+	c, err := veeam.New(t.Context(), veeam.Config{Server: prefixed.URL + "/vbr", Username: "u", Password: "pw"})
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+
+	r, err := veeam.StartRelay(t.Context(), relayConfig(h, veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{newEchoTarget(t)}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = r.Close(context.Background()) })
+
+	c.SetRequestGuard(r.Guard)
+
+	// The VBR host cannot confirm the lease, and the access token expired:
+	// logging in again is still a read.
+	h.setFailMode("refresh")
+	f.expireTokens = true
+
+	if _, err := c.RepositoryID(t.Context(), ""); err != nil {
+		t.Fatalf("RepositoryID: %v", err)
+	}
+
+	if n := h.countMode("refresh"); n != 0 {
+		t.Errorf("lease checks = %d, want none for a login", n)
+	}
+}
+
+func TestClientGuardRemoved(t *testing.T) {
+	_, srv := newFakeVBR(t, "1.3-rev2")
+	c := mustConnect(t, srv)
+
+	c.SetRequestGuard(func(context.Context, bool) error { return errors.New("blocked") })
+	c.SetRequestGuard(nil)
+
+	if _, err := c.RepositoryID(t.Context(), ""); err != nil {
+		t.Fatalf("RepositoryID after removing the guard: %v", err)
+	}
+}
+
+func TestRelayCloseWithUnansweredRequests(t *testing.T) {
+	h := newFakeSSHHost(t)
+	target := newEchoTarget(t)
+
+	r, err := veeam.StartRelay(t.Context(), relayConfig(h, veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The connection wedges completely: no new session and no reply to a
+	// global request, such as the cancellation of a remote forward.
+	h.holdNewSessions()
+	h.setHoldGlobal(true)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+
+	closed := make(chan error, 1)
+
+	go func() { closed <- r.Close(ctx) }()
+
+	wait, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+
+	select {
+	case err := <-closed:
+		if err == nil {
+			t.Error("Close reported a cleanup that could not run")
+		}
+	case <-wait.Done():
+		t.Fatal("Close blocked on a wedged connection")
+	}
+}
+
+func TestRelayClosesAbandonedSession(t *testing.T) {
+	h := newFakeSSHHost(t)
+	target := newEchoTarget(t)
+
+	r, err := veeam.StartRelay(t.Context(), relayConfig(h, veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = r.Close(t.Context()) }()
+
+	// The VBR host never finishes a refresh.
+	_, resume := h.stall("refresh")
+	t.Cleanup(resume)
+
+	closed := h.armStallClosed()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+
+	if err := r.CheckLease(ctx); err == nil {
+		t.Fatal("CheckLease succeeded although the refresh never finished")
+	}
+
+	// The check gave up, and its session on the VBR host is closed rather
+	// than left open.
+	wait, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+
+	select {
+	case <-closed:
+	case <-wait.Done():
+		t.Fatal("the abandoned session was left open")
+	}
+}
+
+func TestClientGuardOwnCleanupNeedsTrustedLease(t *testing.T) {
+	h := newFakeSSHHost(t)
+	f, srv := newFakeVBR(t, "1.3-rev2")
+	c := mustConnect(t, srv)
+	clock := &fakeClock{now: time.Now()}
+
+	cfg := relayConfig(h, veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{newEchoTarget(t)}})
+	cfg.Now = clock.Now
+
+	r, err := veeam.StartRelay(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = r.Close(context.Background()) })
+
+	c.SetRequestGuard(r.Guard)
+
+	// The VBR host cannot confirm the lease right now, but it did recently,
+	// so no other run can hold it yet.
+	h.setFailMode("refresh")
+
+	if err := c.DeleteJob(t.Context(), "job-2", fastWait); err == nil {
+		t.Fatal("a change went ahead without a confirmed lease")
+	}
+
+	// Deleting this run's own job by its ID needs no fresh check.
+	before := h.countMode("refresh")
+
+	if err := c.DeleteJob(veeam.ForOwnObjects(t.Context()), "job-1", fastWait); err != nil {
+		t.Fatalf("DeleteJob of this run's own job: %v", err)
+	}
+
+	if !f.saw("DELETE /api/v1/jobs/job-1") {
+		t.Error("this run's own job was not deleted")
+	}
+
+	if n := h.countMode("refresh") - before; n != 0 {
+		t.Errorf("lease checks = %d, want none for this run's own objects", n)
+	}
+
+	// A request let through must reach VBR within the client's timeout
+	// before another run could reclaim the lease, so 3 minutes after the
+	// last confirmation the run's own deletes need a lease check again.
+	clock.advance(3 * time.Minute)
+
+	sent, before := f.changes(), h.countMode("refresh")
+
+	if err := c.DeleteJob(veeam.ForOwnObjects(t.Context()), "job-1", fastWait); err == nil {
+		t.Error("DeleteJob 3 minutes after the last confirmation went ahead while the lease could not be confirmed")
+	}
+
+	if n := f.changes() - sent; n != 0 {
+		t.Errorf("changes sent = %d, want none while the lease could not be confirmed", n)
+	}
+
+	if h.countMode("refresh") == before {
+		t.Error("no lease check for this run's own delete after the trusted window")
+	}
+
+	// The VBR host confirms the lease again, so the delete goes ahead.
+	h.setFailMode("")
+
+	sent = f.changes()
+
+	if err := c.DeleteJob(veeam.ForOwnObjects(t.Context()), "job-1", fastWait); err != nil {
+		t.Fatalf("DeleteJob after a new lease check: %v", err)
+	}
+
+	if f.changes() == sent {
+		t.Error("this run's own job was not deleted after a new lease check")
+	}
+
+	// Once the lease has gone unconfirmed for long enough that another run
+	// may hold it, the run leaves its objects alone.
+	clock.advance(10 * time.Minute)
+
+	if err := c.DeleteJob(veeam.ForOwnObjects(t.Context()), "job-1", fastWait); !errors.Is(err, veeam.ErrLeaseLost) {
+		t.Errorf("DeleteJob with an untrusted lease = %v, want ErrLeaseLost", err)
+	}
+}
+
+func TestClientGuardOwnCleanupAfterLoss(t *testing.T) {
+	h := newFakeSSHHost(t)
+	f, c := guardedClient(t, h)
+
+	// Another run took the lease, and this run knows it: the run holding the
+	// lease removes this run's objects, so this run must not race it.
+	h.setLease("other-run", "run other", time.Now())
+
+	if err := c.DeleteJob(t.Context(), "job-1", fastWait); !errors.Is(err, veeam.ErrLeaseLost) {
+		t.Fatalf("DeleteJob = %v, want ErrLeaseLost", err)
+	}
+
+	if err := c.DeleteJob(veeam.ForOwnObjects(t.Context()), "job-1", fastWait); !errors.Is(err, veeam.ErrLeaseLost) {
+		t.Fatalf("DeleteJob of this run's own job = %v, want ErrLeaseLost", err)
+	}
+
+	if f.saw("DELETE /api/v1/jobs/job-1") {
+		t.Error("deleted this run's own job after another run took the lease")
+	}
+
+	// A read for this run's own objects changes nothing, so it goes ahead.
+	if _, err := c.FindManagedServer(veeam.ForOwnObjects(t.Context()), "vc-1"); err != nil {
+		t.Errorf("FindManagedServer for this run's own objects after the loss: %v", err)
+	}
+}
+
+func TestRelayCleanupKeepsLeaseLifetime(t *testing.T) {
+	h := newFakeSSHHost(t)
+	target := newEchoTarget(t)
+
+	r, err := veeam.StartRelay(t.Context(), relayConfig(h, veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := r.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Cleanup refreshes the lease before it removes the relay, and must keep
+	// the holder's lifetime and the lock file wait it was given.
+	modes, params, _ := h.recorded()
+	if modes[len(modes)-1] != "cleanup" {
+		t.Fatalf("modes = %v, want cleanup last", modes)
+	}
+
+	p := params[len(params)-1]
+	if p["leaseTTLSeconds"] != float64(300) || p["lockWaitSeconds"] != float64(60) {
+		t.Errorf("cleanup params = %v, want leaseTTLSeconds 300 and lockWaitSeconds 60", p)
+	}
+}
+
+func TestClientGuardRegistersWithTwoChecks(t *testing.T) {
+	h := newFakeSSHHost(t)
+	_, c := guardedClient(t, h)
+
+	// Creating the credentials and the managed server change VBR; reading
+	// the vCenter's certificate does not.
+	if _, err := c.RegisterVCenter(t.Context(), veeam.VCenterSpec{Name: "vc.example.com", Username: "admin", Password: "secret"}, fastWait); err != nil {
+		t.Fatalf("RegisterVCenter: %v", err)
+	}
+
+	if n := h.countMode("refresh"); n != 2 {
+		t.Errorf("lease checks = %d, want 2", n)
+	}
+}
+
+func TestRelayStartGivesUpOnWedgedForward(t *testing.T) {
+	h := newFakeSSHHost(t)
+	target := newEchoTarget(t)
+
+	// The VBR host never answers a request to open a remote forward.
+	h.setHoldGlobal(true)
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+
+	results := make(chan error, 1)
+
+	go func() {
+		_, err := veeam.StartRelay(ctx, relayConfig(h, veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}}))
+		results <- err
+	}()
+
+	wait, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+
+	select {
+	case err := <-results:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+		}
+	case <-wait.Done():
+		t.Fatal("setup blocked on a remote forward that never opened")
+	}
+
+	// Setup gave up after taking the lease, and the cleanup released it.
+	if owner := h.leaseOwner(); owner != "" {
+		t.Errorf("lease owner = %q; the failed setup kept its lease", owner)
+	}
+}
+
+func TestRelayLateSessionRunsNothing(t *testing.T) {
+	h := newFakeSSHHost(t)
+	target := newEchoTarget(t)
+
+	r, err := veeam.StartRelay(t.Context(), relayConfig(h, veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = r.Close(t.Context()) }()
+
+	// A lease check gives up while its session is still opening.
+	h.holdNewSessions()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+
+	if err := r.CheckLease(ctx); err == nil {
+		t.Fatal("CheckLease succeeded although its session never opened")
+	}
+
+	// The session opens late; the check that asked for it has given up, so
+	// it must run nothing on the VBR host.
+	before := h.countMode("refresh")
+	ended := h.releaseHeldSessions()
+
+	wait, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+
+	select {
+	case <-ended:
+	case <-wait.Done():
+		t.Fatal("the late session never ended")
+	}
+
+	if n := h.countMode("refresh") - before; n != 0 {
+		t.Errorf("refresh scripts run on the late session = %d, want 0", n)
 	}
 }
 

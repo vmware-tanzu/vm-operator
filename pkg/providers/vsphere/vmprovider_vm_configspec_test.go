@@ -607,7 +607,7 @@ func vmConfigSpecTests() {
 			vmClass.Spec.Memory = vmopv1.FixedClassResource(resource.MustParse("4Gi"))
 			vmClass.Spec.Resources.Requests.Memory = vmopv1.FixedClassResource(resource.MustParse("4Gi"))
 			vmClass.Spec.Resources.Limits.Memory = vmopv1.FixedClassResource(resource.MustParse("4Gi"))
-			vmClass.Spec.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvancedSpec{ReservationLockedToMax: vmopv1.FixedClassBool(true)}
+			vmClass.Spec.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvancedPolicy{ReservationLockedToMax: vmopv1.FixedClassBool(true)}
 		})
 		It("realizes full reservation through the shared provider projection", func() {
 			Expect(conditions.IsTrue(vm, vmopv1.VirtualMachineConditionCreated)).To(BeTrue())

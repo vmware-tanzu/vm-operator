@@ -1495,8 +1495,8 @@ var _ = Describe("Utils", func() {
 		It("renders typed compute presets into the update and resize ConfigSpec", func() {
 			spec := &vmopv1.VirtualMachineClassSpec{
 				ConfigSpec:     []byte(`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep"}`),
-				CPUAdvanced:    &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)},
-				MemoryAdvanced: &vmopv1.VirtualMachineClassMemoryAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(false)},
+				CPUAdvanced:    &vmopv1.VirtualMachineClassCPUAdvancedPolicy{HotAddEnabled: vmopv1.FixedClassBool(true)},
+				MemoryAdvanced: &vmopv1.VirtualMachineClassMemoryAdvancedPolicy{HotAddEnabled: vmopv1.FixedClassBool(false)},
 			}
 			configSpec, err := vsphere.GetProjectedVMClassConfigSpec(vmCtx, spec)
 			Expect(err).ToNot(HaveOccurred())
@@ -1519,7 +1519,7 @@ var _ = Describe("Utils", func() {
 		It("returns an error for a preset it cannot render, as other ConfigSpec errors", func() {
 			spec := &vmopv1.VirtualMachineClassSpec{
 				ConfigSpec:  []byte(`{"_typeName":"VirtualMachineConfigSpec","flags":1}`),
-				CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{IOMMUEnabled: vmopv1.FixedClassBool(true)},
+				CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{IOMMUEnabled: vmopv1.FixedClassBool(true)},
 			}
 			_, err := vsphere.GetProjectedVMClassConfigSpec(vmCtx, spec)
 			Expect(err).To(MatchError(ContainSubstring("failed to project class presets")))

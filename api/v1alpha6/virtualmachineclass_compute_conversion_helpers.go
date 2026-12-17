@@ -20,10 +20,10 @@ type classComputeBoolField struct {
 
 func initClassCompute(spec *VirtualMachineClassSpec) {
 	if spec.CPUAdvanced == nil {
-		spec.CPUAdvanced = &VirtualMachineClassCPUAdvancedConfig{}
+		spec.CPUAdvanced = &VirtualMachineClassCPUAdvancedPolicy{}
 	}
 	if spec.MemoryAdvanced == nil {
-		spec.MemoryAdvanced = &VirtualMachineClassMemoryAdvancedConfig{}
+		spec.MemoryAdvanced = &VirtualMachineClassMemoryAdvancedPolicy{}
 	}
 	if spec.CPUAdvanced.Topology == nil {
 		spec.CPUAdvanced.Topology = &VirtualMachineClassCPUTopologySpec{}
@@ -35,11 +35,11 @@ func trimClassCompute(spec *VirtualMachineClassSpec) {
 		if spec.CPUAdvanced.Topology != nil && apiequality.Semantic.DeepEqual(*spec.CPUAdvanced.Topology, VirtualMachineClassCPUTopologySpec{}) {
 			spec.CPUAdvanced.Topology = nil
 		}
-		if apiequality.Semantic.DeepEqual(*spec.CPUAdvanced, VirtualMachineClassCPUAdvancedConfig{}) {
+		if apiequality.Semantic.DeepEqual(*spec.CPUAdvanced, VirtualMachineClassCPUAdvancedPolicy{}) {
 			spec.CPUAdvanced = nil
 		}
 	}
-	if spec.MemoryAdvanced != nil && apiequality.Semantic.DeepEqual(*spec.MemoryAdvanced, VirtualMachineClassMemoryAdvancedConfig{}) {
+	if spec.MemoryAdvanced != nil && apiequality.Semantic.DeepEqual(*spec.MemoryAdvanced, VirtualMachineClassMemoryAdvancedPolicy{}) {
 		spec.MemoryAdvanced = nil
 	}
 }
@@ -326,7 +326,7 @@ func restoreClassCompute(dst, preserved, projected *VirtualMachineClassSpec) {
 	// An empty container survives only when nothing inside it changed.
 	if apiequality.Semantic.DeepEqual(dstTopology, jTopology) && pTopology != nil {
 		if dst.CPUAdvanced == nil {
-			dst.CPUAdvanced = &VirtualMachineClassCPUAdvancedConfig{}
+			dst.CPUAdvanced = &VirtualMachineClassCPUAdvancedPolicy{}
 		}
 		dst.CPUAdvanced.Topology = pTopology.DeepCopy()
 	}

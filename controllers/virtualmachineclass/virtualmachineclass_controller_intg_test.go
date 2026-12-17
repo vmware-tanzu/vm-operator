@@ -162,7 +162,7 @@ func intgTestsReconcile() {
 				}).Should(Succeed())
 
 				By("Modify only the advanced policies")
-				vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedConfig{
+				vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
 					PreferHTEnabled: &vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(true)},
 				}
 				Expect(ctx.Client.Update(ctx, vmClass)).To(Succeed())
@@ -184,7 +184,7 @@ func intgTestsReconcile() {
 						Max:     ptr.To(resource.MustParse("6")),
 						Default: ptr.To(resource.MustParse("2")),
 					},
-					CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedConfig{
+					CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
 						IOMMUEnabled: &vmopv1.BoolPolicy{Default: ptr.To(false), AllowOverride: ptr.To(true)},
 						LatencySensitivity: &vmopv1.EnumPolicy{
 							Default: ptr.To("Normal"),
@@ -230,7 +230,7 @@ func intgTestsReconcile() {
 							Count: &vmopv1.CountRange{Min: ptr.To[int32](1), Max: ptr.To[int32](2)},
 						},
 					},
-					Advanced: &vmopv1.VirtualMachineClassAdvancedConfig{
+					Advanced: &vmopv1.VirtualMachineClassAdvancedPolicy{
 						PreferHTEnabled: &vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(true)},
 					},
 				}

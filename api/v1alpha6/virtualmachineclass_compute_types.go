@@ -21,8 +21,8 @@ type VirtualMachineClassCPUTopologySpec struct {
 	VNUMANodeCount *IntRange `json:"vnumaNodeCount,omitempty"`
 }
 
-// VirtualMachineClassCPUAdvancedSpec describes class cpu presets and policy.
-type VirtualMachineClassCPUAdvancedSpec struct {
+// VirtualMachineClassCPUAdvancedPolicy describes class cpu presets and policy.
+type VirtualMachineClassCPUAdvancedPolicy struct {
 	// Topology describes guest CPU topology.
 	// +optional
 	Topology *VirtualMachineClassCPUTopologySpec `json:"topology,omitempty"`
@@ -45,8 +45,8 @@ type VirtualMachineClassCPUAdvancedSpec struct {
 	PerformanceCountersEnabled *BoolPolicy `json:"performanceCountersEnabled,omitempty"`
 }
 
-// VirtualMachineClassMemoryAdvancedSpec describes class memory presets and policy.
-type VirtualMachineClassMemoryAdvancedSpec struct {
+// VirtualMachineClassMemoryAdvancedPolicy describes class memory presets and policy.
+type VirtualMachineClassMemoryAdvancedPolicy struct {
 	// HotAddEnabled controls the memoryHotAddEnabled setting.
 	// +optional
 	HotAddEnabled *BoolPolicy `json:"hotAddEnabled,omitempty"`

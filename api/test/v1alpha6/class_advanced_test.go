@@ -44,16 +44,16 @@ func TestClassExtraConfigReservedKeys(t *testing.T) {
 func TestClassAdvancedKeysFollowVMSpec(t *testing.T) {
 	g := NewWithT(t)
 
-	for key, check := range map[string]func(*vmopv1.VirtualMachineClassAdvancedSpec) *vmopv1.BoolPolicy{
-		"numa.vcpu.preferHT":           func(a *vmopv1.VirtualMachineClassAdvancedSpec) *vmopv1.BoolPolicy { return a.PreferHTEnabled },
-		"sched.mem.lpage.enable1GPage": func(a *vmopv1.VirtualMachineClassAdvancedSpec) *vmopv1.BoolPolicy { return a.HugePages1GEnabled },
-		"timeTracker.lowLatency": func(a *vmopv1.VirtualMachineClassAdvancedSpec) *vmopv1.BoolPolicy {
+	for key, check := range map[string]func(*vmopv1.VirtualMachineClassAdvancedPolicy) *vmopv1.BoolPolicy{
+		"numa.vcpu.preferHT":           func(a *vmopv1.VirtualMachineClassAdvancedPolicy) *vmopv1.BoolPolicy { return a.PreferHTEnabled },
+		"sched.mem.lpage.enable1GPage": func(a *vmopv1.VirtualMachineClassAdvancedPolicy) *vmopv1.BoolPolicy { return a.HugePages1GEnabled },
+		"timeTracker.lowLatency": func(a *vmopv1.VirtualMachineClassAdvancedPolicy) *vmopv1.BoolPolicy {
 			return a.TimeTrackerLowLatencyEnabled
 		},
-		"sched.cpu.affinity.exclusiveNoStats": func(a *vmopv1.VirtualMachineClassAdvancedSpec) *vmopv1.BoolPolicy {
+		"sched.cpu.affinity.exclusiveNoStats": func(a *vmopv1.VirtualMachineClassAdvancedPolicy) *vmopv1.BoolPolicy {
 			return a.CPUAffinityExclusiveNoStatsEnabled
 		},
-		"sched.swap.vmxSwapEnabled": func(a *vmopv1.VirtualMachineClassAdvancedSpec) *vmopv1.BoolPolicy { return a.VMXSwapEnabled },
+		"sched.swap.vmxSwapEnabled": func(a *vmopv1.VirtualMachineClassAdvancedPolicy) *vmopv1.BoolPolicy { return a.VMXSwapEnabled },
 	} {
 		spec := &vmopv1.VirtualMachineClassSpec{
 			ConfigSpec: []byte(`{"extraConfig":[` + classExtraConfigItem(key, "TRUE") + `]}`),
@@ -96,7 +96,7 @@ func TestClassExtraConfigNotPromotedWhenReserved(t *testing.T) {
 // A null extraConfig is an absent one, so the typed default is written as a new
 // list. An extraConfig that is not a list is left alone.
 func TestClassExtraConfigProjectsIntoNullButNotIntoAnObject(t *testing.T) {
-	advanced := &vmopv1.VirtualMachineClassAdvancedSpec{PreferHTEnabled: vmopv1.FixedClassBool(true)}
+	advanced := &vmopv1.VirtualMachineClassAdvancedPolicy{PreferHTEnabled: vmopv1.FixedClassBool(true)}
 
 	t.Run("null", func(t *testing.T) {
 		g := NewWithT(t)
@@ -138,7 +138,7 @@ func TestClassExtraConfigElevatedKeys(t *testing.T) {
 				classExtraConfigItem("numa.nodeAffinity", "3"),
 				classExtraConfigItem("example.supplied", "old"),
 				classExtraConfigItem("example.keep", "x")),
-			Advanced: &vmopv1.VirtualMachineClassAdvancedSpec{
+			Advanced: &vmopv1.VirtualMachineClassAdvancedPolicy{
 				PreferHTEnabled:   vmopv1.FixedClassBool(true),
 				PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Default: &[]int32{0}},
 				ExtraConfig: &vmopv1.ExtraConfigListPolicy{
@@ -157,7 +157,7 @@ func TestClassExtraConfigElevatedKeys(t *testing.T) {
 		g := NewWithT(t)
 		spec := &vmopv1.VirtualMachineClassSpec{
 			ConfigSpec: raw(classExtraConfigItem("numa.vcpu.preferHT", "FALSE")),
-			Advanced:   &vmopv1.VirtualMachineClassAdvancedSpec{PreferHTEnabled: vmopv1.FixedClassBool(true)},
+			Advanced:   &vmopv1.VirtualMachineClassAdvancedPolicy{PreferHTEnabled: vmopv1.FixedClassBool(true)},
 		}
 		g.Expect(vmopv1.DropElevatedClassExtraConfig(spec)).To(BeTrue())
 		g.Expect(string(spec.ConfigSpec)).ToNot(ContainSubstring("extraConfig"))
@@ -167,7 +167,7 @@ func TestClassExtraConfigElevatedKeys(t *testing.T) {
 		g := NewWithT(t)
 		spec := &vmopv1.VirtualMachineClassSpec{
 			ConfigSpec: raw(classExtraConfigItem("numa.vcpu.preferHT", "FALSE")),
-			Advanced:   &vmopv1.VirtualMachineClassAdvancedSpec{PreferHTEnabled: &vmopv1.BoolPolicy{}},
+			Advanced:   &vmopv1.VirtualMachineClassAdvancedPolicy{PreferHTEnabled: &vmopv1.BoolPolicy{}},
 		}
 		g.Expect(vmopv1.DropElevatedClassExtraConfig(spec)).To(BeFalse())
 	})

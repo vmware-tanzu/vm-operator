@@ -138,10 +138,20 @@ func (t *testEnv) startRelay(ctx context.Context, vimClient *vim25.Client) {
 
 	t.relay = relay
 
+	// From here on, a request that changes VBR goes ahead only after the VBR
+	// host confirms that this run still holds the relay lease.
+	t.vbr.SetRequestGuard(relay.Guard)
+
 	DeferCleanup(func(ctx SpecContext) {
+		// Read the relay's state before Close: a relay that stopped working
+		// fails the suite even when no spec noticed it.
+		stopped := relay.Err()
+
 		if err := relay.Close(ctx); err != nil {
 			framework.Logf("Failed to remove the Veeam relay: %v", err)
 		}
+
+		Expect(stopped).ToNot(HaveOccurred(), "the Veeam relay stopped working before the specs finished")
 	})
 }
 
@@ -246,7 +256,8 @@ func (t *testEnv) vCenterPort() int {
 // of the suite added for a vCenter with the same PNID, along with the jobs it
 // left behind, which keep VBR from removing the vCenter. Isolated testbeds
 // reuse PNIDs, so such a registration points at a vCenter that is gone. The
-// relay lock guarantees that no other run is using it.
+// relay lease means no other run is using it, and each delete goes ahead only
+// after the VBR host confirms that this run still holds the lease.
 func (t *testEnv) removeStaleRegistration(ctx context.Context, server veeam.ManagedServer) {
 	GinkgoHelper()
 

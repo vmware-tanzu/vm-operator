@@ -141,6 +141,42 @@ func (c *Client) APIVersion() string {
 	return c.apiVersion
 }
 
+// RequestGuard decides whether the client may send a request to VBR, where
+// mutating is set for a request that changes VBR and an error stops it.
+type RequestGuard func(ctx context.Context, mutating bool) error
+
+// SetRequestGuard makes the client ask guard before every request it sends,
+// including logins; call it before the client is shared.
+func (c *Client) SetRequestGuard(guard RequestGuard) {
+	base := c.httpClient.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+
+	c.httpClient.Transport = &guardedTransport{base: base, guard: guard}
+}
+
+// guardedTransport sends a request only after its RequestGuard allows it.
+type guardedTransport struct {
+	base  http.RoundTripper
+	guard RequestGuard
+}
+
+func (t *guardedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	mutating := r.Method != http.MethodGet && r.Method != http.MethodHead
+
+	if err := t.guard(r.Context(), mutating); err != nil {
+		// A RoundTripper closes the request body, even on error.
+		if r.Body != nil {
+			_ = r.Body.Close()
+		}
+
+		return nil, err
+	}
+
+	return t.base.RoundTrip(r)
+}
+
 // ServerHost returns the host part of a Config.Server value.
 func ServerHost(server string) string {
 	if u, err := url.Parse(baseURL(server)); err == nil {

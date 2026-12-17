@@ -59,6 +59,7 @@
 - [x] T022e Appliance one-time setup done (OpenSSH server already present, `vmop-e2e-loopback` adapter added, IP Helper running, `ClientAliveInterval 60`, which the relay lease no longer needs for lock recovery; see T028). The relay was checked end to end against the appliance with a stand-in testbed endpoint: name resolution, 10443 and 902 through port proxy and the runner, and cleanup.
 - [x] T022d Isolated testbeds: SSH from CI pods to the appliance, `VEEAM_SSH_*` in the internal CI suite if needed, then a green `make e2e-backup-restore` on an isolated testbed. (The `BACKUP-RESTORE` context, disabled by #2218, was re-enabled by #2219.) `VEEAM_SSH_*` was not needed.
 - [x] T028 [vmop-4568] Replace the relay lock from T022c with a lease in `infrastructure/veeam/relay.go` and its PowerShell: a lock file under `%ProgramData%\vmop-e2e` naming the holding run and a timestamp the keep-alive refreshes, taken under an exclusive open of that file when the lease is free or stale; `apply` and `cleanup` run under a brief exclusive hold and re-check the lock still names this run before changing anything. Drop the `LockPort` remote forward. Replace the Linux in-process serialization unit test with OS-independent coverage, and update `test/e2e/README.md` / the T022e note (no `ClientAliveInterval` needed for recovery).
+- [x] T029 [vmop-4568] Lease loss and acquisition limits for the T028 lease: refresh reports whether this run still holds the lease, and a loss is kept for good; the VBR client confirms the lease on the appliance before each request that changes VBR, and sends nothing once the lease is lost; acquire tries the lock file once per attempt, attempts stay within `LockTimeout`, and an attempt that ends before the appliance replies gives back any lease it may have taken; the lease lasts 5 minutes; the lease handoff unit test waits for a signal instead of a sleep. The suite skips Veeam cleanup after a loss and fails the remaining specs at once.
 
 ## Phase 7 — Rollout and deprecation
 
@@ -90,3 +91,4 @@
 | T004, T022 | Goals: parameterized server address and credentials |
 | T026a-T026c | Summary: replace the simulated backup/restore steps |
 | T028 | Edge case: isolated runs must not collide; a dead run must not block (vmop-4568) |
+| T029 | Edge case: a run that loses the relay stops changing Veeam (vmop-4568) |

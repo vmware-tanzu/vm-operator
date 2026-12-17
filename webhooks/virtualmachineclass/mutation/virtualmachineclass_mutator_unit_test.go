@@ -76,7 +76,7 @@ func unitTestsMutating() {
 
 	Describe("raw ConfigSpec keys a typed default supplies", func() {
 		mutate := func(op admissionv1.Operation) {
-			ctx.vmClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{
+			ctx.vmClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedConfig{
 				IOMMUEnabled: vmopv1.FixedClassBool(true),
 			}
 			ctx.vmClass.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","flags":{"vvtdEnabled":false},"annotation":"x"}`)
@@ -109,7 +109,7 @@ func unitTestsMutating() {
 		}
 		for _, op := range []admissionv1.Operation{admissionv1.Create, admissionv1.Update} {
 			It("removes the shadowed item and keeps others on "+string(op), func() {
-				ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{
+				ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedConfig{
 					PreferHTEnabled: vmopv1.FixedClassBool(true),
 				}
 				ctx.vmClass.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","extraConfig":[` +

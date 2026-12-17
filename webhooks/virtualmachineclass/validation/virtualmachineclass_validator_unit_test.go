@@ -147,7 +147,7 @@ func unitTestsValidateCreate() {
 	When("typed presets cannot be rendered into the raw configSpec", func() {
 		It("denies a class the provider could not render", func() {
 			ctx.vmClass.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","flags":1}`)
-			ctx.vmClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{
+			ctx.vmClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedConfig{
 				IOMMUEnabled: vmopv1.FixedClassBool(true),
 			}
 			obj, err := builder.ToUnstructured(ctx.vmClass)
@@ -160,7 +160,7 @@ func unitTestsValidateCreate() {
 
 		It("denies a memory preset the provider could not render", func() {
 			ctx.vmClass.Spec.ConfigSpec = []byte(`[1]`)
-			ctx.vmClass.Spec.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvanced{
+			ctx.vmClass.Spec.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvancedConfig{
 				HotAddEnabled: vmopv1.FixedClassBool(true),
 			}
 			obj, err := builder.ToUnstructured(ctx.vmClass)
@@ -192,7 +192,7 @@ func unitTestsValidateCreate() {
 			if cores != nil {
 				topology.CoresPerSocket = vmopv1.FixedClassInt(*cores)
 			}
-			ctx.vmClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{Topology: topology}
+			ctx.vmClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedConfig{Topology: topology}
 			obj, err := builder.ToUnstructured(ctx.vmClass)
 			Expect(err).ToNot(HaveOccurred())
 			ctx.WebhookRequestContext.Obj = obj
@@ -217,7 +217,7 @@ func unitTestsValidateCreate() {
 	)
 
 	When("the raw configSpec holds a key a typed field covers", func() {
-		create := func(configSpec string, typed *vmopv1.VirtualMachineClassCPUAdvanced) admission.Response {
+		create := func(configSpec string, typed *vmopv1.VirtualMachineClassCPUAdvancedConfig) admission.Response {
 			ctx.vmClass.Spec.CPUAdvanced = typed
 			ctx.vmClass.Spec.ConfigSpec = []byte(configSpec)
 			obj, err := builder.ToUnstructured(ctx.vmClass)
@@ -251,7 +251,7 @@ func unitTestsValidateCreate() {
 	When("a typed latency default depends on the raw configSpec", func() {
 		create := func(configSpec string, typed bool) bool {
 			if typed {
-				ctx.vmClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{
+				ctx.vmClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedConfig{
 					LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Normal")},
 				}
 			}
@@ -385,7 +385,7 @@ func unitTestsValidateCreate() {
 		}
 
 		extraConfig := func(policy *vmopv1.ExtraConfigListPolicy) {
-			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{ExtraConfig: policy}
+			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedConfig{ExtraConfig: policy}
 		}
 
 		It("allows a class with no advanced policies", func() {
@@ -393,7 +393,7 @@ func unitTestsValidateCreate() {
 			Expect(allowed).To(BeTrue())
 		})
 		It("allows defaults that pass their policies", func() {
-			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{
+			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedConfig{
 				PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
 					Count:   &vmopv1.CountRange{Min: ptr.To[int32](1), Max: ptr.To[int32](2)},
 					Default: &[]int32{0, 1},
@@ -413,7 +413,7 @@ func unitTestsValidateCreate() {
 			Expect(allowed).To(BeTrue(), message)
 		})
 		It("denies a pNUMA default above the count max", func() {
-			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{
+			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedConfig{
 				PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
 					Count:   &vmopv1.CountRange{Max: ptr.To[int32](1)},
 					Default: &[]int32{0, 1},
@@ -425,7 +425,7 @@ func unitTestsValidateCreate() {
 			Expect(message).To(ContainSubstring("at most count.max values (1)"))
 		})
 		It("denies a pNUMA default that is not allowed", func() {
-			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{
+			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedConfig{
 				PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Default: &[]int32{4}, Allowed: &[]int32{0, 1}},
 			}
 			allowed, message := create()
@@ -433,7 +433,7 @@ func unitTestsValidateCreate() {
 			Expect(message).To(ContainSubstring("default value is not allowed"))
 		})
 		It("denies a pNUMA default that is denied", func() {
-			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{
+			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedConfig{
 				PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Default: &[]int32{1}, Denied: []int32{1}},
 			}
 			allowed, message := create()
@@ -529,7 +529,7 @@ func unitTestsValidateCreate() {
 		)
 
 		It("indexes each pNUMA default value in its error", func() {
-			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{
+			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedConfig{
 				PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
 					Default: &[]int32{0, 1},
 					Denied:  []int32{1, 1},
@@ -582,7 +582,7 @@ func unitTestsValidateCreate() {
 	})
 
 	When("the raw configSpec holds an extraConfig item a typed advanced field covers", func() {
-		createRaw := func(configSpec string, typed *vmopv1.VirtualMachineClassAdvanced) admission.Response {
+		createRaw := func(configSpec string, typed *vmopv1.VirtualMachineClassAdvancedConfig) admission.Response {
 			ctx.vmClass.Spec.Advanced = typed
 			ctx.vmClass.Spec.ConfigSpec = []byte(configSpec)
 			obj, err := builder.ToUnstructured(ctx.vmClass)
@@ -604,7 +604,7 @@ func unitTestsValidateCreate() {
 			Expect(string(response.Result.Reason)).To(ContainSubstring("spec.advanced"))
 		})
 		It("allows the item when a typed default supplies it", func() {
-			response := createRaw(raw(item("numa.vcpu.preferHT", "TRUE")), &vmopv1.VirtualMachineClassAdvanced{
+			response := createRaw(raw(item("numa.vcpu.preferHT", "TRUE")), &vmopv1.VirtualMachineClassAdvancedConfig{
 				PreferHTEnabled: vmopv1.FixedClassBool(true),
 			})
 			Expect(response.Allowed).To(BeTrue())
@@ -830,8 +830,8 @@ func unitTestsValidateUpdate() {
 			Expect(err).ToNot(HaveOccurred())
 			return ctx.ValidateUpdate(&ctx.WebhookRequestContext).Allowed
 		}
-		bad := func() *vmopv1.VirtualMachineClassAdvanced {
-			return &vmopv1.VirtualMachineClassAdvanced{
+		bad := func() *vmopv1.VirtualMachineClassAdvancedConfig {
+			return &vmopv1.VirtualMachineClassAdvancedConfig{
 				PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Default: &[]int32{4}, Allowed: &[]int32{0}},
 			}
 		}
@@ -843,8 +843,8 @@ func unitTestsValidateUpdate() {
 			Expect(update()).To(BeTrue())
 		})
 		It("allows an edit of the policies that keeps a stored reserved default key", func() {
-			stored := func() *vmopv1.VirtualMachineClassAdvanced {
-				return &vmopv1.VirtualMachineClassAdvanced{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
+			stored := func() *vmopv1.VirtualMachineClassAdvancedConfig {
+				return &vmopv1.VirtualMachineClassAdvancedConfig{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
 					Default: []vmopv1common.KeyValuePair{{Key: "ethernet0.foo", Value: "x"}},
 				}}
 			}
@@ -854,7 +854,7 @@ func unitTestsValidateUpdate() {
 			Expect(update()).To(BeTrue())
 		})
 		It("denies a write that adds a reserved default key", func() {
-			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
+			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedConfig{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
 				Default: []vmopv1common.KeyValuePair{{Key: "ethernet0.foo", Value: "x"}},
 			}}
 			Expect(update()).To(BeFalse())
@@ -866,9 +866,9 @@ func unitTestsValidateUpdate() {
 	})
 
 	When("the class has compute policies that fail the new checks", func() {
-		var invalidLatency = func() *vmopv1.VirtualMachineClassCPUAdvanced {
+		var invalidLatency = func() *vmopv1.VirtualMachineClassCPUAdvancedConfig {
 			allowed := []string{"Normal", "Low"}
-			return &vmopv1.VirtualMachineClassCPUAdvanced{
+			return &vmopv1.VirtualMachineClassCPUAdvancedConfig{
 				LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Normal"), Allowed: &allowed},
 			}
 		}
@@ -891,12 +891,12 @@ func unitTestsValidateUpdate() {
 		It("allows a description-only update of a class the provider could not render", func() {
 			bad := []byte(`{"_typeName":"VirtualMachineConfigSpec","flags":1}`)
 			ctx.oldVMClass.Spec.ConfigSpec = bad
-			ctx.oldVMClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{IOMMUEnabled: vmopv1.FixedClassBool(true)}
+			ctx.oldVMClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedConfig{IOMMUEnabled: vmopv1.FixedClassBool(true)}
 			var err error
 			ctx.WebhookRequestContext.OldObj, err = builder.ToUnstructured(ctx.oldVMClass)
 			Expect(err).ToNot(HaveOccurred())
 			ctx.vmClass.Spec.ConfigSpec = bad
-			ctx.vmClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{IOMMUEnabled: vmopv1.FixedClassBool(true)}
+			ctx.vmClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedConfig{IOMMUEnabled: vmopv1.FixedClassBool(true)}
 			ctx.vmClass.Spec.Description = "changed"
 			Expect(update().Allowed).To(BeTrue())
 		})

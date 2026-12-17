@@ -1464,7 +1464,7 @@ func testVMRequestedCapacityHandlerHandleCreate() {
 
 							// Conversion left no raw ConfigSpec because it promoted every key.
 							vmClass.Spec.ConfigSpec = nil
-							vmClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{
+							vmClass.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedConfig{
 								HotAddEnabled: vmopv1.FixedClassBool(true),
 							}
 

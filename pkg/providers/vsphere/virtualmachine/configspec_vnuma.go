@@ -89,7 +89,7 @@ func adjustClassVNUMA(
 // class's default, or zero when neither is set.
 func effectiveCoresPerSocket(
 	vmCtx pkgctx.VirtualMachineContext,
-	classCPU *vmopv1.VirtualMachineClassCPUAdvanced) int32 {
+	classCPU *vmopv1.VirtualMachineClassCPUAdvancedConfig) int32 {
 
 	if vmAdv := vmCtx.VM.Spec.CPUAdvanced; vmAdv != nil &&
 		vmAdv.Topology != nil && vmAdv.Topology.CoresPerSocket != nil &&

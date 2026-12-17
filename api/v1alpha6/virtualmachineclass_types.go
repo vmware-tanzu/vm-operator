@@ -170,14 +170,14 @@ type VirtualMachineClassSpec struct {
 
 	// Advanced describes advanced VM configuration policies.
 	// +optional
-	Advanced *VirtualMachineClassAdvanced `json:"advanced,omitempty"`
+	Advanced *VirtualMachineClassAdvancedConfig `json:"advanced,omitempty"`
 
 	// CPUAdvanced describes advanced CPU presets and policies.
 	// +optional
-	CPUAdvanced *VirtualMachineClassCPUAdvanced `json:"cpuAdvanced,omitempty"`
+	CPUAdvanced *VirtualMachineClassCPUAdvancedConfig `json:"cpuAdvanced,omitempty"`
 	// MemoryAdvanced describes advanced memory presets and policies.
 	// +optional
-	MemoryAdvanced *VirtualMachineClassMemoryAdvanced `json:"memoryAdvanced,omitempty"`
+	MemoryAdvanced *VirtualMachineClassMemoryAdvancedConfig `json:"memoryAdvanced,omitempty"`
 
 	// +optional
 

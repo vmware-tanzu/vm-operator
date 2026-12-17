@@ -145,9 +145,9 @@ type ExtraConfigListPolicy struct {
 	Denied []ExtraConfigMatcher `json:"denied,omitempty"`
 }
 
-// VirtualMachineClassAdvanced describes advanced VM configuration
+// VirtualMachineClassAdvancedConfig describes advanced VM configuration
 // policies. Each field sits at the same path as the VM's spec.advanced.
-type VirtualMachineClassAdvanced struct {
+type VirtualMachineClassAdvancedConfig struct {
 	// PreferHTEnabled prefers hyperthreads of the same physical core.
 	// +optional
 	PreferHTEnabled *BoolPolicy `json:"preferHtEnabled,omitempty"`

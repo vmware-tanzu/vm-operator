@@ -36,7 +36,7 @@ type classAdvancedBoolField struct {
 	policy **BoolPolicy
 }
 
-func classAdvancedBoolFields(a *VirtualMachineClassAdvanced) []classAdvancedBoolField {
+func classAdvancedBoolFields(a *VirtualMachineClassAdvancedConfig) []classAdvancedBoolField {
 	return []classAdvancedBoolField{
 		{classVMXKey("PreferHTEnabled"), &a.PreferHTEnabled},
 		{classVMXKey("HugePages1GEnabled"), &a.HugePages1GEnabled},
@@ -48,7 +48,7 @@ func classAdvancedBoolFields(a *VirtualMachineClassAdvanced) []classAdvancedBool
 
 func promoteClassAdvanced(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDocument) error {
 	spec.Advanced = nil
-	a := &VirtualMachineClassAdvanced{}
+	a := &VirtualMachineClassAdvancedConfig{}
 	var entries []json.RawMessage
 	// Unsupported legacy shapes remain in the residual document.
 	if _, err := doc.Get("extraConfig", &entries); err != nil {
@@ -189,11 +189,11 @@ func restoreClassAdvanced(dst, preserved, projected *VirtualMachineClassSpec) {
 	}
 	wasAbsent := dst.Advanced == nil
 	if dst.Advanced == nil {
-		dst.Advanced = &VirtualMachineClassAdvanced{}
+		dst.Advanced = &VirtualMachineClassAdvancedConfig{}
 	}
 	p := projected.Advanced
 	if p == nil {
-		p = &VirtualMachineClassAdvanced{}
+		p = &VirtualMachineClassAdvancedConfig{}
 	}
 	d, a := dst.Advanced, preserved.Advanced
 	ds, as, ps := classAdvancedBoolFields(d), classAdvancedBoolFields(a), classAdvancedBoolFields(p)
@@ -202,7 +202,7 @@ func restoreClassAdvanced(dst, preserved, projected *VirtualMachineClassSpec) {
 	}
 	restoreUnchangedClassPolicy(&d.PNUMANodeAffinity, a.PNUMANodeAffinity, p.PNUMANodeAffinity)
 	restoreUnchangedClassPolicy(&d.ExtraConfig, a.ExtraConfig, p.ExtraConfig)
-	if wasAbsent && apiequality.Semantic.DeepEqual(d, &VirtualMachineClassAdvanced{}) && !apiequality.Semantic.DeepEqual(a, &VirtualMachineClassAdvanced{}) {
+	if wasAbsent && apiequality.Semantic.DeepEqual(d, &VirtualMachineClassAdvancedConfig{}) && !apiequality.Semantic.DeepEqual(a, &VirtualMachineClassAdvancedConfig{}) {
 		dst.Advanced = nil
 	}
 }
@@ -371,7 +371,7 @@ func classExtraConfigKeyStaysRaw(key string) bool {
 
 // classAdvancedSuppliedKeys returns the extraConfig keys that a typed default in
 // spec.advanced supplies, so a raw copy of the same key is stale.
-func classAdvancedSuppliedKeys(a *VirtualMachineClassAdvanced) []string {
+func classAdvancedSuppliedKeys(a *VirtualMachineClassAdvancedConfig) []string {
 	if a == nil {
 		return nil
 	}
@@ -454,7 +454,7 @@ func classAdvancedRawKeys(spec *VirtualMachineClassSpec) (expressible, unexpress
 		return nil, nil
 	}
 	typed := []string{classPNUMANodeAffinityKey}
-	for _, f := range classAdvancedBoolFields(&VirtualMachineClassAdvanced{}) {
+	for _, f := range classAdvancedBoolFields(&VirtualMachineClassAdvancedConfig{}) {
 		typed = append(typed, f.key)
 	}
 	probe := &VirtualMachineClassSpec{ConfigSpec: spec.ConfigSpec}

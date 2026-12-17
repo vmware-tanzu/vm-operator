@@ -2975,7 +2975,7 @@ var _ = Describe("ClassConfigSpecFromClassSpec", func() {
 		ctx := pkgcfg.NewContextWithDefaultConfig()
 		class := &vmopv1.VirtualMachineClassSpec{
 			ConfigSpec: json.RawMessage(`{"changeTrackingEnabled":true,"annotation":"keep"}`),
-			Advanced: &vmopv1.VirtualMachineClassAdvanced{
+			Advanced: &vmopv1.VirtualMachineClassAdvancedConfig{
 				PreferHTEnabled:   &vmopv1.BoolPolicy{Default: ptr.To(true)},
 				PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Default: ptr.To([]int32{0, 2})},
 				ExtraConfig: &vmopv1.ExtraConfigListPolicy{Default: []vmopv1common.KeyValuePair{
@@ -3001,7 +3001,7 @@ var _ = Describe("ClassConfigSpecFromClassSpec", func() {
 		ctx := pkgcfg.NewContextWithDefaultConfig()
 		class := &vmopv1.VirtualMachineClassSpec{
 			ConfigSpec: json.RawMessage(`{"annotation":"keep"}`),
-			Advanced: &vmopv1.VirtualMachineClassAdvanced{
+			Advanced: &vmopv1.VirtualMachineClassAdvancedConfig{
 				PreferHTEnabled:   &vmopv1.BoolPolicy{AllowOverride: ptr.To(true)},
 				PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1}},
 				ExtraConfig:       &vmopv1.ExtraConfigListPolicy{Denied: []vmopv1.ExtraConfigMatcher{{Key: ptr.To("example.*")}}},
@@ -3523,8 +3523,8 @@ var _ = Describe("Typed class compute configuration", Label(testlabels.API), fun
 	It("uses the shared projection and preserves raw unrelated values", func() {
 		spec := &vmopv1.VirtualMachineClassSpec{
 			ConfigSpec:     []byte(`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep","cpuHotRemoveEnabled":true,"virtualNuma":{"exposeVnumaOnCpuHotadd":true},"flags":{"vvtdEnabled":true}}`),
-			CPUAdvanced:    &vmopv1.VirtualMachineClassCPUAdvanced{IOMMUEnabled: vmopv1.FixedClassBool(false)},
-			MemoryAdvanced: &vmopv1.VirtualMachineClassMemoryAdvanced{HotAddEnabled: vmopv1.FixedClassBool(true)},
+			CPUAdvanced:    &vmopv1.VirtualMachineClassCPUAdvancedConfig{IOMMUEnabled: vmopv1.FixedClassBool(false)},
+			MemoryAdvanced: &vmopv1.VirtualMachineClassMemoryAdvancedConfig{HotAddEnabled: vmopv1.FixedClassBool(true)},
 		}
 		actual, err := virtualmachine.ClassConfigSpecFromClassSpec(context.Background(), spec)
 		Expect(err).NotTo(HaveOccurred())
@@ -3558,7 +3558,7 @@ var _ = Describe("Class vNUMA for the VM's CPU count", Label(testlabels.API), fu
 		// Class cpu 4 with two nodes projects two cores per node.
 		spec = vmopv1.VirtualMachineClassSpec{
 			CPU: vmopv1.FixedClassResource(resource.MustParse("4")),
-			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvanced{
+			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedConfig{
 				Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
 					CoresPerSocket: vmopv1.FixedClassInt(2),
 					VNUMANodeCount: vmopv1.FixedClassInt(2),
@@ -3661,7 +3661,7 @@ var _ = Describe("Class hardware devices with typed presets", Label(testlabels.A
 
 	It("adds class devices and applies typed presets when the class has no raw ConfigSpec", func() {
 		spec := &vmopv1.VirtualMachineClassSpec{
-			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvanced{HotAddEnabled: vmopv1.FixedClassBool(true)},
+			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedConfig{HotAddEnabled: vmopv1.FixedClassBool(true)},
 		}
 		spec.Hardware.VGPUs = vGPUs.DeepCopy()
 		actual, err := virtualmachine.ClassConfigSpecFromClassSpec(context.Background(), spec)
@@ -3673,7 +3673,7 @@ var _ = Describe("Class hardware devices with typed presets", Label(testlabels.A
 	It("does not add class devices when the class has a raw ConfigSpec", func() {
 		spec := &vmopv1.VirtualMachineClassSpec{
 			ConfigSpec:  []byte(`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep"}`),
-			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvanced{HotAddEnabled: vmopv1.FixedClassBool(true)},
+			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedConfig{HotAddEnabled: vmopv1.FixedClassBool(true)},
 		}
 		spec.Hardware.VGPUs = vGPUs.DeepCopy()
 		actual, err := virtualmachine.ClassConfigSpecFromClassSpec(context.Background(), spec)
@@ -3688,7 +3688,7 @@ var _ = Describe("Class hardware devices with typed presets", Label(testlabels.A
 		// was not empty; once an older write promotes the key, the raw ConfigSpec
 		// is empty and the devices are added. This pins that edge case.
 		spec := &vmopv1.VirtualMachineClassSpec{
-			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvanced{HotAddEnabled: vmopv1.FixedClassBool(true)},
+			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedConfig{HotAddEnabled: vmopv1.FixedClassBool(true)},
 		}
 		spec.Hardware.VGPUs = vGPUs.DeepCopy()
 		Expect(spec.ConfigSpec).To(BeEmpty())

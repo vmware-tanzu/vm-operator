@@ -304,7 +304,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				for _, raw := range []string{`{"extraConfig":{"legacy":true}}`, `{"extraConfig":"legacy"}`} {
 					hub := classWithPolicies()
 					hub.Spec.ConfigSpec = json.RawMessage(raw)
-					hub.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{PreferHTEnabled: vmopv1.FixedClassBool(false)}
+					hub.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{PreferHTEnabled: vmopv1.FixedClassBool(false)}
 					spoke := version.newSpoke()
 					Expect(spoke.ConvertFrom(hub)).To(Succeed())
 					encoded, err := json.Marshal(spoke)
@@ -330,7 +330,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				} {
 					spoke := version.newSpoke()
 					Expect(json.Unmarshal([]byte(`{"spec":{"configSpec":`+raw+`}}`), spoke)).To(Succeed())
-					hub := vmopv1.VirtualMachineClass{Spec: vmopv1.VirtualMachineClassSpec{Advanced: &vmopv1.VirtualMachineClassAdvancedSpec{PreferHTEnabled: vmopv1.FixedClassBool(true)}}}
+					hub := vmopv1.VirtualMachineClass{Spec: vmopv1.VirtualMachineClassSpec{Advanced: &vmopv1.VirtualMachineClassAdvanced{PreferHTEnabled: vmopv1.FixedClassBool(true)}}}
 					Expect(spoke.ConvertTo(&hub)).To(Succeed())
 					Expect(hub.Spec.Advanced).To(BeNil())
 					Expect(hub.Spec.ConfigSpec).To(MatchJSON(raw))
@@ -377,7 +377,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 			It("preserves unsupported duplicate NUMA members and null ExtraConfig values", func() {
 				spoke := version.newSpoke()
 				Expect(json.Unmarshal([]byte(`{"spec":{"configSpec":{"extraConfig":[{"key":"numa.nodeAffinity","value":"0,0"},{"key":"null.raw","value":null},{"key":"null.typed","value":{"_typeName":"string","_value":null}}]}}}`), spoke)).To(Succeed())
-				hub := vmopv1.VirtualMachineClass{Spec: vmopv1.VirtualMachineClassSpec{Advanced: &vmopv1.VirtualMachineClassAdvancedSpec{PreferHTEnabled: &vmopv1.BoolPolicy{}}}}
+				hub := vmopv1.VirtualMachineClass{Spec: vmopv1.VirtualMachineClassSpec{Advanced: &vmopv1.VirtualMachineClassAdvanced{PreferHTEnabled: &vmopv1.BoolPolicy{}}}}
 				Expect(spoke.ConvertTo(&hub)).To(Succeed())
 				Expect(hub.Spec.Advanced).To(BeNil())
 				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec","extraConfig":[{"key":"numa.nodeAffinity","value":"0,0"},{"key":"null.raw","value":null},{"key":"null.typed","value":{"_typeName":"string","_value":null}}]}`))
@@ -386,7 +386,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				f := false
 				hub := classWithPolicies()
 				hub.Spec.ConfigSpec = json.RawMessage(`{"annotation":"keep","extraConfig":[{"_typeName":"OptionValue","key":"numa.vcpu.preferHT","value":{"_typeName":"string","_value":"TRUE"},"future":42},{"key":"unrelated","value":{"_typeName":"string","_value":"keep"}}]}`)
-				hub.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{PreferHTEnabled: &vmopv1.BoolPolicy{Default: &f}, ExtraConfig: &vmopv1.ExtraConfigListPolicy{Default: []common.KeyValuePair{{Key: "numa.vcpu.preferHT", Value: "TRUE"}}}}
+				hub.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{PreferHTEnabled: &vmopv1.BoolPolicy{Default: &f}, ExtraConfig: &vmopv1.ExtraConfigListPolicy{Default: []common.KeyValuePair{{Key: "numa.vcpu.preferHT", Value: "TRUE"}}}}
 				spoke := version.newSpoke()
 				Expect(spoke.ConvertFrom(hub)).To(Succeed())
 				encoded, err := json.Marshal(spoke)
@@ -432,7 +432,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				hub := classWithPolicies()
 				f, t := false, true
 				glob := "guestinfo.*"
-				hub.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{
+				hub.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{
 					PreferHTEnabled:    &vmopv1.BoolPolicy{Default: &f, AllowOverride: &t},
 					HugePages1GEnabled: &vmopv1.BoolPolicy{Default: &t, AllowOverride: &t},
 					ExtraConfig: &vmopv1.ExtraConfigListPolicy{
@@ -675,7 +675,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 			It("preserves compute policies and honors individual older-writer edits", func() {
 				hub := classWithPolicies()
 				value, override := true, true
-				hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+				hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{
 					HotAddEnabled: &vmopv1.BoolPolicy{Default: &value, AllowOverride: &override},
 					IOMMUEnabled:  &vmopv1.BoolPolicy{Default: &value, AllowOverride: &override},
 				}
@@ -710,7 +710,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 			It("retains unsupported raw compute values and clears stale reused destinations", func() {
 				spoke := version.newSpoke()
 				Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"cpus":8},"configSpec":{"latencySensitivity":{"level":"low"},"virtualNuma":{"coresPerNumaNode":3}}}}`), spoke)).To(Succeed())
-				hub := vmopv1.VirtualMachineClass{Spec: vmopv1.VirtualMachineClassSpec{CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)}}}
+				hub := vmopv1.VirtualMachineClass{Spec: vmopv1.VirtualMachineClassSpec{CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvanced{HotAddEnabled: vmopv1.FixedClassBool(true)}}}
 				Expect(spoke.ConvertTo(&hub)).To(Succeed())
 				Expect(hub.Spec.CPUAdvanced).To(BeNil())
 				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"latencySensitivity":{"level":"low"},"virtualNuma":{"coresPerNumaNode":3}}`))
@@ -782,7 +782,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				yes, no := true, false
 				hub := classWithPolicies()
 				hub.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("4"))
-				hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+				hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{
 					HotAddEnabled: &vmopv1.BoolPolicy{Default: &yes, AllowOverride: &no},
 					Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
 						CoresPerSocket: &vmopv1.IntRange{Min: ptr.To(int32(1)), Max: ptr.To(int32(4)), Default: ptr.To(int32(2))},
@@ -822,7 +822,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 			It("derives the node count from the raw cores per NUMA node and the new CPU count", func() {
 				hub := classWithPolicies()
 				hub.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("4"))
-				hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+				hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{
 					Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
 						CoresPerSocket: vmopv1.FixedClassInt(2),
 						VNUMANodeCount: &vmopv1.IntRange{Min: ptr.To(int32(1)), Max: ptr.To(int32(4)), Default: ptr.To(int32(2))},
@@ -933,23 +933,23 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				}
 				return old.(float64) + 1
 			}
-			cpuTyped := func(f func(c *vmopv1.VirtualMachineClassCPUAdvancedSpec) bool) func(vmopv1.VirtualMachineClassSpec) bool {
+			cpuTyped := func(f func(c *vmopv1.VirtualMachineClassCPUAdvanced) bool) func(vmopv1.VirtualMachineClassSpec) bool {
 				return func(s vmopv1.VirtualMachineClassSpec) bool { return s.CPUAdvanced != nil && f(s.CPUAdvanced) }
 			}
 			topologyTyped := func(f func(t *vmopv1.VirtualMachineClassCPUTopologySpec) bool) func(vmopv1.VirtualMachineClassSpec) bool {
-				return cpuTyped(func(c *vmopv1.VirtualMachineClassCPUAdvancedSpec) bool { return c.Topology != nil && f(c.Topology) })
+				return cpuTyped(func(c *vmopv1.VirtualMachineClassCPUAdvanced) bool { return c.Topology != nil && f(c.Topology) })
 			}
 			computeKeys := []computeKey{
-				{[]string{"cpuHotAddEnabled"}, flipBool, cpuTyped(func(c *vmopv1.VirtualMachineClassCPUAdvancedSpec) bool {
+				{[]string{"cpuHotAddEnabled"}, flipBool, cpuTyped(func(c *vmopv1.VirtualMachineClassCPUAdvanced) bool {
 					return vmopv1.ClassBoolDefault(c.HotAddEnabled) != nil
 				})},
-				{[]string{"flags", "vvtdEnabled"}, flipBool, cpuTyped(func(c *vmopv1.VirtualMachineClassCPUAdvancedSpec) bool {
+				{[]string{"flags", "vvtdEnabled"}, flipBool, cpuTyped(func(c *vmopv1.VirtualMachineClassCPUAdvanced) bool {
 					return vmopv1.ClassBoolDefault(c.IOMMUEnabled) != nil
 				})},
-				{[]string{"nestedHVEnabled"}, flipBool, cpuTyped(func(c *vmopv1.VirtualMachineClassCPUAdvancedSpec) bool {
+				{[]string{"nestedHVEnabled"}, flipBool, cpuTyped(func(c *vmopv1.VirtualMachineClassCPUAdvanced) bool {
 					return vmopv1.ClassBoolDefault(c.NestedHardwareVirtualizationEnabled) != nil
 				})},
-				{[]string{"vPMCEnabled"}, flipBool, cpuTyped(func(c *vmopv1.VirtualMachineClassCPUAdvancedSpec) bool {
+				{[]string{"vPMCEnabled"}, flipBool, cpuTyped(func(c *vmopv1.VirtualMachineClassCPUAdvanced) bool {
 					return vmopv1.ClassBoolDefault(c.PerformanceCountersEnabled) != nil
 				})},
 				{[]string{"memoryHotAddEnabled"}, flipBool, func(s vmopv1.VirtualMachineClassSpec) bool {
@@ -966,7 +966,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 						return "normal"
 					}
 					return "high"
-				}, cpuTyped(func(c *vmopv1.VirtualMachineClassCPUAdvancedSpec) bool {
+				}, cpuTyped(func(c *vmopv1.VirtualMachineClassCPUAdvanced) bool {
 					return vmopv1.ClassEnumDefault(c.LatencySensitivity) != nil
 				})},
 			}
@@ -1091,7 +1091,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 			governanceOnly := func() *vmopv1.VirtualMachineClass {
 				allow := true
 				hub := computeBase(`{"_typeName":"VirtualMachineConfigSpec","numCPUs":8,"annotation":"a"}`)
-				hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+				hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{
 					HotAddEnabled:                       &vmopv1.BoolPolicy{AllowOverride: &allow},
 					NestedHardwareVirtualizationEnabled: &vmopv1.BoolPolicy{},
 				}
@@ -1397,7 +1397,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 					{
 						name: "cpu flag",
 						typed: func(spec *vmopv1.VirtualMachineClassSpec) {
-							spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)}
+							spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{HotAddEnabled: vmopv1.FixedClassBool(true)}
 						},
 						assert: func(spec vmopv1.VirtualMachineClassSpec) {
 							Expect(vmopv1.ClassBoolDefault(spec.CPUAdvanced.HotAddEnabled)).To(HaveValue(BeTrue()))
@@ -1407,7 +1407,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 					{
 						name: "topology",
 						typed: func(spec *vmopv1.VirtualMachineClassSpec) {
-							spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+							spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{
 								Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(2)},
 							}
 						},
@@ -1420,7 +1420,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 					{
 						name: "memory flag",
 						typed: func(spec *vmopv1.VirtualMachineClassSpec) {
-							spec.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)}
+							spec.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvanced{HotAddEnabled: vmopv1.FixedClassBool(true)}
 						},
 						assert: func(spec vmopv1.VirtualMachineClassSpec) {
 							Expect(spec.MemoryAdvanced).NotTo(BeNil())
@@ -1476,7 +1476,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 					hub := classWithPolicies()
 					hub.Spec.ConfigSpec = []byte(`{}`)
 					if withPreset {
-						hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)}
+						hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{HotAddEnabled: vmopv1.FixedClassBool(true)}
 					}
 					spoke := version.newSpoke()
 					Expect(spoke.ConvertFrom(hub)).To(Succeed())
@@ -1490,7 +1490,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 			It("restores a class with no ConfigSpec that conversion gave one", func() {
 				hub := classWithPolicies()
 				hub.Spec.ConfigSpec = nil
-				hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)}
+				hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{HotAddEnabled: vmopv1.FixedClassBool(true)}
 				spoke := version.newSpoke()
 				Expect(spoke.ConvertFrom(hub)).To(Succeed())
 				var restored vmopv1.VirtualMachineClass
@@ -1505,7 +1505,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 					hub := classWithPolicies()
 					hub.Spec.ConfigSpec = []byte(typeOnly)
 					if withPreset {
-						hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(true)}
+						hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{HotAddEnabled: vmopv1.FixedClassBool(true)}
 					}
 					spoke := version.newSpoke()
 					Expect(spoke.ConvertFrom(hub)).To(Succeed())
@@ -2313,7 +2313,7 @@ var _ = Describe("Typed compute projection precedence", Label("api"), func() {
 		level := "High"
 		spec := vmopv1.VirtualMachineClassSpec{
 			ConfigSpec:  json.RawMessage(`{"latencySensitivity":{"level":"high"},"simultaneousThreads":2}`),
-			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{LatencySensitivity: &vmopv1.EnumPolicy{Default: &level}},
+			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvanced{LatencySensitivity: &vmopv1.EnumPolicy{Default: &level}},
 		}
 		raw, err := vmopv1.ProjectClassConfigSpec(&spec)
 		Expect(err).NotTo(HaveOccurred())
@@ -2330,7 +2330,7 @@ var _ = Describe("Typed compute projection precedence", Label("api"), func() {
 		level := "HighWithHyperthreading"
 		spec := vmopv1.VirtualMachineClassSpec{
 			ConfigSpec:  json.RawMessage(`{"_typeName":"VirtualMachineConfigSpec"}`),
-			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{LatencySensitivity: &vmopv1.EnumPolicy{Default: &level}},
+			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvanced{LatencySensitivity: &vmopv1.EnumPolicy{Default: &level}},
 		}
 		raw, err := vmopv1.ProjectClassConfigSpec(&spec)
 		Expect(err).NotTo(HaveOccurred())
@@ -2361,7 +2361,7 @@ var _ = Describe("Raw ConfigSpec document edits", Label("api"), func() {
 		hot := true
 		spec := vmopv1.VirtualMachineClassSpec{
 			ConfigSpec:     json.RawMessage(`null`),
-			MemoryAdvanced: &vmopv1.VirtualMachineClassMemoryAdvancedSpec{HotAddEnabled: &vmopv1.BoolPolicy{Default: &hot}},
+			MemoryAdvanced: &vmopv1.VirtualMachineClassMemoryAdvanced{HotAddEnabled: &vmopv1.BoolPolicy{Default: &hot}},
 		}
 		raw, err := vmopv1.ProjectClassConfigSpec(&spec)
 		Expect(err).NotTo(HaveOccurred())
@@ -2372,7 +2372,7 @@ var _ = Describe("Raw ConfigSpec document edits", Label("api"), func() {
 		level := "HighWithHyperthreading"
 		spec := vmopv1.VirtualMachineClassSpec{
 			ConfigSpec:  json.RawMessage(`{"latencySensitivity":5}`),
-			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedSpec{LatencySensitivity: &vmopv1.EnumPolicy{Default: &level}},
+			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvanced{LatencySensitivity: &vmopv1.EnumPolicy{Default: &level}},
 		}
 		raw := vmopv1.ProjectClassConfigSpecForOlderAPI(&spec)
 		Expect(raw).To(MatchJSON(`{"latencySensitivity":5}`))
@@ -2383,7 +2383,7 @@ var _ = Describe("Raw ConfigSpec document edits", Label("api"), func() {
 		src := json.RawMessage(`[1]`)
 		spec := vmopv1.VirtualMachineClassSpec{
 			ConfigSpec:     src,
-			MemoryAdvanced: &vmopv1.VirtualMachineClassMemoryAdvancedSpec{HotAddEnabled: &vmopv1.BoolPolicy{Default: &hot}},
+			MemoryAdvanced: &vmopv1.VirtualMachineClassMemoryAdvanced{HotAddEnabled: &vmopv1.BoolPolicy{Default: &hot}},
 		}
 		raw := vmopv1.ProjectClassConfigSpecForOlderAPI(&spec)
 		Expect(raw).To(Equal(src))
@@ -2419,7 +2419,7 @@ var _ = Describe("CPU VM counterpart conversion", Label("api"), func() {
 var _ = Describe("VMClassInstance down-conversion", Label("api"), func() {
 	It("converts an instance whose vNUMA node count cannot be derived from the CPU size", func() {
 		instance := &vmopv1.VirtualMachineClassInstance{}
-		instance.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+		instance.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{
 			Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
 				CoresPerSocket: vmopv1.FixedClassInt(2),
 				VNUMANodeCount: vmopv1.FixedClassInt(2),
@@ -2436,7 +2436,7 @@ var _ = Describe("VMClassInstance down-conversion", Label("api"), func() {
 	It("converts a class with an unsupported latency level", func() {
 		level := "Low"
 		class := &vmopv1.VirtualMachineClass{}
-		class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+		class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{
 			LatencySensitivity: &vmopv1.EnumPolicy{Default: &level},
 		}
 		older := &vmopv1a5.VirtualMachineClass{}
@@ -2450,7 +2450,7 @@ var _ = Describe("Class ConfigSpec projection errors", Label("api"), func() {
 	badClass := func() *vmopv1.VirtualMachineClass {
 		class := &vmopv1.VirtualMachineClass{}
 		class.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","flags":1}`)
-		class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+		class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{
 			IOMMUEnabled: vmopv1.FixedClassBool(true),
 		}
 		return class
@@ -2463,7 +2463,7 @@ var _ = Describe("Class ConfigSpec projection errors", Label("api"), func() {
 
 	It("returns an error for a vNUMA node count the CPU size cannot divide", func() {
 		class := &vmopv1.VirtualMachineClass{}
-		class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{
+		class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{
 			Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
 				CoresPerSocket: vmopv1.FixedClassInt(2),
 				VNUMANodeCount: vmopv1.FixedClassInt(2),
@@ -2520,7 +2520,7 @@ var _ = Describe("Indexed class ExtraConfig overlay", Label("api"), func() {
 		Expect(err).NotTo(HaveOccurred())
 		spec := vmopv1.VirtualMachineClassSpec{
 			ConfigSpec: raw,
-			Advanced: &vmopv1.VirtualMachineClassAdvancedSpec{
+			Advanced: &vmopv1.VirtualMachineClassAdvanced{
 				ExtraConfig:     &vmopv1.ExtraConfigListPolicy{Default: values},
 				PreferHTEnabled: vmopv1.FixedClassBool(false),
 			},

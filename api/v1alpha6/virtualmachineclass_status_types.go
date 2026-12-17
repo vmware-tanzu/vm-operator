@@ -86,15 +86,15 @@ type VirtualMachineClassZoneStatus struct {
 
 	// Advanced describes the resolved advanced VM configuration policy.
 	// +optional
-	Advanced *VirtualMachineClassAdvancedSpec `json:"advanced,omitempty"`
+	Advanced *VirtualMachineClassAdvanced `json:"advanced,omitempty"`
 
 	// CPUAdvanced describes the resolved advanced CPU policy.
 	// +optional
-	CPUAdvanced *VirtualMachineClassCPUAdvancedSpec `json:"cpuAdvanced,omitempty"`
+	CPUAdvanced *VirtualMachineClassCPUAdvanced `json:"cpuAdvanced,omitempty"`
 
 	// MemoryAdvanced describes the resolved advanced memory policy.
 	// +optional
-	MemoryAdvanced *VirtualMachineClassMemoryAdvancedSpec `json:"memoryAdvanced,omitempty"`
+	MemoryAdvanced *VirtualMachineClassMemoryAdvanced `json:"memoryAdvanced,omitempty"`
 
 	// ReservedProfileName is the resolved reservation profile policy.
 	// +optional

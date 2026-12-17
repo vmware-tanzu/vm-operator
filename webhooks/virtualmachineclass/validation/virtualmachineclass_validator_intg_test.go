@@ -116,43 +116,43 @@ func intgTestsValidateCreate() {
 
 	DescribeTable("advanced policy schema", validateSchema,
 		Entry("accepts a keyless list policy", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
 				Count:   &vmopv1.CountRange{Min: ptr.To[int32](1), Max: ptr.To[int32](2)},
 				Default: ptr.To([]int32{0, 1}),
 				Allowed: ptr.To([]int32{0, 1, 2, 3}),
 			}}
 		}, false),
 		Entry("accepts an empty policy", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{}}
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{}}
 		}, false),
 		Entry("rejects negative default NUMA node IDs", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Default: ptr.To([]int32{-1})}}
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Default: ptr.To([]int32{-1})}}
 		}, true),
 		Entry("rejects negative allowed NUMA node IDs", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Allowed: ptr.To([]int32{-1})}}
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Allowed: ptr.To([]int32{-1})}}
 		}, true),
 		Entry("rejects a NUMA default outside the allowed values", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
 				Default: ptr.To([]int32{1}), Allowed: ptr.To([]int32{0, 2}),
 			}}
 		}, true),
 		Entry("rejects a NUMA default that is denied", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
 				Default: ptr.To([]int32{1}), Denied: []int32{1},
 			}}
 		}, true),
 		Entry("rejects a NUMA default above the count max", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
 				Count: &vmopv1.CountRange{Max: ptr.To[int32](1)}, Default: ptr.To([]int32{0, 1}),
 			}}
 		}, true),
 		Entry("rejects a NUMA count with min above max", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
 				Count: &vmopv1.CountRange{Min: ptr.To[int32](2), Max: ptr.To[int32](1)},
 			}}
 		}, true),
 		Entry("accepts ExtraConfig key patterns and a value policy", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
 				Default: []vmopv1common.KeyValuePair{{Key: "example.a", Value: "on"}},
 				Allowed: ptr.To([]vmopv1.ExtraConfigAllowed{
 					{
@@ -166,23 +166,23 @@ func intgTestsValidateCreate() {
 			}}
 		}, false),
 		Entry("rejects an empty ExtraConfig key pattern", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
 				Allowed: ptr.To([]vmopv1.ExtraConfigAllowed{{ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("")}}}),
 			}}
 		}, true),
 		Entry("rejects an ExtraConfig default above the count max", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
 				Count:   &vmopv1.CountRange{Max: ptr.To[int32](1)},
 				Default: []vmopv1common.KeyValuePair{{Key: "example.a", Value: "1"}, {Key: "example.b", Value: "2"}},
 			}}
 		}, true),
 		Entry("rejects a non-empty allowed value list without a default", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
 				Allowed: ptr.To([]vmopv1.ExtraConfigAllowed{{Value: &vmopv1.StringPolicy{Allowed: ptr.To([]string{"on"})}}}),
 			}}
 		}, true),
 		Entry("rejects a fixed boolean without a default", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedSpec{PreferHTEnabled: &vmopv1.BoolPolicy{AllowOverride: ptr.To(false)}}
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvanced{PreferHTEnabled: &vmopv1.BoolPolicy{AllowOverride: ptr.To(false)}}
 		}, true),
 	)
 
@@ -247,43 +247,43 @@ func intgTestsValidateCreate() {
 			}
 		}, true),
 		Entry("accepts explicit false compute defaults", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: vmopv1.FixedClassBool(false)}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{HotAddEnabled: vmopv1.FixedClassBool(false)}
 		}, false),
 		Entry("rejects fixed boolean without a default", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{HotAddEnabled: &vmopv1.BoolPolicy{AllowOverride: ptr.To(false)}}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{HotAddEnabled: &vmopv1.BoolPolicy{AllowOverride: ptr.To(false)}}
 		}, true),
 		Entry("rejects negative topology defaults", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(-1)}}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(-1)}}
 		}, true),
 		Entry("rejects positive NUMA node default without cores per socket", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{VNUMANodeCount: vmopv1.FixedClassInt(2)}}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{VNUMANodeCount: vmopv1.FixedClassInt(2)}}
 		}, true),
 		Entry("rejects unsupported latency defaults", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Low")}}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Low")}}
 		}, true),
 		Entry("rejects NUMA defaults without divisible guest CPU size", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("3"))
-			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(1), VNUMANodeCount: vmopv1.FixedClassInt(2)}}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(1), VNUMANodeCount: vmopv1.FixedClassInt(2)}}
 		}, true),
 		Entry("rejects multiple allowed latency levels without a default", func(class *vmopv1.VirtualMachineClass) {
 			values := []string{"Normal", "High"}
-			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{LatencySensitivity: &vmopv1.EnumPolicy{Allowed: &values}}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{LatencySensitivity: &vmopv1.EnumPolicy{Allowed: &values}}
 		}, true),
 		Entry("rejects Normal latency next to raw hyperthreading", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","simultaneousThreads":2}`)
-			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Normal")}}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Normal")}}
 		}, true),
 		Entry("accepts HighWithHyperthreading next to raw hyperthreading", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","simultaneousThreads":2}`)
-			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("HighWithHyperthreading")}}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("HighWithHyperthreading")}}
 		}, false),
 		Entry("rejects unsupported allowed latency levels", func(class *vmopv1.VirtualMachineClass) {
 			values := []string{"Normal", "Low"}
-			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Normal"), Allowed: &values}}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Normal"), Allowed: &values}}
 		}, true),
 		Entry("rejects CPU and NUMA topology with incompatible socket divisibility", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("6"))
-			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedSpec{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(2), VNUMANodeCount: vmopv1.FixedClassInt(2)}}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvanced{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(2), VNUMANodeCount: vmopv1.FixedClassInt(2)}}
 		}, true),
 		Entry("accepts enum default in allowed values", func(class *vmopv1.VirtualMachineClass) {
 			allowed := []string{"gold", "silver"}

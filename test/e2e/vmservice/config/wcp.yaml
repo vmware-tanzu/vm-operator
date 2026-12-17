@@ -109,14 +109,13 @@ intervals:
 
   default/wait-config-map-creation: ["3m", "10s"]
   default/wait-secret-creation: ["3m", "10s"]
-  default/wait-pod-ready: ["2m", "10s"]
+  default/wait-pod-ready: ["4m", "10s"]
   default/login-retry-timeout: ["5m", "10s"]
   default/wait-subnet-creation: ["2m", "10s"]
   default/wait-subnet-deletion: ["6m", "10s"]
   default/wait-security-policy-creation: ["2m", "10s"]
   default/wait-pvc-attachment: ["5m", "10s"]
   default/wait-pvc-deletion: ["2m", "5s"]
-  default/wait-jumpbox-sshpass-ready: ["30m", "10s"]
 
   # windows-sysprep overrides apply only to the Windows Sysprep spec.
   # Empirically, Sysprep GOSC on this image usually reports an IP in

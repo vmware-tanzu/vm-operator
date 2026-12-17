@@ -3,7 +3,7 @@
 - **Spec**: [`spec.md`](./spec.md)
 - **Plan**: [`plan.md`](./plan.md)
 - **Epic**: vmop-3432
-- **Stories**: vmop-3875, vmop-4461, vmop-4463, vmop-4464, vmop-4465
+- **Stories**: vmop-3875, vmop-4461, vmop-4463, vmop-4464, vmop-4465, wm-15314
 
 <!--
 Check off each task as it lands. Tasks that produce shipping code carry their story tag, such as [vmop-3875].
@@ -45,3 +45,10 @@ User stories: US1 is "DevOps user: seeing that a migration has converged", US2 i
 - [x] T019 [US3] [vmop-4463] Update the `spec.crypto.encryptionClassName` documentation, and regenerate the CRDs and the `v1alpha6` API reference (`api/v1alpha6/virtualmachine_types.go`, `config/crd/bases/vmoperator.vmware.com_virtualmachines.yaml`, `config/crd/bases/vmoperator.vmware.com_virtualmachinereplicasets.yaml`, `docs/ref/api/v1alpha6.md`)
 - [ ] T020 [US3] [vmop-4465] Report `VirtualMachineEncryptionSynced` from the migration while a change is in progress, replacing the TODO in `recryptVM`. Until then the condition is not touched while a re-key is held (`pkg/vmconfig/crypto/crypto_reconciler_pre.go`)
 - [ ] T021 [US3] [vmop-4540] Record `status.volumeAttributesClassName` when a VirtualMachine is created with a VolumeAttributesClass, in a different change. Until then the empty value counts as a change in progress for the re-key hold (`pkg/providers/vsphere/vmprovider_vm.go`)
+
+## Phase 6 — User Story 2 (CSP admin: rollout safety), mobility API availability
+
+- [x] T022 [US2] [wm-15314] Add `pkg/apiready` with `MobilityAPIMissing`, which asks discovery whether `mobility-operator.vmware.com/v1alpha4` serves `VirtualMachineInfraMigration` and treats a discovery error as an error, and the leader-only `Watcher`, which re-checks every minute and calls `pkgexit.Restart` once the API is served, with unit specs (`pkg/apiready/apiready.go`, `pkg/apiready/apiready_suite_test.go`, `pkg/apiready/apiready_test.go`)
+- [x] T023 [US2] [wm-15314] Add `Config.MobilityAPIMissing` and `FeatureStates.WithoutMobility`, and keep `StoragePolicyMutability` off in `updateCapabilitiesFeatures` while the flag is set, so that a capability change neither enables it nor restarts the pod, with a unit spec (`pkg/config/config.go`, `pkg/config/capabilities/capabilities.go`, `pkg/config/capabilities/capabilities_test.go`)
+- [x] T024 [US2] [wm-15314] In `main.go`, turn the feature off, and log why, when it is on and the API is not served at startup, exiting on a discovery error, and add the watcher to the manager while the API is missing (`initMobilityAPIGate`, `initMobilityAPIWatcher`)
+- [ ] T025 [US2] [wm-15314] Add E2E coverage of a VM Operator upgrade that completes before the mobility operator is upgraded, per `e2e-sync-with-changes.md`. It needs an upgrade testbed, so it is a follow-up together with T013

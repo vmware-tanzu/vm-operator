@@ -74,7 +74,7 @@ func Convert_v1alpha6_VirtualMachineClassSpec_To_v1alpha4_VirtualMachineClassSpe
 	return nil
 }
 
-// Convert_v1alpha4_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClassHardware converts hardware presets; resources are moved by the spec conversion, and the legacy device lists become the default of the device policies.
+// Convert_v1alpha4_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClassHardware converts hardware presets; resources are moved by the spec conversion, the legacy device lists become the default of the device policies, and the instance storage becomes the default of the instance storage policy.
 func Convert_v1alpha4_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClassHardware(in *VirtualMachineClassHardware, out *vmopv1.VirtualMachineClassHardware, s apiconversion.Scope) error {
 	if err := autoConvert_v1alpha4_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClassHardware(in, out, s); err != nil {
 		return err
@@ -89,10 +89,15 @@ func Convert_v1alpha4_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClas
 		return err
 	}
 	out.DynamicDirectPathIODevices = vmopv1.ClassDynamicDirectPathIOPolicy(ddpio)
+	var is vmopv1.InstanceStorage
+	if err := Convert_v1alpha4_InstanceStorage_To_v1alpha6_InstanceStorage(&in.InstanceStorage, &is, s); err != nil {
+		return err
+	}
+	out.InstanceStorage = vmopv1.ClassInstanceStoragePolicy(is)
 	return nil
 }
 
-// Convert_v1alpha6_VirtualMachineClassHardware_To_v1alpha4_VirtualMachineClassHardware converts hardware presets; resources are restored by the spec conversion, and the default of the device policies becomes the legacy device lists.
+// Convert_v1alpha6_VirtualMachineClassHardware_To_v1alpha4_VirtualMachineClassHardware converts hardware presets; resources are restored by the spec conversion, the default of the device policies becomes the legacy device lists, and the default of the instance storage policy becomes the instance storage.
 func Convert_v1alpha6_VirtualMachineClassHardware_To_v1alpha4_VirtualMachineClassHardware(in *vmopv1.VirtualMachineClassHardware, out *VirtualMachineClassHardware, s apiconversion.Scope) error {
 	if err := autoConvert_v1alpha6_VirtualMachineClassHardware_To_v1alpha4_VirtualMachineClassHardware(in, out, s); err != nil {
 		return err
@@ -102,7 +107,11 @@ func Convert_v1alpha6_VirtualMachineClassHardware_To_v1alpha4_VirtualMachineClas
 		return err
 	}
 	out.Devices.DynamicDirectPathIODevices, err = vmopv1.ConvertClassDevices(in.DynamicDirectPathIODevices.GetDefault(), s, Convert_v1alpha6_DynamicDirectPathIODevice_To_v1alpha4_DynamicDirectPathIODevice)
-	return err
+	if err != nil {
+		return err
+	}
+	is := in.InstanceStorage.GetDefault()
+	return Convert_v1alpha6_InstanceStorage_To_v1alpha4_InstanceStorage(&is, &out.InstanceStorage, s)
 }
 
 // Convert_v1alpha6_VGPUDevice_To_v1alpha4_VGPUDevice drops the device name, which this API cannot express.

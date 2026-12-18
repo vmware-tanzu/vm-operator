@@ -172,7 +172,7 @@ This condition reflects the `Ready` condition reported by the underlying Kuberne
 
 | Status | Reason | Meaning |
 | --- | --- | --- |
-| `True` | — | The underlying `Service` has a `Ready` condition with status `True`. |
+| `True` | — | The underlying `Service` has a `Ready` condition with status `True`. Its message, if any, is forwarded. |
 | `False` | forwarded from `Service`, or `ServiceNotReady` | The underlying `Service` has a `Ready` condition with status `False`. |
 | `Unknown` | forwarded from `Service`, or `ServiceReadinessUnknown` | The underlying `Service` has a `Ready` condition with status `Unknown`. |
 | `Unknown` | `ServiceReadyNotPresent` | The underlying `Service` does not have a `Ready` condition. |

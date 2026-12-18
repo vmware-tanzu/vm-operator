@@ -514,6 +514,54 @@ func unitTestsReconcile() {
 					serviceReadyCond := conditions.Get(vmService, vmopv1.ServiceReadyConditionType)
 					Expect(serviceReadyCond).ToNot(BeNil())
 					Expect(serviceReadyCond.Status).To(Equal(metav1.ConditionTrue))
+					Expect(serviceReadyCond.Reason).To(Equal(string(metav1.ConditionTrue)))
+					Expect(serviceReadyCond.Message).To(Equal("Service is healthy"))
+				})
+
+				It("Sets ServiceReady condition to True with empty message when Service Ready condition has no message", func() {
+					service.Status.Conditions = []metav1.Condition{
+						{
+							Type:   "Ready",
+							Status: metav1.ConditionTrue,
+							Reason: "ServiceReady",
+						},
+					}
+					Expect(ctx.Client.Status().Update(ctx, service)).To(Succeed())
+
+					err := reconciler.ReconcileNormal(vmServiceCtx)
+					Expect(err).ToNot(HaveOccurred())
+
+					serviceReadyCond := conditions.Get(vmService, vmopv1.ServiceReadyConditionType)
+					Expect(serviceReadyCond).ToNot(BeNil())
+					Expect(serviceReadyCond.Status).To(Equal(metav1.ConditionTrue))
+					Expect(serviceReadyCond.Reason).To(Equal(string(metav1.ConditionTrue)))
+					Expect(serviceReadyCond.Message).To(BeEmpty())
+				})
+
+				It("Updates the ServiceReady message when the True Service Ready condition message changes", func() {
+					service.Status.Conditions = []metav1.Condition{
+						{
+							Type:    "Ready",
+							Status:  metav1.ConditionTrue,
+							Reason:  "DNSRecordConfigured",
+							Message: "a.example.com",
+						},
+					}
+					Expect(ctx.Client.Status().Update(ctx, service)).To(Succeed())
+					Expect(reconciler.ReconcileNormal(vmServiceCtx)).To(Succeed())
+
+					serviceReadyCond := conditions.Get(vmService, vmopv1.ServiceReadyConditionType)
+					Expect(serviceReadyCond).ToNot(BeNil())
+					Expect(serviceReadyCond.Message).To(Equal("a.example.com"))
+
+					service.Status.Conditions[0].Message = "b.example.com"
+					Expect(ctx.Client.Status().Update(ctx, service)).To(Succeed())
+					Expect(reconciler.ReconcileNormal(vmServiceCtx)).To(Succeed())
+
+					serviceReadyCond = conditions.Get(vmService, vmopv1.ServiceReadyConditionType)
+					Expect(serviceReadyCond).ToNot(BeNil())
+					Expect(serviceReadyCond.Status).To(Equal(metav1.ConditionTrue))
+					Expect(serviceReadyCond.Message).To(Equal("b.example.com"))
 				})
 
 				It("Sets ServiceReady condition to False when Service Ready condition is False", func() {

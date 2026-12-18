@@ -1288,10 +1288,6 @@ spec:
                               type: object
                             type: array
                         type: object
-                        x-kubernetes-validations:
-                        - message: storageClass must be set when volumes is set
-                          rule: '!has(self.volumes) || size(self.volumes) == 0 ||
-                            (has(self.storageClass) && self.storageClass != '''')'
                     type: object
                   vGPUs:
                     description: |-

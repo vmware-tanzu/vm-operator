@@ -710,6 +710,38 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				}
 			})
 
+			It("lets an older writer clear or edit only the volumes of the preserved instance storage", func() {
+				hub := vmopv1.VirtualMachineClass{Spec: vmopv1.VirtualMachineClassSpec{Hardware: vmopv1.VirtualMachineClassHardware{
+					InstanceStorage: &vmopv1.InstanceStoragePolicy{Default: &vmopv1.InstanceStorage{StorageClass: "local", Volumes: []vmopv1.InstanceStorageVolume{{Size: resource.MustParse("1Gi")}}}},
+				}}}
+				edit := func(change func(map[string]interface{})) vmopv1.VirtualMachineClass {
+					spoke := version.newSpoke()
+					Expect(spoke.ConvertFrom(&hub)).To(Succeed())
+					var obj map[string]interface{}
+					encoded, err := json.Marshal(spoke)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(json.Unmarshal(encoded, &obj)).To(Succeed())
+					change(obj["spec"].(map[string]interface{})["hardware"].(map[string]interface{}))
+					encoded, err = json.Marshal(obj)
+					Expect(err).NotTo(HaveOccurred())
+					spoke = version.newSpoke()
+					Expect(json.Unmarshal(encoded, spoke)).To(Succeed())
+					var out vmopv1.VirtualMachineClass
+					Expect(spoke.ConvertTo(&out)).To(Succeed())
+					return out
+				}
+
+				cleared := edit(func(hw map[string]interface{}) { delete(hw, "instanceStorage") })
+				Expect(cleared.Spec.Hardware.InstanceStorage).To(BeNil())
+
+				volumes := edit(func(hw map[string]interface{}) {
+					hw["instanceStorage"].(map[string]interface{})["volumes"] = []interface{}{map[string]interface{}{"size": "2Gi"}, map[string]interface{}{"size": "3Gi"}}
+				})
+				Expect(volumes.Spec.Hardware.InstanceStorage.Default.StorageClass).To(Equal("local"))
+				Expect(volumes.Spec.Hardware.InstanceStorage.Default.Volumes).To(HaveLen(2))
+				Expect(volumes.Spec.Hardware.InstanceStorage.Default.Volumes[0].Size.String()).To(Equal("2Gi"))
+			})
+
 			It("lets an older writer's instance storage edit win over the preserved policy", func() {
 				hub := vmopv1.VirtualMachineClass{Spec: vmopv1.VirtualMachineClassSpec{Hardware: vmopv1.VirtualMachineClassHardware{
 					InstanceStorage: &vmopv1.InstanceStoragePolicy{Default: &vmopv1.InstanceStorage{StorageClass: "local", Volumes: []vmopv1.InstanceStorageVolume{{Size: resource.MustParse("1Gi")}}}},

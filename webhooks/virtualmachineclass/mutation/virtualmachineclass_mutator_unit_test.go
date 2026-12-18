@@ -21,6 +21,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
+	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 	"github.com/vmware-tanzu/vm-operator/webhooks/virtualmachineclass/mutation"
@@ -185,6 +186,8 @@ func unitTestsMutating() {
 		// baseClass is the dummy class without CPU or memory resources.
 		baseClass := func() *vmopv1.VirtualMachineClass {
 			class := ctx.vmClass.DeepCopy()
+			// A class as a writer sends it, before the webhook stamps it.
+			delete(class.Annotations, pkgconst.ClassZoneBackfillVersionAnnotationKey)
 			class.Spec.Resources.Requests = vmopv1.VirtualMachineClassResourceSpec{}
 			class.Spec.Resources.Limits = vmopv1.VirtualMachineClassResourceSpec{}
 			return class
@@ -197,6 +200,17 @@ func unitTestsMutating() {
 				Limits:   vmopv1.ClassLegacyCPUValue{Cores: limits},
 			})
 			return class
+		}
+
+		expectStamped := func(class *vmopv1.VirtualMachineClass) {
+			ExpectWithOffset(1, class.Annotations).To(HaveKeyWithValue(
+				pkgconst.ClassZoneBackfillVersionAnnotationKey,
+				pkgconst.ClassZoneBackfillVersion))
+		}
+
+		expectNotStamped := func(class *vmopv1.VirtualMachineClass) {
+			ExpectWithOffset(1, class.Annotations).ToNot(
+				HaveKey(pkgconst.ClassZoneBackfillVersionAnnotationKey))
 		}
 
 		configTarget := func(name string, mhz int64) *vimv1.ConfigTarget {
@@ -217,6 +231,7 @@ func unitTestsMutating() {
 						}
 						result, response := mutate(op, withCores("2", "4"))
 						Expect(response.Patches).ToNot(BeEmpty())
+						expectStamped(result)
 						Expect(result.Spec.Resources.Requests.CPUFrequency).To(Equal(vmopv1.FixedClassCPUFrequency(4000)))
 						Expect(result.Spec.Resources.Limits.CPUFrequency).To(Equal(vmopv1.FixedClassCPUFrequency(8000)))
 						Expect(vmopv1.ParseClassLegacyCPU(result.Annotations)).To(Equal(vmopv1.ClassLegacyCPU{
@@ -237,6 +252,7 @@ func unitTestsMutating() {
 						class := withCores("2", "4")
 						result, response := mutate(op, class)
 						Expect(response.Patches).To(BeEmpty())
+						expectNotStamped(result)
 						Expect(result.Spec.Resources.Requests.CPUFrequency).To(BeNil())
 						Expect(vmopv1.ParseClassLegacyCPU(result.Annotations)).To(Equal(vmopv1.ParseClassLegacyCPU(class.Annotations)))
 					})
@@ -249,6 +265,7 @@ func unitTestsMutating() {
 						targets = []client.Object{configTarget("domain-c1", 2400)}
 						cached = func() uint64 { return 3000 }
 						result, _ := mutate(op, withCores("2", "4"))
+						expectStamped(result)
 						Expect(result.Spec.Resources.Requests.CPUFrequency).To(Equal(vmopv1.FixedClassCPUFrequency(6000)))
 						Expect(result.Spec.Resources.Limits.CPUFrequency).To(Equal(vmopv1.FixedClassCPUFrequency(12000)))
 						Expect(vmopv1.ParseClassLegacyCPU(result.Annotations).Requests.MHz).To(Equal(int64(3000)))
@@ -262,13 +279,15 @@ func unitTestsMutating() {
 
 					It("leaves the class unchanged until the provider has a minimum", func() {
 						cached = func() uint64 { return 0 }
-						_, response := mutate(op, withCores("2", "4"))
+						result, response := mutate(op, withCores("2", "4"))
 						Expect(response.Patches).To(BeEmpty())
+						expectNotStamped(result)
 					})
 
 					It("leaves the class unchanged without a provider", func() {
-						_, response := mutate(op, withCores("2", "4"))
+						result, response := mutate(op, withCores("2", "4"))
 						Expect(response.Patches).To(BeEmpty())
+						expectNotStamped(result)
 					})
 				})
 
@@ -279,9 +298,10 @@ func unitTestsMutating() {
 					vmopv1.SetClassLegacyCPU(&class.ObjectMeta, vmopv1.ClassLegacyCPU{
 						Requests: vmopv1.ClassLegacyCPUValue{Cores: "2", MHz: 2400},
 					})
-					result, response := mutate(op, class)
-					Expect(response.Patches).To(BeEmpty())
+					result, _ := mutate(op, class)
 					Expect(result.Spec.Resources.Requests.CPUFrequency).To(Equal(vmopv1.FixedClassCPUFrequency(4800)))
+					Expect(vmopv1.ParseClassLegacyCPU(result.Annotations).Requests.MHz).To(Equal(int64(2400)))
+					expectStamped(result)
 				})
 
 				It("records the minimum for a frequency a v1alpha6 writer set", func() {
@@ -299,9 +319,9 @@ func unitTestsMutating() {
 					targets = []client.Object{configTarget("domain-c1", 2400)}
 					class := baseClass()
 					class.Spec.Resources.Limits.CPUFrequency = &vmopv1.CPUFrequencyRange{}
-					result, response := mutate(op, class)
-					Expect(response.Patches).To(BeEmpty())
+					result, _ := mutate(op, class)
 					Expect(result.Annotations).ToNot(HaveKey(vmopv1.ClassLegacyCPUAnnotationKey))
+					expectStamped(result)
 				})
 
 				It("drops the record of a frequency a v1alpha6 writer cleared", func() {
@@ -320,11 +340,86 @@ func unitTestsMutating() {
 
 				It("does nothing for a class with no CPU frequency and no legacy CPU", func() {
 					targets = []client.Object{configTarget("domain-c1", 2400)}
-					_, response := mutate(op, baseClass())
-					Expect(response.Patches).To(BeEmpty())
+					result, _ := mutate(op, baseClass())
+					Expect(result.Annotations).ToNot(HaveKey(vmopv1.ClassLegacyCPUAnnotationKey))
+					expectStamped(result)
 				})
 			})
 		}
+
+		Context("the zone backfill stamp", func() {
+			BeforeEach(func() {
+				classless = true
+				targets = []client.Object{configTarget("domain-c1", 2400)}
+			})
+
+			It("is set when the cores resolve", func() {
+				result, _ := mutate(admissionv1.Create, withCores("2", "4"))
+				expectStamped(result)
+			})
+
+			It("is set on a native v1alpha6 class with nothing zone-dependent", func() {
+				targets = nil
+				result, response := mutate(admissionv1.Create, baseClass())
+				expectStamped(result)
+				Expect(response.Patches).ToNot(BeEmpty())
+			})
+
+			It("is set on a native class that carries a frequency", func() {
+				targets = nil
+				class := baseClass()
+				class.Spec.Resources.Requests.CPUFrequency = vmopv1.FixedClassCPUFrequency(4800)
+				result, _ := mutate(admissionv1.Update, class)
+				expectStamped(result)
+			})
+
+			It("is not set when the minimum host frequency is not known", func() {
+				targets = []client.Object{configTarget("domain-c1", 0)}
+				result, _ := mutate(admissionv1.Create, withCores("2", ""))
+				expectNotStamped(result)
+			})
+
+			It("is not set without ConfigTargets", func() {
+				targets = nil
+				result, _ := mutate(admissionv1.Update, withCores("2", ""))
+				expectNotStamped(result)
+			})
+
+			It("is not set when only the limit's cores are unresolved", func() {
+				targets = []client.Object{configTarget("domain-c1", 0)}
+				result, _ := mutate(admissionv1.Update, withCores("", "4"))
+				expectNotStamped(result)
+			})
+
+			It("is removed when the cores are unresolved", func() {
+				targets = nil
+				class := withCores("2", "")
+				class.Annotations[pkgconst.ClassZoneBackfillVersionAnnotationKey] = pkgconst.ClassZoneBackfillVersion
+				result, response := mutate(admissionv1.Update, class)
+				Expect(response.Patches).ToNot(BeEmpty())
+				expectNotStamped(result)
+			})
+
+			It("is replaced when it is an older version", func() {
+				class := baseClass()
+				class.Annotations[pkgconst.ClassZoneBackfillVersionAnnotationKey] = "0"
+				result, _ := mutate(admissionv1.Update, class)
+				expectStamped(result)
+			})
+
+			It("is left alone when it is current and everything resolved", func() {
+				class := baseClass()
+				class.Annotations[pkgconst.ClassZoneBackfillVersionAnnotationKey] = pkgconst.ClassZoneBackfillVersion
+				_, response := mutate(admissionv1.Update, class)
+				Expect(response.Patches).To(BeEmpty())
+			})
+
+			It("is not set on delete", func() {
+				result, response := mutate(admissionv1.Delete, baseClass())
+				Expect(response.Patches).To(BeEmpty())
+				expectNotStamped(result)
+			})
+		})
 
 		It("does not resolve on delete", func() {
 			targets = []client.Object{configTarget("domain-c1", 2400)}

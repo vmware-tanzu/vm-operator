@@ -13,6 +13,7 @@ import (
 	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
@@ -87,6 +88,8 @@ func intgTestsMutating() {
 				Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(vmClass), obj)).To(Succeed())
 				Expect(obj.Spec.Resources.Requests.CPUFrequency).To(BeNil())
 				Expect(vmopv1.ClassLegacyCPUPending(&obj.Spec, obj.Annotations)).To(BeTrue())
+				// It is not stamped, so a VM cannot use it yet.
+				Expect(obj.Annotations).ToNot(HaveKey(pkgconst.ClassZoneBackfillVersionAnnotationKey))
 
 				target := &vimv1.ConfigTarget{}
 				target.Name = "domain-c-heal-" + ctx.Namespace
@@ -112,6 +115,9 @@ func intgTestsMutating() {
 					g.Expect(vmopv1.ParseClassLegacyCPU(healed.Annotations).Requests).
 						To(Equal(vmopv1.ClassLegacyCPUValue{Cores: "2", MHz: 2000}))
 					g.Expect(vmopv1.ClassLegacyCPUPending(&healed.Spec, healed.Annotations)).To(BeFalse())
+					g.Expect(healed.Annotations).To(HaveKeyWithValue(
+						pkgconst.ClassZoneBackfillVersionAnnotationKey,
+						pkgconst.ClassZoneBackfillVersion))
 				}).Should(Succeed())
 			})
 		})
@@ -152,6 +158,9 @@ func intgTestsMutating() {
 					g.Expect(obj.Spec.Resources.Requests.CPUFrequency).To(Equal(vmopv1.FixedClassCPUFrequency(4000)))
 					g.Expect(vmopv1.ParseClassLegacyCPU(obj.Annotations).Requests).
 						To(Equal(vmopv1.ClassLegacyCPUValue{Cores: "2", MHz: 2000}))
+					g.Expect(obj.Annotations).To(HaveKeyWithValue(
+						pkgconst.ClassZoneBackfillVersionAnnotationKey,
+						pkgconst.ClassZoneBackfillVersion))
 				}).Should(Succeed())
 			})
 		})

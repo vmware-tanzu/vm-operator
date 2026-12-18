@@ -180,12 +180,21 @@ func GetVirtualMachineImageSpecAndStatus(
 		// only called in the create workflow, where spec.image is never nil.
 		// Still, it's better to test for this and set a condition in case the
 		// call stack for this function changes.
-		reason := "NotSet"
-		conditions.MarkFalse(vmCtx.VM, vmopv1.VirtualMachineConditionImageReady, reason, "")
+		const (
+			reason  = "NotSet"
+			message = "spec.image is not set; set it to the name of a " +
+				"VirtualMachineImage or ClusterVirtualMachineImage " +
+				"to create the VM"
+		)
+		conditions.MarkFalse(
+			vmCtx.VM,
+			vmopv1.VirtualMachineConditionImageReady,
+			reason,
+			"%s", message)
 		return nil,
 			vmopv1.VirtualMachineImageSpec{},
 			vmopv1.VirtualMachineImageStatus{},
-			errors.New(reason)
+			fmt.Errorf("%s: %s", reason, message)
 	}
 
 	var (

@@ -167,6 +167,19 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 		Expect(c.ObservedGeneration).To(Equal(int64(3)))
 	})
 
+	It("shows the zone's max for a range with only a default", func() {
+		class.Spec.CPU = qrange("", "4", "")
+		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
+			{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}},
+		})
+		z := class.Status.Zones[0]
+		Expect(z.CPU.Min).To(BeNil())
+		Expect(z.CPU.Default.Value()).To(Equal(int64(4)))
+		Expect(z.CPU.Max.Value()).To(Equal(int64(64)))
+		c := cond(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible)
+		Expect(c.Status).To(Equal(metav1.ConditionTrue))
+	})
+
 	It("reports Narrowed for a clamped section", func() {
 		class.Spec.CPU = qrange("1", "2", "128")
 		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{

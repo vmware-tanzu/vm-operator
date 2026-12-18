@@ -238,8 +238,11 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 		Expect(z).To(Equal(vmopv1.VirtualMachineClassZoneStatus{Name: "zone-a"}))
 	})
 
-	It("shows unlisted sections under Allow, with the zone's lists", func() {
+	It("shows only the unlisted fields the zone narrows under Allow", func() {
 		class.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyAllow
+		class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
+			VMXSwapEnabled: &vmopv1.BoolPolicy{},
+		}
 		ct := ready()
 		ct.Status.MaxHostNumaNodes = 2
 		ct.Status.VGPUProfile = []vimv1.VirtualMachineVgpuProfileInfo{{ProfileName: "p1"}}
@@ -247,17 +250,20 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 			{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ct}},
 		})
 		z := class.Status.Zones[0]
-		Expect(z.CPU).To(Equal(&vmopv1.ResourceQuantityRange{}))
-		Expect(z.Memory).To(Equal(&vmopv1.ResourceQuantityRange{}))
-		Expect(z.CPUAdvanced).ToNot(BeNil())
-		Expect(z.MemoryAdvanced).ToNot(BeNil())
-		Expect(z.ReservedProfileName).ToNot(BeNil())
-		Expect(z.Network.Interfaces).ToNot(BeNil())
-		Expect(z.Resources.Requests.CPUFrequency).ToNot(BeNil())
+		Expect(z.CPU).To(BeNil())
+		Expect(z.Memory).To(BeNil())
+		Expect(z.CPUAdvanced).To(BeNil())
+		Expect(z.MemoryAdvanced).To(BeNil())
+		Expect(z.ReservedProfileName).To(BeNil())
+		Expect(z.Network).To(BeNil())
+		Expect(z.Resources).To(BeNil())
+		Expect(z.Hardware.Version).To(BeNil())
 		Expect(*z.Hardware.VGPUs.Allowed).To(HaveLen(1))
 		Expect(*z.Hardware.DynamicDirectPathIODevices.Allowed).To(BeEmpty())
 		Expect(*z.Advanced.PNUMANodeAffinity.Allowed).To(Equal([]int32{0, 1}))
-		Expect(z.Advanced.ExtraConfig).To(BeNil())
+		Expect(z.Advanced.PreferHTEnabled).To(BeNil())
+		By("keeping a listed {}")
+		Expect(z.Advanced.VMXSwapEnabled).To(Equal(&vmopv1.BoolPolicy{}))
 		Expect(cond(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible).Status).
 			To(Equal(metav1.ConditionTrue))
 	})

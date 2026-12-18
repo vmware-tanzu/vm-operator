@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
@@ -110,6 +111,7 @@ func zoneStatus(
 		conds = conds.Delete(vmopv1.VirtualMachineClassConditionCompatible)
 	} else {
 		out, issues := IntersectZone(spec, zone.ConfigTargets)
+		omitOpen(spec, &out)
 		z = zoneSections(&out)
 
 		set(pkgcond.TrueCondition(vmopv1.VirtualMachineClassConditionReady))
@@ -169,4 +171,50 @@ func zoneSections(s *vmopv1.VirtualMachineClassSpec) vmopv1.VirtualMachineClassZ
 		}
 	}
 	return z
+}
+
+// omitOpen removes from out each field that the class does not list and the
+// zone does not narrow, so it is {}. Under Allow such a field is open up to
+// the hardware, which a missing field already says.
+func omitOpen(class, out *vmopv1.VirtualMachineClassSpec) {
+	out.CPU = omitIfOpen(class.CPU, out.CPU)
+	out.Memory = omitIfOpen(class.Memory, out.Memory)
+
+	ch, oh := &class.Hardware, &out.Hardware
+	oh.Version = omitIfOpen(ch.Version, oh.Version)
+	oh.VGPUs = omitIfOpen(ch.VGPUs, oh.VGPUs)
+	oh.DynamicDirectPathIODevices = omitIfOpen(ch.DynamicDirectPathIODevices, oh.DynamicDirectPathIODevices)
+
+	out.Network.Interfaces = omitIfOpen(class.Network.Interfaces, out.Network.Interfaces)
+
+	cr, or := &class.Resources, &out.Resources
+	or.Requests.CPUFrequency = omitIfOpen(cr.Requests.CPUFrequency, or.Requests.CPUFrequency)
+	or.Requests.Memory = omitIfOpen(cr.Requests.Memory, or.Requests.Memory)
+	or.Limits.CPUFrequency = omitIfOpen(cr.Limits.CPUFrequency, or.Limits.CPUFrequency)
+	or.Limits.Memory = omitIfOpen(cr.Limits.Memory, or.Limits.Memory)
+
+	if oa := out.Advanced; oa != nil {
+		ca := class.Advanced
+		if ca == nil {
+			ca = &vmopv1.VirtualMachineClassAdvancedPolicy{}
+		}
+		oa.PreferHTEnabled = omitIfOpen(ca.PreferHTEnabled, oa.PreferHTEnabled)
+		oa.HugePages1GEnabled = omitIfOpen(ca.HugePages1GEnabled, oa.HugePages1GEnabled)
+		oa.TimeTrackerLowLatencyEnabled = omitIfOpen(ca.TimeTrackerLowLatencyEnabled, oa.TimeTrackerLowLatencyEnabled)
+		oa.CPUAffinityExclusiveNoStatsEnabled = omitIfOpen(
+			ca.CPUAffinityExclusiveNoStatsEnabled, oa.CPUAffinityExclusiveNoStatsEnabled)
+		oa.VMXSwapEnabled = omitIfOpen(ca.VMXSwapEnabled, oa.VMXSwapEnabled)
+		oa.PNUMANodeAffinity = omitIfOpen(ca.PNUMANodeAffinity, oa.PNUMANodeAffinity)
+	}
+
+	out.CPUAdvanced = omitIfOpen(class.CPUAdvanced, out.CPUAdvanced)
+	out.MemoryAdvanced = omitIfOpen(class.MemoryAdvanced, out.MemoryAdvanced)
+	out.ReservedProfileName = omitIfOpen(class.ReservedProfileName, out.ReservedProfileName)
+}
+
+func omitIfOpen[T any](listed, v *T) *T {
+	if listed == nil && v != nil && apiequality.Semantic.DeepEqual(*v, *new(T)) {
+		return nil
+	}
+	return v
 }

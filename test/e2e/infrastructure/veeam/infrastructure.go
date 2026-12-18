@@ -94,7 +94,10 @@ func (c *Client) RegisterVCenter(ctx context.Context, spec VCenterSpec, opts Wai
 
 	server, err := c.addVCenter(ctx, spec, creds.ID, opts)
 	if err != nil {
-		if delErr := c.deleteCredentials(ctx, creds.ID); delErr != nil {
+		// The credentials record is this run's own, so removing it needs no
+		// lease check shortly after the last one (see Relay.Guard).
+		octx := ForOwnObjects(ctx)
+		if delErr := c.deleteCredentials(octx, creds.ID); delErr != nil {
 			err = errors.Join(err, delErr)
 		}
 
@@ -117,7 +120,10 @@ func (c *Client) addVCenter(ctx context.Context, spec VCenterSpec, credentialsID
 		} `json:"certificate"`
 	}
 
-	if err := c.do(ctx, "POST", "/api/v1/connectionCertificate", map[string]any{
+	// Reading the certificate changes nothing in VBR.
+	rctx, path := readOnly(ctx), "/api/v1/connectionCertificate"
+
+	if err := c.do(rctx, "POST", path, map[string]any{
 		"serverName":    spec.Name,
 		"type":          managedServerTypeViHost,
 		"credentialsId": credentialsID,

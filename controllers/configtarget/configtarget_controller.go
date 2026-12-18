@@ -39,7 +39,7 @@ import (
 const (
 	// ClusterNotFoundReason is the Ready condition reason used when the
 	// ConfigTarget's metadata.name does not resolve to a vSphere cluster.
-	ClusterNotFoundReason = "ClusterNotFound"
+	ClusterNotFoundReason = vimv1.ConfigTargetClusterNotFoundReason
 
 	// QueryConfigTargetFailedReason is the Ready condition reason used when
 	// EnvironmentBrowser.QueryConfigTarget returns a transient error.

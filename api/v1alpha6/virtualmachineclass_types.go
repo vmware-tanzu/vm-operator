@@ -111,8 +111,8 @@ type VirtualMachineClassResources struct {
 // VirtualMachineClassSpec defines the desired state of VirtualMachineClass.
 // The class webhook, not CEL, checks the vNUMA node count against the CPU size
 // and the cores per socket, for every API version.
-// +kubebuilder:validation:XValidation:rule="!has(oldSelf.externalID) || size(oldSelf.externalID) == 0 || (has(self.externalID) && self.externalID == oldSelf.externalID)",message="spec.externalID is immutable once set"
-// +kubebuilder:validation:XValidation:rule="!has(oldSelf.name) || size(oldSelf.name) == 0 || (has(self.name) && self.name == oldSelf.name)",message="spec.name is immutable once set"
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.externalID) || size(oldSelf.externalID) == 0 || (has(self.externalID) && self.externalID == oldSelf.externalID)",messageExpression="'spec.externalID is immutable once set (current value ' + oldSelf.externalID + ')'"
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.name) || size(oldSelf.name) == 0 || (has(self.name) && self.name == oldSelf.name)",messageExpression="'spec.name is immutable once set (current value ' + oldSelf.name + ')'"
 type VirtualMachineClassSpec struct {
 	// +optional
 
@@ -121,6 +121,8 @@ type VirtualMachineClassSpec struct {
 	// metadata.name; a copy of the class in another namespace carries the id of
 	// the class it was copied from. The mutating webhook sets it when empty, and
 	// it cannot be changed once set.
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$`
 	ExternalID string `json:"externalID,omitempty"`
 
 	// +optional
@@ -130,6 +132,8 @@ type VirtualMachineClassSpec struct {
 	// equals metadata.name; in the system namespace it is the name that copies
 	// of the class get, and it need not be unique there. The mutating webhook
 	// sets it when empty, and it cannot be changed once set.
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$`
 	Name string `json:"name,omitempty"`
 
 	// +optional

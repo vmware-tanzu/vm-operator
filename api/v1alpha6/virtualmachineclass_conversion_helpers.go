@@ -277,6 +277,7 @@ func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.Object
 // policies of the immutable class snapshot for an older API without modifying the source metadata.
 func PreserveClassInstanceConversionData(in *VirtualMachineClassInstance, outMeta *metav1.ObjectMeta) error {
 	data := &VirtualMachineClassInstance{}
+	data.Spec.ExternalID, data.Spec.Name = in.Spec.ExternalID, in.Spec.Name
 	data.Spec.CPU, data.Spec.Memory = in.Spec.CPU, in.Spec.Memory
 	data.Spec.Resources = in.Spec.Resources
 	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName

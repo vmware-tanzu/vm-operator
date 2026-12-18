@@ -59,4 +59,18 @@ var _ = Describe("VMClass id and name conversion", Label("api"), func() {
 			})
 		})
 	}
+
+	It("keeps the id and name of an immutable class snapshot across an older version", func() {
+		hub := &vmopv1.VirtualMachineClassInstance{}
+		hub.Name, hub.Namespace = "gold-abc", "ns"
+		hub.Spec.ExternalID, hub.Spec.Name = "abc123", "gold"
+
+		spoke := &vmopv1a5.VirtualMachineClassInstance{}
+		Expect(spoke.ConvertFrom(hub)).To(Succeed())
+
+		restored := &vmopv1.VirtualMachineClassInstance{}
+		Expect(spoke.ConvertTo(restored)).To(Succeed())
+		Expect(restored.Spec.ExternalID).To(Equal("abc123"))
+		Expect(restored.Spec.Name).To(Equal("gold"))
+	})
 })

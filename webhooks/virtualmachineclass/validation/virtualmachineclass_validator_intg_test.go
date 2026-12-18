@@ -834,7 +834,7 @@ func intgTestsIdentity() {
 		It("rejects changing the id", func() {
 			Expect(update(func(c *vmopv1.VirtualMachineClass) {
 				c.Spec.ExternalID = "other"
-			})).To(MatchError(ContainSubstring("spec.externalID is immutable once set")))
+			})).To(MatchError(ContainSubstring("spec.externalID is immutable once set (current value abc123)")))
 		})
 
 		It("rejects clearing the id", func() {
@@ -847,6 +847,13 @@ func intgTestsIdentity() {
 			Expect(update(func(c *vmopv1.VirtualMachineClass) {
 				c.Spec.Name = "silver"
 			})).To(MatchError(ContainSubstring("spec.name is immutable once set")))
+		})
+	})
+
+	When("a class has an id that is not a DNS subdomain", func() {
+		It("rejects it", func() {
+			class.Spec.ExternalID = "Not_A_DNS_Name"
+			Expect(ctx.Client.Create(ctx, class)).To(MatchError(ContainSubstring("spec.externalID")))
 		})
 	})
 

@@ -164,7 +164,7 @@ func unitTestsMutating() {
 	})
 }
 
-var _ = Describe("SetIdentity", Label(testlabels.API, testlabels.Mutation, testlabels.Webhook), func() {
+var _ = Describe("SetIdentity", Label(testlabels.Create, testlabels.Update, testlabels.API, testlabels.Mutation, testlabels.Webhook), func() {
 	var class *vmopv1.VirtualMachineClass
 
 	BeforeEach(func() {
@@ -185,6 +185,15 @@ var _ = Describe("SetIdentity", Label(testlabels.API, testlabels.Mutation, testl
 			Expect(mutation.SetIdentity(class)).To(BeTrue())
 			Expect(class.Spec.ExternalID).To(Equal("abc123"))
 			Expect(class.Spec.Name).To(Equal("gold"))
+		})
+	})
+
+	When("metadata.name is not chosen yet, as with generateName", func() {
+		It("changes nothing", func() {
+			class.Name, class.GenerateName = "", "test-"
+			Expect(mutation.SetIdentity(class)).To(BeFalse())
+			Expect(class.Spec.ExternalID).To(BeEmpty())
+			Expect(class.Spec.Name).To(BeEmpty())
 		})
 	})
 

@@ -1076,6 +1076,8 @@ spec:
                   metadata.name; a copy of the class in another namespace carries the id of
                   the class it was copied from. The mutating webhook sets it when empty, and
                   it cannot be changed once set.
+                maxLength: 253
+                pattern: ^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$
                 type: string
               hardware:
                 description: |-
@@ -1514,6 +1516,8 @@ spec:
                   equals metadata.name; in the system namespace it is the name that copies
                   of the class get, and it need not be unique there. The mutating webhook
                   sets it when empty, and it cannot be changed once set.
+                maxLength: 253
+                pattern: ^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$
                 type: string
               network:
                 description: |-
@@ -1969,10 +1973,12 @@ spec:
                 type: string
             type: object
             x-kubernetes-validations:
-            - message: spec.externalID is immutable once set
+            - messageExpression: '''spec.externalID is immutable once set (current
+                value '' + oldSelf.externalID + '')'''
               rule: '!has(oldSelf.externalID) || size(oldSelf.externalID) == 0 ||
                 (has(self.externalID) && self.externalID == oldSelf.externalID)'
-            - message: spec.name is immutable once set
+            - messageExpression: '''spec.name is immutable once set (current value
+                '' + oldSelf.name + '')'''
               rule: '!has(oldSelf.name) || size(oldSelf.name) == 0 || (has(self.name)
                 && self.name == oldSelf.name)'
           status:

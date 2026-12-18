@@ -191,6 +191,7 @@ func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
 	}
 	restoreIntRange(&dst.Hardware.Version, preserved.Hardware.Version, projected.Hardware.Version)
 	restoreClassDevices(&dst.Hardware, &preserved.Hardware, &projected.Hardware)
+	restoreUnchangedClassPolicy(&dst.Hardware.InstanceStorage, preserved.Hardware.InstanceStorage, projected.Hardware.InstanceStorage)
 	restoreUnchangedClassPolicy(&dst.CPU, preserved.CPU, projected.CPU)
 	restoreUnchangedClassPolicy(&dst.Memory, preserved.Memory, projected.Memory)
 	for _, group := range []struct {
@@ -270,6 +271,7 @@ func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.Object
 	data.Spec.Hardware.DynamicDirectPathIODevices = in.Spec.Hardware.DynamicDirectPathIODevices
 	data.Spec.UnlistedFieldPolicy = in.Spec.UnlistedFieldPolicy
 	data.Spec.Hardware.Version = in.Spec.Hardware.Version
+	data.Spec.Hardware.InstanceStorage = in.Spec.Hardware.InstanceStorage
 	preserveClassCompute(&data.Spec, &in.Spec)
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClass")
 }
@@ -287,6 +289,7 @@ func PreserveClassInstanceConversionData(in *VirtualMachineClassInstance, outMet
 	data.Spec.Hardware.DynamicDirectPathIODevices = in.Spec.Hardware.DynamicDirectPathIODevices
 	data.Spec.UnlistedFieldPolicy = in.Spec.UnlistedFieldPolicy
 	data.Spec.Hardware.Version = in.Spec.Hardware.Version
+	data.Spec.Hardware.InstanceStorage = in.Spec.Hardware.InstanceStorage
 	preserveClassCompute(&data.Spec.VirtualMachineClassSpec, &in.Spec.VirtualMachineClassSpec)
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClassInstance")
 }
@@ -465,6 +468,25 @@ func (p *DynamicDirectPathIODeviceListPolicy) GetDefault() []DynamicDirectPathIO
 		return nil
 	}
 	return p.Default
+}
+
+// ClassInstanceStoragePolicy returns an instance storage policy whose default
+// is a copy of the given legacy instance storage. Empty instance storage has no
+// policy, because an older API cannot tell it from unset.
+func ClassInstanceStoragePolicy(is InstanceStorage) *InstanceStoragePolicy {
+	if is.StorageClass == "" && len(is.Volumes) == 0 {
+		return nil
+	}
+	return &InstanceStoragePolicy{Default: is.DeepCopy()}
+}
+
+// GetDefault returns a copy of the default instance storage, or empty instance
+// storage when the policy or its default is unset.
+func (p *InstanceStoragePolicy) GetDefault() InstanceStorage {
+	if p == nil || p.Default == nil {
+		return InstanceStorage{}
+	}
+	return *p.Default.DeepCopy()
 }
 
 // ConvertClassDevices converts a list of legacy devices one item at a time. A

@@ -636,7 +636,7 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 		By("Verify that instance volumes are attached to virtual machine as expected")
 		vmcInfo, err := utils.GetVirtualMachineClass(ctx, svClusterClient, tmpNamespaceName, vmservice.VMClassInstanceStorage)
 		Expect(err).NotTo(HaveOccurred())
-		vmcISVols := vmcInfo.Spec.Hardware.InstanceStorage.Volumes
+		vmcISVols := vmcInfo.Spec.Hardware.InstanceStorage.GetDefault().Volumes
 
 		vmMoid := vmoperator.GetVirtualMachineMOID(ctx, svClusterClient, tmpNamespaceName, vmName)
 		vmdetails, err := wcpClient.GetVirtualMachine(vmMoid)

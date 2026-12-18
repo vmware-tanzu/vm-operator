@@ -13,23 +13,31 @@ import (
 
 // InstanceStorage provides information used to configure instance
 // storage volumes for a VirtualMachine.
+// +kubebuilder:validation:XValidation:rule="!has(self.volumes) || size(self.volumes) == 0 || (has(self.storageClass) && self.storageClass != '')",message="storageClass must be set when volumes is set"
 type InstanceStorage struct {
 	// StorageClass refers to the name of a StorageClass resource used to
 	// provide the storage for the configured instance storage volumes.
 	// The value of this field has no relationship to or bearing on the field
 	// virtualMachine.spec.storageClass. Please note the referred StorageClass
 	// must be available in the same namespace as the VirtualMachineClass that
-	// uses it for configuring instance storage.
+	// uses it for configuring instance storage. Set it whenever volumes is set.
+	// If unset, the instance storage volumes cannot be provisioned, because a
+	// volume claim is created with this storage class.
 	StorageClass string `json:"storageClass,omitempty"`
 
 	// Volumes describes instance storage volumes created for a VirtualMachine
-	// instance that use this VirtualMachineClass.
+	// instance that use this VirtualMachineClass. The volumes are copied to a
+	// VirtualMachine once, when it is created, and later changes to the class
+	// do not affect existing VMs.
+	// If unset, no instance storage volumes are created.
 	Volumes []InstanceStorageVolume `json:"volumes,omitempty"`
 }
 
 // InstanceStorageVolume contains information required to create an
 // instance storage volume on a VirtualMachine.
 type InstanceStorageVolume struct {
+	// Size is the capacity of the instance storage volume, as a Kubernetes
+	// quantity string, for example "256Gi".
 	Size resource.Quantity `json:"size"`
 }
 
@@ -48,9 +56,11 @@ type VirtualMachineClassHardware struct {
 	// +optional
 	DynamicDirectPathIODevices *DynamicDirectPathIODeviceListPolicy `json:"dynamicDirectPathIODevices,omitempty"`
 
-	// InstanceStorage describes instance storage volumes.
+	// InstanceStorage describes the instance storage volumes a VM gets by
+	// default.
+	// If unset, the class configures no instance storage.
 	// +optional
-	InstanceStorage InstanceStorage `json:"instanceStorage,omitempty"`
+	InstanceStorage *InstanceStoragePolicy `json:"instanceStorage,omitempty"`
 
 	// Version bounds the virtual hardware version of a VM of this class. The
 	// default is the version the class supplies and the bounds limit the

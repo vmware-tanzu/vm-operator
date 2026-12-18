@@ -45,13 +45,11 @@ type VirtualMachineNetworkInterfaceTemplate struct {
 	// +kubebuilder:validation:Minimum=0
 
 	// VNUMANodeID assigns this interface to a specific virtual NUMA node.
-	// The value must match a virtual NUMA node ID configured in the VM's
-	// CPU topology (spec.cpuAdvanced.topology.vnumaNodeCount). Co-locating a NIC with the
-	// vCPUs that process its traffic reduces cross-NUMA memory latency for
-	// latency-sensitive workloads.
-	// Requires EFI firmware (spec.hardware.firmware=EFI); Legacy BIOS does
-	// not support device assignment.
-	// Requires spec.minHardwareVersion >= 20.
+	// The value must be the ID of a virtual NUMA node in the VM's CPU topology.
+	// Co-locating a NIC with the vCPUs that process its traffic reduces
+	// cross-NUMA memory latency for latency-sensitive workloads.
+	// Requires EFI firmware, because legacy BIOS does not support device
+	// assignment, and virtual hardware version 20 or later.
 	// Cannot be changed while the VM is powered on.
 	// If unset, the interface is not assigned to a specific virtual NUMA node.
 	VNUMANodeID *int32 `json:"vnumaNodeID,omitempty"`
@@ -59,7 +57,7 @@ type VirtualMachineNetworkInterfaceTemplate struct {
 	// +optional
 
 	// VMXNet3 contains configuration options specific to VMXNet3 interfaces.
-	// API validation requires Type to be VMXNet3 when this field is set.
+	// Type must be VMXNet3 when this field is set.
 	// If unset, no VMXNet3-specific tuning is applied to the interface.
 	VMXNet3 *VirtualMachineNetworkInterfaceVMXNet3Spec `json:"vmxnet3,omitempty"`
 }

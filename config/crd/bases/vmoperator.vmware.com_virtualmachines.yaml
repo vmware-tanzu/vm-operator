@@ -16492,7 +16492,7 @@ spec:
                         vmxnet3:
                           description: |-
                             VMXNet3 contains configuration options specific to VMXNet3 interfaces.
-                            API validation requires Type to be VMXNet3 when this field is set.
+                            Type must be VMXNet3 when this field is set.
                             If unset, no VMXNet3-specific tuning is applied to the interface.
                           properties:
                             coalescingParams:
@@ -16593,8 +16593,8 @@ spec:
                                 via SR-IOV while preserving vMotion support by dynamically switching
                                 between passthrough and emulation mode. UPTv1 is deprecated.
 
-                                Requires: spec.minHardwareVersion >= 20, SmartNIC with UPT support,
-                                full VM memory reservation, and VMXNet3 v7 guest driver.
+                                Requires virtual hardware version 20 or later, a SmartNIC with UPT
+                                support, a full VM memory reservation, and a VMXNet3 v7 guest driver.
 
                                 If unset, UPT v2 is disabled.
                               type: boolean
@@ -16606,13 +16606,11 @@ spec:
                         vnumaNodeID:
                           description: |-
                             VNUMANodeID assigns this interface to a specific virtual NUMA node.
-                            The value must match a virtual NUMA node ID configured in the VM's
-                            CPU topology (spec.cpuAdvanced.topology.vnumaNodeCount). Co-locating a NIC with the
-                            vCPUs that process its traffic reduces cross-NUMA memory latency for
-                            latency-sensitive workloads.
-                            Requires EFI firmware (spec.hardware.firmware=EFI); Legacy BIOS does
-                            not support device assignment.
-                            Requires spec.minHardwareVersion >= 20.
+                            The value must be the ID of a virtual NUMA node in the VM's CPU topology.
+                            Co-locating a NIC with the vCPUs that process its traffic reduces
+                            cross-NUMA memory latency for latency-sensitive workloads.
+                            Requires EFI firmware, because legacy BIOS does not support device
+                            assignment, and virtual hardware version 20 or later.
                             Cannot be changed while the VM is powered on.
                             If unset, the interface is not assigned to a specific virtual NUMA node.
                           format: int32

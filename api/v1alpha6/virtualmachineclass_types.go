@@ -23,18 +23,17 @@ import (
 type InstanceStorage struct {
 	// StorageClass refers to the name of a StorageClass resource used to
 	// provide the storage for the configured instance storage volumes.
-	// The value of this field has no relationship to or bearing on the field
-	// virtualMachine.spec.storageClass. Please note the referred StorageClass
-	// must be available in the same namespace as the VirtualMachineClass that
-	// uses it for configuring instance storage. Set it whenever volumes is set.
-	// If unset, the instance storage volumes cannot be provisioned, because a
-	// volume claim is created with this storage class.
+	// The value of this field is independent of the storage class a VM uses
+	// for its other volumes. Please note the referred StorageClass must be
+	// available in the same namespace as the VirtualMachineClass that uses it
+	// for configuring instance storage. Set it whenever volumes is set.
+	// If unset, the instance storage volumes cannot be provisioned.
 	StorageClass string `json:"storageClass,omitempty"`
 
 	// Volumes describes instance storage volumes created for a VirtualMachine
-	// instance that use this VirtualMachineClass. The volumes are copied to a
-	// VirtualMachine once, when it is created, and later changes to the class
-	// do not affect existing VMs.
+	// instance that use this VirtualMachineClass. The volumes are added to a
+	// VirtualMachine when it is created, and later changes to this list do not
+	// affect existing VMs.
 	// If unset, no instance storage volumes are created.
 	Volumes []InstanceStorageVolume `json:"volumes,omitempty"`
 }
@@ -51,16 +50,14 @@ type InstanceStorageVolume struct {
 // class.
 type VirtualMachineClassHardware struct {
 	// VGPUs describes the vGPU devices a VM gets by default and the vGPU
-	// devices a VM may have. The devices are one list at the same path as the
-	// VM's, with one item for each device.
+	// devices a VM may have.
 	// If unset, no vGPU devices are added, and unlistedFieldPolicy decides
 	// whether a VM may have any.
 	// +optional
 	VGPUs *VGPUDeviceListPolicy `json:"vGPUs,omitempty"`
 
 	// DynamicDirectPathIODevices describes the Dynamic DirectPath I/O devices a
-	// VM gets by default and the devices a VM may have. The devices are one list
-	// at the same path as the VM's, with one item for each device.
+	// VM gets by default and the devices a VM may have.
 	// If unset, no Dynamic DirectPath I/O devices are added, and
 	// unlistedFieldPolicy decides whether a VM may have any.
 	// +optional
@@ -73,9 +70,8 @@ type VirtualMachineClassHardware struct {
 
 	// Version bounds the virtual hardware version of a VM of this class. The
 	// default is the version the class supplies and the bounds limit the
-	// VM's spec.minHardwareVersion. A class converted from an earlier API
-	// version that set no hardware version is given an empty object, which
-	// lists the field and allows any version.
+	// hardware version a VM may request. An empty object lists the field and
+	// allows any version.
 	// If unset, the class lists no hardware version, so it supplies no default
 	// and unlistedFieldPolicy decides whether a VM may choose one.
 	// +optional
@@ -140,8 +136,8 @@ type VirtualMachineClassResources struct {
 }
 
 // VirtualMachineClassSpec defines the desired state of VirtualMachineClass.
-// The class webhook, not CEL, checks the vNUMA node count against the CPU size
-// and the cores per socket, for every API version.
+// The vNUMA node count must be consistent with the CPU size and the cores per
+// socket.
 type VirtualMachineClassSpec struct {
 	// +optional
 

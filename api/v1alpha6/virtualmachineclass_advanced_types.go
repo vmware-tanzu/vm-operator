@@ -43,9 +43,8 @@ type StringPolicy struct {
 }
 
 // Int32ListPolicy describes a list of unique, non-negative 32-bit integer
-// values, such as a list of node IDs. It is the keyless variant of a list
-// policy: the item is the value itself, so there is no per-entry count or field
-// policy.
+// values, such as a list of node IDs. Each item is the value itself, so there
+// is no per-entry count.
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.min) || size(self.default) >= self.count.min",message="the default list must have at least count.min values"
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.max) || size(self.default) <= self.count.max",message="the default list must have at most count.max values"
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.allowed) || self.default.all(x, x in self.allowed)",message="every default value must be allowed"
@@ -56,7 +55,8 @@ type Int32ListPolicy struct {
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 
-	// Default is the list a VM gets when it omits the list. An explicit list is
+	// Default is the list of values a VM of this class gets when the VM does
+	// not specify its own list. A list the VM specifies replaces it and is
 	// never merged with it.
 	// If unset, a VM gets no values by default.
 	// +optional
@@ -66,7 +66,7 @@ type Int32ListPolicy struct {
 	Default *[]int32 `json:"default,omitempty"`
 
 	// Allowed lists the values a VM may have. When set, a value that is not
-	// listed is rejected, and when empty, no value is allowed.
+	// listed is not permitted, and when empty, no value is permitted.
 	// If unset, any valid value is allowed.
 	// +optional
 	// +listType=set
@@ -103,16 +103,12 @@ type ExtraConfigAllowed struct {
 	// +optional
 	ExtraConfigMatcher `json:",inline"`
 
-	// Count bounds how many items this entry matches. Not yet enforced against
-	// VMs: the class stores and validates its shape, and the checks against
-	// VMs are a later change.
+	// Count bounds how many items this entry matches.
 	// If unset, the class sets no limit on how many items the entry matches.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 
-	// Value bounds the value of the items this entry matches. Not yet enforced
-	// against VMs: the class stores and validates its shape, and the checks
-	// against VMs are a later change.
+	// Value bounds the value of the items this entry matches.
 	// If unset, the class does not restrict the value of the items the entry
 	// matches.
 	// +optional
@@ -124,15 +120,14 @@ type ExtraConfigAllowed struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.min) || size(self.default) >= self.count.min",message="the default list must have at least count.min items"
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.max) || size(self.default) <= self.count.max",message="the default list must have at most count.max items"
 type ExtraConfigListPolicy struct {
-	// Count bounds how many items a VM may have. Not yet enforced against VMs:
-	// the class stores and validates its shape, and the checks against VMs are a
-	// later change.
+	// Count bounds how many items a VM may have.
 	// If unset, the class sets no limit on the number of items.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 
-	// Default is the list a VM gets when it omits the list. An explicit list is
-	// never merged with it.
+	// Default is the list of items a VM of this class gets when the VM does not
+	// specify its own list. A list the VM specifies replaces it and is never
+	// merged with it.
 	// If unset, a VM gets no items by default.
 	// +optional
 	// +listType=map
@@ -141,10 +136,8 @@ type ExtraConfigListPolicy struct {
 	Default []vmopv1common.KeyValuePair `json:"default,omitempty"`
 
 	// Allowed lists the items a VM may have. The first entry that matches an
-	// item applies to it. When set, an item that no entry matches is rejected,
-	// and when empty, no item is allowed. Not yet enforced against VMs: the
-	// class stores and validates its shape, and the checks against VMs are a
-	// later change.
+	// item applies to it. When set, an item that no entry matches is not
+	// permitted, and when empty, no item is permitted.
 	// If unset, any item is allowed.
 	// +optional
 	// +listType=atomic
@@ -152,8 +145,6 @@ type ExtraConfigListPolicy struct {
 	Allowed *[]ExtraConfigAllowed `json:"allowed,omitempty"`
 
 	// Denied lists the items a VM may not have. It is checked before allowed.
-	// Not yet enforced against VMs: the class stores and validates its shape,
-	// and the checks against VMs are a later change.
 	// If unset, no item is denied.
 	// +optional
 	// +listType=atomic
@@ -162,7 +153,7 @@ type ExtraConfigListPolicy struct {
 }
 
 // VirtualMachineClassAdvancedPolicy describes advanced VM configuration
-// policies. Each field sits at the same path as the VM's spec.advanced.
+// policies, one for each advanced VM setting.
 type VirtualMachineClassAdvancedPolicy struct {
 	// PreferHTEnabled prefers hyperthreads of the same physical core.
 	// If unset, the class lists no policy for this setting, so it supplies no default and

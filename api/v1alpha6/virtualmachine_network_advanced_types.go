@@ -125,12 +125,9 @@ const (
 )
 
 // VirtualMachineNetworkInterfaceVMXNet3Spec contains tuning options specific to
-// VMXNet3 network interfaces. Fields with 'vmx' annotation map to ethernetX.* VMX keys, where X
-// is the device index derived from the vSphere device key at runtime.
+// VMXNet3 network interfaces.
 //
-// These fields are only valid when the interface Type is VMXNet3. The CRD
-// admission webhook rejects this struct when Type is set to an incompatible
-// value.
+// These fields are only valid when the interface Type is VMXNet3.
 //
 // +kubebuilder:validation:XValidation:rule="!has(self.coalescingParams) || size(self.coalescingParams) < 128",message="coalescingParams must have length < 128"
 type VirtualMachineNetworkInterfaceVMXNet3Spec struct {
@@ -141,8 +138,8 @@ type VirtualMachineNetworkInterfaceVMXNet3Spec struct {
 	// via SR-IOV while preserving vMotion support by dynamically switching
 	// between passthrough and emulation mode. UPTv1 is deprecated.
 	//
-	// Requires: spec.minHardwareVersion >= 20, SmartNIC with UPT support,
-	// full VM memory reservation, and VMXNet3 v7 guest driver.
+	// Requires virtual hardware version 20 or later, a SmartNIC with UPT
+	// support, a full VM memory reservation, and a VMXNet3 v7 guest driver.
 	//
 	// If unset, UPT v2 is disabled.
 	UPTv2Enabled *bool `json:"uptv2Enabled,omitempty"`

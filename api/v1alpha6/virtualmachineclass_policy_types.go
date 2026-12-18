@@ -73,7 +73,7 @@ const (
 	UnlistedFieldPolicyDeny UnlistedFieldPolicy = "Deny"
 
 	// UnlistedFieldPolicyAllow lets a VM set a field the class does not list
-	// within the bounds of the zone's environment browser.
+	// within the limits of what the zone supports.
 	UnlistedFieldPolicyAllow UnlistedFieldPolicy = "Allow"
 )
 
@@ -107,8 +107,7 @@ type EnumPolicy struct {
 	// +kubebuilder:validation:MaxLength=253
 	Default *string `json:"default,omitempty"`
 	// Allowed contains the permitted values. An empty list permits none. The
-	// list holds at most 64 values of at most 253 characters each, which covers
-	// the name of any namespaced object.
+	// list holds at most 64 values of at most 253 characters each.
 	// If unset, any value is permitted.
 	// +optional
 	// +listType=atomic
@@ -154,8 +153,7 @@ type VGPUDevice struct {
 	// +kubebuilder:validation:MinLength=1
 	ProfileName string `json:"profileName"`
 
-	// Type identifies the vGPU vendor plugin. Only Nvidia is supported. It
-	// matches the type of the vGPU devices of a VM.
+	// Type identifies the vGPU vendor plugin. Only Nvidia is supported.
 	// If unset, Nvidia is used.
 	// +optional
 	// +kubebuilder:default=Nvidia
@@ -212,9 +210,7 @@ type VGPUDeviceAllowed struct {
 	// +optional
 	VGPUDeviceMatcher `json:",inline"`
 
-	// Count bounds how many devices this entry matches. Not yet enforced: the
-	// class stores and validates its shape, and VM device lists and the checks
-	// against them are later changes.
+	// Count bounds how many devices this entry matches.
 	// If unset, the class sets no limit on how many devices the entry matches.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
@@ -244,9 +240,7 @@ type DynamicDirectPathIODeviceAllowed struct {
 	// +optional
 	DynamicDirectPathIODeviceMatcher `json:",inline"`
 
-	// Count bounds how many devices this entry matches. Not yet enforced: the
-	// class stores and validates its shape, and VM device lists and the checks
-	// against them are later changes.
+	// Count bounds how many devices this entry matches.
 	// If unset, the class sets no limit on how many devices the entry matches.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
@@ -257,15 +251,14 @@ type DynamicDirectPathIODeviceAllowed struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.min) || size(self.default) >= self.count.min",message="the default list must have at least count.min devices"
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.max) || size(self.default) <= self.count.max",message="the default list must have at most count.max devices"
 type VGPUDeviceListPolicy struct {
-	// Count bounds how many devices a VM may have. Not yet enforced against
-	// VMs: the class stores and validates its shape, and VM device lists and the
-	// checks against them are later changes.
+	// Count bounds how many devices a VM may have.
 	// If unset, the class sets no limit on the number of devices.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 
-	// Default is the list a VM gets when it omits the list. An explicit list
-	// is never merged with it.
+	// Default is the list of devices a VM of this class gets when the VM does
+	// not specify its own list. A list the VM specifies replaces it and is
+	// never merged with it.
 	// If unset, a VM gets no devices by default.
 	// +optional
 	// +listType=map
@@ -273,18 +266,15 @@ type VGPUDeviceListPolicy struct {
 	Default []VGPUDevice `json:"default,omitempty"`
 
 	// Allowed lists the devices a VM may have. The first entry that matches a
-	// device applies to it. When set, a device that no entry matches is
-	// rejected, and when empty, no device is allowed. Not yet enforced against
-	// VMs: the class stores and validates its shape, and VM device lists and
-	// the checks against them are later changes.
+	// device applies to it. When set, a device that no entry matches is not
+	// permitted, and when empty, no device is permitted.
 	// If unset, any device is allowed.
 	// +optional
 	// +listType=atomic
 	Allowed *[]VGPUDeviceAllowed `json:"allowed,omitempty"`
 
 	// Denied lists the devices a VM may not have. It is checked before
-	// allowed. Not yet enforced against VMs: the class stores and validates its
-	// shape, and VM device lists and the checks against them are later changes.
+	// allowed.
 	// If unset, no device is denied.
 	// +optional
 	// +listType=atomic
@@ -296,15 +286,14 @@ type VGPUDeviceListPolicy struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.min) || size(self.default) >= self.count.min",message="the default list must have at least count.min devices"
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.max) || size(self.default) <= self.count.max",message="the default list must have at most count.max devices"
 type DynamicDirectPathIODeviceListPolicy struct {
-	// Count bounds how many devices a VM may have. Not yet enforced against
-	// VMs: the class stores and validates its shape, and VM device lists and the
-	// checks against them are later changes.
+	// Count bounds how many devices a VM may have.
 	// If unset, the class sets no limit on the number of devices.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 
-	// Default is the list a VM gets when it omits the list. An explicit list
-	// is never merged with it.
+	// Default is the list of devices a VM of this class gets when the VM does
+	// not specify its own list. A list the VM specifies replaces it and is
+	// never merged with it.
 	// If unset, a VM gets no devices by default.
 	// +optional
 	// +listType=map
@@ -312,42 +301,37 @@ type DynamicDirectPathIODeviceListPolicy struct {
 	Default []DynamicDirectPathIODevice `json:"default,omitempty"`
 
 	// Allowed lists the devices a VM may have. The first entry that matches a
-	// device applies to it. When set, a device that no entry matches is
-	// rejected, and when empty, no device is allowed. Not yet enforced against
-	// VMs: the class stores and validates its shape, and VM device lists and
-	// the checks against them are later changes.
+	// device applies to it. When set, a device that no entry matches is not
+	// permitted, and when empty, no device is permitted.
 	// If unset, any device is allowed.
 	// +optional
 	// +listType=atomic
 	Allowed *[]DynamicDirectPathIODeviceAllowed `json:"allowed,omitempty"`
 
 	// Denied lists the devices a VM may not have. It is checked before
-	// allowed. Not yet enforced against VMs: the class stores and validates its
-	// shape, and VM device lists and the checks against them are later changes.
+	// allowed.
 	// If unset, no device is denied.
 	// +optional
 	// +listType=atomic
 	Denied []DynamicDirectPathIODeviceMatcher `json:"denied,omitempty"`
 }
 
-// NetworkInterfaceListPolicy describes the network interfaces of a class. It
-// mirrors the VM's one network.interfaces list.
+// NetworkInterfaceListPolicy describes the network interfaces of a class: the
+// interfaces a VM gets by default and how many it may have.
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.min) || size(self.default) >= self.count.min",message="the default list must have at least count.min interfaces"
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.max) || size(self.default) <= self.count.max",message="the default list must have at most count.max interfaces"
 type NetworkInterfaceListPolicy struct {
-	// Count bounds how many interfaces a VM of this class may have. The VM API
-	// allows at most 10.
-	// Not yet enforced against VMs: the class stores and validates its shape,
-	// and the checks against VMs are a later change.
+	// Count bounds how many interfaces a VM of this class may have, up to a
+	// maximum of 10.
 	// If unset, the class sets no limit beyond the maximum of 10.
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="(!has(self.min) || self.min <= 10) && (!has(self.max) || self.max <= 10)",message="a VM can have at most 10 network interfaces"
 	Count *CountRange `json:"count,omitempty"`
 
-	// Default is the ordered list of interfaces a VM gets when it omits
-	// network.interfaces. An explicit list is never merged with it. An item
-	// holds only the interface settings in the shared interface template, so
-	// neither a name nor a network is set here.
+	// Default is the ordered list of interfaces a VM of this class gets when
+	// the VM does not specify its own list. A list the VM specifies replaces it
+	// and is never merged with it. Each item sets only the interface type and
+	// tuning options, so it has neither a name nor a network.
 	// If unset, the class supplies no default list of interfaces.
 	// +optional
 	// +listType=atomic

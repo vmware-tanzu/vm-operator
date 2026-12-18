@@ -552,10 +552,8 @@ spec:
                       allowed:
                         description: |-
                           Allowed lists the items a VM may have. The first entry that matches an
-                          item applies to it. When set, an item that no entry matches is rejected,
-                          and when empty, no item is allowed. Not yet enforced against VMs: the
-                          class stores and validates its shape, and the checks against VMs are a
-                          later change.
+                          item applies to it. When set, an item that no entry matches is not
+                          permitted, and when empty, no item is permitted.
                           If unset, any item is allowed.
                         items:
                           description: ExtraConfigAllowed permits the ExtraConfig
@@ -563,9 +561,7 @@ spec:
                           properties:
                             count:
                               description: |-
-                                Count bounds how many items this entry matches. Not yet enforced against
-                                VMs: the class stores and validates its shape, and the checks against
-                                VMs are a later change.
+                                Count bounds how many items this entry matches.
                                 If unset, the class sets no limit on how many items the entry matches.
                               properties:
                                 max:
@@ -600,9 +596,7 @@ spec:
                               type: string
                             value:
                               description: |-
-                                Value bounds the value of the items this entry matches. Not yet enforced
-                                against VMs: the class stores and validates its shape, and the checks
-                                against VMs are a later change.
+                                Value bounds the value of the items this entry matches.
                                 If unset, the class does not restrict the value of the items the entry
                                 matches.
                               properties:
@@ -648,9 +642,7 @@ spec:
                         x-kubernetes-list-type: atomic
                       count:
                         description: |-
-                          Count bounds how many items a VM may have. Not yet enforced against VMs:
-                          the class stores and validates its shape, and the checks against VMs are a
-                          later change.
+                          Count bounds how many items a VM may have.
                           If unset, the class sets no limit on the number of items.
                         properties:
                           max:
@@ -673,8 +665,9 @@ spec:
                           rule: '!has(self.min) || !has(self.max) || self.min <= self.max'
                       default:
                         description: |-
-                          Default is the list a VM gets when it omits the list. An explicit list is
-                          never merged with it.
+                          Default is the list of items a VM of this class gets when the VM does not
+                          specify its own list. A list the VM specifies replaces it and is never
+                          merged with it.
                           If unset, a VM gets no items by default.
                         items:
                           description: |-
@@ -700,8 +693,6 @@ spec:
                       denied:
                         description: |-
                           Denied lists the items a VM may not have. It is checked before allowed.
-                          Not yet enforced against VMs: the class stores and validates its shape,
-                          and the checks against VMs are a later change.
                           If unset, no item is denied.
                         items:
                           description: |-
@@ -761,7 +752,7 @@ spec:
                       allowed:
                         description: |-
                           Allowed lists the values a VM may have. When set, a value that is not
-                          listed is rejected, and when empty, no value is allowed.
+                          listed is not permitted, and when empty, no value is permitted.
                           If unset, any valid value is allowed.
                         items:
                           format: int32
@@ -795,7 +786,8 @@ spec:
                           rule: '!has(self.min) || !has(self.max) || self.min <= self.max'
                       default:
                         description: |-
-                          Default is the list a VM gets when it omits the list. An explicit list is
+                          Default is the list of values a VM of this class gets when the VM does
+                          not specify its own list. A list the VM specifies replaces it and is
                           never merged with it.
                           If unset, a VM gets no values by default.
                         items:
@@ -1030,8 +1022,7 @@ spec:
                       allowed:
                         description: |-
                           Allowed contains the permitted values. An empty list permits none. The
-                          list holds at most 64 values of at most 253 characters each, which covers
-                          the name of any namespaced object.
+                          list holds at most 64 values of at most 253 characters each.
                           If unset, any value is permitted.
                         items:
                           maxLength: 253
@@ -1225,18 +1216,15 @@ spec:
                   dynamicDirectPathIODevices:
                     description: |-
                       DynamicDirectPathIODevices describes the Dynamic DirectPath I/O devices a
-                      VM gets by default and the devices a VM may have. The devices are one list
-                      at the same path as the VM's, with one item for each device.
+                      VM gets by default and the devices a VM may have.
                       If unset, no Dynamic DirectPath I/O devices are added, and
                       unlistedFieldPolicy decides whether a VM may have any.
                     properties:
                       allowed:
                         description: |-
                           Allowed lists the devices a VM may have. The first entry that matches a
-                          device applies to it. When set, a device that no entry matches is
-                          rejected, and when empty, no device is allowed. Not yet enforced against
-                          VMs: the class stores and validates its shape, and VM device lists and
-                          the checks against them are later changes.
+                          device applies to it. When set, a device that no entry matches is not
+                          permitted, and when empty, no device is permitted.
                           If unset, any device is allowed.
                         items:
                           description: |-
@@ -1245,9 +1233,7 @@ spec:
                           properties:
                             count:
                               description: |-
-                                Count bounds how many devices this entry matches. Not yet enforced: the
-                                class stores and validates its shape, and VM device lists and the checks
-                                against them are later changes.
+                                Count bounds how many devices this entry matches.
                                 If unset, the class sets no limit on how many devices the entry matches.
                               properties:
                                 max:
@@ -1290,9 +1276,7 @@ spec:
                         x-kubernetes-list-type: atomic
                       count:
                         description: |-
-                          Count bounds how many devices a VM may have. Not yet enforced against
-                          VMs: the class stores and validates its shape, and VM device lists and the
-                          checks against them are later changes.
+                          Count bounds how many devices a VM may have.
                           If unset, the class sets no limit on the number of devices.
                         properties:
                           max:
@@ -1315,8 +1299,9 @@ spec:
                           rule: '!has(self.min) || !has(self.max) || self.min <= self.max'
                       default:
                         description: |-
-                          Default is the list a VM gets when it omits the list. An explicit list
-                          is never merged with it.
+                          Default is the list of devices a VM of this class gets when the VM does
+                          not specify its own list. A list the VM specifies replaces it and is
+                          never merged with it.
                           If unset, a VM gets no devices by default.
                         items:
                           description: |-
@@ -1361,8 +1346,7 @@ spec:
                       denied:
                         description: |-
                           Denied lists the devices a VM may not have. It is checked before
-                          allowed. Not yet enforced against VMs: the class stores and validates its
-                          shape, and VM device lists and the checks against them are later changes.
+                          allowed.
                           If unset, no device is denied.
                         items:
                           description: |-
@@ -1405,19 +1389,18 @@ spec:
                         description: |-
                           StorageClass refers to the name of a StorageClass resource used to
                           provide the storage for the configured instance storage volumes.
-                          The value of this field has no relationship to or bearing on the field
-                          virtualMachine.spec.storageClass. Please note the referred StorageClass
-                          must be available in the same namespace as the VirtualMachineClass that
-                          uses it for configuring instance storage. Set it whenever volumes is set.
-                          If unset, the instance storage volumes cannot be provisioned, because a
-                          volume claim is created with this storage class.
+                          The value of this field is independent of the storage class a VM uses
+                          for its other volumes. Please note the referred StorageClass must be
+                          available in the same namespace as the VirtualMachineClass that uses it
+                          for configuring instance storage. Set it whenever volumes is set.
+                          If unset, the instance storage volumes cannot be provisioned.
                         type: string
                       volumes:
                         description: |-
                           Volumes describes instance storage volumes created for a VirtualMachine
-                          instance that use this VirtualMachineClass. The volumes are copied to a
-                          VirtualMachine once, when it is created, and later changes to the class
-                          do not affect existing VMs.
+                          instance that use this VirtualMachineClass. The volumes are added to a
+                          VirtualMachine when it is created, and later changes to this list do not
+                          affect existing VMs.
                           If unset, no instance storage volumes are created.
                         items:
                           description: |-
@@ -1441,18 +1424,15 @@ spec:
                   vGPUs:
                     description: |-
                       VGPUs describes the vGPU devices a VM gets by default and the vGPU
-                      devices a VM may have. The devices are one list at the same path as the
-                      VM's, with one item for each device.
+                      devices a VM may have.
                       If unset, no vGPU devices are added, and unlistedFieldPolicy decides
                       whether a VM may have any.
                     properties:
                       allowed:
                         description: |-
                           Allowed lists the devices a VM may have. The first entry that matches a
-                          device applies to it. When set, a device that no entry matches is
-                          rejected, and when empty, no device is allowed. Not yet enforced against
-                          VMs: the class stores and validates its shape, and VM device lists and
-                          the checks against them are later changes.
+                          device applies to it. When set, a device that no entry matches is not
+                          permitted, and when empty, no device is permitted.
                           If unset, any device is allowed.
                         items:
                           description: VGPUDeviceAllowed permits the vGPU devices
@@ -1460,9 +1440,7 @@ spec:
                           properties:
                             count:
                               description: |-
-                                Count bounds how many devices this entry matches. Not yet enforced: the
-                                class stores and validates its shape, and VM device lists and the checks
-                                against them are later changes.
+                                Count bounds how many devices this entry matches.
                                 If unset, the class sets no limit on how many devices the entry matches.
                               properties:
                                 max:
@@ -1499,9 +1477,7 @@ spec:
                         x-kubernetes-list-type: atomic
                       count:
                         description: |-
-                          Count bounds how many devices a VM may have. Not yet enforced against
-                          VMs: the class stores and validates its shape, and VM device lists and the
-                          checks against them are later changes.
+                          Count bounds how many devices a VM may have.
                           If unset, the class sets no limit on the number of devices.
                         properties:
                           max:
@@ -1524,8 +1500,9 @@ spec:
                           rule: '!has(self.min) || !has(self.max) || self.min <= self.max'
                       default:
                         description: |-
-                          Default is the list a VM gets when it omits the list. An explicit list
-                          is never merged with it.
+                          Default is the list of devices a VM of this class gets when the VM does
+                          not specify its own list. A list the VM specifies replaces it and is
+                          never merged with it.
                           If unset, a VM gets no devices by default.
                         items:
                           description: VGPUDevice is one vGPU device a class supplies
@@ -1546,8 +1523,7 @@ spec:
                             type:
                               default: Nvidia
                               description: |-
-                                Type identifies the vGPU vendor plugin. Only Nvidia is supported. It
-                                matches the type of the vGPU devices of a VM.
+                                Type identifies the vGPU vendor plugin. Only Nvidia is supported.
                                 If unset, Nvidia is used.
                               enum:
                               - Nvidia
@@ -1563,8 +1539,7 @@ spec:
                       denied:
                         description: |-
                           Denied lists the devices a VM may not have. It is checked before
-                          allowed. Not yet enforced against VMs: the class stores and validates its
-                          shape, and VM device lists and the checks against them are later changes.
+                          allowed.
                           If unset, no device is denied.
                         items:
                           description: |-
@@ -1596,9 +1571,8 @@ spec:
                     description: |-
                       Version bounds the virtual hardware version of a VM of this class. The
                       default is the version the class supplies and the bounds limit the
-                      VM's spec.minHardwareVersion. A class converted from an earlier API
-                      version that set no hardware version is given an empty object, which
-                      lists the field and allows any version.
+                      hardware version a VM may request. An empty object lists the field and
+                      allows any version.
                       If unset, the class lists no hardware version, so it supplies no default
                       and unlistedFieldPolicy decides whether a VM may choose one.
                     properties:
@@ -1754,10 +1728,8 @@ spec:
                     properties:
                       count:
                         description: |-
-                          Count bounds how many interfaces a VM of this class may have. The VM API
-                          allows at most 10.
-                          Not yet enforced against VMs: the class stores and validates its shape,
-                          and the checks against VMs are a later change.
+                          Count bounds how many interfaces a VM of this class may have, up to a
+                          maximum of 10.
                           If unset, the class sets no limit beyond the maximum of 10.
                         properties:
                           max:
@@ -1783,10 +1755,10 @@ spec:
                           rule: '!has(self.min) || !has(self.max) || self.min <= self.max'
                       default:
                         description: |-
-                          Default is the ordered list of interfaces a VM gets when it omits
-                          network.interfaces. An explicit list is never merged with it. An item
-                          holds only the interface settings in the shared interface template, so
-                          neither a name nor a network is set here.
+                          Default is the ordered list of interfaces a VM of this class gets when
+                          the VM does not specify its own list. A list the VM specifies replaces it
+                          and is never merged with it. Each item sets only the interface type and
+                          tuning options, so it has neither a name nor a network.
                           If unset, the class supplies no default list of interfaces.
                         items:
                           description: |-
@@ -1811,7 +1783,7 @@ spec:
                             vmxnet3:
                               description: |-
                                 VMXNet3 contains configuration options specific to VMXNet3 interfaces.
-                                API validation requires Type to be VMXNet3 when this field is set.
+                                Type must be VMXNet3 when this field is set.
                                 If unset, no VMXNet3-specific tuning is applied to the interface.
                               properties:
                                 coalescingParams:
@@ -1912,8 +1884,8 @@ spec:
                                     via SR-IOV while preserving vMotion support by dynamically switching
                                     between passthrough and emulation mode. UPTv1 is deprecated.
 
-                                    Requires: spec.minHardwareVersion >= 20, SmartNIC with UPT support,
-                                    full VM memory reservation, and VMXNet3 v7 guest driver.
+                                    Requires virtual hardware version 20 or later, a SmartNIC with UPT
+                                    support, a full VM memory reservation, and a VMXNet3 v7 guest driver.
 
                                     If unset, UPT v2 is disabled.
                                   type: boolean
@@ -1925,13 +1897,11 @@ spec:
                             vnumaNodeID:
                               description: |-
                                 VNUMANodeID assigns this interface to a specific virtual NUMA node.
-                                The value must match a virtual NUMA node ID configured in the VM's
-                                CPU topology (spec.cpuAdvanced.topology.vnumaNodeCount). Co-locating a NIC with the
-                                vCPUs that process its traffic reduces cross-NUMA memory latency for
-                                latency-sensitive workloads.
-                                Requires EFI firmware (spec.hardware.firmware=EFI); Legacy BIOS does
-                                not support device assignment.
-                                Requires spec.minHardwareVersion >= 20.
+                                The value must be the ID of a virtual NUMA node in the VM's CPU topology.
+                                Co-locating a NIC with the vCPUs that process its traffic reduces
+                                cross-NUMA memory latency for latency-sensitive workloads.
+                                Requires EFI firmware, because legacy BIOS does not support device
+                                assignment, and virtual hardware version 20 or later.
                                 Cannot be changed while the VM is powered on.
                                 If unset, the interface is not assigned to a specific virtual NUMA node.
                               format: int32
@@ -1965,8 +1935,7 @@ spec:
                   allowed:
                     description: |-
                       Allowed contains the permitted values. An empty list permits none. The
-                      list holds at most 64 values of at most 253 characters each, which covers
-                      the name of any namespaced object.
+                      list holds at most 64 values of at most 253 characters each.
                       If unset, any value is permitted.
                     items:
                       maxLength: 253

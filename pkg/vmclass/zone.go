@@ -16,6 +16,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
+	pkgcond "github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	"github.com/vmware-tanzu/vm-operator/pkg/vmclass/policy"
 )
 
@@ -171,4 +172,19 @@ func escapeMatch(s string) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// UsableConfigTarget reports whether a ConfigTarget's status can be used. It
+// can when it is ready, or when it was populated before and only failed to
+// refresh, so a transient vCenter error does not clear the zone status. It
+// cannot when it was never populated or its cluster is gone.
+func UsableConfigTarget(ct *vimv1.ConfigTarget) bool {
+	if pkgcond.IsTrue(ct, vimv1.ReadyConditionType) {
+		return true
+	}
+	if ct.Status.ObservedGeneration == 0 {
+		return false
+	}
+	c := pkgcond.Get(ct, vimv1.ReadyConditionType)
+	return c == nil || c.Reason != vimv1.ConfigTargetClusterNotFoundReason
 }

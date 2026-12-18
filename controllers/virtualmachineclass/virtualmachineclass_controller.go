@@ -26,10 +26,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
-	"github.com/vmware-tanzu/vm-operator/controllers/configtarget"
 	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
 	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
-	pkgcond "github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
@@ -73,7 +71,7 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 			func(o client.Object) []string {
 				return o.(*topologyv1.Zone).Spec.ManagedVMs.ClusterMoIDs
 			}); err != nil {
-			return err
+			return fmt.Errorf("failed to index Zone by %s: %w", zoneClusterMoIDsField, err)
 		}
 
 		builder = builder.
@@ -105,6 +103,8 @@ func configTargetToClasses(c client.Client) handler.MapFunc {
 		var zones topologyv1.ZoneList
 		if err := c.List(ctx, &zones,
 			client.MatchingFields{zoneClusterMoIDsField: o.GetName()}); err != nil {
+			pkglog.FromContextOrDefault(ctx).Error(err, "failed to list Zones for ConfigTarget",
+				"configTarget", o.GetName())
 			return nil
 		}
 
@@ -128,6 +128,8 @@ func classesInNamespace(
 
 	var list vmopv1.VirtualMachineClassList
 	if err := c.List(ctx, &list, client.InNamespace(namespace)); err != nil {
+		pkglog.FromContextOrDefault(ctx).Error(err, "failed to list VirtualMachineClasses",
+			"namespace", namespace)
 		return nil
 	}
 
@@ -274,7 +276,7 @@ func (r *Reconciler) zones(
 				missing = append(missing, moID)
 				continue
 			}
-			if !usableConfigTarget(&ct) {
+			if !pkgvmclass.UsableConfigTarget(&ct) {
 				missing = append(missing, moID)
 				continue
 			}
@@ -454,19 +456,4 @@ func (r *Reconciler) reconcileInstance(ctx *pkgctx.VirtualMachineClassContext) e
 	}
 
 	return nil
-}
-
-// usableConfigTarget reports whether a ConfigTarget's status can be used. It
-// can when it is ready, or when it was populated before and only failed to
-// refresh, so a transient vCenter error does not clear the zone status. It
-// cannot when it was never populated or its cluster is gone.
-func usableConfigTarget(ct *vimv1.ConfigTarget) bool {
-	if pkgcond.IsTrue(ct, vimv1.ReadyConditionType) {
-		return true
-	}
-	if ct.Status.ObservedGeneration == 0 {
-		return false
-	}
-	c := pkgcond.Get(ct, vimv1.ReadyConditionType)
-	return c == nil || c.Reason != configtarget.ClusterNotFoundReason
 }

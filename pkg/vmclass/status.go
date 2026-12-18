@@ -109,8 +109,8 @@ func zoneStatus(
 			"%s", zone.NotReady))
 		conds = conds.Delete(vmopv1.VirtualMachineClassConditionCompatible)
 	} else {
-		var issues ComplianceIssues
-		z, issues = Resolve(spec, BoundFromConfigTargets(zone.ConfigTargets))
+		out, issues := IntersectZone(spec, zone.ConfigTargets)
+		z = zoneSections(&out)
 
 		set(pkgcond.TrueCondition(vmopv1.VirtualMachineClassConditionReady))
 		switch {
@@ -132,6 +132,41 @@ func zoneStatus(
 	z.Name = zone.Name
 	if len(conds) > 0 {
 		z.Conditions = conds
+	}
+	return z
+}
+
+// zoneSections returns the status sections of an intersected spec. A section
+// with nothing listed is omitted, and extraConfig is never shown, because its
+// keys are not a finite list.
+func zoneSections(s *vmopv1.VirtualMachineClassSpec) vmopv1.VirtualMachineClassZoneStatus {
+	z := vmopv1.VirtualMachineClassZoneStatus{
+		CPU:                 s.CPU,
+		Memory:              s.Memory,
+		CPUAdvanced:         s.CPUAdvanced,
+		MemoryAdvanced:      s.MemoryAdvanced,
+		ReservedProfileName: s.ReservedProfileName,
+	}
+
+	if h := s.Hardware; h.VGPUs != nil || h.DynamicDirectPathIODevices != nil ||
+		h.Version != nil || h.InstanceStorage.StorageClass != "" ||
+		len(h.InstanceStorage.Volumes) > 0 {
+		z.Hardware = &h
+	}
+	if s.Network.Interfaces != nil {
+		n := s.Network
+		z.Network = &n
+	}
+	if r := s.Resources; r.Requests.CPUFrequency != nil || r.Requests.Memory != nil ||
+		r.Limits.CPUFrequency != nil || r.Limits.Memory != nil {
+		z.Resources = &r
+	}
+	if s.Advanced != nil {
+		a := *s.Advanced
+		a.ExtraConfig = nil
+		if a != (vmopv1.VirtualMachineClassAdvancedPolicy{}) {
+			z.Advanced = &a
+		}
 	}
 	return z
 }

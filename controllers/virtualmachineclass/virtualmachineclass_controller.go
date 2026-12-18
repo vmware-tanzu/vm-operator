@@ -16,10 +16,14 @@ import (
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
+	ctrlbuilder "sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	ctrlutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
+
+	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
@@ -47,8 +51,27 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 		record.New(mgr.GetEventRecorder(controllerNameShort)),
 	)
 
-	return ctrl.NewControllerManagedBy(mgr).
-		For(controlledType).
+	builder := ctrl.NewControllerManagedBy(mgr).
+		For(controlledType)
+
+	// A class whose defaults need zone data that was not available when it
+	// was written is written again once the data is, see nudgeZoneBackfill.
+	// The zone data objects exist only with the classless VM capability.
+	if pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
+		zoneData := handler.EnqueueRequestsFromMapFunc(ZoneDataMapper(mgr.GetClient()))
+		for _, obj := range []client.Object{
+			&vimv1.ConfigTarget{},
+			&vimv1.VirtualMachineConfigOptions{},
+			&vimv1.VirtualMachineGuestOptions{},
+		} {
+			builder = builder.Watches(
+				obj,
+				zoneData,
+				ctrlbuilder.WithPredicates(ZoneDataPredicate()))
+		}
+	}
+
+	return builder.
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: ctx.GetMaxConcurrentReconciles(controllerNameShort, 1),
 			LogConstructor:          pkglog.ControllerLogConstructor(controllerNameShort, controlledType, mgr.GetScheme()),
@@ -56,6 +79,7 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 		Complete(r)
 }
 
+// NewReconciler returns a new Reconciler.
 func NewReconciler(
 	ctx context.Context,
 	client client.Client,
@@ -81,6 +105,7 @@ type Reconciler struct {
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclasses/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclassinstances,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclassinstances/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=vim.vmware.com,resources=configtargets;virtualmachineconfigoptions;virtualmachineguestoptions,verbs=get;list;watch
 
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result, reterr error) {
 	ctx = pkgcfg.JoinContext(ctx, r.Context)
@@ -88,6 +113,21 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 	vmClass := &vmopv1.VirtualMachineClass{}
 	if err := r.Get(ctx, req.NamespacedName, vmClass); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+
+	if vmClass.DeletionTimestamp.IsZero() {
+		changed, err := r.nudgeZoneBackfill(
+			ctx,
+			vmClass,
+			pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM)
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf(
+				"failed to backfill the zone defaults of VirtualMachineClass %s: %w", req.NamespacedName, err)
+		}
+		if changed {
+			// The write enqueues the class again with the result.
+			return ctrl.Result{}, nil
+		}
 	}
 
 	vmClassCtx := &pkgctx.VirtualMachineClassContext{
@@ -229,6 +269,14 @@ func (r *Reconciler) reconcileInstance(ctx *pkgctx.VirtualMachineClassContext) e
 			vmClassInstance.Annotations = make(map[string]string)
 		}
 		vmClassInstance.Annotations[pkgconst.VirtualMachineClassHashAnnotationKey] = hash
+
+		// Copy the legacy CPU annotation, which an older API version needs to
+		// read the instance's CPU in cores, see vmopv1.ProjectClassCPUCores.
+		if legacyCPU, ok := ctx.VMClass.Annotations[vmopv1.ClassLegacyCPUAnnotationKey]; ok {
+			vmClassInstance.Annotations[vmopv1.ClassLegacyCPUAnnotationKey] = legacyCPU
+		} else {
+			delete(vmClassInstance.Annotations, vmopv1.ClassLegacyCPUAnnotationKey)
+		}
 
 		// Set a label to mark the instance as active.
 		if vmClassInstance.Labels == nil {

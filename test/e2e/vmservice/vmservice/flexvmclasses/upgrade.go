@@ -114,8 +114,9 @@ var legacyCases = []legacyCase{
 			Expect(rec.Compute.MemoryReservation).To(BeEquivalentTo(rec.Compute.MemoryMB / 2))
 		},
 		VerifyConverted: func(class *vmopv1.VirtualMachineClass, rec legacyRecord) {
-			// A legacy CPU reservation is in cores. The conversion turns it
-			// into a fixed frequency range with the cluster minimum host
+			// A legacy CPU reservation is in cores. The conversion records
+			// the cores in an annotation and the class mutating webhook turns
+			// them into a fixed frequency range with the minimum host
 			// frequency.
 			Expect(class.Spec.Resources.Requests.CPUFrequency).NotTo(BeNil())
 			Expect(class.Spec.Resources.Requests.CPUFrequency.Default).NotTo(BeNil())

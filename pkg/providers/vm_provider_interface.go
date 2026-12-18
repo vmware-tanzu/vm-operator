@@ -62,6 +62,9 @@ type VirtualMachineProviderInterface interface {
 	UpdateVcPNID(ctx context.Context, vcPNID, vcPort string) error
 	UpdateVcCreds(ctx context.Context, data map[string][]byte) error
 	ComputeCPUMinFrequency(ctx context.Context) error
+	// CPUMinFrequencyMHz returns the minimum CPU frequency, in MHz, that
+	// ComputeCPUMinFrequency last cached, or zero if it has not cached one.
+	CPUMinFrequencyMHz() uint64
 
 	GetItemFromLibraryByName(ctx context.Context, contentLibrary, itemName string) (*library.Item, error)
 	GetItemFromInventoryByName(ctx context.Context, contentLibrary, itemName string) (object.Reference, error)

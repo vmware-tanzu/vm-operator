@@ -121,10 +121,12 @@ type VirtualMachineProviderInterface interface {
 // Revision changes when cluster membership, host software or hardware changes.
 // MinHostVersion and MinHostBuild identify the oldest host software in the cluster.
 // MinHostCPUMHz is the lowest CPU frequency across the hosts, or zero if no host
-// reports one.
+// reports one. MaxHostNumaNodes is the largest NUMA node count on a single host,
+// or zero if no host reports one.
 type EnvironmentBrowserInventory struct {
-	Revision       string
-	MinHostVersion string
-	MinHostBuild   uint64
-	MinHostCPUMHz  int64
+	Revision         string
+	MinHostVersion   string
+	MinHostBuild     uint64
+	MinHostCPUMHz    int64
+	MaxHostNumaNodes int32
 }

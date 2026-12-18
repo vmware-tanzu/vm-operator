@@ -33,8 +33,34 @@ const (
 	// VirtualMachineClassReasonNotCompliant is the reason for a False
 	// VirtualMachineClassCompatible condition on a zone when one or more
 	// sections cannot be resolved to a valid policy. Each such section is
-	// omitted from the zone status, and the message names it.
+	// omitted from the zone status, and the message names it. It takes
+	// precedence over VirtualMachineClassReasonNarrowed.
 	VirtualMachineClassReasonNotCompliant = "NotCompliant"
+
+	// VirtualMachineClassReasonNarrowed is the reason for a False
+	// VirtualMachineClassCompatible condition on a zone when every section is
+	// valid but at least one is narrower than the class asks, for example a
+	// bound above the zone's hardware or a device the zone lacks. The section
+	// shows the narrowed policy, and the message names each narrowed field.
+	VirtualMachineClassReasonNarrowed = "Narrowed"
+
+	// VirtualMachineClassReasonResourcesNotAvailable is the reason for a
+	// False VirtualMachineClassReady condition on a zone whose resources
+	// cannot be read, for example when the zone has no resources or they are
+	// not read yet. The message does not name the infrastructure.
+	VirtualMachineClassReasonResourcesNotAvailable = "ResourcesNotAvailable"
+
+	// VirtualMachineClassReasonZonesNotReady is the reason for a False
+	// VirtualMachineClassReady condition on the class when at least one zone
+	// is not ready. The message names the zones.
+	VirtualMachineClassReasonZonesNotReady = "ZonesNotReady"
+
+	// VirtualMachineClassReasonEvaluationFailed is the reason for a False
+	// VirtualMachineClassReady condition on the class when the class cannot
+	// be evaluated, for example on a transient error. The message does not
+	// carry the error. The zones keep their earlier value and
+	// status.observedGeneration is not changed.
+	VirtualMachineClassReasonEvaluationFailed = "EvaluationFailed"
 )
 
 // VirtualMachineClassZoneStatus is what a VM of the class can get in one

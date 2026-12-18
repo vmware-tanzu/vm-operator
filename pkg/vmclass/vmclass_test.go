@@ -328,6 +328,28 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 		}
 	})
 
+	It("moves an unchanged condition to the new generation", func() {
+		class.Spec.CPU = qrange("1", "2", "8")
+		zones := []pkgvmclass.Zone{{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}}}
+		pkgvmclass.SetStatus(class, zones)
+
+		class.Generation = 4
+		pkgvmclass.SetStatus(class, zones)
+		Expect(class.Status.ObservedGeneration).To(Equal(int64(4)))
+		for _, c := range class.Status.Conditions {
+			Expect(c.ObservedGeneration).To(Equal(int64(4)), c.Type)
+		}
+		for _, c := range class.Status.Zones[0].Conditions {
+			Expect(c.ObservedGeneration).To(Equal(int64(4)), c.Type)
+		}
+
+		class.Generation = 5
+		pkgvmclass.SetEvaluationFailed(class)
+		pkgvmclass.SetEvaluationFailed(class)
+		c := pkgcond.Conditions(class.Status.Conditions).Get(vmopv1.VirtualMachineClassConditionReady)
+		Expect(c.ObservedGeneration).To(Equal(int64(5)))
+	})
+
 	Context("SetEvaluationFailed", func() {
 		It("keeps the zones and observedGeneration", func() {
 			class.Status.ObservedGeneration = 2

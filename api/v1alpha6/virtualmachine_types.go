@@ -167,6 +167,11 @@ const (
 	// ResourceDelete stage was the last one evaluated.
 	VirtualMachineLifecycleHookReadyResourceDeleteStageReason = "ResourceDeleteStage"
 
+	// VirtualMachineLifecycleHookReadyEvaluationFailedReason is the
+	// VirtualMachineConditionLifecycleHookReady reason when VM Operator could
+	// not evaluate lifecycle hooks before it knew which stage was reached.
+	VirtualMachineLifecycleHookReadyEvaluationFailedReason = "EvaluationFailed"
+
 	// VirtualMachineConditionInfraMigrationReady is the mirror of the Ready
 	// condition of the VM's VirtualMachineInfraMigration, which is the resource
 	// with the same namespace and name as the VM, and indicates whether the

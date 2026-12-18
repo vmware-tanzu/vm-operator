@@ -269,6 +269,7 @@ type VirtualMachineClassSpec struct {
 // VirtualMachineClassStatus defines the observed state of VirtualMachineClass.
 type VirtualMachineClassStatus struct {
 	// ObservedGeneration is the generation of the class the status describes.
+	// If unset, no status has been reported for the class yet.
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
@@ -278,6 +279,7 @@ type VirtualMachineClassStatus struct {
 	// VirtualMachineClassCompatible, which is reported per zone in zones. A
 	// consumer that needs per-zone detail reads zones[].conditions. The
 	// condition is display only.
+	// If unset, no conditions have been reported for the class yet.
 	// +optional
 	// +listType=map
 	// +listMapKey=type
@@ -294,6 +296,7 @@ type VirtualMachineClassStatus struct {
 
 	// Zones describes, for each zone the class covers, what a VM of the class
 	// can get there.
+	// If unset, no zone status has been reported for the class yet.
 	// +optional
 	// +listType=map
 	// +listMapKey=name

@@ -2926,6 +2926,7 @@ spec:
                   VirtualMachineClassCompatible, which is reported per zone in zones. A
                   consumer that needs per-zone detail reads zones[].conditions. The
                   condition is display only.
+                  If unset, no conditions have been reported for the class yet.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -2985,14 +2986,16 @@ spec:
                 - type
                 x-kubernetes-list-type: map
               observedGeneration:
-                description: ObservedGeneration is the generation of the class the
-                  status describes.
+                description: |-
+                  ObservedGeneration is the generation of the class the status describes.
+                  If unset, no status has been reported for the class yet.
                 format: int64
                 type: integer
               zones:
                 description: |-
                   Zones describes, for each zone the class covers, what a VM of the class
                   can get there.
+                  If unset, no zone status has been reported for the class yet.
                 items:
                   description: |-
                     VirtualMachineClassZoneStatus is what a VM of the class can get in one
@@ -3010,8 +3013,10 @@ spec:
                     the resolved allowed lists already exclude denied values.
                   properties:
                     advanced:
-                      description: Advanced describes the resolved advanced VM configuration
-                        policy.
+                      description: |-
+                        Advanced describes the resolved advanced VM configuration policy.
+                        If unset, the class does not list this section, or its resolved policy
+                        is not valid in the zone.
                       properties:
                         cpuAffinityExclusiveNoStatsEnabled:
                           description: |-
@@ -3398,6 +3403,7 @@ spec:
                         VirtualMachineClassCompatible (the class is deliverable in the zone).
                         VirtualMachineClassCompatible is not set when the class is not
                         available in the zone. The conditions are display only.
+                        If unset, no conditions have been reported for the zone.
                       items:
                         description: Condition contains details for one aspect of
                           the current state of this API Resource.
@@ -3458,7 +3464,10 @@ spec:
                       - type
                       x-kubernetes-list-type: map
                     cpu:
-                      description: CPU is the resolved guest-visible vCPU count policy.
+                      description: |-
+                        CPU is the resolved guest-visible vCPU count policy.
+                        If unset, the class does not list this section, or its resolved policy
+                        is not valid in the zone.
                       properties:
                         default:
                           anyOf:
@@ -3501,8 +3510,10 @@ spec:
                         rule: '!has(self.max) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.max)))
                           <= 0'
                     cpuAdvanced:
-                      description: CPUAdvanced describes the resolved advanced CPU
-                        policy.
+                      description: |-
+                        CPUAdvanced describes the resolved advanced CPU policy.
+                        If unset, the class does not list this section, or its resolved policy
+                        is not valid in the zone.
                       properties:
                         hotAddEnabled:
                           description: |-
@@ -3739,8 +3750,10 @@ spec:
                               > 0)'
                       type: object
                     hardware:
-                      description: Hardware describes the resolved virtual hardware
-                        policy.
+                      description: |-
+                        Hardware describes the resolved virtual hardware policy.
+                        If unset, the class does not list this section, or its resolved policy
+                        is not valid in the zone.
                       properties:
                         dynamicDirectPathIODevices:
                           description: |-
@@ -4143,8 +4156,10 @@ spec:
                               <= self.max'
                       type: object
                     memory:
-                      description: Memory is the resolved guest-visible memory policy,
-                        in bytes.
+                      description: |-
+                        Memory is the resolved guest-visible memory policy, in bytes.
+                        If unset, the class does not list this section, or its resolved policy
+                        is not valid in the zone.
                       properties:
                         default:
                           anyOf:
@@ -4187,8 +4202,10 @@ spec:
                         rule: '!has(self.max) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.max)))
                           <= 0'
                     memoryAdvanced:
-                      description: MemoryAdvanced describes the resolved advanced
-                        memory policy.
+                      description: |-
+                        MemoryAdvanced describes the resolved advanced memory policy.
+                        If unset, the class does not list this section, or its resolved policy
+                        is not valid in the zone.
                       properties:
                         hotAddEnabled:
                           description: |-
@@ -4240,7 +4257,10 @@ spec:
                       description: Name is the name of the zone.
                       type: string
                     network:
-                      description: Network describes the resolved network policy.
+                      description: |-
+                        Network describes the resolved network policy.
+                        If unset, the class does not list this section, or its resolved policy
+                        is not valid in the zone.
                       properties:
                         interfaces:
                           description: |-
@@ -4457,8 +4477,10 @@ spec:
                               || size(self.default) <= self.count.max'
                       type: object
                     reservedProfileName:
-                      description: ReservedProfileName is the resolved reservation
-                        profile policy.
+                      description: |-
+                        ReservedProfileName is the resolved reservation profile policy.
+                        If unset, the class does not list this section, or its resolved policy
+                        is not valid in the zone.
                       properties:
                         allowed:
                           description: |-
@@ -4493,8 +4515,10 @@ spec:
                         rule: '!has(self.allowed) || self.allowed.all(x, self.allowed.exists_one(y,
                           y == x))'
                     resources:
-                      description: Resources describes the resolved reservation and
-                        limit policy.
+                      description: |-
+                        Resources describes the resolved reservation and limit policy.
+                        If unset, the class does not list this section, or its resolved policy
+                        is not valid in the zone.
                       properties:
                         limits:
                           description: |-

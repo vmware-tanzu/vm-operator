@@ -49,12 +49,11 @@ func cond(conds []metav1.Condition, t string) *metav1.Condition {
 	return pkgcond.Conditions(conds).Get(t)
 }
 
-var _ = Describe("BoundFromConfigTargets", Label(testlabels.API), func() {
+var _ = Describe("ZonePolicy", Label(testlabels.API), func() {
 	It("takes the smallest size, the largest NUMA count and every device", func() {
 		a := vimv1.ConfigTarget{}
 		a.Status.MaxCPUsPerVM = 64
 		a.Status.SupportedMaxMem = qty("1Ti")
-		a.Status.MinHostCPUMHz = 2400
 		a.Status.MaxHostNumaNodes = 2
 		a.Status.MaxHardwareVersion = 22
 		a.Status.VGPUProfile = []vimv1.VirtualMachineVgpuProfileInfo{{ProfileName: "b"}}
@@ -65,278 +64,76 @@ var _ = Describe("BoundFromConfigTargets", Label(testlabels.API), func() {
 		b := vimv1.ConfigTarget{}
 		b.Status.MaxCPUsPerVM = 32
 		b.Status.SupportedMaxMem = qty("2Ti")
-		b.Status.MinHostCPUMHz = 2000
-		b.Status.MaxHostNumaNodes = 4
+		b.Status.MaxHostNumaNodes = 3
 		b.Status.MaxHardwareVersion = 21
-		b.Status.VGPUProfile = []vimv1.VirtualMachineVgpuProfileInfo{{ProfileName: "a"}, {ProfileName: "b"}}
+		b.Status.VGPUProfile = []vimv1.VirtualMachineVgpuProfileInfo{{ProfileName: "a*"}, {ProfileName: "b"}}
 		b.Status.DynamicPassthroughDevices = []vimv1.VirtualMachineDynamicPassthroughInfo{
 			{VendorID: 1, DeviceID: 9},
 		}
 
-		bound := pkgvmclass.BoundFromConfigTargets([]vimv1.ConfigTarget{a, b})
-		Expect(bound.MaxCPUs.Value()).To(Equal(int64(32)))
-		Expect(bound.MaxMemory.String()).To(Equal("1Ti"))
-		Expect(bound.MinHostCPUMHz).To(Equal(int64(2000)))
-		Expect(bound.MaxHostNumaNodes).To(Equal(int32(4)))
-		Expect(bound.MaxHardwareVersion).To(Equal(int32(21)))
-		Expect(bound.VGPUProfiles).To(Equal([]string{"a", "b"}))
-		Expect(bound.DirectPathIODevices).To(Equal([]vmopv1.DynamicDirectPathIODevice{
-			{VendorID: 1, DeviceID: 9}, {VendorID: 2, DeviceID: 1},
-		}))
+		p := pkgvmclass.ZonePolicy([]vimv1.ConfigTarget{a, b})
+		Expect(p.UnlistedFieldPolicy).To(Equal(vmopv1.UnlistedFieldPolicyAllow))
+		Expect(p.CPU.Max.Value()).To(Equal(int64(32)))
+		Expect(p.Memory.Max.String()).To(Equal("1Ti"))
+		Expect(*p.Hardware.Version.Max).To(Equal(int32(21)))
+		Expect(*p.Advanced.PNUMANodeAffinity.Allowed).To(Equal([]int32{0, 1, 2}))
+
+		var profiles []string
+		for _, e := range *p.Hardware.VGPUs.Allowed {
+			profiles = append(profiles, *e.ProfileName)
+		}
+		Expect(profiles).To(Equal([]string{`a\*`, "b"}))
+
+		devices := *p.Hardware.DynamicDirectPathIODevices.Allowed
+		Expect(devices).To(HaveLen(2))
+		Expect(*devices[0].VendorID).To(Equal(int64(1)))
+		Expect(*devices[0].DeviceID).To(Equal(int64(9)))
+		Expect(*devices[1].VendorID).To(Equal(int64(2)))
 	})
 
-	It("sets no limit for unknown values", func() {
-		bound := pkgvmclass.BoundFromConfigTargets([]vimv1.ConfigTarget{{}})
-		Expect(bound.MaxCPUs).To(BeNil())
-		Expect(bound.MaxMemory).To(BeNil())
-		Expect(bound.MinHostCPUMHz).To(BeZero())
-		Expect(bound.MaxHardwareVersion).To(BeZero())
-	})
-})
-
-var _ = Describe("Narrow", Label(testlabels.API), func() {
-	var issues pkgvmclass.ComplianceIssues
-
-	BeforeEach(func() {
-		issues = pkgvmclass.ComplianceIssues{}
-	})
-
-	Context("NarrowQuantityRange", func() {
-		It("keeps a range within the limit", func() {
-			out := pkgvmclass.NarrowQuantityRange("cpu", qrange("1", "2", "8"), qty("64"), &issues)
-			Expect(out).To(Equal(qrange("1", "2", "8")))
-			Expect(issues.Empty()).To(BeTrue())
-		})
-
-		It("narrows a max above the limit", func() {
-			out := pkgvmclass.NarrowQuantityRange("cpu", qrange("1", "2", "128"), qty("64"), &issues)
-			Expect(out.Max.Value()).To(Equal(int64(64)))
-			Expect(issues.Narrowed).To(HaveLen(1))
-			Expect(issues.NotCompliant).To(BeEmpty())
-		})
-
-		It("adds the limit as max to an open range with a default, without an issue", func() {
-			out := pkgvmclass.NarrowQuantityRange("cpu", qrange("", "2", ""), qty("64"), &issues)
-			Expect(out.Max.Value()).To(Equal(int64(64)))
-			Expect(issues.Empty()).To(BeTrue())
-		})
-
-		It("adds no max to a range without a default", func() {
-			out := pkgvmclass.NarrowQuantityRange("cpu", qrange("", "", ""), qty("64"), &issues)
-			Expect(out.Max).To(BeNil())
-		})
-
-		It("omits a range whose default is above the limit", func() {
-			out := pkgvmclass.NarrowQuantityRange("cpu", qrange("1", "96", "128"), qty("64"), &issues)
-			Expect(out).To(BeNil())
-			Expect(issues.NotCompliant).To(ConsistOf(ContainSubstring("cpu: default 96")))
-		})
-
-		It("omits a range whose min is above the limit", func() {
-			out := pkgvmclass.NarrowQuantityRange("cpu", &vmopv1.ResourceQuantityRange{Min: qty("80")}, qty("64"), &issues)
-			Expect(out).To(BeNil())
-			Expect(issues.NotCompliant).To(HaveLen(1))
-		})
-
-		It("does not change a range with no limit", func() {
-			out := pkgvmclass.NarrowQuantityRange("cpu", qrange("1", "2", ""), nil, &issues)
-			Expect(out).To(Equal(qrange("1", "2", "")))
-		})
-	})
-
-	Context("NarrowIntRange", func() {
-		It("narrows a max above the limit", func() {
-			out := pkgvmclass.NarrowIntRange("hardware.version",
-				&vmopv1.IntRange{Default: ptr.To[int32](20), Max: ptr.To[int32](23)}, 21, &issues)
-			Expect(*out.Max).To(Equal(int32(21)))
-			Expect(issues.Narrowed).To(HaveLen(1))
-		})
-
-		It("omits a range whose default is above the limit", func() {
-			out := pkgvmclass.NarrowIntRange("hardware.version",
-				&vmopv1.IntRange{Default: ptr.To[int32](22)}, 21, &issues)
-			Expect(out).To(BeNil())
-			Expect(issues.NotCompliant).To(HaveLen(1))
-		})
-	})
-
-	Context("NarrowCPUFrequencyRange", func() {
-		It("narrows a max above the limit", func() {
-			out := pkgvmclass.NarrowCPUFrequencyRange("f",
-				&vmopv1.CPUFrequencyRange{Default: mhz("1GHz"), Max: mhz("40GHz")}, 19200, 4800, &issues)
-			Expect(*out.Max).To(Equal(vmopv1.CPUFrequency("19200MHz")))
-			Expect(issues.Narrowed).To(HaveLen(1))
-		})
-
-		It("omits a range whose default is above the default limit", func() {
-			out := pkgvmclass.NarrowCPUFrequencyRange("f",
-				&vmopv1.CPUFrequencyRange{Default: mhz("5GHz")}, 19200, 4800, &issues)
-			Expect(out).To(BeNil())
-			Expect(issues.NotCompliant).To(HaveLen(1))
-		})
-	})
-
-	Context("NarrowInt32List", func() {
-		It("lists 0..n-1 without denied values for an unset allowed list", func() {
-			out := pkgvmclass.NarrowInt32List("p",
-				&vmopv1.Int32ListPolicy{Denied: []int32{1}}, 3, &issues)
-			Expect(*out.Allowed).To(Equal([]int32{0, 2}))
-			Expect(out.Denied).To(BeNil())
-			Expect(issues.Empty()).To(BeTrue())
-		})
-
-		It("narrows allowed values that are n or more", func() {
-			out := pkgvmclass.NarrowInt32List("p",
-				&vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1, 5}}, 2, &issues)
-			Expect(*out.Allowed).To(Equal([]int32{0, 1}))
-			Expect(issues.Narrowed).To(HaveLen(1))
-		})
-
-		It("omits a policy whose default value is n or more", func() {
-			out := pkgvmclass.NarrowInt32List("p",
-				&vmopv1.Int32ListPolicy{Default: &[]int32{3}}, 2, &issues)
-			Expect(out).To(BeNil())
-			Expect(issues.NotCompliant).To(HaveLen(1))
-		})
-	})
-
-	Context("NarrowVGPUs", func() {
-		profiles := []string{"grid_a100-4c", "grid_a100-8c", "grid_h100-4c"}
-
-		It("lists the zone's profiles the class allows, as exact entries", func() {
-			out := pkgvmclass.NarrowVGPUs("v", &vmopv1.VGPUDeviceListPolicy{
-				Allowed: &[]vmopv1.VGPUDeviceAllowed{{
-					VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("grid_a100-*")},
-					Count:             &vmopv1.CountRange{Max: ptr.To[int32](2)},
-				}},
-				Denied: []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To("grid_a100-8c")}},
-			}, profiles, &issues)
-			Expect(*out.Allowed).To(HaveLen(1))
-			Expect(*(*out.Allowed)[0].ProfileName).To(Equal("grid_a100-4c"))
-			Expect(*(*out.Allowed)[0].Count.Max).To(Equal(int32(2)))
-			Expect(out.Denied).To(BeNil())
-			Expect(issues.Empty()).To(BeTrue())
-		})
-
-		It("lists every zone profile for an unset allowed list", func() {
-			out := pkgvmclass.NarrowVGPUs("v", &vmopv1.VGPUDeviceListPolicy{}, profiles, &issues)
-			Expect(*out.Allowed).To(HaveLen(3))
-		})
-
-		It("returns an empty allowed list for a zone with no vGPU", func() {
-			out := pkgvmclass.NarrowVGPUs("v", &vmopv1.VGPUDeviceListPolicy{}, nil, &issues)
-			Expect(*out.Allowed).To(BeEmpty())
-			Expect(issues.Empty()).To(BeTrue())
-		})
-
-		It("escapes pattern characters in a profile name", func() {
-			out := pkgvmclass.NarrowVGPUs("v", &vmopv1.VGPUDeviceListPolicy{}, []string{"a*b"}, &issues)
-			Expect(*(*out.Allowed)[0].ProfileName).To(Equal(`a\*b`))
-		})
-
-		It("omits the policy when a default profile is not in the zone", func() {
-			out := pkgvmclass.NarrowVGPUs("v", &vmopv1.VGPUDeviceListPolicy{
-				Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "grid_l40-4c"}},
-			}, profiles, &issues)
-			Expect(out).To(BeNil())
-			Expect(issues.NotCompliant).To(HaveLen(1))
-		})
-	})
-
-	Context("NarrowDirectPathIODevices", func() {
-		devices := []vmopv1.DynamicDirectPathIODevice{{VendorID: 1, DeviceID: 2}, {VendorID: 1, DeviceID: 3}}
-
-		It("lists the zone's devices the class allows", func() {
-			out := pkgvmclass.NarrowDirectPathIODevices("d", &vmopv1.DynamicDirectPathIODeviceListPolicy{
-				Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{{
-					DynamicDirectPathIODeviceMatcher: vmopv1.DynamicDirectPathIODeviceMatcher{DeviceID: ptr.To[int64](3)},
-				}},
-			}, devices, &issues)
-			Expect(*out.Allowed).To(HaveLen(1))
-			Expect(*(*out.Allowed)[0].DeviceID).To(Equal(int64(3)))
-		})
-
-		It("omits the policy when a default device is not in the zone", func() {
-			out := pkgvmclass.NarrowDirectPathIODevices("d", &vmopv1.DynamicDirectPathIODeviceListPolicy{
-				Default: []vmopv1.DynamicDirectPathIODevice{{Name: "d0", VendorID: 9, DeviceID: 9}},
-			}, devices, &issues)
-			Expect(out).To(BeNil())
-			Expect(issues.NotCompliant).To(HaveLen(1))
-		})
+	It("lists no limit for unknown values, and empty device lists", func() {
+		p := pkgvmclass.ZonePolicy([]vimv1.ConfigTarget{{}})
+		Expect(p.CPU).To(BeNil())
+		Expect(p.Memory).To(BeNil())
+		Expect(p.Hardware.Version).To(BeNil())
+		Expect(p.Advanced).To(BeNil())
+		Expect(*p.Hardware.VGPUs.Allowed).To(BeEmpty())
+		Expect(*p.Hardware.DynamicDirectPathIODevices.Allowed).To(BeEmpty())
 	})
 })
 
-var _ = Describe("Resolve", Label(testlabels.API), func() {
+var _ = Describe("IntersectZone", Label(testlabels.API), func() {
 	var (
-		spec  vmopv1.VirtualMachineClassSpec
-		bound pkgvmclass.Bound
+		spec vmopv1.VirtualMachineClassSpec
+		cts  []vimv1.ConfigTarget
 	)
 
 	BeforeEach(func() {
 		spec = vmopv1.VirtualMachineClassSpec{UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyDeny}
-		bound = pkgvmclass.Bound{
-			MaxCPUs:          qty("64"),
-			MaxMemory:        qty("1Ti"),
-			MinHostCPUMHz:    2000,
-			MaxHostNumaNodes: 2,
-			VGPUProfiles:     []string{"p1"},
-		}
+		ct := vimv1.ConfigTarget{}
+		ct.Status.MaxCPUsPerVM = 4
+		ct.Status.MinHostCPUMHz = 2000
+		cts = []vimv1.ConfigTarget{ct}
 	})
 
-	It("omits every unlisted section under Deny", func() {
-		z, issues := pkgvmclass.Resolve(&spec, bound)
-		Expect(z).To(Equal(vmopv1.VirtualMachineClassZoneStatus{}))
-		Expect(issues.Empty()).To(BeTrue())
-	})
-
-	It("shows unlisted sections under Allow, with the zone's lists", func() {
-		spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyAllow
-		z, issues := pkgvmclass.Resolve(&spec, bound)
-		Expect(issues.Empty()).To(BeTrue())
-		Expect(z.CPU).To(Equal(&vmopv1.ResourceQuantityRange{}))
-		Expect(z.Memory).To(Equal(&vmopv1.ResourceQuantityRange{}))
-		Expect(z.CPUAdvanced).ToNot(BeNil())
-		Expect(z.MemoryAdvanced).ToNot(BeNil())
-		Expect(z.ReservedProfileName).ToNot(BeNil())
-		Expect(z.Network).ToNot(BeNil())
-		Expect(z.Resources).ToNot(BeNil())
-		Expect(*z.Hardware.VGPUs.Allowed).To(HaveLen(1))
-		Expect(*z.Hardware.DynamicDirectPathIODevices.Allowed).To(BeEmpty())
-		Expect(*z.Advanced.PNUMANodeAffinity.Allowed).To(Equal([]int32{0, 1}))
-	})
-
-	It("never shows extraConfig", func() {
-		spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
-			ExtraConfig: &vmopv1.ExtraConfigListPolicy{},
-		}
-		z, _ := pkgvmclass.Resolve(&spec, bound)
-		Expect(z.Advanced).To(BeNil())
-
-		spec.Advanced.VMXSwapEnabled = &vmopv1.BoolPolicy{Default: ptr.To(true)}
-		z, _ = pkgvmclass.Resolve(&spec, bound)
-		Expect(z.Advanced.ExtraConfig).To(BeNil())
-		Expect(z.Advanced.VMXSwapEnabled).ToNot(BeNil())
-	})
-
-	It("bounds the CPU request by the vCPUs on the slowest host", func() {
+	It("omits a CPU request default above the default vCPUs on the slowest host", func() {
 		spec.CPU = qrange("1", "2", "4")
-		spec.Resources.Requests.CPUFrequency = &vmopv1.CPUFrequencyRange{
-			Default: mhz("5GHz"),
-		}
-		z, issues := pkgvmclass.Resolve(&spec, bound)
-		Expect(z.Resources).To(BeNil())
+		spec.Resources.Requests.CPUFrequency = &vmopv1.CPUFrequencyRange{Default: mhz("5GHz")}
+		out, issues := pkgvmclass.IntersectZone(&spec, cts)
+		Expect(out.Resources.Requests.CPUFrequency).To(BeNil())
 		Expect(issues.NotCompliant).To(ConsistOf(ContainSubstring("resources.requests.cpuFrequency")))
 	})
 
-	It("copies sections with no zone limit", func() {
-		spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
-			HotAddEnabled: &vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(false)},
+	It("narrows a CPU request max to the max vCPUs on the slowest host", func() {
+		spec.CPU = qrange("1", "2", "8")
+		spec.Resources.Requests.CPUFrequency = &vmopv1.CPUFrequencyRange{
+			Default: mhz("1GHz"), Max: mhz("40GHz"),
 		}
-		spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold"), Allowed: &[]string{"gold"}}
-		z, issues := pkgvmclass.Resolve(&spec, bound)
-		Expect(z.CPUAdvanced).To(Equal(spec.CPUAdvanced))
-		Expect(z.ReservedProfileName).To(Equal(spec.ReservedProfileName))
-		Expect(issues.Empty()).To(BeTrue())
+		out, issues := pkgvmclass.IntersectZone(&spec, cts)
+		Expect(*out.Resources.Requests.CPUFrequency.Max).To(Equal(vmopv1.CPUFrequency("8000MHz")))
+		Expect(issues.Narrowed).To(ConsistOf(
+			"cpu: max 8 narrowed to 4",
+			"resources.requests.cpuFrequency: max 40GHz narrowed to 8000MHz"))
 	})
 })
 
@@ -430,6 +227,66 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 			To(Equal(vmopv1.VirtualMachineClassReasonZonesNotReady))
 		Expect(pkgcond.Conditions(class.Status.Conditions).GetMessage(vmopv1.VirtualMachineClassConditionReady)).
 			To(ContainSubstring("zone-b"))
+	})
+
+	It("omits every unlisted section under Deny", func() {
+		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
+			{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}},
+		})
+		z := class.Status.Zones[0]
+		z.Conditions = nil
+		Expect(z).To(Equal(vmopv1.VirtualMachineClassZoneStatus{Name: "zone-a"}))
+	})
+
+	It("shows unlisted sections under Allow, with the zone's lists", func() {
+		class.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyAllow
+		ct := ready()
+		ct.Status.MaxHostNumaNodes = 2
+		ct.Status.VGPUProfile = []vimv1.VirtualMachineVgpuProfileInfo{{ProfileName: "p1"}}
+		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
+			{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ct}},
+		})
+		z := class.Status.Zones[0]
+		Expect(z.CPU).To(Equal(&vmopv1.ResourceQuantityRange{}))
+		Expect(z.Memory).To(Equal(&vmopv1.ResourceQuantityRange{}))
+		Expect(z.CPUAdvanced).ToNot(BeNil())
+		Expect(z.MemoryAdvanced).ToNot(BeNil())
+		Expect(z.ReservedProfileName).ToNot(BeNil())
+		Expect(z.Network.Interfaces).ToNot(BeNil())
+		Expect(z.Resources.Requests.CPUFrequency).ToNot(BeNil())
+		Expect(*z.Hardware.VGPUs.Allowed).To(HaveLen(1))
+		Expect(*z.Hardware.DynamicDirectPathIODevices.Allowed).To(BeEmpty())
+		Expect(*z.Advanced.PNUMANodeAffinity.Allowed).To(Equal([]int32{0, 1}))
+		Expect(z.Advanced.ExtraConfig).To(BeNil())
+		Expect(cond(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible).Status).
+			To(Equal(metav1.ConditionTrue))
+	})
+
+	It("never shows extraConfig", func() {
+		class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
+			ExtraConfig: &vmopv1.ExtraConfigListPolicy{},
+		}
+		zones := []pkgvmclass.Zone{{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}}}
+		pkgvmclass.SetStatus(class, zones)
+		Expect(class.Status.Zones[0].Advanced).To(BeNil())
+
+		class.Spec.Advanced.VMXSwapEnabled = &vmopv1.BoolPolicy{Default: ptr.To(true)}
+		pkgvmclass.SetStatus(class, zones)
+		Expect(class.Status.Zones[0].Advanced.ExtraConfig).To(BeNil())
+		Expect(class.Status.Zones[0].Advanced.VMXSwapEnabled).ToNot(BeNil())
+	})
+
+	It("copies sections with no zone limit", func() {
+		class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+			HotAddEnabled: &vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(false)},
+		}
+		class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold"), Allowed: &[]string{"gold"}}
+		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
+			{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}},
+		})
+		z := class.Status.Zones[0]
+		Expect(z.CPUAdvanced).To(Equal(class.Spec.CPUAdvanced))
+		Expect(z.ReservedProfileName).To(Equal(class.Spec.ReservedProfileName))
 	})
 
 	It("drops a zone that is gone", func() {

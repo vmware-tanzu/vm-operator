@@ -170,6 +170,8 @@ func intgTestsReconcile() {
 				Eventually(func(g Gomega) {
 					class := getClass(g)
 					g.Expect(class.Status.Zones).To(HaveLen(1))
+					g.Expect(class.Status.Zones[0].CPU).ToNot(BeNil())
+					g.Expect(class.Status.Zones[0].CPU.Max).ToNot(BeNil())
 					g.Expect(class.Status.Zones[0].CPU.Max.String()).To(Equal("32"))
 					conds := pkgcond.Conditions(class.Status.Zones[0].Conditions)
 					g.Expect(conds.GetReason(vmopv1.VirtualMachineClassConditionCompatible)).To(

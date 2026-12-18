@@ -26,6 +26,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	"github.com/vmware-tanzu/vm-operator/controllers/configtarget"
 	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
 	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 	pkgcond "github.com/vmware-tanzu/vm-operator/pkg/conditions"
@@ -244,7 +245,7 @@ func (r *Reconciler) reconcileStatus(vmClassCtx *pkgctx.VirtualMachineClassConte
 
 // zones returns the zones of the namespace with the ConfigTargets of their
 // clusters. A zone is not ready when it has no cluster, or a cluster has no
-// ready ConfigTarget. A zone being deleted is left out.
+// usable ConfigTarget. A zone being deleted is left out.
 func (r *Reconciler) zones(
 	ctx context.Context,
 	logger logr.Logger,
@@ -273,7 +274,7 @@ func (r *Reconciler) zones(
 				missing = append(missing, moID)
 				continue
 			}
-			if !pkgcond.IsTrue(&ct, vimv1.ReadyConditionType) {
+			if !usableConfigTarget(&ct) {
 				missing = append(missing, moID)
 				continue
 			}
@@ -453,4 +454,19 @@ func (r *Reconciler) reconcileInstance(ctx *pkgctx.VirtualMachineClassContext) e
 	}
 
 	return nil
+}
+
+// usableConfigTarget reports whether a ConfigTarget's status can be used. It
+// can when it is ready, or when it was populated before and only failed to
+// refresh, so a transient vCenter error does not clear the zone status. It
+// cannot when it was never populated or its cluster is gone.
+func usableConfigTarget(ct *vimv1.ConfigTarget) bool {
+	if pkgcond.IsTrue(ct, vimv1.ReadyConditionType) {
+		return true
+	}
+	if ct.Status.ObservedGeneration == 0 {
+		return false
+	}
+	c := pkgcond.Get(ct, vimv1.ReadyConditionType)
+	return c == nil || c.Reason != configtarget.ClusterNotFoundReason
 }

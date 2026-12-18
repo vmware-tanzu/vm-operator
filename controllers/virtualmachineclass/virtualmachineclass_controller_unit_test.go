@@ -14,6 +14,7 @@ import (
 
 	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	"github.com/vmware-tanzu/vm-operator/controllers/configtarget"
 	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
 	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 
@@ -175,10 +176,38 @@ func unitTestsReconcile() {
 					Expect(zoneCond(b, vmopv1.VirtualMachineClassConditionCompatible)).To(BeNil())
 				})
 
-				It("treats a ConfigTarget that is not ready as missing", func() {
+				It("treats a ConfigTarget that was never populated as missing", func() {
 					ct := &vimv1.ConfigTarget{}
 					Expect(ctx.Client.Get(ctx, client.ObjectKey{Name: "domain-c1"}, ct)).To(Succeed())
 					ct.Status.Conditions[0].Status = metav1.ConditionFalse
+					Expect(ctx.Client.Status().Update(ctx, ct)).To(Succeed())
+
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+					Expect(vmClass.Status.Zones[0].CPU).To(BeNil())
+					Expect(zoneCond(vmClass.Status.Zones[0], vmopv1.VirtualMachineClassConditionReady).Reason).To(
+						Equal(vmopv1.VirtualMachineClassReasonResourcesNotAvailable))
+				})
+
+				It("uses a populated ConfigTarget that failed to refresh", func() {
+					ct := &vimv1.ConfigTarget{}
+					Expect(ctx.Client.Get(ctx, client.ObjectKey{Name: "domain-c1"}, ct)).To(Succeed())
+					ct.Status.ObservedGeneration = 1
+					ct.Status.Conditions[0].Status = metav1.ConditionFalse
+					ct.Status.Conditions[0].Reason = configtarget.ClusterInventoryFailedReason
+					Expect(ctx.Client.Status().Update(ctx, ct)).To(Succeed())
+
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+					Expect(vmClass.Status.Zones[0].CPU).ToNot(BeNil())
+					Expect(zoneCond(vmClass.Status.Zones[0], vmopv1.VirtualMachineClassConditionReady).Status).To(
+						Equal(metav1.ConditionTrue))
+				})
+
+				It("treats a populated ConfigTarget whose cluster is gone as missing", func() {
+					ct := &vimv1.ConfigTarget{}
+					Expect(ctx.Client.Get(ctx, client.ObjectKey{Name: "domain-c1"}, ct)).To(Succeed())
+					ct.Status.ObservedGeneration = 1
+					ct.Status.Conditions[0].Status = metav1.ConditionFalse
+					ct.Status.Conditions[0].Reason = configtarget.ClusterNotFoundReason
 					Expect(ctx.Client.Status().Update(ctx, ct)).To(Succeed())
 
 					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())

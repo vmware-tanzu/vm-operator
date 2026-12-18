@@ -241,6 +241,7 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 		Context("VM-NETWORKING", func() {
 			virtualmachine.VMNetworkSpec(context.TODO(), func() virtualmachine.VMNetworkSpecInput {
 				return virtualmachine.VMNetworkSpecInput{
+					SkipCleanup:      skipCleanup,
 					ClusterProxy:     svClusterProxy,
 					Config:           config,
 					ArtifactFolder:   artifactFolder,
@@ -420,7 +421,6 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 					ClusterProxy:     svClusterProxy,
 					Config:           config,
 					ArtifactFolder:   artifactFolder,
-					SkipCleanup:      skipCleanup,
 					WCPNamespaceName: wcpNamespaceName,
 				}
 			})

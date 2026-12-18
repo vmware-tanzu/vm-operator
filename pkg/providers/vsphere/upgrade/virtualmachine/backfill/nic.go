@@ -7,6 +7,7 @@ package backfill
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/vmware/govmomi/object"
@@ -26,7 +27,7 @@ import (
 )
 
 // NICConfigFromMoVM populates per-NIC spec fields from the live vSphere
-// VM configuration during schema upgrade. For each zipped (spec interface,
+// VM configuration during schema upgrade. For each (spec interface,
 // ethernet device) pair:
 //
 //   - spec.network.interfaces[i].type: set from the device type when empty,
@@ -37,18 +38,56 @@ import (
 //   - spec.network.interfaces[i].vmxnet3.UPTv2Enabled: filled from
 //     VirtualVmxnet3.Uptv2Enabled.
 //
-// Spec interfaces are zipped by position to ethernet devices. Spec interfaces
-// beyond the device count are not modified.
+// With unitNumbersEnabled false, interfaces are paired positionally with the
+// ethernet devices and any unit numbers are ignored. Otherwise they are
+// paired in two passes:
 //
-// TODO(BV): Do actual matching between the spec and devices, but for
-// now just zip together.
+//  0. A numbered interface (see vmopv1util.NICInterfaceUnitNumber; an
+//     SRIOV-typed interface counts as un-numbered) is matched by its unit
+//     number to the unclaimed device at exactly that slot
+//     (claimByUnitNumber, the same pass 0 NICUnitNumbersFromMoVM runs).
+//
+//  1. The remaining interfaces are zipped, in spec order, against the
+//     devices pass 0 left unclaimed. An un-numbered interface takes the first
+//     unclaimed device its type prefers
+//     (network.EthCardPreferredForInterfaceType), or failing that the first
+//     unclaimed device of any type, as reconcile-time matching does, so an
+//     SRIOV-typed interface does not take a vmxnet3 card ahead of an SR-IOV
+//     card. How a numbered interface that missed its slot takes
+//     part depends on whether every remaining interface can have a device
+//     (at least as many unclaimed devices as remaining interfaces).
+//
+//     If every remaining interface can have a device, the numbered miss
+//     holds its positional slot. It is paired with the device there only if
+//     that is an SR-IOV card: SR-IOV cards sit outside the
+//     NICUnitNumberFirst..NICUnitNumberMax band, so a numbered interface
+//     backed by one always misses in pass 0 (for example a unit number
+//     pinned at create on an interface mapped to a VM class SR-IOV NIC).
+//     Any other device there is consumed but not paired: it is most likely
+//     the interface's old device, awaiting a power-off to move to the
+//     declared slot, and must not be handed to a later interface.
+//
+//     Otherwise some numbered interface has no device yet (added while the
+//     VM was powered on), and which one cannot be told positionally. The
+//     numbered misses then sit out the zip entirely, so they cannot take a
+//     later interface's device.
+//
+//     For an all-un-numbered VM with no typed interfaces this is the
+//     previous all-positional pairing.
+//
+// A paired interface gets the full backfill above. An un-numbered interface
+// left unpaired (no unclaimed device left) only has its Type defaulted to
+// VMXNet3 when unset. A numbered interface left unpaired is not modified:
+// its device is unknown, so defaulting its Type could record the wrong
+// device model permanently.
 //
 // Spec wins: only nil/zero fields are written.
 // Returns true if any field was mutated.
 func NICConfigFromMoVM(
 	ctx context.Context,
 	vm *vmopv1.VirtualMachine,
-	moVM mo.VirtualMachine) bool {
+	moVM mo.VirtualMachine,
+	unitNumbersEnabled bool) bool {
 
 	if moVM.Config == nil {
 		return false
@@ -60,19 +99,84 @@ func NICConfigFromMoVM(
 	ethDevs := collectEthernetDevicesFromMoVM(moVM)
 	mutated := false
 
-	for i := range vm.Spec.Network.Interfaces {
-		iface := &vm.Spec.Network.Interfaces[i]
+	ifaces := vm.Spec.Network.Interfaces
+	isNumbered := func(i int) bool {
+		return vmopv1util.NICInterfaceUnitNumber(&ifaces[i], unitNumbersEnabled) != nil
+	}
 
-		if i >= len(ethDevs) {
-			// No matching hardware device: default Type to VMXNet3 if unset.
-			if iface.Type == "" {
+	// Pass 0: numbered interfaces claim their exact device by unit number.
+	claimed := make([]bool, len(ethDevs))
+	devIdx := claimByUnitNumber(ifaces, ethDevs, claimed, unitNumbersEnabled)
+
+	// Pass 1: the remaining interfaces zip, in spec order, against the
+	// devices pass 0 left unclaimed. Numbered misses hold their positional
+	// slot only when every remaining interface can have a device.
+	remainingIfaces, remainingDevs := 0, 0
+	for i := range ifaces {
+		if devIdx[i] < 0 {
+			remainingIfaces++
+		}
+	}
+	for j := range ethDevs {
+		if !claimed[j] {
+			remainingDevs++
+		}
+	}
+	numberedHoldSlot := remainingDevs >= remainingIfaces
+
+	for i := range ifaces {
+		if devIdx[i] >= 0 {
+			continue
+		}
+		numbered := isNumbered(i)
+		if numbered && !numberedHoldSlot {
+			continue
+		}
+		// An un-numbered interface takes the first unclaimed device its type
+		// prefers, else the first unclaimed device of any type, as
+		// reconcile-time matching does. A numbered miss holds its positional
+		// slot: the first unclaimed device.
+		pick := -1
+		for j := range ethDevs {
+			if claimed[j] {
+				continue
+			}
+			if numbered || network.EthCardPreferredForInterfaceType(ethDevs[j], ifaces[i].Type) {
+				pick = j
+				break
+			}
+			if pick < 0 {
+				pick = j
+			}
+		}
+		if pick < 0 {
+			break
+		}
+		claimed[pick] = true
+		if numbered {
+			if _, ok := ethDevs[pick].(*vimtypes.VirtualSriovEthernetCard); !ok {
+				// Consumed, not paired: see the doc comment.
+				continue
+			}
+		}
+		devIdx[i] = pick
+	}
+
+	for i := range ifaces {
+		iface := &ifaces[i]
+
+		if devIdx[i] < 0 {
+			// No matching hardware device. Default Type to VMXNet3 if unset,
+			// but only for an un-numbered interface: a numbered one's device
+			// is unknown (see above).
+			if iface.Type == "" && !isNumbered(i) {
 				iface.Type = vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3
 				mutated = true
 			}
 			continue
 		}
 
-		dev := ethDevs[i]
+		dev := ethDevs[devIdx[i]]
 
 		if iface.Type == "" {
 			t := mapVimEthernetToNetworkInterfaceType(dev)
@@ -275,7 +379,19 @@ const NICUnitNumberBackfillAmbiguous = "NICUnitNumberBackfillAmbiguous"
 // slot — that disagreement is reported by the steady-state hardware condition,
 // not by this one-shot backfill.
 //
-// Interfaces are matched to devices in three steps:
+// It also records type SRIOV on an untyped interface that is uniquely matched
+// to an SR-IOV card (see SR-IOV detection under step 1), or that the
+// positional zip (step 2) pairs with one. SR-IOV cards sit outside the
+// unit-number band, so such an interface gets no unit number, and the type
+// is what keeps it that way: the mutation webhook does not number
+// SRIOV-typed interfaces, and reconcile-time matching treats them as
+// un-numbered even when they carry a unit number recorded before their type
+// was known. Without it, the
+// webhook would number an SR-IOV interface whose type is unset, and its
+// declared unit would never match its card. SRIOV-typed interfaces never
+// have a unit number recorded.
+//
+// Interfaces are matched to devices in these steps:
 //
 //  0. A numbered interface (spec unit number set) is matched only by its unit
 //     number, to the unclaimed device at exactly that slot. If no device sits
@@ -288,17 +404,34 @@ const NICUnitNumberBackfillAmbiguous = "NICUnitNumberBackfillAmbiguous"
 //     the same MAC / ExternalID / backing criteria the reconcile-time matching
 //     uses (FindMatchingEthCard / MapEthernetDevicesToSpecIdx). A returned index
 //     is a unique, provider-approved match among the unclaimed devices. When the
-//     client is nil, this step is skipped entirely.
+//     client is nil, this step is skipped entirely. SRIOV-typed interfaces
+//     are skipped: they never have a unit number recorded.
+//
+//     Step 1 is followed by SR-IOV detection (recordSRIOVTypes), for each
+//     untyped interface still unmatched (a numbered interface that missed
+//     its slot, or an un-numbered interface step 1 did not match). The same provider-dispatched matcher runs over
+//     every unclaimed ethernet device, SR-IOV cards included. Only if its
+//     match is an SR-IOV card AND no other unclaimed device also matches is
+//     type SRIOV recorded and the card claimed. The uniqueness check matters
+//     because the write is one-shot and permanent, and the Named provider
+//     matches by backing alone: two same-network candidates record nothing.
+//     SRIOV-typed interfaces claim their SR-IOV card first, so that card is
+//     not a candidate for an untyped interface. When the client is nil,
+//     this step is skipped.
 //
 //  2. A positional zip of the remaining unmatched spec interfaces against
-//     the remaining unclaimed devices (with an observed unit number), as a
-//     strictly last resort so every interface receives its observed unit
-//     number. A single warning event (NICUnitNumberBackfillAmbiguous) names
-//     every interface whose value came from the zip: nothing in the
-//     resulting spec distinguishes a zipped value from a matched one, yet a
-//     wrong zip assignment is one-shot and feeds unit-number-first reconcile
-//     matching, status, and boot-order device selection. No other case
-//     emits an event here.
+//     the remaining unclaimed devices, as a strictly last resort so every
+//     interface receives its observed unit number (zipRecordUnitNumbers).
+//     SR-IOV cards hold their place in the zip, and each interface prefers
+//     a device of its type, as in reconcile-time matching
+//     (MapEthernetDevicesToSpecIdx). An untyped interface the zip pairs with
+//     an SR-IOV card gets type SRIOV and no unit number. A single warning
+//     event (NICUnitNumberBackfillAmbiguous) names every interface whose
+//     unit number or type came from the zip: nothing in the resulting spec
+//     distinguishes a zipped value from a matched one, yet a wrong zip
+//     assignment is one-shot and feeds unit-number-first reconcile matching,
+//     status, and boot-order device selection. No other case emits an event
+//     here.
 //
 // Per interface, the write is skipped (the unit number stays nil) when the
 // observed value would make the spec inadmissible (G7): already claimed by
@@ -333,9 +466,8 @@ func NICUnitNumbersFromMoVM(
 	// The ethernet device list the provider-dispatched matcher consumes; its
 	// indices are the ones claimedDevs tracks. SR-IOV cards are excluded:
 	// they sit outside the NICUnitNumberFirst..NICUnitNumberMax range, so no
-	// unit number is recorded for them and they must not claim a device in
-	// pass 1 or a slot in the zip. A single list guarantees index alignment
-	// between pass 1 and the zip.
+	// unit number is recorded for them and pass 1 must not claim one. The
+	// zip still gives them their place in the device order.
 	ethDevs := object.VirtualDeviceList(moVM.Config.Hardware.Device).
 		Select(func(dev vimtypes.BaseVirtualDevice) bool {
 			if _, ok := dev.(*vimtypes.VirtualSriovEthernetCard); ok {
@@ -343,35 +475,40 @@ func NICUnitNumbersFromMoVM(
 			}
 			return pkgutil.IsEthernetCard(dev)
 		})
-	if len(ethDevs) == 0 {
+	// SR-IOV cards are kept in their own list, with their own claims, used
+	// by SR-IOV detection and the zip.
+	sriovDevs := object.VirtualDeviceList(moVM.Config.Hardware.Device).
+		Select(func(dev vimtypes.BaseVirtualDevice) bool {
+			_, ok := dev.(*vimtypes.VirtualSriovEthernetCard)
+			return ok
+		})
+	if len(ethDevs) == 0 && len(sriovDevs) == 0 {
 		return false
 	}
 
 	// G7 admissibility guard: unit numbers already claimed in the spec, plus
 	// any recorded by this same pass, are unavailable for recording.
 	occupiedUnits := sets.New[int32]()
-	allNumbered := true
 	for i := range vm.Spec.Network.Interfaces {
 		if u := vm.Spec.Network.Interfaces[i].UnitNumber; u != nil {
 			occupiedUnits.Insert(*u)
-		} else {
-			allNumbered = false
 		}
-	}
-	if allNumbered {
-		// Every interface already has a unit number (spec wins), so neither
-		// pass would record anything.
-		return false
 	}
 
 	var (
 		claimedDevs   = make([]bool, len(ethDevs))
+		sriovClaimed  = make([]bool, len(sriovDevs))
 		hodgepodgeIdx = make([]bool, len(vm.Spec.Network.Interfaces))
+		sriovMatched  = make([]bool, len(vm.Spec.Network.Interfaces))
 		mutated       bool
 		zipMatched    []string
 	)
 
-	claimByUnitNumber(vm.Spec.Network.Interfaces, ethDevs, claimedDevs, hodgepodgeIdx)
+	// Passes 1 and 2 skip numbered interfaces when recording, so pass 0 only
+	// needs to report which numbered interfaces missed (for SR-IOV detection)
+	// and claim the devices of the rest. This backfill only runs with
+	// VMNetworkUnitNumbers enabled.
+	unitDevIdx := claimByUnitNumber(vm.Spec.Network.Interfaces, ethDevs, claimedDevs, true)
 
 	// Pass 1: provider-dispatched hodgepodge matching for unnumbered
 	// interfaces. A nil client cannot resolve provider CRs; skip the pass
@@ -405,7 +542,10 @@ func NICUnitNumbersFromMoVM(
 			iface := &vm.Spec.Network.Interfaces[i]
 
 			// Numbered interfaces were matched in pass 0 and never fall back.
-			if iface.UnitNumber != nil {
+			// SRIOV-typed interfaces never have a unit number recorded, and
+			// must not claim a non-SR-IOV device.
+			if iface.UnitNumber != nil ||
+				iface.Type == vmopv1.VirtualMachineNetworkInterfaceTypeSRIOV {
 				continue
 			}
 
@@ -429,6 +569,14 @@ func NICUnitNumbersFromMoVM(
 				mutated = true
 			}
 		}
+
+		// SR-IOV detection: record type SRIOV on untyped interfaces uniquely
+		// matched to an SR-IOV card.
+		if recordSRIOVTypes(vmCtx, client, vm.Spec.Network.Interfaces,
+			unitDevIdx, hodgepodgeIdx, ethDevs, claimedDevs,
+			sriovDevs, sriovClaimed, sriovMatched) {
+			mutated = true
+		}
 	} else {
 		pkglog.FromContextOrDefault(ctx).V(4).Info(
 			"Skipping NIC unit number hodgepodge matching: no client")
@@ -450,29 +598,13 @@ func NICUnitNumbersFromMoVM(
 		}
 	}
 
-	// Pass 2: positional zip of the remaining interfaces against the
-	// remaining unclaimed devices with an observed unit number. Devices
-	// without an observed unit number have nothing to record and are not
-	// zip candidates.
-	for i := range vm.Spec.Network.Interfaces {
-		iface := &vm.Spec.Network.Interfaces[i]
-		if hodgepodgeIdx[i] || iface.UnitNumber != nil {
-			continue
-		}
-
-		for j := range ethDevs {
-			dev := ethDevs[j]
-			if claimedDevs[j] || dev.GetVirtualDevice().UnitNumber == nil {
-				continue
-			}
-
-			claimedDevs[j] = true
-			if recordEthDeviceUnitNumber(ctx, iface, dev, occupiedUnits) {
-				mutated = true
-				zipMatched = append(zipMatched, iface.Name)
-			}
-			break
-		}
+	// Pass 2: positional zip (zipRecordUnitNumbers).
+	zipCands := zipCandidatesInDeviceOrder(moVM.Config.Hardware.Device,
+		ethDevs, claimedDevs, sriovDevs, sriovClaimed)
+	if zipMutated, names := zipRecordUnitNumbers(ctx, vm.Spec.Network.Interfaces,
+		hodgepodgeIdx, sriovMatched, zipCands, occupiedUnits); zipMutated {
+		mutated = true
+		zipMatched = names
 	}
 
 	if len(zipMatched) > 0 {
@@ -484,39 +616,256 @@ func NICUnitNumbersFromMoVM(
 		pkgrecord.FromContext(ctx).Warnf(
 			vm,
 			NICUnitNumberBackfillAmbiguous,
-			"Observed unit numbers were recorded for the following network interfaces by positional matching rather than a unique match, and may be assigned incorrectly: %s",
+			"Observed unit numbers or types were recorded for the following network interfaces by positional matching rather than a unique match, and may be assigned incorrectly: %s",
 			strings.Join(zipMatched, ", "))
 	}
 
 	return mutated
 }
 
-// claimByUnitNumber is pass 0 of NICUnitNumbersFromMoVM. Each numbered
-// interface claims the unclaimed device at exactly its spec unit number, and
-// is marked as matched in matchedIdx. An interface with no device at its unit
-// is left unmatched: it does not fall back to hodgepodge matching, and the zip
-// never pairs it either.
+// zipCandidate is a device in the positional zip of NICUnitNumbersFromMoVM,
+// with a pointer to its claimed flag in claimedDevs or sriovClaimed.
+type zipCandidate struct {
+	dev     vimtypes.BaseVirtualDevice
+	claimed *bool
+}
+
+// zipCandidatesInDeviceOrder merges ethDevs and sriovDevs, which were both
+// selected from devices, back into the order of devices, so SR-IOV cards
+// hold their place in the positional zip.
+func zipCandidatesInDeviceOrder(
+	devices []vimtypes.BaseVirtualDevice,
+	ethDevs object.VirtualDeviceList,
+	claimedDevs []bool,
+	sriovDevs object.VirtualDeviceList,
+	sriovClaimed []bool) []zipCandidate {
+
+	out := make([]zipCandidate, 0, len(ethDevs)+len(sriovDevs))
+	e, s := 0, 0
+	for _, dev := range devices {
+		switch {
+		case s < len(sriovDevs) && dev == sriovDevs[s]:
+			out = append(out, zipCandidate{dev: dev, claimed: &sriovClaimed[s]})
+			s++
+		case e < len(ethDevs) && dev == ethDevs[e]:
+			out = append(out, zipCandidate{dev: dev, claimed: &claimedDevs[e]})
+			e++
+		}
+	}
+	return out
+}
+
+// zipRecordUnitNumbers is pass 2 of NICUnitNumbersFromMoVM: a positional zip
+// of the interfaces not yet matched to a device against the unclaimed
+// devices in cands. Every interface takes part unless it is numbered
+// (an SRIOV-typed interface counts as un-numbered) or was matched in pass 1
+// or by SR-IOV detection.
+//
+// Each interface is paired, in spec order, with the first unclaimed device
+// its type prefers (network.EthCardPreferredForInterfaceType), or failing
+// that the first unclaimed device of any type, as MapEthernetDevicesToSpecIdx
+// does at reconcile time. SR-IOV cards are candidates; a non-SR-IOV device
+// without an observed unit number has nothing to record and is not.
+//
+// The pairing records:
+//   - nothing for an SRIOV-typed interface, wherever it lands;
+//   - type SRIOV, and no unit number, for an untyped interface paired with an
+//     SR-IOV card;
+//   - nothing for an interface of another type paired with an SR-IOV card;
+//   - otherwise the device's observed unit number (recordEthDeviceUnitNumber).
+//
+// It returns whether any field was written, and the names of the interfaces
+// it wrote a unit number or type for.
+func zipRecordUnitNumbers(
+	ctx context.Context,
+	ifaces []vmopv1.VirtualMachineNetworkInterfaceSpec,
+	hodgepodgeIdx []bool,
+	sriovMatched []bool,
+	cands []zipCandidate,
+	occupiedUnits sets.Set[int32]) (bool, []string) {
+
+	var (
+		mutated    bool
+		zipMatched []string
+	)
+	for i := range ifaces {
+		iface := &ifaces[i]
+		sriovTyped := iface.Type == vmopv1.VirtualMachineNetworkInterfaceTypeSRIOV
+		if hodgepodgeIdx[i] || sriovMatched[i] ||
+			(iface.UnitNumber != nil && !sriovTyped) {
+			continue
+		}
+
+		pick := -1
+		for j := range cands {
+			c := cands[j]
+			if *c.claimed {
+				continue
+			}
+			if _, ok := c.dev.(*vimtypes.VirtualSriovEthernetCard); !ok &&
+				c.dev.GetVirtualDevice().UnitNumber == nil {
+				continue
+			}
+			if network.EthCardPreferredForInterfaceType(c.dev, iface.Type) {
+				pick = j
+				break
+			}
+			if pick < 0 {
+				// First unclaimed device of any type: the fallback.
+				pick = j
+			}
+		}
+		if pick < 0 {
+			break
+		}
+
+		dev := cands[pick].dev
+		*cands[pick].claimed = true
+		_, onSRIOV := dev.(*vimtypes.VirtualSriovEthernetCard)
+
+		switch {
+		case sriovTyped:
+			// Never record a unit number for an SRIOV-typed interface.
+		case onSRIOV:
+			if iface.Type == "" {
+				iface.Type = vmopv1.VirtualMachineNetworkInterfaceTypeSRIOV
+				mutated = true
+				zipMatched = append(zipMatched, iface.Name)
+			}
+		case recordEthDeviceUnitNumber(ctx, iface, dev, occupiedUnits):
+			mutated = true
+			zipMatched = append(zipMatched, iface.Name)
+		}
+	}
+	return mutated, zipMatched
+}
+
+// recordSRIOVTypes is the SR-IOV detection step of NICUnitNumbersFromMoVM.
+// SRIOV-typed interfaces first claim their matching SR-IOV card, so it
+// cannot be a candidate below. Then each untyped interface still unmatched
+// (a numbered interface whose unitDevIdx is -1, or an un-numbered interface
+// with no hodgepodge match) is matched against every unclaimed device,
+// SR-IOV cards included. If the match is an SR-IOV card and is the only
+// unclaimed device that matches, the interface's type is set to SRIOV and the
+// card claimed. ethDevs and claimedDevs are the non-SR-IOV devices and their
+// claims, which are read but not modified. Each SR-IOV card claimed here is
+// marked in sriovClaimed, and the interface that claimed it in sriovMatched,
+// so the zip skips both. Returns true if any interface type was set.
+func recordSRIOVTypes(
+	vmCtx pkgctx.VirtualMachineContext,
+	client ctrlclient.Client,
+	ifaces []vmopv1.VirtualMachineNetworkInterfaceSpec,
+	unitDevIdx []int,
+	hodgepodgeIdx []bool,
+	ethDevs object.VirtualDeviceList,
+	claimedDevs []bool,
+	sriovDevs object.VirtualDeviceList,
+	sriovClaimed []bool,
+	sriovMatched []bool) bool {
+
+	if len(sriovDevs) == 0 {
+		return false
+	}
+
+	claimSRIOV := func(i int, dev vimtypes.BaseVirtualDevice) {
+		for j := range sriovDevs {
+			if sriovDevs[j] == dev {
+				sriovClaimed[j] = true
+				sriovMatched[i] = true
+				return
+			}
+		}
+	}
+	unclaimedSRIOV := func() object.VirtualDeviceList {
+		var out object.VirtualDeviceList
+		for j := range sriovDevs {
+			if !sriovClaimed[j] {
+				out = append(out, sriovDevs[j])
+			}
+		}
+		return out
+	}
+
+	for i := range ifaces {
+		if ifaces[i].Type != vmopv1.VirtualMachineNetworkInterfaceTypeSRIOV {
+			continue
+		}
+		cands := unclaimedSRIOV()
+		if m := network.FindMatchingEthCardForInterfaceSpec(vmCtx, client, ifaces[i], cands); m >= 0 {
+			claimSRIOV(i, cands[m])
+		}
+	}
+
+	var mutated bool
+	for i := range ifaces {
+		iface := &ifaces[i]
+		if iface.Type != "" || hodgepodgeIdx[i] ||
+			(iface.UnitNumber != nil && unitDevIdx[i] >= 0) {
+			continue
+		}
+
+		var cands object.VirtualDeviceList
+		for j := range ethDevs {
+			if !claimedDevs[j] {
+				cands = append(cands, ethDevs[j])
+			}
+		}
+		cands = append(cands, unclaimedSRIOV()...)
+
+		m := network.FindMatchingEthCardForInterfaceSpec(vmCtx, client, *iface, cands)
+		if m < 0 {
+			continue
+		}
+		match := cands[m]
+		if _, ok := match.(*vimtypes.VirtualSriovEthernetCard); !ok {
+			continue
+		}
+		rest := slices.Delete(slices.Clone(cands), m, m+1)
+		if network.FindMatchingEthCardForInterfaceSpec(vmCtx, client, *iface, rest) >= 0 {
+			pkglog.FromContextOrDefault(vmCtx).V(4).Info(
+				"Skipping NIC SR-IOV type backfill: more than one device matches",
+				"interface", iface.Name)
+			continue
+		}
+
+		claimSRIOV(i, match)
+		iface.Type = vmopv1.VirtualMachineNetworkInterfaceTypeSRIOV
+		mutated = true
+	}
+	return mutated
+}
+
+// claimByUnitNumber is pass 0 of NICUnitNumbersFromMoVM and NICConfigFromMoVM.
+// Each numbered interface (see vmopv1util.NICInterfaceUnitNumber) claims the
+// unclaimed device at exactly its spec unit number. It returns, per
+// interface, the index into ethDevs of the claimed device, or -1 when the
+// interface is un-numbered or no device sits at its unit. Callers decide how
+// a numbered interface with no device at its unit is handled.
 func claimByUnitNumber(
 	ifaces []vmopv1.VirtualMachineNetworkInterfaceSpec,
 	ethDevs object.VirtualDeviceList,
 	claimedDevs []bool,
-	matchedIdx []bool) {
+	unitNumbersEnabled bool) []int {
 
+	devIdx := make([]int, len(ifaces))
 	for i := range ifaces {
-		if ifaces[i].UnitNumber == nil {
+		devIdx[i] = -1
+		unit := vmopv1util.NICInterfaceUnitNumber(&ifaces[i], unitNumbersEnabled)
+		if unit == nil {
 			continue
 		}
 		for j := range ethDevs {
 			if claimedDevs[j] {
 				continue
 			}
-			if u := ethDevs[j].GetVirtualDevice().UnitNumber; u != nil && *u == *ifaces[i].UnitNumber {
+			if u := ethDevs[j].GetVirtualDevice().UnitNumber; u != nil && *u == *unit {
 				claimedDevs[j] = true
-				matchedIdx[i] = true
+				devIdx[i] = j
 				break
 			}
 		}
 	}
+	return devIdx
 }
 
 // recordEthDeviceUnitNumber records the device's observed unit number onto

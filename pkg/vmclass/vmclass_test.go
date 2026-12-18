@@ -5,8 +5,6 @@
 package vmclass_test
 
 import (
-	"errors"
-
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -211,7 +209,7 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 		}}
 		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
 			{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}},
-			{Name: "zone-b", NotReady: "no ready ConfigTarget for clusters: c1"},
+			{Name: "zone-b", NotReady: "the zone's resources are not available yet"},
 		})
 
 		Expect(class.Status.Zones).To(HaveLen(2))
@@ -220,7 +218,7 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 		Expect(z.CPU).To(BeNil())
 		c := cond(z.Conditions, vmopv1.VirtualMachineClassConditionReady)
 		Expect(c.Status).To(Equal(metav1.ConditionFalse))
-		Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonInfraDetailsNotFound))
+		Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonResourcesNotAvailable))
 		Expect(cond(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible)).To(BeNil())
 
 		Expect(pkgcond.Conditions(class.Status.Conditions).GetReason(vmopv1.VirtualMachineClassConditionReady)).
@@ -321,13 +319,14 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 		It("keeps the zones and observedGeneration", func() {
 			class.Status.ObservedGeneration = 2
 			class.Status.Zones = []vmopv1.VirtualMachineClassZoneStatus{{Name: "zone-a"}}
-			pkgvmclass.SetEvaluationFailed(class, errors.New("boom"))
+			pkgvmclass.SetEvaluationFailed(class)
 
 			Expect(class.Status.ObservedGeneration).To(Equal(int64(2)))
 			Expect(class.Status.Zones).To(HaveLen(1))
 			c := pkgcond.Conditions(class.Status.Conditions).Get(vmopv1.VirtualMachineClassConditionReady)
 			Expect(c.Status).To(Equal(metav1.ConditionFalse))
 			Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonEvaluationFailed))
+			Expect(c.Message).To(Equal("the class cannot be evaluated, retrying"))
 			Expect(c.ObservedGeneration).To(Equal(int64(3)))
 		})
 	})

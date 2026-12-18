@@ -20,9 +20,10 @@ type InstanceStorage struct {
 	// The value of this field has no relationship to or bearing on the field
 	// virtualMachine.spec.storageClass. Please note the referred StorageClass
 	// must be available in the same namespace as the VirtualMachineClass that
-	// uses it for configuring instance storage. Set it whenever volumes is set.
-	// If unset, the instance storage volumes cannot be provisioned, because a
-	// volume claim is created with this storage class.
+	// uses it for configuring instance storage. It must be set whenever volumes
+	// is set, and a class with volumes and no storage class is rejected.
+	// If unset, volumes must also be unset, so the class has no instance storage
+	// volumes.
 	StorageClass string `json:"storageClass,omitempty"`
 
 	// Volumes describes instance storage volumes created for a VirtualMachine

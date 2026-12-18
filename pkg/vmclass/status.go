@@ -72,8 +72,7 @@ func SetStatus(class *vmopv1.VirtualMachineClass, zones []Zone) {
 	} else {
 		c = pkgcond.TrueCondition(vmopv1.VirtualMachineClassConditionReady)
 	}
-	c.ObservedGeneration = class.Generation
-	class.Status.Conditions = pkgcond.Conditions(class.Status.Conditions).Set(c)
+	class.Status.Conditions = setCondition(class.Status.Conditions, c, class.Generation)
 }
 
 // SetEvaluationFailed marks the class not ready because it cannot be
@@ -85,8 +84,7 @@ func SetEvaluationFailed(class *vmopv1.VirtualMachineClass) {
 		vmopv1.VirtualMachineClassConditionReady,
 		vmopv1.VirtualMachineClassReasonEvaluationFailed,
 		"the class cannot be evaluated, retrying")
-	c.ObservedGeneration = class.Generation
-	class.Status.Conditions = pkgcond.Conditions(class.Status.Conditions).Set(c)
+	class.Status.Conditions = setCondition(class.Status.Conditions, c, class.Generation)
 }
 
 func zoneStatus(
@@ -101,8 +99,7 @@ func zoneStatus(
 	)
 
 	set := func(c *metav1.Condition) {
-		c.ObservedGeneration = generation
-		conds = conds.Set(c)
+		conds = setCondition(conds, c, generation)
 	}
 
 	if zone.NotReady != "" {
@@ -219,4 +216,22 @@ func omitIfOpen[T any](listed, v *T) *T {
 		return nil
 	}
 	return v
+}
+
+// setCondition sets c with the given observedGeneration. pkgcond's Set keeps
+// an existing condition with the same state as is, which would leave its
+// observedGeneration behind after a spec change, so it is updated here.
+func setCondition(
+	conds []metav1.Condition,
+	c *metav1.Condition,
+	generation int64) pkgcond.Conditions {
+
+	c.ObservedGeneration = generation
+	out := pkgcond.Conditions(conds).Set(c)
+	for i := range out {
+		if out[i].Type == c.Type {
+			out[i].ObservedGeneration = generation
+		}
+	}
+	return out
 }

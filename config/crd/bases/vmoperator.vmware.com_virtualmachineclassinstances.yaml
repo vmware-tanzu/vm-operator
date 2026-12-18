@@ -1834,7 +1834,7 @@ spec:
                                     NIC RSS hardware queues. Typically set to ["ReceiveSideScaling"] alongside
                                     ctxPerDev=PerQueue for maximum 100G throughput.
                                     Each item is LargeReceiveOffload or ReceiveSideScaling, or an integer
-                                    string that is a power of 2 (1, 2, 4, 8, ...) for a direct feature bit
+                                    string that is a power of 2 from 1 to 128 for a direct feature bit
                                     value.
 
                                     If unset, no extra pNIC queue features are

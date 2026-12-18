@@ -30,6 +30,7 @@ import (
 	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
 	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 	cnsv1alpha1 "github.com/vmware-tanzu/vm-operator/external/vsphere-csi-driver/api/v1alpha1"
+	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
 
@@ -267,10 +268,16 @@ func WebConsoleRequestKeyPair() (privateKey *rsa.PrivateKey, publicKeyPem string
 	return privateKey, publicKeyPem
 }
 
+// DummyVirtualMachineClass returns a class that a VM may use. It carries the
+// zone backfill stamp that the class mutation webhook sets, which tests that
+// create classes without that webhook would otherwise lack.
 func DummyVirtualMachineClass(name string) *vmopv1.VirtualMachineClass {
 	return &vmopv1.VirtualMachineClass{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: name,
+			Annotations: map[string]string{
+				pkgconst.ClassZoneBackfillVersionAnnotationKey: pkgconst.ClassZoneBackfillVersion,
+			},
 		},
 		Spec: vmopv1.VirtualMachineClassSpec{
 			CPU:    &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("2"))},

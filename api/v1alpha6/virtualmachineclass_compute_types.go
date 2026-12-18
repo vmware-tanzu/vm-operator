@@ -47,8 +47,9 @@ type VirtualMachineClassCPUAdvancedPolicy struct {
 	// unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
 	HotAddEnabled *BoolPolicy `json:"hotAddEnabled,omitempty"`
-	// IOMMUEnabled controls whether a virtual IOMMU is exposed to the guest
-	// (the flags.vvtdEnabled setting).
+	// IOMMUEnabled controls whether Intel VT-d / IOMMU is enabled for the VM,
+	// which SR-IOV and PCI passthrough workloads require (the flags.vvtdEnabled
+	// setting).
 	// If unset, the class lists no policy for this setting, so it supplies no default and
 	// unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
@@ -59,8 +60,8 @@ type VirtualMachineClassCPUAdvancedPolicy struct {
 	// unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
 	NestedHardwareVirtualizationEnabled *BoolPolicy `json:"nestedHardwareVirtualizationEnabled,omitempty"`
-	// PerformanceCountersEnabled controls whether virtual CPU performance
-	// counters are exposed to the guest (the vPMCEnabled setting).
+	// PerformanceCountersEnabled controls whether virtualized CPU performance
+	// counters (vPMC) are exposed to the guest (the vPMCEnabled setting).
 	// If unset, the class lists no policy for this setting, so it supplies no default and
 	// unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
@@ -75,9 +76,9 @@ type VirtualMachineClassMemoryAdvancedPolicy struct {
 	// unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
 	HotAddEnabled *BoolPolicy `json:"hotAddEnabled,omitempty"`
-	// ReservationLockedToMax controls whether the memory reservation is locked
-	// to the VM's configured memory size (the memoryReservationLockedToMax
-	// setting).
+	// ReservationLockedToMax controls whether the host memory reservation is
+	// pinned to the full guest-visible memory size (the
+	// memoryReservationLockedToMax setting).
 	// If unset, the class lists no policy for this setting, so it supplies no default and
 	// unlistedFieldPolicy decides whether a VM may set it.
 	// +optional

@@ -898,8 +898,9 @@ spec:
                 description: |-
                   ConfigSpec describes additional configuration information for a
                   VirtualMachine. Its contents are a JSON object in the form of the
-                  vSphere VirtualMachineConfigSpec data object. Use it only for settings
-                  that have no typed field in this class.
+                  vSphere VirtualMachineConfigSpec data object, marshaled to JSON using the
+                  discriminator field "_typeName" to preserve type information. Use it
+                  only for settings that have no typed field in this class.
                   If unset, no additional configuration is applied from the class.
                 type: object
                 x-kubernetes-preserve-unknown-fields: true
@@ -998,8 +999,9 @@ spec:
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                   iommuEnabled:
                     description: |-
-                      IOMMUEnabled controls whether a virtual IOMMU is exposed to the guest
-                      (the flags.vvtdEnabled setting).
+                      IOMMUEnabled controls whether Intel VT-d / IOMMU is enabled for the VM,
+                      which SR-IOV and PCI passthrough workloads require (the flags.vvtdEnabled
+                      setting).
                       If unset, the class lists no policy for this setting, so it supplies no default and
                       unlistedFieldPolicy decides whether a VM may set it.
                     properties:
@@ -1088,8 +1090,8 @@ spec:
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                   performanceCountersEnabled:
                     description: |-
-                      PerformanceCountersEnabled controls whether virtual CPU performance
-                      counters are exposed to the guest (the vPMCEnabled setting).
+                      PerformanceCountersEnabled controls whether virtualized CPU performance
+                      counters (vPMC) are exposed to the guest (the vPMCEnabled setting).
                       If unset, the class lists no policy for this setting, so it supplies no default and
                       unlistedFieldPolicy decides whether a VM may set it.
                     properties:
@@ -1406,13 +1408,16 @@ spec:
                           The value of this field has no relationship to or bearing on the field
                           virtualMachine.spec.storageClass. Please note the referred StorageClass
                           must be available in the same namespace as the VirtualMachineClass that
-                          uses it for configuring instance storage.
-                          If unset, no storage class is configured for instance storage volumes.
+                          uses it for configuring instance storage. Set it whenever volumes is set.
+                          If unset, the instance storage volumes cannot be provisioned, because a
+                          volume claim is created with this storage class.
                         type: string
                       volumes:
                         description: |-
                           Volumes describes instance storage volumes created for a VirtualMachine
-                          instance that use this VirtualMachineClass.
+                          instance that use this VirtualMachineClass. The volumes are copied to a
+                          VirtualMachine once, when it is created, and later changes to the class
+                          do not affect existing VMs.
                           If unset, no instance storage volumes are created.
                         items:
                           description: |-
@@ -1711,9 +1716,9 @@ spec:
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                   reservationLockedToMax:
                     description: |-
-                      ReservationLockedToMax controls whether the memory reservation is locked
-                      to the VM's configured memory size (the memoryReservationLockedToMax
-                      setting).
+                      ReservationLockedToMax controls whether the host memory reservation is
+                      pinned to the full guest-visible memory size (the
+                      memoryReservationLockedToMax setting).
                       If unset, the class lists no policy for this setting, so it supplies no default and
                       unlistedFieldPolicy decides whether a VM may set it.
                     properties:
@@ -1749,8 +1754,8 @@ spec:
                     properties:
                       count:
                         description: |-
-                          Count bounds how many interfaces a VM may have, including the default
-                          interface the VM gets when it sets none. The VM API allows at most 10.
+                          Count bounds how many interfaces a VM of this class may have. The VM API
+                          allows at most 10.
                           Not yet enforced against VMs: the class stores and validates its shape,
                           and the checks against VMs are a later change.
                           If unset, the class sets no limit beyond the maximum of 10.
@@ -1779,10 +1784,9 @@ spec:
                       default:
                         description: |-
                           Default is the ordered list of interfaces a VM gets when it omits
-                          network.interfaces. An explicit list is never merged with it. The VM
-                          mutation webhook names the interfaces eth0, eth1, and so on, and attaches
-                          each to the namespace's default network, so neither a name nor a network
-                          is set here.
+                          network.interfaces. An explicit list is never merged with it. An item
+                          holds only the interface settings in the shared interface template, so
+                          neither a name nor a network is set here.
                           If unset, the class supplies no default list of interfaces.
                         items:
                           description: |-
@@ -1819,7 +1823,8 @@ spec:
                                     Ignored when coalescingScheme is Disabled or Adapt.
                                     Must be length < 128 and valid 32-bit unsigned integer for RateBasedCoalescing.
 
-                                    If unset, no coalescing parameter is set.
+                                    If unset, vSphere uses the default for the
+                                    coalescing scheme.
                                   type: string
                                 coalescingScheme:
                                   description: |-
@@ -1848,7 +1853,7 @@ spec:
                                     Accepts known enum values (PerDevice, PerVM, PerQueue) or single digit integers (1-9)
                                     for direct VMX values.
 
-                                    If unset, PerVM is used.
+                                    If unset, vSphere uses its default, PerVM.
                                   maxLength: 50
                                   type: string
                                   x-kubernetes-validations:
@@ -1864,7 +1869,8 @@ spec:
                                     Accepts known enum values (LargeReceiveOffload, ReceiveSideScaling) or integer strings
                                     representing powers of 2 (1,2,4,8,...) for direct VMX bitmask values.
 
-                                    If unset, no extra pNIC queue features are enabled beyond the defaults.
+                                    If unset, no extra pNIC queue features are
+                                    enabled.
                                   items:
                                     description: |-
                                       PNICQueueFeature names one physical NIC queue offload feature for VMXNet3
@@ -1909,7 +1915,7 @@ spec:
                                     Requires: spec.minHardwareVersion >= 20, SmartNIC with UPT support,
                                     full VM memory reservation, and VMXNet3 v7 guest driver.
 
-                                    If unset, vSphere decides the effective value.
+                                    If unset, UPT v2 is disabled.
                                   type: boolean
                               type: object
                               x-kubernetes-validations:

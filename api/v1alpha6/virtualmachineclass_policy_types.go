@@ -335,8 +335,8 @@ type DynamicDirectPathIODeviceListPolicy struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.min) || size(self.default) >= self.count.min",message="the default list must have at least count.min interfaces"
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.count) || !has(self.count.max) || size(self.default) <= self.count.max",message="the default list must have at most count.max interfaces"
 type NetworkInterfaceListPolicy struct {
-	// Count bounds how many interfaces a VM may have, including the default
-	// interface the VM gets when it sets none. The VM API allows at most 10.
+	// Count bounds how many interfaces a VM of this class may have. The VM API
+	// allows at most 10.
 	// Not yet enforced against VMs: the class stores and validates its shape,
 	// and the checks against VMs are a later change.
 	// If unset, the class sets no limit beyond the maximum of 10.
@@ -345,10 +345,9 @@ type NetworkInterfaceListPolicy struct {
 	Count *CountRange `json:"count,omitempty"`
 
 	// Default is the ordered list of interfaces a VM gets when it omits
-	// network.interfaces. An explicit list is never merged with it. The VM
-	// mutation webhook names the interfaces eth0, eth1, and so on, and attaches
-	// each to the namespace's default network, so neither a name nor a network
-	// is set here.
+	// network.interfaces. An explicit list is never merged with it. An item
+	// holds only the interface settings in the shared interface template, so
+	// neither a name nor a network is set here.
 	// If unset, the class supplies no default list of interfaces.
 	// +optional
 	// +listType=atomic

@@ -11,6 +11,13 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+// Documentation convention: the field comments on the VirtualMachineClass types
+// become the public vAPI reference docs. Every optional field reachable from
+// VirtualMachineClassSpec, except controllerName and reservedSlots, has a
+// sentence that starts with "If unset, " and describes what happens when the
+// field is omitted. The test in config/crd enforces this against the generated
+// CRD.
+
 // InstanceStorage provides information used to configure instance
 // storage volumes for a VirtualMachine.
 type InstanceStorage struct {
@@ -19,12 +26,15 @@ type InstanceStorage struct {
 	// The value of this field has no relationship to or bearing on the field
 	// virtualMachine.spec.storageClass. Please note the referred StorageClass
 	// must be available in the same namespace as the VirtualMachineClass that
-	// uses it for configuring instance storage.
-	// If unset, no storage class is configured for instance storage volumes.
+	// uses it for configuring instance storage. Set it whenever volumes is set.
+	// If unset, the instance storage volumes cannot be provisioned, because a
+	// volume claim is created with this storage class.
 	StorageClass string `json:"storageClass,omitempty"`
 
 	// Volumes describes instance storage volumes created for a VirtualMachine
-	// instance that use this VirtualMachineClass.
+	// instance that use this VirtualMachineClass. The volumes are copied to a
+	// VirtualMachine once, when it is created, and later changes to the class
+	// do not affect existing VMs.
 	// If unset, no instance storage volumes are created.
 	Volumes []InstanceStorageVolume `json:"volumes,omitempty"`
 }
@@ -233,8 +243,9 @@ type VirtualMachineClassSpec struct {
 
 	// ConfigSpec describes additional configuration information for a
 	// VirtualMachine. Its contents are a JSON object in the form of the
-	// vSphere VirtualMachineConfigSpec data object. Use it only for settings
-	// that have no typed field in this class.
+	// vSphere VirtualMachineConfigSpec data object, marshaled to JSON using the
+	// discriminator field "_typeName" to preserve type information. Use it
+	// only for settings that have no typed field in this class.
 	// If unset, no additional configuration is applied from the class.
 	ConfigSpec json.RawMessage `json:"configSpec,omitempty"`
 

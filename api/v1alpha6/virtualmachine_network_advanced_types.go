@@ -144,7 +144,7 @@ type VirtualMachineNetworkInterfaceVMXNet3Spec struct {
 	// Requires: spec.minHardwareVersion >= 20, SmartNIC with UPT support,
 	// full VM memory reservation, and VMXNet3 v7 guest driver.
 	//
-	// If unset, vSphere decides the effective value.
+	// If unset, UPT v2 is disabled.
 	UPTv2Enabled *bool `json:"uptv2Enabled,omitempty"`
 
 	// +optional
@@ -158,7 +158,7 @@ type VirtualMachineNetworkInterfaceVMXNet3Spec struct {
 	// Accepts known enum values (PerDevice, PerVM, PerQueue) or single digit integers (1-9)
 	// for direct VMX values.
 	//
-	// If unset, PerVM is used.
+	// If unset, vSphere uses its default, PerVM.
 	CtxPerDev *TxContextThreadingMode `json:"ctxPerDev,omitempty" vmx:"ethernet%d.ctxPerDev" vmxmode:"powercycle"`
 
 	// +optional
@@ -193,7 +193,8 @@ type VirtualMachineNetworkInterfaceVMXNet3Spec struct {
 	// Accepts known enum values (LargeReceiveOffload, ReceiveSideScaling) or integer strings
 	// representing powers of 2 (1,2,4,8,...) for direct VMX bitmask values.
 	//
-	// If unset, no extra pNIC queue features are enabled beyond the defaults.
+	// If unset, no extra pNIC queue features are
+	// enabled.
 	PNICFeatures []PNICQueueFeature `json:"pnicFeatures,omitempty" vmx:"ethernet%d.pnicFeatures" vmxmode:"powercycle"`
 
 	// +optional
@@ -216,6 +217,7 @@ type VirtualMachineNetworkInterfaceVMXNet3Spec struct {
 	// Ignored when coalescingScheme is Disabled or Adapt.
 	// Must be length < 128 and valid 32-bit unsigned integer for RateBasedCoalescing.
 	//
-	// If unset, no coalescing parameter is set.
+	// If unset, vSphere uses the default for the
+	// coalescing scheme.
 	CoalescingParams *string `json:"coalescingParams,omitempty" vmx:"ethernet%d.coalescingParams" vmxmode:"live"`
 }

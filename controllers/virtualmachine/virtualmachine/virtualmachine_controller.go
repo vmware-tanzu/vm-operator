@@ -107,7 +107,8 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 		ctrl.Log.WithName("controllers").WithName(controlledTypeName),
 		record.New(mgr.GetEventRecorder(controllerNameShort)),
 		ctx.VMProvider,
-		proberManager)
+		proberManager,
+		mgr.GetAPIReader())
 
 	builder := ctrl.NewControllerManagedBy(mgr).
 		Named(strings.ToLower(controlledTypeName)).
@@ -339,7 +340,8 @@ func NewReconciler(
 	logger logr.Logger,
 	recorder record.Recorder,
 	vmProvider providers.VirtualMachineProviderInterface,
-	prober prober.Manager) *Reconciler {
+	prober prober.Manager,
+	apiReader client.Reader) *Reconciler {
 
 	return &Reconciler{
 		Context:    ctx,
@@ -348,6 +350,7 @@ func NewReconciler(
 		Recorder:   &vmRecorderWrapper{Recorder: recorder},
 		VMProvider: vmProvider,
 		Prober:     prober,
+		APIReader:  apiReader,
 
 		affinityBackoff: workqueue.NewTypedItemExponentialFailureRateLimiter[types.NamespacedName](
 			1, affinityRetryMaxMultiplier),
@@ -379,6 +382,11 @@ type Reconciler struct {
 	Recorder   record.Recorder
 	VMProvider providers.VirtualMachineProviderInterface
 	Prober     prober.Manager
+
+	// APIReader reads directly from the API server, bypassing the cache. It
+	// is used sparingly, to confirm state before acting on a cached read that
+	// may be stale.
+	APIReader client.Reader
 
 	// affinityBackoff tracks, per VM, the number of consecutive reconciles
 	// that were requeued because the affinity status could not be resolved.
@@ -429,6 +437,7 @@ func (r *Reconciler) affinityRetryDelay(
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="events.k8s.io",resources=events,verbs=create;update;patch
 // +kubebuilder:rbac:groups="",resources=resourcequotas;namespaces,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=persistentvolumes,verbs=get;list;watch
 // +kubebuilder:rbac:groups=encryption.vmware.com,resources=encryptionclasses,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;patch
 // +kubebuilder:rbac:groups=vsphere.policy.vmware.com,resources=tags,verbs=get;list;watch;create;update;patch;delete
@@ -766,7 +775,13 @@ func (r *Reconciler) ReconcileNormal(ctx *pkgctx.VirtualMachineContext) (reterr 
 
 	if pkgcfg.FromContext(ctx).Features.FastDeploy {
 		// Do not proceed unless the VMI cache this VM needs is ready.
-		if !r.isVMICacheReady(ctx) {
+		ready, err := r.isVMICacheReady(ctx)
+		if err != nil {
+			// The readiness could not be determined, so retry with backoff
+			// rather than wait for a cache update that may never come.
+			return err
+		}
+		if !ready {
 			return pkgerr.NoRequeueError{Message: "disk image cache is not ready"}
 		}
 	}
@@ -886,11 +901,11 @@ func (r *Reconciler) handleNonBlockingCreateErr(
 	}
 }
 
-func (r *Reconciler) isVMICacheReady(ctx *pkgctx.VirtualMachineContext) bool {
+func (r *Reconciler) isVMICacheReady(ctx *pkgctx.VirtualMachineContext) (bool, error) {
 	vmicName := ctx.VM.Labels[pkgconst.VMICacheLabelKey]
 	if vmicName == "" {
 		// The object is not waiting on a VMI cache object and can proceed.
-		return true
+		return true, nil
 	}
 
 	var (
@@ -905,7 +920,7 @@ func (r *Reconciler) isVMICacheReady(ctx *pkgctx.VirtualMachineContext) bool {
 		ctx.Logger.Error(
 			err,
 			"Skipping due to failure getting vmicache object")
-		return false
+		return false, nil
 	}
 
 	// Assert the image hardware is ready.
@@ -916,7 +931,7 @@ func (r *Reconciler) isVMICacheReady(ctx *pkgctx.VirtualMachineContext) bool {
 		ctx.Logger.V(4).Info(
 			"Skipping due to missing true condition",
 			"conditionType", vmopv1.VirtualMachineImageCacheConditionHardwareReady)
-		return false
+		return false, nil
 	}
 
 	// Check and see if the VM is waiting on the disks yet.
@@ -926,7 +941,7 @@ func (r *Reconciler) isVMICacheReady(ctx *pkgctx.VirtualMachineContext) bool {
 		// resource to be ready with the OVF.
 		delete(ctx.VM.Labels, pkgconst.VMICacheLabelKey)
 
-		return true
+		return true, nil
 	}
 
 	// Find the matching location status.
@@ -941,7 +956,7 @@ func (r *Reconciler) isVMICacheReady(ctx *pkgctx.VirtualMachineContext) bool {
 		delete(ctx.VM.Annotations, pkgconst.VMICacheLocationAnnotationKey)
 
 		ctx.Logger.Info("Removing old VMIC annotation without profileID")
-		return false
+		return false, nil
 
 	case 3:
 		dcID, dsID, pID := locParts[0], locParts[1], locParts[2]
@@ -950,6 +965,34 @@ func (r *Reconciler) isVMICacheReady(ctx *pkgctx.VirtualMachineContext) bool {
 			if l.DatacenterID == dcID && l.DatastoreID == dsID && l.ProfileID == pID {
 				locStatus = &l
 				break
+			}
+		}
+
+		if locStatus == nil && !vmicSpecHasLocation(vmic, dcID, dsID, pID) {
+			// The cached copy may not include a location the provider just
+			// added, so confirm against the API server before acting.
+			inLiveSpec, err := r.liveVMICSpecHasLocation(
+				ctx, vmicKey, dcID, dsID, pID)
+			if err != nil {
+				// Keep waiting on the location, but return the error so the
+				// VM is retried. A location that is really missing would
+				// never produce the cache update that wakes the VM.
+				return false, err
+			}
+
+			if !inLiveSpec {
+				// The location this VM is waiting on is not requested in
+				// the VMI cache spec, so it would never become ready.
+				// Remove the label and annotation, which also triggers the
+				// next reconcile, so the provider adds the location again.
+				delete(ctx.VM.Labels, pkgconst.VMICacheLabelKey)
+				delete(ctx.VM.Annotations, pkgconst.VMICacheLocationAnnotationKey)
+
+				ctx.Logger.Info(
+					"VMIC location missing from spec",
+					"vmicName", vmicName,
+					"location", location)
+				return false, nil
 			}
 		}
 	}
@@ -963,7 +1006,7 @@ func (r *Reconciler) isVMICacheReady(ctx *pkgctx.VirtualMachineContext) bool {
 			"Skipping due to missing true condition",
 			"conditionType", vmopv1.VirtualMachineImageCacheConditionFilesReady,
 			"locationStatus", locStatus)
-		return false
+		return false, nil
 	}
 
 	// Remove the label and annotations from the VM that indicate it is waiting
@@ -971,7 +1014,44 @@ func (r *Reconciler) isVMICacheReady(ctx *pkgctx.VirtualMachineContext) bool {
 	delete(ctx.VM.Labels, pkgconst.VMICacheLabelKey)
 	delete(ctx.VM.Annotations, pkgconst.VMICacheLocationAnnotationKey)
 
-	return true
+	return true, nil
+}
+
+// vmicSpecHasLocation returns true if the given VMI cache object's
+// spec.locations includes the location identified by the given datacenter,
+// datastore, and profile IDs.
+func vmicSpecHasLocation(
+	vmic vmopv1.VirtualMachineImageCache,
+	dcID, dsID, pID string) bool {
+
+	return slices.ContainsFunc(
+		vmic.Spec.Locations,
+		func(l vmopv1.VirtualMachineImageCacheLocationSpec) bool {
+			return l.DatacenterID == dcID &&
+				l.DatastoreID == dsID &&
+				l.ProfileID == pID
+		})
+}
+
+// liveVMICSpecHasLocation is like vmicSpecHasLocation, but reads the VMI cache
+// object directly from the API server rather than from the cache. The provider
+// adds a location to the object just before it labels the VM as waiting on it,
+// so the cached copy may not include it yet. A location is only treated as
+// missing once the live object confirms it, so an error is returned if the
+// live read fails.
+func (r *Reconciler) liveVMICSpecHasLocation(
+	ctx *pkgctx.VirtualMachineContext,
+	vmicKey client.ObjectKey,
+	dcID, dsID, pID string) (bool, error) {
+
+	var vmic vmopv1.VirtualMachineImageCache
+	if err := r.APIReader.Get(ctx, vmicKey, &vmic); err != nil {
+		return false, fmt.Errorf(
+			"failed to get vmicache %q from the API server: %w",
+			vmicKey.Name, err)
+	}
+
+	return vmicSpecHasLocation(vmic, dcID, dsID, pID), nil
 }
 
 func filterNoRequeueErr(err error) error {

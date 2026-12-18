@@ -41,6 +41,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
+	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 )
 
@@ -552,14 +553,7 @@ func (r *Reconciler) processBatchAttachmentAndFilterVolumeSpecs(
 // pvcDataSourceRefPointsToVM reports whether the PVC's dataSourceRef selects
 // this VirtualMachine in the same API group (VM Operator classic placeholder PVCs).
 func pvcDataSourceRefPointsToVM(pvc *corev1.PersistentVolumeClaim, vm *vmopv1.VirtualMachine) bool {
-	ds := pvc.Spec.DataSourceRef
-	if ds == nil || ds.Kind != "VirtualMachine" || ds.Name != vm.Name {
-		return false
-	}
-	if ds.APIGroup == nil || *ds.APIGroup != vmopv1.GroupVersion.Group {
-		return false
-	}
-	return true
+	return kubeutil.IsVirtualMachineDataSourceRef(*pvc, vm.Name)
 }
 
 func (r *Reconciler) getPVC(
@@ -928,29 +922,27 @@ func (r *Reconciler) handlePVCWithWFFC(
 		return fmt.Errorf("cannot get StorageClass: %w", err)
 	}
 
-	if mode := sc.VolumeBindingMode; mode == nil ||
-		*mode != storagev1.VolumeBindingWaitForFirstConsumer {
+	// Which node to hand off, if any, is decided in kubeutil so both volume
+	// controllers agree on it.
+	selectedNode, isZone, err := kubeutil.GetSelectedNodeForWFFCPVC(
+		ctx, r.Client, ctx.VM, pvc, *sc)
+	if err != nil {
+		return err
+	}
+	if selectedNode == "" {
 		return nil
 	}
 
-	if !pkgcfg.FromContext(ctx).Features.VMWaitForFirstConsumerPVC {
-		return errors.New("PVC with WFFC storage class support is not enabled")
-	}
-
-	zoneName := ctx.VM.Status.Zone
-	if zoneName == "" {
-		// Fallback to the label value if Status hasn't been updated yet.
-		zoneName = ctx.VM.Labels[corev1.LabelTopologyZone]
-		if zoneName == "" {
-			return errors.New("VM does not have Zone set")
-		}
+	selectedNodeIsZone := "false"
+	if isZone {
+		selectedNodeIsZone = "true"
 	}
 
 	if pvc.Annotations == nil {
 		pvc.Annotations = map[string]string{}
 	}
-	pvc.Annotations[constants.CNSSelectedNodeIsZoneAnnotationKey] = "true"
-	pvc.Annotations[storagehelpers.AnnSelectedNode] = zoneName
+	pvc.Annotations[constants.CNSSelectedNodeIsZoneAnnotationKey] = selectedNodeIsZone
+	pvc.Annotations[storagehelpers.AnnSelectedNode] = selectedNode
 
 	if err := r.Client.Update(ctx, &pvc); err != nil {
 		return fmt.Errorf("cannot update PVC to add selected-node annotation: %w", err)

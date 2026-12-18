@@ -575,7 +575,7 @@ var _ = Describe("GetPVCZoneConstraints", func() {
 				Phase: corev1.ClaimBound,
 			},
 		}
-		zones, err := kubeutil.GetPVCZoneConstraints(nil, pvcs)
+		zones, err := kubeutil.GetPVCZoneConstraints(nil, pvcs, "source-vm")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(zones.UnsortedList()).To(ConsistOf("zone1", "zone2", "zone3"))
 	})
@@ -593,7 +593,7 @@ var _ = Describe("GetPVCZoneConstraints", func() {
 				Phase: corev1.ClaimPending,
 			},
 		}
-		zones, err := kubeutil.GetPVCZoneConstraints(nil, pvcs)
+		zones, err := kubeutil.GetPVCZoneConstraints(nil, pvcs, "source-vm")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(zones.UnsortedList()).To(ConsistOf("zone1", "zone2", "zone3"))
 	})
@@ -623,7 +623,7 @@ var _ = Describe("GetPVCZoneConstraints", func() {
 				},
 			}
 
-			_, err := kubeutil.GetPVCZoneConstraints(storageClasses, pvcs)
+			_, err := kubeutil.GetPVCZoneConstraints(storageClasses, pvcs, "source-vm")
 			Expect(err).To(MatchError("PVC pending-pvc is not bound"))
 		})
 	})
@@ -672,7 +672,7 @@ var _ = Describe("GetPVCZoneConstraints", func() {
 				},
 			}
 
-			zones, err := kubeutil.GetPVCZoneConstraints(storageClasses, pvcs)
+			zones, err := kubeutil.GetPVCZoneConstraints(storageClasses, pvcs, "source-vm")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(zones.UnsortedList()).To(ConsistOf("zone1"))
 		})
@@ -705,7 +705,7 @@ var _ = Describe("GetPVCZoneConstraints", func() {
 				},
 			}
 
-			zones, err := kubeutil.GetPVCZoneConstraints(storageClasses, pvcs)
+			zones, err := kubeutil.GetPVCZoneConstraints(storageClasses, pvcs, "source-vm")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(zones.UnsortedList()).To(ConsistOf("zone1"))
 		})
@@ -734,9 +734,35 @@ var _ = Describe("GetPVCZoneConstraints", func() {
 					},
 				},
 			}
-			zones, err := kubeutil.GetPVCZoneConstraints(nil, pvcs)
+			zones, err := kubeutil.GetPVCZoneConstraints(nil, pvcs, "source-vm")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(zones).To(BeNil())
+		})
+
+		It("still applies zone constraints when DataSourceRef points to another VirtualMachine", func() {
+			pvcs := []corev1.PersistentVolumeClaim{
+				{
+					ObjectMeta: metav1.ObjectMeta{
+						Name: "registered-from-other-vm-pvc",
+						Annotations: map[string]string{
+							"csi.vsphere.volume-accessible-topology": `[{"topology.kubernetes.io/zone":"zone-from-other-vm-pvc"}]`,
+						},
+					},
+					Spec: corev1.PersistentVolumeClaimSpec{
+						DataSourceRef: &corev1.TypedObjectReference{
+							APIGroup: ptr.To(vmopv1.GroupVersion.Group),
+							Kind:     "VirtualMachine",
+							Name:     "other-vm",
+						},
+					},
+					Status: corev1.PersistentVolumeClaimStatus{
+						Phase: corev1.ClaimBound,
+					},
+				},
+			}
+			zones, err := kubeutil.GetPVCZoneConstraints(nil, pvcs, "source-vm")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(zones.UnsortedList()).To(ConsistOf("zone-from-other-vm-pvc"))
 		})
 
 		It("still applies zone constraints when DataSourceRef is not a VirtualMachine", func() {
@@ -760,7 +786,7 @@ var _ = Describe("GetPVCZoneConstraints", func() {
 					},
 				},
 			}
-			zones, err := kubeutil.GetPVCZoneConstraints(nil, pvcs)
+			zones, err := kubeutil.GetPVCZoneConstraints(nil, pvcs, "source-vm")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(zones.UnsortedList()).To(ConsistOf("zone-from-snapshot-pvc"))
 		})
@@ -808,7 +834,7 @@ var _ = DescribeTableSubtree("GetPVCZoneConstraints Table",
 					pvcs = append(pvcs, pvc)
 				}
 
-				zones, err := kubeutil.GetPVCZoneConstraints(nil, pvcs)
+				zones, err := kubeutil.GetPVCZoneConstraints(nil, pvcs, "source-vm")
 				if expErr != "" {
 					Expect(err).To(HaveOccurred())
 					Expect(err.Error()).To(ContainSubstring(expErr))
@@ -2277,6 +2303,248 @@ var _ = Describe("MarkEncryptedStorageClass", func() {
 		It("should return the error", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring(fakeString))
+		})
+	})
+})
+
+var _ = Describe("IsHostLocalStorageProfile", func() {
+	var (
+		ctx           context.Context
+		client        ctrlclient.Client
+		withObjs      []ctrlclient.Object
+		storageClass  storagev1.StorageClass
+		storagePolicy infrav1.StoragePolicy
+		profileID     string
+	)
+
+	BeforeEach(func() {
+		ctx = pkgcfg.WithConfig(pkgcfg.Config{PodNamespace: fakeString})
+		profileID = uuid.NewString()
+		storageClass = storagev1.StorageClass{
+			ObjectMeta: metav1.ObjectMeta{Name: fakeString},
+			Parameters: map[string]string{
+				internal.StoragePolicyIDParameter: profileID,
+			},
+		}
+		storagePolicy = infrav1.StoragePolicy{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: fakeString,
+				Name:      kubeutil.GetStoragePolicyObjectName(profileID),
+			},
+			Spec:   infrav1.StoragePolicySpec{ID: profileID},
+			Status: infrav1.StoragePolicyStatus{HostLocal: new(true)},
+		}
+		withObjs = []ctrlclient.Object{&storageClass, &storagePolicy}
+	})
+
+	JustBeforeEach(func() {
+		scheme := runtime.NewScheme()
+		Expect(infrav1.AddToScheme(scheme)).To(Succeed())
+		Expect(storagev1.AddToScheme(scheme)).To(Succeed())
+
+		client = fake.NewClientBuilder().
+			WithObjects(withObjs...).
+			WithScheme(scheme).
+			Build()
+	})
+
+	When("the policy declares host-local storage", func() {
+		It("reports true", func() {
+			Expect(kubeutil.IsHostLocalStorageProfile(
+				ctx, client, profileID)).To(BeTrue())
+		})
+	})
+
+	When("the policy does not declare host-local storage", func() {
+		BeforeEach(func() {
+			storagePolicy.Status.HostLocal = new(false)
+		})
+
+		It("reports false", func() {
+			Expect(kubeutil.IsHostLocalStorageProfile(
+				ctx, client, profileID)).To(BeFalse())
+		})
+	})
+
+	When("the StoragePolicy does not exist", func() {
+		BeforeEach(func() {
+			withObjs = []ctrlclient.Object{&storageClass}
+		})
+
+		It("returns an error rather than false, so callers retry instead of "+
+			"treating host-local storage as ordinary storage", func() {
+
+			_, err := kubeutil.IsHostLocalStorageProfile(ctx, client, profileID)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("failed to get StoragePolicy"))
+		})
+	})
+
+	When("the StoragePolicy status has not been reconciled yet", func() {
+		BeforeEach(func() {
+			storagePolicy.Status.HostLocal = nil
+		})
+
+		It("returns an error rather than false, so callers retry", func() {
+			_, err := kubeutil.IsHostLocalStorageProfile(ctx, client, profileID)
+			Expect(err).To(MatchError(ContainSubstring("has not been reconciled yet")))
+		})
+	})
+
+	When("the profile ID is empty", func() {
+		It("returns an error", func() {
+			_, err := kubeutil.IsHostLocalStorageProfile(ctx, client, "")
+			Expect(err).To(MatchError("storage policy profile ID is empty"))
+		})
+	})
+
+})
+
+var _ = Describe("IsVirtualMachineDataSourceRef", func() {
+	newPVC := func(
+		apiGroup *string, kind, name string) corev1.PersistentVolumeClaim {
+
+		return corev1.PersistentVolumeClaim{
+			Spec: corev1.PersistentVolumeClaimSpec{
+				DataSourceRef: &corev1.TypedObjectReference{
+					APIGroup: apiGroup,
+					Kind:     kind,
+					Name:     name,
+				},
+			},
+		}
+	}
+
+	It("is true for a data source that is the named VM", func() {
+		pvc := newPVC(ptr.To(vmopv1.GroupVersion.Group), "VirtualMachine", "my-vm")
+		Expect(kubeutil.IsVirtualMachineDataSourceRef(pvc, "my-vm")).To(BeTrue())
+	})
+
+	It("is false for a data source that is another VM", func() {
+		pvc := newPVC(ptr.To(vmopv1.GroupVersion.Group), "VirtualMachine", "other-vm")
+		Expect(kubeutil.IsVirtualMachineDataSourceRef(pvc, "my-vm")).To(BeFalse())
+	})
+
+	It("is false for a data source of another kind", func() {
+		pvc := newPVC(ptr.To("snapshot.storage.k8s.io"), "VolumeSnapshot", "my-vm")
+		Expect(kubeutil.IsVirtualMachineDataSourceRef(pvc, "my-vm")).To(BeFalse())
+	})
+
+	It("is false for a data source without an API group", func() {
+		pvc := newPVC(nil, "VirtualMachine", "my-vm")
+		Expect(kubeutil.IsVirtualMachineDataSourceRef(pvc, "my-vm")).To(BeFalse())
+	})
+
+	It("is false without a data source", func() {
+		Expect(kubeutil.IsVirtualMachineDataSourceRef(
+			corev1.PersistentVolumeClaim{}, "my-vm")).To(BeFalse())
+	})
+})
+
+var _ = Describe("GetStoragePolicyIDForPVC", func() {
+	var (
+		ctx      context.Context
+		client   ctrlclient.Client
+		withObjs []ctrlclient.Object
+		pvc      corev1.PersistentVolumeClaim
+	)
+
+	BeforeEach(func() {
+		ctx = pkgcfg.NewContext()
+		withObjs = []ctrlclient.Object{
+			&storagev1.StorageClass{
+				ObjectMeta: metav1.ObjectMeta{Name: "my-sc"},
+				Parameters: map[string]string{
+					internal.StoragePolicyIDParameter: "sc-policy",
+				},
+			},
+			&storagev1.VolumeAttributesClass{
+				ObjectMeta: metav1.ObjectMeta{Name: "my-vac"},
+				Parameters: map[string]string{
+					internal.StoragePolicyIDParameter: "vac-policy",
+				},
+			},
+		}
+		pvc = corev1.PersistentVolumeClaim{
+			Spec: corev1.PersistentVolumeClaimSpec{
+				StorageClassName:          ptr.To("my-sc"),
+				VolumeAttributesClassName: ptr.To("my-vac"),
+			},
+		}
+	})
+
+	JustBeforeEach(func() {
+		scheme := runtime.NewScheme()
+		Expect(storagev1.AddToScheme(scheme)).To(Succeed())
+		client = fake.NewClientBuilder().
+			WithObjects(withObjs...).
+			WithScheme(scheme).
+			Build()
+	})
+
+	When("StoragePolicyMutability is disabled", func() {
+		It("returns the StorageClass's policy", func() {
+			Expect(kubeutil.GetStoragePolicyIDForPVC(ctx, client, pvc)).
+				To(Equal("sc-policy"))
+		})
+	})
+
+	When("StoragePolicyMutability is enabled", func() {
+		BeforeEach(func() {
+			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+				config.Features.StoragePolicyMutability = true
+			})
+		})
+
+		It("returns the VolumeAttributesClass's policy", func() {
+			Expect(kubeutil.GetStoragePolicyIDForPVC(ctx, client, pvc)).
+				To(Equal("vac-policy"))
+		})
+
+		When("the PVC has no VolumeAttributesClass", func() {
+			BeforeEach(func() {
+				pvc.Spec.VolumeAttributesClassName = nil
+			})
+
+			It("returns the StorageClass's policy", func() {
+				Expect(kubeutil.GetStoragePolicyIDForPVC(ctx, client, pvc)).
+					To(Equal("sc-policy"))
+			})
+		})
+
+		When("the VolumeAttributesClass does not exist", func() {
+			BeforeEach(func() {
+				withObjs = withObjs[:1]
+			})
+
+			It("returns an error", func() {
+				_, err := kubeutil.GetStoragePolicyIDForPVC(ctx, client, pvc)
+				Expect(err).To(MatchError(ContainSubstring(
+					`failed to get storage policy ID from VolumeAttributesClass "my-vac"`)))
+			})
+		})
+	})
+
+	When("the PVC has no StorageClass", func() {
+		BeforeEach(func() {
+			pvc.Spec.StorageClassName = nil
+		})
+
+		It("returns no policy", func() {
+			Expect(kubeutil.GetStoragePolicyIDForPVC(ctx, client, pvc)).
+				To(BeEmpty())
+		})
+	})
+
+	When("the StorageClass does not exist", func() {
+		BeforeEach(func() {
+			withObjs = withObjs[1:]
+		})
+
+		It("returns an error", func() {
+			_, err := kubeutil.GetStoragePolicyIDForPVC(ctx, client, pvc)
+			Expect(err).To(MatchError(ContainSubstring(
+				`failed to get storage policy ID from StorageClass "my-sc"`)))
 		})
 	})
 })

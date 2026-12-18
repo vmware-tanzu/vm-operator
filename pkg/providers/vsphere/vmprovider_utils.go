@@ -33,6 +33,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/vmlifecycle"
 	"github.com/vmware-tanzu/vm-operator/pkg/util"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/classzone"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/cloudinit"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/kube"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/linuxprep"
@@ -109,27 +110,21 @@ func GetVirtualMachineClass(
 	return obj, nil
 }
 
-// classNotReadyRequeueAfter is how long to wait before looking at a class that
-// is not ready again, if nothing has woken the VM before. A write to the class
-// re-enqueues the VMs that use it, so this is only a fallback.
-const classNotReadyRequeueAfter = 30 * time.Second
-
 // ClassNotReadyReason is the reason of the VM's class condition while the class
-// is waiting for the minimum host CPU frequency.
+// is waiting for zone data.
 const ClassNotReadyReason = "ClassNotReady"
 
 // IsVirtualMachineClassReady returns false, and marks the VM's class condition
-// False, if the class cannot be used yet. A class is not ready while it records
-// CPU cores that are waiting for the minimum host CPU frequency, since it does
-// not yet say what CPU a VM gets. A class whose frequency is known but has no
-// recorded basis is ready: VM create only needs the frequency, and holding
-// every such class while the minimum frequency is unknown would stop classes
-// that work today. This reads the class itself and never a condition on it.
+// False, if the class cannot be used yet. A class is ready only if it carries
+// the current zone backfill version, which the class mutation webhook sets once
+// every default of the class that needs zone data, such as the minimum host
+// CPU frequency, is resolved. Until then the class does not yet say what a VM
+// gets. This reads the class itself and never a condition on it.
 func IsVirtualMachineClassReady(
 	vmCtx pkgctx.VirtualMachineContext,
 	class *vmopv1.VirtualMachineClass) bool {
 
-	if !vmopv1.ClassLegacyCPUUnresolved(&class.Spec, class.Annotations) {
+	if classzone.IsBackfilled(class.Annotations) {
 		return true
 	}
 
@@ -137,7 +132,7 @@ func IsVirtualMachineClassReady(
 		vmCtx.VM,
 		vmopv1.VirtualMachineConditionClassReady,
 		ClassNotReadyReason,
-		"Class %s is waiting for the minimum host CPU frequency",
+		"Class %s is waiting for zone data",
 		class.Name)
 
 	return false

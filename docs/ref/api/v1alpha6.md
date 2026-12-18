@@ -2187,13 +2187,14 @@ _Appears in:_
 | `externalID` _string_ | ExternalID is the class's id, which clients use to address it across
 Supervisors and namespaces. In the system namespace it equals
 metadata.name; a copy of the class in another namespace carries the id of
-the class it was copied from. The mutating webhook sets it when empty, and
-it cannot be changed once set. |
+the class it was copied from. It cannot be changed once set.
+If unset, it is set to metadata.name. |
 | `name` _string_ | Name is the class's user-facing name, which a VirtualMachine references
 in spec.className. In a namespace other than the system namespace it
 equals metadata.name; in the system namespace it is the name that copies
-of the class get, and it need not be unique there. The mutating webhook
-sets it when empty, and it cannot be changed once set. |
+of the class get, and it need not be unique there. It cannot be changed
+once set.
+If unset, it is set to metadata.name. |
 | `controllerName` _string_ | ControllerName describes the name of the controller responsible for
 reconciling VirtualMachine resources that are realized from this
 VirtualMachineClass.
@@ -2337,13 +2338,14 @@ _Appears in:_
 | `externalID` _string_ | ExternalID is the class's id, which clients use to address it across
 Supervisors and namespaces. In the system namespace it equals
 metadata.name; a copy of the class in another namespace carries the id of
-the class it was copied from. The mutating webhook sets it when empty, and
-it cannot be changed once set. |
+the class it was copied from. It cannot be changed once set.
+If unset, it is set to metadata.name. |
 | `name` _string_ | Name is the class's user-facing name, which a VirtualMachine references
 in spec.className. In a namespace other than the system namespace it
 equals metadata.name; in the system namespace it is the name that copies
-of the class get, and it need not be unique there. The mutating webhook
-sets it when empty, and it cannot be changed once set. |
+of the class get, and it need not be unique there. It cannot be changed
+once set.
+If unset, it is set to metadata.name. |
 | `controllerName` _string_ | ControllerName describes the name of the controller responsible for
 reconciling VirtualMachine resources that are realized from this
 VirtualMachineClass.

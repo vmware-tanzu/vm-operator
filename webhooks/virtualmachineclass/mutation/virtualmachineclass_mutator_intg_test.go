@@ -8,7 +8,10 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
@@ -67,6 +70,55 @@ func intgTestsMutating() {
 			It("should work", func() {
 				err := ctx.Client.Create(ctx, vmClass)
 				Expect(err).ToNot(HaveOccurred())
+			})
+		})
+
+		Context("class defaults", func() {
+			get := func() *vmopv1.VirtualMachineClass {
+				out := &vmopv1.VirtualMachineClass{}
+				ExpectWithOffset(1, ctx.Client.Get(ctx, client.ObjectKeyFromObject(vmClass), out)).To(Succeed())
+				return out
+			}
+
+			BeforeEach(func() {
+				vmClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+					Default: []vmopv1.VGPUDevice{{Name: "gpu", ProfileName: "grid_p100-8q"}},
+				}
+			})
+			AfterEach(func() {
+				pkgcfg.SetContext(suite, func(config *pkgcfg.Config) {
+					config.Features.VMServiceClasslessVM = false
+				})
+			})
+
+			When("the capability is enabled", func() {
+				BeforeEach(func() {
+					pkgcfg.SetContext(suite, func(config *pkgcfg.Config) {
+						config.Features.VMServiceClasslessVM = true
+					})
+				})
+
+				It("persists Deny and leaves the memory lock to validation on create", func() {
+					Expect(ctx.Client.Create(ctx, vmClass)).To(Succeed())
+					out := get()
+					Expect(out.Spec.UnlistedFieldPolicy).To(Equal(vmopv1.UnlistedFieldPolicyDeny))
+					Expect(out.Spec.MemoryAdvanced).To(BeNil())
+				})
+
+				It("keeps a class written with Allow", func() {
+					vmClass.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyAllow
+					Expect(ctx.Client.Create(ctx, vmClass)).To(Succeed())
+					Expect(get().Spec.UnlistedFieldPolicy).To(Equal(vmopv1.UnlistedFieldPolicyAllow))
+				})
+			})
+
+			When("the capability is disabled", func() {
+				It("leaves the class as written", func() {
+					Expect(ctx.Client.Create(ctx, vmClass)).To(Succeed())
+					out := get()
+					Expect(out.Spec.UnlistedFieldPolicy).To(BeEmpty())
+					Expect(out.Spec.MemoryAdvanced).To(BeNil())
+				})
 			})
 		})
 	})

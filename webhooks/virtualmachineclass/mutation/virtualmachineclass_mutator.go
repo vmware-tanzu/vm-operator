@@ -11,6 +11,7 @@ import (
 	"reflect"
 
 	admissionv1 "k8s.io/api/admission/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -19,6 +20,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/pkg/builder"
+	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 )
 
@@ -26,7 +28,7 @@ const (
 	webHookName = "default"
 )
 
-// -kubebuilder:webhook:path=/default-mutate-vmoperator-vmware-com-v1alpha6-virtualmachineclass,mutating=true,failurePolicy=fail,groups=vmoperator.vmware.com,resources=virtualmachineclasses,verbs=create;update,versions=v1alpha6,name=default.mutating.virtualmachineclass.v1alpha6.vmoperator.vmware.com,sideEffects=None,admissionReviewVersions=v1;v1beta1
+// +kubebuilder:webhook:path=/default-mutate-vmoperator-vmware-com-v1alpha6-virtualmachineclass,mutating=true,failurePolicy=fail,matchPolicy=Exact,groups=vmoperator.vmware.com,resources=virtualmachineclasses,verbs=create;update,versions=v1alpha6,name=default.mutating.virtualmachineclass.v1alpha6.vmoperator.vmware.com,sideEffects=None,admissionReviewVersions=v1;v1beta1
 // -kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclass,verbs=get;list
 // -kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclass/status,verbs=get
 
@@ -63,16 +65,25 @@ func (m mutator) Mutate(ctx *pkgctx.WebhookRequestContext) admission.Response {
 	switch ctx.Op {
 	case admissionv1.Create:
 		wasMutated = dropElevatedKeys(&modified.Spec)
+		if m.applyDefaults(ctx, modified) {
+			wasMutated = true
+		}
 	case admissionv1.Update:
 		oldObj, err := m.vmClassFromUnstructured(ctx.OldObj)
 		if err != nil {
 			return admission.Errored(http.StatusInternalServerError, err)
 		}
+		// Only an update that changes the spec is defaulted, so metadata-only
+		// writes, such as finalizer removal, stay untouched.
+		specChanged := !apiequality.Semantic.DeepEqual(modified.Spec, oldObj.Spec)
 		if SetControllerName(modified, oldObj) {
 			wasMutated = true
 		}
 		// A typed default supplies the raw key's value, so remove the raw key.
 		if dropElevatedKeys(&modified.Spec) {
+			wasMutated = true
+		}
+		if specChanged && m.applyDefaults(ctx, modified) {
 			wasMutated = true
 		}
 	case admissionv1.Delete, admissionv1.Connect:
@@ -88,6 +99,36 @@ func (m mutator) Mutate(ctx *pkgctx.WebhookRequestContext) admission.Response {
 		return admission.Errored(http.StatusInternalServerError, err)
 	}
 	return admission.PatchResponseFromRaw(ctx.RawObj, rawModified)
+}
+
+// applyDefaults defaults the fields the class mutating webhook owns when the
+// VMServiceClasslessVM capability is enabled, and reports whether it changed
+// any. Today that is only unlistedFieldPolicy. The webhook does not set the
+// memory reservation lock for a class that attaches devices: whether a
+// class's default VM is fully reserved is a validation (vmop-4325), because
+// requests.memory equal to the size is an equally valid way to meet it.
+// Number ranges are never completed.
+func (m mutator) applyDefaults(
+	ctx *pkgctx.WebhookRequestContext,
+	vmClass *vmopv1.VirtualMachineClass) bool {
+
+	if !pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
+		return false
+	}
+	// A class that is being deleted only has its finalizers removed.
+	if !vmClass.DeletionTimestamp.IsZero() {
+		return false
+	}
+
+	spec := &vmClass.Spec
+	changed := false
+
+	if spec.UnlistedFieldPolicy == "" {
+		spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+		changed = true
+	}
+
+	return changed
 }
 
 // dropElevatedKeys removes the raw ConfigSpec keys and extraConfig items that a

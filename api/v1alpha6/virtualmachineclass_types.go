@@ -13,7 +13,6 @@ import (
 
 // InstanceStorage provides information used to configure instance
 // storage volumes for a VirtualMachine.
-// +kubebuilder:validation:XValidation:rule="!has(self.volumes) || size(self.volumes) == 0 || (has(self.storageClass) && self.storageClass != '')",message="storageClass must be set when volumes is set"
 type InstanceStorage struct {
 	// StorageClass refers to the name of a StorageClass resource used to
 	// provide the storage for the configured instance storage volumes.

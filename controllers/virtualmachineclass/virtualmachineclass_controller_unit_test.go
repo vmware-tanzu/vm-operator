@@ -6,8 +6,8 @@ package virtualmachineclass_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -18,7 +18,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
@@ -46,11 +45,11 @@ func unitTests() {
 		unitTestsReconcile,
 	)
 	Describe(
-		"legacy CPU that waits for the minimum host CPU frequency",
+		"zone backfill",
 		Label(
 			testlabels.Controller,
 		),
-		unitTestsLegacyCPU,
+		unitTestsZoneBackfill,
 	)
 }
 
@@ -92,7 +91,6 @@ func unitTestsReconcile() {
 			ctx.Client,
 			ctx.Logger,
 			ctx.Recorder,
-			nil,
 		)
 	})
 
@@ -375,7 +373,7 @@ func unitTestsReconcile() {
 	})
 }
 
-func unitTestsLegacyCPU() {
+func unitTestsZoneBackfill() {
 	const (
 		namespace = "dummy-ns"
 		name      = "dummy-vmclass"
@@ -387,25 +385,30 @@ func unitTestsLegacyCPU() {
 		reconciler *virtualmachineclass.Reconciler
 		ctx        context.Context
 		c          client.Client
-		pending    *vmopv1.VirtualMachineClass
+		class      *vmopv1.VirtualMachineClass
 		initObjs   []client.Object
 
-		// minMHz is the frequency the VM provider has cached, and resolves is
-		// whether the class mutation webhook that serves a patch resolves the
-		// class, which the fake client does not run.
-		minMHz   uint64
-		resolves bool
+		// stamps is whether the class mutation webhook that serves a patch
+		// stamps the class, which the fake client does not run.
+		stamps bool
 	)
 
-	pendingClass := func() *vmopv1.VirtualMachineClass {
-		class := &vmopv1.VirtualMachineClass{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+	zoneData := func(generation, observed int64) []client.Object {
+		target := &vimv1.ConfigTarget{}
+		target.Name = "domain-c1"
+		target.Generation = generation
+		target.Status.ObservedGeneration = observed
+		configOptions := &vimv1.VirtualMachineConfigOptions{}
+		configOptions.Name = "vmx-21"
+		guestOptions := &vimv1.VirtualMachineGuestOptions{}
+		guestOptions.Name = "vmx-21"
+		return []client.Object{target, configOptions, guestOptions}
+	}
+
+	stamp := func(class *vmopv1.VirtualMachineClass) {
+		class.Annotations = map[string]string{
+			pkgconst.ClassZoneBackfillVersionAnnotationKey: pkgconst.ClassZoneBackfillVersion,
 		}
-		setConfigSpec(class)
-		vmopv1.SetClassLegacyCPU(&class.ObjectMeta, vmopv1.ClassLegacyCPU{
-			Requests: vmopv1.ClassLegacyCPUValue{Cores: "2"},
-		})
-		return class
 	}
 
 	reconcile := func() (ctrl.Result, error) {
@@ -415,13 +418,23 @@ func unitTestsLegacyCPU() {
 	}
 
 	BeforeEach(func() {
-		ctx = pkgcfg.NewContextWithDefaultConfig()
+		ctx = pkgcfg.UpdateContext(
+			pkgcfg.NewContextWithDefaultConfig(),
+			func(config *pkgcfg.Config) {
+				config.Features.VMServiceClasslessVM = true
+			})
 		patches = nil
 		patchErr = nil
-		initObjs = nil
-		minMHz = 2000
-		resolves = false
-		pending = pendingClass()
+		stamps = false
+		initObjs = zoneData(1, 1)
+
+		class = &vmopv1.VirtualMachineClass{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+		}
+		setConfigSpec(class)
+		vmopv1.SetClassLegacyCPU(&class.ObjectMeta, vmopv1.ClassLegacyCPU{
+			Requests: vmopv1.ClassLegacyCPUValue{Cores: "2"},
+		})
 	})
 
 	JustBeforeEach(func() {
@@ -433,6 +446,10 @@ func unitTestsLegacyCPU() {
 				patch client.Patch,
 				opts ...client.PatchOption) error {
 
+				if _, ok := obj.(*vmopv1.VirtualMachineClass); !ok {
+					return c.Patch(ctx, obj, patch, opts...)
+				}
+
 				data, err := patch.Data(obj)
 				Expect(err).ToNot(HaveOccurred())
 				patches = append(patches, string(data))
@@ -442,294 +459,195 @@ func unitTestsLegacyCPU() {
 				if err := c.Patch(ctx, obj, patch, opts...); err != nil {
 					return err
 				}
-				if class, ok := obj.(*vmopv1.VirtualMachineClass); ok && resolves {
-					class.Spec.Resources.Requests.CPUFrequency = vmopv1.FixedClassCPUFrequency(4000)
-					vmopv1.SetClassLegacyCPU(&class.ObjectMeta, vmopv1.ClassLegacyCPU{
-						Requests: vmopv1.ClassLegacyCPUValue{Cores: "2", MHz: 2000},
-					})
+				if stamps {
+					stamp(obj.(*vmopv1.VirtualMachineClass))
 				}
 				return nil
 			},
-		}, append([]client.Object{pending}, initObjs...)...)
-		reconciler = virtualmachineclass.NewReconciler(
-			ctx, c, suite.GetLogger(), nil,
-			func() uint64 { return minMHz })
+		}, append([]client.Object{class}, initObjs...)...)
+		reconciler = virtualmachineclass.NewReconciler(ctx, c, suite.GetLogger(), nil)
 	})
 
-	When("the class has CPU cores that are not resolved and the frequency is known", func() {
+	When("the class lacks the stamp and zone data is available", func() {
 		It("sends a patch that changes nothing but the resource version", func() {
-			result, err := reconcile()
-			Expect(err).ToNot(HaveOccurred())
-			// The fake client runs no webhook, so the class stays waiting.
-			Expect(result.RequeueAfter).To(Equal(virtualmachineclass.PendingLegacyCPURetryAfter))
-
+			Expect(reconcile()).To(Equal(ctrl.Result{}))
 			Expect(patches).To(HaveLen(1))
-			var body map[string]any
-			Expect(json.Unmarshal([]byte(patches[0]), &body)).To(Succeed())
-			Expect(body).To(HaveLen(1))
-			Expect(body["metadata"]).To(HaveKey("resourceVersion"))
-			Expect(body["metadata"]).To(HaveLen(1))
+			Expect(patches[0]).To(MatchJSON(`{"metadata":{"resourceVersion":"999"}}`))
 		})
 
-		It("does not requeue once the patch resolves the class", func() {
-			resolves = true
+		When("the patch stamps the class", func() {
+			BeforeEach(func() { stamps = true })
 
-			result, err := reconcile()
-			Expect(err).ToNot(HaveOccurred())
-			Expect(result).To(Equal(ctrl.Result{}))
-			Expect(patches).To(HaveLen(1))
-		})
-
-		It("retries a bounded number of times if the class stays waiting", func() {
-			for range virtualmachineclass.MaxLegacyCPUHealRetries {
-				result, err := reconcile()
-				Expect(err).ToNot(HaveOccurred())
-				Expect(result.RequeueAfter).To(Equal(virtualmachineclass.PendingLegacyCPURetryAfter))
-			}
-
-			// The series is over: it stops asking to be called again.
-			result, err := reconcile()
-			Expect(err).ToNot(HaveOccurred())
-			Expect(result).To(Equal(ctrl.Result{}))
-			Expect(patches).To(HaveLen(virtualmachineclass.MaxLegacyCPUHealRetries + 1))
-
-			// An event that reconciles the class again starts a new series.
-			result, err = reconcile()
-			Expect(err).ToNot(HaveOccurred())
-			Expect(result.RequeueAfter).To(Equal(virtualmachineclass.PendingLegacyCPURetryAfter))
-		})
-
-		It("starts a new series after the class resolved", func() {
-			_, err := reconcile()
-			Expect(err).ToNot(HaveOccurred())
-
-			resolves = true
-			result, err := reconcile()
-			Expect(err).ToNot(HaveOccurred())
-			Expect(result).To(Equal(ctrl.Result{}))
-		})
-
-		It("requeues immediately on a conflict instead of failing", func() {
-			patchErr = apierrors.NewConflict(
-				schema.GroupResource{Group: "vmoperator.vmware.com", Resource: "virtualmachineclasses"},
-				name, nil)
-
-			result, err := reconcile()
-			Expect(err).ToNot(HaveOccurred())
-			Expect(result.Requeue).To(BeTrue())
-			Expect(result.RequeueAfter).To(BeZero())
-		})
-
-		It("returns other errors", func() {
-			patchErr = errors.New("boom")
-
-			_, err := reconcile()
-			Expect(err).To(HaveOccurred())
-		})
-
-		It("does not patch a class that is already resolved", func() {
-			// The webhook has recorded the frequency, which the fake client
-			// does not run, so write what it would.
-			Expect(c.Get(ctx, client.ObjectKeyFromObject(pending), pending)).To(Succeed())
-			pending.Spec.Resources.Requests.CPUFrequency = vmopv1.FixedClassCPUFrequency(4000)
-			vmopv1.SetClassLegacyCPU(&pending.ObjectMeta, vmopv1.ClassLegacyCPU{
-				Requests: vmopv1.ClassLegacyCPUValue{Cores: "2", MHz: 2000},
-			})
-			Expect(c.Update(ctx, pending)).To(Succeed())
-
-			result, err := reconcile()
-			Expect(err).ToNot(HaveOccurred())
-			Expect(result).To(Equal(ctrl.Result{}))
-			Expect(patches).To(BeEmpty())
-		})
-	})
-
-	When("the class has CPU cores that are not resolved and the frequency is not known", func() {
-		BeforeEach(func() {
-			minMHz = 0
-		})
-
-		It("does no work and does not ask to be called again", func() {
-			result, err := reconcile()
-			Expect(err).ToNot(HaveOccurred())
-			Expect(result).To(Equal(ctrl.Result{}))
-			Expect(patches).To(BeEmpty())
-		})
-
-		It("heals once the frequency is known", func() {
-			_, err := reconcile()
-			Expect(err).ToNot(HaveOccurred())
-			Expect(patches).To(BeEmpty())
-
-			// The signal that the frequency arrived reconciles the class.
-			minMHz = 2000
-			resolves = true
-			result, err := reconcile()
-			Expect(err).ToNot(HaveOccurred())
-			Expect(result).To(Equal(ctrl.Result{}))
-			Expect(patches).To(HaveLen(1))
-		})
-	})
-
-	When("the classless VM capability is enabled", func() {
-		target := func(name string, mhz int64) *vimv1.ConfigTarget {
-			t := &vimv1.ConfigTarget{}
-			t.Name = name
-			t.Status.MinHostCPUMHz = mhz
-			return t
-		}
-
-		BeforeEach(func() {
-			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-				config.Features.VMServiceClasslessVM = true
-			})
-			// The provider's cache is not the source, so it must not matter.
-			minMHz = 3000
-		})
-
-		When("a ConfigTarget publishes a frequency", func() {
-			BeforeEach(func() {
-				initObjs = []client.Object{target("domain-c1", 0), target("domain-c2", 2000)}
-				resolves = true
-			})
-
-			It("heals the class", func() {
-				result, err := reconcile()
-				Expect(err).ToNot(HaveOccurred())
-				Expect(result).To(Equal(ctrl.Result{}))
+			It("stops there, leaving the rest to the event the write causes", func() {
+				Expect(reconcile()).To(Equal(ctrl.Result{}))
 				Expect(patches).To(HaveLen(1))
 			})
 		})
 
-		When("no ConfigTarget publishes a frequency", func() {
-			BeforeEach(func() {
-				initObjs = []client.Object{target("domain-c1", 0)}
+		It("goes on with the class if the patch changed nothing", func() {
+			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+				config.Features.ImmutableClasses = true
 			})
+			Expect(reconcile()).To(Equal(ctrl.Result{}))
 
-			It("does no work even if the provider has cached one", func() {
-				result, err := reconcile()
-				Expect(err).ToNot(HaveOccurred())
-				Expect(result).To(Equal(ctrl.Result{}))
-				Expect(patches).To(BeEmpty())
-			})
+			var list vmopv1.VirtualMachineClassInstanceList
+			Expect(c.List(ctx, &list)).To(Succeed())
+			Expect(list.Items).To(HaveLen(1))
+		})
+
+		It("does not retry or fail on a conflict", func() {
+			patchErr = apierrors.NewConflict(
+				schema.GroupResource{Resource: "virtualmachineclasses"}, name, errors.New("stale"))
+			Expect(reconcile()).To(Equal(ctrl.Result{}))
+			Expect(patches).To(HaveLen(1))
+		})
+
+		It("returns other errors", func() {
+			patchErr = errors.New("boom")
+			_, err := reconcile()
+			Expect(err).To(MatchError(ContainSubstring("boom")))
 		})
 	})
 
-	When("the class is not waiting for anything", func() {
-		BeforeEach(func() {
-			pending = &vmopv1.VirtualMachineClass{
-				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
-			}
-			setConfigSpec(pending)
+	When("zone data is not available", func() {
+		expectNoNudge := func() {
+			_, err := reconcile()
+			ExpectWithOffset(1, err).ToNot(HaveOccurred())
+			ExpectWithOffset(1, patches).To(BeEmpty())
+		}
+
+		When("there is none", func() {
+			BeforeEach(func() { initObjs = nil })
+			It("does not nudge", expectNoNudge)
 		})
 
-		It("neither patches nor requeues", func() {
-			result, err := reconcile()
-			Expect(err).ToNot(HaveOccurred())
-			Expect(result).To(Equal(ctrl.Result{}))
+		When("a ConfigTarget is not observed at its generation", func() {
+			BeforeEach(func() { initObjs = zoneData(2, 1) })
+			It("does not nudge", expectNoNudge)
+		})
+
+		When("there are no options", func() {
+			BeforeEach(func() { initObjs = zoneData(1, 1)[:1] })
+			It("does not nudge", expectNoNudge)
+		})
+	})
+
+	When("the class has the current stamp", func() {
+		BeforeEach(func() { stamp(class) })
+
+		It("does not nudge", func() {
+			Expect(reconcile()).To(Equal(ctrl.Result{}))
 			Expect(patches).To(BeEmpty())
 		})
 	})
 
-	When("the cores are not a positive quantity", func() {
+	When("the class has an older stamp", func() {
 		BeforeEach(func() {
-			pending = pendingClass()
-			vmopv1.SetClassLegacyCPU(&pending.ObjectMeta, vmopv1.ClassLegacyCPU{
-				Requests: vmopv1.ClassLegacyCPUValue{Cores: "0"},
-				Limits:   vmopv1.ClassLegacyCPUValue{Cores: "garbage"},
+			class.Annotations = map[string]string{
+				pkgconst.ClassZoneBackfillVersionAnnotationKey: "0",
+			}
+		})
+
+		It("nudges", func() {
+			Expect(reconcile()).To(Equal(ctrl.Result{}))
+			Expect(patches).To(HaveLen(1))
+		})
+	})
+
+	When("the classless VM capability is disabled", func() {
+		BeforeEach(func() {
+			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+				config.Features.VMServiceClasslessVM = false
 			})
 		})
 
-		It("never resolves, so it does not poll", func() {
-			result, err := reconcile()
-			Expect(err).ToNot(HaveOccurred())
-			Expect(result).To(Equal(ctrl.Result{}))
+		It("does not nudge", func() {
+			Expect(reconcile()).To(Equal(ctrl.Result{}))
 			Expect(patches).To(BeEmpty())
 		})
 	})
 
 	When("the class is being deleted", func() {
 		BeforeEach(func() {
-			pending.Finalizers = []string{"test.vmoperator.vmware.com/keep"}
-			now := metav1.Now()
-			pending.DeletionTimestamp = &now
+			class.Finalizers = []string{"test"}
+			class.DeletionTimestamp = &metav1.Time{Time: time.Now()}
 		})
 
-		It("does not patch or requeue", func() {
-			result, err := reconcile()
-			Expect(err).ToNot(HaveOccurred())
-			Expect(result).To(Equal(ctrl.Result{}))
+		It("does not nudge", func() {
+			Expect(reconcile()).To(Equal(ctrl.Result{}))
 			Expect(patches).To(BeEmpty())
 		})
 	})
 
-	Describe("the field index", func() {
-		It("only has a class that is waiting", func() {
-			Expect(virtualmachineclass.PendingLegacyCPUIndexFunc(pending)).To(Equal([]string{"true"}))
-
-			resolved := pendingClass()
-			resolved.Spec.Resources.Requests.CPUFrequency = vmopv1.FixedClassCPUFrequency(4000)
-			vmopv1.SetClassLegacyCPU(&resolved.ObjectMeta, vmopv1.ClassLegacyCPU{
-				Requests: vmopv1.ClassLegacyCPUValue{Cores: "2", MHz: 2000},
-			})
-			Expect(virtualmachineclass.PendingLegacyCPUIndexFunc(resolved)).To(BeEmpty())
-
-			Expect(virtualmachineclass.PendingLegacyCPUIndexFunc(&vmopv1.VirtualMachineClass{})).To(BeEmpty())
-			Expect(virtualmachineclass.PendingLegacyCPUIndexFunc(&vimv1.ConfigTarget{})).To(BeEmpty())
-		})
-	})
-
-	Describe("the pending classes mapper and the ConfigTarget predicate", func() {
-		target := func(mhz int64) *vimv1.ConfigTarget {
-			t := &vimv1.ConfigTarget{}
-			t.Name = "domain-c1"
-			t.Status.MinHostCPUMHz = mhz
-			return t
-		}
-
-		It("enqueues only the classes that are waiting", func() {
-			other := pendingClass()
-			other.Namespace = "other-ns"
+	Describe("the zone data mapper", func() {
+		It("enqueues every class", func() {
+			other := class.DeepCopy()
 			other.Name = "other"
-			resolved := pendingClass()
-			resolved.Name = "resolved"
-			resolved.Spec.Resources.Requests.CPUFrequency = vmopv1.FixedClassCPUFrequency(4000)
-			vmopv1.SetClassLegacyCPU(&resolved.ObjectMeta, vmopv1.ClassLegacyCPU{
-				Requests: vmopv1.ClassLegacyCPUValue{Cores: "2", MHz: 2000},
-			})
-			plain := &vmopv1.VirtualMachineClass{
-				ObjectMeta: metav1.ObjectMeta{Name: "plain", Namespace: namespace},
-			}
+			other.ResourceVersion = ""
+			Expect(c.Create(ctx, other)).To(Succeed())
 
-			indexed := fake.NewClientBuilder().
-				WithScheme(builder.NewScheme()).
-				WithObjects(pending, other, resolved, plain).
-				WithIndex(
-					&vmopv1.VirtualMachineClass{},
-					virtualmachineclass.PendingLegacyCPUIndexKey,
-					virtualmachineclass.PendingLegacyCPUIndexFunc).
-				Build()
-
-			requests := virtualmachineclass.PendingClassesMapper(indexed)(ctx, target(2000))
+			requests := virtualmachineclass.ZoneDataMapper(c)(ctx, initObjs[0])
 			Expect(requests).To(ConsistOf(
 				ctrl.Request{NamespacedName: client.ObjectKey{Namespace: namespace, Name: name}},
-				ctrl.Request{NamespacedName: client.ObjectKey{Namespace: "other-ns", Name: "other"}},
+				ctrl.Request{NamespacedName: client.ObjectKey{Namespace: namespace, Name: "other"}},
 			))
 		})
 
-		It("only passes a published or lowered frequency", func() {
-			p := virtualmachineclass.ConfigTargetPredicate()
+		It("enqueues nothing if the classes cannot be listed", func() {
+			failing := builder.NewFakeClientWithInterceptors(interceptor.Funcs{
+				List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
+					return errors.New("boom")
+				},
+			})
+			Expect(virtualmachineclass.ZoneDataMapper(failing)(ctx, initObjs[0])).To(BeEmpty())
+		})
+	})
 
-			Expect(p.Create(event.CreateEvent{Object: target(2000)})).To(BeTrue())
-			Expect(p.Create(event.CreateEvent{Object: target(0)})).To(BeFalse())
+	Describe("the zone data predicate", func() {
+		p := virtualmachineclass.ZoneDataPredicate()
 
-			Expect(p.Update(event.UpdateEvent{ObjectOld: target(0), ObjectNew: target(2000)})).To(BeTrue())
-			Expect(p.Update(event.UpdateEvent{ObjectOld: target(3000), ObjectNew: target(2000)})).To(BeFalse())
-			Expect(p.Update(event.UpdateEvent{ObjectOld: target(2000), ObjectNew: target(2000)})).To(BeFalse())
-			Expect(p.Update(event.UpdateEvent{ObjectOld: target(2000), ObjectNew: target(0)})).To(BeFalse())
+		target := func(generation, observed int64) *vimv1.ConfigTarget {
+			t := &vimv1.ConfigTarget{}
+			t.Generation = generation
+			t.Status.ObservedGeneration = observed
+			return t
+		}
 
-			Expect(p.Delete(event.DeleteEvent{Object: target(2000)})).To(BeFalse())
-			Expect(p.Generic(event.GenericEvent{Object: target(2000)})).To(BeFalse())
+		It("passes an object that appears", func() {
+			Expect(p.Create(event.CreateEvent{Object: target(1, 0)})).To(BeTrue())
+		})
+
+		It("passes a change of the generation or the status", func() {
+			Expect(p.Update(event.UpdateEvent{
+				ObjectOld: target(1, 0), ObjectNew: target(1, 1)})).To(BeTrue())
+			Expect(p.Update(event.UpdateEvent{
+				ObjectOld: target(1, 1), ObjectNew: target(2, 1)})).To(BeTrue())
+		})
+
+		It("ignores an update that changes neither", func() {
+			Expect(p.Update(event.UpdateEvent{
+				ObjectOld: target(1, 1), ObjectNew: target(1, 1)})).To(BeFalse())
+		})
+
+		It("compares the status of the options", func() {
+			old := &vimv1.VirtualMachineConfigOptions{}
+			changed := old.DeepCopy()
+			changed.Status.ObservedGeneration = 1
+			Expect(p.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: old.DeepCopy()})).To(BeFalse())
+			Expect(p.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: changed})).To(BeTrue())
+
+			oldGuest := &vimv1.VirtualMachineGuestOptions{}
+			changedGuest := oldGuest.DeepCopy()
+			changedGuest.Status.HardwareVersions = []vimv1.VirtualMachineGuestOptionsHardwareVersionStatus{{}}
+			Expect(p.Update(event.UpdateEvent{
+				ObjectOld: oldGuest, ObjectNew: oldGuest.DeepCopy()})).To(BeFalse())
+			Expect(p.Update(event.UpdateEvent{
+				ObjectOld: oldGuest, ObjectNew: changedGuest})).To(BeTrue())
+		})
+
+		It("ignores deletes and generic events", func() {
+			Expect(p.Delete(event.DeleteEvent{Object: target(1, 1)})).To(BeFalse())
+			Expect(p.Generic(event.GenericEvent{Object: target(1, 1)})).To(BeFalse())
 		})
 	})
 }

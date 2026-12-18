@@ -22,8 +22,9 @@ type Zone struct {
 	// Name is the name of the zone.
 	Name string
 
-	// NotReady explains why the zone's hardware cannot be read yet, for
-	// example a cluster with no ready ConfigTarget. Empty when it can.
+	// NotReady explains to the tenant why the zone's resources cannot be
+	// read. It must not name hosts, clusters or ConfigTargets. Empty when
+	// they can.
 	NotReady string
 
 	// ConfigTargets are the ConfigTarget objects of the zone's clusters.
@@ -76,13 +77,14 @@ func SetStatus(class *vmopv1.VirtualMachineClass, zones []Zone) {
 }
 
 // SetEvaluationFailed marks the class not ready because it cannot be
-// evaluated. The zones and status.observedGeneration are not changed, so the
+// evaluated. The message does not carry the error, which may name the
+// infrastructure; the caller logs it. The zones and status.observedGeneration are not changed, so the
 // zones still describe the generation that observedGeneration names.
-func SetEvaluationFailed(class *vmopv1.VirtualMachineClass, err error) {
+func SetEvaluationFailed(class *vmopv1.VirtualMachineClass) {
 	c := pkgcond.FalseCondition(
 		vmopv1.VirtualMachineClassConditionReady,
 		vmopv1.VirtualMachineClassReasonEvaluationFailed,
-		"%s", err.Error())
+		"the class cannot be evaluated, retrying")
 	c.ObservedGeneration = class.Generation
 	class.Status.Conditions = pkgcond.Conditions(class.Status.Conditions).Set(c)
 }
@@ -106,7 +108,7 @@ func zoneStatus(
 	if zone.NotReady != "" {
 		set(pkgcond.FalseCondition(
 			vmopv1.VirtualMachineClassConditionReady,
-			vmopv1.VirtualMachineClassReasonInfraDetailsNotFound,
+			vmopv1.VirtualMachineClassReasonResourcesNotAvailable,
 			"%s", zone.NotReady))
 		conds = conds.Delete(vmopv1.VirtualMachineClassConditionCompatible)
 	} else {

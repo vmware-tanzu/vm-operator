@@ -171,7 +171,7 @@ func unitTestsReconcile() {
 					Expect(b.Name).To(Equal("zone-b"))
 					Expect(b.CPU).To(BeNil())
 					Expect(zoneCond(b, vmopv1.VirtualMachineClassConditionReady).Reason).To(
-						Equal(vmopv1.VirtualMachineClassReasonInfraDetailsNotFound))
+						Equal(vmopv1.VirtualMachineClassReasonResourcesNotAvailable))
 					Expect(zoneCond(b, vmopv1.VirtualMachineClassConditionCompatible)).To(BeNil())
 				})
 
@@ -184,7 +184,7 @@ func unitTestsReconcile() {
 					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
 					Expect(vmClass.Status.Zones[0].CPU).To(BeNil())
 					Expect(zoneCond(vmClass.Status.Zones[0], vmopv1.VirtualMachineClassConditionReady).Reason).To(
-						Equal(vmopv1.VirtualMachineClassReasonInfraDetailsNotFound))
+						Equal(vmopv1.VirtualMachineClassReasonResourcesNotAvailable))
 				})
 
 				It("reports Ready when every zone is ready", func() {

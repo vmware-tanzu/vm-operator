@@ -44,10 +44,11 @@ const (
 	// shows the narrowed policy, and the message names each narrowed field.
 	VirtualMachineClassReasonNarrowed = "Narrowed"
 
-	// VirtualMachineClassReasonInfraDetailsNotFound is the reason for a False
-	// VirtualMachineClassReady condition on a zone whose hardware cannot be
-	// read yet, for example when it has no ConfigTarget.
-	VirtualMachineClassReasonInfraDetailsNotFound = "InfraDetailsNotFound"
+	// VirtualMachineClassReasonResourcesNotAvailable is the reason for a
+	// False VirtualMachineClassReady condition on a zone whose resources
+	// cannot be read, for example when the zone has no resources or they are
+	// not read yet. The message does not name the infrastructure.
+	VirtualMachineClassReasonResourcesNotAvailable = "ResourcesNotAvailable"
 
 	// VirtualMachineClassReasonZonesNotReady is the reason for a False
 	// VirtualMachineClassReady condition on the class when at least one zone
@@ -56,8 +57,9 @@ const (
 
 	// VirtualMachineClassReasonEvaluationFailed is the reason for a False
 	// VirtualMachineClassReady condition on the class when the class cannot
-	// be evaluated, for example on a transient error. The zones keep their
-	// earlier value and status.observedGeneration is not changed.
+	// be evaluated, for example on a transient error. The message does not
+	// carry the error. The zones keep their earlier value and
+	// status.observedGeneration is not changed.
 	VirtualMachineClassReasonEvaluationFailed = "EvaluationFailed"
 )
 

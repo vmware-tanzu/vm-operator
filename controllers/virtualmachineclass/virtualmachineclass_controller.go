@@ -233,9 +233,9 @@ func (r *Reconciler) ReconcileNormal(vmClassCtx *pkgctx.VirtualMachineClassConte
 // class's namespace. When the zones cannot be read, the class is marked not
 // ready and its earlier zones are kept.
 func (r *Reconciler) reconcileStatus(vmClassCtx *pkgctx.VirtualMachineClassContext) error {
-	zones, err := r.zones(vmClassCtx, vmClassCtx.VMClass.Namespace)
+	zones, err := r.zones(vmClassCtx, vmClassCtx.Logger, vmClassCtx.VMClass.Namespace)
 	if err != nil {
-		pkgvmclass.SetEvaluationFailed(vmClassCtx.VMClass, err)
+		pkgvmclass.SetEvaluationFailed(vmClassCtx.VMClass)
 		return err
 	}
 	pkgvmclass.SetStatus(vmClassCtx.VMClass, zones)
@@ -245,7 +245,11 @@ func (r *Reconciler) reconcileStatus(vmClassCtx *pkgctx.VirtualMachineClassConte
 // zones returns the zones of the namespace with the ConfigTargets of their
 // clusters. A zone is not ready when it has no cluster, or a cluster has no
 // ready ConfigTarget. A zone being deleted is left out.
-func (r *Reconciler) zones(ctx context.Context, namespace string) ([]pkgvmclass.Zone, error) {
+func (r *Reconciler) zones(
+	ctx context.Context,
+	logger logr.Logger,
+	namespace string) ([]pkgvmclass.Zone, error) {
+
 	var list topologyv1.ZoneList
 	if err := r.List(ctx, &list, client.InNamespace(namespace)); err != nil {
 		return nil, fmt.Errorf("failed to list zones in %s: %w", namespace, err)
@@ -278,9 +282,12 @@ func (r *Reconciler) zones(ctx context.Context, namespace string) ([]pkgvmclass.
 
 		switch {
 		case len(obj.Spec.ManagedVMs.ClusterMoIDs) == 0:
-			zone.NotReady = "the zone has no cluster"
+			logger.V(4).Info("Zone has no cluster", "zone", obj.Name)
+			zone.NotReady = "the zone has no resources"
 		case len(missing) > 0:
-			zone.NotReady = "no ready ConfigTarget for clusters: " + strings.Join(missing, ", ")
+			logger.V(4).Info("Zone has clusters with no ready ConfigTarget",
+				"zone", obj.Name, "clusters", missing)
+			zone.NotReady = "the zone's resources are not available yet"
 		}
 		zones = append(zones, zone)
 	}

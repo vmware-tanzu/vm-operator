@@ -23,7 +23,6 @@ import (
 	vmopv1a2 "github.com/vmware-tanzu/vm-operator/api/v1alpha2"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
-	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
@@ -104,7 +103,7 @@ func VMNetworkSpec(ctx context.Context, inputGetter func() VMNetworkSpecInput) {
 		vmMoID := vmoperator.WaitForVirtualMachineMOID(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 		// With classless VMs or NIC unit numbers enabled, the webhook denies
 		// interface changes until the VM has been upgraded.
-		waitForVMUpgraded(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+		vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 		vmMoRef := types.ManagedObjectReference{Type: "VirtualMachine", Value: vmMoID}
 
 		vCenterClient := vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
@@ -204,7 +203,7 @@ func VMNetworkSpec(ctx context.Context, inputGetter func() VMNetworkSpecInput) {
 		vmMoID := vmoperator.WaitForVirtualMachineMOID(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 		// With classless VMs or NIC unit numbers enabled, the webhook denies
 		// interface changes until the VM has been upgraded.
-		waitForVMUpgraded(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+		vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 		vmMoRef := types.ManagedObjectReference{Type: "VirtualMachine", Value: vmMoID}
 
 		vCenterClient := vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
@@ -338,6 +337,7 @@ func VMNetworkSpec(ctx context.Context, inputGetter func() VMNetworkSpecInput) {
 				vmopv1.VirtualMachinePowerStateOff)
 
 			moRef := vmoperator.WaitForVirtualMachineMoRef(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 			expectEthCards(ctx, config, propCollector, moRef, false)
 
 			By("Add external network interface to VM Spec as a privileged user")
@@ -557,22 +557,4 @@ func VMNetworkSpec(ctx context.Context, inputGetter func() VMNetworkSpecInput) {
 				"non-privileged user should not be able to set an external network interface")
 		})
 	})
-}
-
-// waitForVMUpgraded waits for the VM to be marked as upgraded to the current
-// feature version, which the validation webhook requires before it allows
-// changes to spec.network.interfaces.
-func waitForVMUpgraded(
-	ctx context.Context,
-	config *e2eConfig.E2EConfig,
-	client ctrlclient.Client,
-	namespace, name string) {
-
-	Eventually(func(g Gomega) {
-		vm, err := utils.GetVirtualMachine(ctx, client, namespace, name)
-		g.Expect(err).ToNot(HaveOccurred())
-		g.Expect(vm.Annotations).To(HaveKey(pkgconst.UpgradedToFeatureVersionAnnotationKey),
-			"VM %s/%s has not been upgraded yet", namespace, name)
-	}, config.GetIntervals("default", "wait-virtual-machine-creation")...).Should(Succeed(),
-		"Timed out waiting for VM %s/%s to be upgraded", namespace, name)
 }

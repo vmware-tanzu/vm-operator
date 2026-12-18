@@ -1042,6 +1042,37 @@ func unitTestsReconcile() {
 				})
 			})
 
+			When("CnsNodeVMBatchAttachment has a mixed-case DiskUUID", func() {
+				BeforeEach(func() {
+					attachment := cnsBatchAttachmentForVMVolume(vm, []vmopv1.VirtualMachineVolume{vmVol1})
+					attachment.Status.VolumeStatus = append(attachment.Status.VolumeStatus,
+						cnsv1alpha1.VolumeStatus{
+							Name: vmVol1.Name,
+							PersistentVolumeClaim: cnsv1alpha1.PersistentVolumeClaimStatus{
+								ClaimName: claimName1,
+								Conditions: []metav1.Condition{
+									{
+										Type:   cnsv1alpha1.ConditionAttached,
+										Status: metav1.ConditionTrue,
+										Reason: "True",
+									},
+								},
+								DiskUUID: "6000C298-DF15-fe89-ddcb-8ea33329595d",
+							},
+						},
+					)
+
+					initObjects = append(initObjects, attachment)
+				})
+
+				It("stores the DiskUUID in the VM status in lower case", func() {
+					Expect(reconciler.ReconcileNormal(volCtx)).To(Succeed())
+
+					Expect(vm.Status.Volumes).To(ContainElement(
+						HaveField("DiskUUID", "6000c298-df15-fe89-ddcb-8ea33329595d")))
+				})
+			})
+
 			When("CnsNodeVMBatchAttachment have DiskUUID set", func() {
 				dummyDiskUUID1 := "z"
 				dummyDiskUUID2 := "a"

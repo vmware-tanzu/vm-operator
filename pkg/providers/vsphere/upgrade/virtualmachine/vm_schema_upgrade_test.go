@@ -1594,6 +1594,22 @@ var _ = Describe("ReconcileSchemaUpgrade", func() {
 			})
 		})
 
+		When("CNS attachment diskUUID differs from the disk UUID only by letter case", func() {
+			BeforeEach(func() {
+				// Vary the case in both directions: the first disk's CNS
+				// attachment is upper case, while the second disk's vCenter
+				// backing UUID is.
+				upperAttachment1 := builder.DummyCnsNodeVMAttachment(testAttachmentName1, testNamespace, testBiosUUID, testPVCName1, "DISK-UUID-1", true)
+				diskDevice2.Backing.(*vimtypes.VirtualDiskFlatVer2BackingInfo).Uuid = "DISK-UUID-2"
+				setupK8sClientWithAttachments(upperAttachment1, attachment2)
+			})
+
+			It("should backfill all placement info", func() {
+				assertPVCPlacementPopulated(vm.Spec.Volumes[0], 0, 0, vmopv1.VirtualControllerTypeSCSI)
+				assertPVCPlacementPopulated(vm.Spec.Volumes[1], 1, 0, vmopv1.VirtualControllerTypeSCSI)
+			})
+		})
+
 		When("VM has PVC volume without CNS attachment", func() {
 			BeforeEach(func() {
 				setupK8sClientWithAttachments(attachment1)

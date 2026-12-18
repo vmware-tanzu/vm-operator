@@ -584,7 +584,7 @@ func buildDiskUUIDToDiskInfoMap(
 	for _, disk := range diskDevices {
 		vdi := pkgutil.GetVirtualDiskInfo(disk)
 		if vdi.UUID != "" {
-			diskUUIDToDiskInfo[vdi.UUID] = vdi
+			diskUUIDToDiskInfo[pkgutil.DiskUUIDKey(vdi.UUID)] = vdi
 		}
 	}
 	return diskUUIDToDiskInfo
@@ -612,7 +612,7 @@ func buildPVCNameToDiskUUIDMap(
 		// Ignore Attached status since we are checking directly against
 		// the attached virtual devices.
 		if diskUUID != "" && pvcName != "" {
-			pvcNameToDiskUUID[pvcName] = diskUUID
+			pvcNameToDiskUUID[pvcName] = pkgutil.DiskUUIDKey(diskUUID)
 		}
 	}
 	return pvcNameToDiskUUID
@@ -644,7 +644,7 @@ func reconcilePVCVolumePlacement(
 			"diskUUID", diskUUID)
 		return
 	}
-	info, ok := diskUUIDToDiskInfo[diskUUID]
+	info, ok := diskUUIDToDiskInfo[pkgutil.DiskUUIDKey(diskUUID)]
 	if !ok {
 		logger.V(4).Info("Skipping volume due file backing not found",
 			"diskUUID", diskUUID)

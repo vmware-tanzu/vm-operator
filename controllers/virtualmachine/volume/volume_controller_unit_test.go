@@ -1139,6 +1139,26 @@ FaultMessage: ([]vimtypes.LocalizableMessage) \u003cnil\u003e\\n }\\n },\\n Type
 				})
 			})
 
+			When("CnsNodeVmAttachments have a mixed-case DiskUUID", func() {
+				BeforeEach(func() {
+					attachment1 := cnsAttachmentForVMVolume(vm, vmVol1)
+					attachment1.Status.Attached = true
+					attachment1.Status.AttachmentMetadata = map[string]string{
+						cnsv1alpha1.AttributeFirstClassDiskUUID: "6000C298-DF15-fe89-ddcb-8ea33329595d",
+					}
+
+					initObjects = append(initObjects, attachment1)
+				})
+
+				It("stores the DiskUUID in the VM status in lower case", func() {
+					Expect(reconciler.ReconcileNormal(volCtx)).To(Succeed())
+
+					Expect(vm.Status.Volumes).To(HaveLen(2))
+					Expect(vm.Status.Volumes).To(ContainElement(
+						HaveField("DiskUUID", "6000c298-df15-fe89-ddcb-8ea33329595d")))
+				})
+			})
+
 			When("CnsNodeVmAttachments have DiskUUID set", func() {
 				dummyDiskUUID1 := "z"
 				dummyDiskUUID2 := "a"

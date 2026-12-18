@@ -732,6 +732,16 @@ When `VirtualMachineEncryptionSynced` has `status: False`, the `reason` field ma
 
 If the condition is ever false, please refer first to the condition's `reason` field and then `message` for more information.
 
+##### EncryptionSynced While Moving To A VolumeAttributesClass
+
+When the `StoragePolicyMutability` capability is enabled and `spec.volumeAttributesClassName` is changed, the mobility operator moves the VM to the storage policy of the new class with a `VirtualMachineInfraMigration`, and applies the encryption that the policy requires. Until `status.volumeAttributesClassName` is the class in `spec.volumeAttributesClassName`, the VM is still moving, so its crypto state does not yet describe the result of the move. During that time, the condition `VirtualMachineEncryptionSynced` is `False` and reports the `Ready` condition of the `VirtualMachineInfraMigration` that has the same namespace and name as the VM, instead of the crypto state, with the following reasons, which are the ones of the mobility operator. This only applies to a VM that is encrypted, or whose new storage policy is encrypted. Once `status.volumeAttributesClassName` is recorded, the condition reports from the crypto state again, as described above.
+
+| Reason | Description |
+|--------|-------------|
+| `ObjectNotFound` | There is no `VirtualMachineInfraMigration` for the VM yet. |
+| `InProgress` | The `VirtualMachineInfraMigration` has not reported `Ready` for its current spec, or is `Ready` but `status.volumeAttributesClassName` is not yet recorded. |
+| Any other | The `VirtualMachineInfraMigration` reports `Ready` as `False` or `Unknown`, and its reason and message are carried as they are. The migration retries most reasons, and see the VM's `VirtualMachineInfraMigrationReady` condition for the details. `NotSupported` and `Infeasible` mean it cannot proceed without a change to its spec. |
+
 ## Networking
 
 The `spec.network` field may be used to configure networking for a `VirtualMachine` resource.

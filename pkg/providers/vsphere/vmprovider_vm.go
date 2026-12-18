@@ -2594,7 +2594,7 @@ func (vs *vSphereVMProvider) vmCreateGetStoragePrereqs(
 		var addedVolumes bool
 		createArgs.HasInstanceStorage, addedVolumes = AddInstanceStorageVolumes(
 			vmCtx,
-			createArgs.VMClass.Spec.Hardware.InstanceStorage)
+			createArgs.VMClass.Spec.Hardware.InstanceStorage.GetDefault())
 		if addedVolumes {
 			// Return to update the VM Spec with the just added volumes. This is so
 			// that the VM controller will see the VM has instance storage volumes

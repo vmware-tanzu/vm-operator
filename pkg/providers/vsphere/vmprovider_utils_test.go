@@ -1015,7 +1015,7 @@ var _ = Describe("Utils", func() {
 		When("InstanceStorage FFS is enabled", func() {
 
 			It("VM Class does not contain instance storage volumes", func() {
-				is, added := vsphere.AddInstanceStorageVolumes(vmCtx, vmClass.Spec.Hardware.InstanceStorage)
+				is, added := vsphere.AddInstanceStorageVolumes(vmCtx, vmClass.Spec.Hardware.InstanceStorage.GetDefault())
 				Expect(is).To(BeFalse())
 				Expect(added).To(BeFalse())
 				Expect(vmopv1util.FilterInstanceStorageVolumes(vmCtx.VM)).To(BeEmpty())
@@ -1023,26 +1023,26 @@ var _ = Describe("Utils", func() {
 
 			When("Instance Volume is added in VM Class", func() {
 				BeforeEach(func() {
-					vmClass.Spec.Hardware.InstanceStorage = builder.DummyInstanceStorage()
+					vmClass.Spec.Hardware.InstanceStorage = builder.DummyInstanceStoragePolicy()
 				})
 
 				It("Instance Volumes should be added", func() {
-					is, added := vsphere.AddInstanceStorageVolumes(vmCtx, vmClass.Spec.Hardware.InstanceStorage)
+					is, added := vsphere.AddInstanceStorageVolumes(vmCtx, vmClass.Spec.Hardware.InstanceStorage.GetDefault())
 					Expect(is).To(BeTrue())
 					Expect(added).To(BeTrue())
-					expectInstanceStorageVolumes(vmCtx.VM, vmClass.Spec.Hardware.InstanceStorage)
+					expectInstanceStorageVolumes(vmCtx.VM, vmClass.Spec.Hardware.InstanceStorage.GetDefault())
 				})
 
 				It("Instance Storage is already added to VM Spec.Volumes", func() {
-					is, added := vsphere.AddInstanceStorageVolumes(vmCtx, vmClass.Spec.Hardware.InstanceStorage)
+					is, added := vsphere.AddInstanceStorageVolumes(vmCtx, vmClass.Spec.Hardware.InstanceStorage.GetDefault())
 					Expect(is).To(BeTrue())
 					Expect(added).To(BeTrue())
 
 					isVolumesBefore := vmopv1util.FilterInstanceStorageVolumes(vmCtx.VM)
-					expectInstanceStorageVolumes(vmCtx.VM, vmClass.Spec.Hardware.InstanceStorage)
+					expectInstanceStorageVolumes(vmCtx.VM, vmClass.Spec.Hardware.InstanceStorage.GetDefault())
 
 					// Instance Storage is already configured, should not patch again
-					is, added = vsphere.AddInstanceStorageVolumes(vmCtx, vmClass.Spec.Hardware.InstanceStorage)
+					is, added = vsphere.AddInstanceStorageVolumes(vmCtx, vmClass.Spec.Hardware.InstanceStorage.GetDefault())
 					Expect(is).To(BeTrue())
 					Expect(added).To(BeFalse())
 					isVolumesAfter := vmopv1util.FilterInstanceStorageVolumes(vmCtx.VM)

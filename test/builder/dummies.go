@@ -309,6 +309,13 @@ func DummyInstanceStorage() vmopv1.InstanceStorage {
 	}
 }
 
+// DummyInstanceStoragePolicy returns an instance storage policy whose default
+// is DummyInstanceStorage.
+func DummyInstanceStoragePolicy() *vmopv1.InstanceStoragePolicy {
+	is := DummyInstanceStorage()
+	return &vmopv1.InstanceStoragePolicy{Default: &is}
+}
+
 func DummyInstanceStorageVirtualMachineVolumes() []vmopv1.VirtualMachineVolume {
 	return []vmopv1.VirtualMachineVolume{
 		{

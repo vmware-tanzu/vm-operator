@@ -228,7 +228,7 @@ A class has two identities. The id is what clients (the provider's class APIs, V
 - The writer (the provider, or conversion on upgrade) chooses `metadata.name`. It is never derived from a field after create, because a Kubernetes name is fixed at create time.
 - The mutating webhook fills an unset `externalID` and `name` from the rules in the table, so a client that predates the fields (a v1alpha5 writer, an older provider) still produces a complete class. The validating webhook rejects a class that breaks the table's equalities.
 - Both fields are immutable once set. The CEL rule on each is `oldSelf == '' || self == oldSelf` (set once, then fixed), because an older writer may not send them. A different name is a different object in the namespace; renaming a class means creating a new one.
-- `spec.name` is unique among the classes in `vmware-system-vmop`: two classes with the same name would collide when copied into the same namespace. The validating webhook rejects the second one, using a field index on `spec.name`. [NEEDS CLARIFICATION: whether the provider also enforces the uniqueness at its API, so a client sees the error at write time.]
+- `spec.name` does not have to be unique in `vmware-system-vmop`; that is the point of the separate id, which is unique there because it is `metadata.name`. The name only has to be unique in a namespace, and the namespace copy's `metadata.name` enforces that. Copying two classes with the same name into one namespace fails for the second at the API server (`AlreadyExists`); vm-operator adds no check. [NEEDS CLARIFICATION: how the provider reports a name conflict when it copies a class into a namespace.]
 - Neither field shapes a VM: both are excluded from the `ClassInstance` hash.
 
 ### Typed or raw, never both

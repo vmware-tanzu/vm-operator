@@ -122,7 +122,7 @@ type VirtualMachineClassSpec struct {
 	// the class it was copied from. It cannot be changed once set.
 	// If unset, it is set to metadata.name.
 	// +kubebuilder:validation:MaxLength=253
-	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$`
+	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$`
 	ExternalID string `json:"externalID,omitempty"`
 
 	// +optional
@@ -134,7 +134,7 @@ type VirtualMachineClassSpec struct {
 	// once set.
 	// If unset, it is set to metadata.name.
 	// +kubebuilder:validation:MaxLength=253
-	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$`
+	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$`
 	Name string `json:"name,omitempty"`
 
 	// +optional

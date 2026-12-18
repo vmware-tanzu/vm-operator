@@ -1761,7 +1761,7 @@ spec:
                   the class it was copied from. It cannot be changed once set.
                   If unset, it is set to metadata.name.
                 maxLength: 253
-                pattern: ^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$
+                pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$
                 type: string
               hardware:
                 description: |-
@@ -2202,7 +2202,7 @@ spec:
                   once set.
                   If unset, it is set to metadata.name.
                 maxLength: 253
-                pattern: ^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$
+                pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$
                 type: string
               network:
                 description: |-

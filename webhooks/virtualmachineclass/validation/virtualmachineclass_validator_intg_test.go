@@ -850,12 +850,16 @@ func intgTestsIdentity() {
 		})
 	})
 
-	When("a class has an id that is not a DNS subdomain", func() {
-		It("rejects it", func() {
-			class.Spec.ExternalID = "Not_A_DNS_Name"
-			Expect(ctx.Client.Create(ctx, class)).To(MatchError(ContainSubstring("spec.externalID")))
-		})
-	})
+	DescribeTable("a class id or name that is not a DNS subdomain",
+		func(id, name string) {
+			class.Spec.ExternalID, class.Spec.Name = id, name
+			Expect(ctx.Client.Create(ctx, class)).To(MatchError(ContainSubstring("spec.")))
+		},
+		Entry("uppercase and underscore id", "Not_A_DNS_Name", ""),
+		Entry("empty label in id", "a..b", ""),
+		Entry("label that starts with a dash in name", "", "a.-b"),
+		Entry("name over 253 characters", "", strings.Repeat("a", 254)),
+	)
 
 	When("a class outside the system namespace has a name other than metadata.name", func() {
 		It("rejects it", func() {

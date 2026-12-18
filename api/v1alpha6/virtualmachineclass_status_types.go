@@ -44,11 +44,6 @@ const (
 	// shows the narrowed policy, and the message names each narrowed field.
 	VirtualMachineClassReasonNarrowed = "Narrowed"
 
-	// VirtualMachineClassReasonNotAvailable is the reason for a False
-	// VirtualMachineClassReady condition on a zone that is outside the class
-	// or outside the namespace.
-	VirtualMachineClassReasonNotAvailable = "NotAvailable"
-
 	// VirtualMachineClassReasonZoneNotReady is the reason for a False
 	// VirtualMachineClassReady condition on a zone whose hardware cannot be
 	// read yet, for example when it has no ConfigTarget.

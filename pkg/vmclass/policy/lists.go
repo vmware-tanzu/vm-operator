@@ -53,7 +53,11 @@ func IntersectInt32List(
 		switch {
 		case !permits(a, v):
 		case !permits(b, v):
-			dropped = append(dropped, v)
+			// Only a value a listed is dropped. With no allowed list, a
+			// asked for nothing specific.
+			if a.Allowed != nil {
+				dropped = append(dropped, v)
+			}
 		default:
 			allowed = append(allowed, v)
 		}
@@ -118,7 +122,8 @@ func vgpuMatch(p *vmopv1.VGPUDeviceListPolicy, profile string) (*vmopv1.VGPUDevi
 // IntersectVGPUs returns a narrowed by b. b's allowed entries must each name
 // one profile, as a zone's do. The result's allowed list has b's entries that
 // a permits, with a's count, and no denied list. When b has no allowed list,
-// b's denied entries are added to a's. The result is nil, and the field is
+// b's denied entries are added to a's. a's default devices are always
+// checked against both. The result is nil, and the field is
 // reported as not compliant, when a default device's profile is not permitted
 // by both, or b has an entry that can match more than one profile (Milestone
 // 2). An allowed entry of a that matches nothing in b is not reported.
@@ -126,6 +131,21 @@ func IntersectVGPUs(
 	field string,
 	a, b *vmopv1.VGPUDeviceListPolicy,
 	issues *ComplianceIssues) *vmopv1.VGPUDeviceListPolicy {
+
+	permits := func(name string) (*vmopv1.VGPUDeviceAllowed, bool) {
+		if _, ok := vgpuMatch(b, name); !ok {
+			return nil, false
+		}
+		return vgpuMatch(a, name)
+	}
+
+	for _, d := range a.Default {
+		if _, ok := permits(d.ProfileName); !ok {
+			issues.notCompliantf(field, "default device %q has profile %q, which is not available",
+				d.Name, d.ProfileName)
+			return nil
+		}
+	}
 
 	if b.Allowed == nil {
 		out := a.DeepCopy()
@@ -145,21 +165,6 @@ func IntersectVGPUs(
 			return nil
 		}
 		names = append(names, name)
-	}
-
-	permits := func(name string) (*vmopv1.VGPUDeviceAllowed, bool) {
-		if _, ok := vgpuMatch(b, name); !ok {
-			return nil, false
-		}
-		return vgpuMatch(a, name)
-	}
-
-	for _, d := range a.Default {
-		if _, ok := permits(d.ProfileName); !ok {
-			issues.notCompliantf(field, "default device %q has profile %q, which is not available",
-				d.Name, d.ProfileName)
-			return nil
-		}
 	}
 
 	out := &vmopv1.VGPUDeviceListPolicy{
@@ -218,18 +223,6 @@ func IntersectDirectPathIODevices(
 	a, b *vmopv1.DynamicDirectPathIODeviceListPolicy,
 	issues *ComplianceIssues) *vmopv1.DynamicDirectPathIODeviceListPolicy {
 
-	if b.Allowed == nil {
-		out := a.DeepCopy()
-		out.Denied = append(out.Denied, b.DeepCopy().Denied...)
-		return out
-	}
-	for _, e := range *b.Allowed {
-		if e.VendorID == nil || e.DeviceID == nil {
-			issues.notCompliantf(field, "intersecting device patterns is not supported")
-			return nil
-		}
-	}
-
 	permits := func(vendorID, deviceID int64) (*vmopv1.DynamicDirectPathIODeviceAllowed, bool) {
 		if _, ok := deviceMatch(b, vendorID, deviceID); !ok {
 			return nil, false
@@ -242,6 +235,18 @@ func IntersectDirectPathIODevices(
 			issues.notCompliantf(field,
 				"default device %q (vendor %d, device %d) is not available",
 				d.Name, d.VendorID, d.DeviceID)
+			return nil
+		}
+	}
+
+	if b.Allowed == nil {
+		out := a.DeepCopy()
+		out.Denied = append(out.Denied, b.DeepCopy().Denied...)
+		return out
+	}
+	for _, e := range *b.Allowed {
+		if e.VendorID == nil || e.DeviceID == nil {
+			issues.notCompliantf(field, "intersecting device patterns is not supported")
 			return nil
 		}
 	}

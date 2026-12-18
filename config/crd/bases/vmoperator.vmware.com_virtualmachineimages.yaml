@@ -1884,8 +1884,9 @@ spec:
                       description: Key is the key part of the key/value pair.
                       type: string
                     value:
-                      description: Value is the optional value part of the key/value
-                        pair.
+                      description: |-
+                        Value is the optional value part of the key/value pair.
+                        If unset, the value is empty.
                       type: string
                   required:
                   - key

@@ -6,27 +6,30 @@ package v1alpha6
 
 import vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 
-// StringPolicy describes a free-form string. Allowed and denied are string
-// matchers with path.Match semantics: a string without any of the characters
-// *, ?, [ and \ matches exactly, and \* matches a literal asterisk. A * or ?
-// does not match a /, and a pattern that ends in a lone \ is invalid. Denied is
-// checked first.
+// StringPolicy describes a free-form string. The allowed and denied values are
+// glob patterns: a string without any of the characters *, ?, [ and \ matches
+// exactly, a * matches any sequence of characters other than /, a ? matches
+// any single character other than /, [ ] matches one character from a set or
+// range, and \ escapes the next character, so \* matches a literal asterisk. A
+// pattern that ends in a lone \ is invalid. Denied is checked first.
 // +kubebuilder:validation:XValidation:rule="!has(self.allowed) || size(self.allowed) == 0 || has(self.default)",message="a non-empty allowed list requires a default"
 type StringPolicy struct {
 	// Default is the value supplied by this class.
+	// If unset, the class supplies no default value.
 	// +optional
 	// +kubebuilder:validation:MaxLength=1024
 	Default *string `json:"default,omitempty"`
 
-	// Allowed contains the permitted values. Unset permits any value that is
-	// not denied; an empty list permits none.
+	// Allowed contains the permitted values. An empty list permits none.
+	// If unset, any value that is not denied is permitted.
 	// +optional
 	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=64
 	// +kubebuilder:validation:items:MaxLength=1024
 	Allowed *[]string `json:"allowed,omitempty"`
 
-	// Denied contains the prohibited values. It is checked before Allowed.
+	// Denied contains the prohibited values. It is checked before allowed.
+	// If unset, no value is denied.
 	// +optional
 	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=64
@@ -34,6 +37,7 @@ type StringPolicy struct {
 	Denied []string `json:"denied,omitempty"`
 
 	// Required disallows an empty value after defaulting.
+	// If unset, an empty value is permitted.
 	// +optional
 	Required *bool `json:"required,omitempty"`
 }
@@ -48,11 +52,13 @@ type StringPolicy struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.denied) || self.default.all(x, !(x in self.denied))",message="no default value may be denied"
 type Int32ListPolicy struct {
 	// Count bounds how many values a VM may have.
+	// If unset, the class sets no limit on the number of values.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 
 	// Default is the list a VM gets when it omits the list. An explicit list is
 	// never merged with it.
+	// If unset, a VM gets no values by default.
 	// +optional
 	// +listType=set
 	// +kubebuilder:validation:MaxItems=64
@@ -60,15 +66,16 @@ type Int32ListPolicy struct {
 	Default *[]int32 `json:"default,omitempty"`
 
 	// Allowed lists the values a VM may have. When set, a value that is not
-	// listed is rejected; when unset, any valid value is allowed; when empty, no
-	// value is allowed.
+	// listed is rejected, and when empty, no value is allowed.
+	// If unset, any valid value is allowed.
 	// +optional
 	// +listType=set
 	// +kubebuilder:validation:MaxItems=64
 	// +kubebuilder:validation:items:Minimum=0
 	Allowed *[]int32 `json:"allowed,omitempty"`
 
-	// Denied lists the values a VM may not have. It is checked before Allowed.
+	// Denied lists the values a VM may not have. It is checked before allowed.
+	// If unset, no value is denied.
 	// +optional
 	// +listType=set
 	// +kubebuilder:validation:MaxItems=64
@@ -79,10 +86,12 @@ type Int32ListPolicy struct {
 // ExtraConfigMatcher matches ExtraConfig items by their key field. An unset
 // key field matches any item.
 type ExtraConfigMatcher struct {
-	// Key is a pattern with path.Match semantics. A key without any of the
-	// characters *, ?, [ and \ matches exactly, and \* matches a literal
-	// asterisk. A * or ? does not match a /, and a pattern that ends in a lone \
-	// is invalid.
+	// Key is a glob pattern. A key without any of the characters *, ?, [ and \
+	// matches exactly. A * matches any sequence of characters other than /, a ?
+	// matches any single character other than /, [ ] matches one character from
+	// a set or range, and \ escapes the next character, so \* matches a
+	// literal asterisk. A pattern that ends in a lone \ is invalid.
+	// If unset, the entry matches an item with any key.
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=512
@@ -97,12 +106,15 @@ type ExtraConfigAllowed struct {
 	// Count bounds how many items this entry matches. Not yet enforced against
 	// VMs: the class stores and validates its shape, and the checks against
 	// VMs are a later change.
+	// If unset, the class sets no limit on how many items the entry matches.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 
 	// Value bounds the value of the items this entry matches. Not yet enforced
 	// against VMs: the class stores and validates its shape, and the checks
 	// against VMs are a later change.
+	// If unset, the class does not restrict the value of the items the entry
+	// matches.
 	// +optional
 	Value *StringPolicy `json:"value,omitempty"`
 }
@@ -115,11 +127,13 @@ type ExtraConfigListPolicy struct {
 	// Count bounds how many items a VM may have. Not yet enforced against VMs:
 	// the class stores and validates its shape, and the checks against VMs are a
 	// later change.
+	// If unset, the class sets no limit on the number of items.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 
 	// Default is the list a VM gets when it omits the list. An explicit list is
 	// never merged with it.
+	// If unset, a VM gets no items by default.
 	// +optional
 	// +listType=map
 	// +listMapKey=key
@@ -127,18 +141,20 @@ type ExtraConfigListPolicy struct {
 	Default []vmopv1common.KeyValuePair `json:"default,omitempty"`
 
 	// Allowed lists the items a VM may have. The first entry that matches an
-	// item applies to it. When set, an item that no entry matches is rejected;
-	// when unset, any item is allowed; when empty, no item is allowed. Not yet
-	// enforced against VMs: the class stores and validates its shape, and the
-	// checks against VMs are a later change.
+	// item applies to it. When set, an item that no entry matches is rejected,
+	// and when empty, no item is allowed. Not yet enforced against VMs: the
+	// class stores and validates its shape, and the checks against VMs are a
+	// later change.
+	// If unset, any item is allowed.
 	// +optional
 	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=256
 	Allowed *[]ExtraConfigAllowed `json:"allowed,omitempty"`
 
-	// Denied lists the items a VM may not have. It is checked before Allowed.
+	// Denied lists the items a VM may not have. It is checked before allowed.
 	// Not yet enforced against VMs: the class stores and validates its shape,
 	// and the checks against VMs are a later change.
+	// If unset, no item is denied.
 	// +optional
 	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=256
@@ -149,30 +165,44 @@ type ExtraConfigListPolicy struct {
 // policies. Each field sits at the same path as the VM's spec.advanced.
 type VirtualMachineClassAdvancedPolicy struct {
 	// PreferHTEnabled prefers hyperthreads of the same physical core.
+	// If unset, the class lists no policy for this setting, so it supplies no default and
+	// unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
 	PreferHTEnabled *BoolPolicy `json:"preferHtEnabled,omitempty"`
 
 	// HugePages1GEnabled enables 1 GB huge-page memory backing.
+	// If unset, the class lists no policy for this setting, so it supplies no default and
+	// unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
 	HugePages1GEnabled *BoolPolicy `json:"hugePages1GEnabled,omitempty"`
 
 	// TimeTrackerLowLatencyEnabled enables low-latency time tracking.
+	// If unset, the class lists no policy for this setting, so it supplies no default and
+	// unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
 	TimeTrackerLowLatencyEnabled *BoolPolicy `json:"timeTrackerLowLatencyEnabled,omitempty"`
 
 	// CPUAffinityExclusiveNoStatsEnabled disables per-VM CPU accounting.
+	// If unset, the class lists no policy for this setting, so it supplies no default and
+	// unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
 	CPUAffinityExclusiveNoStatsEnabled *BoolPolicy `json:"cpuAffinityExclusiveNoStatsEnabled,omitempty"`
 
 	// VMXSwapEnabled permits swapping the VMX process's memory.
+	// If unset, the class lists no policy for this setting, so it supplies no default and
+	// unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
 	VMXSwapEnabled *BoolPolicy `json:"vmxSwapEnabled,omitempty"`
 
 	// PNUMANodeAffinity pins the VM to physical NUMA node IDs.
+	// If unset, the class lists no physical NUMA node affinity, so it supplies
+	// no default and unlistedFieldPolicy decides whether a VM may set one.
 	// +optional
 	PNUMANodeAffinity *Int32ListPolicy `json:"pnumaNodeAffinity,omitempty"`
 
 	// ExtraConfig describes VMX properties without a typed policy.
+	// If unset, the class lists no extra configuration items, so it supplies no
+	// default items and unlistedFieldPolicy decides whether a VM may set any.
 	// +optional
 	ExtraConfig *ExtraConfigListPolicy `json:"extraConfig,omitempty"`
 }

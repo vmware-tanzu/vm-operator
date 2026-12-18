@@ -12,13 +12,19 @@ import "k8s.io/apimachinery/pkg/api/resource"
 // +kubebuilder:validation:XValidation:rule="!has(self.min) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.min))) >= 0",message="default must not be below min"
 // +kubebuilder:validation:XValidation:rule="!has(self.max) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.max))) <= 0",message="default must not exceed max"
 type ResourceQuantityRange struct {
-	// Min is the inclusive lower bound.
+	// Min is the inclusive lower bound, as a Kubernetes quantity string, for
+	// example "2" for a vCPU count or "4Gi" for memory.
+	// If unset, the range has no lower bound.
 	// +optional
 	Min *resource.Quantity `json:"min,omitempty"`
-	// Max is the inclusive upper bound.
+	// Max is the inclusive upper bound, as a Kubernetes quantity string, for
+	// example "16" for a vCPU count or "64Gi" for memory.
+	// If unset, the range has no upper bound.
 	// +optional
 	Max *resource.Quantity `json:"max,omitempty"`
-	// Default is the value supplied by this class.
+	// Default is the value supplied by this class, as a Kubernetes quantity
+	// string, for example "4" for a vCPU count or "8Gi" for memory.
+	// If unset, the class supplies no default value.
 	// +optional
 	Default *resource.Quantity `json:"default,omitempty"`
 }
@@ -27,9 +33,12 @@ type ResourceQuantityRange struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.allowOverride) || self.allowOverride || has(self.default)",message="a fixed boolean requires a default"
 type BoolPolicy struct {
 	// Default is the value supplied by the class.
+	// If unset, the class supplies no value and vSphere decides.
 	// +optional
 	Default *bool `json:"default,omitempty"`
-	// AllowOverride permits a different value below this class.
+	// AllowOverride permits a VM of this class to set a different value. When
+	// false, the default is fixed and a VM may not change it.
+	// If unset, a VM may set a different value.
 	// +optional
 	AllowOverride *bool `json:"allowOverride,omitempty"`
 }
@@ -40,12 +49,15 @@ type BoolPolicy struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.max) || !has(self.default) || self.default <= self.max",message="default must not exceed max"
 type IntRange struct {
 	// Min is the inclusive lower bound.
+	// If unset, the range has no lower bound.
 	// +optional
 	Min *int32 `json:"min,omitempty"`
 	// Max is the inclusive upper bound.
+	// If unset, the range has no upper bound.
 	// +optional
 	Max *int32 `json:"max,omitempty"`
 	// Default is the value supplied by the class.
+	// If unset, the class supplies no default value.
 	// +optional
 	Default *int32 `json:"default,omitempty"`
 }
@@ -90,20 +102,21 @@ type LongRange struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.allowed) || self.allowed.all(x, self.allowed.exists_one(y, y == x))",message="allowed values must be unique"
 type EnumPolicy struct {
 	// Default is the value supplied by this class.
+	// If unset, the class supplies no default value.
 	// +optional
 	// +kubebuilder:validation:MaxLength=253
 	Default *string `json:"default,omitempty"`
-	// Allowed contains the permitted values. Unset permits any value; an empty
-	// list permits none.
-	// The list and its items are bounded so the CEL rules that range over them
-	// have a fixed worst-case cost. Values are names of namespaced objects, so
-	// 253 (a DNS subdomain) covers any name.
+	// Allowed contains the permitted values. An empty list permits none. The
+	// list holds at most 64 values of at most 253 characters each, which covers
+	// the name of any namespaced object.
+	// If unset, any value is permitted.
 	// +optional
 	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=64
 	// +kubebuilder:validation:items:MaxLength=253
 	Allowed *[]string `json:"allowed,omitempty"`
 	// Required disallows an empty value after defaulting.
+	// If unset, an empty value is permitted.
 	// +optional
 	Required *bool `json:"required,omitempty"`
 }
@@ -114,11 +127,13 @@ type EnumPolicy struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.min) || !has(self.max) || self.min <= self.max",message="min must not exceed max"
 type CountRange struct {
 	// Min is the inclusive lower bound.
+	// If unset, the class sets no minimum count.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	Min *int32 `json:"min,omitempty"`
 
 	// Max is the inclusive upper bound.
+	// If unset, the class sets no maximum count.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	Max *int32 `json:"max,omitempty"`
@@ -141,6 +156,7 @@ type VGPUDevice struct {
 
 	// Type identifies the vGPU vendor plugin. Only Nvidia is supported. It
 	// matches the type of the vGPU devices of a VM.
+	// If unset, Nvidia is used.
 	// +optional
 	// +kubebuilder:default=Nvidia
 	// +kubebuilder:validation:Enum=Nvidia
@@ -172,6 +188,7 @@ type DynamicDirectPathIODevice struct {
 
 	// CustomLabel selects a device backing. It is passed through to the
 	// device and is neither a key nor bounded by the class.
+	// If unset, no custom label is passed to the device.
 	// +optional
 	CustomLabel string `json:"customLabel,omitempty"`
 }
@@ -179,9 +196,12 @@ type DynamicDirectPathIODevice struct {
 // VGPUDeviceMatcher matches vGPU devices by their key field. An unset key
 // field matches any device.
 type VGPUDeviceMatcher struct {
-	// ProfileName is a pattern with path.Match semantics. A name without any
-	// of the characters *, ? and [ matches exactly, and \* matches a literal
-	// asterisk.
+	// ProfileName is a glob pattern. A name without any of the characters *,
+	// ?, [ and \ matches exactly. A * matches any sequence of characters other
+	// than /, a ? matches any single character other than /, [ ] matches one
+	// character from a set or range, and \ escapes the next character, so \*
+	// matches a literal asterisk.
+	// If unset, the entry matches a device with any profile name.
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	ProfileName *string `json:"profileName,omitempty"`
@@ -195,6 +215,7 @@ type VGPUDeviceAllowed struct {
 	// Count bounds how many devices this entry matches. Not yet enforced: the
 	// class stores and validates its shape, and VM device lists and the checks
 	// against them are later changes.
+	// If unset, the class sets no limit on how many devices the entry matches.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 }
@@ -203,12 +224,14 @@ type VGPUDeviceAllowed struct {
 // their key fields. An unset key field matches any device.
 type DynamicDirectPathIODeviceMatcher struct {
 	// VendorID matches the vendor exactly.
+	// If unset, the entry matches a device from any vendor.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=65535
 	VendorID *int64 `json:"vendorID,omitempty"`
 
 	// DeviceID matches the device model exactly.
+	// If unset, the entry matches any device model.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=65535
@@ -224,6 +247,7 @@ type DynamicDirectPathIODeviceAllowed struct {
 	// Count bounds how many devices this entry matches. Not yet enforced: the
 	// class stores and validates its shape, and VM device lists and the checks
 	// against them are later changes.
+	// If unset, the class sets no limit on how many devices the entry matches.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 }
@@ -236,11 +260,13 @@ type VGPUDeviceListPolicy struct {
 	// Count bounds how many devices a VM may have. Not yet enforced against
 	// VMs: the class stores and validates its shape, and VM device lists and the
 	// checks against them are later changes.
+	// If unset, the class sets no limit on the number of devices.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 
 	// Default is the list a VM gets when it omits the list. An explicit list
 	// is never merged with it.
+	// If unset, a VM gets no devices by default.
 	// +optional
 	// +listType=map
 	// +listMapKey=name
@@ -248,17 +274,18 @@ type VGPUDeviceListPolicy struct {
 
 	// Allowed lists the devices a VM may have. The first entry that matches a
 	// device applies to it. When set, a device that no entry matches is
-	// rejected; when unset, any device is allowed; when empty, no device is
-	// allowed. Not yet enforced against VMs:
-	// the class stores and validates its shape, and VM device lists and the
-	// checks against them are later changes.
+	// rejected, and when empty, no device is allowed. Not yet enforced against
+	// VMs: the class stores and validates its shape, and VM device lists and
+	// the checks against them are later changes.
+	// If unset, any device is allowed.
 	// +optional
 	// +listType=atomic
 	Allowed *[]VGPUDeviceAllowed `json:"allowed,omitempty"`
 
 	// Denied lists the devices a VM may not have. It is checked before
-	// Allowed. Not yet enforced against VMs: the class stores and validates its
+	// allowed. Not yet enforced against VMs: the class stores and validates its
 	// shape, and VM device lists and the checks against them are later changes.
+	// If unset, no device is denied.
 	// +optional
 	// +listType=atomic
 	Denied []VGPUDeviceMatcher `json:"denied,omitempty"`
@@ -272,11 +299,13 @@ type DynamicDirectPathIODeviceListPolicy struct {
 	// Count bounds how many devices a VM may have. Not yet enforced against
 	// VMs: the class stores and validates its shape, and VM device lists and the
 	// checks against them are later changes.
+	// If unset, the class sets no limit on the number of devices.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 
 	// Default is the list a VM gets when it omits the list. An explicit list
 	// is never merged with it.
+	// If unset, a VM gets no devices by default.
 	// +optional
 	// +listType=map
 	// +listMapKey=name
@@ -284,17 +313,18 @@ type DynamicDirectPathIODeviceListPolicy struct {
 
 	// Allowed lists the devices a VM may have. The first entry that matches a
 	// device applies to it. When set, a device that no entry matches is
-	// rejected; when unset, any device is allowed; when empty, no device is
-	// allowed. Not yet enforced against VMs:
-	// the class stores and validates its shape, and VM device lists and the
-	// checks against them are later changes.
+	// rejected, and when empty, no device is allowed. Not yet enforced against
+	// VMs: the class stores and validates its shape, and VM device lists and
+	// the checks against them are later changes.
+	// If unset, any device is allowed.
 	// +optional
 	// +listType=atomic
 	Allowed *[]DynamicDirectPathIODeviceAllowed `json:"allowed,omitempty"`
 
 	// Denied lists the devices a VM may not have. It is checked before
-	// Allowed. Not yet enforced against VMs: the class stores and validates its
+	// allowed. Not yet enforced against VMs: the class stores and validates its
 	// shape, and VM device lists and the checks against them are later changes.
+	// If unset, no device is denied.
 	// +optional
 	// +listType=atomic
 	Denied []DynamicDirectPathIODeviceMatcher `json:"denied,omitempty"`
@@ -309,6 +339,7 @@ type NetworkInterfaceListPolicy struct {
 	// interface the VM gets when it sets none. The VM API allows at most 10.
 	// Not yet enforced against VMs: the class stores and validates its shape,
 	// and the checks against VMs are a later change.
+	// If unset, the class sets no limit beyond the maximum of 10.
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="(!has(self.min) || self.min <= 10) && (!has(self.max) || self.max <= 10)",message="a VM can have at most 10 network interfaces"
 	Count *CountRange `json:"count,omitempty"`
@@ -318,6 +349,7 @@ type NetworkInterfaceListPolicy struct {
 	// mutation webhook names the interfaces eth0, eth1, and so on, and attaches
 	// each to the namespace's default network, so neither a name nor a network
 	// is set here.
+	// If unset, the class supplies no default list of interfaces.
 	// +optional
 	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=10

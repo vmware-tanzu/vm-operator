@@ -36,9 +36,9 @@ type VirtualMachineNetworkInterfaceTemplate struct {
 	// +kubebuilder:validation:Enum=VMXNet3;SRIOV;E1000;E1000e;VMXNet2;PCNet32
 
 	// Type is the NIC device model when set (VMXNet3, SRIOV, or legacy vSphere
-	// types: E1000, E1000e, VMXNet2, PCNet32). If omitted, VMXNet3 will be used
-	// for new network interfaces. When vmxnet3 tuning is present, Type must be
-	// VMXNet3.
+	// types: E1000, E1000e, VMXNet2, PCNet32). When vmxnet3 tuning is present,
+	// Type must be VMXNet3.
+	// If unset, VMXNet3 is used for new network interfaces.
 	Type VirtualMachineNetworkInterfaceType `json:"type,omitempty"`
 
 	// +optional
@@ -53,12 +53,14 @@ type VirtualMachineNetworkInterfaceTemplate struct {
 	// not support device assignment.
 	// Requires spec.minHardwareVersion >= 20.
 	// Cannot be changed while the VM is powered on.
+	// If unset, the interface is not assigned to a specific virtual NUMA node.
 	VNUMANodeID *int32 `json:"vnumaNodeID,omitempty"`
 
 	// +optional
 
 	// VMXNet3 contains configuration options specific to VMXNet3 interfaces.
 	// API validation requires Type to be VMXNet3 when this field is set.
+	// If unset, no VMXNet3-specific tuning is applied to the interface.
 	VMXNet3 *VirtualMachineNetworkInterfaceVMXNet3Spec `json:"vmxnet3,omitempty"`
 }
 

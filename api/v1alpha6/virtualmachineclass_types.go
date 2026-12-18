@@ -20,16 +20,20 @@ type InstanceStorage struct {
 	// virtualMachine.spec.storageClass. Please note the referred StorageClass
 	// must be available in the same namespace as the VirtualMachineClass that
 	// uses it for configuring instance storage.
+	// If unset, no storage class is configured for instance storage volumes.
 	StorageClass string `json:"storageClass,omitempty"`
 
 	// Volumes describes instance storage volumes created for a VirtualMachine
 	// instance that use this VirtualMachineClass.
+	// If unset, no instance storage volumes are created.
 	Volumes []InstanceStorageVolume `json:"volumes,omitempty"`
 }
 
 // InstanceStorageVolume contains information required to create an
 // instance storage volume on a VirtualMachine.
 type InstanceStorageVolume struct {
+	// Size is the capacity of the instance storage volume, as a Kubernetes
+	// quantity string, for example "256Gi".
 	Size resource.Quantity `json:"size"`
 }
 
@@ -39,23 +43,31 @@ type VirtualMachineClassHardware struct {
 	// VGPUs describes the vGPU devices a VM gets by default and the vGPU
 	// devices a VM may have. The devices are one list at the same path as the
 	// VM's, with one item for each device.
+	// If unset, no vGPU devices are added, and unlistedFieldPolicy decides
+	// whether a VM may have any.
 	// +optional
 	VGPUs *VGPUDeviceListPolicy `json:"vGPUs,omitempty"`
 
 	// DynamicDirectPathIODevices describes the Dynamic DirectPath I/O devices a
 	// VM gets by default and the devices a VM may have. The devices are one list
 	// at the same path as the VM's, with one item for each device.
+	// If unset, no Dynamic DirectPath I/O devices are added, and
+	// unlistedFieldPolicy decides whether a VM may have any.
 	// +optional
 	DynamicDirectPathIODevices *DynamicDirectPathIODeviceListPolicy `json:"dynamicDirectPathIODevices,omitempty"`
 
 	// InstanceStorage describes instance storage volumes.
+	// If unset, no instance storage is configured.
 	// +optional
 	InstanceStorage InstanceStorage `json:"instanceStorage,omitempty"`
 
 	// Version bounds the virtual hardware version of a VM of this class. The
 	// default is the version the class supplies and the bounds limit the
-	// VM's spec.minHardwareVersion. An unset field lists no version, and a
-	// converted class that sets no version lists it as {}.
+	// VM's spec.minHardwareVersion. A class converted from an earlier API
+	// version that set no hardware version is given an empty object, which
+	// lists the field and allows any version.
+	// If unset, the class lists no hardware version, so it supplies no default
+	// and unlistedFieldPolicy decides whether a VM may choose one.
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="(!has(self.min) || self.min >= 1) && (!has(self.max) || self.max >= 1) && (!has(self.default) || self.default >= 1)",message="hardware version must be at least 1"
 	Version *IntRange `json:"version,omitempty"`
@@ -66,6 +78,8 @@ type VirtualMachineClassHardware struct {
 type VirtualMachineClassNetwork struct {
 	// Interfaces describes the network interfaces a VM gets by default and how
 	// many a VM may have.
+	// If unset, the class supplies no default network interfaces, and
+	// unlistedFieldPolicy decides whether a VM may set its own.
 	// +optional
 	Interfaces *NetworkInterfaceListPolicy `json:"interfaces,omitempty"`
 }
@@ -76,10 +90,15 @@ type VirtualMachineClassResourceSpec struct {
 	// CPUFrequency is a CPU frequency with a required MHz or GHz unit, for
 	// example "200MHz" or "2.4GHz". It is the host CPU capacity a VM reserves
 	// or is limited to, and it is not a count of vCPUs.
+	// If unset, no CPU reservation (under requests) or CPU limit (under
+	// limits) comes from the class.
 	// +optional
 	CPUFrequency *CPUFrequencyRange `json:"cpuFrequency,omitempty"`
 
-	// Memory is measured in bytes.
+	// Memory is the amount of memory a VM reserves or is limited to, as a
+	// Kubernetes quantity string measured in bytes, for example "4Gi".
+	// If unset, no memory reservation (under requests) or memory limit (under
+	// limits) comes from the class.
 	// +optional
 	Memory *ResourceQuantityRange `json:"memory,omitempty"`
 }
@@ -95,6 +114,7 @@ type VirtualMachineClassResources struct {
 	// Requests describes CPU and memory reservations. A request default must
 	// be greater than 0; leave a request unset for no reservation from the
 	// class. A min of 0 lets a VM reserve anything from nothing up to max.
+	// If unset, the class requests no CPU or memory reservation.
 	// +optional
 	Requests VirtualMachineClassResourceSpec `json:"requests,omitempty"`
 
@@ -104,6 +124,7 @@ type VirtualMachineClassResources struct {
 	// vCenter rejects it; leave a limit unset for unlimited. A limit without a
 	// default is unlimited, and a limit without a max lets a VM choose any
 	// limit, including unlimited.
+	// If unset, the class sets no CPU or memory limit.
 	// +optional
 	Limits VirtualMachineClassResourceSpec `json:"limits,omitempty"`
 }
@@ -131,9 +152,9 @@ type VirtualMachineClassSpec struct {
 
 	// UnlistedFieldPolicy describes what a VM of this class may do with a
 	// field the class does not list. Deny requires the VM to leave such a
-	// field unset, and Allow lets the VM set it within the bounds of the
-	// zone's environment browser. When unset, the class mutating webhook sets
-	// Deny.
+	// field unset, and Allow lets the VM set it within the bounds of what the
+	// zone's vSphere environment reports as supported. If unset, Deny is
+	// used.
 	UnlistedFieldPolicy UnlistedFieldPolicy `json:"unlistedFieldPolicy,omitempty"`
 
 	// +optional
@@ -142,40 +163,58 @@ type VirtualMachineClassSpec struct {
 	// attributes related to virtual hardware. The configuration specified in
 	// this field is used to customize the virtual hardware characteristics of
 	// any VirtualMachine associated with this VirtualMachineClass.
+	// If unset, the class lists no hardware presets or constraints, and
+	// unlistedFieldPolicy decides which hardware settings a VM may set.
 	Hardware VirtualMachineClassHardware `json:"hardware,omitempty"`
 
 	// +optional
 
 	// Network describes the network presets and constraints of the
 	// VirtualMachineClass.
+	// If unset, the class lists no network presets or constraints, and
+	// unlistedFieldPolicy decides which network settings a VM may set.
 	Network VirtualMachineClassNetwork `json:"network,omitempty"`
 
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="[?self.?min, ?self.?max, ?self.?default].all(q, quantity(string(q)).isInteger() && quantity(string(q)).asInteger() >= 1 && quantity(string(q)).asInteger() <= 2147483647)",message="CPU must be a whole number of vCPUs between 1 and 2147483647"
 
-	// CPU is the guest-visible vCPU count.
+	// CPU is the guest-visible vCPU count. The default, minimum and maximum
+	// are Kubernetes quantity strings holding a whole number, for example "4".
+	// If unset, the class supplies no default vCPU count, and
+	// unlistedFieldPolicy decides whether a VM may set one.
 	CPU *ResourceQuantityRange `json:"cpu,omitempty"`
 
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="[?self.?min, ?self.?max, ?self.?default].all(q, quantity(string(q)).isInteger() && quantity(string(q)).asInteger() >= 4194304 && quantity(string(q)).asInteger() % 4194304 == 0)",message="memory must be a multiple of 4Mi and at least 4Mi"
 
-	// Memory is the guest-visible memory, in bytes. vSphere requires a
-	// multiple of 4 MiB.
+	// Memory is the guest-visible memory, in bytes. The default, minimum and
+	// maximum are Kubernetes quantity strings, for example "4Gi", and each must
+	// be a multiple of 4 MiB, as vSphere requires.
+	// If unset, the class supplies no default memory size, and
+	// unlistedFieldPolicy decides whether a VM may set one.
 	Memory *ResourceQuantityRange `json:"memory,omitempty"`
 
 	// +optional
 
 	// Resources describes reservations and limits.
+	// If unset, the class requests no CPU or memory reservation and sets no
+	// CPU or memory limit.
 	Resources VirtualMachineClassResources `json:"resources,omitempty"`
 
 	// Advanced describes advanced VM configuration policies.
+	// If unset, the class lists no advanced configuration policies, and
+	// unlistedFieldPolicy decides which advanced settings a VM may set.
 	// +optional
 	Advanced *VirtualMachineClassAdvancedPolicy `json:"advanced,omitempty"`
 
 	// CPUAdvanced describes advanced CPU presets and policies.
+	// If unset, the class lists no advanced CPU policies, and
+	// unlistedFieldPolicy decides which advanced CPU settings a VM may set.
 	// +optional
 	CPUAdvanced *VirtualMachineClassCPUAdvancedPolicy `json:"cpuAdvanced,omitempty"`
 	// MemoryAdvanced describes advanced memory presets and policies.
+	// If unset, the class lists no advanced memory policies, and
+	// unlistedFieldPolicy decides which advanced memory settings a VM may set.
 	// +optional
 	MemoryAdvanced *VirtualMachineClassMemoryAdvancedPolicy `json:"memoryAdvanced,omitempty"`
 
@@ -184,6 +223,7 @@ type VirtualMachineClassSpec struct {
 	// Description describes the configuration of the VirtualMachineClass which
 	// is not related to virtual hardware or infrastructure policy. This field
 	// is used to address remaining specs about this VirtualMachineClass.
+	// If unset, the class has no description.
 	Description string `json:"description,omitempty"`
 
 	// +optional
@@ -192,16 +232,18 @@ type VirtualMachineClassSpec struct {
 	// +kubebuilder:pruning:PreserveUnknownFields
 
 	// ConfigSpec describes additional configuration information for a
-	// VirtualMachine.
-	// The contents of this field are the VirtualMachineConfigSpec data object
-	// (https://bit.ly/3HDtiRu) marshaled to JSON using the discriminator
-	// field "_typeName" to preserve type information.
+	// VirtualMachine. Its contents are a JSON object in the form of the
+	// vSphere VirtualMachineConfigSpec data object. Use it only for settings
+	// that have no typed field in this class.
+	// If unset, no additional configuration is applied from the class.
 	ConfigSpec json.RawMessage `json:"configSpec,omitempty"`
 
 	// +optional
 
 	// ReservedProfileName selects the reservation profile for the class.
 	// A default requires an explicit list of allowed profile names.
+	// If unset, the class supplies no reserved profile, and
+	// unlistedFieldPolicy decides whether a VM may choose one.
 	// +kubebuilder:validation:XValidation:rule="!has(self.default) || has(self.allowed)",message="a reserved profile default requires allowed profiles"
 	// +kubebuilder:validation:XValidation:rule="!has(self.required) || !self.required || !has(self.allowed) || size(self.allowed) > 0",message="a required reserved profile cannot have an empty allowed list"
 	// +kubebuilder:validation:XValidation:rule="!has(self.required) || !self.required || (has(self.default) && self.default != '')",message="a required reserved profile needs a non-empty default"

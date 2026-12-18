@@ -114,13 +114,16 @@ func isDigits(s string) bool {
 // CPUFrequencyRange describes a CPU frequency default with optional inclusive
 // bounds. An omitted bound is open. Bounds do not supply an implicit default.
 type CPUFrequencyRange struct {
-	// Min is the inclusive lower bound.
+	// Min is the inclusive lower bound, for example "200MHz" or "2GHz".
+	// If unset, the range has no lower bound.
 	// +optional
 	Min *CPUFrequency `json:"min,omitempty"`
-	// Max is the inclusive upper bound.
+	// Max is the inclusive upper bound, for example "3GHz".
+	// If unset, the range has no upper bound.
 	// +optional
 	Max *CPUFrequency `json:"max,omitempty"`
-	// Default is the value supplied by this class.
+	// Default is the value supplied by this class, for example "2.4GHz".
+	// If unset, the class supplies no default value.
 	// +optional
 	Default *CPUFrequency `json:"default,omitempty"`
 }

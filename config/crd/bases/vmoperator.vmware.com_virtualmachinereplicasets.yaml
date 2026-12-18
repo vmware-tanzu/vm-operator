@@ -7859,8 +7859,9 @@ spec:
                                     pair.
                                   type: string
                                 value:
-                                  description: Value is the optional value part of
-                                    the key/value pair.
+                                  description: |-
+                                    Value is the optional value part of the key/value pair.
+                                    If unset, the value is empty.
                                   type: string
                               required:
                               - key
@@ -10409,8 +10410,9 @@ spec:
                                           pair.
                                         type: string
                                       value:
-                                        description: Value is the optional value part
-                                          of the key/value pair.
+                                        description: |-
+                                          Value is the optional value part of the key/value pair.
+                                          If unset, the value is empty.
                                         type: string
                                     required:
                                     - key
@@ -10707,9 +10709,9 @@ spec:
                                 type:
                                   description: |-
                                     Type is the NIC device model when set (VMXNet3, SRIOV, or legacy vSphere
-                                    types: E1000, E1000e, VMXNet2, PCNet32). If omitted, VMXNet3 will be used
-                                    for new network interfaces. When vmxnet3 tuning is present, Type must be
-                                    VMXNet3.
+                                    types: E1000, E1000e, VMXNet2, PCNet32). When vmxnet3 tuning is present,
+                                    Type must be VMXNet3.
+                                    If unset, VMXNet3 is used for new network interfaces.
                                   enum:
                                   - VMXNet3
                                   - SRIOV
@@ -10761,6 +10763,7 @@ spec:
                                   description: |-
                                     VMXNet3 contains configuration options specific to VMXNet3 interfaces.
                                     API validation requires Type to be VMXNet3 when this field is set.
+                                    If unset, no VMXNet3-specific tuning is applied to the interface.
                                   properties:
                                     coalescingParams:
                                       description: |-
@@ -10770,14 +10773,18 @@ spec:
                                           - Static: integer string for packet queue limit (e.g. "64")
                                         Ignored when coalescingScheme is Disabled or Adapt.
                                         Must be length < 128 and valid 32-bit unsigned integer for RateBasedCoalescing.
+
+                                        If unset, no coalescing parameter is set.
                                       type: string
                                     coalescingScheme:
                                       description: |-
                                         CoalescingScheme sets the interrupt coalescing scheme for this interface.
-                                        Use CoalescingSchemeDisabled for latency-sensitive (LS=High) non-DPDK
+                                        Use Disabled for latency-sensitive (LS=High) non-DPDK
                                         workloads to minimise interrupt latency.
                                         Accepts known enum values (Disabled, Adapt, Static, RateBasedCoalescing) or any
                                         string with length < 128 for forward compatibility.
+
+                                        If unset, vSphere decides the effective value.
                                       type: string
                                       x-kubernetes-validations:
                                       - message: must be Disabled, Adapt, Static,
@@ -10796,6 +10803,8 @@ spec:
                                         Visible in esxtop as NetWorld-Dev-<name>-Tx threads.
                                         Accepts known enum values (PerDevice, PerVM, PerQueue) or single digit integers (1-9)
                                         for direct VMX values.
+
+                                        If unset, PerVM is used.
                                       maxLength: 50
                                       type: string
                                       x-kubernetes-validations:
@@ -10807,10 +10816,11 @@ spec:
                                         PNICFeatures lists physical NIC queue offload features to enable. The
                                         primary use is including ReceiveSideScaling, which allows the vNIC to leverage physical
                                         NIC RSS hardware queues. Typically set to ["ReceiveSideScaling"] alongside
-                                        ctxPerDev=PerQueue for maximum 100G throughput. Omitted or empty means no
-                                        extra pNIC queue features beyond defaults.
+                                        ctxPerDev=PerQueue for maximum 100G throughput.
                                         Accepts known enum values (LargeReceiveOffload, ReceiveSideScaling) or integer strings
                                         representing powers of 2 (1,2,4,8,...) for direct VMX bitmask values.
+
+                                        If unset, no extra pNIC queue features are enabled beyond the defaults.
                                       items:
                                         description: |-
                                           PNICQueueFeature names one physical NIC queue offload feature for VMXNet3
@@ -10835,7 +10845,7 @@ spec:
                                         and improves multi-core utilization for high-throughput workloads.
                                         Requires pNIC RSS support.
 
-                                        When omitted, vSphere decides the effective value.
+                                        If unset, vSphere decides the effective value.
                                       type: boolean
                                     udpRssEnabled:
                                       description: |-
@@ -10843,7 +10853,7 @@ spec:
                                         TCP flows. Enabling this also distributes UDP flows, improving throughput
                                         for UDP-heavy workloads such as GTP-U tunnels, QUIC, or media streaming.
 
-                                        When omitted, vSphere decides the effective value.
+                                        If unset, vSphere decides the effective value.
                                       type: boolean
                                     uptv2Enabled:
                                       description: |-
@@ -10854,6 +10864,8 @@ spec:
 
                                         Requires: spec.minHardwareVersion >= 20, SmartNIC with UPT support,
                                         full VM memory reservation, and VMXNet3 v7 guest driver.
+
+                                        If unset, vSphere decides the effective value.
                                       type: boolean
                                   type: object
                                   x-kubernetes-validations:
@@ -10871,6 +10883,7 @@ spec:
                                     not support device assignment.
                                     Requires spec.minHardwareVersion >= 20.
                                     Cannot be changed while the VM is powered on.
+                                    If unset, the interface is not assigned to a specific virtual NUMA node.
                                   format: int32
                                   minimum: 0
                                   type: integer

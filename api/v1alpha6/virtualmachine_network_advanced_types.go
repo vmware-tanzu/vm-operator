@@ -37,7 +37,7 @@ const (
 
 // TxContextThreadingMode specifies the transmit context threading mode for a
 // VMXNet3 interface.
-// This is a "weak enum": constants are well-known values; the field accepts any string for forward compatibility.
+// Its value is one of the constants below, or a single digit from 1 to 9.
 //
 // +kubebuilder:validation:MaxLength=50
 // +kubebuilder:validation:XValidation:rule="self.matches(\"^(PerDevice|PerVM|PerQueue|[1-9])$\")",message="must be PerDevice, PerVM, PerQueue, or a number (1-9)"
@@ -58,7 +58,8 @@ const (
 
 // CoalescingScheme specifies the interrupt coalescing scheme for a VMXNet3
 // interface.
-// This is a "weak enum": constants are well-known values; the field accepts any string for forward compatibility.
+// Its value is one of the constants below. Other strings shorter than 128
+// characters are accepted for forward compatibility.
 //
 // +kubebuilder:validation:XValidation:rule="self == 'Disabled' || self == 'Adapt' || self == 'Static' || self == 'RateBasedCoalescing' || size(self) < 128",message="must be Disabled, Adapt, Static, RateBasedCoalescing, or any other string shorter than 128 characters"
 type CoalescingScheme string
@@ -90,7 +91,8 @@ const (
 
 // PNICQueueFeature names one physical NIC queue offload feature for VMXNet3
 // pnicFeatures.
-// This is a "weak enum": constants are well-known values; the field accepts any string for forward compatibility.
+// Its value is one of the constants below, or a decimal string that is a
+// power of two for a feature bit value.
 //
 // +kubebuilder:validation:MaxLength=50
 // +kubebuilder:validation:XValidation:rule="self.matches(\"^(LargeReceiveOffload|ReceiveSideScaling|[1-9][0-9]*)$\")",message="must be LargeReceiveOffload, ReceiveSideScaling, or a non-empty decimal digits string for VMX pNICFeatures bitmask values (powers of two such as 1, 2, 4, 8)"
@@ -152,8 +154,8 @@ type VirtualMachineNetworkInterfaceVMXNet3Spec struct {
 	// PerQueue gives 2-8 TX threads per vNIC queue (scheduler-determined);
 	// recommended for 100G workloads combined with pnicFeatures including ReceiveSideScaling.
 	// Visible in esxtop as NetWorld-Dev-<name>-Tx threads.
-	// Accepts known enum values (PerDevice, PerVM, PerQueue) or single digit integers (1-9)
-	// for direct VMX values.
+	// One of PerDevice, PerVM or PerQueue, or a single digit from 1 to 9 for a
+	// direct value.
 	//
 	// If unset, vSphere uses its default, PerVM.
 	CtxPerDev *TxContextThreadingMode `json:"ctxPerDev,omitempty" vmx:"ethernet%d.ctxPerDev" vmxmode:"powercycle"`
@@ -187,8 +189,9 @@ type VirtualMachineNetworkInterfaceVMXNet3Spec struct {
 	// primary use is including ReceiveSideScaling, which allows the vNIC to leverage physical
 	// NIC RSS hardware queues. Typically set to ["ReceiveSideScaling"] alongside
 	// ctxPerDev=PerQueue for maximum 100G throughput.
-	// Accepts known enum values (LargeReceiveOffload, ReceiveSideScaling) or integer strings
-	// representing powers of 2 (1,2,4,8,...) for direct VMX bitmask values.
+	// Each item is LargeReceiveOffload or ReceiveSideScaling, or an integer
+	// string that is a power of 2 (1, 2, 4, 8, ...) for a direct feature bit
+	// value.
 	//
 	// If unset, no extra pNIC queue features are
 	// enabled.
@@ -199,8 +202,8 @@ type VirtualMachineNetworkInterfaceVMXNet3Spec struct {
 	// CoalescingScheme sets the interrupt coalescing scheme for this interface.
 	// Use Disabled for latency-sensitive (LS=High) non-DPDK
 	// workloads to minimise interrupt latency.
-	// Accepts known enum values (Disabled, Adapt, Static, RateBasedCoalescing) or any
-	// string with length < 128 for forward compatibility.
+	// One of Disabled, Adapt, Static or RateBasedCoalescing. Other strings
+	// shorter than 128 characters are accepted for forward compatibility.
 	//
 	// If unset, vSphere decides the effective value.
 	CoalescingScheme *CoalescingScheme `json:"coalescingScheme,omitempty" vmx:"ethernet%d.coalescingScheme" vmxmode:"live"`

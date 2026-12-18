@@ -41,27 +41,25 @@ type VirtualMachineClassCPUAdvancedPolicy struct {
 	// +kubebuilder:validation:XValidation:rule="!has(self.default) || self.default in ['Normal', 'High', 'HighWithHyperthreading']",message="latencySensitivity default must be one of Normal, High, or HighWithHyperthreading"
 	// +kubebuilder:validation:XValidation:rule="!has(self.allowed) || size(self.allowed) <= 1 || has(self.default)",message="multiple allowed values require a default"
 	LatencySensitivity *EnumPolicy `json:"latencySensitivity,omitempty"`
-	// HotAddEnabled controls whether vCPUs can be added while the VM is
-	// powered on (the cpuHotAddEnabled setting).
+	// HotAddEnabled allows vCPUs to be added to the VM while it is powered on.
 	// If unset, the class lists no policy for this setting, so it supplies no default and
 	// unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
 	HotAddEnabled *BoolPolicy `json:"hotAddEnabled,omitempty"`
-	// IOMMUEnabled controls whether Intel VT-d / IOMMU is enabled for the VM,
-	// which SR-IOV and PCI passthrough workloads require (the flags.vvtdEnabled
-	// setting).
+	// IOMMUEnabled enables Intel VT-d / IOMMU for the VM, which SR-IOV and PCI
+	// passthrough workloads require.
 	// If unset, the class lists no policy for this setting, so it supplies no default and
 	// unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
 	IOMMUEnabled *BoolPolicy `json:"iommuEnabled,omitempty"`
-	// NestedHardwareVirtualizationEnabled controls whether hardware
-	// virtualization is exposed to the guest (the nestedHVEnabled setting).
+	// NestedHardwareVirtualizationEnabled exposes hardware-assisted
+	// virtualization to the guest, allowing it to run its own hypervisor.
 	// If unset, the class lists no policy for this setting, so it supplies no default and
 	// unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
 	NestedHardwareVirtualizationEnabled *BoolPolicy `json:"nestedHardwareVirtualizationEnabled,omitempty"`
-	// PerformanceCountersEnabled controls whether virtualized CPU performance
-	// counters (vPMC) are exposed to the guest (the vPMCEnabled setting).
+	// PerformanceCountersEnabled exposes virtualized CPU performance counters
+	// to the guest, allowing profiling tools in the guest to read them.
 	// If unset, the class lists no policy for this setting, so it supplies no default and
 	// unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
@@ -70,15 +68,13 @@ type VirtualMachineClassCPUAdvancedPolicy struct {
 
 // VirtualMachineClassMemoryAdvancedPolicy describes class memory presets and policy.
 type VirtualMachineClassMemoryAdvancedPolicy struct {
-	// HotAddEnabled controls whether memory can be added while the VM is
-	// powered on (the memoryHotAddEnabled setting).
+	// HotAddEnabled allows memory to be added to the VM while it is powered on.
 	// If unset, the class lists no policy for this setting, so it supplies no default and
 	// unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
 	HotAddEnabled *BoolPolicy `json:"hotAddEnabled,omitempty"`
-	// ReservationLockedToMax controls whether the host memory reservation is
-	// pinned to the full guest-visible memory size (the
-	// memoryReservationLockedToMax setting).
+	// ReservationLockedToMax pins the host memory reservation to the full
+	// guest-visible memory size.
 	// If unset, the class lists no policy for this setting, so it supplies no default and
 	// unlistedFieldPolicy decides whether a VM may set it.
 	// +optional

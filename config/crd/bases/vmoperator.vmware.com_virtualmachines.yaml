@@ -16512,8 +16512,8 @@ spec:
                                 CoalescingScheme sets the interrupt coalescing scheme for this interface.
                                 Use Disabled for latency-sensitive (LS=High) non-DPDK
                                 workloads to minimise interrupt latency.
-                                Accepts known enum values (Disabled, Adapt, Static, RateBasedCoalescing) or any
-                                string with length < 128 for forward compatibility.
+                                One of Disabled, Adapt, Static or RateBasedCoalescing. Other strings
+                                shorter than 128 characters are accepted for forward compatibility.
 
                                 If unset, vSphere decides the effective value.
                               type: string
@@ -16531,8 +16531,8 @@ spec:
                                 PerQueue gives 2-8 TX threads per vNIC queue (scheduler-determined);
                                 recommended for 100G workloads combined with pnicFeatures including ReceiveSideScaling.
                                 Visible in esxtop as NetWorld-Dev-<name>-Tx threads.
-                                Accepts known enum values (PerDevice, PerVM, PerQueue) or single digit integers (1-9)
-                                for direct VMX values.
+                                One of PerDevice, PerVM or PerQueue, or a single digit from 1 to 9 for a
+                                direct value.
 
                                 If unset, vSphere uses its default, PerVM.
                               maxLength: 50
@@ -16547,8 +16547,9 @@ spec:
                                 primary use is including ReceiveSideScaling, which allows the vNIC to leverage physical
                                 NIC RSS hardware queues. Typically set to ["ReceiveSideScaling"] alongside
                                 ctxPerDev=PerQueue for maximum 100G throughput.
-                                Accepts known enum values (LargeReceiveOffload, ReceiveSideScaling) or integer strings
-                                representing powers of 2 (1,2,4,8,...) for direct VMX bitmask values.
+                                Each item is LargeReceiveOffload or ReceiveSideScaling, or an integer
+                                string that is a power of 2 (1, 2, 4, 8, ...) for a direct feature bit
+                                value.
 
                                 If unset, no extra pNIC queue features are
                                 enabled.
@@ -16556,7 +16557,8 @@ spec:
                                 description: |-
                                   PNICQueueFeature names one physical NIC queue offload feature for VMXNet3
                                   pnicFeatures.
-                                  This is a "weak enum": constants are well-known values; the field accepts any string for forward compatibility.
+                                  Its value is one of the constants below, or a decimal string that is a
+                                  power of two for a feature bit value.
                                 maxLength: 50
                                 type: string
                                 x-kubernetes-validations:

@@ -1229,7 +1229,8 @@ spec:
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                   extraConfig:
                     description: |-
-                      ExtraConfig describes VMX properties without a typed policy.
+                      ExtraConfig describes additional key/value configuration items that have
+                      no dedicated policy.
                       If unset, the class lists no extra configuration items, so it supplies no
                       default items and unlistedFieldPolicy decides whether a VM may set any.
                     properties:
@@ -1653,8 +1654,7 @@ spec:
                 properties:
                   hotAddEnabled:
                     description: |-
-                      HotAddEnabled controls whether vCPUs can be added while the VM is
-                      powered on (the cpuHotAddEnabled setting).
+                      HotAddEnabled allows vCPUs to be added to the VM while it is powered on.
                       If unset, the class lists no policy for this setting, so it supplies no default and
                       unlistedFieldPolicy decides whether a VM may set it.
                     properties:
@@ -1675,9 +1675,8 @@ spec:
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                   iommuEnabled:
                     description: |-
-                      IOMMUEnabled controls whether Intel VT-d / IOMMU is enabled for the VM,
-                      which SR-IOV and PCI passthrough workloads require (the flags.vvtdEnabled
-                      setting).
+                      IOMMUEnabled enables Intel VT-d / IOMMU for the VM, which SR-IOV and PCI
+                      passthrough workloads require.
                       If unset, the class lists no policy for this setting, so it supplies no default and
                       unlistedFieldPolicy decides whether a VM may set it.
                     properties:
@@ -1743,8 +1742,8 @@ spec:
                         y == x))'
                   nestedHardwareVirtualizationEnabled:
                     description: |-
-                      NestedHardwareVirtualizationEnabled controls whether hardware
-                      virtualization is exposed to the guest (the nestedHVEnabled setting).
+                      NestedHardwareVirtualizationEnabled exposes hardware-assisted
+                      virtualization to the guest, allowing it to run its own hypervisor.
                       If unset, the class lists no policy for this setting, so it supplies no default and
                       unlistedFieldPolicy decides whether a VM may set it.
                     properties:
@@ -1765,8 +1764,8 @@ spec:
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                   performanceCountersEnabled:
                     description: |-
-                      PerformanceCountersEnabled controls whether virtualized CPU performance
-                      counters (vPMC) are exposed to the guest (the vPMCEnabled setting).
+                      PerformanceCountersEnabled exposes virtualized CPU performance counters
+                      to the guest, allowing profiling tools in the guest to read them.
                       If unset, the class lists no policy for this setting, so it supplies no default and
                       unlistedFieldPolicy decides whether a VM may set it.
                     properties:
@@ -2350,8 +2349,7 @@ spec:
                 properties:
                   hotAddEnabled:
                     description: |-
-                      HotAddEnabled controls whether memory can be added while the VM is
-                      powered on (the memoryHotAddEnabled setting).
+                      HotAddEnabled allows memory to be added to the VM while it is powered on.
                       If unset, the class lists no policy for this setting, so it supplies no default and
                       unlistedFieldPolicy decides whether a VM may set it.
                     properties:
@@ -2372,9 +2370,8 @@ spec:
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                   reservationLockedToMax:
                     description: |-
-                      ReservationLockedToMax controls whether the host memory reservation is
-                      pinned to the full guest-visible memory size (the
-                      memoryReservationLockedToMax setting).
+                      ReservationLockedToMax pins the host memory reservation to the full
+                      guest-visible memory size.
                       If unset, the class lists no policy for this setting, so it supplies no default and
                       unlistedFieldPolicy decides whether a VM may set it.
                     properties:
@@ -2485,8 +2482,8 @@ spec:
                                     CoalescingScheme sets the interrupt coalescing scheme for this interface.
                                     Use Disabled for latency-sensitive (LS=High) non-DPDK
                                     workloads to minimise interrupt latency.
-                                    Accepts known enum values (Disabled, Adapt, Static, RateBasedCoalescing) or any
-                                    string with length < 128 for forward compatibility.
+                                    One of Disabled, Adapt, Static or RateBasedCoalescing. Other strings
+                                    shorter than 128 characters are accepted for forward compatibility.
 
                                     If unset, vSphere decides the effective value.
                                   type: string
@@ -2504,8 +2501,8 @@ spec:
                                     PerQueue gives 2-8 TX threads per vNIC queue (scheduler-determined);
                                     recommended for 100G workloads combined with pnicFeatures including ReceiveSideScaling.
                                     Visible in esxtop as NetWorld-Dev-<name>-Tx threads.
-                                    Accepts known enum values (PerDevice, PerVM, PerQueue) or single digit integers (1-9)
-                                    for direct VMX values.
+                                    One of PerDevice, PerVM or PerQueue, or a single digit from 1 to 9 for a
+                                    direct value.
 
                                     If unset, vSphere uses its default, PerVM.
                                   maxLength: 50
@@ -2520,8 +2517,9 @@ spec:
                                     primary use is including ReceiveSideScaling, which allows the vNIC to leverage physical
                                     NIC RSS hardware queues. Typically set to ["ReceiveSideScaling"] alongside
                                     ctxPerDev=PerQueue for maximum 100G throughput.
-                                    Accepts known enum values (LargeReceiveOffload, ReceiveSideScaling) or integer strings
-                                    representing powers of 2 (1,2,4,8,...) for direct VMX bitmask values.
+                                    Each item is LargeReceiveOffload or ReceiveSideScaling, or an integer
+                                    string that is a power of 2 (1, 2, 4, 8, ...) for a direct feature bit
+                                    value.
 
                                     If unset, no extra pNIC queue features are
                                     enabled.
@@ -2529,7 +2527,8 @@ spec:
                                     description: |-
                                       PNICQueueFeature names one physical NIC queue offload feature for VMXNet3
                                       pnicFeatures.
-                                      This is a "weak enum": constants are well-known values; the field accepts any string for forward compatibility.
+                                      Its value is one of the constants below, or a decimal string that is a
+                                      power of two for a feature bit value.
                                     maxLength: 50
                                     type: string
                                     x-kubernetes-validations:
@@ -3038,7 +3037,8 @@ spec:
                               || has(self.default)'
                         extraConfig:
                           description: |-
-                            ExtraConfig describes VMX properties without a typed policy.
+                            ExtraConfig describes additional key/value configuration items that have
+                            no dedicated policy.
                             If unset, the class lists no extra configuration items, so it supplies no
                             default items and unlistedFieldPolicy decides whether a VM may set any.
                           properties:
@@ -3506,8 +3506,7 @@ spec:
                       properties:
                         hotAddEnabled:
                           description: |-
-                            HotAddEnabled controls whether vCPUs can be added while the VM is
-                            powered on (the cpuHotAddEnabled setting).
+                            HotAddEnabled allows vCPUs to be added to the VM while it is powered on.
                             If unset, the class lists no policy for this setting, so it supplies no default and
                             unlistedFieldPolicy decides whether a VM may set it.
                           properties:
@@ -3529,9 +3528,8 @@ spec:
                               || has(self.default)'
                         iommuEnabled:
                           description: |-
-                            IOMMUEnabled controls whether Intel VT-d / IOMMU is enabled for the VM,
-                            which SR-IOV and PCI passthrough workloads require (the flags.vvtdEnabled
-                            setting).
+                            IOMMUEnabled enables Intel VT-d / IOMMU for the VM, which SR-IOV and PCI
+                            passthrough workloads require.
                             If unset, the class lists no policy for this setting, so it supplies no default and
                             unlistedFieldPolicy decides whether a VM may set it.
                           properties:
@@ -3600,8 +3598,8 @@ spec:
                               y == x))'
                         nestedHardwareVirtualizationEnabled:
                           description: |-
-                            NestedHardwareVirtualizationEnabled controls whether hardware
-                            virtualization is exposed to the guest (the nestedHVEnabled setting).
+                            NestedHardwareVirtualizationEnabled exposes hardware-assisted
+                            virtualization to the guest, allowing it to run its own hypervisor.
                             If unset, the class lists no policy for this setting, so it supplies no default and
                             unlistedFieldPolicy decides whether a VM may set it.
                           properties:
@@ -3623,8 +3621,8 @@ spec:
                               || has(self.default)'
                         performanceCountersEnabled:
                           description: |-
-                            PerformanceCountersEnabled controls whether virtualized CPU performance
-                            counters (vPMC) are exposed to the guest (the vPMCEnabled setting).
+                            PerformanceCountersEnabled exposes virtualized CPU performance counters
+                            to the guest, allowing profiling tools in the guest to read them.
                             If unset, the class lists no policy for this setting, so it supplies no default and
                             unlistedFieldPolicy decides whether a VM may set it.
                           properties:
@@ -4194,8 +4192,7 @@ spec:
                       properties:
                         hotAddEnabled:
                           description: |-
-                            HotAddEnabled controls whether memory can be added while the VM is
-                            powered on (the memoryHotAddEnabled setting).
+                            HotAddEnabled allows memory to be added to the VM while it is powered on.
                             If unset, the class lists no policy for this setting, so it supplies no default and
                             unlistedFieldPolicy decides whether a VM may set it.
                           properties:
@@ -4217,9 +4214,8 @@ spec:
                               || has(self.default)'
                         reservationLockedToMax:
                           description: |-
-                            ReservationLockedToMax controls whether the host memory reservation is
-                            pinned to the full guest-visible memory size (the
-                            memoryReservationLockedToMax setting).
+                            ReservationLockedToMax pins the host memory reservation to the full
+                            guest-visible memory size.
                             If unset, the class lists no policy for this setting, so it supplies no default and
                             unlistedFieldPolicy decides whether a VM may set it.
                           properties:
@@ -4331,8 +4327,8 @@ spec:
                                           CoalescingScheme sets the interrupt coalescing scheme for this interface.
                                           Use Disabled for latency-sensitive (LS=High) non-DPDK
                                           workloads to minimise interrupt latency.
-                                          Accepts known enum values (Disabled, Adapt, Static, RateBasedCoalescing) or any
-                                          string with length < 128 for forward compatibility.
+                                          One of Disabled, Adapt, Static or RateBasedCoalescing. Other strings
+                                          shorter than 128 characters are accepted for forward compatibility.
 
                                           If unset, vSphere decides the effective value.
                                         type: string
@@ -4351,8 +4347,8 @@ spec:
                                           PerQueue gives 2-8 TX threads per vNIC queue (scheduler-determined);
                                           recommended for 100G workloads combined with pnicFeatures including ReceiveSideScaling.
                                           Visible in esxtop as NetWorld-Dev-<name>-Tx threads.
-                                          Accepts known enum values (PerDevice, PerVM, PerQueue) or single digit integers (1-9)
-                                          for direct VMX values.
+                                          One of PerDevice, PerVM or PerQueue, or a single digit from 1 to 9 for a
+                                          direct value.
 
                                           If unset, vSphere uses its default, PerVM.
                                         maxLength: 50
@@ -4367,8 +4363,9 @@ spec:
                                           primary use is including ReceiveSideScaling, which allows the vNIC to leverage physical
                                           NIC RSS hardware queues. Typically set to ["ReceiveSideScaling"] alongside
                                           ctxPerDev=PerQueue for maximum 100G throughput.
-                                          Accepts known enum values (LargeReceiveOffload, ReceiveSideScaling) or integer strings
-                                          representing powers of 2 (1,2,4,8,...) for direct VMX bitmask values.
+                                          Each item is LargeReceiveOffload or ReceiveSideScaling, or an integer
+                                          string that is a power of 2 (1, 2, 4, 8, ...) for a direct feature bit
+                                          value.
 
                                           If unset, no extra pNIC queue features are
                                           enabled.
@@ -4376,7 +4373,8 @@ spec:
                                           description: |-
                                             PNICQueueFeature names one physical NIC queue offload feature for VMXNet3
                                             pnicFeatures.
-                                            This is a "weak enum": constants are well-known values; the field accepts any string for forward compatibility.
+                                            Its value is one of the constants below, or a decimal string that is a
+                                            power of two for a feature bit value.
                                           maxLength: 50
                                           type: string
                                           x-kubernetes-validations:

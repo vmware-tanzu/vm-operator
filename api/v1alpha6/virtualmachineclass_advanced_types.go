@@ -191,7 +191,8 @@ type VirtualMachineClassAdvancedPolicy struct {
 	// +optional
 	PNUMANodeAffinity *Int32ListPolicy `json:"pnumaNodeAffinity,omitempty"`
 
-	// ExtraConfig describes VMX properties without a typed policy.
+	// ExtraConfig describes additional key/value configuration items that have
+	// no dedicated policy.
 	// If unset, the class lists no extra configuration items, so it supplies no
 	// default items and unlistedFieldPolicy decides whether a VM may set any.
 	// +optional

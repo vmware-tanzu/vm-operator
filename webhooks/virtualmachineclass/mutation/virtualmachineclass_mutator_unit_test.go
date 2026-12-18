@@ -163,3 +163,37 @@ func unitTestsMutating() {
 		})
 	})
 }
+
+var _ = Describe("SetIdentity", Label(testlabels.API, testlabels.Mutation, testlabels.Webhook), func() {
+	var class *vmopv1.VirtualMachineClass
+
+	BeforeEach(func() {
+		class = &vmopv1.VirtualMachineClass{ObjectMeta: metav1.ObjectMeta{Name: "gold", Namespace: "ns"}}
+	})
+
+	When("spec.externalID and spec.name are empty", func() {
+		It("sets both to metadata.name", func() {
+			Expect(mutation.SetIdentity(class)).To(BeTrue())
+			Expect(class.Spec.ExternalID).To(Equal("gold"))
+			Expect(class.Spec.Name).To(Equal("gold"))
+		})
+	})
+
+	When("a namespace copy carries the id of its source", func() {
+		It("keeps the id and sets only the name", func() {
+			class.Spec.ExternalID = "abc123"
+			Expect(mutation.SetIdentity(class)).To(BeTrue())
+			Expect(class.Spec.ExternalID).To(Equal("abc123"))
+			Expect(class.Spec.Name).To(Equal("gold"))
+		})
+	})
+
+	When("both are set", func() {
+		It("changes nothing", func() {
+			class.Spec.ExternalID, class.Spec.Name = "abc123", "silver"
+			Expect(mutation.SetIdentity(class)).To(BeFalse())
+			Expect(class.Spec.ExternalID).To(Equal("abc123"))
+			Expect(class.Spec.Name).To(Equal("silver"))
+		})
+	})
+})

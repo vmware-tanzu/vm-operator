@@ -63,6 +63,9 @@ func (m mutator) Mutate(ctx *pkgctx.WebhookRequestContext) admission.Response {
 	switch ctx.Op {
 	case admissionv1.Create:
 		wasMutated = dropElevatedKeys(&modified.Spec)
+		if SetIdentity(modified) {
+			wasMutated = true
+		}
 	case admissionv1.Update:
 		oldObj, err := m.vmClassFromUnstructured(ctx.OldObj)
 		if err != nil {
@@ -73,6 +76,11 @@ func (m mutator) Mutate(ctx *pkgctx.WebhookRequestContext) admission.Response {
 		}
 		// A typed default supplies the raw key's value, so remove the raw key.
 		if dropElevatedKeys(&modified.Spec) {
+			wasMutated = true
+		}
+		// A class written before spec.externalID and spec.name existed has
+		// neither, so fill them on its next update.
+		if SetIdentity(modified) {
 			wasMutated = true
 		}
 	case admissionv1.Delete, admissionv1.Connect:
@@ -108,6 +116,28 @@ func (m mutator) vmClassFromUnstructured(obj runtime.Unstructured) (*vmopv1.Virt
 		return nil, err
 	}
 	return vmClass, nil
+}
+
+// SetIdentity sets an empty spec.externalID and spec.name to the class's
+// metadata.name, which is the right value in every case where nothing else
+// knows better: the id of a class in the system namespace is its name, the
+// name of a class in any other namespace is its name, and a copy that arrives
+// without the id of its source has no other id to use. It reports whether it
+// changed the class.
+func SetIdentity(class *vmopv1.VirtualMachineClass) bool {
+	// A create that uses generateName reaches admission before the name is
+	// chosen, so there is nothing to set yet; the next write sets it.
+	if class.Name == "" {
+		return false
+	}
+	var changed bool
+	if class.Spec.ExternalID == "" {
+		class.Spec.ExternalID, changed = class.Name, true
+	}
+	if class.Spec.Name == "" {
+		class.Spec.Name, changed = class.Name, true
+	}
+	return changed
 }
 
 // SetControllerName preserves the original value of spec.controllerName if

@@ -36,6 +36,17 @@ func intgTests() {
 		intgTestsValidateCreate,
 	)
 	Describe(
+		"Update id and name",
+		Label(
+			testlabels.Update,
+			testlabels.EnvTest,
+			testlabels.API,
+			testlabels.Validation,
+			testlabels.Webhook,
+		),
+		intgTestsIdentity,
+	)
+	Describe(
 		"Delete",
 		Label(
 			testlabels.Delete,
@@ -767,6 +778,82 @@ func intgTestsValidateDelete() {
 		It("should allow the request", func() {
 			Expect(ctx.Namespace).ToNot(BeNil())
 			Expect(err).ToNot(HaveOccurred())
+		})
+	})
+}
+
+func intgTestsIdentity() {
+	var (
+		ctx   *intgValidatingWebhookContext
+		class *vmopv1.VirtualMachineClass
+	)
+
+	BeforeEach(func() {
+		ctx = newIntgValidatingWebhookContext()
+		class = ctx.vmClass.DeepCopy()
+		class.GenerateName = ""
+		class.Name = "gold"
+	})
+
+	AfterEach(func() {
+		ctx = nil
+	})
+
+	// update re-reads the class, applies fn and writes it back.
+	update := func(fn func(*vmopv1.VirtualMachineClass)) error {
+		current := &vmopv1.VirtualMachineClass{}
+		ExpectWithOffset(1, ctx.Client.Get(ctx, ctrlclient.ObjectKeyFromObject(class), current)).To(Succeed())
+		fn(current)
+		return ctx.Client.Update(ctx, current)
+	}
+
+	When("a class has no id or name", func() {
+		BeforeEach(func() {
+			Expect(ctx.Client.Create(ctx, class)).To(Succeed())
+		})
+
+		It("accepts setting them once", func() {
+			Expect(update(func(c *vmopv1.VirtualMachineClass) {
+				c.Spec.ExternalID, c.Spec.Name = "abc123", "gold"
+			})).To(Succeed())
+		})
+	})
+
+	When("a class has an id and name", func() {
+		BeforeEach(func() {
+			class.Spec.ExternalID, class.Spec.Name = "abc123", "gold"
+			Expect(ctx.Client.Create(ctx, class)).To(Succeed())
+		})
+
+		It("accepts an update that leaves them alone", func() {
+			Expect(update(func(c *vmopv1.VirtualMachineClass) {
+				c.Spec.Description = "changed"
+			})).To(Succeed())
+		})
+
+		It("rejects changing the id", func() {
+			Expect(update(func(c *vmopv1.VirtualMachineClass) {
+				c.Spec.ExternalID = "other"
+			})).To(MatchError(ContainSubstring("spec.externalID is immutable once set")))
+		})
+
+		It("rejects clearing the id", func() {
+			Expect(update(func(c *vmopv1.VirtualMachineClass) {
+				c.Spec.ExternalID = ""
+			})).To(MatchError(ContainSubstring("spec.externalID is immutable once set")))
+		})
+
+		It("rejects changing the name", func() {
+			Expect(update(func(c *vmopv1.VirtualMachineClass) {
+				c.Spec.Name = "silver"
+			})).To(MatchError(ContainSubstring("spec.name is immutable once set")))
+		})
+	})
+
+	When("a class outside the system namespace has a name other than metadata.name", func() {
+		It("rejects it", func() {
+			class.Spec.Name = "silver"
+			Expect(ctx.Client.Create(ctx, class)).To(MatchError(ContainSubstring("spec.name")))
 		})
 	})
 }

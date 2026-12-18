@@ -218,7 +218,7 @@ Class ownership and version gating between the provider's older and v2 class API
 
 ### Identity: id and name
 
-A class has two identities. The id is what clients (the provider's class APIs, VCFA) use to address the class across Supervisors and namespaces; the name is what a namespace user sees and what a VM's `spec.className` references. They are stored as spec fields, not as labels or annotations, so that CEL can enforce immutability, the schema and the provider API generation cover them, and conversion round-trips them without the conversion annotation.
+A class has two identities. The id is what clients (the provider's class APIs, VCFA) use to address the class across Supervisors and namespaces; the name is what a namespace user sees and what a VM's `spec.className` references. They are stored as spec fields, not as labels or annotations, so that CEL can enforce immutability, the schema and the provider API generation cover them, and an older version, which has no such field, gets them back from the conversion annotation.
 
 | Where | `metadata.name` | `spec.externalID` | `spec.name` |
 |---|---|---|---|
@@ -226,7 +226,7 @@ A class has two identities. The id is what clients (the provider's class APIs, V
 | a namespace copy | the name | the id (copied from the source class) | equals `metadata.name` |
 
 - The writer (the provider, or conversion on upgrade) chooses `metadata.name`. It is never derived from a field after create, because a Kubernetes name is fixed at create time.
-- The mutating webhook fills an unset `externalID` and `name` from the rules in the table, so a client that predates the fields (a v1alpha5 writer, an older provider) still produces a complete class. The validating webhook rejects a class that breaks the table's equalities.
+- The mutating webhook sets an unset `externalID` and `name` to `metadata.name`, so a client that predates the fields (a v1alpha5 writer, an older provider) still produces a complete class. That is right for the id in the system namespace and the name in a namespace copy; a copy written without its source's id has no better id to use. A create that uses `generateName` reaches the webhook before the name exists, so both are set on the next write. The validating webhook rejects a class that breaks the table's equalities.
 - Both fields are immutable once set. The CEL rule on each is `oldSelf == '' || self == oldSelf` (set once, then fixed), because an older writer may not send them. A different name is a different object in the namespace; renaming a class means creating a new one.
 - `spec.name` does not have to be unique in `vmware-system-vmop`; that is the point of the separate id, which is unique there because it is `metadata.name`. The name only has to be unique in a namespace, and the namespace copy's `metadata.name` enforces that. Copying two classes with the same name into one namespace fails for the second at the API server (`AlreadyExists`); vm-operator adds no check. [NEEDS CLARIFICATION: how the provider reports a name conflict when it copies a class into a namespace.]
 - Neither field shapes a VM: both are excluded from the `ClassInstance` hash.

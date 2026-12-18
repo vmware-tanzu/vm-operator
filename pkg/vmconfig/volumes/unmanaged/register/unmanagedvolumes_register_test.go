@@ -1834,10 +1834,12 @@ var _ = Describe("Reconcile", func() {
 					Expect(vm.Status.Volumes).To(HaveLen(1))
 					Expect(vm.Status.Volumes[0].Type).To(Equal(vmopv1.VolumeTypeClassic))
 
+					// The managed volume's diskUUID is copied from CNS and may differ
+					// from the vSphere disk UUID only by letter case.
 					vm.Status.Volumes = append(vm.Status.Volumes,
 						vmopv1.VirtualMachineVolumeStatus{
 							Type:     vmopv1.VolumeTypeManaged,
-							DiskUUID: "disk-uuid-cycle",
+							DiskUUID: "DISK-UUID-CYCLE",
 						})
 
 					// Second reconciliation: should clean up CnsRegisterVolume (Status.Registered = true)

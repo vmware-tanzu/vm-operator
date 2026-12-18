@@ -32,3 +32,49 @@ Not covered by the audit: webhooks, `GetVirtualMachineBootstrap`, logging done i
 ## Re-scan with the fix in place (2026-12-15)
 
 Same method, run again after the redaction change. Result: no remaining path logs a ConfigSpec, CustomizationSpec, or bootstrap payload unmasked while `LogSensitiveData` is off. The only unmasked calls are inside the `LogSensitiveData` branch. No HTTP, SOAP, or debug tracing is enabled in non-test code. The new findings above (VM class ConfigSpec in a webhook error, content library session IDs and URLs, task info dumps) were missed by the first pass.
+
+## Error message audit (2026-12-17)
+
+Method: 751 non-test, non-generated Go files in `api/`, `controllers/`, `webhooks/`, `pkg/`, `services/`, `cmd/` and `external/` (`test/` and `hack/` excluded). Repo-wide searches for message sites (`fmt.Errorf`, `errors.New`, `field.*`, webhook `Denied`/`Errored`, `conditions.MarkFalse`) matched about 1,700 sites, and none was a stack trace dump or a "contact support" string. Eight reviewers then each read the user-reachable sites in one slice: a webhook denial, a condition, an event, or an error that propagates to one. Errors that are only logged, or always wrapped by a caller with context, were not assessed. Findings use the audit tiers: P0-candidate (a known bad shape such as an empty message, with no customer report to confirm it), P1 (the only remedy is "contact support"), P2 (no stated cause or no stated action), P3 (spelling, grammar, format string defects).
+
+Result: 125 findings. 4 P0-candidate, 0 P1, 84 P2, 37 P3. No message in the repository says "contact support".
+
+| Finding | Status |
+|---------|--------|
+| `ImageReady=False` with reason `NotSet` and an empty message, and the error returned with it was the bare string `NotSet` (`pkg/providers/vsphere/vmprovider_utils.go`) | Fixed: the condition and the error now say that `spec.image` is not set and what to set it to |
+| VirtualMachineGroup member `GroupLinked=False` with reason `NotFound` and an empty message (`controllers/virtualmachinegroup`) | Fixed: the message names the missing member and its namespace |
+| "VirtualMachine Not Found" event with an empty message, in both WebConsoleRequest controllers (`controllers/virtualmachinewebconsolerequest`, including `v1alpha1`) | Fixed: the message names the VM and carries the underlying error. The event is raised on any failure to get the VM, not only NotFound, so the underlying error is what tells the cases apart. The reason string is unchanged |
+| 84 messages with no stated cause or no stated action, and 37 spelling, grammar or format-string defects | Open. 41 of the 125 findings are in `pkg/providers/vsphere`, 29 in `webhooks/virtualmachine/validation` and 6 in `pkg/vmconfig/crypto` |
+
+Reasons are unchanged in all three fixes, so nothing that keys on a condition or event reason is affected. Only the text changes.
+
+Limits: the audit cannot confirm any finding as P0 without a customer report, which is why the four empty-message cases are labelled candidates. The P2 and P3 findings come from the reviewers' reading and were not each re-verified. Some destinations were inferred and not traced to a condition or event. In the top-level files of `pkg/providers/vsphere` (`vmprovider.go`, `vmprovider_vm.go` and others) several returned errors could not be traced to a user-visible destination and were left out, so that area is likely under-covered. `config/`, `docs/` and `test/` were not scanned.
+
+## Case sensitivity audit (2026-12-18)
+
+Method: the audit looked only for cross-system comparisons, meaning an identifier compared, keyed or looked up against a value from a different source (a Kubernetes object versus a vCenter, CNS, NSX or DNS value). A comparison between two values from the same source is not a finding. Entities audited: FQDN, hostname, DNS name, username and service account, certificate subject, UUID, service name and cluster name. Scope: production Go code on `main` at `655058c0a`, plus configuration, scripts and CI definitions.
+
+Result: 8 findings, 6 on UUIDs, 1 on a vCenter hostname and 1 on an IPv6 nameserver address. None was tied to a customer report, and it was not confirmed that CNS, NSX or vCenter ever return a different case for these values. All five disk UUID findings compare the CNS-reported disk UUID (copied verbatim into `status.volumes[].diskUUID`) with the disk UUID read from vCenter, which the code already treats as case-insensitive in `update_status_hardware_validation.go` and in the E2E suite.
+
+| ID | Site | Entity | Decision |
+|----|------|--------|----------|
+| VMO-CS-001, 002 | `pkg/providers/vsphere/vmlifecycle/update_status.go` | Disk UUID | Fixed: the status and config maps are keyed by the lower-cased UUID |
+| VMO-CS-003 | `pkg/vmconfig/volumes/unmanaged/register/unmanagedvolumes_register.go` (`cleanupVolumeStatus`) | Disk UUID | Fixed |
+| VMO-CS-004 | `pkg/vmconfig/bootoptions/bootoptions_reconciler.go` | Disk UUID | Fixed: `strings.EqualFold` |
+| VMO-CS-005 | `pkg/providers/vsphere/upgrade/virtualmachine/vm_schema_upgrade.go` | Disk UUID | Fixed |
+| VMO-CS-006 | `pkg/providers/vsphere/network/nsxt.go` | NSX logical switch UUID | Not changed: both values are generated by NSX, no case difference was found, and the lookup is cached. Revisit if a difference is observed (T033) |
+| VMO-CS-007 | `pkg/providers/vsphere/config/config.go` (`UpdateVcInConfigMap`) | vCenter PNID | Not changed: a case-only difference causes one redundant ConfigMap patch and no failure |
+| VMO-CS-008 | `pkg/providers/vsphere/vmlifecycle/bootstrap.go` | IPv6 nameserver | Not changed: a case-only difference lists the same resolver twice. A correct fix compares parsed addresses, which is a larger change than the effect justifies |
+
+The fix is comparison-side only. No stored or emitted value changes: `status.volumes[].diskUUID` is written exactly as before, and the lower-cased string exists only as an in-memory map key. The write sites are deliberately not normalized. Two controllers (`volume` and `volumebatch`) match orphaned CNS attachments against the status value, both taken from CNS in their original case, so lower-casing on write would break the match for existing objects. An earlier change (`a82a1d661`, "Mixed Case assessment and support") fixed other CNS attachment, cluster module UUID and privileged user comparisons the same way: on the comparison side, with a unit test per site.
+
+Reviewed and not reported:
+
+| Site | Why it is not a finding |
+|------|-------------------------|
+| `pkg/builder/auth.go` certificate common name compared with a constant | The other operand is a compile-time constant, not a second runtime source, and exact matching is the safer choice for authentication |
+| `pkg/builder/auth.go` service account name compared with a privileged user list entry | Kubernetes forbids upper case in service account names, so only an operator typo can mismatch, and it fails closed. The SSO branch already uses `EqualFold` |
+| `pkg/providers/vsphere/clustermodules` group name comparison | A free-form group label, not a cluster name. Clusters are matched by managed object ID, and cluster names stay case sensitive as this spec requires |
+| Availability zone label used as a Zone or AvailabilityZone object name (`webhooks/virtualmachine/validation`) | Kubernetes object names are case sensitive, and a wrong-case label already gets a clear validation error |
+
+Not confirmed: whether vCenter's search by UUID (`pkg/providers/vsphere/vcenter/getvm.go`) is case-insensitive, so that site was not reported.

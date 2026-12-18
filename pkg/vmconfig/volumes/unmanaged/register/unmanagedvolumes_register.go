@@ -1054,14 +1054,14 @@ func cleanupVolumeStatus(vm *vmopv1.VirtualMachine) {
 	ev := map[string]struct{}{}
 	for _, v := range vm.Status.Volumes {
 		if v.DiskUUID != "" && v.Type == vmopv1.VolumeTypeManaged {
-			ev[v.DiskUUID] = struct{}{}
+			ev[strings.ToLower(v.DiskUUID)] = struct{}{}
 		}
 	}
 	vm.Status.Volumes = slices.DeleteFunc(vm.Status.Volumes,
 		func(e vmopv1.VirtualMachineVolumeStatus) bool {
 			switch e.Type {
 			case vmopv1.VolumeTypeClassic:
-				_, shouldDelete := ev[e.DiskUUID]
+				_, shouldDelete := ev[strings.ToLower(e.DiskUUID)]
 				return shouldDelete
 			default:
 				return false

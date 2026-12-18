@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -584,7 +585,7 @@ func buildDiskUUIDToDiskInfoMap(
 	for _, disk := range diskDevices {
 		vdi := pkgutil.GetVirtualDiskInfo(disk)
 		if vdi.UUID != "" {
-			diskUUIDToDiskInfo[vdi.UUID] = vdi
+			diskUUIDToDiskInfo[strings.ToLower(vdi.UUID)] = vdi
 		}
 	}
 	return diskUUIDToDiskInfo
@@ -612,7 +613,7 @@ func buildPVCNameToDiskUUIDMap(
 		// Ignore Attached status since we are checking directly against
 		// the attached virtual devices.
 		if diskUUID != "" && pvcName != "" {
-			pvcNameToDiskUUID[pvcName] = diskUUID
+			pvcNameToDiskUUID[pvcName] = strings.ToLower(diskUUID)
 		}
 	}
 	return pvcNameToDiskUUID
@@ -644,7 +645,7 @@ func reconcilePVCVolumePlacement(
 			"diskUUID", diskUUID)
 		return
 	}
-	info, ok := diskUUIDToDiskInfo[diskUUID]
+	info, ok := diskUUIDToDiskInfo[strings.ToLower(diskUUID)]
 	if !ok {
 		logger.V(4).Info("Skipping volume due file backing not found",
 			"diskUUID", diskUUID)

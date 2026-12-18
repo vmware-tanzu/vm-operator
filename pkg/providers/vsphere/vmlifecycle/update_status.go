@@ -1537,17 +1537,17 @@ func updateVolumeStatus(vmCtx pkgctx.VirtualMachineContext) {
 	existingDisksInStatus := map[string]int{}
 	for i := range vm.Status.Volumes {
 		if vol := vm.Status.Volumes[i]; vol.DiskUUID != "" {
-			existingDisksInStatus[vol.DiskUUID] = i
+			existingDisksInStatus[strings.ToLower(vol.DiskUUID)] = i
 		}
 	}
 	// Collect indices to delete first.
 	indicesToDelete := []int{}
 	for _, di := range info.Disks {
 		if volSpec, ok := info.Volumes[di.Target.String()]; ok {
-			if diskIndex, ok := existingDisksInStatus[di.UUID]; ok {
+			if diskIndex, ok := existingDisksInStatus[strings.ToLower(di.UUID)]; ok {
 				if volSpec.Name != vm.Status.Volumes[diskIndex].Name {
 					indicesToDelete = append(indicesToDelete, diskIndex)
-					delete(existingDisksInStatus, di.UUID)
+					delete(existingDisksInStatus, strings.ToLower(di.UUID))
 				}
 			}
 		}
@@ -1565,16 +1565,16 @@ func updateVolumeStatus(vmCtx pkgctx.VirtualMachineContext) {
 	// Update existingDisksInStatus with new indexes.
 	for i := range vm.Status.Volumes {
 		if vol := vm.Status.Volumes[i]; vol.DiskUUID != "" {
-			existingDisksInStatus[vol.DiskUUID] = i
+			existingDisksInStatus[strings.ToLower(vol.DiskUUID)] = i
 		}
 	}
 
 	// Update the status.
 	existingDisksInConfig := make(map[string]pkgvol.VirtualDiskInfo, len(info.Disks))
 	for _, di := range info.Disks {
-		existingDisksInConfig[di.UUID] = di
+		existingDisksInConfig[strings.ToLower(di.UUID)] = di
 
-		if diskIndex, ok := existingDisksInStatus[di.UUID]; ok {
+		if diskIndex, ok := existingDisksInStatus[strings.ToLower(di.UUID)]; ok {
 			// The disk is already in the list of volume statuses, so update the
 			// existing status with the usage information.
 			ddi, _ := vmdk.GetVirtualDiskInfoByUUID(
@@ -1690,7 +1690,7 @@ func updateVolumeStatus(vmCtx pkgctx.VirtualMachineContext) {
 		func(e vmopv1.VirtualMachineVolumeStatus) bool {
 			switch e.Type {
 			case vmopv1.VolumeTypeClassic:
-				_, keep := existingDisksInConfig[e.DiskUUID]
+				_, keep := existingDisksInConfig[strings.ToLower(e.DiskUUID)]
 				return !keep
 			default:
 				return false
@@ -1710,7 +1710,7 @@ func updateVolumeStatus(vmCtx pkgctx.VirtualMachineContext) {
 			continue
 		}
 
-		di, ok := existingDisksInConfig[vol.DiskUUID]
+		di, ok := existingDisksInConfig[strings.ToLower(vol.DiskUUID)]
 		if !ok {
 			vmCtx.Logger.V(4).Info("No disk info found for volume",
 				"volumeName", vol.Name,

@@ -7,6 +7,7 @@ package bootoptions
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/vmware/govmomi/object"
 	"github.com/vmware/govmomi/vim25"
@@ -194,7 +195,7 @@ func reconcileBootOrder(
 				case *vimtypes.VirtualDiskPartitionedRawDiskVer2BackingInfo:
 					diskUUID = tb.Uuid
 				}
-				if volUUID == diskUUID {
+				if strings.EqualFold(volUUID, diskUUID) {
 					bdd = &vimtypes.VirtualMachineBootOptionsBootableDiskDevice{
 						DeviceKey: vd.Key,
 					}

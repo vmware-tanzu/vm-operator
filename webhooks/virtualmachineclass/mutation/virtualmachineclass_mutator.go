@@ -22,6 +22,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/builder"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/classcpu"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/classzone"
 )
 
 const (
@@ -106,7 +107,7 @@ func (m mutator) Mutate(ctx *pkgctx.WebhookRequestContext) admission.Response {
 	}
 
 	if ctx.Op == admissionv1.Create || ctx.Op == admissionv1.Update {
-		if m.resolveLegacyCPU(ctx, modified) {
+		if m.backfillZoneDefaults(ctx, modified) {
 			wasMutated = true
 		}
 	}
@@ -120,6 +121,60 @@ func (m mutator) Mutate(ctx *pkgctx.WebhookRequestContext) admission.Response {
 		return admission.Errored(http.StatusInternalServerError, err)
 	}
 	return admission.PatchResponseFromRaw(ctx.RawObj, rawModified)
+}
+
+// zoneStep resolves the defaults of a class that depend on zone data, which may
+// not be available when the class is written. It reports whether it changed
+// the class, and whether it resolved everything it is responsible for, which is
+// false if it had to leave something unresolved because zone data was missing.
+type zoneStep func(
+	ctx *pkgctx.WebhookRequestContext,
+	class *vmopv1.VirtualMachineClass) (mutated, resolved bool)
+
+// zoneSteps returns the steps that resolve the zone-dependent defaults. To
+// default a new field from zone data, add a step here and bump
+// ClassZoneBackfillVersion in pkg/constants, so that classes written before it are not
+// ready until they are written again.
+func (m mutator) zoneSteps() []zoneStep {
+	return []zoneStep{
+		m.resolveLegacyCPUStep,
+	}
+}
+
+// backfillZoneDefaults runs every zone step and stamps the class with the
+// current zone backfill version if they all resolved, otherwise it removes the
+// stamp. The stamp tells a VM that the class is ready, and the class
+// controller writes a class that lacks it again once zone data is available.
+// It reports whether it changed the class.
+func (m mutator) backfillZoneDefaults(
+	ctx *pkgctx.WebhookRequestContext,
+	class *vmopv1.VirtualMachineClass) bool {
+
+	var (
+		mutated  bool
+		resolved = true
+	)
+	for _, step := range m.zoneSteps() {
+		stepMutated, stepResolved := step(ctx, class)
+		mutated = mutated || stepMutated
+		resolved = resolved && stepResolved
+	}
+
+	if classzone.SetBackfilled(&class.ObjectMeta, resolved) {
+		mutated = true
+	}
+	return mutated
+}
+
+// resolveLegacyCPUStep is the zoneStep for the CPU of a legacy class. It is
+// resolved unless cores are recorded for a request or limit that has no
+// frequency, see vmopv1.ClassLegacyCPUUnresolved.
+func (m mutator) resolveLegacyCPUStep(
+	ctx *pkgctx.WebhookRequestContext,
+	class *vmopv1.VirtualMachineClass) (bool, bool) {
+
+	mutated := m.resolveLegacyCPU(ctx, class)
+	return mutated, !vmopv1.ClassLegacyCPUUnresolved(&class.Spec, class.Annotations)
 }
 
 // resolveLegacyCPU turns the CPU, in cores, that an older API version wrote

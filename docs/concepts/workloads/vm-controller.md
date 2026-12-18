@@ -306,6 +306,9 @@ flowchart TD
 
 This comprehensive workflow documentation shows how the VirtualMachine controller orchestrates VM lifecycle management, including the sophisticated fast deploy optimization that uses cached VM images for faster provisioning.
 
+### Blob-type library items
+
+The VirtualMachineImageCache controller also caches blob-type content library items, which are opaque sets of files rather than OVFs. For a blob item, the controller downloads and validates the item's `metadata.json` file instead of an OVF, stores it in a ConfigMap, and reports it in `status.blob`. The metadata must name exactly one `kernel` file, and every `kernel` and `initrd` file it names must exist in the item. If the metadata is missing or invalid, `HardwareReady` is `False` and none of the item's files are cached. Otherwise every file of the item, including `metadata.json`, is copied verbatim to each location in `spec.locations` and reported in `status.locations[].files` with type `Other`.
 
 ### Update
 

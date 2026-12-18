@@ -6,6 +6,7 @@ package virtualmachineimagecache
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"reflect"
@@ -17,6 +18,7 @@ import (
 	"github.com/vmware/govmomi/find"
 	"github.com/vmware/govmomi/object"
 	"github.com/vmware/govmomi/property"
+	"github.com/vmware/govmomi/vapi/library"
 	"github.com/vmware/govmomi/vapi/rest"
 	"github.com/vmware/govmomi/vim25"
 	"github.com/vmware/govmomi/vim25/mo"
@@ -44,6 +46,7 @@ import (
 	clprov "github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/contentlibrary"
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/blobtemplate"
 	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/kube/cource"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/client"
@@ -134,7 +137,10 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 	return pkgerr.ResultFromError(r.ReconcileNormal(ctx, &obj))
 }
 
-const conditionReasonFailed = "Failed"
+const (
+	conditionReasonFailed  = "Failed"
+	conditionReasonBlocked = "Blocked"
+)
 
 func (r *reconciler) ReconcileNormal(
 	ctx context.Context,
@@ -181,11 +187,9 @@ func (r *reconciler) ReconcileNormal(
 		return pkgerr.NoRequeueError{Message: "spec.providerID is empty"}
 	}
 
-	// Is this an OVF-backed image?
-	isOVF := !strings.HasPrefix(obj.Spec.ProviderID, "vm-")
-
-	// Verify the item's version.
-	if isOVF && obj.Spec.ProviderVersion == "" {
+	// Verify the item's version. Only library items are versioned.
+	vmBacked := isVMBacked(obj)
+	if !vmBacked && obj.Spec.ProviderVersion == "" {
 		return pkgerr.NoRequeueError{Message: "spec.providerVersion is empty"}
 	}
 
@@ -202,26 +206,67 @@ func (r *reconciler) ReconcileNormal(
 
 	// Get the content library provider.
 	var clProv clprov.Provider
-	if isOVF {
+	if !vmBacked {
 		clProv = r.newCLSProvdrFn(ctx, c.RestClient())
 	}
 
-	// Reconcile the hardware.
-	if err := reconcileHardware(ctx, r.Client, clProv, obj, isOVF); err != nil {
+	// Determine what kind of image this is and, if it was needed to do so, get
+	// the library item.
+	it := detectImageKind(ctx, clProv, obj)
+	kind := it.kind
+	clItem, clItemErr := it.clItem, it.clItemErr
+
+	// Reconcile the hardware. Blob items have no OVF, their metadata.json file
+	// is reconciled instead.
+	var blockErr error
+	if kind == imageKindUnknown {
+		// The lookup is retried because the failure may be transient. OVF is
+		// not the fallback, as reconciling a blob item as an OVF would report a
+		// misleading error and write an OVF ConfigMap.
+		if clItemErr != nil {
+			blockErr = fmt.Errorf("failed to get library item: %w", clItemErr)
+		} else {
+			blockErr = errors.New("failed to get library item: not found")
+		}
+		pkgcond.MarkError(
+			obj,
+			vmopv1.VirtualMachineImageCacheConditionHardwareReady,
+			conditionReasonFailed,
+			blockErr)
+	} else if err := reconcileHardware(
+		ctx, r.Client, clProv, obj, kind); err != nil {
 		pkgcond.MarkError(
 			obj,
 			vmopv1.VirtualMachineImageCacheConditionHardwareReady,
 			conditionReasonFailed,
 			err)
+		if kind == imageKindBlob {
+			// A blob item cannot be used without its metadata, so do not cache
+			// its files until the metadata is available.
+			blockErr = err
+		}
 	} else {
 		pkgcond.MarkTrue(
 			obj,
 			vmopv1.VirtualMachineImageCacheConditionHardwareReady)
 	}
 
-	if len(obj.Spec.Locations) > 0 {
+	if blockErr != nil && len(obj.Spec.Locations) > 0 {
+		// Do not leave conditions from a previous content version in place
+		// while the later stages are blocked.
+		for _, t := range []string{
+			vmopv1.VirtualMachineImageCacheConditionProviderReady,
+			vmopv1.VirtualMachineImageCacheConditionFilesReady,
+		} {
+			pkgcond.MarkFalse(
+				obj,
+				t,
+				conditionReasonBlocked,
+				"waiting for the hardware stage to succeed")
+		}
+	} else if blockErr == nil && len(obj.Spec.Locations) > 0 {
 		// Reconcile the underlying provider.
-		if err := reconcileProvider(ctx, clProv, obj, isOVF); err != nil {
+		if err := reconcileProvider(ctx, clProv, kind, clItem, clItemErr); err != nil {
 			pkgcond.MarkError(
 				obj,
 				vmopv1.VirtualMachineImageCacheConditionProviderReady,
@@ -234,7 +279,7 @@ func (r *reconciler) ReconcileNormal(
 		}
 
 		// Reconcile the files.
-		if err := r.reconcileFiles(ctx, c, clProv, obj, isOVF); err != nil {
+		if err := r.reconcileFiles(ctx, c, clProv, obj, kind); err != nil {
 			pkgcond.MarkError(
 				obj,
 				vmopv1.VirtualMachineImageCacheConditionFilesReady,
@@ -258,7 +303,97 @@ func (r *reconciler) ReconcileNormal(
 	// Create the object's Ready condition based on its other conditions.
 	pkgcond.SetSummary(obj, pkgcond.WithStepCounter())
 
-	return nil
+	// Return the blocking error so the reconcile is retried.
+	return blockErr
+}
+
+// imageKind is the kind of image a VirtualMachineImageCache object caches.
+type imageKind int
+
+const (
+	// imageKindUnknown means the image is a library item whose lookup failed and
+	// whose status does not show how the current version was reconciled.
+	imageKindUnknown imageKind = iota
+
+	// imageKindVM is an image backed by a VM rather than a library item.
+	imageKindVM
+
+	// imageKindOVF is an OVF-type library item.
+	imageKindOVF
+
+	// imageKindBlob is a blob-type library item. Blob items have no OVF
+	// envelope and all of their files are cached as opaque files.
+	imageKindBlob
+)
+
+// isLibraryItem returns true if the kind is backed by a library item.
+func (k imageKind) isLibraryItem() bool {
+	return k == imageKindOVF || k == imageKindBlob
+}
+
+// imageKindInfo is the result of detecting an image's kind.
+type imageKindInfo struct {
+	kind imageKind
+
+	// clItem and clItemErr are the result of the library item lookup, if one was
+	// done. The lookup is done at most once per reconcile.
+	clItem    *library.Item
+	clItemErr error
+}
+
+// isVMBacked returns true if the image is backed by a VM rather than by a
+// library item.
+func isVMBacked(obj *vmopv1.VirtualMachineImageCache) bool {
+	return strings.HasPrefix(obj.Spec.ProviderID, "vm-")
+}
+
+// detectImageKind determines the kind of image. An item cannot change its type
+// without a new provider version, so if the status shows that the current
+// version was already reconciled as a blob or as an OVF, the kind is known
+// without asking content library. Otherwise, the library item is fetched, and
+// it is also fetched if the provider stage needs it to sync the item. If the
+// lookup fails, the kind falls back to what the status says. The failure is
+// not logged here because the hardware and provider stages report it on their
+// own conditions.
+func detectImageKind(
+	ctx context.Context,
+	clProv clprov.Provider,
+	obj *vmopv1.VirtualMachineImageCache) imageKindInfo {
+
+	if isVMBacked(obj) {
+		return imageKindInfo{kind: imageKindVM}
+	}
+
+	var (
+		blobStatusCurrent = obj.Status.Blob != nil &&
+			obj.Status.Blob.ProviderVersion == obj.Spec.ProviderVersion
+		ovfStatusCurrent = obj.Status.OVF != nil &&
+			obj.Status.OVF.ProviderVersion == obj.Spec.ProviderVersion
+		kindInStatus = blobStatusCurrent || ovfStatusCurrent
+		info         imageKindInfo
+	)
+
+	if len(obj.Spec.Locations) > 0 || !kindInStatus {
+		info.clItem, info.clItemErr = clProv.GetLibraryItemID(
+			ctx, obj.Spec.ProviderID)
+	}
+
+	switch {
+	case info.clItem != nil:
+		if strings.EqualFold(info.clItem.Type, clprov.ItemTypeBlob) {
+			info.kind = imageKindBlob
+		} else {
+			info.kind = imageKindOVF
+		}
+	case blobStatusCurrent:
+		info.kind = imageKindBlob
+	case ovfStatusCurrent:
+		info.kind = imageKindOVF
+	default:
+		info.kind = imageKindUnknown
+	}
+
+	return info
 }
 
 func cleanupEmptyProfileIDs(
@@ -289,7 +424,7 @@ func (r *reconciler) reconcileFiles(
 	vcClient *client.Client,
 	clProv clprov.Provider,
 	obj *vmopv1.VirtualMachineImageCache,
-	isOVF bool) error {
+	kind imageKind) error {
 
 	var (
 		srcDatacenter = vcClient.Datacenter()
@@ -303,7 +438,7 @@ func (r *reconciler) reconcileFiles(
 		clProv,
 		srcDatacenter,
 		obj.Spec.ProviderID,
-		isOVF)
+		kind)
 	if err != nil {
 		return err
 	}
@@ -480,18 +615,108 @@ func reconcileHardware(
 	k8sClient ctrlclient.Client,
 	clProv clprov.Provider,
 	obj *vmopv1.VirtualMachineImageCache,
-	isOVF bool) error {
+	kind imageKind) error {
 
-	if isOVF {
+	switch kind {
+	case imageKindBlob:
+		return reconcileBlob(ctx, k8sClient, clProv, obj)
+	case imageKindOVF:
 		return reconcileOVF(ctx, k8sClient, clProv, obj)
+	case imageKindUnknown, imageKindVM:
+		// There is no hardware to reconcile.
 	}
 
 	return nil
 }
 
+// reconcileBlob ensures the ConfigMap with the blob item's metadata.json file
+// is up-to-date. The data is stored verbatim in the ConfigMap key "value".
+// It returns an error if the item does not have a valid metadata.json file, or
+// if the file names a kernel or initrd that is not in the item, which blocks
+// the item from being cached.
+func reconcileBlob(
+	ctx context.Context,
+	k8sClient ctrlclient.Client,
+	clProv clprov.Provider,
+	obj *vmopv1.VirtualMachineImageCache) error {
+
+	// Please note, this may be a no-op.
+	configMap := corev1.ConfigMap{
+		Namespace: obj.Namespace,
+		Name:      obj.Name,
+	}
+	if _, err := controllerutil.CreateOrPatch(
+		ctx,
+		k8sClient,
+		&configMap,
+		func() error {
+
+			// Make the VMI Cache object own the ConfigMap.
+			if err := controllerutil.SetControllerReference(
+				obj,
+				&configMap,
+				k8sClient.Scheme()); err != nil {
+
+				return fmt.Errorf(
+					"failed to set controller reference on blob configmap: %w",
+					err)
+			}
+
+			if configMap.Data[configMapValueKey] != "" &&
+				configMap.Data[configMapContentVersionKey] == obj.Spec.ProviderVersion {
+				// Do nothing if the ConfigMap has the metadata and it is the
+				// latest content version.
+				return nil
+			}
+
+			if configMap.Data == nil {
+				configMap.Data = map[string]string{}
+			}
+
+			pkglog.FromContextOrDefault(ctx).Info("Fetching blob metadata")
+
+			data, err := clProv.RetrieveBlobMetadataByLibraryItemID(
+				ctx, obj.Spec.ProviderID)
+			if err != nil {
+				return fmt.Errorf("failed to retrieve blob metadata: %w", err)
+			}
+
+			// Validate the metadata before it is stored.
+			md, err := blobtemplate.Parse(data)
+			if err != nil {
+				return pkgerr.NoRequeueError{Message: err.Error()}
+			}
+			itemFileNames, err := clProv.ListLibraryItemFileNames(
+				ctx, obj.Spec.ProviderID)
+			if err != nil {
+				return fmt.Errorf("failed to list library item files: %w", err)
+			}
+			if err := md.ValidateItemFiles(itemFileNames); err != nil {
+				return pkgerr.NoRequeueError{Message: err.Error()}
+			}
+
+			configMap.Data[configMapContentVersionKey] = obj.Spec.ProviderVersion
+			configMap.Data[configMapValueKey] = data
+
+			return nil
+		}); err != nil {
+
+		return fmt.Errorf("failed to create or patch blob configmap: %w", err)
+	}
+
+	if obj.Status.Blob == nil {
+		obj.Status.Blob = &vmopv1.VirtualMachineImageCacheBlobStatus{}
+	}
+
+	obj.Status.Blob.ProviderVersion = obj.Spec.ProviderVersion
+	obj.Status.Blob.ConfigMapName = configMap.Name
+
+	return nil
+}
+
 const (
-	ovfConfigMapValueKey          = "value"
-	ovfConfigMapContentVersionKey = "contentVersion"
+	configMapValueKey          = clprov.ConfigMapValueKey
+	configMapContentVersionKey = "contentVersion"
 )
 
 func reconcileOVF(
@@ -522,8 +747,8 @@ func reconcileOVF(
 				return err
 			}
 
-			if configMap.Data[ovfConfigMapValueKey] != "" &&
-				configMap.Data[ovfConfigMapContentVersionKey] == obj.Spec.ProviderVersion {
+			if configMap.Data[configMapValueKey] != "" &&
+				configMap.Data[configMapContentVersionKey] == obj.Spec.ProviderVersion {
 				// Do nothing if the ConfigMap has the marshaled OVF and it is
 				// the latest content version.
 				return nil
@@ -549,8 +774,8 @@ func reconcileOVF(
 				return fmt.Errorf("failed to marshal ovf envelope to YAML: %w", err)
 			}
 
-			configMap.Data[ovfConfigMapContentVersionKey] = obj.Spec.ProviderVersion
-			configMap.Data[ovfConfigMapValueKey] = string(data)
+			configMap.Data[configMapContentVersionKey] = obj.Spec.ProviderVersion
+			configMap.Data[configMapValueKey] = string(data)
 
 			return nil
 		}); err != nil {
@@ -571,11 +796,12 @@ func reconcileOVF(
 func reconcileProvider(
 	ctx context.Context,
 	p clprov.Provider,
-	obj *vmopv1.VirtualMachineImageCache,
-	isOVF bool) error {
+	kind imageKind,
+	clItem *library.Item,
+	clItemErr error) error {
 
-	if isOVF {
-		return reconcileLibraryItem(ctx, p, obj)
+	if kind.isLibraryItem() {
+		return reconcileLibraryItem(ctx, p, clItem, clItemErr)
 	}
 
 	return nil
@@ -584,14 +810,17 @@ func reconcileProvider(
 func reconcileLibraryItem(
 	ctx context.Context,
 	p clprov.Provider,
-	obj *vmopv1.VirtualMachineImageCache) error {
+	clItem *library.Item,
+	clItemErr error) error {
 
 	logger := pkglog.FromContextOrDefault(ctx)
 
-	// Get the content library item to be cached.
-	item, err := p.GetLibraryItemID(ctx, obj.Spec.ProviderID)
-	if err != nil {
-		return fmt.Errorf("failed to get library item: %w", err)
+	// The content library item to be cached was fetched by the caller.
+	if clItemErr != nil {
+		return fmt.Errorf("failed to get library item: %w", clItemErr)
+	}
+	if clItem == nil {
+		return errors.New("failed to get library item: not found")
 	}
 
 	// If the item is not cached locally, then issue a sync so content library
@@ -601,9 +830,9 @@ func reconcileLibraryItem(
 	// side. That is to say, if the call gets interrupted and we sync the item
 	// again while an existing sync is occurring, the client will block until
 	// the original sync is complete.
-	if !item.Cached {
+	if !clItem.Cached {
 		logger.Info("Syncing library item")
-		if err := p.SyncLibraryItem(ctx, item, true); err != nil {
+		if err := p.SyncLibraryItem(ctx, clItem, true); err != nil {
 			return fmt.Errorf("failed to sync library item: %w", err)
 		}
 	}
@@ -632,20 +861,22 @@ func getSourceFilePaths(
 	p clprov.Provider,
 	datacenter *object.Datacenter,
 	itemID string,
-	isOVF bool) ([]clsutil.SourceFile, error) {
+	kind imageKind) ([]clsutil.SourceFile, error) {
 
-	if isOVF {
-		return getSourceFilePathsForOVF(ctx, p, datacenter, itemID)
+	if kind.isLibraryItem() {
+		return getSourceFilePathsForLibraryItem(
+			ctx, p, datacenter, itemID, kind == imageKindBlob)
 	}
 
 	return getSourceFilePathsForVM(ctx, c, itemID)
 }
 
-func getSourceFilePathsForOVF(
+func getSourceFilePathsForLibraryItem(
 	ctx context.Context,
 	p clprov.Provider,
 	datacenter *object.Datacenter,
-	itemID string) ([]clsutil.SourceFile, error) {
+	itemID string,
+	isBlob bool) ([]clsutil.SourceFile, error) {
 
 	// Get the storage URIs for the library item's files.
 	itemStor, err := p.ListLibraryItemStorage(ctx, itemID)
@@ -663,13 +894,14 @@ func getSourceFilePathsForOVF(
 		return nil, fmt.Errorf("failed to resolve library item storage: %w", err)
 	}
 
-	// Get the storage URIs for just vmdk and NVRAM files.
+	// Get the storage URIs for just vmdk and NVRAM files, or for every file
+	// if the item is a blob.
 	var srcFiles []clsutil.SourceFile
 	for i := range itemStor {
 		is := itemStor[i]
 		for j := range is.StorageURIs {
 			s := is.StorageURIs[j]
-			if includeItemFile(s) {
+			if isBlob || includeItemFile(s) {
 				srcFiles = append(srcFiles, clsutil.SourceFile{
 					OriginalName: is.Name,
 					Path:         s,

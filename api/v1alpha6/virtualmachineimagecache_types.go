@@ -199,6 +199,25 @@ type VirtualMachineImageCacheOVFStatus struct {
 	ProviderVersion string `json:"providerVersion,omitempty"`
 }
 
+// VirtualMachineImageCacheBlobStatus describes the observed status of the cached
+// metadata of a blob-type library item.
+type VirtualMachineImageCacheBlobStatus struct {
+
+	// +optional
+
+	// ConfigMapName describes the name of the ConfigMap resource that contains
+	// the blob item's metadata.json file. The data is located in the ConfigMap
+	// key "value".
+	ConfigMapName string `json:"configMapName,omitempty"`
+
+	// +optional
+
+	// ProviderVersion describes the observed provider version at which the
+	// metadata is cached.
+	// The provider is Content Library, the version is the content version.
+	ProviderVersion string `json:"providerVersion,omitempty"`
+}
+
 // VirtualMachineImageCacheStatus defines the observed state of
 // VirtualMachineImageCache.
 type VirtualMachineImageCacheStatus struct {
@@ -216,6 +235,12 @@ type VirtualMachineImageCacheStatus struct {
 
 	// OVF describes the observed status of the cached OVF content.
 	OVF *VirtualMachineImageCacheOVFStatus `json:"ovf,omitempty"`
+
+	// +optional
+
+	// Blob describes the observed status of the cached metadata of a blob-type
+	// library item.
+	Blob *VirtualMachineImageCacheBlobStatus `json:"blob,omitempty"`
 
 	// +optional
 

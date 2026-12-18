@@ -19,7 +19,6 @@ import (
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/classcpu"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/kube/cource"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
 
@@ -93,36 +92,5 @@ var _ = Describe(
 				})
 				Expect(classcpu.MinHostMHz(ctxWithClassless(true), c, nil)).To(BeZero())
 			})
-		})
-	})
-
-var _ = Describe(
-	"NotifyFrequency",
-	Label(testlabels.API),
-	func() {
-		It("does nothing without channels in the context", func() {
-			Expect(func() { classcpu.NotifyFrequency(context.Background()) }).ToNot(Panic())
-		})
-
-		It("sends one signal", func() {
-			ctx := cource.NewContext()
-			classcpu.NotifyFrequency(ctx)
-			Expect(cource.FromContextWithBuffer(ctx, classcpu.FrequencyChannelKey, 1)).To(HaveLen(1))
-		})
-
-		It("never blocks if nothing reads the channel", func() {
-			ctx := cource.NewContext()
-			done := make(chan struct{})
-			go func() {
-				defer GinkgoRecover()
-				defer close(done)
-				for range 10 {
-					classcpu.NotifyFrequency(ctx)
-				}
-			}()
-			Eventually(done).Should(BeClosed())
-
-			// The signals that did not fit are dropped.
-			Expect(cource.FromContextWithBuffer(ctx, classcpu.FrequencyChannelKey, 1)).To(HaveLen(1))
 		})
 	})

@@ -10,13 +10,10 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/cespare/xxhash/v2"
 	"github.com/go-logr/logr"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	ctrlbuilder "sigs.k8s.io/controller-runtime/pkg/builder"
@@ -25,7 +22,6 @@ import (
 	ctrlutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
-	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 
@@ -37,8 +33,6 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/patch"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/classcpu"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/kube/cource"
 )
 
 // AddToManager adds this package's controller to the provided manager.
@@ -50,50 +44,31 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 		controllerNameShort = fmt.Sprintf("%s-controller", strings.ToLower(controlledTypeName))
 	)
 
-	var minCPUFrequencyMHz func() uint64
-	if ctx.VMProvider != nil {
-		minCPUFrequencyMHz = ctx.VMProvider.CPUMinFrequencyMHz
-	}
-
 	r := NewReconciler(
 		ctx,
 		mgr.GetClient(),
 		ctrl.Log.WithName("controllers").WithName(controlledTypeName),
 		record.New(mgr.GetEventRecorder(controllerNameShort)),
-		minCPUFrequencyMHz,
 	)
 
 	builder := ctrl.NewControllerManagedBy(mgr).
 		For(controlledType)
 
-	// A class that is waiting for the minimum host CPU frequency resolves when
-	// it is written again, and nothing but the arrival of the frequency makes
-	// that worth doing, so the controller reacts to that and otherwise does no
-	// work for it. The index finds the waiting classes without listing them
-	// all.
-	if err := mgr.GetFieldIndexer().IndexField(
-		ctx,
-		controlledType,
-		PendingLegacyCPUIndexKey,
-		PendingLegacyCPUIndexFunc); err != nil {
-
-		return err
-	}
-	pendingClasses := handler.EnqueueRequestsFromMapFunc(
-		PendingClassesMapper(mgr.GetClient()))
-
+	// A class whose defaults need zone data that was not available when it
+	// was written is written again once the data is, see nudgeZoneBackfill.
+	// The zone data objects exist only with the classless VM capability.
 	if pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
-		// The ConfigTarget publishes the frequency.
-		builder = builder.Watches(
+		zoneData := handler.EnqueueRequestsFromMapFunc(ZoneDataMapper(mgr.GetClient()))
+		for _, obj := range []client.Object{
 			&vimv1.ConfigTarget{},
-			pendingClasses,
-			ctrlbuilder.WithPredicates(ConfigTargetPredicate()))
-	} else {
-		// The infra node controller makes the VM provider cache the frequency
-		// and signals this channel when it becomes known or changes.
-		builder = builder.WatchesRawSource(source.Channel(
-			cource.FromContextWithBuffer(ctx, classcpu.FrequencyChannelKey, 1),
-			pendingClasses))
+			&vimv1.VirtualMachineConfigOptions{},
+			&vimv1.VirtualMachineGuestOptions{},
+		} {
+			builder = builder.Watches(
+				obj,
+				zoneData,
+				ctrlbuilder.WithPredicates(ZoneDataPredicate()))
+		}
 	}
 
 	return builder.
@@ -104,21 +79,17 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 		Complete(r)
 }
 
-// NewReconciler returns a new Reconciler. minCPUFrequencyMHz returns the minimum
-// host CPU frequency the VM provider cached, and is only used with the
-// classless VM capability disabled. It may be nil.
+// NewReconciler returns a new Reconciler.
 func NewReconciler(
 	ctx context.Context,
 	client client.Client,
 	logger logr.Logger,
-	recorder record.Recorder,
-	minCPUFrequencyMHz func() uint64) *Reconciler {
+	recorder record.Recorder) *Reconciler {
 	return &Reconciler{
-		Context:            ctx,
-		Client:             client,
-		Logger:             logger,
-		Recorder:           recorder,
-		minCPUFrequencyMHz: minCPUFrequencyMHz,
+		Context:  ctx,
+		Client:   client,
+		Logger:   logger,
+		Recorder: recorder,
 	}
 }
 
@@ -128,20 +99,13 @@ type Reconciler struct {
 	Context  context.Context
 	Logger   logr.Logger
 	Recorder record.Recorder
-
-	minCPUFrequencyMHz func() uint64
-
-	// healRetries counts, by class, the times in a row that a class was
-	// healed while the minimum host CPU frequency was known and stayed
-	// waiting. See healLegacyCPU.
-	healRetries sync.Map
 }
 
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclasses,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclasses/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclassinstances,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclassinstances/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=vim.vmware.com,resources=configtargets,verbs=get;list;watch
+// +kubebuilder:rbac:groups=vim.vmware.com,resources=configtargets;virtualmachineconfigoptions;virtualmachineguestoptions,verbs=get;list;watch
 
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result, reterr error) {
 	ctx = pkgcfg.JoinContext(ctx, r.Context)
@@ -151,19 +115,19 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	var requeueAfter time.Duration
 	if vmClass.DeletionTimestamp.IsZero() {
-		// Resolve CPU that is waiting for the minimum host CPU frequency
-		// before the rest, which then works on the resolved class.
-		healed, after, err := r.healLegacyCPU(ctx, vmClass)
+		changed, err := r.nudgeZoneBackfill(
+			ctx,
+			vmClass,
+			pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM)
 		if err != nil {
-			if apierrors.IsConflict(err) {
-				return ctrl.Result{Requeue: true}, nil
-			}
 			return ctrl.Result{}, fmt.Errorf(
-				"failed to resolve the legacy CPU of VirtualMachineClass %s: %w", req.NamespacedName, err)
+				"failed to backfill the zone defaults of VirtualMachineClass %s: %w", req.NamespacedName, err)
 		}
-		vmClass, requeueAfter = healed, after
+		if changed {
+			// The write enqueues the class again with the result.
+			return ctrl.Result{}, nil
+		}
 	}
 
 	vmClassCtx := &pkgctx.VirtualMachineClassContext{
@@ -195,7 +159,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 		return ctrl.Result{}, err
 	}
 
-	return ctrl.Result{RequeueAfter: requeueAfter}, nil
+	return ctrl.Result{}, nil
 }
 
 func (r *Reconciler) ReconcileNormal(vmClassCtx *pkgctx.VirtualMachineClassContext) error {

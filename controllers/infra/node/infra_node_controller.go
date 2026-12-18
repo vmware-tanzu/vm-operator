@@ -22,13 +22,11 @@ import (
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/classcpu"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
 
 type provider interface {
 	ComputeCPUMinFrequency(ctx context.Context) error
-	CPUMinFrequencyMHz() uint64
 }
 
 // SkipNameValidation is used for testing to allow multiple controllers with the
@@ -131,16 +129,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	// Update the minimum CPU frequency. This frequency is used to populate the
 	// resource allocation fields in the ConfigSpec for cloning the VM, and to
 	// resolve the CPU, in cores, of a legacy VM class.
-	before := r.provider.CPUMinFrequencyMHz()
-	err := r.provider.ComputeCPUMinFrequency(ctx)
-
-	// A partial success also caches a frequency, so signal whenever the cached
-	// one became known or changed, even if the computation returned an error.
-	// A class that is waiting for it can be resolved then. The signal never
-	// blocks and does nothing if no class controller runs in this pod.
-	if after := r.provider.CPUMinFrequencyMHz(); after != 0 && after != before {
-		classcpu.NotifyFrequency(r.Context)
+	if err := r.provider.ComputeCPUMinFrequency(ctx); err != nil {
+		return ctrl.Result{}, err
 	}
 
-	return ctrl.Result{}, err
+	return ctrl.Result{}, nil
 }

@@ -174,6 +174,13 @@ var _ = Describe("Intersect helpers", Label(testlabels.API), func() {
 			Expect(out.Allowed).To(BeNil())
 			Expect(out.Denied).To(Equal([]int32{1, 2}))
 		})
+
+		It("does not report b's denied values as narrowed when a has no allowed list", func() {
+			out := policy.IntersectInt32List("p", &vmopv1.Int32ListPolicy{},
+				&vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1}, Denied: []int32{1}}, &issues)
+			Expect(*out.Allowed).To(Equal([]int32{0}))
+			Expect(issues.Empty()).To(BeTrue())
+		})
 	})
 
 	Context("IntersectVGPUs", func() {
@@ -230,6 +237,16 @@ var _ = Describe("Intersect helpers", Label(testlabels.API), func() {
 			Expect(out).To(BeNil())
 			Expect(issues.NotCompliant).To(ConsistOf(ContainSubstring("not supported")))
 		})
+
+		It("omits the policy when b denies a default profile and has no allowed list", func() {
+			out := policy.IntersectVGPUs("v", &vmopv1.VGPUDeviceListPolicy{
+				Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "grid_a100-4c"}},
+			}, &vmopv1.VGPUDeviceListPolicy{
+				Denied: []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To("grid_a100-*")}},
+			}, &issues)
+			Expect(out).To(BeNil())
+			Expect(issues.NotCompliant).To(HaveLen(1))
+		})
 	})
 
 	Context("IntersectDirectPathIODevices", func() {
@@ -251,6 +268,16 @@ var _ = Describe("Intersect helpers", Label(testlabels.API), func() {
 			out := policy.IntersectDirectPathIODevices("d", &vmopv1.DynamicDirectPathIODeviceListPolicy{
 				Default: []vmopv1.DynamicDirectPathIODevice{{Name: "d0", VendorID: 9, DeviceID: 9}},
 			}, zone, &issues)
+			Expect(out).To(BeNil())
+			Expect(issues.NotCompliant).To(HaveLen(1))
+		})
+
+		It("omits the policy when b denies a default device and has no allowed list", func() {
+			out := policy.IntersectDirectPathIODevices("d", &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Default: []vmopv1.DynamicDirectPathIODevice{{Name: "d0", VendorID: 1, DeviceID: 2}},
+			}, &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Denied: []vmopv1.DynamicDirectPathIODeviceMatcher{{VendorID: ptr.To[int64](1)}},
+			}, &issues)
 			Expect(out).To(BeNil())
 			Expect(issues.NotCompliant).To(HaveLen(1))
 		})

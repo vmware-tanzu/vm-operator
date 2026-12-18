@@ -151,7 +151,7 @@ func intgTestsReconcile() {
 					g.Expect(class.Status.Zones).To(HaveLen(1))
 					conds := pkgcond.Conditions(class.Status.Zones[0].Conditions)
 					g.Expect(conds.GetReason(vmopv1.VirtualMachineClassConditionReady)).To(
-						Equal(vmopv1.VirtualMachineClassReasonZoneNotReady))
+						Equal(vmopv1.VirtualMachineClassReasonInfraDetailsNotFound))
 					g.Expect(conds.Has(vmopv1.VirtualMachineClassConditionCompatible)).To(BeFalse())
 				}).Should(Succeed())
 

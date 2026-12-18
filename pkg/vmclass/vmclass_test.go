@@ -220,7 +220,7 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 		Expect(z.CPU).To(BeNil())
 		c := cond(z.Conditions, vmopv1.VirtualMachineClassConditionReady)
 		Expect(c.Status).To(Equal(metav1.ConditionFalse))
-		Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonZoneNotReady))
+		Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonInfraDetailsNotFound))
 		Expect(cond(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible)).To(BeNil())
 
 		Expect(pkgcond.Conditions(class.Status.Conditions).GetReason(vmopv1.VirtualMachineClassConditionReady)).

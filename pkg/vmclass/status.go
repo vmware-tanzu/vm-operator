@@ -106,7 +106,7 @@ func zoneStatus(
 	if zone.NotReady != "" {
 		set(pkgcond.FalseCondition(
 			vmopv1.VirtualMachineClassConditionReady,
-			vmopv1.VirtualMachineClassReasonZoneNotReady,
+			vmopv1.VirtualMachineClassReasonInfraDetailsNotFound,
 			"%s", zone.NotReady))
 		conds = conds.Delete(vmopv1.VirtualMachineClassConditionCompatible)
 	} else {

@@ -44,10 +44,10 @@ const (
 	// shows the narrowed policy, and the message names each narrowed field.
 	VirtualMachineClassReasonNarrowed = "Narrowed"
 
-	// VirtualMachineClassReasonZoneNotReady is the reason for a False
+	// VirtualMachineClassReasonInfraDetailsNotFound is the reason for a False
 	// VirtualMachineClassReady condition on a zone whose hardware cannot be
 	// read yet, for example when it has no ConfigTarget.
-	VirtualMachineClassReasonZoneNotReady = "ZoneNotReady"
+	VirtualMachineClassReasonInfraDetailsNotFound = "InfraDetailsNotFound"
 
 	// VirtualMachineClassReasonZonesNotReady is the reason for a False
 	// VirtualMachineClassReady condition on the class when at least one zone

@@ -214,50 +214,16 @@ func unitTestsMutating() {
 					Expect(paths).To(BeEmpty())
 				})
 
-				It("does not lock memory for a class without devices", func() {
-					out, _ := mutate(op)
-					Expect(out.Spec.MemoryAdvanced).To(BeNil())
-				})
-
-				It("fixes the memory lock on a class whose defaults attach a vGPU", func() {
+				It("never sets the memory lock, even for a class that attaches devices", func() {
 					withDevice()
-					out, _ := mutate(op)
-					Expect(out.Spec.MemoryAdvanced).ToNot(BeNil())
-					Expect(out.Spec.MemoryAdvanced.ReservationLockedToMax).To(Equal(vmopv1.FixedClassBool(true)))
-				})
-
-				It("fixes the memory lock on a class whose defaults attach a DirectPath I/O device", func() {
 					ctx.vmClass.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
 						Default: []vmopv1.DynamicDirectPathIODevice{{Name: "ddpio"}},
 					}
-					out, _ := mutate(op)
-					Expect(out.Spec.MemoryAdvanced.ReservationLockedToMax).To(Equal(vmopv1.FixedClassBool(true)))
-				})
-
-				It("does not lock memory when a device is only allowed, not defaulted", func() {
-					ctx.vmClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
-						Allowed: &[]vmopv1.VGPUDeviceAllowed{{}},
-					}
-					out, _ := mutate(op)
+					out, paths := mutate(op)
 					Expect(out.Spec.MemoryAdvanced).To(BeNil())
-				})
-
-				It("keeps an explicit lock default of false for the validator to judge", func() {
-					withDevice()
-					ctx.vmClass.Spec.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvancedPolicy{
-						ReservationLockedToMax: &vmopv1.BoolPolicy{Default: ptr.To(false)},
+					for _, p := range paths {
+						Expect(p).ToNot(ContainSubstring("memoryAdvanced"))
 					}
-					out, _ := mutate(op)
-					Expect(*out.Spec.MemoryAdvanced.ReservationLockedToMax.Default).To(BeFalse())
-				})
-
-				It("fills only the default of a lock policy that lists none", func() {
-					withDevice()
-					ctx.vmClass.Spec.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvancedPolicy{
-						ReservationLockedToMax: &vmopv1.BoolPolicy{},
-					}
-					out, _ := mutate(op)
-					Expect(out.Spec.MemoryAdvanced.ReservationLockedToMax).To(Equal(vmopv1.FixedClassBool(true)))
 				})
 
 				It("does not complete number ranges", func() {
@@ -335,7 +301,6 @@ func unitTestsMutating() {
 				withDevice()
 				out, _ := mutate(admissionv1.Update)
 				Expect(out.Spec.UnlistedFieldPolicy).To(Equal(vmopv1.UnlistedFieldPolicyDeny))
-				Expect(out.Spec.MemoryAdvanced.ReservationLockedToMax).To(Equal(vmopv1.FixedClassBool(true)))
 			})
 
 			It("does not default a class under deletion", func() {

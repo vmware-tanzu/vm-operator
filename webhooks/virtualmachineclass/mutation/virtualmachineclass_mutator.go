@@ -22,7 +22,6 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/builder"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
 
 const (
@@ -104,8 +103,11 @@ func (m mutator) Mutate(ctx *pkgctx.WebhookRequestContext) admission.Response {
 
 // applyDefaults defaults the fields the class mutating webhook owns when the
 // VMServiceClasslessVM capability is enabled, and reports whether it changed
-// any. It runs after dropElevatedKeys so a typed default that supplies a raw
-// key is already in place. Number ranges are never completed.
+// any. Today that is only unlistedFieldPolicy. The webhook does not set the
+// memory reservation lock for a class that attaches devices: whether a
+// class's default VM is fully reserved is a validation (vmop-4325), because
+// requests.memory equal to the size is an equally valid way to meet it.
+// Number ranges are never completed.
 func (m mutator) applyDefaults(
 	ctx *pkgctx.WebhookRequestContext,
 	vmClass *vmopv1.VirtualMachineClass) bool {
@@ -126,44 +128,7 @@ func (m mutator) applyDefaults(
 		changed = true
 	}
 
-	if defaultsAttachDevices(spec) && setMemoryReservationLock(spec) {
-		changed = true
-	}
-
 	return changed
-}
-
-// defaultsAttachDevices returns true if the class defaults attach at least one
-// vGPU or Dynamic DirectPath I/O device to a VM.
-func defaultsAttachDevices(spec *vmopv1.VirtualMachineClassSpec) bool {
-	hw := spec.Hardware
-	return (hw.VGPUs != nil && len(hw.VGPUs.Default) > 0) ||
-		(hw.DynamicDirectPathIODevices != nil &&
-			len(hw.DynamicDirectPathIODevices.Default) > 0)
-}
-
-// setMemoryReservationLock locks the memory reservation to the maximum for a
-// class whose defaults attach devices, and reports whether it changed the
-// class. A value the author wrote is kept: an unset policy becomes a fixed
-// true, and a policy without a default only gains the default of true, so the
-// class validating webhook decides about an explicit conflicting value.
-func setMemoryReservationLock(spec *vmopv1.VirtualMachineClassSpec) bool {
-	if spec.MemoryAdvanced == nil {
-		spec.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvancedPolicy{}
-	}
-	policy := spec.MemoryAdvanced.ReservationLockedToMax
-	if policy == nil {
-		spec.MemoryAdvanced.ReservationLockedToMax = vmopv1.FixedClassBool(true)
-		return true
-	}
-	if policy.Default != nil {
-		return false
-	}
-	policy.Default = ptr.To(true)
-	if policy.AllowOverride == nil {
-		policy.AllowOverride = ptr.To(false)
-	}
-	return true
 }
 
 // dropElevatedKeys removes the raw ConfigSpec keys and extraConfig items that a

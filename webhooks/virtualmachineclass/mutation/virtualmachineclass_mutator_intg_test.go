@@ -98,12 +98,11 @@ func intgTestsMutating() {
 					})
 				})
 
-				It("persists Deny and the memory lock on create", func() {
+				It("persists Deny and leaves the memory lock to validation on create", func() {
 					Expect(ctx.Client.Create(ctx, vmClass)).To(Succeed())
 					out := get()
 					Expect(out.Spec.UnlistedFieldPolicy).To(Equal(vmopv1.UnlistedFieldPolicyDeny))
-					Expect(out.Spec.MemoryAdvanced).ToNot(BeNil())
-					Expect(out.Spec.MemoryAdvanced.ReservationLockedToMax).To(Equal(vmopv1.FixedClassBool(true)))
+					Expect(out.Spec.MemoryAdvanced).To(BeNil())
 				})
 
 				It("keeps a class written with Allow", func() {

@@ -157,7 +157,7 @@ Personas are those in [`constitution.md`](../../memory/constitution.md). Everyth
 
 1. **Given** a VM whose effective configuration has a vGPU or DirectPath I/O device, **when** its memory is not fully reserved, **then** it is rejected at create, and on spec changes while the device is attached, naming the fix.
 2. **Given** such a VM, **when** only metadata, finalizers or status change, or vm-operator writes it, **then** the write is not rejected.
-3. **Given** a class whose defaults attach a device, **when** it is written, **then** the class mutating webhook sets the memory reservation lock; a VM that names it with less than full reservation is rejected at VM admission.
+3. **Given** a class whose defaults attach a device, **when** it is written, **then** the class validating webhook rejects it unless the class's all-defaults VM is fully reserved (`requests.memory` equal to `memory`, or the memory reservation lock), by the same rule that rejects a device VM with less than full reservation at VM admission. The class mutating webhook does not set the lock (decided 2026-12-17): the author chooses between the lock and a full request.
 4. **Given** a fixed class written through the existing class API, **when** it attaches a device, **then** the class itself still requires full memory reservation, as today.
 
 ### US9 — Admin and automation: classes keep their shape across API versions (P1)

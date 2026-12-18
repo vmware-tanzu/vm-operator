@@ -27,7 +27,7 @@ Every field a class can bound has one shape. Each shape is a concrete, named Go 
 
 ### Unlisted fields
 
-`spec.unlistedFieldPolicy` says what a VM of the class may do with a field the class doesn't list. It applies only to VM fields that have a class policy path (every class policy pairs with one VM field; US9.6); VM fields with no class path (volumes, bootstrap, network names and addresses, storage class and so on) are per-VM inputs and never checked against a class.
+`spec.unlistedFieldPolicy` says what a VM of the class may do with a field the class doesn't list. It applies only to VM fields that have a class policy path (every class policy pairs with one VM field; US9.10); VM fields with no class path (volumes, bootstrap, network names and addresses, storage class and so on) are per-VM inputs and never checked against a class.
 
 | Value | A field the class doesn't list |
 |---|---|
@@ -195,7 +195,8 @@ A VM with `network.disabled: true`, or with the v1alpha1 annotation `vmoperator.
 | Field | Type | Rules |
 |---|---|---|
 | `description` | string | As today. |
-| `externalID` | string | The client's identity for the class; immutable after create. Upgrade sets it to the name. |
+| `externalID` | string | The class's id: the `metadata.name` of the class in `vmware-system-vmop`, carried unchanged on every namespace copy. Immutable once set. See "Identity: id and name". |
+| `name` | string | The class's user-facing name: the `metadata.name` of the namespace copy, which is what `VirtualMachine.spec.className` references. Immutable once set. See "Identity: id and name". |
 | `zones` | `*[]string` | Availability. Unset = every zone of the namespace, including later ones; `[]` = none; a list = only those. |
 | `unlistedFieldPolicy` | enum | `Deny` or `Allow`; the mutating webhook sets `Deny` when unset. See "Unlisted fields". |
 | `parentClassRefs` | list of `{name}` | Milestone 2, in this release. Gated by `supports_vm_service_classless_vm` like the rest of this spec; there is no separate Milestone 2 capability (decided 2026-12-09). One entry; the parent is resolved in `vmware-system-vmop`, also for a namespace copy of the child. See "Class hierarchy (Milestone 2)". |
@@ -214,6 +215,21 @@ A VM with `network.disabled: true`, or with the v1alpha1 annotation `vmoperator.
 | `configSpec` | `VirtualMachineConfigSpec` | Pass-through settings with no typed field; presets only, never checked against a VM. Typed or raw, never both: it holds no field that has a typed counterpart ("Typed or raw, never both"). Only the top class of a chain may set it. |
 
 Class ownership and version gating between the provider's older and v2 class APIs belong to the provider's class ownership change: it annotates classes `iaas.vmware.com/vmclass-source: v1|v2`, `iaas.vmware.com/vmclass-diverged` and `iaas.vmware.com/vmclass-allow-incompatible`; its ownership webhook flips a class to v2 on an edit the v1 API can show, denies an edit the v1 API can't show unless allow-incompatible is set (the class then becomes v2 and diverged), and the v1 API drops diverged classes. vm-operator neither reads nor writes these labels (decided 2026-12-09). vm-operator has no schema-version label. Writes through older CRD versions are accepted and converted (T025).
+
+### Identity: id and name
+
+A class has two identities. The id is what clients (the provider's class APIs, VCFA) use to address the class across Supervisors and namespaces; the name is what a namespace user sees and what a VM's `spec.className` references. They are stored as spec fields, not as labels or annotations, so that CEL can enforce immutability, the schema and the provider API generation cover them, and conversion round-trips them without the conversion annotation.
+
+| Where | `metadata.name` | `spec.externalID` | `spec.name` |
+|---|---|---|---|
+| `vmware-system-vmop` | the id | equals `metadata.name` | the name the copies get |
+| a namespace copy | the name | the id (copied from the source class) | equals `metadata.name` |
+
+- The writer (the provider, or conversion on upgrade) chooses `metadata.name`. It is never derived from a field after create, because a Kubernetes name is fixed at create time.
+- The mutating webhook fills an unset `externalID` and `name` from the rules in the table, so a client that predates the fields (a v1alpha5 writer, an older provider) still produces a complete class. The validating webhook rejects a class that breaks the table's equalities.
+- Both fields are immutable once set. The CEL rule on each is `oldSelf == '' || self == oldSelf` (set once, then fixed), because an older writer may not send them. A different name is a different object in the namespace; renaming a class means creating a new one.
+- `spec.name` is unique among the classes in `vmware-system-vmop`: two classes with the same name would collide when copied into the same namespace. The validating webhook rejects the second one, using a field index on `spec.name`. [NEEDS CLARIFICATION: whether the provider also enforces the uniqueness at its API, so a client sees the error at write time.]
+- Neither field shapes a VM: both are excluded from the `ClassInstance` hash.
 
 ### Typed or raw, never both
 
@@ -384,7 +400,7 @@ Rule: a converted class lets a VM do exactly what it could do before. A value th
 | `hardware.devices` and `configSpec.deviceChange` vGPU and DDPIO entries | the device list's `default` only. `count` and `allowed` stay open, because the class never restricted device count before. Once VM device lists ship (T108a), a VM of a converted class can change or add devices; this is accepted |
 | `configSpec.extraConfig` keys | `advanced.extraConfig.default`, with `allowed` entries that fix each key's value |
 | a VM field a v1alpha5 VM can set and the class can bound (for example `bootOptions.firmware`, `network.interfaces`, `minHardwareVersion` through `hardware.version`) | `{}`, or `{default: v}` when the class sets `v`. The list is derived by a schema test, not maintained by hand (T035) |
-| (none) | `externalID` = name; `zones` unset |
+| (none) | `externalID` = `metadata.name`; `name` = `metadata.name`; `zones` unset (a migrated class has the same id and name, because `metadata.name` doesn't change) |
 | `reservedProfileID: X` | `reservedProfileName: {default: X, allowed: [X], required: true}` |
 | `reservedSlots` | `reservedSlots`, unchanged, including zero |
 
@@ -509,7 +525,7 @@ Other API surface named by this spec:
 | `vmoperator.vmware.com/last-resized-vm-class`, `vmoperator.vmware.com/last-resized-vm-class-instance` | VM annotations | The class (and instance) last applied; a pending class change is when they differ from `spec.className` (`pkg/util/vmopv1/resize.go`). |
 | `VirtualMachineClassReady`, `VirtualMachineClassCompatible` | Class `status.conditions` and `status.zones[].conditions`, VM `status.conditions` | One error and one compatibility condition with the same keys on both objects; reasons are examples, not an enum ("Conditions"; T201, T305, T500, T608). Display only on the class. |
 | `iaas.vmware.com/vmclass-source`, `iaas.vmware.com/vmclass-diverged`, `iaas.vmware.com/vmclass-allow-incompatible` | Class annotations (provider) | Written and read by the provider's class ownership change; vm-operator neither reads nor writes them (decided 2026-12-09; T304 obsolete). |
-| `ClassInstance` hash | Class instance | Covers the fields that shape a VM; excludes `zones`, `unlistedFieldPolicy`, `parentClassRefs`, `description` and `externalID` (T122, US3.6). |
+| `ClassInstance` hash | Class instance | Covers the fields that shape a VM; excludes `zones`, `unlistedFieldPolicy`, `parentClassRefs`, `description`, `externalID` and `name` (T122, US3.6). |
 | Minimum host CPU MHz | `ConfigTarget` status | Proposed `minHostCPUMHz` (int64): the lowest `summary.hardware.cpuMhz` across the cluster's hosts, because the environment browser has no CPU speed. A `ConfigTarget` is per cluster, so a zone's minimum is the lowest across its clusters (T115a). |
 
 ## Not in this version
@@ -533,6 +549,7 @@ A fixed class after upgrade:
 ```yaml
 spec:
   externalID: best-effort-small
+  name: best-effort-small
   unlistedFieldPolicy: Deny
   cpu: {min: 2, max: 2, default: 2}
   memory: {min: 4Gi, max: 4Gi, default: 4Gi}

@@ -307,7 +307,7 @@ One error condition and one compatibility condition, with the same keys on the V
 
 | Condition | Example reason | Example message |
 |---|---|---|
-| `VirtualMachineClassReady` (zone) | `ZoneNotReady` | `zone "zone-b" has no ConfigTarget yet` |
+| `VirtualMachineClassReady` (zone) | `InfraDetailsNotFound` | `zone "zone-b" has no ConfigTarget yet` |
 | `VirtualMachineClassReady` (class) | `EvaluationFailed` | `failed to list ConfigTargets: <error>` |
 | `VirtualMachineClassReady` (class) | `ZonesNotReady` | `the class is not available in zones: zone-c` |
 | `VirtualMachineClassReady` (class) | `ParentNotFound` | `parent class "gold" not found in vmware-system-vmop` (Milestone 2) |

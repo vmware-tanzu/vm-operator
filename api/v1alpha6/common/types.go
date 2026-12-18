@@ -80,6 +80,7 @@ type KeyValuePair struct {
 	// +optional
 
 	// Value is the optional value part of the key/value pair.
+	// If unset, the value is empty.
 	Value string `json:"value,omitempty"`
 }
 

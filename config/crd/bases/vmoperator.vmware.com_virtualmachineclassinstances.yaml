@@ -517,51 +517,65 @@ spec:
               It is a composite of VirtualMachineClassSpec.
             properties:
               advanced:
-                description: Advanced describes advanced VM configuration policies.
+                description: |-
+                  Advanced describes advanced VM configuration policies.
+                  If unset, the class lists no advanced configuration policies, and
+                  unlistedFieldPolicy decides which advanced settings a VM may set.
                 properties:
                   cpuAffinityExclusiveNoStatsEnabled:
-                    description: CPUAffinityExclusiveNoStatsEnabled disables per-VM
-                      CPU accounting.
+                    description: |-
+                      CPUAffinityExclusiveNoStatsEnabled disables per-VM CPU accounting.
+                      If unset, the class lists no policy for this setting, so it supplies no default and
+                      unlistedFieldPolicy decides whether a VM may set it.
                     properties:
                       allowOverride:
-                        description: AllowOverride permits a different value below
-                          this class.
+                        description: |-
+                          AllowOverride permits a VM of this class to set a different value. When
+                          false, the default is fixed and a VM may not change it.
+                          If unset, a VM may set a different value.
                         type: boolean
                       default:
-                        description: Default is the value supplied by the class.
+                        description: |-
+                          Default is the value supplied by the class.
+                          If unset, the class supplies no value and vSphere decides.
                         type: boolean
                     type: object
                     x-kubernetes-validations:
                     - message: a fixed boolean requires a default
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                   extraConfig:
-                    description: ExtraConfig describes VMX properties without a typed
-                      policy.
+                    description: |-
+                      ExtraConfig describes additional key/value configuration items that have
+                      no dedicated policy.
+                      If unset, the class lists no extra configuration items, so it supplies no
+                      default items and unlistedFieldPolicy decides whether a VM may set any.
                     properties:
                       allowed:
                         description: |-
                           Allowed lists the items a VM may have. The first entry that matches an
-                          item applies to it. When set, an item that no entry matches is rejected;
-                          when unset, any item is allowed; when empty, no item is allowed. Not yet
-                          enforced against VMs: the class stores and validates its shape, and the
-                          checks against VMs are a later change.
+                          item applies to it. When set, an item that no entry matches is not
+                          permitted, and when empty, no item is permitted.
+                          If unset, any item is allowed.
                         items:
                           description: ExtraConfigAllowed permits the ExtraConfig
                             items its key field matches.
                           properties:
                             count:
                               description: |-
-                                Count bounds how many items this entry matches. Not yet enforced against
-                                VMs: the class stores and validates its shape, and the checks against
-                                VMs are a later change.
+                                Count bounds how many items this entry matches.
+                                If unset, the class sets no limit on how many items the entry matches.
                               properties:
                                 max:
-                                  description: Max is the inclusive upper bound.
+                                  description: |-
+                                    Max is the inclusive upper bound.
+                                    If unset, the class sets no maximum count.
                                   format: int32
                                   minimum: 0
                                   type: integer
                                 min:
-                                  description: Min is the inclusive lower bound.
+                                  description: |-
+                                    Min is the inclusive lower bound.
+                                    If unset, the class sets no minimum count.
                                   format: int32
                                   minimum: 0
                                   type: integer
@@ -572,23 +586,25 @@ spec:
                                   <= self.max'
                             key:
                               description: |-
-                                Key is a pattern with path.Match semantics. A key without any of the
-                                characters *, ?, [ and \ matches exactly, and \* matches a literal
-                                asterisk. A * or ? does not match a /, and a pattern that ends in a lone \
-                                is invalid.
+                                Key is a glob pattern. A key without any of the characters *, ?, [ and \
+                                matches exactly. A * matches any sequence of characters other than /, a ?
+                                matches any single character other than /, [ ] matches one character from
+                                a set or range, and \ escapes the next character, so \* matches a
+                                literal asterisk. A pattern that ends in a lone \ is invalid.
+                                If unset, the entry matches an item with any key.
                               maxLength: 512
                               minLength: 1
                               type: string
                             value:
                               description: |-
-                                Value bounds the value of the items this entry matches. Not yet enforced
-                                against VMs: the class stores and validates its shape, and the checks
-                                against VMs are a later change.
+                                Value bounds the value of the items this entry matches.
+                                If unset, the class does not restrict the value of the items the entry
+                                matches.
                               properties:
                                 allowed:
                                   description: |-
-                                    Allowed contains the permitted values. Unset permits any value that is
-                                    not denied; an empty list permits none.
+                                    Allowed contains the permitted values. An empty list permits none.
+                                    If unset, any value that is not denied is permitted.
                                   items:
                                     maxLength: 1024
                                     type: string
@@ -596,13 +612,15 @@ spec:
                                   type: array
                                   x-kubernetes-list-type: atomic
                                 default:
-                                  description: Default is the value supplied by this
-                                    class.
+                                  description: |-
+                                    Default is the value supplied by this class.
+                                    If unset, the class supplies no default value.
                                   maxLength: 1024
                                   type: string
                                 denied:
-                                  description: Denied contains the prohibited values.
-                                    It is checked before Allowed.
+                                  description: |-
+                                    Denied contains the prohibited values. It is checked before allowed.
+                                    If unset, no value is denied.
                                   items:
                                     maxLength: 1024
                                     type: string
@@ -610,8 +628,9 @@ spec:
                                   type: array
                                   x-kubernetes-list-type: atomic
                                 required:
-                                  description: Required disallows an empty value after
-                                    defaulting.
+                                  description: |-
+                                    Required disallows an empty value after defaulting.
+                                    If unset, an empty value is permitted.
                                   type: boolean
                               type: object
                               x-kubernetes-validations:
@@ -624,17 +643,20 @@ spec:
                         x-kubernetes-list-type: atomic
                       count:
                         description: |-
-                          Count bounds how many items a VM may have. Not yet enforced against VMs:
-                          the class stores and validates its shape, and the checks against VMs are a
-                          later change.
+                          Count bounds how many items a VM may have.
+                          If unset, the class sets no limit on the number of items.
                         properties:
                           max:
-                            description: Max is the inclusive upper bound.
+                            description: |-
+                              Max is the inclusive upper bound.
+                              If unset, the class sets no maximum count.
                             format: int32
                             minimum: 0
                             type: integer
                           min:
-                            description: Min is the inclusive lower bound.
+                            description: |-
+                              Min is the inclusive lower bound.
+                              If unset, the class sets no minimum count.
                             format: int32
                             minimum: 0
                             type: integer
@@ -644,8 +666,10 @@ spec:
                           rule: '!has(self.min) || !has(self.max) || self.min <= self.max'
                       default:
                         description: |-
-                          Default is the list a VM gets when it omits the list. An explicit list is
-                          never merged with it.
+                          Default is the list of items a VM of this class gets when the VM does not
+                          specify its own list. A list the VM specifies replaces it and is never
+                          merged with it.
+                          If unset, a VM gets no items by default.
                         items:
                           description: |-
                             KeyValuePair is useful when wanting to realize a map as a list of key/value
@@ -655,8 +679,9 @@ spec:
                               description: Key is the key part of the key/value pair.
                               type: string
                             value:
-                              description: Value is the optional value part of the
-                                key/value pair.
+                              description: |-
+                                Value is the optional value part of the key/value pair.
+                                If unset, the value is empty.
                               type: string
                           required:
                           - key
@@ -668,9 +693,8 @@ spec:
                         x-kubernetes-list-type: map
                       denied:
                         description: |-
-                          Denied lists the items a VM may not have. It is checked before Allowed.
-                          Not yet enforced against VMs: the class stores and validates its shape,
-                          and the checks against VMs are a later change.
+                          Denied lists the items a VM may not have. It is checked before allowed.
+                          If unset, no item is denied.
                         items:
                           description: |-
                             ExtraConfigMatcher matches ExtraConfig items by their key field. An unset
@@ -678,10 +702,12 @@ spec:
                           properties:
                             key:
                               description: |-
-                                Key is a pattern with path.Match semantics. A key without any of the
-                                characters *, ?, [ and \ matches exactly, and \* matches a literal
-                                asterisk. A * or ? does not match a /, and a pattern that ends in a lone \
-                                is invalid.
+                                Key is a glob pattern. A key without any of the characters *, ?, [ and \
+                                matches exactly. A * matches any sequence of characters other than /, a ?
+                                matches any single character other than /, [ ] matches one character from
+                                a set or range, and \ escapes the next character, so \* matches a
+                                literal asterisk. A pattern that ends in a lone \ is invalid.
+                                If unset, the entry matches an item with any key.
                               maxLength: 512
                               minLength: 1
                               type: string
@@ -698,29 +724,37 @@ spec:
                       rule: '!has(self.default) || !has(self.count) || !has(self.count.max)
                         || size(self.default) <= self.count.max'
                   hugePages1GEnabled:
-                    description: HugePages1GEnabled enables 1 GB huge-page memory
-                      backing.
+                    description: |-
+                      HugePages1GEnabled enables 1 GB huge-page memory backing.
+                      If unset, the class lists no policy for this setting, so it supplies no default and
+                      unlistedFieldPolicy decides whether a VM may set it.
                     properties:
                       allowOverride:
-                        description: AllowOverride permits a different value below
-                          this class.
+                        description: |-
+                          AllowOverride permits a VM of this class to set a different value. When
+                          false, the default is fixed and a VM may not change it.
+                          If unset, a VM may set a different value.
                         type: boolean
                       default:
-                        description: Default is the value supplied by the class.
+                        description: |-
+                          Default is the value supplied by the class.
+                          If unset, the class supplies no value and vSphere decides.
                         type: boolean
                     type: object
                     x-kubernetes-validations:
                     - message: a fixed boolean requires a default
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                   pnumaNodeAffinity:
-                    description: PNUMANodeAffinity pins the VM to physical NUMA node
-                      IDs.
+                    description: |-
+                      PNUMANodeAffinity pins the VM to physical NUMA node IDs.
+                      If unset, the class lists no physical NUMA node affinity, so it supplies
+                      no default and unlistedFieldPolicy decides whether a VM may set one.
                     properties:
                       allowed:
                         description: |-
                           Allowed lists the values a VM may have. When set, a value that is not
-                          listed is rejected; when unset, any valid value is allowed; when empty, no
-                          value is allowed.
+                          listed is not permitted, and when empty, no value is permitted.
+                          If unset, any valid value is allowed.
                         items:
                           format: int32
                           minimum: 0
@@ -729,15 +763,21 @@ spec:
                         type: array
                         x-kubernetes-list-type: set
                       count:
-                        description: Count bounds how many values a VM may have.
+                        description: |-
+                          Count bounds how many values a VM may have.
+                          If unset, the class sets no limit on the number of values.
                         properties:
                           max:
-                            description: Max is the inclusive upper bound.
+                            description: |-
+                              Max is the inclusive upper bound.
+                              If unset, the class sets no maximum count.
                             format: int32
                             minimum: 0
                             type: integer
                           min:
-                            description: Min is the inclusive lower bound.
+                            description: |-
+                              Min is the inclusive lower bound.
+                              If unset, the class sets no minimum count.
                             format: int32
                             minimum: 0
                             type: integer
@@ -747,8 +787,10 @@ spec:
                           rule: '!has(self.min) || !has(self.max) || self.min <= self.max'
                       default:
                         description: |-
-                          Default is the list a VM gets when it omits the list. An explicit list is
+                          Default is the list of values a VM of this class gets when the VM does
+                          not specify its own list. A list the VM specifies replaces it and is
                           never merged with it.
+                          If unset, a VM gets no values by default.
                         items:
                           format: int32
                           minimum: 0
@@ -757,8 +799,9 @@ spec:
                         type: array
                         x-kubernetes-list-type: set
                       denied:
-                        description: Denied lists the values a VM may not have. It
-                          is checked before Allowed.
+                        description: |-
+                          Denied lists the values a VM may not have. It is checked before allowed.
+                          If unset, no value is denied.
                         items:
                           format: int32
                           minimum: 0
@@ -781,45 +824,63 @@ spec:
                       rule: '!has(self.default) || !has(self.denied) || self.default.all(x,
                         !(x in self.denied))'
                   preferHtEnabled:
-                    description: PreferHTEnabled prefers hyperthreads of the same
-                      physical core.
+                    description: |-
+                      PreferHTEnabled prefers hyperthreads of the same physical core.
+                      If unset, the class lists no policy for this setting, so it supplies no default and
+                      unlistedFieldPolicy decides whether a VM may set it.
                     properties:
                       allowOverride:
-                        description: AllowOverride permits a different value below
-                          this class.
+                        description: |-
+                          AllowOverride permits a VM of this class to set a different value. When
+                          false, the default is fixed and a VM may not change it.
+                          If unset, a VM may set a different value.
                         type: boolean
                       default:
-                        description: Default is the value supplied by the class.
+                        description: |-
+                          Default is the value supplied by the class.
+                          If unset, the class supplies no value and vSphere decides.
                         type: boolean
                     type: object
                     x-kubernetes-validations:
                     - message: a fixed boolean requires a default
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                   timeTrackerLowLatencyEnabled:
-                    description: TimeTrackerLowLatencyEnabled enables low-latency
-                      time tracking.
+                    description: |-
+                      TimeTrackerLowLatencyEnabled enables low-latency time tracking.
+                      If unset, the class lists no policy for this setting, so it supplies no default and
+                      unlistedFieldPolicy decides whether a VM may set it.
                     properties:
                       allowOverride:
-                        description: AllowOverride permits a different value below
-                          this class.
+                        description: |-
+                          AllowOverride permits a VM of this class to set a different value. When
+                          false, the default is fixed and a VM may not change it.
+                          If unset, a VM may set a different value.
                         type: boolean
                       default:
-                        description: Default is the value supplied by the class.
+                        description: |-
+                          Default is the value supplied by the class.
+                          If unset, the class supplies no value and vSphere decides.
                         type: boolean
                     type: object
                     x-kubernetes-validations:
                     - message: a fixed boolean requires a default
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                   vmxSwapEnabled:
-                    description: VMXSwapEnabled permits swapping the VMX process's
-                      memory.
+                    description: |-
+                      VMXSwapEnabled permits swapping the VMX process's memory.
+                      If unset, the class lists no policy for this setting, so it supplies no default and
+                      unlistedFieldPolicy decides whether a VM may set it.
                     properties:
                       allowOverride:
-                        description: AllowOverride permits a different value below
-                          this class.
+                        description: |-
+                          AllowOverride permits a VM of this class to set a different value. When
+                          false, the default is fixed and a VM may not change it.
+                          If unset, a VM may set a different value.
                         type: boolean
                       default:
-                        description: Default is the value supplied by the class.
+                        description: |-
+                          Default is the value supplied by the class.
+                          If unset, the class supplies no value and vSphere decides.
                         type: boolean
                     type: object
                     x-kubernetes-validations:
@@ -829,10 +890,11 @@ spec:
               configSpec:
                 description: |-
                   ConfigSpec describes additional configuration information for a
-                  VirtualMachine.
-                  The contents of this field are the VirtualMachineConfigSpec data object
-                  (https://bit.ly/3HDtiRu) marshaled to JSON using the discriminator
-                  field "_typeName" to preserve type information.
+                  VirtualMachine. Its contents are a JSON object in the form of the
+                  vSphere VirtualMachineConfigSpec data object, marshaled to JSON using the
+                  discriminator field "_typeName" to preserve type information. Use it
+                  only for settings that have no typed field in this class.
+                  If unset, no additional configuration is applied from the class.
                 type: object
                 x-kubernetes-preserve-unknown-fields: true
               controllerName:
@@ -850,27 +912,40 @@ spec:
                   field to an empty value will be silently ignored.
                 type: string
               cpu:
-                description: CPU is the guest-visible vCPU count.
+                description: |-
+                  CPU is the guest-visible vCPU count. The default, minimum and maximum
+                  are quantity strings holding a whole number, such as "4".
+                  If unset, the class supplies no default vCPU count, and
+                  unlistedFieldPolicy decides whether a VM may set one.
                 properties:
                   default:
                     anyOf:
                     - type: integer
                     - type: string
-                    description: Default is the value supplied by this class.
+                    description: |-
+                      Default is the value supplied by this class, as a quantity
+                      string, for example "4" for a vCPU count or "8Gi" for memory.
+                      If unset, the class supplies no default value.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
                   max:
                     anyOf:
                     - type: integer
                     - type: string
-                    description: Max is the inclusive upper bound.
+                    description: |-
+                      Max is the inclusive upper bound, as a quantity string, for
+                      example "16" for a vCPU count or "64Gi" for memory.
+                      If unset, the range has no upper bound.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
                   min:
                     anyOf:
                     - type: integer
                     - type: string
-                    description: Min is the inclusive lower bound.
+                    description: |-
+                      Min is the inclusive lower bound, as a quantity string, for
+                      example "2" for a vCPU count or "4Gi" for memory.
+                      If unset, the range has no lower bound.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
                 type: object
@@ -888,46 +963,66 @@ spec:
                   rule: '!has(self.max) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.max)))
                     <= 0'
               cpuAdvanced:
-                description: CPUAdvanced describes advanced CPU presets and policies.
+                description: |-
+                  CPUAdvanced describes advanced CPU presets and policies.
+                  If unset, the class lists no advanced CPU policies, and
+                  unlistedFieldPolicy decides which advanced CPU settings a VM may set.
                 properties:
                   hotAddEnabled:
-                    description: HotAddEnabled controls the cpuHotAddEnabled setting.
+                    description: |-
+                      HotAddEnabled allows vCPUs to be added to the VM while it is powered on.
+                      If unset, the class lists no policy for this setting, so it supplies no default and
+                      unlistedFieldPolicy decides whether a VM may set it.
                     properties:
                       allowOverride:
-                        description: AllowOverride permits a different value below
-                          this class.
+                        description: |-
+                          AllowOverride permits a VM of this class to set a different value. When
+                          false, the default is fixed and a VM may not change it.
+                          If unset, a VM may set a different value.
                         type: boolean
                       default:
-                        description: Default is the value supplied by the class.
+                        description: |-
+                          Default is the value supplied by the class.
+                          If unset, the class supplies no value and vSphere decides.
                         type: boolean
                     type: object
                     x-kubernetes-validations:
                     - message: a fixed boolean requires a default
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                   iommuEnabled:
-                    description: IOMMUEnabled controls the flags.vvtdEnabled setting.
+                    description: |-
+                      IOMMUEnabled enables Intel VT-d / IOMMU for the VM, which SR-IOV and PCI
+                      passthrough workloads require.
+                      If unset, the class lists no policy for this setting, so it supplies no default and
+                      unlistedFieldPolicy decides whether a VM may set it.
                     properties:
                       allowOverride:
-                        description: AllowOverride permits a different value below
-                          this class.
+                        description: |-
+                          AllowOverride permits a VM of this class to set a different value. When
+                          false, the default is fixed and a VM may not change it.
+                          If unset, a VM may set a different value.
                         type: boolean
                       default:
-                        description: Default is the value supplied by the class.
+                        description: |-
+                          Default is the value supplied by the class.
+                          If unset, the class supplies no value and vSphere decides.
                         type: boolean
                     type: object
                     x-kubernetes-validations:
                     - message: a fixed boolean requires a default
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                   latencySensitivity:
-                    description: LatencySensitivity selects Normal, High or HighWithHyperthreading.
+                    description: |-
+                      LatencySensitivity is the VM's latency sensitivity level: Normal, High or
+                      HighWithHyperthreading.
+                      If unset, the class lists no latency sensitivity policy, so it supplies
+                      no default and unlistedFieldPolicy decides whether a VM may set it.
                     properties:
                       allowed:
                         description: |-
-                          Allowed contains the permitted values. Unset permits any value; an empty
-                          list permits none.
-                          The list and its items are bounded so the CEL rules that range over them
-                          have a fixed worst-case cost. Values are names of namespaced objects, so
-                          253 (a DNS subdomain) covers any name.
+                          Allowed contains the permitted values. An empty list permits none. The
+                          list holds at most 64 values of at most 253 characters each.
+                          If unset, any value is permitted.
                         items:
                           maxLength: 253
                           type: string
@@ -935,11 +1030,15 @@ spec:
                         type: array
                         x-kubernetes-list-type: atomic
                       default:
-                        description: Default is the value supplied by this class.
+                        description: |-
+                          Default is the value supplied by this class.
+                          If unset, the class supplies no default value.
                         maxLength: 253
                         type: string
                       required:
-                        description: Required disallows an empty value after defaulting.
+                        description: |-
+                          Required disallows an empty value after defaulting.
+                          If unset, an empty value is permitted.
                         type: boolean
                     type: object
                     x-kubernetes-validations:
@@ -958,52 +1057,77 @@ spec:
                       rule: '!has(self.allowed) || self.allowed.all(x, self.allowed.exists_one(y,
                         y == x))'
                   nestedHardwareVirtualizationEnabled:
-                    description: NestedHardwareVirtualizationEnabled controls the
-                      nestedHVEnabled setting.
+                    description: |-
+                      NestedHardwareVirtualizationEnabled exposes hardware-assisted
+                      virtualization to the guest, allowing it to run its own hypervisor.
+                      If unset, the class lists no policy for this setting, so it supplies no default and
+                      unlistedFieldPolicy decides whether a VM may set it.
                     properties:
                       allowOverride:
-                        description: AllowOverride permits a different value below
-                          this class.
+                        description: |-
+                          AllowOverride permits a VM of this class to set a different value. When
+                          false, the default is fixed and a VM may not change it.
+                          If unset, a VM may set a different value.
                         type: boolean
                       default:
-                        description: Default is the value supplied by the class.
+                        description: |-
+                          Default is the value supplied by the class.
+                          If unset, the class supplies no value and vSphere decides.
                         type: boolean
                     type: object
                     x-kubernetes-validations:
                     - message: a fixed boolean requires a default
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                   performanceCountersEnabled:
-                    description: PerformanceCountersEnabled controls the vPMCEnabled
-                      setting.
+                    description: |-
+                      PerformanceCountersEnabled exposes virtualized CPU performance counters
+                      to the guest, allowing profiling tools in the guest to read them.
+                      If unset, the class lists no policy for this setting, so it supplies no default and
+                      unlistedFieldPolicy decides whether a VM may set it.
                     properties:
                       allowOverride:
-                        description: AllowOverride permits a different value below
-                          this class.
+                        description: |-
+                          AllowOverride permits a VM of this class to set a different value. When
+                          false, the default is fixed and a VM may not change it.
+                          If unset, a VM may set a different value.
                         type: boolean
                       default:
-                        description: Default is the value supplied by the class.
+                        description: |-
+                          Default is the value supplied by the class.
+                          If unset, the class supplies no value and vSphere decides.
                         type: boolean
                     type: object
                     x-kubernetes-validations:
                     - message: a fixed boolean requires a default
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                   topology:
-                    description: Topology describes guest CPU topology.
+                    description: |-
+                      Topology describes guest CPU topology.
+                      If unset, the class lists no CPU topology policy, and
+                      unlistedFieldPolicy decides whether a VM may set the topology.
                     properties:
                       coresPerSocket:
-                        description: CoresPerSocket is the number of cores per virtual
-                          socket; zero means auto.
+                        description: |-
+                          CoresPerSocket is the number of cores per virtual socket; zero means auto.
+                          If unset, the class lists no cores-per-socket policy, so it supplies no
+                          default and unlistedFieldPolicy decides whether a VM may set it.
                         properties:
                           default:
-                            description: Default is the value supplied by the class.
+                            description: |-
+                              Default is the value supplied by the class.
+                              If unset, the class supplies no default value.
                             format: int32
                             type: integer
                           max:
-                            description: Max is the inclusive upper bound.
+                            description: |-
+                              Max is the inclusive upper bound.
+                              If unset, the range has no upper bound.
                             format: int32
                             type: integer
                           min:
-                            description: Min is the inclusive lower bound.
+                            description: |-
+                              Min is the inclusive lower bound.
+                              If unset, the range has no lower bound.
                             format: int32
                             type: integer
                         type: object
@@ -1023,19 +1147,28 @@ spec:
                           rule: '!has(self.max) || !has(self.default) || self.default
                             <= self.max'
                       vnumaNodeCount:
-                        description: VNUMANodeCount is the number of virtual NUMA
-                          nodes; zero means auto.
+                        description: |-
+                          VNUMANodeCount is the number of virtual NUMA nodes; zero means auto.
+                          If unset, the class lists no virtual NUMA node count policy, so it
+                          supplies no default and unlistedFieldPolicy decides whether a VM may set
+                          it.
                         properties:
                           default:
-                            description: Default is the value supplied by the class.
+                            description: |-
+                              Default is the value supplied by the class.
+                              If unset, the class supplies no default value.
                             format: int32
                             type: integer
                           max:
-                            description: Max is the inclusive upper bound.
+                            description: |-
+                              Max is the inclusive upper bound.
+                              If unset, the range has no upper bound.
                             format: int32
                             type: integer
                           min:
-                            description: Min is the inclusive lower bound.
+                            description: |-
+                              Min is the inclusive lower bound.
+                              If unset, the range has no lower bound.
                             format: int32
                             type: integer
                         type: object
@@ -1068,6 +1201,7 @@ spec:
                   Description describes the configuration of the VirtualMachineClass which
                   is not related to virtual hardware or infrastructure policy. This field
                   is used to address remaining specs about this VirtualMachineClass.
+                  If unset, the class has no description.
                 type: string
               hardware:
                 description: |-
@@ -1075,21 +1209,22 @@ spec:
                   attributes related to virtual hardware. The configuration specified in
                   this field is used to customize the virtual hardware characteristics of
                   any VirtualMachine associated with this VirtualMachineClass.
+                  If unset, the class lists no hardware presets or constraints, and
+                  unlistedFieldPolicy decides which hardware settings a VM may set.
                 properties:
                   dynamicDirectPathIODevices:
                     description: |-
                       DynamicDirectPathIODevices describes the Dynamic DirectPath I/O devices a
-                      VM gets by default and the devices a VM may have. The devices are one list
-                      at the same path as the VM's, with one item for each device.
+                      VM gets by default and the devices a VM may have.
+                      If unset, no Dynamic DirectPath I/O devices are added, and
+                      unlistedFieldPolicy decides whether a VM may have any.
                     properties:
                       allowed:
                         description: |-
                           Allowed lists the devices a VM may have. The first entry that matches a
-                          device applies to it. When set, a device that no entry matches is
-                          rejected; when unset, any device is allowed; when empty, no device is
-                          allowed. Not yet enforced against VMs:
-                          the class stores and validates its shape, and VM device lists and the
-                          checks against them are later changes.
+                          device applies to it. When set, a device that no entry matches is not
+                          permitted, and when empty, no device is permitted.
+                          If unset, any device is allowed.
                         items:
                           description: |-
                             DynamicDirectPathIODeviceAllowed permits the Dynamic DirectPath I/O devices
@@ -1097,17 +1232,20 @@ spec:
                           properties:
                             count:
                               description: |-
-                                Count bounds how many devices this entry matches. Not yet enforced: the
-                                class stores and validates its shape, and VM device lists and the checks
-                                against them are later changes.
+                                Count bounds how many devices this entry matches.
+                                If unset, the class sets no limit on how many devices the entry matches.
                               properties:
                                 max:
-                                  description: Max is the inclusive upper bound.
+                                  description: |-
+                                    Max is the inclusive upper bound.
+                                    If unset, the class sets no maximum count.
                                   format: int32
                                   minimum: 0
                                   type: integer
                                 min:
-                                  description: Min is the inclusive lower bound.
+                                  description: |-
+                                    Min is the inclusive lower bound.
+                                    If unset, the class sets no minimum count.
                                   format: int32
                                   minimum: 0
                                   type: integer
@@ -1117,13 +1255,17 @@ spec:
                                 rule: '!has(self.min) || !has(self.max) || self.min
                                   <= self.max'
                             deviceID:
-                              description: DeviceID matches the device model exactly.
+                              description: |-
+                                DeviceID matches the device model exactly.
+                                If unset, the entry matches any device model.
                               format: int64
                               maximum: 65535
                               minimum: 0
                               type: integer
                             vendorID:
-                              description: VendorID matches the vendor exactly.
+                              description: |-
+                                VendorID matches the vendor exactly.
+                                If unset, the entry matches a device from any vendor.
                               format: int64
                               maximum: 65535
                               minimum: 0
@@ -1133,17 +1275,20 @@ spec:
                         x-kubernetes-list-type: atomic
                       count:
                         description: |-
-                          Count bounds how many devices a VM may have. Not yet enforced against
-                          VMs: the class stores and validates its shape, and VM device lists and the
-                          checks against them are later changes.
+                          Count bounds how many devices a VM may have.
+                          If unset, the class sets no limit on the number of devices.
                         properties:
                           max:
-                            description: Max is the inclusive upper bound.
+                            description: |-
+                              Max is the inclusive upper bound.
+                              If unset, the class sets no maximum count.
                             format: int32
                             minimum: 0
                             type: integer
                           min:
-                            description: Min is the inclusive lower bound.
+                            description: |-
+                              Min is the inclusive lower bound.
+                              If unset, the class sets no minimum count.
                             format: int32
                             minimum: 0
                             type: integer
@@ -1153,8 +1298,10 @@ spec:
                           rule: '!has(self.min) || !has(self.max) || self.min <= self.max'
                       default:
                         description: |-
-                          Default is the list a VM gets when it omits the list. An explicit list
-                          is never merged with it.
+                          Default is the list of devices a VM of this class gets when the VM does
+                          not specify its own list. A list the VM specifies replaces it and is
+                          never merged with it.
+                          If unset, a VM gets no devices by default.
                         items:
                           description: |-
                             DynamicDirectPathIODevice is one Dynamic DirectPath I/O device a class
@@ -1164,6 +1311,7 @@ spec:
                               description: |-
                                 CustomLabel selects a device backing. It is passed through to the
                                 device and is neither a key nor bounded by the class.
+                                If unset, no custom label is passed to the device.
                               type: string
                             deviceID:
                               description: DeviceID identifies the device model.
@@ -1197,21 +1345,25 @@ spec:
                       denied:
                         description: |-
                           Denied lists the devices a VM may not have. It is checked before
-                          Allowed. Not yet enforced against VMs: the class stores and validates its
-                          shape, and VM device lists and the checks against them are later changes.
+                          allowed.
+                          If unset, no device is denied.
                         items:
                           description: |-
                             DynamicDirectPathIODeviceMatcher matches Dynamic DirectPath I/O devices by
                             their key fields. An unset key field matches any device.
                           properties:
                             deviceID:
-                              description: DeviceID matches the device model exactly.
+                              description: |-
+                                DeviceID matches the device model exactly.
+                                If unset, the entry matches any device model.
                               format: int64
                               maximum: 65535
                               minimum: 0
                               type: integer
                             vendorID:
-                              description: VendorID matches the vendor exactly.
+                              description: |-
+                                VendorID matches the vendor exactly.
+                                If unset, the entry matches a device from any vendor.
                               format: int64
                               maximum: 65535
                               minimum: 0
@@ -1228,21 +1380,25 @@ spec:
                       rule: '!has(self.default) || !has(self.count) || !has(self.count.max)
                         || size(self.default) <= self.count.max'
                   instanceStorage:
-                    description: InstanceStorage describes instance storage volumes.
+                    description: |-
+                      InstanceStorage describes instance storage volumes.
+                      If unset, no instance storage is configured.
                     properties:
                       storageClass:
                         description: |-
-                          StorageClass refers to the name of a StorageClass resource used to
-                          provide the storage for the configured instance storage volumes.
-                          The value of this field has no relationship to or bearing on the field
-                          virtualMachine.spec.storageClass. Please note the referred StorageClass
-                          must be available in the same namespace as the VirtualMachineClass that
-                          uses it for configuring instance storage.
+                          StorageClass is the name of the storage class that provides the instance
+                          storage volumes. It must exist in the namespace of the
+                          VirtualMachineClass, and is independent of the storage class of the VM's
+                          other volumes. Set it whenever volumes is set.
+                          If unset, the instance storage volumes cannot be provisioned.
                         type: string
                       volumes:
                         description: |-
                           Volumes describes instance storage volumes created for a VirtualMachine
-                          instance that use this VirtualMachineClass.
+                          instance that use this VirtualMachineClass. The volumes are added to a
+                          VirtualMachine when it is created, and later changes to this list do not
+                          affect existing VMs.
+                          If unset, no instance storage volumes are created.
                         items:
                           description: |-
                             InstanceStorageVolume contains information required to create an
@@ -1252,6 +1408,9 @@ spec:
                               anyOf:
                               - type: integer
                               - type: string
+                              description: |-
+                                Size is the capacity of the instance storage volume, as a quantity
+                                string such as "256Gi".
                               pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                               x-kubernetes-int-or-string: true
                           required:
@@ -1262,34 +1421,36 @@ spec:
                   vGPUs:
                     description: |-
                       VGPUs describes the vGPU devices a VM gets by default and the vGPU
-                      devices a VM may have. The devices are one list at the same path as the
-                      VM's, with one item for each device.
+                      devices a VM may have.
+                      If unset, no vGPU devices are added, and unlistedFieldPolicy decides
+                      whether a VM may have any.
                     properties:
                       allowed:
                         description: |-
                           Allowed lists the devices a VM may have. The first entry that matches a
-                          device applies to it. When set, a device that no entry matches is
-                          rejected; when unset, any device is allowed; when empty, no device is
-                          allowed. Not yet enforced against VMs:
-                          the class stores and validates its shape, and VM device lists and the
-                          checks against them are later changes.
+                          device applies to it. When set, a device that no entry matches is not
+                          permitted, and when empty, no device is permitted.
+                          If unset, any device is allowed.
                         items:
                           description: VGPUDeviceAllowed permits the vGPU devices
                             its key fields match.
                           properties:
                             count:
                               description: |-
-                                Count bounds how many devices this entry matches. Not yet enforced: the
-                                class stores and validates its shape, and VM device lists and the checks
-                                against them are later changes.
+                                Count bounds how many devices this entry matches.
+                                If unset, the class sets no limit on how many devices the entry matches.
                               properties:
                                 max:
-                                  description: Max is the inclusive upper bound.
+                                  description: |-
+                                    Max is the inclusive upper bound.
+                                    If unset, the class sets no maximum count.
                                   format: int32
                                   minimum: 0
                                   type: integer
                                 min:
-                                  description: Min is the inclusive lower bound.
+                                  description: |-
+                                    Min is the inclusive lower bound.
+                                    If unset, the class sets no minimum count.
                                   format: int32
                                   minimum: 0
                                   type: integer
@@ -1300,9 +1461,12 @@ spec:
                                   <= self.max'
                             profileName:
                               description: |-
-                                ProfileName is a pattern with path.Match semantics. A name without any
-                                of the characters *, ? and [ matches exactly, and \* matches a literal
-                                asterisk.
+                                ProfileName is a glob pattern. A name without any of the characters *,
+                                ?, [ and \ matches exactly. A * matches any sequence of characters other
+                                than /, a ? matches any single character other than /, [ ] matches one
+                                character from a set or range, and \ escapes the next character, so \*
+                                matches a literal asterisk.
+                                If unset, the entry matches a device with any profile name.
                               minLength: 1
                               type: string
                           type: object
@@ -1310,17 +1474,20 @@ spec:
                         x-kubernetes-list-type: atomic
                       count:
                         description: |-
-                          Count bounds how many devices a VM may have. Not yet enforced against
-                          VMs: the class stores and validates its shape, and VM device lists and the
-                          checks against them are later changes.
+                          Count bounds how many devices a VM may have.
+                          If unset, the class sets no limit on the number of devices.
                         properties:
                           max:
-                            description: Max is the inclusive upper bound.
+                            description: |-
+                              Max is the inclusive upper bound.
+                              If unset, the class sets no maximum count.
                             format: int32
                             minimum: 0
                             type: integer
                           min:
-                            description: Min is the inclusive lower bound.
+                            description: |-
+                              Min is the inclusive lower bound.
+                              If unset, the class sets no minimum count.
                             format: int32
                             minimum: 0
                             type: integer
@@ -1330,8 +1497,10 @@ spec:
                           rule: '!has(self.min) || !has(self.max) || self.min <= self.max'
                       default:
                         description: |-
-                          Default is the list a VM gets when it omits the list. An explicit list
-                          is never merged with it.
+                          Default is the list of devices a VM of this class gets when the VM does
+                          not specify its own list. A list the VM specifies replaces it and is
+                          never merged with it.
+                          If unset, a VM gets no devices by default.
                         items:
                           description: VGPUDevice is one vGPU device a class supplies
                             to a VM.
@@ -1351,8 +1520,8 @@ spec:
                             type:
                               default: Nvidia
                               description: |-
-                                Type identifies the vGPU vendor plugin. Only Nvidia is supported. It
-                                matches the type of the vGPU devices of a VM.
+                                Type identifies the vGPU vendor plugin. Only Nvidia is supported.
+                                If unset, Nvidia is used.
                               enum:
                               - Nvidia
                               type: string
@@ -1367,8 +1536,8 @@ spec:
                       denied:
                         description: |-
                           Denied lists the devices a VM may not have. It is checked before
-                          Allowed. Not yet enforced against VMs: the class stores and validates its
-                          shape, and VM device lists and the checks against them are later changes.
+                          allowed.
+                          If unset, no device is denied.
                         items:
                           description: |-
                             VGPUDeviceMatcher matches vGPU devices by their key field. An unset key
@@ -1376,9 +1545,12 @@ spec:
                           properties:
                             profileName:
                               description: |-
-                                ProfileName is a pattern with path.Match semantics. A name without any
-                                of the characters *, ? and [ matches exactly, and \* matches a literal
-                                asterisk.
+                                ProfileName is a glob pattern. A name without any of the characters *,
+                                ?, [ and \ matches exactly. A * matches any sequence of characters other
+                                than /, a ? matches any single character other than /, [ ] matches one
+                                character from a set or range, and \ escapes the next character, so \*
+                                matches a literal asterisk.
+                                If unset, the entry matches a device with any profile name.
                               minLength: 1
                               type: string
                           type: object
@@ -1396,19 +1568,27 @@ spec:
                     description: |-
                       Version bounds the virtual hardware version of a VM of this class. The
                       default is the version the class supplies and the bounds limit the
-                      VM's spec.minHardwareVersion. An unset field lists no version, and a
-                      converted class that sets no version lists it as {}.
+                      hardware version a VM may request. An empty object lists the field and
+                      allows any version.
+                      If unset, the class lists no hardware version, so it supplies no default
+                      and unlistedFieldPolicy decides whether a VM may choose one.
                     properties:
                       default:
-                        description: Default is the value supplied by the class.
+                        description: |-
+                          Default is the value supplied by the class.
+                          If unset, the class supplies no default value.
                         format: int32
                         type: integer
                       max:
-                        description: Max is the inclusive upper bound.
+                        description: |-
+                          Max is the inclusive upper bound.
+                          If unset, the range has no upper bound.
                         format: int32
                         type: integer
                       min:
-                        description: Min is the inclusive lower bound.
+                        description: |-
+                          Min is the inclusive lower bound.
+                          If unset, the range has no lower bound.
                         format: int32
                         type: integer
                     type: object
@@ -1427,28 +1607,40 @@ spec:
                 type: object
               memory:
                 description: |-
-                  Memory is the guest-visible memory, in bytes. vSphere requires a
-                  multiple of 4 MiB.
+                  Memory is the guest-visible memory, in bytes. The default, minimum and
+                  maximum are quantity strings such as "4Gi", and each must
+                  be a multiple of 4 MiB, as vSphere requires.
+                  If unset, the class supplies no default memory size, and
+                  unlistedFieldPolicy decides whether a VM may set one.
                 properties:
                   default:
                     anyOf:
                     - type: integer
                     - type: string
-                    description: Default is the value supplied by this class.
+                    description: |-
+                      Default is the value supplied by this class, as a quantity
+                      string, for example "4" for a vCPU count or "8Gi" for memory.
+                      If unset, the class supplies no default value.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
                   max:
                     anyOf:
                     - type: integer
                     - type: string
-                    description: Max is the inclusive upper bound.
+                    description: |-
+                      Max is the inclusive upper bound, as a quantity string, for
+                      example "16" for a vCPU count or "64Gi" for memory.
+                      If unset, the range has no upper bound.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
                   min:
                     anyOf:
                     - type: integer
                     - type: string
-                    description: Min is the inclusive lower bound.
+                    description: |-
+                      Min is the inclusive lower bound, as a quantity string, for
+                      example "2" for a vCPU count or "4Gi" for memory.
+                      If unset, the range has no lower bound.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
                 type: object
@@ -1466,33 +1658,49 @@ spec:
                   rule: '!has(self.max) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.max)))
                     <= 0'
               memoryAdvanced:
-                description: MemoryAdvanced describes advanced memory presets and
-                  policies.
+                description: |-
+                  MemoryAdvanced describes advanced memory presets and policies.
+                  If unset, the class lists no advanced memory policies, and
+                  unlistedFieldPolicy decides which advanced memory settings a VM may set.
                 properties:
                   hotAddEnabled:
-                    description: HotAddEnabled controls the memoryHotAddEnabled setting.
+                    description: |-
+                      HotAddEnabled allows memory to be added to the VM while it is powered on.
+                      If unset, the class lists no policy for this setting, so it supplies no default and
+                      unlistedFieldPolicy decides whether a VM may set it.
                     properties:
                       allowOverride:
-                        description: AllowOverride permits a different value below
-                          this class.
+                        description: |-
+                          AllowOverride permits a VM of this class to set a different value. When
+                          false, the default is fixed and a VM may not change it.
+                          If unset, a VM may set a different value.
                         type: boolean
                       default:
-                        description: Default is the value supplied by the class.
+                        description: |-
+                          Default is the value supplied by the class.
+                          If unset, the class supplies no value and vSphere decides.
                         type: boolean
                     type: object
                     x-kubernetes-validations:
                     - message: a fixed boolean requires a default
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                   reservationLockedToMax:
-                    description: ReservationLockedToMax controls the memoryReservationLockedToMax
-                      setting.
+                    description: |-
+                      ReservationLockedToMax pins the host memory reservation to the full
+                      guest-visible memory size.
+                      If unset, the class lists no policy for this setting, so it supplies no default and
+                      unlistedFieldPolicy decides whether a VM may set it.
                     properties:
                       allowOverride:
-                        description: AllowOverride permits a different value below
-                          this class.
+                        description: |-
+                          AllowOverride permits a VM of this class to set a different value. When
+                          false, the default is fixed and a VM may not change it.
+                          If unset, a VM may set a different value.
                         type: boolean
                       default:
-                        description: Default is the value supplied by the class.
+                        description: |-
+                          Default is the value supplied by the class.
+                          If unset, the class supplies no value and vSphere decides.
                         type: boolean
                     type: object
                     x-kubernetes-validations:
@@ -1503,26 +1711,33 @@ spec:
                 description: |-
                   Network describes the network presets and constraints of the
                   VirtualMachineClass.
+                  If unset, the class lists no network presets or constraints, and
+                  unlistedFieldPolicy decides which network settings a VM may set.
                 properties:
                   interfaces:
                     description: |-
                       Interfaces describes the network interfaces a VM gets by default and how
                       many a VM may have.
+                      If unset, the class supplies no default network interfaces, and
+                      unlistedFieldPolicy decides whether a VM may set its own.
                     properties:
                       count:
                         description: |-
-                          Count bounds how many interfaces a VM may have, including the default
-                          interface the VM gets when it sets none. The VM API allows at most 10.
-                          Not yet enforced against VMs: the class stores and validates its shape,
-                          and the checks against VMs are a later change.
+                          Count bounds how many interfaces a VM of this class may have, up to a
+                          maximum of 10.
+                          If unset, the class sets no limit beyond the maximum of 10.
                         properties:
                           max:
-                            description: Max is the inclusive upper bound.
+                            description: |-
+                              Max is the inclusive upper bound.
+                              If unset, the class sets no maximum count.
                             format: int32
                             minimum: 0
                             type: integer
                           min:
-                            description: Min is the inclusive lower bound.
+                            description: |-
+                              Min is the inclusive lower bound.
+                              If unset, the class sets no minimum count.
                             format: int32
                             minimum: 0
                             type: integer
@@ -1535,11 +1750,11 @@ spec:
                           rule: '!has(self.min) || !has(self.max) || self.min <= self.max'
                       default:
                         description: |-
-                          Default is the ordered list of interfaces a VM gets when it omits
-                          network.interfaces. An explicit list is never merged with it. The VM
-                          mutation webhook names the interfaces eth0, eth1, and so on, and attaches
-                          each to the namespace's default network, so neither a name nor a network
-                          is set here.
+                          Default is the ordered list of interfaces a VM of this class gets when
+                          the VM does not specify its own list. A list the VM specifies replaces it
+                          and is never merged with it. Each item sets only the interface type and
+                          tuning options, so it has neither a name nor a network.
+                          If unset, the class supplies no default list of interfaces.
                         items:
                           description: |-
                             VirtualMachineNetworkInterfaceTemplate holds the network interface fields
@@ -1549,9 +1764,9 @@ spec:
                             type:
                               description: |-
                                 Type is the NIC device model when set (VMXNet3, SRIOV, or legacy vSphere
-                                types: E1000, E1000e, VMXNet2, PCNet32). If omitted, VMXNet3 will be used
-                                for new network interfaces. When vmxnet3 tuning is present, Type must be
-                                VMXNet3.
+                                types: E1000, E1000e, VMXNet2, PCNet32). When vmxnet3 tuning is present,
+                                Type must be VMXNet3.
+                                If unset, VMXNet3 is used for new network interfaces.
                               enum:
                               - VMXNet3
                               - SRIOV
@@ -1563,7 +1778,8 @@ spec:
                             vmxnet3:
                               description: |-
                                 VMXNet3 contains configuration options specific to VMXNet3 interfaces.
-                                API validation requires Type to be VMXNet3 when this field is set.
+                                Type must be VMXNet3 when this field is set.
+                                If unset, no VMXNet3-specific tuning is applied to the interface.
                               properties:
                                 coalescingParams:
                                   description: |-
@@ -1573,14 +1789,19 @@ spec:
                                       - Static: integer string for packet queue limit (e.g. "64")
                                     Ignored when coalescingScheme is Disabled or Adapt.
                                     Must be length < 128 and valid 32-bit unsigned integer for RateBasedCoalescing.
+
+                                    If unset, vSphere uses the default for the
+                                    coalescing scheme.
                                   type: string
                                 coalescingScheme:
                                   description: |-
                                     CoalescingScheme sets the interrupt coalescing scheme for this interface.
-                                    Use CoalescingSchemeDisabled for latency-sensitive (LS=High) non-DPDK
+                                    Use Disabled for latency-sensitive (LS=High) non-DPDK
                                     workloads to minimise interrupt latency.
-                                    Accepts known enum values (Disabled, Adapt, Static, RateBasedCoalescing) or any
-                                    string with length < 128 for forward compatibility.
+                                    One of Disabled, Adapt, Static or RateBasedCoalescing. Other strings
+                                    shorter than 128 characters are accepted for forward compatibility.
+
+                                    If unset, vSphere decides the effective value.
                                   type: string
                                   x-kubernetes-validations:
                                   - message: must be Disabled, Adapt, Static, RateBasedCoalescing,
@@ -1596,8 +1817,10 @@ spec:
                                     PerQueue gives 2-8 TX threads per vNIC queue (scheduler-determined);
                                     recommended for 100G workloads combined with pnicFeatures including ReceiveSideScaling.
                                     Visible in esxtop as NetWorld-Dev-<name>-Tx threads.
-                                    Accepts known enum values (PerDevice, PerVM, PerQueue) or single digit integers (1-9)
-                                    for direct VMX values.
+                                    One of PerDevice, PerVM or PerQueue, or a single digit from 1 to 9 for a
+                                    direct value.
+
+                                    If unset, vSphere uses its default, PerVM.
                                   maxLength: 50
                                   type: string
                                   x-kubernetes-validations:
@@ -1609,15 +1832,19 @@ spec:
                                     PNICFeatures lists physical NIC queue offload features to enable. The
                                     primary use is including ReceiveSideScaling, which allows the vNIC to leverage physical
                                     NIC RSS hardware queues. Typically set to ["ReceiveSideScaling"] alongside
-                                    ctxPerDev=PerQueue for maximum 100G throughput. Omitted or empty means no
-                                    extra pNIC queue features beyond defaults.
-                                    Accepts known enum values (LargeReceiveOffload, ReceiveSideScaling) or integer strings
-                                    representing powers of 2 (1,2,4,8,...) for direct VMX bitmask values.
+                                    ctxPerDev=PerQueue for maximum 100G throughput.
+                                    Each item is LargeReceiveOffload or ReceiveSideScaling, or an integer
+                                    string that is a power of 2 from 1 to 128 for a direct feature bit
+                                    value.
+
+                                    If unset, no extra pNIC queue features are
+                                    enabled.
                                   items:
                                     description: |-
                                       PNICQueueFeature names one physical NIC queue offload feature for VMXNet3
                                       pnicFeatures.
-                                      This is a "weak enum": constants are well-known values; the field accepts any string for forward compatibility.
+                                      Its value is one of the constants below, or a decimal string that is a
+                                      power of two for a feature bit value.
                                     maxLength: 50
                                     type: string
                                     x-kubernetes-validations:
@@ -1637,7 +1864,7 @@ spec:
                                     and improves multi-core utilization for high-throughput workloads.
                                     Requires pNIC RSS support.
 
-                                    When omitted, vSphere decides the effective value.
+                                    If unset, vSphere decides the effective value.
                                   type: boolean
                                 udpRssEnabled:
                                   description: |-
@@ -1645,7 +1872,7 @@ spec:
                                     TCP flows. Enabling this also distributes UDP flows, improving throughput
                                     for UDP-heavy workloads such as GTP-U tunnels, QUIC, or media streaming.
 
-                                    When omitted, vSphere decides the effective value.
+                                    If unset, vSphere decides the effective value.
                                   type: boolean
                                 uptv2Enabled:
                                   description: |-
@@ -1654,8 +1881,10 @@ spec:
                                     via SR-IOV while preserving vMotion support by dynamically switching
                                     between passthrough and emulation mode. UPTv1 is deprecated.
 
-                                    Requires: spec.minHardwareVersion >= 20, SmartNIC with UPT support,
-                                    full VM memory reservation, and VMXNet3 v7 guest driver.
+                                    Requires virtual hardware version 20 or later, a SmartNIC with UPT
+                                    support, a full VM memory reservation, and a VMXNet3 v7 guest driver.
+
+                                    If unset, UPT v2 is disabled.
                                   type: boolean
                               type: object
                               x-kubernetes-validations:
@@ -1665,14 +1894,13 @@ spec:
                             vnumaNodeID:
                               description: |-
                                 VNUMANodeID assigns this interface to a specific virtual NUMA node.
-                                The value must match a virtual NUMA node ID configured in the VM's
-                                CPU topology (spec.cpuAdvanced.topology.vnumaNodeCount). Co-locating a NIC with the
-                                vCPUs that process its traffic reduces cross-NUMA memory latency for
-                                latency-sensitive workloads.
-                                Requires EFI firmware (spec.hardware.firmware=EFI); Legacy BIOS does
-                                not support device assignment.
-                                Requires spec.minHardwareVersion >= 20.
+                                The value must be the ID of a virtual NUMA node in the VM's CPU topology.
+                                Co-locating a NIC with the vCPUs that process its traffic reduces
+                                cross-NUMA memory latency for latency-sensitive workloads.
+                                Requires EFI firmware, because legacy BIOS does not support device
+                                assignment, and virtual hardware version 20 or later.
                                 Cannot be changed while the VM is powered on.
+                                If unset, the interface is not assigned to a specific virtual NUMA node.
                               format: int32
                               minimum: 0
                               type: integer
@@ -1698,14 +1926,14 @@ spec:
                 description: |-
                   ReservedProfileName selects the reservation profile for the class.
                   A default requires an explicit list of allowed profile names.
+                  If unset, the class supplies no reserved profile, and
+                  unlistedFieldPolicy decides whether a VM may choose one.
                 properties:
                   allowed:
                     description: |-
-                      Allowed contains the permitted values. Unset permits any value; an empty
-                      list permits none.
-                      The list and its items are bounded so the CEL rules that range over them
-                      have a fixed worst-case cost. Values are names of namespaced objects, so
-                      253 (a DNS subdomain) covers any name.
+                      Allowed contains the permitted values. An empty list permits none. The
+                      list holds at most 64 values of at most 253 characters each.
+                      If unset, any value is permitted.
                     items:
                       maxLength: 253
                       type: string
@@ -1713,11 +1941,15 @@ spec:
                     type: array
                     x-kubernetes-list-type: atomic
                   default:
-                    description: Default is the value supplied by this class.
+                    description: |-
+                      Default is the value supplied by this class.
+                      If unset, the class supplies no default value.
                     maxLength: 253
                     type: string
                   required:
-                    description: Required disallows an empty value after defaulting.
+                    description: |-
+                      Required disallows an empty value after defaulting.
+                      If unset, an empty value is permitted.
                     type: boolean
                 type: object
                 x-kubernetes-validations:
@@ -1752,7 +1984,10 @@ spec:
                 minimum: 0
                 type: integer
               resources:
-                description: Resources describes reservations and limits.
+                description: |-
+                  Resources describes reservations and limits.
+                  If unset, the class requests no CPU or memory reservation and sets no
+                  CPU or memory limit.
                 properties:
                   limits:
                     description: |-
@@ -1760,25 +1995,34 @@ spec:
                       vCenter rejects it; leave a limit unset for unlimited. A limit without a
                       default is unlimited, and a limit without a max lets a VM choose any
                       limit, including unlimited.
+                      If unset, the class sets no CPU or memory limit.
                     properties:
                       cpuFrequency:
                         description: |-
                           CPUFrequency is a CPU frequency with a required MHz or GHz unit, for
                           example "200MHz" or "2.4GHz". It is the host CPU capacity a VM reserves
                           or is limited to, and it is not a count of vCPUs.
+                          If unset, no CPU reservation (under requests) or CPU limit (under
+                          limits) comes from the class.
                         properties:
                           default:
-                            description: Default is the value supplied by this class.
+                            description: |-
+                              Default is the value supplied by this class, for example "2.4GHz".
+                              If unset, the class supplies no default value.
                             maxLength: 20
                             pattern: ^([0-9]+MHz|[0-9]+(\.[0-9]{1,3})?GHz)$
                             type: string
                           max:
-                            description: Max is the inclusive upper bound.
+                            description: |-
+                              Max is the inclusive upper bound, for example "3GHz".
+                              If unset, the range has no upper bound.
                             maxLength: 20
                             pattern: ^([0-9]+MHz|[0-9]+(\.[0-9]{1,3})?GHz)$
                             type: string
                           min:
-                            description: Min is the inclusive lower bound.
+                            description: |-
+                              Min is the inclusive lower bound, for example "200MHz" or "2GHz".
+                              If unset, the range has no lower bound.
                             maxLength: 20
                             pattern: ^([0-9]+MHz|[0-9]+(\.[0-9]{1,3})?GHz)$
                             type: string
@@ -1795,27 +2039,40 @@ spec:
                             '''')).compareTo(quantity(self.max.replace(''Hz'', '''')))
                             <= 0'
                       memory:
-                        description: Memory is measured in bytes.
+                        description: |-
+                          Memory is the amount of memory a VM reserves or is limited to, as a
+                          quantity string measured in bytes, such as "4Gi".
+                          If unset, no memory reservation (under requests) or memory limit (under
+                          limits) comes from the class.
                         properties:
                           default:
                             anyOf:
                             - type: integer
                             - type: string
-                            description: Default is the value supplied by this class.
+                            description: |-
+                              Default is the value supplied by this class, as a quantity
+                              string, for example "4" for a vCPU count or "8Gi" for memory.
+                              If unset, the class supplies no default value.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                             x-kubernetes-int-or-string: true
                           max:
                             anyOf:
                             - type: integer
                             - type: string
-                            description: Max is the inclusive upper bound.
+                            description: |-
+                              Max is the inclusive upper bound, as a quantity string, for
+                              example "16" for a vCPU count or "64Gi" for memory.
+                              If unset, the range has no upper bound.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                             x-kubernetes-int-or-string: true
                           min:
                             anyOf:
                             - type: integer
                             - type: string
-                            description: Min is the inclusive lower bound.
+                            description: |-
+                              Min is the inclusive lower bound, as a quantity string, for
+                              example "2" for a vCPU count or "4Gi" for memory.
+                              If unset, the range has no lower bound.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                             x-kubernetes-int-or-string: true
                         type: object
@@ -1845,25 +2102,34 @@ spec:
                       Requests describes CPU and memory reservations. A request default must
                       be greater than 0; leave a request unset for no reservation from the
                       class. A min of 0 lets a VM reserve anything from nothing up to max.
+                      If unset, the class requests no CPU or memory reservation.
                     properties:
                       cpuFrequency:
                         description: |-
                           CPUFrequency is a CPU frequency with a required MHz or GHz unit, for
                           example "200MHz" or "2.4GHz". It is the host CPU capacity a VM reserves
                           or is limited to, and it is not a count of vCPUs.
+                          If unset, no CPU reservation (under requests) or CPU limit (under
+                          limits) comes from the class.
                         properties:
                           default:
-                            description: Default is the value supplied by this class.
+                            description: |-
+                              Default is the value supplied by this class, for example "2.4GHz".
+                              If unset, the class supplies no default value.
                             maxLength: 20
                             pattern: ^([0-9]+MHz|[0-9]+(\.[0-9]{1,3})?GHz)$
                             type: string
                           max:
-                            description: Max is the inclusive upper bound.
+                            description: |-
+                              Max is the inclusive upper bound, for example "3GHz".
+                              If unset, the range has no upper bound.
                             maxLength: 20
                             pattern: ^([0-9]+MHz|[0-9]+(\.[0-9]{1,3})?GHz)$
                             type: string
                           min:
-                            description: Min is the inclusive lower bound.
+                            description: |-
+                              Min is the inclusive lower bound, for example "200MHz" or "2GHz".
+                              If unset, the range has no lower bound.
                             maxLength: 20
                             pattern: ^([0-9]+MHz|[0-9]+(\.[0-9]{1,3})?GHz)$
                             type: string
@@ -1880,27 +2146,40 @@ spec:
                             '''')).compareTo(quantity(self.max.replace(''Hz'', '''')))
                             <= 0'
                       memory:
-                        description: Memory is measured in bytes.
+                        description: |-
+                          Memory is the amount of memory a VM reserves or is limited to, as a
+                          quantity string measured in bytes, such as "4Gi".
+                          If unset, no memory reservation (under requests) or memory limit (under
+                          limits) comes from the class.
                         properties:
                           default:
                             anyOf:
                             - type: integer
                             - type: string
-                            description: Default is the value supplied by this class.
+                            description: |-
+                              Default is the value supplied by this class, as a quantity
+                              string, for example "4" for a vCPU count or "8Gi" for memory.
+                              If unset, the class supplies no default value.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                             x-kubernetes-int-or-string: true
                           max:
                             anyOf:
                             - type: integer
                             - type: string
-                            description: Max is the inclusive upper bound.
+                            description: |-
+                              Max is the inclusive upper bound, as a quantity string, for
+                              example "16" for a vCPU count or "64Gi" for memory.
+                              If unset, the range has no upper bound.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                             x-kubernetes-int-or-string: true
                           min:
                             anyOf:
                             - type: integer
                             - type: string
-                            description: Min is the inclusive lower bound.
+                            description: |-
+                              Min is the inclusive lower bound, as a quantity string, for
+                              example "2" for a vCPU count or "4Gi" for memory.
+                              If unset, the range has no lower bound.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                             x-kubernetes-int-or-string: true
                         type: object
@@ -1944,9 +2223,9 @@ spec:
                 description: |-
                   UnlistedFieldPolicy describes what a VM of this class may do with a
                   field the class does not list. Deny requires the VM to leave such a
-                  field unset, and Allow lets the VM set it within the bounds of the
-                  zone's environment browser. When unset, the class mutating webhook sets
-                  Deny.
+                  field unset, and Allow lets the VM set it within the bounds of what the
+                  zone's vSphere environment reports as supported. If unset, Deny is
+                  used.
                 enum:
                 - Deny
                 - Allow

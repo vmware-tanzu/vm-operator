@@ -37,7 +37,7 @@ const (
 
 // TxContextThreadingMode specifies the transmit context threading mode for a
 // VMXNet3 interface.
-// This is a "weak enum": constants are well-known values; the field accepts any string for forward compatibility.
+// Its value is one of the constants below, or a single digit from 1 to 9.
 //
 // +kubebuilder:validation:MaxLength=50
 // +kubebuilder:validation:XValidation:rule="self.matches(\"^(PerDevice|PerVM|PerQueue|[1-9])$\")",message="must be PerDevice, PerVM, PerQueue, or a number (1-9)"
@@ -58,7 +58,8 @@ const (
 
 // CoalescingScheme specifies the interrupt coalescing scheme for a VMXNet3
 // interface.
-// This is a "weak enum": constants are well-known values; the field accepts any string for forward compatibility.
+// Its value is one of the constants below. Other strings shorter than 128
+// characters are accepted for forward compatibility.
 //
 // +kubebuilder:validation:XValidation:rule="self == 'Disabled' || self == 'Adapt' || self == 'Static' || self == 'RateBasedCoalescing' || size(self) < 128",message="must be Disabled, Adapt, Static, RateBasedCoalescing, or any other string shorter than 128 characters"
 type CoalescingScheme string
@@ -90,7 +91,8 @@ const (
 
 // PNICQueueFeature names one physical NIC queue offload feature for VMXNet3
 // pnicFeatures.
-// This is a "weak enum": constants are well-known values; the field accepts any string for forward compatibility.
+// Its value is one of the constants below, or a decimal string that is a
+// power of two for a feature bit value.
 //
 // +kubebuilder:validation:MaxLength=50
 // +kubebuilder:validation:XValidation:rule="self.matches(\"^(LargeReceiveOffload|ReceiveSideScaling|[1-9][0-9]*)$\")",message="must be LargeReceiveOffload, ReceiveSideScaling, or a non-empty decimal digits string for VMX pNICFeatures bitmask values (powers of two such as 1, 2, 4, 8)"
@@ -125,12 +127,9 @@ const (
 )
 
 // VirtualMachineNetworkInterfaceVMXNet3Spec contains tuning options specific to
-// VMXNet3 network interfaces. Fields with 'vmx' annotation map to ethernetX.* VMX keys, where X
-// is the device index derived from the vSphere device key at runtime.
+// VMXNet3 network interfaces.
 //
-// These fields are only valid when the interface Type is VMXNet3. The CRD
-// admission webhook rejects this struct when Type is set to an incompatible
-// value.
+// These fields are only valid when the interface Type is VMXNet3.
 //
 // +kubebuilder:validation:XValidation:rule="!has(self.coalescingParams) || size(self.coalescingParams) < 128",message="coalescingParams must have length < 128"
 type VirtualMachineNetworkInterfaceVMXNet3Spec struct {
@@ -141,8 +140,10 @@ type VirtualMachineNetworkInterfaceVMXNet3Spec struct {
 	// via SR-IOV while preserving vMotion support by dynamically switching
 	// between passthrough and emulation mode. UPTv1 is deprecated.
 	//
-	// Requires: spec.minHardwareVersion >= 20, SmartNIC with UPT support,
-	// full VM memory reservation, and VMXNet3 v7 guest driver.
+	// Requires virtual hardware version 20 or later, a SmartNIC with UPT
+	// support, a full VM memory reservation, and a VMXNet3 v7 guest driver.
+	//
+	// If unset, UPT v2 is disabled.
 	UPTv2Enabled *bool `json:"uptv2Enabled,omitempty"`
 
 	// +optional
@@ -153,8 +154,10 @@ type VirtualMachineNetworkInterfaceVMXNet3Spec struct {
 	// PerQueue gives 2-8 TX threads per vNIC queue (scheduler-determined);
 	// recommended for 100G workloads combined with pnicFeatures including ReceiveSideScaling.
 	// Visible in esxtop as NetWorld-Dev-<name>-Tx threads.
-	// Accepts known enum values (PerDevice, PerVM, PerQueue) or single digit integers (1-9)
-	// for direct VMX values.
+	// One of PerDevice, PerVM or PerQueue, or a single digit from 1 to 9 for a
+	// direct value.
+	//
+	// If unset, vSphere uses its default, PerVM.
 	CtxPerDev *TxContextThreadingMode `json:"ctxPerDev,omitempty" vmx:"ethernet%d.ctxPerDev" vmxmode:"powercycle"`
 
 	// +optional
@@ -165,7 +168,7 @@ type VirtualMachineNetworkInterfaceVMXNet3Spec struct {
 	// and improves multi-core utilization for high-throughput workloads.
 	// Requires pNIC RSS support.
 	//
-	// When omitted, vSphere decides the effective value.
+	// If unset, vSphere decides the effective value.
 	RSSOffloadEnabled *bool `json:"rssOffloadEnabled,omitempty" vmx:"ethernet%d.rssoffload" vmxmode:"powercycle"`
 
 	// +optional
@@ -174,7 +177,7 @@ type VirtualMachineNetworkInterfaceVMXNet3Spec struct {
 	// TCP flows. Enabling this also distributes UDP flows, improving throughput
 	// for UDP-heavy workloads such as GTP-U tunnels, QUIC, or media streaming.
 	//
-	// When omitted, vSphere decides the effective value.
+	// If unset, vSphere decides the effective value.
 	UDPRSSEnabled *UDPRSSMode `json:"udpRssEnabled,omitempty" vmx:"ethernet%d.udpRSS" vmxmode:"powercycle"`
 
 	// +optional
@@ -185,19 +188,24 @@ type VirtualMachineNetworkInterfaceVMXNet3Spec struct {
 	// PNICFeatures lists physical NIC queue offload features to enable. The
 	// primary use is including ReceiveSideScaling, which allows the vNIC to leverage physical
 	// NIC RSS hardware queues. Typically set to ["ReceiveSideScaling"] alongside
-	// ctxPerDev=PerQueue for maximum 100G throughput. Omitted or empty means no
-	// extra pNIC queue features beyond defaults.
-	// Accepts known enum values (LargeReceiveOffload, ReceiveSideScaling) or integer strings
-	// representing powers of 2 (1,2,4,8,...) for direct VMX bitmask values.
+	// ctxPerDev=PerQueue for maximum 100G throughput.
+	// Each item is LargeReceiveOffload or ReceiveSideScaling, or an integer
+	// string that is a power of 2 from 1 to 128 for a direct feature bit
+	// value.
+	//
+	// If unset, no extra pNIC queue features are
+	// enabled.
 	PNICFeatures []PNICQueueFeature `json:"pnicFeatures,omitempty" vmx:"ethernet%d.pnicFeatures" vmxmode:"powercycle"`
 
 	// +optional
 
 	// CoalescingScheme sets the interrupt coalescing scheme for this interface.
-	// Use CoalescingSchemeDisabled for latency-sensitive (LS=High) non-DPDK
+	// Use Disabled for latency-sensitive (LS=High) non-DPDK
 	// workloads to minimise interrupt latency.
-	// Accepts known enum values (Disabled, Adapt, Static, RateBasedCoalescing) or any
-	// string with length < 128 for forward compatibility.
+	// One of Disabled, Adapt, Static or RateBasedCoalescing. Other strings
+	// shorter than 128 characters are accepted for forward compatibility.
+	//
+	// If unset, vSphere decides the effective value.
 	CoalescingScheme *CoalescingScheme `json:"coalescingScheme,omitempty" vmx:"ethernet%d.coalescingScheme" vmxmode:"live"`
 
 	// +optional
@@ -208,5 +216,8 @@ type VirtualMachineNetworkInterfaceVMXNet3Spec struct {
 	//   - Static: integer string for packet queue limit (e.g. "64")
 	// Ignored when coalescingScheme is Disabled or Adapt.
 	// Must be length < 128 and valid 32-bit unsigned integer for RateBasedCoalescing.
+	//
+	// If unset, vSphere uses the default for the
+	// coalescing scheme.
 	CoalescingParams *string `json:"coalescingParams,omitempty" vmx:"ethernet%d.coalescingParams" vmxmode:"live"`
 }

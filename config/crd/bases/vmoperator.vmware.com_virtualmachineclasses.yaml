@@ -1597,7 +1597,7 @@ spec:
               cpu:
                 description: |-
                   CPU is the guest-visible vCPU count. The default, minimum and maximum
-                  are Kubernetes quantity strings holding a whole number, for example "4".
+                  are quantity strings holding a whole number, such as "4".
                   If unset, the class supplies no default vCPU count, and
                   unlistedFieldPolicy decides whether a VM may set one.
                 properties:
@@ -1606,7 +1606,7 @@ spec:
                     - type: integer
                     - type: string
                     description: |-
-                      Default is the value supplied by this class, as a Kubernetes quantity
+                      Default is the value supplied by this class, as a quantity
                       string, for example "4" for a vCPU count or "8Gi" for memory.
                       If unset, the class supplies no default value.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -1616,7 +1616,7 @@ spec:
                     - type: integer
                     - type: string
                     description: |-
-                      Max is the inclusive upper bound, as a Kubernetes quantity string, for
+                      Max is the inclusive upper bound, as a quantity string, for
                       example "16" for a vCPU count or "64Gi" for memory.
                       If unset, the range has no upper bound.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -1626,7 +1626,7 @@ spec:
                     - type: integer
                     - type: string
                     description: |-
-                      Min is the inclusive lower bound, as a Kubernetes quantity string, for
+                      Min is the inclusive lower bound, as a quantity string, for
                       example "2" for a vCPU count or "4Gi" for memory.
                       If unset, the range has no lower bound.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -2071,12 +2071,10 @@ spec:
                     properties:
                       storageClass:
                         description: |-
-                          StorageClass refers to the name of a StorageClass resource used to
-                          provide the storage for the configured instance storage volumes.
-                          The value of this field is independent of the storage class a VM uses
-                          for its other volumes. Please note the referred StorageClass must be
-                          available in the same namespace as the VirtualMachineClass that uses it
-                          for configuring instance storage. Set it whenever volumes is set.
+                          StorageClass is the name of the storage class that provides the instance
+                          storage volumes. It must exist in the namespace of the
+                          VirtualMachineClass, and is independent of the storage class of the VM's
+                          other volumes. Set it whenever volumes is set.
                           If unset, the instance storage volumes cannot be provisioned.
                         type: string
                       volumes:
@@ -2096,8 +2094,8 @@ spec:
                               - type: integer
                               - type: string
                               description: |-
-                                Size is the capacity of the instance storage volume, as a Kubernetes
-                                quantity string, for example "256Gi".
+                                Size is the capacity of the instance storage volume, as a quantity
+                                string such as "256Gi".
                               pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                               x-kubernetes-int-or-string: true
                           required:
@@ -2295,7 +2293,7 @@ spec:
               memory:
                 description: |-
                   Memory is the guest-visible memory, in bytes. The default, minimum and
-                  maximum are Kubernetes quantity strings, for example "4Gi", and each must
+                  maximum are quantity strings such as "4Gi", and each must
                   be a multiple of 4 MiB, as vSphere requires.
                   If unset, the class supplies no default memory size, and
                   unlistedFieldPolicy decides whether a VM may set one.
@@ -2305,7 +2303,7 @@ spec:
                     - type: integer
                     - type: string
                     description: |-
-                      Default is the value supplied by this class, as a Kubernetes quantity
+                      Default is the value supplied by this class, as a quantity
                       string, for example "4" for a vCPU count or "8Gi" for memory.
                       If unset, the class supplies no default value.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -2315,7 +2313,7 @@ spec:
                     - type: integer
                     - type: string
                     description: |-
-                      Max is the inclusive upper bound, as a Kubernetes quantity string, for
+                      Max is the inclusive upper bound, as a quantity string, for
                       example "16" for a vCPU count or "64Gi" for memory.
                       If unset, the range has no upper bound.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -2325,7 +2323,7 @@ spec:
                     - type: integer
                     - type: string
                     description: |-
-                      Min is the inclusive lower bound, as a Kubernetes quantity string, for
+                      Min is the inclusive lower bound, as a quantity string, for
                       example "2" for a vCPU count or "4Gi" for memory.
                       If unset, the range has no lower bound.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -2728,7 +2726,7 @@ spec:
                       memory:
                         description: |-
                           Memory is the amount of memory a VM reserves or is limited to, as a
-                          Kubernetes quantity string measured in bytes, for example "4Gi".
+                          quantity string measured in bytes, such as "4Gi".
                           If unset, no memory reservation (under requests) or memory limit (under
                           limits) comes from the class.
                         properties:
@@ -2737,7 +2735,7 @@ spec:
                             - type: integer
                             - type: string
                             description: |-
-                              Default is the value supplied by this class, as a Kubernetes quantity
+                              Default is the value supplied by this class, as a quantity
                               string, for example "4" for a vCPU count or "8Gi" for memory.
                               If unset, the class supplies no default value.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -2747,7 +2745,7 @@ spec:
                             - type: integer
                             - type: string
                             description: |-
-                              Max is the inclusive upper bound, as a Kubernetes quantity string, for
+                              Max is the inclusive upper bound, as a quantity string, for
                               example "16" for a vCPU count or "64Gi" for memory.
                               If unset, the range has no upper bound.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -2757,7 +2755,7 @@ spec:
                             - type: integer
                             - type: string
                             description: |-
-                              Min is the inclusive lower bound, as a Kubernetes quantity string, for
+                              Min is the inclusive lower bound, as a quantity string, for
                               example "2" for a vCPU count or "4Gi" for memory.
                               If unset, the range has no lower bound.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -2835,7 +2833,7 @@ spec:
                       memory:
                         description: |-
                           Memory is the amount of memory a VM reserves or is limited to, as a
-                          Kubernetes quantity string measured in bytes, for example "4Gi".
+                          quantity string measured in bytes, such as "4Gi".
                           If unset, no memory reservation (under requests) or memory limit (under
                           limits) comes from the class.
                         properties:
@@ -2844,7 +2842,7 @@ spec:
                             - type: integer
                             - type: string
                             description: |-
-                              Default is the value supplied by this class, as a Kubernetes quantity
+                              Default is the value supplied by this class, as a quantity
                               string, for example "4" for a vCPU count or "8Gi" for memory.
                               If unset, the class supplies no default value.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -2854,7 +2852,7 @@ spec:
                             - type: integer
                             - type: string
                             description: |-
-                              Max is the inclusive upper bound, as a Kubernetes quantity string, for
+                              Max is the inclusive upper bound, as a quantity string, for
                               example "16" for a vCPU count or "64Gi" for memory.
                               If unset, the range has no upper bound.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -2864,7 +2862,7 @@ spec:
                             - type: integer
                             - type: string
                             description: |-
-                              Min is the inclusive lower bound, as a Kubernetes quantity string, for
+                              Min is the inclusive lower bound, as a quantity string, for
                               example "2" for a vCPU count or "4Gi" for memory.
                               If unset, the range has no lower bound.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -3467,7 +3465,7 @@ spec:
                           - type: integer
                           - type: string
                           description: |-
-                            Default is the value supplied by this class, as a Kubernetes quantity
+                            Default is the value supplied by this class, as a quantity
                             string, for example "4" for a vCPU count or "8Gi" for memory.
                             If unset, the class supplies no default value.
                           pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -3477,7 +3475,7 @@ spec:
                           - type: integer
                           - type: string
                           description: |-
-                            Max is the inclusive upper bound, as a Kubernetes quantity string, for
+                            Max is the inclusive upper bound, as a quantity string, for
                             example "16" for a vCPU count or "64Gi" for memory.
                             If unset, the range has no upper bound.
                           pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -3487,7 +3485,7 @@ spec:
                           - type: integer
                           - type: string
                           description: |-
-                            Min is the inclusive lower bound, as a Kubernetes quantity string, for
+                            Min is the inclusive lower bound, as a quantity string, for
                             example "2" for a vCPU count or "4Gi" for memory.
                             If unset, the range has no lower bound.
                           pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -3923,12 +3921,10 @@ spec:
                           properties:
                             storageClass:
                               description: |-
-                                StorageClass refers to the name of a StorageClass resource used to
-                                provide the storage for the configured instance storage volumes.
-                                The value of this field is independent of the storage class a VM uses
-                                for its other volumes. Please note the referred StorageClass must be
-                                available in the same namespace as the VirtualMachineClass that uses it
-                                for configuring instance storage. Set it whenever volumes is set.
+                                StorageClass is the name of the storage class that provides the instance
+                                storage volumes. It must exist in the namespace of the
+                                VirtualMachineClass, and is independent of the storage class of the VM's
+                                other volumes. Set it whenever volumes is set.
                                 If unset, the instance storage volumes cannot be provisioned.
                               type: string
                             volumes:
@@ -3948,8 +3944,8 @@ spec:
                                     - type: integer
                                     - type: string
                                     description: |-
-                                      Size is the capacity of the instance storage volume, as a Kubernetes
-                                      quantity string, for example "256Gi".
+                                      Size is the capacity of the instance storage volume, as a quantity
+                                      string such as "256Gi".
                                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                     x-kubernetes-int-or-string: true
                                 required:
@@ -4157,7 +4153,7 @@ spec:
                           - type: integer
                           - type: string
                           description: |-
-                            Default is the value supplied by this class, as a Kubernetes quantity
+                            Default is the value supplied by this class, as a quantity
                             string, for example "4" for a vCPU count or "8Gi" for memory.
                             If unset, the class supplies no default value.
                           pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -4167,7 +4163,7 @@ spec:
                           - type: integer
                           - type: string
                           description: |-
-                            Max is the inclusive upper bound, as a Kubernetes quantity string, for
+                            Max is the inclusive upper bound, as a quantity string, for
                             example "16" for a vCPU count or "64Gi" for memory.
                             If unset, the range has no upper bound.
                           pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -4177,7 +4173,7 @@ spec:
                           - type: integer
                           - type: string
                           description: |-
-                            Min is the inclusive lower bound, as a Kubernetes quantity string, for
+                            Min is the inclusive lower bound, as a quantity string, for
                             example "2" for a vCPU count or "4Gi" for memory.
                             If unset, the range has no lower bound.
                           pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -4554,7 +4550,7 @@ spec:
                             memory:
                               description: |-
                                 Memory is the amount of memory a VM reserves or is limited to, as a
-                                Kubernetes quantity string measured in bytes, for example "4Gi".
+                                quantity string measured in bytes, such as "4Gi".
                                 If unset, no memory reservation (under requests) or memory limit (under
                                 limits) comes from the class.
                               properties:
@@ -4563,7 +4559,7 @@ spec:
                                   - type: integer
                                   - type: string
                                   description: |-
-                                    Default is the value supplied by this class, as a Kubernetes quantity
+                                    Default is the value supplied by this class, as a quantity
                                     string, for example "4" for a vCPU count or "8Gi" for memory.
                                     If unset, the class supplies no default value.
                                   pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -4573,7 +4569,7 @@ spec:
                                   - type: integer
                                   - type: string
                                   description: |-
-                                    Max is the inclusive upper bound, as a Kubernetes quantity string, for
+                                    Max is the inclusive upper bound, as a quantity string, for
                                     example "16" for a vCPU count or "64Gi" for memory.
                                     If unset, the range has no upper bound.
                                   pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -4583,7 +4579,7 @@ spec:
                                   - type: integer
                                   - type: string
                                   description: |-
-                                    Min is the inclusive lower bound, as a Kubernetes quantity string, for
+                                    Min is the inclusive lower bound, as a quantity string, for
                                     example "2" for a vCPU count or "4Gi" for memory.
                                     If unset, the range has no lower bound.
                                   pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -4661,7 +4657,7 @@ spec:
                             memory:
                               description: |-
                                 Memory is the amount of memory a VM reserves or is limited to, as a
-                                Kubernetes quantity string measured in bytes, for example "4Gi".
+                                quantity string measured in bytes, such as "4Gi".
                                 If unset, no memory reservation (under requests) or memory limit (under
                                 limits) comes from the class.
                               properties:
@@ -4670,7 +4666,7 @@ spec:
                                   - type: integer
                                   - type: string
                                   description: |-
-                                    Default is the value supplied by this class, as a Kubernetes quantity
+                                    Default is the value supplied by this class, as a quantity
                                     string, for example "4" for a vCPU count or "8Gi" for memory.
                                     If unset, the class supplies no default value.
                                   pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -4680,7 +4676,7 @@ spec:
                                   - type: integer
                                   - type: string
                                   description: |-
-                                    Max is the inclusive upper bound, as a Kubernetes quantity string, for
+                                    Max is the inclusive upper bound, as a quantity string, for
                                     example "16" for a vCPU count or "64Gi" for memory.
                                     If unset, the range has no upper bound.
                                   pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
@@ -4690,7 +4686,7 @@ spec:
                                   - type: integer
                                   - type: string
                                   description: |-
-                                    Min is the inclusive lower bound, as a Kubernetes quantity string, for
+                                    Min is the inclusive lower bound, as a quantity string, for
                                     example "2" for a vCPU count or "4Gi" for memory.
                                     If unset, the range has no lower bound.
                                   pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$

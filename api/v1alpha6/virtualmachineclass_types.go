@@ -21,12 +21,10 @@ import (
 // InstanceStorage provides information used to configure instance
 // storage volumes for a VirtualMachine.
 type InstanceStorage struct {
-	// StorageClass refers to the name of a StorageClass resource used to
-	// provide the storage for the configured instance storage volumes.
-	// The value of this field is independent of the storage class a VM uses
-	// for its other volumes. Please note the referred StorageClass must be
-	// available in the same namespace as the VirtualMachineClass that uses it
-	// for configuring instance storage. Set it whenever volumes is set.
+	// StorageClass is the name of the storage class that provides the instance
+	// storage volumes. It must exist in the namespace of the
+	// VirtualMachineClass, and is independent of the storage class of the VM's
+	// other volumes. Set it whenever volumes is set.
 	// If unset, the instance storage volumes cannot be provisioned.
 	StorageClass string `json:"storageClass,omitempty"`
 
@@ -41,8 +39,8 @@ type InstanceStorage struct {
 // InstanceStorageVolume contains information required to create an
 // instance storage volume on a VirtualMachine.
 type InstanceStorageVolume struct {
-	// Size is the capacity of the instance storage volume, as a Kubernetes
-	// quantity string, for example "256Gi".
+	// Size is the capacity of the instance storage volume, as a quantity
+	// string such as "256Gi".
 	Size resource.Quantity `json:"size"`
 }
 
@@ -102,7 +100,7 @@ type VirtualMachineClassResourceSpec struct {
 	CPUFrequency *CPUFrequencyRange `json:"cpuFrequency,omitempty"`
 
 	// Memory is the amount of memory a VM reserves or is limited to, as a
-	// Kubernetes quantity string measured in bytes, for example "4Gi".
+	// quantity string measured in bytes, such as "4Gi".
 	// If unset, no memory reservation (under requests) or memory limit (under
 	// limits) comes from the class.
 	// +optional
@@ -185,7 +183,7 @@ type VirtualMachineClassSpec struct {
 	// +kubebuilder:validation:XValidation:rule="[?self.?min, ?self.?max, ?self.?default].all(q, quantity(string(q)).isInteger() && quantity(string(q)).asInteger() >= 1 && quantity(string(q)).asInteger() <= 2147483647)",message="CPU must be a whole number of vCPUs between 1 and 2147483647"
 
 	// CPU is the guest-visible vCPU count. The default, minimum and maximum
-	// are Kubernetes quantity strings holding a whole number, for example "4".
+	// are quantity strings holding a whole number, such as "4".
 	// If unset, the class supplies no default vCPU count, and
 	// unlistedFieldPolicy decides whether a VM may set one.
 	CPU *ResourceQuantityRange `json:"cpu,omitempty"`
@@ -194,7 +192,7 @@ type VirtualMachineClassSpec struct {
 	// +kubebuilder:validation:XValidation:rule="[?self.?min, ?self.?max, ?self.?default].all(q, quantity(string(q)).isInteger() && quantity(string(q)).asInteger() >= 4194304 && quantity(string(q)).asInteger() % 4194304 == 0)",message="memory must be a multiple of 4Mi and at least 4Mi"
 
 	// Memory is the guest-visible memory, in bytes. The default, minimum and
-	// maximum are Kubernetes quantity strings, for example "4Gi", and each must
+	// maximum are quantity strings such as "4Gi", and each must
 	// be a multiple of 4 MiB, as vSphere requires.
 	// If unset, the class supplies no default memory size, and
 	// unlistedFieldPolicy decides whether a VM may set one.

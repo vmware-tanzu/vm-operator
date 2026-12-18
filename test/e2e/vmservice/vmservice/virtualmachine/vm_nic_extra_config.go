@@ -382,6 +382,7 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vm, input.SkipCleanup)
 
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, vmNamespace, vmName)
 
 			waitForNICExtraConfigSyncedWithExtraConfig(ctx, svClusterClient, config, vmKey,
 				"ethernet0.coalescingScheme", "disabled")
@@ -427,6 +428,7 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vm, input.SkipCleanup)
 
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, vmNamespace, vmName)
 			waitForNICExtraConfigSyncedWithExtraConfig(ctx, svClusterClient, config, vmKey,
 				"ethernet0.coalescingScheme", "adapt")
 			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmNamespace, vmName,
@@ -525,6 +527,7 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vm, input.SkipCleanup)
 
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, vmNamespace, vmName)
 			waitForNICExtraConfigSyncedWithExtraConfig(ctx, svClusterClient, config, vmKey,
 				"ethernet0.coalescingScheme", "adapt")
 
@@ -590,6 +593,7 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmA, input.SkipCleanup)
 
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, vmNamespace, vmNameA)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, vmNamespace, vmNameA)
 			waitForNICExtraConfigSyncedWithExtraConfig(ctx, svClusterClient, config,
 				types.NamespacedName{Namespace: vmNamespace, Name: vmNameA},
 				"ethernet0.coalescingScheme", "adapt")
@@ -635,6 +639,7 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmB, input.SkipCleanup)
 
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, vmNamespace, vmNameB)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, vmNamespace, vmNameB)
 			waitForNICExtraConfigSyncedWithExtraConfig(ctx, svClusterClient, config, vmKeyB,
 				"ethernet0.coalescingScheme", "adapt")
 
@@ -693,6 +698,7 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmA, input.SkipCleanup)
 
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, vmNamespace, vmNameA)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, vmNamespace, vmNameA)
 			waitForNICExtraConfigSyncedWithExtraConfig(ctx, svClusterClient, config,
 				types.NamespacedName{Namespace: vmNamespace, Name: vmNameA},
 				"ethernet0.coalescingScheme", "adapt")
@@ -741,6 +747,7 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmB, input.SkipCleanup)
 
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, vmNamespace, vmNameB)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, vmNamespace, vmNameB)
 			waitForNICExtraConfigSyncedWithExtraConfig(ctx, svClusterClient, config, vmKeyB,
 				"ethernet0.coalescingScheme", "adapt")
 			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmNamespace, vmNameB,
@@ -819,6 +826,7 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vm, input.SkipCleanup)
 
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, vmNamespace, vmName)
 
 			waitForNICExtraConfigSyncedWithExtraConfig(ctx, svClusterClient, config, vmKey,
 				"ethernet0.coalescingScheme", "disabled")
@@ -893,6 +901,7 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vm, input.SkipCleanup)
 
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, vmNamespace, vmName)
 
 			waitForNICExtraConfigSyncedWithExtraConfigs(ctx, svClusterClient, config, vmKey,
 				map[string]string{

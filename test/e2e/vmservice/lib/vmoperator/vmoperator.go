@@ -39,6 +39,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	ncpv1alpha1 "github.com/vmware-tanzu/vm-operator/external/ncp/api/v1alpha1"
+	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/manifestbuilders"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/utils"
@@ -130,6 +131,23 @@ func WaitForVirtualMachineStatusClassUpdated(ctx context.Context, config *config
 		g.Expect(vm.Status.Class).NotTo(BeNil())
 		g.Expect(vm.Status.Class.Name).To(Equal(className))
 	}, config.GetIntervals("default", "wait-virtual-machine-resize")...).Should(Succeed(), "Timed out waiting for VirtualMachines %s Status.Class to be updated to %s", vmName, className)
+}
+
+// WaitForVirtualMachineUpgraded waits for the VM to be marked as upgraded to
+// the current feature version. The validating webhook denies changes to
+// upgrade-gated fields (such as spec.network.interfaces, spec.cpu,
+// spec.memory, spec.resources, spec.hardware controllers and the VMX-backed
+// spec.advanced fields) until then, so call this before patching them on a
+// VM that was just created.
+func WaitForVirtualMachineUpgraded(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName string) {
+	GinkgoHelper()
+	Eventually(func(g Gomega) {
+		vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(vm.Annotations).To(HaveKey(pkgconst.UpgradedToFeatureVersionAnnotationKey),
+			"VM %s/%s has not been upgraded yet", ns, vmName)
+	}, config.GetIntervals("default", "wait-virtual-machine-creation")...).Should(Succeed(),
+		"Timed out waiting for VirtualMachine %s/%s to be upgraded", ns, vmName)
 }
 
 // UpdateVirtualMachineClassName sets the VM's class name. The config parameter

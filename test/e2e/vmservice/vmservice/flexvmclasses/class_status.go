@@ -122,6 +122,10 @@ func expectClassStatus(
 		}
 		g.Expect(compatible).NotTo(BeNil(), "zone %s", z.Name)
 
+		if class.Spec.UnlistedFieldPolicy == vmopv1.UnlistedFieldPolicyDeny {
+			expectUnlistedOmitted(g, &class.Spec, &z)
+		}
+
 		var (
 			maxCPUs  int64
 			profiles []string
@@ -160,5 +164,39 @@ func expectClassStatus(
 		if z.Advanced != nil {
 			g.Expect(z.Advanced.ExtraConfig).To(BeNil(), "zone %s", z.Name)
 		}
+	}
+}
+
+// expectUnlistedOmitted asserts that a zone of a Deny class has no section
+// for a field the class does not list.
+func expectUnlistedOmitted(
+	g Gomega,
+	spec *vmopv1.VirtualMachineClassSpec,
+	z *vmopv1.VirtualMachineClassZoneStatus) {
+
+	omitted := func(listed, shown bool, field string) {
+		if !listed {
+			g.Expect(shown).To(BeFalse(), "zone %s shows %s, which the class does not list", z.Name, field)
+		}
+	}
+
+	omitted(spec.CPU != nil, z.CPU != nil, "cpu")
+	omitted(spec.Memory != nil, z.Memory != nil, "memory")
+	omitted(spec.CPUAdvanced != nil, z.CPUAdvanced != nil, "cpuAdvanced")
+	omitted(spec.MemoryAdvanced != nil, z.MemoryAdvanced != nil, "memoryAdvanced")
+	omitted(spec.ReservedProfileName != nil, z.ReservedProfileName != nil, "reservedProfileName")
+	omitted(spec.Network.Interfaces != nil, z.Network != nil, "network")
+	omitted(spec.Advanced != nil, z.Advanced != nil, "advanced")
+
+	r := &spec.Resources
+	omitted(r.Requests.CPUFrequency != nil || r.Requests.Memory != nil ||
+		r.Limits.CPUFrequency != nil || r.Limits.Memory != nil,
+		z.Resources != nil, "resources")
+
+	if h := z.Hardware; h != nil {
+		omitted(spec.Hardware.VGPUs != nil, h.VGPUs != nil, "hardware.vGPUs")
+		omitted(spec.Hardware.DynamicDirectPathIODevices != nil,
+			h.DynamicDirectPathIODevices != nil, "hardware.dynamicDirectPathIODevices")
+		omitted(spec.Hardware.Version != nil, h.Version != nil, "hardware.version")
 	}
 }

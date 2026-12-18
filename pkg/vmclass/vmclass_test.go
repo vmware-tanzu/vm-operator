@@ -343,8 +343,8 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 			Expect(c.ObservedGeneration).To(Equal(int64(4)), c.Type)
 		}
 
-		class.Generation = 5
 		pkgvmclass.SetEvaluationFailed(class)
+		class.Generation = 5
 		pkgvmclass.SetEvaluationFailed(class)
 		c := pkgcond.Conditions(class.Status.Conditions).Get(vmopv1.VirtualMachineClassConditionReady)
 		Expect(c.ObservedGeneration).To(Equal(int64(5)))

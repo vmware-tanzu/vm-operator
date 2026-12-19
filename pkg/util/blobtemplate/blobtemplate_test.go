@@ -5,6 +5,8 @@
 package blobtemplate_test
 
 import (
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -125,6 +127,16 @@ var _ = Describe("Metadata", func() {
 			err := m.ValidateItemFiles([]string{"initrd-a"})
 			Expect(err).To(MatchError(ContainSubstring("vmlinuz, initrd-b")))
 			Expect(err).ToNot(MatchError(ContainSubstring("initrd-a")))
+		})
+
+		It("should bound oversized and numerous missing names in condition messages", func() {
+			m.Files = []blobtemplate.File{{Type: "kernel", Name: strings.Repeat("a", 32768)}}
+			for range 12 {
+				m.Files = append(m.Files, blobtemplate.File{Type: "initrd", Name: "missing"})
+			}
+			err := m.ValidateItemFiles(nil)
+			Expect(err).To(MatchError(ContainSubstring("(3 more omitted)")))
+			Expect(len(err.Error())).To(BeNumerically("<", 32768))
 		})
 
 		It("should compare names case-sensitively", func() {

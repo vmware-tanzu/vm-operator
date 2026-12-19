@@ -120,7 +120,7 @@ var _ = Describe("SyncVirtualMachineImage", func() {
 					},
 				},
 			}
-			cmData = map[string]string{"value": blobData}
+			cmData = map[string]string{"value": blobData, "contentVersion": blobVersion}
 		})
 
 		JustBeforeEach(func() {
@@ -232,6 +232,17 @@ var _ = Describe("SyncVirtualMachineImage", func() {
 					var e pkgerr.VMICacheNotReadyError
 					Expect(errors.As(err, &e)).To(BeTrue())
 					Expect(e.Name).To(Equal(vmicName))
+					Expect(vmi.Status.HardwareVersion).To(BeNil())
+				})
+			})
+
+			When("the ConfigMap already contains the next version", func() {
+				BeforeEach(func() {
+					cmData["contentVersion"] = "v2"
+				})
+				It("should wait for matching cache status", func() {
+					var e pkgerr.VMICacheNotReadyError
+					Expect(errors.As(err, &e)).To(BeTrue())
 					Expect(vmi.Status.HardwareVersion).To(BeNil())
 				})
 			})

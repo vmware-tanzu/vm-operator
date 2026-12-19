@@ -120,16 +120,24 @@ func (m *Metadata) BootFiles() []File {
 	return append([]File{m.Kernel()}, m.Initrds()...)
 }
 
-// ValidateItemFiles returns an error naming every boot file, i.e. the kernel
-// and the initrds, that is not in itemFileNames. Names are compared exactly,
-// since library item file names are case-sensitive. Files of any other type
-// are not checked.
+// ValidateItemFiles checks boot file names against the case-sensitive library
+// listing. Limit both the number and size of names copied into conditions.
 func (m *Metadata) ValidateItemFiles(itemFileNames []string) error {
+	const maxNames = 10
 	var missing []string
+	var omitted int
 	for _, f := range m.BootFiles() {
-		if !slices.Contains(itemFileNames, f.Name) {
-			missing = append(missing, f.Name)
+		if slices.Contains(itemFileNames, f.Name) {
+			continue
 		}
+		if len(missing) == maxNames || len(f.Name) > 256 {
+			omitted++
+			continue
+		}
+		missing = append(missing, f.Name)
+	}
+	if omitted > 0 {
+		missing = append(missing, fmt.Sprintf("(%d more omitted)", omitted))
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf(

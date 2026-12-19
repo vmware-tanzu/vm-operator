@@ -25,6 +25,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
+	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
 	"github.com/vmware-tanzu/vm-operator/pkg/util"
 )
@@ -38,7 +39,7 @@ type Provider interface {
 	UpdateLibraryItem(ctx context.Context, itemID, newName string, newDescription *string) error
 	RetrieveOvfEnvelopeFromLibraryItem(ctx context.Context, item *library.Item) (*ovf.Envelope, error)
 	RetrieveOvfEnvelopeByLibraryItemID(ctx context.Context, itemID string) (*ovf.Envelope, error)
-	RetrieveBlobMetadataByLibraryItemID(ctx context.Context, itemID string) (string, error)
+	RetrieveBlobMetadataFromLibraryItem(ctx context.Context, item *library.Item) (string, error)
 	SyncLibraryItem(ctx context.Context, item *library.Item, force bool) error
 	ListLibraryItemFileNames(ctx context.Context, itemID string) ([]string, error)
 	ListLibraryItemStorage(ctx context.Context, itemID string) ([]library.Storage, error)
@@ -221,47 +222,31 @@ func (cs *provider) RetrieveOvfEnvelopeFromLibraryItem(ctx context.Context, item
 	return envelope, nil
 }
 
-// RetrieveBlobMetadataByLibraryItemID downloads the metadata.json file of the
-// blob-type library item with the given ID and returns its content as a
-// string. It returns an error if the item is not a blob or does not have a
-// metadata.json file.
-func (cs *provider) RetrieveBlobMetadataByLibraryItemID(
+// RetrieveBlobMetadataFromLibraryItem downloads metadata.json from a resolved blob item.
+func (cs *provider) RetrieveBlobMetadataFromLibraryItem(
 	ctx context.Context,
-	itemID string) (string, error) {
+	item *library.Item) (string, error) {
 
-	libItem, err := cs.libMgr.GetLibraryItem(ctx, itemID)
-	if err != nil {
-		return "", err
-	}
-
-	if libItem == nil || !strings.EqualFold(libItem.Type, ItemTypeBlob) {
-		return "", fmt.Errorf("library item %s is not a blob", itemID)
+	if !strings.EqualFold(item.Type, ItemTypeBlob) {
+		return "", fmt.Errorf("library item %s is not a blob", item.ID)
 	}
 
 	var data []byte
-	if err := cs.downloadLibraryItemFile(
-		ctx,
-		libItem,
-		BlobMetadataFileName,
-		func(_ context.Context, r io.Reader) error {
-			var err error
-			// Read one byte past the limit to detect oversized files.
-			if data, err = io.ReadAll(
-				io.LimitReader(r, maxBlobMetadataSize+1)); err != nil {
-
-				return fmt.Errorf("failed to read %s: %w", BlobMetadataFileName, err)
-			}
-			if len(data) > maxBlobMetadataSize {
-				return fmt.Errorf(
-					"%s exceeds the maximum size of %d bytes",
-					BlobMetadataFileName, maxBlobMetadataSize)
-			}
-			return nil
-		}); err != nil {
-
+	err := cs.downloadLibraryItemFile(ctx, item, BlobMetadataFileName, func(_ context.Context, r io.Reader) error {
+		var err error
+		data, err = io.ReadAll(io.LimitReader(r, maxBlobMetadataSize+1))
+		if err != nil {
+			return fmt.Errorf("failed to read %s for %s: %w", BlobMetadataFileName, item.ID, err)
+		}
+		return nil
+	})
+	if err != nil {
 		return "", err
 	}
-
+	if len(data) > maxBlobMetadataSize {
+		return "", pkgerr.NoRequeueErrorf("%s for %s exceeds the maximum size of %d bytes",
+			BlobMetadataFileName, item.ID, maxBlobMetadataSize)
+	}
 	return string(data), nil
 }
 
@@ -280,7 +265,7 @@ func (cs *provider) downloadLibraryItemFile(
 	// Create a download session for the file referred to by item id.
 	sessionID, err := cs.libMgr.CreateLibraryItemDownloadSession(ctx, library.Session{LibraryItemID: item.ID})
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to create download session for %s: %w", item.ID, err)
 	}
 
 	logger := pkglog.FromContextOrDefault(ctx).WithValues("sessionID", sessionID, "itemID", item.ID, "itemName", item.Name)
@@ -296,13 +281,13 @@ func (cs *provider) downloadLibraryItemFile(
 	// Download the file from the library item.
 	fileURL, err := cs.generateDownloadURLForLibraryItem(ctx, sessionID, item, fileName)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to prepare download for %s: %w", item.ID, err)
 	}
 
 	downloadedFileContent, err := readerFromURL(ctx, cs.libMgr.Client, fileURL)
 	if err != nil {
 		logger.Error(err, "error downloading file from library item")
-		return err
+		return fmt.Errorf("failed to download file for %s: %w", item.ID, err)
 	}
 
 	logger.V(4).Info("downloaded library item")
@@ -437,7 +422,7 @@ func (cs *provider) generateDownloadURLForLibraryItem(
 	}
 	if fileToDownload == "" {
 		if fileName != "" {
-			return nil, fmt.Errorf("file %q is not available for download for %s", fileName, item.ID)
+			return nil, pkgerr.NoRequeueErrorf("file %q is not available for download for %s", fileName, item.ID)
 		}
 		return nil, fmt.Errorf("no files with supported deploy type are available for download for %s", item.ID)
 	}
@@ -460,6 +445,11 @@ func (cs *provider) generateDownloadURLForLibraryItem(
 
 		if downloadSessResp.ErrorMessage != nil {
 			return false, downloadSessResp.ErrorMessage
+		}
+
+		if v := downloadSessResp.LibraryItemContentVersion; v != "" && item.ContentVersion != "" && v != item.ContentVersion {
+			return false, fmt.Errorf("download session for %s has version %q, expected %q",
+				item.ID, v, item.ContentVersion)
 		}
 
 		info, err := cs.libMgr.GetLibraryItemDownloadSessionFile(ctx, sessionID, fileToDownload)

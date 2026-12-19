@@ -379,6 +379,18 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 			})
 		})
 
+		Context("VM-BLOB-CACHE", func() {
+			virtualmachine.VMBlobCacheSpec(context.TODO(), func() virtualmachine.VMSpecInput {
+				return virtualmachine.VMSpecInput{
+					ClusterProxy:     svClusterProxy,
+					Config:           config,
+					SkipCleanup:      skipCleanup,
+					WCPNamespaceName: wcpNamespaceName,
+					LinuxVMName:      linuxVMName,
+				}
+			})
+		})
+
 		Context("VM-FASTDEPLOY", func() {
 			virtualmachine.VMFastDeployDisksSpec(context.TODO(), func() virtualmachine.VMFastDeployDisksSpecInput {
 				return virtualmachine.VMFastDeployDisksSpecInput{

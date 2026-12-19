@@ -366,6 +366,11 @@ func (vs *vSphereVMProvider) syncVirtualMachineImageFastDeployBlob(
 			pkgerr.VMICacheNotReadyError{Name: vmiCache.Name})
 	}
 
+	// The ConfigMap is written before the VMIC status update becomes visible.
+	if blobConfigMap.Data[contentlibrary.ConfigMapContentVersionKey] != itemVersion {
+		return pkgerr.VMICacheNotReadyError{Name: vmiCache.Name}
+	}
+
 	md, err := blobtemplate.Parse(blobConfigMap.Data[contentlibrary.ConfigMapValueKey])
 	if err != nil {
 		return fmt.Errorf(

@@ -1,0 +1,237 @@
+// © Broadcom. All Rights Reserved.
+// The term "Broadcom" refers to Broadcom Inc. and/or its subsidiaries.
+// SPDX-License-Identifier: Apache-2.0
+
+package contentlibrary
+
+import (
+	"context"
+	"fmt"
+	"path"
+	"strings"
+
+	"github.com/vmware/govmomi/object"
+	"github.com/vmware/govmomi/vapi/library"
+	"sigs.k8s.io/yaml"
+
+	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
+	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/blobtemplate"
+	clsutil "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/library"
+)
+
+// ConfigMapContentVersionKey identifies the version of the cached hardware.
+const ConfigMapContentVersionKey = "contentVersion"
+
+// CacheItem holds the library state used by one image cache reconciliation.
+type CacheItem struct {
+	IsBlob         bool
+	HardwareCached bool
+
+	provider Provider
+	item     *library.Item
+	files    []string
+}
+
+// ResolveCacheItem resolves the requested version once for hardware and file
+// reconciliation. A metadata-only cache hit needs no library access.
+func ResolveCacheItem(
+	ctx context.Context,
+	p Provider,
+	obj *vmopv1.VirtualMachineImageCache,
+	data map[string]string) (*CacheItem, error) {
+
+	cached := cachedHardwareType(obj, data)
+	kind := cached
+	var item *library.Item
+	if cached == "" || len(obj.Spec.Locations) > 0 {
+		var err error
+		item, err = getCacheItem(ctx, p, obj.Spec.ProviderID, obj.Spec.ProviderVersion)
+		if err != nil {
+			return nil, err
+		}
+		kind = strings.ToLower(item.Type)
+	}
+
+	switch kind {
+	case ItemTypeBlob:
+		if !pkgcfg.FromContext(ctx).Features.PodVMV2 {
+			return nil, pkgerr.NoRequeueError{Message: "blob image caching requires PodVM v2"}
+		}
+	case library.ItemTypeOVF, library.ItemTypeISO:
+	default:
+		return nil, pkgerr.NoRequeueErrorf("unsupported library item type %q for %s", kind, obj.Spec.ProviderID)
+	}
+	return &CacheItem{
+		IsBlob:         kind == ItemTypeBlob,
+		HardwareCached: kind == cached,
+		provider:       p,
+		item:           item,
+	}, nil
+}
+
+// A status entry alone cannot prove a cache hit. Older controllers wrote
+// YAML null into the OVF ConfigMap for non-OVF items.
+func cachedHardwareType(obj *vmopv1.VirtualMachineImageCache, data map[string]string) string {
+	version := obj.Spec.ProviderVersion
+	if data[ConfigMapContentVersionKey] != version {
+		return ""
+	}
+	value := strings.TrimSpace(data[ConfigMapValueKey])
+	if value == "" || value == "null" {
+		return ""
+	}
+	if b := obj.Status.Blob; b != nil && b.ProviderVersion == version && b.ConfigMapName == obj.Name {
+		if _, err := blobtemplate.Parse(value); err == nil {
+			return ItemTypeBlob
+		}
+		return ""
+	}
+	if o := obj.Status.OVF; o != nil && o.ProviderVersion == version && o.ConfigMapName == obj.Name {
+		return library.ItemTypeOVF
+	}
+	return ""
+}
+
+func getCacheItem(ctx context.Context, p Provider, id, version string) (*library.Item, error) {
+	item, err := p.GetLibraryItemID(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get library item: %s: %w", id, err)
+	}
+	if item == nil {
+		return nil, fmt.Errorf("failed to get library item: %s not found", id)
+	}
+	if item.ContentVersion != version {
+		return nil, fmt.Errorf("library item %s has content version %q, expected %q",
+			id, item.ContentVersion, version)
+	}
+	return item, nil
+}
+
+// Hardware downloads the OVF envelope or validated blob metadata for a cache miss.
+func (c *CacheItem) Hardware(ctx context.Context) (string, error) {
+	if !c.IsBlob {
+		// An ISO backs the CD-ROM directly. Preserve the existing YAML null
+		// envelope only after the library has confirmed the item is an ISO.
+		if strings.EqualFold(c.item.Type, library.ItemTypeISO) {
+			return "null\n", nil
+		}
+		env, err := c.provider.RetrieveOvfEnvelopeFromLibraryItem(ctx, c.item)
+		if err != nil {
+			return "", fmt.Errorf("failed to retrieve ovf envelope for %s: %w", c.item.ID, err)
+		}
+		data, err := yaml.Marshal(env)
+		if err != nil {
+			return "", fmt.Errorf("failed to marshal ovf envelope for %s: %w", c.item.ID, err)
+		}
+		return string(data), nil
+	}
+
+	data, err := c.provider.RetrieveBlobMetadataFromLibraryItem(ctx, c.item)
+	if err != nil {
+		return "", fmt.Errorf("failed to retrieve blob metadata for %s: %w", c.item.ID, err)
+	}
+	// Both values count toward the ConfigMap size limit.
+	if len(data)+len(c.item.ContentVersion) > maxBlobMetadataSize {
+		return "", pkgerr.NoRequeueErrorf("metadata.json and content version for %s exceed the ConfigMap size limit", c.item.ID)
+	}
+	md, err := blobtemplate.Parse(data)
+	if err != nil {
+		return "", pkgerr.NoRequeueError{Message: err.Error()}
+	}
+	if err := c.listBlobFiles(ctx); err != nil {
+		return "", err
+	}
+	// File listings are by ID. Check the version again before publishing.
+	if _, err := getCacheItem(ctx, c.provider, c.item.ID, c.item.ContentVersion); err != nil {
+		return "", err
+	}
+	if err := md.ValidateItemFiles(c.files); err != nil {
+		return "", pkgerr.NoRequeueError{Message: err.Error()}
+	}
+	return data, nil
+}
+
+func (c *CacheItem) listBlobFiles(ctx context.Context) error {
+	if c.files == nil {
+		files, err := c.provider.ListLibraryItemFileNames(ctx, c.item.ID)
+		if err != nil {
+			return fmt.Errorf("failed to list library item files for %s: %w", c.item.ID, err)
+		}
+		c.files = files
+	}
+	return nil
+}
+
+// Sync ensures that the subscribed item's files are available locally.
+func (c *CacheItem) Sync(ctx context.Context) error {
+	if c.item.Cached {
+		return nil
+	}
+	if err := c.provider.SyncLibraryItem(ctx, c.item, true); err != nil {
+		return fmt.Errorf("failed to sync library item %s: %w", c.item.ID, err)
+	}
+	return nil
+}
+
+// SourceFiles resolves the datastore paths to copy to each requested location.
+func (c *CacheItem) SourceFiles(ctx context.Context, dc *object.Datacenter) ([]clsutil.SourceFile, error) {
+	storage, err := c.provider.ListLibraryItemStorage(ctx, c.item.ID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list library item storage for %s: %w", c.item.ID, err)
+	}
+	if err := c.provider.ResolveLibraryItemStorage(ctx, dc, storage); err != nil {
+		return nil, fmt.Errorf("failed to resolve library item storage for %s: %w", c.item.ID, err)
+	}
+
+	if c.IsBlob {
+		if err := c.validateBlobStorage(ctx, storage); err != nil {
+			return nil, err
+		}
+	}
+
+	var files []clsutil.SourceFile
+	for _, file := range storage {
+		for _, uri := range file.StorageURIs {
+			ext := strings.ToLower(path.Ext(uri))
+			if !c.IsBlob && ext != ".vmdk" && ext != ".nvram" {
+				continue
+			}
+			files = append(files, clsutil.SourceFile{
+				OriginalName: file.Name,
+				Path:         uri,
+				Opaque:       c.IsBlob,
+			})
+		}
+	}
+	return files, nil
+}
+
+// A subscribed library may expose only part of the item while syncing.
+// Check the logical file list before starting any datastore copies.
+func (c *CacheItem) validateBlobStorage(ctx context.Context, storage []library.Storage) error {
+	if err := c.listBlobFiles(ctx); err != nil {
+		return err
+	}
+	available := make(map[string]bool, len(storage))
+	for _, file := range storage {
+		for _, uri := range file.StorageURIs {
+			var dsPath object.DatastorePath
+			if !dsPath.FromString(uri) || dsPath.Datastore == "" || dsPath.Path == "" {
+				return fmt.Errorf("invalid storage path for file %q of library item %s", file.Name, c.item.ID)
+			}
+			available[file.Name] = true
+		}
+	}
+	if !available[BlobMetadataFileName] {
+		return fmt.Errorf("no storage for %s of library item %s", BlobMetadataFileName, c.item.ID)
+	}
+	for _, name := range c.files {
+		if !available[name] {
+			return fmt.Errorf("no storage for file %q of library item %s", name, c.item.ID)
+		}
+	}
+	_, err := getCacheItem(ctx, c.provider, c.item.ID, c.item.ContentVersion)
+	return err
+}

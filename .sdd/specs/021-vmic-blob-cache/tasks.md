@@ -1,0 +1,18 @@
+# Tasks for [blob image caching](spec.md)
+
+[Plan](plan.md) · Epic TBD
+
+## Foundation
+
+- [x] T001 [US1] [vmop-4423] Define the [status contract](model.md) in `api/v1alpha6/virtualmachineimagecache_types.go` and read the capability in `pkg/config/capabilities/capabilities.go`.
+
+## Hardware
+
+- [x] T002 [US1] [vmop-4423] Resolve and validate content in `pkg/providers/vsphere/contentlibrary/cache_item.go` and `pkg/providers/vsphere/contentlibrary/content_library_provider.go`. Bound missing file reports in `pkg/util/blobtemplate/blobtemplate.go` and check the reader in `pkg/providers/vsphere/vmprovider.go`. Cover the corresponding paths in `pkg/providers/vsphere/contentlibrary/content_library_test.go`, `pkg/util/blobtemplate/blobtemplate_test.go` and `pkg/providers/vsphere/vmprovider_sync_vmi_test.go`.
+- [x] T003 [US1] [vmop-4423] Consolidate hardware reconciliation in `controllers/virtualmachineimagecache/virtualmachineimagecache_controller.go` and scope test clients by provider ID through `Reconciler.ClientsForItem`.
+
+## Locations and verification
+
+- [x] T004 [US2] [vmop-4423] Resolve the inventory and copy files in `pkg/providers/vsphere/imagecache/files.go`. Preserve opaque files in `pkg/util/vsphere/library/item_cache.go` and test stage transitions in `controllers/virtualmachineimagecache/virtualmachineimagecache_controller_test.go`.
+- [x] T005 [US2] [vmop-4423] Add Supervisor scenarios in `test/e2e/vmservice/vmservice/virtualmachine/vm_blob_cache.go` with the capability in `test/e2e/vmservice/consts/consts.go` and registration in `test/e2e/vmservice/vmservice_test.go`.
+- [ ] T006 [US2] Validate the experimental scenario on a PodVM v2 Supervisor before removing its experimental label.

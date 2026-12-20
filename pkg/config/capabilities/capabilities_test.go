@@ -314,6 +314,26 @@ var _ = Describe("UpdateCapabilities", func() {
 					})
 				})
 
+				When("the mobility API is missing", func() {
+					BeforeEach(func() {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.MobilityAPIMissing = true
+						})
+					})
+					Specify("features are updated except the one that needs the mobility API", func() {
+						Expect(changed).To(BeTrue())
+						Expect(pkgcfg.FromContext(ctx).Features.MutableNetworks).To(BeTrue())
+						Expect(pkgcfg.FromContext(ctx).Features.StoragePolicyMutability).To(BeFalse())
+
+						// A second update finds nothing to change, so the
+						// capability being active while the API is missing
+						// does not restart the pod in a loop.
+						recheckChanged, recheckErr := capabilities.UpdateCapabilities(ctx, client)
+						Expect(recheckErr).ToNot(HaveOccurred())
+						Expect(recheckChanged).To(BeFalse())
+					})
+				})
+
 				When("the capabilities are different", func() {
 					Specify("capabilities changed", func() {
 						Expect(changed).To(BeTrue())

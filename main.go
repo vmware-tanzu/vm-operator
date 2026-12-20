@@ -18,6 +18,7 @@ import (
 	"github.com/go-logr/logr"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/discovery"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	_ "k8s.io/client-go/plugin/pkg/client/auth/gcp"
 	"k8s.io/client-go/util/flowcontrol"
@@ -38,6 +39,7 @@ import (
 
 	"github.com/vmware-tanzu/vm-operator/controllers"
 	"github.com/vmware-tanzu/vm-operator/pkg"
+	"github.com/vmware-tanzu/vm-operator/pkg/apiready"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	"github.com/vmware-tanzu/vm-operator/pkg/config/capabilities"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
@@ -103,6 +105,8 @@ func main() {
 
 	initManager()
 
+	initMobilityAPIWatcher()
+
 	initWebhookServer(managerOpts.EnableWebhookClientVerification)
 
 	initSIGUSR2RestartHandler()
@@ -140,6 +144,74 @@ func initFeatures() {
 
 	setupLog.Info("Initial features from capabilities",
 		"features", pkgcfg.FromContext(ctx).Features)
+
+	initMobilityAPIGate()
+}
+
+// initMobilityAPIGate turns off the features that need the mobility operator
+// API when the API version this binary uses is not served yet. VM Operator and
+// the mobility operator upgrade in no defined order, so VM Operator can start
+// first. It then runs with those features off and restarts once the API is
+// served, see initMobilityAPIWatcher.
+func initMobilityAPIGate() {
+	if !pkgcfg.FromContext(ctx).Features.StoragePolicyMutability {
+		return
+	}
+
+	client, err := discovery.NewDiscoveryClientForConfig(ctrl.GetConfigOrDie())
+	if err != nil {
+		setupLog.Error(err, "Failed to create discovery client for the mobility API, exiting")
+		os.Exit(1)
+	}
+
+	missing, err := apiready.MobilityAPIMissing(client)
+	if err != nil {
+		setupLog.Error(err, "Failed to discover the mobility API, exiting")
+		os.Exit(1)
+	}
+	if !missing {
+		return
+	}
+
+	pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+		config.MobilityAPIMissing = true
+		config.Features = config.Features.WithoutMobility()
+	})
+
+	setupLog.Info(
+		"StoragePolicyMutability has been disabled because the supported "+
+			"CRD version is not served; it is enabled again once the API is served",
+		"groupVersion", apiready.MobilityGroupVersion(),
+		"features", pkgcfg.FromContext(ctx).Features)
+}
+
+// initMobilityAPIWatcher restarts the pod once the mobility API that was missing
+// at startup is served, so the features that need it are registered.
+func initMobilityAPIWatcher() {
+	if !pkgcfg.FromContext(ctx).MobilityAPIMissing {
+		return
+	}
+
+	client, err := discovery.NewDiscoveryClientForConfig(mgr.GetConfig())
+	if err != nil {
+		setupLog.Error(err, "Unable to create discovery client for the mobility API watcher")
+		os.Exit(1)
+	}
+
+	watcher := &apiready.Watcher{
+		Discovery: client,
+		Interval:  apiready.DefaultRecheckInterval,
+		Restart: func(runCtx context.Context, reason string) error {
+			return pkgexit.Restart(
+				pkgcfg.JoinContext(logr.NewContext(runCtx, setupLog), ctx),
+				mgr.GetClient(),
+				reason)
+		},
+	}
+	if err := mgr.Add(watcher); err != nil {
+		setupLog.Error(err, "Unable to add the mobility API watcher")
+		os.Exit(1)
+	}
 }
 
 // initClusterNetworkProviderTypes resolves the network provider types supported by

@@ -26,4 +26,6 @@ status:
 
 `VirtualMachineImageCacheHardwareReady` reports metadata readiness. Failure sets reason `Failed` and blocks requested `VirtualMachineImageCacheProviderReady` and `VirtualMachineImageCacheFilesReady` with reason `Blocked`. Provider failures block file work for blobs. Files readiness aggregates per-location `Ready`. Top-level `Ready` summarizes applicable work.
 
+For ISO images, the ConfigMap pairs the null envelope with `itemType: iso` after a successful library lookup. Other formats omit this key. Existing unmarked null entries require confirmation. When hardware matches the requested version, a library lookup failure leaves hardware ready and fails provider readiness. A failed blob copy leaves successful locations ready and retries the failed work.
+
 Older v1alpha3–v1alpha5 object views omit the blob field. Conversion preserves hub data in the conversion annotation and restores it on round trip. The controller can rebuild metadata after a missing status or ConfigMap.

@@ -24,10 +24,14 @@ import (
 // ConfigMapContentVersionKey identifies the version of the cached hardware.
 const ConfigMapContentVersionKey = "contentVersion"
 
+const configMapItemTypeKey = "itemType"
+
 // CacheItem holds the library state used by one image cache reconciliation.
 type CacheItem struct {
 	IsBlob         bool
 	HardwareCached bool
+	// LookupErr defers a failed lookup on a hardware hit to the provider stage.
+	LookupErr error
 
 	provider Provider
 	item     *library.Item
@@ -44,14 +48,17 @@ func ResolveCacheItem(
 
 	cached := cachedHardwareType(obj, data)
 	kind := cached
-	var item *library.Item
+	var (
+		item      *library.Item
+		lookupErr error
+	)
 	if cached == "" || len(obj.Spec.Locations) > 0 {
-		var err error
-		item, err = getCacheItem(ctx, p, obj.Spec.ProviderID, obj.Spec.ProviderVersion)
-		if err != nil {
-			return nil, err
+		item, lookupErr = getCacheItem(ctx, p, obj.Spec.ProviderID, obj.Spec.ProviderVersion)
+		if lookupErr == nil {
+			kind = strings.ToLower(item.Type)
+		} else if cached == "" {
+			return nil, lookupErr
 		}
-		kind = strings.ToLower(item.Type)
 	}
 
 	switch kind {
@@ -66,6 +73,7 @@ func ResolveCacheItem(
 	return &CacheItem{
 		IsBlob:         kind == ItemTypeBlob,
 		HardwareCached: kind == cached,
+		LookupErr:      lookupErr,
 		provider:       p,
 		item:           item,
 	}, nil
@@ -79,7 +87,7 @@ func cachedHardwareType(obj *vmopv1.VirtualMachineImageCache, data map[string]st
 		return ""
 	}
 	value := strings.TrimSpace(data[ConfigMapValueKey])
-	if value == "" || value == "null" {
+	if value == "" {
 		return ""
 	}
 	if b := obj.Status.Blob; b != nil && b.ProviderVersion == version && b.ConfigMapName == obj.Name {
@@ -89,6 +97,12 @@ func cachedHardwareType(obj *vmopv1.VirtualMachineImageCache, data map[string]st
 		return ""
 	}
 	if o := obj.Status.OVF; o != nil && o.ProviderVersion == version && o.ConfigMapName == obj.Name {
+		if value == "null" {
+			if data[configMapItemTypeKey] == library.ItemTypeISO {
+				return library.ItemTypeISO
+			}
+			return ""
+		}
 		return library.ItemTypeOVF
 	}
 	return ""
@@ -109,8 +123,29 @@ func getCacheItem(ctx context.Context, p Provider, id, version string) (*library
 	return item, nil
 }
 
+// WriteHardware populates ConfigMap data for a cache miss after validating the download.
+func (c *CacheItem) WriteHardware(ctx context.Context, data map[string]string) error {
+	value, err := c.Hardware(ctx)
+	if err != nil {
+		return err
+	}
+	data[ConfigMapContentVersionKey] = c.item.ContentVersion
+	data[ConfigMapValueKey] = value
+	// Only confirmed ISOs can reuse a null envelope. Keep the full ConfigMap
+	// size budget available for blob metadata and its version.
+	if strings.EqualFold(c.item.Type, library.ItemTypeISO) {
+		data[configMapItemTypeKey] = library.ItemTypeISO
+	} else {
+		delete(data, configMapItemTypeKey)
+	}
+	return nil
+}
+
 // Hardware downloads the OVF envelope or validated blob metadata for a cache miss.
 func (c *CacheItem) Hardware(ctx context.Context) (string, error) {
+	if c.LookupErr != nil {
+		return "", c.LookupErr
+	}
 	if !c.IsBlob {
 		// An ISO backs the CD-ROM directly. Preserve the existing YAML null
 		// envelope only after the library has confirmed the item is an ISO.
@@ -166,6 +201,9 @@ func (c *CacheItem) listBlobFiles(ctx context.Context) error {
 
 // Sync ensures that the subscribed item's files are available locally.
 func (c *CacheItem) Sync(ctx context.Context) error {
+	if c.LookupErr != nil {
+		return c.LookupErr
+	}
 	if c.item.Cached {
 		return nil
 	}
@@ -177,6 +215,9 @@ func (c *CacheItem) Sync(ctx context.Context) error {
 
 // SourceFiles resolves the datastore paths to copy to each requested location.
 func (c *CacheItem) SourceFiles(ctx context.Context, dc *object.Datacenter) ([]clsutil.SourceFile, error) {
+	if c.LookupErr != nil {
+		return nil, c.LookupErr
+	}
 	storage, err := c.provider.ListLibraryItemStorage(ctx, c.item.ID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list library item storage for %s: %w", c.item.ID, err)

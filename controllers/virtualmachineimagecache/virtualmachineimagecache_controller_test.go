@@ -26,6 +26,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/klog/v2/textlogger"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlmgr "sigs.k8s.io/controller-runtime/pkg/manager"
@@ -49,6 +50,7 @@ var _ = Describe(
 	Label(
 		testlabels.Controller,
 		testlabels.EnvTest,
+		testlabels.VCSim,
 		testlabels.API,
 	),
 	func() {
@@ -758,6 +760,76 @@ var _ = Describe(
 				),
 			)
 
+			// Run individual reconciles without the manager retrying between
+			// assertions. Use the suite's real ConfigMaps and storage profiles.
+			newCache := func(id, version string) vmopv1.VirtualMachineImageCache {
+				obj := getVMICacheObj(nsInfo.Namespace, id, version)
+				obj.Name = "vmi-" + uuid.NewString()
+				obj.UID = types.UID(uuid.NewString())
+				DeferCleanup(func() {
+					cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: obj.Namespace, Name: obj.Name}}
+					Expect(ctrlclient.IgnoreNotFound(vcSimCtx.Client.Delete(ctx, cm))).To(Succeed())
+				})
+				return obj
+			}
+
+			reconcile := func(obj *vmopv1.VirtualMachineImageCache, p clprov.Provider, copies clsutil.CacheStorageURIsClient) error {
+				r := virtualmachineimagecache.Reconciler{
+					Client: vcSimCtx.Client, VMProvider: provider,
+					ClientsForItem: func(string) (clprov.Provider, clsutil.CacheStorageURIsClient) {
+						return p, copies
+					},
+				}
+				return r.ReconcileNormal(ctx, obj)
+			}
+
+			DescribeTable("keeps cached hardware ready during a library outage", func(iso bool) {
+				id, version := itemIDOVF, itemVersionOVF
+				if iso {
+					id, version = vcSimCtx.ContentLibraryIsoItemID, vcSimCtx.ContentLibraryIsoItemVersion
+				}
+				obj := newCache(id, version)
+				obj.AddLocation(vcSimCtx.Datacenter.Reference().Value, vcSimCtx.Datastore.Reference().Value, vcSimCtx.StorageProfileID)
+				Expect(reconcile(&obj, nil, nil)).To(Succeed())
+				assertCondTrue(Default, obj, cndRdyReady)
+				before := obj.DeepCopy()
+
+				faker.itemID = id
+				faker.lookupErr = errors.New("temporary lookup failure")
+				Expect(reconcile(&obj, faker, nil)).To(MatchError(faker.lookupErr))
+				assertCondTrue(Default, obj, cndHdwReady)
+				assertCondFalse(Default, obj, cndPrvReady, "Failed", "temporary lookup failure")
+				assertCondFalse(Default, obj, cndFilReady, "Failed", "temporary lookup failure")
+				assertCondFalse(Default, obj, cndRdyReady, "Failed", "temporary lookup failure")
+				Expect(obj.Status.OVF).To(Equal(before.Status.OVF))
+				Expect(obj.Status.Locations).To(Equal(before.Status.Locations))
+
+				obj.Spec.Locations = nil
+				Expect(reconcile(&obj, faker, nil)).To(Succeed())
+				assertCondTrue(Default, obj, cndRdyReady)
+				Expect(faker.lookups.Load()).To(Equal(int32(1)))
+			},
+				Entry("OVF", false),
+				Entry("confirmed ISO", true),
+			)
+
+			It("should block OVF copies when the download session has a newer version", func() {
+				obj := newCache(itemIDOVF, "old")
+				obj.AddLocation(vcSimCtx.Datacenter.Reference().Value, vcSimCtx.Datastore.Reference().Value, vcSimCtx.StorageProfileID)
+				p := &staleVersionProvider{Provider: clprov.NewProvider(ctx, vcSimCtx.RestClient)}
+				Expect(reconcile(&obj, p, nil)).To(MatchError(clprov.ErrContentVersionMismatch))
+				assertCondFalse(Default, obj, cndHdwReady, "Failed", "download session")
+				assertCondFalse(Default, obj, cndPrvReady, "Blocked", "")
+				assertCondFalse(Default, obj, cndFilReady, "Blocked", "")
+				Expect(obj.Status.Locations).To(BeEmpty())
+				Expect(obj.Status.OVF).To(BeNil())
+
+				obj.Spec.ProviderVersion = itemVersionOVF
+				Expect(reconcile(&obj, nil, nil)).To(Succeed())
+				assertCondTrue(Default, obj, cndRdyReady)
+				assertLocationOVF(Default, obj, 0)
+			})
+
 			It("should make the ISO location ready without copying the CD-ROM backing", func() {
 				obj := getVMICacheObj(
 					nsInfo.Namespace, vcSimCtx.ContentLibraryIsoItemID, vcSimCtx.ContentLibraryIsoItemVersion)
@@ -1189,6 +1261,57 @@ var _ = Describe(
 								Name: name, StorageURIs: []string{blobSourcePath(name)}, Cached: true,
 							})
 						}
+					})
+
+					DescribeTable("keeps cached blob metadata ready on provider failure", func(versionChanged bool) {
+						obj := newCache(blobItemID, fakeString)
+						faker.itemID = blobItemID
+						Expect(reconcile(&obj, faker, faker)).To(Succeed())
+						obj.Spec.Locations = []vmopv1.VirtualMachineImageCacheLocationSpec{locSpec(vcSimCtx.StorageProfileID)}
+						message := "temporary lookup failure"
+						if versionChanged {
+							faker.version.Store("newer")
+							message = "has content version"
+						} else {
+							faker.lookupErr = errors.New(message)
+						}
+
+						Expect(reconcile(&obj, faker, faker)).To(MatchError(ContainSubstring(message)))
+						assertCondTrue(Default, obj, cndHdwReady)
+						assertCondFalse(Default, obj, cndPrvReady, "Failed", message)
+						assertCondFalse(Default, obj, cndFilReady, "Blocked", "")
+						assertCondFalse(Default, obj, cndRdyReady, "Failed", message)
+						Expect(obj.Status.Blob.ProviderVersion).To(Equal(fakeString))
+						Expect(faker.copied).To(BeEmpty())
+
+						faker.lookupErr = nil
+						faker.version.Store(fakeString)
+						Expect(reconcile(&obj, faker, faker)).To(Succeed())
+						assertCondTrue(Default, obj, cndRdyReady)
+						Expect(faker.fetches.Load()).To(Equal(int32(1)))
+					},
+						Entry("lookup failure", false),
+						Entry("library version changed", true),
+					)
+
+					It("should retry a failed blob copy after attempting every location", func() {
+						obj := newCache(blobItemID, fakeString)
+						faker.itemID = blobItemID
+						faker.copyErr = errors.New("temporary copy failure")
+						first := locSpec(vcSimCtx.StorageProfileID)
+						second := locSpec(vcSimCtx.EncryptedStorageProfileID)
+						obj.Spec.Locations = []vmopv1.VirtualMachineImageCacheLocationSpec{first, second}
+						Expect(reconcile(&obj, faker, faker)).To(MatchError(ContainSubstring("temporary copy failure")))
+						assertCondFalse(Default, obj, cndRdyReady, "Failed", first.ProfileID)
+						assertCondFalse(Default, obj, cndFilReady, "Failed", "1 of 2 completed")
+						Expect(obj.Status.Locations).To(HaveLen(2))
+						assertCondFalse(Default, obj.Status.Locations[0], cndRdyReady, "Failed", "temporary copy failure")
+						assertBlobLocation(Default, obj, second)
+
+						Expect(reconcile(&obj, faker, faker)).To(Succeed())
+						assertCondTrue(Default, obj, cndRdyReady)
+						assertBlobLocation(Default, obj, first)
+						assertBlobLocation(Default, obj, second)
 					})
 
 					It("should stop before file copies when subscription sync fails", func() {
@@ -1628,6 +1751,20 @@ var _ = Describe(
 
 	})
 
+// Simulate a library update between the lookup and the real download session.
+type staleVersionProvider struct {
+	clprov.Provider
+}
+
+func (p *staleVersionProvider) GetLibraryItemID(ctx context.Context, id string) (*library.Item, error) {
+	item, err := p.Provider.GetLibraryItemID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	item.ContentVersion = "old"
+	return item, nil
+}
+
 // Each spec has its own fake. Only the version, contents and counters can
 // change after creation. A delayed reconcile for a different item must never
 // consume this spec's responses or update its counters.
@@ -1650,8 +1787,9 @@ type fakeClient struct {
 	fetches       atomic.Int32
 	ovfRetrievals atomic.Int32
 
-	mu     sync.Mutex
-	copied []string
+	mu      sync.Mutex
+	copyErr error
+	copied  []string
 }
 
 func (f *fakeClient) GetLibraryItemID(_ context.Context, id string) (*library.Item, error) {
@@ -1722,6 +1860,11 @@ func (f *fakeClient) CopyDatastoreFile(
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.copyErr != nil {
+		err := f.copyErr
+		f.copyErr = nil
+		return nil, err
+	}
 	f.copied = append(f.copied, src)
 	return nil, nil
 }

@@ -6,6 +6,7 @@ package virtualmachineimagecache
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -211,9 +212,9 @@ func (r *Reconciler) ReconcileNormal(
 	markCondition(obj, vmopv1.VirtualMachineImageCacheConditionHardwareReady, err)
 	isBlob := item != nil && item.IsBlob
 
-	// OVF disks can be cached independently of the envelope. Blob files
-	// require valid metadata, and an unresolved item has no safe fallback.
-	if err != nil && (item == nil || isBlob) {
+	// OVF disks can be cached independently of the envelope only while the
+	// library serves the requested version. Blob files require valid metadata.
+	if err != nil && (item == nil || isBlob || errors.Is(err, clprov.ErrContentVersionMismatch)) {
 		if needsFiles {
 			const message = "waiting for the hardware stage to succeed"
 			pkgcond.MarkFalse(obj, vmopv1.VirtualMachineImageCacheConditionProviderReady, conditionReasonBlocked, message)
@@ -236,13 +237,7 @@ func (r *Reconciler) ReconcileNormal(
 		return syncErr
 	}
 
-	if err := r.reconcileFiles(ctx, c, obj, item, copyClient); err != nil {
-		pkgcond.MarkError(obj, vmopv1.VirtualMachineImageCacheConditionFilesReady, conditionReasonFailed, err)
-		if isBlob {
-			return err
-		}
-	}
-	return nil
+	return r.reconcileFiles(ctx, c, obj, item, copyClient)
 }
 
 func markCondition(obj pkgcond.Setter, condition string, err error) {
@@ -274,16 +269,10 @@ func (r *Reconciler) reconcileHardware(
 		if err != nil || item.HardwareCached {
 			return err
 		}
-		value, err := item.Hardware(ctx)
-		if err != nil {
-			return err
-		}
 		if cm.Data == nil {
 			cm.Data = make(map[string]string)
 		}
-		cm.Data[clprov.ConfigMapContentVersionKey] = obj.Spec.ProviderVersion
-		cm.Data[clprov.ConfigMapValueKey] = value
-		return nil
+		return item.WriteHardware(ctx, cm.Data)
 	})
 	if err != nil {
 		return item, fmt.Errorf("failed to reconcile hardware ConfigMap %s: %w", cm.Name, err)
@@ -337,11 +326,16 @@ func (r *Reconciler) reconcileFiles(
 
 	files, err := imagecache.ResolveFiles(ctx, vcClient, obj, item, copyClient)
 	if err != nil {
-		return err
+		pkgcond.MarkError(obj, vmopv1.VirtualMachineImageCacheConditionFilesReady, conditionReasonFailed, err)
+		if item != nil && (item.IsBlob || item.LookupErr != nil) {
+			return err
+		}
+		return nil
 	}
 
 	// Reuse each location's conditions to preserve transition times. Only
 	// requested locations contribute to FilesReady.
+	var copyErrs []error
 	locations := make([]pkgcond.Getter, len(obj.Spec.Locations))
 	for i, spec := range obj.Spec.Locations {
 		status := locationStatus(obj, spec)
@@ -349,11 +343,14 @@ func (r *Reconciler) reconcileFiles(
 		cached, err := files.CacheAt(ctx, r.Client, spec)
 		if err == nil {
 			status.Files = cached
+		} else if item != nil && item.IsBlob {
+			copyErrs = append(copyErrs, fmt.Errorf("failed to cache blob at %s/%s with profile %s: %w",
+				spec.DatacenterID, spec.DatastoreID, spec.ProfileID, err))
 		}
 		markCondition(status, vmopv1.ReadyConditionType, err)
 	}
 	pkgcond.SetAggregate(obj, vmopv1.VirtualMachineImageCacheConditionFilesReady, locations, pkgcond.WithStepCounter())
-	return nil
+	return errors.Join(copyErrs...)
 }
 
 func locationStatus(

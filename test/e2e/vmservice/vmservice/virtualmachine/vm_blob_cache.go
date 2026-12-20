@@ -77,7 +77,8 @@ func VMBlobCacheSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 			DeferCleanup(rest.Logout, ctx)
 			files := map[string]string{"metadata.json": metadata, "kernel": "test kernel", "opaque.vmdk": "verbatim data"}
 			name := "vmic-blob-" + capiutil.RandomString(10)
-			item := uploadCacheBlob(ctx, library.NewManager(rest), name, loc.DatastoreID, files, input.SkipCleanup)
+			mgr := library.NewManager(rest)
+			item := uploadCacheBlob(ctx, mgr, name, loc.DatastoreID, files, input.SkipCleanup)
 
 			cache := &vmopv1.VirtualMachineImageCache{
 				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
@@ -157,6 +158,45 @@ func VMBlobCacheSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 				Expect(string(data)).To(Equal(files[file.Name]))
 				delete(files, file.Name)
 			}
+
+			By("Keeping cached metadata ready when the library advances beyond the requested version")
+			next := uploadCacheBlobFiles(ctx, mgr, item.ID, map[string]string{"extra": "new content"})
+			Expect(next.ContentVersion).ToNot(Equal(item.ContentVersion))
+			before := cache.DeepCopy()
+			metav1.SetMetaDataAnnotation(&cache.ObjectMeta, "test.vmoperator.vmware.com/reconcile", next.ContentVersion)
+			Expect(client.Patch(ctx, cache, ctrlclient.MergeFrom(before))).To(Succeed(), "trigger cache reconciliation")
+			Eventually(func(g Gomega) {
+				var current vmopv1.VirtualMachineImageCache
+				g.Expect(client.Get(ctx, key, &current)).To(Succeed())
+				conditions := current.Status.Conditions
+				g.Expect(meta.IsStatusConditionTrue(conditions, vmopv1.VirtualMachineImageCacheConditionHardwareReady)).To(BeTrue())
+				provider := meta.FindStatusCondition(conditions, vmopv1.VirtualMachineImageCacheConditionProviderReady)
+				g.Expect(provider).ToNot(BeNil())
+				g.Expect(provider.Status).To(Equal(metav1.ConditionFalse))
+				g.Expect(provider.Message).To(ContainSubstring("has content version"))
+				g.Expect(meta.IsStatusConditionFalse(conditions, vmopv1.ReadyConditionType)).To(BeTrue())
+				filesReady := meta.FindStatusCondition(conditions, vmopv1.VirtualMachineImageCacheConditionFilesReady)
+				g.Expect(filesReady).ToNot(BeNil())
+				g.Expect(filesReady.Reason).To(Equal("Blocked"))
+				g.Expect(current.Status.Blob).To(Equal(before.Status.Blob))
+				g.Expect(current.Status.Locations).To(Equal(before.Status.Locations))
+			}, cfg.GetIntervals("default", "wait-virtual-machine-image-creation")...).Should(Succeed())
+			var unchanged corev1.ConfigMap
+			Expect(client.Get(ctx, key, &unchanged)).To(Succeed(), "read metadata after version mismatch")
+			Expect(unchanged.Data).To(Equal(cm.Data))
+
+			By("Returning to metadata-only readiness without needing the old library version")
+			patch := ctrlclient.MergeFrom(cache.DeepCopy())
+			cache.Spec.Locations = nil
+			Expect(client.Patch(ctx, cache, patch)).To(Succeed(), "remove the cache location")
+			Eventually(func(g Gomega) {
+				var current vmopv1.VirtualMachineImageCache
+				g.Expect(client.Get(ctx, key, &current)).To(Succeed())
+				conditions := current.Status.Conditions
+				g.Expect(meta.IsStatusConditionTrue(conditions, vmopv1.ReadyConditionType)).To(BeTrue())
+				g.Expect(meta.FindStatusCondition(conditions, vmopv1.VirtualMachineImageCacheConditionProviderReady)).To(BeNil())
+				g.Expect(meta.FindStatusCondition(conditions, vmopv1.VirtualMachineImageCacheConditionFilesReady)).To(BeNil())
+			}, cfg.GetIntervals("default", "wait-virtual-machine-image-creation")...).Should(Succeed())
 		},
 		Entry("valid metadata", `{"files":[{"name":"kernel","type":"kernel"}]}`, true),
 		Entry("missing kernel", `{"files":[{"name":"absent","type":"kernel"}]}`, false),
@@ -176,6 +216,11 @@ func uploadCacheBlob(ctx context.Context, mgr *library.Manager, name, datastoreI
 	}
 	id, err := mgr.CreateLibraryItem(ctx, library.Item{Name: name, LibraryID: libID, Type: "blob"})
 	Expect(err).ToNot(HaveOccurred(), "create blob item")
+	return uploadCacheBlobFiles(ctx, mgr, id, files)
+}
+
+func uploadCacheBlobFiles(ctx context.Context, mgr *library.Manager, id string, files map[string]string) *library.Item {
+	GinkgoHelper()
 	session, err := mgr.CreateLibraryItemUpdateSession(ctx, library.Session{LibraryItemID: id})
 	Expect(err).ToNot(HaveOccurred(), "open blob upload session")
 	DeferCleanup(mgr.DeleteLibraryItemUpdateSession, ctx, session)

@@ -6,6 +6,7 @@ package contentlibrary
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -29,6 +30,10 @@ import (
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
 	"github.com/vmware-tanzu/vm-operator/pkg/util"
 )
+
+// ErrContentVersionMismatch indicates that a download session serves a different
+// version of the item than the one requested.
+var ErrContentVersionMismatch = errors.New("library item content version mismatch")
 
 type Provider interface {
 	GetLibraryItems(ctx context.Context, clUUID string) ([]library.Item, error)
@@ -448,8 +453,8 @@ func (cs *provider) generateDownloadURLForLibraryItem(
 		}
 
 		if v := downloadSessResp.LibraryItemContentVersion; v != "" && item.ContentVersion != "" && v != item.ContentVersion {
-			return false, fmt.Errorf("download session for %s has version %q, expected %q",
-				item.ID, v, item.ContentVersion)
+			return false, fmt.Errorf("%w: download session for %s has version %q, expected %q",
+				ErrContentVersionMismatch, item.ID, v, item.ContentVersion)
 		}
 
 		info, err := cs.libMgr.GetLibraryItemDownloadSessionFile(ctx, sessionID, fileToDownload)

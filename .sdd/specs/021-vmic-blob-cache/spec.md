@@ -23,9 +23,13 @@
 
 A valid item has exactly one named kernel and zero or more named initrds, all present in the item. The cache publishes the original metadata and version, including after upgrading a cache with a null OVF. Repeated reconciliation of a current metadata-only cache requires no library lookup. A missing, malformed, oversized or incomplete document prevents copying. A failed update preserves the last good metadata. A version mismatch retries without publishing mismatched data. Disabling PodVM v2 prevents further blob downloads and copies even for existing caches.
 
+When the cached hardware still matches the requested version, a failed lookup or a newer library version leaves hardware ready. The provider reports the failure and retries without copying files. This also applies to OVF and confirmed ISO items. A legacy null envelope alone cannot establish that an item is an ISO.
+
 ### US2 — CSP admin
 
 Adding a location to a valid cache copies all files, including metadata and files ending in .vmdk, as opaque files. Failed synchronization or incomplete storage prevents a successful copy. Removing the last location removes its readiness requirements. Existing VM and OVF images retain their disk handling.
+
+A blob copy failure at one location does not prevent attempts at other locations. The cache reports each result and retries failed work. If an OVF download session reports a different version, the cache retries without copying disks into the requested version's directory.
 
 ## Open questions
 

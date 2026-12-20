@@ -16,3 +16,8 @@
 - [x] T004 [US2] [vmop-4423] Resolve the inventory and copy files in `pkg/providers/vsphere/imagecache/files.go`. Preserve opaque files in `pkg/util/vsphere/library/item_cache.go` and test stage transitions in `controllers/virtualmachineimagecache/virtualmachineimagecache_controller_test.go`.
 - [x] T005 [US2] [vmop-4423] Add Supervisor scenarios in `test/e2e/vmservice/vmservice/virtualmachine/vm_blob_cache.go` with the capability in `test/e2e/vmservice/consts/consts.go` and registration in `test/e2e/vmservice/vmservice_test.go`.
 - [ ] T006 [US2] Validate the experimental scenario on a PodVM v2 Supervisor before removing its experimental label.
+
+## Review follow-up
+
+- [x] T007 [US1] [vmop-4423] Preserve hardware readiness on lookup failures and identify confirmed ISO entries in `pkg/providers/vsphere/contentlibrary/cache_item.go`. Document the capability requirements in `docs/concepts/workloads/vm-controller.md`.
+- [x] T008 [US2] [vmop-4423] Detect download version changes in `pkg/providers/vsphere/contentlibrary/content_library_provider.go`, block mismatched OVF copies and retry blob location failures in `controllers/virtualmachineimagecache/virtualmachineimagecache_controller.go`. Cover these transitions in `controllers/virtualmachineimagecache/virtualmachineimagecache_controller_test.go` and library version changes in `test/e2e/vmservice/vmservice/virtualmachine/vm_blob_cache.go`.

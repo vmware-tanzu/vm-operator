@@ -228,6 +228,15 @@ func (e *nicUnitNumbersEnv) expectStable(
 
 	e.nudgeReconcile(ctx, key)
 
+	// status.network is only written by a reconcile that gets past the
+	// schema upgrade, which can lag the spec backfill by a few seconds, so
+	// wait for it before the stability window instead of asserting it on the
+	// first poll.
+	Eventually(func(g Gomega) {
+		g.Expect(e.getVM(ctx, g, key).Status.Network).ToNot(BeNil(),
+			"status.network of VM %s is not populated yet", key)
+	}, e.input.Config.GetIntervals("default", "wait-virtual-machine-creation")...).Should(Succeed())
+
 	Consistently(func(g Gomega) {
 		g.Expect(e.hardwareNICs(ctx, g, moRef)).To(Equal(baseline),
 			"Ethernet cards of VM %s changed identity", key)

@@ -140,8 +140,8 @@ func CreateNetworkDevices(
 		return nil, nil
 	}
 
-	if !pkgcfg.FromContext(ctx).Features.PerNamespaceNetworkProvider {
-		switch pkgcfg.FromContext(ctx).NetworkProviderType {
+	if cfg := pkgcfg.FromContext(ctx); !cfg.Features.PerNamespaceNetworkProvider {
+		switch cfg.NetworkProviderType {
 		case pkgcfg.NetworkProviderTypeNamed:
 			// Named network is a testing only hack that does not have a CR so
 			// handle it separately.
@@ -510,8 +510,8 @@ func CreateAndWaitForNetworkInterfaces(
 	clusterMoRef *vimtypes.ManagedObjectReference,
 	networkSpec *vmopv1.VirtualMachineNetworkSpec) ([]Device, error) {
 
-	if !pkgcfg.FromContext(vmCtx.Context).Features.PerNamespaceNetworkProvider {
-		switch pkgcfg.FromContext(vmCtx.Context).NetworkProviderType {
+	if cfg := pkgcfg.FromContext(vmCtx.Context); !cfg.Features.PerNamespaceNetworkProvider {
+		switch cfg.NetworkProviderType {
 		case pkgcfg.NetworkProviderTypeNamed:
 			// Named network is a testing only hack that does not have a CR so
 			// handle it separately.

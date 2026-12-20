@@ -14,7 +14,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
     // 2. Fetch the resource (NotFound = deleted, stop reconciling)
     obj := &vmopv1.MyResource{}
     if err := r.Get(ctx, req.NamespacedName, obj); err != nil {
-        return ctrl.Result{}, client.IgnoreNotFound(err)
+        return ctrl.Result{}, ctrlclient.IgnoreNotFound(err)
     }
 
     // 3. Build typed context
@@ -99,7 +99,7 @@ if pkgcfg.FromContext(ctx).Features.BringYourOwnEncryptionKey {
 
 ### Mapper Functions
 
-Return `[]reconcile.Request` mapping related resources back to the primary resource. Always use a field indexer with `client.MatchingFields` so the List call is filtered server-side rather than loading every object in the namespace:
+Return `[]reconcile.Request` mapping related resources back to the primary resource. Always use a field indexer with `ctrlclient.MatchingFields` so the List call is filtered server-side rather than loading every object in the namespace:
 
 ```go
 // In AddToManager: register a field index so List can filter efficiently.
@@ -109,7 +109,7 @@ if err := mgr.GetFieldIndexer().IndexField(
     ctx,
     &vmopv1.MyResource{},
     myResourceByRelatedField,
-    func(rawObj client.Object) []string {
+    func(rawObj ctrlclient.Object) []string {
         obj := rawObj.(*vmopv1.MyResource)
         return []string{obj.Spec.RelatedResourceName}
     }); err != nil {
@@ -117,18 +117,18 @@ if err := mgr.GetFieldIndexer().IndexField(
 }
 
 // Mapper used by builder.Watches(...):
-func relatedToMyResourceMapper(c client.Client) func(context.Context, client.Object) []reconcile.Request {
-    return func(ctx context.Context, o client.Object) []reconcile.Request {
+func relatedToMyResourceMapper(c ctrlclient.Client) func(context.Context, ctrlclient.Object) []reconcile.Request {
+    return func(ctx context.Context, o ctrlclient.Object) []reconcile.Request {
         var list vmopv1.MyResourceList
         if err := c.List(ctx, &list,
-            client.InNamespace(o.GetNamespace()),
-            client.MatchingFields{myResourceByRelatedField: o.GetName()},
+            ctrlclient.InNamespace(o.GetNamespace()),
+            ctrlclient.MatchingFields{myResourceByRelatedField: o.GetName()},
         ); err != nil {
             return nil
         }
         requests := make([]reconcile.Request, len(list.Items))
         for i := range list.Items {
-            requests[i] = reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&list.Items[i])}
+            requests[i] = reconcile.Request{NamespacedName: ctrlclient.ObjectKeyFromObject(&list.Items[i])}
         }
         return requests
     }
@@ -155,7 +155,7 @@ if !apiequality.Semantic.DeepEqual(base.Spec, obj.Spec) ||
     // MergeFromWithOptimisticLock sends base's resourceVersion, so a racing
     // writer's patch fails with a conflict instead of overwriting. Reconcile
     // is idempotent, so just return the error and let the requeue retry.
-    if err := c.Patch(ctx, obj, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+    if err := c.Patch(ctx, obj, ctrlclient.MergeFromWithOptions(base, ctrlclient.MergeFromWithOptimisticLock{})); err != nil {
         return err
     }
 }
@@ -190,7 +190,7 @@ The `virtualmachine`, `volumebatch`, and legacy `volume` controllers all use thi
 
 The helper patches locked status before its other writes can advance the original resourceVersion, and skips an empty status patch. A conflict must trigger a fresh read and reconciliation; retrying the same computed list against a newer resourceVersion can still discard another writer's changes.
 
-For direct child-object writes, use `client.MergeFromWithOptimisticLock` at the write itself, as shown above. For helper-based status writes, use `patch.WithStatusOptimisticLock{}`. New writers of a shared status list must opt in too.
+For direct child-object writes, use `ctrlclient.MergeFromWithOptimisticLock` at the write itself, as shown above. For helper-based status writes, use `patch.WithStatusOptimisticLock{}`. New writers of a shared status list must opt in too.
 
 Do **not** enable this option for every status patch: the resourceVersion precondition covers the whole object, so concurrent annotation, spec, or unrelated status writes can also cause conflicts. A deferred patch conflict returns as a reconcile error with rate-limited backoff. The option locks all non-condition status changes in that call, rather than only the shared list.
 

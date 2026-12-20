@@ -55,7 +55,7 @@ type File struct {
 // DirectBoot describes the boot arguments.
 type DirectBoot struct {
 	Cmdline  []string `json:"cmdline,omitempty"`
-	Initargs []string `json:"initargs,omitempty"`
+	InitArgs []string `json:"initargs,omitempty"`
 }
 
 // Parse decodes and validates the content of a metadata.json file. It returns

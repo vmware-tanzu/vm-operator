@@ -36,7 +36,7 @@ var _ = Describe("Parse", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(m.Compatibility.MinHardwareVersion).To(Equal(int32(23)))
 		Expect(m.DirectBoot.Cmdline).To(Equal([]string{"quiet"}))
-		Expect(m.DirectBoot.Initargs).To(Equal([]string{"crxrun=/bin/x"}))
+		Expect(m.DirectBoot.InitArgs).To(Equal([]string{"crxrun=/bin/x"}))
 		Expect(m.Files).To(HaveLen(4))
 	})
 

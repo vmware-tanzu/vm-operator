@@ -28,14 +28,19 @@ const configMapItemTypeKey = "itemType"
 
 // CacheItem holds the library state used by one image cache reconciliation.
 type CacheItem struct {
-	IsBlob         bool
+	IsBlob bool
+
+	// HardwareCached indicates that the hardware ConfigMap can be reused
+	// for this item type and the requested provider version.
 	HardwareCached bool
+
 	// LookupErr defers a failed lookup on a hardware hit to the provider stage.
 	LookupErr error
 
-	provider Provider
-	item     *library.Item
-	files    []string
+	provider  Provider
+	item      *library.Item
+	isISO     bool
+	blobFiles []string
 }
 
 // ResolveCacheItem resolves the requested version once for hardware and file
@@ -48,6 +53,7 @@ func ResolveCacheItem(
 
 	cached := cachedHardwareType(obj, data)
 	kind := cached
+
 	var (
 		item      *library.Item
 		lookupErr error
@@ -76,6 +82,7 @@ func ResolveCacheItem(
 		LookupErr:      lookupErr,
 		provider:       p,
 		item:           item,
+		isISO:          kind == library.ItemTypeISO,
 	}, nil
 }
 
@@ -133,7 +140,7 @@ func (c *CacheItem) WriteHardware(ctx context.Context, data map[string]string) e
 	data[ConfigMapValueKey] = value
 	// Only confirmed ISOs can reuse a null envelope. Keep the full ConfigMap
 	// size budget available for blob metadata and its version.
-	if strings.EqualFold(c.item.Type, library.ItemTypeISO) {
+	if c.isISO {
 		data[configMapItemTypeKey] = library.ItemTypeISO
 	} else {
 		delete(data, configMapItemTypeKey)
@@ -146,23 +153,29 @@ func (c *CacheItem) Hardware(ctx context.Context) (string, error) {
 	if c.LookupErr != nil {
 		return "", c.LookupErr
 	}
-	if !c.IsBlob {
-		// An ISO backs the CD-ROM directly. Preserve the existing YAML null
-		// envelope only after the library has confirmed the item is an ISO.
-		if strings.EqualFold(c.item.Type, library.ItemTypeISO) {
-			return "null\n", nil
-		}
-		env, err := c.provider.RetrieveOvfEnvelopeFromLibraryItem(ctx, c.item)
-		if err != nil {
-			return "", fmt.Errorf("failed to retrieve ovf envelope for %s: %w", c.item.ID, err)
-		}
-		data, err := yaml.Marshal(env)
-		if err != nil {
-			return "", fmt.Errorf("failed to marshal ovf envelope for %s: %w", c.item.ID, err)
-		}
-		return string(data), nil
+
+	if c.IsBlob {
+		return c.blobHardware(ctx)
 	}
 
+	// An ISO backs the CD-ROM directly. Preserve the existing YAML null
+	// envelope only after the library has confirmed the item is an ISO.
+	if c.isISO {
+		return "null\n", nil
+	}
+
+	env, err := c.provider.RetrieveOvfEnvelopeFromLibraryItem(ctx, c.item)
+	if err != nil {
+		return "", fmt.Errorf("failed to retrieve ovf envelope for %s: %w", c.item.ID, err)
+	}
+	data, err := yaml.Marshal(env)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal ovf envelope for %s: %w", c.item.ID, err)
+	}
+	return string(data), nil
+}
+
+func (c *CacheItem) blobHardware(ctx context.Context) (string, error) {
 	data, err := c.provider.RetrieveBlobMetadataFromLibraryItem(ctx, c.item)
 	if err != nil {
 		return "", fmt.Errorf("failed to retrieve blob metadata for %s: %w", c.item.ID, err)
@@ -182,19 +195,19 @@ func (c *CacheItem) Hardware(ctx context.Context) (string, error) {
 	if _, err := getCacheItem(ctx, c.provider, c.item.ID, c.item.ContentVersion); err != nil {
 		return "", err
 	}
-	if err := md.ValidateItemFiles(c.files); err != nil {
+	if err := md.ValidateItemFiles(c.blobFiles); err != nil {
 		return "", pkgerr.NoRequeueError{Message: err.Error()}
 	}
 	return data, nil
 }
 
 func (c *CacheItem) listBlobFiles(ctx context.Context) error {
-	if c.files == nil {
+	if c.blobFiles == nil {
 		files, err := c.provider.ListLibraryItemFileNames(ctx, c.item.ID)
 		if err != nil {
 			return fmt.Errorf("failed to list library item files for %s: %w", c.item.ID, err)
 		}
-		c.files = files
+		c.blobFiles = files
 	}
 	return nil
 }
@@ -255,6 +268,7 @@ func (c *CacheItem) validateBlobStorage(ctx context.Context, storage []library.S
 	if err := c.listBlobFiles(ctx); err != nil {
 		return err
 	}
+
 	available := make(map[string]bool, len(storage))
 	for _, file := range storage {
 		for _, uri := range file.StorageURIs {
@@ -268,11 +282,14 @@ func (c *CacheItem) validateBlobStorage(ctx context.Context, storage []library.S
 	if !available[BlobMetadataFileName] {
 		return fmt.Errorf("no storage for %s of library item %s", BlobMetadataFileName, c.item.ID)
 	}
-	for _, name := range c.files {
+	for _, name := range c.blobFiles {
 		if !available[name] {
 			return fmt.Errorf("no storage for file %q of library item %s", name, c.item.ID)
 		}
 	}
+	// File and storage listings are scoped to the item ID. Recheck the version
+	// before copying so a library update during either listing cannot put
+	// newer files in the requested version's cache directory.
 	_, err := getCacheItem(ctx, c.provider, c.item.ID, c.item.ContentVersion)
 	return err
 }

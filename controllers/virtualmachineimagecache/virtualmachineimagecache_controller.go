@@ -255,14 +255,17 @@ func (r *Reconciler) reconcileHardware(
 	p clprov.Provider,
 	obj *vmopv1.VirtualMachineImageCache) (*clprov.CacheItem, error) {
 
-	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
-		Namespace: obj.Namespace,
-		Name:      obj.Name,
-	}}
+	cm := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: obj.Namespace,
+			Name:      obj.Name,
+		},
+	}
+
 	var item *clprov.CacheItem
 	_, err := controllerutil.CreateOrPatch(ctx, r.Client, cm, func() error {
 		if err := controllerutil.SetControllerReference(obj, cm, r.Scheme()); err != nil {
-			return fmt.Errorf("failed to set hardware configmap owner: %w", err)
+			return fmt.Errorf("failed to set hardware ConfigMap owner: %w", err)
 		}
 		var err error
 		item, err = clprov.ResolveCacheItem(ctx, p, obj, cm.Data)

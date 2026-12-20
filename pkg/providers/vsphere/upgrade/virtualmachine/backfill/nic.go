@@ -379,7 +379,15 @@ const NICUnitNumberBackfillAmbiguous = "NICUnitNumberBackfillAmbiguous"
 // slot — that disagreement is reported by the steady-state hardware condition,
 // not by this one-shot backfill.
 //
-// It also records type SRIOV on an untyped interface that is uniquely matched
+// It also records the NIC type on an untyped interface from the device it is
+// matched to (VMXNet3, E1000, E1000e, VMXNet2 or PCNet32), whichever step
+// matches it. This is what keeps a class-provided card's model when the card
+// is later replaced, since the replacement is built from the interface's
+// type, or VMXNet3 when it is empty. The VMServiceClasslessVM NIC config
+// backfill records the type too, but only fills an empty type, so the two
+// agree when both features are enabled.
+//
+// It records type SRIOV on an untyped interface that is uniquely matched
 // to an SR-IOV card (see SR-IOV detection under step 1), or that the
 // positional zip (step 2) pairs with one. SR-IOV cards sit outside the
 // unit-number band, so such an interface gets no unit number, and the type
@@ -509,6 +517,11 @@ func NICUnitNumbersFromMoVM(
 	// and claim the devices of the rest. This backfill only runs with
 	// VMNetworkUnitNumbers enabled.
 	unitDevIdx := claimByUnitNumber(vm.Spec.Network.Interfaces, ethDevs, claimedDevs, true)
+	for i, j := range unitDevIdx {
+		if j >= 0 && recordEthDeviceType(&vm.Spec.Network.Interfaces[i], ethDevs[j]) {
+			mutated = true
+		}
+	}
 
 	// Pass 1: provider-dispatched hodgepodge matching for unnumbered
 	// interfaces. A nil client cannot resolve provider CRs; skip the pass
@@ -566,6 +579,9 @@ func NICUnitNumbersFromMoVM(
 
 			if recordEthDeviceUnitNumber(
 				ctx, iface, ethDevs[devIdx], occupiedUnits) {
+				mutated = true
+			}
+			if recordEthDeviceType(iface, ethDevs[devIdx]) {
 				mutated = true
 			}
 		}
@@ -672,7 +688,8 @@ func zipCandidatesInDeviceOrder(
 //   - type SRIOV, and no unit number, for an untyped interface paired with an
 //     SR-IOV card;
 //   - nothing for an interface of another type paired with an SR-IOV card;
-//   - otherwise the device's observed unit number (recordEthDeviceUnitNumber).
+//   - otherwise the device's observed unit number (recordEthDeviceUnitNumber)
+//     and, for an untyped interface, the device's type (recordEthDeviceType).
 //
 // It returns whether any field was written, and the names of the interfaces
 // it wrote a unit number or type for.
@@ -732,9 +749,16 @@ func zipRecordUnitNumbers(
 				mutated = true
 				zipMatched = append(zipMatched, iface.Name)
 			}
-		case recordEthDeviceUnitNumber(ctx, iface, dev, occupiedUnits):
-			mutated = true
-			zipMatched = append(zipMatched, iface.Name)
+		default:
+			// Record both, even when the G7 guard skips the unit number:
+			// the type still describes the card this interface was paired
+			// with.
+			numbered := recordEthDeviceUnitNumber(ctx, iface, dev, occupiedUnits)
+			typed := recordEthDeviceType(iface, dev)
+			if numbered || typed {
+				mutated = true
+				zipMatched = append(zipMatched, iface.Name)
+			}
 		}
 	}
 	return mutated, zipMatched
@@ -866,6 +890,26 @@ func claimByUnitNumber(
 		}
 	}
 	return devIdx
+}
+
+// recordEthDeviceType records the type of a non-SR-IOV ethernet device onto
+// an untyped interface. An interface that already has a type is left alone
+// (spec wins). Type SRIOV is never recorded here: only SR-IOV detection and
+// the zip record it, under their own uniqueness rules. Returns true if the
+// type was written.
+func recordEthDeviceType(
+	iface *vmopv1.VirtualMachineNetworkInterfaceSpec,
+	dev vimtypes.BaseVirtualDevice) bool {
+
+	if iface.Type != "" {
+		return false
+	}
+	t := mapVimEthernetToNetworkInterfaceType(dev)
+	if t == "" || t == vmopv1.VirtualMachineNetworkInterfaceTypeSRIOV {
+		return false
+	}
+	iface.Type = t
+	return true
 }
 
 // recordEthDeviceUnitNumber records the device's observed unit number onto

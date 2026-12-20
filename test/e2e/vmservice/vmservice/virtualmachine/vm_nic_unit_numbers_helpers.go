@@ -68,9 +68,9 @@ func (e *nicUnitNumbersEnv) createPoweredOffVM(
 	return e.createPoweredOffVMWithUnits(ctx, prefix, make([]*int32, numNICs))
 }
 
-// createPoweredOffVMWithUnits creates a powered off VM with one interface per
-// entry in units. A non-nil entry is set as that interface's explicit unit
-// number, and a nil entry leaves it unset for the backfill.
+// createPoweredOffVMWithUnits creates a powered off VM with one VMXNet3
+// interface per entry in units. A non-nil entry is set as that interface's
+// explicit unit number, and a nil entry leaves it unset for the backfill.
 func (e *nicUnitNumbersEnv) createPoweredOffVMWithUnits(
 	ctx context.Context,
 	prefix string,
@@ -78,7 +78,28 @@ func (e *nicUnitNumbersEnv) createPoweredOffVMWithUnits(
 
 	GinkgoHelper()
 
-	numNICs := len(units)
+	ifaces := make([]vmopv1.VirtualMachineNetworkInterfaceSpec, len(units))
+	for i := range units {
+		ifaces[i] = vmopv1.VirtualMachineNetworkInterfaceSpec{
+			Name:       fmt.Sprintf("eth%d", i),
+			Type:       vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3,
+			UnitNumber: units[i],
+		}
+	}
+	return e.createPoweredOffVMWithInterfaces(ctx, prefix, ifaces)
+}
+
+// createPoweredOffVMWithInterfaces creates a powered off VM with the given
+// interfaces. The network of each interface is left unset so that the
+// default network is applied at admission.
+func (e *nicUnitNumbersEnv) createPoweredOffVMWithInterfaces(
+	ctx context.Context,
+	prefix string,
+	ifaces []vmopv1.VirtualMachineNetworkInterfaceSpec) (types.NamespacedName, vimtypes.ManagedObjectReference) {
+
+	GinkgoHelper()
+
+	numNICs := len(ifaces)
 
 	config := e.input.Config
 	resources := config.InfraConfig.ManagementClusterConfig.Resources
@@ -97,20 +118,10 @@ func (e *nicUnitNumbersEnv) createPoweredOffVMWithUnits(
 			Bootstrap: &vmopv1.VirtualMachineBootstrapSpec{
 				LinuxPrep: &vmopv1.VirtualMachineBootstrapLinuxPrepSpec{},
 			},
-			Network: &vmopv1.VirtualMachineNetworkSpec{},
+			Network: &vmopv1.VirtualMachineNetworkSpec{
+				Interfaces: slices.Clone(ifaces),
+			},
 		},
-	}
-
-	for i := range numNICs {
-		// The network is left unset so that the default network is applied
-		// to every interface at admission.
-		vm.Spec.Network.Interfaces = append(
-			vm.Spec.Network.Interfaces,
-			vmopv1.VirtualMachineNetworkInterfaceSpec{
-				Name:       fmt.Sprintf("eth%d", i),
-				Type:       vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3,
-				UnitNumber: units[i],
-			})
 	}
 
 	vmoperator.CreateVirtualMachine(ctx, config, e.input.ClusterProxy, vm, false)
@@ -121,12 +132,12 @@ func (e *nicUnitNumbersEnv) createPoweredOffVMWithUnits(
 	Expect(vm.Spec.Network).ToNot(BeNil())
 	Expect(vm.Spec.Network.Interfaces).To(HaveLen(numNICs))
 	for i, iface := range vm.Spec.Network.Interfaces {
-		Expect(iface.Type).To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3),
+		Expect(iface.Type).To(Equal(ifaces[i].Type),
 			"type of %s was pruned or changed on create", iface.Name)
-		if units[i] == nil {
+		if ifaces[i].UnitNumber == nil {
 			Expect(iface.UnitNumber).To(BeNil(), "admission assigned a unit number to %s", iface.Name)
 		} else {
-			Expect(iface.UnitNumber).To(HaveValue(Equal(*units[i])), "unit number for %s", iface.Name)
+			Expect(iface.UnitNumber).To(HaveValue(Equal(*ifaces[i].UnitNumber)), "unit number for %s", iface.Name)
 		}
 	}
 

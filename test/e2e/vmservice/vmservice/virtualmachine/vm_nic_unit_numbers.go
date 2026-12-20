@@ -582,16 +582,21 @@ func VMNICUnitNumbersSpec(ctx context.Context, inputGetter func() VMNICUnitNumbe
 			env.expectStatusUnitNumbers(ctx, key, moRef, "eth0", "eth1", "ethadded")
 		})
 
-	It("keeps the interface type through admission and the backfill with unit numbers enabled",
+	It("keeps a set interface type and backfills a missing one with unit numbers enabled",
 		Label("core-functional", "experimental"), func() {
-			// Verify type retention even on clusters where Classless is disabled.
-			key, _ := env.createPoweredOffVM(ctx, "nic-un-type-", 2)
+			// Runs with Classless on or off: the unit-number backfill records
+			// the type of each untyped interface's card on its own.
+			key, _ := env.createPoweredOffVMWithInterfaces(ctx, "nic-un-type-",
+				[]vmopv1.VirtualMachineNetworkInterfaceSpec{
+					{Name: "eth0", Type: vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3},
+					{Name: "eth1"},
+				})
 
-			By("Verifying the type survived the backfill patch")
+			By("Verifying eth0 kept its type and eth1 got the type of its card")
 			vm := env.waitForBackfill(ctx, key, 2)
 			for _, iface := range vm.Spec.Network.Interfaces {
 				Expect(iface.Type).To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3),
-					"type of %s was pruned or changed by the backfill", iface.Name)
+					"type of %s was pruned, changed or not backfilled", iface.Name)
 			}
 		})
 

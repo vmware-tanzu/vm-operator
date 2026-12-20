@@ -1037,6 +1037,15 @@ var _ = Describe("NICUnitNumbersFromMoVM", func() {
 		return iface
 	}
 
+	// withIfaceType returns iface with its type set to t.
+	withIfaceType := func(
+		iface vmopv1.VirtualMachineNetworkInterfaceSpec,
+		t vmopv1.VirtualMachineNetworkInterfaceType) vmopv1.VirtualMachineNetworkInterfaceSpec {
+
+		iface.Type = t
+		return iface
+	}
+
 	// newRecorderCtx returns a context with a fake recorder injected, plus
 	// the fake so tests can assert on emitted events. pkgrecord.FromContext
 	// panics when no recorder is present (mirroring the production reconcile
@@ -1225,7 +1234,8 @@ var _ = Describe("NICUnitNumbersFromMoVM", func() {
 				Spec: vmopv1.VirtualMachineSpec{
 					Network: &vmopv1.VirtualMachineNetworkSpec{
 						Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
-							ifaceWithNet("eth0", mac1, netName, ptr.To(int32(8))),
+							withIfaceType(ifaceWithNet("eth0", mac1, netName, ptr.To(int32(8))),
+								vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3),
 						},
 					},
 				},
@@ -1258,7 +1268,7 @@ var _ = Describe("NICUnitNumbersFromMoVM", func() {
 			Expect(rec.Events).To(BeEmpty())
 		})
 
-		It("records nothing when the device has no observed unit number", func() {
+		It("records only the type when the device has no observed unit number", func() {
 			vm = &vmopv1.VirtualMachine{
 				Spec: vmopv1.VirtualMachineSpec{
 					Network: &vmopv1.VirtualMachineNetworkSpec{
@@ -1270,8 +1280,9 @@ var _ = Describe("NICUnitNumbersFromMoVM", func() {
 			}
 			moVM = moVMWithEthDevs(ethCardWithUnit(4000, mac1, netName, nil))
 
-			Expect(backfill.NICUnitNumbersFromMoVM(ctx, client, vm, moVM)).To(BeFalse())
+			Expect(backfill.NICUnitNumbersFromMoVM(ctx, client, vm, moVM)).To(BeTrue())
 			Expect(vm.Spec.Network.Interfaces[0].UnitNumber).To(BeNil())
+			Expect(vm.Spec.Network.Interfaces[0].Type).To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3))
 			Expect(rec.Events).To(BeEmpty())
 		})
 
@@ -1319,10 +1330,14 @@ var _ = Describe("NICUnitNumbersFromMoVM", func() {
 			moVM = moVMWithEthDevs(
 				ethCardWithUnit(4001, mac2, netName, ptr.To(int32(9))))
 
-			Expect(backfill.NICUnitNumbersFromMoVM(ctx, client, vm, moVM)).To(BeFalse())
+			// eth0 claims the device at its declared slot, so it gets that
+			// device's type; eth1 is left with nothing to match.
+			Expect(backfill.NICUnitNumbersFromMoVM(ctx, client, vm, moVM)).To(BeTrue())
 			Expect(vm.Spec.Network.Interfaces[0].UnitNumber).
 				To(Equal(ptr.To(int32(9))))
+			Expect(vm.Spec.Network.Interfaces[0].Type).To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3))
 			Expect(vm.Spec.Network.Interfaces[1].UnitNumber).To(BeNil())
+			Expect(vm.Spec.Network.Interfaces[1].Type).To(BeEmpty())
 			Expect(rec.Events).To(BeEmpty())
 		})
 	})
@@ -1342,8 +1357,10 @@ var _ = Describe("NICUnitNumbersFromMoVM", func() {
 			moVM = moVMWithEthDevs(
 				ethCardWithUnit(4000, mac1, netName, ptr.To(int32(3))))
 
-			Expect(backfill.NICUnitNumbersFromMoVM(ctx, client, vm, moVM)).To(BeFalse())
+			// The unit number is skipped, but the type is still recorded.
+			Expect(backfill.NICUnitNumbersFromMoVM(ctx, client, vm, moVM)).To(BeTrue())
 			Expect(vm.Spec.Network.Interfaces[0].UnitNumber).To(BeNil())
+			Expect(vm.Spec.Network.Interfaces[0].Type).To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3))
 			Expect(rec.Events).To(BeEmpty())
 
 			// Above the band.
@@ -1359,8 +1376,9 @@ var _ = Describe("NICUnitNumbersFromMoVM", func() {
 			moVM = moVMWithEthDevs(
 				ethCardWithUnit(4000, mac1, netName, ptr.To(int32(17))))
 
-			Expect(backfill.NICUnitNumbersFromMoVM(ctx, client, vm, moVM)).To(BeFalse())
+			Expect(backfill.NICUnitNumbersFromMoVM(ctx, client, vm, moVM)).To(BeTrue())
 			Expect(vm.Spec.Network.Interfaces[0].UnitNumber).To(BeNil())
+			Expect(vm.Spec.Network.Interfaces[0].Type).To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3))
 			Expect(rec.Events).To(BeEmpty())
 		})
 	})
@@ -1438,8 +1456,10 @@ var _ = Describe("NICUnitNumbersFromMoVM", func() {
 			moVM = moVMWithEthDevs(
 				ethCardWithUnit(4000, mac1, netName, ptr.To(int32(7))))
 
-			Expect(backfill.NICUnitNumbersFromMoVM(ctx, client, vm, moVM)).To(BeFalse())
+			Expect(backfill.NICUnitNumbersFromMoVM(ctx, client, vm, moVM)).To(BeTrue())
+			Expect(vm.Spec.Network.Interfaces[0].Type).To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3))
 			Expect(vm.Spec.Network.Interfaces[1].UnitNumber).To(BeNil())
+			Expect(vm.Spec.Network.Interfaces[1].Type).To(BeEmpty())
 			Expect(rec.Events).To(BeEmpty())
 		})
 
@@ -1523,7 +1543,7 @@ var _ = Describe("NICUnitNumbersFromMoVM", func() {
 			Expect(vm.Spec.Network.Interfaces[0].Type).
 				To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeSRIOV))
 			Expect(vm.Spec.Network.Interfaces[0].UnitNumber).To(BeNil())
-			Expect(vm.Spec.Network.Interfaces[1].Type).To(BeEmpty())
+			Expect(vm.Spec.Network.Interfaces[1].Type).To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3))
 			Expect(vm.Spec.Network.Interfaces[1].UnitNumber).
 				To(Equal(ptr.To(int32(8))))
 			Expect(rec.Events).To(HaveLen(1))
@@ -1542,7 +1562,7 @@ var _ = Describe("NICUnitNumbersFromMoVM", func() {
 
 			Expect(backfill.NICUnitNumbersFromMoVM(ctx, client, vm, moVM)).To(BeTrue())
 			Expect(vm.Spec.Network.Interfaces[0].UnitNumber).To(BeNil())
-			Expect(vm.Spec.Network.Interfaces[1].Type).To(BeEmpty())
+			Expect(vm.Spec.Network.Interfaces[1].Type).To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3))
 			Expect(vm.Spec.Network.Interfaces[1].UnitNumber).
 				To(Equal(ptr.To(int32(7))))
 			Expect(rec.Events).To(HaveLen(1))
@@ -1854,12 +1874,99 @@ var _ = Describe("NICUnitNumbersFromMoVM", func() {
 			Expect(vm.Spec.Network.Interfaces[0].Type).
 				To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeSRIOV))
 			Expect(vm.Spec.Network.Interfaces[0].UnitNumber).To(BeNil())
-			Expect(vm.Spec.Network.Interfaces[1].Type).To(BeEmpty())
+			Expect(vm.Spec.Network.Interfaces[1].Type).To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3))
 			Expect(vm.Spec.Network.Interfaces[1].UnitNumber).
 				To(Equal(ptr.To(int32(7))))
 			Expect(rec.Events).To(HaveLen(1))
 			Expect(<-rec.Events).
 				To(Equal(ambiguousEventMsgPrefix + "eth1"))
+		})
+	})
+
+	// ------------------------------------------------------------------ //
+	// NIC type
+	// ------------------------------------------------------------------ //
+
+	When("the backfill records the NIC type of an untyped interface", func() {
+		// withUnit gives a device key 4000, MAC mac1, the named network
+		// backing the hodgepodge fixtures above use, and the given unit
+		// number.
+		withUnit := func(dev vimtypes.BaseVirtualEthernetCard, unit int32) vimtypes.BaseVirtualDevice {
+			card := dev.GetVirtualEthernetCard()
+			card.Key = 4000
+			card.MacAddress = mac1
+			card.UnitNumber = ptr.To(unit)
+			card.Backing = &vimtypes.VirtualEthernetCardNetworkBackingInfo{
+				VirtualDeviceDeviceBackingInfo: vimtypes.VirtualDeviceDeviceBackingInfo{
+					DeviceName: netName,
+				},
+			}
+			return dev.(vimtypes.BaseVirtualDevice)
+		}
+		newVM := func(ifaces ...vmopv1.VirtualMachineNetworkInterfaceSpec) *vmopv1.VirtualMachine {
+			return &vmopv1.VirtualMachine{
+				Spec: vmopv1.VirtualMachineSpec{
+					Network: &vmopv1.VirtualMachineNetworkSpec{Interfaces: ifaces},
+				},
+			}
+		}
+
+		It("records the type of the device a numbered interface claims by slot", func() {
+			vm = newVM(ifaceWith("eth0", "", ptr.To(int32(8))))
+			moVM = moVMWithEthDevs(withUnit(&vimtypes.VirtualE1000e{}, 8))
+
+			Expect(backfill.NICUnitNumbersFromMoVM(ctx, client, vm, moVM)).To(BeTrue())
+			Expect(vm.Spec.Network.Interfaces[0].Type).
+				To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeE1000e))
+			Expect(vm.Spec.Network.Interfaces[0].UnitNumber).To(Equal(ptr.To(int32(8))))
+		})
+
+		It("records the type of the device the hodgepodge matches", func() {
+			vm = newVM(ifaceWithNet("eth0", mac1, netName, nil))
+			moVM = moVMWithEthDevs(withUnit(&vimtypes.VirtualE1000{}, 7))
+
+			Expect(backfill.NICUnitNumbersFromMoVM(ctx, client, vm, moVM)).To(BeTrue())
+			Expect(vm.Spec.Network.Interfaces[0].Type).
+				To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeE1000))
+			Expect(vm.Spec.Network.Interfaces[0].UnitNumber).To(Equal(ptr.To(int32(7))))
+			Expect(rec.Events).To(BeEmpty())
+		})
+
+		It("records the type of the device the zip pairs, and names the interface in the event", func() {
+			vm = newVM(ifaceWith("eth0", "", nil))
+			moVM = moVMWithEthDevs(withUnit(&vimtypes.VirtualPCNet32{}, 7))
+
+			Expect(backfill.NICUnitNumbersFromMoVM(ctx, client, vm, moVM)).To(BeTrue())
+			Expect(vm.Spec.Network.Interfaces[0].Type).
+				To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypePCNet32))
+			Expect(vm.Spec.Network.Interfaces[0].UnitNumber).To(Equal(ptr.To(int32(7))))
+			Expect(rec.Events).To(HaveLen(1))
+			Expect(<-rec.Events).To(Equal(ambiguousEventMsgPrefix + "eth0"))
+		})
+
+		It("records the type from the zip even when the unit number is skipped", func() {
+			// The observed unit number is out of range, so only the type is
+			// recorded.
+			vm = newVM(ifaceWith("eth0", "", nil))
+			moVM = moVMWithEthDevs(withUnit(&vimtypes.VirtualVmxnet2{}, 17))
+
+			Expect(backfill.NICUnitNumbersFromMoVM(ctx, client, vm, moVM)).To(BeTrue())
+			Expect(vm.Spec.Network.Interfaces[0].Type).
+				To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet2))
+			Expect(vm.Spec.Network.Interfaces[0].UnitNumber).To(BeNil())
+			Expect(rec.Events).To(HaveLen(1))
+			Expect(<-rec.Events).To(Equal(ambiguousEventMsgPrefix + "eth0"))
+		})
+
+		It("leaves an interface that already has a type alone", func() {
+			vm = newVM(withIfaceType(ifaceWithNet("eth0", mac1, netName, nil),
+				vmopv1.VirtualMachineNetworkInterfaceTypeE1000))
+			moVM = moVMWithEthDevs(withUnit(&vimtypes.VirtualVmxnet3{}, 7))
+
+			Expect(backfill.NICUnitNumbersFromMoVM(ctx, client, vm, moVM)).To(BeTrue())
+			Expect(vm.Spec.Network.Interfaces[0].Type).
+				To(Equal(vmopv1.VirtualMachineNetworkInterfaceTypeE1000))
+			Expect(vm.Spec.Network.Interfaces[0].UnitNumber).To(Equal(ptr.To(int32(7))))
 		})
 	})
 

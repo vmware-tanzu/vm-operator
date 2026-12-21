@@ -16,6 +16,7 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/vmware/govmomi/fault"
 	"github.com/vmware/govmomi/object"
+	"github.com/vmware/govmomi/task"
 	"github.com/vmware/govmomi/vim25"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
@@ -28,6 +29,9 @@ import (
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
+
+// errVMMayExist marks a failed create after which the VM may exist.
+var errVMMayExist = errors.New("the vm may have been created")
 
 //nolint:gocyclo
 func fastDeploy(
@@ -141,6 +145,12 @@ func fastDeploy(
 	defer func() {
 		if retErr == nil {
 			// Do not delete the VM directory if this function succeeded.
+			return
+		}
+
+		if errors.Is(retErr, errVMMayExist) {
+			logger.Info("Not deleting vm dir since the VM may exist",
+				"vmDirPath", vmDirPath)
 			return
 		}
 
@@ -531,6 +541,9 @@ func fastDeployCreateVM(
 	host *object.HostSystem,
 	configSpec vimtypes.VirtualMachineConfigSpec) (*vimtypes.ManagedObjectReference, error) {
 
+	// Cancelling the context does not stop a create that vCenter has started.
+	ctx = context.WithoutCancel(ctx)
+
 	internal.LogSanitized(ctx, logger, "Creating VM", "configSpec", configSpec, pkgutil.SanitizeConfigSpec)
 
 	createTask, err := folder.CreateVM(
@@ -539,11 +552,19 @@ func fastDeployCreateVM(
 		pool,
 		host)
 	if err != nil {
+		var vimFault vimtypes.BaseMethodFault
+		if _, refused := fault.As(err, &vimFault); !refused {
+			err = fmt.Errorf("%w: %w", errVMMayExist, err)
+		}
 		return nil, fmt.Errorf("failed to call create task: %w", err)
 	}
 
 	createTaskInfo, err := createTask.WaitForResult(ctx)
 	if err != nil {
+		var taskErr task.Error
+		if !errors.As(err, &taskErr) {
+			err = fmt.Errorf("%w: %w", errVMMayExist, err)
+		}
 		return nil, fmt.Errorf("failed to wait for create task: %w", err)
 	}
 

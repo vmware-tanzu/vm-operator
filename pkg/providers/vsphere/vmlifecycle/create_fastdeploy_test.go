@@ -5,6 +5,7 @@
 package vmlifecycle_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +13,9 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/vmware/govmomi/simulator"
+	"github.com/vmware/govmomi/vim25/methods"
+	"github.com/vmware/govmomi/vim25/soap"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	corev1 "k8s.io/api/core/v1"
@@ -229,4 +233,119 @@ var _ = Describe("createFastDeploy", func() {
 			})
 		})
 	})
+
+	DescribeTable("when creating the vm",
+		func(vsan bool, setup func(*createVMRoundTripper), expectedErr string, keptDir bool) {
+			if vsan {
+				ctx.SimulatorContext().Map.Get(ctx.Datastore.Reference()).(*simulator.Datastore).Summary.Type =
+					string(vimtypes.HostFileSystemVolumeFileSystemTypeVsan)
+			}
+			folder, err := ctx.Finder.DefaultFolder(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			pool, err := ctx.Finder.ResourcePool(ctx, "DC0_C0/Resources")
+			Expect(err).NotTo(HaveOccurred())
+
+			rt := &createVMRoundTripper{
+				RoundTripper: ctx.VCClient.Client.RoundTripper,
+				folder:       folder.Reference().Value,
+				vmName:       vm.Name,
+			}
+			vmCtx.Context, rt.cancel = context.WithCancel(ctx)
+			defer rt.cancel()
+			setup(rt)
+			vimClient := *ctx.VCClient.Client
+			vimClient.RoundTripper = rt
+
+			vmRef, err := vmlifecycle.CreateVirtualMachine(
+				vmCtx,
+				ctx.Client,
+				ctx.RestClient,
+				&vimClient,
+				ctx.Finder,
+				&vmlifecycle.CreateArgs{
+					ConfigSpec: vimtypes.VirtualMachineConfigSpec{
+						Name: rt.vmName,
+						Files: &vimtypes.VirtualMachineFileInfo{
+							VmPathName: fmt.Sprintf("[%s] %s/vm.vmx", ctx.Datastore.Name(), vm.UID),
+						},
+					},
+					Datastores: []vmlifecycle.DatastoreRef{
+						{
+							MoRef:                            ctx.Datastore.Reference(),
+							TopLevelDirectoryCreateSupported: !vsan,
+						},
+					},
+					DatacenterMoID:   ctx.Datacenter.Reference().Value,
+					FolderMoID:       rt.folder,
+					ResourcePoolMoID: pool.Reference().Value,
+					ProviderItemID:   "vm-1",
+				})
+			if expectedErr == "" {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(vmRef).NotTo(BeNil())
+			} else {
+				Expect(err).To(MatchError(ContainSubstring(expectedErr)))
+			}
+			if keptDir {
+				Eventually(func() error {
+					_, err := ctx.Finder.VirtualMachine(ctx, rt.vmName)
+					return err
+				}).Should(Succeed(), "the vm should be created")
+			}
+			Expect(rt.dirDeleted).To(Equal(!keptDir))
+		},
+		Entry("should return the vm when the context is cancelled during the create", false,
+			func(rt *createVMRoundTripper) { rt.cancelCall = true }, "", true),
+		Entry("should keep the directory when the response to the call is lost", false,
+			func(rt *createVMRoundTripper) { rt.callErr = errors.New("connection lost") }, "the vm may have been created: connection lost", true),
+		Entry("should keep the directory on vSAN when the response to the call is lost", true,
+			func(rt *createVMRoundTripper) { rt.callErr = errors.New("connection lost") }, "the vm may have been created: connection lost", true),
+		Entry("should keep the directory when the call fails without a vSphere fault", false,
+			func(rt *createVMRoundTripper) {
+				rt.callErr = soap.WrapSoapFault(&soap.Fault{Code: "ServerFaultCode", String: "no detail"})
+			}, "the vm may have been created: ServerFaultCode: no detail", true),
+		Entry("should keep the directory when the wait fails with a vSphere fault", false,
+			func(rt *createVMRoundTripper) { rt.waitErr = soap.WrapVimFault(&vimtypes.NotAuthenticated{}) },
+			"the vm may have been created: NotAuthenticated", true),
+		Entry("should keep the directory when the wait fails after the task succeeds", false,
+			func(rt *createVMRoundTripper) { rt.destroyErr = errors.New("connection lost") },
+			"the vm may have been created: connection lost", true),
+		Entry("should delete the directory when the call fails with a vSphere fault", false,
+			func(rt *createVMRoundTripper) { rt.folder = "" }, "failed to call create task", false),
+		Entry("should delete the directory when the task fails", false,
+			func(rt *createVMRoundTripper) { rt.vmName = "" }, "failed to wait for create task", false),
+	)
 })
+
+// createVMRoundTripper changes what a client sees of its CreateVM calls, and
+// records whether it deletes the directory.
+type createVMRoundTripper struct {
+	soap.RoundTripper
+	folder, vmName               string
+	cancel                       context.CancelFunc
+	cancelCall                   bool
+	callErr, waitErr, destroyErr error
+	dirDeleted                   bool
+}
+
+// RoundTrip sends the request, and can cancel its context or replace its result.
+func (rt *createVMRoundTripper) RoundTrip(ctx context.Context, req, res soap.HasFault) error {
+	var resultErr error
+	switch req.(type) {
+	case *methods.CreateVM_TaskBody:
+		if rt.cancelCall {
+			rt.cancel()
+		}
+		resultErr = rt.callErr
+	case *methods.WaitForUpdatesExBody:
+		resultErr = rt.waitErr
+	case *methods.DestroyPropertyCollectorBody:
+		resultErr = rt.destroyErr
+	case *methods.DeleteDatastoreFile_TaskBody, *methods.DeleteDirectoryBody:
+		rt.dirDeleted = true
+	}
+	if err := rt.RoundTripper.RoundTrip(ctx, req, res); err != nil {
+		return err
+	}
+	return resultErr
+}

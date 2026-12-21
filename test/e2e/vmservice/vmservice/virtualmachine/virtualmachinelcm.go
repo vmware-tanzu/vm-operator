@@ -61,7 +61,8 @@ type VMSpecInput struct {
 
 func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 	const (
-		specName = "vm-lcm"
+		specName            = "vm-lcm"
+		isoImageDisplayName = "ubuntu-24.04-live-server-amd64"
 	)
 
 	var (
@@ -674,7 +675,6 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 		}
 
 		By("Get the ISO-type image CR name")
-		isoImageDisplayName := "ubuntu-24.04-live-server-amd64"
 		isoImageName := vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, svClusterClient, input.WCPNamespaceName, isoImageDisplayName)
 
 		By("Create a VM with CD-ROM attached and backed by the ISO-type image")
@@ -818,6 +818,96 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 		vmoperator.WaitForVirtualMachineToExist(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 		vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 		vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, input.WCPNamespaceName, vmName, vmopv1.VirtualMachinePowerStateOn)
+	})
+
+	Context("Create markers", Label("experimental"), func() {
+		It("Should remove the restored VM annotation from a VM that a privileged account creates with it", func() {
+			adminProxy, err := clusterProxy.NewAdminClusterProxy(ctx)
+			Expect(err).ToNot(HaveOccurred(), "failed to create the admin cluster proxy")
+			DeferCleanup(adminProxy.Dispose)
+			adminClient, err := adminProxy.GetAdminClient()
+			Expect(err).ToNot(HaveOccurred(), "failed to get the admin client")
+
+			vm := &vmopv1.VirtualMachine{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace:   input.WCPNamespaceName,
+					Name:        vmName,
+					Annotations: map[string]string{vmopv1.RestoredVMAnnotation: ""},
+				},
+				Spec: vmopv1.VirtualMachineSpec{
+					ClassName:    clusterResources.VMClassName,
+					StorageClass: clusterResources.StorageClassName,
+					ImageName:    linuxVMIName,
+					PowerState:   vmopv1.VirtualMachinePowerStateOff,
+				},
+			}
+			Expect(adminClient.Create(ctx, vm)).To(Succeed(), "failed to create VirtualMachine %s", vmName)
+			vmoperator.DeferCleanupVirtualMachine(config, svClusterClient, clusterProxy.GetKubeconfigPath(), input.WCPNamespaceName, vmName, input.SkipCleanup)
+			Expect(vm.Annotations).To(HaveKey(vmopv1.RestoredVMAnnotation), "the created VirtualMachine must carry the restored VM annotation")
+			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+
+			By("Verify VM Operator removed the restored VM annotation")
+			Eventually(func(g Gomega) {
+				vm, err := utils.GetVirtualMachine(ctx, svClusterClient, input.WCPNamespaceName, vmName)
+				g.Expect(err).ToNot(HaveOccurred(), "failed to get VirtualMachine %s", vmName)
+				g.Expect(vm.Annotations).ToNot(HaveKey(vmopv1.RestoredVMAnnotation), "VM Operator must remove the restored VM annotation")
+			}, config.GetIntervals("default", "wait-virtual-machine-condition-update")...).Should(Succeed(), "VM Operator did not remove the restored VM annotation")
+		})
+
+		It("Should not fill the image name from a CD-ROM on a create with a create marker", func() {
+			if os.Getenv("RUN_CANONICAL_TEST") == "true" {
+				Skip("These tests will be skipped for Canonical OVA testing.")
+			}
+			// The marked create is imageless, which VM Operator admits only
+			// with this FSS (or the import's).
+			if !utils.IsFssEnabled(ctx, svClusterClient, config.GetVariable("VMOPNamespace"), config.GetVariable("VMOPDeploymentName"), config.GetVariable("VMOPManagerCommand"), config.GetVariable("EnvFSSIncrementalRestore")) {
+				Skip(fmt.Sprintf("%s FSS is not enabled", config.GetVariable("EnvFSSIncrementalRestore")))
+			}
+
+			adminProxy, err := clusterProxy.NewAdminClusterProxy(ctx)
+			Expect(err).ToNot(HaveOccurred(), "failed to create the admin cluster proxy")
+			DeferCleanup(adminProxy.Dispose)
+			adminClient, err := adminProxy.GetAdminClient()
+			Expect(err).ToNot(HaveOccurred(), "failed to get the admin client")
+
+			isoImageName := vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, svClusterClient, input.WCPNamespaceName, isoImageDisplayName)
+			unmarkedVM := &vmopv1.VirtualMachine{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: input.WCPNamespaceName,
+					Name:      vmName,
+				},
+				Spec: vmopv1.VirtualMachineSpec{
+					ClassName:    clusterResources.VMClassName,
+					StorageClass: clusterResources.StorageClassName,
+					GuestID:      "ubuntu64Guest",
+					PowerState:   vmopv1.VirtualMachinePowerStateOff,
+					Hardware: &vmopv1.VirtualMachineHardwareSpec{
+						Cdrom: []vmopv1.VirtualMachineCdromSpec{
+							{
+								Name: "cdrom1",
+								Image: vmopv1.VirtualMachineImageRef{
+									Name: isoImageName,
+									Kind: "VirtualMachineImage",
+								},
+								Connected: new(true),
+							},
+						},
+					},
+				},
+			}
+			markedVM := unmarkedVM.DeepCopy()
+			markedVM.Annotations = map[string]string{vmopv1.RestoredVMAnnotation: ""}
+
+			// The VM webhooks declare sideEffects None, so a server-side dry
+			// run exercises them without creating a VM.
+			By("A create without a marker gets the image name from the CD-ROM")
+			Expect(adminClient.Create(ctx, unmarkedVM, ctrlclient.DryRunAll)).To(Succeed(), "failed to create VirtualMachine %s in a dry run", vmName)
+			Expect(unmarkedVM.Spec.ImageName).To(Equal(isoImageName), "the mutation webhook must fill the image name from the CD-ROM")
+
+			By("A create with the restored VM annotation keeps the image name empty")
+			Expect(adminClient.Create(ctx, markedVM, ctrlclient.DryRunAll)).To(Succeed(), "failed to create VirtualMachine %s in a dry run", vmName)
+			Expect(markedVM.Spec.ImageName).To(BeEmpty(), "the mutation webhook must not fill the image name of a marked create")
+		})
 	})
 
 	Context("IaaS Policies", func() {

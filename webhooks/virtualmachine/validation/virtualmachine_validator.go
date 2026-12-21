@@ -2992,15 +2992,15 @@ func (v validator) validateAnnotation(ctx *pkgctx.WebhookRequestContext, vm, old
 		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(vmopv1.FirstBootDoneAnnotation), modifyAnnotationNotAllowedForNonAdmin))
 	}
 
-	if vm.Annotations[vmopv1.RestoredVMAnnotation] != oldVM.Annotations[vmopv1.RestoredVMAnnotation] {
+	if annotationChanged(vm, oldVM, vmopv1.RestoredVMAnnotation) {
 		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(vmopv1.RestoredVMAnnotation), modifyAnnotationNotAllowedForNonAdmin))
 	}
 
-	if vm.Annotations[vmopv1.FailedOverVMAnnotation] != oldVM.Annotations[vmopv1.FailedOverVMAnnotation] {
+	if annotationChanged(vm, oldVM, vmopv1.FailedOverVMAnnotation) {
 		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(vmopv1.FailedOverVMAnnotation), modifyAnnotationNotAllowedForNonAdmin))
 	}
 
-	if vm.Annotations[vmopv1.ImportedVMAnnotation] != oldVM.Annotations[vmopv1.ImportedVMAnnotation] {
+	if annotationChanged(vm, oldVM, vmopv1.ImportedVMAnnotation) {
 		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(vmopv1.ImportedVMAnnotation), modifyAnnotationNotAllowedForNonAdmin))
 	}
 
@@ -3028,6 +3028,14 @@ func (v validator) validateAnnotation(ctx *pkgctx.WebhookRequestContext, vm, old
 	}
 
 	return allErrs
+}
+
+// annotationChanged returns true if the annotation key is added to, removed
+// from, or changed on vm when compared with oldVM.
+func annotationChanged(vm, oldVM *vmopv1.VirtualMachine, key string) bool {
+	newVal, inNew := vm.Annotations[key]
+	oldVal, inOld := oldVM.Annotations[key]
+	return inNew != inOld || newVal != oldVal
 }
 
 func (v validator) validateMinHardwareVersion(

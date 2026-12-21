@@ -951,6 +951,14 @@ func SetImageNameFromCdrom(
 		return
 	}
 
+	// A restore, a failover or an import does not make a CD-ROM the VM's
+	// image.
+	if metav1.HasAnnotation(vm.ObjectMeta, vmopv1.RestoredVMAnnotation) ||
+		metav1.HasAnnotation(vm.ObjectMeta, vmopv1.FailedOverVMAnnotation) ||
+		metav1.HasAnnotation(vm.ObjectMeta, vmopv1.ImportedVMAnnotation) {
+		return
+	}
+
 	var cdromImageName string
 	for _, cdrom := range vm.Spec.Hardware.Cdrom {
 		// Set the image name to the first connected CD-ROM image name.

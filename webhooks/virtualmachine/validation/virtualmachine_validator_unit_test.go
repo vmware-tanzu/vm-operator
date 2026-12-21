@@ -1816,6 +1816,29 @@ func unitTestsValidateCreate() {
 			),
 		)
 
+		DescribeTable("create with a create marker that has an empty value",
+			func(key string, privileged bool) {
+				var validate func(admission.Response)
+				if !privileged {
+					validate = doValidateWithMsg(
+						field.Forbidden(annotationPath.Key(key), "modifying this annotation is not allowed for non-admin users").Error())
+				}
+				doTest(testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.IsPrivilegedAccount = privileged
+						ctx.vm.Annotations[key] = ""
+					},
+					validate:      validate,
+					expectAllowed: privileged,
+				})
+			},
+			Entry("should disallow restored VM annotation by SSO user", vmopv1.RestoredVMAnnotation, false),
+			Entry("should disallow failed over VM annotation by SSO user", vmopv1.FailedOverVMAnnotation, false),
+			Entry("should disallow imported VM annotation by SSO user", vmopv1.ImportedVMAnnotation, false),
+			Entry("should allow restored VM annotation by service user", vmopv1.RestoredVMAnnotation, true),
+			Entry("should allow failed over VM annotation by service user", vmopv1.FailedOverVMAnnotation, true),
+			Entry("should allow imported VM annotation by service user", vmopv1.ImportedVMAnnotation, true),
+		)
 	})
 
 	Context("Label", func() {
@@ -7693,6 +7716,44 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 			),
 		)
 
+		DescribeTable("update of a create marker that has an empty value",
+			func(key string, inOld, inNew, privileged bool) {
+				expectAllowed := privileged || inOld == inNew
+				var validate func(admission.Response)
+				if !expectAllowed {
+					validate = doValidateWithMsg(
+						field.Forbidden(annotationPath.Key(key), "modifying this annotation is not allowed for non-admin users").Error())
+				}
+				doTest(testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.IsPrivilegedAccount = privileged
+						if inOld {
+							ctx.oldVM.Annotations[key] = ""
+						}
+						if inNew {
+							ctx.vm.Annotations[key] = ""
+						}
+					},
+					validate:      validate,
+					expectAllowed: expectAllowed,
+				})
+			},
+			Entry("should disallow adding restored VM annotation by SSO user", vmopv1.RestoredVMAnnotation, false, true, false),
+			Entry("should disallow adding failed over VM annotation by SSO user", vmopv1.FailedOverVMAnnotation, false, true, false),
+			Entry("should disallow adding imported VM annotation by SSO user", vmopv1.ImportedVMAnnotation, false, true, false),
+			Entry("should disallow removing restored VM annotation by SSO user", vmopv1.RestoredVMAnnotation, true, false, false),
+			Entry("should disallow removing failed over VM annotation by SSO user", vmopv1.FailedOverVMAnnotation, true, false, false),
+			Entry("should disallow removing imported VM annotation by SSO user", vmopv1.ImportedVMAnnotation, true, false, false),
+			Entry("should allow keeping restored VM annotation by SSO user", vmopv1.RestoredVMAnnotation, true, true, false),
+			Entry("should allow keeping failed over VM annotation by SSO user", vmopv1.FailedOverVMAnnotation, true, true, false),
+			Entry("should allow keeping imported VM annotation by SSO user", vmopv1.ImportedVMAnnotation, true, true, false),
+			Entry("should allow adding restored VM annotation by service user", vmopv1.RestoredVMAnnotation, false, true, true),
+			Entry("should allow adding failed over VM annotation by service user", vmopv1.FailedOverVMAnnotation, false, true, true),
+			Entry("should allow adding imported VM annotation by service user", vmopv1.ImportedVMAnnotation, false, true, true),
+			Entry("should allow removing restored VM annotation by service user", vmopv1.RestoredVMAnnotation, true, false, true),
+			Entry("should allow removing failed over VM annotation by service user", vmopv1.FailedOverVMAnnotation, true, false, true),
+			Entry("should allow removing imported VM annotation by service user", vmopv1.ImportedVMAnnotation, true, false, true),
+		)
 	})
 
 	Context("Bootstrap", func() {

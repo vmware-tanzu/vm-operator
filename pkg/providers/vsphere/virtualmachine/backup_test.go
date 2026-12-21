@@ -143,6 +143,92 @@ func backupTests() {
 					})
 				})
 
+				When("VM has the restore and failover markers", func() {
+					restoreMarkers := []string{
+						vmopv1.RestoredVMAnnotation,
+						vmopv1.FailedOverVMAnnotation,
+					}
+
+					DescribeTable("Should backup the VM resource YAML without the markers",
+						func(restoredValue, failedOverValue string) {
+							vmCtx.VM.Annotations[vmopv1.RestoredVMAnnotation] = restoredValue
+							vmCtx.VM.Annotations[vmopv1.FailedOverVMAnnotation] = failedOverValue
+							vmCtx.VM.Annotations["foo"] = "bar"
+
+							backupOpts := virtualmachine.BackupVirtualMachineOptions{
+								VMCtx: vmCtx,
+								VcVM:  vcVM,
+							}
+
+							if IncrementalRestore {
+								backupOpts.BackupVersion = vT1
+							}
+
+							Expect(virtualmachine.BackupVirtualMachine(backupOpts)).To(MatchError(virtualmachine.ErrBackingUp))
+
+							// The backup leaves the annotations on the VM itself.
+							for _, k := range restoreMarkers {
+								Expect(vmCtx.VM.Annotations).To(HaveKey(k))
+							}
+
+							expectedVM := vmCtx.VM.DeepCopy()
+							for _, k := range restoreMarkers {
+								delete(expectedVM.Annotations, k)
+							}
+							Expect(expectedVM.Annotations).To(HaveKeyWithValue("foo", "bar"))
+							expectedVMYAML := getExpectedBackupObjectYAML(expectedVM)
+							verifyBackupDataInExtraConfig(ctx, vcVM, backupapi.VMResourceYAMLExtraConfigKey, expectedVMYAML, true)
+
+							Expect(vcVM.Properties(vmCtx, vcVM.Reference(), vsphere.VMUpdatePropertiesSelector, &vmCtx.MoVM)).To(Succeed())
+							backupOpts.VMCtx = vmCtx
+							if IncrementalRestore {
+								backupOpts.BackupVersion = vT2
+							}
+
+							By("A second backup with the markers still on the VM writes no new backup")
+							Expect(virtualmachine.BackupVirtualMachine(backupOpts)).To(Succeed())
+
+							By("Removing the markers from the VM does not trigger a new backup")
+							for _, k := range restoreMarkers {
+								delete(vmCtx.VM.Annotations, k)
+							}
+							Expect(virtualmachine.BackupVirtualMachine(backupOpts)).To(Succeed())
+							verifyBackupDataInExtraConfig(ctx, vcVM, backupapi.VMResourceYAMLExtraConfigKey, expectedVMYAML, true)
+
+							if IncrementalRestore {
+								verifyBackupDataInExtraConfig(ctx, vcVM, backupapi.BackupVersionExtraConfigKey, vT1, false)
+								Expect(vmCtx.VM.Annotations[vmopv1.VirtualMachineBackupVersionAnnotation]).To(Equal(vT1))
+							}
+						},
+						Entry("an empty restored-vm and a failed-over-vm with a value", "", "true"),
+						Entry("a restored-vm with a value and an empty failed-over-vm", "true", ""),
+					)
+				})
+
+				When("VM has the imported VM annotation", func() {
+					JustBeforeEach(func() {
+						vmCtx.VM.Annotations[vmopv1.ImportedVMAnnotation] = "true"
+					})
+
+					It("Should backup the VM resource YAML with that annotation", func() {
+						backupOpts := virtualmachine.BackupVirtualMachineOptions{
+							VMCtx: vmCtx,
+							VcVM:  vcVM,
+						}
+
+						if IncrementalRestore {
+							backupOpts.BackupVersion = vT1
+						}
+
+						Expect(virtualmachine.BackupVirtualMachine(backupOpts)).To(MatchError(virtualmachine.ErrBackingUp))
+
+						expectedVM := vmCtx.VM.DeepCopy()
+						Expect(expectedVM.Annotations).To(HaveKeyWithValue(vmopv1.ImportedVMAnnotation, "true"))
+						expectedVMYAML := getExpectedBackupObjectYAML(expectedVM)
+						verifyBackupDataInExtraConfig(ctx, vcVM, backupapi.VMResourceYAMLExtraConfigKey, expectedVMYAML, true)
+					})
+				})
+
 				When("VM resource exists in ExtraConfig and gets a spec change", func() {
 
 					JustBeforeEach(func() {

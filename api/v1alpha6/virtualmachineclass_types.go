@@ -157,7 +157,8 @@ type VirtualMachineClassSpec struct {
 	// equals metadata.name; in the system namespace it is the name that copies
 	// of the class get, and it need not be unique there. It cannot be changed
 	// once set.
-	// If unset, it is set to metadata.name.
+	// If unset, it is set to the name of the class object, which in the system
+	// namespace is the class's id.
 	// +kubebuilder:validation:MaxLength=253
 	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$`
 	Name string `json:"name,omitempty"`

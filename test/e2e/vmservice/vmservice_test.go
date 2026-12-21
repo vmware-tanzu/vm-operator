@@ -115,6 +115,7 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 				Config:           config,
 				WCPClient:        wcpClient,
 				WCPNamespaceName: wcpNamespaceName,
+				LinuxVMName:      linuxVMName,
 			}
 		})
 	})

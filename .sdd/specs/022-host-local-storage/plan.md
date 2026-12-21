@@ -76,7 +76,7 @@ is inert when this is `false`.
 ### Documentation (specs/)
 
 ```
-specs/004-host-local-storage/
+specs/022-host-local-storage/
 ├── spec.md   — this feature's functional spec (what & why)
 ├── plan.md   — this file (how)
 └── tasks.md  — ordered task checklist

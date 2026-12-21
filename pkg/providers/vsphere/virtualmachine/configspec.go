@@ -597,58 +597,49 @@ func addPVCPlacementDisks(
 	diskPaths map[string]string,
 	vmName string) {
 
-	pvcs := make([]corev1.PersistentVolumeClaim, 0, len(storageData.PVCs))
 	for _, pvc := range storageData.PVCs {
 		if !kubeutil.IsVirtualMachineDataSourceRef(pvc, vmName) {
-			pvcs = append(pvcs, pvc)
-		}
-	}
+			capacity, ok := pvc.Status.Capacity[corev1.ResourceStorage]
+			if !ok {
+				capacity = pvc.Spec.Resources.Requests[corev1.ResourceStorage]
+			}
 
-	if len(pvcs) == 0 {
-		return
-	}
+			policyID := storageData.PVCToPolicyID[pvc.Name]
 
-	for _, pvc := range pvcs {
-		capacity, ok := pvc.Status.Capacity[corev1.ResourceStorage]
-		if !ok {
-			capacity = pvc.Spec.Resources.Requests[corev1.ResourceStorage]
-		}
+			backing := &vimtypes.VirtualDiskFlatVer2BackingInfo{
+				ThinProvisioned: new(false),
+			}
 
-		policyID := storageData.PVCToPolicyID[pvc.Name]
+			// A volume that already exists is named by its path, so it is not
+			// created. One that does not exist yet -- a WaitForFirstConsumer volume,
+			// or a Bound volume CNS returned no path for -- has no file, so
+			// placement must account for the space its disk will need on the
+			// candidate datastore. This is the same rule fastDeployDirect applies,
+			// and it only affects how DRS accounts for the disk: this ConfigSpec is
+			// used to ask for a recommendation and never creates anything.
+			fileOp := vimtypes.VirtualDeviceConfigSpecFileOperationCreate
+			if p := diskPaths[pvc.Name]; p != "" {
+				backing.FileName = p
+				fileOp = ""
+			}
 
-		backing := &vimtypes.VirtualDiskFlatVer2BackingInfo{
-			ThinProvisioned: new(false),
-		}
-
-		// A volume that already exists is named by its path, so it is not
-		// created. One that does not exist yet -- a WaitForFirstConsumer volume,
-		// or a Bound volume CNS returned no path for -- has no file, so
-		// placement must account for the space its disk will need on the
-		// candidate datastore. This is the same rule fastDeployDirect applies,
-		// and it only affects how DRS accounts for the disk: this ConfigSpec is
-		// used to ask for a recommendation and never creates anything.
-		fileOp := vimtypes.VirtualDeviceConfigSpecFileOperationCreate
-		if p := diskPaths[pvc.Name]; p != "" {
-			backing.FileName = p
-			fileOp = ""
-		}
-
-		configSpec.DeviceChange = append(
-			configSpec.DeviceChange,
-			&vimtypes.VirtualDeviceConfigSpec{
-				Operation:     vimtypes.VirtualDeviceConfigSpecOperationAdd,
-				FileOperation: fileOp,
-				Device: &vimtypes.VirtualDisk{
-					CapacityInBytes: capacity.Value(),
-					VirtualDevice: vimtypes.VirtualDevice{
-						Backing: backing,
+			configSpec.DeviceChange = append(
+				configSpec.DeviceChange,
+				&vimtypes.VirtualDeviceConfigSpec{
+					Operation:     vimtypes.VirtualDeviceConfigSpecOperationAdd,
+					FileOperation: fileOp,
+					Device: &vimtypes.VirtualDisk{
+						CapacityInBytes: capacity.Value(),
+						VirtualDevice: vimtypes.VirtualDevice{
+							Backing: backing,
+						},
 					},
-				},
-				Profile: []vimtypes.BaseVirtualMachineProfileSpec{
-					&vimtypes.VirtualMachineDefinedProfileSpec{
-						ProfileId: policyID,
+					Profile: []vimtypes.BaseVirtualMachineProfileSpec{
+						&vimtypes.VirtualMachineDefinedProfileSpec{
+							ProfileId: policyID,
+						},
 					},
-				},
-			})
+				})
+		}
 	}
 }

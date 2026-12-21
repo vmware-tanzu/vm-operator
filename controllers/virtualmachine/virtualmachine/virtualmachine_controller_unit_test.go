@@ -126,11 +126,11 @@ func unitTestsReconcile() {
 		reconciler = virtualmachine.NewReconciler(
 			plainContext,
 			ctx.Client,
+			ctx.Client,
 			ctx.Logger,
 			ctx.Recorder,
 			ctx.VMProvider,
-			fakeProbeManagerIf,
-			ctx.Client)
+			fakeProbeManagerIf)
 		fakeVMProvider = ctx.VMProvider.(*providerfake.VMProvider)
 		fakeProbeManager = fakeProbeManagerIf.(*proberfake.ProberManager)
 

@@ -104,11 +104,11 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 	r := NewReconciler(
 		ctx,
 		mgr.GetClient(),
+		mgr.GetAPIReader(),
 		ctrl.Log.WithName("controllers").WithName(controlledTypeName),
 		record.New(mgr.GetEventRecorder(controllerNameShort)),
 		ctx.VMProvider,
-		proberManager,
-		mgr.GetAPIReader())
+		proberManager)
 
 	builder := ctrl.NewControllerManagedBy(mgr).
 		Named(strings.ToLower(controlledTypeName)).
@@ -337,20 +337,20 @@ func classToVMMapperFn(
 func NewReconciler(
 	ctx context.Context,
 	client client.Client,
+	apiReader client.Reader,
 	logger logr.Logger,
 	recorder record.Recorder,
 	vmProvider providers.VirtualMachineProviderInterface,
-	prober prober.Manager,
-	apiReader client.Reader) *Reconciler {
+	prober prober.Manager) *Reconciler {
 
 	return &Reconciler{
 		Context:    ctx,
 		Client:     client,
+		APIReader:  apiReader,
 		Logger:     logger,
 		Recorder:   &vmRecorderWrapper{Recorder: recorder},
 		VMProvider: vmProvider,
 		Prober:     prober,
-		APIReader:  apiReader,
 
 		affinityBackoff: workqueue.NewTypedItemExponentialFailureRateLimiter[types.NamespacedName](
 			1, affinityRetryMaxMultiplier),

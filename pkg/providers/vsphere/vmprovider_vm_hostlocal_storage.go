@@ -20,7 +20,6 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
-	pkgcond "github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/storage"
@@ -210,44 +209,14 @@ func (vs *vSphereVMProvider) vmGroupCheckHostLocalPlacement(
 		"group placement host %q cannot reach host-local PVC %q",
 		hostMoID, unreachable)
 
-	if err := vs.invalidateGroupMemberPlacement(vmCtx, vmg, msg); err != nil {
+	if err := vs.invalidateGroupMemberPlacement(
+		vmCtx, vmg, hostLocalVolumeNotReachableReason, msg); err != nil {
+
 		return fmt.Errorf(
 			"%s, and failed to request a new group placement: %w", msg, err)
 	}
 
 	return fmt.Errorf("%s, requested a new group placement", msg)
-}
-
-// invalidateGroupMemberPlacement sets the VM's PlacementReady condition in the
-// given group's status to false, so the group controller places the VM again.
-func (vs *vSphereVMProvider) invalidateGroupMemberPlacement(
-	vmCtx pkgctx.VirtualMachineContext,
-	vmg *vmopv1.VirtualMachineGroup,
-	msg string) error {
-
-	base := vmg.DeepCopy()
-
-	for i := range vmg.Status.Members {
-		m := &vmg.Status.Members[i]
-		if m.Kind == vmCtx.VM.Kind &&
-			m.Name == vmCtx.VM.Name &&
-			m.UID == vmCtx.VM.UID {
-
-			pkgcond.MarkFalse(
-				m,
-				vmopv1.VirtualMachineGroupMemberConditionPlacementReady,
-				hostLocalVolumeNotReachableReason,
-				"%s",
-				msg)
-		}
-	}
-
-	return vs.k8sClient.Status().Patch(
-		vmCtx,
-		vmg,
-		ctrlclient.MergeFromWithOptions(
-			base,
-			ctrlclient.MergeFromWithOptimisticLock{}))
 }
 
 // hostLocalVolumeNotReachableReason is the reason of a group member's

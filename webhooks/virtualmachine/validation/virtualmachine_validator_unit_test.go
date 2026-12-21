@@ -63,6 +63,8 @@ const (
 	dummyRegisteredAnnVal          = "dummy-registered-annotation"
 	dummyImportedAnnVal            = "dummy-imported-annotation"
 	dummyFailedOverAnnVal          = "dummy-failedover-annotation"
+	dummyBackupVersionVal          = "1797611949253"
+	dummyNewBackupVersionVal       = "1797611949254"
 	dummyPausedVMLabelVal          = "dummy-devops"
 	dummyVmiName                   = "vmi-dummy"
 	dummyNamespaceName             = "dummy-vm-namespace-for-webhook-validation"
@@ -163,6 +165,7 @@ func setAdminAnnotations(vm *vmopv1.VirtualMachine, suffix string) {
 	vm.Annotations[vmopv1.FailedOverVMAnnotation] = dummyFailedOverAnnVal + suffix
 	vm.Annotations[anno2extraconfig.ManagementProxyAllowListAnnotation] = dummyVmiName + suffix
 	vm.Annotations[anno2extraconfig.ManagementProxyWatermarkAnnotation] = dummyVmiName + suffix
+	vm.Annotations[vmopv1.VirtualMachineBackupVersionAnnotation] = dummyBackupVersionVal + suffix
 }
 
 func bypassUpgradeCheck(ctx *context.Context, objects ...metav1.Object) {
@@ -1766,6 +1769,7 @@ func unitTestsValidateCreate() {
 						field.Forbidden(annotationPath.Key(vmopv1.FirstBootDoneAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
 						field.Forbidden(annotationPath.Key(anno2extraconfig.ManagementProxyAllowListAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
 						field.Forbidden(annotationPath.Key(anno2extraconfig.ManagementProxyWatermarkAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
+						field.Forbidden(annotationPath.Key(vmopv1.VirtualMachineBackupVersionAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
 					),
 				},
 			),
@@ -1801,6 +1805,42 @@ func unitTestsValidateCreate() {
 						ctx.vm.Spec.Reserved = &vmopv1.VirtualMachineReservedSpec{
 							ResourcePolicyName: "resource-policy",
 						}
+					},
+					expectAllowed: true,
+				},
+			),
+			Entry("should disallow creating VM with backup version annotation set by SSO user",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.vm.Annotations[vmopv1.VirtualMachineBackupVersionAnnotation] = dummyBackupVersionVal
+					},
+					validate: doValidateWithMsg(
+						field.Forbidden(annotationPath.Key(vmopv1.VirtualMachineBackupVersionAnnotation), "modifying this annotation is not allowed for non-admin users").Error()),
+				},
+			),
+			Entry("should allow creating VM with backup version annotation set by service user",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.IsPrivilegedAccount = true
+						ctx.vm.Annotations[vmopv1.VirtualMachineBackupVersionAnnotation] = dummyBackupVersionVal
+					},
+					expectAllowed: true,
+				},
+			),
+			Entry("should disallow creating VM with empty backup version annotation set by SSO user",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.vm.Annotations[vmopv1.VirtualMachineBackupVersionAnnotation] = ""
+					},
+					validate: doValidateWithMsg(
+						field.Forbidden(annotationPath.Key(vmopv1.VirtualMachineBackupVersionAnnotation), "modifying this annotation is not allowed for non-admin users").Error()),
+				},
+			),
+			Entry("should allow creating VM with empty backup version annotation set by service user",
+				testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.IsPrivilegedAccount = true
+						ctx.vm.Annotations[vmopv1.VirtualMachineBackupVersionAnnotation] = ""
 					},
 					expectAllowed: true,
 				},
@@ -7559,6 +7599,45 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 	Context("Annotations", func() {
 		annotationPath := field.NewPath("metadata", "annotations")
 
+		DescribeTable("update of the backup version annotation",
+			func(oldVal, newVal *string, privileged bool, expectAllowed bool) {
+				var validate func(admission.Response)
+				if !expectAllowed {
+					validate = doValidateWithMsg(
+						field.Forbidden(annotationPath.Key(vmopv1.VirtualMachineBackupVersionAnnotation), "modifying this annotation is not allowed for non-admin users").Error())
+				}
+				doTest(testParams{
+					setup: func(ctx *unitValidatingWebhookContext) {
+						ctx.IsPrivilegedAccount = privileged
+						if oldVal != nil {
+							ctx.oldVM.Annotations[vmopv1.VirtualMachineBackupVersionAnnotation] = *oldVal
+						}
+						if newVal != nil {
+							ctx.vm.Annotations[vmopv1.VirtualMachineBackupVersionAnnotation] = *newVal
+						}
+					},
+					validate:      validate,
+					expectAllowed: expectAllowed,
+				})
+			},
+			Entry("should allow changing it by service user", ptr.To(dummyBackupVersionVal), ptr.To(dummyNewBackupVersionVal), true, true),
+			Entry("should allow adding it by service user", nil, ptr.To(dummyBackupVersionVal), true, true),
+			Entry("should allow setting it while empty by service user", ptr.To(""), ptr.To(dummyBackupVersionVal), true, true),
+			Entry("should allow removing it by service user", ptr.To(dummyBackupVersionVal), nil, true, true),
+			Entry("should allow clearing it by service user", ptr.To(dummyBackupVersionVal), ptr.To(""), true, true),
+			Entry("should allow adding it with an empty value by service user", nil, ptr.To(""), true, true),
+			Entry("should allow removing it while empty by service user", ptr.To(""), nil, true, true),
+			Entry("should allow keeping it by SSO user", ptr.To(dummyBackupVersionVal), ptr.To(dummyBackupVersionVal), false, true),
+			Entry("should allow keeping it while empty by SSO user", ptr.To(""), ptr.To(""), false, true),
+			Entry("should disallow changing it by SSO user", ptr.To(dummyBackupVersionVal), ptr.To(dummyNewBackupVersionVal), false, false),
+			Entry("should disallow removing it by SSO user", ptr.To(dummyBackupVersionVal), nil, false, false),
+			Entry("should disallow clearing it by SSO user", ptr.To(dummyBackupVersionVal), ptr.To(""), false, false),
+			Entry("should disallow adding it by SSO user", nil, ptr.To(dummyBackupVersionVal), false, false),
+			Entry("should disallow adding it with an empty value by SSO user", nil, ptr.To(""), false, false),
+			Entry("should disallow removing it while empty by SSO user", ptr.To(""), nil, false, false),
+			Entry("should disallow setting it while empty by SSO user", ptr.To(""), ptr.To(dummyBackupVersionVal), false, false),
+		)
+
 		DescribeTable("update", doTest,
 			Entry("should disallow updating admin-only annotations by SSO user",
 				testParams{
@@ -7583,6 +7662,7 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 						field.Forbidden(annotationPath.Key(vmopv1.FailedOverVMAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
 						field.Forbidden(annotationPath.Key(anno2extraconfig.ManagementProxyAllowListAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
 						field.Forbidden(annotationPath.Key(anno2extraconfig.ManagementProxyWatermarkAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
+						field.Forbidden(annotationPath.Key(vmopv1.VirtualMachineBackupVersionAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
 					),
 				},
 			),
@@ -7603,6 +7683,7 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 						field.Forbidden(annotationPath.Key(vmopv1.FailedOverVMAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
 						field.Forbidden(annotationPath.Key(anno2extraconfig.ManagementProxyAllowListAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
 						field.Forbidden(annotationPath.Key(anno2extraconfig.ManagementProxyWatermarkAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
+						field.Forbidden(annotationPath.Key(vmopv1.VirtualMachineBackupVersionAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
 					),
 				},
 			),

@@ -3010,6 +3010,16 @@ func (v validator) validateAnnotation(ctx *pkgctx.WebhookRequestContext, vm, old
 		}
 	}
 
+	// VM Operator compares this annotation with the backup version in the VM's
+	// ExtraConfig to detect a vendor's restore, and WCP Service's RegisterVM
+	// compares them to choose the kind of restore.
+	if annotationChanged(vm, oldVM,
+		vmopv1.VirtualMachineBackupVersionAnnotation) {
+		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(
+			vmopv1.VirtualMachineBackupVersionAnnotation),
+			modifyAnnotationNotAllowedForNonAdmin))
+	}
+
 	// The following annotations will be added by the mutation webhook upon VM creation.
 	if !reflect.DeepEqual(oldVM, &vmopv1.VirtualMachine{}) {
 		if vm.Annotations[pkgconst.CreatedAtBuildVersionAnnotationKey] != oldVM.Annotations[pkgconst.CreatedAtBuildVersionAnnotationKey] {
@@ -3028,6 +3038,14 @@ func (v validator) validateAnnotation(ctx *pkgctx.WebhookRequestContext, vm, old
 	}
 
 	return allErrs
+}
+
+// annotationChanged returns true if the annotation key is added to, removed
+// from, or changed on vm when compared with oldVM.
+func annotationChanged(vm, oldVM *vmopv1.VirtualMachine, key string) bool {
+	newVal, inNew := vm.Annotations[key]
+	oldVal, inOld := oldVM.Annotations[key]
+	return inNew != inOld || newVal != oldVal
 }
 
 func (v validator) validateMinHardwareVersion(

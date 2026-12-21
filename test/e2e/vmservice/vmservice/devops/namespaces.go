@@ -10,8 +10,13 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 	capiutil "sigs.k8s.io/cluster-api/util"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
+	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/dcli"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/kubectl"
 	libssh "github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/ssh"
@@ -19,6 +24,8 @@ import (
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/testutils"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/utils"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/common"
 	e2eConfig "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/config"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/consts"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/skipper"
@@ -30,6 +37,7 @@ type DevOpsSpecInput struct {
 	Config           *e2eConfig.E2EConfig
 	WCPClient        wcp.WorkloadManagementAPI
 	WCPNamespaceName string
+	LinuxVMName      string
 }
 
 const (
@@ -62,6 +70,7 @@ func DevOpsSpec(ctx context.Context, inputGetter func() DevOpsSpecInput) {
 		Expect(input.ClusterProxy).NotTo(BeNil(), "Invalid argument. input.ClusterProxy can't be nil when calling %s spec", devopsSpecName)
 		Expect(input.WCPClient).NotTo(BeNil(), "Invalid argument. input.WCPClient can't be nil when calling %s spec", devopsSpecName)
 		Expect(input.WCPNamespaceName).ToNot(BeEmpty(), "Invalid argument. input.WCPNamespaceName can't be empty when calling %s spec", devopsSpecName)
+		Expect(input.LinuxVMName).ToNot(BeEmpty(), "Invalid argument. input.LinuxVMName can't be empty when calling %s spec", devopsSpecName)
 		wcpClient = input.WCPClient
 		namespace = input.WCPNamespaceName
 		kubeconfigPath = input.ClusterProxy.GetKubeconfigPath()
@@ -135,6 +144,62 @@ func DevOpsSpec(ctx context.Context, inputGetter func() DevOpsSpecInput) {
 			kubectl.AssertKubectlUserCannot(ctx, userKubeconfigPath, "create", "virtualmachineservices", "-A")
 			kubectl.AssertKubectlUserCannot(ctx, userKubeconfigPath, "create", "virtualmachinepublishrequests", "-A")
 			kubectl.AssertKubectlUserCannot(ctx, userKubeconfigPath, "create", "webconsolerequests", "-A")
+		})
+
+		It("Should let only a privileged account set the backup version annotation of a VM", Label("experimental"), func() {
+			kubectl.AssertKubectlUserCan(ctx, userKubeconfigPath, "create", "virtualmachine", "-n", namespace)
+			kubectl.AssertKubectlUserCan(ctx, userKubeconfigPath, "patch", "virtualmachine", "-n", namespace)
+
+			adminProxy, err := input.ClusterProxy.(*common.VMServiceClusterProxy).NewAdminClusterProxy(ctx)
+			Expect(err).ToNot(HaveOccurred(), "failed to create the admin cluster proxy")
+			DeferCleanup(adminProxy.Dispose)
+			adminClient, err := adminProxy.GetAdminClient()
+			Expect(err).ToNot(HaveOccurred(), "failed to get the admin client")
+
+			vm, err := utils.GetVirtualMachine(ctx, adminClient, namespace, input.LinuxVMName)
+			Expect(err).ToNot(HaveOccurred(), "failed to get VirtualMachine %s", input.LinuxVMName)
+			newVersion := vm.Annotations[vmopv1.VirtualMachineBackupVersionAnnotation] + "1"
+			changedVM := vm.DeepCopy()
+			metav1.SetMetaDataAnnotation(&changedVM.ObjectMeta, vmopv1.VirtualMachineBackupVersionAnnotation, newVersion)
+			newVM := &vmopv1.VirtualMachine{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace:   namespace,
+					Name:        fmt.Sprintf("backup-version-%s", capiutil.RandomString(4)),
+					Annotations: map[string]string{vmopv1.VirtualMachineBackupVersionAnnotation: newVersion},
+				},
+				Spec: vmopv1.VirtualMachineSpec{
+					ClassName:    vm.Spec.ClassName,
+					ImageName:    vm.Spec.ImageName,
+					StorageClass: vm.Spec.StorageClass,
+					PowerState:   vmopv1.VirtualMachinePowerStateOff,
+				},
+			}
+			refusal := field.Forbidden(field.NewPath("metadata", "annotations").Key(vmopv1.VirtualMachineBackupVersionAnnotation),
+				"modifying this annotation is not allowed for non-admin users").Error()
+
+			// Every write is a server-side dry run: the VM webhooks declare
+			// sideEffects None, so they still run, the shared VM keeps the backup
+			// version that VM Operator compares with its backups, and no VM is
+			// created.
+			devopsClient := framework.NewClusterProxy("devops-user", userKubeconfigPath, input.ClusterProxy.GetScheme()).GetClient()
+
+			By("A DevOps user's create with the annotation is refused")
+			Expect(devopsClient.Create(ctx, newVM.DeepCopy(), ctrlclient.DryRunAll)).To(MatchError(ContainSubstring(refusal)),
+				"the webhook must refuse the DevOps user's create with a backup version")
+
+			By("A DevOps user's write of the backup version on an update is refused")
+			Expect(devopsClient.Patch(ctx, changedVM.DeepCopy(), ctrlclient.MergeFrom(vm), ctrlclient.DryRunAll)).To(MatchError(ContainSubstring(refusal)),
+				"the webhook must refuse the DevOps user's write of the backup version")
+
+			By("A privileged account's same create is admitted")
+			Expect(adminClient.Create(ctx, newVM, ctrlclient.DryRunAll)).To(Succeed(),
+				"failed to create a VM with a backup version as a privileged account in a dry run")
+
+			By("A privileged account's same write is admitted")
+			Expect(adminClient.Patch(ctx, changedVM, ctrlclient.MergeFrom(vm), ctrlclient.DryRunAll)).To(Succeed(),
+				"failed to write the backup version as a privileged account in a dry run")
+			Expect(changedVM.Annotations).To(HaveKeyWithValue(vmopv1.VirtualMachineBackupVersionAnnotation, newVersion),
+				"the dry run must return the written backup version")
 		})
 	})
 }

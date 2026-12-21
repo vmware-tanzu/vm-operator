@@ -19,22 +19,22 @@ func intersectCPUAdvanced(
 	const name = "cpuAdvanced"
 	a, b, ok := openSection(u, a, b)
 	if !ok {
-		return field[vmopv1.VirtualMachineClassCPUAdvancedPolicy](u, name, a, b, nil)
+		return intersectField[vmopv1.VirtualMachineClassCPUAdvancedPolicy](u, name, a, b, nil)
 	}
 
 	return &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
 		Topology: intersectTopology(u, a.Topology, b.Topology),
-		LatencySensitivity: field[vmopv1.EnumPolicy](u, name+".latencySensitivity",
+		LatencySensitivity: intersectField[vmopv1.EnumPolicy](u, name+".latencySensitivity",
 			a.LatencySensitivity, b.LatencySensitivity, nil),
-		HotAddEnabled: field[vmopv1.BoolPolicy](u, name+".hotAddEnabled",
+		HotAddEnabled: intersectField[vmopv1.BoolPolicy](u, name+".hotAddEnabled",
 			a.HotAddEnabled, b.HotAddEnabled, nil),
-		IOMMUEnabled: field[vmopv1.BoolPolicy](u, name+".iommuEnabled",
+		IOMMUEnabled: intersectField[vmopv1.BoolPolicy](u, name+".iommuEnabled",
 			a.IOMMUEnabled, b.IOMMUEnabled, nil),
-		NestedHardwareVirtualizationEnabled: field(u, name+".nestedHardwareVirtualizationEnabled",
+		NestedHardwareVirtualizationEnabled: intersectField(u, name+".nestedHardwareVirtualizationEnabled",
 			a.NestedHardwareVirtualizationEnabled, b.NestedHardwareVirtualizationEnabled, IntersectBool),
-		PerformanceCountersEnabled: field(u, name+".performanceCountersEnabled",
+		PerformanceCountersEnabled: intersectField(u, name+".performanceCountersEnabled",
 			a.PerformanceCountersEnabled, b.PerformanceCountersEnabled, IntersectBool),
-		ReservationLockedToMax: field[vmopv1.BoolPolicy](u, name+".reservationLockedToMax",
+		ReservationLockedToMax: intersectField[vmopv1.BoolPolicy](u, name+".reservationLockedToMax",
 			a.ReservationLockedToMax, b.ReservationLockedToMax, nil),
 	}
 }
@@ -46,15 +46,15 @@ func intersectTopology(
 	const name = "cpuAdvanced.topology"
 	a, b, ok := openSection(u, a, b)
 	if !ok {
-		return field[vmopv1.VirtualMachineClassCPUTopologyPolicy](u, name, a, b, nil)
+		return intersectField[vmopv1.VirtualMachineClassCPUTopologyPolicy](u, name, a, b, nil)
 	}
 
 	return &vmopv1.VirtualMachineClassCPUTopologyPolicy{
-		CoresPerSocket: field(u, name+".coresPerSocket",
+		CoresPerSocket: intersectField(u, name+".coresPerSocket",
 			a.CoresPerSocket, b.CoresPerSocket, IntersectIntRange),
-		VNUMANodeCount: field(u, name+".vnumaNodeCount",
+		VNUMANodeCount: intersectField(u, name+".vnumaNodeCount",
 			a.VNUMANodeCount, b.VNUMANodeCount, IntersectIntRange),
-		NUMAFixedAutoAffinityEnabled: field[vmopv1.BoolPolicy](u, name+".numaFixedAutoAffinityEnabled",
+		NUMAFixedAutoAffinityEnabled: intersectField[vmopv1.BoolPolicy](u, name+".numaFixedAutoAffinityEnabled",
 			a.NUMAFixedAutoAffinityEnabled, b.NUMAFixedAutoAffinityEnabled, nil),
 	}
 }
@@ -69,13 +69,13 @@ func intersectMemoryAdvanced(
 	const name = "memoryAdvanced"
 	a, b, ok := openSection(u, a, b)
 	if !ok {
-		return field[vmopv1.VirtualMachineClassMemoryAdvancedPolicy](u, name, a, b, nil)
+		return intersectField[vmopv1.VirtualMachineClassMemoryAdvancedPolicy](u, name, a, b, nil)
 	}
 
 	return &vmopv1.VirtualMachineClassMemoryAdvancedPolicy{
-		HotAddEnabled: field[vmopv1.BoolPolicy](u, name+".hotAddEnabled",
+		HotAddEnabled: intersectField[vmopv1.BoolPolicy](u, name+".hotAddEnabled",
 			a.HotAddEnabled, b.HotAddEnabled, nil),
-		ReservationLockedToMax: field[vmopv1.BoolPolicy](u, name+".reservationLockedToMax",
+		ReservationLockedToMax: intersectField[vmopv1.BoolPolicy](u, name+".reservationLockedToMax",
 			a.ReservationLockedToMax, b.ReservationLockedToMax, nil),
 	}
 }

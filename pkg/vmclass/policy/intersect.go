@@ -54,29 +54,29 @@ func Intersect(a, b *vmopv1.VirtualMachineClassSpec) (vmopv1.VirtualMachineClass
 		out.UnlistedFieldPolicy = b.UnlistedFieldPolicy
 	}
 
-	out.CPU = field(u, "cpu", a.CPU, b.CPU, IntersectIntRange)
-	out.Memory = field(u, "memory", a.Memory, b.Memory, IntersectQuantityRange)
+	out.CPU = intersectField(u, "cpu", a.CPU, b.CPU, IntersectIntRange)
+	out.Memory = intersectField(u, "memory", a.Memory, b.Memory, IntersectQuantityRange)
 
-	out.Hardware.Version = field(u, "hardware.version",
+	out.Hardware.Version = intersectField(u, "hardware.version",
 		a.Hardware.Version, b.Hardware.Version, IntersectIntRange)
-	out.Hardware.VGPUs = field(u, "hardware.vGPUs",
+	out.Hardware.VGPUs = intersectField(u, "hardware.vGPUs",
 		a.Hardware.VGPUs, b.Hardware.VGPUs, IntersectVGPUs)
-	out.Hardware.DynamicDirectPathIODevices = field(u, "hardware.dynamicDirectPathIODevices",
+	out.Hardware.DynamicDirectPathIODevices = intersectField(u, "hardware.dynamicDirectPathIODevices",
 		a.Hardware.DynamicDirectPathIODevices, b.Hardware.DynamicDirectPathIODevices,
 		IntersectDirectPathIODevices)
 	out.Hardware.InstanceStorage = a.Hardware.InstanceStorage.DeepCopy()
 
-	out.Network.Interfaces = field[vmopv1.NetworkInterfaceListPolicy](u, "network.interfaces",
+	out.Network.Interfaces = intersectField[vmopv1.NetworkInterfaceListPolicy](u, "network.interfaces",
 		a.Network.Interfaces, b.Network.Interfaces, nil)
 
 	ar, br := &a.Resources, &b.Resources
-	out.Resources.Requests.CPUFrequency = field(u, "resources.requests.cpuFrequency",
+	out.Resources.Requests.CPUFrequency = intersectField(u, "resources.requests.cpuFrequency",
 		ar.Requests.CPUFrequency, br.Requests.CPUFrequency, IntersectCPUFrequencyRange)
-	out.Resources.Requests.Memory = field(u, "resources.requests.memory",
+	out.Resources.Requests.Memory = intersectField(u, "resources.requests.memory",
 		ar.Requests.Memory, br.Requests.Memory, IntersectQuantityRange)
-	out.Resources.Limits.CPUFrequency = field(u, "resources.limits.cpuFrequency",
+	out.Resources.Limits.CPUFrequency = intersectField(u, "resources.limits.cpuFrequency",
 		ar.Limits.CPUFrequency, br.Limits.CPUFrequency, IntersectCPUFrequencyRange)
-	out.Resources.Limits.Memory = field(u, "resources.limits.memory",
+	out.Resources.Limits.Memory = intersectField(u, "resources.limits.memory",
 		ar.Limits.Memory, br.Limits.Memory, IntersectQuantityRange)
 
 	out.Advanced = intersectAdvanced(u, a.Advanced, b.Advanced)
@@ -84,7 +84,7 @@ func Intersect(a, b *vmopv1.VirtualMachineClassSpec) (vmopv1.VirtualMachineClass
 	out.CPUAdvanced = intersectCPUAdvanced(u, a.CPUAdvanced, b.CPUAdvanced)
 	out.MemoryAdvanced = intersectMemoryAdvanced(u, a.MemoryAdvanced, b.MemoryAdvanced)
 	out.BootOptions = a.BootOptions.DeepCopy()
-	out.ReservedProfileName = field[vmopv1.EnumPolicy](u, "reservedProfileName",
+	out.ReservedProfileName = intersectField[vmopv1.EnumPolicy](u, "reservedProfileName",
 		a.ReservedProfileName, b.ReservedProfileName, nil)
 
 	return out, issues
@@ -122,7 +122,7 @@ func intersectAdvanced(
 	}
 
 	bools := func(name string, a, b *vmopv1.BoolPolicy) *vmopv1.BoolPolicy {
-		return field[vmopv1.BoolPolicy](u, "advanced."+name, a, b, nil)
+		return intersectField[vmopv1.BoolPolicy](u, "advanced."+name, a, b, nil)
 	}
 
 	// A list b does not list still needs a's denied values taken out of its
@@ -140,9 +140,9 @@ func intersectAdvanced(
 		CPUAffinityExclusiveNoStatsEnabled: bools("cpuAffinityExclusiveNoStatsEnabled",
 			a.CPUAffinityExclusiveNoStatsEnabled, b.CPUAffinityExclusiveNoStatsEnabled),
 		VMXSwapEnabled: bools("vmxSwapEnabled", a.VMXSwapEnabled, b.VMXSwapEnabled),
-		PNUMANodeAffinity: field(u, "advanced.pnumaNodeAffinity",
+		PNUMANodeAffinity: intersectField(u, "advanced.pnumaNodeAffinity",
 			a.PNUMANodeAffinity, pnuma, IntersectInt32List),
-		ExtraConfig: field[vmopv1.ExtraConfigListPolicy](u, "advanced.extraConfig",
+		ExtraConfig: intersectField[vmopv1.ExtraConfigListPolicy](u, "advanced.extraConfig",
 			a.ExtraConfig, b.ExtraConfig, nil),
 		ChangeBlockTracking:           a.ChangeBlockTracking.DeepCopy(),
 		BootDiskCapacity:              a.BootDiskCapacity.DeepCopy(),
@@ -156,10 +156,10 @@ type unlisted struct {
 	issues *ComplianceIssues
 }
 
-// field applies the unlisted field rules of Intersect to one field, and calls
+// intersectField applies the unlisted field rules of Intersect to one field, and calls
 // both when both sides list it. A nil both means the field has no intersect
 // rule yet.
-func field[T any, P interface {
+func intersectField[T any, P interface {
 	*T
 	DeepCopy() *T
 }](

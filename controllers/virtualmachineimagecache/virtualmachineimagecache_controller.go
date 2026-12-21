@@ -330,6 +330,13 @@ func (r *Reconciler) reconcileFiles(
 	files, err := imagecache.ResolveFiles(ctx, vcClient, obj, item, copyClient)
 	if err != nil {
 		pkgcond.MarkError(obj, vmopv1.VirtualMachineImageCacheConditionFilesReady, conditionReasonFailed, err)
+		// Always surface the failure on FilesReady. Only return the error,
+		// and so requeue with backoff, for blob items and items whose
+		// library lookup failed: their failures can clear on their own
+		// (a lookup error, or a subscribed library that is still
+		// syncing). Other failures are recorded on the condition but not
+		// retried until something else triggers a reconcile, which is
+		// how this stage behaved before blob caching was added.
 		if item != nil && (item.IsBlob || item.LookupErr != nil) {
 			return err
 		}

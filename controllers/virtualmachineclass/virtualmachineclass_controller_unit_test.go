@@ -391,6 +391,10 @@ func unitTestsZoneBackfill() {
 		// stamps is whether the class mutation webhook that serves a patch
 		// stamps the class, which the fake client does not run.
 		stamps bool
+
+		// minMHz is the minimum host CPU frequency of the VM provider, which
+		// decides if zone data is available without the classless capability.
+		minMHz func() uint64
 	)
 
 	zoneData := func(generation, observed int64) []client.Object {
@@ -426,6 +430,7 @@ func unitTestsZoneBackfill() {
 		patches = nil
 		patchErr = nil
 		stamps = false
+		minMHz = nil
 		initObjs = zoneData(1, 1)
 
 		class = &vmopv1.VirtualMachineClass{
@@ -465,7 +470,8 @@ func unitTestsZoneBackfill() {
 				return nil
 			},
 		}, append([]client.Object{class}, initObjs...)...)
-		reconciler = virtualmachineclass.NewReconciler(ctx, c, suite.GetLogger(), nil)
+		reconciler = virtualmachineclass.NewReconcilerWithMinCPUFrequency(
+			ctx, c, suite.GetLogger(), nil, minMHz)
 	})
 
 	When("the class lacks the stamp and zone data is available", func() {
@@ -559,9 +565,103 @@ func unitTestsZoneBackfill() {
 			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
 				config.Features.VMServiceClasslessVM = false
 			})
+			// The zone objects do not matter without the capability.
+			initObjs = nil
 		})
 
-		It("does not nudge", func() {
+		When("the minimum host CPU frequency is known", func() {
+			BeforeEach(func() { minMHz = func() uint64 { return 2400 } })
+
+			It("nudges a class that lacks the stamp", func() {
+				Expect(reconcile()).To(Equal(ctrl.Result{}))
+				Expect(patches).To(HaveLen(1))
+				Expect(patches[0]).To(MatchJSON(`{"metadata":{"resourceVersion":"999"}}`))
+			})
+
+			When("the patch stamps the class", func() {
+				BeforeEach(func() { stamps = true })
+
+				It("stops there, leaving the rest to the event the write causes", func() {
+					Expect(reconcile()).To(Equal(ctrl.Result{}))
+					Expect(patches).To(HaveLen(1))
+				})
+			})
+
+			When("the class has the current stamp", func() {
+				BeforeEach(func() { stamp(class) })
+
+				It("does not nudge", func() {
+					Expect(reconcile()).To(Equal(ctrl.Result{}))
+					Expect(patches).To(BeEmpty())
+				})
+			})
+
+			When("the class is being deleted", func() {
+				BeforeEach(func() {
+					class.Finalizers = []string{"test"}
+					class.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+				})
+
+				It("does not nudge", func() {
+					Expect(reconcile()).To(Equal(ctrl.Result{}))
+					Expect(patches).To(BeEmpty())
+				})
+			})
+		})
+
+		When("the minimum host CPU frequency is not known yet", func() {
+			BeforeEach(func() { minMHz = func() uint64 { return 0 } })
+
+			It("does not nudge and requeues", func() {
+				Expect(reconcile()).To(Equal(ctrl.Result{RequeueAfter: 30 * time.Second}))
+				Expect(patches).To(BeEmpty())
+			})
+
+			When("the class has the current stamp", func() {
+				BeforeEach(func() { stamp(class) })
+
+				It("does not requeue", func() {
+					Expect(reconcile()).To(Equal(ctrl.Result{}))
+					Expect(patches).To(BeEmpty())
+				})
+			})
+
+			It("still reconciles the class instances", func() {
+				pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+					config.Features.ImmutableClasses = true
+				})
+				Expect(reconcile()).To(Equal(ctrl.Result{RequeueAfter: 30 * time.Second}))
+
+				var list vmopv1.VirtualMachineClassInstanceList
+				Expect(c.List(ctx, &list)).To(Succeed())
+				Expect(list.Items).To(HaveLen(1))
+			})
+		})
+
+		When("there is no provider", func() {
+			It("does not nudge and requeues", func() {
+				Expect(reconcile()).To(Equal(ctrl.Result{RequeueAfter: 30 * time.Second}))
+				Expect(patches).To(BeEmpty())
+			})
+		})
+	})
+
+	When("the classless VM capability is enabled and the provider frequency is not known", func() {
+		BeforeEach(func() { minMHz = func() uint64 { return 0 } })
+
+		It("nudges from the zone objects and does not requeue", func() {
+			Expect(reconcile()).To(Equal(ctrl.Result{}))
+			Expect(patches).To(HaveLen(1))
+		})
+	})
+
+	When("the classless VM capability is enabled and zone data is not available", func() {
+		BeforeEach(func() {
+			initObjs = nil
+			minMHz = func() uint64 { return 2400 }
+		})
+
+		It("does not nudge and does not requeue, since the watches report the data", func() {
 			Expect(reconcile()).To(Equal(ctrl.Result{}))
 			Expect(patches).To(BeEmpty())
 		})

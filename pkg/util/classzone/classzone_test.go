@@ -17,6 +17,7 @@ import (
 
 	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 
+	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/classzone"
@@ -86,10 +87,18 @@ var _ = Describe(
 			return o
 		}
 
-		DescribeTable("reads the zone objects",
+		classlessCtx := func(classless bool) context.Context {
+			return pkgcfg.UpdateContext(
+				pkgcfg.NewContextWithDefaultConfig(),
+				func(config *pkgcfg.Config) {
+					config.Features.VMServiceClasslessVM = classless
+				})
+		}
+
+		DescribeTable("reads the zone objects with the classless capability",
 			func(objs []client.Object, expected bool) {
 				ok, err := classzone.DataAvailable(
-					context.Background(), builder.NewFakeClient(objs...))
+					classlessCtx(true), builder.NewFakeClient(objs...), nil)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(ok).To(Equal(expected))
 			},
@@ -106,13 +115,46 @@ var _ = Describe(
 				[]client.Object{configOptions(), guestOptions()}, false),
 		)
 
+		It("ignores the provider frequency with the classless capability", func() {
+			ok, err := classzone.DataAvailable(
+				classlessCtx(true), builder.NewFakeClient(), func() uint64 { return 2000 })
+			Expect(err).ToNot(HaveOccurred())
+			Expect(ok).To(BeFalse())
+		})
+
+		DescribeTable("reads the provider frequency without the classless capability",
+			func(providerMHz func() uint64, expected bool) {
+				// The zone objects are present but are not what decides.
+				objs := []client.Object{target(1), configOptions(), guestOptions()}
+				ok, err := classzone.DataAvailable(
+					classlessCtx(false), builder.NewFakeClient(objs...), providerMHz)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(ok).To(Equal(expected))
+			},
+			Entry("there is no provider", nil, false),
+			Entry("the frequency is not known yet", func() uint64 { return 0 }, false),
+			Entry("the frequency is known", func() uint64 { return 2400 }, true),
+		)
+
+		It("does not read the zone objects without the classless capability", func() {
+			c := builder.NewFakeClientWithInterceptors(interceptor.Funcs{
+				List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
+					return errors.New("boom")
+				},
+			})
+			ok, err := classzone.DataAvailable(
+				classlessCtx(false), c, func() uint64 { return 2400 })
+			Expect(err).ToNot(HaveOccurred())
+			Expect(ok).To(BeTrue())
+		})
+
 		It("returns a list error", func() {
 			c := builder.NewFakeClientWithInterceptors(interceptor.Funcs{
 				List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
 					return errors.New("boom")
 				},
 			})
-			_, err := classzone.DataAvailable(context.Background(), c)
+			_, err := classzone.DataAvailable(classlessCtx(true), c, nil)
 			Expect(err).To(MatchError("boom"))
 		})
 	})

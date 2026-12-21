@@ -17,6 +17,7 @@ import (
 	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/classzone"
 )
@@ -81,7 +82,8 @@ func ZoneDataMapper(
 
 // nudgeZoneBackfill writes a class that lacks the current zone backfill stamp
 // again, if the zone data its defaults depend on is available. It reports
-// whether the write changed the class.
+// whether the write changed the class, and whether the data is not available
+// yet and the caller has to look again later.
 //
 // The class mutation webhook fills in the defaults that depend on zone data,
 // such as the minimum host CPU frequency, but it can only do that when the class
@@ -90,28 +92,32 @@ func ZoneDataMapper(
 // nothing, which the API server still admits as an UPDATE, so the webhook runs
 // again and stamps the class if it can now resolve everything. If it can, the
 // API server stores the result, otherwise the patch changes nothing and writes
-// nothing. This does not retry: the next zone data event evaluates the class
-// again.
+// nothing.
+//
+// What zone data is, see classzone.DataAvailable, depends on the classless VM
+// capability. With it, the zone data objects are watched, and an event
+// evaluates the class again, so there is nothing to wait for. Without it there
+// is nothing to watch, since the frequency is cached on the VM provider, so the
+// caller is told to requeue until it is known.
 //
 // The patch carries the resource version it was built from, so it fails with a
 // conflict instead of overwriting a concurrent write. The write that conflicted
 // enqueues the class again, so a conflict is not an error, and it counts as a
 // change since the class is stale.
-//
-// The zone data objects exist only with the classless VM capability enabled,
-// so this does nothing without it.
 func (r *Reconciler) nudgeZoneBackfill(
 	ctx context.Context,
-	class *vmopv1.VirtualMachineClass,
-	classless bool) (bool, error) {
+	class *vmopv1.VirtualMachineClass) (changed bool, wait bool, err error) {
 
-	if !classless || classzone.IsBackfilled(class.Annotations) {
-		return false, nil
+	if classzone.IsBackfilled(class.Annotations) {
+		return false, false, nil
 	}
 
-	available, err := classzone.DataAvailable(ctx, r.Client)
-	if err != nil || !available {
-		return false, err
+	available, err := classzone.DataAvailable(ctx, r.Client, r.minCPUFrequencyMHz)
+	if err != nil {
+		return false, false, err
+	}
+	if !available {
+		return false, !pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM, nil
 	}
 
 	written := class.DeepCopy()
@@ -121,11 +127,11 @@ func (r *Reconciler) nudgeZoneBackfill(
 		client.MergeFromWithOptions(class, client.MergeFromWithOptimisticLock{})); err != nil {
 
 		if apierrors.IsConflict(err) {
-			return true, nil
+			return true, false, nil
 		}
-		return false, err
+		return false, false, err
 	}
 
 	return !apiequality.Semantic.DeepEqual(class.Spec, written.Spec) ||
-		!apiequality.Semantic.DeepEqual(class.Annotations, written.Annotations), nil
+		!apiequality.Semantic.DeepEqual(class.Annotations, written.Annotations), false, nil
 }

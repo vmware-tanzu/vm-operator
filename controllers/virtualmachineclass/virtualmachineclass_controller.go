@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/cespare/xxhash/v2"
 	"github.com/go-logr/logr"
@@ -44,11 +45,12 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 		controllerNameShort = fmt.Sprintf("%s-controller", strings.ToLower(controlledTypeName))
 	)
 
-	r := NewReconciler(
+	r := NewReconcilerWithMinCPUFrequency(
 		ctx,
 		mgr.GetClient(),
 		ctrl.Log.WithName("controllers").WithName(controlledTypeName),
 		record.New(mgr.GetEventRecorder(controllerNameShort)),
+		cpuMinFrequencyFn(ctx),
 	)
 
 	builder := ctrl.NewControllerManagedBy(mgr).
@@ -79,17 +81,47 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 		Complete(r)
 }
 
-// NewReconciler returns a new Reconciler.
+// cpuMinFrequencyFn returns the function that reads the minimum host CPU
+// frequency the VM provider cached, or nil if there is no provider.
+func cpuMinFrequencyFn(ctx *pkgctx.ControllerManagerContext) func() uint64 {
+	if ctx.VMProvider == nil {
+		return nil
+	}
+	return ctx.VMProvider.CPUMinFrequencyMHz
+}
+
+// zoneDataRequeueAfter is how long to wait to look again for zone data that is
+// not available yet and that no watch reports, see nudgeZoneBackfill.
+const zoneDataRequeueAfter = 30 * time.Second
+
+// NewReconciler returns a new Reconciler. It has no source for the minimum
+// host CPU frequency, see NewReconcilerWithMinCPUFrequency.
 func NewReconciler(
 	ctx context.Context,
 	client client.Client,
 	logger logr.Logger,
 	recorder record.Recorder) *Reconciler {
+
+	return NewReconcilerWithMinCPUFrequency(ctx, client, logger, recorder, nil)
+}
+
+// NewReconcilerWithMinCPUFrequency returns a new Reconciler. If the classless
+// VM capability is disabled, minCPUFrequencyMHz tells whether the zone data of
+// the classes is available: it returns the minimum host CPU frequency the VM
+// provider cached, or zero until it is known.
+func NewReconcilerWithMinCPUFrequency(
+	ctx context.Context,
+	client client.Client,
+	logger logr.Logger,
+	recorder record.Recorder,
+	minCPUFrequencyMHz func() uint64) *Reconciler {
+
 	return &Reconciler{
-		Context:  ctx,
-		Client:   client,
-		Logger:   logger,
-		Recorder: recorder,
+		Context:            ctx,
+		Client:             client,
+		Logger:             logger,
+		Recorder:           recorder,
+		minCPUFrequencyMHz: minCPUFrequencyMHz,
 	}
 }
 
@@ -99,6 +131,8 @@ type Reconciler struct {
 	Context  context.Context
 	Logger   logr.Logger
 	Recorder record.Recorder
+
+	minCPUFrequencyMHz func() uint64
 }
 
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclasses,verbs=get;list;watch;create;update;patch;delete
@@ -115,11 +149,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
+	var result ctrl.Result
 	if vmClass.DeletionTimestamp.IsZero() {
-		changed, err := r.nudgeZoneBackfill(
-			ctx,
-			vmClass,
-			pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM)
+		changed, wait, err := r.nudgeZoneBackfill(ctx, vmClass)
 		if err != nil {
 			return ctrl.Result{}, fmt.Errorf(
 				"failed to backfill the zone defaults of VirtualMachineClass %s: %w", req.NamespacedName, err)
@@ -127,6 +159,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 		if changed {
 			// The write enqueues the class again with the result.
 			return ctrl.Result{}, nil
+		}
+		if wait {
+			// Nothing reports the data when it becomes available.
+			result.RequeueAfter = zoneDataRequeueAfter
 		}
 	}
 
@@ -159,7 +195,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 		return ctrl.Result{}, err
 	}
 
-	return ctrl.Result{}, nil
+	return result, nil
 }
 
 func (r *Reconciler) ReconcileNormal(vmClassCtx *pkgctx.VirtualMachineClassContext) error {

@@ -7,8 +7,21 @@ package fault
 import (
 	"strings"
 
+	vimfault "github.com/vmware/govmomi/fault"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 )
+
+// IsFileNotFound reports whether err, the error of a vSphere task, is a
+// FileNotFound fault or a SystemError fault whose reason is "No such file or
+// directory".
+func IsFileNotFound(err error) bool {
+	if vimfault.Is(err, &vimtypes.FileNotFound{}) {
+		return true
+	}
+	var sysErr *vimtypes.SystemError
+	_, ok := vimfault.As(err, &sysErr)
+	return ok && sysErr.Reason == "No such file or directory"
+}
 
 // LocalizedMessagesFromFault extracts unique localized and FaultMessage details,
 // including nested NoCompatibleHost errors. Messages are trimmed of trailing

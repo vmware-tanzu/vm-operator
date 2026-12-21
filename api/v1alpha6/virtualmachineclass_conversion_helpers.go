@@ -338,11 +338,17 @@ func restoreClassData(inMeta, outMeta *metav1.ObjectMeta, preserved any, kind st
 const legacyCPUDataKey = "legacyCPU"
 
 func setLegacyCPUInConversionData(meta *metav1.ObjectMeta, legacy string) error {
-	var data map[string]any
+	// Keep the other entries as raw JSON so that a large integer in the
+	// preserved spec survives without a decode and encode through float64.
+	var data map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(meta.Annotations[utilconversion.AnnotationKey]), &data); err != nil {
 		return err
 	}
-	data[legacyCPUDataKey] = legacy
+	encoded, err := json.Marshal(legacy)
+	if err != nil {
+		return err
+	}
+	data[legacyCPUDataKey] = encoded
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return err

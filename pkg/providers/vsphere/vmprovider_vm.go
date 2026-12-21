@@ -2503,7 +2503,7 @@ func (vs *vSphereVMProvider) vmCreateGetVirtualMachineClass(
 	if !IsVirtualMachineClassReady(vmCtx, &vmClass) {
 		// The class is written when zone data arrives, which re-enqueues the
 		// VMs that use it, so there is nothing to poll for.
-		return pkgerr.NoRequeueNoErr("class is not ready")
+		return pkgerr.NoRequeueNoErr(fmt.Sprintf("class %s is not ready", vmClass.Name))
 	}
 
 	createArgs.VMClass = vmClass

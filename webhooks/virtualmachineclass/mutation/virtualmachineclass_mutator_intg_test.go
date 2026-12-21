@@ -98,6 +98,11 @@ func intgTestsMutating() {
 				testCtx := ctx
 				DeferCleanup(func() {
 					Expect(client.IgnoreNotFound(testCtx.Client.Delete(testCtx, target))).To(Succeed())
+					Eventually(func(g Gomega) {
+						var list vimv1.ConfigTargetList
+						g.Expect(testCtx.Client.List(testCtx, &list)).To(Succeed())
+						g.Expect(list.Items).To(BeEmpty())
+					}).Should(Succeed())
 				})
 				target.Status.MinHostCPUMHz = 2000
 				Expect(ctx.Client.Status().Update(ctx, target)).To(Succeed())
@@ -135,13 +140,18 @@ func intgTestsMutating() {
 				// The webhook reads the ConfigTarget from the manager's
 				// cache, so wait for it to see the minimum.
 				Eventually(func(g Gomega) {
-					var list vimv1.ConfigTargetList
-					g.Expect(ctx.Client.List(ctx, &list)).To(Succeed())
-					g.Expect(list.Items).ToNot(BeEmpty())
+					var got vimv1.ConfigTarget
+					g.Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(target), &got)).To(Succeed())
+					g.Expect(got.Status.MinHostCPUMHz).To(BeNumerically("==", 2000))
 				}).Should(Succeed())
 			})
 			AfterEach(func() {
 				Expect(client.IgnoreNotFound(ctx.Client.Delete(ctx, target))).To(Succeed())
+				Eventually(func(g Gomega) {
+					var list vimv1.ConfigTargetList
+					g.Expect(ctx.Client.List(ctx, &list)).To(Succeed())
+					g.Expect(list.Items).To(BeEmpty())
+				}).Should(Succeed())
 			})
 
 			It("sets the frequency of cores an older API version wrote", func() {

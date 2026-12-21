@@ -269,6 +269,8 @@ func (s *VMProvider) ComputeCPUMinFrequency(ctx context.Context) error {
 	return nil
 }
 
+// CPUMinFrequencyMHz returns the minimum host CPU frequency in MHz that the
+// fake provider reports, or zero if CPUMinFrequencyMHzFn is not set.
 func (s *VMProvider) CPUMinFrequencyMHz() uint64 {
 	s.Lock()
 	defer s.Unlock()

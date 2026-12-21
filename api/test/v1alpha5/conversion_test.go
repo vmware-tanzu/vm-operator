@@ -1951,17 +1951,8 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(down.ConvertTo(&restored)).To(Succeed())
 				Expect(apiequality.Semantic.DeepEqual(restored.Spec.Resources, hub.Spec.Resources)).To(BeTrue())
 				Expect(restored.Annotations).To(Equal(hub.Annotations))
-				legacyLimits := func() string {
-					data, err := json.Marshal(down)
-					Expect(err).NotTo(HaveOccurred())
-					var obj map[string]any
-					Expect(json.Unmarshal(data, &obj)).To(Succeed())
-					limits, _, err := unstructured.NestedMap(obj, "spec", "policies", "resources", "limits")
-					Expect(err).NotTo(HaveOccurred())
-					return limits["cpu"].(string)
-				}
 				// An older client still reads the cores it wrote.
-				Expect(legacyLimits()).To(Equal("2"))
+				Expect(legacyLimits(down)["cpu"]).To(Equal("2"))
 			})
 
 			It("projects unset requests and limits to zero legacy values", func() {

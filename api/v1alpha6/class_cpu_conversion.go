@@ -108,6 +108,9 @@ func ClassCPUCoresToFrequency(cores resource.Quantity, mhz int64) int64 {
 // ClassCPUFrequencyToCores returns the cores of a frequency, in MHz, at the
 // given minimum host CPU frequency, rounded to a whole milli-core.
 func ClassCPUFrequencyToCores(freq, mhz int64) resource.Quantity {
+	if mhz <= 0 {
+		return resource.Quantity{}
+	}
 	return *resource.NewMilliQuantity(int64(math.Round(float64(freq)*1000/float64(mhz))), resource.DecimalSI)
 }
 
@@ -123,7 +126,7 @@ func FixedClassCPUFrequency(mhz int64) *CPUFrequencyRange {
 // class's range for the value, which is nil when it is unset. Cores that are
 // not a positive quantity never resolve, so they do not need the minimum.
 func (v ClassLegacyCPUValue) NeedsMinHostMHz(freq *CPUFrequencyRange) bool {
-	if v.MHz != 0 {
+	if v.MHz > 0 {
 		return false
 	}
 	if freq == nil {

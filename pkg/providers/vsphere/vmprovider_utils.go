@@ -105,7 +105,13 @@ func GetVirtualMachineClass(
 		return vmopv1.VirtualMachineClass{}, err
 	}
 
-	conditions.MarkTrue(vmCtx.VM, vmopv1.VirtualMachineConditionClassReady)
+	// A class that is not backfilled yet is not ready, and the caller marks the
+	// condition False, see IsVirtualMachineClassReady. Marking it True here
+	// first would flip the condition, and reset its transition time, on every
+	// reconcile.
+	if classzone.IsBackfilled(obj.Annotations) {
+		conditions.MarkTrue(vmCtx.VM, vmopv1.VirtualMachineConditionClassReady)
+	}
 
 	return obj, nil
 }

@@ -24,6 +24,7 @@ import (
 
 	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
@@ -631,7 +632,16 @@ func verifyLegacyCase(
 
 	ginkgo.By("verifying the converted v1alpha6 class")
 	class := &vmopv1.VirtualMachineClass{}
-	Expect(client.Get(ctx, classKey, class)).To(Succeed())
+	// A legacy CPU in cores is resolved to a frequency by the class mutating
+	// webhook, which runs when the class controller writes the class once zone
+	// data is available, so wait for the class to carry the zone backfill
+	// stamp.
+	Eventually(func(g Gomega) {
+		g.Expect(client.Get(ctx, classKey, class)).To(Succeed())
+		g.Expect(class.Annotations).To(HaveKeyWithValue(
+			pkgconst.ClassZoneBackfillVersionAnnotationKey,
+			pkgconst.ClassZoneBackfillVersion))
+	}, 5*time.Minute, 5*time.Second).Should(Succeed())
 	Expect(string(class.UID)).To(Equal(rec.ClassUID))
 	expectFixedRange(class.Spec.CPU, *resource.NewQuantity(rec.CPUs, resource.DecimalSI), "size cpu")
 	expectFixedRange(class.Spec.Memory, rec.Memory, "size memory")

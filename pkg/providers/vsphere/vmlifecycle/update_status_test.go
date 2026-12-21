@@ -3696,7 +3696,7 @@ var _ = Describe("UpdateStatus", func() {
 			}
 
 			// Helper function to set up SCSI controller in spec.
-			setupSCSIControllerInSpec := func(busNumber int32) {
+			setupSCSIControllerInSpec := func(busNumber int32) { //nolint:unparam // busNumber is a fixture parameter.
 				if vmCtx.VM.Spec.Hardware == nil {
 					vmCtx.VM.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{}
 				}
@@ -3716,7 +3716,7 @@ var _ = Describe("UpdateStatus", func() {
 			}
 
 			// Helper function to create a basic PVC volume setup.
-			setupPVCVolume := func(volumeName, pvcName string, controllerType vmopv1.VirtualControllerType, busNumber, unitNumber int32) {
+			setupPVCVolume := func(volumeName, pvcName string, controllerType vmopv1.VirtualControllerType, busNumber, unitNumber int32) { //nolint:unparam // volumeName is a fixture parameter.
 				vmCtx.VM.Spec.Volumes = []vmopv1.VirtualMachineVolume{
 					builder.DummyPVCVirtualMachineVolume(
 						volumeName,

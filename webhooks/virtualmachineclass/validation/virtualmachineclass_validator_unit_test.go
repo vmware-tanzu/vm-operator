@@ -217,7 +217,7 @@ func unitTestsValidateCreate() {
 	)
 
 	When("the raw configSpec holds a key a typed field covers", func() {
-		create := func(configSpec string, typed *vmopv1.VirtualMachineClassCPUAdvancedPolicy) admission.Response {
+		create := func(configSpec string, typed *vmopv1.VirtualMachineClassCPUAdvancedPolicy) admission.Response { //nolint:unparam // typed is a fixture parameter.
 			ctx.vmClass.Spec.CPUAdvanced = typed
 			ctx.vmClass.Spec.ConfigSpec = []byte(configSpec)
 			obj, err := builder.ToUnstructured(ctx.vmClass)

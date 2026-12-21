@@ -209,7 +209,7 @@ var _ = Describe("Start", func() {
 
 	assertResult := func(
 		vm *object.VirtualMachine,
-		namespace, name string) {
+		namespace, name string) { //nolint:unparam // name is a fixture parameter.
 
 		var result watcher.Result
 		EventuallyWithOffset(1, w.Result(), time.Second*5).Should(

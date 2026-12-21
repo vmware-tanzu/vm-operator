@@ -1525,7 +1525,7 @@ var _ = Describe("Affinity options with label-derived tags", Label(testlabels.Co
 			},
 		}}
 	}
-	aaf := func(value string) *vmopv1.AffinitySpec {
+	aaf := func(value string) *vmopv1.AffinitySpec { //nolint:unparam // value is a fixture parameter.
 		return &vmopv1.AffinitySpec{VMAntiAffinity: &vmopv1.VMAntiAffinitySpec{
 			RequiredDuringSchedulingPreferredDuringExecution: selector(value),
 		}}

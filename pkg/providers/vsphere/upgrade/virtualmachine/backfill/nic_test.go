@@ -760,7 +760,7 @@ var _ = Describe("NICUnitNumbersFromMoVM", func() {
 	// DeviceName equals the interface's Network.Name, so fixtures that
 	// exercise the hodgepodge pass carry that backing; devices without a
 	// backing match are reachable only through the positional zip.
-	ethCardWithUnit := func(key int32, mac, netName string, unit *int32) vimtypes.BaseVirtualDevice {
+	ethCardWithUnit := func(key int32, mac, netName string, unit *int32) vimtypes.BaseVirtualDevice { //nolint:unparam // netName is a fixture parameter.
 		dev := &vimtypes.VirtualVmxnet3{}
 		dev.Key = key
 		dev.MacAddress = mac

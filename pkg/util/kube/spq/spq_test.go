@@ -1047,7 +1047,7 @@ var _ = Describe("SyncRequest", func() {
 			Name:      name,
 		}
 	}
-	vacRequest := func(name string) spqutil.SyncRequest {
+	vacRequest := func(name string) spqutil.SyncRequest { //nolint:unparam // name is a fixture parameter.
 		return spqutil.SyncRequest{
 			Namespace: "my-namespace",
 			Kind:      spqutil.VolumeAttributesClassKind,

@@ -741,10 +741,10 @@ var _ = Describe("UpdateVirtualMachine", func() {
 		}
 	})
 
-	getResizeArgs := func() (*session.VMResizeArgs, error) { //nolint:unparam
+	getResizeArgs := func() (*session.VMResizeArgs, error) {
 		return resizeArgs, nil
 	}
-	getUpdateArgs := func() (*session.VMUpdateArgs, error) { //nolint:unparam
+	getUpdateArgs := func() (*session.VMUpdateArgs, error) {
 		return updateArgs, nil
 	}
 

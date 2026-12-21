@@ -289,6 +289,107 @@ var _ = Describe("Reconcile", func() {
 					Expect(*vol2.UnitNumber).To(Equal(int32(0)))
 					Expect(vol2.SharingMode).To(Equal(vmopv1.VolumeSharingModeMultiWriter))
 				})
+
+				It("should name a non-multi-writer disk's volume from the VM name", func() {
+					err := unmanagedvolsfill.Reconcile(ctx, k8sClient, vimClient, vm, moVM, configSpec)
+					Expect(err).To(Equal(unmanagedvolsfill.ErrPendingBackfill))
+
+					vol1 := vmopv1util.FindByTargetID(
+						vmopv1.VirtualControllerTypeIDE, 0, 0,
+						vm.Spec.Volumes...)
+					Expect(vol1).ToNot(BeNil())
+					Expect(vol1.Name).To(MatchRegexp(`^my-vm-[0-9a-f]{8}$`))
+				})
+
+				When("MultiwriterDiskVMotion is disabled", func() {
+					It("should name the multi-writer disk's volume from the VM name", func() {
+						err := unmanagedvolsfill.Reconcile(ctx, k8sClient, vimClient, vm, moVM, configSpec)
+						Expect(err).To(Equal(unmanagedvolsfill.ErrPendingBackfill))
+
+						vol2 := vmopv1util.FindByTargetID(
+							vmopv1.VirtualControllerTypeSCSI, 1, 0,
+							vm.Spec.Volumes...)
+						Expect(vol2).ToNot(BeNil())
+						Expect(vol2.Name).To(MatchRegexp(`^my-vm-[0-9a-f]{8}$`))
+						Expect(vol2.SharingMode).To(Equal(vmopv1.VolumeSharingModeMultiWriter))
+					})
+				})
+
+				When("MultiwriterDiskVMotion is enabled", func() {
+					BeforeEach(func() {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.MultiwriterDiskVMotion = true
+						})
+					})
+
+					It("should still name a non-multi-writer disk's volume from the VM name", func() {
+						err := unmanagedvolsfill.Reconcile(ctx, k8sClient, vimClient, vm, moVM, configSpec)
+						Expect(err).To(Equal(unmanagedvolsfill.ErrPendingBackfill))
+
+						vol1 := vmopv1util.FindByTargetID(
+							vmopv1.VirtualControllerTypeIDE, 0, 0,
+							vm.Spec.Volumes...)
+						Expect(vol1).ToNot(BeNil())
+						Expect(vol1.Name).To(MatchRegexp(`^my-vm-[0-9a-f]{8}$`))
+					})
+
+					When("the multi-writer disk UUID has upper case letters, dashes and spaces", func() {
+						BeforeEach(func() {
+							disk2.Backing.(*vimtypes.VirtualDiskFlatVer2BackingInfo).Uuid =
+								"6000C29A-1b2C 3d4E"
+						})
+
+						It("should name the volume from the lower case disk UUID without dashes or spaces", func() {
+							err := unmanagedvolsfill.Reconcile(ctx, k8sClient, vimClient, vm, moVM, configSpec)
+							Expect(err).To(Equal(unmanagedvolsfill.ErrPendingBackfill))
+
+							vol2 := vmopv1util.FindByTargetID(
+								vmopv1.VirtualControllerTypeSCSI, 1, 0,
+								vm.Spec.Volumes...)
+							Expect(vol2).ToNot(BeNil())
+							Expect(vol2.Name).To(Equal("6000c29a1b2c3d4e"))
+						})
+					})
+
+					It("should give the multi-writer disk the same volume name on every VM that has it", func() {
+						err := unmanagedvolsfill.Reconcile(ctx, k8sClient, vimClient, vm, moVM, configSpec)
+						Expect(err).To(Equal(unmanagedvolsfill.ErrPendingBackfill))
+
+						peer := &vmopv1.VirtualMachine{
+							ObjectMeta: metav1.ObjectMeta{
+								Namespace:   vm.Namespace,
+								Name:        "my-peer-vm",
+								Annotations: map[string]string{},
+							},
+							Status: vmopv1.VirtualMachineStatus{
+								UniqueID: "vm-2",
+							},
+						}
+						err = unmanagedvolsfill.Reconcile(ctx, k8sClient, vimClient, peer, moVM, configSpec)
+						Expect(err).To(Equal(unmanagedvolsfill.ErrPendingBackfill))
+
+						vmVol := vmopv1util.FindByTargetID(
+							vmopv1.VirtualControllerTypeSCSI, 1, 0,
+							vm.Spec.Volumes...)
+						peerVol := vmopv1util.FindByTargetID(
+							vmopv1.VirtualControllerTypeSCSI, 1, 0,
+							peer.Spec.Volumes...)
+						Expect(vmVol).ToNot(BeNil())
+						Expect(peerVol).ToNot(BeNil())
+						Expect(vmVol.Name).To(Equal("disk2uuid456"))
+						Expect(peerVol.Name).To(Equal(vmVol.Name))
+
+						vmVol1 := vmopv1util.FindByTargetID(
+							vmopv1.VirtualControllerTypeIDE, 0, 0,
+							vm.Spec.Volumes...)
+						peerVol1 := vmopv1util.FindByTargetID(
+							vmopv1.VirtualControllerTypeIDE, 0, 0,
+							peer.Spec.Volumes...)
+						Expect(vmVol1).ToNot(BeNil())
+						Expect(peerVol1).ToNot(BeNil())
+						Expect(peerVol1.Name).ToNot(Equal(vmVol1.Name))
+					})
+				})
 			})
 
 			When("VM has existing volumes with matching UUIDs", func() {

@@ -537,7 +537,8 @@ After taking a backup, validate:
 - VirtualMachine CR on target Supervisor
 - Mix of reused and new PVCs
 - VM image reference cleared
-- Failover annotation present
+- Failover annotation removed when VM Operator next reconciles the VirtualMachine's configuration
+- Once that annotation is removed, where the Supervisor capability `supports_VM_service_mutable_networks` is off, the name, network, external reference and MAC address of the VM's network interfaces can no longer change
 
 ---
 
@@ -717,6 +718,8 @@ Annotations are merged during restore:
 - `vmoperator.vmware.com/restored-vm` (for normal restore)
 - `vmoperator.vmware.com/failed-over-vm` (for cross-vCenter failover)
 
+WCP Service's registration sets one of these annotations on the request that creates or updates the VirtualMachine, and VM Operator's webhooks read it on that request. VM Operator removes the annotation when it next reconciles the VirtualMachine's configuration, and never includes it in a backup. A VirtualMachine paused by annotation keeps it until its reconcile resumes.
+
 #### 8.1.4 Power State
 
 **After Registration**: VM is always set to `PoweredOff`
@@ -760,7 +763,7 @@ Annotations are merged during restore:
 | Zone Label | `zone-a` | ❌ Removed | ✅ Preserved |
 | User Annotations | ✅ | ✅ | ✅ |
 | Immutable Annotations | N/A | N/A | ✅ Preserved |
-| Restored Annotation | ❌ | ✅ Added | ✅ Added |
+| Restored Annotation | ❌ | ❌ Removed when VM Operator next reconciles the VirtualMachine's configuration | ❌ Removed when VM Operator next reconciles the VirtualMachine's configuration |
 | Power State | Running | PoweredOff | PoweredOff |
 | Cloud-Init ID | `old-id` | `new-uuid` | Preserved |
 

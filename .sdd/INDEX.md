@@ -54,6 +54,7 @@ Each spec lives under `specs/NNN-slug/`. Standard artifacts: `spec.md` (behavior
 | 021 | [enterprise-readiness](specs/021-enterprise-readiness/) | Enterprise Readiness (VCF 9.1.3): clear text secrets in logs, error messages, case sensitivity, ports and protocols, URL whitelist; design in WIKI page 3168713068 | In Progress | vmop-4541, vmop-4542, vmop-4543, vmop-4549, vmop-4550 |
 | 022 | [host-local-storage](specs/022-host-local-storage/) | Host-Local Storage Support for VM Service | Draft | vmop-3902 |
 | 023 | [vmic-blob-cache](specs/023-vmic-blob-cache/) | Blob images in VirtualMachineImageCache | Draft | TBD |
+| 026 | [restore-create-markers](specs/026-restore-create-markers/) | Restore and Failover Markers Limited to One Request | Implemented | vmop-3392 |
 | 027 | [backup-version-guard](specs/027-backup-version-guard/) | Backup Version Annotation Guard | Implemented | vmop-3392 |
 
 ### Finding the right spec

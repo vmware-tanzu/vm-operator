@@ -16,6 +16,7 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/vmware/govmomi/fault"
 	"github.com/vmware/govmomi/object"
+	"github.com/vmware/govmomi/task"
 	"github.com/vmware/govmomi/vim25"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
@@ -28,6 +29,9 @@ import (
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
+
+// errVMMayExist marks a failed create after which the VM may exist.
+var errVMMayExist = errors.New("the vm may have been created")
 
 //nolint:gocyclo
 func fastDeploy(
@@ -141,6 +145,12 @@ func fastDeploy(
 	defer func() {
 		if retErr == nil {
 			// Do not delete the VM directory if this function succeeded.
+			return
+		}
+
+		if errors.Is(retErr, errVMMayExist) {
+			logger.Info("Not deleting VM directory since the VM may exist",
+				"vmDirPath", vmDirPath)
 			return
 		}
 
@@ -531,6 +541,11 @@ func fastDeployCreateVM(
 	host *object.HostSystem,
 	configSpec vimtypes.VirtualMachineConfigSpec) (*vimtypes.ManagedObjectReference, error) {
 
+	// A call with a done context is not sent, so no VM can exist.
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("did not start create task: %w", err)
+	}
+
 	internal.LogSanitized(ctx, logger, "Creating VM", "configSpec", configSpec, pkgutil.SanitizeConfigSpec)
 
 	createTask, err := folder.CreateVM(
@@ -539,11 +554,23 @@ func fastDeployCreateVM(
 		pool,
 		host)
 	if err != nil {
+		var vimFault vimtypes.BaseMethodFault
+		if _, ok := fault.As(err, &vimFault); !ok {
+			// The call failed without a vSphere fault, for example the
+			// connection was lost, so vCenter may have created the task
+			// anyway.
+			err = fmt.Errorf("%w: %w", errVMMayExist, err)
+		}
 		return nil, fmt.Errorf("failed to call create task: %w", err)
 	}
 
-	createTaskInfo, err := createTask.WaitForResult(ctx)
+	createTaskInfo, err := waitForTask(ctx, createTask)
 	if err != nil {
+		if !errors.As(err, &task.Error{}) {
+			// The wait failed without the task's own fault, for example it
+			// was cancelled, so the VM may exist.
+			err = fmt.Errorf("%w: %w", errVMMayExist, err)
+		}
 		return nil, fmt.Errorf("failed to wait for create task: %w", err)
 	}
 
@@ -555,6 +582,25 @@ func fastDeployCreateVM(
 	}
 
 	return &vmRefVal, nil
+}
+
+// waitForTask returns the info of the task once it succeeds, or an error if
+// the task or the wait for it fails.
+func waitForTask(
+	ctx context.Context,
+	t *object.Task) (*vimtypes.TaskInfo, error) {
+
+	info, err := t.WaitForResult(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if info == nil || info.State != vimtypes.TaskInfoStateSuccess {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("task did not complete: %w", err)
+		}
+		return nil, errors.New("task did not complete")
+	}
+	return info, nil
 }
 
 func fastDeployDirectCopyDisks(

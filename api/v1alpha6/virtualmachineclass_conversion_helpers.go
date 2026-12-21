@@ -179,6 +179,9 @@ func classScalarCopy[T ~bool | ~int32 | ~int64 | ~string](value *T) *T {
 // class converted down and back up without its conversion annotation.
 func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
 	restoreClassAdvanced(dst, preserved, projected)
+	// An older API cannot see the class's id or name, so the preserved ones win.
+	dst.ExternalID = preserved.ExternalID
+	dst.Name = preserved.Name
 	// An older API cannot see or edit the unlisted-field policy, so the
 	// preserved one wins. An unset policy restores as Deny.
 	dst.UnlistedFieldPolicy = preserved.UnlistedFieldPolicy
@@ -221,10 +224,17 @@ func RestoreClassConversionData[S any](
 ) error {
 	var preserved VirtualMachineClass
 	ok, err := restoreClassData(inMeta, &out.ObjectMeta, &preserved, "VMClass")
-	if err != nil || !ok {
+	if err != nil {
 		return err
 	}
-	return restoreClassSpec(&out.Spec, &preserved.Spec, down, up, s)
+	if ok {
+		return restoreClassSpec(&out.Spec, &preserved.Spec, down, up, s)
+	}
+	// A class that only an older API has written has no id or name, so both
+	// are its name. A class v1alpha6 wrote keeps what it had; the mutating
+	// webhook fills an empty one on the next write.
+	out.Spec.ExternalID, out.Spec.Name = out.Name, out.Name
+	return nil
 }
 
 // RestoreClassInstanceConversionData restores the class policies in an older
@@ -250,6 +260,7 @@ func RestoreClassInstanceConversionData[S any](
 // annotation small.
 func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.ObjectMeta) error {
 	data := &VirtualMachineClass{}
+	data.Spec.ExternalID, data.Spec.Name = in.Spec.ExternalID, in.Spec.Name
 	data.Spec.CPU, data.Spec.Memory = in.Spec.CPU, in.Spec.Memory
 	data.Spec.Resources = in.Spec.Resources
 	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName
@@ -266,6 +277,7 @@ func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.Object
 // policies of the immutable class snapshot for an older API without modifying the source metadata.
 func PreserveClassInstanceConversionData(in *VirtualMachineClassInstance, outMeta *metav1.ObjectMeta) error {
 	data := &VirtualMachineClassInstance{}
+	data.Spec.ExternalID, data.Spec.Name = in.Spec.ExternalID, in.Spec.Name
 	data.Spec.CPU, data.Spec.Memory = in.Spec.CPU, in.Spec.Memory
 	data.Spec.Resources = in.Spec.Resources
 	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName

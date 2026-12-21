@@ -429,6 +429,7 @@ One spec, one release (decided 2026-12-08). Everything in this spec ships in thi
 - Provider-side open items (platform behavior on a changed profile or a resize, profile naming across Supervisors, external readers of `reservedSlots`, the class API generator, namespace-copy sign-off, default classes, the vpxd config field drift check) are tracked in the provider's spec; vm-operator tasks that depend on them say so.
 - [NEEDS CLARIFICATION: the environment-browser capability names for the vmx-23 fields in 9.2 (model.md, "vmx-23 fields"; T119).]
 - [NEEDS CLARIFICATION: the `VirtualMachineClassConfigurationSynced` reason for an edit within bounds (T039).]
+- [NEEDS CLARIFICATION: a VM whose actual hardware version (`status.hardwareVersion`) is above its class's `hardware.version.max` can't become compliant, because vSphere doesn't downgrade. Under the day-2 rule (T036) every governed edit to it is then rejected until the class's `max` is raised or the VM moves to another class. Decide whether the webhook (T403) leaves `status.hardwareVersion` issues out of its decision and only the reconciler reports them.]
 - [NEEDS CLARIFICATION: how to bound `unlistedFieldPolicy: Allow` classes at typical and high zone sizes, where all-`Allow` totals break the 500 MiB budget (T029, research.md Finding 18).]
 
 ---

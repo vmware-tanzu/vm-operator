@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/pkg/vmclass/policy"
@@ -458,6 +459,47 @@ var _ = Describe("Intersect", Label(testlabels.API), func() {
 		Expect(issues.Empty()).To(BeTrue())
 	})
 
+	Context("cpuAdvanced", func() {
+		// irange returns {1, def, hi}.
+		irange := func(def, hi int32) *vmopv1.IntRange {
+			return &vmopv1.IntRange{Min: ptr.To[int32](1), Default: ptr.To(def), Max: ptr.To(hi)}
+		}
+
+		BeforeEach(func() {
+			a.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+				Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+					CoresPerSocket: irange(2, 8),
+					VNUMANodeCount: irange(1, 2),
+				},
+				HotAddEnabled: &vmopv1.BoolPolicy{Default: ptr.To(true)},
+			}
+		})
+
+		It("narrows the topology and keeps a's other policies", func() {
+			b.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+				Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+					CoresPerSocket: &vmopv1.IntRange{Max: ptr.To[int32](4)},
+				},
+			}
+			out, issues := policy.Intersect(&a, &b)
+			Expect(out.CPUAdvanced.Topology.CoresPerSocket).To(Equal(irange(2, 4)))
+			Expect(out.CPUAdvanced.Topology.VNUMANodeCount).To(Equal(irange(1, 2)))
+			Expect(out.CPUAdvanced.HotAddEnabled).To(Equal(a.CPUAdvanced.HotAddEnabled))
+			Expect(issues.NotCompliant).To(BeEmpty())
+			Expect(issues.Narrowed).To(ConsistOf("cpuAdvanced.topology.coresPerSocket: max 8 narrowed to 4"))
+		})
+
+		It("reports a boolean both sides list", func() {
+			b.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+				HotAddEnabled: &vmopv1.BoolPolicy{Default: ptr.To(false)},
+			}
+			out, issues := policy.Intersect(&a, &b)
+			Expect(out.CPUAdvanced.HotAddEnabled).To(BeNil())
+			Expect(out.CPUAdvanced.Topology).To(Equal(a.CPUAdvanced.Topology))
+			Expect(issues.NotCompliant).To(ConsistOf("cpuAdvanced.hotAddEnabled: cannot be intersected yet"))
+		})
+	})
+
 	It("narrows {} by b for a field a does not list under Allow", func() {
 		a.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyAllow
 		b.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
@@ -500,6 +542,319 @@ var _ = Describe("Intersect", Label(testlabels.API), func() {
 		b.CPU = qrange("", "", "64")
 		_, _ = policy.Intersect(&a, &b)
 		Expect(a.CPU).To(Equal(qrange("1", "2", "128")))
+	})
+})
+
+var _ = Describe("Check", Label(testlabels.API), func() {
+	var (
+		p     *vmopv1.VirtualMachineClassSpec
+		vm    *vmopv1.VirtualMachine
+		oldVM *vmopv1.VirtualMachine
+	)
+
+	BeforeEach(func() {
+		p = &vmopv1.VirtualMachineClassSpec{
+			UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyAllow,
+		}
+		vm = &vmopv1.VirtualMachine{}
+		vm.Spec.ClassName = "small"
+		oldVM = vm.DeepCopy()
+	})
+
+	check := func() ([]string, bool) {
+		issues, modified := policy.Check(p, vm, oldVM)
+		Expect(issues.Narrowed).To(BeEmpty())
+		return issues.NotCompliant, modified
+	}
+
+	When("nothing changes", func() {
+		It("is not modified and reports existing issues", func() {
+			p.CPU = qrange("1", "2", "4")
+			vm.Spec.CPU = qty("8")
+			oldVM = vm.DeepCopy()
+			issues, modified := check()
+			Expect(modified).To(BeFalse())
+			Expect(issues).To(ConsistOf("spec.cpu: 8 is above the maximum 4"))
+		})
+	})
+
+	When("the VM is created", func() {
+		It("is modified", func() {
+			_, modified := policy.Check(p, vm, nil)
+			Expect(modified).To(BeTrue())
+		})
+	})
+
+	When("the class changes", func() {
+		It("is modified", func() {
+			vm.Spec.ClassName = "large"
+			_, modified := check()
+			Expect(modified).To(BeTrue())
+		})
+	})
+
+	When("a field without a class counterpart changes", func() {
+		It("is not modified", func() {
+			vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+			_, modified := check()
+			Expect(modified).To(BeFalse())
+		})
+	})
+
+	When("a governed field changes", func() {
+		It("is modified and reports every field", func() {
+			p.CPU = qrange("1", "2", "4")
+			p.Memory = qrange("1Gi", "2Gi", "4Gi")
+			vm.Spec.Memory = qty("8Gi")
+			oldVM = vm.DeepCopy()
+			vm.Spec.CPU = qty("2")
+			issues, modified := check()
+			Expect(modified).To(BeTrue())
+			Expect(issues).To(ConsistOf("spec.memory: 8Gi is above the maximum 4Gi"))
+		})
+	})
+
+	When("the class is missing", func() {
+		It("reports the class and computes modified", func() {
+			vm.Spec.CPU = qty("2")
+			issues, modified := policy.Check(nil, vm, oldVM)
+			Expect(modified).To(BeTrue())
+			Expect(issues.NotCompliant).To(ConsistOf(`spec.className: class "small" is not found`))
+		})
+		It("reports a VM without a class", func() {
+			vm.Spec.ClassName = ""
+			oldVM.Spec.ClassName = ""
+			issues, modified := policy.Check(nil, vm, oldVM)
+			Expect(modified).To(BeFalse())
+			Expect(issues.NotCompliant).To(ConsistOf("spec.className: the VM has no class"))
+		})
+	})
+
+	Context("unlistedFieldPolicy", func() {
+		BeforeEach(func() {
+			vm.Spec.CPU = qty("64")
+		})
+		It("allows any value of an unlisted field under Allow", func() {
+			issues, _ := check()
+			Expect(issues).To(BeEmpty())
+		})
+		It("rejects a value of an unlisted field under Deny", func() {
+			p.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+			issues, _ := check()
+			Expect(issues).To(ConsistOf("spec.cpu: is not allowed by the class"))
+		})
+		It("allows an unset unlisted field under Deny", func() {
+			p.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+			vm.Spec.CPU = nil
+			issues, _ := check()
+			Expect(issues).To(BeEmpty())
+		})
+	})
+
+	Context("ranges", func() {
+		It("checks the quantity bounds", func() {
+			p.Memory = qrange("2Gi", "2Gi", "4Gi")
+			vm.Spec.Memory = qty("1Gi")
+			issues, _ := check()
+			Expect(issues).To(ConsistOf("spec.memory: 1Gi is below the minimum 2Gi"))
+		})
+		It("ignores the default", func() {
+			p.CPU = qrange("1", "2", "4")
+			vm.Spec.CPU = qty("3")
+			issues, _ := check()
+			Expect(issues).To(BeEmpty())
+		})
+		It("checks the CPU frequency in MHz", func() {
+			p.Resources.Requests.CPUFrequency = &vmopv1.CPUFrequencyRange{
+				Min: mhz("500MHz"), Default: mhz("1GHz"), Max: mhz("2GHz"),
+			}
+			p.Resources.Limits.Memory = qrange("", "1Gi", "2Gi")
+			vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
+				Requests: &vmopv1.VirtualMachineResourceQuantity{CPUFrequency: mhz("3GHz")},
+				Limits:   &vmopv1.VirtualMachineResourceQuantity{Memory: qty("3Gi")},
+			}
+			issues, _ := check()
+			Expect(issues).To(ConsistOf(
+				"spec.resources.requests.cpuFrequency: 3GHz is above the maximum 2GHz",
+				"spec.resources.limits.memory: 3Gi is above the maximum 2Gi"))
+		})
+		It("checks the CPU topology", func() {
+			p.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+				Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+					CoresPerSocket: &vmopv1.IntRange{Min: ptr.To[int32](1), Default: ptr.To[int32](1), Max: ptr.To[int32](2)},
+				},
+			}
+			vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
+				Topology: &vmopv1.VirtualMachineCPUTopologySpec{CoresPerSocket: ptr.To[int32](4)},
+			}
+			issues, _ := check()
+			Expect(issues).To(ConsistOf("spec.cpuAdvanced.topology.coresPerSocket: 4 is above the maximum 2"))
+		})
+	})
+
+	Context("hardware version", func() {
+		BeforeEach(func() {
+			p.Hardware.Version = &vmopv1.IntRange{
+				Min: ptr.To[int32](19), Default: ptr.To[int32](20), Max: ptr.To[int32](21),
+			}
+		})
+		DescribeTable("spec.minHardwareVersion",
+			func(v int32, want []string) {
+				vm.Spec.MinHardwareVersion = v
+				issues, _ := check()
+				Expect(issues).To(ConsistOf(want))
+			},
+			Entry("unset", int32(0), []string{}),
+			Entry("below the min", int32(17), []string{"spec.minHardwareVersion: 17 is below the minimum 19"}),
+			Entry("within", int32(20), []string{}),
+			Entry("above the max", int32(22), []string{"spec.minHardwareVersion: 22 is above the maximum 21"}),
+		)
+		It("checks the observed version and does not count it as a change", func() {
+			vm.Status.HardwareVersion = 22
+			issues, modified := check()
+			Expect(modified).To(BeFalse())
+			Expect(issues).To(ConsistOf("status.hardwareVersion: 22 is above the maximum 21"))
+		})
+		It("does not check the observed version of an unlisted field", func() {
+			p.Hardware.Version = nil
+			p.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+			vm.Status.HardwareVersion = 22
+			issues, _ := check()
+			Expect(issues).To(BeEmpty())
+		})
+	})
+
+	Context("booleans", func() {
+		BeforeEach(func() {
+			p.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvancedPolicy{
+				HotAddEnabled: &vmopv1.BoolPolicy{Default: ptr.To(false), AllowOverride: ptr.To(false)},
+			}
+			p.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
+				VMXSwapEnabled: &vmopv1.BoolPolicy{Default: ptr.To(false)},
+			}
+		})
+		It("rejects a value other than a fixed default", func() {
+			vm.Spec.MemoryAdvanced = &vmopv1.VirtualMachineMemoryAdvancedSpec{HotAddEnabled: ptr.To(true)}
+			issues, _ := check()
+			Expect(issues).To(ConsistOf("spec.memoryAdvanced.hotAddEnabled: true is not allowed, the class fixes it to false"))
+		})
+		It("allows the fixed default", func() {
+			vm.Spec.MemoryAdvanced = &vmopv1.VirtualMachineMemoryAdvancedSpec{HotAddEnabled: ptr.To(false)}
+			issues, _ := check()
+			Expect(issues).To(BeEmpty())
+		})
+		It("allows any value when the default can be overridden", func() {
+			vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{VMXSwapEnabled: ptr.To(true)}
+			issues, _ := check()
+			Expect(issues).To(BeEmpty())
+		})
+	})
+
+	Context("enums", func() {
+		BeforeEach(func() {
+			p.ReservedProfileName = &vmopv1.EnumPolicy{
+				Default: ptr.To("gold"), Allowed: &[]string{"gold", "silver"}, Required: ptr.To(true),
+			}
+			p.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+				LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Normal"), Allowed: &[]string{"Normal"}},
+			}
+		})
+		It("rejects a value that is not allowed", func() {
+			vm.Spec.ReservedProfileName = ptr.To("gold")
+			vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
+				LatencySensitivity: ptr.To(vmopv1.VirtualMachineLatencySensitivityHigh),
+			}
+			issues, _ := check()
+			Expect(issues).To(ConsistOf("spec.cpuAdvanced.latencySensitivity: High is not allowed"))
+		})
+		It("rejects an unset required value", func() {
+			issues, _ := check()
+			Expect(issues).To(ConsistOf("spec.reservedProfileName: is required"))
+		})
+	})
+
+	Context("lists", func() {
+		It("checks the network interface count", func() {
+			p.Network.Interfaces = &vmopv1.NetworkInterfaceListPolicy{
+				Count: &vmopv1.CountRange{Max: ptr.To[int32](1)},
+			}
+			vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+				Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{{Name: "eth0"}, {Name: "eth1"}},
+			}
+			issues, _ := check()
+			Expect(issues).To(ConsistOf("spec.network.interfaces: has 2 items, above the maximum 1"))
+		})
+		It("checks the pNUMA node affinity", func() {
+			p.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
+				PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1}, Denied: []int32{1}},
+			}
+			vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{PNUMANodeAffinity: []int32{0, 1, 2}}
+			issues, _ := check()
+			Expect(issues).To(ConsistOf(
+				"spec.advanced.pnumaNodeAffinity[1]: 1 is denied",
+				"spec.advanced.pnumaNodeAffinity[2]: 2 is not allowed"))
+		})
+		It("checks vGPU profiles and counts", func() {
+			a := vgpu("grid-*")
+			a.Count = &vmopv1.CountRange{Max: ptr.To[int32](1)}
+			p.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Allowed: &[]vmopv1.VGPUDeviceAllowed{a},
+				Denied:  []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To("grid-bad")}},
+			}
+			vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{
+				VGPUs: []vmopv1.VirtualMachineVGPUDevice{
+					{Name: "a", ProfileName: "grid-1"},
+					{Name: "b", ProfileName: "grid-2"},
+					{Name: "c", ProfileName: "grid-bad"},
+					{Name: "d", ProfileName: "other"},
+				},
+			}
+			issues, _ := check()
+			Expect(issues).To(ConsistOf(
+				`spec.hardware.vGPUs[2]: profile "grid-bad" is denied`,
+				`spec.hardware.vGPUs[3]: profile "other" is not allowed`,
+				`spec.hardware.vGPUs: 2 items match "grid-*", above the maximum 1`))
+		})
+		It("checks Dynamic DirectPath I/O devices", func() {
+			p.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Count:   &vmopv1.CountRange{Max: ptr.To[int32](1)},
+				Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{device(1, 2)},
+			}
+			vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{
+				DynamicDirectPathIODevices: []vmopv1.VirtualMachineDynamicDirectPathIODevice{
+					{Name: "a", VendorID: ptr.To[int64](1), DeviceID: ptr.To[int64](2)},
+					{Name: "b", VendorID: ptr.To[int64](1), DeviceID: ptr.To[int64](3)},
+				},
+			}
+			issues, _ := check()
+			Expect(issues).To(ConsistOf(
+				"spec.hardware.dynamicDirectPathIODevices: has 2 items, above the maximum 1",
+				"spec.hardware.dynamicDirectPathIODevices[1]: vendor 1, device 3 is not allowed"))
+		})
+		It("checks extraConfig keys and values", func() {
+			p.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
+				ExtraConfig: &vmopv1.ExtraConfigListPolicy{
+					Allowed: &[]vmopv1.ExtraConfigAllowed{{
+						ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("guestinfo.*")},
+						Value:              &vmopv1.StringPolicy{Denied: []string{"bad"}},
+					}},
+					Denied: []vmopv1.ExtraConfigMatcher{{Key: ptr.To("guestinfo.secret")}},
+				},
+			}
+			vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+				ExtraConfig: []vmopv1common.KeyValuePair{
+					{Key: "guestinfo.a", Value: "ok"},
+					{Key: "guestinfo.b", Value: "bad"},
+					{Key: "guestinfo.secret", Value: "x"},
+					{Key: "other", Value: "x"},
+				},
+			}
+			issues, _ := check()
+			Expect(issues).To(ConsistOf(
+				`spec.advanced.extraConfig[guestinfo.b]: value "bad" is denied`,
+				`spec.advanced.extraConfig[guestinfo.secret]: is denied`,
+				`spec.advanced.extraConfig[other]: is not allowed`))
+		})
 	})
 })
 

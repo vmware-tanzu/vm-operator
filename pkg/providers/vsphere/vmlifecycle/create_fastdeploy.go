@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"path"
 	"strings"
 	"sync"
@@ -29,7 +30,6 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
 
-//nolint:gocyclo
 func fastDeploy(
 	vmCtx pkgctx.VirtualMachineContext,
 	vimClient *vim25.Client,
@@ -48,8 +48,6 @@ func fastDeploy(
 	if !dp.FromString(vmDir) {
 		return nil, fmt.Errorf("invalid datastore path: %s", vmDir)
 	}
-	vmDirName := dp.Path
-	logger.Info("Got vm dir name", "vmDirName", vmDirName)
 
 	srcFilePaths := createArgs.FilePaths
 	logger.Info("Got source file paths", "srcFilePaths", srcFilePaths)
@@ -68,73 +66,31 @@ func fastDeploy(
 
 	// Create the directory where the VM will be created.
 	var (
-		vmDirPath     string
-		vmDirUUIDPath string
-		nm            *object.DatastoreNamespaceManager
-		fm            = object.NewFileManager(vimClient)
+		nm = object.NewDatastoreNamespaceManager(vimClient)
+		fm = object.NewFileManager(vimClient)
+		ds = object.NewDatastore(vimClient, createArgs.Datastores[0].MoRef)
 	)
 
-	if createArgs.Datastores[0].TopLevelDirectoryCreateSupported {
-		//
-		// The datastore supports TLD creation, so just use file manager.
-		//
-		if err := fm.MakeDirectory(vmCtx, vmDir, datacenter, true); err != nil {
-			return nil, fmt.Errorf("failed to create vm dir %q: %w", vmDir, err)
-		}
-		vmDirPath = vmDir
-	} else {
-		//
-		// The datastore does NOT support TLD creation, so use the datastore
-		// namespace manager to create the new directory.
-		//
-		nm = object.NewDatastoreNamespaceManager(vimClient)
-		vdp, err := nm.CreateDirectory(
-			vmCtx,
-			object.NewDatastore(vimClient, createArgs.Datastores[0].MoRef),
-			vmDirName,
-			"")
-		if err != nil {
-			return nil, fmt.Errorf("failed to create vm dir: %w", err)
-		}
-
-		// The vmDirUUIDPath value will look something like the following:
-		//
-		//     /vmfs/volumes/vsan:a5982d36bd6d11f0-9fd50050569d3d0d/dfc05687-5880-431c-9924-a3a34837443e
-		vmDirUUIDPath = vdp
-		logger.Info("Got vm dir UUID path", "vmDirUUIDPath", vmDirUUIDPath)
-
-		// Get the name of the newly created directory. From the above example
-		// this would be dfc05687-5880-431c-9924-a3a34837443e.
-		vmDirUUIDName := path.Base(vmDirUUIDPath)
-
-		// Update the original VM directory path to use the newly created dir
-		// name. If the original path was:
-		//
-		//     [vsanDatastore-1] bdefaf58-234d-49c0-a152-55a592f37e34
-		//
-		// Then using the above example, the new path would be:
-		//
-		//     [vsanDatastore-1] dfc05687-5880-431c-9924-a3a34837443e
-		//
-		// The original path also exists, but as a symlink to the real one.
-		vmDirPath = strings.ReplaceAll(vmDir, vmDirName, vmDirUUIDName)
-
-		// Update the path to the VMX file with the newly created directory
-		// name.  If the original path was:
-		//
-		//     [vsanDatastore-1] bdefaf58-234d-49c0-a152-55a592f37e34/my-vm-1.vmx
-		//
-		// Then using the above example, the new path would be:
-		//
-		//     [vsanDatastore-1] dfc05687-5880-431c-9924-a3a34837443e/my-vm-1.vmx
-		//
-		// The original path also exists, but as a symlink to the real one.
-		createArgs.ConfigSpec.Files.VmPathName = strings.ReplaceAll(
-			createArgs.ConfigSpec.Files.VmPathName, vmDirName, vmDirUUIDName)
+	vmDirPath, vmDirUUIDPath, err := fastDeployCreateDirectory(
+		vmCtx,
+		logger,
+		datacenter,
+		ds,
+		fm,
+		nm,
+		createArgs.Datastores[0],
+		dp,
+		vmCtx.VM.Status.UniqueID != "")
+	if err != nil {
+		return nil, err
 	}
+
+	createArgs.ConfigSpec.Files.VmPathName = path.Join(
+		vmDirPath, path.Base(createArgs.ConfigSpec.Files.VmPathName))
 
 	logger.Info("Updated vm dir paths",
 		"vmDirPath", vmDirPath,
+		"vmDirUUIDPath", vmDirUUIDPath,
 		"vmPathName", createArgs.ConfigSpec.Files.VmPathName)
 
 	// Register cleanup defer immediately after directory creation.
@@ -149,40 +105,15 @@ func fastDeploy(
 		// cleanup is correlated with the failed create in VC logs.
 		ctx := context.WithoutCancel(vmCtx.Context)
 
-		// Delete the VM directory and its contents.
-		// Always use FileManager.DeleteDatastoreFile() first as it can delete
-		// non-empty directories recursively. Note that DeleteDirectory() on a
-		// non-empty directory will return an error, which is why we delete the
-		// directory contents first using DeleteDatastoreFile().
-		t, err := fm.DeleteDatastoreFile(ctx, vmDirPath, datacenter)
-		if err != nil {
-			retErr = fmt.Errorf(
-				"failed to call delete api for vm dir %q: %w,%w",
-				vmDirPath, err, retErr)
-			return
-		}
+		if err := fastDeployDeleteDirectory(
+			ctx,
+			datacenter,
+			fm,
+			nm,
+			vmDirPath,
+			vmDirUUIDPath); err != nil {
 
-		// Wait for the delete call to return.
-		if err := t.Wait(ctx); err != nil &&
-			!fault.Is(err, &vimtypes.FileNotFound{}) {
-
-			retErr = fmt.Errorf(
-				"failed to delete vm dir %q: %w,%w",
-				vmDirPath, err, retErr)
-		}
-
-		// For non-TLD datastores, also clean up the namespace mapping.
-		if !createArgs.Datastores[0].TopLevelDirectoryCreateSupported {
-			if err := nm.DeleteDirectory(
-				ctx,
-				datacenter,
-				vmDirUUIDPath); err != nil &&
-				!fault.Is(err, &vimtypes.FileNotFound{}) {
-
-				retErr = fmt.Errorf(
-					"failed to delete vm dir namespace mapping %q: %w,%w",
-					vmDirUUIDPath, err, retErr)
-			}
+			retErr = fmt.Errorf("%w,%w", err, retErr)
 		}
 	}()
 
@@ -676,4 +607,331 @@ func isBootDiskExtended(
 	}
 
 	return capacity.Value() > imageCapacity
+}
+
+// fastDeployCreateDirectory creates the VM directory and, if one exists and
+// deleting it is safe, deletes it and creates it again.
+func fastDeployCreateDirectory(
+	ctx context.Context,
+	logger logr.Logger,
+	datacenter *object.Datacenter,
+	ds *object.Datastore,
+	fm *object.FileManager,
+	nm *object.DatastoreNamespaceManager,
+	dsRef DatastoreRef,
+	vmDir object.DatastorePath,
+	vmCreated bool) (string, string, error) {
+
+	vmDirPath, vmDirUUIDPath, err := fastDeployMakeDirectory(
+		ctx, datacenter, ds, fm, nm, dsRef, vmDir)
+	if err == nil {
+		return vmDirPath, vmDirUUIDPath, nil
+	}
+	if !fault.Is(err, &vimtypes.FileAlreadyExists{}) {
+		return "", "", fmt.Errorf(
+			"failed to create vm dir %q: %w", vmDir.String(), err)
+	}
+
+	logger.Info("Found existing VM directory", "vmDir", vmDir.String())
+
+	if vmCreated {
+		return "", "", fmt.Errorf(
+			"failed to reclaim existing vm dir %q: "+
+				"the directory is kept "+
+				"because the vm was created before "+
+				"and the directory may hold its data; "+
+				"a vSphere administrator must check the directory's files "+
+				"before the vm can be created", vmDir.String())
+	}
+
+	staleDirPath, staleDirUUIDPath, err := fastDeployStaleDirectoryPaths(
+		ctx, datacenter, ds, nm, dsRef, vmDir)
+	if err != nil {
+		return "", "", fmt.Errorf(
+			"failed to reclaim existing vm dir %q: %w", vmDir.String(), err)
+	}
+
+	logger.Info("Deleting stale VM directory",
+		"vmDirPath", staleDirPath, "vmDirUUIDPath", staleDirUUIDPath)
+	deleteErr := fastDeployDeleteDirectory(
+		ctx, datacenter, fm, nm, staleDirPath, staleDirUUIDPath)
+
+	// A delete can report success while the directory stays, or an error
+	// after it is gone, so the second create decides.
+	vmDirPath, vmDirUUIDPath, err = fastDeployMakeDirectory(
+		ctx, datacenter, ds, fm, nm, dsRef, vmDir)
+	if err != nil {
+		if deleteErr != nil {
+			err = fmt.Errorf("%w,%w", err, deleteErr)
+		}
+		return "", "", fmt.Errorf(
+			"failed to create vm dir %q again: %w", vmDir.String(), err)
+	}
+
+	if deleteErr != nil {
+		logger.Info("Created VM directory, "+
+			"although deleting the stale one reported an error",
+			"vmDir", vmDir.String(), "error", deleteErr.Error())
+	}
+
+	return vmDirPath, vmDirUUIDPath, nil
+}
+
+// fastDeployMakeDirectory creates the VM directory, failing with
+// FileAlreadyExists if it exists, and returns its path and, on a datastore
+// without top-level directories, its UUID path.
+func fastDeployMakeDirectory(
+	ctx context.Context,
+	datacenter *object.Datacenter,
+	ds *object.Datastore,
+	fm *object.FileManager,
+	nm *object.DatastoreNamespaceManager,
+	dsRef DatastoreRef,
+	vmDir object.DatastorePath) (string, string, error) {
+
+	if dsRef.TopLevelDirectoryCreateSupported {
+		//
+		// The datastore supports TLD creation, so just use file manager.
+		// Without createParentDirectories, vCenter fails with
+		// FileAlreadyExists for an existing directory; with it, it does not.
+		//
+		if err := fm.MakeDirectory(
+			ctx,
+			vmDir.String(),
+			datacenter,
+			false); err != nil {
+
+			return "", "", fmt.Errorf("failed to make directory: %w", err)
+		}
+
+		return vmDir.String(), "", nil
+	}
+
+	//
+	// The datastore does NOT support TLD creation, so use the datastore
+	// namespace manager to create the new directory.
+	//
+	vmDirUUIDPath, err := nm.CreateDirectory(ctx, ds, vmDir.Path, "")
+	if err != nil {
+		return "", "", fmt.Errorf("failed to create namespace: %w", err)
+	}
+
+	// The vmDirUUIDPath value will look something like the following:
+	//
+	//     /vmfs/volumes/vsan:a5982d36bd6d11f0-9fd50050569d3d0d/dfc05687-5880-431c-9924-a3a34837443e
+	//
+	// The VM directory path uses the name of the newly created directory. If
+	// the original path was:
+	//
+	//     [vsanDatastore-1] bdefaf58-234d-49c0-a152-55a592f37e34
+	//
+	// Then using the above example, the new path would be:
+	//
+	//     [vsanDatastore-1] dfc05687-5880-431c-9924-a3a34837443e
+	//
+	// The original path also exists, but as a symlink to the real one.
+	vmDirPath := fastDeployUUIDDirPath(vmDir.Datastore, vmDirUUIDPath)
+
+	return vmDirPath, vmDirUUIDPath, nil
+}
+
+// fastDeployUUIDDirPath returns the datastore path of the directory with the
+// given UUID path.
+func fastDeployUUIDDirPath(datastore, uuidPath string) string {
+	p := object.DatastorePath{
+		Datastore: datastore,
+		Path:      path.Base(uuidPath),
+	}
+	return p.String()
+}
+
+// fastDeployStaleDirectoryPaths returns the paths to delete of a stale VM
+// directory, or an error that says why the directory is kept.
+func fastDeployStaleDirectoryPaths(
+	ctx context.Context,
+	datacenter *object.Datacenter,
+	ds *object.Datastore,
+	nm *object.DatastoreNamespaceManager,
+	dsRef DatastoreRef,
+	vmDir object.DatastorePath) (string, string, error) {
+
+	var (
+		vmDirPath     string
+		vmDirUUIDPath string
+	)
+
+	if dsRef.TopLevelDirectoryCreateSupported {
+		vmDirPath = vmDir.String()
+	} else {
+		uuidPath, err := fastDeployNamespaceUUIDPath(
+			ctx, datacenter, nm, dsRef.URL, vmDir.Path)
+		if err != nil {
+			return "", "", err
+		}
+
+		vmDirPath = fastDeployUUIDDirPath(vmDir.Datastore, uuidPath)
+		vmDirUUIDPath = uuidPath
+	}
+
+	vmxPath, err := fastDeployFindVMX(ctx, ds, vmDirPath)
+	switch {
+	case err != nil:
+		return "", "", fmt.Errorf(
+			"failed to check for a vm configuration file in %q: %w",
+			vmDirPath, err)
+	case vmxPath != "":
+		return "", "", fmt.Errorf(
+			"the directory is kept "+
+				"because it has vm configuration file %q of a vm "+
+				"that may not be in vCenter's inventory; "+
+				"a vSphere administrator must check the directory's files "+
+				"before the vm can be created", vmxPath)
+	}
+
+	return vmDirPath, vmDirUUIDPath, nil
+}
+
+// fastDeployNamespaceUUIDPath returns the UUID path of the namespace with the
+// given name on a datastore that does not support top-level directories.
+func fastDeployNamespaceUUIDPath(
+	ctx context.Context,
+	datacenter *object.Datacenter,
+	nm *object.DatastoreNamespaceManager,
+	datastoreURL string,
+	name string) (string, error) {
+
+	dsURL, err := url.Parse(datastoreURL)
+	if err != nil {
+		return "", fmt.Errorf(
+			"failed to parse datastore URL %q: %w", datastoreURL, err)
+	}
+	dsPath := path.Clean(dsURL.Path)
+
+	// The namespace path is the datastore URL's path joined with the name,
+	// ex.
+	//
+	//     /vmfs/volumes/vsan:a5982d36bd6d11f0-9fd50050569d3d0d/bdefaf58-234d-49c0-a152-55a592f37e34
+	namespacePath := path.Join(dsPath, name)
+	uuidPath, err := nm.ConvertNamespacePathToUuidPath(
+		ctx, datacenter, namespacePath)
+	if err != nil {
+		return "", fmt.Errorf(
+			"failed to get uuid path of namespace %q: %w", namespacePath, err)
+	}
+
+	// A namespace's UUID path is a directory in the datastore's root.
+	uuidPath = path.Clean(uuidPath)
+	if path.Dir(uuidPath) != dsPath {
+		return "", fmt.Errorf(
+			"invalid UUID path %q for namespace %q", uuidPath, namespacePath)
+	}
+
+	return uuidPath, nil
+}
+
+// fastDeployFindVMX returns the path of a VM configuration file in the given
+// directory, or an empty string if there is none.
+func fastDeployFindVMX(
+	ctx context.Context,
+	ds *object.Datastore,
+	dirPath string) (string, error) {
+
+	browser, err := ds.Browser(ctx)
+	if err != nil {
+		return "", fmt.Errorf("failed to get datastore browser: %w", err)
+	}
+
+	searchTask, err := browser.SearchDatastore(
+		ctx,
+		dirPath,
+		&vimtypes.HostDatastoreBrowserSearchSpec{
+			MatchPattern: []string{"*.vmx", "*.vmtx"},
+		})
+	if err != nil {
+		return "", fmt.Errorf("failed to call search datastore task: %w", err)
+	}
+
+	info, err := waitForTask(ctx, searchTask)
+	if err != nil {
+		return "", fmt.Errorf(
+			"failed to wait for search datastore task: %w", err)
+	}
+
+	res, ok := info.Result.(vimtypes.HostDatastoreBrowserSearchResults)
+	if !ok {
+		return "", fmt.Errorf(
+			"failed to assert search task result: %[1]T %+[1]v", info.Result)
+	}
+	if len(res.File) == 0 {
+		return "", nil
+	}
+
+	return path.Join(dirPath, res.File[0].GetFileInfo().Path), nil
+}
+
+// fastDeployDeleteDirectory deletes the VM directory and its contents and, if
+// vmDirUUIDPath is not empty, its namespace mapping.
+func fastDeployDeleteDirectory(
+	ctx context.Context,
+	datacenter *object.Datacenter,
+	fm *object.FileManager,
+	nm *object.DatastoreNamespaceManager,
+	vmDirPath string,
+	vmDirUUIDPath string) error {
+
+	// Delete the VM directory and its contents.
+	// Always use FileManager.DeleteDatastoreFile() first as it can delete
+	// non-empty directories recursively. Note that DeleteDirectory() on a
+	// non-empty directory will return an error, which is why we delete the
+	// directory contents first using DeleteDatastoreFile().
+	deleteTask, err := fm.DeleteDatastoreFile(ctx, vmDirPath, datacenter)
+	if err != nil {
+		return fmt.Errorf(
+			"failed to call delete api for vm dir %q: %w", vmDirPath, err)
+	}
+
+	var dirErr error
+	if _, err := waitForTask(ctx, deleteTask); err != nil &&
+		!fault.Is(err, &vimtypes.FileNotFound{}) {
+
+		dirErr = fmt.Errorf("failed to delete vm dir %q: %w", vmDirPath, err)
+	}
+
+	if vmDirUUIDPath == "" {
+		return dirErr
+	}
+
+	// For non-TLD datastores, also clean up the namespace mapping.
+	if err := nm.DeleteDirectory(ctx, datacenter, vmDirUUIDPath); err != nil &&
+		!fault.Is(err, &vimtypes.FileNotFound{}) {
+
+		mappingErr := fmt.Errorf(
+			"failed to delete vm dir namespace mapping %q: %w",
+			vmDirUUIDPath, err)
+		if dirErr != nil {
+			return fmt.Errorf("%w,%w", mappingErr, dirErr)
+		}
+		return mappingErr
+	}
+
+	return dirErr
+}
+
+// waitForTask returns the info of the task once it succeeds, or an error if
+// the task or the wait for it fails.
+func waitForTask(
+	ctx context.Context,
+	t *object.Task) (*vimtypes.TaskInfo, error) {
+
+	info, err := t.WaitForResult(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if info == nil || info.State != vimtypes.TaskInfoStateSuccess {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("task did not complete: %w", err)
+		}
+		return nil, errors.New("task did not complete")
+	}
+	return info, nil
 }

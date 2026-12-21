@@ -413,6 +413,15 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 					WCPNamespaceName: wcpNamespaceName,
 				}
 			})
+			virtualmachine.VMFastDeployStaleDirSpec(context.TODO(), func() virtualmachine.VMFastDeployStaleDirSpecInput {
+				return virtualmachine.VMFastDeployStaleDirSpecInput{
+					ClusterProxy:     svClusterProxy,
+					Config:           config,
+					ArtifactFolder:   artifactFolder,
+					SkipCleanup:      skipCleanup,
+					WCPNamespaceName: wcpNamespaceName,
+				}
+			})
 		})
 
 		Context("VM-COMPUTE-CONFIG", func() {

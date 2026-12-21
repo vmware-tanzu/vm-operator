@@ -19,7 +19,6 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/pkg/conditions"
-	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
@@ -42,8 +41,6 @@ const (
 
 	// GOSCVCFAHashID is the VCFA ID key name in the GOSC customization extra config.
 	GOSCVCFAHashID = "vcfaVmHashKey"
-
-	redacted = "***"
 )
 
 type BootstrapData struct {
@@ -382,7 +379,7 @@ func doReconfigure(
 
 	defaultConfigSpec := &vimtypes.VirtualMachineConfigSpec{}
 	if !apiEquality.Semantic.DeepEqual(configSpec, defaultConfigSpec) {
-		logConfigSpec(vmCtx, *configSpec)
+		internal.LogSanitized(vmCtx, vmCtx.Logger, "Customization Reconfigure", "configSpec", *configSpec, pkgutil.SanitizeConfigSpec)
 
 		if _, err := resources.NewVMFromObject(vcVM).Reconfigure(vmCtx, configSpec); err != nil {
 			vmCtx.Logger.Error(err, "customization reconfigure failed")
@@ -415,7 +412,7 @@ func doCustomize(
 		return nil
 	}
 
-	logCustomizationSpec(vmCtx, *customSpec)
+	internal.LogSanitized(vmCtx, vmCtx.Logger, "Customizing VM", "customizationSpec", *customSpec, internal.SanitizeCustomizationSpec)
 
 	if err := resources.NewVMFromObject(vcVM).Customize(vmCtx, *customSpec); err != nil {
 		// isCustomizationPendingExtraConfig() above is supposed to prevent this error, but
@@ -437,113 +434,6 @@ func IsCustomizationPendingExtraConfig(extraConfig []vimtypes.BaseOptionValue) b
 		}
 	}
 	return false
-}
-
-func logConfigSpec(
-	vmCtx pkgctx.VirtualMachineContext,
-	configSpec vimtypes.VirtualMachineConfigSpec) {
-
-	if !pkgcfg.FromContext(vmCtx).LogSensitiveData {
-		configSpec = SanitizeConfigSpec(configSpec)
-	}
-
-	vmCtx.Logger.Info("Customization Reconfigure", "configSpec", pkgutil.SafeConfigSpecToString(&configSpec))
-}
-
-func SanitizeConfigSpec(cs vimtypes.VirtualMachineConfigSpec) vimtypes.VirtualMachineConfigSpec {
-
-	cs.ExtraConfig = slices.Clone(cs.ExtraConfig)
-	for i, ec := range cs.ExtraConfig {
-		optVal := ec.GetOptionValue()
-		if optVal == nil {
-			continue
-		}
-
-		// This is what is likely to contain any sensitive. We can expand this to vendor
-		// and metadata later if needed.
-		if optVal.Key == constants.CloudInitGuestInfoUserdata {
-			optValCopy := *optVal
-			optValCopy.Value = redacted
-			cs.ExtraConfig[i] = &optValCopy
-			break
-		}
-	}
-
-	if vAppConfig := cs.VAppConfig; vAppConfig != nil && vAppConfig.GetVmConfigSpec() != nil {
-		vmConfigSpec := *vAppConfig.GetVmConfigSpec()
-
-		vmConfigSpec.Property = slices.Clone(vmConfigSpec.Property)
-		for i, vmProp := range vmConfigSpec.Property {
-			if vmProp.Info == nil || vmProp.Info.UserConfigurable == nil || !*vmProp.Info.UserConfigurable {
-				continue
-			}
-
-			info := *vmProp.Info
-			info.Value = redacted
-			vmConfigSpec.Property[i].Info = &info
-		}
-
-		cs.VAppConfig = &vmConfigSpec
-	}
-
-	return cs
-}
-
-func logCustomizationSpec(
-	vmCtx pkgctx.VirtualMachineContext,
-	customizationSpec vimtypes.CustomizationSpec) {
-
-	if !pkgcfg.FromContext(vmCtx).LogSensitiveData {
-		customizationSpec = SanitizeCustomizationSpec(customizationSpec)
-	}
-
-	vmCtx.Logger.Info("Customizing VM", "customizationSpec", customizationSpec)
-}
-
-func SanitizeCustomizationSpec(cs vimtypes.CustomizationSpec) vimtypes.CustomizationSpec {
-	switch identity := cs.Identity.(type) {
-	case *internal.CustomizationCloudinitPrep:
-		cloudInitPrep := *identity
-		cloudInitPrep.Userdata = redacted
-		cs.Identity = &cloudInitPrep
-	case *vimtypes.CustomizationLinuxPrep:
-		linuxPrep := *identity
-		if linuxPrep.Password != nil {
-			password := *linuxPrep.Password
-			password.Value = redacted
-			linuxPrep.Password = &password
-		}
-		if linuxPrep.ScriptText != "" {
-			linuxPrep.ScriptText = redacted
-		}
-		cs.Identity = &linuxPrep
-	case *vimtypes.CustomizationSysprepText:
-		sysPrepText := *identity
-		sysPrepText.Value = redacted
-		cs.Identity = &sysPrepText
-	case *vimtypes.CustomizationSysprep:
-		sysPrep := *identity
-		if sysPrep.GuiUnattended.Password != nil {
-			password := *sysPrep.GuiUnattended.Password
-			if password.Value != "" {
-				password.Value = redacted
-			}
-			sysPrep.GuiUnattended.Password = &password
-		}
-		if sysPrep.Identification.DomainAdminPassword != nil {
-			password := *sysPrep.Identification.DomainAdminPassword
-			if password.Value != "" {
-				password.Value = redacted
-			}
-			sysPrep.Identification.DomainAdminPassword = &password
-		}
-		if sysPrep.ScriptText != "" {
-			sysPrep.ScriptText = redacted
-		}
-		cs.Identity = &sysPrep
-	}
-
-	return cs
 }
 
 func getVimTypeHash(obj vimtypes.AnyType) (string, error) {

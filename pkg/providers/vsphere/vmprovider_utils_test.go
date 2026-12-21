@@ -226,10 +226,17 @@ var _ = Describe("Utils", func() {
 				_, _, _, err := vsphere.GetVirtualMachineImageSpecAndStatus(vmCtx, k8sClient)
 				Expect(err).To(HaveOccurred())
 				expectedReason := "NotSet"
+				expectedMessage := "spec.image is not set; set it to the name of a " +
+					"VirtualMachineImage or ClusterVirtualMachineImage " +
+					"to create the VM"
 				Expect(err.Error()).To(ContainSubstring(expectedReason))
+				Expect(err.Error()).To(ContainSubstring(expectedMessage))
 
 				expectedCondition := []metav1.Condition{
-					*conditions.FalseCondition(vmopv1.VirtualMachineConditionImageReady, expectedReason, ""),
+					*conditions.FalseCondition(
+						vmopv1.VirtualMachineConditionImageReady,
+						expectedReason,
+						"%s", expectedMessage),
 				}
 				Expect(vmCtx.VM.Status.Conditions).To(conditions.MatchConditions(expectedCondition))
 			})

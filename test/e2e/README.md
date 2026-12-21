@@ -96,11 +96,11 @@ On an [isolated testbed](#isolated-testbeds-hacke2eisolatedsh), Veeam cannot rea
 
 Before the first test the suite logs in to the Veeam host over SSH and, as an administrator:
 
-1. Takes the relay lock: a remote forward on loopback port `39419` of the Veeam host. Isolated testbeds reuse addresses and PNIDs, so only one relay can be up at a time; another run waits for up to `wait-veeam-relay-lock` (1 hour) and names the run holding it. The wait counts against `GINKGO_TIMEOUT` (2 hours by default), so raise both if more than one isolated pipeline at a time is expected. SSH releases the lock when the runner disconnects, even if it dies.
+1. Takes the relay lease, a lock file (`%ProgramData%\vmop-e2e\veeam-relay.lock`). Isolated testbeds reuse addresses and PNIDs, so only one relay can be up at a time; another run waits for up to `wait-veeam-relay-lock` (1 hour) and names the run holding it. The wait counts against `GINKGO_TIMEOUT` (2 hours by default), so raise both if more than one isolated pipeline at a time is expected. A run that dies frees the lease after 5 minutes.
 2. Removes whatever an earlier relay left behind, adds the vCenter and ESXi addresses as `/32` addresses on a dedicated loopback adapter, adds hosts-file entries for the PNID (and for ESXi hosts vCenter knows by name), and forwards the vCenter and every ESXi host on 902 with Windows port proxy to SSH remote forwards. The runner dials the real address through the jumphost tunnel, so Veeam talks to the testbed by its real names and addresses. The vCenter is offered on port `10443`, not 443, and registered with that port: on Veeam Backup & Replication 13 the Veeam Reverse Proxy Service, the server's gateway for consoles, sign-in, and Enterprise Manager, holds 443 exclusively on every address of the Veeam host. ESXi 443 is not relayed, since Veeam does not use it for hosts it manages through vCenter.
-3. Removes a vCenter registration the suite added in an earlier run for the same PNID, and that run's `vmop-e2e-*` jobs and backups: with the lock held, it can only belong to a run that died, and it points at a vCenter that is gone.
+3. Removes a vCenter registration the suite added in an earlier run for the same PNID, and that run's `vmop-e2e-*` jobs and backups: with the lease held, it belongs to a run that died or lost its lease, and it points at a vCenter that is gone.
 
-After the last test the relay removes everything it added and releases the lock. Backup data flows Veeam host → runner → jumphost → ESXi, so backups and restores are slower than on a routed testbed. From a laptop on VPN a restore of the suite's VM moved about 0.5 MB/s and took about 30 minutes: set `VEEAM_SESSION_TIMEOUT` (for example `60m`), and keep the laptop from sleeping (`caffeinate -i make …`), since sleep drops the relay's SSH connection. A dropped SSH connection to the Veeam host is not re-established; the remaining Veeam operations fail.
+After the last test the relay removes everything it added and releases the lease. Backup data flows Veeam host → runner → jumphost → ESXi, so backups and restores are slower than on a routed testbed. From a laptop on VPN a restore of the suite's VM moved about 0.5 MB/s and took about 30 minutes: set `VEEAM_SESSION_TIMEOUT` (for example `60m`), and keep the laptop from sleeping (`caffeinate -i make …`), since sleep drops the relay's SSH connection. A dropped SSH connection to the Veeam host is not re-established; the remaining Veeam operations fail.
 
 One-time setup of the Veeam host (as an administrator):
 
@@ -108,9 +108,6 @@ One-time setup of the Veeam host (as an administrator):
 # OpenSSH server.
 Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
 Set-Service sshd -StartupType Automatic; Start-Service sshd
-# Drop a dead runner's session (and so the relay lock) within ~3 minutes:
-# add "ClientAliveInterval 60" and "ClientAliveCountMax 3" to
-# C:\ProgramData\ssh\sshd_config, then Restart-Service sshd.
 
 # A dedicated loopback adapter named vmop-e2e-loopback, e.g. with devcon:
 #   devcon install %windir%\inf\netloop.inf *msloop

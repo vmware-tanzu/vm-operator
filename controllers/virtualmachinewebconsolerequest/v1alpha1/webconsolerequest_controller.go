@@ -119,7 +119,12 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 
 	err = r.Get(ctx, client.ObjectKey{Name: webconsolerequest.Spec.VirtualMachineName, Namespace: webconsolerequest.Namespace}, webConsoleRequestCtx.VM)
 	if err != nil {
-		r.Recorder.Warn(webConsoleRequestCtx.WebConsoleRequest, "VirtualMachine Not Found", "")
+		r.Recorder.Warnf(
+			webConsoleRequestCtx.WebConsoleRequest,
+			"VirtualMachine Not Found",
+			"failed to get VirtualMachine %q: %v",
+			webconsolerequest.Spec.VirtualMachineName,
+			err)
 		webConsoleRequestCtx.Logger.Error(err, "failed to get subject vm", "vmName", webconsolerequest.Spec.VirtualMachineName)
 		return ctrl.Result{}, fmt.Errorf("failed to get subject vm %s: %w", webconsolerequest.Spec.VirtualMachineName, err)
 	}

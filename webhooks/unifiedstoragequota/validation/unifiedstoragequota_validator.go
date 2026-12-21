@@ -754,7 +754,12 @@ func getSwapCapacity(ctx *pkgctx.WebhookRequestContext, k8sClient client.Client,
 
 	configSpec, err := util.UnmarshalConfigSpecFromJSON(vmClass.Spec.ConfigSpec)
 	if err != nil {
-		return nil, fmt.Errorf("failed to unmarshal ConfigSpec for VM class %s with error: %w; raw spec.configSpec: %s", vm.Spec.ClassName, err, vmClass.Spec.ConfigSpec)
+		if pkgcfg.FromContext(ctx).LogSensitiveData {
+			// The raw ConfigSpec may contain sensitive data, so include it
+			// only when sensitive data logging is enabled.
+			return nil, fmt.Errorf("failed to unmarshal ConfigSpec for VM class %s with error: %w; raw spec.configSpec: %s", vm.Spec.ClassName, err, vmClass.Spec.ConfigSpec)
+		}
+		return nil, fmt.Errorf("failed to unmarshal ConfigSpec for VM class %s with error: %w", vm.Spec.ClassName, err)
 	}
 	util.SanitizeVMClassConfigSpec(ctx, &configSpec)
 

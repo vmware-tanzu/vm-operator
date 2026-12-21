@@ -18,6 +18,7 @@ import (
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
+	taskutil "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/task"
 	"github.com/vmware-tanzu/vm-operator/pkg/vmconfig/policy"
 )
 
@@ -217,7 +218,7 @@ func reconfigureVM(
 	taskInfo, err := task.WaitForResult(ctx)
 	if err != nil {
 		if taskInfo != nil {
-			return fmt.Errorf("reconfigure task failed: %w, taskInfo: %+v", err, taskInfo)
+			return fmt.Errorf("reconfigure task failed: %w, taskInfo: %s", err, taskutil.SafeTaskInfoString(taskInfo))
 		}
 		return fmt.Errorf("reconfigure task failed: %w", err)
 	}

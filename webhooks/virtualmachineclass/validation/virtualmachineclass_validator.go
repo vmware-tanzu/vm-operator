@@ -73,6 +73,7 @@ func (v validator) ValidateCreate(ctx *pkgctx.WebhookRequestContext) admission.R
 
 	var fieldErrs field.ErrorList
 
+	fieldErrs = append(fieldErrs, validateIdentity(ctx, vmClass)...)
 	fieldErrs = append(fieldErrs, v.validatePolicies(ctx, vmClass)...)
 	vGPUErrs, warnings := v.validateVGPUs(vmClass.Spec.Hardware.VGPUs)
 	fieldErrs = append(fieldErrs, vGPUErrs...)
@@ -106,6 +107,8 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 	}
 
 	var fieldErrs field.ErrorList
+
+	fieldErrs = append(fieldErrs, validateIdentity(ctx, vmClass)...)
 
 	// Check requests, limits and device policies only when they change, so an
 	// update that leaves them alone, such as vCenter re-syncing a class, is not
@@ -150,6 +153,38 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 	}
 
 	return common.BuildValidationResponse(ctx, warnings, validationErrs, nil)
+}
+
+// validateIdentity checks that a class's id and name agree with its
+// metadata.name where they must. In the system namespace the id is the class's
+// name, because that is how the class is addressed; the name there is free, so
+// two classes may share it. In any other namespace the name is the class's
+// name, because that is what a VirtualMachine references. Immutability is the
+// CRD's rule, not this one.
+func validateIdentity(
+	ctx *pkgctx.WebhookRequestContext,
+	vmClass *vmopv1.VirtualMachineClass) field.ErrorList {
+
+	var fieldErrs field.ErrorList
+
+	// ctx.Namespace is the namespace the webhook runs in, which is the system
+	// namespace; it is not the namespace of the class in the request.
+	if systemNS := ctx.Namespace; systemNS != "" && vmClass.Namespace == systemNS {
+
+		if id := vmClass.Spec.ExternalID; id != "" && id != vmClass.Name {
+			fieldErrs = append(fieldErrs, field.Invalid(
+				field.NewPath("spec", "externalID"), id,
+				fmt.Sprintf("must equal metadata.name %q in namespace %s", vmClass.Name, systemNS)))
+		}
+		return fieldErrs
+	}
+
+	if name := vmClass.Spec.Name; name != "" && name != vmClass.Name {
+		fieldErrs = append(fieldErrs, field.Invalid(
+			field.NewPath("spec", "name"), name,
+			fmt.Sprintf("must equal metadata.name %q outside the system namespace", vmClass.Name)))
+	}
+	return fieldErrs
 }
 
 func (v validator) validatePolicies(ctx *pkgctx.WebhookRequestContext, vmClass *vmopv1.VirtualMachineClass) field.ErrorList {

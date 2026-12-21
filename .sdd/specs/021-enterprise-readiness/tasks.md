@@ -1,0 +1,52 @@
+# Tasks: Enterprise Readiness (VCF 9.1.3)
+
+- **Spec**: [`spec.md`](./spec.md)
+- **Plan**: [`plan.md`](./plan.md)
+- **Epic**: vmop-4541, vmop-4542, vmop-4543, vmop-4549, vmop-4550
+
+## Phase 1 — Clear text secrets
+
+- [x] T001 [vmop-4542] Audit non-test code for secrets reaching logs and record findings (`.sdd/specs/021-enterprise-readiness/research.md`)
+- [x] T002 [vmop-4542] Move `SanitizeConfigSpec` to `pkg/util` and make `SafeConfigSpecToString` redact (`pkg/util/configspec.go`)
+- [x] T003 [vmop-4542] Move `SanitizeCustomizationSpec` to `internal` and update `vmlifecycle` callers (`pkg/providers/vsphere/internal/sanitize.go`, `pkg/providers/vsphere/vmlifecycle/bootstrap.go`)
+- [x] T004 [vmop-4542] Redact the `Reconfigure` and `Customize` logs, honoring `LogSensitiveData` (`pkg/providers/vsphere/resources/vm.go`)
+- [x] T005 [P] [vmop-4542] Redact the create ConfigSpec logs (`pkg/providers/vsphere/vmprovider_vm.go`, `pkg/providers/vsphere/vmlifecycle/create_fastdeploy.go`)
+- [x] T006 [P] [vmop-4542] Unit tests for `SafeConfigSpecToString` redaction (`pkg/util/configspec_test.go`)
+- [x] T007 [vmop-4542] Cover the sensitive bootstrap ExtraConfig keys (user data, vendor data, OVF environment), not only the first user-data key; the metadata stays visible because it carries the network configuration needed to debug (`pkg/util/configspec.go`, `pkg/util/configspec_test.go`)
+- [x] T008 [P] [vmop-4542] Stop formatting the whole VM into error strings (`pkg/providers/vsphere/vmprovider_vmsnapshot.go`, `pkg/providers/vsphere/virtualmachine/backup.go`)
+- [x] T009 [P] [vmop-4542] Confirm the vCenter client URL logs carry no credentials, with a unit test (`pkg/util/vsphere/client/client.go`)
+- [ ] T010 [vmop-4542] Audit webhooks and `GetVirtualMachineBootstrap` for secrets in logs and errors (`webhooks/`, `pkg/providers/vsphere/vmprovider_utils.go`)
+- [ ] T011 [vmop-4542] Run the hardcoded-default-secrets scan on production code and fix findings
+- [ ] T012 [vmop-4542] Run the log scanner on the component pipeline logs and upload the result
+- [x] T013 [P] [vmop-4542] Drop the raw VM class `spec.configSpec` from the parse error (`webhooks/unifiedstoragequota/validation/unifiedstoragequota_validator.go`)
+- [x] T014 [P] [vmop-4542] Decide whether content library download session IDs and download URLs may be logged, and mask them if not, keeping the message text the VMC lint depends on (`pkg/providers/vsphere/contentlibrary/content_library_provider.go`)
+- [x] T016 [P] [vmop-4542] Replace whole-TaskInfo dumps in errors with `SafeTaskInfoString` (`pkg/util/vsphere/task/task.go`, `pkg/providers/vsphere/vmprovider_vmsnapshot.go`, `pkg/providers/vsphere/virtualmachine/cleanup.go`)
+- [x] T017 [vmop-4542] Add the `LogSanitized` helper, which takes the log level and a sanitize function, checks the log level and `LogSensitiveData`, and logs the (optionally sanitized) spec, and use it at every ConfigSpec and CustomizationSpec log (`pkg/providers/vsphere/internal/log.go`)
+- [ ] T015 [vmop-4542] Record the analysis on the wiki page (WIKI page 3168713068)
+
+## Phase 2 — Error message standardization
+
+- [ ] T020 [vmop-4541] Run the error-message audit and record findings (`.sdd/specs/021-enterprise-readiness/research.md`)
+- [ ] T021 [vmop-4541] Fix "contact support" messages, typos, and obsolete names found by T020
+- [ ] T022 [vmop-4541] Replace silent or cryptic failures with messages that state the cause and remediation
+
+## Phase 3 — Case sensitivity
+
+- [ ] T030 [vmop-4543] Identify identifiers affected by case handling and record findings (`.sdd/specs/021-enterprise-readiness/research.md`)
+- [ ] T031 [vmop-4543] Fix mixed-case failures for FQDN, DNS names, host names, and certificate aliases
+- [ ] T032 [vmop-4543] Keep cluster names case sensitive and accept UUIDs in any case, with unit tests
+
+## Phase 4 — Ports and protocols
+
+- [ ] T040 [vmop-4549] Inventory listening ports and write the port manifest
+- [ ] T041 [vmop-4549] Resolve discrepancies between the manifest and observed ports
+
+## Phase 5 — URL whitelist
+
+- [ ] T050 [vmop-4550] Inventory external URLs used by VM Operator
+- [ ] T051 [vmop-4550] Publish the URL configuration file and consume it where documentation or tests need the list
+
+## Phase Final — Polish
+
+- [ ] T090 [vmop-4542] Add the release note for redacted logging
+- [ ] T091 Update the INDEX status when the phases above are complete

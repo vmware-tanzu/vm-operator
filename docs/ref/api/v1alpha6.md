@@ -289,9 +289,9 @@ VMs. |
 BoolPolicy describes a boolean default and whether it can be overridden.
 
 _Appears in:_
-- [VirtualMachineClassAdvancedSpec](#virtualmachineclassadvancedspec)
-- [VirtualMachineClassCPUAdvancedSpec](#virtualmachineclasscpuadvancedspec)
-- [VirtualMachineClassMemoryAdvancedSpec](#virtualmachineclassmemoryadvancedspec)
+- [VirtualMachineClassAdvancedPolicy](#virtualmachineclassadvancedpolicy)
+- [VirtualMachineClassCPUAdvancedPolicy](#virtualmachineclasscpuadvancedpolicy)
+- [VirtualMachineClassMemoryAdvancedPolicy](#virtualmachineclassmemoryadvancedpolicy)
 
 | Field | Description |
 | --- | --- |
@@ -455,9 +455,10 @@ allowed list requires an explicit default, so no value is supplied to VMs
 unless the class names it.
 
 _Appears in:_
-- [VirtualMachineClassCPUAdvancedSpec](#virtualmachineclasscpuadvancedspec)
+- [VirtualMachineClassCPUAdvancedPolicy](#virtualmachineclasscpuadvancedpolicy)
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
 - [VirtualMachineClassSpec](#virtualmachineclassspec)
+- [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
 | Field | Description |
 | --- | --- |
@@ -499,7 +500,7 @@ ExtraConfigListPolicy describes the ExtraConfig of a class. Entries match
 items by key.
 
 _Appears in:_
-- [VirtualMachineClassAdvancedSpec](#virtualmachineclassadvancedspec)
+- [VirtualMachineClassAdvancedPolicy](#virtualmachineclassadvancedpolicy)
 
 | Field | Description |
 | --- | --- |
@@ -677,7 +678,7 @@ policy: the item is the value itself, so there is no per-entry count or field
 policy.
 
 _Appears in:_
-- [VirtualMachineClassAdvancedSpec](#virtualmachineclassadvancedspec)
+- [VirtualMachineClassAdvancedPolicy](#virtualmachineclassadvancedpolicy)
 
 | Field | Description |
 | --- | --- |
@@ -963,6 +964,7 @@ _Appears in:_
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
 - [VirtualMachineClassResourceSpec](#virtualmachineclassresourcespec)
 - [VirtualMachineClassSpec](#virtualmachineclassspec)
+- [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
 | Field | Description |
 | --- | --- |
@@ -2088,16 +2090,17 @@ may be used to connect/disconnect the CD-ROM device.
 
 Defaults to true if omitted. |
 
-### VirtualMachineClassAdvancedSpec
+### VirtualMachineClassAdvancedPolicy
 
 
 
-VirtualMachineClassAdvancedSpec describes advanced VM configuration
+VirtualMachineClassAdvancedPolicy describes advanced VM configuration
 policies. Each field sits at the same path as the VM's spec.advanced.
 
 _Appears in:_
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
 - [VirtualMachineClassSpec](#virtualmachineclassspec)
+- [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
 | Field | Description |
 | --- | --- |
@@ -2109,15 +2112,16 @@ _Appears in:_
 | `pnumaNodeAffinity` _[Int32ListPolicy](#int32listpolicy)_ | PNUMANodeAffinity pins the VM to physical NUMA node IDs. |
 | `extraConfig` _[ExtraConfigListPolicy](#extraconfiglistpolicy)_ | ExtraConfig describes VMX properties without a typed policy. |
 
-### VirtualMachineClassCPUAdvancedSpec
+### VirtualMachineClassCPUAdvancedPolicy
 
 
 
-VirtualMachineClassCPUAdvancedSpec describes class cpu presets and policy.
+VirtualMachineClassCPUAdvancedPolicy describes class cpu presets and policy.
 
 _Appears in:_
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
 - [VirtualMachineClassSpec](#virtualmachineclassspec)
+- [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
 | Field | Description |
 | --- | --- |
@@ -2135,7 +2139,7 @@ _Appears in:_
 VirtualMachineClassCPUTopologySpec describes permitted guest CPU topology.
 
 _Appears in:_
-- [VirtualMachineClassCPUAdvancedSpec](#virtualmachineclasscpuadvancedspec)
+- [VirtualMachineClassCPUAdvancedPolicy](#virtualmachineclasscpuadvancedpolicy)
 
 | Field | Description |
 | --- | --- |
@@ -2152,6 +2156,7 @@ class.
 _Appears in:_
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
 - [VirtualMachineClassSpec](#virtualmachineclassspec)
+- [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
 | Field | Description |
 | --- | --- |
@@ -2179,6 +2184,17 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
+| `externalID` _string_ | ExternalID is the class's id, which clients use to address it across
+Supervisors and namespaces. In the system namespace it equals
+metadata.name; a copy of the class in another namespace carries the id of
+the class it was copied from. It cannot be changed once set.
+If unset, it is set to metadata.name. |
+| `name` _string_ | Name is the class's user-facing name, which a VirtualMachine references
+in spec.className. In a namespace other than the system namespace it
+equals metadata.name; in the system namespace it is the name that copies
+of the class get, and it need not be unique there. It cannot be changed
+once set.
+If unset, it is set to metadata.name. |
 | `controllerName` _string_ | ControllerName describes the name of the controller responsible for
 reconciling VirtualMachine resources that are realized from this
 VirtualMachineClass.
@@ -2205,9 +2221,9 @@ VirtualMachineClass. |
 | `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the guest-visible memory, in bytes. vSphere requires a
 multiple of 4 MiB. |
 | `resources` _[VirtualMachineClassResources](#virtualmachineclassresources)_ | Resources describes reservations and limits. |
-| `advanced` _[VirtualMachineClassAdvancedSpec](#virtualmachineclassadvancedspec)_ | Advanced describes advanced VM configuration policies. |
-| `cpuAdvanced` _[VirtualMachineClassCPUAdvancedSpec](#virtualmachineclasscpuadvancedspec)_ | CPUAdvanced describes advanced CPU presets and policies. |
-| `memoryAdvanced` _[VirtualMachineClassMemoryAdvancedSpec](#virtualmachineclassmemoryadvancedspec)_ | MemoryAdvanced describes advanced memory presets and policies. |
+| `advanced` _[VirtualMachineClassAdvancedPolicy](#virtualmachineclassadvancedpolicy)_ | Advanced describes advanced VM configuration policies. |
+| `cpuAdvanced` _[VirtualMachineClassCPUAdvancedPolicy](#virtualmachineclasscpuadvancedpolicy)_ | CPUAdvanced describes advanced CPU presets and policies. |
+| `memoryAdvanced` _[VirtualMachineClassMemoryAdvancedPolicy](#virtualmachineclassmemoryadvancedpolicy)_ | MemoryAdvanced describes advanced memory presets and policies. |
 | `description` _string_ | Description describes the configuration of the VirtualMachineClass which
 is not related to virtual hardware or infrastructure policy. This field
 is used to address remaining specs about this VirtualMachineClass. |
@@ -2234,15 +2250,16 @@ _Appears in:_
 - [VirtualMachineClassInstance](#virtualmachineclassinstance)
 
 
-### VirtualMachineClassMemoryAdvancedSpec
+### VirtualMachineClassMemoryAdvancedPolicy
 
 
 
-VirtualMachineClassMemoryAdvancedSpec describes class memory presets and policy.
+VirtualMachineClassMemoryAdvancedPolicy describes class memory presets and policy.
 
 _Appears in:_
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
 - [VirtualMachineClassSpec](#virtualmachineclassspec)
+- [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
 | Field | Description |
 | --- | --- |
@@ -2259,6 +2276,7 @@ class.
 _Appears in:_
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
 - [VirtualMachineClassSpec](#virtualmachineclassspec)
+- [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
 | Field | Description |
 | --- | --- |
@@ -2291,6 +2309,7 @@ VirtualMachineClassResources describes reservations and limits.
 _Appears in:_
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
 - [VirtualMachineClassSpec](#virtualmachineclassspec)
+- [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
 | Field | Description |
 | --- | --- |
@@ -2316,6 +2335,17 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
+| `externalID` _string_ | ExternalID is the class's id, which clients use to address it across
+Supervisors and namespaces. In the system namespace it equals
+metadata.name; a copy of the class in another namespace carries the id of
+the class it was copied from. It cannot be changed once set.
+If unset, it is set to metadata.name. |
+| `name` _string_ | Name is the class's user-facing name, which a VirtualMachine references
+in spec.className. In a namespace other than the system namespace it
+equals metadata.name; in the system namespace it is the name that copies
+of the class get, and it need not be unique there. It cannot be changed
+once set.
+If unset, it is set to metadata.name. |
 | `controllerName` _string_ | ControllerName describes the name of the controller responsible for
 reconciling VirtualMachine resources that are realized from this
 VirtualMachineClass.
@@ -2342,9 +2372,9 @@ VirtualMachineClass. |
 | `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the guest-visible memory, in bytes. vSphere requires a
 multiple of 4 MiB. |
 | `resources` _[VirtualMachineClassResources](#virtualmachineclassresources)_ | Resources describes reservations and limits. |
-| `advanced` _[VirtualMachineClassAdvancedSpec](#virtualmachineclassadvancedspec)_ | Advanced describes advanced VM configuration policies. |
-| `cpuAdvanced` _[VirtualMachineClassCPUAdvancedSpec](#virtualmachineclasscpuadvancedspec)_ | CPUAdvanced describes advanced CPU presets and policies. |
-| `memoryAdvanced` _[VirtualMachineClassMemoryAdvancedSpec](#virtualmachineclassmemoryadvancedspec)_ | MemoryAdvanced describes advanced memory presets and policies. |
+| `advanced` _[VirtualMachineClassAdvancedPolicy](#virtualmachineclassadvancedpolicy)_ | Advanced describes advanced VM configuration policies. |
+| `cpuAdvanced` _[VirtualMachineClassCPUAdvancedPolicy](#virtualmachineclasscpuadvancedpolicy)_ | CPUAdvanced describes advanced CPU presets and policies. |
+| `memoryAdvanced` _[VirtualMachineClassMemoryAdvancedPolicy](#virtualmachineclassmemoryadvancedpolicy)_ | MemoryAdvanced describes advanced memory presets and policies. |
 | `description` _string_ | Description describes the configuration of the VirtualMachineClass which
 is not related to virtual hardware or infrastructure policy. This field
 is used to address remaining specs about this VirtualMachineClass. |
@@ -2370,6 +2400,56 @@ VirtualMachineClassStatus defines the observed state of VirtualMachineClass.
 _Appears in:_
 - [VirtualMachineClass](#virtualmachineclass)
 
+| Field | Description |
+| --- | --- |
+| `observedGeneration` _integer_ | ObservedGeneration is the generation of the class the status describes. |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#condition-v1-meta) array_ | Conditions describes the observed conditions of the class:
+VirtualMachineClassReady. It is True when the class can be evaluated
+and is available in every zone it covers. It does not include
+VirtualMachineClassCompatible, which is reported per zone in zones. A
+consumer that needs per-zone detail reads zones[].conditions. The
+condition is display only. |
+| `zones` _[VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus) array_ | Zones describes, for each zone the class covers, what a VM of the class
+can get there. |
+
+### VirtualMachineClassZoneStatus
+
+
+
+VirtualMachineClassZoneStatus is what a VM of the class can get in one
+zone. Each section uses the same type as the class spec and holds the
+resolved policy: the class spec, inherited from the parent class and
+clamped to the zone's hardware.
+
+A section is omitted when the class does not list it, or when its resolved
+policy is not valid, for example when a parent class bound excludes the
+class default. In the second case the zone's VirtualMachineClassCompatible
+condition is False with the reason NotCompliant. The status never keeps an
+earlier value for an omitted section.
+
+The denied lists of the reused types are always empty in status, because
+the resolved allowed lists already exclude denied values.
+
+_Appears in:_
+- [VirtualMachineClassStatus](#virtualmachineclassstatus)
+
+| Field | Description |
+| --- | --- |
+| `name` _string_ | Name is the name of the zone. |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#condition-v1-meta) array_ | Conditions describes the observed conditions of the class in the zone:
+VirtualMachineClassReady (the class is available in the zone) and
+VirtualMachineClassCompatible (the class is deliverable in the zone).
+VirtualMachineClassCompatible is not set when the class is not
+available in the zone. The conditions are display only. |
+| `hardware` _[VirtualMachineClassHardware](#virtualmachineclasshardware)_ | Hardware describes the resolved virtual hardware policy. |
+| `network` _[VirtualMachineClassNetwork](#virtualmachineclassnetwork)_ | Network describes the resolved network policy. |
+| `cpu` _[ResourceQuantityRange](#resourcequantityrange)_ | CPU is the resolved guest-visible vCPU count policy. |
+| `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the resolved guest-visible memory policy, in bytes. |
+| `resources` _[VirtualMachineClassResources](#virtualmachineclassresources)_ | Resources describes the resolved reservation and limit policy. |
+| `advanced` _[VirtualMachineClassAdvancedPolicy](#virtualmachineclassadvancedpolicy)_ | Advanced describes the resolved advanced VM configuration policy. |
+| `cpuAdvanced` _[VirtualMachineClassCPUAdvancedPolicy](#virtualmachineclasscpuadvancedpolicy)_ | CPUAdvanced describes the resolved advanced CPU policy. |
+| `memoryAdvanced` _[VirtualMachineClassMemoryAdvancedPolicy](#virtualmachineclassmemoryadvancedpolicy)_ | MemoryAdvanced describes the resolved advanced memory policy. |
+| `reservedProfileName` _[EnumPolicy](#enumpolicy)_ | ReservedProfileName is the resolved reservation profile policy. |
 
 ### VirtualMachineCryptoSpec
 

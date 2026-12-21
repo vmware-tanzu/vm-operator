@@ -26,6 +26,10 @@ func ErrorMessageFromTaskInfo(taskInfo *vimtypes.TaskInfo) string {
 	}
 
 	taskErr := taskInfo.Error
+	if taskErr.Fault == nil {
+		return taskErr.LocalizedMessage
+	}
+
 	fault := taskErr.Fault.GetMethodFault()
 	if fault == nil || len(fault.FaultMessage) == 0 {
 		return taskErr.LocalizedMessage
@@ -53,6 +57,23 @@ func ErrorMessageFromTaskInfo(taskInfo *vimtypes.TaskInfo) string {
 	}
 
 	return strings.Join(faultMsgs, "; ")
+}
+
+// SafeTaskInfoString returns a short, log-safe description of a TaskInfo: the
+// task key, its state, and the error message if any. Unlike formatting the
+// whole TaskInfo with %+v, it does not include the task's arguments, result,
+// or the raw fault tree, any of which may carry sensitive data.
+func SafeTaskInfoString(taskInfo *vimtypes.TaskInfo) string {
+	if taskInfo == nil {
+		return "<nil>"
+	}
+
+	s := fmt.Sprintf("key=%s state=%s", taskInfo.Key, taskInfo.State)
+	if msg := ErrorMessageFromTaskInfo(taskInfo); msg != "" {
+		s += fmt.Sprintf(" error=%q", msg)
+	}
+
+	return s
 }
 
 const (

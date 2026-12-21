@@ -97,7 +97,7 @@ func resolveVCPNID(ctx context.Context, vimClient *vim25.Client, pnid string) st
 
 // startRelay lets VBR reach the vCenter and ESXi hosts of an isolated
 // testbed through the E2E runner (see veeam.StartRelay). It holds the relay
-// lock on the VBR host until the specs are done; DeferCleanup removes the
+// lease on the VBR host until the specs are done; DeferCleanup removes the
 // relay after the vCenter registration and jobs are gone.
 func (t *testEnv) startRelay(ctx context.Context, vimClient *vim25.Client) {
 	GinkgoHelper()
@@ -138,10 +138,20 @@ func (t *testEnv) startRelay(ctx context.Context, vimClient *vim25.Client) {
 
 	t.relay = relay
 
+	// From here on, a request that changes VBR goes ahead only while this run
+	// holds the relay lease (see Relay.Guard).
+	t.vbr.SetRequestGuard(relay.Guard)
+
 	DeferCleanup(func(ctx SpecContext) {
+		// Read the relay's state before Close: a relay that stopped working
+		// fails the suite even when no spec noticed it.
+		stopped := relay.Err()
+
 		if err := relay.Close(ctx); err != nil {
 			framework.Logf("Failed to remove the Veeam relay: %v", err)
 		}
+
+		Expect(stopped).ToNot(HaveOccurred(), "the Veeam relay stopped working before it was closed")
 	})
 }
 
@@ -243,12 +253,15 @@ func (t *testEnv) vCenterPort() int {
 }
 
 // removeStaleRegistration removes a vCenter registration that an earlier run
-// of the suite added for a vCenter with the same PNID, along with the jobs it
-// left behind, which keep VBR from removing the vCenter. Isolated testbeds
-// reuse PNIDs, so such a registration points at a vCenter that is gone. The
-// relay lock guarantees that no other run is using it.
+// of the suite added for the same PNID, with the jobs that keep VBR from
+// removing it.
 func (t *testEnv) removeStaleRegistration(ctx context.Context, server veeam.ManagedServer) {
 	GinkgoHelper()
+
+	// Isolated testbeds reuse PNIDs, so the registration points at a vCenter
+	// that is gone. It belongs to a run that died or lost its lease, since
+	// this run holds the lease, and each delete goes ahead only after the VBR
+	// host confirms that this run still holds it.
 
 	By(fmt.Sprintf("Remove the stale Veeam registration %s of vCenter %s", server.ID, server.Name))
 	framework.Logf("Removing Veeam managed server %s (%q), which an earlier run registered", server.ID, server.Description)

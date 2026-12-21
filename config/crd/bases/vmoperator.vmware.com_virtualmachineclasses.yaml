@@ -1887,6 +1887,16 @@ spec:
                   is used to address remaining specs about this VirtualMachineClass.
                   If unset, the class has no description.
                 type: string
+              externalID:
+                description: |-
+                  ExternalID is the class's id, which clients use to address it across
+                  Supervisors and namespaces. In the system namespace it equals
+                  metadata.name; a copy of the class in another namespace carries the id of
+                  the class it was copied from. It cannot be changed once set.
+                  If unset, it is set to metadata.name.
+                maxLength: 253
+                pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$
+                type: string
               hardware:
                 description: |-
                   Hardware describes the configuration of the VirtualMachineClass
@@ -2391,6 +2401,17 @@ spec:
                     - message: a fixed boolean requires a default
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                 type: object
+              name:
+                description: |-
+                  Name is the class's user-facing name, which a VirtualMachine references
+                  in spec.className. In a namespace other than the system namespace it
+                  equals metadata.name; in the system namespace it is the name that copies
+                  of the class get, and it need not be unique there. It cannot be changed
+                  once set.
+                  If unset, it is set to metadata.name.
+                maxLength: 253
+                pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$
+                type: string
               network:
                 description: |-
                   Network describes the network presets and constraints of the
@@ -2915,6 +2936,15 @@ spec:
                 - Allow
                 type: string
             type: object
+            x-kubernetes-validations:
+            - messageExpression: '''spec.externalID is immutable once set (current
+                value '' + oldSelf.externalID + '')'''
+              rule: '!has(oldSelf.externalID) || size(oldSelf.externalID) == 0 ||
+                (has(self.externalID) && self.externalID == oldSelf.externalID)'
+            - messageExpression: '''spec.name is immutable once set (current value
+                '' + oldSelf.name + '')'''
+              rule: '!has(oldSelf.name) || size(oldSelf.name) == 0 || (has(self.name)
+                && self.name == oldSelf.name)'
           status:
             description: VirtualMachineClassStatus defines the observed state of VirtualMachineClass.
             properties:

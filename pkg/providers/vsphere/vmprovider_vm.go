@@ -25,6 +25,7 @@ import (
 	pbmtypes "github.com/vmware/govmomi/pbm/types"
 	"github.com/vmware/govmomi/property"
 	"github.com/vmware/govmomi/vapi/tags"
+	"github.com/vmware/govmomi/vim25"
 	"github.com/vmware/govmomi/vim25/mo"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 	corev1 "k8s.io/api/core/v1"
@@ -32,8 +33,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	apierrorsutil "k8s.io/apimachinery/pkg/util/errors"
+	"k8s.io/apimachinery/pkg/util/sets"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	imgregv1a1 "github.com/vmware-tanzu/image-registry-operator-api/api/v1alpha1"
@@ -114,6 +115,7 @@ type VMCreateArgs struct {
 	ImageStatus    vmopv1.VirtualMachineImageStatus
 
 	Storage               storage.VMStorageData
+	HostLocalPVCs         []corev1.PersistentVolumeClaim
 	HasInstanceStorage    bool
 	ChildResourcePoolName string
 	ChildFolderName       string
@@ -772,6 +774,17 @@ func (vs *vSphereVMProvider) vmCreatePathName(
 	}
 
 	hubs := res.CompatibleDatastores()
+
+	if createArgs.HostMoID != "" {
+		// The VM is created on the host placement chose, so its home must be
+		// on a datastore that host can reach. This matters for host-local
+		// storage, whose datastores are each mounted on a single host.
+		hubs, err = hubsOnHost(vmCtx, vc, hubs, createArgs.HostMoID)
+		if err != nil {
+			return err
+		}
+	}
+
 	if len(hubs) == 0 {
 		return nil
 	}
@@ -785,6 +798,43 @@ func (vs *vSphereVMProvider) vmCreatePathName(
 	vmCtx.Logger.Info("vmCreatePathName", "VmPathName", createArgs.ConfigSpec.Files.VmPathName)
 
 	return nil
+}
+
+// hubsOnHost returns the given placement hubs whose datastores are mounted on
+// the host with the given managed object ID.
+func hubsOnHost(
+	ctx context.Context,
+	vimClient *vim25.Client,
+	hubs []pbmtypes.PbmPlacementHub,
+	hostMoID string) ([]pbmtypes.PbmPlacementHub, error) {
+
+	var host mo.HostSystem
+	if err := property.DefaultCollector(vimClient).RetrieveOne(
+		ctx,
+		vimtypes.ManagedObjectReference{
+			Type:  string(vimtypes.ManagedObjectTypeHostSystem),
+			Value: hostMoID,
+		},
+		[]string{"datastore"},
+		&host); err != nil {
+
+		return nil, fmt.Errorf(
+			"failed to get the datastores of host %q: %w", hostMoID, err)
+	}
+
+	mounted := sets.New[string]()
+	for _, ds := range host.Datastore {
+		mounted.Insert(ds.Value)
+	}
+
+	onHost := make([]pbmtypes.PbmPlacementHub, 0, len(hubs))
+	for _, hub := range hubs {
+		if mounted.Has(hub.HubId) {
+			onHost = append(onHost, hub)
+		}
+	}
+
+	return onHost, nil
 }
 
 func (vs *vSphereVMProvider) vmCreatePathNameFromDatastoreRecommendation(
@@ -1917,25 +1967,35 @@ func (vs *vSphereVMProvider) vmCreateDoPlacement(
 		}
 	}
 
-	placementConfigSpec, err := virtualmachine.CreateConfigSpecForPlacement(
-		vmCtx,
-		createArgs.ConfigSpec,
-		createArgs.Storage.StorageClassToPolicyID,
-		vs.labelDerivedTags(vmCtx))
+	var needHostLocalPlacement bool
+	if pkgcfg.FromContext(vmCtx).Features.HostLocalStorage {
+		need, err := hostLocalPlacementNeeded(createArgs.HostLocalPVCs)
+		if err != nil {
+			// The only failure is a host-local PVC waiting to bind, and the
+			// VM is reconciled again when its PVCs change.
+			return pkgerr.NoRequeueNoErr(err.Error())
+		}
+		needHostLocalPlacement = need
+	}
+
+	placementConfigSpec, err := vs.vmCreatePlacementConfigSpec(
+		vmCtx, vcClient, createArgs)
 	if err != nil {
 		return err
 	}
 
 	pvcZones, err := kubeutil.GetPVCZoneConstraints(
 		createArgs.Storage.StorageClasses,
-		createArgs.Storage.PVCs)
+		createArgs.Storage.PVCs,
+		vmCtx.VM.Name)
 	if err != nil {
 		return err
 	}
 
 	constraints := placement.Constraints{
-		ChildRPName: createArgs.ChildResourcePoolName,
-		Zones:       pvcZones,
+		ChildRPName:            createArgs.ChildResourcePoolName,
+		Zones:                  pvcZones,
+		NeedHostLocalPlacement: needHostLocalPlacement,
 	}
 
 	result, err := placement.Placement(
@@ -2061,6 +2121,34 @@ func (vs *vSphereVMProvider) vmCreateDoPlacementByGroup(
 		}
 	}
 
+	// A VM with host-local storage must be created on the host its group's
+	// placement recommended, since that is the host that can reach its
+	// volumes. Group placement always asks for a host, so this only guards
+	// against a placement status that is missing one.
+	if pkgcfg.FromContext(vmCtx).Features.HostLocalStorage {
+		need, err := hostLocalPlacementNeeded(createArgs.HostLocalPVCs)
+		if err != nil {
+			// The only failure is a host-local PVC waiting to bind, and the
+			// VM is reconciled again when its PVCs change.
+			return pkgerr.NoRequeueNoErr(err.Error())
+		}
+		result.HostLocalPlacement = need
+
+		// The group's placement may predate a change to the VM's volumes, so
+		// confirm the host it chose can still reach them.
+		if need && result.HostMoRef != nil {
+			if err := vs.vmGroupCheckHostLocalPlacement(
+				vmCtx,
+				vcClient.VimClient(),
+				createArgs,
+				&vmg,
+				result.HostMoRef.Value); err != nil {
+
+				return err
+			}
+		}
+	}
+
 	return processPlacementResult(vmCtx, vcClient, createArgs, result)
 }
 
@@ -2142,6 +2230,17 @@ func processPlacementResult(
 		}
 		vmCtx.VM.Annotations[constants.InstanceStorageSelectedNodeMOIDAnnotationKey] = hostMoID
 		vmCtx.VM.Annotations[constants.InstanceStorageSelectedNodeAnnotationKey] = hostFQDN
+	}
+
+	if result.HostLocalPlacement && createArgs.HostMoID == "" {
+		// Nothing is recorded on the VM here. The host chosen for a pending
+		// host-local volume is only a candidate until the VM is actually
+		// created on it, and placement may be re-entered several times before
+		// then. It is stamped onto the VM's host-local PVCs after a successful
+		// create instead, which is both the handoff to CNS and how a later
+		// reconcile recovers the decision.
+		return fmt.Errorf(
+			"placement result missing host required for host-local storage")
 	}
 
 	return nil
@@ -2233,25 +2332,19 @@ func (vs *vSphereVMProvider) vmCreateGetSourceFilePaths(
 	)
 
 	// Create/patch/get the VirtualMachineImageCache resource.
-	obj := vmopv1.VirtualMachineImageCache{
-		ObjectMeta: metav1.ObjectMeta{
+	obj, err := vmopv1util.EnsureImageCacheLocation(
+		vmCtx,
+		vs.k8sClient,
+		ctrlclient.ObjectKey{
 			Namespace: pkgcfg.FromContext(vmCtx).PodNamespace,
 			Name:      pkgutil.VMIName(itemID),
 		},
-	}
-	if _, err := controllerutil.CreateOrPatch(
-		vmCtx,
-		vs.k8sClient,
-		&obj,
-		func() error {
-			obj.Spec.ProviderID = itemID
-			obj.Spec.ProviderVersion = itemVersion
-			obj.AddLocation(
-				datacenterID,
-				datastoreID,
-				profileID)
-			return nil
-		}); err != nil {
+		itemID,
+		itemVersion,
+		datacenterID,
+		datastoreID,
+		profileID)
+	if err != nil {
 		return fmt.Errorf(
 			"failed to createOrPatch image cache resource: %w", err)
 	}
@@ -2657,6 +2750,23 @@ func (vs *vSphereVMProvider) vmCreateGetStoragePrereqs(
 		return err
 	}
 
+	var hostLocalPVCs []corev1.PersistentVolumeClaim
+	if pkgcfg.FromContext(vmCtx).Features.HostLocalStorage {
+		// Which PVCs are host-local is resolved here rather than during
+		// placement. Resolving it reads the StoragePolicy objects, which may
+		// be missing or not reconciled yet. Failing here returns an ordinary
+		// error, so the VM is retried with backoff instead of waiting on a PVC
+		// change that may never come.
+		hostLocalPVCs, err = hostLocalPVCsForVM(
+			vmCtx, vs.k8sClient, vmCtx.VM.Name, vmStorage)
+		if err != nil {
+			err = fmt.Errorf("failed to determine host-local PVCs: %w", err)
+			reason, msg := errToConditionReasonAndMessage(err)
+			pkgcond.MarkFalse(vmCtx.VM, vmopv1.VirtualMachineConditionStorageReady, reason, "%s", msg)
+			return err
+		}
+	}
+
 	provisioningType, err := virtualmachine.GetDefaultDiskProvisioningType(
 		vmCtx, vcClient, storageProfileID)
 	if err != nil {
@@ -2666,6 +2776,7 @@ func (vs *vSphereVMProvider) vmCreateGetStoragePrereqs(
 	}
 
 	createArgs.Storage = vmStorage
+	createArgs.HostLocalPVCs = hostLocalPVCs
 	createArgs.StorageProvisioning = provisioningType
 	createArgs.StorageProfileID = storageProfileID
 	createArgs.IsEncryptedStorageProfile = isEnc

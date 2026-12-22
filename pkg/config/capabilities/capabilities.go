@@ -178,6 +178,14 @@ const (
 	// defined in the Supervisor capabilities CRD for moving and importing
 	// groups of VMs that share multi-writer disks.
 	CapabilityKeyMultiwriterDiskVMotion = "supports_multiwriter_disk_vmotion"
+
+	// CapabilityKeyHostLocalStorage is the name of the capability key defined
+	// in the Supervisor capabilities CRD for host-local storage support: VM
+	// placement pinned to the specific ESXi host that owns a host-local
+	// (direct attached VMFS, single-host) datastore. This capability
+	// is activated on vCenter's side by the FSS HostLocalStorageSupport; VM
+	// Operator only ever observes the resulting Supervisor capability state.
+	CapabilityKeyHostLocalStorage = "supports_host_local_storage"
 )
 
 var (
@@ -374,6 +382,8 @@ func updateCapabilitiesFeaturesFromCRD(
 			fs.MultiwriterDiskVMotion = capStatus.Activated
 		case CapabilityKeyLifecycleHooks:
 			fs.LifecycleHooks = capStatus.Activated
+		case CapabilityKeyHostLocalStorage:
+			fs.HostLocalStorage = capStatus.Activated
 		}
 	}
 	return fs

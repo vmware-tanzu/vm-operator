@@ -30,12 +30,14 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/controllers/virtualmachine/volume"
+	infrav1 "github.com/vmware-tanzu/vm-operator/external/infra/api/v1alpha1"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	providerfake "github.com/vmware-tanzu/vm-operator/pkg/providers/fake"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/util"
+	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
@@ -774,14 +776,140 @@ func unitTestsReconcile() {
 					vm.Status.Zone = ""
 				})
 
-				It("returns error", func() {
-					err := reconciler.ReconcileNormal(volCtx)
-					Expect(err).To(HaveOccurred())
-					Expect(err.Error()).To(ContainSubstring("VM does not have Zone set"))
+				It("waits without an error", func() {
+					// The VM is reconciled again once its zone is set, so this
+					// is an expected wait rather than an error to retry.
+					Expect(reconciler.ReconcileNormal(volCtx)).To(Succeed())
 
 					By("Did not create CnsNodeVmAttachment", func() {
 						Expect(getCNSAttachmentForVolumeName(vm, vmVol.Name)).To(BeNil())
 						Expect(vm.Status.Volumes).To(BeEmpty())
+					})
+				})
+			})
+
+			Context("PVC StorageClass is host-local", func() {
+				JustBeforeEach(func() {
+					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+						config.Features.HostLocalStorage = true
+					})
+
+					// Host-local is detected from the storage policy's
+					// StorageLocality SPBM capability, which the storagepolicy
+					// controller surfaces on the StoragePolicy CR's status.
+					// Created here rather than via initObjects because the
+					// namespace comes from the context's config.
+					policyID := storageClass.Parameters["storagePolicyID"]
+					sp := &infrav1.StoragePolicy{
+						ObjectMeta: metav1.ObjectMeta{
+							Namespace: pkgcfg.FromContext(ctx).PodNamespace,
+							Name:      kubeutil.GetStoragePolicyObjectName(policyID),
+						},
+						Spec: infrav1.StoragePolicySpec{ID: policyID},
+					}
+					Expect(ctx.Client.Create(ctx, sp)).To(Succeed())
+					sp.Status.HostLocal = new(true)
+					Expect(ctx.Client.Status().Update(ctx, sp)).To(Succeed())
+				})
+
+				// A host-local volume can only be reached from one host, so
+				// the selected node is the Node of the host the VM runs on
+				// rather than the VM's zone.
+				When("the VM's status names its host", func() {
+					JustBeforeEach(func() {
+						Expect(ctx.Client.Create(ctx, &corev1.Node{
+							ObjectMeta: metav1.ObjectMeta{
+								Name: "esx-host-42.example.com",
+								Annotations: map[string]string{
+									kubeutil.ESXHostMoIDNodeAnnotationKey: "host-42",
+								},
+							},
+						})).To(Succeed())
+						volCtx.VM.Status.Provider = &vmopv1.VirtualMachineProviderStatus{
+							HostID: "host-42",
+						}
+					})
+
+					It("sets the selected node to the host's Node", func() {
+						err := reconciler.ReconcileNormal(volCtx)
+						Expect(err).ToNot(HaveOccurred())
+
+						pvc := &corev1.PersistentVolumeClaim{}
+						Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(wffcPVC), pvc)).To(Succeed())
+						Expect(pvc.Annotations).To(HaveKeyWithValue(storagehelpers.AnnSelectedNode, "esx-host-42.example.com"))
+						Expect(pvc.Annotations).To(HaveKeyWithValue(constants.CNSSelectedNodeIsZoneAnnotationKey, "false"))
+					})
+
+					When("the VMWaitForFirstConsumerPVC feature is disabled", func() {
+						JustBeforeEach(func() {
+							pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+								config.Features.VMWaitForFirstConsumerPVC = false
+							})
+						})
+
+						// Host-local is just another flavor of WFFC and does not
+						// depend on the zonal WFFC feature.
+						It("still sets the selected node to the host's Node", func() {
+							err := reconciler.ReconcileNormal(volCtx)
+							Expect(err).ToNot(HaveOccurred())
+
+							pvc := &corev1.PersistentVolumeClaim{}
+							Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(wffcPVC), pvc)).To(Succeed())
+							Expect(pvc.Annotations).To(HaveKeyWithValue(storagehelpers.AnnSelectedNode, "esx-host-42.example.com"))
+							Expect(pvc.Annotations).To(HaveKeyWithValue(constants.CNSSelectedNodeIsZoneAnnotationKey, "false"))
+						})
+					})
+
+					When("the PVC's data source is the VM itself", func() {
+						JustBeforeEach(func() {
+							pvc := &corev1.PersistentVolumeClaim{}
+							Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(wffcPVC), pvc)).To(Succeed())
+							pvc.Spec.DataSourceRef = &corev1.TypedObjectReference{
+								APIGroup: ptr.To(vmopv1.GroupVersion.Group),
+								Kind:     "VirtualMachine",
+								Name:     volCtx.VM.Name,
+							}
+							Expect(ctx.Client.Update(ctx, pvc)).To(Succeed())
+						})
+
+						It("does not set the selected node", func() {
+							Expect(reconciler.ReconcileNormal(volCtx)).To(Succeed())
+
+							pvc := &corev1.PersistentVolumeClaim{}
+							Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(wffcPVC), pvc)).To(Succeed())
+							Expect(pvc.Annotations).ToNot(HaveKey(storagehelpers.AnnSelectedNode))
+						})
+					})
+				})
+
+				When("the VM's status does not name its host yet", func() {
+					It("waits without an error and does not set the selected node", func() {
+						// The VM is reconciled again once its status names its
+						// host, so this is not returned as an error.
+						Expect(reconciler.ReconcileNormal(volCtx)).To(Succeed())
+
+						pvc := &corev1.PersistentVolumeClaim{}
+						Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(wffcPVC), pvc)).To(Succeed())
+						Expect(pvc.Annotations).ToNot(HaveKey(storagehelpers.AnnSelectedNode))
+						Expect(getCNSAttachmentForVolumeName(vm, vmVol.Name)).To(BeNil())
+					})
+				})
+
+				When("the HostLocalStorage feature is disabled", func() {
+					JustBeforeEach(func() {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.HostLocalStorage = false
+						})
+					})
+
+					It("falls back to zone-based selected-node", func() {
+						err := reconciler.ReconcileNormal(volCtx)
+						Expect(err).ToNot(HaveOccurred())
+
+						pvc := &corev1.PersistentVolumeClaim{}
+						Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(wffcPVC), pvc)).To(Succeed())
+						Expect(pvc.Annotations).To(HaveKeyWithValue(constants.CNSSelectedNodeIsZoneAnnotationKey, "true"))
+						Expect(pvc.Annotations).To(HaveKeyWithValue(storagehelpers.AnnSelectedNode, zoneName))
 					})
 				})
 			})

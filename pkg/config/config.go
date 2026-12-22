@@ -235,6 +235,7 @@ type FeatureStates struct {
 	BringYourOwnNetworkInterface  bool
 	LifecycleHooks                bool
 	MultiwriterDiskVMotion        bool
+	HostLocalStorage              bool
 }
 
 type InstanceStorage struct {

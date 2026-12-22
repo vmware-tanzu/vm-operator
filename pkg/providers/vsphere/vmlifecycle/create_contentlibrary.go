@@ -83,10 +83,22 @@ func createVM(
 	vmFolder := object.NewFolder(vimClient, vimtypes.ManagedObjectReference{Type: "Folder", Value: createArgs.FolderMoID})
 	resourcePool := object.NewResourcePool(vimClient, vimtypes.ManagedObjectReference{Type: "ResourcePool", Value: createArgs.ResourcePoolMoID})
 
+	// Create the VM on the host placement chose, if any. For host-local
+	// storage, that is the only host that can reach the VM's volumes, and the
+	// VM's home was picked from the datastores that host can reach.
+	var host *object.HostSystem
+	if createArgs.HostMoID != "" {
+		host = object.NewHostSystem(vimClient, vimtypes.ManagedObjectReference{
+			Type:  string(vimtypes.ManagedObjectTypeHostSystem),
+			Value: createArgs.HostMoID,
+		})
+	}
+
 	vmCtx.Logger.Info("Creating VM with params", "vmFolder", vmFolder.Reference(),
-		"resourcePool", resourcePool.Reference(), "createConfigSpec", createConfigSpec,
+		"resourcePool", resourcePool.Reference(), "host", createArgs.HostMoID,
+		"createConfigSpec", createConfigSpec,
 		"k8sVMCreateTimestamp", vmCtx.VM.CreationTimestamp.Format(time.RFC3339))
-	task, err := vmFolder.CreateVM(vmCtx, createConfigSpec, resourcePool, nil)
+	task, err := vmFolder.CreateVM(vmCtx, createConfigSpec, resourcePool, host)
 	if err != nil {
 		vmCtx.Logger.Error(err, "Failed to create VM")
 		return nil, err

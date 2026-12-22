@@ -221,6 +221,10 @@ type TestContextForVCSim struct {
 	ClustersPerZone int
 	ZoneNames       []string
 
+	// NodeNameForHost maps the managed object ID of each vcsim ESXi host to
+	// the name of the Supervisor Node created for it.
+	NodeNameForHost map[string]string
+
 	// When WithoutWorkloadDomainIsolation is false:
 	workloadDomainIsolation bool
 
@@ -1507,6 +1511,42 @@ func (c *TestContextForVCSim) setupAZs() {
 		Expect(c.Client.Create(c, az)).To(Succeed())
 		c.ZoneNames = append(c.ZoneNames, az.Name)
 		c.azCCRs[az.Name] = clusters
+
+		c.setupNodes(az.Name, clusters)
+	}
+}
+
+// setupNodes creates a Supervisor Node for each ESXi host in the provided
+// clusters, annotated with the host's managed object ID and labeled with its
+// zone, the way a Supervisor does.
+func (c *TestContextForVCSim) setupNodes(
+	zoneName string,
+	clusters []*object.ClusterComputeResource) {
+
+	if c.NodeNameForHost == nil {
+		c.NodeNameForHost = map[string]string{}
+	}
+
+	for _, ccr := range clusters {
+		hosts, err := ccr.Hosts(c)
+		Expect(err).ToNot(HaveOccurred())
+
+		for _, host := range hosts {
+			moID := host.Reference().Value
+			node := &corev1.Node{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: fmt.Sprintf("esx-%s.example.com", moID),
+					Annotations: map[string]string{
+						kubeutil.ESXHostMoIDNodeAnnotationKey: moID,
+					},
+					Labels: map[string]string{
+						corev1.LabelTopologyZone: zoneName,
+					},
+				},
+			}
+			Expect(c.Client.Create(c, node)).To(Succeed())
+			c.NodeNameForHost[moID] = node.Name
+		}
 	}
 }
 

@@ -1050,6 +1050,19 @@ var _ = Describe("Install", func() {
 			})
 		})
 
+		When("host-local storage is enabled", func() {
+			BeforeEach(func() {
+				pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+					config.Features.HostLocalStorage = true
+				})
+			})
+			It("should get the expected crds", func() {
+				var obj apiextensionsv1.CustomResourceDefinitionList
+				Expect(client.List(ctx, &obj)).To(Succeed())
+				assertCRDsConsistOf(obj.Items, append(basesNonGated, storagePoliciesCRD)...)
+			})
+		})
+
 		When("the environment browser is enabled", func() {
 			BeforeEach(func() {
 				pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {

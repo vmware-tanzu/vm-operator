@@ -144,7 +144,8 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 	}
 
 	if pkgcfg.FromContext(ctx).Features.AllDisksArePVCs ||
-		pkgcfg.FromContext(ctx).Features.InstanceStorage {
+		pkgcfg.FromContext(ctx).Features.InstanceStorage ||
+		pkgcfg.FromContext(ctx).Features.HostLocalStorage {
 
 		// Watch for changes for PersistentVolumeClaim, and enqueue
 		// VirtualMachine that reference the PVC in their Spec.Volumes.

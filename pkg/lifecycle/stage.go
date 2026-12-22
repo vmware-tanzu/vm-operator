@@ -76,24 +76,14 @@ const (
 	conditionType = vmopv1.VirtualMachineConditionLifecycleHookReady
 )
 
-// ErrHooksBlocked is returned by a call site that must stop because a stage is
-// blocked on hooks. It is not an error condition and does not requeue.
+// ErrHooksBlocked is returned by ReconcileStage while a stage is held on hooks.
+// It is not an error condition and does not requeue: the LifecycleState watch
+// reconciles the VM again when the hooks resolve.
 var ErrHooksBlocked = pkgerr.NoRequeueNoErr("waiting for lifecycle hooks")
 
 // IsHooksBlocked returns true if err is, or wraps, ErrHooksBlocked.
 func IsHooksBlocked(err error) bool {
 	return errors.Is(err, ErrHooksBlocked)
-}
-
-// Result is the outcome of evaluating a stage.
-type Result struct {
-	// Proceed is true if the guarded step may run.
-	Proceed bool
-
-	// Released is true if this call released a hold and Proceed is true. It
-	// is false when the stage has no hook, the capability is off, or the hooks
-	// failed.
-	Released bool
 }
 
 // GetOrCreateLifecycleState returns the VM's LifecycleState. If the VM has none
@@ -102,30 +92,42 @@ type Result struct {
 // stage is hooked or the capability is off.
 //
 // A found LifecycleState that lacks VM Operator's finalizer is adopted by
-// adding it.
+// adding it. A failure is recorded on the LifecycleHookReady condition.
 func GetOrCreateLifecycleState(
 	ctx context.Context,
 	k8sClient ctrlclient.Client,
-	vm *vmopv1.VirtualMachine) (_ *lifecyclev1.LifecycleState, retErr error) {
+	vm *vmopv1.VirtualMachine) (*lifecyclev1.LifecycleState, error) {
 
 	if !pkgcfg.FromContext(ctx).Features.LifecycleHooks {
 		return nil, nil
 	}
 
-	// No stage is known here, so a failure is recorded with its own reason. A
-	// call site at a checkpoint replaces it with the stage reason.
-	defer func() {
-		if retErr != nil {
-			markEvaluationFailed(vm, retErr)
-		} else {
-			clearEvaluationFailed(vm)
-		}
-	}()
+	state, err := getOrCreateState(ctx, k8sClient, vm)
+	if err != nil {
+		// No stage is known here, so the failure has its own reason.
+		markUnknown(
+			vm,
+			vmopv1.VirtualMachineLifecycleHookReadyEvaluationFailedReason,
+			"lifecycle",
+			err)
+		return nil, err
+	}
+	clearEvaluationFailed(vm)
+	return state, nil
+}
+
+// getOrCreateState implements GetOrCreateLifecycleState without the capability
+// check and without writing the condition.
+func getOrCreateState(
+	ctx context.Context,
+	k8sClient ctrlclient.Client,
+	vm *vmopv1.VirtualMachine) (*lifecyclev1.LifecycleState, error) {
 
 	state, err := getState(ctx, k8sClient, vm)
 	if err != nil {
 		return nil, err
 	}
+
 	if state != nil {
 		if state.DeletionTimestamp.IsZero() &&
 			!controllerutil.ContainsFinalizer(state, lifecycleStateFinalizer) {
@@ -154,6 +156,7 @@ func GetOrCreateLifecycleState(
 			"failed to get LifecycleSubscribedStages %s: %w",
 			subscribedKey, err)
 	}
+
 	if len(subscribed.Spec.Stages) == 0 {
 		return nil, nil
 	}
@@ -164,16 +167,16 @@ func GetOrCreateLifecycleState(
 	}
 
 	state = &lifecyclev1.LifecycleState{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: vm.Namespace,
-			Name:      lifecyclev1.LifecycleStateName(TargetKind, vm.UID),
-			Labels: map[string]string{
-				TargetGroupLabel: TargetGroup,
-				TargetKindLabel:  TargetKind,
-			},
-			Finalizers: []string{lifecycleStateFinalizer},
+		Namespace: vm.Namespace,
+		Name:      lifecyclev1.LifecycleStateName(TargetKind, vm.UID),
+		Labels: map[string]string{
+			TargetGroupLabel: TargetGroup,
+			TargetKindLabel:  TargetKind,
 		},
-		Spec: lifecyclev1.LifecycleStateSpec{Stages: stages},
+		Finalizers: []string{lifecycleStateFinalizer},
+		Spec: lifecyclev1.LifecycleStateSpec{
+			Stages: stages,
+		},
 	}
 	if err := controllerutil.SetControllerReference(
 		vm,
@@ -207,51 +210,89 @@ func GetOrCreateLifecycleState(
 	return state, nil
 }
 
-// ReconcileStage evaluates one stage checkpoint against the VM's LifecycleState
-// and reports whether the guarded step may proceed. A nil state means no hook.
+// ReconcileStage evaluates one stage checkpoint for the VM. It returns nil if
+// the guarded step may run, and ErrHooksBlocked while the stage is held on its
+// hooks. Any other error means the hooks could not be evaluated: it is recorded
+// on the LifecycleHookReady condition, and the step stays held until a retry
+// succeeds. It is a no-op if the capability is off.
 //
-// Only vm.Status.Conditions is mutated; the caller persists it. A write to
-// state is an optimistic-lock patch that leaves state holding the new
-// resourceVersion, and a conflict is returned as a plain error for the caller's
-// requeue to retry.
+// Passing StageResourceDelete also removes VM Operator's finalizer from the
+// LifecycleState, whether or not the stage has a hook, since that is the last
+// checkpoint in the VM's life.
+//
+// Of the VM, only vm.Status.Conditions is mutated; the caller persists it.
+// Writes to the LifecycleState are optimistic-lock patches, and a conflict is
+// returned for the caller's requeue to retry.
 func ReconcileStage(
 	ctx context.Context,
 	k8sClient ctrlclient.Client,
 	vm *vmopv1.VirtualMachine,
-	state *lifecyclev1.LifecycleState,
-	stageName string) (Result, error) {
+	stageName string) error {
 
-	if !pkgcfg.FromContext(ctx).Features.LifecycleHooks || state == nil {
-		return Result{Proceed: true}, nil
+	if !pkgcfg.FromContext(ctx).Features.LifecycleHooks {
+		return nil
+	}
+
+	err := reconcileStage(ctx, k8sClient, vm, stageName)
+	if err != nil && !IsHooksBlocked(err) {
+		markUnknown(vm, stageName+"Stage", stageName, err)
+	}
+	return err
+}
+
+func reconcileStage(
+	ctx context.Context,
+	k8sClient ctrlclient.Client,
+	vm *vmopv1.VirtualMachine,
+	stageName string) error {
+
+	state, err := getOrCreateState(ctx, k8sClient, vm)
+	if err != nil {
+		return err
+	}
+
+	clearEvaluationFailed(vm)
+	if state == nil {
+		return nil
 	}
 
 	idx := stageIndex(state, stageName)
 	if idx < 0 {
-		return Result{Proceed: true}, nil
+		// The stage has no hook.
+		if stageName != StageResourceDelete {
+			return nil
+		}
+		base := state.DeepCopy()
+		finalizeState(state)
+		if err := patchState(ctx, k8sClient, state, base); err != nil {
+			return fmt.Errorf(
+				"failed to release LifecycleState %s/%s: %w",
+				state.Namespace, state.Name, err)
+		}
+		return nil
 	}
 
 	var (
-		spec   = state.Spec.Stages[idx]
 		status = findStageStatus(state, stageName)
 		ready  *metav1.Condition
 	)
+
 	if status != nil {
 		ready = apimeta.FindStatusCondition(
 			status.Conditions, HooksReadyConditionType)
 	}
 
-	if !spec.WorkflowPaused {
+	if !state.Spec.Stages[idx].WorkflowPaused {
 		if status == nil {
 			// Ready to hold.
 			base := state.DeepCopy()
 			state.Spec.Stages[idx].WorkflowPaused = true
 			state.Spec.Stages[idx].WorkflowResumed = false
 			if err := patchState(ctx, k8sClient, state, base); err != nil {
-				return Result{}, fmt.Errorf(
-					"failed to pause stage %s: %w", stageName, err)
+				return fmt.Errorf("failed to pause stage %s: %w", stageName, err)
 			}
 			markWaiting(vm, stageName, nil)
-			return Result{}, nil
+			return ErrHooksBlocked
 		}
 
 		// The previous hold is still being cleared; pausing now would reuse its
@@ -262,7 +303,7 @@ func ReconcileStage(
 		} else {
 			markWaiting(vm, stageName, nil)
 		}
-		return Result{}, nil
+		return ErrHooksBlocked
 	}
 
 	// HooksReady absent or not True means the Lifecycle Operator has not
@@ -271,40 +312,35 @@ func ReconcileStage(
 	// policy, which the Lifecycle Operator resolves into HooksReady.
 	if ready == nil || ready.Status != metav1.ConditionTrue {
 		markWaiting(vm, stageName, ready)
-		return Result{}, nil
+		return ErrHooksBlocked
 	}
 
 	failed := isHookFailedDone(ready)
-	proceed := !failed
 
 	base := state.DeepCopy()
 	state.Spec.Stages[idx].WorkflowPaused = false
 	state.Spec.Stages[idx].WorkflowResumed = true
-	if proceed && stageName == StageResourceDelete {
-		// We have reached end of life for this resource. We can release the LifecycleState CR.
-		// Release in the same write: a separate patch would conflict with the
+	if !failed && stageName == StageResourceDelete {
+		// Finalize in the same write: a separate patch would conflict with the
 		// Lifecycle Operator removing the status entry in response to this one.
-		// Also release any other stage still paused, such as Delete when the
-		// vSphere VM disappeared out of band.
-		releaseAllPausedStages(state)
-		controllerutil.RemoveFinalizer(state, lifecycleStateFinalizer)
+		finalizeState(state)
 	}
 	if err := patchState(ctx, k8sClient, state, base); err != nil {
-		return Result{}, fmt.Errorf(
-			"failed to release stage %s: %w", stageName, err)
+		return fmt.Errorf("failed to release stage %s: %w", stageName, err)
 	}
 
 	if failed {
 		markFailed(vm, stageName, ready)
-		return Result{}, nil
+		return ErrHooksBlocked
 	}
+
 	conditions.Set(vm, &metav1.Condition{
 		Type:    conditionType,
 		Status:  metav1.ConditionTrue,
 		Reason:  stageName + "Stage",
 		Message: ready.Message,
 	})
-	return Result{Proceed: true, Released: true}, nil
+	return nil
 }
 
 // AbandonStages releases each named stage that is paused, whatever HooksReady
@@ -359,43 +395,22 @@ func AbandonStages(
 	return nil
 }
 
-// MarkUnknown records that the stage's hooks could not be evaluated. Nothing
-// is written for a conflict, which the caller's requeue retries.
-func MarkUnknown(
-	vm *vmopv1.VirtualMachine,
-	stageName string,
-	err error) {
-
-	if err == nil || apierrors.IsConflict(err) {
+// markUnknown records that hooks could not be evaluated. Nothing is written for
+// a conflict, which the caller's requeue retries.
+func markUnknown(vm *vmopv1.VirtualMachine, reason, hooks string, err error) {
+	if apierrors.IsConflict(err) {
 		return
 	}
 	conditions.Set(vm, &metav1.Condition{
 		Type:    conditionType,
 		Status:  metav1.ConditionUnknown,
-		Reason:  stageName + "Stage",
-		Message: fmt.Sprintf("Could not evaluate %s hooks: %v", stageName, err),
+		Reason:  reason,
+		Message: fmt.Sprintf("Could not evaluate %s hooks: %v", hooks, err),
 	})
 }
 
-// markEvaluationFailed records that the VM's hooks could not be evaluated
-// before any stage was known, such as when getting or creating its
-// LifecycleState fails. Nothing is written for a conflict, which the caller's
-// requeue retries.
-func markEvaluationFailed(vm *vmopv1.VirtualMachine, err error) {
-	if err == nil || apierrors.IsConflict(err) {
-		return
-	}
-	conditions.Set(vm, &metav1.Condition{
-		Type:   conditionType,
-		Status: metav1.ConditionUnknown,
-		Reason: vmopv1.VirtualMachineLifecycleHookReadyEvaluationFailedReason,
-		Message: fmt.Sprintf(
-			"Could not evaluate lifecycle hooks: %v", err),
-	})
-}
-
-// clearEvaluationFailed removes the condition set by markEvaluationFailed. A
-// condition written for a stage is left untouched.
+// clearEvaluationFailed removes the condition if GetOrCreateLifecycleState set
+// it. A condition written for a stage is left untouched.
 func clearEvaluationFailed(vm *vmopv1.VirtualMachine) {
 	c := conditions.Get(vm, conditionType)
 	if c != nil &&
@@ -403,56 +418,6 @@ func clearEvaluationFailed(vm *vmopv1.VirtualMachine) {
 
 		conditions.Delete(vm, conditionType)
 	}
-}
-
-// ReleaseLifecycleState removes VM Operator's finalizer from the VM's
-// LifecycleState, and releases any stage still paused in the same write. It
-// never creates or deletes the object. It is a no-op if the capability is off,
-// the VM has no LifecycleState, or the finalizer is already gone.
-//
-// With the capability off nothing is read or written, so a VM delete costs no
-// call on a Supervisor that never enabled it. A LifecycleState that still
-// carries the finalizer when the capability is turned off is removed by the
-// operator, as documented.
-//
-// If state is not nil, it is used as is and nothing is read. Pass the state a
-// preceding ReconcileStage wrote to: that call leaves it holding the new
-// resourceVersion, whereas a read through the cache can be stale and conflict
-// with that write. If state is nil, the existing object is read through the
-// cache.
-func ReleaseLifecycleState(
-	ctx context.Context,
-	k8sClient ctrlclient.Client,
-	vm *vmopv1.VirtualMachine,
-	state *lifecyclev1.LifecycleState) error {
-
-	if !pkgcfg.FromContext(ctx).Features.LifecycleHooks {
-		return nil
-	}
-
-	if state == nil {
-		var err error
-		state, err = getState(ctx, k8sClient, vm)
-		if err != nil {
-			return err
-		}
-	}
-
-	if state == nil ||
-		!controllerutil.ContainsFinalizer(state, lifecycleStateFinalizer) {
-
-		return nil
-	}
-
-	base := state.DeepCopy()
-	releaseAllPausedStages(state)
-	controllerutil.RemoveFinalizer(state, lifecycleStateFinalizer)
-	if err := patchState(ctx, k8sClient, state, base); err != nil {
-		return fmt.Errorf(
-			"failed to release LifecycleState %s/%s: %w",
-			state.Namespace, state.Name, err)
-	}
-	return nil
 }
 
 // getState returns the VM's LifecycleState, or nil if it does not exist. A
@@ -504,14 +469,16 @@ func isBoundTo(
 		metav1.IsControlledBy(state, vm)
 }
 
-// releaseAllPausedStages sets every paused stage to released, (false, true).
-func releaseAllPausedStages(state *lifecyclev1.LifecycleState) {
+// finalizeState removes VM Operator's finalizer and releases every stage still
+// paused, such as Delete when the vSphere VM disappeared out of band.
+func finalizeState(state *lifecyclev1.LifecycleState) {
 	for i := range state.Spec.Stages {
 		if state.Spec.Stages[i].WorkflowPaused {
 			state.Spec.Stages[i].WorkflowPaused = false
 			state.Spec.Stages[i].WorkflowResumed = true
 		}
 	}
+	controllerutil.RemoveFinalizer(state, lifecycleStateFinalizer)
 }
 
 func patchState(

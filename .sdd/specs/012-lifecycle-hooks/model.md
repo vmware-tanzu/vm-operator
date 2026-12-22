@@ -45,7 +45,7 @@ The coordination surface VM Operator reads and writes at each stage checkpoint.
 
 ## Stage checkpoint
 
-`GetOrCreateLifecycleState` and `ReconcileStage`.
+`ReconcileStage` does both steps below at every checkpoint.
 
 1. **Get or create.**
    - Get the `LifecycleState` by name and verify the binding.
@@ -127,7 +127,7 @@ VM Operator never branches on the stage: every reach of a checkpoint after a rel
 
 ## Capability gating
 
-`supports_vm_service_lifecycle_hooks` sets `pkgcfg.Features.LifecycleHooks`. It depends on a capability the Lifecycle Framework enables when its package is installed, which also installs the `lifecycle.vcfa.vmware.com` CRDs. So `Features.LifecycleHooks` set means the CRDs are present, and VM Operator never installs them. When disabled, every checkpoint is a no-op: no `LifecycleState` access, no watch, no pause, no `LifecycleStages` published (spec G6, G6a, SC-005). Exception: deleting a VM still removes VM Operator's finalizer from its `LifecycleState`, so disabling the capability never blocks VM or namespace deletion.
+`supports_vm_service_lifecycle_hooks` sets `pkgcfg.Features.LifecycleHooks`. It depends on a capability the Lifecycle Framework enables when its package is installed, which also installs the `lifecycle.vcfa.vmware.com` CRDs. So `Features.LifecycleHooks` set means the CRDs are present, and VM Operator never installs them. When disabled, every checkpoint is a no-op: no `LifecycleState` access, no watch, no pause, no `LifecycleStages` published (spec G6, G6a, SC-005). Deleting a VM does not touch its `LifecycleState` either; one left with VM Operator's finalizer is cleaned up by the operator, as documented (spec G6).
 
 ## Examples
 

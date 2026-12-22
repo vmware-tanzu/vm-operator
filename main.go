@@ -207,7 +207,7 @@ func initLifecycleStages() {
 		return
 	}
 
-	if err := lifecycle.PublishStages(logr.NewContext(ctx, setupLog), c, c); err != nil {
+	if err := lifecycle.PublishStages(logr.NewContext(ctx, setupLog), c); err != nil {
 		setupLog.Error(err, "Failed to publish LifecycleStages")
 	}
 }

@@ -97,7 +97,6 @@ var (
 	ErrHasTask                  = pkgerr.NoRequeueNoErr("has outstanding task")
 	ErrPromoteDisks             = vmconfdiskpromo.ErrPromoteDisks
 	ErrCreate                   = pkgerr.NoRequeueNoErr("created vm")
-	ErrDelete                   = pkgerr.NoRequeueNoErr("deleted vm")
 	ErrUpdate                   = pkgerr.NoRequeueNoErr("updated vm")
 	ErrSnapshotRevert           = pkgerr.NoRequeueNoErr("reverted snapshot")
 	ErrPolicyNotReady           = vmconfpolicy.ErrPolicyNotReady
@@ -262,8 +261,8 @@ func (vs *vSphereVMProvider) createOrUpdateVirtualMachine(
 		// them does not re-run the hooks, and it keys off getVM, not
 		// Status.UniqueID, since snapshot revert wipes the status of an
 		// existing VM.
-		if _, err := vs.reconcileLifecycleStage(
-			vmCtx, lifecycle.StageCreate); err != nil {
+		if err := lifecycle.ReconcileStage(
+			vmCtx, vs.k8sClient, vmCtx.VM, lifecycle.StageCreate); err != nil {
 
 			return nil, err
 		}
@@ -317,8 +316,8 @@ func (vs *vSphereVMProvider) createOrUpdateVirtualMachine(
 
 	// Hold the create until the Create stage hooks resolve, after the create
 	// prerequisites succeed.
-	if _, err := vs.reconcileLifecycleStage(
-		vmCtx, lifecycle.StageCreate); err != nil {
+	if err := lifecycle.ReconcileStage(
+		vmCtx, vs.k8sClient, vmCtx.VM, lifecycle.StageCreate); err != nil {
 
 		return nil, err
 	}
@@ -467,9 +466,9 @@ func (vs *vSphereVMProvider) DeleteVirtualMachine(
 	// Hold the vSphere delete until the Delete stage hooks resolve. This runs
 	// before the disk promotion cancel below so a held delete has no side
 	// effects on the VM.
-	stageResult, err := vs.reconcileLifecycleStage(
-		vmCtx, lifecycle.StageDelete)
-	if err != nil {
+	if err := lifecycle.ReconcileStage(
+		vmCtx, vs.k8sClient, vmCtx.VM, lifecycle.StageDelete); err != nil {
+
 		return err
 	}
 
@@ -497,18 +496,7 @@ func (vs *vSphereVMProvider) DeleteVirtualMachine(
 		return err
 	}
 
-	if err := vs.postDeleteVirtualMachine(vmCtx, vm); err != nil {
-		return err
-	}
-
-	if stageResult.Released {
-		// The Delete hold was released and the vSphere VM is gone. Tell the
-		// caller so it stops here and persists the Delete stage condition
-		// before the ResourceDelete stage is evaluated on the next pass.
-		return ErrDelete
-	}
-
-	return nil
+	return vs.postDeleteVirtualMachine(vmCtx, vm)
 }
 
 // postDeleteVirtualMachine performs the general cleanup of resources related
@@ -1709,12 +1697,23 @@ func (vs *vSphereVMProvider) reconcilePowerState(
 		return ErrHasTask
 	}
 
-	// Release a held PowerStateChange stage whose power change is no longer
-	// wanted, such as after spec.powerState is reverted. A return with an error
-	// cannot decide yet and keeps the hold.
 	var powerChangeWanted bool
 	defer func() {
-		vs.abandonPowerStateChange(vmCtx, powerChangeWanted, &retErr)
+		switch {
+		case lifecycle.IsHooksBlocked(retErr):
+			// Only the power operation is held. Do not stop the rest of the
+			// update, such as snapshot create.
+			retErr = nil
+		case retErr == nil && !powerChangeWanted:
+			// Release a held stage whose power change is no longer wanted, such
+			// as after spec.powerState is reverted. A return with an error
+			// cannot decide yet and keeps the hold.
+			retErr = lifecycle.AbandonStages(
+				vmCtx,
+				vs.k8sClient,
+				vmCtx.VM,
+				lifecycle.StagePowerStateChange)
+		}
 	}()
 
 	const (
@@ -1766,14 +1765,12 @@ func (vs *vSphereVMProvider) reconcilePowerState(
 			if due {
 				powerChangeWanted = true
 
-				// Skip only the restart when blocked.
-				if _, err := vs.reconcileLifecycleStage(
+				if err := lifecycle.ReconcileStage(
 					vmCtx,
+					vs.k8sClient,
+					vmCtx.VM,
 					lifecycle.StagePowerStateChange); err != nil {
 
-					if lifecycle.IsHooksBlocked(err) {
-						return nil
-					}
 					return err
 				}
 			}
@@ -1834,15 +1831,12 @@ func (vs *vSphereVMProvider) reconcilePowerState(
 	if setPowerState {
 		powerChangeWanted = true
 
-		// Skip only the power operation when blocked so the rest of the
-		// update, including snapshot create, still runs.
-		if _, err := vs.reconcileLifecycleStage(
+		if err := lifecycle.ReconcileStage(
 			vmCtx,
+			vs.k8sClient,
+			vmCtx.VM,
 			lifecycle.StagePowerStateChange); err != nil {
 
-			if lifecycle.IsHooksBlocked(err) {
-				return nil
-			}
 			return err
 		}
 
@@ -1855,10 +1849,8 @@ func (vs *vSphereVMProvider) reconcilePowerState(
 		if errors.Is(err, ErrSetPowerState) &&
 			desiredPowerState == vmopv1.VirtualMachinePowerStateOn {
 
-			if vmCtx.VM.Annotations == nil {
-				vmCtx.VM.Annotations = map[string]string{}
-			}
-			vmCtx.VM.Annotations[vmopv1.FirstBootDoneAnnotation] = "true"
+			metav1.SetMetaDataAnnotation(
+				&vmCtx.VM.ObjectMeta, vmopv1.FirstBootDoneAnnotation, "true")
 		}
 
 		return err
@@ -1899,57 +1891,6 @@ func reconcileApplyPowerStateTime(vmCtx pkgctx.VirtualMachineContext) error {
 	}
 
 	return nil
-}
-
-// abandonPowerStateChange releases a held PowerStateChange stage whose power
-// change is no longer wanted, such as after spec.powerState is reverted. It is a
-// no-op while an error is being returned, since that return may not have decided
-// yet whether a power change is wanted, so the hold is kept. Its own error
-// becomes retErr.
-func (vs *vSphereVMProvider) abandonPowerStateChange(
-	vmCtx pkgctx.VirtualMachineContext,
-	wanted bool,
-	retErr *error) {
-
-	if wanted || *retErr != nil {
-		return
-	}
-
-	*retErr = lifecycle.AbandonStages(
-		vmCtx,
-		vs.k8sClient,
-		vmCtx.VM,
-		lifecycle.StagePowerStateChange)
-}
-
-// reconcileLifecycleStage gets or creates the VM's LifecycleState and evaluates
-// the stage against it. It returns lifecycle.ErrHooksBlocked while the stage is
-// held, so callers that must stop return it as is. A failure to evaluate is
-// recorded on the LifecycleHookReady condition and returned, so the step stays
-// held and is retried. The returned Result tells a caller whether the stage
-// released a hold, as opposed to having no hook.
-func (vs *vSphereVMProvider) reconcileLifecycleStage(
-	vmCtx pkgctx.VirtualMachineContext,
-	stageName string) (lifecycle.Result, error) {
-
-	state, err := lifecycle.GetOrCreateLifecycleState(
-		vmCtx, vs.k8sClient, vmCtx.VM)
-	if err != nil {
-		lifecycle.MarkUnknown(vmCtx.VM, stageName, err)
-		return lifecycle.Result{}, err
-	}
-
-	result, err := lifecycle.ReconcileStage(
-		vmCtx, vs.k8sClient, vmCtx.VM, state, stageName)
-	if err != nil {
-		lifecycle.MarkUnknown(vmCtx.VM, stageName, err)
-		return lifecycle.Result{}, err
-	}
-
-	if !result.Proceed {
-		return result, lifecycle.ErrHooksBlocked
-	}
-	return result, nil
 }
 
 // SetPowerStateSyncedCondition sets the VirtualMachinePowerStateSynced

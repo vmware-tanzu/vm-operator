@@ -714,21 +714,7 @@ func (r *Reconciler) ReconcileDelete(ctx *pkgctx.VirtualMachineContext) (reterr 
 	if controllerutil.ContainsFinalizer(ctx.VM, finalizerName) ||
 		controllerutil.ContainsFinalizer(ctx.VM, deprecatedFinalizerName) {
 
-		// hooksBlocked is set while the Delete or ResourceDelete stage is held
-		// on hooks. A held delete is neither a success nor a failure, so no
-		// Delete event is emitted until the VM is actually gone or fails.
-		//
-		// deleteReleased is set when the Delete stage was just released and
-		// the vSphere VM destroyed. The pass then ends early, before the
-		// ResourceDelete stage, with a requeue, so the Delete stage condition
-		// is persisted. That requeue is not a failure and not yet the end of
-		// the delete, so no Delete event is emitted until the pass that
-		// finishes it.
-		hooksBlocked := false
-		deleteReleased := false
-
-		_, skip := ctx.VM.Annotations[pkgconst.SkipDeletePlatformResourceKey]
-		if skip {
+		if _, skip := ctx.VM.Annotations[pkgconst.SkipDeletePlatformResourceKey]; skip {
 			ctx.Logger.Info("Skipping deletion of underlying VM",
 				"reason", pkgconst.SkipDeletePlatformResourceKey,
 				"managedObjectID", ctx.VM.Status.UniqueID,
@@ -747,17 +733,14 @@ func (r *Reconciler) ReconcileDelete(ctx *pkgctx.VirtualMachineContext) (reterr 
 			ctx.Logger.V(4).Info("Successfully sanitized vCenter VM before unregistering")
 		} else {
 			defer func() {
-				if !hooksBlocked && !deleteReleased {
+				// Delete held on lifecycle hooks is neither a success nor a failure.
+				if !lifecycle.IsHooksBlocked(reterr) {
 					r.Recorder.EmitEvent(ctx.VM, "Delete", reterr, false)
 				}
 			}()
 
 			if err := r.VMProvider.DeleteVirtualMachine(ctx, ctx.VM); err != nil {
-				if !errors.Is(err, vsphere.ErrDelete) {
-					hooksBlocked = lifecycle.IsHooksBlocked(err)
-					return err
-				}
-				deleteReleased = true
+				return err
 			}
 		}
 
@@ -772,43 +755,11 @@ func (r *Reconciler) ReconcileDelete(ctx *pkgctx.VirtualMachineContext) (reterr 
 			return fmt.Errorf("failed to remove stale pvc owner refs: %w", err)
 		}
 
-		// The Delete stage was just released. Stop before ResourceDelete so the
-		// deferred patch persists LifecycleHookReady=True/DeleteStage; the
-		// ResourceDelete stage would otherwise overwrite it in this same pass.
-		// The next pass finds no vSphere VM and evaluates ResourceDelete.
-		if deleteReleased {
-			return pkgerr.RequeueError{}
-		}
-
 		// Hold the VM finalizers until the ResourceDelete stage hooks resolve.
-		// This runs only after Delete has resolved and everything above has
-		// succeeded. Blocked keeps the finalizers and returns nil; the
-		// LifecycleState watch reconciles the VM again when HooksReady flips.
-		state, err := lifecycle.GetOrCreateLifecycleState(ctx, r.Client, ctx.VM)
+		// This also releases the VM's LifecycleState, so it must come after
+		// everything above has succeeded.
+		err := lifecycle.ReconcileStage(ctx, r.Client, ctx.VM, lifecycle.StageResourceDelete)
 		if err != nil {
-			lifecycle.MarkUnknown(ctx.VM, lifecycle.StageResourceDelete, err)
-			return err
-		}
-		result, err := lifecycle.ReconcileStage(
-			ctx, r.Client, ctx.VM, state, lifecycle.StageResourceDelete)
-		if err != nil {
-			lifecycle.MarkUnknown(ctx.VM, lifecycle.StageResourceDelete, err)
-			return err
-		}
-		if !result.Proceed {
-			hooksBlocked = true
-			return nil
-		}
-
-		// Release the LifecycleState only after everything above has
-		// succeeded. Pass the state ReconcileStage just wrote, which already
-		// dropped VM Operator's finalizer in the same write as the resume; a
-		// separate read would be stale and conflict with it. With no hooked
-		// stage the state is nil and the existing object is read instead. With
-		// the capability off nothing is read or written.
-		if err := lifecycle.ReleaseLifecycleState(
-			ctx, r.Client, ctx.VM, state); err != nil {
-
 			return err
 		}
 

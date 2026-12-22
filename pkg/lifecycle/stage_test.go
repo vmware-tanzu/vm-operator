@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"sync/atomic"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -546,21 +547,16 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 		conditions.MarkFalse(vm, vmopv1.VirtualMachineConditionLifecycleHookReady,
 			"DeleteStage", "left over")
 
-		res, err := lifecycle.ReconcileStage(
-			ctxOff(), c, vm, nil, lifecycle.StageCreate)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(res.Proceed).To(BeTrue())
-		Expect(res.Released).To(BeFalse())
+		Expect(lifecycle.ReconcileStage(
+			ctxOff(), c, vm, lifecycle.StageCreate)).To(Succeed())
 		Expect(cond(vm).Reason).To(Equal("DeleteStage"))
 		Expect(cnt.get.Load()).To(BeZero())
 		Expect(cnt.patch.Load()).To(BeZero())
 	})
 
-	It("proceeds with no condition write when the state is nil", func() {
-		res, err := lifecycle.ReconcileStage(ctx, c, vm, nil, lifecycle.StageCreate)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(res.Proceed).To(BeTrue())
-		Expect(res.Released).To(BeFalse())
+	It("proceeds with no condition write when the VM has no LifecycleState", func() {
+		Expect(lifecycle.ReconcileStage(
+			ctx, c, vm, lifecycle.StageCreate)).To(Succeed())
 		Expect(cond(vm)).To(BeNil())
 	})
 
@@ -573,11 +569,8 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 			conditions.MarkTrue(vm, vmopv1.VirtualMachineConditionLifecycleHookReady)
 			before := *cond(vm)
 
-			res, err := lifecycle.ReconcileStage(
-				ctx, c, vm, state, lifecycle.StageCreate)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(res.Proceed).To(BeTrue())
-			Expect(res.Released).To(BeFalse())
+			Expect(lifecycle.ReconcileStage(
+				ctx, c, vm, lifecycle.StageCreate)).To(Succeed())
 			Expect(*cond(vm)).To(Equal(before))
 			Expect(cnt.patch.Load()).To(BeZero())
 		})
@@ -594,11 +587,9 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 			})
 
 			It("pauses to (true, false) and waits", func() {
-				res, err := lifecycle.ReconcileStage(ctx, c, vm, state, name)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(res.Proceed).To(BeFalse())
+				Expect(lifecycle.ReconcileStage(
+					ctx, c, vm, name)).To(MatchError(lifecycle.ErrHooksBlocked))
 				Expect(specOf(getState(c), name)).To(Equal(stage(name, true, false)))
-				Expect(specOf(state, name)).To(Equal(stage(name, true, false)))
 				Expect(cond(vm).Status).To(Equal(metav1.ConditionFalse))
 				Expect(cond(vm).Reason).To(Equal(name + "Stage"))
 				Expect(cond(vm).Message).To(Equal("Waiting for " + name + " hooks"))
@@ -612,10 +603,8 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 		})
 
 		It("pauses again to (true, false)", func() {
-			res, err := lifecycle.ReconcileStage(
-				ctx, c, vm, state, lifecycle.StageCreate)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(res.Proceed).To(BeFalse())
+			Expect(lifecycle.ReconcileStage(
+				ctx, c, vm, lifecycle.StageCreate)).To(MatchError(lifecycle.ErrHooksBlocked))
 			Expect(specOf(getState(c), lifecycle.StageCreate)).To(
 				Equal(stage(lifecycle.StageCreate, true, false)))
 		})
@@ -629,10 +618,8 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 		})
 
 		It("does not pause or patch, and waits", func() {
-			res, err := lifecycle.ReconcileStage(
-				ctx, c, vm, state, lifecycle.StageCreate)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(res.Proceed).To(BeFalse())
+			Expect(lifecycle.ReconcileStage(
+				ctx, c, vm, lifecycle.StageCreate)).To(MatchError(lifecycle.ErrHooksBlocked))
 			Expect(cnt.patch.Load()).To(BeZero())
 			Expect(cond(vm).Status).To(Equal(metav1.ConditionFalse))
 			Expect(cond(vm).Message).To(Equal("Waiting for Create hooks"))
@@ -647,10 +634,8 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 		})
 
 		It("keeps the hook-failed message and does not patch", func() {
-			res, err := lifecycle.ReconcileStage(
-				ctx, c, vm, state, lifecycle.StageCreate)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(res.Proceed).To(BeFalse())
+			Expect(lifecycle.ReconcileStage(
+				ctx, c, vm, lifecycle.StageCreate)).To(MatchError(lifecycle.ErrHooksBlocked))
 			Expect(cnt.patch.Load()).To(BeZero())
 			Expect(cond(vm).Status).To(Equal(metav1.ConditionFalse))
 			Expect(cond(vm).Message).To(Equal("Create hook failed: boom"))
@@ -665,10 +650,8 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 				state = getState(c)
 				cnt.patch.Store(0)
 
-				res, err := lifecycle.ReconcileStage(
-					ctx, c, vm, state, lifecycle.StageCreate)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(res.Proceed).To(BeFalse())
+				Expect(lifecycle.ReconcileStage(
+					ctx, c, vm, lifecycle.StageCreate)).To(MatchError(lifecycle.ErrHooksBlocked))
 				Expect(cnt.patch.Load()).To(BeZero())
 				Expect(cond(vm).Status).To(Equal(metav1.ConditionFalse))
 				Expect(cond(vm).Reason).To(Equal("CreateStage"))
@@ -707,16 +690,10 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 		})
 
 		It("releases to (false, true), sets True, and proceeds", func() {
-			rv := state.ResourceVersion
-
-			res, err := lifecycle.ReconcileStage(
-				ctx, c, vm, state, lifecycle.StageCreate)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(res.Proceed).To(BeTrue())
-			Expect(res.Released).To(BeTrue())
+			Expect(lifecycle.ReconcileStage(
+				ctx, c, vm, lifecycle.StageCreate)).To(Succeed())
 			Expect(specOf(getState(c), lifecycle.StageCreate)).To(
 				Equal(stage(lifecycle.StageCreate, false, true)))
-			Expect(state.ResourceVersion).ToNot(Equal(rv))
 			Expect(cond(vm).Status).To(Equal(metav1.ConditionTrue))
 			Expect(cond(vm).Reason).To(Equal("CreateStage"))
 			Expect(cond(vm).Message).To(Equal("all done"))
@@ -730,10 +707,8 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 			funcs = conflictOnPatch()
 			c = builder.NewFakeClientWithInterceptors(funcs, state.DeepCopy())
 
-			res, err := lifecycle.ReconcileStage(
-				ctx, c, vm, state, lifecycle.StageCreate)
+			err := lifecycle.ReconcileStage(ctx, c, vm, lifecycle.StageCreate)
 			Expect(apierrors.IsConflict(err)).To(BeTrue())
-			Expect(res.Proceed).To(BeFalse())
 			Expect(cond(vm)).To(BeNil())
 		})
 	})
@@ -746,10 +721,8 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 		})
 
 		It("releases the hold but does not proceed", func() {
-			res, err := lifecycle.ReconcileStage(
-				ctx, c, vm, state, lifecycle.StageCreate)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(res.Proceed).To(BeFalse())
+			Expect(lifecycle.ReconcileStage(
+				ctx, c, vm, lifecycle.StageCreate)).To(MatchError(lifecycle.ErrHooksBlocked))
 			Expect(specOf(getState(c), lifecycle.StageCreate)).To(
 				Equal(stage(lifecycle.StageCreate, false, true)))
 			Expect(cond(vm).Status).To(Equal(metav1.ConditionFalse))
@@ -758,17 +731,14 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 		})
 
 		It("loops: re-pauses once the Lifecycle Operator clears the entry", func() {
-			_, err := lifecycle.ReconcileStage(
-				ctx, c, vm, state, lifecycle.StageCreate)
-			Expect(err).ToNot(HaveOccurred())
+			Expect(lifecycle.ReconcileStage(
+				ctx, c, vm, lifecycle.StageCreate)).To(MatchError(lifecycle.ErrHooksBlocked))
 
 			// The entry lingers: wait, no pause.
 			state = getState(c)
 			cnt.patch.Store(0)
-			res, err := lifecycle.ReconcileStage(
-				ctx, c, vm, state, lifecycle.StageCreate)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(res.Proceed).To(BeFalse())
+			Expect(lifecycle.ReconcileStage(
+				ctx, c, vm, lifecycle.StageCreate)).To(MatchError(lifecycle.ErrHooksBlocked))
 			Expect(cnt.patch.Load()).To(BeZero())
 			Expect(cond(vm).Message).To(ContainSubstring("hook failed"))
 
@@ -777,10 +747,8 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 			Expect(c.Status().Update(context.Background(), state)).To(Succeed())
 
 			state = getState(c)
-			res, err = lifecycle.ReconcileStage(
-				ctx, c, vm, state, lifecycle.StageCreate)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(res.Proceed).To(BeFalse())
+			Expect(lifecycle.ReconcileStage(
+				ctx, c, vm, lifecycle.StageCreate)).To(MatchError(lifecycle.ErrHooksBlocked))
 			Expect(specOf(getState(c), lifecycle.StageCreate)).To(
 				Equal(stage(lifecycle.StageCreate, true, false)))
 			Expect(cond(vm).Message).To(Equal("Waiting for Create hooks"))
@@ -798,11 +766,8 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 		})
 
 		It("removes only VM Operator's finalizer and releases other paused stages in one write", func() {
-			res, err := lifecycle.ReconcileStage(
-				ctx, c, vm, state, lifecycle.StageResourceDelete)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(res.Proceed).To(BeTrue())
-			Expect(res.Released).To(BeTrue())
+			Expect(lifecycle.ReconcileStage(
+				ctx, c, vm, lifecycle.StageResourceDelete)).To(Succeed())
 			Expect(cnt.patch.Load()).To(Equal(int32(1)))
 
 			got := getState(c)
@@ -813,14 +778,12 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 				Equal(stage(lifecycle.StageDelete, false, true)))
 		})
 
-		It("releases an object without the finalizer normally", func() {
+		It("adopts and releases an object that lacks the finalizer", func() {
 			state.Finalizers = []string{otherFin}
 			Expect(c.Update(context.Background(), state)).To(Succeed())
 
-			res, err := lifecycle.ReconcileStage(
-				ctx, c, vm, state, lifecycle.StageResourceDelete)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(res.Proceed).To(BeTrue())
+			Expect(lifecycle.ReconcileStage(
+				ctx, c, vm, lifecycle.StageResourceDelete)).To(Succeed())
 			Expect(getState(c).Finalizers).To(ConsistOf(otherFin))
 		})
 	})
@@ -836,11 +799,8 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 		})
 
 		It("releases only that stage, keeps the finalizer, and does not proceed", func() {
-			res, err := lifecycle.ReconcileStage(
-				ctx, c, vm, state, lifecycle.StageResourceDelete)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(res.Proceed).To(BeFalse())
-			Expect(res.Released).To(BeFalse())
+			Expect(lifecycle.ReconcileStage(
+				ctx, c, vm, lifecycle.StageResourceDelete)).To(MatchError(lifecycle.ErrHooksBlocked))
 
 			got := getState(c)
 			Expect(got.Finalizers).To(ConsistOf(finalizer, otherFin))
@@ -852,6 +812,82 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 		})
 	})
 
+	When("ResourceDelete has no hook", func() {
+		BeforeEach(func() {
+			state = newState(
+				stage(lifecycle.StageDelete, true, false),
+				stage(lifecycle.StageCreate, false, true))
+		})
+
+		It("proceeds, removes only VM Operator's finalizer and releases paused stages in one write", func() {
+			Expect(lifecycle.ReconcileStage(
+				ctx, c, vm, lifecycle.StageResourceDelete)).To(Succeed())
+			Expect(cnt.patch.Load()).To(Equal(int32(1)))
+
+			got := getState(c)
+			Expect(got.Finalizers).To(ConsistOf(otherFin))
+			Expect(specOf(got, lifecycle.StageDelete)).To(
+				Equal(stage(lifecycle.StageDelete, false, true)))
+			Expect(specOf(got, lifecycle.StageCreate)).To(
+				Equal(stage(lifecycle.StageCreate, false, true)))
+			Expect(cond(vm)).To(BeNil())
+		})
+
+		It("leaves the object alone when the capability is off", func() {
+			Expect(lifecycle.ReconcileStage(
+				ctxOff(), c, vm, lifecycle.StageResourceDelete)).To(Succeed())
+			Expect(cnt.get.Load()).To(BeZero())
+			Expect(cnt.patch.Load()).To(BeZero())
+			Expect(getState(c).Finalizers).To(ConsistOf(finalizer, otherFin))
+		})
+
+		When("the write conflicts", func() {
+			BeforeEach(func() {
+				funcs = conflictOnPatch()
+			})
+
+			It("returns the conflict and keeps the finalizers", func() {
+				err := lifecycle.ReconcileStage(
+					ctx, c, vm, lifecycle.StageResourceDelete)
+				Expect(apierrors.IsConflict(err)).To(BeTrue())
+				Expect(getState(c).Finalizers).To(ConsistOf(finalizer, otherFin))
+				Expect(cond(vm)).To(BeNil())
+			})
+		})
+	})
+
+	When("the LifecycleState is not bound to the VM", func() {
+		BeforeEach(func() {
+			state = newState(stage(lifecycle.StageDelete, false, false))
+			state.OwnerReferences = nil
+		})
+
+		It("returns the error, writes nothing and sets Unknown with the stage reason", func() {
+			for _, name := range []string{
+				lifecycle.StageDelete, lifecycle.StageResourceDelete} {
+
+				Expect(lifecycle.ReconcileStage(ctx, c, vm, name)).To(
+					MatchError(ContainSubstring("is not bound to VirtualMachine")))
+				Expect(cnt.patch.Load()).To(BeZero())
+				Expect(cond(vm).Status).To(Equal(metav1.ConditionUnknown))
+				Expect(cond(vm).Reason).To(Equal(name + "Stage"))
+				Expect(cond(vm).Message).To(HavePrefix(
+					"Could not evaluate " + name + " hooks: "))
+			}
+		})
+
+		It("does not change the condition on a repeated failure", func() {
+			Expect(lifecycle.ReconcileStage(
+				ctx, c, vm, lifecycle.StageDelete)).ToNot(Succeed())
+			before := metav1.NewTime(time.Now().Add(-time.Hour))
+			cond(vm).LastTransitionTime = before
+
+			Expect(lifecycle.ReconcileStage(
+				ctx, c, vm, lifecycle.StageDelete)).ToNot(Succeed())
+			Expect(cond(vm).LastTransitionTime).To(Equal(before))
+		})
+	})
+
 	When("a pause conflicts with a concurrent writer", func() {
 		BeforeEach(func() {
 			state = newState(stage(lifecycle.StageCreate, false, false))
@@ -859,10 +895,8 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 		})
 
 		It("returns the conflict and writes no condition", func() {
-			res, err := lifecycle.ReconcileStage(
-				ctx, c, vm, state, lifecycle.StageCreate)
+			err := lifecycle.ReconcileStage(ctx, c, vm, lifecycle.StageCreate)
 			Expect(apierrors.IsConflict(err)).To(BeTrue())
-			Expect(res.Proceed).To(BeFalse())
 			Expect(cond(vm)).To(BeNil())
 		})
 	})
@@ -970,24 +1004,6 @@ var _ = Describe("AbandonStages", Label(testlabels.Controller), func() {
 	})
 })
 
-var _ = Describe("MarkUnknown", Label(testlabels.Controller), func() {
-	It("sets Unknown with the stage reason and error message", func() {
-		vm := newVM()
-		lifecycle.MarkUnknown(vm, lifecycle.StageDelete, errors.New("boom"))
-		Expect(cond(vm).Status).To(Equal(metav1.ConditionUnknown))
-		Expect(cond(vm).Reason).To(Equal("DeleteStage"))
-		Expect(cond(vm).Message).To(Equal("Could not evaluate Delete hooks: boom"))
-	})
-
-	It("writes nothing for a conflict or a nil error", func() {
-		vm := newVM()
-		lifecycle.MarkUnknown(vm, lifecycle.StageDelete, apierrors.NewConflict(
-			schema.GroupResource{Resource: "lifecyclestates"}, "x", errors.New("c")))
-		lifecycle.MarkUnknown(vm, lifecycle.StageDelete, nil)
-		Expect(cond(vm)).To(BeNil())
-	})
-})
-
 var _ = Describe("GetOrCreateLifecycleState EvaluationFailed", Label(testlabels.Controller), func() {
 	var (
 		vm     *vmopv1.VirtualMachine
@@ -1048,7 +1064,11 @@ var _ = Describe("GetOrCreateLifecycleState EvaluationFailed", Label(testlabels.
 	})
 
 	It("leaves a stage condition alone on success", func() {
-		lifecycle.MarkUnknown(vm, lifecycle.StageDelete, errors.New("boom"))
+		conditions.MarkUnknown(
+			vm,
+			vmopv1.VirtualMachineConditionLifecycleHookReady,
+			vmopv1.VirtualMachineLifecycleHookReadyDeleteStageReason,
+			"boom")
 		_, err := lifecycle.GetOrCreateLifecycleState(ctxOn(), c, vm)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(cond(vm)).ToNot(BeNil())
@@ -1066,140 +1086,6 @@ var _ = Describe("GetOrCreateLifecycleState EvaluationFailed", Label(testlabels.
 		Expect(err).ToNot(HaveOccurred())
 		Expect(cond(vm)).ToNot(BeNil())
 		Expect(cond(vm).Reason).To(Equal("EvaluationFailed"))
-	})
-})
-
-var _ = Describe("ReleaseLifecycleState", Label(testlabels.Controller), func() {
-	var (
-		vm  *vmopv1.VirtualMachine
-		cnt *counts
-		c   ctrlclient.Client
-	)
-
-	BeforeEach(func() {
-		vm = newVM()
-		cnt = &counts{}
-	})
-
-	It("removes only VM Operator's finalizer and releases paused stages", func() {
-		c = builder.NewFakeClientWithInterceptors(
-			countingFuncs(cnt, interceptor.Funcs{}),
-			newState(
-				stage(lifecycle.StageDelete, true, false),
-				stage(lifecycle.StageCreate, false, true)))
-		Expect(lifecycle.ReleaseLifecycleState(ctxOn(), c, vm, nil)).To(Succeed())
-
-		got := getState(c)
-		Expect(got.Finalizers).To(ConsistOf(otherFin))
-		Expect(specOf(got, lifecycle.StageDelete)).To(
-			Equal(stage(lifecycle.StageDelete, false, true)))
-		Expect(specOf(got, lifecycle.StageCreate)).To(
-			Equal(stage(lifecycle.StageCreate, false, true)))
-	})
-
-	It("is a no-op, and creates nothing, when the VM has no LifecycleState", func() {
-		c = builder.NewFakeClientWithInterceptors(countingFuncs(cnt, interceptor.Funcs{}))
-
-		Expect(lifecycle.ReleaseLifecycleState(ctxOn(), c, vm, nil)).To(Succeed())
-		Expect(cnt.create.Load()).To(BeZero())
-		Expect(cnt.patch.Load()).To(BeZero())
-	})
-
-	It("is a no-op when the finalizer is absent", func() {
-		s := newState()
-		s.Finalizers = []string{otherFin}
-		c = builder.NewFakeClientWithInterceptors(
-			countingFuncs(cnt, interceptor.Funcs{}), s)
-
-		Expect(lifecycle.ReleaseLifecycleState(ctxOn(), c, vm, nil)).To(Succeed())
-		Expect(cnt.patch.Load()).To(BeZero())
-	})
-
-	It("returns a conflict and keeps the other writer's finalizer", func() {
-		c = builder.NewFakeClientWithInterceptors(
-			conflictOnPatch(), newState())
-		err := lifecycle.ReleaseLifecycleState(ctxOn(), c, vm, nil)
-		Expect(apierrors.IsConflict(err)).To(BeTrue())
-		Expect(getState(c).Finalizers).To(ConsistOf(finalizer, otherFin))
-	})
-
-	When("a state is supplied", func() {
-		It("uses it without reading and removes only VM Operator's finalizer", func() {
-			state := newState(stage(lifecycle.StageDelete, true, false))
-			c = builder.NewFakeClientWithInterceptors(
-				countingFuncs(cnt, interceptor.Funcs{}), state)
-
-			Expect(lifecycle.ReleaseLifecycleState(
-				ctxOn(), c, vm, state)).To(Succeed())
-			Expect(cnt.get.Load()).To(BeZero())
-			Expect(cnt.patch.Load()).To(Equal(int32(1)))
-			Expect(getState(c).Finalizers).To(ConsistOf(otherFin))
-			Expect(specOf(getState(c), lifecycle.StageDelete)).To(
-				Equal(stage(lifecycle.StageDelete, false, true)))
-		})
-
-		It("writes nothing after ReconcileStage resumed ResourceDelete", func() {
-			state := withReady(
-				newState(stage(lifecycle.StageResourceDelete, true, false)),
-				lifecycle.StageResourceDelete,
-				metav1.ConditionTrue, reasonAllOK, "ok")
-			c = builder.NewFakeClientWithInterceptors(
-				countingFuncs(cnt, interceptor.Funcs{}), state)
-
-			res, err := lifecycle.ReconcileStage(
-				ctxOn(), c, vm, state, lifecycle.StageResourceDelete)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(res.Proceed).To(BeTrue())
-			Expect(cnt.patch.Load()).To(Equal(int32(1)))
-			Expect(state.Finalizers).To(ConsistOf(otherFin))
-
-			// The release reuses the state that holds the resume write's
-			// resourceVersion, so it neither reads nor conflicts.
-			Expect(lifecycle.ReleaseLifecycleState(
-				ctxOn(), c, vm, state)).To(Succeed())
-			Expect(cnt.patch.Load()).To(Equal(int32(1)))
-			Expect(cnt.get.Load()).To(BeZero())
-			Expect(getState(c).Finalizers).To(ConsistOf(otherFin))
-		})
-
-		It("is a no-op when the supplied state has no finalizer", func() {
-			state := newState()
-			state.Finalizers = []string{otherFin}
-			c = builder.NewFakeClientWithInterceptors(
-				countingFuncs(cnt, interceptor.Funcs{}), state)
-
-			Expect(lifecycle.ReleaseLifecycleState(
-				ctxOn(), c, vm, state)).To(Succeed())
-			Expect(cnt.patch.Load()).To(BeZero())
-		})
-	})
-
-	When("the capability is off", func() {
-		It("makes no read and no write, with or without a supplied state", func() {
-			state := newState(stage(lifecycle.StageDelete, true, false))
-			c = builder.NewFakeClientWithInterceptors(
-				countingFuncs(cnt, interceptor.Funcs{}), state)
-
-			Expect(lifecycle.ReleaseLifecycleState(ctxOff(), c, vm, nil)).To(Succeed())
-			Expect(lifecycle.ReleaseLifecycleState(ctxOff(), c, vm, state)).To(Succeed())
-			Expect(cnt.get.Load()).To(BeZero())
-			Expect(cnt.create.Load()).To(BeZero())
-			Expect(cnt.patch.Load()).To(BeZero())
-			Expect(getState(c).Finalizers).To(ConsistOf(finalizer, otherFin))
-		})
-	})
-
-	When("the capability is on and the object is not bound to the VM", func() {
-		It("returns an error and keeps the finalizer", func() {
-			state := newState()
-			state.OwnerReferences = nil
-			c = builder.NewFakeClientWithInterceptors(
-				countingFuncs(cnt, interceptor.Funcs{}), state)
-
-			Expect(lifecycle.ReleaseLifecycleState(ctxOn(), c, vm, nil)).To(
-				MatchError(ContainSubstring("is not bound to VirtualMachine")))
-			Expect(cnt.patch.Load()).To(BeZero())
-		})
 	})
 })
 

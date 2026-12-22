@@ -42,7 +42,6 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/lifecycle"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers"
 	providerfake "github.com/vmware-tanzu/vm-operator/pkg/providers/fake"
-	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/kube/cource"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ovfcache"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
@@ -246,18 +245,10 @@ func intgTestsReconcile() {
 					ctx,
 					intgFakeVMProvider,
 					func(pctx context.Context, vm *vmopv1.VirtualMachine) error {
-						state, err := lifecycle.GetOrCreateLifecycleState(
-							pctx, ctx.Client, vm)
-						if err != nil {
+						if err := lifecycle.ReconcileStage(
+							pctx, ctx.Client, vm, stage); err != nil {
+
 							return err
-						}
-						res, err := lifecycle.ReconcileStage(
-							pctx, ctx.Client, vm, state, stage)
-						if err != nil {
-							return err
-						}
-						if !res.Proceed {
-							return lifecycle.ErrHooksBlocked
 						}
 						atomic.AddInt32(&creates, 1)
 						conditions.MarkTrue(vm, vmopv1.VirtualMachineConditionCreated)
@@ -356,19 +347,12 @@ func intgTestsReconcile() {
 					func(pctx context.Context, vm *vmopv1.VirtualMachine) error {
 						conditions.MarkTrue(vm, vmopv1.VirtualMachineConditionCreated)
 
-						state, err := lifecycle.GetOrCreateLifecycleState(
-							pctx, ctx.Client, vm)
-						if err != nil {
+						if err := lifecycle.ReconcileStage(
+							pctx, ctx.Client, vm, stage); err != nil {
+
 							return err
 						}
-						res, err := lifecycle.ReconcileStage(
-							pctx, ctx.Client, vm, state, stage)
-						if err != nil {
-							return err
-						}
-						if res.Proceed {
-							atomic.AddInt32(&powerOps, 1)
-						}
+						atomic.AddInt32(&powerOps, 1)
 						return nil
 					},
 				)
@@ -476,18 +460,10 @@ func intgTestsReconcile() {
 						return nil
 					}
 
-					state, err := lifecycle.GetOrCreateLifecycleState(
-						pctx, ctx.Client, vm)
-					if err != nil {
+					if err := lifecycle.ReconcileStage(
+						pctx, ctx.Client, vm, stage); err != nil {
+
 						return err
-					}
-					res, err := lifecycle.ReconcileStage(
-						pctx, ctx.Client, vm, state, stage)
-					if err != nil {
-						return err
-					}
-					if !res.Proceed {
-						return lifecycle.ErrHooksBlocked
 					}
 					atomic.AddInt32(&deletes, 1)
 					return nil
@@ -571,32 +547,13 @@ func intgTestsReconcile() {
 			It("never passes a stage early and releases the LifecycleState once both finalizers clear", func() {
 				var vSphereDeleted atomic.Bool
 
-				gate := func(
-					pctx context.Context,
-					vm *vmopv1.VirtualMachine,
-					stage string) error {
-
-					state, err := lifecycle.GetOrCreateLifecycleState(
-						pctx, ctx.Client, vm)
-					if err != nil {
-						return err
-					}
-					res, err := lifecycle.ReconcileStage(
-						pctx, ctx.Client, vm, state, stage)
-					if err != nil {
-						return err
-					}
-					if !res.Proceed {
-						return lifecycle.ErrHooksBlocked
-					}
-					return nil
-				}
-
 				providerfake.SetCreateOrUpdateFunction(
 					ctx,
 					intgFakeVMProvider,
 					func(pctx context.Context, vm *vmopv1.VirtualMachine) error {
-						if err := gate(pctx, vm, lifecycle.StageCreate); err != nil {
+						if err := lifecycle.ReconcileStage(
+							pctx, ctx.Client, vm, lifecycle.StageCreate); err != nil {
+
 							return err
 						}
 						conditions.MarkTrue(vm, vmopv1.VirtualMachineConditionCreated)
@@ -614,26 +571,12 @@ func intgTestsReconcile() {
 					if vSphereDeleted.Load() {
 						return nil
 					}
-					state, err := lifecycle.GetOrCreateLifecycleState(
-						pctx, ctx.Client, vm)
-					if err != nil {
+					if err := lifecycle.ReconcileStage(
+						pctx, ctx.Client, vm, lifecycle.StageDelete); err != nil {
+
 						return err
-					}
-					res, err := lifecycle.ReconcileStage(
-						pctx, ctx.Client, vm, state, lifecycle.StageDelete)
-					if err != nil {
-						return err
-					}
-					if !res.Proceed {
-						return lifecycle.ErrHooksBlocked
 					}
 					vSphereDeleted.Store(true)
-
-					// Like the vSphere provider, tell the controller when a
-					// released hold destroyed the vSphere VM.
-					if res.Released {
-						return vsphere.ErrDelete
-					}
 					return nil
 				}
 				intgFakeVMProvider.Unlock()
@@ -697,7 +640,7 @@ func intgTestsReconcile() {
 								kept = append(kept, s)
 							}
 						}
-						state.Status.Stages = append(kept, lifecyclev1.StageStatus{
+						kept = append(kept, lifecyclev1.StageStatus{
 							Name: stage,
 							Conditions: []metav1.Condition{{
 								Type:               lifecycle.HooksReadyConditionType,
@@ -706,6 +649,7 @@ func intgTestsReconcile() {
 								LastTransitionTime: metav1.Now(),
 							}},
 						})
+						state.Status.Stages = kept
 						g.Expect(ctx.Client.Status().Update(ctx, state)).To(Succeed())
 					}).Should(Succeed())
 				}

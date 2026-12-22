@@ -623,8 +623,7 @@ func vmDeleteHookTests() {
 		By("deleting the vSphere VM once the hooks are ready")
 		ready := metav1.ConditionTrue
 		h.setHooksReady(&ready)
-		err = vmProvider.DeleteVirtualMachine(ctx, vm)
-		Expect(errors.Is(err, vsphere.ErrDelete)).To(BeTrue())
+		Expect(vmProvider.DeleteVirtualMachine(ctx, vm)).To(Succeed())
 		Expect(ctx.GetVMFromMoID(uniqueID)).To(BeNil())
 		Expect(stagePaused()).To(BeFalse())
 		c = hookReadyCondition()

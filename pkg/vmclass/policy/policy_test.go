@@ -649,6 +649,61 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 			issues, _ := check()
 			Expect(issues).To(BeEmpty())
 		})
+
+		Context("network interfaces", func() {
+			nics := func(names ...string) {
+				vm.Spec.CPU = nil
+				vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{}
+				for _, n := range names {
+					vm.Spec.Network.Interfaces = append(vm.Spec.Network.Interfaces,
+						vmopv1.VirtualMachineNetworkInterfaceSpec{Name: n})
+				}
+			}
+
+			When("the class does not list them under Deny", func() {
+				BeforeEach(func() {
+					p.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+				})
+				It("allows no interfaces", func() {
+					nics()
+					issues, _ := check()
+					Expect(issues).To(BeEmpty())
+				})
+				It("allows the one default interface", func() {
+					nics("eth0")
+					issues, _ := check()
+					Expect(issues).To(BeEmpty())
+				})
+				It("allows one interface the VM sets", func() {
+					nics("eth1")
+					issues, _ := check()
+					Expect(issues).To(BeEmpty())
+				})
+				It("rejects more than one interface", func() {
+					nics("eth0", "eth1")
+					issues, _ := check()
+					Expect(issues).To(ConsistOf("spec.network.interfaces: has 2 items, above the maximum 1"))
+				})
+			})
+
+			When("the class lists them with no count under Deny", func() {
+				It("allows any number", func() {
+					p.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+					p.Network.Interfaces = &vmopv1.NetworkInterfaceListPolicy{}
+					nics("eth0", "eth1", "eth2", "eth3", "eth4")
+					issues, _ := check()
+					Expect(issues).To(BeEmpty())
+				})
+			})
+
+			When("the class does not list them under Allow", func() {
+				It("allows any number", func() {
+					nics("eth0", "eth1", "eth2", "eth3", "eth4")
+					issues, _ := check()
+					Expect(issues).To(BeEmpty())
+				})
+			})
+		})
 	})
 
 	Context("ranges", func() {

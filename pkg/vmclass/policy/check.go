@@ -16,6 +16,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
 
 // Check reports how a VM differs from the effective policy p of its class,
@@ -24,7 +25,8 @@ import (
 //
 // Every issue is in NotCompliant and names the VM field, for example
 // "spec.cpu". A field that p does not list follows p's unlistedFieldPolicy:
-// under Deny the VM must leave it unset. Defaults are not checked, except
+// under Deny the VM must leave it unset, except that an unlisted
+// network.interfaces permits at most one NIC. Defaults are not checked, except
 // that a BoolPolicy that cannot be overridden permits only its default.
 //
 // A nil p means the VM has no class: its class is not found, or a privileged
@@ -74,7 +76,15 @@ func Check(p *vmopv1.VirtualMachineClassSpec, vm, oldVM *vmopv1.VirtualMachine) 
 	checkList(&c, hw.Child("dynamicDirectPathIODevices"), p.Hardware.DynamicDirectPathIODevices,
 		v.devices, o.devices, checkDevices)
 
-	checkList(&c, spec.Child("network", "interfaces"), p.Network.Interfaces,
+	// The mutating webhook adds one default NIC to a VM that has none, so
+	// under Deny an unlisted NIC list permits at most that one NIC.
+	nicPolicy := p.Network.Interfaces
+	if nicPolicy == nil && c.deny {
+		nicPolicy = &vmopv1.NetworkInterfaceListPolicy{
+			Count: &vmopv1.CountRange{Max: ptr.To[int32](1)},
+		}
+	}
+	checkList(&c, spec.Child("network", "interfaces"), nicPolicy,
 		v.interfaces, o.interfaces,
 		func(path *field.Path, p *vmopv1.NetworkInterfaceListPolicy, n int, issues *ComplianceIssues) {
 			if n > 0 {

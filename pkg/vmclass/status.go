@@ -30,6 +30,12 @@ type Zone struct {
 
 	// ConfigTargets are the ConfigTarget objects of the zone's clusters.
 	ConfigTargets []vimv1.ConfigTarget
+
+	// ConfigOptions holds the status of the VirtualMachineConfigOptions
+	// object of each hardware version that HardwareVersions returns for the
+	// class and zone, by version. A version with no object is left out and
+	// sets no limit.
+	ConfigOptions map[int32]*vimv1.VirtualMachineConfigOptionsStatus
 }
 
 // SetStatus sets the zones and the Ready condition of the class from the
@@ -110,7 +116,7 @@ func zoneStatus(
 			"%s", zone.NotReady))
 		conds = conds.Delete(vmopv1.VirtualMachineClassConditionCompatible)
 	} else {
-		out, issues := IntersectZone(spec, zone.ConfigTargets)
+		out, issues := IntersectZone(spec, zone.ConfigTargets, zone.ConfigOptions)
 		omitOpen(spec, &out)
 		zp := ZonePolicy(zone.ConfigTargets)
 		z = zoneSections(&out, &zp.Hardware)
@@ -226,6 +232,28 @@ func omitOpen(class, out *vmopv1.VirtualMachineClassSpec) {
 		oa.PNUMANodeAffinity = omitIfOpen(ca.PNUMANodeAffinity, oa.PNUMANodeAffinity)
 	}
 
+	if oc := out.CPUAdvanced; oc != nil {
+		cc := class.CPUAdvanced
+		if cc == nil {
+			cc = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{}
+		}
+		if ot := oc.Topology; ot != nil {
+			ct := cc.Topology
+			if ct == nil {
+				ct = &vmopv1.VirtualMachineClassCPUTopologySpec{}
+			}
+			ot.CoresPerSocket = omitIfOpen(ct.CoresPerSocket, ot.CoresPerSocket)
+			ot.VNUMANodeCount = omitIfOpen(ct.VNUMANodeCount, ot.VNUMANodeCount)
+		}
+		oc.Topology = omitIfOpen(cc.Topology, oc.Topology)
+		oc.LatencySensitivity = omitIfOpen(cc.LatencySensitivity, oc.LatencySensitivity)
+		oc.HotAddEnabled = omitIfOpen(cc.HotAddEnabled, oc.HotAddEnabled)
+		oc.IOMMUEnabled = omitIfOpen(cc.IOMMUEnabled, oc.IOMMUEnabled)
+		oc.NestedHardwareVirtualizationEnabled = omitIfOpen(
+			cc.NestedHardwareVirtualizationEnabled, oc.NestedHardwareVirtualizationEnabled)
+		oc.PerformanceCountersEnabled = omitIfOpen(
+			cc.PerformanceCountersEnabled, oc.PerformanceCountersEnabled)
+	}
 	out.CPUAdvanced = omitIfOpen(class.CPUAdvanced, out.CPUAdvanced)
 	out.MemoryAdvanced = omitIfOpen(class.MemoryAdvanced, out.MemoryAdvanced)
 	out.ReservedProfileName = omitIfOpen(class.ReservedProfileName, out.ReservedProfileName)

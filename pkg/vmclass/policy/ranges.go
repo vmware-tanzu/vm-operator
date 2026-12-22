@@ -32,16 +32,11 @@ func intersectRange[T any](
 
 	above := func(x, y *T) bool { return x != nil && y != nil && compare(*x, *y) > 0 }
 
-	if above(a.Default, b.Max) {
-		issues.notCompliantf(field, "default %s is above the maximum %s", str(*a.Default), str(*b.Max))
+	if !defaultWithin(field, "", a, b, compare, str, issues) {
 		return a, false
 	}
 	if above(a.Min, b.Max) {
 		issues.notCompliantf(field, "min %s is above the maximum %s", str(*a.Min), str(*b.Max))
-		return a, false
-	}
-	if above(b.Min, a.Default) {
-		issues.notCompliantf(field, "default %s is below the minimum %s", str(*a.Default), str(*b.Min))
 		return a, false
 	}
 	if above(b.Min, a.Max) {
@@ -67,6 +62,46 @@ func intersectRange[T any](
 	return out, true
 }
 
+// defaultWithin reports whether a's default is within b's min and max, and
+// reports the field as not compliant when it is not. where, when not empty,
+// is appended to the message, for example "at hardware version 20".
+func defaultWithin[T any](
+	field, where string,
+	a, b bounds[T],
+	compare func(x, y T) int,
+	str func(T) string,
+	issues *ComplianceIssues) bool {
+
+	if where != "" {
+		where = " " + where
+	}
+	if d := a.Default; d != nil {
+		if b.Max != nil && compare(*d, *b.Max) > 0 {
+			issues.notCompliantf(field, "default %s is above the maximum %s%s", str(*d), str(*b.Max), where)
+			return false
+		}
+		if b.Min != nil && compare(*d, *b.Min) < 0 {
+			issues.notCompliantf(field, "default %s is below the minimum %s%s", str(*d), str(*b.Min), where)
+			return false
+		}
+	}
+	return true
+}
+
+func quantityBounds(r *vmopv1.ResourceQuantityRange) bounds[resource.Quantity] {
+	return bounds[resource.Quantity]{r.Min, r.Default, r.Max}
+}
+
+func intBounds(r *vmopv1.IntRange) bounds[int32] {
+	return bounds[int32]{r.Min, r.Default, r.Max}
+}
+
+func compareQuantity(x, y resource.Quantity) int { return x.Cmp(y) }
+
+func quantityString(x resource.Quantity) string { return x.String() }
+
+func intString(x int32) string { return fmt.Sprint(x) }
+
 // IntersectQuantityRange returns a narrowed by b. A nil a gives nil, and a nil b gives a copy of a. See intersectRange.
 func IntersectQuantityRange(
 	field string,
@@ -80,12 +115,8 @@ func IntersectQuantityRange(
 		return a.DeepCopy()
 	}
 	a, b = a.DeepCopy(), b.DeepCopy()
-	r, ok := intersectRange(field,
-		bounds[resource.Quantity]{a.Min, a.Default, a.Max},
-		bounds[resource.Quantity]{b.Min, b.Default, b.Max},
-		func(x, y resource.Quantity) int { return x.Cmp(y) },
-		func(x resource.Quantity) string { return x.String() },
-		issues)
+	r, ok := intersectRange(field, quantityBounds(a), quantityBounds(b),
+		compareQuantity, quantityString, issues)
 	if !ok {
 		return nil
 	}
@@ -105,12 +136,8 @@ func IntersectIntRange(
 		return a.DeepCopy()
 	}
 	a, b = a.DeepCopy(), b.DeepCopy()
-	r, ok := intersectRange(field,
-		bounds[int32]{a.Min, a.Default, a.Max},
-		bounds[int32]{b.Min, b.Default, b.Max},
-		cmp.Compare[int32],
-		func(x int32) string { return fmt.Sprint(x) },
-		issues)
+	r, ok := intersectRange(field, intBounds(a), intBounds(b),
+		cmp.Compare[int32], intString, issues)
 	if !ok {
 		return nil
 	}

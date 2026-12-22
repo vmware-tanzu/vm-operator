@@ -43,6 +43,17 @@ func qrange(lo, def, hi string) *vmopv1.ResourceQuantityRange {
 	return r
 }
 
+// rangeString returns min/default/max, with "-" for a value that is not set.
+func rangeString(r *vmopv1.ResourceQuantityRange) string {
+	str := func(q *resource.Quantity) string {
+		if q == nil {
+			return "-"
+		}
+		return q.String()
+	}
+	return str(r.Min) + "/" + str(r.Default) + "/" + str(r.Max)
+}
+
 func cond(conds []metav1.Condition, t string) *metav1.Condition {
 	return pkgcond.Conditions(conds).Get(t)
 }
@@ -117,7 +128,7 @@ var _ = Describe("IntersectZone", Label(testlabels.API), func() {
 	It("omits a CPU request default above the default vCPUs on the slowest host", func() {
 		spec.CPU = qrange("1", "2", "4")
 		spec.Resources.Requests.CPUFrequency = &vmopv1.CPUFrequencyRange{Default: mhz("5GHz")}
-		out, issues := pkgvmclass.IntersectZone(&spec, cts)
+		out, issues := pkgvmclass.IntersectZone(&spec, cts, nil)
 		Expect(out.Resources.Requests.CPUFrequency).To(BeNil())
 		Expect(issues.NotCompliant).To(ConsistOf(ContainSubstring("resources.requests.cpuFrequency")))
 	})
@@ -127,11 +138,238 @@ var _ = Describe("IntersectZone", Label(testlabels.API), func() {
 		spec.Resources.Requests.CPUFrequency = &vmopv1.CPUFrequencyRange{
 			Default: mhz("1GHz"), Max: mhz("40GHz"),
 		}
-		out, issues := pkgvmclass.IntersectZone(&spec, cts)
+		out, issues := pkgvmclass.IntersectZone(&spec, cts, nil)
 		Expect(*out.Resources.Requests.CPUFrequency.Max).To(Equal(vmopv1.CPUFrequency("8000MHz")))
 		Expect(issues.Narrowed).To(ConsistOf(
 			"cpu: max 8 narrowed to 4",
 			"resources.requests.cpuFrequency: max 40GHz narrowed to 8000MHz"))
+	})
+})
+
+var _ = Describe("OptionsPolicy", Label(testlabels.API), func() {
+	var (
+		co    *vimv1.VirtualMachineConfigOptionsStatus
+		guest *vimv1.VirtualMachineGuestOptionsStatus
+	)
+
+	BeforeEach(func() {
+		co = &vimv1.VirtualMachineConfigOptionsStatus{
+			HardwareOptions: &vimv1.VirtualHardwareOption{
+				HardwareVersion: "vmx-21",
+				NumCPU:          []int32{1, 2, 4, 128},
+				NumCoresPerSocket: &vimv1.IntOption{
+					IntRange: vimv1.IntRange{Min: 1, Max: 64},
+				},
+				NumNumaNodes: &vimv1.IntOption{
+					IntRange: vimv1.IntRange{Min: 0, Max: 8},
+				},
+				Memory: &vimv1.ResourceQuantityOption{
+					ResourceQuantityRange: vimv1.ResourceQuantityRange{
+						Min: resource.MustParse("4Mi"), Max: resource.MustParse("24Ti"),
+					},
+				},
+			},
+			Capabilities: &vimv1.VirtualMachineConfigCapability{
+				NestedHVSupported: true,
+				VPMCSupported:     true,
+			},
+		}
+		guest = &vimv1.VirtualMachineGuestOptionsStatus{
+			HardwareVersions: []vimv1.VirtualMachineGuestOptionsHardwareVersionStatus{
+				{HardwareVersion: "vmx-20", SupportedMaxCPUs: 8},
+				{
+					HardwareVersion:  "vmx-21",
+					SupportedMaxCPUs: 64,
+
+					NumSupportedCoresPerSocket: 32,
+					SupportedMinMem:            qty("1Gi"),
+					SupportedMaxMem:            qty("6Ti"),
+				},
+			},
+		}
+	})
+
+	It("takes the narrower limit of the hardware version and the guest", func() {
+		p := pkgvmclass.OptionsPolicy(co, guest)
+		Expect(p.UnlistedFieldPolicy).To(Equal(vmopv1.UnlistedFieldPolicyAllow))
+		Expect(p.CPU.Min).To(BeNil())
+		Expect(p.CPU.Max.Value()).To(Equal(int64(64)))
+		Expect(p.Memory.Min.String()).To(Equal("1Gi"))
+		Expect(p.Memory.Max.String()).To(Equal("6Ti"))
+		By("listing no topology minimum, because 0 means auto")
+		Expect(p.CPUAdvanced.Topology.CoresPerSocket).To(Equal(&vmopv1.IntRange{Max: ptr.To[int32](32)}))
+		Expect(p.CPUAdvanced.Topology.VNUMANodeCount).To(Equal(&vmopv1.IntRange{Max: ptr.To[int32](8)}))
+		Expect(p.CPUAdvanced.NestedHardwareVirtualizationEnabled).To(BeNil())
+		Expect(p.CPUAdvanced.PerformanceCountersEnabled).To(BeNil())
+	})
+
+	It("uses the hardware version alone without guest options", func() {
+		p := pkgvmclass.OptionsPolicy(co, nil)
+		Expect(p.CPU.Max.Value()).To(Equal(int64(128)))
+		Expect(p.Memory.Min.String()).To(Equal("4Mi"))
+		Expect(p.Memory.Max.String()).To(Equal("24Ti"))
+	})
+
+	It("ignores guest options for another hardware version", func() {
+		guest.HardwareVersions = guest.HardwareVersions[:1]
+		p := pkgvmclass.OptionsPolicy(co, guest)
+		Expect(p.CPU.Max.Value()).To(Equal(int64(128)))
+	})
+
+	It("fixes the booleans the hardware version does not support to false", func() {
+		co.Capabilities = &vimv1.VirtualMachineConfigCapability{}
+		p := pkgvmclass.OptionsPolicy(co, nil)
+		Expect(p.CPUAdvanced.NestedHardwareVirtualizationEnabled).To(Equal(vmopv1.FixedClassBool(false)))
+		Expect(p.CPUAdvanced.PerformanceCountersEnabled).To(Equal(vmopv1.FixedClassBool(false)))
+	})
+
+	It("lists no limit without options", func() {
+		p := pkgvmclass.OptionsPolicy(nil, nil)
+		Expect(p.CPU).To(BeNil())
+		Expect(p.Memory).To(BeNil())
+		Expect(p.CPUAdvanced).To(BeNil())
+	})
+})
+
+var _ = Describe("HardwareVersions", Label(testlabels.API), func() {
+	var (
+		spec vmopv1.VirtualMachineClassSpec
+		cts  []vimv1.ConfigTarget
+	)
+
+	BeforeEach(func() {
+		spec = vmopv1.VirtualMachineClassSpec{UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyAllow}
+		a, b := vimv1.ConfigTarget{}, vimv1.ConfigTarget{}
+		a.Status.MaxHardwareVersion, a.Status.DefaultHardwareVersion = 22, 21
+		b.Status.MaxHardwareVersion, b.Status.DefaultHardwareVersion = 23, 20
+		cts = []vimv1.ConfigTarget{a, b}
+	})
+
+	versions := func() []int32 {
+		lo, def, hi := pkgvmclass.HardwareVersions(&spec, cts)
+		return []int32{lo, def, hi}
+	}
+
+	It("uses the class's versions within the zone maximum", func() {
+		spec.Hardware.Version = &vmopv1.IntRange{
+			Min: ptr.To[int32](5), Default: ptr.To[int32](20), Max: ptr.To[int32](23),
+		}
+		Expect(versions()).To(Equal([]int32{5, 20, 22}))
+	})
+
+	It("uses the zone's smallest versions when the class does not list them", func() {
+		Expect(versions()).To(Equal([]int32{0, 20, 22}))
+	})
+
+	It("uses the default version only for a Deny class that does not list the version", func() {
+		spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+		Expect(versions()).To(Equal([]int32{20, 20, 20}))
+	})
+
+	It("keeps no version above the highest", func() {
+		spec.Hardware.Version = &vmopv1.IntRange{Default: ptr.To[int32](23)}
+		Expect(versions()).To(Equal([]int32{0, 22, 22}))
+	})
+
+	It("returns 0 for versions nothing reports", func() {
+		cts = nil
+		Expect(versions()).To(Equal([]int32{0, 0, 0}))
+	})
+})
+
+var _ = Describe("IntersectZone with hardware version options", Label(testlabels.API), func() {
+	var (
+		spec    vmopv1.VirtualMachineClassSpec
+		cts     []vimv1.ConfigTarget
+		options map[int32]*vimv1.VirtualMachineConfigOptionsStatus
+	)
+
+	opts := func(cpus int32, minMem, maxMem string, nested bool) *vimv1.VirtualMachineConfigOptionsStatus {
+		return &vimv1.VirtualMachineConfigOptionsStatus{
+			HardwareOptions: &vimv1.VirtualHardwareOption{
+				NumCPU: []int32{1, cpus},
+				Memory: &vimv1.ResourceQuantityOption{
+					ResourceQuantityRange: vimv1.ResourceQuantityRange{
+						Min: resource.MustParse(minMem), Max: resource.MustParse(maxMem),
+					},
+				},
+			},
+			Capabilities: &vimv1.VirtualMachineConfigCapability{
+				NestedHVSupported: nested,
+				VPMCSupported:     true,
+			},
+		}
+	}
+
+	BeforeEach(func() {
+		spec = vmopv1.VirtualMachineClassSpec{UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyDeny}
+		spec.Hardware.Version = &vmopv1.IntRange{
+			Min: ptr.To[int32](19), Default: ptr.To[int32](20), Max: ptr.To[int32](22),
+		}
+		ct := vimv1.ConfigTarget{}
+		ct.Status.MaxCPUsPerVM = 1024
+		ct.Status.MaxHardwareVersion = 22
+		cts = []vimv1.ConfigTarget{ct}
+		options = map[int32]*vimv1.VirtualMachineConfigOptionsStatus{
+			19: opts(128, "8Mi", "6Ti", false),
+			20: opts(256, "4Mi", "12Ti", false),
+			22: opts(768, "4Mi", "24Ti", true),
+		}
+	})
+
+	It("narrows the min by the lowest version and the max by the highest", func() {
+		spec.CPU = qrange("1", "8", "1024")
+		spec.Memory = qrange("4Mi", "4Gi", "32Ti")
+		out, issues := pkgvmclass.IntersectZone(&spec, cts, options)
+		Expect(rangeString(out.CPU)).To(Equal("1/8/768"))
+		Expect(rangeString(out.Memory)).To(Equal("8Mi/4Gi/24Ti"))
+		Expect(issues.NotCompliant).To(BeEmpty())
+		Expect(issues.Narrowed).To(ConsistOf(
+			"cpu: max 1024 narrowed to 768",
+			"memory: max 32Ti narrowed to 24Ti",
+			"memory: min 4Mi narrowed to 8Mi"))
+	})
+
+	It("reports a default the default version does not permit without narrowing", func() {
+		spec.CPU = qrange("1", "512", "1024")
+		out, issues := pkgvmclass.IntersectZone(&spec, cts, options)
+		Expect(rangeString(out.CPU)).To(Equal("1/512/768"))
+		Expect(issues.NotCompliant).To(ConsistOf(
+			"cpu: default 512 is above the maximum 256 at hardware version 20"))
+	})
+
+	It("permits a boolean only the highest version supports, but not as the default", func() {
+		spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+			NestedHardwareVirtualizationEnabled: &vmopv1.BoolPolicy{Default: ptr.To(false)},
+		}
+		out, issues := pkgvmclass.IntersectZone(&spec, cts, options)
+		Expect(out.CPUAdvanced.NestedHardwareVirtualizationEnabled).To(Equal(spec.CPUAdvanced.NestedHardwareVirtualizationEnabled))
+		Expect(issues.Empty()).To(BeTrue())
+
+		spec.CPUAdvanced.NestedHardwareVirtualizationEnabled.Default = ptr.To(true)
+		_, issues = pkgvmclass.IntersectZone(&spec, cts, options)
+		Expect(issues.NotCompliant).To(ConsistOf(
+			"cpuAdvanced.nestedHardwareVirtualizationEnabled: default true is not supported at hardware version 20"))
+	})
+
+	It("fixes a boolean the highest version does not support", func() {
+		delete(options, 22)
+		options[22] = opts(768, "4Mi", "24Ti", false)
+		spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+			NestedHardwareVirtualizationEnabled: &vmopv1.BoolPolicy{Default: ptr.To(false), AllowOverride: ptr.To(true)},
+		}
+		out, issues := pkgvmclass.IntersectZone(&spec, cts, options)
+		Expect(out.CPUAdvanced.NestedHardwareVirtualizationEnabled).To(Equal(vmopv1.FixedClassBool(false)))
+		Expect(issues.Narrowed).To(ConsistOf(
+			"cpuAdvanced.nestedHardwareVirtualizationEnabled: narrowed to false only"))
+	})
+
+	It("sets no limit for a version with no options", func() {
+		options = nil
+		spec.CPU = qrange("1", "512", "2048")
+		out, issues := pkgvmclass.IntersectZone(&spec, cts, options)
+		Expect(rangeString(out.CPU)).To(Equal("1/512/1024"))
+		Expect(issues.NotCompliant).To(BeEmpty())
 	})
 })
 
@@ -341,6 +579,27 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 		Expect(z.Advanced.VMXSwapEnabled).To(Equal(&vmopv1.BoolPolicy{}))
 		Expect(cond(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible).Status).
 			To(Equal(metav1.ConditionTrue))
+	})
+
+	It("shows the hardware version limits of an unlisted cpuAdvanced under Allow", func() {
+		class.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyAllow
+		ct := ready()
+		ct.Status.MaxHardwareVersion = 22
+		co := &vimv1.VirtualMachineConfigOptionsStatus{
+			HardwareOptions: &vimv1.VirtualHardwareOption{
+				NumNumaNodes: &vimv1.IntOption{IntRange: vimv1.IntRange{Max: 8}},
+			},
+			Capabilities: &vimv1.VirtualMachineConfigCapability{NestedHVSupported: true},
+		}
+		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{{
+			Name:          "zone-a",
+			ConfigTargets: []vimv1.ConfigTarget{ct},
+			ConfigOptions: map[int32]*vimv1.VirtualMachineConfigOptionsStatus{22: co},
+		}})
+		By("omitting the open topology and showing the fixed boolean")
+		Expect(class.Status.Zones[0].CPUAdvanced).To(Equal(&vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+			PerformanceCountersEnabled: vmopv1.FixedClassBool(false),
+		}))
 	})
 
 	It("never shows extraConfig", func() {

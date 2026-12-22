@@ -23,11 +23,14 @@ import (
 // The result is Deny when either side is, so a field that b closes stays
 // closed.
 //
-// b's defaults are not used, and b's device counts are not applied. Fields
-// with no intersect rule yet (network.interfaces, cpuAdvanced, memoryAdvanced,
-// reservedProfileName, extraConfig and the advanced booleans) are not
-// compliant when both sides list them. A zone never lists them, so this only
-// matters for a parent class (Milestone 2).
+// b's defaults are not used, except that a fixed boolean of b permits only
+// its default, and b's device counts are not applied. Fields with no
+// intersect rule yet (network.interfaces, the cpuAdvanced fields other than
+// the topology, nested hardware virtualization and performance counters,
+// memoryAdvanced, reservedProfileName, extraConfig and the advanced booleans)
+// are not compliant when both sides list them. A zone and the hardware
+// version options never list them, so this only matters for a parent class
+// (Milestone 2).
 func Intersect(a, b *vmopv1.VirtualMachineClassSpec) (vmopv1.VirtualMachineClassSpec, ComplianceIssues) {
 	var (
 		out    vmopv1.VirtualMachineClassSpec
@@ -73,8 +76,7 @@ func Intersect(a, b *vmopv1.VirtualMachineClassSpec) (vmopv1.VirtualMachineClass
 
 	out.Advanced = intersectAdvanced(u, a.Advanced, b.Advanced)
 
-	out.CPUAdvanced = field[vmopv1.VirtualMachineClassCPUAdvancedPolicy](u, "cpuAdvanced",
-		a.CPUAdvanced, b.CPUAdvanced, nil)
+	out.CPUAdvanced = intersectCPUAdvanced(u, a.CPUAdvanced, b.CPUAdvanced)
 	out.MemoryAdvanced = field[vmopv1.VirtualMachineClassMemoryAdvancedPolicy](u, "memoryAdvanced",
 		a.MemoryAdvanced, b.MemoryAdvanced, nil)
 	out.ReservedProfileName = field[vmopv1.EnumPolicy](u, "reservedProfileName",

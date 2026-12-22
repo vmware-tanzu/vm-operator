@@ -80,7 +80,10 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 				handler.EnqueueRequestsFromMapFunc(zoneToClasses(mgr.GetClient()))).
 			Watches(
 				&vimv1.ConfigTarget{},
-				handler.EnqueueRequestsFromMapFunc(configTargetToClasses(mgr.GetClient())))
+				handler.EnqueueRequestsFromMapFunc(configTargetToClasses(mgr.GetClient()))).
+			Watches(
+				&vimv1.VirtualMachineConfigOptions{},
+				handler.EnqueueRequestsFromMapFunc(configOptionsToClasses(mgr.GetClient())))
 	}
 
 	return builder.Complete(r)
@@ -100,25 +103,51 @@ func zoneToClasses(c client.Client) handler.MapFunc {
 // the classes of the namespaces whose zones include that cluster.
 func configTargetToClasses(c client.Client) handler.MapFunc {
 	return func(ctx context.Context, o client.Object) []reconcile.Request {
+		return classesOfClusters(ctx, c, o.GetName())
+	}
+}
+
+// configOptionsToClasses maps a VirtualMachineConfigOptions object to the
+// classes of the namespaces whose zones include a cluster that owns it. Each
+// owning ConfigTarget is named by its cluster's MoID.
+func configOptionsToClasses(c client.Client) handler.MapFunc {
+	return func(ctx context.Context, o client.Object) []reconcile.Request {
+		var moIDs []string
+		for _, ref := range o.GetOwnerReferences() {
+			if ref.Kind == "ConfigTarget" {
+				moIDs = append(moIDs, ref.Name)
+			}
+		}
+		return classesOfClusters(ctx, c, moIDs...)
+	}
+}
+
+// classesOfClusters returns the classes of the namespaces whose zones include
+// any of the clusters with the given MoIDs, each once.
+func classesOfClusters(
+	ctx context.Context,
+	c client.Client,
+	moIDs ...string) []reconcile.Request {
+
+	namespaces := map[string]struct{}{}
+	for _, moID := range moIDs {
 		var zones topologyv1.ZoneList
 		if err := c.List(ctx, &zones,
-			client.MatchingFields{zoneClusterMoIDsField: o.GetName()}); err != nil {
-			pkglog.FromContextOrDefault(ctx).Error(err, "failed to list Zones for ConfigTarget",
-				"configTarget", o.GetName())
-			return nil
+			client.MatchingFields{zoneClusterMoIDsField: moID}); err != nil {
+			pkglog.FromContextOrDefault(ctx).Error(err, "failed to list Zones for cluster",
+				"cluster", moID)
+			continue
 		}
-
-		namespaces := map[string]struct{}{}
 		for i := range zones.Items {
 			namespaces[zones.Items[i].Namespace] = struct{}{}
 		}
-
-		var requests []reconcile.Request
-		for ns := range namespaces {
-			requests = append(requests, classesInNamespace(ctx, c, ns)...)
-		}
-		return requests
 	}
+
+	requests := make([]reconcile.Request, 0, len(namespaces))
+	for ns := range namespaces {
+		requests = append(requests, classesInNamespace(ctx, c, ns)...)
+	}
+	return requests
 }
 
 func classesInNamespace(
@@ -167,6 +196,7 @@ type Reconciler struct {
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclasses/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclassinstances,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclassinstances/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=vim.vmware.com,resources=virtualmachineconfigoptions,verbs=get;list;watch
 
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result, reterr error) {
 	ctx = pkgcfg.JoinContext(ctx, r.Context)
@@ -236,7 +266,7 @@ func (r *Reconciler) ReconcileNormal(vmClassCtx *pkgctx.VirtualMachineClassConte
 // class's namespace. When the zones cannot be read, the class is marked not
 // ready and its earlier zones are kept.
 func (r *Reconciler) reconcileStatus(vmClassCtx *pkgctx.VirtualMachineClassContext) error {
-	zones, err := r.zones(vmClassCtx, vmClassCtx.Logger, vmClassCtx.VMClass.Namespace)
+	zones, err := r.zones(vmClassCtx, vmClassCtx.Logger, vmClassCtx.VMClass)
 	if err != nil {
 		pkgvmclass.SetEvaluationFailed(vmClassCtx.VMClass)
 		return err
@@ -245,13 +275,16 @@ func (r *Reconciler) reconcileStatus(vmClassCtx *pkgctx.VirtualMachineClassConte
 	return nil
 }
 
-// zones returns the zones of the namespace with the ConfigTargets of their
-// clusters. A zone is not ready when it has no cluster, or a cluster has no
+// zones returns the zones of the class's namespace with the ConfigTargets of
+// their clusters and the options of the hardware versions that limit the
+// class there. A zone is not ready when it has no cluster, or a cluster has no
 // usable ConfigTarget. A zone being deleted is left out.
 func (r *Reconciler) zones(
 	ctx context.Context,
 	logger logr.Logger,
-	namespace string) ([]pkgvmclass.Zone, error) {
+	class *vmopv1.VirtualMachineClass) ([]pkgvmclass.Zone, error) {
+
+	namespace := class.Namespace
 
 	var list topologyv1.ZoneList
 	if err := r.List(ctx, &list, client.InNamespace(namespace)); err != nil {
@@ -291,11 +324,48 @@ func (r *Reconciler) zones(
 			logger.V(4).Info("Zone has clusters with no ready ConfigTarget",
 				"zone", obj.Name, "clusters", missing)
 			zone.NotReady = "the zone's resources are not available yet"
+		default:
+			opts, err := r.configOptions(ctx, &class.Spec, zone.ConfigTargets)
+			if err != nil {
+				return nil, err
+			}
+			zone.ConfigOptions = opts
 		}
 		zones = append(zones, zone)
 	}
 
 	return zones, nil
+}
+
+// configOptions returns the status of the VirtualMachineConfigOptions object
+// of each hardware version that limits the class in a zone with the given
+// ConfigTargets, by version. A version that is unknown or has no object is
+// left out, so it sets no limit.
+func (r *Reconciler) configOptions(
+	ctx context.Context,
+	spec *vmopv1.VirtualMachineClassSpec,
+	cts []vimv1.ConfigTarget) (map[int32]*vimv1.VirtualMachineConfigOptionsStatus, error) {
+
+	lo, def, hi := pkgvmclass.HardwareVersions(spec, cts)
+	out := map[int32]*vimv1.VirtualMachineConfigOptionsStatus{}
+	for _, v := range []int32{lo, def, hi} {
+		if v <= 0 || out[v] != nil {
+			continue
+		}
+		var obj vimv1.VirtualMachineConfigOptions
+		name := pkgvmclass.ConfigOptionsName(v)
+		if err := r.Get(ctx, client.ObjectKey{Name: name}, &obj); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return nil, fmt.Errorf("failed to get VirtualMachineConfigOptions %s: %w", name, err)
+		}
+		out[v] = &obj.Status
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
 // TODO: copied from pkg/providers/vsphere/vmlifecycle/bootstrap.go.

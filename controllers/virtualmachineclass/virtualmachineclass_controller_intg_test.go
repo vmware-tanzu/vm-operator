@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	ctrlutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
@@ -141,6 +142,34 @@ func intgTestsReconcile() {
 			AfterEach(func() {
 				Expect(ctx.Client.Delete(ctx, zone)).To(Succeed())
 				Expect(ctx.Client.Delete(ctx, ct)).To(Succeed())
+			})
+
+			It("follows the options of the zone's hardware version", func() {
+				// The class does not list hardware.version, so a VM gets the
+				// zone's default version.
+				Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(ct), ct)).To(Succeed())
+				ct.Status.MaxHardwareVersion = 22
+				ct.Status.DefaultHardwareVersion = 21
+				Expect(ctx.Client.Status().Update(ctx, ct)).To(Succeed())
+				setMaxCPUs(64)
+				Eventually(maxCPUs).Should(Equal("64"))
+
+				By("narrowing the max once the options object of the version exists")
+				co := &vimv1.VirtualMachineConfigOptions{
+					ObjectMeta: metav1.ObjectMeta{Name: "vmx-21"},
+					Spec:       vimv1.VirtualMachineConfigOptionsSpec{HardwareVersion: "vmx-21"},
+				}
+				Expect(ctrlutil.SetOwnerReference(ct, co, ctx.Client.Scheme())).To(Succeed())
+				Expect(ctx.Client.Create(ctx, co)).To(Succeed())
+				DeferCleanup(func() {
+					Expect(ctx.Client.Delete(ctx, co)).To(Succeed())
+				})
+				co.Status.HardwareOptions = &vimv1.VirtualHardwareOption{
+					HardwareVersion: "vmx-21",
+					NumCPU:          []int32{1, 16},
+				}
+				Expect(ctx.Client.Status().Update(ctx, co)).To(Succeed())
+				Eventually(maxCPUs).Should(Equal("16"))
 			})
 
 			It("follows the ConfigTarget of the zone", func() {

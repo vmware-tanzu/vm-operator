@@ -56,6 +56,11 @@ type ReconcileStatusData struct {
 	// affinity Tags when the affinity status feature is enabled. When nil,
 	// the compute-policy query is skipped.
 	ComputePolicyQuerier ComputePolicyQuerier
+
+	// HomeStoragePolicyQuerier is used to find the storage policy of the VM's
+	// home directory, which determines status.volumeAttributesClassName. When
+	// nil, that field is not reconciled.
+	HomeStoragePolicyQuerier HomeStoragePolicyQuerier
 }
 
 func ReconcileStatus(
@@ -557,15 +562,16 @@ func reconcileStatusGuest(
 // reconcileStatusStorage updates the status for all storage-related fields.
 func reconcileStatusStorage(
 	vmCtx pkgctx.VirtualMachineContext,
-	_ ctrlclient.Client,
+	k8sClient ctrlclient.Client,
 	_ *object.VirtualMachine,
-	_ ReconcileStatusData) []error {
+	data ReconcileStatusData) []error {
 
 	var errs []error //nolint:prealloc // variadic append of unknown size; nil result preserved
 
 	updateChangeBlockTracking(vmCtx.VM, vmCtx.MoVM)
 	updateVolumeStatus(vmCtx)
 	errs = append(errs, updateStorageUsage(vmCtx)...)
+	errs = append(errs, reconcileStatusVolumeAttributesClass(vmCtx, k8sClient, data)...)
 
 	return errs
 }

@@ -8,12 +8,10 @@ import (
 	"context"
 	"fmt"
 	"reflect"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/go-logr/logr"
-	storagev1 "k8s.io/api/storage/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -34,7 +32,6 @@ import (
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
 	"github.com/vmware-tanzu/vm-operator/pkg/patch"
-	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
 )
 
 // migrationKind is the kind of the VirtualMachineInfraMigration that is
@@ -48,10 +45,6 @@ const maxConditionMessageLen = 32768
 // truncationMark ends a message that was truncated.
 const truncationMark = "..."
 
-// homeStoragePolicyIDField is the field index of a migration's
-// spec.targetStorage.homeStoragePolicyID.
-const homeStoragePolicyIDField = "spec.targetStorage.homeStoragePolicyID"
-
 // AddToManager adds this package's controller to the provided manager.
 func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) error {
 	var (
@@ -61,23 +54,6 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 		controllerNameShort = fmt.Sprintf("%s-controller", strings.ToLower(controlledTypeName))
 	)
 
-	// Index the migration's home storage policy ID, so that the migrations
-	// that refer to a policy can be listed without listing every migration.
-	if err := mgr.GetFieldIndexer().IndexField(
-		ctx,
-		controlledType,
-		homeStoragePolicyIDField,
-		func(rawObj client.Object) []string {
-			ts := rawObj.(*mobilityv1a4.VirtualMachineInfraMigration).
-				Spec.TargetStorage
-			if ts == nil || ts.HomeStoragePolicyID == "" {
-				return nil
-			}
-			return []string{ts.HomeStoragePolicyID}
-		}); err != nil {
-		return err
-	}
-
 	r := NewReconciler(
 		ctx,
 		mgr.GetClient(),
@@ -86,22 +62,13 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 	return ctrl.NewControllerManagedBy(mgr).
 		For(controlledType).
 		// A VirtualMachineInfraMigration may be reconciled before its
-		// VirtualMachine exists, and the VirtualMachine's spec decides which
-		// VolumeAttributesClass is recorded, so the VirtualMachine is watched
-		// as well, but only for the events that can change what is written.
+		// VirtualMachine exists, so the VirtualMachine is watched as well,
+		// but only for the events that can change what is written.
 		Watches(
 			&vmopv1.VirtualMachine{},
 			handler.EnqueueRequestsFromMapFunc(
 				vmToVirtualMachineInfraMigrationMapper(mgr.GetClient())),
 			ctrlbuilder.WithPredicates(virtualMachinePredicate())).
-		// A ready migration may refer to a storage policy that no
-		// VolumeAttributesClass refers to yet, so a VolumeAttributesClass that
-		// is created later reconciles the migrations that refer to its policy.
-		Watches(
-			&storagev1.VolumeAttributesClass{},
-			handler.EnqueueRequestsFromMapFunc(
-				vacToVirtualMachineInfraMigrationMapper(mgr.GetClient())),
-			ctrlbuilder.WithPredicates(volumeAttributesClassPredicate())).
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: ctx.GetMaxConcurrentReconciles(controllerNameShort, 0),
 			LogConstructor:          pkglog.ControllerLogConstructor(controllerNameShort, controlledType, mgr.GetScheme()),
@@ -157,9 +124,8 @@ func vmToVirtualMachineInfraMigrationMapper(
 
 // virtualMachinePredicate passes the VirtualMachine events that can change what
 // this controller writes: a create, since the migration may already exist, a
-// delete, a spec change, since the class that the spec names decides which
-// VolumeAttributesClass is recorded, and a change to the mirrored Ready
-// condition, so that it is restored if something else changes or removes it.
+// delete, and a change to the mirrored Ready condition, so that it is restored
+// if something else changes or removes it.
 // Every other status write, including this controller's own patch and the ones
 // made by the VirtualMachine controller, is dropped. A delete reconciles the
 // migration, which finds no VirtualMachine and does nothing.
@@ -178,74 +144,14 @@ func virtualMachinePredicate() predicate.Funcs {
 				return true
 			}
 
-			return oldVM.Generation != newVM.Generation ||
-				!apiequality.Semantic.DeepEqual(
-					conditions.Get(
-						oldVM,
-						vmopv1.VirtualMachineConditionInfraMigrationReady),
-					conditions.Get(
-						newVM,
-						vmopv1.VirtualMachineConditionInfraMigrationReady))
+			return !apiequality.Semantic.DeepEqual(
+				conditions.Get(
+					oldVM,
+					vmopv1.VirtualMachineConditionInfraMigrationReady),
+				conditions.Get(
+					newVM,
+					vmopv1.VirtualMachineConditionInfraMigrationReady))
 		},
-	}
-}
-
-// volumeAttributesClassPredicate passes only the creation of a
-// VolumeAttributesClass. The parameters of a VolumeAttributesClass are
-// immutable, so an update cannot change the storage policy it refers to, and
-// the deletion of one only removes a candidate: the recorded class is never
-// cleared, and the next VirtualMachine or migration event evaluates the rest.
-func volumeAttributesClassPredicate() predicate.Funcs {
-	return predicate.Funcs{
-		CreateFunc:  func(event.CreateEvent) bool { return true },
-		UpdateFunc:  func(event.UpdateEvent) bool { return false },
-		DeleteFunc:  func(event.DeleteEvent) bool { return false },
-		GenericFunc: func(event.GenericEvent) bool { return false },
-	}
-}
-
-// vacToVirtualMachineInfraMigrationMapper returns a mapper function that maps a
-// VolumeAttributesClass to the VirtualMachineInfraMigrations whose home storage
-// policy is the one that the class refers to.
-func vacToVirtualMachineInfraMigrationMapper(
-	c client.Client) handler.MapFunc {
-
-	return func(ctx context.Context, o client.Object) []reconcile.Request {
-		vac, ok := o.(*storagev1.VolumeAttributesClass)
-		if !ok {
-			return nil
-		}
-
-		policyID, err := kubeutil.GetStoragePolicyIDFromVAC(*vac)
-		if err != nil {
-			// A class without a storage policy ID cannot be the one that a
-			// migration's home storage policy refers to.
-			return nil
-		}
-
-		var list mobilityv1a4.VirtualMachineInfraMigrationList
-		if err := c.List(
-			ctx,
-			&list,
-			client.MatchingFields{homeStoragePolicyIDField: policyID}); err != nil {
-
-			pkglog.FromContextOrDefault(ctx).Error(err,
-				"Failed to list infra migrations for a volume attributes "+
-					"class event",
-				"volumeAttributesClass", vac.Name,
-				"storagePolicyID", policyID)
-
-			return nil
-		}
-
-		requests := make([]reconcile.Request, len(list.Items))
-		for i := range list.Items {
-			requests[i] = reconcile.Request{
-				NamespacedName: client.ObjectKeyFromObject(&list.Items[i]),
-			}
-		}
-
-		return requests
 	}
 }
 
@@ -270,7 +176,6 @@ type Reconciler struct {
 }
 
 // +kubebuilder:rbac:groups=mobility-operator.vmware.com,resources=virtualmachineinframigrations,verbs=get;list;watch
-// +kubebuilder:rbac:groups=storage.k8s.io,resources=volumeattributesclasses,verbs=get;list;watch
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachines,verbs=get;list;watch
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachines/status,verbs=get;update;patch
 
@@ -298,8 +203,7 @@ func (r *Reconciler) Reconcile(
 // with the provided namespace and name, which are also the migration's, once the
 // migration no longer exists. Otherwise the condition would go on describing a
 // resource that is gone, and the failure of an abandoned migration would stay on
-// the VirtualMachine forever. status.volumeAttributesClassName is not cleared,
-// since it is the durable record of what the VirtualMachine is configured to.
+// the VirtualMachine forever.
 func (r *Reconciler) ReconcileDelete(
 	ctx context.Context,
 	key client.ObjectKey) error {
@@ -349,9 +253,9 @@ func (r *Reconciler) ReconcileDelete(
 // previous spec, and the VirtualMachine does not keep the one it mirrored
 // earlier.
 //
-// Only when the VirtualMachineInfraMigration's Ready condition is True for the
-// migration's current generation is the VolumeAttributesClass that the
-// VirtualMachine was migrated to recorded in status.volumeAttributesClassName.
+// This controller does not write status.volumeAttributesClassName. The
+// VirtualMachine controller is its only writer and reconciles it from the
+// storage policy that vCenter reports for the VM.
 func (r *Reconciler) ReconcileNormal(
 	ctx context.Context,
 	obj *mobilityv1a4.VirtualMachineInfraMigration) error {
@@ -374,20 +278,6 @@ func (r *Reconciler) ReconcileNormal(
 		return nil
 	}
 
-	var vacName string
-	// A Ready condition whose observedGeneration is less than the
-	// metadata.generation describes the previous spec, so it is not considered
-	// until the current spec has been observed.
-	if conditions.IsReady(obj, conditions.WithGeneration(obj.Generation)) {
-		var err error
-		vacName, err = r.getMigratedVAC(ctx, obj, &vm)
-		if err != nil {
-			return err
-		}
-	} else {
-		logger.V(4).Info("Infra migration is not ready")
-	}
-
 	// A Ready condition that is behind the migration's generation describes the
 	// previous spec, so mirroring it would make the VirtualMachine briefly
 	// report an outcome that is out of date.
@@ -402,16 +292,10 @@ func (r *Reconciler) ReconcileNormal(
 		// Log only when there is a status change.
 		statusBefore = mirroredReadyStatus(&vm)
 		statusAfter  string
-		vacRecorded  = vacName != "" &&
-			vacName != vm.Status.VolumeAttributesClassName
 	)
 
 	if err := r.patchVirtualMachine(ctx, &vm, func() {
 		mirrorReady(&vm, obj, ready)
-
-		if vacName != "" {
-			vm.Status.VolumeAttributesClassName = vacName
-		}
 
 		statusAfter = mirroredReadyStatus(&vm)
 	}); err != nil {
@@ -422,20 +306,14 @@ func (r *Reconciler) ReconcileNormal(
 		"namespace", vm.Namespace,
 		"name", vm.Name)
 
-	if statusBefore != statusAfter || vacRecorded {
+	if statusBefore != statusAfter {
 		// The migration is the VirtualMachine's namesake, so the logger
 		// already carries its name and namespace.
-		var kvs []any
-		if statusBefore != statusAfter {
-			kvs = append(kvs, "condition", fmt.Sprintf(
+		logger.Info("Infra migration status changed on virtual machine",
+			"condition", fmt.Sprintf(
 				"%s: %s -> %s",
 				vmopv1.VirtualMachineConditionInfraMigrationReady,
 				statusBefore, statusAfter))
-		}
-		if vacRecorded {
-			kvs = append(kvs, "volumeAttributesClassName", vacName)
-		}
-		logger.Info("Infra migration status changed on virtual machine", kvs...)
 	}
 
 	return nil
@@ -519,52 +397,6 @@ func mirrorReady(
 		Reason:  reason,
 		Message: addSuffixOnMsg(obj, ready.Message),
 	})
-}
-
-// getMigratedVAC returns the name of the
-// VolumeAttributesClass that the VirtualMachine was migrated to, or an empty
-// string if it cannot be determined.
-//
-// The migration reports the storage policy ID of the VirtualMachine's home
-// directory rather than a VolumeAttributesClass name, so the name is looked up
-// from the VolumeAttributesClass objects on the cluster that refer to that
-// policy. The name is only used if it is also the VolumeAttributesClass in the
-// VirtualMachine's spec. Otherwise the migration does not describe what the
-// VirtualMachine currently requests, so nothing is recorded, and the reason is
-// logged at verbosity 2.
-func (r *Reconciler) getMigratedVAC(
-	ctx context.Context,
-	obj *mobilityv1a4.VirtualMachineInfraMigration,
-	vm *vmopv1.VirtualMachine) (string, error) {
-
-	ts := obj.Spec.TargetStorage
-	if ts == nil || ts.HomeStoragePolicyID == "" {
-		// The migration does not change the home storage policy.
-		return "", nil
-	}
-
-	names, err := kubeutil.GetVACNamesForStoragePolicyID(
-		ctx, r.Client, ts.HomeStoragePolicyID)
-	if err != nil {
-		return "", err
-	}
-
-	specName := vm.Spec.VolumeAttributesClassName
-	if specName == "" || !slices.Contains(names, specName) {
-		// This most likely means that the spec was edited again and the
-		// mobility operator has not picked it up yet, which is not an error.
-		// The next change to the spec, the migration, or the
-		// VolumeAttributesClasses reconciles again.
-		pkglog.FromContextOrDefault(ctx).V(2).Info(
-			"Infra migration home storage policy is not referenced by the "+
-				"virtual machine's volume attributes class",
-			"storagePolicyID", ts.HomeStoragePolicyID,
-			"volumeAttributesClasses", names,
-			"specVolumeAttributesClassName", specName)
-		return "", nil
-	}
-
-	return specName, nil
 }
 
 // patchVirtualMachine applies mutate to the VirtualMachine's status and

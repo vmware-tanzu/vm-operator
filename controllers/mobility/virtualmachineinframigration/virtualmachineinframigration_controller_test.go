@@ -6,19 +6,16 @@ package virtualmachineinframigration_test
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/go-logr/logr"
 	"github.com/go-logr/logr/funcr"
-	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	storagev1 "k8s.io/api/storage/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -460,20 +457,6 @@ func unitTestsReconcile() {
 			Expect(c.Status).To(Equal(metav1.ConditionUnknown))
 		})
 
-		When("the migration changes the home storage policy", func() {
-			BeforeEach(func() {
-				vmim.Spec.TargetStorage = &mobilityv1a4.TargetStorageSpec{
-					HomeStoragePolicyID: homePolicyID,
-				}
-				vm.Spec.VolumeAttributesClassName = "vac-gold"
-				initObjects = append(initObjects, newVAC("vac-gold", homePolicyID))
-			})
-			It("should not record a VolumeAttributesClass", func() {
-				Expect(err).ToNot(HaveOccurred())
-				Expect(getVMCondition()).ToNot(BeNil())
-				Expect(getVMStatusVAC()).To(BeEmpty())
-			})
-		})
 	})
 
 	When("the Ready condition describes a previous generation", func() {
@@ -518,21 +501,6 @@ func unitTestsReconcile() {
 			})
 		})
 
-		When("the migration changes the home storage policy", func() {
-			BeforeEach(func() {
-				vmim.Spec.TargetStorage = &mobilityv1a4.TargetStorageSpec{
-					HomeStoragePolicyID: homePolicyID,
-				}
-				vm.Spec.VolumeAttributesClassName = "vac-gold"
-				initObjects = append(initObjects, newVAC("vac-gold", homePolicyID))
-			})
-			It("should not record a VolumeAttributesClass", func() {
-				Expect(err).ToNot(HaveOccurred())
-				Expect(getVMCondition()).To(BeNil())
-				Expect(getVMStatusVAC()).To(BeEmpty())
-			})
-		})
-
 		When("other conditions describe the current generation", func() {
 			BeforeEach(func() {
 				vmim.Status.Conditions = []metav1.Condition{
@@ -558,11 +526,11 @@ func unitTestsReconcile() {
 				vm.Spec.VolumeAttributesClassName = "vac-gold"
 				initObjects = append(initObjects, newVAC("vac-gold", homePolicyID))
 			})
-			It("should mirror it, whatever the other conditions, and record the VolumeAttributesClass", func() {
+			It("should mirror it, whatever the other conditions, and not write the VolumeAttributesClass", func() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(mirroredTypes(getVM())).To(ConsistOf(
 					vmopv1.VirtualMachineConditionInfraMigrationReady))
-				Expect(getVMStatusVAC()).To(Equal("vac-gold"))
+				Expect(getVMStatusVAC()).To(BeEmpty())
 			})
 		})
 	})
@@ -619,121 +587,6 @@ func unitTestsReconcile() {
 				Expect(c.Status).To(Equal(metav1.ConditionTrue))
 				Expect(c.Reason).To(Equal(readyReason))
 				Expect(c.Message).To(Equal(mirroredMessage(readyMessage)))
-			})
-
-			When("the migration does not change the home storage policy", func() {
-				BeforeEach(func() {
-					vm.Spec.VolumeAttributesClassName = "vac-gold"
-					initObjects = append(initObjects, newVAC("vac-gold", homePolicyID))
-				})
-				It("should not record a VolumeAttributesClass", func() {
-					Expect(err).ToNot(HaveOccurred())
-					Expect(getVMCondition()).ToNot(BeNil())
-					Expect(getVMStatusVAC()).To(BeEmpty())
-				})
-			})
-
-			When("the migration changes the home storage policy", func() {
-				BeforeEach(func() {
-					vmim.Spec.TargetStorage = &mobilityv1a4.TargetStorageSpec{
-						HomeStoragePolicyID: homePolicyID,
-					}
-				})
-
-				When("the spec names the VolumeAttributesClass for the policy", func() {
-					BeforeEach(func() {
-						vm.Spec.VolumeAttributesClassName = "vac-gold"
-						initObjects = append(initObjects,
-							newVAC("vac-gold", homePolicyID),
-							newVAC("vac-silver", "22222222-aaaa-bbbb-cccc-222222222222"))
-					})
-					It("should record it", func() {
-						Expect(err).ToNot(HaveOccurred())
-						Expect(getVMCondition()).ToNot(BeNil())
-						Expect(getVMStatusVAC()).To(Equal("vac-gold"))
-					})
-
-					When("the status holds a previous VolumeAttributesClass", func() {
-						BeforeEach(func() {
-							vm.Status.VolumeAttributesClassName = "vac-old"
-						})
-						It("should replace it", func() {
-							Expect(err).ToNot(HaveOccurred())
-							Expect(getVMStatusVAC()).To(Equal("vac-gold"))
-						})
-					})
-				})
-
-				When("several VolumeAttributesClasses refer to the policy", func() {
-					BeforeEach(func() {
-						vm.Spec.VolumeAttributesClassName = "vac-b"
-						initObjects = append(initObjects,
-							newVAC("vac-a", homePolicyID),
-							newVAC("vac-b", homePolicyID))
-					})
-					It("should record the one in the spec", func() {
-						Expect(err).ToNot(HaveOccurred())
-						Expect(getVMStatusVAC()).To(Equal("vac-b"))
-					})
-				})
-
-				When("the spec names a VolumeAttributesClass for another policy", func() {
-					BeforeEach(func() {
-						vm.Spec.VolumeAttributesClassName = "vac-silver"
-						initObjects = append(initObjects,
-							newVAC("vac-gold", homePolicyID),
-							newVAC("vac-silver", "22222222-aaaa-bbbb-cccc-222222222222"))
-					})
-					It("should set the condition and record nothing", func() {
-						Expect(err).ToNot(HaveOccurred())
-						Expect(getVMCondition()).ToNot(BeNil())
-						Expect(getVMStatusVAC()).To(BeEmpty())
-					})
-				})
-
-				When("the spec has no VolumeAttributesClass", func() {
-					BeforeEach(func() {
-						initObjects = append(initObjects, newVAC("vac-gold", homePolicyID))
-					})
-					It("should set the condition and record nothing", func() {
-						Expect(err).ToNot(HaveOccurred())
-						Expect(getVMCondition()).ToNot(BeNil())
-						Expect(getVMStatusVAC()).To(BeEmpty())
-					})
-				})
-
-				When("no VolumeAttributesClass refers to the policy", func() {
-					BeforeEach(func() {
-						vm.Spec.VolumeAttributesClassName = "vac-gold"
-					})
-					It("should set the condition and record nothing", func() {
-						Expect(err).ToNot(HaveOccurred())
-						Expect(getVMCondition()).ToNot(BeNil())
-						Expect(getVMStatusVAC()).To(BeEmpty())
-					})
-				})
-
-				When("listing the VolumeAttributesClasses fails", func() {
-					BeforeEach(func() {
-						vm.Spec.VolumeAttributesClassName = "vac-gold"
-						funcs.List = func(
-							ctx context.Context,
-							client ctrlclient.WithWatch,
-							list ctrlclient.ObjectList,
-							opts ...ctrlclient.ListOption) error {
-
-							if _, ok := list.(*storagev1.VolumeAttributesClassList); ok {
-								return apierrors.NewInternalError(errors.New("fake"))
-							}
-							return client.List(ctx, list, opts...)
-						}
-					})
-					It("should return the error and not patch the VirtualMachine", func() {
-						Expect(err).To(MatchError(ContainSubstring("fake")))
-						Expect(getVMCondition()).To(BeNil())
-						Expect(getVMStatusVAC()).To(BeEmpty())
-					})
-				})
 			})
 
 			When("a condition has no message", func() {
@@ -1010,38 +863,6 @@ func unitTestsReconcile() {
 			})
 		})
 
-		When("the spec's VolumeAttributesClass is not the one for the home policy", func() {
-			BeforeEach(func() {
-				vmim.Spec.TargetStorage = &mobilityv1a4.TargetStorageSpec{
-					HomeStoragePolicyID: homePolicyID,
-				}
-				vm.Spec.VolumeAttributesClassName = "vac-silver"
-				initObjects = append(initObjects,
-					newVAC("vac-gold", homePolicyID),
-					newVAC("vac-silver", "22222222-aaaa-bbbb-cccc-222222222222"))
-			})
-			It("should not log why nothing was recorded at the default verbosity", func() {
-				Expect(err).ToNot(HaveOccurred())
-				Expect(getVMStatusVAC()).To(BeEmpty())
-				Expect(logged()).ToNot(ContainSubstring(notRecordedLog))
-			})
-
-			When("the verbosity is 2", func() {
-				BeforeEach(func() {
-					logVerbosity = 2
-				})
-				It("should log why nothing was recorded", func() {
-					Expect(err).ToNot(HaveOccurred())
-					Expect(getVMStatusVAC()).To(BeEmpty())
-					Expect(logged()).To(ContainSubstring(notRecordedLog))
-					Expect(logged()).To(ContainSubstring(
-						`"storagePolicyID"="` + homePolicyID + `"`))
-					Expect(logged()).To(ContainSubstring(
-						`"specVolumeAttributesClassName"="vac-silver"`))
-				})
-			})
-		})
-
 		When("the migration does not exist", func() {
 			BeforeEach(func() {
 				vmim = nil
@@ -1076,39 +897,6 @@ func unitTestsReconcile() {
 			})
 		})
 
-		When("the VolumeAttributesClass is recorded", func() {
-			BeforeEach(func() {
-				vmim.Spec.TargetStorage = &mobilityv1a4.TargetStorageSpec{
-					HomeStoragePolicyID: homePolicyID,
-				}
-				vm.Spec.VolumeAttributesClassName = "vac-gold"
-				initObjects = append(initObjects, newVAC("vac-gold", homePolicyID))
-
-				// The condition is the same, so only the status field changes.
-				vm.Status.Conditions = []metav1.Condition{
-					mirroredReady(
-						metav1.ConditionTrue, mirroredMessage(readyMessage)),
-				}
-			})
-			It("should log it, and no condition", func() {
-				Expect(err).ToNot(HaveOccurred())
-				Expect(getVMStatusVAC()).To(Equal("vac-gold"))
-				Expect(logged()).To(ContainSubstring(changedLog))
-				Expect(logged()).To(ContainSubstring(
-					`"volumeAttributesClassName"="vac-gold"`))
-				Expect(logged()).ToNot(ContainSubstring(`"condition"`))
-			})
-
-			When("the status already has it", func() {
-				BeforeEach(func() {
-					vm.Status.VolumeAttributesClassName = "vac-gold"
-				})
-				It("should not log a status change", func() {
-					Expect(err).ToNot(HaveOccurred())
-					Expect(logged()).ToNot(ContainSubstring(changedLog))
-				})
-			})
-		})
 	})
 }
 
@@ -1264,117 +1052,6 @@ func intgTestsReconcile() {
 				newCondition("Validated", metav1.ConditionTrue, 2),
 				readyCondition(metav1.ConditionFalse, 2))
 			Eventually(vmReadyStatus).Should(Equal(metav1.ConditionFalse))
-		})
-	})
-
-	When("the migration changes the home storage policy", func() {
-		var (
-			policyID string
-			vac      *storagev1.VolumeAttributesClass
-		)
-
-		getStatusVAC := func(g Gomega) string {
-			var obj vmopv1.VirtualMachine
-			g.Expect(ctx.Client.Get(ctx, vmKey, &obj)).To(Succeed())
-			return obj.Status.VolumeAttributesClassName
-		}
-
-		BeforeEach(func() {
-			policyID = uuid.NewString()
-			vac = newVAC("", policyID)
-			vac.GenerateName = "my-vac-"
-			vmim.Spec.TargetStorage = &mobilityv1a4.TargetStorageSpec{
-				HomeStoragePolicyID: policyID,
-			}
-		})
-
-		JustBeforeEach(func() {
-			Expect(ctx.Client.Create(ctx, vac)).To(Succeed())
-		})
-
-		AfterEach(func() {
-			Expect(ctx.Client.Delete(ctx, vac)).To(Succeed())
-		})
-
-		When("the spec names the VolumeAttributesClass for the policy", func() {
-			JustBeforeEach(func() {
-				vm.Spec.VolumeAttributesClassName = vac.Name
-				Expect(ctx.Client.Create(ctx, vm)).To(Succeed())
-				Expect(ctx.Client.Create(ctx, vmim)).To(Succeed())
-			})
-
-			It("should record the VolumeAttributesClass once the migration is ready", func() {
-				Consistently(getStatusVAC).Should(BeEmpty())
-
-				By("mirroring a migration that is not ready without recording it")
-				setVMIMReady(metav1.ConditionFalse)
-				Eventually(vmReadyStatus).Should(Equal(metav1.ConditionFalse))
-				Consistently(getStatusVAC).Should(BeEmpty())
-
-				setVMIMReady(metav1.ConditionTrue)
-				Eventually(getStatusVAC).Should(Equal(vac.Name))
-				Eventually(vmReadyStatus).Should(Equal(metav1.ConditionTrue))
-
-				By("removing the condition, and keeping the field, after the migration is deleted")
-				Expect(ctx.Client.Delete(ctx, vmim)).To(Succeed())
-				Eventually(vmReadyStatus).Should(BeEmpty())
-				Consistently(getStatusVAC).Should(Equal(vac.Name))
-			})
-		})
-
-		When("the spec names a different VolumeAttributesClass", func() {
-			JustBeforeEach(func() {
-				vm.Spec.VolumeAttributesClassName = "some-other-vac"
-				Expect(ctx.Client.Create(ctx, vm)).To(Succeed())
-				Expect(ctx.Client.Create(ctx, vmim)).To(Succeed())
-			})
-
-			It("should mirror the condition but not record a VolumeAttributesClass", func() {
-				setVMIMReady(metav1.ConditionTrue)
-				Eventually(vmReadyStatus).Should(Equal(metav1.ConditionTrue))
-				Consistently(getStatusVAC).Should(BeEmpty())
-			})
-		})
-	})
-
-	When("the VolumeAttributesClass for the home storage policy is created after the migration is ready", func() {
-		var (
-			vac      *storagev1.VolumeAttributesClass
-			policyID string
-		)
-
-		getStatusVAC := func(g Gomega) string {
-			var obj vmopv1.VirtualMachine
-			g.Expect(ctx.Client.Get(ctx, vmKey, &obj)).To(Succeed())
-			return obj.Status.VolumeAttributesClassName
-		}
-
-		BeforeEach(func() {
-			policyID = uuid.NewString()
-			vac = newVAC("later-vac-"+uuid.NewString(), policyID)
-			vmim.Spec.TargetStorage = &mobilityv1a4.TargetStorageSpec{
-				HomeStoragePolicyID: policyID,
-			}
-			vm.Spec.VolumeAttributesClassName = vac.Name
-		})
-
-		JustBeforeEach(func() {
-			Expect(ctx.Client.Create(ctx, vm)).To(Succeed())
-			Expect(ctx.Client.Create(ctx, vmim)).To(Succeed())
-		})
-
-		AfterEach(func() {
-			Expect(ctrlclient.IgnoreNotFound(
-				ctx.Client.Delete(ctx, vac))).To(Succeed())
-		})
-
-		It("should record it without another VirtualMachine or migration event", func() {
-			setVMIMReady(metav1.ConditionTrue)
-			Eventually(vmReadyStatus).Should(Equal(metav1.ConditionTrue))
-			Consistently(getStatusVAC).Should(BeEmpty())
-
-			Expect(ctx.Client.Create(ctx, vac)).To(Succeed())
-			Eventually(getStatusVAC).Should(Equal(vac.Name))
 		})
 	})
 

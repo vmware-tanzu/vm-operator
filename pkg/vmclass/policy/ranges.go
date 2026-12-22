@@ -67,12 +67,18 @@ func intersectRange[T any](
 	return out, true
 }
 
-// IntersectQuantityRange returns a narrowed by b. See intersectRange.
+// IntersectQuantityRange returns a narrowed by b. A nil a gives nil, and a nil b gives a copy of a. See intersectRange.
 func IntersectQuantityRange(
 	field string,
 	a, b *vmopv1.ResourceQuantityRange,
 	issues *ComplianceIssues) *vmopv1.ResourceQuantityRange {
 
+	if a == nil {
+		return nil
+	}
+	if b == nil {
+		return a.DeepCopy()
+	}
 	a, b = a.DeepCopy(), b.DeepCopy()
 	r, ok := intersectRange(field,
 		bounds[resource.Quantity]{a.Min, a.Default, a.Max},
@@ -86,12 +92,18 @@ func IntersectQuantityRange(
 	return &vmopv1.ResourceQuantityRange{Min: r.Min, Default: r.Default, Max: r.Max}
 }
 
-// IntersectIntRange returns a narrowed by b. See intersectRange.
+// IntersectIntRange returns a narrowed by b. A nil a gives nil, and a nil b gives a copy of a. See intersectRange.
 func IntersectIntRange(
 	field string,
 	a, b *vmopv1.IntRange,
 	issues *ComplianceIssues) *vmopv1.IntRange {
 
+	if a == nil {
+		return nil
+	}
+	if b == nil {
+		return a.DeepCopy()
+	}
 	a, b = a.DeepCopy(), b.DeepCopy()
 	r, ok := intersectRange(field,
 		bounds[int32]{a.Min, a.Default, a.Max},
@@ -106,13 +118,19 @@ func IntersectIntRange(
 }
 
 // IntersectCPUFrequencyRange returns a narrowed by b, comparing values in
-// MHz. A value that is not a valid CPUFrequency is not compared. See
+// MHz. A nil a gives nil, and a nil b gives a copy of a. A value that is not a valid CPUFrequency is not compared. See
 // intersectRange.
 func IntersectCPUFrequencyRange(
 	field string,
 	a, b *vmopv1.CPUFrequencyRange,
 	issues *ComplianceIssues) *vmopv1.CPUFrequencyRange {
 
+	if a == nil {
+		return nil
+	}
+	if b == nil {
+		return a.DeepCopy()
+	}
 	a, b = a.DeepCopy(), b.DeepCopy()
 	r, ok := intersectRange(field,
 		bounds[vmopv1.CPUFrequency]{a.Min, a.Default, a.Max},

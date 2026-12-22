@@ -20,6 +20,9 @@ import (
 //   - b does not list it: under Allow b sets no limit and a's value is kept.
 //     Under Deny the field is closed, so a value from a is not compliant.
 //
+// The result is Deny when either side is, so a field that b closes stays
+// closed.
+//
 // b's defaults are not used, and b's device counts are not applied. Fields
 // with no intersect rule yet (network.interfaces, cpuAdvanced, memoryAdvanced,
 // reservedProfileName, extraConfig and the advanced booleans) are not
@@ -36,7 +39,12 @@ func Intersect(a, b *vmopv1.VirtualMachineClassSpec) (vmopv1.VirtualMachineClass
 		}
 	)
 
+	// A field b closes is omitted from out, so out must close unlisted fields
+	// too, or a later check would read the omitted field as open.
 	out.UnlistedFieldPolicy = a.UnlistedFieldPolicy
+	if u.a && !u.b {
+		out.UnlistedFieldPolicy = b.UnlistedFieldPolicy
+	}
 
 	out.CPU = field(u, "cpu", a.CPU, b.CPU, IntersectQuantityRange)
 	out.Memory = field(u, "memory", a.Memory, b.Memory, IntersectQuantityRange)

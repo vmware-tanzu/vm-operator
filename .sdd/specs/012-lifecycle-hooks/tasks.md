@@ -106,6 +106,7 @@ No new behavior: one library call per checkpoint, and no requeue to expose an in
 - [x] T059 [vmop-3851] `ReconcileDelete`: evaluate ResourceDelete in the pass that released Delete; remove `ErrDelete` and its requeue. Suppress the Delete event from the returned error, with no local flags
 - [x] T060 [P] `PublishStages`: use `controllerutil.CreateOrPatch` and `retry.OnError`, and take one client
 - [x] T061 [vmop-3851] Move the `pkg/lifecycle`, provider and VM controller tests to the new signature; cover an unhooked `ResourceDelete` and a repeated evaluation failure
+- [x] T062 [vmop-3851] `ReconcileDelete`: emit no Delete event for a conflict, since evaluating ResourceDelete in the pass that released Delete can conflict after the vSphere delete succeeded. Unit test: a conflict on the `LifecycleState` write emits no event, and the retry emits one `DeleteSuccess`
 
 ## Not in this change set
 

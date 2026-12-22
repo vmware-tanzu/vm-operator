@@ -733,8 +733,9 @@ func (r *Reconciler) ReconcileDelete(ctx *pkgctx.VirtualMachineContext) (reterr 
 			ctx.Logger.V(4).Info("Successfully sanitized vCenter VM before unregistering")
 		} else {
 			defer func() {
-				// Delete held on lifecycle hooks is neither a success nor a failure.
-				if !lifecycle.IsHooksBlocked(reterr) {
+				// Delete held on lifecycle hooks is neither a success nor a failure,
+				// and a conflict is resolved by the retry.
+				if !lifecycle.IsHooksBlocked(reterr) && !apierrors.IsConflict(reterr) {
 					r.Recorder.EmitEvent(ctx.VM, "Delete", reterr, false)
 				}
 			}()

@@ -50,8 +50,8 @@ if !lifecycle.IsHooksBlocked(reterr) && !apierrors.IsConflict(reterr) {
 }
 ```
 
-- [ ] Do not emit a Delete event for a conflict, since the retry decides the outcome.
-- [ ] Unit test, with the hooked ResourceDelete cases in `virtualmachine_controller_unit_test.go`: pause once, set the hooks ready, and return one conflict from the `LifecycleState` patch. Expect the conflict error, the VM finalizer kept and no event; then the retry succeeds, removes the finalizer and emits one `DeleteSuccess`.
+- [x] Do not emit a Delete event for a conflict, since the retry decides the outcome.
+- [x] Unit test, with the hooked ResourceDelete cases in `virtualmachine_controller_unit_test.go`: pause once, set the hooks ready, and return one conflict from the `LifecycleState` patch. Expect the conflict error, the VM finalizer kept and no event; then the retry succeeds, removes the finalizer and emits one `DeleteSuccess`.
 
 # Deviations from the agreed design
 

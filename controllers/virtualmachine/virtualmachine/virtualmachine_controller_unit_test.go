@@ -1620,6 +1620,49 @@ func unitTestsReconcile() {
 					expectEvents(ctx, "DeleteSuccess")
 				})
 
+				It("emits no event for a conflict, then one DeleteSuccess on the retry", func() {
+					Expect(reconciler.ReconcileDelete(vmCtx)).To(
+						MatchError(lifecycle.ErrHooksBlocked))
+					ready := metav1.ConditionTrue
+					setHooksReady(&ready)
+
+					By("the LifecycleState write conflicting", func() {
+						conflict := true
+						reconciler.Client = interceptor.NewClient(
+							ctx.Client.(client.WithWatch),
+							interceptor.Funcs{
+								Patch: func(
+									ctx context.Context,
+									c client.WithWatch,
+									obj client.Object,
+									patch client.Patch,
+									opts ...client.PatchOption) error {
+
+									if _, ok := obj.(*lifecyclev1.LifecycleState); ok && conflict {
+										conflict = false
+										return apierrors.NewConflict(
+											schema.GroupResource{Resource: "lifecyclestates"},
+											obj.GetName(),
+											errors.New("stale"))
+									}
+									return c.Patch(ctx, obj, patch, opts...)
+								},
+							})
+
+						err := reconciler.ReconcileDelete(vmCtx)
+						Expect(apierrors.IsConflict(err)).To(BeTrue())
+						Expect(vm.Finalizers).To(ContainElement(finalizer))
+						Consistently(ctx.Events).ShouldNot(Receive())
+					})
+
+					By("the retry", func() {
+						Expect(reconciler.ReconcileDelete(vmCtx)).To(Succeed())
+						Expect(vm.Finalizers).To(ConsistOf(otherVMFinalizer))
+					})
+
+					expectEvents(ctx, "DeleteSuccess")
+				})
+
 				It("pauses again when the VM finalizer patch fails after resume", func() {
 					Expect(reconciler.ReconcileDelete(vmCtx)).To(
 						MatchError(lifecycle.ErrHooksBlocked))

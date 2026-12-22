@@ -6,6 +6,7 @@ package mutation_test
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -79,6 +80,22 @@ func unitTestsMutating() {
 				Expect(response.Allowed).To(BeTrue())
 			})
 		})
+	})
+
+	Describe("a class that cannot be decoded", func() {
+		for _, op := range []admissionv1.Operation{admissionv1.Create, admissionv1.Update} {
+			It("is rejected as a bad request on "+string(op), func() {
+				ctx.WebhookRequestContext.Op = op
+				ctx.WebhookRequestContext.OldObj = ctx.WebhookRequestContext.Obj.DeepCopy()
+				Expect(unstructured.SetNestedField(
+					ctx.WebhookRequestContext.Obj.Object,
+					"lots", "spec", "cpu", "min")).To(Succeed())
+
+				response := ctx.Mutate(&ctx.WebhookRequestContext)
+				Expect(response.Allowed).To(BeFalse())
+				Expect(response.Result.Code).To(Equal(int32(http.StatusBadRequest)))
+			})
+		}
 	})
 
 	Describe("raw ConfigSpec keys a typed default supplies", func() {

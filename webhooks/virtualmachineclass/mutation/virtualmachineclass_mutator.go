@@ -82,7 +82,9 @@ type mutator struct {
 func (m mutator) Mutate(ctx *pkgctx.WebhookRequestContext) admission.Response {
 	modified, err := m.vmClassFromUnstructured(ctx.Obj)
 	if err != nil {
-		return admission.Errored(http.StatusInternalServerError, err)
+		// The caller sent a value that does not decode, such as a malformed
+		// quantity. Clients retry a server error, so report a bad request.
+		return admission.Errored(http.StatusBadRequest, err)
 	}
 
 	var wasMutated bool

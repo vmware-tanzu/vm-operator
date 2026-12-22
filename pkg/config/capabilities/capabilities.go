@@ -173,6 +173,11 @@ const (
 
 	// CapabilityKeyBringYourOwnNetworkInterface enables externally owned interfaces.
 	CapabilityKeyBringYourOwnNetworkInterface = "supports_vm_service_byo_network_interface"
+
+	// CapabilityKeyMultiwriterDiskVMotion is the name of the capability key
+	// defined in the Supervisor capabilities CRD for moving and importing
+	// groups of VMs that share multi-writer disks.
+	CapabilityKeyMultiwriterDiskVMotion = "supports_multiwriter_disk_vmotion"
 )
 
 var (
@@ -365,6 +370,8 @@ func updateCapabilitiesFeaturesFromCRD(
 			fs.CSIBackupAPI = capStatus.Activated
 		case CapabilityKeyBringYourOwnNetworkInterface:
 			fs.BringYourOwnNetworkInterface = capStatus.Activated
+		case CapabilityKeyMultiwriterDiskVMotion:
+			fs.MultiwriterDiskVMotion = capStatus.Activated
 		case CapabilityKeyLifecycleHooks:
 			fs.LifecycleHooks = capStatus.Activated
 		}

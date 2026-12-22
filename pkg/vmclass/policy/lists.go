@@ -101,23 +101,15 @@ func matchPattern(pattern *string, s string) bool {
 	return err == nil && ok
 }
 
-// vgpuMatch returns the allowed entry of p that permits profile, and false
-// when p does not permit it. The entry is nil when p has no allowed list.
-func vgpuMatch(p *vmopv1.VGPUDeviceListPolicy, profile string) (*vmopv1.VGPUDeviceAllowed, bool) {
-	for _, d := range p.Denied {
-		if matchPattern(d.ProfileName, profile) {
-			return nil, false
-		}
+// vgpuPermits reports whether p permits profile: no denied entry matches it,
+// and an allowed entry does or p has no allowed list.
+func vgpuPermits(p *vmopv1.VGPUDeviceListPolicy, profile string) bool {
+	if vgpuDenied(p, profile) {
+		return false
 	}
-	if p.Allowed == nil {
-		return nil, true
-	}
-	for i := range *p.Allowed {
-		if matchPattern((*p.Allowed)[i].ProfileName, profile) {
-			return &(*p.Allowed)[i], true
-		}
-	}
-	return nil, false
+	return p.Allowed == nil || slices.ContainsFunc(*p.Allowed, func(e vmopv1.VGPUDeviceAllowed) bool {
+		return matchPattern(e.ProfileName, profile)
+	})
 }
 
 // IntersectVGPUs returns a, or nil when a cannot be resolved against b (see
@@ -133,7 +125,7 @@ func IntersectVGPUs(
 
 	if b.Allowed == nil {
 		for _, d := range a.Default {
-			if _, ok := vgpuMatch(b, d.ProfileName); !ok {
+			if !vgpuPermits(b, d.ProfileName) {
 				issues.notCompliantf(field, "default device %q has profile %q, which is not available",
 					d.Name, d.ProfileName)
 				return nil
@@ -222,11 +214,6 @@ func vgpuDenied(p *vmopv1.VGPUDeviceListPolicy, name string) bool {
 	})
 }
 
-func vgpuPermits(p *vmopv1.VGPUDeviceListPolicy, name string) bool {
-	_, ok := vgpuMatch(p, name)
-	return ok
-}
-
 // group is the items of b that one allowed entry of a gets.
 type group[K any] struct {
 	keys  []K
@@ -298,25 +285,16 @@ func deviceMatches(m vmopv1.DynamicDirectPathIODeviceMatcher, vendorID, deviceID
 		(m.DeviceID == nil || *m.DeviceID == deviceID)
 }
 
-// deviceMatch is vgpuMatch for Dynamic DirectPath I/O devices.
-func deviceMatch(
-	p *vmopv1.DynamicDirectPathIODeviceListPolicy,
-	vendorID, deviceID int64) (*vmopv1.DynamicDirectPathIODeviceAllowed, bool) {
-
-	for _, m := range p.Denied {
-		if deviceMatches(m, vendorID, deviceID) {
-			return nil, false
-		}
+// devicePermits is vgpuPermits for Dynamic DirectPath I/O devices.
+func devicePermits(p *vmopv1.DynamicDirectPathIODeviceListPolicy, vendorID, deviceID int64) bool {
+	if slices.ContainsFunc(p.Denied, func(m vmopv1.DynamicDirectPathIODeviceMatcher) bool {
+		return deviceMatches(m, vendorID, deviceID)
+	}) {
+		return false
 	}
-	if p.Allowed == nil {
-		return nil, true
-	}
-	for i := range *p.Allowed {
-		if deviceMatches((*p.Allowed)[i].DynamicDirectPathIODeviceMatcher, vendorID, deviceID) {
-			return &(*p.Allowed)[i], true
-		}
-	}
-	return nil, false
+	return p.Allowed == nil || slices.ContainsFunc(*p.Allowed, func(e vmopv1.DynamicDirectPathIODeviceAllowed) bool {
+		return deviceMatches(e.DynamicDirectPathIODeviceMatcher, vendorID, deviceID)
+	})
 }
 
 // IntersectDirectPathIODevices is IntersectVGPUs for Dynamic DirectPath I/O
@@ -328,7 +306,7 @@ func IntersectDirectPathIODevices(
 
 	if b.Allowed == nil {
 		for _, d := range a.Default {
-			if _, ok := deviceMatch(b, d.VendorID, d.DeviceID); !ok {
+			if !devicePermits(b, d.VendorID, d.DeviceID) {
 				issues.notCompliantf(field,
 					"default device %q (vendor %d, device %d) is not available",
 					d.Name, d.VendorID, d.DeviceID)
@@ -366,12 +344,8 @@ func ResolveDirectPathIODevices(
 		ids = append(ids, vmopv1.DynamicDirectPathIODeviceID{VendorID: *e.VendorID, DeviceID: *e.DeviceID})
 	}
 
-	permits := func(p *vmopv1.DynamicDirectPathIODeviceListPolicy, vendorID, deviceID int64) bool {
-		_, ok := deviceMatch(p, vendorID, deviceID)
-		return ok
-	}
 	for _, d := range a.Default {
-		if !permits(a, d.VendorID, d.DeviceID) || !permits(b, d.VendorID, d.DeviceID) {
+		if !devicePermits(a, d.VendorID, d.DeviceID) || !devicePermits(b, d.VendorID, d.DeviceID) {
 			issues.notCompliantf(field,
 				"default device %q (vendor %d, device %d) is not available",
 				d.Name, d.VendorID, d.DeviceID)

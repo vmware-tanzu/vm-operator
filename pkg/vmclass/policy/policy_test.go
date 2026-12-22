@@ -410,10 +410,10 @@ var _ = Describe("Intersect helpers", Label(testlabels.API), func() {
 
 		It("resolves a class with no allowed list to one entry with every device it does not deny", func() {
 			out := policy.ResolveDirectPathIODevices("d", &vmopv1.DynamicDirectPathIODeviceListPolicy{
-				Denied: []vmopv1.DynamicDirectPathIODeviceMatcher{{VendorID: ptr.To[int64](4)}},
+				Denied: []vmopv1.DynamicDirectPathIODeviceMatcher{{VendorID: ptr.To[int64](1)}},
 			}, zone, &issues)
 			Expect(*out.Allowed).To(Equal([]vmopv1.DynamicDirectPathIODeviceResolvedAllowed{{
-				Devices: []vmopv1.DynamicDirectPathIODeviceID{id(1, 2), id(1, 3)},
+				Devices: []vmopv1.DynamicDirectPathIODeviceID{id(4, 5)},
 			}}))
 		})
 

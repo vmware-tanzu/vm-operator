@@ -1198,6 +1198,22 @@ func unitTestsReconcile() {
 			expectEvents(ctx, "DeleteFailure")
 		})
 
+		It("succeeds when a condition changes in the pass that removes the last finalizer", func() {
+			fakeVMProvider.DeleteVirtualMachineFn = func(ctx context.Context, vm *vmopv1.VirtualMachine) error {
+				pkgcond.MarkTrue(vm, vmopv1.VirtualMachineConditionCreated)
+				return nil
+			}
+			Expect(ctx.Client.Delete(ctx, vm)).To(Succeed())
+
+			_, err := reconciler.Reconcile(ctx, ctrl.Request{
+				NamespacedName: client.ObjectKeyFromObject(vm),
+			})
+			Expect(err).ToNot(HaveOccurred())
+
+			err = ctx.Client.Get(ctx, client.ObjectKeyFromObject(vm), &vmopv1.VirtualMachine{})
+			Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		})
+
 		It("Should not remove from Prober Manager if ReconcileDelete fails", func() {
 			// Simulate delete failure
 			fakeVMProvider.DeleteVirtualMachineFn = func(ctx context.Context, vm *vmopv1.VirtualMachine) error {

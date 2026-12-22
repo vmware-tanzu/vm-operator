@@ -18,6 +18,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	apierrorsutil "k8s.io/apimachinery/pkg/util/errors"
 	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	ctrlbuilder "sigs.k8s.io/controller-runtime/pkg/builder"
@@ -568,7 +569,13 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 
 	defer func() {
 		vmopv1util.SyncStorageUsageForVM(ctx, vm)
-		if err := patchHelper.Patch(ctx, vm, patch.WithStatusOptimisticLock{}); err != nil {
+		err := patchHelper.Patch(ctx, vm, patch.WithStatusOptimisticLock{})
+		if !vm.DeletionTimestamp.IsZero() {
+			// Removing the last finalizer deletes the VM before the conditions
+			// are patched.
+			err = apierrorsutil.FilterOut(err, apierrors.IsNotFound)
+		}
+		if err != nil {
 			if reterr == nil {
 				reterr = err
 			}

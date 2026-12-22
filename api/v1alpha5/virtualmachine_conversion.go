@@ -28,9 +28,9 @@ func Convert_v1alpha6_VirtualMachineStatus_To_v1alpha5_VirtualMachineStatus(
 	return autoConvert_v1alpha6_VirtualMachineStatus_To_v1alpha5_VirtualMachineStatus(in, out, s)
 }
 
-// Convert_v1alpha6_VirtualMachineProviderStatus_To_v1alpha5_VirtualMachineProviderStatus
-// drops HostID, which does not exist in v1alpha5. It is restored with the rest
-// of the status via dst.Status = restored.Status in ConvertTo.
+// Convert_v1alpha6_VirtualMachineProviderStatus_To_v1alpha5_VirtualMachineProviderStatus drops
+// HostID, which does not exist in v1alpha5. It is restored with the rest of
+// the status via dst.Status = restored.Status in ConvertTo.
 func Convert_v1alpha6_VirtualMachineProviderStatus_To_v1alpha5_VirtualMachineProviderStatus(
 	in *vmopv1.VirtualMachineProviderStatus, out *VirtualMachineProviderStatus, s apiconversion.Scope) error {
 

@@ -224,7 +224,7 @@ all of the volumes land together.
 
 With an `Immediate` class each volume is provisioned independently, and CSI may
 place them on different hosts. No host can then reach all of the VM's disks, so
-the VM is rejected rather than mis-placed — and because a provisioned
+the VM is rejected rather than misplaced — and because a provisioned
 host-local volume cannot be moved, the VM never becomes creatable. A single
 host-local volume is unaffected, since one volume cannot disagree with itself.
 

@@ -67,11 +67,11 @@ type fakeCNSVolumeManager struct {
 }
 
 type fakeCNSQueryVolumeBody struct {
-	Res    *fakeCNSQueryVolumeResponse `xml:"urn:vsan CnsQueryVolumeResponse,omitempty"`
-	Fault_ *soap.Fault                 `xml:"http://schemas.xmlsoap.org/soap/envelope/ Fault,omitempty"`
+	Res       *fakeCNSQueryVolumeResponse `xml:"urn:vsan CnsQueryVolumeResponse,omitempty"`
+	SOAPFault *soap.Fault                 `xml:"http://schemas.xmlsoap.org/soap/envelope/ Fault,omitempty"`
 }
 
-func (b *fakeCNSQueryVolumeBody) Fault() *soap.Fault { return b.Fault_ }
+func (b *fakeCNSQueryVolumeBody) Fault() *soap.Fault { return b.SOAPFault }
 
 type fakeCNSQueryVolumeResponse struct {
 	Returnval fakeCNSQueryResult `xml:"returnval"`
@@ -83,7 +83,7 @@ type fakeCNSQueryResult struct {
 
 type fakeCNSVolume struct {
 	VolumeID             cnstypes.CnsVolumeId                 `xml:"volumeId"`
-	BackingObjectDetails cnstypes.BaseCnsBackingObjectDetails `xml:"backingObjectDetails,omitempty,typeattr"`
+	BackingObjectDetails cnstypes.BaseCnsBackingObjectDetails `xml:"backingObjectDetails,omitempty,typeattr"` //nolint:staticcheck // typeattr is an option of govmomi's XML encoder.
 }
 
 func (m *fakeCNSVolumeManager) CnsQueryVolume(
@@ -307,11 +307,9 @@ func vmHostLocalStorageTests() {
 		return id
 	}
 
-	// newBoundPVC returns a Bound PVC of the given StorageClass whose PV names
-	// the CNS volume with the given ID.
-	newBoundPVC := func(
-		storageClassName, volumeID string) *corev1.PersistentVolumeClaim {
-
+	// newBoundPVC returns a Bound PVC of the host-local StorageClass whose PV
+	// names the CNS volume with the given ID.
+	newBoundPVC := func(volumeID string) *corev1.PersistentVolumeClaim {
 		GinkgoHelper()
 
 		pv := &corev1.PersistentVolume{
@@ -335,7 +333,7 @@ func vmHostLocalStorageTests() {
 				Namespace: nsInfo.Namespace,
 			},
 			Spec: corev1.PersistentVolumeClaimSpec{
-				StorageClassName: ptr.To(storageClassName),
+				StorageClassName: ptr.To(hostLocalStorageClassName),
 				VolumeName:       pv.Name,
 			},
 			Status: corev1.PersistentVolumeClaimStatus{
@@ -345,8 +343,7 @@ func vmHostLocalStorageTests() {
 	}
 
 	It("creates a VM with a Bound host-local PVC", func() {
-		addHostLocalVolume(newBoundPVC(
-			hostLocalStorageClassName, createCNSVolume(sharedDatastore)))
+		addHostLocalVolume(newBoundPVC(createCNSVolume(sharedDatastore)))
 
 		vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
 		Expect(err).ToNot(HaveOccurred())
@@ -369,7 +366,7 @@ func vmHostLocalStorageTests() {
 	It("fails when a Bound host-local PVC's disk path cannot be resolved", func() {
 		// Placing the volume as a new disk would drop its only constraint, and
 		// DRS could pick a host that cannot reach it.
-		addHostLocalVolume(newBoundPVC(hostLocalStorageClassName, "no-such-volume"))
+		addHostLocalVolume(newBoundPVC("no-such-volume"))
 
 		err := createOrUpdateVM(ctx, vmProvider, vm)
 		Expect(err).To(MatchError(ContainSubstring(
@@ -601,8 +598,7 @@ func vmHostLocalStorageTests() {
 		})
 
 		addBoundHostLocalVolume := func() {
-			addHostLocalVolume(newBoundPVC(
-				hostLocalStorageClassName, createCNSVolume(sharedDatastore)))
+			addHostLocalVolume(newBoundPVC(createCNSVolume(sharedDatastore)))
 		}
 
 		addPendingHostLocalVolumeWithSelectedNode := func() {
@@ -785,8 +781,7 @@ func vmHostLocalStorageTests() {
 			// volume that is Bound on a host the group's placement did not
 			// choose.
 			It("requests a new group placement when its host cannot reach a Bound host-local PVC", func() {
-				addHostLocalVolume(newBoundPVC(
-					hostLocalStorageClassName, createCNSVolume(otherHostDatastore())))
+				addHostLocalVolume(newBoundPVC(createCNSVolume(otherHostDatastore())))
 				setMemberPlacement(hostMoID)
 
 				err := createOrUpdateVM(ctx, vmProvider, vm)

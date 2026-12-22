@@ -675,6 +675,38 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 			})
 		})
 
+		When("a bound fixes a boolean", func() {
+			BeforeEach(func() {
+				bounds = append(bounds, &vmopv1.VirtualMachineClassSpec{
+					UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyAllow,
+					CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+						NestedHardwareVirtualizationEnabled: vmopv1.FixedClassBool(false),
+					},
+				})
+				p.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+					NestedHardwareVirtualizationEnabled: &vmopv1.BoolPolicy{AllowOverride: ptr.To(true)},
+				}
+				vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
+					NestedHardwareVirtualizationEnabled: ptr.To(true),
+				}
+			})
+			It("rejects the other value even when the class permits it", func() {
+				issues, _ := check()
+				Expect(issues).To(ConsistOf(
+					"spec.cpuAdvanced.nestedHardwareVirtualizationEnabled: true is not allowed, only false is permitted"))
+			})
+			It("accepts the bound's value", func() {
+				vm.Spec.CPUAdvanced.NestedHardwareVirtualizationEnabled = ptr.To(false)
+				issues, _ := check()
+				Expect(issues).To(BeEmpty())
+			})
+			It("applies to an unlisted boolean under Allow", func() {
+				p.CPUAdvanced = nil
+				issues, _ := check()
+				Expect(issues).To(HaveLen(1))
+			})
+		})
+
 		When("the class does not fit the zone", func() {
 			BeforeEach(func() {
 				zone.CPU = qrange("", "", "4")
@@ -900,7 +932,7 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 		It("rejects a value other than a fixed default", func() {
 			vm.Spec.MemoryAdvanced = &vmopv1.VirtualMachineMemoryAdvancedSpec{HotAddEnabled: ptr.To(true)}
 			issues, _ := check()
-			Expect(issues).To(ConsistOf("spec.memoryAdvanced.hotAddEnabled: true is not allowed, the class fixes it to false"))
+			Expect(issues).To(ConsistOf("spec.memoryAdvanced.hotAddEnabled: true is not allowed, only false is permitted"))
 		})
 		It("allows the fixed default", func() {
 			vm.Spec.MemoryAdvanced = &vmopv1.VirtualMachineMemoryAdvancedSpec{HotAddEnabled: ptr.To(false)}

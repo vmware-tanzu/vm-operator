@@ -17,7 +17,10 @@ import (
 // each bound allows. Unlike Intersect, it keeps a range's default, bounds a
 // range that has no default, and never drops a field that does not fit,
 // because Check does not check defaults and must still check the field.
-// Under Allow, a field the class does not list gets the bound's limits.
+// Under Allow, a field the class does not list gets the bound's limits. A
+// boolean a bound fixes, such as nested hardware virtualization on a
+// hardware version that does not support it, permits only the bound's
+// value.
 func withinBounds(
 	class *vmopv1.VirtualMachineClassSpec,
 	bounds []*vmopv1.VirtualMachineClassSpec) *vmopv1.VirtualMachineClassSpec {
@@ -52,6 +55,20 @@ func withinBounds(
 			t.VNUMANodeCount = boundInt(allow, t.VNUMANodeCount, bt.VNUMANodeCount)
 		}
 
+		if bc := b.CPUAdvanced; bc != nil {
+			nested := boundBool(allow, cpuAdvancedOf(p).NestedHardwareVirtualizationEnabled,
+				bc.NestedHardwareVirtualizationEnabled)
+			counters := boundBool(allow, cpuAdvancedOf(p).PerformanceCountersEnabled,
+				bc.PerformanceCountersEnabled)
+			if nested != nil || counters != nil {
+				if p.CPUAdvanced == nil {
+					p.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{}
+				}
+				p.CPUAdvanced.NestedHardwareVirtualizationEnabled = nested
+				p.CPUAdvanced.PerformanceCountersEnabled = counters
+			}
+		}
+
 		if b.Advanced != nil && b.Advanced.PNUMANodeAffinity != nil {
 			if p.Advanced == nil {
 				p.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{}
@@ -69,6 +86,25 @@ func withinBounds(
 		}
 	}
 	return p
+}
+
+// cpuAdvancedOf returns p's cpuAdvanced, or an empty one.
+func cpuAdvancedOf(p *vmopv1.VirtualMachineClassSpec) *vmopv1.VirtualMachineClassCPUAdvancedPolicy {
+	if p.CPUAdvanced == nil {
+		return &vmopv1.VirtualMachineClassCPUAdvancedPolicy{}
+	}
+	return p.CPUAdvanced
+}
+
+// boundBool returns a fixed b, which permits only its default, in place of
+// a, so a VM value other than b's default is not compliant. A b that is not
+// fixed sets no limit. Under Deny, a boolean the class does not list stays
+// unlisted, because a VM must leave it unset anyway.
+func boundBool(allow bool, a, b *vmopv1.BoolPolicy) *vmopv1.BoolPolicy {
+	if !fixed(b) || (a == nil && !allow) {
+		return a
+	}
+	return b.DeepCopy()
 }
 
 // narrowBounds returns the larger min and the smaller max.

@@ -374,7 +374,7 @@ func checkBool(p *vmopv1.BoolPolicy, v *bool) string {
 	if v == nil || p.AllowOverride == nil || *p.AllowOverride || p.Default == nil || *v == *p.Default {
 		return ""
 	}
-	return fmt.Sprintf("is not allowed, the class fixes it to %t", *p.Default)
+	return fmt.Sprintf("is not allowed, only %t is permitted", *p.Default)
 }
 
 func checkEnum(p *vmopv1.EnumPolicy, v *string) string {

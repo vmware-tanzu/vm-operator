@@ -182,9 +182,7 @@ func TestClassCPUConversion(t *testing.T) {
 
 	t.Run("a class is unresolved only when cores have no frequency", func(t *testing.T) {
 		g := NewWithT(t)
-		unresolved := func(sp *vmopv1.VirtualMachineClassSpec, a map[string]string) bool {
-			return vmopv1.ClassLegacyCPUUnresolved(sp, a)
-		}
+		unresolved := vmopv1.ClassLegacyCPUUnresolved
 		// No CPU request or limit: an unset frequency is empty, not unknown.
 		g.Expect(unresolved(spec(nil, nil), nil)).To(BeFalse())
 		g.Expect(unresolved(spec(nil, nil), annotated(vmopv1.ClassLegacyCPU{

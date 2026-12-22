@@ -52,6 +52,7 @@ Each spec lives under `specs/NNN-slug/`. Standard artifacts: `spec.md` (behavior
 | 019 | [dhcp-overrides](specs/019-dhcp-overrides/) | CloudInit DHCP Route Overrides | Draft | TBD |
 | 020 | [vac-spu-reporting](specs/020-vac-spu-reporting/) | VM VolumeAttributesClass Storage Usage Reporting (design in WIKI page 3144875461, step 2) | Draft | vmop-3432 |
 | 021 | [enterprise-readiness](specs/021-enterprise-readiness/) | Enterprise Readiness (VCF 9.1.3): clear text secrets in logs, error messages, case sensitivity, ports and protocols, URL whitelist; design in WIKI page 3168713068 | In Progress | vmop-4541, vmop-4542, vmop-4543, vmop-4549, vmop-4550 |
+| 022 | [restore-create-markers](specs/022-restore-create-markers/) | Restore and Failover Markers Limited to One Request | Implemented | vmop-3392 |
 
 ### Finding the right spec
 

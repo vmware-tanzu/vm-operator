@@ -96,7 +96,7 @@ The client lives under `infrastructure/` and not under `vmservice/lib/`. In Gink
    - From the restore on, a cleanup deletes the VM and the old PVCs, waits for the VM to be gone, and removes the `cns.vmware.com/pvc-protection` finalizer from the old PVCs, whose volumes the restore destroyed. This runs before the VM's own cleanups, so the PVCs do not stay `Terminating` even when the spec fails early.
 6. Run `InvokeRegisterVM` on the same moref.
 7. Assert:
-   - the `restored-vm` annotation is present and the marker is back to `before-backup`;
+   - the `restored-vm` annotation that the RegisterVM update sets is gone, removed by VM Operator, and the marker is back to `before-backup`;
    - the pause annotation is removed;
    - the VM no longer references any old PVC;
    - `VerifyPostRegisterVM` passes;

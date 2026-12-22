@@ -302,6 +302,11 @@ func getDesiredVMResourceYAMLForBackup(
 func trimBackupFields(obj client.Object) {
 	if annotations := obj.GetAnnotations(); len(annotations) > 0 {
 		delete(annotations, corev1.LastAppliedConfigAnnotation)
+
+		// The restore and failover markers apply only to their own request.
+		delete(annotations, vmopv1.RestoredVMAnnotation)
+		delete(annotations, vmopv1.FailedOverVMAnnotation)
+
 		obj.SetAnnotations(annotations)
 	}
 

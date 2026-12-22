@@ -10,8 +10,13 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 	capiutil "sigs.k8s.io/cluster-api/util"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
+	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/dcli"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/kubectl"
 	libssh "github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/ssh"
@@ -21,7 +26,9 @@ import (
 	"github.com/vmware-tanzu/vm-operator/test/e2e/testutils"
 	e2eConfig "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/config"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/consts"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/lib/vmoperator"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/skipper"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/wcpframework"
 )
 
@@ -135,6 +142,38 @@ func DevOpsSpec(ctx context.Context, inputGetter func() DevOpsSpecInput) {
 			kubectl.AssertKubectlUserCannot(ctx, userKubeconfigPath, "create", "virtualmachineservices", "-A")
 			kubectl.AssertKubectlUserCannot(ctx, userKubeconfigPath, "create", "virtualmachinepublishrequests", "-A")
 			kubectl.AssertKubectlUserCannot(ctx, userKubeconfigPath, "create", "webconsolerequests", "-A")
+		})
+
+		It("Should not be able to create a VM with a create marker that has an empty value", Label("experimental"), func() {
+			kubectl.AssertKubectlUserCan(ctx, userKubeconfigPath, "create", "virtualmachine", "-n", namespace)
+
+			resources := input.Config.InfraConfig.ManagementClusterConfig.Resources
+			unmarkedVM := &vmopv1.VirtualMachine{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: namespace,
+					Name:      fmt.Sprintf("devops-marker-%s", capiutil.RandomString(4)),
+				},
+				Spec: vmopv1.VirtualMachineSpec{
+					ClassName:    resources.VMClassName,
+					ImageName:    vmoperator.WaitForVirtualMachineImageName(ctx, &input.Config.Config, input.ClusterProxy.GetClient(), namespace, vmservice.GetDefaultImageDisplayName(resources)),
+					StorageClass: resources.StorageClassName,
+					PowerState:   vmopv1.VirtualMachinePowerStateOff,
+				},
+			}
+			markedVM := unmarkedVM.DeepCopy()
+			markedVM.Annotations = map[string]string{vmopv1.RestoredVMAnnotation: ""}
+			devopsClient := framework.NewClusterProxy("devops-user", userKubeconfigPath, input.ClusterProxy.GetScheme()).GetClient()
+
+			// The VM webhooks declare sideEffects None, so a server-side dry run
+			// exercises them without creating a VM.
+			By("A DevOps user's create without a marker is admitted")
+			Expect(devopsClient.Create(ctx, unmarkedVM, ctrlclient.DryRunAll)).To(Succeed(), "failed to create a VirtualMachine in a dry run")
+
+			By("A DevOps user's create with a restored VM annotation that has an empty value is refused")
+			Expect(devopsClient.Create(ctx, markedVM, ctrlclient.DryRunAll)).To(MatchError(ContainSubstring(
+				field.Forbidden(field.NewPath("metadata", "annotations").Key(vmopv1.RestoredVMAnnotation),
+					"modifying this annotation is not allowed for non-admin users").Error())),
+				"the webhook must refuse the DevOps user's create with an empty restored VM annotation")
 		})
 	})
 }

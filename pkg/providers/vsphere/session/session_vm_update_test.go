@@ -2369,6 +2369,81 @@ var _ = Describe("UpdateVirtualMachine", func() {
 		})
 	})
 
+	When("the VM carries the restore and failover markers", func() {
+		BeforeEach(func() {
+			vm.Annotations[vmopv1.RestoredVMAnnotation] = ""
+			vm.Annotations[vmopv1.FailedOverVMAnnotation] = "true"
+			vm.Annotations["foo"] = "bar"
+		})
+
+		assertMarkersRemoved := func() {
+			GinkgoHelper()
+			Expect(vm.Annotations).ToNot(HaveKey(vmopv1.RestoredVMAnnotation))
+			Expect(vm.Annotations).ToNot(HaveKey(vmopv1.FailedOverVMAnnotation))
+			Expect(vm.Annotations).To(HaveKeyWithValue("foo", "bar"))
+		}
+
+		It("should remove the markers when the VM is powered on", func() {
+			Expect(vmCtx.MoVM.Runtime.PowerState).To(Equal(vimtypes.VirtualMachinePowerStatePoweredOn))
+			Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(Succeed())
+			assertMarkersRemoved()
+		})
+
+		It("should remove the markers when restored-vm has a value and failed-over-vm is empty", func() {
+			vm.Annotations[vmopv1.RestoredVMAnnotation] = "true"
+			vm.Annotations[vmopv1.FailedOverVMAnnotation] = ""
+			Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(Succeed())
+			assertMarkersRemoved()
+		})
+
+		It("should remove the markers when the VM is powered off", func() {
+			task, err := vcVM.PowerOff(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(task.Wait(ctx)).To(Succeed())
+			Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+			Expect(vmCtx.MoVM.Runtime.PowerState).To(Equal(vimtypes.VirtualMachinePowerStatePoweredOff))
+			Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(MatchError(vmlifecycle.ErrBootstrapCustomize))
+			assertMarkersRemoved()
+		})
+
+		It("should remove the markers when the VM is suspended", func() {
+			task, err := vcVM.Suspend(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(task.Wait(ctx)).To(Succeed())
+			Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+			Expect(vmCtx.MoVM.Runtime.PowerState).To(Equal(vimtypes.VirtualMachinePowerStateSuspended))
+			Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(Succeed())
+			assertMarkersRemoved()
+		})
+
+		It("should remove the markers when the VM is paused by an admin", func() {
+			vmCtx.MoVM.Config.ExtraConfig = append(vmCtx.MoVM.Config.ExtraConfig,
+				&vimtypes.OptionValue{Key: vmopv1.PauseVMExtraConfigKey, Value: "True"})
+			Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(Succeed())
+			Expect(vm.Labels).To(HaveKeyWithValue(vmopv1.PausedVMLabelKey, "admin"))
+			assertMarkersRemoved()
+		})
+
+		It("should remove the markers when the VM has a running task", func() {
+			vmCtx.Context = pkgctx.WithVMRecentTasks(vmCtx.Context, []vimtypes.TaskInfo{{
+				State: vimtypes.TaskInfoStateRunning, DescriptionId: "VirtualMachine.reconfigure",
+			}})
+			Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(Succeed())
+			assertMarkersRemoved()
+		})
+	})
+
+	When("the VM carries the import marker", func() {
+		BeforeEach(func() {
+			vm.Annotations[vmopv1.ImportedVMAnnotation] = "true"
+		})
+
+		It("should keep the imported VM annotation", func() {
+			Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(Succeed())
+			Expect(vm.Annotations).To(HaveKeyWithValue(vmopv1.ImportedVMAnnotation, "true"))
+		})
+	})
+
 	When("CPU/memory resize via VMResizeCPUMemory with VMServiceClasslessVM enabled", func() {
 
 		var wantNumCPUs int32

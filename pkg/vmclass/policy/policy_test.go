@@ -5,6 +5,8 @@
 package policy_test
 
 import (
+	"fmt"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -547,12 +549,14 @@ var _ = Describe("Intersect", Label(testlabels.API), func() {
 
 var _ = Describe("Check", Label(testlabels.API), func() {
 	var (
-		p     *vmopv1.VirtualMachineClassSpec
-		vm    *vmopv1.VirtualMachine
-		oldVM *vmopv1.VirtualMachine
+		p      *vmopv1.VirtualMachineClassSpec
+		bounds []*vmopv1.VirtualMachineClassSpec
+		vm     *vmopv1.VirtualMachine
+		oldVM  *vmopv1.VirtualMachine
 	)
 
 	BeforeEach(func() {
+		bounds = nil
 		p = &vmopv1.VirtualMachineClassSpec{
 			UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyAllow,
 		}
@@ -562,7 +566,7 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 	})
 
 	check := func() ([]string, bool) {
-		issues, modified := policy.Check(p, vm, oldVM)
+		issues, modified := policy.Check(p, bounds, vm, oldVM)
 		Expect(issues.Narrowed).To(BeEmpty())
 		return issues.NotCompliant, modified
 	}
@@ -580,7 +584,7 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 
 	When("the VM is created", func() {
 		It("is modified", func() {
-			_, modified := policy.Check(p, vm, nil)
+			_, modified := policy.Check(p, nil, vm, nil)
 			Expect(modified).To(BeTrue())
 		})
 	})
@@ -617,16 +621,121 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 	When("the class is missing", func() {
 		It("reports the class and computes modified", func() {
 			vm.Spec.CPU = qty("2")
-			issues, modified := policy.Check(nil, vm, oldVM)
+			issues, modified := policy.Check(nil, nil, vm, oldVM)
 			Expect(modified).To(BeTrue())
 			Expect(issues.NotCompliant).To(ConsistOf(`spec.className: class "small" is not found`))
 		})
 		It("reports a VM without a class", func() {
 			vm.Spec.ClassName = ""
 			oldVM.Spec.ClassName = ""
-			issues, modified := policy.Check(nil, vm, oldVM)
+			issues, modified := policy.Check(nil, nil, vm, oldVM)
 			Expect(modified).To(BeFalse())
 			Expect(issues.NotCompliant).To(ConsistOf("spec.className: the VM has no class"))
+		})
+	})
+
+	Context("bounds", func() {
+		var zone *vmopv1.VirtualMachineClassSpec
+
+		BeforeEach(func() {
+			zone = &vmopv1.VirtualMachineClassSpec{
+				UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyAllow,
+				CPU:                 qrange("", "", "64"),
+			}
+			zone.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Allowed: &[]vmopv1.VGPUDeviceAllowed{vgpu("nvidia-a100-40c"), vgpu("nvidia-a100-80c")},
+			}
+			zone.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{device(1, 2), device(1, 3)},
+			}
+			bounds = []*vmopv1.VirtualMachineClassSpec{zone}
+		})
+
+		When("the class range has no default", func() {
+			It("applies the zone max to a listed {}", func() {
+				p.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+				p.CPU = &vmopv1.ResourceQuantityRange{}
+				vm.Spec.CPU = qty("100")
+				issues, _ := check()
+				Expect(issues).To(ConsistOf("spec.cpu: 100 is above the maximum 64"))
+			})
+			It("applies the zone max to an unlisted field under Allow", func() {
+				vm.Spec.CPU = qty("100")
+				issues, _ := check()
+				Expect(issues).To(ConsistOf("spec.cpu: 100 is above the maximum 64"))
+			})
+			It("applies the smallest max of every bound", func() {
+				bounds = append(bounds, &vmopv1.VirtualMachineClassSpec{
+					UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyAllow,
+					CPU:                 qrange("", "", "32"),
+				})
+				vm.Spec.CPU = qty("40")
+				issues, _ := check()
+				Expect(issues).To(ConsistOf("spec.cpu: 40 is above the maximum 32"))
+			})
+		})
+
+		When("the class does not fit the zone", func() {
+			BeforeEach(func() {
+				zone.CPU = qrange("", "", "4")
+				p.CPU = qrange("1", "8", "16")
+			})
+			It("still checks the field against the class and the zone", func() {
+				vm.Spec.CPU = qty("100")
+				issues, _ := check()
+				Expect(issues).To(ConsistOf("spec.cpu: 100 is above the maximum 4"))
+			})
+			It("accepts a value within both under Deny", func() {
+				p.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+				vm.Spec.CPU = qty("2")
+				issues, _ := check()
+				Expect(issues).To(BeEmpty())
+			})
+		})
+
+		Context("devices", func() {
+			gpus := func(names ...string) {
+				vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{}
+				for i, n := range names {
+					vm.Spec.Hardware.VGPUs = append(vm.Spec.Hardware.VGPUs,
+						vmopv1.VirtualMachineVGPUDevice{Name: fmt.Sprintf("gpu%d", i), ProfileName: n})
+				}
+			}
+
+			BeforeEach(func() {
+				p.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+					Allowed: &[]vmopv1.VGPUDeviceAllowed{{
+						VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("nvidia-a100-*")},
+						Count:             &vmopv1.CountRange{Max: ptr.To[int32](1)},
+					}},
+				}
+			})
+
+			It("shares a pattern entry's count across the zone profiles it matches", func() {
+				gpus("nvidia-a100-40c", "nvidia-a100-80c")
+				issues, _ := check()
+				Expect(issues).To(ConsistOf(`spec.hardware.vGPUs: 2 items match "nvidia-a100-*", above the maximum 1`))
+			})
+			It("rejects a profile the class allows but the zone does not have", func() {
+				gpus("nvidia-a100-20c")
+				issues, _ := check()
+				Expect(issues).To(ConsistOf(`spec.hardware.vGPUs[0]: profile "nvidia-a100-20c" is not available in the zone`))
+			})
+			It("rejects a profile the zone does not have under Allow when the class does not list vGPUs", func() {
+				p.Hardware.VGPUs = nil
+				gpus("nvidia-a100-20c")
+				issues, _ := check()
+				Expect(issues).To(ConsistOf(`spec.hardware.vGPUs[0]: profile "nvidia-a100-20c" is not available in the zone`))
+			})
+			It("rejects a DirectPath I/O device the zone does not have", func() {
+				vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{
+					DynamicDirectPathIODevices: []vmopv1.VirtualMachineDynamicDirectPathIODevice{
+						{Name: "d0", VendorID: ptr.To[int64](1), DeviceID: ptr.To[int64](9)},
+					},
+				}
+				issues, _ := check()
+				Expect(issues).To(ConsistOf("spec.hardware.dynamicDirectPathIODevices[0]: vendor 1, device 9 is not available in the zone"))
+			})
 		})
 	})
 

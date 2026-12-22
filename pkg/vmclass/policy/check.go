@@ -19,9 +19,17 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
 
-// Check reports how a VM differs from the effective policy p of its class,
-// which is the class narrowed by its zone and the VM's options. It only
+// Check reports how a VM differs from its class, within bounds. It only
 // reports; the caller decides what to do with the result.
+//
+// bounds are Allow policies that limit the class without changing it, such as
+// the zone's hardware (ZonePolicy) and the VM's options (OptionsPolicy). Check
+// does not intersect them with the class the way the zone status does: a
+// range takes the largest min and the smallest max of the class and every
+// bound even when the class range has no default, and a field that does not
+// fit a bound is still checked rather than dropped. A device must also be one
+// that a bound lists, and a pattern entry's count is shared by every device
+// the entry matches.
 //
 // Every issue is in NotCompliant and names the VM field, for example
 // "spec.cpu". An empty VM list counts as omitted, so it is checked against
@@ -31,23 +39,29 @@ import (
 // network.interfaces permits at most one NIC. Defaults are not checked, except
 // that a BoolPolicy that cannot be overridden permits only its default.
 //
-// A nil p means the VM has no class: its class is not found, or a privileged
-// account left spec.className empty. Such a VM is not compliant (the day-2
+// A nil class means the VM has no class: its class is not found, or a
+// privileged account left spec.className empty. Such a VM is not compliant (the day-2
 // rule), and the only issue is spec.className.
 //
 // modified is true when oldVM is nil (create), when the class name changes,
 // or when a spec field that a class governs changes. status.hardwareVersion
 // is checked against hardware.version when it is set, but it never counts as
 // a change.
-func Check(p *vmopv1.VirtualMachineClassSpec, vm, oldVM *vmopv1.VirtualMachine) (ComplianceIssues, bool) {
+func Check(
+	class *vmopv1.VirtualMachineClassSpec,
+	bounds []*vmopv1.VirtualMachineClassSpec,
+	vm, oldVM *vmopv1.VirtualMachine) (ComplianceIssues, bool) {
+
 	c := checker{
-		missing: p == nil,
+		missing: class == nil,
 		all:     oldVM == nil || oldVM.Spec.ClassName != vm.Spec.ClassName,
 	}
-	if p == nil {
-		p = &vmopv1.VirtualMachineClassSpec{}
+	p := &vmopv1.VirtualMachineClassSpec{}
+	if class != nil {
+		p = withinBounds(class, bounds)
 	}
 	c.deny = p.UnlistedFieldPolicy != vmopv1.UnlistedFieldPolicyAllow
+	zone := zoneDevicesOf(bounds)
 
 	v, o := fieldsOf(vm), fieldsOf(oldVM)
 	spec := field.NewPath("spec")
@@ -74,9 +88,16 @@ func Check(p *vmopv1.VirtualMachineClassSpec, vm, oldVM *vmopv1.VirtualMachine) 
 		v.limits.Memory, o.limits.Memory, checkQuantityRange)
 
 	hw := spec.Child("hardware")
-	checkList(&c, hw.Child("vGPUs"), p.Hardware.VGPUs, v.vGPUs, o.vGPUs, checkVGPUs)
+	checkList(&c, hw.Child("vGPUs"), p.Hardware.VGPUs, v.vGPUs, o.vGPUs,
+		func(path *field.Path, p *vmopv1.VGPUDeviceListPolicy, v []vmopv1.VirtualMachineVGPUDevice, issues *ComplianceIssues) {
+			checkVGPUs(path, p, zone.profiles, v, issues)
+		})
 	checkList(&c, hw.Child("dynamicDirectPathIODevices"), p.Hardware.DynamicDirectPathIODevices,
-		v.devices, o.devices, checkDevices)
+		v.devices, o.devices,
+		func(path *field.Path, p *vmopv1.DynamicDirectPathIODeviceListPolicy,
+			v []vmopv1.VirtualMachineDynamicDirectPathIODevice, issues *ComplianceIssues) {
+			checkDevices(path, p, zone.devices, v, issues)
+		})
 
 	// The mutating webhook adds one default NIC to a VM that has none, so
 	// under Deny an unlisted NIC list permits at most that one NIC.
@@ -411,7 +432,15 @@ func checkInt32List(path *field.Path, p *vmopv1.Int32ListPolicy, v []int32, issu
 	}
 }
 
-func checkVGPUs(path *field.Path, p *vmopv1.VGPUDeviceListPolicy, v []vmopv1.VirtualMachineVGPUDevice, issues *ComplianceIssues) {
+// checkVGPUs checks the devices of a VM. zone holds the profiles a bound
+// lists, or is nil when no bound lists them.
+func checkVGPUs(
+	path *field.Path,
+	p *vmopv1.VGPUDeviceListPolicy,
+	zone map[string]struct{},
+	v []vmopv1.VirtualMachineVGPUDevice,
+	issues *ComplianceIssues) {
+
 	if len(v) > 0 || len(p.Default) == 0 {
 		countf(path, p.Count, len(v), issues)
 	}
@@ -424,17 +453,20 @@ func checkVGPUs(path *field.Path, p *vmopv1.VGPUDeviceListPolicy, v []vmopv1.Vir
 			issues.notCompliantf(path.Index(i).String(), "profile %q is denied", d.ProfileName)
 			continue
 		}
-		if p.Allowed == nil {
-			continue
-		}
 		j := slices.IndexFunc(*allowed, func(e vmopv1.VGPUDeviceAllowed) bool {
 			return matchPattern(e.ProfileName, d.ProfileName)
 		})
-		if j < 0 {
+		if p.Allowed != nil && j < 0 {
 			issues.notCompliantf(path.Index(i).String(), "profile %q is not allowed", d.ProfileName)
 			continue
 		}
-		n[j]++
+		if _, ok := zone[d.ProfileName]; zone != nil && !ok {
+			issues.notCompliantf(path.Index(i).String(), "profile %q is not available in the zone", d.ProfileName)
+			continue
+		}
+		if j >= 0 {
+			n[j]++
+		}
 	}
 	names := make([]string, len(*allowed))
 	counts := make([]*vmopv1.CountRange, len(*allowed))
@@ -448,9 +480,11 @@ func checkVGPUs(path *field.Path, p *vmopv1.VGPUDeviceListPolicy, v []vmopv1.Vir
 	entryCounts(path, names, counts, n, issues)
 }
 
+// checkDevices is checkVGPUs for Dynamic DirectPath I/O devices.
 func checkDevices(
 	path *field.Path,
 	p *vmopv1.DynamicDirectPathIODeviceListPolicy,
+	zone map[[2]int64]struct{},
 	v []vmopv1.VirtualMachineDynamicDirectPathIODevice,
 	issues *ComplianceIssues) {
 
@@ -472,17 +506,20 @@ func checkDevices(
 			issues.notCompliantf(path.Index(i).String(), "vendor %d, device %d is denied", ven, dev)
 			continue
 		}
-		if p.Allowed == nil {
-			continue
-		}
 		j := slices.IndexFunc(*allowed, func(e vmopv1.DynamicDirectPathIODeviceAllowed) bool {
 			return deviceMatches(e.DynamicDirectPathIODeviceMatcher, ven, dev)
 		})
-		if j < 0 {
+		if p.Allowed != nil && j < 0 {
 			issues.notCompliantf(path.Index(i).String(), "vendor %d, device %d is not allowed", ven, dev)
 			continue
 		}
-		n[j]++
+		if _, ok := zone[[2]int64{ven, dev}]; zone != nil && !ok {
+			issues.notCompliantf(path.Index(i).String(), "vendor %d, device %d is not available in the zone", ven, dev)
+			continue
+		}
+		if j >= 0 {
+			n[j]++
+		}
 	}
 	names := make([]string, len(*allowed))
 	counts := make([]*vmopv1.CountRange, len(*allowed))

@@ -43,6 +43,26 @@ var _ = Describe("CPU Frequency", func() {
 			Expect(vmProvider.ComputeCPUMinFrequency(ctx)).To(Succeed())
 		})
 
+		It("computes the frequency when nothing is cached", func() {
+			vmopv1.SetClassCPUHostFrequencyMHz(0)
+			DeferCleanup(vmopv1.SetClassCPUHostFrequencyMHz, uint64(0))
+
+			Expect(vmProvider.ComputeCPUMinFrequency(ctx)).To(Succeed())
+			Expect(vmopv1.LegacyClassCPUAllocation(resource.MustParse("1"))).ToNot(BeNil())
+		})
+
+		It("does not walk vCenter again once the frequency is cached", func() {
+			DeferCleanup(vmopv1.SetClassCPUHostFrequencyMHz, uint64(0))
+
+			Expect(vmProvider.ComputeCPUMinFrequency(ctx)).To(Succeed())
+
+			// A recompute would set this again, so clearing it shows whether
+			// the second call walked vCenter.
+			vmopv1.SetClassCPUHostFrequencyMHz(0)
+			Expect(vmProvider.ComputeCPUMinFrequency(ctx)).To(Succeed())
+			Expect(vmopv1.LegacyClassCPUAllocation(resource.MustParse("1"))).To(BeNil())
+		})
+
 		It("sets the host frequency that the legacy class CPU conversion uses", func() {
 			vmopv1.SetClassCPUHostFrequencyMHz(0)
 			DeferCleanup(vmopv1.SetClassCPUHostFrequencyMHz, uint64(0))

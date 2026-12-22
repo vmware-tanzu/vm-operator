@@ -328,15 +328,22 @@ func intgTestsReconcile() {
 						Default: ptr.To("gold"),
 						Allowed: &[]string{"gold", "silver"},
 					},
-					Hardware: &vmopv1.VirtualMachineClassHardware{
-						VGPUs: &vmopv1.VGPUDeviceListPolicy{
+					Hardware: &vmopv1.VirtualMachineClassZoneHardware{
+						VGPUs: &vmopv1.VGPUDeviceResolvedListPolicy{
 							Count:   &vmopv1.CountRange{Min: ptr.To[int32](0), Max: ptr.To[int32](4)},
 							Default: []vmopv1.VGPUDevice{{Name: "gpu-0", ProfileName: "profile-a"}},
+							Allowed: &[]vmopv1.VGPUDeviceResolvedAllowed{{
+								ProfileNames: []string{"profile-a", "profile-b"},
+								Count:        &vmopv1.CountRange{Max: ptr.To[int32](1)},
+							}},
 						},
-						DynamicDirectPathIODevices: &vmopv1.DynamicDirectPathIODeviceListPolicy{
+						DynamicDirectPathIODevices: &vmopv1.DynamicDirectPathIODeviceResolvedListPolicy{
 							Default: []vmopv1.DynamicDirectPathIODevice{
 								{Name: "dev-0", VendorID: 4318, DeviceID: 8000, CustomLabel: "gpu-0"},
 							},
+							Allowed: &[]vmopv1.DynamicDirectPathIODeviceResolvedAllowed{{
+								Devices: []vmopv1.DynamicDirectPathIODeviceID{{VendorID: 4318, DeviceID: 8000}},
+							}},
 						},
 					},
 					Network: &vmopv1.VirtualMachineClassNetwork{

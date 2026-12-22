@@ -249,6 +249,70 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 		Expect(z).To(Equal(vmopv1.VirtualMachineClassZoneStatus{Name: "zone-a"}))
 	})
 
+	Context("device lists", func() {
+		var ct vimv1.ConfigTarget
+
+		BeforeEach(func() {
+			ct = ready()
+			ct.Status.VGPUProfile = []vimv1.VirtualMachineVgpuProfileInfo{
+				{ProfileName: "nvidia-a100-40c"}, {ProfileName: "nvidia-a100-80c"}, {ProfileName: "nvidia-h100-80c"},
+			}
+		})
+
+		It("resolves each class entry to its zone profiles with one shared count", func() {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Count: &vmopv1.CountRange{Max: ptr.To[int32](3)},
+				Allowed: &[]vmopv1.VGPUDeviceAllowed{
+					{
+						VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("nvidia-a100-*")},
+						Count:             &vmopv1.CountRange{Max: ptr.To[int32](1)},
+					},
+					{
+						VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("nvidia-h100-*")},
+						Count:             &vmopv1.CountRange{Max: ptr.To[int32](2)},
+					},
+				},
+			}
+			pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
+				{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ct}},
+			})
+			z := class.Status.Zones[0]
+			Expect(z.Hardware.VGPUs).To(Equal(&vmopv1.VGPUDeviceResolvedListPolicy{
+				Count: &vmopv1.CountRange{Max: ptr.To[int32](3)},
+				Allowed: &[]vmopv1.VGPUDeviceResolvedAllowed{
+					{
+						ProfileNames: []string{"nvidia-a100-40c", "nvidia-a100-80c"},
+						Count:        &vmopv1.CountRange{Max: ptr.To[int32](1)},
+					},
+					{
+						ProfileNames: []string{"nvidia-h100-80c"},
+						Count:        &vmopv1.CountRange{Max: ptr.To[int32](2)},
+					},
+				},
+			}))
+			Expect(cond(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible).Status).
+				To(Equal(metav1.ConditionTrue))
+		})
+
+		It("is not compliant when an entry with a min matches no zone profile", func() {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Allowed: &[]vmopv1.VGPUDeviceAllowed{{
+					VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("nvidia-l40-*")},
+					Count:             &vmopv1.CountRange{Min: ptr.To[int32](1)},
+				}},
+			}
+			pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
+				{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ct}},
+			})
+			z := class.Status.Zones[0]
+			Expect(z.Hardware).To(BeNil())
+			c := cond(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible)
+			Expect(c.Status).To(Equal(metav1.ConditionFalse))
+			Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNotCompliant))
+			Expect(c.Message).To(ContainSubstring(`entry "nvidia-l40-*" requires at least 1 devices`))
+		})
+	})
+
 	It("shows only the unlisted fields the zone narrows under Allow", func() {
 		class.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyAllow
 		class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{

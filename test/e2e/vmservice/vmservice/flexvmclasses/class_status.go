@@ -150,13 +150,12 @@ func expectClassStatus(
 			}
 		}
 
-		if h := z.Hardware; h != nil && h.VGPUs != nil {
-			g.Expect(h.VGPUs.Denied).To(BeEmpty(), "zone %s", z.Name)
-			if h.VGPUs.Allowed != nil {
-				for _, a := range *h.VGPUs.Allowed {
-					g.Expect(a.ProfileName).NotTo(BeNil(), "zone %s", z.Name)
-					g.Expect(slices.Contains(profiles, *a.ProfileName)).To(BeTrue(),
-						"zone %s lists vGPU profile %s, which it does not have", z.Name, *a.ProfileName)
+		if h := z.Hardware; h != nil && h.VGPUs != nil && h.VGPUs.Allowed != nil {
+			for _, a := range *h.VGPUs.Allowed {
+				g.Expect(a.ProfileNames).NotTo(BeEmpty(), "zone %s", z.Name)
+				for _, p := range a.ProfileNames {
+					g.Expect(slices.Contains(profiles, p)).To(BeTrue(),
+						"zone %s lists vGPU profile %s, which it does not have", z.Name, p)
 				}
 			}
 		}

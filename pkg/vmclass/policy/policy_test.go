@@ -183,6 +183,21 @@ var _ = Describe("Intersect helpers", Label(testlabels.API), func() {
 		})
 	})
 
+	Context("nil ranges", func() {
+		It("returns nil for a nil a and a copy of a for a nil b", func() {
+			Expect(policy.IntersectQuantityRange("r", nil, qrange("", "", "4"), &issues)).To(BeNil())
+			Expect(policy.IntersectQuantityRange("r", qrange("1", "", ""), nil, &issues)).
+				To(Equal(qrange("1", "", "")))
+			Expect(policy.IntersectIntRange("r", nil, &vmopv1.IntRange{}, &issues)).To(BeNil())
+			Expect(policy.IntersectIntRange("r", &vmopv1.IntRange{Max: ptr.To[int32](2)}, nil, &issues)).
+				To(Equal(&vmopv1.IntRange{Max: ptr.To[int32](2)}))
+			Expect(policy.IntersectCPUFrequencyRange("r", nil, &vmopv1.CPUFrequencyRange{}, &issues)).To(BeNil())
+			Expect(policy.IntersectCPUFrequencyRange("r", &vmopv1.CPUFrequencyRange{Max: mhz("1GHz")}, nil, &issues)).
+				To(Equal(&vmopv1.CPUFrequencyRange{Max: mhz("1GHz")}))
+			Expect(issues.Empty()).To(BeTrue())
+		})
+	})
+
 	Context("IntersectVGPUs", func() {
 		zone := &vmopv1.VGPUDeviceListPolicy{Allowed: &[]vmopv1.VGPUDeviceAllowed{
 			vgpu("grid_a100-4c"), vgpu("grid_a100-8c"), vgpu("grid_h100-4c"),
@@ -426,6 +441,14 @@ var _ = Describe("Intersect", Label(testlabels.API), func() {
 	It("keeps a's unlistedFieldPolicy", func() {
 		out, _ := policy.Intersect(&a, &b)
 		Expect(out.UnlistedFieldPolicy).To(Equal(vmopv1.UnlistedFieldPolicyDeny))
+	})
+
+	It("takes b's Deny when a is Allow, so a field b closes stays closed", func() {
+		a.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyAllow
+		b.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+		out, _ := policy.Intersect(&a, &b)
+		Expect(out.UnlistedFieldPolicy).To(Equal(vmopv1.UnlistedFieldPolicyDeny))
+		Expect(out.CPU).To(BeNil())
 	})
 
 	It("omits a field a does not list under Deny, even when b lists it", func() {

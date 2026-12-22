@@ -373,6 +373,59 @@ var _ = Describe("IntersectZone with hardware version options", Label(testlabels
 	})
 })
 
+var _ = Describe("EffectiveHardwareVersion", Label(testlabels.API), func() {
+	var (
+		vm    *vmopv1.VirtualMachine
+		class *vmopv1.VirtualMachineClassSpec
+		cts   []vimv1.ConfigTarget
+	)
+
+	BeforeEach(func() {
+		vm = &vmopv1.VirtualMachine{}
+		class = &vmopv1.VirtualMachineClassSpec{}
+		ct := vimv1.ConfigTarget{}
+		ct.Status.DefaultHardwareVersion = 20
+		cts = []vimv1.ConfigTarget{ct}
+	})
+
+	version := func() int32 {
+		return pkgvmclass.EffectiveHardwareVersion(vm, class, 21, cts)
+	}
+
+	It("uses the actual version of an existing VM, or a higher minimum", func() {
+		vm.Status.HardwareVersion = 19
+		Expect(version()).To(Equal(int32(19)))
+		vm.Spec.MinHardwareVersion = 21
+		Expect(version()).To(Equal(int32(21)))
+	})
+
+	It("uses the class default over a lower minimum at create", func() {
+		class.Hardware.Version = &vmopv1.IntRange{Default: ptr.To[int32](21)}
+		vm.Spec.MinHardwareVersion = 19
+		Expect(version()).To(Equal(int32(21)))
+		vm.Spec.MinHardwareVersion = 22
+		Expect(version()).To(Equal(int32(22)))
+	})
+
+	It("raises a device floor to the image version", func() {
+		vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{
+			VGPUs: []vmopv1.VirtualMachineVGPUDevice{{Name: "gpu"}},
+		}
+		Expect(version()).To(Equal(int32(21)))
+	})
+
+	It("uses the minimum without a class default or device", func() {
+		vm.Spec.MinHardwareVersion = 19
+		Expect(version()).To(Equal(int32(19)))
+	})
+
+	It("uses the zone default when nothing else sets a version", func() {
+		Expect(version()).To(Equal(int32(20)))
+		cts = nil
+		Expect(version()).To(BeZero())
+	})
+})
+
 var _ = Describe("SetStatus", Label(testlabels.API), func() {
 	var class *vmopv1.VirtualMachineClass
 

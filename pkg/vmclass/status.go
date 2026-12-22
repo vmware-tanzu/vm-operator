@@ -15,6 +15,7 @@ import (
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 	pkgcond "github.com/vmware-tanzu/vm-operator/pkg/conditions"
+	"github.com/vmware-tanzu/vm-operator/pkg/vmclass/policy"
 )
 
 // Zone is what is known about one zone the class covers.
@@ -111,7 +112,8 @@ func zoneStatus(
 	} else {
 		out, issues := IntersectZone(spec, zone.ConfigTargets)
 		omitOpen(spec, &out)
-		z = zoneSections(&out)
+		zp := ZonePolicy(zone.ConfigTargets)
+		z = zoneSections(&out, &zp.Hardware)
 
 		set(pkgcond.TrueCondition(vmopv1.VirtualMachineClassConditionReady))
 		switch {
@@ -137,10 +139,14 @@ func zoneStatus(
 	return z
 }
 
-// zoneSections returns the status sections of an intersected spec. A section
-// with nothing listed is omitted, and extraConfig is never shown, because its
-// keys are not a finite list.
-func zoneSections(s *vmopv1.VirtualMachineClassSpec) vmopv1.VirtualMachineClassZoneStatus {
+// zoneSections returns the status sections of an intersected spec, with the
+// device lists resolved to the zone's devices in zh. A section with nothing
+// listed is omitted, and extraConfig is never shown, because its keys are
+// not a finite list.
+func zoneSections(
+	s *vmopv1.VirtualMachineClassSpec,
+	zh *vmopv1.VirtualMachineClassHardware) vmopv1.VirtualMachineClassZoneStatus {
+
 	z := vmopv1.VirtualMachineClassZoneStatus{
 		CPU:                 s.CPU,
 		Memory:              s.Memory,
@@ -149,7 +155,21 @@ func zoneSections(s *vmopv1.VirtualMachineClassSpec) vmopv1.VirtualMachineClassZ
 		ReservedProfileName: s.ReservedProfileName,
 	}
 
-	if h := s.Hardware; h.VGPUs != nil || h.DynamicDirectPathIODevices != nil ||
+	// IntersectZone has already reported the issues of the device lists, so
+	// they are not reported again.
+	var ignored policy.ComplianceIssues
+	h := vmopv1.VirtualMachineClassZoneHardware{
+		InstanceStorage: s.Hardware.InstanceStorage,
+		Version:         s.Hardware.Version,
+	}
+	if s.Hardware.VGPUs != nil {
+		h.VGPUs = policy.ResolveVGPUs("", s.Hardware.VGPUs, zh.VGPUs, &ignored)
+	}
+	if s.Hardware.DynamicDirectPathIODevices != nil {
+		h.DynamicDirectPathIODevices = policy.ResolveDirectPathIODevices("",
+			s.Hardware.DynamicDirectPathIODevices, zh.DynamicDirectPathIODevices, &ignored)
+	}
+	if h.VGPUs != nil || h.DynamicDirectPathIODevices != nil ||
 		h.Version != nil || h.InstanceStorage.StorageClass != "" ||
 		len(h.InstanceStorage.Volumes) > 0 {
 		z.Hardware = &h
@@ -180,9 +200,9 @@ func omitOpen(class, out *vmopv1.VirtualMachineClassSpec) {
 	out.Memory = omitIfOpen(class.Memory, out.Memory)
 
 	ch, oh := &class.Hardware, &out.Hardware
+	// The device lists are not omitted: resolved to the zone, an open list
+	// lists the zone's devices.
 	oh.Version = omitIfOpen(ch.Version, oh.Version)
-	oh.VGPUs = omitIfOpen(ch.VGPUs, oh.VGPUs)
-	oh.DynamicDirectPathIODevices = omitIfOpen(ch.DynamicDirectPathIODevices, oh.DynamicDirectPathIODevices)
 
 	out.Network.Interfaces = omitIfOpen(class.Network.Interfaces, out.Network.Interfaces)
 

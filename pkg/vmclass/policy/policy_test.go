@@ -188,39 +188,16 @@ var _ = Describe("Intersect helpers", Label(testlabels.API), func() {
 			vgpu("grid_a100-4c"), vgpu("grid_a100-8c"), vgpu("grid_h100-4c"),
 		}}
 
-		It("lists b's profiles that a allows, with a's count", func() {
-			out := policy.IntersectVGPUs("v", &vmopv1.VGPUDeviceListPolicy{
+		It("keeps a's entries as written, with their shared count", func() {
+			a := &vmopv1.VGPUDeviceListPolicy{
 				Allowed: &[]vmopv1.VGPUDeviceAllowed{{
 					VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("grid_a100-*")},
-					Count:             &vmopv1.CountRange{Max: ptr.To[int32](2)},
+					Count:             &vmopv1.CountRange{Max: ptr.To[int32](1)},
 				}},
-				Denied: []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To("grid_a100-8c")}},
-			}, zone, &issues)
-			Expect(*out.Allowed).To(HaveLen(1))
-			Expect(*(*out.Allowed)[0].ProfileName).To(Equal("grid_a100-4c"))
-			Expect(*(*out.Allowed)[0].Count.Max).To(Equal(int32(2)))
-			Expect(out.Denied).To(BeNil())
+			}
+			out := policy.IntersectVGPUs("v", a, zone, &issues)
+			Expect(out).To(Equal(a))
 			Expect(issues.Empty()).To(BeTrue())
-		})
-
-		It("lists every profile of b when a has no allowed list", func() {
-			out := policy.IntersectVGPUs("v", &vmopv1.VGPUDeviceListPolicy{}, zone, &issues)
-			Expect(*out.Allowed).To(HaveLen(3))
-		})
-
-		It("returns an empty allowed list when b allows none", func() {
-			out := policy.IntersectVGPUs("v", &vmopv1.VGPUDeviceListPolicy{},
-				&vmopv1.VGPUDeviceListPolicy{Allowed: &[]vmopv1.VGPUDeviceAllowed{}}, &issues)
-			Expect(*out.Allowed).To(BeEmpty())
-			Expect(issues.Empty()).To(BeTrue())
-		})
-
-		It("matches an escaped entry of b as its literal name", func() {
-			out := policy.IntersectVGPUs("v",
-				&vmopv1.VGPUDeviceListPolicy{Allowed: &[]vmopv1.VGPUDeviceAllowed{vgpu("a*")}},
-				&vmopv1.VGPUDeviceListPolicy{Allowed: &[]vmopv1.VGPUDeviceAllowed{vgpu(`a\*b`)}}, &issues)
-			Expect(*out.Allowed).To(HaveLen(1))
-			Expect(*(*out.Allowed)[0].ProfileName).To(Equal(`a\*b`))
 		})
 
 		It("omits the policy when a default profile is not in b", func() {
@@ -247,6 +224,115 @@ var _ = Describe("Intersect helpers", Label(testlabels.API), func() {
 			Expect(out).To(BeNil())
 			Expect(issues.NotCompliant).To(HaveLen(1))
 		})
+
+		It("omits the policy when an entry with a min matches no profile of b", func() {
+			out := policy.IntersectVGPUs("v", &vmopv1.VGPUDeviceListPolicy{
+				Allowed: &[]vmopv1.VGPUDeviceAllowed{{
+					VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("grid_l40-*")},
+					Count:             &vmopv1.CountRange{Min: ptr.To[int32](1)},
+				}},
+			}, zone, &issues)
+			Expect(out).To(BeNil())
+			Expect(issues.NotCompliant).To(ConsistOf(`v: entry "grid_l40-*" requires at least 1 devices, but no profile is available`))
+		})
+	})
+
+	Context("ResolveVGPUs", func() {
+		zone := &vmopv1.VGPUDeviceListPolicy{Allowed: &[]vmopv1.VGPUDeviceAllowed{
+			vgpu("grid_a100-4c"), vgpu("grid_a100-8c"), vgpu("grid_h100-4c"),
+		}}
+		entry := func(count *vmopv1.CountRange, names ...string) vmopv1.VGPUDeviceResolvedAllowed {
+			return vmopv1.VGPUDeviceResolvedAllowed{ProfileNames: names, Count: count}
+		}
+		maxN := func(n int32) *vmopv1.CountRange { return &vmopv1.CountRange{Max: ptr.To(n)} }
+
+		It("resolves a pattern to every profile it matches, with one shared count", func() {
+			out := policy.ResolveVGPUs("v", &vmopv1.VGPUDeviceListPolicy{
+				Count: maxN(3),
+				Allowed: &[]vmopv1.VGPUDeviceAllowed{
+					{VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("grid_a100-*")}, Count: maxN(1)},
+					{VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("grid_h100-*")}, Count: maxN(2)},
+				},
+			}, zone, &issues)
+			Expect(out.Count).To(Equal(maxN(3)))
+			Expect(*out.Allowed).To(Equal([]vmopv1.VGPUDeviceResolvedAllowed{
+				entry(maxN(1), "grid_a100-4c", "grid_a100-8c"),
+				entry(maxN(2), "grid_h100-4c"),
+			}))
+			Expect(issues.Empty()).To(BeTrue())
+		})
+
+		It("gives a profile only to the first entry that matches it", func() {
+			out := policy.ResolveVGPUs("v", &vmopv1.VGPUDeviceListPolicy{
+				Allowed: &[]vmopv1.VGPUDeviceAllowed{
+					{VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("grid_a100-8c")}, Count: maxN(1)},
+					vgpu("grid_a100-*"),
+				},
+			}, zone, &issues)
+			Expect(*out.Allowed).To(Equal([]vmopv1.VGPUDeviceResolvedAllowed{
+				entry(maxN(1), "grid_a100-8c"),
+				entry(nil, "grid_a100-4c"),
+			}))
+		})
+
+		It("leaves out denied profiles", func() {
+			out := policy.ResolveVGPUs("v", &vmopv1.VGPUDeviceListPolicy{
+				Allowed: &[]vmopv1.VGPUDeviceAllowed{vgpu("grid_a100-*")},
+				Denied:  []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To("grid_a100-8c")}},
+			}, zone, &issues)
+			Expect(*out.Allowed).To(Equal([]vmopv1.VGPUDeviceResolvedAllowed{entry(nil, "grid_a100-4c")}))
+		})
+
+		It("resolves a class with no allowed list to one entry with every profile it does not deny", func() {
+			out := policy.ResolveVGPUs("v", &vmopv1.VGPUDeviceListPolicy{
+				Denied: []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To("grid_h100-*")}},
+			}, zone, &issues)
+			Expect(*out.Allowed).To(Equal([]vmopv1.VGPUDeviceResolvedAllowed{
+				entry(nil, "grid_a100-4c", "grid_a100-8c"),
+			}))
+		})
+
+		It("drops an entry that matches no profile without an issue", func() {
+			out := policy.ResolveVGPUs("v", &vmopv1.VGPUDeviceListPolicy{
+				Allowed: &[]vmopv1.VGPUDeviceAllowed{vgpu("grid_l40-*"), vgpu("grid_h100-4c")},
+			}, zone, &issues)
+			Expect(*out.Allowed).To(Equal([]vmopv1.VGPUDeviceResolvedAllowed{entry(nil, "grid_h100-4c")}))
+			Expect(issues.Empty()).To(BeTrue())
+		})
+
+		It("returns an empty allowed list when b allows none", func() {
+			out := policy.ResolveVGPUs("v", &vmopv1.VGPUDeviceListPolicy{},
+				&vmopv1.VGPUDeviceListPolicy{Allowed: &[]vmopv1.VGPUDeviceAllowed{}}, &issues)
+			Expect(*out.Allowed).To(BeEmpty())
+			Expect(issues.Empty()).To(BeTrue())
+		})
+
+		It("resolves an escaped entry of b to its literal name", func() {
+			out := policy.ResolveVGPUs("v",
+				&vmopv1.VGPUDeviceListPolicy{Allowed: &[]vmopv1.VGPUDeviceAllowed{vgpu("a*")}},
+				&vmopv1.VGPUDeviceListPolicy{Allowed: &[]vmopv1.VGPUDeviceAllowed{vgpu(`a\*b`)}}, &issues)
+			Expect(*out.Allowed).To(Equal([]vmopv1.VGPUDeviceResolvedAllowed{entry(nil, "a*b")}))
+		})
+
+		It("returns nil when an entry with a min matches no profile", func() {
+			out := policy.ResolveVGPUs("v", &vmopv1.VGPUDeviceListPolicy{
+				Allowed: &[]vmopv1.VGPUDeviceAllowed{{
+					VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("grid_l40-*")},
+					Count:             &vmopv1.CountRange{Min: ptr.To[int32](1)},
+				}},
+			}, zone, &issues)
+			Expect(out).To(BeNil())
+			Expect(issues.NotCompliant).To(HaveLen(1))
+		})
+
+		It("returns nil when the list has a min and no profile is allowed", func() {
+			out := policy.ResolveVGPUs("v", &vmopv1.VGPUDeviceListPolicy{
+				Count:   &vmopv1.CountRange{Min: ptr.To[int32](1)},
+				Allowed: &[]vmopv1.VGPUDeviceAllowed{vgpu("grid_l40-*")},
+			}, zone, &issues)
+			Expect(out).To(BeNil())
+			Expect(issues.NotCompliant).To(ConsistOf("v: requires at least 1 devices, but no profile is available"))
+		})
 	})
 
 	Context("IntersectDirectPathIODevices", func() {
@@ -254,14 +340,16 @@ var _ = Describe("Intersect helpers", Label(testlabels.API), func() {
 			Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{device(1, 2), device(1, 3)},
 		}
 
-		It("lists b's devices that a allows", func() {
-			out := policy.IntersectDirectPathIODevices("d", &vmopv1.DynamicDirectPathIODeviceListPolicy{
+		It("keeps a's entries as written", func() {
+			a := &vmopv1.DynamicDirectPathIODeviceListPolicy{
 				Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{{
-					DynamicDirectPathIODeviceMatcher: vmopv1.DynamicDirectPathIODeviceMatcher{DeviceID: ptr.To[int64](3)},
+					DynamicDirectPathIODeviceMatcher: vmopv1.DynamicDirectPathIODeviceMatcher{VendorID: ptr.To[int64](1)},
+					Count:                            &vmopv1.CountRange{Max: ptr.To[int32](1)},
 				}},
-			}, zone, &issues)
-			Expect(*out.Allowed).To(HaveLen(1))
-			Expect(*(*out.Allowed)[0].DeviceID).To(Equal(int64(3)))
+			}
+			out := policy.IntersectDirectPathIODevices("d", a, zone, &issues)
+			Expect(out).To(Equal(a))
+			Expect(issues.Empty()).To(BeTrue())
 		})
 
 		It("omits the policy when a default device is not in b", func() {
@@ -278,6 +366,49 @@ var _ = Describe("Intersect helpers", Label(testlabels.API), func() {
 			}, &vmopv1.DynamicDirectPathIODeviceListPolicy{
 				Denied: []vmopv1.DynamicDirectPathIODeviceMatcher{{VendorID: ptr.To[int64](1)}},
 			}, &issues)
+			Expect(out).To(BeNil())
+			Expect(issues.NotCompliant).To(HaveLen(1))
+		})
+	})
+
+	Context("ResolveDirectPathIODevices", func() {
+		zone := &vmopv1.DynamicDirectPathIODeviceListPolicy{
+			Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{device(1, 2), device(1, 3), device(4, 5)},
+		}
+		id := func(v, d int64) vmopv1.DynamicDirectPathIODeviceID {
+			return vmopv1.DynamicDirectPathIODeviceID{VendorID: v, DeviceID: d}
+		}
+
+		It("resolves a vendor-only entry to every device of the vendor, with one shared count", func() {
+			out := policy.ResolveDirectPathIODevices("d", &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{{
+					DynamicDirectPathIODeviceMatcher: vmopv1.DynamicDirectPathIODeviceMatcher{VendorID: ptr.To[int64](1)},
+					Count:                            &vmopv1.CountRange{Max: ptr.To[int32](1)},
+				}},
+			}, zone, &issues)
+			Expect(*out.Allowed).To(Equal([]vmopv1.DynamicDirectPathIODeviceResolvedAllowed{{
+				Devices: []vmopv1.DynamicDirectPathIODeviceID{id(1, 2), id(1, 3)},
+				Count:   &vmopv1.CountRange{Max: ptr.To[int32](1)},
+			}}))
+			Expect(issues.Empty()).To(BeTrue())
+		})
+
+		It("resolves a class with no allowed list to one entry with every device it does not deny", func() {
+			out := policy.ResolveDirectPathIODevices("d", &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Denied: []vmopv1.DynamicDirectPathIODeviceMatcher{{VendorID: ptr.To[int64](4)}},
+			}, zone, &issues)
+			Expect(*out.Allowed).To(Equal([]vmopv1.DynamicDirectPathIODeviceResolvedAllowed{{
+				Devices: []vmopv1.DynamicDirectPathIODeviceID{id(1, 2), id(1, 3)},
+			}}))
+		})
+
+		It("returns nil when an entry with a min matches no device", func() {
+			out := policy.ResolveDirectPathIODevices("d", &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{{
+					DynamicDirectPathIODeviceMatcher: vmopv1.DynamicDirectPathIODeviceMatcher{VendorID: ptr.To[int64](9)},
+					Count:                            &vmopv1.CountRange{Min: ptr.To[int32](1)},
+				}},
+			}, zone, &issues)
 			Expect(out).To(BeNil())
 			Expect(issues.NotCompliant).To(HaveLen(1))
 		})

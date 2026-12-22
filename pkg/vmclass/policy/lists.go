@@ -5,6 +5,7 @@
 package policy
 
 import (
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -119,40 +120,54 @@ func vgpuMatch(p *vmopv1.VGPUDeviceListPolicy, profile string) (*vmopv1.VGPUDevi
 	return nil, false
 }
 
-// IntersectVGPUs returns a narrowed by b. b's allowed entries must each name
-// one profile, as a zone's do. The result's allowed list has b's entries that
-// a permits, with a's count, and no denied list. When b has no allowed list,
-// b's denied entries are added to a's. a's default devices are always
-// checked against both. The result is nil, and the field is
-// reported as not compliant, when a default device's profile is not permitted
-// by both, or b has an entry that can match more than one profile (Milestone
-// 2). An allowed entry of a that matches nothing in b is not reported.
+// IntersectVGPUs returns a, or nil when a cannot be resolved against b (see
+// ResolveVGPUs). The allowed entries of a are kept as written, because an
+// entry's count is shared by every profile the entry matches, and splitting
+// the entry by profile would loosen it. When b has no allowed list, a's
+// default devices are checked against b's denied entries, which are added to
+// a's.
 func IntersectVGPUs(
 	field string,
 	a, b *vmopv1.VGPUDeviceListPolicy,
 	issues *ComplianceIssues) *vmopv1.VGPUDeviceListPolicy {
 
-	permits := func(name string) (*vmopv1.VGPUDeviceAllowed, bool) {
-		if _, ok := vgpuMatch(b, name); !ok {
-			return nil, false
-		}
-		return vgpuMatch(a, name)
-	}
-
-	for _, d := range a.Default {
-		if _, ok := permits(d.ProfileName); !ok {
-			issues.notCompliantf(field, "default device %q has profile %q, which is not available",
-				d.Name, d.ProfileName)
-			return nil
-		}
-	}
-
 	if b.Allowed == nil {
+		for _, d := range a.Default {
+			if _, ok := vgpuMatch(b, d.ProfileName); !ok {
+				issues.notCompliantf(field, "default device %q has profile %q, which is not available",
+					d.Name, d.ProfileName)
+				return nil
+			}
+		}
 		out := a.DeepCopy()
 		out.Denied = append(out.Denied, b.DeepCopy().Denied...)
 		return out
 	}
+	if ResolveVGPUs(field, a, b, issues) == nil {
+		return nil
+	}
+	return a.DeepCopy()
+}
 
+// ResolveVGPUs returns a resolved to the profiles of b, which must have an
+// allowed list whose entries each name one profile, as a zone's do. Each
+// profile that both a and b permit goes to the first allowed entry of a that
+// matches it. The result has one entry, with its count, for each entry of a
+// that gets a profile, in the order of a. A class with no allowed list
+// resolves to one entry with every such profile. An entry that gets no
+// profile is dropped without an issue. The result is nil, and the field is
+// reported as not compliant, when b's profiles are not known, when a default
+// device's profile is not permitted by both, or when a min count cannot be
+// met because no profile is available.
+func ResolveVGPUs(
+	field string,
+	a, b *vmopv1.VGPUDeviceListPolicy,
+	issues *ComplianceIssues) *vmopv1.VGPUDeviceResolvedListPolicy {
+
+	if b.Allowed == nil {
+		issues.notCompliantf(field, "the available profiles are not known")
+		return nil
+	}
 	names := make([]string, 0, len(*b.Allowed))
 	for _, e := range *b.Allowed {
 		var name string
@@ -167,26 +182,115 @@ func IntersectVGPUs(
 		names = append(names, name)
 	}
 
-	out := &vmopv1.VGPUDeviceListPolicy{
+	for _, d := range a.Default {
+		if !vgpuPermits(a, d.ProfileName) || !vgpuPermits(b, d.ProfileName) {
+			issues.notCompliantf(field, "default device %q has profile %q, which is not available",
+				d.Name, d.ProfileName)
+			return nil
+		}
+	}
+
+	groups, ok := resolve(field, "profile", names, a.Count, a.Allowed,
+		func(name string) bool { return vgpuDenied(a, name) || vgpuDenied(b, name) },
+		func(e vmopv1.VGPUDeviceAllowed, name string) bool { return matchPattern(e.ProfileName, name) },
+		func(e vmopv1.VGPUDeviceAllowed) *vmopv1.CountRange { return e.Count },
+		func(e vmopv1.VGPUDeviceAllowed) string {
+			if e.ProfileName == nil {
+				return "any profile"
+			}
+			return fmt.Sprintf("%q", *e.ProfileName)
+		},
+		issues)
+	if !ok {
+		return nil
+	}
+
+	allowed := make([]vmopv1.VGPUDeviceResolvedAllowed, len(groups))
+	for i, g := range groups {
+		allowed[i] = vmopv1.VGPUDeviceResolvedAllowed{ProfileNames: g.keys, Count: g.count.DeepCopy()}
+	}
+	return &vmopv1.VGPUDeviceResolvedListPolicy{
 		Count:   a.Count.DeepCopy(),
 		Default: slices.Clone(a.Default),
+		Allowed: &allowed,
 	}
-	allowed := []vmopv1.VGPUDeviceAllowed{}
-	for i, name := range names {
-		entry, ok := permits(name)
-		if !ok {
+}
+
+func vgpuDenied(p *vmopv1.VGPUDeviceListPolicy, name string) bool {
+	return slices.ContainsFunc(p.Denied, func(m vmopv1.VGPUDeviceMatcher) bool {
+		return matchPattern(m.ProfileName, name)
+	})
+}
+
+func vgpuPermits(p *vmopv1.VGPUDeviceListPolicy, name string) bool {
+	_, ok := vgpuMatch(p, name)
+	return ok
+}
+
+// group is the items of b that one allowed entry of a gets.
+type group[K any] struct {
+	keys  []K
+	count *vmopv1.CountRange
+}
+
+// resolve assigns each key that is not denied to the first allowed entry
+// that matches it. A nil allowed list is one entry that matches every key.
+// It returns the entries that get a key, in order. It reports the field as
+// not compliant, and returns false, when an entry with a min count, or the
+// list with a min count, gets no key.
+func resolve[E, K any](
+	field, what string,
+	keys []K,
+	listCount *vmopv1.CountRange,
+	allowed *[]E,
+	denied func(K) bool,
+	matches func(E, K) bool,
+	count func(E) *vmopv1.CountRange,
+	name func(E) string,
+	issues *ComplianceIssues) ([]group[K], bool) {
+
+	var entries []E
+	if allowed == nil {
+		entries = []E{*new(E)}
+		matches = func(E, K) bool { return true }
+		count = func(E) *vmopv1.CountRange { return nil }
+	} else {
+		entries = *allowed
+	}
+
+	assigned := make([][]K, len(entries))
+	total := 0
+	for _, k := range keys {
+		if denied(k) {
 			continue
 		}
-		e := vmopv1.VGPUDeviceAllowed{
-			VGPUDeviceMatcher: *(*b.Allowed)[i].VGPUDeviceMatcher.DeepCopy(),
+		j := slices.IndexFunc(entries, func(e E) bool { return matches(e, k) })
+		if j < 0 {
+			continue
 		}
-		if entry != nil {
-			e.Count = entry.Count.DeepCopy()
-		}
-		allowed = append(allowed, e)
+		assigned[j] = append(assigned[j], k)
+		total++
 	}
-	out.Allowed = &allowed
-	return out
+
+	if listCount != nil && listCount.Min != nil && *listCount.Min > 0 && total == 0 {
+		issues.notCompliantf(field, "requires at least %d devices, but no %s is available", *listCount.Min, what)
+		return nil, false
+	}
+
+	out := make([]group[K], 0, len(entries))
+	for i, e := range entries {
+		c := count(e)
+		if len(assigned[i]) == 0 {
+			if c != nil && c.Min != nil && *c.Min > 0 {
+				issues.notCompliantf(field, "entry %s requires at least %d devices, but no %s is available",
+					name(e), *c.Min, what)
+				return nil, false
+			}
+			continue
+		}
+		out = append(out, group[K]{keys: assigned[i], count: c})
+	}
+	return out, true
 }
 
 func deviceMatches(m vmopv1.DynamicDirectPathIODeviceMatcher, vendorID, deviceID int64) bool {
@@ -216,22 +320,58 @@ func deviceMatch(
 }
 
 // IntersectDirectPathIODevices is IntersectVGPUs for Dynamic DirectPath I/O
-// devices. b's allowed entries must each set both the vendor and the device
-// ID.
+// devices.
 func IntersectDirectPathIODevices(
 	field string,
 	a, b *vmopv1.DynamicDirectPathIODeviceListPolicy,
 	issues *ComplianceIssues) *vmopv1.DynamicDirectPathIODeviceListPolicy {
 
-	permits := func(vendorID, deviceID int64) (*vmopv1.DynamicDirectPathIODeviceAllowed, bool) {
-		if _, ok := deviceMatch(b, vendorID, deviceID); !ok {
-			return nil, false
+	if b.Allowed == nil {
+		for _, d := range a.Default {
+			if _, ok := deviceMatch(b, d.VendorID, d.DeviceID); !ok {
+				issues.notCompliantf(field,
+					"default device %q (vendor %d, device %d) is not available",
+					d.Name, d.VendorID, d.DeviceID)
+				return nil
+			}
 		}
-		return deviceMatch(a, vendorID, deviceID)
+		out := a.DeepCopy()
+		out.Denied = append(out.Denied, b.DeepCopy().Denied...)
+		return out
+	}
+	if ResolveDirectPathIODevices(field, a, b, issues) == nil {
+		return nil
+	}
+	return a.DeepCopy()
+}
+
+// ResolveDirectPathIODevices is ResolveVGPUs for Dynamic DirectPath I/O
+// devices. b's allowed entries must each set both the vendor and the device
+// ID.
+func ResolveDirectPathIODevices(
+	field string,
+	a, b *vmopv1.DynamicDirectPathIODeviceListPolicy,
+	issues *ComplianceIssues) *vmopv1.DynamicDirectPathIODeviceResolvedListPolicy {
+
+	if b.Allowed == nil {
+		issues.notCompliantf(field, "the available devices are not known")
+		return nil
+	}
+	ids := make([]vmopv1.DynamicDirectPathIODeviceID, 0, len(*b.Allowed))
+	for _, e := range *b.Allowed {
+		if e.VendorID == nil || e.DeviceID == nil {
+			issues.notCompliantf(field, "intersecting device patterns is not supported")
+			return nil
+		}
+		ids = append(ids, vmopv1.DynamicDirectPathIODeviceID{VendorID: *e.VendorID, DeviceID: *e.DeviceID})
 	}
 
+	permits := func(p *vmopv1.DynamicDirectPathIODeviceListPolicy, vendorID, deviceID int64) bool {
+		_, ok := deviceMatch(p, vendorID, deviceID)
+		return ok
+	}
 	for _, d := range a.Default {
-		if _, ok := permits(d.VendorID, d.DeviceID); !ok {
+		if !permits(a, d.VendorID, d.DeviceID) || !permits(b, d.VendorID, d.DeviceID) {
 			issues.notCompliantf(field,
 				"default device %q (vendor %d, device %d) is not available",
 				d.Name, d.VendorID, d.DeviceID)
@@ -239,36 +379,39 @@ func IntersectDirectPathIODevices(
 		}
 	}
 
-	if b.Allowed == nil {
-		out := a.DeepCopy()
-		out.Denied = append(out.Denied, b.DeepCopy().Denied...)
-		return out
+	denied := func(p *vmopv1.DynamicDirectPathIODeviceListPolicy, id vmopv1.DynamicDirectPathIODeviceID) bool {
+		return slices.ContainsFunc(p.Denied, func(m vmopv1.DynamicDirectPathIODeviceMatcher) bool {
+			return deviceMatches(m, id.VendorID, id.DeviceID)
+		})
 	}
-	for _, e := range *b.Allowed {
-		if e.VendorID == nil || e.DeviceID == nil {
-			issues.notCompliantf(field, "intersecting device patterns is not supported")
-			return nil
-		}
+	groups, ok := resolve(field, "device", ids, a.Count, a.Allowed,
+		func(id vmopv1.DynamicDirectPathIODeviceID) bool { return denied(a, id) || denied(b, id) },
+		func(e vmopv1.DynamicDirectPathIODeviceAllowed, id vmopv1.DynamicDirectPathIODeviceID) bool {
+			return deviceMatches(e.DynamicDirectPathIODeviceMatcher, id.VendorID, id.DeviceID)
+		},
+		func(e vmopv1.DynamicDirectPathIODeviceAllowed) *vmopv1.CountRange { return e.Count },
+		func(e vmopv1.DynamicDirectPathIODeviceAllowed) string {
+			v, d := "any vendor", "any device"
+			if e.VendorID != nil {
+				v = fmt.Sprintf("vendor %d", *e.VendorID)
+			}
+			if e.DeviceID != nil {
+				d = fmt.Sprintf("device %d", *e.DeviceID)
+			}
+			return "(" + v + ", " + d + ")"
+		},
+		issues)
+	if !ok {
+		return nil
 	}
 
-	out := &vmopv1.DynamicDirectPathIODeviceListPolicy{
+	allowed := make([]vmopv1.DynamicDirectPathIODeviceResolvedAllowed, len(groups))
+	for i, g := range groups {
+		allowed[i] = vmopv1.DynamicDirectPathIODeviceResolvedAllowed{Devices: g.keys, Count: g.count.DeepCopy()}
+	}
+	return &vmopv1.DynamicDirectPathIODeviceResolvedListPolicy{
 		Count:   a.Count.DeepCopy(),
 		Default: slices.Clone(a.Default),
+		Allowed: &allowed,
 	}
-	allowed := []vmopv1.DynamicDirectPathIODeviceAllowed{}
-	for _, be := range *b.Allowed {
-		entry, ok := permits(*be.VendorID, *be.DeviceID)
-		if !ok {
-			continue
-		}
-		e := vmopv1.DynamicDirectPathIODeviceAllowed{
-			DynamicDirectPathIODeviceMatcher: *be.DynamicDirectPathIODeviceMatcher.DeepCopy(),
-		}
-		if entry != nil {
-			e.Count = entry.Count.DeepCopy()
-		}
-		allowed = append(allowed, e)
-	}
-	out.Allowed = &allowed
-	return out
 }

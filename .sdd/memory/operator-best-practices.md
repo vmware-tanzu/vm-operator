@@ -1,6 +1,6 @@
 # Kubernetes Operator Best Practices
 
-> **Aliases used in the examples below** (`pkgcfg`, `pkgctx`, `pkglog`, `pkgerr`, `vmopv1`, `byokv1`, `ctrl`, `ctrlclient`, etc.) come from the `importas` table in [`.golangci.yml`](../../.golangci.yml) `linters.settings.importas.alias`, which is the source of truth. The depguard rules in the same file (under `linters.settings.depguard`) also forbid importing certain packages (`io/ioutil`, `github.com/pkg/errors`, `k8s.io/utils`, and ginkgo / gomega / `testing` outside test files) — keep that in mind when copying these patterns into a new package.
+> Aliases in the examples below (`pkgcfg`, `pkgctx`, `pkglog`, `pkgerr`, `vmopv1`, `ctrl`, `ctrlclient`, …) come from `.golangci.yml` `linters.settings.importas.alias`.
 
 ## Reconcile Loop Structure
 
@@ -14,7 +14,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
     // 2. Fetch the resource (NotFound = deleted, stop reconciling)
     obj := &vmopv1.MyResource{}
     if err := r.Get(ctx, req.NamespacedName, obj); err != nil {
-        return ctrl.Result{}, client.IgnoreNotFound(err)
+        return ctrl.Result{}, ctrlclient.IgnoreNotFound(err)
     }
 
     // 3. Build typed context
@@ -54,59 +54,13 @@ Key patterns:
 
 ## Level-Triggered Reconciliation (Idempotent)
 
-From the controller-runtime FAQ:
-
-> **Q: How do I have different logic for create vs update vs delete?**
-> **A: You should not.** Reconcile functions should be idempotent — read all state, then write updates.
-
-```go
-// Good - checks actual state, converges toward desired
-func (r *Reconciler) ReconcileNormal(ctx *pkgctx.MyResourceContext) error {
-    // Read current state from the cluster/vSphere
-    // Compare actual vs desired
-    // Make changes to converge
-}
-
-// Bad - event-driven / edge-triggered
-func (r *Reconciler) Reconcile(...) {
-    if isCreateEvent { /* ... */ }
-    if isUpdateEvent { /* ... */ }
-}
-```
-
-Why this matters:
-- Controller restarts don't break reconciliation
-- Manual changes are automatically corrected
-- Handles skipped/coalesced events correctly
+Reconcile is level-triggered: read all current state (cluster and vSphere), compare with desired, and converge. Never branch on create vs. update vs. delete events — this is what makes restarts, manual changes, and coalesced events safe.
 
 ## Finalizer Management
 
-Finalizers are added early in reconciliation and removed only after cleanup:
-
-```go
-func (r *Reconciler) ReconcileNormal(ctx *pkgctx.MyResourceContext) error {
-    // Add finalizer before any work (also handle deprecated finalizer migration)
-    if !controllerutil.ContainsFinalizer(ctx.Obj, finalizerName) {
-        controllerutil.RemoveFinalizer(ctx.Obj, deprecatedFinalizerName)
-        controllerutil.AddFinalizer(ctx.Obj, finalizerName)
-        return nil  // Return to patch immediately
-    }
-    // ... normal reconciliation
-}
-
-func (r *Reconciler) ReconcileDelete(ctx *pkgctx.MyResourceContext) error {
-    // Perform cleanup
-    if err := r.cleanup(ctx); err != nil {
-        return err
-    }
-    // Remove finalizer only after successful cleanup
-    controllerutil.RemoveFinalizer(ctx.Obj, finalizerName)
-    controllerutil.RemoveFinalizer(ctx.Obj, deprecatedFinalizerName)
-    return nil
-}
-```
-
-Finalizer naming convention: `vmoperator.vmware.com/<resource>`
+- Name finalizers `vmoperator.vmware.com/<resource>`.
+- In `ReconcileNormal`, if the finalizer is missing, remove any deprecated finalizer, add the current one, and `return nil` immediately so the deferred patch persists it before any other work.
+- In `ReconcileDelete`, remove the finalizer (and any deprecated one) only after cleanup succeeds.
 
 ## Controller Setup (AddToManager)
 
@@ -145,7 +99,7 @@ if pkgcfg.FromContext(ctx).Features.BringYourOwnEncryptionKey {
 
 ### Mapper Functions
 
-Return `[]reconcile.Request` mapping related resources back to the primary resource. Always use a field indexer with `client.MatchingFields` so the List call is filtered server-side rather than loading every object in the namespace:
+Return `[]reconcile.Request` mapping related resources back to the primary resource. Always use a field indexer with `ctrlclient.MatchingFields` so the List call is filtered server-side rather than loading every object in the namespace:
 
 ```go
 // In AddToManager: register a field index so List can filter efficiently.
@@ -155,7 +109,7 @@ if err := mgr.GetFieldIndexer().IndexField(
     ctx,
     &vmopv1.MyResource{},
     myResourceByRelatedField,
-    func(rawObj client.Object) []string {
+    func(rawObj ctrlclient.Object) []string {
         obj := rawObj.(*vmopv1.MyResource)
         return []string{obj.Spec.RelatedResourceName}
     }); err != nil {
@@ -163,18 +117,18 @@ if err := mgr.GetFieldIndexer().IndexField(
 }
 
 // Mapper used by builder.Watches(...):
-func relatedToMyResourceMapper(c client.Client) func(context.Context, client.Object) []reconcile.Request {
-    return func(ctx context.Context, o client.Object) []reconcile.Request {
+func relatedToMyResourceMapper(c ctrlclient.Client) func(context.Context, ctrlclient.Object) []reconcile.Request {
+    return func(ctx context.Context, o ctrlclient.Object) []reconcile.Request {
         var list vmopv1.MyResourceList
         if err := c.List(ctx, &list,
-            client.InNamespace(o.GetNamespace()),
-            client.MatchingFields{myResourceByRelatedField: o.GetName()},
+            ctrlclient.InNamespace(o.GetNamespace()),
+            ctrlclient.MatchingFields{myResourceByRelatedField: o.GetName()},
         ); err != nil {
             return nil
         }
         requests := make([]reconcile.Request, len(list.Items))
         for i := range list.Items {
-            requests[i] = reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&list.Items[i])}
+            requests[i] = reconcile.Request{NamespacedName: ctrlclient.ObjectKeyFromObject(&list.Items[i])}
         }
         return requests
     }
@@ -201,7 +155,7 @@ if !apiequality.Semantic.DeepEqual(base.Spec, obj.Spec) ||
     // MergeFromWithOptimisticLock sends base's resourceVersion, so a racing
     // writer's patch fails with a conflict instead of overwriting. Reconcile
     // is idempotent, so just return the error and let the requeue retry.
-    if err := c.Patch(ctx, obj, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+    if err := c.Patch(ctx, obj, ctrlclient.MergeFromWithOptions(base, ctrlclient.MergeFromWithOptimisticLock{})); err != nil {
         return err
     }
 }
@@ -236,7 +190,7 @@ The `virtualmachine`, `volumebatch`, and legacy `volume` controllers all use thi
 
 The helper patches locked status before its other writes can advance the original resourceVersion, and skips an empty status patch. A conflict must trigger a fresh read and reconciliation; retrying the same computed list against a newer resourceVersion can still discard another writer's changes.
 
-For direct child-object writes, use `client.MergeFromWithOptimisticLock` at the write itself, as shown above. For helper-based status writes, use `patch.WithStatusOptimisticLock{}`. New writers of a shared status list must opt in too.
+For direct child-object writes, use `ctrlclient.MergeFromWithOptimisticLock` at the write itself, as shown above. For helper-based status writes, use `patch.WithStatusOptimisticLock{}`. New writers of a shared status list must opt in too.
 
 Do **not** enable this option for every status patch: the resourceVersion precondition covers the whole object, so concurrent annotation, spec, or unrelated status writes can also cause conflicts. A deferred patch conflict returns as a reconcile error with rate-limited backoff. The option locks all non-condition status changes in that call, rather than only the shared list.
 
@@ -250,12 +204,13 @@ The `updateVirtualMachine` method in the vSphere provider follows a strict, inte
  3. Fetch attached tags      — get tags for policy evaluation
  4. Fetch volume info        — get disk/volume metadata
  5. Reconcile status         — sync k8s status from vCenter state (MUST be before schema upgrade)
- 6. Reconcile schema upgrade — backfill/upgrade spec fields using status data from step 5
- 7. Reconcile backup state   — backup ExtraConfig/annotations
- 8. Reconcile snapshot revert — revert BEFORE config changes (restores VM to snapshot state first)
- 9. Reconcile config         — apply desired config (hardware, crypto, boot options, etc.)
-10. Reconcile power state    — power on/off after config is applied
-11. Reconcile snapshot create — snapshot AFTER power state (captures final desired state)
+ 6. Reconcile location       — check the VM is in its zone's resource pool and folder; a mismatch blocks reconciliation with a NoRequeueError
+ 7. Reconcile schema upgrade — backfill/upgrade spec fields using status data from step 5
+ 8. Reconcile backup state   — backup ExtraConfig/annotations
+ 9. Reconcile snapshot revert — revert BEFORE config changes (restores VM to snapshot state first); VMSnapshots feature only
+10. Reconcile config         — apply desired config (hardware, crypto, boot options, etc.)
+11. Reconcile power state    — power on/off after config is applied
+12. Reconcile snapshot create — snapshot AFTER power state (captures final desired state); VMSnapshots feature only
 ```
 
 Key ordering rationale:
@@ -264,7 +219,10 @@ Key ordering rationale:
 - **Config before power state**: Hardware changes often require the VM to be powered off. Config applies reconfigure; power state then brings it up.
 - **Snapshot create last**: Captures the final converged state after all changes.
 
-Each step uses `getReconcileErr` to accumulate errors while continuing through subsequent steps where possible. A `NoRequeueError` from any step short-circuits the remaining steps via `errOrReconcileErr`.
+Error handling differs by step:
+- **Steps 1–4**: any error returns immediately; nothing after it runs.
+- **Steps 5–12**: a plain error is accumulated with `getReconcileErr` and the next step still runs. A `NoRequeueError` from any of these steps returns immediately via `errOrReconcileErr`, with the errors accumulated so far.
+- **Step 10 exception**: a plain config error also returns immediately, skipping power state and snapshot create, unless the VM is going from powered on to off (`vmCtx.IsOnToOff()`). This lets a VM power off even when its reconfigure fails.
 
 ## VC Operation IDs (WithVCOpID)
 
@@ -433,38 +391,14 @@ ctx = cource.JoinContext(ctx, r.Context)
 - `JoinContext` copies channel references from one context to another (used to propagate from controller-manager context into per-reconcile context).
 - This pattern enables cross-controller and cross-service signaling without direct dependencies.
 
-## Conditions
+## Conditions and RBAC
 
-Conditions communicate status to users. They do NOT control reconciliation flow:
-
-```go
-// Good - reflect observable state
-conditions.MarkTrue(ctx.VM, vmopv1.VirtualMachineConditionCreated)
-
-// Good - surface errors
-conditions.MarkFalse(ctx.VM,
-    vmopv1.VirtualMachineConditionCreated,
-    "CreateError",
-    "%v", err)
-
-// Bad - using conditions to skip reconciliation steps
-if conditions.IsTrue(obj, "StepDone") { return nil }
-```
-
-## RBAC
-
-Document permissions using kubebuilder markers above the Reconcile function:
-
-```go
-// +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachines,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachines/status,verbs=get;update;patch
-```
+- Conditions communicate status to users (`conditions.MarkTrue` / `conditions.MarkFalse` with API constants). They do **not** control reconciliation flow — never `if conditions.IsTrue(obj, "StepDone") { return nil }`. Set conditions before returning errors.
+- Document permissions with `// +kubebuilder:rbac:groups=...,resources=...,verbs=...` markers above `Reconcile` (including the `/status` subresource).
 
 ## Anti-Patterns
 
-1. **Event-driven logic** - Never branch on create/update/delete event type
-2. **Modifying Spec in controllers** - Controllers should only modify Status
-3. **Missing owner references** - Set `controllerutil.SetControllerReference` on owned resources
-4. **Blocking without context** - Always use `select` with `ctx.Done()` for channels
-5. **Returning errors without status updates** - Always set conditions before returning errors
-6. **Shared mutable state** - Use `sync.Map` or mutexes for concurrent reconciles
+1. **Modifying Spec in controllers** — controllers should only modify Status.
+2. **Missing owner references** — set `controllerutil.SetControllerReference` on owned resources.
+3. **Blocking without context** — always `select` on `ctx.Done()` when waiting on channels.
+4. **Shared mutable state** — use `sync.Map` or mutexes for concurrent reconciles.

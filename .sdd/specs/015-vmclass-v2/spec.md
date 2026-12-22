@@ -65,7 +65,7 @@ Milestone 1 (provider classes) ships all of the above behind the `supports_vm_se
 
 ## User stories
 
-Personas are those in [`constitution.md`](../../memory/constitution.md). Everything below is Milestone 1 unless marked; Milestone 1 and Milestone 2 are both in this release.
+Personas are those in [`sdd-standards.md`](../../memory/sdd-standards.md#roles-referenced-in-specs). Everything below is Milestone 1 unless marked; Milestone 1 and Milestone 2 are both in this release.
 
 ### US1 — CSP admin: a class offers a range of sizes (P1)
 

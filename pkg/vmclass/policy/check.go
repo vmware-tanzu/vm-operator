@@ -24,7 +24,9 @@ import (
 // reports; the caller decides what to do with the result.
 //
 // Every issue is in NotCompliant and names the VM field, for example
-// "spec.cpu". A field that p does not list follows p's unlistedFieldPolicy:
+// "spec.cpu". An empty VM list counts as omitted, so it is checked against
+// the list's count only when the class has no default for the VM to get.
+// A field that p does not list follows p's unlistedFieldPolicy:
 // under Deny the VM must leave it unset, except that an unlisted
 // network.interfaces permits at most one NIC. Defaults are not checked, except
 // that a BoolPolicy that cannot be overridden permits only its default.
@@ -87,7 +89,7 @@ func Check(p *vmopv1.VirtualMachineClassSpec, vm, oldVM *vmopv1.VirtualMachine) 
 	checkList(&c, spec.Child("network", "interfaces"), nicPolicy,
 		v.interfaces, o.interfaces,
 		func(path *field.Path, p *vmopv1.NetworkInterfaceListPolicy, n int, issues *ComplianceIssues) {
-			if n > 0 {
+			if n > 0 || len(p.Default) == 0 {
 				countf(path, p.Count, n, issues)
 			}
 		})
@@ -209,7 +211,7 @@ func checkField[P, V any](c *checker, path *field.Path, p *P, v, old V, rule fun
 		return
 	}
 	if why := rule(p, v); why != "" {
-		if isZero(v) {
+		if isZero(v) || fmt.Sprint(display(v)) == "" {
 			c.issues.notCompliantf(path.String(), "%s", why)
 			return
 		}
@@ -396,7 +398,7 @@ func entryCounts(path *field.Path, names []string, counts []*vmopv1.CountRange, 
 }
 
 func checkInt32List(path *field.Path, p *vmopv1.Int32ListPolicy, v []int32, issues *ComplianceIssues) {
-	if len(v) > 0 {
+	if len(v) > 0 || len(*ptrOr(p.Default)) == 0 {
 		countf(path, p.Count, len(v), issues)
 	}
 	for i, x := range v {
@@ -410,7 +412,7 @@ func checkInt32List(path *field.Path, p *vmopv1.Int32ListPolicy, v []int32, issu
 }
 
 func checkVGPUs(path *field.Path, p *vmopv1.VGPUDeviceListPolicy, v []vmopv1.VirtualMachineVGPUDevice, issues *ComplianceIssues) {
-	if len(v) > 0 {
+	if len(v) > 0 || len(p.Default) == 0 {
 		countf(path, p.Count, len(v), issues)
 	}
 	allowed := ptrOr(p.Allowed)
@@ -452,7 +454,7 @@ func checkDevices(
 	v []vmopv1.VirtualMachineDynamicDirectPathIODevice,
 	issues *ComplianceIssues) {
 
-	if len(v) > 0 {
+	if len(v) > 0 || len(p.Default) == 0 {
 		countf(path, p.Count, len(v), issues)
 	}
 	allowed := ptrOr(p.Allowed)
@@ -499,7 +501,7 @@ func checkExtraConfig(
 	v []vmopv1common.KeyValuePair,
 	issues *ComplianceIssues) {
 
-	if len(v) > 0 {
+	if len(v) > 0 || len(p.Default) == 0 {
 		countf(path, p.Count, len(v), issues)
 	}
 	allowed := ptrOr(p.Allowed)

@@ -826,9 +826,45 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 			issues, _ := check()
 			Expect(issues).To(ConsistOf("spec.reservedProfileName: is required"))
 		})
+		It("rejects an empty required value without a leading space", func() {
+			vm.Spec.ReservedProfileName = ptr.To("")
+			issues, _ := check()
+			Expect(issues).To(ConsistOf("spec.reservedProfileName: is required"))
+		})
 	})
 
 	Context("lists", func() {
+		Context("an empty VM list", func() {
+			BeforeEach(func() {
+				p.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{Count: &vmopv1.CountRange{Min: ptr.To[int32](1)}}
+			})
+			It("is checked against count.min when the class has no default", func() {
+				issues, _ := check()
+				Expect(issues).To(ConsistOf("spec.hardware.vGPUs: has 0 items, below the minimum 1"))
+			})
+			It("is not checked when the class has a default, which the VM gets", func() {
+				p.Hardware.VGPUs.Default = []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "p"}}
+				issues, _ := check()
+				Expect(issues).To(BeEmpty())
+			})
+			It("is checked for every list type", func() {
+				p.Hardware.VGPUs = nil
+				one := &vmopv1.CountRange{Min: ptr.To[int32](1)}
+				p.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{Count: one}
+				p.Network.Interfaces = &vmopv1.NetworkInterfaceListPolicy{Count: one}
+				p.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
+					PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Count: one},
+					ExtraConfig:       &vmopv1.ExtraConfigListPolicy{Count: one},
+				}
+				issues, _ := check()
+				Expect(issues).To(ConsistOf(
+					"spec.hardware.dynamicDirectPathIODevices: has 0 items, below the minimum 1",
+					"spec.network.interfaces: has 0 items, below the minimum 1",
+					"spec.advanced.pnumaNodeAffinity: has 0 items, below the minimum 1",
+					"spec.advanced.extraConfig: has 0 items, below the minimum 1",
+				))
+			})
+		})
 		It("checks the network interface count", func() {
 			p.Network.Interfaces = &vmopv1.NetworkInterfaceListPolicy{
 				Count: &vmopv1.CountRange{Max: ptr.To[int32](1)},

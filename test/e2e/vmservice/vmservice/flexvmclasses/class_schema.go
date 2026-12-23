@@ -62,13 +62,12 @@ func ClassSchemaSpec(ctx context.Context, inputGetter func() SpecInput) {
 	})
 
 	// New behavior: the class mutating webhook that defaults
-	// unlistedFieldPolicy and the device memory lock is registered for v1alpha6
-	// only. The E2E user cannot write classes, so the defaulting itself is
+	// unlistedFieldPolicy is registered for v1alpha6. The E2E user cannot write classes, so the defaulting itself is
 	// covered by envtest; this guards the deployment, since a webhook that is
 	// registered with the server but missing from the Supervisor's webhook
 	// configuration never runs. The VI admin class spec in class_devices.go
 	// checks the Deny default the webhook must agree with.
-	ginkgo.It("registers the class mutating webhook for v1alpha6 only", ginkgo.Label(FeatureLabel, "extended-functional", "experimental"), func() {
+	ginkgo.It("registers the class mutating webhook for v1alpha6 with Equivalent matching", ginkgo.Label(FeatureLabel, "extended-functional", "experimental"), func() {
 		const webhookName = "default.mutating.virtualmachineclass.v1alpha6.vmoperator.vmware.com"
 
 		list := &unstructured.UnstructuredList{}
@@ -93,8 +92,9 @@ func ClassSchemaSpec(ctx context.Context, inputGetter func() SpecInput) {
 		}
 		Expect(found).To(HaveLen(1), "the %s webhook must be registered exactly once", webhookName)
 
-		// Older API versions keep their existing admission behavior.
-		Expect(found[0]["matchPolicy"]).To(Equal("Exact"))
+		// An equivalent API version, such as a v1alpha1 write from vCenter, is
+		// converted and goes through the webhook like the validating one.
+		Expect(found[0]["matchPolicy"]).To(Equal("Equivalent"))
 		rules, _, err := unstructured.NestedSlice(found[0], "rules")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rules).To(HaveLen(1))

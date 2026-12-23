@@ -4,6 +4,11 @@
 package consts
 
 const (
+	// VMOperatorSystemNamespace is the namespace of the provider's classes.
+	// A class's parent is always resolved here, also for a copy of the class
+	// in a tenant namespace.
+	VMOperatorSystemNamespace = "vmware-system-vmop"
+
 	NSX = "nsx"
 	VDS = "vds"
 

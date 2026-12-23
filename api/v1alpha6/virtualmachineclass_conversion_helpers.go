@@ -183,6 +183,9 @@ func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
 	// An older API cannot see the class's id or name, so the preserved ones win.
 	dst.ExternalID = preserved.ExternalID
 	dst.Name = preserved.Name
+	// An older API cannot see or edit the parent references, so the
+	// preserved ones win.
+	dst.ParentClassRefs = slices.Clone(preserved.ParentClassRefs)
 	// An older API cannot see or edit the unlisted-field policy, so the
 	// preserved one wins. An unset policy restores as Deny.
 	dst.UnlistedFieldPolicy = preserved.UnlistedFieldPolicy
@@ -269,6 +272,7 @@ func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.Object
 	data.Spec.Hardware.VGPUs = in.Spec.Hardware.VGPUs
 	data.Spec.Hardware.DynamicDirectPathIODevices = in.Spec.Hardware.DynamicDirectPathIODevices
 	data.Spec.UnlistedFieldPolicy = in.Spec.UnlistedFieldPolicy
+	data.Spec.ParentClassRefs = in.Spec.ParentClassRefs
 	data.Spec.Hardware.Version = in.Spec.Hardware.Version
 	preserveClassCompute(&data.Spec, &in.Spec)
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClass")
@@ -286,6 +290,7 @@ func PreserveClassInstanceConversionData(in *VirtualMachineClassInstance, outMet
 	data.Spec.Hardware.VGPUs = in.Spec.Hardware.VGPUs
 	data.Spec.Hardware.DynamicDirectPathIODevices = in.Spec.Hardware.DynamicDirectPathIODevices
 	data.Spec.UnlistedFieldPolicy = in.Spec.UnlistedFieldPolicy
+	data.Spec.ParentClassRefs = in.Spec.ParentClassRefs
 	data.Spec.Hardware.Version = in.Spec.Hardware.Version
 	preserveClassCompute(&data.Spec.VirtualMachineClassSpec, &in.Spec.VirtualMachineClassSpec)
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClassInstance")

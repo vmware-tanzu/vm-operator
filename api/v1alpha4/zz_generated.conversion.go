@@ -2303,6 +2303,7 @@ func autoConvert_v1alpha6_VirtualMachineClassSpec_To_v1alpha4_VirtualMachineClas
 	// WARNING: in.Name requires manual conversion: does not exist in peer-type
 	out.ControllerName = in.ControllerName
 	// WARNING: in.UnlistedFieldPolicy requires manual conversion: does not exist in peer-type
+	// WARNING: in.ParentClassRefs requires manual conversion: does not exist in peer-type
 	if err := Convert_v1alpha6_VirtualMachineClassHardware_To_v1alpha4_VirtualMachineClassHardware(&in.Hardware, &out.Hardware, s); err != nil {
 		return err
 	}

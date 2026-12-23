@@ -144,9 +144,12 @@ type VirtualMachineClassSpec struct {
 	// ExternalID is the class's id, which clients use to address it across
 	// Supervisors and namespaces. In the system namespace it equals
 	// metadata.name; a copy of the class in another namespace carries the id of
-	// the class it was copied from. It cannot be changed once set.
+	// the class it was copied from. It is a DNS subdomain of at most 200
+	// characters: lowercase letters, digits, "-" and ".", where each part
+	// between dots starts and ends with a letter or digit. It cannot be changed
+	// once set.
 	// If unset, it is set to metadata.name.
-	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:MaxLength=200
 	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$`
 	ExternalID string `json:"externalID,omitempty"`
 
@@ -155,11 +158,13 @@ type VirtualMachineClassSpec struct {
 	// Name is the class's user-facing name, which a VirtualMachine references
 	// in spec.className. In a namespace other than the system namespace it
 	// equals metadata.name; in the system namespace it is the name that copies
-	// of the class get, and it need not be unique there. It cannot be changed
-	// once set.
+	// of the class get, and it need not be unique there. It is a DNS
+	// subdomain of at most 200 characters: lowercase letters, digits, "-" and
+	// ".", where each part between dots starts and ends with a letter or digit.
+	// It cannot be changed once set.
 	// If unset, it is set to the name of the class object, which in the system
 	// namespace is the class's id.
-	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:MaxLength=200
 	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$`
 	Name string `json:"name,omitempty"`
 

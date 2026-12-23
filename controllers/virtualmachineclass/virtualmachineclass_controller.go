@@ -15,6 +15,7 @@ import (
 	"github.com/cespare/xxhash/v2"
 	"github.com/go-logr/logr"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	ctrlbuilder "sigs.k8s.io/controller-runtime/pkg/builder"
@@ -34,6 +35,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/patch"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
+	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 )
 
 // AddToManager adds this package's controller to the provided manager.
@@ -199,6 +201,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 }
 
 func (r *Reconciler) ReconcileNormal(vmClassCtx *pkgctx.VirtualMachineClassContext) error {
+	if err := r.reconcileParentCycle(vmClassCtx); err != nil {
+		return err
+	}
+
 	// Reconcile VM class instances if the Supervisor supports it.
 	if pkgcfg.FromContext(vmClassCtx).Features.ImmutableClasses {
 		vmClassCtx.Logger.Info("Reconciling VirtualMachineClassInstances for VM class")
@@ -373,6 +379,48 @@ func (r *Reconciler) reconcileInstance(ctx *pkgctx.VirtualMachineClassContext) e
 			ctx.Logger.Error(err, "patch failed")
 			return err
 		}
+	}
+
+	return nil
+}
+
+// reconcileParentCycle reports a parent chain that leads back to the class as
+// VirtualMachineClassReady=False. It only owns that one reason: it clears the
+// condition once the cycle is gone, and leaves a Ready condition with any other
+// reason alone.
+func (r *Reconciler) reconcileParentCycle(
+	vmClassCtx *pkgctx.VirtualMachineClassContext) error {
+
+	vmClass := vmClassCtx.VMClass
+
+	chain, err := vmopv1util.FindParentCycle(
+		vmClassCtx,
+		r.Client,
+		pkgcfg.FromContext(vmClassCtx).PodNamespace,
+		vmClass)
+	if err != nil {
+		return err
+	}
+
+	if len(chain) > 0 {
+		apimeta.SetStatusCondition(&vmClass.Status.Conditions, metav1.Condition{
+			Type:               vmopv1.VirtualMachineClassConditionReady,
+			Status:             metav1.ConditionFalse,
+			Reason:             vmopv1.VirtualMachineClassReasonParentCycle,
+			Message:            "parent classes form a cycle: " + strings.Join(chain, " -> "),
+			ObservedGeneration: vmClass.Generation,
+		})
+		return nil
+	}
+
+	if c := apimeta.FindStatusCondition(
+		vmClass.Status.Conditions,
+		vmopv1.VirtualMachineClassConditionReady); c != nil &&
+		c.Reason == vmopv1.VirtualMachineClassReasonParentCycle {
+
+		apimeta.RemoveStatusCondition(
+			&vmClass.Status.Conditions,
+			vmopv1.VirtualMachineClassConditionReady)
 	}
 
 	return nil

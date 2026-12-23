@@ -13,6 +13,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -105,6 +106,76 @@ func unitTestsReconcile() {
 	Context("ReconcileNormal", func() {
 		BeforeEach(func() {
 			initObjects = append(initObjects, vmClass)
+		})
+
+		Context("parent class cycles", func() {
+			const systemNS = "vmware-system-vmop"
+
+			newClass := func(name, parent string) *vmopv1.VirtualMachineClass {
+				c := &vmopv1.VirtualMachineClass{
+					ObjectMeta: metav1.ObjectMeta{Namespace: systemNS, Name: name},
+				}
+				if parent != "" {
+					c.Spec.ParentClassRefs = []vmopv1.VirtualMachineClassParentReference{{Name: parent}}
+				}
+				return c
+			}
+
+			var a *vmopv1.VirtualMachineClass
+
+			BeforeEach(func() {
+				pkgcfg.SetContext(vmClassCtx, func(config *pkgcfg.Config) {
+					config.PodNamespace = systemNS
+				})
+				a = newClass("a", "b")
+				vmClassCtx.VMClass = a
+				initObjects = append(initObjects, a, newClass("b", "a"))
+			})
+
+			readyCondition := func() *metav1.Condition {
+				return apimeta.FindStatusCondition(
+					a.Status.Conditions, vmopv1.VirtualMachineClassConditionReady)
+			}
+
+			It("marks the class not ready and names the chain", func() {
+				Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+
+				c := readyCondition()
+				Expect(c).ToNot(BeNil())
+				Expect(c.Status).To(Equal(metav1.ConditionFalse))
+				Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonParentCycle))
+				Expect(c.Message).To(ContainSubstring("a -> b -> a"))
+			})
+
+			When("the cycle is gone", func() {
+				It("clears the condition it set", func() {
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+					Expect(readyCondition()).ToNot(BeNil())
+
+					a.Spec.ParentClassRefs = nil
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+					Expect(readyCondition()).To(BeNil())
+				})
+
+				It("leaves a Ready condition with another reason alone", func() {
+					a.Spec.ParentClassRefs = nil
+					apimeta.SetStatusCondition(&a.Status.Conditions, metav1.Condition{
+						Type:   vmopv1.VirtualMachineClassConditionReady,
+						Status: metav1.ConditionFalse,
+						Reason: "ParentNotFound",
+					})
+
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+					Expect(readyCondition()).ToNot(BeNil())
+					Expect(readyCondition().Reason).To(Equal("ParentNotFound"))
+				})
+			})
+
+			It("does not mark a class outside the system namespace", func() {
+				a.Namespace = "ns"
+				Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+				Expect(readyCondition()).To(BeNil())
+			})
 		})
 
 		Context("when ImmutableClasses feature is disabled", func() {

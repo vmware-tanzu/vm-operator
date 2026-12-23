@@ -51,13 +51,15 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr ctrlmgr.Manager) err
 }
 
 // NewValidator returns the package's Validator.
-func NewValidator(_ client.Client) builder.Validator {
+func NewValidator(c client.Client) builder.Validator {
 	return validator{
+		client:    c,
 		converter: runtime.DefaultUnstructuredConverter,
 	}
 }
 
 type validator struct {
+	client    client.Client
 	converter runtime.UnstructuredConverter
 }
 
@@ -74,6 +76,11 @@ func (v validator) ValidateCreate(ctx *pkgctx.WebhookRequestContext) admission.R
 	var fieldErrs field.ErrorList
 
 	fieldErrs = append(fieldErrs, validateIdentity(ctx, vmClass)...)
+	cycleErrs, err := validateParentClassRefsCycle(ctx, v.client, vmClass)
+	if err != nil {
+		return webhook.Errored(http.StatusInternalServerError, err)
+	}
+	fieldErrs = append(fieldErrs, cycleErrs...)
 	fieldErrs = append(fieldErrs, v.validatePolicies(ctx, vmClass)...)
 	vGPUErrs, warnings := v.validateVGPUs(vmClass.Spec.Hardware.VGPUs)
 	fieldErrs = append(fieldErrs, vGPUErrs...)
@@ -109,6 +116,17 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 	var fieldErrs field.ErrorList
 
 	fieldErrs = append(fieldErrs, validateIdentity(ctx, vmClass)...)
+
+	// Check the parent chain only when the references change, so an update
+	// that leaves them alone is not rejected for a cycle that another class's
+	// edit completed.
+	if !apiequality.Semantic.DeepEqual(vmClass.Spec.ParentClassRefs, oldVMClass.Spec.ParentClassRefs) {
+		cycleErrs, err := validateParentClassRefsCycle(ctx, v.client, vmClass)
+		if err != nil {
+			return webhook.Errored(http.StatusInternalServerError, err)
+		}
+		fieldErrs = append(fieldErrs, cycleErrs...)
+	}
 
 	// Check requests, limits and device policies only when they change, so an
 	// update that leaves them alone, such as vCenter re-syncing a class, is not

@@ -15,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation/field"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
@@ -983,4 +984,88 @@ var _ = Describe("class id and name", Label(testlabels.API, testlabels.Validatio
 		Entry("accepts a name that equals metadata.name and the source's id", "abc123", "gold", true),
 		Entry("rejects a name that differs from metadata.name", "abc123", "silver", false),
 	)
+})
+
+var _ = Describe("parentClassRefs cycles", Label(testlabels.API, testlabels.Validation, testlabels.Webhook), func() {
+	const systemNS = "vmware-system-vmop"
+
+	newClass := func(namespace, name string, parents ...string) *vmopv1.VirtualMachineClass {
+		c := &vmopv1.VirtualMachineClass{}
+		c.Namespace, c.Name = namespace, name
+		for _, p := range parents {
+			c.Spec.ParentClassRefs = append(c.Spec.ParentClassRefs,
+				vmopv1.VirtualMachineClassParentReference{Name: p})
+		}
+		return c
+	}
+
+	// validate writes class, with existing in the cluster, as a create or, when
+	// old is non-nil, as an update.
+	validate := func(class, old *vmopv1.VirtualMachineClass, existing ...client.Object) admission.Response {
+		obj, err := builder.ToUnstructured(class)
+		Expect(err).ToNot(HaveOccurred())
+		var oldObj *unstructured.Unstructured
+		if old != nil {
+			oldObj, err = builder.ToUnstructured(old)
+			Expect(err).ToNot(HaveOccurred())
+		}
+		ctx := suite.NewUnitTestContextForValidatingWebhook(obj, oldObj, existing...)
+		ctx.WebhookContext.Namespace = systemNS
+		if old != nil {
+			return ctx.ValidateUpdate(&ctx.WebhookRequestContext)
+		}
+		return ctx.ValidateCreate(&ctx.WebhookRequestContext)
+	}
+
+	It("accepts a class with no parent", func() {
+		Expect(validate(newClass(systemNS, "a"), nil).Allowed).To(BeTrue())
+	})
+
+	It("accepts a parent that does not exist", func() {
+		Expect(validate(newClass(systemNS, "a", "missing"), nil).Allowed).To(BeTrue())
+	})
+
+	It("accepts a chain that ends", func() {
+		Expect(validate(
+			newClass(systemNS, "c", "b"), nil,
+			newClass(systemNS, "b", "a"), newClass(systemNS, "a")).Allowed).To(BeTrue())
+	})
+
+	It("rejects a class that is its own parent", func() {
+		resp := validate(newClass(systemNS, "a", "a"), nil)
+		Expect(resp.Allowed).To(BeFalse())
+		Expect(string(resp.Result.Reason) + resp.Result.Message).To(ContainSubstring("a -> a"))
+	})
+
+	It("rejects a cycle through two classes on create", func() {
+		resp := validate(newClass(systemNS, "a", "b"), nil, newClass(systemNS, "b", "a"))
+		Expect(resp.Allowed).To(BeFalse())
+		Expect(string(resp.Result.Reason) + resp.Result.Message).To(ContainSubstring("a -> b -> a"))
+	})
+
+	It("rejects a cycle through three classes on update", func() {
+		old := newClass(systemNS, "a")
+		resp := validate(
+			newClass(systemNS, "a", "c"), old,
+			newClass(systemNS, "c", "b"), newClass(systemNS, "b", "a"))
+		Expect(resp.Allowed).To(BeFalse())
+		Expect(string(resp.Result.Reason) + resp.Result.Message).To(ContainSubstring("a -> c -> b -> a"))
+	})
+
+	It("does not walk the chain when an update leaves the references alone", func() {
+		class := newClass(systemNS, "a", "b")
+		Expect(validate(class, class.DeepCopy(), newClass(systemNS, "b", "a")).Allowed).To(BeTrue())
+	})
+
+	It("accepts a parent that is part of a cycle that excludes the class", func() {
+		Expect(validate(
+			newClass(systemNS, "d", "b"), nil,
+			newClass(systemNS, "b", "c"), newClass(systemNS, "c", "b")).Allowed).To(BeTrue())
+	})
+
+	It("accepts a namespace copy named like a class in its own chain", func() {
+		Expect(validate(
+			newClass("ns", "a", "b"), nil,
+			newClass(systemNS, "b", "a"), newClass(systemNS, "a")).Allowed).To(BeTrue())
+	})
 })

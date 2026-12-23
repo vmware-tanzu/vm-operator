@@ -11,6 +11,7 @@ import (
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/common"
@@ -58,6 +59,48 @@ func ClassSchemaSpec(ctx context.Context, inputGetter func() SpecInput) {
 			Expect(policy).To(HaveKey("allowed"), name)
 			Expect(policy).To(HaveKey("required"), name)
 		}
+	})
+
+	// New behavior: the class mutating webhook that defaults
+	// unlistedFieldPolicy is registered for v1alpha6. The E2E user cannot write classes, so the defaulting itself is
+	// covered by envtest; this guards the deployment, since a webhook that is
+	// registered with the server but missing from the Supervisor's webhook
+	// configuration never runs. The VI admin class spec in class_devices.go
+	// checks the Deny default the webhook must agree with.
+	ginkgo.It("registers the class mutating webhook for v1alpha6 with Equivalent matching", ginkgo.Label(FeatureLabel, "extended-functional", "experimental"), func() {
+		const webhookName = "default.mutating.virtualmachineclass.v1alpha6.vmoperator.vmware.com"
+
+		list := &unstructured.UnstructuredList{}
+		list.SetGroupVersionKind(schema.GroupVersionKind{
+			Group:   "admissionregistration.k8s.io",
+			Version: "v1",
+			Kind:    "MutatingWebhookConfigurationList",
+		})
+		Expect(client.List(ctx, list)).To(Succeed())
+
+		var found []map[string]any
+		for _, config := range list.Items {
+			webhooks, _, err := unstructured.NestedSlice(config.Object, "webhooks")
+			Expect(err).NotTo(HaveOccurred())
+			for _, w := range webhooks {
+				webhook, ok := w.(map[string]any)
+				Expect(ok).To(BeTrue())
+				if webhook["name"] == webhookName {
+					found = append(found, webhook)
+				}
+			}
+		}
+		Expect(found).To(HaveLen(1), "the %s webhook must be registered exactly once", webhookName)
+
+		// An equivalent API version, such as a v1alpha1 write from vCenter, is
+		// converted and goes through the webhook like the validating one.
+		Expect(found[0]["matchPolicy"]).To(Equal("Equivalent"))
+		rules, _, err := unstructured.NestedSlice(found[0], "rules")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rules).To(HaveLen(1))
+		versions, _, err := unstructured.NestedStringSlice(rules[0].(map[string]any), "apiVersions")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(versions).To(Equal([]string{"v1alpha6"}))
 	})
 
 	// Existing behavior: the v1alpha5 schema still carries the profile ID that

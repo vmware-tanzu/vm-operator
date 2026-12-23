@@ -11,6 +11,7 @@ import (
 	"reflect"
 
 	admissionv1 "k8s.io/api/admission/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -20,6 +21,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/pkg/builder"
+	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/classcpu"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/classzone"
@@ -95,11 +97,17 @@ func (m mutator) Mutate(ctx *pkgctx.WebhookRequestContext) admission.Response {
 		if SetIdentity(modified) {
 			wasMutated = true
 		}
+		if m.applyDefaults(ctx, modified) {
+			wasMutated = true
+		}
 	case admissionv1.Update:
 		oldObj, err := m.vmClassFromUnstructured(ctx.OldObj)
 		if err != nil {
 			return admission.Errored(http.StatusInternalServerError, err)
 		}
+		// Only an update that changes the spec is defaulted, so metadata-only
+		// writes, such as finalizer removal, stay untouched.
+		specChanged := !apiequality.Semantic.DeepEqual(modified.Spec, oldObj.Spec)
 		if SetControllerName(modified, oldObj) {
 			wasMutated = true
 		}
@@ -110,6 +118,9 @@ func (m mutator) Mutate(ctx *pkgctx.WebhookRequestContext) admission.Response {
 		// A class written before spec.externalID and spec.name existed has
 		// neither, so fill them on its next update.
 		if SetIdentity(modified) {
+			wasMutated = true
+		}
+		if specChanged && m.applyDefaults(ctx, modified) {
 			wasMutated = true
 		}
 	case admissionv1.Delete, admissionv1.Connect:
@@ -131,6 +142,34 @@ func (m mutator) Mutate(ctx *pkgctx.WebhookRequestContext) admission.Response {
 		return admission.Errored(http.StatusInternalServerError, err)
 	}
 	return admission.PatchResponseFromRaw(ctx.RawObj, rawModified)
+}
+
+// applyDefaults defaults the fields the class mutating webhook owns when the
+// VMServiceClasslessVM capability is enabled, and reports whether it changed
+// any. Today that is only unlistedFieldPolicy. The webhook does not set the
+// memory reservation lock for a class that attaches devices: whether a
+// class's default VM is fully reserved is a validation (vmop-4325), because
+// requests.memory equal to the size is an equally valid way to meet it.
+// Number ranges are never completed.
+func (m mutator) applyDefaults(
+	ctx *pkgctx.WebhookRequestContext,
+	vmClass *vmopv1.VirtualMachineClass) bool {
+
+	if !pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
+		return false
+	}
+	// A class that is being deleted only has its finalizers removed.
+	if !vmClass.DeletionTimestamp.IsZero() {
+		return false
+	}
+
+	spec := &vmClass.Spec
+	if spec.UnlistedFieldPolicy == "" {
+		spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+		return true
+	}
+
+	return false
 }
 
 // zoneStep resolves the defaults of a class that depend on zone data, which may

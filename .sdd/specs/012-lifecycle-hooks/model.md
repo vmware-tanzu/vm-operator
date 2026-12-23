@@ -87,11 +87,11 @@ Namespace deletion removes every lifecycle object directly, bypassing owner refe
 
 ## New `VirtualMachine` API surface (this repo, `api/v1alpha6`)
 
-One new condition type, `VirtualMachineConditionLifecycleHookReady` (`"LifecycleHookReady"`), reflecting the last evaluated stage that has hooks. Additive to `api/v1alpha6` (see `api/v1alpha6/condition_consts.go`); no version bump or conversion.
+One new condition type, `VirtualMachineConditionLifecycleHookReady` (`"LifecycleHookReady"`), reflecting the last evaluated stage that has hooks. Additive to `api/v1alpha6` (see `api/v1alpha6/virtualmachine_types.go`); no version bump or conversion.
 
 | Field | Value |
 |---|---|
-| `reason` | The stage: `CreateStage`, `PowerStateChangeStage`, `DeleteStage`, `ResourceDeleteStage`. |
+| `reason` | The stage: `CreateStage`, `PowerStateChangeStage`, `DeleteStage`, `ResourceDeleteStage`; or `EvaluationFailed` for a failure before the stage is known. |
 | `status` | `True` when the stage's hooks finished without failure, or the hold was abandoned. `False` while blocked, or when a hook failed. `Unknown` when VM Operator could not evaluate the stage's hooks. |
 | `message` | The stage's `HooksReady` message, prefixed by VM Operator (below). |
 | `lastTransitionTime` | Set by `conditions.Set`: updated when status, reason or message changes. |
@@ -106,6 +106,7 @@ One new condition type, `VirtualMachineConditionLifecycleHookReady` (`"Lifecycle
 | `HooksReady=True/HookFailed` | released, action does not run; the next reach re-pauses | `False` | `<Stage> hook failed: <msg>` |
 | Abandon | released | `True` | — |
 | The stage's hooks cannot be evaluated (e.g. reading the `LifecycleState` fails) | held, retried | `Unknown` | `Could not evaluate <Stage> hooks: <error>` |
+| The same, at reconcile start before any stage is known (not for a `409`) | reconcile returns the error, retried | `Unknown`, reason `EvaluationFailed`; removed on the next success while it still carries that reason | `Could not evaluate lifecycle hooks: <error>` |
 
 The prefix comes from `HooksReady`'s status and reason. `False` does not by itself mean blocked; the message says which. The condition is absent until a stage with hooks is reached, and never written for a VM in a namespace with no hooks; consumers treat absent as `True`. At most one stage is blocked at a time (`Delete` resolves before `ResourceDelete`; `Create`, `PowerStateChange` and `Delete` are mutually exclusive by VM phase).
 

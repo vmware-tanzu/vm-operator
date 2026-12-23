@@ -9,7 +9,7 @@ This feature is **consumer-only**: the `lifecycle.vcfa.vmware.com` CRDs are owne
 
 ### `LifecycleStages` (cluster-scoped)
 
-One instance for the `VirtualMachine` CRD, `vmoperator-stages`. VM Operator publishes it on every startup when `Features.LifecycleHooks` is set, after capabilities are resolved and before the manager starts. It creates the object if absent and otherwise overwrites `spec` with the four stages below, since VM Operator owns the whole instance. When the capability is disabled nothing is published, and an instance left by an earlier run is not deleted (it is inert without `LifecycleState`s).
+One instance for the `VirtualMachine` CRD, `vmoperator-stages`. VM Operator publishes it on every startup when `Features.LifecycleHooks` is set, after capabilities are resolved and before the manager starts. It creates the object if absent. Otherwise it adds those of the four stages below that are missing and updates descriptions. Any other stage is kept, since a newer VM Operator may have added it, so a stage is never removed, including one that a later version stops publishing. If `spec.target` or another field of one of the four stages differs, nothing is written and a `DeclarationMismatch` Warning event is emitted on the object. When the capability is disabled nothing is published, and an instance left by an earlier run is not deleted (it is inert without `LifecycleState`s).
 
 | Field | Value |
 |---|---|

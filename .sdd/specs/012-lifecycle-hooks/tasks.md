@@ -95,7 +95,7 @@ With the capability on and a hook registered for `ResourceDelete`, removal of VM
 With the capability on, every start applies `vmoperator-stages`. With it off, nothing is applied or deleted.
 
 - [x] T052 `main.go`: add `initLifecycleStages()` after `initCRDs()`; build a client from a scheme with `lifecyclev1`, call `lifecycle.PublishStages`; log and continue on error, never exit
-- [ ] T053 [P] Add an envtest case (`testlabels.EnvTest`) for `PublishStages` against the real `LifecycleStages` CRD: creates `vmoperator-stages` with the four stages; an edited or deleted object is restored by the next call
+- [ ] T053 [P] Add an envtest case (`testlabels.EnvTest`) for `PublishStages` against the real `LifecycleStages` CRD: creates `vmoperator-stages` with the four stages; a deleted object or a removed stage is restored by the next call, and an edited stage is left as is
 - [ ] T054 [P] Add E2E coverage in `test/e2e/vmservice/vmservice/virtualmachine/vm_lifecycle_hooks.go` (SC-011): with the capability on, `vmoperator-stages` exists with the four stages after startup, and is restored after deletion plus a VM Operator restart; with it off, VM Operator creates no `LifecycleStages` object
 
 ## Simplification
@@ -122,6 +122,13 @@ A `LifecycleState` that cannot be read or validated no longer stops the VM's who
 - [x] T065 [vmop-3851] `pkg/lifecycle/stage.go`: replace `GetOrCreateLifecycleState` with `AdoptLifecycleState`, which only adds the finalizer, ignores a `409` and writes no condition; `ReconcileStage` keeps the get-or-create internally. `StatusChangedPredicate` passes any update that leaves the object without the finalizer, so an ignored `409` is retried. Remove `EvaluationFailed` from `api/v1alpha6/virtualmachine_types.go`
 - [x] T066 [vmop-3851] Remove the call from `ReconcileNormal`; `updateVirtualMachine` calls `AdoptLifecycleState` before its first step and accumulates an error instead of returning it
 - [x] T067 [vmop-3851] Tests: adoption, the ignored `409`, creation through a checkpoint and the predicate (`stage_test.go`); adoption with no power change and before an early return, and an unbound `LifecycleState` that holds only the power change (`testlabels.VCSim`); `ReconcileNormal` reaching the provider with an unbound `LifecycleState` (VM controller)
+
+## Merge the published stages
+
+An older VM Operator starting during an upgrade no longer removes stages that a newer one added.
+
+- [x] T068 [P] `pkg/lifecycle/stages.go`: `PublishStages` adds its missing stages to `vmoperator-stages`, updates descriptions and keeps the other stages, with an optimistic-lock patch instead of `CreateOrPatch`. For any other difference it writes nothing and emits a `DeclarationMismatch` Warning event. Tests in `stages_test.go`: unknown stage kept, missing stage added, description updated, each kind of mismatch, and a stage added between the read and the write
+- [x] T069 `main.go`: call `initLifecycleStages()` after `initManager()` and pass the manager's event recorder
 
 ## Not in this change set
 

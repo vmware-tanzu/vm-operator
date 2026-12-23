@@ -32,7 +32,7 @@ Implements [`spec.md`](./spec.md): VM Operator pauses and resumes four `VirtualM
 | RBAC markers | OK | §6. |
 | E2E ships with the behavior | OK | All four stages are cluster-observable; see "E2E". |
 | Feature flag rollout documented | OK | Capability-gated; see "Rollout / migration". |
-| Startup behavior follows existing pattern | OK | `initLifecycleStages()` mirrors `initCRDs()` (after `initFeatures()`, gated on `Features`); logic lives in `pkg/lifecycle`, not `main.go` (§7). |
+| Startup behavior follows existing pattern | OK | `initLifecycleStages()` mirrors `initCRDs()` (own small client, gated on `Features`, errors logged), but runs after `initManager()` for its event recorder; logic lives in `pkg/lifecycle`, not `main.go` (§7). |
 
 No constitutional rule is bent. "Complexity tracking" lists deviations from repository defaults.
 
@@ -46,7 +46,7 @@ external/lifecycle/                  # new module, vendored types only
   api/v1alpha1/
     doc.go
     groupversion_info.go
-    lifecyclestages_types.go         # CreateOrPatch target (startup)
+    lifecyclestages_types.go         # created or extended at startup
     lifecyclestate_types.go          # Get/Create/Patch target
     lifecyclesubscribedstages_types.go  # cached Get only
     lifecyclehook_types.go           # envtest fixtures only
@@ -56,7 +56,7 @@ external/lifecycle/                  # new module, vendored types only
 
 pkg/lifecycle/
   stages.go                          # PublishStages: desired
-                                     # vmoperator-stages + CreateOrPatch
+                                     # vmoperator-stages, merged by name
   stages_test.go
   stage.go                           # ReconcileStage,
                                      # AdoptLifecycleState,
@@ -82,7 +82,7 @@ test/e2e/vmservice/vmservice/virtualmachine/
 
 ```
 main.go                              # + initLifecycleStages(), after
-                                     #   initCRDs()
+                                     #   initManager()
 Makefile                             # + external/lifecycle paths in
                                      #   generate-go and
                                      #   generate-external-manifests
@@ -232,12 +232,15 @@ None.
 
 VM Operator applies `vmoperator-stages` itself on every start, so the Lifecycle Operator can discover the four stages without a packaging step (spec G6a, model.md "`LifecycleStages`").
 
-- **Where**: `initLifecycleStages()` in `main.go`, called right after `initCRDs()` and before `initManager()`. `initFeatures()` has already resolved `Features.LifecycleHooks` by then. It builds a small client from a scheme with `lifecyclev1`, as `initCRDs()` and `initFeatures()` do, and calls `lifecycle.PublishStages`.
+- **Where**: `initLifecycleStages()` in `main.go`, called right after `initManager()`, for the manager's event recorder, and before `mgr.Start()`. `initFeatures()` has already resolved `Features.LifecycleHooks` by then. It builds a small client from a scheme with `lifecyclev1`, as `initCRDs()` and `initFeatures()` do, and calls `lifecycle.PublishStages`.
 - **Gate**: `PublishStages` returns immediately when `Features.LifecycleHooks` is false: no get, create, patch or delete.
-- **Operation**: `controllerutil.CreateOrPatch` on the cluster-scoped `vmoperator-stages`, setting `spec.target` and `spec.stages` to the desired value, defined in Go in `stages.go`. VM Operator owns the whole instance, so a drifted `spec` is overwritten; an unchanged object is not written. Every replica runs it and converges on the same constant value.
+- **Operation**: get the cluster-scoped `vmoperator-stages`, then create it, or merge the desired stages, defined in Go in `stages.go`, into `spec.stages` by name. A missing stage is added, a different description is updated, and a stage this version does not know is kept, so an older version starting during an upgrade does not remove a stage a newer one added. An unchanged object is not written.
+- **Mismatch**: if `spec.target` or any other field of a known stage differs, nothing is written, not even a missing stage, and a `DeclarationMismatch` Warning event naming the differences is emitted on the object (in the `default` namespace, since the object is cluster-scoped). It is not an error, because a retry cannot resolve it. A later version that changes the `type`, `blocking`, `conditionName` or `eventName` of a published stage therefore needs an explicit migration.
+- **Concurrent starts**: a merge patch replaces the whole list, so the patch carries an optimistic lock (`CreateOrPatch` has none). A conflict, or `AlreadyExists` from two replicas creating it, is retried from a fresh read.
+- **Found by name**: WIKI page 3143162932 finds the declaration by `spec.target` and also reports a second one for the same target. VM Operator only looks at `vmoperator-stages`, the one it owns, and does not list the others.
 - **Failure**: log and continue, like `initCRDs()`, after a short bounded exponential backoff. A failed publish never blocks startup or VMs (G5); the only effect is that no hook can be registered for `VirtualMachine` until the next start.
 - **Disabled**: nothing is applied and nothing is deleted. An instance left by an earlier enabled run is inert, because VM Operator then creates no `LifecycleState`.
-- **Existing pattern**: `pkgcrd.Install` is the only other startup step that applies cluster objects based on `Features`. It handles CRDs and deletes on disable, so it is not extended. `CreateOrPatch` is already used by `vmprovider.go` and the policy reconciler.
+- **Existing pattern**: `pkgcrd.Install` is the only other startup step that applies cluster objects based on `Features`. It handles CRDs and deletes on disable, so it is not extended.
 
 ## Reconcile flow
 
@@ -299,7 +302,7 @@ The library is unit-testable on its own, with no cluster and no capability rollo
 - **Capability off**: the four stage call sites make zero `LifecycleState`/`LifecycleSubscribedStages` calls, counted by an `interceptor.Funcs` on the fake client (`Get`, `Create`, `Patch`), not by the `APIReader`, in this package; the controller tests assert outcomes only and do not count calls; a leftover `LifecycleHookReady` is left unchanged.
 - **Another stage still paused**: released in one write with a pause, a wait, a release or an unhooked checkpoint; the unhooked checkpoint sets `True` with the released stage's reason, and does not proceed on a conflict.
 - **`AbandonStage`**: paused, with `HooksReady` absent, `False` or `True` → `(false, true)`, condition `True`; other paused stages untouched; not paused or no `LifecycleState` → no patch and nothing created.
-- **`PublishStages`** (`pkg/lifecycle/stages_test.go`, fake client): absent → created with exactly the four stages; drifted `spec` → restored; already correct → no write; capability off → zero API calls (call-counting fake).
+- **`PublishStages`** (`pkg/lifecycle/stages_test.go`, fake client): absent → created with exactly the four stages; different description → updated; any other difference, alone or with a missing stage → no write and one `DeclarationMismatch` event; missing stage → added; unknown stage → kept; stage added between the read and the write → conflict retried and the stage kept; already correct → no write; capability off → zero API calls (call-counting fake).
 - **`StatusChangedPredicate`**: `Create` and spec-only `Update` with the finalizer and `Generic` filtered; `Create` and any `Update` without it, status `Update` and `Delete` pass.
 
 `pkg/providers/vsphere/vmprovider_vm_lifecyclehooks_test.go`, registered from the `vmprovider_vm_test.go` index like the other per-topic files:
@@ -321,7 +324,7 @@ The library is unit-testable on its own, with no cluster and no capability rollo
 
 The Lifecycle Operator is stood in by test code (tier 1), or by `test/builder/fakelifecycle` (tier 2), which mirrors `LifecycleHook` create/delete into `LifecycleSubscribedStages` and into a new or existing `LifecycleState`'s `spec.stages[]`, and rejects non-canonical State names and switch transitions outside the Lifecycle Operator's table. Neither tier computes `HooksReady`; tests set it directly.
 
-- **Startup publishing** (tier 1): `PublishStages` against the vendored `LifecycleStages` CRD creates `vmoperator-stages`; editing or deleting it and publishing again restores it.
+- **Startup publishing** (tier 1): `PublishStages` against the vendored `LifecycleStages` CRD creates `vmoperator-stages`; deleting it or one of its stages and publishing again restores it; an edited stage is left as is.
 - **Watch** (tier 1): a `HooksReady` flip re-queues the owning VM; VM Operator's own `spec` write does not; the Lifecycle Operator creating a status entry after a pause does; removing a status entry after a release does.
 - **VM controller intg suite**: the watch registers once at startup, so the suite keeps `Features.LifecycleHooks` on. The existing create, update and delete specs also run with it set to `false` on the suite context for that spec, as the `WorkloadDomainIsolation` specs do, so the capability-off behavior stays covered (SC-005). The watch stays registered in that run; a re-queue is allowed and must make no `LifecycleState` call.
 - **Sequencing** (tier 1): hooks on all four stages; the VM never passes a stage before its `HooksReady` flip; ResourceDelete is not paused until Delete resolves; the `LifecycleState` is gone once both finalizers clear.

@@ -101,20 +101,22 @@ Found on 2026-12-22 by comparing WIKI page 3143162934 ("VM Operator integration 
 
 ## 8. `PublishStages` can remove stages
 
-**Page**: create `vmoperator-stages` if it is missing and add missing stages; never remove or narrow a stage.
+**Page**: create `vmoperator-stages` if it is missing and add missing stages; never remove or narrow a stage. The general page, WIKI page 3143162932, adds: a different description may be updated; for any other difference, change nothing and emit a `DeclarationMismatch` Warning event.
 
-**Code**: `PublishStages` overwrites the whole spec at every start, so an older version starting during an upgrade could remove stages that a newer one added.
+**Problem**: `PublishStages` overwrote the whole spec at every start, so an older version starting during an upgrade could remove stages that a newer one added.
 
-- [ ] Merge the desired stages into the existing list by name and keep unknown stages.
-- [ ] Decide whether a known stage whose fields were edited is restored. `spec.md` SC-011 expects that today, and also expects exactly four stages.
-- [ ] Test: a stage VM Operator does not know is kept. Update `spec.md` (G6a, SC-011), `plan.md` and `model.md`.
+- [x] Merge the desired stages into the existing list by name and keep unknown stages.
+- [x] Decide whether a known stage whose fields were edited is restored. It is not, except for its description. The difference is reported with a `DeclarationMismatch` event.
+- [x] Decide whether to find the declaration by `spec.target` and report a second one, as the general page says. No: VM Operator only looks at `vmoperator-stages`.
+- [x] Use an optimistic lock, since the patch replaces the whole list and two versions can start at the same time.
+- [x] Test: a stage VM Operator does not know is kept. Update `spec.md` (G6a, SC-011), `plan.md` and `model.md`.
 
 ## 9. Smaller differences
 
 - [ ] **Finalizer name** (needs a decision before release, since a later rename needs a migration): the page has `vmoperator.vmware.com/vm-operator-state`; the code has `vmoperator.vmware.com/lifecyclestate`.
 - [ ] **`AlreadyExists` on create**: if the cache is behind or the framework creates the State first, the create returns `AlreadyExists`, and the VM briefly shows `Unknown` and retries after 1s. Do not write `Unknown` for that requeue. (A checkpoint now uses the State it just created, as the page says, since item 7 removed the earlier create in `ReconcileNormal`.)
 - [ ] **Conflict at the Create or PowerStateChange checkpoint**: the retry resolves it, but the controller emits `CreateFailure` or `UpdateFailure` first, like item 4 did for Delete. Found by reading the code; not reproduced.
-- [ ] **`PowerStateChange` description**: the published text leaves out "resume".
+- [x] **`PowerStateChange` description**: the published text left out "resume".
 - [ ] **`lifecyclestages` permissions**: the page lists get, list, watch, create and update; the code has get, create and patch, which is all it needs. Correct the page.
 
 ## 10. Open on the page

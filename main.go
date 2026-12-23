@@ -48,6 +48,7 @@ import (
 	pkgmgr "github.com/vmware-tanzu/vm-operator/pkg/manager"
 	pkgmgrinit "github.com/vmware-tanzu/vm-operator/pkg/manager/init"
 	"github.com/vmware-tanzu/vm-operator/pkg/mem"
+	"github.com/vmware-tanzu/vm-operator/pkg/record"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/kube/cource"
 	netsetutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube/networksettings"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ovfcache"
@@ -97,8 +98,6 @@ func main() {
 
 	initCRDs()
 
-	initLifecycleStages()
-
 	initClusterNetworkProviderTypes()
 
 	initRateLimiting()
@@ -106,6 +105,8 @@ func main() {
 	waitForWebhookCertificates()
 
 	initManager()
+
+	initLifecycleStages()
 
 	initWebhookServer(managerOpts.EnableWebhookClientVerification)
 
@@ -196,7 +197,8 @@ func initCRDs() {
 // initLifecycleStages publishes VM Operator's LifecycleStages instance so the
 // Lifecycle Operator can discover the VirtualMachine stages. It does nothing
 // when the lifecycle hooks capability is off. A failure is logged and never
-// blocks startup.
+// blocks startup. It runs after initManager because it uses the manager's event
+// recorder, and before the manager starts any controller.
 func initLifecycleStages() {
 	scheme := runtime.NewScheme()
 	_ = lifecyclev1.AddToScheme(scheme)
@@ -207,7 +209,11 @@ func initLifecycleStages() {
 		return
 	}
 
-	if err := lifecycle.PublishStages(logr.NewContext(ctx, setupLog), c); err != nil {
+	if err := lifecycle.PublishStages(
+		logr.NewContext(ctx, setupLog),
+		c,
+		record.New(mgr.GetEventRecorder("lifecycle-stages"))); err != nil {
+
 		setupLog.Error(err, "Failed to publish LifecycleStages")
 	}
 }

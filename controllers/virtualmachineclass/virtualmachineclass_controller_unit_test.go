@@ -144,7 +144,7 @@ func unitTestsReconcile() {
 				Expect(c).ToNot(BeNil())
 				Expect(c.Status).To(Equal(metav1.ConditionFalse))
 				Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonParentCycle))
-				Expect(c.Message).To(ContainSubstring("a -> b -> a"))
+				Expect(c.Message).To(ContainSubstring(`"b" creates a cycle`))
 			})
 
 			When("the cycle is gone", func() {
@@ -162,19 +162,52 @@ func unitTestsReconcile() {
 					apimeta.SetStatusCondition(&a.Status.Conditions, metav1.Condition{
 						Type:   vmopv1.VirtualMachineClassConditionReady,
 						Status: metav1.ConditionFalse,
-						Reason: "ParentNotFound",
+						Reason: "ZonesUnavailable",
 					})
 
 					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
 					Expect(readyCondition()).ToNot(BeNil())
-					Expect(readyCondition().Reason).To(Equal("ParentNotFound"))
+					Expect(readyCondition().Reason).To(Equal("ZonesUnavailable"))
 				})
 			})
 
-			It("does not mark a class outside the system namespace", func() {
+			It("does not mark a cycle on a class outside the system namespace", func() {
 				a.Namespace = "ns"
 				Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
 				Expect(readyCondition()).To(BeNil())
+			})
+
+			When("a parent does not exist", func() {
+				BeforeEach(func() {
+					a.Spec.ParentClassRefs = []vmopv1.VirtualMachineClassParentReference{{Name: "gone"}}
+				})
+
+				It("marks the class not ready and names the parent", func() {
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+
+					c := readyCondition()
+					Expect(c).ToNot(BeNil())
+					Expect(c.Status).To(Equal(metav1.ConditionFalse))
+					Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonParentNotFound))
+					Expect(c.Message).To(ContainSubstring(`"gone"`))
+					Expect(c.Message).To(ContainSubstring(systemNS))
+				})
+
+				It("marks a copy in another namespace, whose parent is resolved in the system namespace", func() {
+					a.Namespace = "ns"
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+					Expect(readyCondition()).ToNot(BeNil())
+					Expect(readyCondition().Reason).To(Equal(vmopv1.VirtualMachineClassReasonParentNotFound))
+				})
+
+				It("clears the condition when the parent comes back", func() {
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+					Expect(readyCondition()).ToNot(BeNil())
+
+					Expect(ctx.Client.Create(ctx, newClass("gone", ""))).To(Succeed())
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+					Expect(readyCondition()).To(BeNil())
+				})
 			})
 		})
 

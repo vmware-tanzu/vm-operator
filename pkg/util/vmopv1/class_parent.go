@@ -14,45 +14,98 @@ import (
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 )
 
-// FindParentCycle reports whether the parent chain of vmClass leads back to
-// vmClass. When it does, the result is the chain of class names, from vmClass
-// back to vmClass, for example [a b c a]. Otherwise the result is nil.
+// ParentCycleError is returned when the parent chain of a class leads back to
+// the class.
+type ParentCycleError struct {
+	// Parent is the name of the class's own parent, the entry in
+	// spec.parentClassRefs that leads into the cycle.
+	Parent string
+}
+
+// Error implements error.
+func (e ParentCycleError) Error() string {
+	return fmt.Sprintf("parent class %q creates a cycle", e.Parent)
+}
+
+// Is reports whether target is a ParentCycleError, whatever its chain, so a
+// caller that does not need the chain can use
+// errors.Is(err, ParentCycleError{}).
+func (ParentCycleError) Is(target error) bool {
+	_, ok := target.(ParentCycleError)
+	return ok
+}
+
+// MissingParentError is returned when a class in the parent chain does not
+// exist in the system namespace.
+type MissingParentError struct {
+	// Name is the name of the parent that was not found.
+	Name string
+
+	// Namespace is the system namespace the parent was looked up in.
+	Namespace string
+}
+
+// Error implements error.
+func (e MissingParentError) Error() string {
+	return fmt.Sprintf("parent class %q not found in %s", e.Name, e.Namespace)
+}
+
+// Is reports whether target is a MissingParentError, whatever its name, so a
+// caller that does not need the name can use
+// errors.Is(err, MissingParentError{}).
+func (MissingParentError) Is(target error) bool {
+	_, ok := target.(MissingParentError)
+	return ok
+}
+
+// ResolveParentClassChain walks the parent chain of vmClass. It returns nil
+// when every parent exists and the chain does not lead back to vmClass, a
+// ParentCycleError when it does, and a MissingParentError when a parent does
+// not exist. When both apply, the cycle is returned. Any other error is a
+// failure to read a parent.
 //
-// Parents are always resolved in systemNS. A class in another namespace is a
-// copy, and no class refers to a copy, so such a class is never in a cycle.
+// Parents are always resolved in systemNS, also for a copy of the class in
+// another namespace. No class refers to a copy, so only a class in systemNS can
+// be part of a cycle. A class that is part of a cycle that does not include
+// vmClass ends the walk without being reported.
 //
-// A parent that does not exist ends the walk without an error: it is not a
-// cycle, and a missing parent is handled where the class is used. So does a
-// class that is part of a cycle that does not include vmClass.
+// A caller decides what each error means: the class webhook accepts a missing
+// parent and rejects a cycle, and use of the class fails closed on either.
 //
 // Reads go through c, which may be a cached client, so a cycle that two
 // concurrent writes complete together can be missed; the controller finds it
 // on a later reconcile.
-func FindParentCycle(
+func ResolveParentClassChain(
 	ctx context.Context,
 	c ctrlclient.Reader,
 	systemNS string,
-	vmClass *vmopv1.VirtualMachineClass) ([]string, error) {
+	vmClass *vmopv1.VirtualMachineClass) error {
 
-	if systemNS == "" || vmClass.Namespace != systemNS {
-		return nil, nil
+	if systemNS == "" {
+		return nil
 	}
+
+	var (
+		inSystemNS = vmClass.Namespace == systemNS
+		missing    *MissingParentError
+	)
 
 	// Follow every entry, so a class is checked even before the cap of one
 	// entry is enforced. The classes after the first hop follow their first
 	// entry.
 	for _, ref := range vmClass.Spec.ParentClassRefs {
 		var (
-			chain = []string{vmClass.Name}
-			seen  = map[string]struct{}{vmClass.Name: {}}
-			name  = ref.Name
+			seen = map[string]struct{}{}
+			name = ref.Name
 		)
+		if inSystemNS {
+			seen[vmClass.Name] = struct{}{}
+		}
 
 		for name != "" {
-			chain = append(chain, name)
 			if _, ok := seen[name]; ok {
-				if name == vmClass.Name {
-					return chain, nil
+				if inSystemNS && name == vmClass.Name {
+					return ParentCycleError{Parent: ref.Name}
 				}
 				break
 			}
@@ -64,9 +117,12 @@ func FindParentCycle(
 				Name:      name,
 			}, parent); err != nil {
 				if apierrors.IsNotFound(err) {
+					if missing == nil {
+						missing = &MissingParentError{Name: name, Namespace: systemNS}
+					}
 					break
 				}
-				return nil, fmt.Errorf(
+				return fmt.Errorf(
 					"failed to get parent class %s/%s: %w",
 					systemNS, name, err)
 			}
@@ -78,5 +134,8 @@ func FindParentCycle(
 		}
 	}
 
-	return nil, nil
+	if missing != nil {
+		return *missing
+	}
+	return nil
 }

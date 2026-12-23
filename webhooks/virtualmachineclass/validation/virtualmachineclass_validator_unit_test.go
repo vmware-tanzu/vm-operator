@@ -1034,13 +1034,13 @@ var _ = Describe("parentClassRefs cycles", Label(testlabels.API, testlabels.Vali
 	It("rejects a class that is its own parent", func() {
 		resp := validate(newClass(systemNS, "a", "a"), nil)
 		Expect(resp.Allowed).To(BeFalse())
-		Expect(string(resp.Result.Reason) + resp.Result.Message).To(ContainSubstring("a -> a"))
+		Expect(string(resp.Result.Reason) + resp.Result.Message).To(ContainSubstring(`"a"`))
 	})
 
 	It("rejects a cycle through two classes on create", func() {
 		resp := validate(newClass(systemNS, "a", "b"), nil, newClass(systemNS, "b", "a"))
 		Expect(resp.Allowed).To(BeFalse())
-		Expect(string(resp.Result.Reason) + resp.Result.Message).To(ContainSubstring("a -> b -> a"))
+		Expect(string(resp.Result.Reason) + resp.Result.Message).To(ContainSubstring(`spec.parentClassRefs[0].name`))
 	})
 
 	It("rejects a cycle through three classes on update", func() {
@@ -1049,7 +1049,7 @@ var _ = Describe("parentClassRefs cycles", Label(testlabels.API, testlabels.Vali
 			newClass(systemNS, "a", "c"), old,
 			newClass(systemNS, "c", "b"), newClass(systemNS, "b", "a"))
 		Expect(resp.Allowed).To(BeFalse())
-		Expect(string(resp.Result.Reason) + resp.Result.Message).To(ContainSubstring("a -> c -> b -> a"))
+		Expect(string(resp.Result.Reason) + resp.Result.Message).To(ContainSubstring(`"c"`))
 	})
 
 	It("does not walk the chain when an update leaves the references alone", func() {
@@ -1067,5 +1067,70 @@ var _ = Describe("parentClassRefs cycles", Label(testlabels.API, testlabels.Vali
 		Expect(validate(
 			newClass("ns", "a", "b"), nil,
 			newClass(systemNS, "b", "a"), newClass(systemNS, "a")).Allowed).To(BeTrue())
+	})
+})
+
+var _ = Describe("deleting a parent class", Label(testlabels.API, testlabels.Validation, testlabels.Webhook), func() {
+	const systemNS = "vmware-system-vmop"
+
+	newClass := func(namespace, name string, parents ...string) *vmopv1.VirtualMachineClass {
+		c := &vmopv1.VirtualMachineClass{}
+		c.Namespace, c.Name = namespace, name
+		for _, p := range parents {
+			c.Spec.ParentClassRefs = append(c.Spec.ParentClassRefs,
+				vmopv1.VirtualMachineClassParentReference{Name: p})
+		}
+		return c
+	}
+
+	// del deletes class while existing are in the cluster.
+	del := func(class *vmopv1.VirtualMachineClass, existing ...client.Object) admission.Response {
+		obj, err := builder.ToUnstructured(class)
+		Expect(err).ToNot(HaveOccurred())
+		ctx := suite.NewUnitTestContextForValidatingWebhook(obj, nil, existing...)
+		ctx.WebhookContext.Namespace = systemNS
+		return ctx.ValidateDelete(&ctx.WebhookRequestContext)
+	}
+
+	message := func(resp admission.Response) string {
+		return string(resp.Result.Reason) + resp.Result.Message
+	}
+
+	It("allows deleting a class nothing refers to", func() {
+		Expect(del(newClass(systemNS, "a"), newClass(systemNS, "b")).Allowed).To(BeTrue())
+	})
+
+	It("rejects deleting the parent of a class in the system namespace", func() {
+		resp := del(newClass(systemNS, "a"), newClass(systemNS, "b", "a"))
+		Expect(resp.Allowed).To(BeFalse())
+		Expect(message(resp)).To(ContainSubstring(systemNS + "/b"))
+	})
+
+	It("rejects deleting the parent of a copy in another namespace", func() {
+		resp := del(newClass(systemNS, "a"), newClass("ns", "b", "a"))
+		Expect(resp.Allowed).To(BeFalse())
+		Expect(message(resp)).To(ContainSubstring("ns/b"))
+	})
+
+	It("rejects deleting a class in the middle of a chain", func() {
+		resp := del(newClass(systemNS, "b", "a"), newClass(systemNS, "c", "b"))
+		Expect(resp.Allowed).To(BeFalse())
+	})
+
+	It("allows deleting a copy of a class that others refer to", func() {
+		// Children resolve their parent in the system namespace, so a copy of
+		// the parent in another namespace is not what they refer to.
+		Expect(del(newClass("ns", "a"), newClass(systemNS, "b", "a")).Allowed).To(BeTrue())
+	})
+
+	It("names a limited number of the referring classes", func() {
+		var existing []client.Object
+		for _, n := range []string{"c1", "c2", "c3", "c4", "c5", "c6", "c7"} {
+			existing = append(existing, newClass(systemNS, n, "a"))
+		}
+		resp := del(newClass(systemNS, "a"), existing...)
+		Expect(resp.Allowed).To(BeFalse())
+		Expect(message(resp)).To(ContainSubstring("and 2 more"))
+		Expect(message(resp)).ToNot(ContainSubstring("c6"))
 	})
 })

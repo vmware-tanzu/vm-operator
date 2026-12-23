@@ -40,6 +40,13 @@ const (
 	// VirtualMachineClassReady condition on the class when its chain of parent
 	// classes leads back to the class. The message names the chain.
 	VirtualMachineClassReasonParentCycle = "ParentCycle"
+
+	// VirtualMachineClassReasonParentNotFound is the reason for a False
+	// VirtualMachineClassReady condition on the class when a class in its
+	// chain of parent classes does not exist in the system namespace. The
+	// message names the parent. The class is not treated as unbounded: new VMs
+	// of it are denied.
+	VirtualMachineClassReasonParentNotFound = "ParentNotFound"
 )
 
 // VirtualMachineClassZoneStatus is what a VM of the class can get in one

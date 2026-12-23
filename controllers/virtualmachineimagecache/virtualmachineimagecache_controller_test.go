@@ -1298,6 +1298,28 @@ var _ = Describe(
 							ToNot(Equal(obj.Status.Locations[1].Files[0].ID))
 					})
 
+					It("should drop old locations when new blob metadata is published before a sync failure", func() {
+						obj := newCache(blobItemID, fakeString)
+						faker.itemID = blobItemID
+						spec := locSpec(vcSimCtx.StorageProfileID)
+						obj.Spec.Locations = []vmopv1.VirtualMachineImageCacheLocationSpec{spec}
+						Expect(reconcile(&obj, faker, faker)).To(Succeed())
+						assertBlobLocation(Default, obj, spec)
+
+						obj.Spec.ProviderVersion = "next"
+						faker.version.Store("next")
+						faker.syncErr = errors.New("sync unavailable")
+						Expect(reconcile(&obj, faker, faker)).To(MatchError(faker.syncErr))
+						assertCondTrue(Default, obj, cndHdwReady)
+						assertCondFalse(Default, obj, cndFilReady, "Blocked", "")
+						Expect(obj.Status.Blob.ProviderVersion).To(Equal("next"))
+						Expect(obj.Status.Locations).To(BeEmpty())
+
+						faker.syncErr = nil
+						Expect(reconcile(&obj, faker, faker)).To(Succeed())
+						assertBlobLocation(Default, obj, spec)
+					})
+
 					It("should stop before file copies when subscription sync fails", func() {
 						faker.syncErr = errors.New("sync unavailable")
 						obj := getVMICacheObj(nsInfo.Namespace, blobItemID, fakeString, locSpec(vcSimCtx.StorageProfileID))
@@ -1480,6 +1502,7 @@ var _ = Describe(
 							g.Expect(obj.Status.Blob).ToNot(BeNil())
 							g.Expect(obj.Status.Blob.ProviderVersion).To(Equal(fakeString))
 							g.Expect(obj.Status.Locations).To(HaveLen(1))
+							assertCondTrue(g, obj.Status.Locations[0], cndRdyReady)
 							g.Expect(obj.Status.Locations[0].Files).To(HaveLen(len(blobFileNames)))
 
 							var cm corev1.ConfigMap

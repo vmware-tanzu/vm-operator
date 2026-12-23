@@ -282,6 +282,11 @@ func (r *Reconciler) reconcileHardware(
 	}
 
 	if item.Type == clprov.CacheItemTypeBlob {
+		// Locations have no version of their own. Discard previous results
+		// before sync or storage resolution can fail for the new version.
+		if obj.Status.Blob == nil || obj.Status.Blob.ProviderVersion != obj.Spec.ProviderVersion {
+			obj.Status.Locations = nil
+		}
 		obj.Status.OVF = nil
 		obj.Status.Blob = &vmopv1.VirtualMachineImageCacheBlobStatus{
 			ConfigMapName:   cm.Name,

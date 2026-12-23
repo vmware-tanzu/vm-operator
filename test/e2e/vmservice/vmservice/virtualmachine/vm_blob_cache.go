@@ -197,6 +197,19 @@ func VMBlobCacheSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 				g.Expect(meta.FindStatusCondition(conditions, vmopv1.VirtualMachineImageCacheConditionProviderReady)).To(BeNil())
 				g.Expect(meta.FindStatusCondition(conditions, vmopv1.VirtualMachineImageCacheConditionFilesReady)).To(BeNil())
 			}, cfg.GetIntervals("default", "wait-virtual-machine-image-creation")...).Should(Succeed())
+
+			By("Discarding previous location results when publishing the new metadata version")
+			patch = ctrlclient.MergeFrom(cache.DeepCopy())
+			cache.Spec.ProviderVersion = next.ContentVersion
+			Expect(client.Patch(ctx, cache, patch)).To(Succeed(), "request the new blob version")
+			Eventually(func(g Gomega) {
+				var current vmopv1.VirtualMachineImageCache
+				g.Expect(client.Get(ctx, key, &current)).To(Succeed())
+				g.Expect(current.Status.Blob).ToNot(BeNil())
+				g.Expect(current.Status.Blob.ProviderVersion).To(Equal(next.ContentVersion))
+				g.Expect(current.Status.Locations).To(BeEmpty())
+				g.Expect(meta.IsStatusConditionTrue(current.Status.Conditions, vmopv1.ReadyConditionType)).To(BeTrue())
+			}, cfg.GetIntervals("default", "wait-virtual-machine-image-creation")...).Should(Succeed())
 		},
 		Entry("valid metadata", `{"files":[{"name":"kernel","type":"kernel"}]}`, true),
 		Entry("missing kernel", `{"files":[{"name":"absent","type":"kernel"}]}`, false),

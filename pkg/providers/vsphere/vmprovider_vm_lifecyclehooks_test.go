@@ -281,6 +281,45 @@ func vmPowerStateChangeHookTests() {
 			expectVCPowerState(vimtypes.VirtualMachinePowerStatePoweredOn)
 		})
 
+		It("releases the hold when the VM is deleted and Delete is not hooked", func() {
+			Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+			Expect(stagePaused()).To(BeTrue())
+
+			Expect(vmProvider.DeleteVirtualMachine(ctx, vm)).To(Succeed())
+			Expect(ctx.GetVMFromMoID(vm.Status.UniqueID)).To(BeNil())
+			Expect(stagePaused()).To(BeFalse())
+			Expect(stageResumed()).To(BeTrue())
+			c := hookReadyCondition()
+			Expect(c).ToNot(BeNil())
+			Expect(c.Status).To(Equal(metav1.ConditionTrue))
+			Expect(c.Reason).To(Equal(vmopv1.VirtualMachineLifecycleHookReadyPowerStateChangeStageReason))
+		})
+
+		It("releases the hold when the VM is deleted and Delete is hooked", func() {
+			Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+			Expect(stagePaused()).To(BeTrue())
+
+			By("the Lifecycle Operator adding the Delete stage")
+			state := h.state()
+			state.Spec.Stages = append(
+				state.Spec.Stages, lifecyclev1.StageSpec{Name: lifecycle.StageDelete})
+			Expect(ctx.Client.Update(ctx, state)).To(Succeed())
+
+			err := vmProvider.DeleteVirtualMachine(ctx, vm)
+			Expect(errors.Is(err, lifecycle.ErrHooksBlocked)).To(BeTrue())
+			Expect(ctx.GetVMFromMoID(vm.Status.UniqueID)).ToNot(BeNil())
+			Expect(stagePaused()).To(BeFalse())
+			Expect(stageResumed()).To(BeTrue())
+			Expect(h.state().Spec.Stages).To(ContainElement(lifecyclev1.StageSpec{
+				Name:           lifecycle.StageDelete,
+				WorkflowPaused: true,
+			}))
+			c := hookReadyCondition()
+			Expect(c).ToNot(BeNil())
+			Expect(c.Status).To(Equal(metav1.ConditionFalse))
+			Expect(c.Reason).To(Equal(vmopv1.VirtualMachineLifecycleHookReadyDeleteStageReason))
+		})
+
 		It("keeps the hold when the VM returns early", func() {
 			Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
 			Expect(stagePaused()).To(BeTrue())

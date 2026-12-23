@@ -56,7 +56,7 @@ The coordination surface VM Operator reads and writes at each stage checkpoint.
 
 | What's happening | `LifecycleState` shows | VM Operator                                           |
 |---|---|-------------------------------------------------------|
-| No hook for this stage | No `LifecycleState`, or no `spec.stages[]` entry for the stage | Proceed.                                              |
+| No hook for this stage | No `LifecycleState`, or no `spec.stages[]` entry for the stage | Proceed, after releasing any other paused stage (see "Abandon"). |
 | Previous hold still being cleared | `workflowPaused=false`, the stage's `status.stages[]` entry still present | Wait. Pausing now would reuse the previous hold's results. |
 | Ready to hold | `workflowPaused=false`, no `status.stages[]` entry | Pause the stage, then wait.                           |
 | Hooks running | `workflowPaused=true`, `HooksReady` absent or not `True` | Wait.                                                 |
@@ -66,14 +66,14 @@ The coordination surface VM Operator reads and writes at each stage checkpoint.
 
    **Hook failed**: the Lifecycle Operator sets `HooksReady=True/HookFailed` as an aggregated result, once all hooks have finished and at least one failed. The timeout policy is maintained externally by the Lifecycle Framework; VM Operator only reads the result. VM Operator releases the stage and does not run the action. The release (`workflowResumed=true`) triggers the Lifecycle Operator to wipe the stage's status, and the next reconcile pauses the stage again and restarts the flow. This is desired state reconciliation, not a retry: VM Operator decides whether to pause again, and the Lifecycle Operator does not retry on its own.
 
-   **Abandon**: when the caller will no longer run the stage's action, VM Operator releases the paused stage without running the action, ignoring whatever `HooksReady` says. This ends the hold, so hook owners stop waiting and abort in-flight work. For example: `spec.powerState` is reverted while a power change is held, the VM is deleted while `Create` or a power change is held, or the vSphere VM is already gone while `Delete` is held.
+   **Abandon**: when the caller will no longer run the stage's action, VM Operator releases the paused stage without running the action, ignoring whatever `HooksReady` says. This ends the hold, so hook owners stop waiting and abort in-flight work. For example: `spec.powerState` is reverted while a power change is held, the VM is deleted while `Create` or a power change is held, or the vSphere VM is already gone while `Delete` is held. Every checkpoint releases any other stage still paused, in the same write as its own change, since reaching it means the other stage's action will no longer run.
 
 3. **Watch.** The `LifecycleState` watch re-triggers the VM on status changes and when the Lifecycle Operator creates a State.
 4. **Finish.** Once `ResourceDelete` resolves, VM Operator removes its finalizer. It never deletes the `LifecycleState`; GC or the namespace controller does.
 
 Notes:
 
-- **Stale copies.** Pause and release are optimistic-locked writes, so a stale copy can delay a stage but never let it run early. Only "absent / no entry" proceeds without a write; a stale "no entry" for a hook registered after the read is an accepted race.
+- **Stale copies.** Pause and release are optimistic-locked writes, so a stale copy can delay a stage but never let it run early. Only "absent / no entry" with no other stage paused proceeds without a write; a stale "no entry" for a hook registered after the read is an accepted race.
 - **Wakeups.** Waits rely on the `LifecycleState` status watch, with no timed requeue; the VM's periodic resync is the backstop. A hook that fails immediately loops pause, fail, release at the Lifecycle Operator's pace; VM Operator adds no backoff or retry cap. The Lifecycle Framework maintains the timeout policy and the Lifecycle Operator manages no retry; it writes `HooksReady` as an aggregated result and VM Operator only reads it. After a `HookFailed` release, the Lifecycle Operator's reset (clearing the stage's status entry, which the release triggers) is what unblocks the VM. The status change wakes it through the watch, and the periodic resync (30 minutes by default) reconciles it otherwise. A spec or label change also reconciles it, so a fixed hook is picked up without waiting for the resync.
 - **Lifecycle Operator unavailable.** A stage with an entry stays blocked until it returns; stages without an entry are unaffected. Turning the capability off unblocks every stage.
 
@@ -108,7 +108,7 @@ One new condition type, `VirtualMachineConditionLifecycleHookReady` (`"Lifecycle
 | The stage's hooks cannot be evaluated (e.g. reading the `LifecycleState` fails) | held, retried | `Unknown` | `Could not evaluate <Stage> hooks: <error>` |
 | The same, at reconcile start before any stage is known (not for a `409`) | reconcile returns the error, retried | `Unknown`, reason `EvaluationFailed`; removed on the next success while it still carries that reason | `Could not evaluate lifecycle hooks: <error>` |
 
-The prefix comes from `HooksReady`'s status and reason. `False` does not by itself mean blocked; the message says which. The condition is absent until a stage with hooks is reached, and never written for a VM in a namespace with no hooks; consumers treat absent as `True`. At most one stage is blocked at a time (`Delete` resolves before `ResourceDelete`; `Create`, `PowerStateChange` and `Delete` are mutually exclusive by VM phase).
+The prefix comes from `HooksReady`'s status and reason. `False` does not by itself mean blocked; the message says which. The condition is absent until a stage with hooks is reached, and never written for a VM in a namespace with no hooks; consumers treat absent as `True`. At most one stage is blocked at a time (`Delete` resolves before `ResourceDelete`; `Create`, `PowerStateChange` and `Delete` are mutually exclusive by VM phase, and each checkpoint releases a hold left from an earlier phase).
 
 ### Hooks-not-ready handling
 

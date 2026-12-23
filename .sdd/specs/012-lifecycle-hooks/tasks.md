@@ -108,10 +108,16 @@ No new behavior: one library call per checkpoint, and no requeue to expose an in
 - [x] T061 [vmop-3851] Move the `pkg/lifecycle`, provider and VM controller tests to the new signature; cover an unhooked `ResourceDelete` and a repeated evaluation failure
 - [x] T062 [vmop-3851] `ReconcileDelete`: emit no Delete event for a conflict, since evaluating ResourceDelete in the pass that released Delete can conflict after the vSphere delete succeeded. Unit test: a conflict on the `LifecycleState` write emits no event, and the retry emits one `DeleteSuccess`
 
+## Release holds that no longer apply
+
+Deleting a VM while Create or a power change is held releases that hold at the first delete checkpoint, instead of at ResourceDelete.
+
+- [x] T063 [vmop-3851] `pkg/lifecycle/stage.go`: `ReconcileStage` releases every other paused stage in the same write as its own change, and sets `True` with the released stage's reason when its own stage has no hook. Replace `AbandonStages` with `AbandonStage`, which takes one stage and is used only by `reconcilePowerState`; `ReconcileDelete` needs no abandon call
+- [x] T064 [vmop-3851] Unit tests: another paused stage with the checkpoint's stage ready to hold, still being cleared, waiting, unhooked, and conflicting (`stage_test.go`); delete with PowerStateChange held, with Delete hooked and not hooked (`testlabels.VCSim`); delete with Create held and ResourceDelete hooked (VM controller)
+
 ## Not in this change set
 
 Tracked for follow-up PRs, derived from `plan.md`'s "Controller / webhook impact" and "Test strategy" sections:
 
-- The remaining `AbandonStages` call sites (`ReconcileDelete`)
 - `test/builder/fakelifecycle/` (test-only fake Lifecycle Operator)
 - `test/e2e/vmservice/vmservice/virtualmachine/vm_lifecycle_hooks.go`

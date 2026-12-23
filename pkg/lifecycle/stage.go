@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -216,6 +215,10 @@ func getOrCreateState(
 // on the LifecycleHookReady condition, and the step stays held until a retry
 // succeeds. It is a no-op if the capability is off.
 //
+// Any other stage still paused is released in the same write, since its action
+// will no longer run. If this stage has no hook, the condition is set to True for
+// the released stage.
+//
 // Passing StageResourceDelete also removes VM Operator's finalizer from the
 // LifecycleState, whether or not the stage has a hook, since that is the last
 // checkpoint in the VM's life.
@@ -256,23 +259,30 @@ func reconcileStage(
 		return nil
 	}
 
+	base := state.DeepCopy()
+	// Reaching this checkpoint means the action of any other stage still paused
+	// will no longer run, such as a power change when the VM is deleted.
+	abandoned := releaseOtherStages(state, stageName)
+
 	idx := stageIndex(state, stageName)
 	if idx < 0 {
 		// The stage has no hook.
-		if stageName != StageResourceDelete {
-			return nil
+		if stageName == StageResourceDelete {
+			controllerutil.RemoveFinalizer(state, lifecycleStateFinalizer)
 		}
-		base := state.DeepCopy()
-		finalizeState(state)
 		if err := patchState(ctx, k8sClient, state, base); err != nil {
 			return fmt.Errorf(
 				"failed to release LifecycleState %s/%s: %w",
 				state.Namespace, state.Name, err)
 		}
+		if abandoned != "" {
+			markAbandoned(vm, abandoned)
+		}
 		return nil
 	}
 
 	var (
+		stage  = &state.Spec.Stages[idx]
 		status = findStageStatus(state, stageName)
 		ready  *metav1.Condition
 	)
@@ -282,77 +292,77 @@ func reconcileStage(
 			status.Conditions, HooksReadyConditionType)
 	}
 
-	if !state.Spec.Stages[idx].WorkflowPaused {
-		if status == nil {
-			// Ready to hold.
-			base := state.DeepCopy()
-			state.Spec.Stages[idx].WorkflowPaused = true
-			state.Spec.Stages[idx].WorkflowResumed = false
-			if err := patchState(ctx, k8sClient, state, base); err != nil {
-				return fmt.Errorf("failed to pause stage %s: %w", stageName, err)
-			}
-			markWaiting(vm, stageName, nil)
-			return ErrHooksBlocked
-		}
+	var (
+		failed  = isHookFailedDone(ready)
+		proceed bool
+	)
 
+	switch {
+	case !stage.WorkflowPaused && status == nil:
+		// Ready to hold.
+		stage.WorkflowPaused = true
+		stage.WorkflowResumed = false
+
+	case !stage.WorkflowPaused:
 		// The previous hold is still being cleared; pausing now would reuse its
 		// results. Wait for the Lifecycle Operator to remove the stale results
-		// from the status, which triggers a reconcile of this VM.
-		if isHookFailedDone(ready) {
-			markFailed(vm, stageName, ready)
-		} else {
-			markWaiting(vm, stageName, nil)
+		// from the status, which triggers a reconcile of this VM. Until then
+		// only a failure is worth reporting.
+		if !failed {
+			ready = nil
 		}
-		return ErrHooksBlocked
+
+	case ready != nil && ready.Status == metav1.ConditionTrue:
+		releaseStage(stage)
+		proceed = !failed
+		if proceed && stageName == StageResourceDelete {
+			// Remove the finalizer in the same write: a separate patch would
+			// conflict with the Lifecycle Operator removing the status entry in
+			// response to this one.
+			controllerutil.RemoveFinalizer(state, lifecycleStateFinalizer)
+		}
+
+	default:
+		// HooksReady absent or not True means the Lifecycle Operator has not
+		// resolved the stage yet, so there is nothing to act on: wait. VM
+		// Operator adds no timeout; a hook that must not block forever declares
+		// a timeout policy, which the Lifecycle Operator resolves into
+		// HooksReady.
 	}
 
-	// HooksReady absent or not True means the Lifecycle Operator has not
-	// resolved the stage yet, so there is nothing to act on: wait. VM Operator
-	// adds no timeout; a hook that must not block forever declares a timeout
-	// policy, which the Lifecycle Operator resolves into HooksReady.
-	if ready == nil || ready.Status != metav1.ConditionTrue {
-		markWaiting(vm, stageName, ready)
-		return ErrHooksBlocked
-	}
-
-	failed := isHookFailedDone(ready)
-
-	base := state.DeepCopy()
-	state.Spec.Stages[idx].WorkflowPaused = false
-	state.Spec.Stages[idx].WorkflowResumed = true
-	if !failed && stageName == StageResourceDelete {
-		// Finalize in the same write: a separate patch would conflict with the
-		// Lifecycle Operator removing the status entry in response to this one.
-		finalizeState(state)
-	}
 	if err := patchState(ctx, k8sClient, state, base); err != nil {
-		return fmt.Errorf("failed to release stage %s: %w", stageName, err)
+		return fmt.Errorf("failed to update stage %s: %w", stageName, err)
 	}
 
-	if failed {
+	switch {
+	case ready == nil:
+		markWaiting(vm, stageName, nil)
+	case proceed:
+		conditions.Set(vm, &metav1.Condition{
+			Type:    conditionType,
+			Status:  metav1.ConditionTrue,
+			Reason:  stageName + "Stage",
+			Message: ready.Message,
+		})
+		return nil
+	case failed:
 		markFailed(vm, stageName, ready)
-		return ErrHooksBlocked
+	default:
+		markWaiting(vm, stageName, ready)
 	}
-
-	conditions.Set(vm, &metav1.Condition{
-		Type:    conditionType,
-		Status:  metav1.ConditionTrue,
-		Reason:  stageName + "Stage",
-		Message: ready.Message,
-	})
-	return nil
+	return ErrHooksBlocked
 }
 
-// AbandonStages releases each named stage that is paused, whatever HooksReady
-// says, and sets the condition to True. Its action will no longer run. It reads
-// the VM's existing LifecycleState once, without creating it, and releases the
-// stages in a single write. It is a no-op if the capability is off, the VM has
-// no LifecycleState, or no named stage is paused.
-func AbandonStages(
+// AbandonStage releases the stage if it is paused, whatever HooksReady says, and
+// sets the condition to True. Its action will no longer run. Use it when no
+// checkpoint is reached, since ReconcileStage releases every other paused stage
+// itself. It never creates the LifecycleState. It is a no-op if the capability is
+// off, the VM has no LifecycleState, or the stage is not paused.
+func AbandonStage(
 	ctx context.Context,
 	k8sClient ctrlclient.Client,
 	vm *vmopv1.VirtualMachine,
-	stageNames ...string) error {
+	stageName string) error {
 
 	if !pkgcfg.FromContext(ctx).Features.LifecycleHooks {
 		return nil
@@ -363,35 +373,18 @@ func AbandonStages(
 		return err
 	}
 
-	base := state.DeepCopy()
-	var abandoned []string
-	// Two stages are never paused at once; this loop is defensive, and only the
-	// last abandoned stage's reason is kept.
-	for _, stageName := range stageNames {
-		idx := stageIndex(state, stageName)
-		if idx < 0 || !state.Spec.Stages[idx].WorkflowPaused {
-			continue
-		}
-		state.Spec.Stages[idx].WorkflowPaused = false
-		state.Spec.Stages[idx].WorkflowResumed = true
-		abandoned = append(abandoned, stageName)
-	}
-	if len(abandoned) == 0 {
+	idx := stageIndex(state, stageName)
+	if idx < 0 || !state.Spec.Stages[idx].WorkflowPaused {
 		return nil
 	}
 
+	base := state.DeepCopy()
+	releaseStage(&state.Spec.Stages[idx])
 	if err := patchState(ctx, k8sClient, state, base); err != nil {
-		return fmt.Errorf(
-			"failed to abandon stages %s: %w", strings.Join(abandoned, ", "), err)
+		return fmt.Errorf("failed to abandon stage %s: %w", stageName, err)
 	}
 
-	// The condition is shared by every stage, so only the last abandoned
-	// stage's reason is kept.
-	conditions.Set(vm, &metav1.Condition{
-		Type:   conditionType,
-		Status: metav1.ConditionTrue,
-		Reason: abandoned[len(abandoned)-1] + "Stage",
-	})
+	markAbandoned(vm, stageName)
 	return nil
 }
 
@@ -469,22 +462,40 @@ func isBoundTo(
 		metav1.IsControlledBy(state, vm)
 }
 
-// finalizeState removes VM Operator's finalizer and releases every stage still
-// paused, such as Delete when the vSphere VM disappeared out of band.
-func finalizeState(state *lifecyclev1.LifecycleState) {
-	for i := range state.Spec.Stages {
-		if state.Spec.Stages[i].WorkflowPaused {
-			state.Spec.Stages[i].WorkflowPaused = false
-			state.Spec.Stages[i].WorkflowResumed = true
-		}
-	}
-	controllerutil.RemoveFinalizer(state, lifecycleStateFinalizer)
+// releaseStage ends the stage's hold.
+func releaseStage(stage *lifecyclev1.StageSpec) {
+	stage.WorkflowPaused = false
+	stage.WorkflowResumed = true
 }
 
+// releaseOtherStages releases every paused stage except stageName. It returns
+// the name of a stage it released, or an empty string if there was none. At most
+// one is expected, since every checkpoint releases the others.
+func releaseOtherStages(
+	state *lifecyclev1.LifecycleState,
+	stageName string) string {
+
+	var released string
+	for i := range state.Spec.Stages {
+		stage := &state.Spec.Stages[i]
+		if stage.WorkflowPaused && stage.Name != stageName {
+			releaseStage(stage)
+			released = stage.Name
+		}
+	}
+	return released
+}
+
+// patchState writes the changes made to state since base with an optimistic
+// lock. It writes nothing if there are none.
 func patchState(
 	ctx context.Context,
 	k8sClient ctrlclient.Client,
 	state, base *lifecyclev1.LifecycleState) error {
+
+	if apiequality.Semantic.DeepEqual(state, base) {
+		return nil
+	}
 
 	return k8sClient.Patch(
 		ctx,
@@ -554,6 +565,16 @@ func markFailed(
 		Reason: stageName + "Stage",
 		Message: fmt.Sprintf(
 			"%s hook failed%s", stageName, suffix(ready.Message)),
+	})
+}
+
+// markAbandoned records that the stage was released because its action will no
+// longer run.
+func markAbandoned(vm *vmopv1.VirtualMachine, stageName string) {
+	conditions.Set(vm, &metav1.Condition{
+		Type:   conditionType,
+		Status: metav1.ConditionTrue,
+		Reason: stageName + "Stage",
 	})
 }
 

@@ -1593,6 +1593,28 @@ func unitTestsReconcile() {
 					})
 				})
 
+				It("releases a held Create in the write that pauses ResourceDelete", func() {
+					// Adopt the LifecycleState up front, so only one write is left.
+					s := getState()
+					s.Finalizers = append(s.Finalizers, stateFinalizer)
+					s.Spec.Stages = append(s.Spec.Stages, lifecyclev1.StageSpec{
+						Name:           lifecycle.StageCreate,
+						WorkflowPaused: true,
+					})
+					Expect(ctx.Client.Update(ctx, s)).To(Succeed())
+
+					Expect(reconciler.ReconcileDelete(vmCtx)).To(
+						MatchError(lifecycle.ErrHooksBlocked))
+
+					Expect(stateWrites.Load()).To(Equal(int32(1)))
+					Expect(stageSpec().WorkflowPaused).To(BeTrue())
+					Expect(getState().Spec.Stages).To(ContainElement(lifecyclev1.StageSpec{
+						Name:            lifecycle.StageCreate,
+						WorkflowResumed: true,
+					}))
+					Expect(vm.Finalizers).To(ContainElement(finalizer))
+				})
+
 				It("resumes and releases in one write, keeps other finalizers and emits one DeleteSuccess", func() {
 					By("holding across several passes", func() {
 						for range 3 {

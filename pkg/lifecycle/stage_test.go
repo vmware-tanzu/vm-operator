@@ -685,7 +685,7 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 			state = withReady(
 				newState(
 					stage(lifecycle.StageCreate, true, false),
-					stage(lifecycle.StageDelete, true, false)),
+					stage(lifecycle.StageDelete, false, false)),
 				lifecycle.StageCreate, metav1.ConditionTrue, reasonAllOK, "all done")
 		})
 
@@ -697,9 +697,9 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 			Expect(cond(vm).Status).To(Equal(metav1.ConditionTrue))
 			Expect(cond(vm).Reason).To(Equal("CreateStage"))
 			Expect(cond(vm).Message).To(Equal("all done"))
-			// Other stages are not touched, and the finalizer stays.
+			// A stage that is not paused is not touched, and the finalizer stays.
 			Expect(specOf(getState(c), lifecycle.StageDelete)).To(
-				Equal(stage(lifecycle.StageDelete, true, false)))
+				Equal(stage(lifecycle.StageDelete, false, false)))
 			Expect(getState(c).Finalizers).To(ConsistOf(finalizer, otherFin))
 		})
 
@@ -755,6 +755,99 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 		})
 	})
 
+	When("another stage is still paused", func() {
+		const other = lifecycle.StagePowerStateChange
+
+		expectOtherReleased := func() {
+			ExpectWithOffset(1, cnt.patch.Load()).To(Equal(int32(1)))
+			ExpectWithOffset(1, specOf(getState(c), other)).To(
+				Equal(stage(other, false, true)))
+		}
+
+		When("the stage is ready to hold", func() {
+			BeforeEach(func() {
+				state = newState(
+					stage(other, true, false),
+					stage(lifecycle.StageDelete, false, false))
+			})
+
+			It("pauses the stage and releases the other in one write", func() {
+				Expect(lifecycle.ReconcileStage(
+					ctx, c, vm, lifecycle.StageDelete)).To(MatchError(lifecycle.ErrHooksBlocked))
+				expectOtherReleased()
+				Expect(specOf(getState(c), lifecycle.StageDelete)).To(
+					Equal(stage(lifecycle.StageDelete, true, false)))
+				Expect(cond(vm).Status).To(Equal(metav1.ConditionFalse))
+				Expect(cond(vm).Reason).To(Equal("DeleteStage"))
+			})
+		})
+
+		When("the stage's previous hold is still being cleared", func() {
+			BeforeEach(func() {
+				state = withEntry(
+					newState(
+						stage(other, true, false),
+						stage(lifecycle.StageDelete, false, true)),
+					lifecycle.StageDelete)
+			})
+
+			It("releases only the other", func() {
+				Expect(lifecycle.ReconcileStage(
+					ctx, c, vm, lifecycle.StageDelete)).To(MatchError(lifecycle.ErrHooksBlocked))
+				expectOtherReleased()
+				Expect(specOf(getState(c), lifecycle.StageDelete)).To(
+					Equal(stage(lifecycle.StageDelete, false, true)))
+				Expect(cond(vm).Reason).To(Equal("DeleteStage"))
+			})
+		})
+
+		When("the stage is paused and its hooks are not ready", func() {
+			BeforeEach(func() {
+				state = newState(
+					stage(other, true, false),
+					stage(lifecycle.StageDelete, true, false))
+			})
+
+			It("releases only the other", func() {
+				Expect(lifecycle.ReconcileStage(
+					ctx, c, vm, lifecycle.StageDelete)).To(MatchError(lifecycle.ErrHooksBlocked))
+				expectOtherReleased()
+				Expect(specOf(getState(c), lifecycle.StageDelete)).To(
+					Equal(stage(lifecycle.StageDelete, true, false)))
+				Expect(cond(vm).Reason).To(Equal("DeleteStage"))
+			})
+		})
+
+		When("the stage has no hook", func() {
+			BeforeEach(func() {
+				state = newState(stage(other, true, false))
+			})
+
+			It("releases the other, sets True with its reason, and proceeds", func() {
+				Expect(lifecycle.ReconcileStage(
+					ctx, c, vm, lifecycle.StageDelete)).To(Succeed())
+				expectOtherReleased()
+				Expect(getState(c).Finalizers).To(ConsistOf(finalizer, otherFin))
+				Expect(cond(vm).Status).To(Equal(metav1.ConditionTrue))
+				Expect(cond(vm).Reason).To(Equal("PowerStateChangeStage"))
+			})
+
+			When("the write conflicts", func() {
+				BeforeEach(func() {
+					funcs = conflictOnPatch()
+				})
+
+				It("returns the conflict and does not proceed", func() {
+					err := lifecycle.ReconcileStage(ctx, c, vm, lifecycle.StageDelete)
+					Expect(apierrors.IsConflict(err)).To(BeTrue())
+					Expect(specOf(getState(c), other)).To(
+						Equal(stage(other, true, false)))
+					Expect(cond(vm)).To(BeNil())
+				})
+			})
+		})
+	})
+
 	When("ResourceDelete hooks are ready", func() {
 		BeforeEach(func() {
 			state = withReady(
@@ -798,7 +891,7 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 				metav1.ConditionTrue, reasonFailed, "boom")
 		})
 
-		It("releases only that stage, keeps the finalizer, and does not proceed", func() {
+		It("releases the paused stages, keeps the finalizer, and does not proceed", func() {
 			Expect(lifecycle.ReconcileStage(
 				ctx, c, vm, lifecycle.StageResourceDelete)).To(MatchError(lifecycle.ErrHooksBlocked))
 
@@ -807,8 +900,9 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 			Expect(specOf(got, lifecycle.StageResourceDelete)).To(
 				Equal(stage(lifecycle.StageResourceDelete, false, true)))
 			Expect(specOf(got, lifecycle.StageDelete)).To(
-				Equal(stage(lifecycle.StageDelete, true, false)))
+				Equal(stage(lifecycle.StageDelete, false, true)))
 			Expect(cond(vm).Status).To(Equal(metav1.ConditionFalse))
+			Expect(cond(vm).Reason).To(Equal("ResourceDeleteStage"))
 		})
 	})
 
@@ -830,7 +924,8 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 				Equal(stage(lifecycle.StageDelete, false, true)))
 			Expect(specOf(got, lifecycle.StageCreate)).To(
 				Equal(stage(lifecycle.StageCreate, false, true)))
-			Expect(cond(vm)).To(BeNil())
+			Expect(cond(vm).Status).To(Equal(metav1.ConditionTrue))
+			Expect(cond(vm).Reason).To(Equal("DeleteStage"))
 		})
 
 		It("leaves the object alone when the capability is off", func() {
@@ -902,7 +997,7 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 	})
 })
 
-var _ = Describe("AbandonStages", Label(testlabels.Controller), func() {
+var _ = Describe("AbandonStage", Label(testlabels.Controller), func() {
 	var (
 		vm  *vmopv1.VirtualMachine
 		cnt *counts
@@ -923,7 +1018,7 @@ var _ = Describe("AbandonStages", Label(testlabels.Controller), func() {
 	DescribeTable("a paused stage",
 		func(build func() *lifecyclev1.LifecycleState) {
 			setup(build())
-			Expect(lifecycle.AbandonStages(
+			Expect(lifecycle.AbandonStage(
 				ctxOn(), c, vm, lifecycle.StagePowerStateChange)).To(Succeed())
 			Expect(specOf(getState(c), lifecycle.StagePowerStateChange)).To(
 				Equal(stage(lifecycle.StagePowerStateChange, false, true)))
@@ -949,7 +1044,7 @@ var _ = Describe("AbandonStages", Label(testlabels.Controller), func() {
 
 	It("is a no-op when the stage is not paused", func() {
 		setup(newState(stage(lifecycle.StagePowerStateChange, false, false)))
-		Expect(lifecycle.AbandonStages(
+		Expect(lifecycle.AbandonStage(
 			ctxOn(), c, vm, lifecycle.StagePowerStateChange)).To(Succeed())
 		Expect(cnt.patch.Load()).To(BeZero())
 		Expect(cond(vm)).To(BeNil())
@@ -957,14 +1052,14 @@ var _ = Describe("AbandonStages", Label(testlabels.Controller), func() {
 
 	It("is a no-op when the stage has no entry", func() {
 		setup(newState(stage(lifecycle.StageCreate, true, false)))
-		Expect(lifecycle.AbandonStages(
+		Expect(lifecycle.AbandonStage(
 			ctxOn(), c, vm, lifecycle.StagePowerStateChange)).To(Succeed())
 		Expect(cnt.patch.Load()).To(BeZero())
 	})
 
 	It("is a no-op when the capability is off", func() {
 		setup(newState(stage(lifecycle.StagePowerStateChange, true, false)))
-		Expect(lifecycle.AbandonStages(
+		Expect(lifecycle.AbandonStage(
 			ctxOff(), c, vm, lifecycle.StagePowerStateChange)).To(Succeed())
 		Expect(cnt.get.Load()).To(BeZero())
 		Expect(cnt.patch.Load()).To(BeZero())
@@ -973,31 +1068,29 @@ var _ = Describe("AbandonStages", Label(testlabels.Controller), func() {
 
 	It("is a no-op, and creates nothing, when the VM has no LifecycleState", func() {
 		c = builder.NewFakeClientWithInterceptors(countingFuncs(cnt, interceptor.Funcs{}))
-		Expect(lifecycle.AbandonStages(
+		Expect(lifecycle.AbandonStage(
 			ctxOn(), c, vm, lifecycle.StagePowerStateChange)).To(Succeed())
 		Expect(cnt.create.Load()).To(BeZero())
 		Expect(cnt.patch.Load()).To(BeZero())
 	})
 
-	It("releases every paused named stage on one read", func() {
+	It("leaves other paused stages alone", func() {
 		setup(newState(
 			stage(lifecycle.StageCreate, true, false),
 			stage(lifecycle.StagePowerStateChange, true, false)))
-		Expect(lifecycle.AbandonStages(
-			ctxOn(), c, vm,
-			lifecycle.StageCreate, lifecycle.StagePowerStateChange)).To(Succeed())
+		Expect(lifecycle.AbandonStage(
+			ctxOn(), c, vm, lifecycle.StagePowerStateChange)).To(Succeed())
 		Expect(specOf(getState(c), lifecycle.StageCreate)).To(
-			Equal(stage(lifecycle.StageCreate, false, true)))
+			Equal(stage(lifecycle.StageCreate, true, false)))
 		Expect(specOf(getState(c), lifecycle.StagePowerStateChange)).To(
 			Equal(stage(lifecycle.StagePowerStateChange, false, true)))
-		Expect(cnt.patch.Load()).To(Equal(int32(1)))
 	})
 
 	It("returns a conflict", func() {
 		c = builder.NewFakeClientWithInterceptors(
 			conflictOnPatch(),
 			newState(stage(lifecycle.StagePowerStateChange, true, false)))
-		err := lifecycle.AbandonStages(
+		err := lifecycle.AbandonStage(
 			ctxOn(), c, vm, lifecycle.StagePowerStateChange)
 		Expect(apierrors.IsConflict(err)).To(BeTrue())
 		Expect(cond(vm)).To(BeNil())

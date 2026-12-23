@@ -10,12 +10,12 @@ Follow-ups from the lifecycle hooks rework. Spec: [`.sdd/specs/012-lifecycle-hoo
 
 **Change**: reaching a checkpoint means any other paused stage's action will no longer run, so have `reconcileStage` release every other paused stage, in the same write as its own pause or release.
 
-- [ ] Release the other paused stages in the pause and release writes.
-- [ ] Handle a checkpoint whose stage has no hook. It returns today without a write, so with Delete not hooked, a held PowerStateChange would still wait for ResourceDelete. It needs a write only when another stage is paused.
-- [ ] Decide what `LifecycleHookReady` shows when an unhooked checkpoint releases another stage. `AbandonStages` sets `True` with the released stage's reason.
-- [ ] Drop the planned `AbandonStages` call in `ReconcileDelete` (`plan.md` §2 "Abandon call sites", `tasks.md` "Not in this change set"). `reconcilePowerState` still needs `AbandonStages` for a reverted `spec.powerState`, where no checkpoint is reached, but it can then take a single stage name.
-- [ ] Tests: delete with PowerStateChange held, with Delete hooked and not hooked; delete with Create held and ResourceDelete hooked.
-- [ ] Update `plan.md`, `model.md` and `tasks.md`.
+- [x] Release the other paused stages in the pause and release writes.
+- [x] Handle a checkpoint whose stage has no hook. It returns today without a write, so with Delete not hooked, a held PowerStateChange would still wait for ResourceDelete. It needs a write only when another stage is paused.
+- [x] Decide what `LifecycleHookReady` shows when an unhooked checkpoint releases another stage. It is `True` with the released stage's reason, as for any abandoned hold.
+- [x] Drop the planned `AbandonStages` call in `ReconcileDelete` (`plan.md` §2 "Abandon call sites", `tasks.md` "Not in this change set"). `reconcilePowerState` still needs `AbandonStages` for a reverted `spec.powerState`, where no checkpoint is reached, but it can then take a single stage name.
+- [x] Tests: delete with PowerStateChange held, with Delete hooked and not hooked; delete with Create held and ResourceDelete hooked.
+- [x] Update `plan.md`, `model.md` and `tasks.md`.
 
 ## 2. Decide when `DeleteSuccess` is emitted
 

@@ -1708,7 +1708,7 @@ func (vs *vSphereVMProvider) reconcilePowerState(
 			// Release a held stage whose power change is no longer wanted, such
 			// as after spec.powerState is reverted. A return with an error
 			// cannot decide yet and keeps the hold.
-			retErr = lifecycle.AbandonStages(
+			retErr = lifecycle.AbandonStage(
 				vmCtx,
 				vs.k8sClient,
 				vmCtx.VM,

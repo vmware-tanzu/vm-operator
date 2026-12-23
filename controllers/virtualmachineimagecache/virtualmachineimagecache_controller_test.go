@@ -5,6 +5,7 @@
 package virtualmachineimagecache_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -827,6 +828,29 @@ var _ = Describe(
 				obj.Spec.ProviderVersion = itemVersionOVF
 				Expect(reconcile(&obj, nil, nil)).To(Succeed())
 				assertCondTrue(Default, obj, cndRdyReady)
+				assertLocationOVF(Default, obj, 0)
+			})
+
+			It("should retry without copying when OVF storage advances on a hardware cache hit", func() {
+				obj := newCache(itemIDOVF, itemVersionOVF)
+				Expect(reconcile(&obj, nil, nil)).To(Succeed())
+				assertCondTrue(Default, obj, cndHdwReady)
+
+				obj.AddLocation(vcSimCtx.Datacenter.Reference().Value, vcSimCtx.Datastore.Reference().Value, vcSimCtx.StorageProfileID)
+				faker.itemID = itemIDOVF
+				faker.itemType = library.ItemTypeOVF
+				faker.version.Store(itemVersionOVF)
+				faker.storage = []library.Storage{{Name: "disk.vmdk", StorageURIs: []string{"[LocalDS_0] lib/disk.vmdk"}}}
+				faker.changeDuringStorage = true
+
+				Expect(reconcile(&obj, faker, faker)).To(MatchError(clprov.ErrContentVersionMismatch))
+				assertCondTrue(Default, obj, cndHdwReady)
+				assertCondFalse(Default, obj, cndFilReady, "Failed", "has content version")
+				assertCondFalse(Default, obj, cndRdyReady, "Failed", "has content version")
+				Expect(obj.Status.Locations).To(BeEmpty())
+				Expect(faker.ovfRetrievals.Load()).To(BeZero())
+
+				Expect(reconcile(&obj, nil, nil)).To(Succeed())
 				assertLocationOVF(Default, obj, 0)
 			})
 
@@ -1758,6 +1782,7 @@ func (p *staleVersionProvider) GetLibraryItemID(ctx context.Context, id string) 
 type fakeClient struct {
 	clprov.Provider
 	itemID    string
+	itemType  string
 	version   atomic.Value
 	metadata  atomic.Value
 	fileNames []string
@@ -1789,7 +1814,7 @@ func (f *fakeClient) GetLibraryItemID(_ context.Context, id string) (*library.It
 	}
 	return &library.Item{
 		ID:             id,
-		Type:           clprov.ItemTypeBlob,
+		Type:           cmp.Or(f.itemType, clprov.ItemTypeBlob),
 		Cached:         f.syncErr == nil,
 		ContentVersion: f.version.Load().(string),
 	}, nil

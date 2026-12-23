@@ -31,8 +31,8 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/util"
 )
 
-// ErrContentVersionMismatch indicates that a download session serves a different
-// version of the item than the one requested.
+// ErrContentVersionMismatch indicates that a library lookup or download
+// session returned a different item version than requested.
 var ErrContentVersionMismatch = errors.New("library item content version mismatch")
 
 type Provider interface {

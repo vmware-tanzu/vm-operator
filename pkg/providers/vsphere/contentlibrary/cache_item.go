@@ -52,7 +52,8 @@ type CacheItem struct {
 	// for this item type and the requested provider version.
 	HardwareCached bool
 
-	// LookupErr defers a failed lookup on a hardware hit to the provider stage.
+	// LookupErr records a failed item lookup or version check so file
+	// reconciliation can retry without invalidating cached hardware.
 	LookupErr error
 
 	provider  Provider
@@ -142,8 +143,8 @@ func getCacheItem(ctx context.Context, p Provider, id, version string) (*library
 		return nil, fmt.Errorf("failed to get library item: %s not found", id)
 	}
 	if item.ContentVersion != version {
-		return nil, fmt.Errorf("library item %s has content version %q, expected %q",
-			id, item.ContentVersion, version)
+		return nil, fmt.Errorf("%w: library item %s has content version %q, expected %q",
+			ErrContentVersionMismatch, id, item.ContentVersion, version)
 	}
 	return item, nil
 }
@@ -264,6 +265,15 @@ func (c *CacheItem) SourceFiles(ctx context.Context, dc *object.Datacenter) ([]c
 		}
 	}
 
+	// Storage and file listings are scoped to the item ID. Verify the
+	// version after both listings before copying into a versioned directory.
+	if c.Type == CacheItemTypeBlob || c.Type == CacheItemTypeOVF {
+		if _, err := getCacheItem(ctx, c.provider, c.item.ID, c.item.ContentVersion); err != nil {
+			c.LookupErr = err
+			return nil, err
+		}
+	}
+
 	var files []clsutil.SourceFile
 	for _, file := range storage {
 		for _, uri := range file.StorageURIs {
@@ -307,9 +317,5 @@ func (c *CacheItem) validateBlobStorage(ctx context.Context, storage []library.S
 			return fmt.Errorf("no storage for file %q of library item %s", name, c.item.ID)
 		}
 	}
-	// File and storage listings are scoped to the item ID. Recheck the version
-	// before copying so a library update during either listing cannot put
-	// newer files in the requested version's cache directory.
-	_, err := getCacheItem(ctx, c.provider, c.item.ID, c.item.ContentVersion)
-	return err
+	return nil
 }

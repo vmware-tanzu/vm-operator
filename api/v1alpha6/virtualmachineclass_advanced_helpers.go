@@ -197,7 +197,10 @@ func restoreClassAdvanced(dst, preserved, projected *VirtualMachineClassSpec) {
 	if p == nil {
 		p = &VirtualMachineClassAdvancedPolicy{}
 	}
-	d, a := dst.Advanced, preserved.Advanced
+	// A shallow copy, so the preserved spec itself is left alone.
+	advanced := *preserved.Advanced
+	advanced.ExtraConfig = withoutReplacedRawExtraConfig(advanced.ExtraConfig, dst, projected)
+	d, a := dst.Advanced, &advanced
 	ds, as, ps := classAdvancedBoolFields(d), classAdvancedBoolFields(a), classAdvancedBoolFields(p)
 	for i := range ds {
 		restoreUnchangedClassPolicy(ds[i].policy, *as[i].policy, *ps[i].policy)
@@ -208,6 +211,65 @@ func restoreClassAdvanced(dst, preserved, projected *VirtualMachineClassSpec) {
 	if wasAbsent && apiequality.Semantic.DeepEqual(d, &VirtualMachineClassAdvancedPolicy{}) && !apiequality.Semantic.DeepEqual(a, &VirtualMachineClassAdvancedPolicy{}) {
 		dst.Advanced = nil
 	}
+}
+
+// withoutReplacedRawExtraConfig returns the preserved policy without the
+// default items that conversion leaves in the raw ConfigSpec and that an older
+// writer has since changed or removed. Such an item does not show up as a
+// change to the typed policy, and restoring it would undo the writer's edit.
+func withoutReplacedRawExtraConfig(
+	preserved *ExtraConfigListPolicy,
+	written, projected *VirtualMachineClassSpec) *ExtraConfigListPolicy {
+
+	if preserved == nil {
+		return nil
+	}
+	writtenValues, projectedValues := classRawExtraConfigValues(written), classRawExtraConfigValues(projected)
+
+	var kept []vmopv1common.KeyValuePair
+	for _, item := range preserved.Default {
+		leftRaw := classExtraConfigKeyStaysRaw(item.Key) || !classExtraConfigCanBeFixed(item.Key, item.Value)
+		writtenValue, isWritten := writtenValues[item.Key]
+		projectedValue, isProjected := projectedValues[item.Key]
+		if leftRaw && (writtenValue != projectedValue || isWritten != isProjected) {
+			continue
+		}
+		kept = append(kept, item)
+	}
+	if len(kept) == len(preserved.Default) {
+		return preserved
+	}
+
+	policy := *preserved
+	policy.Default = kept
+	// A default list shorter than count.min would fail the class's next write.
+	if c := policy.Count; c != nil && c.Min != nil && len(kept) > 0 && len(kept) < int(*c.Min) {
+		policy.Count = nil
+	}
+	return &policy
+}
+
+// classRawExtraConfigValues returns the string values of the extraConfig items
+// in the raw ConfigSpec of a class, by key.
+func classRawExtraConfigValues(spec *VirtualMachineClassSpec) map[string]string {
+	values := map[string]string{}
+	if len(spec.ConfigSpec) == 0 {
+		return values
+	}
+	doc, err := ParseClassConfigSpec(spec.ConfigSpec)
+	if err != nil {
+		return values
+	}
+	entries, ok := classExtraConfigEntries(doc)
+	if !ok {
+		return values
+	}
+	for _, raw := range entries {
+		if item, err := classExtraConfigStringItem(raw); err == nil && item != nil {
+			values[item.Key] = item.Value
+		}
+	}
+	return values
 }
 
 // reopenClassAdvanced keeps a policy written through v1alpha6 from becoming

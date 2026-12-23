@@ -164,3 +164,43 @@ func TestClassConversionFixesExtraConfig(t *testing.T) {
 		g.Expect(got.Spec.ConfigSpec).To(MatchJSON(hub.Spec.ConfigSpec))
 	})
 }
+
+// An item too long for an allowed entry stays raw on the way up, so the
+// restored policy must not bring back the value an older writer replaced.
+func TestClassConversionKeepsOlderEditsOfLongExtraConfig(t *testing.T) {
+	short := common.KeyValuePair{Key: "example.short", Value: "1"}
+	for name, long := range map[string]common.KeyValuePair{
+		"value": {Key: "example.long", Value: strings.Repeat("v", 1025)},
+		"key":   {Key: strings.Repeat("k", 513), Value: "old"},
+	} {
+		hub := &vmopv1.VirtualMachineClass{}
+		hub.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
+			ExtraConfig: &vmopv1.ExtraConfigListPolicy{Default: []common.KeyValuePair{short, long}},
+		}
+
+		t.Run("long "+name+" left alone", func(t *testing.T) {
+			g := NewWithT(t)
+			got := upConvertClass(t, downConvertClass(t, hub))
+			g.Expect(got.Spec.Advanced).To(Equal(hub.Spec.Advanced))
+		})
+
+		t.Run("long "+name+" changed", func(t *testing.T) {
+			g := NewWithT(t)
+			changed := common.KeyValuePair{Key: long.Key, Value: strings.Repeat("n", 1025)}
+			spoke := downConvertClass(t, hub)
+			spoke.Spec.ConfigSpec = legacyClassWithExtraConfig(t, short, changed).Spec.ConfigSpec
+			got := upConvertClass(t, spoke)
+			g.Expect(string(downConvertClass(t, got).Spec.ConfigSpec)).To(And(
+				ContainSubstring(changed.Value),
+				Not(ContainSubstring(long.Value))))
+		})
+
+		t.Run("long "+name+" removed", func(t *testing.T) {
+			g := NewWithT(t)
+			spoke := downConvertClass(t, hub)
+			spoke.Spec.ConfigSpec = legacyClassWithExtraConfig(t, short).Spec.ConfigSpec
+			got := upConvertClass(t, spoke)
+			g.Expect(string(downConvertClass(t, got).Spec.ConfigSpec)).ToNot(ContainSubstring(long.Key))
+		})
+	}
+}

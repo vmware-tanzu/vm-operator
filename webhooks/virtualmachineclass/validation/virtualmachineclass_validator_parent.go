@@ -5,6 +5,7 @@
 package validation
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"sort"
@@ -16,9 +17,64 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 
+	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 )
+
+// maxParentClassRefs is how many parents a class can have. The class webhook
+// enforces it, not the schema, so it can be lifted later without an API
+// change: two parents that disagree on a field would need a merge rule.
+const maxParentClassRefs = 1
+
+// validateParentClassRefsCount rejects more than one entry in
+// spec.parentClassRefs, and any entry while the
+// supports_vm_service_classless_vm capability is off.
+func validateParentClassRefsCount(
+	ctx *pkgctx.WebhookRequestContext,
+	vmClass *vmopv1.VirtualMachineClass) field.ErrorList {
+
+	refs := vmClass.Spec.ParentClassRefs
+	if len(refs) == 0 {
+		return nil
+	}
+
+	path := field.NewPath("spec", "parentClassRefs")
+
+	if !pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
+		return field.ErrorList{field.Forbidden(path,
+			"parent classes are not supported until the supports_vm_service_classless_vm capability is enabled")}
+	}
+
+	if len(refs) > maxParentClassRefs {
+		return field.ErrorList{field.TooMany(path, len(refs), maxParentClassRefs)}
+	}
+
+	return nil
+}
+
+// validateParentClassConfigSpec rejects a class that has both a parent and a
+// configSpec. Only the top class of a chain may set configSpec, and VMs of
+// every class in the chain get the top class's. That covers creating a child
+// with a configSpec and adding a parent to a class that has one.
+func validateParentClassConfigSpec(vmClass *vmopv1.VirtualMachineClass) field.ErrorList {
+	if len(vmClass.Spec.ParentClassRefs) == 0 || !isConfigSpecSet(vmClass.Spec.ConfigSpec) {
+		return nil
+	}
+
+	return field.ErrorList{field.Forbidden(
+		field.NewPath("spec", "configSpec"),
+		"only the top class of a chain may set configSpec, and this class has a parent")}
+}
+
+// isConfigSpecSet reports whether raw holds a configSpec. An absent, null or
+// empty object is not one.
+func isConfigSpecSet(raw []byte) bool {
+	raw = bytes.TrimSpace(raw)
+	return len(raw) > 0 &&
+		!bytes.Equal(raw, []byte("null")) &&
+		!bytes.Equal(raw, []byte("{}"))
+}
 
 // validateParentClassRefsCycle rejects a class whose parent chain leads back
 // to the class itself. The system namespace is the namespace the webhook runs

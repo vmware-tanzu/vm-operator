@@ -76,6 +76,8 @@ func (v validator) ValidateCreate(ctx *pkgctx.WebhookRequestContext) admission.R
 	var fieldErrs field.ErrorList
 
 	fieldErrs = append(fieldErrs, validateIdentity(ctx, vmClass)...)
+	fieldErrs = append(fieldErrs, validateParentClassRefsCount(ctx, vmClass)...)
+	fieldErrs = append(fieldErrs, validateParentClassConfigSpec(vmClass)...)
 	cycleErrs, err := validateParentClassRefsCycle(ctx, v.client, vmClass)
 	if err != nil {
 		return webhook.Errored(http.StatusInternalServerError, err)
@@ -128,10 +130,18 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 
 	fieldErrs = append(fieldErrs, validateIdentity(ctx, vmClass)...)
 
-	// Check the parent chain only when the references change, so an update
-	// that leaves them alone is not rejected for a cycle that another class's
-	// edit completed.
-	if !apiequality.Semantic.DeepEqual(vmClass.Spec.ParentClassRefs, oldVMClass.Spec.ParentClassRefs) {
+	// Check the parent references only when they change, so an update that
+	// leaves them alone is not rejected for a cycle that another class's edit
+	// completed, or for a reference written while the capability was on. The
+	// configSpec rule also runs when configSpec changes.
+	refsChanged := !apiequality.Semantic.DeepEqual(vmClass.Spec.ParentClassRefs, oldVMClass.Spec.ParentClassRefs)
+	if refsChanged ||
+		!apiequality.Semantic.DeepEqual(vmClass.Spec.ConfigSpec, oldVMClass.Spec.ConfigSpec) {
+
+		fieldErrs = append(fieldErrs, validateParentClassConfigSpec(vmClass)...)
+	}
+	if refsChanged {
+		fieldErrs = append(fieldErrs, validateParentClassRefsCount(ctx, vmClass)...)
 		cycleErrs, err := validateParentClassRefsCycle(ctx, v.client, vmClass)
 		if err != nil {
 			return webhook.Errored(http.StatusInternalServerError, err)

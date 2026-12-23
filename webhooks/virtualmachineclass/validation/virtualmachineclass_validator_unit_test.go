@@ -20,6 +20,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
+	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
@@ -1011,6 +1012,9 @@ var _ = Describe("parentClassRefs cycles", Label(testlabels.API, testlabels.Vali
 		}
 		ctx := suite.NewUnitTestContextForValidatingWebhook(obj, oldObj, existing...)
 		ctx.WebhookContext.Namespace = systemNS
+		pkgcfg.SetContext(ctx, func(c *pkgcfg.Config) {
+			c.Features.VMServiceClasslessVM = true
+		})
 		if old != nil {
 			return ctx.ValidateUpdate(&ctx.WebhookRequestContext)
 		}
@@ -1132,5 +1136,146 @@ var _ = Describe("deleting a parent class", Label(testlabels.API, testlabels.Val
 		Expect(resp.Allowed).To(BeFalse())
 		Expect(message(resp)).To(ContainSubstring("and 2 more"))
 		Expect(message(resp)).ToNot(ContainSubstring("c6"))
+	})
+})
+
+var _ = Describe("parentClassRefs shape", Label(testlabels.API, testlabels.Validation, testlabels.Webhook), func() {
+	const systemNS = "vmware-system-vmop"
+
+	newClass := func(parents ...string) *vmopv1.VirtualMachineClass {
+		c := &vmopv1.VirtualMachineClass{}
+		c.Namespace, c.Name = systemNS, "child"
+		for _, p := range parents {
+			c.Spec.ParentClassRefs = append(c.Spec.ParentClassRefs,
+				vmopv1.VirtualMachineClassParentReference{Name: p})
+		}
+		return c
+	}
+
+	// validate writes class as a create or, when old is non-nil, an update,
+	// with the capability on or off and every parent present.
+	validate := func(class, old *vmopv1.VirtualMachineClass, capability bool) admission.Response {
+		obj, err := builder.ToUnstructured(class)
+		Expect(err).ToNot(HaveOccurred())
+		var oldObj *unstructured.Unstructured
+		if old != nil {
+			oldObj, err = builder.ToUnstructured(old)
+			Expect(err).ToNot(HaveOccurred())
+		}
+		parents := []client.Object{}
+		for _, ref := range class.Spec.ParentClassRefs {
+			p := &vmopv1.VirtualMachineClass{}
+			p.Namespace, p.Name = systemNS, ref.Name
+			parents = append(parents, p)
+		}
+		ctx := suite.NewUnitTestContextForValidatingWebhook(obj, oldObj, parents...)
+		ctx.WebhookContext.Namespace = systemNS
+		pkgcfg.SetContext(ctx, func(c *pkgcfg.Config) {
+			c.Features.VMServiceClasslessVM = capability
+		})
+		if old != nil {
+			return ctx.ValidateUpdate(&ctx.WebhookRequestContext)
+		}
+		return ctx.ValidateCreate(&ctx.WebhookRequestContext)
+	}
+
+	message := func(resp admission.Response) string {
+		return string(resp.Result.Reason) + resp.Result.Message
+	}
+
+	When("there is one parent", func() {
+		It("is admitted with the capability on", func() {
+			Expect(validate(newClass("gold"), nil, true).Allowed).To(BeTrue())
+		})
+	})
+
+	When("there is more than one parent", func() {
+		It("is rejected, naming the field", func() {
+			resp := validate(newClass("gold", "silver"), nil, true)
+			Expect(resp.Allowed).To(BeFalse())
+			Expect(message(resp)).To(ContainSubstring("spec.parentClassRefs"))
+			Expect(message(resp)).To(ContainSubstring("at most 1"))
+		})
+
+		It("is rejected on update when the references change", func() {
+			resp := validate(newClass("gold", "silver"), newClass("gold"), true)
+			Expect(resp.Allowed).To(BeFalse())
+		})
+	})
+
+	When("the capability is off", func() {
+		It("rejects a parent on create", func() {
+			resp := validate(newClass("gold"), nil, false)
+			Expect(resp.Allowed).To(BeFalse())
+			Expect(message(resp)).To(ContainSubstring("supports_vm_service_classless_vm"))
+		})
+
+		It("rejects adding a parent on update", func() {
+			Expect(validate(newClass("gold"), newClass(), false).Allowed).To(BeFalse())
+		})
+
+		It("admits a class with no parent", func() {
+			Expect(validate(newClass(), nil, false).Allowed).To(BeTrue())
+		})
+
+		It("admits an update that leaves the references alone", func() {
+			// A class written while the capability was on is not locked out
+			// by turning it off; only a change to the references is checked.
+			old := newClass("gold")
+			updated := old.DeepCopy()
+			updated.Spec.Name = "child"
+			Expect(validate(updated, old, false).Allowed).To(BeTrue())
+		})
+
+		It("admits removing the parent", func() {
+			Expect(validate(newClass(), newClass("gold"), false).Allowed).To(BeTrue())
+		})
+	})
+
+	Describe("configSpec", func() {
+		withConfigSpec := func(c *vmopv1.VirtualMachineClass, raw string) *vmopv1.VirtualMachineClass {
+			c.Spec.ConfigSpec = []byte(raw)
+			return c
+		}
+		const configSpec = `{"_typeName":"VirtualMachineConfigSpec","annotation":"x"}`
+
+		It("is rejected on a child created with one", func() {
+			resp := validate(withConfigSpec(newClass("gold"), configSpec), nil, true)
+			Expect(resp.Allowed).To(BeFalse())
+			Expect(message(resp)).To(ContainSubstring("spec.configSpec"))
+			Expect(message(resp)).To(ContainSubstring("top class"))
+		})
+
+		It("is rejected when a parent is added to a class that has one", func() {
+			old := withConfigSpec(newClass(), configSpec)
+			updated := withConfigSpec(newClass("gold"), configSpec)
+			Expect(validate(updated, old, true).Allowed).To(BeFalse())
+		})
+
+		It("is rejected when a child gains one", func() {
+			old := newClass("gold")
+			updated := withConfigSpec(newClass("gold"), configSpec)
+			Expect(validate(updated, old, true).Allowed).To(BeFalse())
+		})
+
+		It("is admitted on a class with no parent", func() {
+			Expect(validate(withConfigSpec(newClass(), configSpec), nil, true).Allowed).To(BeTrue())
+		})
+
+		It("is admitted when a parent gains or changes one", func() {
+			// The parent is a top class; its children are not checked here.
+			old := withConfigSpec(newClass(), `{"annotation":"a"}`)
+			updated := withConfigSpec(newClass(), configSpec)
+			Expect(validate(updated, old, true).Allowed).To(BeTrue())
+		})
+
+		DescribeTable("an empty configSpec on a child is not one",
+			func(raw string) {
+				Expect(validate(withConfigSpec(newClass("gold"), raw), nil, true).Allowed).To(BeTrue())
+			},
+			Entry("absent", ""),
+			Entry("null", "null"),
+			Entry("an empty object", "{}"),
+		)
 	})
 })

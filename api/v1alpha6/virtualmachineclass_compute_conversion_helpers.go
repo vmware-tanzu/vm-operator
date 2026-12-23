@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 type classComputeBoolField struct {
@@ -410,7 +411,7 @@ func restoreEnumPolicy(dst **EnumPolicy, preserved, projected *EnumPolicy) {
 // a default supplies nothing, and a raw simultaneousThreads is owned by the
 // typed latency only for HighWithHyperthreading, as in projection.
 func ElevatedClassConfigSpecKeys(spec *VirtualMachineClassSpec) []string {
-	var keys []string
+	keys := elevatedClassAllocationKeys(spec)
 	if spec.CPUAdvanced == nil && spec.MemoryAdvanced == nil {
 		return appendClassHardwareVersionKey(keys, spec)
 	}
@@ -492,6 +493,7 @@ func ExpressibleClassConfigSpecKeys(spec *VirtualMachineClassSpec) []string {
 	}
 	probe := spec.DeepCopy()
 	probe.Advanced, probe.CPUAdvanced, probe.MemoryAdvanced = nil, nil, nil
+	probe.Resources = VirtualMachineClassResources{}
 	if err := PromoteClassConfigSpec(probe); err != nil {
 		return nil
 	}
@@ -502,7 +504,21 @@ func ExpressibleClassConfigSpecKeys(spec *VirtualMachineClassSpec) []string {
 	var keys []string
 	for _, key := range ElevatedClassConfigSpecKeys(probe) {
 		var raw json.RawMessage
-		if ok, err := doc.Get(key, &raw); err == nil && ok {
+		if ok, err := doc.Get(key, &raw); err == nil && ok && !slices.Contains(classAllocationLeafPaths(), key) {
+			keys = append(keys, key)
+		}
+	}
+	// An allocation value is expressible when promotion moves it.
+	promoted, err := ParseClassConfigSpec(probe.ConfigSpec)
+	if err != nil {
+		return keys
+	}
+	for _, key := range classAllocationLeafPaths() {
+		var raw json.RawMessage
+		if ok, err := doc.Get(key, &raw); err != nil || !ok {
+			continue
+		}
+		if ok, err := promoted.Get(key, &raw); err == nil && !ok {
 			keys = append(keys, key)
 		}
 	}
@@ -532,6 +548,11 @@ func UnexpressibleClassConfigSpecKeys(spec *VirtualMachineClassSpec) []string {
 	all.CPUAdvanced.LatencySensitivity = FixedClassEnum(string(VirtualMachineLatencySensitivityHighWithHyperthreading))
 	one := int32(1)
 	all.Hardware.Version = &IntRange{Default: &one}
+	frequency, quantity := FixedClassCPUFrequency(1), FixedClassResource(*resource.NewQuantity(1, resource.BinarySI))
+	all.Resources = VirtualMachineClassResources{
+		Requests: VirtualMachineClassResourceSpec{CPUFrequency: frequency, Memory: quantity},
+		Limits:   VirtualMachineClassResourceSpec{CPUFrequency: frequency, Memory: quantity},
+	}
 
 	expressible := map[string]bool{}
 	for _, key := range ExpressibleClassConfigSpecKeys(spec) {

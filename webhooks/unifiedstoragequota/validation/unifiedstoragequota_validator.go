@@ -828,9 +828,10 @@ func effectiveMemoryMB(
 
 // effectiveMemoryReservationMB returns the memory reservation of the VM in
 // MiB, or nil if there is none. It comes from the VM, then the non-zero typed
-// class request. As when the provider builds the ConfigSpec, a typed class
-// limit with no request replaces the whole raw allocation, so the provider
-// reserves 0. Otherwise it is the reservation in the raw ConfigSpec.
+// class request. A typed class limit with no request and no memory allocation
+// in the ConfigSpec replaces the whole allocation, so the provider reserves 0.
+// Otherwise it is the reservation in the ConfigSpec allocation, which holds a
+// value the typed request cannot, such as 0.
 func effectiveMemoryReservationMB(
 	vm *vmopv1.VirtualMachine,
 	vmClass *vmopv1.VirtualMachineClass,
@@ -844,7 +845,8 @@ func effectiveMemoryReservationMB(
 		return ptr.To(virtualmachine.MemoryQuantityToMb(*q))
 	}
 
-	if vmopv1.ClassResourceNonZeroDefault(vmClass.Spec.Resources.Limits.Memory) != nil {
+	if classConfigSpec.MemoryAllocation == nil &&
+		vmopv1.ClassResourceNonZeroDefault(vmClass.Spec.Resources.Limits.Memory) != nil {
 
 		return ptr.To(int64(0))
 	}

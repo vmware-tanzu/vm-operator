@@ -224,12 +224,16 @@ func RestoreClassConversionData[S any](
 	s apiconversion.Scope,
 ) error {
 	var preserved VirtualMachineClass
+	allocations, _, err := stringFromConversionData(inMeta, allocationsDataKey)
+	if err != nil {
+		return fmt.Errorf("restore VMClass conversion data: %w", err)
+	}
 	ok, err := restoreClassData(inMeta, &out.ObjectMeta, &preserved, "VMClass")
 	if err != nil {
 		return err
 	}
 	if ok {
-		return restoreClassSpec(&out.Spec, &preserved.Spec, down, up, s)
+		return restoreClassSpec(&out.Spec, &preserved.Spec, allocations, down, up, s)
 	}
 	// A class that only an older API has written has no id or name, so both
 	// are its name. A class v1alpha6 wrote keeps what it had; the mutating
@@ -248,11 +252,15 @@ func RestoreClassInstanceConversionData[S any](
 	s apiconversion.Scope,
 ) error {
 	var preserved VirtualMachineClassInstance
+	allocations, _, err := stringFromConversionData(inMeta, allocationsDataKey)
+	if err != nil {
+		return fmt.Errorf("restore VMClassInstance conversion data: %w", err)
+	}
 	ok, err := restoreClassData(inMeta, &out.ObjectMeta, &preserved, "VMClassInstance")
 	if err != nil || !ok {
 		return err
 	}
-	return restoreClassSpec(&out.Spec.VirtualMachineClassSpec, &preserved.Spec.VirtualMachineClassSpec, down, up, s)
+	return restoreClassSpec(&out.Spec.VirtualMachineClassSpec, &preserved.Spec.VirtualMachineClassSpec, allocations, down, up, s)
 }
 
 // PreserveClassConversionData preserves policies missing from an older API and
@@ -271,7 +279,7 @@ func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.Object
 	data.Spec.UnlistedFieldPolicy = in.Spec.UnlistedFieldPolicy
 	data.Spec.Hardware.Version = in.Spec.Hardware.Version
 	preserveClassCompute(&data.Spec, &in.Spec)
-	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClass")
+	return preserveClassData(data, &in.ObjectMeta, outMeta, in.Spec.ConfigSpec, "VMClass")
 }
 
 // PreserveClassInstanceConversionData preserves the resources and device
@@ -288,10 +296,15 @@ func PreserveClassInstanceConversionData(in *VirtualMachineClassInstance, outMet
 	data.Spec.UnlistedFieldPolicy = in.Spec.UnlistedFieldPolicy
 	data.Spec.Hardware.Version = in.Spec.Hardware.Version
 	preserveClassCompute(&data.Spec.VirtualMachineClassSpec, &in.Spec.VirtualMachineClassSpec)
-	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClassInstance")
+	return preserveClassData(data, &in.ObjectMeta, outMeta, in.Spec.ConfigSpec, "VMClassInstance")
 }
 
-func preserveClassData(in metav1.Object, inMeta, outMeta *metav1.ObjectMeta, kind string) error {
+func preserveClassData(
+	in metav1.Object,
+	inMeta, outMeta *metav1.ObjectMeta,
+	configSpec json.RawMessage,
+	kind string) error {
+
 	*outMeta = *inMeta.DeepCopy()
 	if err := utilconversion.MarshalData(in, outMeta); err != nil {
 		return fmt.Errorf("preserve %s conversion data: %w", kind, err)
@@ -301,7 +314,17 @@ func preserveClassData(in metav1.Object, inMeta, outMeta *metav1.ObjectMeta, kin
 	// shown on the older object.
 	if legacy, ok := inMeta.Annotations[ClassLegacyCPUAnnotationKey]; ok {
 		delete(outMeta.Annotations, ClassLegacyCPUAnnotationKey)
-		if err := setLegacyCPUInConversionData(outMeta, legacy); err != nil {
+		if err := setInConversionData(outMeta, legacyCPUDataKey, legacy); err != nil {
+			return fmt.Errorf("preserve %s conversion data: %w", kind, err)
+		}
+	}
+	// The older API reads what the allocation annotation records in its own
+	// fields.
+	delete(outMeta.Annotations, ClassAllocationAnnotationKey)
+	// Restore needs to know which allocations the ConfigSpec held, to tell
+	// what an older writer changed.
+	if allocations := classAllocationObjects(configSpec); allocations != "" {
+		if err := setInConversionData(outMeta, allocationsDataKey, allocations); err != nil {
 			return fmt.Errorf("preserve %s conversion data: %w", kind, err)
 		}
 	}
@@ -313,7 +336,9 @@ func restoreClassData(inMeta, outMeta *metav1.ObjectMeta, preserved any, kind st
 	// The legacy CPU annotation is never shown on an older object, so one
 	// there is not a real one.
 	delete(outMeta.Annotations, ClassLegacyCPUAnnotationKey)
-	legacy, hasLegacy, err := legacyCPUFromConversionData(outMeta)
+	// ApplyClassAllocations records it again from the older object.
+	delete(outMeta.Annotations, ClassAllocationAnnotationKey)
+	legacy, hasLegacy, err := stringFromConversionData(outMeta, legacyCPUDataKey)
 	if err != nil {
 		return false, fmt.Errorf("restore %s conversion data: %w", kind, err)
 	}
@@ -333,22 +358,48 @@ func restoreClassData(inMeta, outMeta *metav1.ObjectMeta, preserved any, kind st
 	return ok, nil
 }
 
-// legacyCPUDataKey is the key in the conversion data of the legacy CPU
-// annotation's value.
-const legacyCPUDataKey = "legacyCPU"
+// The keys in the conversion data of the legacy CPU annotation's value and of
+// the ConfigSpec allocations.
+const (
+	legacyCPUDataKey   = "legacyCPU"
+	allocationsDataKey = "configSpecAllocations"
+)
 
-func setLegacyCPUInConversionData(meta *metav1.ObjectMeta, legacy string) error {
+// classAllocationObjects returns a ConfigSpec that holds only the allocations
+// of the given one, or "" when it has none.
+func classAllocationObjects(raw json.RawMessage) string {
+	doc, err := ParseClassConfigSpec(raw)
+	if err != nil {
+		return ""
+	}
+	allocations := map[string]json.RawMessage{}
+	for _, key := range []string{classCPUAllocationKey, classMemoryAllocationKey} {
+		if doc.allocation(key) != nil {
+			allocations[key] = doc.root[key]
+		}
+	}
+	if len(allocations) == 0 {
+		return ""
+	}
+	out, err := json.Marshal(allocations)
+	if err != nil {
+		return ""
+	}
+	return string(out)
+}
+
+func setInConversionData(meta *metav1.ObjectMeta, key, value string) error {
 	// Keep the other entries as raw JSON so that a large integer in the
 	// preserved spec survives without a decode and encode through float64.
 	var data map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(meta.Annotations[utilconversion.AnnotationKey]), &data); err != nil {
 		return err
 	}
-	encoded, err := json.Marshal(legacy)
+	encoded, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
-	data[legacyCPUDataKey] = encoded
+	data[key] = encoded
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return err
@@ -357,25 +408,30 @@ func setLegacyCPUInConversionData(meta *metav1.ObjectMeta, legacy string) error 
 	return nil
 }
 
-func legacyCPUFromConversionData(meta *metav1.ObjectMeta) (string, bool, error) {
+func stringFromConversionData(meta *metav1.ObjectMeta, key string) (string, bool, error) {
 	raw, ok := meta.Annotations[utilconversion.AnnotationKey]
 	if !ok {
 		return "", false, nil
 	}
-	var data struct {
-		LegacyCPU *string `json:"legacyCPU"`
-	}
+	var data map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(raw), &data); err != nil {
 		return "", false, err
 	}
-	if data.LegacyCPU == nil {
+	var value *string
+	if encoded, ok := data[key]; ok {
+		if err := json.Unmarshal(encoded, &value); err != nil {
+			return "", false, err
+		}
+	}
+	if value == nil {
 		return "", false, nil
 	}
-	return *data.LegacyCPU, true, nil
+	return *value, true, nil
 }
 
 func restoreClassSpec[S any](
 	out, preserved *VirtualMachineClassSpec,
+	allocations string,
 	down func(*VirtualMachineClassSpec, *S, apiconversion.Scope) error,
 	up func(*S, *VirtualMachineClassSpec, apiconversion.Scope) error,
 	s apiconversion.Scope,
@@ -386,6 +442,10 @@ func restoreClassSpec[S any](
 	if string(preserved.ConfigSpec) == classConfigSpecCreated {
 		base = preserved.DeepCopy()
 		base.ConfigSpec = nil
+	}
+	if len(base.ConfigSpec) == 0 && allocations != "" {
+		base = base.DeepCopy()
+		base.ConfigSpec = json.RawMessage(allocations)
 	}
 	var spoke S
 	if err := down(base, &spoke, s); err != nil {

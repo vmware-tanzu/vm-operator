@@ -212,4 +212,49 @@ var _ = Describe("CreateConfigSpec for a legacy class allocation", func() {
 			policy{cpu: "1"}, policy{},
 			normal(i(2000), i(-1)), normal(i(0), i(2048))),
 	)
+
+	It("lays typed values over the class ConfigSpec allocation", func() {
+		class := &vmopv1.VirtualMachineClass{}
+		class.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec",` +
+			`"cpuAllocation":{"shares":{"level":"custom","shares":123}},` +
+			`"memoryAllocation":{"reservation":0,"expandableReservation":true}}`)
+		class.Spec.Resources.Requests.CPUFrequency = vmopv1.FixedClassCPUFrequency(1000)
+		class.Spec.Resources.Limits.Memory = vmopv1.FixedClassResource(resource.MustParse("2Gi"))
+
+		out := createConfigSpec(class.Spec)
+		Expect(out.CpuAllocation).To(Equal(
+			alloc(vimtypes.SharesLevelCustom, 123, i(1000), i(-1))))
+		Expect(out.MemoryAllocation).To(Equal(&vimtypes.ResourceAllocationInfo{
+			Shares:                &vimtypes.SharesInfo{Level: vimtypes.SharesLevelNormal},
+			Reservation:           i(0),
+			Limit:                 i(2048),
+			ExpandableReservation: ptr.To(true),
+		}))
+	})
+
+	DescribeTable("takes devices from the same place as before",
+		func(configSpec, cpu string) {
+			class := convert(configSpec, policy{cpu: cpu}, policy{})
+			class.Spec.Hardware.VGPUs = vmopv1.ClassVGPUPolicy(
+				[]vmopv1.VGPUDevice{{ProfileName: "profile"}})
+			Expect(createConfigSpec(class.Spec).DeviceChange).To(BeEmpty())
+		},
+		Entry("when the ConfigSpec held only an allocation",
+			`{"cpuAllocation":{"reservation":1000}}`, ""),
+		Entry("when policies.resources replaced the only allocation",
+			`{"cpuAllocation":{"reservation":1000}}`, "1"),
+	)
+
+	// Unlike before, the ConfigSpec CPU allocation is not used while the
+	// cores wait for the host CPU frequency.
+	It("does not use the ConfigSpec CPU allocation for unresolved cores", func() {
+		src := &vmopv1a5.VirtualMachineClass{}
+		src.Spec.ConfigSpec = json.RawMessage(
+			`{"cpuAllocation":{"reservation":1000,"limit":3000}}`)
+		src.Spec.Policies.Resources.Requests.Cpu = resource.MustParse("1")
+		class := &vmopv1.VirtualMachineClass{}
+		Expect(src.ConvertTo(class)).To(Succeed())
+
+		Expect(createConfigSpec(class.Spec).CpuAllocation).To(Equal(def()))
+	})
 })

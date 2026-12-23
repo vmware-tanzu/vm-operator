@@ -165,6 +165,19 @@ func unitTestsReconcile() {
 						vmopv1.ClassLegacyCPUAnnotationKey, val))
 				})
 
+				It("copies the allocation annotation onto the instance", func() {
+					const val = `{"cpu":{"unlimited":true},"memory":{}}`
+					vmClassCtx.VMClass.Annotations = map[string]string{
+						vmopv1.ClassAllocationAnnotationKey: val,
+					}
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+
+					items := listInstances()
+					Expect(items).To(HaveLen(1))
+					Expect(items[0].Annotations).To(HaveKeyWithValue(
+						vmopv1.ClassAllocationAnnotationKey, val))
+				})
+
 				It("does not set the annotation when the class has none", func() {
 					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
 
@@ -239,11 +252,12 @@ func unitTestsReconcile() {
 					Expect(hashOf(promoted)).To(Equal(hashOf(raw)))
 				})
 
-				It("keeps the hash of a class with a raw memory allocation after a v1alpha5 round trip", func() {
+				It("keeps the hash when conversion moves a memory allocation to the typed resources", func() {
 					const withMemory = `{"_typeName":"VirtualMachineConfigSpec","memoryAllocation":{"limit":2048,"reservation":1024}}`
 					converted := legacyClass("memory", withMemory)
-					Expect(converted.Spec.ConfigSpec).To(MatchJSON(withMemory))
-					Expect(converted.Spec.Resources.Requests.Memory).To(BeNil())
+					Expect(converted.Spec.ConfigSpec).To(MatchJSON(
+						`{"_typeName":"VirtualMachineConfigSpec","memoryAllocation":{}}`))
+					Expect(converted.Spec.Resources.Requests.Memory).NotTo(BeNil())
 
 					older := &vmopv1a5.VirtualMachineClass{}
 					Expect(older.ConvertFrom(converted)).To(Succeed())
@@ -253,6 +267,8 @@ func unitTestsReconcile() {
 
 					raw := converted.DeepCopy()
 					raw.Name = "memory-raw"
+					raw.Spec.Resources = vmopv1.VirtualMachineClassResources{}
+					raw.Spec.ConfigSpec = []byte(withMemory)
 
 					Expect(hashOf(roundTripped)).To(Equal(hashOf(raw)))
 				})

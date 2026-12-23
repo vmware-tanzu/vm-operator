@@ -23,7 +23,7 @@ Every field a class can bound has one shape. Each shape is a concrete, named Go 
 
 `{}` is the same for every shape: the field is listed, any value the hardware allows is admitted, and the class supplies no default.
 
-**String matcher.** One string, matched with Go `path.Match` semantics: a string without `*`, `?` or `[` is an exact match, and `\*` matches a literal `*`. No regex: no requirement needs it, alternation is two entries or a character class (`nvidia-a100-[48]0c`), and a regex can't be rendered as a form or checked for overlaps. The class webhook rejects a malformed pattern. None of the key fields a class matches on (vGPU `profileName`, extraConfig and `advancedProperties` keys) contain wildcard characters.
+**String matcher.** One string, matched with Go `path.Match` semantics: a string without `*`, `?` or `[` is an exact match, and `\*` matches a literal `*`. No regex: no requirement needs it, alternation is two entries or a character class (`nvidia-a100-[48]0c`), and a regex can't be rendered as a form or checked for overlaps. The class webhook rejects a malformed pattern. None of the key fields a class matches on (vGPU `profileName`, extraConfig and `advancedProperties` keys) normally contain wildcard characters; conversion escapes a vGPU profile name in case one does.
 
 ### Unlisted fields
 

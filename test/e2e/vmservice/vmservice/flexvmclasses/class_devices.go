@@ -187,7 +187,7 @@ func ClassDevicesSpec(ctx context.Context, inputGetter func() SpecInput) {
 			{profile: "mockup-vmiop-edited", count: 1},
 		})
 		// An emptied list has no policy.
-		Expect(a6.Spec.Hardware.DynamicDirectPathIODevices.GetDefault()).To(BeEmpty())
+		Expect(a6.Spec.Hardware.DynamicDirectPathIODevices).To(BeNil())
 	})
 }
 

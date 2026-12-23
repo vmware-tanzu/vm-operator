@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 
@@ -95,7 +96,7 @@ func promoteClassAdvanced(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDoc
 		if key == classPNUMANodeAffinityKey {
 
 			if members := classNUMAMembers(value); members != nil {
-				a.PNUMANodeAffinity = &Int32ListPolicy{Default: members}
+				a.PNUMANodeAffinity = fixedClassNUMAPolicy(members)
 				promoted = true
 			}
 
@@ -108,16 +109,17 @@ func promoteClassAdvanced(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDoc
 			residual = append(residual, raw)
 			continue
 		}
-		// Keys the VM API reserves, and lists longer than the CRD allows,
-		// stay in the raw ConfigSpec as they were.
-		if classExtraConfigKeyStaysRaw(key) || len(defaults) >= classExtraConfigMaxDefaults {
+		// Keys the VM API reserves, items a fixed policy can't hold, and lists
+		// longer than the CRD allows stay in the raw ConfigSpec as they were.
+		if classExtraConfigKeyStaysRaw(key) || !classExtraConfigCanBeFixed(key, value) ||
+			len(defaults) >= classExtraConfigMaxDefaults {
 			residual = append(residual, raw)
 			continue
 		}
 		defaults = append(defaults, vmopv1common.KeyValuePair{Key: key, Value: value})
 	}
 	if len(defaults) > 0 {
-		a.ExtraConfig = &ExtraConfigListPolicy{Default: defaults}
+		a.ExtraConfig = fixedClassExtraConfigPolicy(defaults)
 	}
 	if len(residual) > 0 {
 		if err := doc.Set("extraConfig", residual); err != nil {
@@ -202,10 +204,69 @@ func restoreClassAdvanced(dst, preserved, projected *VirtualMachineClassSpec) {
 	}
 	restoreUnchangedClassPolicy(&d.PNUMANodeAffinity, a.PNUMANodeAffinity, p.PNUMANodeAffinity)
 	restoreUnchangedClassPolicy(&d.ExtraConfig, a.ExtraConfig, p.ExtraConfig)
+	reopenClassAdvanced(d, a)
 	if wasAbsent && apiequality.Semantic.DeepEqual(d, &VirtualMachineClassAdvancedPolicy{}) && !apiequality.Semantic.DeepEqual(a, &VirtualMachineClassAdvancedPolicy{}) {
 		dst.Advanced = nil
 	}
 }
+
+// reopenClassAdvanced keeps a policy written through v1alpha6 from becoming
+// fixed when an older writer changes its default. Only a policy that already had
+// the fixed shape of a converted class is fixed to the new default.
+func reopenClassAdvanced(dst, preserved *VirtualMachineClassAdvancedPolicy) {
+	if d, a := dst.ExtraConfig, preserved.ExtraConfig; d != nil && a != nil &&
+		!apiequality.Semantic.DeepEqual(d, a) &&
+		!apiequality.Semantic.DeepEqual(a, fixedClassExtraConfigPolicy(a.Default)) {
+		d.Allowed = nil
+	}
+	if d, a := dst.PNUMANodeAffinity, preserved.PNUMANodeAffinity; d != nil && a != nil &&
+		!apiequality.Semantic.DeepEqual(d, a) &&
+		!apiequality.Semantic.DeepEqual(a, fixedClassNUMAPolicy(a.Default)) {
+		d.Allowed = nil
+	}
+}
+
+// fixedClassExtraConfigPolicy returns the policy of a converted class: the
+// given items, each allowed with its own value only. A v1alpha5 VM had no
+// ExtraConfig list, so the class was the only source of these items.
+func fixedClassExtraConfigPolicy(items []vmopv1common.KeyValuePair) *ExtraConfigListPolicy {
+	allowed := make([]ExtraConfigAllowed, len(items))
+	for i, item := range items {
+		key := escapeClassExtraConfigPattern(item.Key)
+		values := []string{escapeClassExtraConfigPattern(item.Value)}
+		allowed[i] = ExtraConfigAllowed{
+			ExtraConfigMatcher: ExtraConfigMatcher{Key: &key},
+			Value:              &StringPolicy{Allowed: &values},
+		}
+	}
+	return &ExtraConfigListPolicy{Default: items, Allowed: &allowed}
+}
+
+// fixedClassNUMAPolicy returns the NUMA affinity policy of a converted class,
+// which allows only the nodes the class supplies.
+func fixedClassNUMAPolicy(members *[]int32) *Int32ListPolicy {
+	if members == nil {
+		return &Int32ListPolicy{}
+	}
+	allowed := slices.Clone(*members)
+	return &Int32ListPolicy{Default: members, Allowed: &allowed}
+}
+
+// classExtraConfigCanBeFixed reports whether an item fits in an allowed entry:
+// the key is not empty, and neither pattern is longer than the CRD allows.
+func classExtraConfigCanBeFixed(key, value string) bool {
+	return key != "" &&
+		utf8.RuneCountInString(escapeClassExtraConfigPattern(key)) <= classExtraConfigMaxKeyPattern &&
+		utf8.RuneCountInString(escapeClassExtraConfigPattern(value)) <= classExtraConfigMaxValuePattern
+}
+
+// escapeClassExtraConfigPattern escapes the characters that a path.Match
+// pattern treats as special, so the pattern matches only the given string.
+func escapeClassExtraConfigPattern(s string) string {
+	return classExtraConfigPatternEscaper.Replace(s)
+}
+
+var classExtraConfigPatternEscaper = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`)
 
 func decodeClassExtraConfigString(raw json.RawMessage, value *string) bool {
 	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
@@ -360,6 +421,13 @@ func classExtraConfigUnprojectable(raw json.RawMessage) bool {
 
 // classExtraConfigMaxDefaults is the MaxItems of ExtraConfigListPolicy.Default.
 const classExtraConfigMaxDefaults = 256
+
+// The MaxLength of ExtraConfigMatcher.Key and of the items of
+// StringPolicy.Allowed.
+const (
+	classExtraConfigMaxKeyPattern   = 512
+	classExtraConfigMaxValuePattern = 1024
+)
 
 // classExtraConfigKeyStaysRaw reports whether a key is one the VM's
 // spec.advanced.extraConfig does not accept, so it is not promoted into a class

@@ -284,6 +284,14 @@ func expectAdvancedPresetOneCopy(g Gomega, class *vmopv1.VirtualMachineClass) {
 					typedExtra, typedExtraFound = item.Value, true
 				}
 			}
+			if typedExtraFound {
+				// The key is one the legacy class supplied, so the converted
+				// class allows it with its own value only.
+				g.Expect(advanced.ExtraConfig.Allowed).To(HaveValue(ContainElement(And(
+					HaveField("Key", HaveValue(Equal("example.vmclass-upgrade"))),
+					HaveField("Value", HaveValue(HaveField("Allowed", HaveValue(Equal([]string{typedExtra}))))),
+				))), "example.vmclass-upgrade is not fixed to its value")
+			}
 		}
 	}
 

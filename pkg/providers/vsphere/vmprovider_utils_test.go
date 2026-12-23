@@ -21,6 +21,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/api/v1alpha6/sysprep"
 	"github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
+	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
 	"github.com/vmware-tanzu/vm-operator/pkg/util"
@@ -55,6 +56,56 @@ var _ = Describe("Utils", func() {
 	AfterEach(func() {
 		k8sClient = nil
 		initObjects = nil
+	})
+
+	Context("IsVirtualMachineClassReady", func() {
+		var class *vmopv1.VirtualMachineClass
+
+		BeforeEach(func() {
+			class = builder.DummyVirtualMachineClass("dummy-vm-class")
+		})
+
+		assertNotReady := func() {
+			ExpectWithOffset(1, vsphere.IsVirtualMachineClassReady(vmCtx, class)).To(BeFalse())
+			c := conditions.Get(vmCtx.VM, vmopv1.VirtualMachineConditionClassReady)
+			ExpectWithOffset(1, c).ToNot(BeNil())
+			ExpectWithOffset(1, c.Status).To(Equal(metav1.ConditionFalse))
+			ExpectWithOffset(1, c.Reason).To(Equal(vsphere.ClassNotReadyReason))
+		}
+
+		assertReady := func() {
+			ExpectWithOffset(1, vsphere.IsVirtualMachineClassReady(vmCtx, class)).To(BeTrue())
+			ExpectWithOffset(1, conditions.Get(vmCtx.VM, vmopv1.VirtualMachineConditionClassReady)).To(BeNil())
+		}
+
+		It("is ready when the class has the current stamp", func() {
+			Expect(class.Annotations).To(HaveKeyWithValue(
+				pkgconst.ClassZoneBackfillVersionAnnotationKey,
+				pkgconst.ClassZoneBackfillVersion))
+			assertReady()
+		})
+
+		It("is not ready when the class has no stamp", func() {
+			delete(class.Annotations, pkgconst.ClassZoneBackfillVersionAnnotationKey)
+			assertNotReady()
+		})
+
+		It("is not ready when the class has an older stamp", func() {
+			class.Annotations[pkgconst.ClassZoneBackfillVersionAnnotationKey] = "0"
+			assertNotReady()
+		})
+
+		It("is not ready when the class has no annotations", func() {
+			class.Annotations = nil
+			assertNotReady()
+		})
+
+		It("says it waits for zone data", func() {
+			class.Annotations = nil
+			assertNotReady()
+			c := conditions.Get(vmCtx.VM, vmopv1.VirtualMachineConditionClassReady)
+			Expect(c.Message).To(ContainSubstring("zone data"))
+		})
 	})
 
 	Context("GetVirtualMachineClass", func() {

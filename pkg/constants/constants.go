@@ -63,6 +63,24 @@ const (
 	// object has this annotation with a value that matches the expected value.
 	UpgradedToFeatureVersionAnnotationKey = upgradedToPrefix + "feature-version"
 
+	// ClassZoneBackfillVersionAnnotationKey is set on VirtualMachineClass
+	// objects by the class mutation webhook to the value of
+	// ClassZoneBackfillVersion when every default that depends on zone data,
+	// such as the minimum host CPU frequency, has been resolved.
+	//
+	// The webhook removes the annotation if any of those defaults could not be
+	// resolved because the zone data was not available yet, and the class
+	// controller then writes the class again once the data is available. A VM
+	// may use a class only if the class has the current version, so it never
+	// sees a class whose zone-dependent defaults are still missing.
+	ClassZoneBackfillVersionAnnotationKey = "vmoperator.vmware.com/class-zone-backfill-version"
+
+	// ClassZoneBackfillVersion is the current version of the zone-dependent
+	// class defaults. Bump it when a new default that needs zone data is added
+	// to the class mutation webhook, so that classes written before it are
+	// not ready until they are written again.
+	ClassZoneBackfillVersion = "1"
+
 	// MinSupportedHWVersionForPVC is the supported virtual hardware version for
 	// persistent volumes.
 	MinSupportedHWVersionForPVC = vimtypes.VMX15

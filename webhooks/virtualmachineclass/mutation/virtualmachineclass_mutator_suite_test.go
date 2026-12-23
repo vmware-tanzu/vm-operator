@@ -16,7 +16,12 @@ import (
 
 // suite is used for unit and integration testing this webhook.
 var suite = builder.NewTestSuiteForMutatingWebhookWithContext(
-	pkgcfg.NewContext(),
+	pkgcfg.UpdateContext(
+		pkgcfg.NewContext(),
+		func(config *pkgcfg.Config) {
+			// The minimum host CPU frequency comes from the ConfigTargets.
+			config.Features.VMServiceClasslessVM = true
+		}),
 	mutation.AddToManager,
 	mutation.NewMutator,
 	"default.mutating.virtualmachineclass.v1alpha6.vmoperator.vmware.com")

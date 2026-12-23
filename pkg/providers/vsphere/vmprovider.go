@@ -62,6 +62,9 @@ type vSphereVMProvider struct {
 	eventRecorder     record.Recorder
 	globalExtraConfig map[string]string
 	minCPUFreq        uint64
+	// minCPUFreqComplete is set once minCPUFreq was computed from every cluster
+	// without error, as opposed to a partial result.
+	minCPUFreqComplete atomic.Bool
 
 	vcClientLock sync.Mutex
 	vcClient     *vcclient.Client
@@ -528,7 +531,21 @@ func (vs *vSphereVMProvider) getVM(
 	return vcVM, nil
 }
 
+// ComputeCPUMinFrequency computes and caches the minimum host CPU frequency.
+// Once a complete value is cached, later calls return immediately.
 func (vs *vSphereVMProvider) ComputeCPUMinFrequency(ctx context.Context) error {
+	// Compute this only once per process. Today only the leader gets its
+	// vCenter token rotated, so a non-leader pod could not refresh this value
+	// later anyway, and this path (used only when the classless VM capability
+	// is off) is being deprecated in this release, so we do not expand it. The
+	// value is a fixed baseline per process that is computed again after a
+	// restart, and a slower host added later does not lower it, which is
+	// accepted for this path. This fits the node controller running in every
+	// pod: each pod computes the value once at startup and keeps it.
+	if vs.minCPUFreqComplete.Load() && atomic.LoadUint64(&vs.minCPUFreq) != 0 {
+		return nil
+	}
+
 	minFreq, err := vs.computeCPUMinFrequency(ctx)
 	if err != nil {
 		// Might have a partial success (non-zero freq): store that if we haven't updated
@@ -541,6 +558,7 @@ func (vs *vSphereVMProvider) ComputeCPUMinFrequency(ctx context.Context) error {
 	}
 
 	atomic.StoreUint64(&vs.minCPUFreq, minFreq)
+	vs.minCPUFreqComplete.Store(minFreq != 0)
 	// Let the class conversions turn a legacy CPU, in cores, into a frequency
 	// without reading vCenter. This is temporary until the frequency comes
 	// from the ConfigTarget.

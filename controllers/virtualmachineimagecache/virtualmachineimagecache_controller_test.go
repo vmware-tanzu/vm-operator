@@ -38,6 +38,7 @@ import (
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
+	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
 	providerfake "github.com/vmware-tanzu/vm-operator/pkg/providers/fake"
 	clprov "github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/contentlibrary"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/kube/cource"
@@ -592,7 +593,7 @@ var _ = Describe(
 					true, "", // HardwareReady
 					true, "", // ProviderReady
 					false, "0 of 1 completed", "invalid datacenter ID: "+fakeString, // FilesReady
-					false, "2 of 3 completed", // Ready
+					false, "invalid datacenter ID: "+fakeString, // Ready
 				),
 
 				Entry(
@@ -611,7 +612,7 @@ var _ = Describe(
 					true, "", // HardwareReady
 					true, "", // ProviderReady
 					false, "0 of 1 completed", "invalid datacenter ID: "+fakeString, // FilesReady
-					false, "2 of 3 completed", // Ready
+					false, "invalid datacenter ID: "+fakeString, // Ready
 				),
 
 				Entry(
@@ -630,7 +631,7 @@ var _ = Describe(
 					true, "", // HardwareReady
 					true, "", // ProviderReady
 					false, "0 of 1 completed", "invalid datastore ID: "+fakeString, // FilesReady
-					false, "2 of 3 completed", // Ready
+					false, "invalid datastore ID: "+fakeString, // Ready
 				),
 
 				Entry(
@@ -649,7 +650,7 @@ var _ = Describe(
 					true, "", // HardwareReady
 					true, "", // ProviderReady
 					false, "0 of 1 completed", "invalid datastore ID: "+fakeString, // FilesReady
-					false, "2 of 3 completed", // Ready
+					false, "invalid datastore ID: "+fakeString, // Ready
 				),
 
 				Entry(
@@ -671,7 +672,7 @@ var _ = Describe(
 					true, "", // HardwareReady
 					true, "", // ProviderReady
 					false, "0 of 1 completed", "failed to cache storage items: failed to check if file exists: query file error", // FilesReady
-					false, "2 of 3 completed", // Ready
+					false, "query file error", // Ready
 				),
 
 				Entry(
@@ -693,7 +694,7 @@ var _ = Describe(
 					true, "", // HardwareReady
 					true, "", // ProviderReady
 					false, "0 of 1 completed", "failed to cache storage items: failed to check if file exists: query file error", // FilesReady
-					false, "2 of 3 completed", // Ready
+					false, "query file error", // Ready
 				),
 			)
 
@@ -851,6 +852,119 @@ var _ = Describe(
 				Expect(faker.ovfRetrievals.Load()).To(BeZero())
 
 				Expect(reconcile(&obj, nil, nil)).To(Succeed())
+				assertLocationOVF(Default, obj, 0)
+			})
+
+			// A failed copy changes only the status, and an identical failure
+			// changes nothing. Fail often enough that only a returned error can
+			// account for the retry that succeeds.
+			DescribeTable("should recover from transient copy failures without another event", func(vmBacked bool) {
+				id, version := itemIDOVF, itemVersionOVF
+				if vmBacked {
+					id, version = itemIDVM, itemVersionVM
+				}
+				obj := getVMICacheObj(nsInfo.Namespace, id, version)
+				obj.AddLocation(vcSimCtx.Datacenter.Reference().Value, vcSimCtx.Datastore.Reference().Value, vcSimCtx.StorageProfileID)
+				faker.fileExistsErr = errors.New("temporary query failure")
+				faker.fileExistsFailures = 6
+				key := createCache(&obj)
+
+				Eventually(func(g Gomega) {
+					var current vmopv1.VirtualMachineImageCache
+					g.Expect(vcSimCtx.Client.Get(ctx, key, &current)).To(Succeed())
+					assertCondTrue(g, current, cndFilReady)
+					assertCondTrue(g, current, cndRdyReady)
+					g.Expect(current.Status.Locations).To(HaveLen(1))
+					if vmBacked {
+						assertLocationVM(g, current, 0)
+					} else {
+						assertLocationOVF(g, current, 0)
+					}
+				}, 10*time.Second).Should(Succeed())
+				Expect(faker.fileExistsCalls.Load()).To(BeNumerically(">", faker.fileExistsFailures))
+			},
+				Entry("OVF", false),
+				Entry("VM", true),
+			)
+
+			DescribeTable("should retry unless every failed location is invalid", func(vmBacked bool) {
+				id, version := itemIDOVF, itemVersionOVF
+				if vmBacked {
+					id, version = itemIDVM, itemVersionVM
+				}
+				obj := newCache(id, version)
+				valid := vmopv1.VirtualMachineImageCacheLocationSpec{
+					DatacenterID: vcSimCtx.Datacenter.Reference().Value,
+					DatastoreID:  vcSimCtx.Datastore.Reference().Value,
+					ProfileID:    vcSimCtx.StorageProfileID,
+				}
+				badDC, badDS := valid, valid
+				badDC.DatacenterID = "missing-dc"
+				badDS.DatastoreID = "missing-ds"
+				obj.Spec.Locations = []vmopv1.VirtualMachineImageCacheLocationSpec{badDC, badDS, valid}
+
+				By("retrying a transient failure next to invalid locations")
+				faker.fileExistsErr = errors.New("temporary query failure")
+				err := reconcile(&obj, nil, faker)
+				Expect(err).To(MatchError(faker.fileExistsErr))
+				Expect(pkgerr.IsNoRequeueError(err)).To(BeFalse())
+				assertCondFalse(Default, obj, cndFilReady, "Failed", "0 of 3 completed")
+				Expect(obj.Status.Locations).To(HaveLen(3))
+				assertCondFalse(Default, obj.Status.Locations[0], cndRdyReady, "Failed", "invalid datacenter ID: missing-dc")
+				assertCondFalse(Default, obj.Status.Locations[1], cndRdyReady, "Failed", "invalid datastore ID: missing-ds")
+				assertCondFalse(Default, obj.Status.Locations[2], cndRdyReady, "Failed", "temporary query failure")
+
+				By("not retrying when only the invalid locations are left")
+				err = reconcile(&obj, nil, nil)
+				Expect(err).To(MatchError(ContainSubstring("invalid datacenter ID: missing-dc")))
+				Expect(err).To(MatchError(ContainSubstring("invalid datastore ID: missing-ds")))
+				Expect(pkgerr.IsNoRequeueError(err)).To(BeTrue())
+				assertCondFalse(Default, obj, cndFilReady, "Failed", "1 of 3 completed")
+				assertCondTrue(Default, obj.Status.Locations[2], cndRdyReady)
+			},
+				Entry("OVF", false),
+				Entry("VM", true),
+			)
+
+			It("should retry a failed OVF download with and without cache locations", func() {
+				obj := newCache(itemIDOVF, itemVersionOVF)
+				faker.itemID = itemIDOVF
+				faker.itemType = library.ItemTypeOVF
+				faker.version.Store(itemVersionOVF)
+
+				err := reconcile(&obj, faker, nil)
+				Expect(err).To(MatchError(ContainSubstring("unexpected OVF download")))
+				Expect(pkgerr.IsNoRequeueError(err)).To(BeFalse())
+				assertCondFalse(Default, obj, cndHdwReady, "Failed", "unexpected OVF download")
+
+				// An invalid location must not prevent the download retry.
+				obj.AddLocation("missing-dc", vcSimCtx.Datastore.Reference().Value, vcSimCtx.StorageProfileID)
+				err = reconcile(&obj, faker, nil)
+				Expect(err).To(MatchError(ContainSubstring("unexpected OVF download")))
+				Expect(pkgerr.IsNoRequeueError(err)).To(BeFalse())
+				assertCondFalse(Default, obj, cndFilReady, "Failed", "0 of 1 completed")
+
+				obj.Spec.Locations = nil
+				Expect(reconcile(&obj, nil, nil)).To(Succeed())
+				assertCondTrue(Default, obj, cndRdyReady)
+			})
+
+			It("should retry a failed OVF sync", func() {
+				obj := newCache(itemIDOVF, itemVersionOVF)
+				Expect(reconcile(&obj, nil, nil)).To(Succeed())
+
+				obj.AddLocation(vcSimCtx.Datacenter.Reference().Value, vcSimCtx.Datastore.Reference().Value, vcSimCtx.StorageProfileID)
+				faker.itemID = itemIDOVF
+				faker.itemType = library.ItemTypeOVF
+				faker.version.Store(itemVersionOVF)
+				faker.syncErr = errors.New("temporary sync failure")
+				Expect(reconcile(&obj, faker, faker)).To(MatchError(faker.syncErr))
+				assertCondTrue(Default, obj, cndHdwReady)
+				assertCondFalse(Default, obj, cndPrvReady, "Failed", "temporary sync failure")
+				assertCondFalse(Default, obj, cndRdyReady, "Failed", "temporary sync failure")
+
+				Expect(reconcile(&obj, nil, nil)).To(Succeed())
+				assertCondTrue(Default, obj, cndRdyReady)
 				assertLocationOVF(Default, obj, 0)
 			})
 
@@ -1819,6 +1933,11 @@ type fakeClient struct {
 	changeDuringListing bool
 	changeDuringStorage bool
 
+	// fileExistsFailures limits how many calls return fileExistsErr before the
+	// files are reported as existing. Zero means every call returns it.
+	fileExistsFailures int32
+	fileExistsCalls    atomic.Int32
+
 	lookups       atomic.Int32
 	fetches       atomic.Int32
 	ovfRetrievals atomic.Int32
@@ -1880,6 +1999,9 @@ func (f *fakeClient) ResolveLibraryItemStorage(context.Context, *object.Datacent
 }
 
 func (f *fakeClient) DatastoreFileExists(context.Context, string, *object.Datacenter) error {
+	if n := f.fileExistsCalls.Add(1); f.fileExistsFailures > 0 && n > f.fileExistsFailures {
+		return nil
+	}
 	return f.fileExistsErr
 }
 

@@ -5,6 +5,7 @@
 package virtualmachineimagecache
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -209,21 +210,22 @@ func (r *Reconciler) ReconcileNormal(
 		}
 		item, err = r.reconcileHardware(ctx, library, obj)
 	}
-	markCondition(obj, vmopv1.VirtualMachineImageCacheConditionHardwareReady, err)
+	hardwareErr := err
+	markCondition(obj, vmopv1.VirtualMachineImageCacheConditionHardwareReady, hardwareErr)
 	isBlob := item != nil && item.Type == clprov.CacheItemTypeBlob
 
 	// OVF disks can be cached independently of the envelope only while the
 	// library serves the requested version. Blob files require valid metadata.
-	if err != nil && (item == nil || isBlob || errors.Is(err, clprov.ErrContentVersionMismatch)) {
+	if hardwareErr != nil && (item == nil || isBlob || errors.Is(hardwareErr, clprov.ErrContentVersionMismatch)) {
 		if needsFiles {
 			const message = "waiting for the hardware stage to succeed"
 			pkgcond.MarkFalse(obj, vmopv1.VirtualMachineImageCacheConditionProviderReady, conditionReasonBlocked, message)
 			pkgcond.MarkFalse(obj, vmopv1.VirtualMachineImageCacheConditionFilesReady, conditionReasonBlocked, message)
 		}
-		return err
+		return hardwareErr
 	}
 	if !needsFiles {
-		return nil
+		return hardwareErr
 	}
 
 	var syncErr error
@@ -237,7 +239,13 @@ func (r *Reconciler) ReconcileNormal(
 		return syncErr
 	}
 
-	return r.reconcileFiles(ctx, c, obj, item, copyClient)
+	filesErr := r.reconcileFiles(ctx, c, obj, item, copyClient)
+
+	// No watch event follows a repeated failure, so return an error to retry
+	// with backoff instead of waiting for the next resync. The conditions report
+	// every failed stage. Return only the earliest failure, because a terminal
+	// files error joined with a hardware or sync error would prevent the retry.
+	return cmp.Or(hardwareErr, syncErr, filesErr)
 }
 
 func markCondition(obj pkgcond.Setter, condition string, err error) {
@@ -325,6 +333,8 @@ func cleanupEmptyProfileIDs(
 		oldStatLocLen != len(obj.Status.Locations)
 }
 
+// reconcileFiles attempts every requested location before returning an error.
+// The error is terminal only if no failed location can succeed on a retry.
 func (r *Reconciler) reconcileFiles(
 	ctx context.Context,
 	vcClient *client.Client,
@@ -335,15 +345,12 @@ func (r *Reconciler) reconcileFiles(
 	files, err := imagecache.ResolveFiles(ctx, vcClient, obj, item, copyClient)
 	if err != nil {
 		pkgcond.MarkError(obj, vmopv1.VirtualMachineImageCacheConditionFilesReady, conditionReasonFailed, err)
-		if item != nil && (item.Type == clprov.CacheItemTypeBlob || item.LookupErr != nil) {
-			return err
-		}
-		return nil
+		return err
 	}
 
 	// Reuse each location's conditions to preserve transition times. Only
 	// requested locations contribute to FilesReady.
-	var copyErrs []error
+	var retryable, terminal []error
 	locations := make([]pkgcond.Getter, len(obj.Spec.Locations))
 	for i, spec := range obj.Spec.Locations {
 		status := locationStatus(obj, spec)
@@ -351,14 +358,22 @@ func (r *Reconciler) reconcileFiles(
 		cached, err := files.CacheAt(ctx, r.Client, spec)
 		if err == nil {
 			status.Files = cached
-		} else if item != nil && item.Type == clprov.CacheItemTypeBlob {
-			copyErrs = append(copyErrs, fmt.Errorf("failed to cache blob at %s/%s with profile %s: %w",
-				spec.DatacenterID, spec.DatastoreID, spec.ProfileID, err))
+		} else {
+			locErr := fmt.Errorf("failed to cache files at %s/%s with profile %s: %w",
+				spec.DatacenterID, spec.DatastoreID, spec.ProfileID, err)
+			if pkgerr.IsNoRequeueError(err) {
+				terminal = append(terminal, locErr)
+			} else {
+				retryable = append(retryable, locErr)
+			}
 		}
 		markCondition(status, vmopv1.ReadyConditionType, err)
 	}
 	pkgcond.SetAggregate(obj, vmopv1.VirtualMachineImageCacheConditionFilesReady, locations, pkgcond.WithStepCounter())
-	return errors.Join(copyErrs...)
+
+	// A nested NoRequeueError suppresses the retry of everything it is joined
+	// with, so a missing datastore must not hide a transient failure elsewhere.
+	return cmp.Or(errors.Join(retryable...), errors.Join(terminal...))
 }
 
 func locationStatus(

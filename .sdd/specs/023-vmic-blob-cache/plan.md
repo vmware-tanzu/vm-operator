@@ -12,7 +12,7 @@ Use one owned ConfigMap for either OVF or blob hardware. The root module uses Go
 - [Controller and webhook impact](../../memory/operator-best-practices.md) — `controllers/virtualmachineimagecache` owns the ConfigMap, conditions and location orchestration. Preserve the deferred patch, avoid condition-driven control flow and return terminal content errors separately from transient lookup failures. No new RBAC or webhook.
 - [API compatibility](../../memory/constitution.md) — add the optional v1alpha6 [`status.blob`](model.md). v1alpha3–v1alpha5 preserve it through the conversion annotation. The CRD, deepcopy, conversion and API reference files are regenerated. No spec fields or validation rules are added.
 
-On a hardware cache hit, defer a failed library lookup to the provider stage. Mark confirmed ISO entries in the ConfigMap so unmarked null envelopes still require a lookup. Treat a download session version mismatch as a retryable error that blocks file work. Aggregate location conditions before returning blob copy errors.
+On a hardware cache hit, defer a failed library lookup to the provider stage. Mark confirmed ISO entries in the ConfigMap so unmarked null envelopes still require a lookup. Treat a download session version mismatch as a retryable error that blocks file work. Aggregate location conditions before returning copy errors for any image type, because a repeated failure would otherwise wait for the next periodic resync. Return a terminal error only when every failed location names a missing datacenter or datastore, so an invalid location cannot suppress the retry of a transient failure.
 
 ## Test strategy
 

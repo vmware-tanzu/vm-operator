@@ -22,6 +22,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/contentlibrary"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
@@ -84,6 +85,8 @@ func ResolveFiles(
 
 // CacheAt copies the image files to a requested location and reports their
 // paths and disk types. Each location has its own storage policy and directory.
+// It returns a NoRequeueError if the datacenter or datastore does not exist.
+// Managed object IDs are not reused, so only a spec change can fix the location.
 func (f *Files) CacheAt(
 	ctx context.Context,
 	k8sClient ctrlclient.Client,
@@ -94,14 +97,14 @@ func (f *Files) CacheAt(
 		return nil, datacenter.err
 	}
 	if datacenter.value == nil {
-		return nil, fmt.Errorf("invalid datacenter ID: %s", loc.DatacenterID)
+		return nil, pkgerr.NoRequeueErrorf("invalid datacenter ID: %s", loc.DatacenterID)
 	}
 	datastore := f.datastores[loc.DatastoreID]
 	if datastore.err != nil {
 		return nil, datastore.err
 	}
 	if datastore.value == nil {
-		return nil, fmt.Errorf("invalid datastore ID: %s", loc.DatastoreID)
+		return nil, pkgerr.NoRequeueErrorf("invalid datastore ID: %s", loc.DatastoreID)
 	}
 	dstDatacenter, ds := datacenter.value, datastore.value
 	encrypted, err := kubeutil.IsEncryptedStorageProfile(ctx, k8sClient, loc.ProfileID)
@@ -239,7 +242,7 @@ func getDatacenters(
 		dc.InventoryPath, err = find.InventoryPath(ctx, vimClient, ref)
 		if err != nil {
 			if fault.Is(err, &vimtypes.ManagedObjectNotFound{}) {
-				err = fmt.Errorf("invalid datacenter ID: %s", id)
+				err = pkgerr.NoRequeueErrorf("invalid datacenter ID: %s", id)
 			} else {
 				err = fmt.Errorf("failed to get datacenter properties for %s: %w", id, err)
 			}

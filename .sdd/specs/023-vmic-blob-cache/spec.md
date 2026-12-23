@@ -29,7 +29,7 @@ When the cached hardware still matches the requested version, a failed lookup or
 
 Adding a location to a valid cache copies all files, including metadata and files ending in .vmdk, as opaque files. Failed synchronization or incomplete storage prevents a successful copy. Removing the last location removes its readiness requirements. Existing VM and OVF images retain their disk handling.
 
-A blob copy failure at one location does not prevent attempts at other locations. The cache reports each result and retries failed work. If an OVF download session reports a different version, the cache retries without copying disks into the requested version's directory.
+A copy failure at one location does not prevent attempts at other locations. The cache reports each result and retries failed work with backoff for blob, OVF and VM images. This includes failed OVF downloads, library synchronization and storage lookups. A location whose datacenter or datastore does not exist is reported but does not cause a retry by itself, because only a spec change can fix it. If an OVF download session reports a different version, the cache retries without copying disks into the requested version's directory.
 
 ## Open questions
 

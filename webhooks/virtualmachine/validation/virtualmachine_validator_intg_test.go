@@ -25,6 +25,23 @@ import (
 )
 
 func intgTests() {
+	// ValidateCreate calls vmopv1util.GetContextWithWorkloadDomainIsolation,
+	// which, when WorkloadDomainIsolation is disabled, assigns a private copy
+	// of the config to the webhook's shared context (ctx.Context = ...). After
+	// the first create request the webhook therefore no longer reads the
+	// suite's config, and later pkgcfg.SetContext(suite, ...) calls in specs
+	// have no effect on it. Enabling the feature up front makes that function
+	// a no-op so the webhook keeps sharing the suite's config.
+	BeforeEach(func() {
+		original := pkgcfg.FromContext(suite)
+		DeferCleanup(func() {
+			pkgcfg.SetContext(suite, func(c *pkgcfg.Config) { *c = original })
+		})
+		pkgcfg.SetContext(suite, func(c *pkgcfg.Config) {
+			c.Features.WorkloadDomainIsolation = true
+		})
+	})
+
 	Describe("Mutable affinity admission", Serial,
 		Label(testlabels.Update, testlabels.EnvTest, testlabels.API, testlabels.Validation, testlabels.Webhook),
 		intgTestsMutableAffinity)
@@ -788,8 +805,42 @@ func intgTestsMutableAffinity() {
 }
 
 func intgTestsResourceShares() {
+	enableClasslessVM := func() {
+		original := pkgcfg.FromContext(suite)
+		DeferCleanup(func() {
+			pkgcfg.SetContext(suite, func(c *pkgcfg.Config) { *c = original })
+		})
+		pkgcfg.SetContext(suite, func(c *pkgcfg.Config) {
+			c.Features.VMServiceClasslessVM = true
+		})
+	}
+
+	DescribeTable("accepts valid shares through the API server",
+		func(shares *vmopv1.VirtualMachineResourceShares) {
+			enableClasslessVM()
+			ctx := newIntgValidatingWebhookContext()
+			DeferCleanup(ctx.AfterEach)
+			if ctx.vm.Annotations == nil {
+				ctx.vm.Annotations = map[string]string{}
+			}
+			ctx.vm.Annotations[pkgconst.UpgradedToBuildVersionAnnotationKey] = testBuildVersion
+			ctx.vm.Annotations[pkgconst.UpgradedToSchemaVersionAnnotationKey] = vmopv1.GroupVersion.Version
+			ctx.vm.Annotations[pkgconst.UpgradedToFeatureVersionAnnotationKey] = vmopv1util.ActivatedFeatureVersion(suite).String()
+			ctx.vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{Shares: shares}
+			Expect(ctx.Client.Create(ctx, ctx.vm)).To(Succeed())
+			Expect(ctx.vm.Spec.Resources.Shares).To(Equal(shares))
+		},
+		Entry("accepts a preset level", &vmopv1.VirtualMachineResourceShares{
+			CPU: &vmopv1.VirtualMachineSharesSpec{Level: vmopv1.SharesLevelHigh},
+		}),
+		Entry("accepts Custom with a value", &vmopv1.VirtualMachineResourceShares{
+			Memory: &vmopv1.VirtualMachineSharesSpec{Level: vmopv1.SharesLevelCustom, Value: ptr.To[int32](4000)},
+		}),
+	)
+
 	DescribeTable("rejects invalid shares through the API server",
 		func(shares *vmopv1.VirtualMachineResourceShares, errSubstring string) {
+			enableClasslessVM()
 			ctx := newIntgValidatingWebhookContext()
 			DeferCleanup(ctx.AfterEach)
 			ctx.vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{Shares: shares}

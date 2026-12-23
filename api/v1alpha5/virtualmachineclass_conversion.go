@@ -76,7 +76,10 @@ func Convert_v1alpha5_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClassSpe
 	// A v1alpha5 VM could set its own network interfaces, so a converted class
 	// lists them with no bounds.
 	out.Network.Interfaces = &vmopv1.NetworkInterfaceListPolicy{}
-	if err := vmopv1.PromoteClassConfigSpec(out); err != nil {
+	legacy := vmopv1.NewLegacyClassResourcesSet(
+		in.Policies.Resources.Requests.Cpu, in.Policies.Resources.Limits.Cpu,
+		in.Policies.Resources.Requests.Memory, in.Policies.Resources.Limits.Memory)
+	if err := vmopv1.PromoteLegacyClassConfigSpec(out, legacy); err != nil {
 		return err
 	}
 	// Promotion rebuilds the advanced presets from the ConfigSpec, so the

@@ -61,7 +61,10 @@ func Convert_v1alpha4_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClassSpe
 		return err
 	}
 	out.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
-	return vmopv1.PromoteClassConfigSpec(out)
+	legacy := vmopv1.NewLegacyClassResourcesSet(
+		in.Policies.Resources.Requests.Cpu, in.Policies.Resources.Limits.Cpu,
+		in.Policies.Resources.Requests.Memory, in.Policies.Resources.Limits.Memory)
+	return vmopv1.PromoteLegacyClassConfigSpec(out, legacy)
 }
 
 // Convert_v1alpha6_VirtualMachineClassSpec_To_v1alpha4_VirtualMachineClassSpec projects class defaults into legacy fields.

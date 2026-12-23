@@ -797,12 +797,11 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"latencySensitivity":{"level":"low"},"virtualNuma":{"coresPerNumaNode":3}}`))
 			})
 
-			It("leaves a ConfigSpec memory allocation raw and does not move it into resources", func() {
+			It("leaves a ConfigSpec memory reservation and limit raw and does not move them into resources", func() {
 				for _, raw := range []string{
-					`{"limit":2048,"reservation":1024,"shares":{"level":"normal","shares":0}}`,
+					`{"limit":2048,"reservation":1024}`,
 					`{"limit":-1,"reservation":512}`,
 					`{"limit":512,"reservation":1024}`,
-					`{"reservation":1024,"shares":{"level":"high"}}`,
 				} {
 					spoke := version.newSpoke()
 					Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"cpus":2,"memory":"4Gi"},"configSpec":{"memoryAllocation":`+raw+`}}}`), spoke)).To(Succeed())
@@ -810,6 +809,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 					Expect(spoke.ConvertTo(&hub)).To(Succeed(), raw)
 					Expect(hub.Spec.Resources.Requests.Memory).To(BeNil(), raw)
 					Expect(hub.Spec.Resources.Limits.Memory).To(BeNil(), raw)
+					Expect(hub.Spec.Resources.Shares).To(BeNil(), raw)
 					Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"memoryAllocation":`+raw+`}`), raw)
 
 					older := version.newSpoke()
@@ -817,6 +817,101 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 					var again vmopv1.VirtualMachineClass
 					Expect(older.ConvertTo(&again)).To(Succeed())
 					Expect(apiequality.Semantic.DeepEqual(again.Spec, hub.Spec)).To(BeTrue(), raw)
+				}
+			})
+
+			It("promotes ConfigSpec shares into fixed class shares and round trips them", func() {
+				fixed := func(level vmopv1.SharesLevel, count *int32) *vmopv1.VirtualMachineClassSharesPolicy {
+					p := &vmopv1.VirtualMachineClassSharesPolicy{
+						Level: &vmopv1.SharesLevelPolicy{Default: &level, Allowed: &[]vmopv1.SharesLevel{level}},
+					}
+					if count != nil {
+						p.Value = &vmopv1.SharesValueRange{Min: count, Max: count, Default: count}
+					}
+					return p
+				}
+				for _, tc := range []struct {
+					name       string
+					configSpec string
+					raw        string
+					cpu, mem   *vmopv1.VirtualMachineClassSharesPolicy
+				}{
+					{
+						name:       "preset levels, with a count dropped",
+						configSpec: `{"cpuAllocation":{"reservation":10,"shares":{"level":"high"}},"memoryAllocation":{"shares":{"level":"normal","shares":1000}}}`,
+						raw:        `{"cpuAllocation":{"reservation":10}}`,
+						cpu:        fixed(vmopv1.SharesLevelHigh, nil),
+						mem:        fixed(vmopv1.SharesLevelNormal, nil),
+					},
+					{
+						name:       "custom with a count",
+						configSpec: `{"cpuAllocation":{"shares":{"level":"custom","shares":4000}},"memoryAllocation":{"shares":{"level":"low"}}}`,
+						raw:        ``,
+						cpu:        fixed(vmopv1.SharesLevelCustom, ptr.To[int32](4000)),
+						mem:        fixed(vmopv1.SharesLevelLow, nil),
+					},
+				} {
+					spoke := version.newSpoke()
+					Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"cpus":2,"memory":"4Gi"},"configSpec":`+tc.configSpec+`}}`), spoke)).To(Succeed())
+					var hub vmopv1.VirtualMachineClass
+					Expect(spoke.ConvertTo(&hub)).To(Succeed(), tc.name)
+					Expect(hub.Spec.Resources.Shares).NotTo(BeNil(), tc.name)
+					Expect(hub.Spec.Resources.Shares.CPU).To(Equal(tc.cpu), tc.name)
+					Expect(hub.Spec.Resources.Shares.Memory).To(Equal(tc.mem), tc.name)
+					if tc.raw == "" {
+						Expect(hub.Spec.ConfigSpec).To(BeEmpty(), tc.name)
+					} else {
+						Expect(hub.Spec.ConfigSpec).To(MatchJSON(tc.raw), tc.name)
+					}
+
+					// Down-conversion renders the shares into the ConfigSpec.
+					older := version.newSpoke()
+					Expect(older.ConvertFrom(&hub)).To(Succeed())
+					body, err := json.Marshal(older)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(string(body)).To(ContainSubstring(`"shares"`), tc.name)
+
+					var again vmopv1.VirtualMachineClass
+					Expect(older.ConvertTo(&again)).To(Succeed())
+					// Rendering the shares into the ConfigSpec adds its type name,
+					// which carries no setting.
+					Expect(strings.ReplaceAll(string(again.Spec.ConfigSpec), `"_typeName":"VirtualMachineConfigSpec",`, "")).
+						To(Equal(string(hub.Spec.ConfigSpec)), tc.name)
+					Expect(again.Spec.Resources).To(Equal(hub.Spec.Resources), tc.name)
+				}
+			})
+
+			It("leaves ConfigSpec shares raw when policies.resources sets the resource, which keeps Normal", func() {
+				spoke := version.newSpoke()
+				Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"cpus":2,"memory":"4Gi"},"policies":{"resources":{"requests":{"memory":"1Gi"},"limits":{"cpu":"2"}}},"configSpec":{"cpuAllocation":{"shares":{"level":"high"}},"memoryAllocation":{"shares":{"level":"high"}}}}}`), spoke)).To(Succeed())
+				var hub vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&hub)).To(Succeed())
+				Expect(hub.Spec.Resources.Shares).To(BeNil())
+				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"cpuAllocation":{"shares":{"level":"high"}},"memoryAllocation":{"shares":{"level":"high"}}}`))
+			})
+
+			It("promotes only the resource policies.resources leaves unset", func() {
+				spoke := version.newSpoke()
+				Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"cpus":2,"memory":"4Gi"},"policies":{"resources":{"requests":{"memory":"1Gi"}}},"configSpec":{"cpuAllocation":{"shares":{"level":"high"}},"memoryAllocation":{"shares":{"level":"high"}}}}}`), spoke)).To(Succeed())
+				var hub vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&hub)).To(Succeed())
+				Expect(hub.Spec.Resources.Shares.CPU.Level.Default).To(HaveValue(Equal(vmopv1.SharesLevelHigh)))
+				Expect(hub.Spec.Resources.Shares.Memory).To(BeNil())
+				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"memoryAllocation":{"shares":{"level":"high"}}}`))
+			})
+
+			It("leaves a ConfigSpec shares value it cannot express raw", func() {
+				for _, raw := range []string{
+					`{"level":"bogus"}`,
+					`{"level":"custom"}`,
+					`{"level":"custom","shares":0}`,
+				} {
+					spoke := version.newSpoke()
+					Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"cpus":2,"memory":"4Gi"},"configSpec":{"cpuAllocation":{"shares":`+raw+`}}}}`), spoke)).To(Succeed())
+					var hub vmopv1.VirtualMachineClass
+					Expect(spoke.ConvertTo(&hub)).To(Succeed(), raw)
+					Expect(hub.Spec.Resources.Shares).To(BeNil(), raw)
+					Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"cpuAllocation":{"shares":`+raw+`}}`), raw)
 				}
 			})
 

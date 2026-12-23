@@ -19,6 +19,17 @@ type VirtualMachineClassCPUTopologySpec struct {
 	// +kubebuilder:validation:XValidation:rule="!has(self.max) || self.max >= 0",message="max must be nonnegative"
 	// +kubebuilder:validation:XValidation:rule="!has(self.default) || self.default >= 0",message="default must be nonnegative"
 	VNUMANodeCount *IntRange `json:"vnumaNodeCount,omitempty"`
+	// NUMAFixedAutoAffinityEnabled controls whether vSphere fixes the
+	// automatic NUMA affinity of the VM. It exists in vSphere only from
+	// hardware version vmx-23. Not yet enforced against VMs: the class stores
+	// and validates its shape.
+	// +optional
+	NUMAFixedAutoAffinityEnabled *BoolPolicy `json:"numaFixedAutoAffinityEnabled,omitempty"`
+	// ExposeVNUMAOnCPUHotAdd controls whether the VM exposes its virtual NUMA
+	// topology when CPU hot add is enabled. Not yet enforced against VMs: the
+	// class stores and validates its shape.
+	// +optional
+	ExposeVNUMAOnCPUHotAdd *BoolPolicy `json:"exposeVNUMAOnCPUHotAdd,omitempty"`
 }
 
 // VirtualMachineClassCPUAdvancedPolicy describes class cpu presets and policy.
@@ -43,6 +54,12 @@ type VirtualMachineClassCPUAdvancedPolicy struct {
 	// PerformanceCountersEnabled controls the vPMCEnabled setting.
 	// +optional
 	PerformanceCountersEnabled *BoolPolicy `json:"performanceCountersEnabled,omitempty"`
+	// ReservationLockedToMax controls whether the CPU reservation is locked
+	// to the maximum the host can provide. It exists in vSphere only from
+	// hardware version vmx-23. Not yet enforced against VMs: the class stores
+	// and validates its shape.
+	// +optional
+	ReservationLockedToMax *BoolPolicy `json:"reservationLockedToMax,omitempty"`
 }
 
 // VirtualMachineClassMemoryAdvancedPolicy describes class memory presets and policy.

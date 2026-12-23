@@ -145,6 +145,12 @@ type VGPUDevice struct {
 	// +kubebuilder:default=Nvidia
 	// +kubebuilder:validation:Enum=Nvidia
 	Type VirtualMachineVGPUType `json:"type,omitempty"`
+
+	// EnableUVM enables unified virtual memory for the device. Not yet
+	// applied to VMs: the class stores and validates its shape, and the VM
+	// field is a later change.
+	// +optional
+	EnableUVM *bool `json:"enableUVM,omitempty"`
 }
 
 // DynamicDirectPathIODevice is one Dynamic DirectPath I/O device a class
@@ -197,6 +203,13 @@ type VGPUDeviceAllowed struct {
 	// against them are later changes.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
+
+	// EnableUVM describes whether a VM may change the unified virtual memory
+	// of the devices this entry matches. Not yet enforced against VMs: the
+	// class stores and validates its shape, and the VM field and the checks
+	// against it are later changes.
+	// +optional
+	EnableUVM *BoolPolicy `json:"enableUVM,omitempty"`
 }
 
 // DynamicDirectPathIODeviceMatcher matches Dynamic DirectPath I/O devices by
@@ -254,6 +267,7 @@ type VGPUDeviceListPolicy struct {
 	// checks against them are later changes.
 	// +optional
 	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=64
 	Allowed *[]VGPUDeviceAllowed `json:"allowed,omitempty"`
 
 	// Denied lists the devices a VM may not have. It is checked before
@@ -290,6 +304,7 @@ type DynamicDirectPathIODeviceListPolicy struct {
 	// checks against them are later changes.
 	// +optional
 	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=64
 	Allowed *[]DynamicDirectPathIODeviceAllowed `json:"allowed,omitempty"`
 
 	// Denied lists the devices a VM may not have. It is checked before

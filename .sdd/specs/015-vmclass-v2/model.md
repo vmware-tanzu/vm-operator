@@ -241,7 +241,7 @@ Normative rule: after conversion and on every v1alpha6 write, a class's `configS
 - **Down-conversion** renders the typed values back into `configSpec` for older readers (T025). That is a read view for older clients, not "both": the stored v1alpha6 object has each setting once.
 - **Exceptions**, enumerated and removed by named tasks:
   - the v1alpha5 per-position ethernet cards (T024), which have no position-keyed typed counterpart;
-  - `cpuAdvanced.topology.exposeVnumaOnCpuHotadd`, a `configSpec` pass-through as today (not in this version; see model.md, Not in this version);
+  - `cpuAdvanced.topology.exposeVNUMAOnCPUHotAdd`, a `BoolPolicy` at the VM's path (class schema only, T103t);
   - the allocation members with no typed counterpart, `expandableReservation` and `overheadLimit` in `cpuAllocation` and `memoryAllocation` (a leaf-path exception, see "Conversion").
 - **Test.** A schema test asserts that no JSON path is both a typed class field and a raw `configSpec` path outside the exceptions (T308a).
 
@@ -478,8 +478,9 @@ One row per planned class field. The class path is the same as the VM path unles
 | `cpuAdvanced.topology.vnumaNodeCount` | Number (`IntRange`) | `spec.cpuAdvanced.topology.vnumaNodeCount` | `VirtualNuma.CoresPerNumaNode` (= `cpu` / count) | vmx-20 | Yes | P1 | This release |
 | `cpuAdvanced.hotAddEnabled` | `BoolPolicy` | `spec.cpuAdvanced.hotAddEnabled` | `CpuHotAddEnabled` | vmx-20 | Yes | P1 | This release |
 | `cpuAdvanced.iommuEnabled` | `BoolPolicy` | `spec.cpuAdvanced.iommuEnabled` | `Flags.VvtdEnabled` | EFI firmware | Unverified | P1 | This release |
-| `cpuAdvanced.reservationLockedToMax` | `BoolPolicy` | `spec.cpuAdvanced.reservationLockedToMax` (the reference says `cpuReservationLockedToMax`) | `CpuReservationLockedToMax` | vmx-23 | Yes | P1 (gated on vSphere 9.2) | This release (vmop-4428; blocked on vSphere and govmomi) |
-| `cpuAdvanced.numaFixedAutoAffinityEnabled` | `BoolPolicy` | `spec.cpuAdvanced.numaFixedAutoAffinityEnabled` | `NumaFixedAutoAffinityEnabled` | vmx-23 | Yes | P1 (gated on vSphere 9.2) | This release (vmop-4428; blocked on vSphere and govmomi) |
+| `cpuAdvanced.reservationLockedToMax` | `BoolPolicy` | `spec.cpuAdvanced.reservationLockedToMax` (the reference says `cpuReservationLockedToMax`) | `CpuReservationLockedToMax` | vmx-23 | Yes | P1 (gated on vSphere 9.2) | Class schema only (T103t); not applied to VMs until vmop-4428 (blocked on vSphere and govmomi) |
+| `cpuAdvanced.topology.numaFixedAutoAffinityEnabled` | `BoolPolicy` | `spec.cpuAdvanced.topology.numaFixedAutoAffinityEnabled` | `NumaFixedAutoAffinityEnabled` | vmx-23 | Yes | P1 (gated on vSphere 9.2) | Class schema only (T103t); not applied to VMs until vmop-4428 (blocked on vSphere and govmomi) |
+| `cpuAdvanced.topology.exposeVNUMAOnCPUHotAdd` | `BoolPolicy` | `spec.cpuAdvanced.topology.exposeVNUMAOnCPUHotAdd` | `VirtualNuma.ExposeVnumaOnCpuHotadd` | — | Unverified | — | Class schema only (T103t) |
 | `cpuAdvanced.nestedHardwareVirtualizationEnabled` | `BoolPolicy` | `spec.cpuAdvanced.nestedHardwareVirtualizationEnabled` | `NestedHVEnabled` | — | Unverified | P1 | This release |
 | `cpuAdvanced.performanceCountersEnabled` | `BoolPolicy` | `spec.cpuAdvanced.performanceCountersEnabled` | `VPMCEnabled` | — | Unverified | P1 | This release |
 | `memoryAdvanced.hotAddEnabled` | `BoolPolicy` | `spec.memoryAdvanced.hotAddEnabled` | `MemoryHotAddEnabled` | vmx-20 | Yes | P1 | This release |
@@ -491,9 +492,11 @@ One row per planned class field. The class path is the same as the VM path unles
 | `advanced.vmxSwapEnabled` | `BoolPolicy` | `spec.advanced.vmxSwapEnabled` | extraConfig `sched.swap.vmxSwapEnabled` | — | `powercycle` | P1 | This release |
 | `advanced.pnumaNodeAffinity` | Keyless `Int32ListPolicy` | `spec.advanced.pnumaNodeAffinity` (the reference says `pNUMANodeAffinity`) | extraConfig `numa.nodeAffinity` | — | `powercycle` | P1 | This release |
 | `advanced.extraConfig` | `ListPolicy` keyed by `key`, entry `value` `StringPolicy` | `spec.advanced.extraConfig` | `ExtraConfig` | depends on the key | depends on the key | P1 | This release |
-| `advanced.changeBlockTracking` | — | `spec.advanced.changeBlockTracking` | `ChangeTrackingEnabled` | — | Unverified (needs a stun, not power-off) | — | Not in this version |
+| `advanced.changeBlockTracking` | `{default}` (released-field default) | `spec.advanced.changeBlockTracking` | `ChangeTrackingEnabled` | — | Unverified (needs a stun, not power-off) | — | Class schema only (T103t); not applied to VMs until vmop-4330 |
+| `advanced.bootDiskCapacity` | `{default}` (released-field default) | `spec.advanced.bootDiskCapacity` | boot disk capacity | — | Create only | — | Class schema only (T103t); not applied to VMs until vmop-4330 |
+| `advanced.defaultVolumeProvisioningMode` | `{default}` (released-field default) | `spec.advanced.defaultVolumeProvisioningMode` | volume provisioning | — | Create only | — | Class schema only (T103t); not applied to VMs until vmop-4330 |
 | `bootOptions.firmware` | `EnumPolicy` ("Boot options and firmware rules", spec.md) | `spec.bootOptions.firmware` | `Firmware` | EFI for `cpuAdvanced.iommuEnabled` | Unverified | P1 | This release (its own PR) |
-| `bootOptions.{efiSecureBoot,bootDelay,bootRetry,bootRetryDelay}` | — | `spec.bootOptions.*` | `BootOptions` | `efiSecureBoot` needs EFI | Unverified | — | Not in this version |
+| `bootOptions.{efiSecureBoot,bootDelay,bootRetry,bootRetryDelay}` | `{default}` (released-field default) | `spec.bootOptions.*` | `BootOptions` | `efiSecureBoot` needs EFI; `bootRetryDelay` needs `bootRetry` Enabled | Unverified | — | Class schema only (T103t); not applied to VMs until vmop-4330 and T108e |
 | `bootOptions.networkBootProtocol` | — | `spec.bootOptions.networkBootProtocol` | `BootOptions` | — | Unverified | — | Not in this version |
 | `hardware.version` | Number (`int32`) | the VM's actual version (`spec.minHardwareVersion`, `status.hardwareVersion`); not the same path | `Version` (`vmx-N`) | — | Upgrade at power-off | P1 | This release |
 | `hardware.instanceStorage` | As today (preset) | — (volumes are created from it) | instance-storage disks | — | Create only | P1 | This release |
@@ -538,9 +541,27 @@ The items below are genuinely future. For NICs, they are the *policies* that bou
 - **`pnicFeatures` as a policy.** A class policy on `vmxnet3.pnicFeatures` (the value is on class default NIC items in this release).
 - **SR-IOV NICs.** The SR-IOV NIC type end to end, `sriov.autoSelectPF`, `sriov.dvx` (DVX backing and DVX devices) and `sriov.allowGuestOSMTUChange`, and their class policies.
 
-- **`exposeVnumaOnCpuHotadd`.** A typed `cpuAdvanced.topology.exposeVnumaOnCpuHotadd` on the VM and the class. It stays a `configSpec` pass-through, as today (decided 2026-12-09).
-- **Released boot options and change block tracking.** Class policies on `advanced.changeBlockTracking` and `bootOptions.{efiSecureBoot, bootDelay, bootRetry, bootRetryDelay, networkBootProtocol}` (decided 2026-12-11). All of them are VM fields in the 9.1 release (v1alpha5) and none is a telco field, so a class bound could reject an existing VM spec, and a field a class doesn't list stays a per-VM input. The values stay in the class's `configSpec` as today (`changeTrackingEnabled`, `bootOptions`), applied as 9.1 does. Only `bootOptions.firmware` is a class policy, because telco needs it (vIOMMU needs EFI).
+- **`exposeVnumaOnCpuHotadd` on the VM.** The VM already has `cpuAdvanced.topology.exposeVNUMAOnCPUHotAdd`. The class gets a `BoolPolicy` at the same path (decided 2026-12-23, replacing the 2026-12-09 decision to keep it a `configSpec` pass-through), because the field is new in v1alpha6 and the rule is that a class bounds every VM field that is new in v1alpha6. The class schema only stores it; nothing reads it yet.
+- **Released boot options and change block tracking: class policies.** (Replaced by a class default on 2026-12-23; see "Released-field defaults".) Class policies on `advanced.changeBlockTracking` and `bootOptions.{efiSecureBoot, bootDelay, bootRetry, bootRetryDelay, networkBootProtocol}` (decided 2026-12-11). All of them are VM fields in the 9.1 release (v1alpha5) and none is a telco field, so a class bound could reject an existing VM spec, and a field a class doesn't list stays a per-VM input. The values stay in the class's `configSpec` as today (`changeTrackingEnabled`, `bootOptions`), applied as 9.1 does. Only `bootOptions.firmware` is a class policy, because telco needs it (vIOMMU needs EFI).
 - **Device groups.** `hardware.pciDeviceGroups` (vmop-4485), the class `ListPolicy` keyed by `vendorGroupName`, and the per-device `deviceGroup` field (decided 2026-12-09).
+
+## Released-field defaults
+
+A VM field that was already in the v1alpha5 VM API cannot be bounded by a class, because a bound could reject a VM spec that was valid before. For these fields a class supplies only a default, which a VM gets when it leaves the field unset and only when it is created, never on a class change. The value is `{default: v}`, or `{}` to list the field with no default; it has no `allowOverride`, `allowed`, `min` or `max`, so a bound cannot be added by accident. A v1alpha5 conversion lists each field as `{}`, so a converted class lets its VMs do exactly what they could before (the open-fields schema test).
+
+| Class path | Value |
+|---|---|
+| `advanced.changeBlockTracking` | `{default: bool}` |
+| `advanced.bootDiskCapacity` | `{default: quantity}`, greater than zero |
+| `advanced.defaultVolumeProvisioningMode` | `{default}`, one of `Thin`, `Thick`, `ThickEagerZero` |
+| `bootOptions.efiSecureBoot` | `{default}`, `Enabled` or `Disabled` |
+| `bootOptions.bootRetry` | `{default}`, `Enabled` or `Disabled` |
+| `bootOptions.bootDelay` | `{default: duration}`, not negative |
+| `bootOptions.bootRetryDelay` | `{default: duration}`, not negative; needs a `bootRetry` default of `Enabled` (CEL), because the VM rejects a retry delay without it |
+
+Not in this list: `bootOptions.firmware` (its own PR, with the firmware rules), `bootOptions.networkBootProtocol` (allowed only, no class default), `bootOptions.bootOrder` and `enterBootSetup` (per-VM; `enterBootSetup` is not an API field).
+
+These are stored and validated only. The VM mutating webhook that writes them (vmop-4330) is a later change; `efiSecureBoot` and `bootRetry` also wait for T108e, because the VM CRD defaults (`Disabled`) make a class default unreachable once the VM has a `bootOptions` object.
 
 ## Examples
 

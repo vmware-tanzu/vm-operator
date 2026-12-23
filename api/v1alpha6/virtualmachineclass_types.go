@@ -204,6 +204,10 @@ type VirtualMachineClassSpec struct {
 	// +optional
 	MemoryAdvanced *VirtualMachineClassMemoryAdvancedPolicy `json:"memoryAdvanced,omitempty"`
 
+	// BootOptions describes the boot option defaults of the class.
+	// +optional
+	BootOptions *VirtualMachineClassBootOptionsPolicy `json:"bootOptions,omitempty"`
+
 	// +optional
 
 	// Description describes the configuration of the VirtualMachineClass which

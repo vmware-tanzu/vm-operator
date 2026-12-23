@@ -897,6 +897,7 @@ func autoConvert_v1alpha6_VGPUDevice_To_v1alpha1_VGPUDevice(in *v1alpha6.VGPUDev
 	// WARNING: in.Name requires manual conversion: does not exist in peer-type
 	out.ProfileName = in.ProfileName
 	// WARNING: in.Type requires manual conversion: does not exist in peer-type
+	// WARNING: in.EnableUVM requires manual conversion: does not exist in peer-type
 	return nil
 }
 
@@ -1054,6 +1055,7 @@ func autoConvert_v1alpha6_VirtualMachineClassSpec_To_v1alpha1_VirtualMachineClas
 	// WARNING: in.Advanced requires manual conversion: does not exist in peer-type
 	// WARNING: in.CPUAdvanced requires manual conversion: does not exist in peer-type
 	// WARNING: in.MemoryAdvanced requires manual conversion: does not exist in peer-type
+	// WARNING: in.BootOptions requires manual conversion: does not exist in peer-type
 	out.Description = in.Description
 	out.ConfigSpec = *(*json.RawMessage)(unsafe.Pointer(&in.ConfigSpec))
 	// WARNING: in.ReservedProfileName requires manual conversion: does not exist in peer-type

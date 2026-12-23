@@ -37,7 +37,7 @@ The coordination surface VM Operator reads and writes at each stage checkpoint.
 | `metadata.name` | creator | `virtualmachine-<VM UID>`, from the vendored `LifecycleStateName` helper; VM Operator gets it by name. The UID is the `VirtualMachine`'s `metadata.uid`. |
 | `metadata.ownerReferences` | creator | The owning `VirtualMachine`, `controller: true`. Deletes the State with the VM, and maps the State watch back to the VM. |
 | `metadata.labels[target-group]`, `[target-kind]` | creator | With the owner reference, the binding VM Operator verifies after every lookup; a mismatch is retried, never treated as "no hook". |
-| `metadata.finalizers` | **VM Operator** | Added by get-or-create, including to adopted `LifecycleState`s; removed once `ResourceDelete` resolves. See "Namespace-deletion protection". |
+| `metadata.finalizers` | **VM Operator** | Added when VM Operator creates or adopts the `LifecycleState`; removed once `ResourceDelete` resolves. See "Namespace-deletion protection". |
 | `spec.stages[].name` | creator; Lifecycle Operator for hooks added later | Entry present = the stage has a hook; missing = proceed. |
 | `spec.stages[].workflowPaused` / `.workflowResumed` | **VM Operator** | Both `false`: never held. **Pause** sets `workflowPaused=true`, `workflowResumed=false`: the stage is held. **Release** sets `workflowPaused=false`, `workflowResumed=true`: the hold is over and the action may run. No other transition is admitted. |
 | `status.stages[]` | Lifecycle Operator | Created on pause, removed after release. Its presence before a pause means the previous hold has not been cleared. |
@@ -45,7 +45,7 @@ The coordination surface VM Operator reads and writes at each stage checkpoint.
 
 ## Stage checkpoint
 
-`ReconcileStage` does both steps below at every checkpoint.
+`ReconcileStage` does both steps below at every checkpoint. Between checkpoints, VM Operator only adopts: updating a VM that exists in vSphere adds the finalizer to a `LifecycleState` that lacks it, and never creates one.
 
 1. **Get or create.**
    - Get the `LifecycleState` by name and verify the binding.
@@ -83,7 +83,7 @@ VM Operator removes its `LifecycleState` finalizer in the same write that releas
 
 ### Namespace-deletion protection
 
-Namespace deletion removes every lifecycle object directly, bypassing owner references. VM Operator's finalizer keeps the `LifecycleState` until `ResourceDelete` resolves, so `Delete` and `ResourceDelete` hooks are still honored (spec SC-007); `Create` and `PowerStateChange` don't need this. Creating the State with every listed stage declares `Delete`/`ResourceDelete` before any deletion. Accepted gaps: a hook registered as the namespace starts terminating; a Lifecycle-Operator-created `LifecycleState` deleted before VM Operator adopts it; and a namespace deleted before either operator creates the `LifecycleState`, where get-or-create's create is rejected and VM Operator proceeds.
+Namespace deletion removes every lifecycle object directly, bypassing owner references. VM Operator's finalizer keeps the `LifecycleState` until `ResourceDelete` resolves, so `Delete` and `ResourceDelete` hooks are still honored (spec SC-007); `Create` and `PowerStateChange` don't need this. Creating the State with every listed stage declares `Delete`/`ResourceDelete` before any deletion. Accepted gaps: a hook registered as the namespace starts terminating; a Lifecycle-Operator-created `LifecycleState` deleted before VM Operator adopts it; and a namespace deleted before either operator creates the `LifecycleState`, where get-or-create's create is rejected and VM Operator proceeds. The last gap can last a while for an imported, restored or failed-over VM: it skips the Create checkpoint, so unless the Lifecycle Operator creates its `LifecycleState`, it has none until its first power change or delete.
 
 ## New `VirtualMachine` API surface (this repo, `api/v1alpha6`)
 
@@ -91,7 +91,7 @@ One new condition type, `VirtualMachineConditionLifecycleHookReady` (`"Lifecycle
 
 | Field | Value |
 |---|---|
-| `reason` | The stage: `CreateStage`, `PowerStateChangeStage`, `DeleteStage`, `ResourceDeleteStage`; or `EvaluationFailed` for a failure before the stage is known. |
+| `reason` | The stage: `CreateStage`, `PowerStateChangeStage`, `DeleteStage`, `ResourceDeleteStage`. |
 | `status` | `True` when the stage's hooks finished without failure, or the hold was abandoned. `False` while blocked, or when a hook failed. `Unknown` when VM Operator could not evaluate the stage's hooks. |
 | `message` | The stage's `HooksReady` message, prefixed by VM Operator (below). |
 | `lastTransitionTime` | Set by `conditions.Set`: updated when status, reason or message changes. |
@@ -106,7 +106,6 @@ One new condition type, `VirtualMachineConditionLifecycleHookReady` (`"Lifecycle
 | `HooksReady=True/HookFailed` | released, action does not run; the next reach re-pauses | `False` | `<Stage> hook failed: <msg>` |
 | Abandon | released | `True` | — |
 | The stage's hooks cannot be evaluated (e.g. reading the `LifecycleState` fails) | held, retried | `Unknown` | `Could not evaluate <Stage> hooks: <error>` |
-| The same, at reconcile start before any stage is known (not for a `409`) | reconcile returns the error, retried | `Unknown`, reason `EvaluationFailed`; removed on the next success while it still carries that reason | `Could not evaluate lifecycle hooks: <error>` |
 
 The prefix comes from `HooksReady`'s status and reason. `False` does not by itself mean blocked; the message says which. The condition is absent until a stage with hooks is reached, and never written for a VM in a namespace with no hooks; consumers treat absent as `True`. At most one stage is blocked at a time (`Delete` resolves before `ResourceDelete`; `Create`, `PowerStateChange` and `Delete` are mutually exclusive by VM phase, and each checkpoint releases a hold left from an earlier phase).
 

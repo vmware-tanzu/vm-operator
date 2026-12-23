@@ -26,6 +26,7 @@ import (
 	lifecyclev1 "github.com/vmware-tanzu/vm-operator/external/lifecycle/api/v1alpha1"
 	"github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
+	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
 	"github.com/vmware-tanzu/vm-operator/pkg/lifecycle"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
@@ -207,6 +208,93 @@ func vmPowerStateChangeHookTests() {
 			Name:      lifecyclev1.LifecycleStateName(lifecycle.TargetKind, vm.UID),
 		}, &lifecyclev1.LifecycleState{})
 		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+	})
+
+	When("the Lifecycle Operator created the LifecycleState", func() {
+		const (
+			stateFinalizer = "vmoperator.vmware.com/lifecyclestate"
+			otherFinalizer = "example.com/other"
+		)
+
+		var bound bool
+
+		BeforeEach(func() {
+			bound = true
+		})
+
+		JustBeforeEach(func() {
+			state := &lifecyclev1.LifecycleState{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: vm.Namespace,
+					Name:      lifecyclev1.LifecycleStateName(lifecycle.TargetKind, vm.UID),
+					Labels: map[string]string{
+						lifecycle.TargetGroupLabel: lifecycle.TargetGroup,
+						lifecycle.TargetKindLabel:  lifecycle.TargetKind,
+					},
+					Finalizers: []string{otherFinalizer},
+				},
+				Spec: lifecyclev1.LifecycleStateSpec{
+					Stages: []lifecyclev1.StageSpec{{Name: stage}},
+				},
+			}
+			if bound {
+				Expect(controllerutil.SetControllerReference(
+					vm, state, ctx.Scheme)).To(Succeed())
+			}
+			Expect(ctx.Client.Create(ctx, state)).To(Succeed())
+		})
+
+		It("adopts it with no power change wanted", func() {
+			Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+			Expect(h.state().Finalizers).To(ConsistOf(otherFinalizer, stateFinalizer))
+			Expect(stagePaused()).To(BeFalse())
+			Expect(hookReadyCondition()).To(BeNil())
+		})
+
+		It("adopts it when a later update step returns early", func() {
+			vm.Annotations = map[string]string{vmopv1.PauseAnnotation: "true"}
+			Expect(errors.Is(createOrUpdateVM(ctx, vmProvider, vm), vsphere.ErrIsPaused)).To(BeTrue())
+			Expect(h.state().Finalizers).To(ConsistOf(otherFinalizer, stateFinalizer))
+		})
+
+		When("it is not bound to the VM", func() {
+			BeforeEach(func() {
+				bound = false
+			})
+
+			It("returns the error but runs the rest of the update", func() {
+				vmSnapshot := builder.DummyVirtualMachineSnapshot(
+					nsInfo.Namespace, "unbound-state-snap", vm.Name)
+				Expect(ctx.Client.Create(ctx, vmSnapshot)).To(Succeed())
+
+				// The snapshot must be owned by the VM resource.
+				o := vmopv1.VirtualMachine{}
+				Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(vm), &o)).To(Succeed())
+				Expect(controllerutil.SetOwnerReference(&o, vmSnapshot, ctx.Scheme)).To(Succeed())
+				Expect(ctx.Client.Update(ctx, vmSnapshot)).To(Succeed())
+
+				err := createOrUpdateVM(ctx, vmProvider, vm)
+				Expect(err).To(MatchError(ContainSubstring("is not bound to VirtualMachine")))
+				Expect(pkgerr.IsNoRequeueError(err)).To(BeFalse())
+				Expect(hookReadyCondition()).To(BeNil())
+				Expect(h.state().Finalizers).To(ConsistOf(otherFinalizer))
+
+				Expect(vcVM.Properties(ctx, vcVM.Reference(), nil, &moVM)).To(Succeed())
+				Expect(moVM.Snapshot).ToNot(BeNil())
+			})
+
+			It("holds a power change and reports the stage", func() {
+				vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+				Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(
+					MatchError(ContainSubstring("is not bound to VirtualMachine")))
+				expectVCPowerState(vimtypes.VirtualMachinePowerStatePoweredOn)
+
+				c := hookReadyCondition()
+				Expect(c).ToNot(BeNil())
+				Expect(c.Status).To(Equal(metav1.ConditionUnknown))
+				Expect(c.Reason).To(Equal(vmopv1.VirtualMachineLifecycleHookReadyPowerStateChangeStageReason))
+			})
+		})
 	})
 
 	When("powering off the VM", func() {

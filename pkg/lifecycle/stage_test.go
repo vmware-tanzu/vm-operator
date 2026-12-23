@@ -258,7 +258,7 @@ func conflictOnPatch() interceptor.Funcs {
 	}
 }
 
-var _ = Describe("GetOrCreateLifecycleState", Label(testlabels.Controller), func() {
+var _ = Describe("AdoptLifecycleState", Label(testlabels.Controller), func() {
 	var (
 		vm    *vmopv1.VirtualMachine
 		objs  []ctrlclient.Object
@@ -286,130 +286,23 @@ var _ = Describe("GetOrCreateLifecycleState", Label(testlabels.Controller), func
 		c = builder.NewFakeClientWithInterceptors(countingFuncs(cnt, funcs), objs...)
 	})
 
-	It("returns nil without any API call when the capability is off", func() {
-		state, err := lifecycle.GetOrCreateLifecycleState(ctxOff(), c, vm)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(state).To(BeNil())
-		Expect(cnt.get.Load()).To(BeZero())
+	AfterEach(func() {
 		Expect(cnt.create.Load()).To(BeZero())
+		Expect(cond(vm)).To(BeNil())
 	})
 
-	When("there is no LifecycleState and no LifecycleSubscribedStages", func() {
-		It("returns nil and creates nothing", func() {
-			state, err := lifecycle.GetOrCreateLifecycleState(ctx, c, vm)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(state).To(BeNil())
-			Expect(cnt.create.Load()).To(BeZero())
-		})
+	It("makes no API call when the capability is off", func() {
+		Expect(lifecycle.AdoptLifecycleState(ctxOff(), c, vm)).To(Succeed())
+		Expect(cnt.get.Load()).To(BeZero())
 	})
 
-	When("LifecycleSubscribedStages lists no stage", func() {
-		BeforeEach(func() { objs = append(objs, subscribed()) })
-
-		It("returns nil and creates nothing", func() {
-			state, err := lifecycle.GetOrCreateLifecycleState(ctx, c, vm)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(state).To(BeNil())
-			Expect(cnt.create.Load()).To(BeZero())
-		})
-	})
-
-	When("LifecycleSubscribedStages lists hooked stages", func() {
+	When("a stage is hooked and there is no LifecycleState", func() {
 		BeforeEach(func() {
-			objs = append(objs, subscribed(
-				lifecycle.StageCreate, lifecycle.StageDelete))
+			objs = append(objs, subscribed(lifecycle.StageDelete))
 		})
 
-		It("creates an owner-referenced LifecycleState, then reuses it", func() {
-			state, err := lifecycle.GetOrCreateLifecycleState(ctx, c, vm)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(state).ToNot(BeNil())
-			Expect(state.Name).To(Equal(stateKey.Name))
-			Expect(state.Finalizers).To(ConsistOf(finalizer))
-			Expect(state.Labels).To(HaveKeyWithValue(
-				lifecycle.TargetGroupLabel, lifecycle.TargetGroup))
-			Expect(state.Labels).To(HaveKeyWithValue(
-				lifecycle.TargetKindLabel, lifecycle.TargetKind))
-			Expect(state.OwnerReferences).To(HaveLen(1))
-			Expect(*state.OwnerReferences[0].Controller).To(BeTrue())
-			Expect(*state.OwnerReferences[0].BlockOwnerDeletion).To(BeFalse())
-			Expect(state.OwnerReferences[0].UID).To(Equal(vmUID))
-			Expect(state.Spec.Stages).To(ConsistOf(
-				stage(lifecycle.StageCreate, false, false),
-				stage(lifecycle.StageDelete, false, false)))
-
-			again, err := lifecycle.GetOrCreateLifecycleState(ctx, c, vm)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(again.Name).To(Equal(state.Name))
-			Expect(cnt.create.Load()).To(Equal(int32(1)))
-			Expect(cnt.patch.Load()).To(BeZero())
-		})
-
-		When("Create returns AlreadyExists", func() {
-			BeforeEach(func() {
-				funcs.Create = func(
-					_ context.Context,
-					_ ctrlclient.WithWatch,
-					obj ctrlclient.Object,
-					_ ...ctrlclient.CreateOption) error {
-
-					return apierrors.NewAlreadyExists(
-						schema.GroupResource{Resource: "lifecyclestates"},
-						obj.GetName())
-				}
-			})
-
-			It("returns a RequeueError, never nil", func() {
-				state, err := lifecycle.GetOrCreateLifecycleState(ctx, c, vm)
-				Expect(state).To(BeNil())
-				var rerr pkgerr.RequeueError
-				Expect(errors.As(err, &rerr)).To(BeTrue())
-			})
-		})
-
-		When("Create is rejected because the namespace is terminating", func() {
-			BeforeEach(func() {
-				funcs.Create = func(
-					_ context.Context,
-					_ ctrlclient.WithWatch,
-					_ ctrlclient.Object,
-					_ ...ctrlclient.CreateOption) error {
-
-					return &apierrors.StatusError{ErrStatus: metav1.Status{
-						Status: metav1.StatusFailure,
-						Reason: metav1.StatusReasonForbidden,
-						Details: &metav1.StatusDetails{
-							Causes: []metav1.StatusCause{{
-								Type: corev1.NamespaceTerminatingCause,
-							}},
-						},
-					}}
-				}
-			})
-
-			It("returns nil", func() {
-				state, err := lifecycle.GetOrCreateLifecycleState(ctx, c, vm)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(state).To(BeNil())
-			})
-		})
-
-		When("Create fails for another reason", func() {
-			BeforeEach(func() {
-				funcs.Create = func(
-					_ context.Context,
-					_ ctrlclient.WithWatch,
-					_ ctrlclient.Object,
-					_ ...ctrlclient.CreateOption) error {
-
-					return errors.New("boom")
-				}
-			})
-
-			It("returns the error", func() {
-				_, err := lifecycle.GetOrCreateLifecycleState(ctx, c, vm)
-				Expect(err).To(MatchError(ContainSubstring("boom")))
-			})
+		It("creates nothing", func() {
+			Expect(lifecycle.AdoptLifecycleState(ctx, c, vm)).To(Succeed())
 		})
 	})
 
@@ -419,10 +312,8 @@ var _ = Describe("GetOrCreateLifecycleState", Label(testlabels.Controller), func
 		})
 
 		When("it is bound to the VM", func() {
-			It("returns it with no write", func() {
-				state, err := lifecycle.GetOrCreateLifecycleState(ctx, c, vm)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(state.Spec.Stages).To(HaveLen(1))
+			It("writes nothing", func() {
+				Expect(lifecycle.AdoptLifecycleState(ctx, c, vm)).To(Succeed())
 				Expect(cnt.patch.Load()).To(BeZero())
 				Expect(cnt.create.Load()).To(BeZero())
 			})
@@ -432,17 +323,21 @@ var _ = Describe("GetOrCreateLifecycleState", Label(testlabels.Controller), func
 			BeforeEach(func() { existing.Finalizers = []string{otherFin} })
 
 			It("adopts it, keeping other finalizers", func() {
-				state, err := lifecycle.GetOrCreateLifecycleState(ctx, c, vm)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(state.Finalizers).To(ConsistOf(finalizer, otherFin))
+				Expect(lifecycle.AdoptLifecycleState(ctx, c, vm)).To(Succeed())
 				Expect(getState(c).Finalizers).To(ConsistOf(finalizer, otherFin))
 			})
 
 			When("a concurrent writer conflicts", func() {
 				BeforeEach(func() { funcs = conflictOnPatch() })
 
-				It("returns the conflict", func() {
-					_, err := lifecycle.GetOrCreateLifecycleState(ctx, c, vm)
+				It("ignores the conflict, which the watch retries", func() {
+					Expect(lifecycle.AdoptLifecycleState(ctx, c, vm)).To(Succeed())
+					Expect(cnt.patch.Load()).To(Equal(int32(1)))
+					Expect(getState(c).Finalizers).To(ConsistOf(otherFin))
+				})
+
+				It("still returns the conflict from a checkpoint", func() {
+					err := lifecycle.ReconcileStage(ctx, c, vm, lifecycle.StageCreate)
 					Expect(apierrors.IsConflict(err)).To(BeTrue())
 				})
 			})
@@ -453,9 +348,7 @@ var _ = Describe("GetOrCreateLifecycleState", Label(testlabels.Controller), func
 				mutate(existing)
 				c = builder.NewFakeClient(existing)
 
-				state, err := lifecycle.GetOrCreateLifecycleState(ctx, c, vm)
-				Expect(state).To(BeNil())
-				Expect(err).To(MatchError(ContainSubstring("not bound")))
+				Expect(lifecycle.AdoptLifecycleState(ctx, c, vm)).To(MatchError(ContainSubstring("not bound")))
 			},
 			Entry("wrong group label", func(s *lifecyclev1.LifecycleState) {
 				s.Labels[lifecycle.TargetGroupLabel] = "other.example.com"
@@ -479,9 +372,7 @@ var _ = Describe("GetOrCreateLifecycleState", Label(testlabels.Controller), func
 			})
 
 			It("returns an error", func() {
-				state, err := lifecycle.GetOrCreateLifecycleState(ctx, c, vm)
-				Expect(state).To(BeNil())
-				Expect(err).To(MatchError(ContainSubstring("terminating")))
+				Expect(lifecycle.AdoptLifecycleState(ctx, c, vm)).To(MatchError(ContainSubstring("terminating")))
 			})
 		})
 
@@ -491,21 +382,156 @@ var _ = Describe("GetOrCreateLifecycleState", Label(testlabels.Controller), func
 				existing.DeletionTimestamp = &now
 			})
 
-			It("returns it with no write", func() {
-				state, err := lifecycle.GetOrCreateLifecycleState(ctx, c, vm)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(state).ToNot(BeNil())
+			It("writes nothing", func() {
+				Expect(lifecycle.AdoptLifecycleState(ctx, c, vm)).To(Succeed())
 				Expect(cnt.patch.Load()).To(BeZero())
 			})
 		})
 
-		When("the same name was a different VM with a recreated UID", func() {
-			It("derives a different name, so the VM gets its own State", func() {
-				vm2 := newVM()
-				vm2.UID = "vm-uid-2"
-				state, err := lifecycle.GetOrCreateLifecycleState(ctx, c, vm2)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(state).To(BeNil()) // no subscribed stages, no State
+		When("it belongs to an earlier VM with the same name", func() {
+			BeforeEach(func() { existing.Finalizers = []string{otherFin} })
+
+			It("leaves it alone, since the VM's UID names its own object", func() {
+				vm.UID = "vm-uid-2"
+				Expect(lifecycle.AdoptLifecycleState(ctx, c, vm)).To(Succeed())
+				Expect(getState(c).Finalizers).To(ConsistOf(otherFin))
+			})
+		})
+	})
+})
+
+var _ = Describe("ReconcileStage creating the LifecycleState", Label(testlabels.Controller), func() {
+	var (
+		vm    *vmopv1.VirtualMachine
+		objs  []ctrlclient.Object
+		funcs interceptor.Funcs
+		cnt   *counts
+		c     ctrlclient.Client
+		ctx   context.Context
+	)
+
+	BeforeEach(func() {
+		vm = newVM()
+		objs = nil
+		funcs = interceptor.Funcs{}
+		cnt = &counts{}
+		ctx = ctxOn()
+	})
+
+	JustBeforeEach(func() {
+		c = builder.NewFakeClientWithInterceptors(countingFuncs(cnt, funcs), objs...)
+	})
+
+	// reach evaluates a stage none of these specs hook, so only the create writes.
+	reach := func() error {
+		return lifecycle.ReconcileStage(
+			ctx, c, vm, lifecycle.StagePowerStateChange)
+	}
+
+	When("there is no LifecycleState and no LifecycleSubscribedStages", func() {
+		It("proceeds and creates nothing", func() {
+			Expect(reach()).To(Succeed())
+			Expect(cnt.create.Load()).To(BeZero())
+		})
+	})
+
+	When("LifecycleSubscribedStages lists no stage", func() {
+		BeforeEach(func() { objs = append(objs, subscribed()) })
+
+		It("proceeds and creates nothing", func() {
+			Expect(reach()).To(Succeed())
+			Expect(cnt.create.Load()).To(BeZero())
+		})
+	})
+
+	When("LifecycleSubscribedStages lists hooked stages", func() {
+		BeforeEach(func() {
+			objs = append(objs, subscribed(
+				lifecycle.StageCreate, lifecycle.StageDelete))
+		})
+
+		It("creates an owner-referenced LifecycleState, then reuses it", func() {
+			Expect(reach()).To(Succeed())
+			state := getState(c)
+			Expect(state.Name).To(Equal(stateKey.Name))
+			Expect(state.Finalizers).To(ConsistOf(finalizer))
+			Expect(state.Labels).To(HaveKeyWithValue(
+				lifecycle.TargetGroupLabel, lifecycle.TargetGroup))
+			Expect(state.Labels).To(HaveKeyWithValue(
+				lifecycle.TargetKindLabel, lifecycle.TargetKind))
+			Expect(state.OwnerReferences).To(HaveLen(1))
+			Expect(*state.OwnerReferences[0].Controller).To(BeTrue())
+			Expect(*state.OwnerReferences[0].BlockOwnerDeletion).To(BeFalse())
+			Expect(state.OwnerReferences[0].UID).To(Equal(vmUID))
+			Expect(state.Spec.Stages).To(ConsistOf(
+				stage(lifecycle.StageCreate, false, false),
+				stage(lifecycle.StageDelete, false, false)))
+
+			Expect(reach()).To(Succeed())
+			Expect(cnt.create.Load()).To(Equal(int32(1)))
+			Expect(cnt.patch.Load()).To(BeZero())
+		})
+
+		When("Create returns AlreadyExists", func() {
+			BeforeEach(func() {
+				funcs.Create = func(
+					_ context.Context,
+					_ ctrlclient.WithWatch,
+					obj ctrlclient.Object,
+					_ ...ctrlclient.CreateOption) error {
+
+					return apierrors.NewAlreadyExists(
+						schema.GroupResource{Resource: "lifecyclestates"},
+						obj.GetName())
+				}
+			})
+
+			It("returns a RequeueError and does not proceed", func() {
+				var rerr pkgerr.RequeueError
+				Expect(errors.As(reach(), &rerr)).To(BeTrue())
+				Expect(rerr.After).To(Equal(time.Second))
+			})
+		})
+
+		When("Create is rejected because the namespace is terminating", func() {
+			BeforeEach(func() {
+				funcs.Create = func(
+					_ context.Context,
+					_ ctrlclient.WithWatch,
+					_ ctrlclient.Object,
+					_ ...ctrlclient.CreateOption) error {
+
+					return &apierrors.StatusError{ErrStatus: metav1.Status{
+						Status: metav1.StatusFailure,
+						Reason: metav1.StatusReasonForbidden,
+						Details: &metav1.StatusDetails{
+							Causes: []metav1.StatusCause{{
+								Type: corev1.NamespaceTerminatingCause,
+							}},
+						},
+					}}
+				}
+			})
+
+			It("proceeds", func() {
+				Expect(reach()).To(Succeed())
+			})
+		})
+
+		When("Create fails for another reason", func() {
+			BeforeEach(func() {
+				funcs.Create = func(
+					_ context.Context,
+					_ ctrlclient.WithWatch,
+					_ ctrlclient.Object,
+					_ ...ctrlclient.CreateOption) error {
+
+					return errors.New("boom")
+				}
+			})
+
+			It("returns the error", func() {
+				Expect(reach()).To(MatchError(ContainSubstring("boom")))
 			})
 		})
 	})
@@ -1097,91 +1123,6 @@ var _ = Describe("AbandonStage", Label(testlabels.Controller), func() {
 	})
 })
 
-var _ = Describe("GetOrCreateLifecycleState EvaluationFailed", Label(testlabels.Controller), func() {
-	var (
-		vm     *vmopv1.VirtualMachine
-		getErr error
-		c      ctrlclient.Client
-	)
-
-	BeforeEach(func() {
-		vm = newVM()
-		getErr = nil
-		c = nil
-	})
-
-	JustBeforeEach(func() {
-		c = builder.NewFakeClientWithInterceptors(interceptor.Funcs{
-			Get: func(
-				ctx context.Context,
-				cl ctrlclient.WithWatch,
-				key ctrlclient.ObjectKey,
-				obj ctrlclient.Object,
-				opts ...ctrlclient.GetOption) error {
-
-				if getErr != nil {
-					return getErr
-				}
-				return cl.Get(ctx, key, obj, opts...)
-			},
-		})
-	})
-
-	It("sets Unknown with the EvaluationFailed reason on an error", func() {
-		getErr = errors.New("boom")
-		_, err := lifecycle.GetOrCreateLifecycleState(ctxOn(), c, vm)
-		Expect(err).To(HaveOccurred())
-		Expect(cond(vm).Status).To(Equal(metav1.ConditionUnknown))
-		Expect(cond(vm).Reason).To(Equal("EvaluationFailed"))
-		Expect(cond(vm).Message).To(HavePrefix("Could not evaluate lifecycle hooks: "))
-		Expect(cond(vm).Message).To(ContainSubstring("boom"))
-	})
-
-	It("writes nothing for a conflict", func() {
-		getErr = apierrors.NewConflict(
-			schema.GroupResource{Resource: "lifecyclestates"}, "x", errors.New("c"))
-		_, err := lifecycle.GetOrCreateLifecycleState(ctxOn(), c, vm)
-		Expect(err).To(HaveOccurred())
-		Expect(cond(vm)).To(BeNil())
-	})
-
-	It("removes its own condition on success", func() {
-		getErr = errors.New("boom")
-		_, err := lifecycle.GetOrCreateLifecycleState(ctxOn(), c, vm)
-		Expect(err).To(HaveOccurred())
-
-		getErr = nil
-		_, err = lifecycle.GetOrCreateLifecycleState(ctxOn(), c, vm)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(cond(vm)).To(BeNil())
-	})
-
-	It("leaves a stage condition alone on success", func() {
-		conditions.MarkUnknown(
-			vm,
-			vmopv1.VirtualMachineConditionLifecycleHookReady,
-			vmopv1.VirtualMachineLifecycleHookReadyDeleteStageReason,
-			"boom")
-		_, err := lifecycle.GetOrCreateLifecycleState(ctxOn(), c, vm)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(cond(vm)).ToNot(BeNil())
-		Expect(cond(vm).Reason).To(Equal("DeleteStage"))
-	})
-
-	It("writes and removes nothing with the capability off", func() {
-		conditions.Set(vm, &metav1.Condition{
-			Type:   vmopv1.VirtualMachineConditionLifecycleHookReady,
-			Status: metav1.ConditionUnknown,
-			Reason: vmopv1.VirtualMachineLifecycleHookReadyEvaluationFailedReason,
-		})
-		getErr = errors.New("boom")
-		_, err := lifecycle.GetOrCreateLifecycleState(ctxOff(), c, vm)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(cond(vm)).ToNot(BeNil())
-		Expect(cond(vm).Reason).To(Equal("EvaluationFailed"))
-	})
-})
-
 var _ = Describe("StatusChangedPredicate", Label(testlabels.Controller), func() {
 	var p lifecycle.StatusChangedPredicate
 
@@ -1205,7 +1146,16 @@ var _ = Describe("StatusChangedPredicate", Label(testlabels.Controller), func() 
 			Object: newState()})).To(BeTrue())
 	})
 
-	It("passes Update only when status differs", func() {
+	It("passes any Update that leaves the object without the finalizer", func() {
+		Expect(p.Update(event.TypedUpdateEvent[ctrlclient.Object]{
+			ObjectOld: withoutFinalizer(),
+			ObjectNew: withoutFinalizer()})).To(BeTrue())
+		Expect(p.Update(event.TypedUpdateEvent[ctrlclient.Object]{
+			ObjectOld: withoutFinalizer(),
+			ObjectNew: newState()})).To(BeFalse())
+	})
+
+	It("passes any other Update only when status differs", func() {
 		oldS := newState(stage(lifecycle.StageCreate, false, false))
 		specOnly := newState(stage(lifecycle.StageCreate, true, false))
 		statusChanged := withReady(

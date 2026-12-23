@@ -1089,6 +1089,8 @@ func errOrReconcileErr(reconcileErr, err error) error {
 //  10. Reconcile config
 //  11. Reconcile power state
 //  12. Reconcile snapshot create
+//
+// Before these, it adopts the VM's LifecycleState, which depends on none of them.
 func (vs *vSphereVMProvider) updateVirtualMachine(
 	vmCtx pkgctx.VirtualMachineContext,
 	vcVM *object.VirtualMachine,
@@ -1097,6 +1099,17 @@ func (vs *vSphereVMProvider) updateVirtualMachine(
 	vmCtx.Logger.V(4).Info("Updating VirtualMachine")
 
 	var reconcileErr error
+
+	// Adopt a LifecycleState the Lifecycle Operator created now, not at a
+	// checkpoint: namespace deletion removes an object without our finalizer
+	// before the Delete hooks can run. This is first since any step below may
+	// return early. A failure does not stop the update; a checkpoint reads the
+	// object again and holds its own operation.
+	if err := lifecycle.AdoptLifecycleState(
+		vmCtx, vs.k8sClient, vmCtx.VM); err != nil {
+
+		reconcileErr = getReconcileErr("lifecycle state", reconcileErr, err)
+	}
 
 	//
 	// 1. Fetch properties

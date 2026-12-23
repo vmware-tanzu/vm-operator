@@ -55,7 +55,7 @@ if !lifecycle.IsHooksBlocked(reterr) && !apierrors.IsConflict(reterr) {
 
 # Deviations from the agreed design
 
-Found on 2026-12-22 by comparing WIKI page 3143162934 ("VM Operator integration with the lifecycle framework") with this branch. This was a read-through only; no tests were run for it. Item 1 above is also a deviation. Nothing below has been started.
+Found on 2026-12-22 by comparing WIKI page 3143162934 ("VM Operator integration with the lifecycle framework") with this branch. This was a read-through only; no tests were run for it. Item 1 above is also a deviation.
 
 ## 5. Retry after `HookFailed` (needs a decision)
 
@@ -90,9 +90,14 @@ Found on 2026-12-22 by comparing WIKI page 3143162934 ("VM Operator integration 
 
 **Code**: `ReconcileNormal` returns early when `GetOrCreateLifecycleState` fails, so nothing else is reconciled for that VM. It also sets the reason `EvaluationFailed`, which the page does not have.
 
-- [ ] Do not stop `ReconcileNormal` when adoption fails. The checkpoints evaluate the State again and hold their own operation. Make sure the adoption is still retried when no checkpoint is reached.
-- [ ] Drop `EvaluationFailed` from the API and `spec.md` (G4 and User Story 4, scenario 9), or get it added to the page.
-- [ ] Test: with an unbound `LifecycleState`, unrelated reconciliation continues and the guarded operation stays held.
+**Change**: between checkpoints VM Operator only adopts a `LifecycleState`, and only a checkpoint creates one. The adoption moves from `ReconcileNormal` to the start of the provider's `updateVirtualMachine`.
+
+- [x] Do not stop the reconcile when adoption fails. The error is accumulated, so the rest of the update runs and the VM is retried. The checkpoints evaluate the State again and hold their own operation.
+- [x] Do not emit `UpdateFailure` for a conflict while adopting. It is ignored, and the watch now passes every update of a State without our finalizer, so the VM is reconciled again.
+- [x] Drop `EvaluationFailed` from the API and `spec.md` (G4 and User Story 4, scenario 9).
+- [x] Test: with an unbound `LifecycleState`, unrelated reconciliation continues and the guarded operation stays held.
+- [ ] Ask the page's owners whether the framework creates a State for a VM that appears after the hook was registered. An imported, restored or failed-over VM already exists in vSphere, so it skips the Create checkpoint. Without a framework-created State it has none until its first power change or delete, and deleting its namespace before then bypasses its Delete and ResourceDelete hooks. Deleting only the VM is not affected.
+- [ ] Ask them to correct two passages that contradict "at each lifecycle checkpoint": the Decisions table creates the State on the "first reconcile of a new VirtualMachine", and "What VM Operator reads" treats a missing State at a later checkpoint as no hooks.
 
 ## 8. `PublishStages` can remove stages
 
@@ -107,7 +112,8 @@ Found on 2026-12-22 by comparing WIKI page 3143162934 ("VM Operator integration 
 ## 9. Smaller differences
 
 - [ ] **Finalizer name** (needs a decision before release, since a later rename needs a migration): the page has `vmoperator.vmware.com/vm-operator-state`; the code has `vmoperator.vmware.com/lifecyclestate`.
-- [ ] **New `LifecycleState`**: the page reuses the created object for the Create checkpoint. `ReconcileNormal` discards it and the checkpoint reads the cache again. If the cache is behind, the create returns `AlreadyExists`, and the VM briefly shows `Unknown` and retries after 1s. At least do not write `Unknown` for that requeue.
+- [ ] **`AlreadyExists` on create**: if the cache is behind or the framework creates the State first, the create returns `AlreadyExists`, and the VM briefly shows `Unknown` and retries after 1s. Do not write `Unknown` for that requeue. (A checkpoint now uses the State it just created, as the page says, since item 7 removed the earlier create in `ReconcileNormal`.)
+- [ ] **Conflict at the Create or PowerStateChange checkpoint**: the retry resolves it, but the controller emits `CreateFailure` or `UpdateFailure` first, like item 4 did for Delete. Found by reading the code; not reproduced.
 - [ ] **`PowerStateChange` description**: the published text leaves out "resume".
 - [ ] **`lifecyclestages` permissions**: the page lists get, list, watch, create and update; the code has get, create and patch, which is all it needs. Correct the page.
 

@@ -153,12 +153,13 @@ func intgTestsReconcile() {
 				providerfake.SetCreateOrUpdateFunction(
 					ctx,
 					intgFakeVMProvider,
-					func(ctx context.Context, vm *vmopv1.VirtualMachine) error {
+					func(pctx context.Context, vm *vmopv1.VirtualMachine) error {
 						atomic.AddInt32(&reconciles, 1)
 						// Without Created, the VM requeues itself and the
 						// reconcile counts below are unreliable.
 						conditions.MarkTrue(vm, vmopv1.VirtualMachineConditionCreated)
-						return nil
+						// The vSphere provider adopts in its update path.
+						return lifecycle.AdoptLifecycleState(pctx, ctx.Client, vm)
 					},
 				)
 

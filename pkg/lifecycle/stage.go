@@ -85,38 +85,64 @@ func IsHooksBlocked(err error) bool {
 	return errors.Is(err, ErrHooksBlocked)
 }
 
-// GetOrCreateLifecycleState returns the VM's LifecycleState. If the VM has none
-// and LifecycleSubscribedStages lists at least one stage for VirtualMachine, it
-// creates one with every listed stage at (false, false). It returns nil if no
-// stage is hooked or the capability is off.
+// AdoptLifecycleState adds VM Operator's finalizer to the VM's LifecycleState if
+// it has one without it, so that namespace deletion cannot remove the object
+// before the Delete and ResourceDelete hooks run. It never creates a
+// LifecycleState: only ReconcileStage does, when a checkpoint is reached. It is a
+// no-op if the capability is off.
 //
-// A found LifecycleState that lacks VM Operator's finalizer is adopted by
-// adding it. A failure is recorded on the LifecycleHookReady condition.
-func GetOrCreateLifecycleState(
+// The design contradicts itself on when VM Operator creates a LifecycleState. This
+// is distilled from it: create only when there is an operation to hold, otherwise
+// just adopt what the Lifecycle Operator created.
+//
+// The LifecycleHookReady condition is not written, since no stage is evaluated. A
+// conflict is not an error: StatusChangedPredicate passes every update of an
+// object without the finalizer, so the write that caused the conflict reconciles
+// the VM again.
+func AdoptLifecycleState(
 	ctx context.Context,
 	k8sClient ctrlclient.Client,
-	vm *vmopv1.VirtualMachine) (*lifecyclev1.LifecycleState, error) {
+	vm *vmopv1.VirtualMachine) error {
 
 	if !pkgcfg.FromContext(ctx).Features.LifecycleHooks {
-		return nil, nil
+		return nil
 	}
 
-	state, err := getOrCreateState(ctx, k8sClient, vm)
-	if err != nil {
-		// No stage is known here, so the failure has its own reason.
-		markUnknown(
-			vm,
-			vmopv1.VirtualMachineLifecycleHookReadyEvaluationFailedReason,
-			"lifecycle",
-			err)
-		return nil, err
+	state, err := getState(ctx, k8sClient, vm)
+	if err != nil || state == nil {
+		return err
 	}
-	clearEvaluationFailed(vm)
-	return state, nil
+	if err := adoptState(ctx, k8sClient, state); !apierrors.IsConflict(err) {
+		return err
+	}
+	return nil
 }
 
-// getOrCreateState implements GetOrCreateLifecycleState without the capability
-// check and without writing the condition.
+// adoptState adds VM Operator's finalizer to the state if it is missing.
+func adoptState(
+	ctx context.Context,
+	k8sClient ctrlclient.Client,
+	state *lifecyclev1.LifecycleState) error {
+
+	if !state.DeletionTimestamp.IsZero() {
+		// A finalizer cannot be added to an object that is being deleted.
+		return nil
+	}
+
+	base := state.DeepCopy()
+	controllerutil.AddFinalizer(state, lifecycleStateFinalizer)
+	if err := patchState(ctx, k8sClient, state, base); err != nil {
+		return fmt.Errorf(
+			"failed to add finalizer to LifecycleState %s/%s: %w",
+			state.Namespace, state.Name, err)
+	}
+	return nil
+}
+
+// getOrCreateState returns the VM's LifecycleState, adopting it if it lacks VM
+// Operator's finalizer. If the VM has none and LifecycleSubscribedStages lists at
+// least one stage for VirtualMachine, it creates one with every listed stage at
+// (false, false). It returns nil if no stage is hooked.
 func getOrCreateState(
 	ctx context.Context,
 	k8sClient ctrlclient.Client,
@@ -128,16 +154,8 @@ func getOrCreateState(
 	}
 
 	if state != nil {
-		if state.DeletionTimestamp.IsZero() &&
-			!controllerutil.ContainsFinalizer(state, lifecycleStateFinalizer) {
-
-			base := state.DeepCopy()
-			controllerutil.AddFinalizer(state, lifecycleStateFinalizer)
-			if err := patchState(ctx, k8sClient, state, base); err != nil {
-				return nil, fmt.Errorf(
-					"failed to add finalizer to LifecycleState %s/%s: %w",
-					state.Namespace, state.Name, err)
-			}
+		if err := adoptState(ctx, k8sClient, state); err != nil {
+			return nil, err
 		}
 		return state, nil
 	}
@@ -238,7 +256,7 @@ func ReconcileStage(
 
 	err := reconcileStage(ctx, k8sClient, vm, stageName)
 	if err != nil && !IsHooksBlocked(err) {
-		markUnknown(vm, stageName+"Stage", stageName, err)
+		markUnknown(vm, stageName, err)
 	}
 	return err
 }
@@ -254,7 +272,6 @@ func reconcileStage(
 		return err
 	}
 
-	clearEvaluationFailed(vm)
 	if state == nil {
 		return nil
 	}
@@ -390,27 +407,16 @@ func AbandonStage(
 
 // markUnknown records that hooks could not be evaluated. Nothing is written for
 // a conflict, which the caller's requeue retries.
-func markUnknown(vm *vmopv1.VirtualMachine, reason, hooks string, err error) {
+func markUnknown(vm *vmopv1.VirtualMachine, stageName string, err error) {
 	if apierrors.IsConflict(err) {
 		return
 	}
 	conditions.Set(vm, &metav1.Condition{
 		Type:    conditionType,
 		Status:  metav1.ConditionUnknown,
-		Reason:  reason,
-		Message: fmt.Sprintf("Could not evaluate %s hooks: %v", hooks, err),
+		Reason:  stageName + "Stage",
+		Message: fmt.Sprintf("Could not evaluate %s hooks: %v", stageName, err),
 	})
-}
-
-// clearEvaluationFailed removes the condition if GetOrCreateLifecycleState set
-// it. A condition written for a stage is left untouched.
-func clearEvaluationFailed(vm *vmopv1.VirtualMachine) {
-	c := conditions.Get(vm, conditionType)
-	if c != nil &&
-		c.Reason == vmopv1.VirtualMachineLifecycleHookReadyEvaluationFailedReason {
-
-		conditions.Delete(vm, conditionType)
-	}
 }
 
 // getState returns the VM's LifecycleState, or nil if it does not exist. A
@@ -586,9 +592,9 @@ func suffix(msg string) string {
 }
 
 // StatusChangedPredicate filters LifecycleState events down to the ones that
-// carry information VM Operator lacks: creates by the Lifecycle Operator (those
-// without VM Operator's finalizer, for adoption), deletes, and changes to
-// status. It drops VM Operator's own creates and spec writes.
+// carry information VM Operator lacks: creates and updates that leave the object
+// without VM Operator's finalizer, for adoption; deletes; and changes to status.
+// It drops VM Operator's own creates and spec writes.
 type StatusChangedPredicate struct {
 	predicate.TypedFuncs[ctrlclient.Object]
 }
@@ -630,5 +636,6 @@ func (StatusChangedPredicate) Update(
 	if !ok {
 		return false
 	}
-	return !apiequality.Semantic.DeepEqual(oldState.Status, newState.Status)
+	return !controllerutil.ContainsFinalizer(newState, lifecycleStateFinalizer) ||
+		!apiequality.Semantic.DeepEqual(oldState.Status, newState.Status)
 }

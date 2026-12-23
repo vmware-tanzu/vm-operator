@@ -798,14 +798,6 @@ func (r *Reconciler) ReconcileNormal(ctx *pkgctx.VirtualMachineContext) (reterr 
 
 	ctx.Logger.Info("Reconciling VirtualMachine")
 
-	// Adopt a Lifecycle Operator-created LifecycleState by adding our
-	// finalizer now, not at a checkpoint: namespace deletion removes objects
-	// without it before the Delete hooks can run.
-	_, err := lifecycle.GetOrCreateLifecycleState(ctx, r.Client, ctx.VM)
-	if err != nil {
-		return err
-	}
-
 	defer func() {
 		l := ctx.Logger
 		if pkgerr.IsNoRequeueError(reterr) {
@@ -827,7 +819,10 @@ func (r *Reconciler) ReconcileNormal(ctx *pkgctx.VirtualMachineContext) (reterr 
 		}
 	}
 
-	var chanErr <-chan error
+	var (
+		err     error
+		chanErr <-chan error
+	)
 
 	if pkgcfg.FromContext(ctx).AsyncSignalEnabled &&
 		pkgcfg.FromContext(ctx).AsyncCreateEnabled {

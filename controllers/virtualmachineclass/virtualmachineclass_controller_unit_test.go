@@ -257,6 +257,63 @@ func unitTestsReconcile() {
 					Expect(hashOf(roundTripped)).To(Equal(hashOf(raw)))
 				})
 
+				// The hashes are the ones the class had before conversion moved
+				// its ConfigSpec allocation to the typed class resources.
+				DescribeTable("keeps the hash of a legacy class with an allocation",
+					func(configSpec, cpu, memory, limit, hash string) {
+						old := &vmopv1a5.VirtualMachineClass{
+							ObjectMeta: metav1.ObjectMeta{Name: "legacy", Namespace: vmClass.Namespace},
+							Spec: vmopv1a5.VirtualMachineClassSpec{
+								Hardware:   vmopv1a5.VirtualMachineClassHardware{Cpus: 2, Memory: resource.MustParse("2Gi")},
+								ConfigSpec: []byte(configSpec),
+							},
+						}
+						if cpu != "" {
+							old.Spec.Policies.Resources.Requests.Cpu = resource.MustParse(cpu)
+						}
+						if memory != "" {
+							old.Spec.Policies.Resources.Requests.Memory = resource.MustParse(memory)
+						}
+						if limit != "" {
+							old.Spec.Policies.Resources.Limits.Cpu = resource.MustParse(limit)
+							old.Spec.Policies.Resources.Limits.Memory = resource.MustParse(limit)
+						}
+						hub := &vmopv1.VirtualMachineClass{}
+						Expect(old.ConvertTo(hub)).To(Succeed())
+						Expect(hashOf(hub)).To(Equal(hash))
+					},
+					Entry("reservation, limit and custom shares",
+						`{"_typeName":"VirtualMachineConfigSpec","cpuAllocation":{"_typeName":"ResourceAllocationInfo","reservation":1000,"limit":3000,"expandableReservation":false,"shares":{"_typeName":"SharesInfo","shares":123,"level":"custom"}},"memoryAllocation":{"_typeName":"ResourceAllocationInfo","reservation":512,"limit":2048}}`,
+						"", "", "", "51162bb48481f071"),
+					Entry("reservation only",
+						`{"_typeName":"VirtualMachineConfigSpec","cpuAllocation":{"reservation":1000},"memoryAllocation":{"reservation":512}}`,
+						"", "", "", "d6a948ccb332087f"),
+					Entry("reservation 0 and limit -1",
+						`{"_typeName":"VirtualMachineConfigSpec","memoryAllocation":{"reservation":0,"limit":-1}}`,
+						"", "", "", "9b9bca99cbdee6e0"),
+					Entry("limit -1 only",
+						`{"_typeName":"VirtualMachineConfigSpec","memoryAllocation":{"limit":-1}}`,
+						"", "", "", "d62bc780a8f77624"),
+					Entry("limit 0",
+						`{"_typeName":"VirtualMachineConfigSpec","memoryAllocation":{"reservation":256,"limit":0}}`,
+						"", "", "", "a24748eff2a29b7c"),
+					Entry("empty allocation",
+						`{"_typeName":"VirtualMachineConfigSpec","memoryAllocation":{}}`,
+						"", "", "", "1649c9ddcf6e9e4a"),
+					Entry("policies replace the whole allocation",
+						`{"_typeName":"VirtualMachineConfigSpec","memoryAllocation":{"reservation":7,"limit":9}}`,
+						"", "1Gi", "", "889256ad2236f2a5"),
+					Entry("policies cores waiting for the host frequency",
+						`{"_typeName":"VirtualMachineConfigSpec","cpuAllocation":{"reservation":7,"limit":9}}`,
+						"1", "", "", "f661999546892001"),
+					Entry("policies limit -1 only",
+						`{"_typeName":"VirtualMachineConfigSpec","cpuAllocation":{"reservation":100,"limit":3000},"memoryAllocation":{"reservation":128,"limit":2048}}`,
+						"", "", "-1", "d455fbfdc86fabf8"),
+					Entry("policies only",
+						`{"_typeName":"VirtualMachineConfigSpec","numCPUs":2}`,
+						"1", "1Gi", "", "042dc5d625273f02"),
+				)
+
 				It("changes the hash when an older client edits a promoted key", func() {
 					before := hashOf(legacyClass("before", withPresets))
 					after := hashOf(legacyClass("after", `{"_typeName":"VirtualMachineConfigSpec","cpuHotAddEnabled":false,"numCoresPerSocket":2}`))

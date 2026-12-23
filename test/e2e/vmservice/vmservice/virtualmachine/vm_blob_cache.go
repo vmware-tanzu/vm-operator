@@ -89,13 +89,16 @@ func VMBlobCacheSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 			}
 			var dir object.DatastorePath
 			Expect(dir.FromString(clsutil.GetCacheDirectory(ds.Name(), name, loc.ProfileID, item.ContentVersion))).To(BeTrue())
+			cacheDirs := []string{dir.Path}
 			Expect(client.Create(ctx, cache)).To(Succeed(), "create blob cache")
 			if !input.SkipCleanup {
 				DeferCleanup(func() {
 					Expect(client.Delete(ctx, cache)).To(Succeed(), "delete blob cache")
-					if _, err := ds.Stat(ctx, dir.Path); !errors.As(err, new(object.DatastoreNoSuchFileError)) {
-						Expect(err).ToNot(HaveOccurred(), "stat test cache directory")
-						Expect(ds.NewFileManager(dc, false).DeleteFile(ctx, dir.Path)).To(Succeed(), "delete test cache directory")
+					for _, cacheDir := range cacheDirs {
+						if _, err := ds.Stat(ctx, cacheDir); !errors.As(err, new(object.DatastoreNoSuchFileError)) {
+							Expect(err).ToNot(HaveOccurred(), "stat test cache directory")
+							Expect(ds.NewFileManager(dc, false).DeleteFile(ctx, cacheDir)).To(Succeed(), "delete test cache directory")
+						}
 					}
 				})
 			}
@@ -209,6 +212,32 @@ func VMBlobCacheSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 				g.Expect(current.Status.Blob.ProviderVersion).To(Equal(next.ContentVersion))
 				g.Expect(current.Status.Locations).To(BeEmpty())
 				g.Expect(meta.IsStatusConditionTrue(current.Status.Conditions, vmopv1.ReadyConditionType)).To(BeTrue())
+			}, cfg.GetIntervals("default", "wait-virtual-machine-image-creation")...).Should(Succeed())
+
+			By("Caching the new files even when another requested datastore is missing")
+			var nextDir object.DatastorePath
+			Expect(nextDir.FromString(clsutil.GetCacheDirectory(ds.Name(), name, loc.ProfileID, next.ContentVersion))).To(BeTrue())
+			cacheDirs = append(cacheDirs, nextDir.Path)
+			missing := loc
+			missing.DatastoreID = "datastore-2147483647"
+			patch = ctrlclient.MergeFrom(cache.DeepCopy())
+			cache.Spec.Locations = []vmopv1.VirtualMachineImageCacheLocationSpec{missing, loc}
+			Expect(client.Patch(ctx, cache, patch)).To(Succeed(), "request both cache locations")
+			Eventually(func(g Gomega) {
+				var current vmopv1.VirtualMachineImageCache
+				g.Expect(client.Get(ctx, key, &current)).To(Succeed())
+				g.Expect(meta.IsStatusConditionFalse(current.Status.Conditions, vmopv1.VirtualMachineImageCacheConditionFilesReady)).To(BeTrue())
+				g.Expect(current.Status.Locations).To(HaveLen(2))
+				for _, result := range current.Status.Locations {
+					if result.DatastoreID == missing.DatastoreID {
+						g.Expect(meta.IsStatusConditionFalse(result.Conditions, vmopv1.ReadyConditionType)).To(BeTrue())
+						g.Expect(result.Files).To(BeEmpty())
+					} else {
+						g.Expect(result.DatastoreID).To(Equal(loc.DatastoreID))
+						g.Expect(meta.IsStatusConditionTrue(result.Conditions, vmopv1.ReadyConditionType)).To(BeTrue())
+						g.Expect(result.Files).To(ContainElement(HaveField("Name", "extra")))
+					}
+				}
 			}, cfg.GetIntervals("default", "wait-virtual-machine-image-creation")...).Should(Succeed())
 		},
 		Entry("valid metadata", `{"files":[{"name":"kernel","type":"kernel"}]}`, true),

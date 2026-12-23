@@ -591,7 +591,7 @@ var _ = Describe(
 					},
 					true, "", // HardwareReady
 					true, "", // ProviderReady
-					false, "invalid datacenter ID: "+fakeString, "", // FilesReady
+					false, "0 of 1 completed", "invalid datacenter ID: "+fakeString, // FilesReady
 					false, "2 of 3 completed", // Ready
 				),
 
@@ -610,7 +610,7 @@ var _ = Describe(
 					},
 					true, "", // HardwareReady
 					true, "", // ProviderReady
-					false, "invalid datacenter ID: "+fakeString, "", // FilesReady
+					false, "0 of 1 completed", "invalid datacenter ID: "+fakeString, // FilesReady
 					false, "2 of 3 completed", // Ready
 				),
 
@@ -629,7 +629,7 @@ var _ = Describe(
 					},
 					true, "", // HardwareReady
 					true, "", // ProviderReady
-					false, "invalid datastore ID: "+fakeString, "", // FilesReady
+					false, "0 of 1 completed", "invalid datastore ID: "+fakeString, // FilesReady
 					false, "2 of 3 completed", // Ready
 				),
 
@@ -648,7 +648,7 @@ var _ = Describe(
 					},
 					true, "", // HardwareReady
 					true, "", // ProviderReady
-					false, "invalid datastore ID: "+fakeString, "", // FilesReady
+					false, "0 of 1 completed", "invalid datastore ID: "+fakeString, // FilesReady
 					false, "2 of 3 completed", // Ready
 				),
 
@@ -1297,6 +1297,30 @@ var _ = Describe(
 						Entry("lookup failure", false),
 						Entry("library version changed", true),
 					)
+
+					It("should cache a valid location despite missing destination inventory elsewhere", func() {
+						obj := newCache(blobItemID, fakeString)
+						faker.itemID = blobItemID
+						valid := locSpec(vcSimCtx.StorageProfileID)
+						badDC, badDS := valid, valid
+						badDC.DatacenterID = "missing-dc"
+						badDS.DatastoreID = "missing-ds"
+						obj.Spec.Locations = []vmopv1.VirtualMachineImageCacheLocationSpec{badDC, badDS, valid}
+
+						err := reconcile(&obj, faker, faker)
+						Expect(err).To(MatchError(ContainSubstring(badDC.DatacenterID)))
+						Expect(err).To(MatchError(ContainSubstring(badDS.DatastoreID)))
+						assertCondFalse(Default, obj, cndFilReady, "Failed", "1 of 3 completed")
+						Expect(obj.Status.Locations).To(HaveLen(3))
+						assertCondFalse(Default, obj.Status.Locations[0], cndRdyReady, "Failed", "invalid datacenter ID: missing-dc")
+						assertCondFalse(Default, obj.Status.Locations[1], cndRdyReady, "Failed", "invalid datastore ID: missing-ds")
+						assertBlobLocation(Default, obj, valid)
+						Expect(faker.copied).To(HaveLen(len(blobFileNames)))
+
+						obj.Spec.Locations = []vmopv1.VirtualMachineImageCacheLocationSpec{valid}
+						Expect(reconcile(&obj, faker, faker)).To(Succeed())
+						assertCondTrue(Default, obj, cndRdyReady)
+					})
 
 					It("should retry a failed blob copy after attempting every location", func() {
 						obj := newCache(blobItemID, fakeString)

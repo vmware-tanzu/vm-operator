@@ -37,8 +37,14 @@ type Files struct {
 	copyClient    clsutil.CacheStorageURIsClient
 	srcDatacenter *object.Datacenter
 	sources       []clsutil.SourceFile
-	datacenters   map[string]*object.Datacenter
-	datastores    map[string]*mo.Datastore
+	datacenters   map[string]inventoryResult[object.Datacenter]
+	datastores    map[string]inventoryResult[mo.Datastore]
+}
+
+// Locations that share an inventory object also share its lookup result.
+type inventoryResult[T any] struct {
+	value *T
+	err   error
 }
 
 // ResolveFiles resolves the source files and all requested targets
@@ -68,10 +74,7 @@ func ResolveFiles(
 	if err != nil {
 		return nil, err
 	}
-	f.datacenters, err = getDatacenters(ctx, vimClient, cache)
-	if err != nil {
-		return nil, err
-	}
+	f.datacenters = getDatacenters(ctx, vimClient, cache)
 	f.datastores, err = getDatastores(ctx, vimClient, cache)
 	if err != nil {
 		return nil, err
@@ -86,8 +89,21 @@ func (f *Files) CacheAt(
 	k8sClient ctrlclient.Client,
 	loc vmopv1.VirtualMachineImageCacheLocationSpec) ([]vmopv1.VirtualMachineImageCacheFileStatus, error) {
 
-	dstDatacenter := f.datacenters[loc.DatacenterID]
-	ds := f.datastores[loc.DatastoreID]
+	datacenter := f.datacenters[loc.DatacenterID]
+	if datacenter.err != nil {
+		return nil, datacenter.err
+	}
+	if datacenter.value == nil {
+		return nil, fmt.Errorf("invalid datacenter ID: %s", loc.DatacenterID)
+	}
+	datastore := f.datastores[loc.DatastoreID]
+	if datastore.err != nil {
+		return nil, datastore.err
+	}
+	if datastore.value == nil {
+		return nil, fmt.Errorf("invalid datastore ID: %s", loc.DatastoreID)
+	}
+	dstDatacenter, ds := datacenter.value, datastore.value
 	encrypted, err := kubeutil.IsEncryptedStorageProfile(ctx, k8sClient, loc.ProfileID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to check encryption for profile %s: %w", loc.ProfileID, err)
@@ -207,92 +223,79 @@ func getSourceFilePathsForVM(
 func getDatacenters(
 	ctx context.Context,
 	vimClient *vim25.Client,
-	obj *vmopv1.VirtualMachineImageCache) (map[string]*object.Datacenter, error) {
+	obj *vmopv1.VirtualMachineImageCache) map[string]inventoryResult[object.Datacenter] {
 
-	objMap := map[string]*object.Datacenter{}
-
-	// Get a set of unique datacenters used by the item's storage.
-	for i := range obj.Spec.Locations {
-		l := obj.Spec.Locations[i]
-		if _, ok := objMap[l.DatacenterID]; !ok {
-			ref := vimtypes.ManagedObjectReference{
-				Type:  "Datacenter",
-				Value: l.DatacenterID,
-			}
-
-			var err error
-			dc := object.NewDatacenter(vimClient, ref)
-			// Needed for dcPath param to NewDatastoreURL
-			dc.InventoryPath, err = find.InventoryPath(ctx, vimClient, ref)
-			if err != nil {
-				var f *vimtypes.ManagedObjectNotFound
-				if _, ok := fault.As(err, &f); ok {
-					return nil, fmt.Errorf("invalid datacenter ID: %s", f.Obj.Value)
-				}
-
-				return nil, fmt.Errorf("failed to get datacenter properties: %w", err)
-			}
-
-			objMap[l.DatacenterID] = dc
+	results := make(map[string]inventoryResult[object.Datacenter])
+	for _, loc := range obj.Spec.Locations {
+		id := loc.DatacenterID
+		if _, ok := results[id]; ok {
+			continue
 		}
-	}
 
-	return objMap, nil
+		ref := vimtypes.ManagedObjectReference{Type: "Datacenter", Value: id}
+		dc := object.NewDatacenter(vimClient, ref)
+		// NewDatastoreURL needs the inventory path for its dcPath parameter.
+		var err error
+		dc.InventoryPath, err = find.InventoryPath(ctx, vimClient, ref)
+		if err != nil {
+			if fault.Is(err, &vimtypes.ManagedObjectNotFound{}) {
+				err = fmt.Errorf("invalid datacenter ID: %s", id)
+			} else {
+				err = fmt.Errorf("failed to get datacenter properties for %s: %w", id, err)
+			}
+		}
+		results[id] = inventoryResult[object.Datacenter]{value: dc, err: err}
+	}
+	return results
 }
 
 func getDatastores(
 	ctx context.Context,
 	vimClient *vim25.Client,
-	obj *vmopv1.VirtualMachineImageCache) (map[string]*mo.Datastore, error) {
+	obj *vmopv1.VirtualMachineImageCache) (map[string]inventoryResult[mo.Datastore], error) {
 
-	var (
-		refList []vimtypes.ManagedObjectReference
-		objMap  = map[string]*mo.Datastore{}
-	)
-
-	// Get a set of unique datastores used by the item's storage.
-	for i := range obj.Spec.Locations {
-		l := obj.Spec.Locations[i]
-		if _, ok := objMap[l.DatastoreID]; !ok {
-			ref := vimtypes.ManagedObjectReference{
-				Type:  "Datastore",
-				Value: l.DatastoreID,
-			}
-			objMap[l.DatastoreID] = nil
-			refList = append(refList, ref)
+	results := make(map[string]inventoryResult[mo.Datastore])
+	var objects []vimtypes.ObjectSpec
+	for _, loc := range obj.Spec.Locations {
+		id := loc.DatastoreID
+		if _, ok := results[id]; ok {
+			continue
 		}
+		results[id] = inventoryResult[mo.Datastore]{}
+		objects = append(objects, vimtypes.ObjectSpec{
+			Obj: vimtypes.ManagedObjectReference{Type: "Datastore", Value: id},
+		})
 	}
 
-	var (
-		moList []mo.Datastore
-		pc     = property.DefaultCollector(vimClient)
-	)
-
-	// Populate the properties of the unique datastores.
-	if err := pc.Retrieve(
-		ctx,
-		refList,
-		[]string{"name", "info"},
-		&moList); err != nil {
-
-		var f *vimtypes.ManagedObjectNotFound
-		if _, ok := fault.As(err, &f); ok {
-			return nil, fmt.Errorf("invalid datastore ID: %s", f.Obj.Value)
-		}
-
+	// Omit deleted datastores from the response instead of failing the batch.
+	// CacheAt reports missing results only for locations that use them.
+	pc := property.DefaultCollector(vimClient)
+	res, err := pc.RetrieveProperties(ctx, vimtypes.RetrieveProperties{
+		SpecSet: []vimtypes.PropertyFilterSpec{{
+			PropSet: []vimtypes.PropertySpec{{
+				Type:    "Datastore",
+				PathSet: []string{"name", "info"},
+			}},
+			ObjectSet:                     objects,
+			ReportMissingObjectsInResults: new(true),
+		}},
+	})
+	if err != nil {
 		return nil, fmt.Errorf("failed to get datastore properties: %w", err)
 	}
 
-	for i := range moList {
-		objMap[moList[i].Reference().Value] = &moList[i]
-	}
-	for id, ds := range objMap {
-		if ds == nil || ds.Info == nil {
-			return nil, fmt.Errorf("missing datastore properties for %s", id)
+	for _, content := range res.Returnval {
+		id := content.Obj.Value
+		var ds mo.Datastore
+		err := mo.LoadObjectContent([]vimtypes.ObjectContent{content}, &ds)
+		if err != nil {
+			err = fmt.Errorf("failed to get datastore properties for %s: %w", id, err)
+		} else if ds.Name == "" || ds.Info == nil {
+			err = fmt.Errorf("missing datastore properties for %s", id)
 		}
+		results[id] = inventoryResult[mo.Datastore]{value: &ds, err: err}
 	}
-
-	return objMap, nil
+	return results, nil
 }
 
 func newCacheStorageURIsClient(c *vim25.Client) clsutil.CacheStorageURIsClient {

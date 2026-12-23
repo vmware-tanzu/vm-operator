@@ -326,6 +326,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(spoke.ConvertFrom(hub)).To(Succeed())
 				var restored vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.Resources.Shares).To(Equal(hub.Spec.Resources.Shares))
 				Expect(restored.Spec.CPUAdvanced).To(Equal(hub.Spec.CPUAdvanced))
 				Expect(restored.Spec.Advanced).To(Equal(hub.Spec.Advanced))
 				Expect(restored.Spec.BootOptions).To(Equal(hub.Spec.BootOptions))
@@ -358,6 +359,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(spoke.ConvertFrom(hub)).To(Succeed())
 				var restored vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&restored)).To(Succeed())
+				Expect(restored.Spec.Resources.Shares).To(BeNil())
 				Expect(restored.Spec.CPUAdvanced).To(BeNil())
 				Expect(restored.Spec.Advanced).To(BeNil())
 				Expect(restored.Spec.BootOptions).To(BeNil())
@@ -2319,6 +2321,15 @@ func classWithPolicies() *vmopv1.VirtualMachineClass {
 // v1alpha5 counterpart, one of each shape.
 func withNewClassFields(class *vmopv1.VirtualMachineClass) *vmopv1.VirtualMachineClass {
 	spec := &class.Spec
+	spec.Resources.Shares = &vmopv1.VirtualMachineClassResourceShares{
+		CPU: &vmopv1.VirtualMachineClassSharesPolicy{
+			Level: &vmopv1.SharesLevelPolicy{Default: ptrTo(vmopv1.SharesLevelCustom), Allowed: &[]vmopv1.SharesLevel{vmopv1.SharesLevelNormal, vmopv1.SharesLevelCustom}},
+			Value: &vmopv1.SharesValueRange{Min: ptrTo[int32](100), Max: ptrTo[int32](5000), Default: ptrTo[int32](4000)},
+		},
+		Memory: &vmopv1.VirtualMachineClassSharesPolicy{
+			Level: &vmopv1.SharesLevelPolicy{Default: ptrTo(vmopv1.SharesLevelHigh)},
+		},
+	}
 	spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
 		ReservationLockedToMax: &vmopv1.BoolPolicy{Default: ptrTo(true), AllowOverride: ptrTo(false)},
 		Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{

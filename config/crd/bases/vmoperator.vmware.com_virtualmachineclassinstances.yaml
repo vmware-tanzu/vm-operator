@@ -2126,6 +2126,187 @@ spec:
                       rule: '!has(self.cpuFrequency) || !has(self.cpuFrequency.default)
                         || quantity(self.cpuFrequency.default.replace(''Hz'', '''')).compareTo(quantity(''0''))
                         > 0'
+                  shares:
+                    description: |-
+                      Shares describes the CPU and memory shares. A VM's shares decide how
+                      the VM competes for a resource under contention. They sit at the same
+                      path as the VM's spec.resources.shares.
+                    properties:
+                      cpu:
+                        description: CPU describes the CPU shares.
+                        properties:
+                          level:
+                            description: Level selects Low, Normal, High or Custom.
+                            properties:
+                              allowed:
+                                description: |-
+                                  Allowed contains the permitted levels. Unset permits every level; an
+                                  empty list permits none.
+                                items:
+                                  description: SharesLevel names a shares level.
+                                  enum:
+                                  - Low
+                                  - Normal
+                                  - High
+                                  - Custom
+                                  type: string
+                                maxItems: 4
+                                type: array
+                                x-kubernetes-list-type: set
+                              default:
+                                description: Default is the level the class supplies.
+                                enum:
+                                - Low
+                                - Normal
+                                - High
+                                - Custom
+                                type: string
+                              required:
+                                description: Required disallows an empty level after
+                                  defaulting.
+                                type: boolean
+                            type: object
+                            x-kubernetes-validations:
+                            - message: default must be allowed
+                              rule: '!has(self.default) || !has(self.allowed) || self.default
+                                in self.allowed'
+                            - message: a non-empty allowed list requires a default
+                              rule: '!has(self.allowed) || size(self.allowed) == 0
+                                || has(self.default)'
+                          value:
+                            description: Value is the number of shares of the Custom
+                              level.
+                            properties:
+                              default:
+                                description: |-
+                                  Default is the number of shares the class supplies. It is allowed, and
+                                  required, only when the level default is Custom.
+                                format: int32
+                                type: integer
+                              max:
+                                description: Max is the inclusive upper bound.
+                                format: int32
+                                type: integer
+                              min:
+                                description: Min is the inclusive lower bound.
+                                format: int32
+                                type: integer
+                            type: object
+                            x-kubernetes-validations:
+                            - message: min must be positive
+                              rule: '!has(self.min) || self.min >= 1'
+                            - message: max must be positive
+                              rule: '!has(self.max) || self.max >= 1'
+                            - message: default must be positive
+                              rule: '!has(self.default) || self.default >= 1'
+                            - message: min must not exceed max
+                              rule: '!has(self.min) || !has(self.max) || self.min
+                                <= self.max'
+                            - message: default must not be below min
+                              rule: '!has(self.min) || !has(self.default) || self.default
+                                >= self.min'
+                            - message: default must not exceed max
+                              rule: '!has(self.max) || !has(self.default) || self.default
+                                <= self.max'
+                        type: object
+                        x-kubernetes-validations:
+                        - message: a value default requires a level default of Custom
+                          rule: '!has(self.value) || !has(self.value.default) || (has(self.level)
+                            && has(self.level.default) && self.level.default == ''Custom'')'
+                        - message: a level default of Custom requires a value default
+                          rule: '!has(self.level) || !has(self.level.default) || self.level.default
+                            != ''Custom'' || (has(self.value) && has(self.value.default))'
+                        - message: a value requires Custom to be an allowed level
+                          rule: '!has(self.value) || !has(self.level) || !has(self.level.allowed)
+                            || ''Custom'' in self.level.allowed'
+                      memory:
+                        description: Memory describes the memory shares.
+                        properties:
+                          level:
+                            description: Level selects Low, Normal, High or Custom.
+                            properties:
+                              allowed:
+                                description: |-
+                                  Allowed contains the permitted levels. Unset permits every level; an
+                                  empty list permits none.
+                                items:
+                                  description: SharesLevel names a shares level.
+                                  enum:
+                                  - Low
+                                  - Normal
+                                  - High
+                                  - Custom
+                                  type: string
+                                maxItems: 4
+                                type: array
+                                x-kubernetes-list-type: set
+                              default:
+                                description: Default is the level the class supplies.
+                                enum:
+                                - Low
+                                - Normal
+                                - High
+                                - Custom
+                                type: string
+                              required:
+                                description: Required disallows an empty level after
+                                  defaulting.
+                                type: boolean
+                            type: object
+                            x-kubernetes-validations:
+                            - message: default must be allowed
+                              rule: '!has(self.default) || !has(self.allowed) || self.default
+                                in self.allowed'
+                            - message: a non-empty allowed list requires a default
+                              rule: '!has(self.allowed) || size(self.allowed) == 0
+                                || has(self.default)'
+                          value:
+                            description: Value is the number of shares of the Custom
+                              level.
+                            properties:
+                              default:
+                                description: |-
+                                  Default is the number of shares the class supplies. It is allowed, and
+                                  required, only when the level default is Custom.
+                                format: int32
+                                type: integer
+                              max:
+                                description: Max is the inclusive upper bound.
+                                format: int32
+                                type: integer
+                              min:
+                                description: Min is the inclusive lower bound.
+                                format: int32
+                                type: integer
+                            type: object
+                            x-kubernetes-validations:
+                            - message: min must be positive
+                              rule: '!has(self.min) || self.min >= 1'
+                            - message: max must be positive
+                              rule: '!has(self.max) || self.max >= 1'
+                            - message: default must be positive
+                              rule: '!has(self.default) || self.default >= 1'
+                            - message: min must not exceed max
+                              rule: '!has(self.min) || !has(self.max) || self.min
+                                <= self.max'
+                            - message: default must not be below min
+                              rule: '!has(self.min) || !has(self.default) || self.default
+                                >= self.min'
+                            - message: default must not exceed max
+                              rule: '!has(self.max) || !has(self.default) || self.default
+                                <= self.max'
+                        type: object
+                        x-kubernetes-validations:
+                        - message: a value default requires a level default of Custom
+                          rule: '!has(self.value) || !has(self.value.default) || (has(self.level)
+                            && has(self.level.default) && self.level.default == ''Custom'')'
+                        - message: a level default of Custom requires a value default
+                          rule: '!has(self.level) || !has(self.level.default) || self.level.default
+                            != ''Custom'' || (has(self.value) && has(self.value.default))'
+                        - message: a value requires Custom to be an allowed level
+                          rule: '!has(self.value) || !has(self.level) || !has(self.level.allowed)
+                            || ''Custom'' in self.level.allowed'
+                    type: object
                 type: object
                 x-kubernetes-validations:
                 - message: the CPU request default must not exceed the CPU limit default

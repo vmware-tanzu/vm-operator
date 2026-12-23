@@ -662,6 +662,79 @@ func intgTestsValidateCreate() {
 				BootRetryDelay: &vmopv1.DurationDefault{Default: &metav1.Duration{Duration: time.Minute}},
 			}
 		}, "a bootRetryDelay default requires a bootRetry default of Enabled"),
+		Entry("accepts a Custom shares default with a value", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Shares = &vmopv1.VirtualMachineClassResourceShares{
+				CPU: &vmopv1.VirtualMachineClassSharesPolicy{
+					Level: &vmopv1.SharesLevelPolicy{Default: ptr.To(vmopv1.SharesLevelCustom), Allowed: &[]vmopv1.SharesLevel{vmopv1.SharesLevelNormal, vmopv1.SharesLevelCustom}},
+					Value: &vmopv1.SharesValueRange{Min: ptr.To[int32](100), Max: ptr.To[int32](5000), Default: ptr.To[int32](4000)},
+				},
+				Memory: &vmopv1.VirtualMachineClassSharesPolicy{
+					Level: &vmopv1.SharesLevelPolicy{Default: ptr.To(vmopv1.SharesLevelHigh)},
+				},
+			}
+		}, ""),
+		Entry("accepts shares value bounds without a default when the level default is not Custom", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Shares = &vmopv1.VirtualMachineClassResourceShares{
+				CPU: &vmopv1.VirtualMachineClassSharesPolicy{
+					Level: &vmopv1.SharesLevelPolicy{Default: ptr.To(vmopv1.SharesLevelNormal), Allowed: &[]vmopv1.SharesLevel{vmopv1.SharesLevelNormal, vmopv1.SharesLevelCustom}},
+					Value: &vmopv1.SharesValueRange{Min: ptr.To[int32](100), Max: ptr.To[int32](5000)},
+				},
+			}
+		}, ""),
+		Entry("rejects an unknown shares level default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Shares = &vmopv1.VirtualMachineClassResourceShares{
+				Memory: &vmopv1.VirtualMachineClassSharesPolicy{Level: &vmopv1.SharesLevelPolicy{Default: ptr.To(vmopv1.SharesLevel("Bogus"))}},
+			}
+		}, "Unsupported value"),
+		Entry("rejects a shares level default that is not allowed", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Shares = &vmopv1.VirtualMachineClassResourceShares{
+				CPU: &vmopv1.VirtualMachineClassSharesPolicy{
+					Level: &vmopv1.SharesLevelPolicy{Default: ptr.To(vmopv1.SharesLevelLow), Allowed: &[]vmopv1.SharesLevel{vmopv1.SharesLevelNormal}},
+				},
+			}
+		}, "default must be allowed"),
+		Entry("rejects an unknown allowed shares level", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Shares = &vmopv1.VirtualMachineClassResourceShares{
+				CPU: &vmopv1.VirtualMachineClassSharesPolicy{Level: &vmopv1.SharesLevelPolicy{Allowed: &[]vmopv1.SharesLevel{"Bogus"}, Default: ptr.To(vmopv1.SharesLevelHigh)}},
+			}
+		}, "Unsupported value"),
+		Entry("rejects a shares value default when the level default is not Custom", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Shares = &vmopv1.VirtualMachineClassResourceShares{
+				CPU: &vmopv1.VirtualMachineClassSharesPolicy{
+					Level: &vmopv1.SharesLevelPolicy{Default: ptr.To(vmopv1.SharesLevelHigh)},
+					Value: &vmopv1.SharesValueRange{Default: ptr.To[int32](4000)},
+				},
+			}
+		}, "a value default requires a level default of Custom"),
+		Entry("rejects a Custom shares level default without a value default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Shares = &vmopv1.VirtualMachineClassResourceShares{
+				CPU: &vmopv1.VirtualMachineClassSharesPolicy{Level: &vmopv1.SharesLevelPolicy{Default: ptr.To(vmopv1.SharesLevelCustom)}},
+			}
+		}, "a level default of Custom requires a value default"),
+		Entry("rejects a shares value when Custom is not an allowed level", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Shares = &vmopv1.VirtualMachineClassResourceShares{
+				CPU: &vmopv1.VirtualMachineClassSharesPolicy{
+					Level: &vmopv1.SharesLevelPolicy{Default: ptr.To(vmopv1.SharesLevelNormal), Allowed: &[]vmopv1.SharesLevel{vmopv1.SharesLevelNormal, vmopv1.SharesLevelHigh}},
+					Value: &vmopv1.SharesValueRange{Min: ptr.To[int32](100)},
+				},
+			}
+		}, "a value requires Custom to be an allowed level"),
+		Entry("rejects a nonpositive shares value", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Shares = &vmopv1.VirtualMachineClassResourceShares{
+				CPU: &vmopv1.VirtualMachineClassSharesPolicy{
+					Level: &vmopv1.SharesLevelPolicy{Default: ptr.To(vmopv1.SharesLevelCustom)},
+					Value: &vmopv1.SharesValueRange{Default: ptr.To[int32](0)},
+				},
+			}
+		}, "default must be positive"),
+		Entry("rejects a shares value default outside its bounds", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Resources.Shares = &vmopv1.VirtualMachineClassResourceShares{
+				CPU: &vmopv1.VirtualMachineClassSharesPolicy{
+					Level: &vmopv1.SharesLevelPolicy{Default: ptr.To(vmopv1.SharesLevelCustom)},
+					Value: &vmopv1.SharesValueRange{Max: ptr.To[int32](1000), Default: ptr.To[int32](2000)},
+				},
+			}
+		}, "default must not exceed max"),
 		Entry("accepts enableUVM on a vGPU default and on an allowed entry", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
 				Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "gpu-a", EnableUVM: ptr.To(true)}},

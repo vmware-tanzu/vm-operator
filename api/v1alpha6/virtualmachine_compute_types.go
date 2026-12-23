@@ -57,6 +57,46 @@ type VirtualMachineResourcesSpec struct {
 	// Maps to CpuAllocation.Limit and MemoryAllocation.Limit.
 	// Can be reconfigured while the VM is powered on.
 	Limits *VirtualMachineResourceQuantity `json:"limits,omitempty"`
+
+	// +optional
+
+	// Shares decides how the VM competes for CPU and memory with other VMs
+	// under contention. A nil value defers to the VM Class; when neither sets
+	// shares, vSphere's Normal level applies.
+	// Can be reconfigured while the VM is powered on.
+	Shares *VirtualMachineResourceShares `json:"shares,omitempty"`
+}
+
+// VirtualMachineResourceShares describes the CPU and memory shares of a
+// VirtualMachine.
+type VirtualMachineResourceShares struct {
+	// +optional
+
+	// CPU describes the CPU shares.
+	// Maps to CpuAllocation.Shares.
+	CPU *VirtualMachineSharesSpec `json:"cpu,omitempty"`
+
+	// +optional
+
+	// Memory describes the memory shares.
+	// Maps to MemoryAllocation.Shares.
+	Memory *VirtualMachineSharesSpec `json:"memory,omitempty"`
+}
+
+// +kubebuilder:validation:XValidation:rule="self.level == 'Custom' ? has(self.value) : !has(self.value)",message="value is required with level Custom and is not allowed with any other level"
+// +kubebuilder:validation:XValidation:rule="!has(self.value) || self.value >= 1",message="value must be positive"
+
+// VirtualMachineSharesSpec is the shares of one resource: a level, and the
+// number of shares when the level is Custom.
+type VirtualMachineSharesSpec struct {
+	// Level is Low, Normal, High or Custom. Custom uses value.
+	Level SharesLevel `json:"level"`
+
+	// +optional
+
+	// Value is the number of shares. It is required with level Custom, and
+	// not allowed with any other level.
+	Value *int32 `json:"value,omitempty"`
 }
 
 // +kubebuilder:validation:Enum=Normal;High;HighWithHyperthreading

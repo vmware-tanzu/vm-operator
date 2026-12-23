@@ -240,6 +240,22 @@ func TestVirtualMachineConversion(t *testing.T) {
 				},
 			},
 			{
+				name: "spec.resources.shares",
+				hub: &vmopv1.VirtualMachine{
+					Spec: vmopv1.VirtualMachineSpec{
+						Resources: &vmopv1.VirtualMachineResourcesSpec{
+							Shares: &vmopv1.VirtualMachineResourceShares{
+								CPU: &vmopv1.VirtualMachineSharesSpec{Level: vmopv1.SharesLevelHigh},
+								Memory: &vmopv1.VirtualMachineSharesSpec{
+									Level: vmopv1.SharesLevelCustom,
+									Value: ptr.To[int32](4000),
+								},
+							},
+						},
+					},
+				},
+			},
+			{
 				name: "spec.cpu, spec.memory, and spec.resources requests + limits",
 				hub: &vmopv1.VirtualMachine{
 					Spec: vmopv1.VirtualMachineSpec{

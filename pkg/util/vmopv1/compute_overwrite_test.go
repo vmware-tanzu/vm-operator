@@ -212,6 +212,90 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 		})
 	})
 
+	Context("resources.shares — powered-on", func() {
+		BeforeEach(func() {
+			poweredOn = true
+			liveCI.CpuAllocation = &vimtypes.ResourceAllocationInfo{
+				Shares: &vimtypes.SharesInfo{Level: vimtypes.SharesLevelNormal},
+			}
+			liveCI.MemoryAllocation = &vimtypes.ResourceAllocationInfo{
+				Shares: &vimtypes.SharesInfo{Level: vimtypes.SharesLevelHigh},
+			}
+		})
+
+		When("the spec sets no shares, and live is not Normal", func() {
+			It("leaves the live shares alone", func() {
+				Expect(cs.MemoryAllocation).To(BeNil())
+				Expect(cs.CpuAllocation).To(BeNil())
+			})
+		})
+
+		When("the spec sets a different CPU level", func() {
+			BeforeEach(func() {
+				vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
+					Shares: &vmopv1.VirtualMachineResourceShares{
+						CPU: &vmopv1.VirtualMachineSharesSpec{Level: vmopv1.SharesLevelLow},
+					},
+				}
+			})
+			It("writes the level and does not block power-on edits", func() {
+				Expect(cs.CpuAllocation).NotTo(BeNil())
+				Expect(cs.CpuAllocation.Shares).To(Equal(&vimtypes.SharesInfo{Level: vimtypes.SharesLevelLow}))
+				Expect(blockedPO).To(BeEmpty())
+			})
+		})
+
+		When("the spec sets Custom memory shares", func() {
+			BeforeEach(func() {
+				vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
+					Shares: &vmopv1.VirtualMachineResourceShares{
+						Memory: &vmopv1.VirtualMachineSharesSpec{
+							Level: vmopv1.SharesLevelCustom,
+							Value: ptr.To[int32](4000),
+						},
+					},
+				}
+			})
+			It("writes the level and the count", func() {
+				Expect(cs.MemoryAllocation).NotTo(BeNil())
+				Expect(cs.MemoryAllocation.Shares).To(Equal(&vimtypes.SharesInfo{
+					Level:  vimtypes.SharesLevelCustom,
+					Shares: 4000,
+				}))
+			})
+		})
+
+		When("the spec matches the live shares", func() {
+			BeforeEach(func() {
+				vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
+					Shares: &vmopv1.VirtualMachineResourceShares{
+						Memory: &vmopv1.VirtualMachineSharesSpec{Level: vmopv1.SharesLevelHigh},
+					},
+				}
+			})
+			It("writes nothing for shares", func() {
+				Expect(cs.MemoryAllocation).To(BeNil())
+			})
+		})
+
+		When("a live custom count differs from the spec", func() {
+			BeforeEach(func() {
+				liveCI.CpuAllocation.Shares = &vimtypes.SharesInfo{Level: vimtypes.SharesLevelCustom, Shares: 100}
+				vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
+					Shares: &vmopv1.VirtualMachineResourceShares{
+						CPU: &vmopv1.VirtualMachineSharesSpec{
+							Level: vmopv1.SharesLevelCustom,
+							Value: ptr.To[int32](200),
+						},
+					},
+				}
+			})
+			It("writes the new count", func() {
+				Expect(cs.CpuAllocation.Shares.Shares).To(Equal(int32(200)))
+			})
+		})
+	})
+
 	Context("resources — powered-on, no spec set, live already at defaults", func() {
 		BeforeEach(func() {
 			poweredOn = true

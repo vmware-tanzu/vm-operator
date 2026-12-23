@@ -13,6 +13,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
+	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 )
 
 // ComputeConfigFromMoVM populates spec.cpu, spec.memory, spec.resources,
@@ -129,6 +130,48 @@ func backfillAllocation(vm *vmopv1.VirtualMachine, ci *vimtypes.VirtualMachineCo
 			}
 		}
 	}
+
+	if backfillShares(vm, ci) {
+		mutated = true
+	}
+
+	return mutated
+}
+
+// backfillShares populates spec.resources.shares.{cpu,memory} from the live
+// shares. The Normal level is not backfilled: it maps to the nil = "not set"
+// convention. A level other than Normal is backfilled so that a VM someone
+// raised to High, or gave a custom count, keeps it.
+func backfillShares(vm *vmopv1.VirtualMachine, ci *vimtypes.VirtualMachineConfigInfo) bool {
+	mutated := false
+
+	backfill := func(
+		a *vimtypes.ResourceAllocationInfo,
+		get func(*vmopv1.VirtualMachineResourceShares) **vmopv1.VirtualMachineSharesSpec) {
+
+		if a == nil || a.Shares == nil || a.Shares.Level == vimtypes.SharesLevelNormal {
+			return
+		}
+		if vm.Spec.Resources != nil && vm.Spec.Resources.Shares != nil &&
+			*get(vm.Spec.Resources.Shares) != nil {
+			return
+		}
+		s := vmopv1util.SharesSpecFromInfo(a.Shares)
+		if s == nil {
+			return
+		}
+		if vm.Spec.Resources == nil {
+			vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{}
+		}
+		if vm.Spec.Resources.Shares == nil {
+			vm.Spec.Resources.Shares = &vmopv1.VirtualMachineResourceShares{}
+		}
+		*get(vm.Spec.Resources.Shares) = s
+		mutated = true
+	}
+
+	backfill(ci.CpuAllocation, func(s *vmopv1.VirtualMachineResourceShares) **vmopv1.VirtualMachineSharesSpec { return &s.CPU })
+	backfill(ci.MemoryAllocation, func(s *vmopv1.VirtualMachineResourceShares) **vmopv1.VirtualMachineSharesSpec { return &s.Memory })
 
 	return mutated
 }

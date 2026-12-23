@@ -1107,6 +1107,56 @@ _Appears in:_
 - [SCSIControllerSpec](#scsicontrollerspec)
 
 
+### SharesLevel
+
+_Underlying type:_ `string`
+
+SharesLevel names a shares level.
+
+_Appears in:_
+- [SharesLevelPolicy](#shareslevelpolicy)
+- [VirtualMachineSharesSpec](#virtualmachinesharesspec)
+
+
+### SharesLevelPolicy
+
+
+
+SharesLevelPolicy describes a default shares level and the permitted levels.
+It has the shape of EnumPolicy, over the four levels. An unset allowed list
+permits every level and an empty one permits none. A non-empty allowed list
+requires an explicit default, so no level is supplied to VMs unless the
+class names it.
+
+_Appears in:_
+- [VirtualMachineClassSharesPolicy](#virtualmachineclasssharespolicy)
+
+| Field | Description |
+| --- | --- |
+| `default` _[SharesLevel](#shareslevel)_ | Default is the level the class supplies. |
+| `allowed` _[SharesLevel](#shareslevel)_ | Allowed contains the permitted levels. Unset permits every level; an
+empty list permits none. |
+| `required` _boolean_ | Required disallows an empty level after defaulting. |
+
+### SharesValueRange
+
+
+
+SharesValueRange describes the number of shares of the Custom level. Unlike
+IntRange, a default is not required for a bound: the value follows the
+level, so the default is allowed, and required, only when the level default
+is Custom, and the bounds apply only to a VM that chooses Custom.
+
+_Appears in:_
+- [VirtualMachineClassSharesPolicy](#virtualmachineclasssharespolicy)
+
+| Field | Description |
+| --- | --- |
+| `min` _integer_ | Min is the inclusive lower bound. |
+| `max` _integer_ | Max is the inclusive upper bound. |
+| `default` _integer_ | Default is the number of shares the class supplies. It is allowed, and
+required, only when the level default is Custom. |
+
 ### StringPolicy
 
 
@@ -2429,6 +2479,21 @@ _Appears in:_
 | `interfaces` _[NetworkInterfaceListPolicy](#networkinterfacelistpolicy)_ | Interfaces describes the network interfaces a VM gets by default and how
 many a VM may have. |
 
+### VirtualMachineClassResourceShares
+
+
+
+VirtualMachineClassResourceShares describes the CPU and memory shares of a
+class.
+
+_Appears in:_
+- [VirtualMachineClassResources](#virtualmachineclassresources)
+
+| Field | Description |
+| --- | --- |
+| `cpu` _[VirtualMachineClassSharesPolicy](#virtualmachineclasssharespolicy)_ | CPU describes the CPU shares. |
+| `memory` _[VirtualMachineClassSharesPolicy](#virtualmachineclasssharespolicy)_ | Memory describes the memory shares. |
+
 ### VirtualMachineClassResourceSpec
 
 
@@ -2466,6 +2531,26 @@ class. A min of 0 lets a VM reserve anything from nothing up to max. |
 vCenter rejects it; leave a limit unset for unlimited. A limit without a
 default is unlimited, and a limit without a max lets a VM choose any
 limit, including unlimited. |
+| `shares` _[VirtualMachineClassResourceShares](#virtualmachineclassresourceshares)_ | Shares describes the CPU and memory shares. A VM's shares decide how
+the VM competes for a resource under contention. They sit at the same
+path as the VM's spec.resources.shares. |
+
+### VirtualMachineClassSharesPolicy
+
+
+
+VirtualMachineClassSharesPolicy describes the shares of one resource. It is
+the class counterpart of the shares of a VM's spec.resources.shares. Not yet
+enforced against VMs: the class stores and validates its shape, and the VM
+field and the checks against it are later changes.
+
+_Appears in:_
+- [VirtualMachineClassResourceShares](#virtualmachineclassresourceshares)
+
+| Field | Description |
+| --- | --- |
+| `level` _[SharesLevelPolicy](#shareslevelpolicy)_ | Level selects Low, Normal, High or Custom. |
+| `value` _[SharesValueRange](#sharesvaluerange)_ | Value is the number of shares of the Custom level. |
 
 ### VirtualMachineClassSpec
 
@@ -4791,6 +4876,23 @@ An unset limit means unlimited. |
 For spec.resources.requests and spec.resources.limits, maps to
 MemoryAllocation.Reservation and MemoryAllocation.Limit respectively. |
 
+### VirtualMachineResourceShares
+
+
+
+VirtualMachineResourceShares describes the CPU and memory shares of a
+VirtualMachine.
+
+_Appears in:_
+- [VirtualMachineResourcesSpec](#virtualmachineresourcesspec)
+
+| Field | Description |
+| --- | --- |
+| `cpu` _[VirtualMachineSharesSpec](#virtualmachinesharesspec)_ | CPU describes the CPU shares.
+Maps to CpuAllocation.Shares. |
+| `memory` _[VirtualMachineSharesSpec](#virtualmachinesharesspec)_ | Memory describes the memory shares.
+Maps to MemoryAllocation.Shares. |
+
 ### VirtualMachineResourceSpec
 
 
@@ -4831,6 +4933,10 @@ request no ceiling; a nil value also means unlimited, deferring to the
 VM Class or vSphere default. No other negative value is valid. A CPU
 frequency limit has no -1; leave it unset for unlimited.
 Maps to CpuAllocation.Limit and MemoryAllocation.Limit.
+Can be reconfigured while the VM is powered on. |
+| `shares` _[VirtualMachineResourceShares](#virtualmachineresourceshares)_ | Shares decides how the VM competes for CPU and memory with other VMs
+under contention. A nil value defers to the VM Class; when neither sets
+shares, vSphere's Normal level applies.
 Can be reconfigured while the VM is powered on. |
 
 ### VirtualMachineServicePort
@@ -4982,6 +5088,22 @@ _Appears in:_
 | --- | --- |
 | `resourcePools` _[ResourcePoolStatus](#resourcepoolstatus) array_ |  |
 | `clustermodules` _[VSphereClusterModuleStatus](#vsphereclustermodulestatus) array_ |  |
+
+### VirtualMachineSharesSpec
+
+
+
+VirtualMachineSharesSpec is the shares of one resource: a level, and the
+number of shares when the level is Custom.
+
+_Appears in:_
+- [VirtualMachineResourceShares](#virtualmachineresourceshares)
+
+| Field | Description |
+| --- | --- |
+| `level` _[SharesLevel](#shareslevel)_ | Level is Low, Normal, High or Custom. Custom uses value. |
+| `value` _integer_ | Value is the number of shares. It is required with level Custom, and
+not allowed with any other level. |
 
 ### VirtualMachineSnapshotDiskStatus
 

@@ -29,6 +29,10 @@ func intgTests() {
 		Label(testlabels.Update, testlabels.EnvTest, testlabels.API, testlabels.Validation, testlabels.Webhook),
 		intgTestsMutableAffinity)
 
+	Describe("Resource shares admission",
+		Label(testlabels.Create, testlabels.EnvTest, testlabels.API, testlabels.Validation, testlabels.Webhook),
+		intgTestsResourceShares)
+
 	Describe(
 		"Create",
 		Label(
@@ -781,4 +785,29 @@ func intgTestsMutableAffinity() {
 		Expect(ctx.Client.Get(ctx, key, ctx.vm)).To(Succeed())
 		Expect(ctx.vm.Spec.Affinity).To(BeNil())
 	}, Entry("powered on", vmopv1.VirtualMachinePowerStateOn), Entry("powered off", vmopv1.VirtualMachinePowerStateOff))
+}
+
+func intgTestsResourceShares() {
+	DescribeTable("rejects invalid shares through the API server",
+		func(shares *vmopv1.VirtualMachineResourceShares, errSubstring string) {
+			ctx := newIntgValidatingWebhookContext()
+			DeferCleanup(ctx.AfterEach)
+			ctx.vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{Shares: shares}
+			err := ctx.Client.Create(ctx, ctx.vm)
+			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "%v", err)
+			Expect(err.Error()).To(ContainSubstring(errSubstring))
+		},
+		Entry("rejects Custom without a value", &vmopv1.VirtualMachineResourceShares{
+			CPU: &vmopv1.VirtualMachineSharesSpec{Level: vmopv1.SharesLevelCustom},
+		}, "value is required with level Custom"),
+		Entry("rejects a value with a preset level", &vmopv1.VirtualMachineResourceShares{
+			CPU: &vmopv1.VirtualMachineSharesSpec{Level: vmopv1.SharesLevelNormal, Value: ptr.To[int32](100)},
+		}, "not allowed with any other level"),
+		Entry("rejects a nonpositive value", &vmopv1.VirtualMachineResourceShares{
+			CPU: &vmopv1.VirtualMachineSharesSpec{Level: vmopv1.SharesLevelCustom, Value: ptr.To[int32](0)},
+		}, "value must be positive"),
+		Entry("rejects an unknown level", &vmopv1.VirtualMachineResourceShares{
+			CPU: &vmopv1.VirtualMachineSharesSpec{Level: "Bogus"},
+		}, "Unsupported value"),
+	)
 }

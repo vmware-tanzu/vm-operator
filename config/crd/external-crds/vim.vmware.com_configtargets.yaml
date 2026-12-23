@@ -616,6 +616,14 @@ spec:
                   the config target as a number, ex. 21 for vmx-21. Zero means unknown.
                 format: int32
                 type: integer
+              maxHostNumaNodes:
+                description: |-
+                  MaxHostNumaNodes describes the largest number of NUMA nodes on a single
+                  host of the compute resource. Zero means unknown. Unlike NumNumaNodes,
+                  which is the total across the hosts, it bounds the NUMA node IDs a VM
+                  may use: 0 through MaxHostNumaNodes-1.
+                format: int32
+                type: integer
               maxMemOptimalPerf:
                 anyOf:
                 - type: integer

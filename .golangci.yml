@@ -230,6 +230,8 @@ linters:
           pkg: github.com/vmware-tanzu/vm-operator/pkg/manager
         - alias: pkgutil
           pkg: github.com/vmware-tanzu/vm-operator/pkg/util
+        - alias: pkgvmclass
+          pkg: github.com/vmware-tanzu/vm-operator/pkg/vmclass
         - alias: proberctx
           pkg: github.com/vmware-tanzu/vm-operator/pkg/prober/context
         - alias: clsutil

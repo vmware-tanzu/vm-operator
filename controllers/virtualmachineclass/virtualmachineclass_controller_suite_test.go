@@ -19,7 +19,13 @@ import (
 )
 
 var suite = builder.NewTestSuiteForControllerWithContext(
-	pkgcfg.NewContextWithDefaultConfig(),
+	// The zone status watches ConfigTarget and Zone, which the controller only
+	// registers when this feature is on.
+	pkgcfg.UpdateContext(
+		pkgcfg.NewContextWithDefaultConfig(),
+		func(config *pkgcfg.Config) {
+			config.Features.VMServiceClasslessVM = true
+		}),
 	virtualmachineclass.AddToManager,
 	manager.InitializeProvidersNoopFn)
 

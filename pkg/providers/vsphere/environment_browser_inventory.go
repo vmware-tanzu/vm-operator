@@ -69,6 +69,9 @@ func (vs *vSphereVMProvider) GetEnvironmentBrowserInventory(ctx context.Context,
 				result.MinHostCPUMHz = mhz
 			}
 		}
+		if hw := host.Hardware; hw != nil && hw.NumaInfo != nil && hw.NumaInfo.NumNodes > result.MaxHostNumaNodes {
+			result.MaxHostNumaNodes = hw.NumaInfo.NumNodes
+		}
 		if host.Config == nil {
 			return result, fmt.Errorf("host %s has no configuration", host.Reference().Value)
 		}

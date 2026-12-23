@@ -1715,6 +1715,33 @@ spec:
                       rule: '!has(self.default) || !has(self.count) || !has(self.count.max)
                         || size(self.default) <= self.count.max'
                 type: object
+              parentClassRefs:
+                description: |-
+                  ParentClassRefs lists the class this class narrows. A VM of this class
+                  can do only what this class and its parent, and the parent's parent
+                  and so on, all allow. The class validating webhook accepts at most one
+                  entry, rejects cycles and rejects the field while the
+                  supports_vm_service_classless_vm capability is off. Only the top class
+                  of a chain may set configSpec.
+                items:
+                  description: |-
+                    VirtualMachineClassParentReference refers to the parent of a
+                    VirtualMachineClass.
+                  properties:
+                    name:
+                      description: |-
+                        Name is the name of the parent class. The parent is always resolved in
+                        the system namespace, also for a copy of the child class in another
+                        namespace.
+                      maxLength: 253
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                      type: string
+                  required:
+                  - name
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
               reservedProfileName:
                 description: |-
                   ReservedProfileName selects the reservation profile for the class.

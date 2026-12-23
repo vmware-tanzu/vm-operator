@@ -175,7 +175,8 @@ func Install( //nolint:gocyclo
 				features.BringYourOwnEncryptionKey ||
 					features.VMSharedDisks ||
 					features.AllDisksArePVCs ||
-					features.FastDeploy,
+					features.FastDeploy ||
+					features.HostLocalStorage,
 				c,
 				k,
 				nil); err != nil {

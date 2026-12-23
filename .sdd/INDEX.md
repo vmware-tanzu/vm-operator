@@ -51,6 +51,8 @@ Each spec lives under `specs/NNN-slug/`. Standard artifacts: `spec.md` (behavior
 | 018 | [vmim-infra-migration-status](specs/018-vmim-infra-migration-status/) | VirtualMachineInfraMigration Status on VirtualMachine, and VM and attached PVC encryption under a VolumeAttributesClass | Draft | vmop-3432 |
 | 019 | [dhcp-overrides](specs/019-dhcp-overrides/) | CloudInit DHCP Route Overrides | Draft | TBD |
 | 020 | [vac-spu-reporting](specs/020-vac-spu-reporting/) | VM VolumeAttributesClass Storage Usage Reporting (design in WIKI page 3144875461, step 2) | Draft | vmop-3432 |
+| 021 | [enterprise-readiness](specs/021-enterprise-readiness/) | Enterprise Readiness (VCF 9.1.3): clear text secrets in logs, error messages, case sensitivity, ports and protocols, URL whitelist; design in WIKI page 3168713068 | In Progress | vmop-4541, vmop-4542, vmop-4543, vmop-4549, vmop-4550 |
+| 022 | [host-local-storage](specs/022-host-local-storage/) | Host-Local Storage Support for VM Service | Draft | vmop-3902 |
 
 ### Finding the right spec
 

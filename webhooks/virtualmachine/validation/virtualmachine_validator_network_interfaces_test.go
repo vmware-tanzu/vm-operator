@@ -44,7 +44,7 @@ func nicUnitNumberValidationTests() {
 			field.NewPath("spec", "network", "interfaces").Index(0).Child("unitNumber"),
 			"the VM Network Unit Numbers feature is not enabled",
 		)
-		powerOnErrFor = func(i int) string {
+		powerOnErrFor = func(i int) string { //nolint:unparam // i is a fixture parameter.
 			return field.Forbidden(
 				unitNumberPath(i),
 				"updates to this field are not allowed when VM power is on",

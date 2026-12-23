@@ -586,7 +586,9 @@ func (r *Reconciler) reconcileMember(
 			ms,
 			vmopv1.VirtualMachineGroupMemberConditionGroupLinked,
 			"NotFound",
-			"",
+			"member %q not found in namespace %q",
+			memberKindAndName,
+			ctx.VMGroup.Namespace,
 		)
 		// Do not requeue as the group will be reconciled when the member is
 		// created with the correct group name. Same as below for NotMember.

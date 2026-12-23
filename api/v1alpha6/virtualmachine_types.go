@@ -1526,6 +1526,15 @@ type VirtualMachineProviderStatus struct {
 	// This value should be immutable, but ultimately it is up to the
 	// provider as to whether or not the value ever changes.
 	CreationTimestamp *metav1.Time `json:"creationTimestamp,omitempty"`
+
+	// +optional
+
+	// HostID describes the observed managed object ID of the ESXi host on
+	// which the VirtualMachine is scheduled, ex. host-42.
+	//
+	// Unlike status.nodeName, which is the host's name in vCenter, this is the
+	// host's vSphere managed object ID.
+	HostID string `json:"hostID,omitempty"`
 }
 
 // VirtualMachineStatus defines the observed state of a VirtualMachine instance.
@@ -1636,17 +1645,20 @@ type VirtualMachineStatus struct {
 	// value.
 	//
 	// This field is only reported when the storage policy mutability
-	// capability is enabled. It is set after the VM's
+	// capability is enabled and spec.volumeAttributesClassName is set. It is
+	// reconciled from the storage policy that vCenter reports for the VM's home
+	// directory, which is mapped to a VolumeAttributesClass that refers to that
+	// policy, so it also reflects the outcome of the VM's
 	// VirtualMachineInfraMigration, the resource with the same namespace and
-	// name as the VM, has completed, which is also when its
-	// VirtualMachineInfraMigrationReady condition becomes True. The value is
-	// the VolumeAttributesClass that refers to the storage policy the VM was
-	// migrated to, provided it is the one in
-	// spec.volumeAttributesClassName.
+	// name as the VM. Since more than one VolumeAttributesClass may refer to
+	// the same storage policy, the one in spec.volumeAttributesClassName is
+	// preferred, followed by the one this field already holds.
 	//
-	// Please note the VirtualMachineInfraMigration may be deleted after it
-	// completes. This field is not cleared when that happens, since it
-	// describes what the VM is configured to, not the migration.
+	// Once the field holds a different value than the spec, it is only
+	// updated while the VM's VirtualMachineInfraMigrationReady condition is
+	// True. It is not cleared once set, even if the
+	// VirtualMachineInfraMigration is deleted, since it describes what the VM
+	// is configured to, not the migration.
 	VolumeAttributesClassName string `json:"volumeAttributesClassName,omitempty"`
 
 	// +optional

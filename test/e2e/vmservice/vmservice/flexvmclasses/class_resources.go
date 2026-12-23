@@ -13,12 +13,14 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/vmware/govmomi/vim25"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	capiutil "sigs.k8s.io/cluster-api/util"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/manifestbuilders"
@@ -140,9 +142,23 @@ func ClassResourcesSpec(ctx context.Context, inputGetter func() SpecInput) {
 		Expect(a5.Spec.Policies.Resources.Limits.Cpu.IsZero()).To(BeTrue())
 		Expect(a5.Spec.Policies.Resources.Limits.Memory.IsZero()).To(BeTrue())
 
-		ginkgo.By("reading the class as v1alpha6 with fixed ranges that match")
+		ginkgo.By("reading the class as v1alpha6 once the class mutating webhook has resolved it")
 		a6 := &vmopv1.VirtualMachineClass{}
-		Expect(client.Get(ctx, classKey, a6)).To(Succeed())
+		// The legacy CPU is in cores. The webhook resolves it to a frequency
+		// and stamps the class, either when the class is written or when the
+		// class controller writes it again once the minimum host CPU frequency
+		// is known, so wait for the stamp, the recorded cores and the
+		// frequency.
+		Eventually(func(g Gomega) {
+			g.Expect(client.Get(ctx, classKey, a6)).To(Succeed())
+			g.Expect(a6.Annotations).To(HaveKeyWithValue(
+				pkgconst.ClassZoneBackfillVersionAnnotationKey,
+				pkgconst.ClassZoneBackfillVersion))
+			g.Expect(a6.Annotations).To(HaveKey(vmopv1.ClassLegacyCPUAnnotationKey))
+			g.Expect(a6.Spec.Resources.Requests.CPUFrequency).ToNot(BeNil())
+		}, 5*time.Minute, 5*time.Second).Should(Succeed())
+
+		ginkgo.By("verifying the v1alpha6 class has fixed ranges that match")
 		expectFixedRange(a6.Spec.CPU, *resource.NewQuantity(cpuCount, resource.DecimalSI), "size cpu")
 		expectFixedRange(a6.Spec.Memory, a5.Spec.Hardware.Memory, "size memory")
 		// A legacy CPU request is in cores. The conversion turns it into a
@@ -163,6 +179,10 @@ func ClassResourcesSpec(ctx context.Context, inputGetter func() SpecInput) {
 		})
 		vmoperator.CreateVirtualMachine(ctx, input.Config, proxy, vm, false)
 		moID := vmoperator.WaitForVirtualMachineMOID(ctx, input.Config, client, input.WCPNamespaceName, vmName)
+
+		ginkgo.By("verifying the class is ready for the VirtualMachine")
+		vmoperator.WaitOnVirtualMachineCondition(ctx, input.Config, client, input.WCPNamespaceName, vmName,
+			metav1.Condition{Type: vmopv1.VirtualMachineConditionClassReady, Status: metav1.ConditionTrue})
 
 		ginkgo.By("verifying the realized vSphere hardware and allocations")
 		s := getComputeSnapshot(ctx, vimClient, moID)

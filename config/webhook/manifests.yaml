@@ -34,7 +34,6 @@ webhooks:
       namespace: system
       path: /default-mutate-vmoperator-vmware-com-v1alpha6-virtualmachineclass
   failurePolicy: Fail
-  matchPolicy: Exact
   name: default.mutating.virtualmachineclass.v1alpha6.vmoperator.vmware.com
   rules:
   - apiGroups:

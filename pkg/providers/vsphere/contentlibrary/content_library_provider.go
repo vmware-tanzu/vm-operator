@@ -6,6 +6,7 @@ package contentlibrary
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -172,12 +173,25 @@ func (cs *provider) RetrieveOvfEnvelopeByLibraryItemID(ctx context.Context, item
 	return cs.RetrieveOvfEnvelopeFromLibraryItem(ctx, libItem)
 }
 
-func readerFromURL(ctx context.Context, c *rest.Client, url *url.URL) (io.ReadCloser, error) {
+func readerFromURL(ctx context.Context, c *rest.Client, u *url.URL) (io.ReadCloser, error) {
 	p := soap.DefaultDownload
-	readerStream, _, err := c.Download(ctx, url, &p)
+	readerStream, _, err := c.Download(ctx, u, &p)
 	if err != nil {
 		// Log message used by VMC LINT. Refer to before making changes
-		pkglog.FromContextOrDefault(ctx).Error(err, "Error occurred when downloading file", "url", url)
+		logger := pkglog.FromContextOrDefault(ctx)
+		if pkgcfg.FromContext(ctx).LogSensitiveData {
+			logger.Error(err, "Error occurred when downloading file", "url", u)
+			return nil, err
+		}
+
+		// The download URL and the error text derived from it identify the
+		// download session, so neither the log nor the returned error, which
+		// the caller logs, may carry them. Keep only the host and the
+		// underlying error.
+		if urlErr, ok := errors.AsType[*url.Error](err); ok {
+			err = fmt.Errorf("download from host %s: %w", u.Host, urlErr.Err)
+		}
+		logger.Error(err, "Error occurred when downloading file", "host", u.Host)
 		return nil, err
 	}
 
@@ -193,7 +207,12 @@ func (cs *provider) RetrieveOvfEnvelopeFromLibraryItem(ctx context.Context, item
 		return nil, err
 	}
 
-	logger := pkglog.FromContextOrDefault(ctx).WithValues("sessionID", sessionID, "itemID", item.ID, "itemName", item.Name)
+	logger := pkglog.FromContextOrDefault(ctx).WithValues("itemID", item.ID, "itemName", item.Name)
+	if pkgcfg.FromContext(ctx).LogSensitiveData {
+		// The session ID identifies the download session, so it is logged
+		// only when sensitive data logging is enabled.
+		logger = logger.WithValues("sessionID", sessionID)
+	}
 	ctx = logr.NewContext(ctx, logger)
 	logger.V(4).Info("download session for item created")
 
@@ -329,7 +348,7 @@ func (cs *provider) generateDownloadURLForLibraryItem(
 	sessionID string,
 	item *library.Item) (*url.URL, error) {
 
-	logger := pkglog.FromContextOrDefault(ctx).WithValues("sessionID", sessionID)
+	logger := pkglog.FromContextOrDefault(ctx)
 
 	// List the files available for download in the library item.
 	files, err := cs.libMgr.ListLibraryItemDownloadSessionFile(ctx, sessionID)

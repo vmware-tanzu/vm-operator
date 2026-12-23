@@ -1069,6 +1069,16 @@ spec:
                   is not related to virtual hardware or infrastructure policy. This field
                   is used to address remaining specs about this VirtualMachineClass.
                 type: string
+              externalID:
+                description: |-
+                  ExternalID is the class's id, which clients use to address it across
+                  Supervisors and namespaces. In the system namespace it equals
+                  metadata.name; a copy of the class in another namespace carries the id of
+                  the class it was copied from. It cannot be changed once set.
+                  If unset, it is set to metadata.name.
+                maxLength: 253
+                pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$
+                type: string
               hardware:
                 description: |-
                   Hardware describes the configuration of the VirtualMachineClass
@@ -1228,36 +1238,52 @@ spec:
                       rule: '!has(self.default) || !has(self.count) || !has(self.count.max)
                         || size(self.default) <= self.count.max'
                   instanceStorage:
-                    description: InstanceStorage describes instance storage volumes.
+                    description: |-
+                      InstanceStorage describes the instance storage volumes a VM gets by
+                      default.
+                      If unset, the class configures no instance storage.
                     properties:
-                      storageClass:
+                      default:
                         description: |-
-                          StorageClass refers to the name of a StorageClass resource used to
-                          provide the storage for the configured instance storage volumes.
-                          The value of this field has no relationship to or bearing on the field
-                          virtualMachine.spec.storageClass. Please note the referred StorageClass
-                          must be available in the same namespace as the VirtualMachineClass that
-                          uses it for configuring instance storage.
-                        type: string
-                      volumes:
-                        description: |-
-                          Volumes describes instance storage volumes created for a VirtualMachine
-                          instance that use this VirtualMachineClass.
-                        items:
-                          description: |-
-                            InstanceStorageVolume contains information required to create an
-                            instance storage volume on a VirtualMachine.
-                          properties:
-                            size:
-                              anyOf:
-                              - type: integer
-                              - type: string
-                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                              x-kubernetes-int-or-string: true
-                          required:
-                          - size
-                          type: object
-                        type: array
+                          Default is the instance storage a VM gets when it is created from the
+                          class. The VM's instance storage volumes are a copy of it, and later
+                          changes to the class do not affect existing VMs.
+                          If unset, the class configures no instance storage.
+                        properties:
+                          storageClass:
+                            description: |-
+                              StorageClass is the name of the storage class that provides the instance
+                              storage volumes. It must exist in the namespace of the
+                              VirtualMachineClass, and is independent of the storage class of the VM's
+                              other volumes. Set it whenever volumes is set.
+                              If unset, the instance storage volumes cannot be provisioned.
+                            type: string
+                          volumes:
+                            description: |-
+                              Volumes describes instance storage volumes created for a VirtualMachine
+                              instance that use this VirtualMachineClass. The volumes are added to a
+                              VirtualMachine when it is created, and later changes to this list do not
+                              affect existing VMs.
+                              If unset, no instance storage volumes are created.
+                            items:
+                              description: |-
+                                InstanceStorageVolume contains information required to create an
+                                instance storage volume on a VirtualMachine.
+                              properties:
+                                size:
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  description: |-
+                                    Size is the capacity of the instance storage volume, as a quantity
+                                    string such as "256Gi".
+                                  pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                  x-kubernetes-int-or-string: true
+                              required:
+                              - size
+                              type: object
+                            type: array
+                        type: object
                     type: object
                   vGPUs:
                     description: |-
@@ -1499,6 +1525,17 @@ spec:
                     - message: a fixed boolean requires a default
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                 type: object
+              name:
+                description: |-
+                  Name is the class's user-facing name, which a VirtualMachine references
+                  in spec.className. In a namespace other than the system namespace it
+                  equals metadata.name; in the system namespace it is the name that copies
+                  of the class get, and it need not be unique there. It cannot be changed
+                  once set.
+                  If unset, it is set to metadata.name.
+                maxLength: 253
+                pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$
+                type: string
               network:
                 description: |-
                   Network describes the network presets and constraints of the
@@ -1952,6 +1989,15 @@ spec:
                 - Allow
                 type: string
             type: object
+            x-kubernetes-validations:
+            - messageExpression: '''spec.externalID is immutable once set (current
+                value '' + oldSelf.externalID + '')'''
+              rule: '!has(oldSelf.externalID) || size(oldSelf.externalID) == 0 ||
+                (has(self.externalID) && self.externalID == oldSelf.externalID)'
+            - messageExpression: '''spec.name is immutable once set (current value
+                '' + oldSelf.name + '')'''
+              rule: '!has(oldSelf.name) || size(oldSelf.name) == 0 || (has(self.name)
+                && self.name == oldSelf.name)'
           status:
             description: VirtualMachineClassInstanceStatus defines the observed state
               of VirtualMachineClassInstance.

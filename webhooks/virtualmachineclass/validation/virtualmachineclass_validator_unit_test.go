@@ -217,7 +217,7 @@ func unitTestsValidateCreate() {
 	)
 
 	When("the raw configSpec holds a key a typed field covers", func() {
-		create := func(configSpec string, typed *vmopv1.VirtualMachineClassCPUAdvancedPolicy) admission.Response {
+		create := func(configSpec string, typed *vmopv1.VirtualMachineClassCPUAdvancedPolicy) admission.Response { //nolint:unparam // typed is a fixture parameter.
 			ctx.vmClass.Spec.CPUAdvanced = typed
 			ctx.vmClass.Spec.ConfigSpec = []byte(configSpec)
 			obj, err := builder.ToUnstructured(ctx.vmClass)
@@ -950,3 +950,37 @@ func unitTestsValidateDelete() {
 		})
 	})
 }
+
+var _ = Describe("class id and name", Label(testlabels.API, testlabels.Validation, testlabels.Webhook), func() {
+	const systemNS = "vmware-system-vmop"
+
+	validate := func(namespace, name, externalID, specName string) admission.Response {
+		ctx := newUnitTestContextForValidatingWebhook(false)
+		ctx.WebhookContext.Namespace = systemNS
+		ctx.vmClass.Name, ctx.vmClass.Namespace = name, namespace
+		ctx.vmClass.Spec.ExternalID, ctx.vmClass.Spec.Name = externalID, specName
+		var err error
+		ctx.WebhookRequestContext.Obj, err = builder.ToUnstructured(ctx.vmClass)
+		Expect(err).ToNot(HaveOccurred())
+		return ctx.ValidateCreate(&ctx.WebhookRequestContext)
+	}
+
+	DescribeTable("in the system namespace",
+		func(externalID, specName string, allowed bool) {
+			Expect(validate(systemNS, "abc123", externalID, specName).Allowed).To(Equal(allowed))
+		},
+		Entry("accepts an unset id and name", "", "", true),
+		Entry("accepts an id that equals metadata.name", "abc123", "gold", true),
+		Entry("accepts a name that another class may share", "abc123", "gold", true),
+		Entry("rejects an id that differs from metadata.name", "other", "gold", false),
+	)
+
+	DescribeTable("in another namespace",
+		func(externalID, specName string, allowed bool) {
+			Expect(validate("ns", "gold", externalID, specName).Allowed).To(Equal(allowed))
+		},
+		Entry("accepts an unset id and name", "", "", true),
+		Entry("accepts a name that equals metadata.name and the source's id", "abc123", "gold", true),
+		Entry("rejects a name that differs from metadata.name", "abc123", "silver", false),
+	)
+})

@@ -33,6 +33,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/vmlifecycle"
 	"github.com/vmware-tanzu/vm-operator/pkg/util"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/classzone"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/cloudinit"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/kube"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/linuxprep"
@@ -104,9 +105,43 @@ func GetVirtualMachineClass(
 		return vmopv1.VirtualMachineClass{}, err
 	}
 
-	conditions.MarkTrue(vmCtx.VM, vmopv1.VirtualMachineConditionClassReady)
+	// A class that is not backfilled yet is not ready, and the caller marks the
+	// condition False, see IsVirtualMachineClassReady. Marking it True here
+	// first would flip the condition, and reset its transition time, on every
+	// reconcile.
+	if classzone.IsBackfilled(obj.Annotations) {
+		conditions.MarkTrue(vmCtx.VM, vmopv1.VirtualMachineConditionClassReady)
+	}
 
 	return obj, nil
+}
+
+// ClassNotReadyReason is the reason of the VM's class condition while the class
+// is waiting for zone data.
+const ClassNotReadyReason = "ClassNotReady"
+
+// IsVirtualMachineClassReady returns false, and marks the VM's class condition
+// False, if the class cannot be used yet. A class is ready only if it carries
+// the current zone backfill version, which the class mutation webhook sets once
+// every default of the class that needs zone data, such as the minimum host
+// CPU frequency, is resolved. Until then the class does not yet say what a VM
+// gets. This reads the class itself and never a condition on it.
+func IsVirtualMachineClassReady(
+	vmCtx pkgctx.VirtualMachineContext,
+	class *vmopv1.VirtualMachineClass) bool {
+
+	if classzone.IsBackfilled(class.Annotations) {
+		return true
+	}
+
+	conditions.MarkFalse(
+		vmCtx.VM,
+		vmopv1.VirtualMachineConditionClassReady,
+		ClassNotReadyReason,
+		"Class %s is waiting for zone data",
+		class.Name)
+
+	return false
 }
 
 func getVirtualMachineClassFromVM(
@@ -180,12 +215,21 @@ func GetVirtualMachineImageSpecAndStatus(
 		// only called in the create workflow, where spec.image is never nil.
 		// Still, it's better to test for this and set a condition in case the
 		// call stack for this function changes.
-		reason := "NotSet"
-		conditions.MarkFalse(vmCtx.VM, vmopv1.VirtualMachineConditionImageReady, reason, "")
+		const (
+			reason  = "NotSet"
+			message = "spec.image is not set; set it to the name of a " +
+				"VirtualMachineImage or ClusterVirtualMachineImage " +
+				"to create the VM"
+		)
+		conditions.MarkFalse(
+			vmCtx.VM,
+			vmopv1.VirtualMachineConditionImageReady,
+			reason,
+			"%s", message)
 		return nil,
 			vmopv1.VirtualMachineImageSpec{},
 			vmopv1.VirtualMachineImageStatus{},
-			errors.New(reason)
+			fmt.Errorf("%s: %s", reason, message)
 	}
 
 	var (

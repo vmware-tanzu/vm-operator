@@ -1443,7 +1443,7 @@ var _ = Describe("ReconcileSchemaUpgrade", func() {
 		// Test helper functions for this Context
 
 		// assertPVCPlacementPopulated verifies all placement fields are set correctly
-		assertPVCPlacementPopulated := func(vol vmopv1.VirtualMachineVolume, unitNumber, busNumber int32, controllerType vmopv1.VirtualControllerType) {
+		assertPVCPlacementPopulated := func(vol vmopv1.VirtualMachineVolume, unitNumber, busNumber int32, controllerType vmopv1.VirtualControllerType) { //nolint:unparam // controllerType is a fixture parameter.
 			Expect(vol.UnitNumber).To(HaveValue(Equal(unitNumber)))
 			Expect(vol.ControllerType).To(Equal(controllerType))
 			Expect(vol.ControllerBusNumber).To(HaveValue(Equal(busNumber)))

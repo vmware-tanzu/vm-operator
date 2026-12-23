@@ -76,8 +76,9 @@ var _ = Describe("Reconcile", func() {
 
 		obj = &infrav1.StoragePolicy{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-policy-eval",
-				Namespace: namespace,
+				Name:       "test-policy-eval",
+				Namespace:  namespace,
+				Generation: 3,
 			},
 			Spec: infrav1.StoragePolicySpec{
 				ID: "",
@@ -150,6 +151,7 @@ var _ = Describe("Reconcile", func() {
 				},
 				DiskProvisioningMode: infrav1.DiskProvisioningModeThin,
 				Encrypted:            false,
+				HostLocal:            new(true),
 				StorageClasses: []string{
 					"fake",
 					"fake-latebinding",
@@ -168,7 +170,10 @@ var _ = Describe("Reconcile", func() {
 					ctx,
 					ctrlclient.ObjectKeyFromObject(obj),
 					&obj2)).To(Succeed())
-				Expect(obj2.Status).To(Equal(objStatus))
+
+				expected := objStatus
+				expected.ObservedGeneration = obj2.Generation
+				Expect(obj2.Status).To(Equal(expected))
 			})
 		})
 

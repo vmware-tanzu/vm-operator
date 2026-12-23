@@ -14,22 +14,26 @@ import (
 // InstanceStorage provides information used to configure instance
 // storage volumes for a VirtualMachine.
 type InstanceStorage struct {
-	// StorageClass refers to the name of a StorageClass resource used to
-	// provide the storage for the configured instance storage volumes.
-	// The value of this field has no relationship to or bearing on the field
-	// virtualMachine.spec.storageClass. Please note the referred StorageClass
-	// must be available in the same namespace as the VirtualMachineClass that
-	// uses it for configuring instance storage.
+	// StorageClass is the name of the storage class that provides the instance
+	// storage volumes. It must exist in the namespace of the
+	// VirtualMachineClass, and is independent of the storage class of the VM's
+	// other volumes. Set it whenever volumes is set.
+	// If unset, the instance storage volumes cannot be provisioned.
 	StorageClass string `json:"storageClass,omitempty"`
 
 	// Volumes describes instance storage volumes created for a VirtualMachine
-	// instance that use this VirtualMachineClass.
+	// instance that use this VirtualMachineClass. The volumes are added to a
+	// VirtualMachine when it is created, and later changes to this list do not
+	// affect existing VMs.
+	// If unset, no instance storage volumes are created.
 	Volumes []InstanceStorageVolume `json:"volumes,omitempty"`
 }
 
 // InstanceStorageVolume contains information required to create an
 // instance storage volume on a VirtualMachine.
 type InstanceStorageVolume struct {
+	// Size is the capacity of the instance storage volume, as a quantity
+	// string such as "256Gi".
 	Size resource.Quantity `json:"size"`
 }
 
@@ -48,9 +52,11 @@ type VirtualMachineClassHardware struct {
 	// +optional
 	DynamicDirectPathIODevices *DynamicDirectPathIODeviceListPolicy `json:"dynamicDirectPathIODevices,omitempty"`
 
-	// InstanceStorage describes instance storage volumes.
+	// InstanceStorage describes the instance storage volumes a VM gets by
+	// default.
+	// If unset, the class configures no instance storage.
 	// +optional
-	InstanceStorage InstanceStorage `json:"instanceStorage,omitempty"`
+	InstanceStorage *InstanceStoragePolicy `json:"instanceStorage,omitempty"`
 
 	// Version bounds the virtual hardware version of a VM of this class. The
 	// default is the version the class supplies and the bounds limit the
@@ -111,7 +117,32 @@ type VirtualMachineClassResources struct {
 // VirtualMachineClassSpec defines the desired state of VirtualMachineClass.
 // The class webhook, not CEL, checks the vNUMA node count against the CPU size
 // and the cores per socket, for every API version.
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.externalID) || size(oldSelf.externalID) == 0 || (has(self.externalID) && self.externalID == oldSelf.externalID)",messageExpression="'spec.externalID is immutable once set (current value ' + oldSelf.externalID + ')'"
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.name) || size(oldSelf.name) == 0 || (has(self.name) && self.name == oldSelf.name)",messageExpression="'spec.name is immutable once set (current value ' + oldSelf.name + ')'"
 type VirtualMachineClassSpec struct {
+	// +optional
+
+	// ExternalID is the class's id, which clients use to address it across
+	// Supervisors and namespaces. In the system namespace it equals
+	// metadata.name; a copy of the class in another namespace carries the id of
+	// the class it was copied from. It cannot be changed once set.
+	// If unset, it is set to metadata.name.
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$`
+	ExternalID string `json:"externalID,omitempty"`
+
+	// +optional
+
+	// Name is the class's user-facing name, which a VirtualMachine references
+	// in spec.className. In a namespace other than the system namespace it
+	// equals metadata.name; in the system namespace it is the name that copies
+	// of the class get, and it need not be unique there. It cannot be changed
+	// once set.
+	// If unset, it is set to metadata.name.
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$`
+	Name string `json:"name,omitempty"`
+
 	// +optional
 
 	// ControllerName describes the name of the controller responsible for

@@ -94,6 +94,7 @@ var (
 	classOwnedPaths = []string{
 		"cpu", "memory", "resources", "reservedProfileName", "reservedSlots",
 		"controllerName", "description", "configSpec", "unlistedFieldPolicy",
+		"externalID", "name",
 		"hardware.instanceStorage", "hardware.vGPUs",
 		"hardware.dynamicDirectPathIODevices",
 	}

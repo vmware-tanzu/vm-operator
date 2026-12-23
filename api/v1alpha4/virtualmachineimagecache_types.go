@@ -69,10 +69,12 @@ type VirtualMachineImageCacheSpec struct {
 // already exist. Calling this function for a set of datacenterID, datastoreID,
 // and profileID values that already exist in the object's spec.locations list
 // has no effect.
+//
+// It returns true if the location was added, and false if it already existed.
 func (i *VirtualMachineImageCache) AddLocation(
 	datacenterID,
 	datastoreID,
-	profileID string) {
+	profileID string) bool {
 
 	for idx := range i.Spec.Locations {
 		l := i.Spec.Locations[idx]
@@ -80,7 +82,7 @@ func (i *VirtualMachineImageCache) AddLocation(
 			l.DatastoreID == datastoreID &&
 			l.ProfileID == profileID {
 
-			return
+			return false
 		}
 	}
 	i.Spec.Locations = append(
@@ -90,6 +92,8 @@ func (i *VirtualMachineImageCache) AddLocation(
 			DatastoreID:  datastoreID,
 			ProfileID:    profileID,
 		})
+
+	return true
 }
 
 // +kubebuilder:validation:Enum=Disk;Other

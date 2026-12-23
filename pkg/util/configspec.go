@@ -13,6 +13,8 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/vmware/govmomi/object"
 	"github.com/vmware/govmomi/vim25"
@@ -225,7 +227,75 @@ func EnsureMinHardwareVersionInConfigSpec(
 func SafeConfigSpecToString(
 	in *vimtypes.VirtualMachineConfigSpec) (s string) {
 
-	return vimtypes.ToString(in)
+	if in == nil {
+		return vimtypes.ToString(in)
+	}
+	return vimtypes.ToString(SanitizeConfigSpec(*in))
+}
+
+// redacted is the value that replaces sensitive data in logged objects.
+const redacted = "***"
+
+// sensitiveExtraConfigKeys are the guestinfo keys that carry bootstrap data and
+// so may contain secrets: the user data, the vendor data, and the OVF
+// environment, which holds the values of the vApp properties. The metadata is
+// deliberately not included. VM Operator generates it, and its network
+// configuration is needed to debug. The keys are lower case; see
+// isSensitiveExtraConfigKey.
+var sensitiveExtraConfigKeys = map[string]struct{}{
+	strings.ToLower(constants.CloudInitGuestInfoUserdata):                {},
+	strings.ToLower(constants.ExtraConfigGuestInfoPrefix + "vendordata"): {},
+	strings.ToLower(constants.ExtraConfigGuestInfoPrefix + "ovfEnv"):     {},
+}
+
+// isSensitiveExtraConfigKey returns true if the ExtraConfig key may carry a
+// secret. Keys are compared without regard to case.
+func isSensitiveExtraConfigKey(key string) bool {
+	_, ok := sensitiveExtraConfigKeys[strings.ToLower(key)]
+	return ok
+}
+
+// SanitizeConfigSpec returns a copy of the ConfigSpec with sensitive values
+// redacted, ex. the cloud-init user data and vendor data, the OVF environment,
+// and the values of user-configurable vApp properties. It is safe to log the
+// result.
+func SanitizeConfigSpec(cs vimtypes.VirtualMachineConfigSpec) vimtypes.VirtualMachineConfigSpec {
+
+	cs.ExtraConfig = slices.Clone(cs.ExtraConfig)
+	for i, ec := range cs.ExtraConfig {
+		if ec == nil {
+			continue
+		}
+		optVal := ec.GetOptionValue()
+		if optVal == nil {
+			continue
+		}
+
+		if isSensitiveExtraConfigKey(optVal.Key) {
+			optValCopy := *optVal
+			optValCopy.Value = redacted
+			cs.ExtraConfig[i] = &optValCopy
+		}
+	}
+
+	if vAppConfig := cs.VAppConfig; vAppConfig != nil && vAppConfig.GetVmConfigSpec() != nil {
+		vmConfigSpec := *vAppConfig.GetVmConfigSpec()
+
+		vmConfigSpec.Property = slices.Clone(vmConfigSpec.Property)
+		for i, vmProp := range vmConfigSpec.Property {
+			if vmProp.Info == nil || vmProp.Info.UserConfigurable == nil || !*vmProp.Info.UserConfigurable {
+				continue
+			}
+
+			info := *vmProp.Info
+			info.Value = redacted
+			vmConfigSpec.Property[i].Info = &info
+		}
+
+		cs.VAppConfig = &vmConfigSpec
+	}
+
+	return cs
 }
 
 // SafeDeviceChangesToString returns the string-ified version of the provided

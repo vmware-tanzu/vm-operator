@@ -108,7 +108,7 @@ func VeeamBackupRestoreSpec(ctx context.Context, inputGetter func() SpecInput) {
 		)
 
 		// SpecContext lets a suite timeout interrupt the wait for the relay
-		// lock (see startRelay).
+		// lease (see startRelay).
 		BeforeAll(func(ctx SpecContext) {
 			input = inputGetter()
 			Expect(input.Config).ToNot(BeNil(), "Invalid argument. input.Config can't be nil when calling %s spec", specName)
@@ -130,6 +130,14 @@ func VeeamBackupRestoreSpec(ctx context.Context, inputGetter func() SpecInput) {
 
 			t = newTestEnv(ctx, input, clusterProxy)
 			t.ensureVCenterRegistered(ctx)
+		})
+
+		// A relay that stopped working, such as one whose lease another run
+		// took, fails each remaining spec at once instead of after a timeout.
+		BeforeEach(func() {
+			if t != nil && t.relay != nil {
+				Expect(t.relay.Err()).To(Succeed(), "the Veeam relay to the testbed no longer works")
+			}
 		})
 
 		It("Should restore a lost VM as a new VM and register it", Label("experimental"), func() {
@@ -306,21 +314,23 @@ func newTestEnv(ctx context.Context, input SpecInput, clusterProxy *common.VMSer
 }
 
 // ensureVCenterRegistered registers the testbed vCenter with Veeam by its
-// PNID unless Veeam already manages it, so Veeam can see the test VMs. It
-// removes the registration after the last spec only if it added it: the
-// appliance is shared, and other runs may rely on an existing registration.
-// The exception is a relayed, isolated testbed: there a registration the
-// suite added for the same PNID belongs to a run that died, and is replaced.
-// A failed registration fails the specs rather than skipping them, because
-// it means the appliance cannot reach the testbed.
+// PNID unless Veeam already manages it, so Veeam can see the test VMs, and
+// removes the registration after the last spec only if it added it.
 func (t *testEnv) ensureVCenterRegistered(ctx context.Context) {
+	// The appliance is shared, and other runs may rely on a registration
+	// that already exists. On a relayed, isolated testbed, a registration
+	// the suite added for the same PNID belongs to a run that died or lost
+	// its lease, and is replaced. A failed registration fails the specs
+	// rather than skipping them, because it means the appliance cannot reach
+	// the testbed.
 	server, err := t.vbr.FindManagedServer(ctx, t.vcPNID)
 	Expect(err).ToNot(HaveOccurred())
 
 	if server != nil && t.relay != nil && strings.HasPrefix(server.Description, registrationDescriptionPrefix) {
-		// Isolated testbeds reuse PNIDs, and the relay lock means no other
+		// Isolated testbeds reuse PNIDs, and the relay lease means no other
 		// run is using this one, so the registration was left behind by a
-		// run that died and points at a vCenter that is gone.
+		// run that died or lost its lease, and points at a vCenter that is
+		// gone.
 		t.removeStaleRegistration(ctx, *server)
 		server = nil
 	}
@@ -349,7 +359,15 @@ func (t *testEnv) ensureVCenterRegistered(ctx context.Context) {
 	framework.Logf("Registered vCenter %s with Veeam as managed server %s", t.vcPNID, added.ID)
 
 	DeferCleanup(func(ctx SpecContext) {
-		if err := t.vbr.UnregisterVCenter(ctx, added, t.waitOpts); err != nil {
+		// The registration is this run's own, so removing it by its ID needs
+		// no lease check shortly after the last one (see Relay.Guard). Once
+		// the lease is lost, the run that holds it removes the registration
+		// if its vCenter has the same PNID.
+		octx := veeam.ForOwnObjects(ctx)
+		switch err := t.vbr.UnregisterVCenter(octx, added, t.waitOpts); {
+		case errors.Is(err, veeam.ErrLeaseLost):
+			framework.Logf("Not removing vCenter %s (%s) from Veeam: %v", added.Name, added.ID, err)
+		case err != nil:
 			framework.Logf("Failed to remove vCenter %s (%s) from Veeam: %v", added.Name, added.ID, err)
 		}
 	})
@@ -423,7 +441,15 @@ func (t *testEnv) backupVM(ctx context.Context, vm *vmopv1.VirtualMachine) veeam
 	framework.Logf("Created Veeam job %s (%s) for VM %s/%s", job.Name, job.ID, vm.Namespace, vm.Name)
 
 	DeferCleanup(func(ctx SpecContext) {
-		if err := t.vbr.DeleteJob(ctx, job.ID, t.waitOpts); err != nil {
+		// The job and its backups are this run's own, so deleting them by
+		// their IDs needs no lease check shortly after the last one (see
+		// Relay.Guard). Once the lease is lost, the run that holds it removes
+		// them if its vCenter has the same PNID.
+		octx := veeam.ForOwnObjects(ctx)
+		switch err := t.vbr.DeleteJob(octx, job.ID, t.waitOpts); {
+		case errors.Is(err, veeam.ErrLeaseLost):
+			framework.Logf("Not deleting Veeam job %s (%s): %v", job.Name, job.ID, err)
+		case err != nil:
 			framework.Logf("Failed to clean up Veeam job %s (%s): %v", job.Name, job.ID, err)
 		}
 	})

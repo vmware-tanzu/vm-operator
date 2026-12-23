@@ -3696,7 +3696,7 @@ var _ = Describe("UpdateStatus", func() {
 			}
 
 			// Helper function to set up SCSI controller in spec.
-			setupSCSIControllerInSpec := func(busNumber int32) {
+			setupSCSIControllerInSpec := func(busNumber int32) { //nolint:unparam // busNumber is a fixture parameter.
 				if vmCtx.VM.Spec.Hardware == nil {
 					vmCtx.VM.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{}
 				}
@@ -3716,7 +3716,7 @@ var _ = Describe("UpdateStatus", func() {
 			}
 
 			// Helper function to create a basic PVC volume setup.
-			setupPVCVolume := func(volumeName, pvcName string, controllerType vmopv1.VirtualControllerType, busNumber, unitNumber int32) {
+			setupPVCVolume := func(volumeName, pvcName string, controllerType vmopv1.VirtualControllerType, busNumber, unitNumber int32) { //nolint:unparam // volumeName is a fixture parameter.
 				vmCtx.VM.Spec.Volumes = []vmopv1.VirtualMachineVolume{
 					builder.DummyPVCVirtualMachineVolume(
 						volumeName,
@@ -4817,6 +4817,40 @@ var _ = Describe("UpdateStatus", func() {
 				It("should initialize Provider but not set CreationTimestamp", func() {
 					Expect(vmCtx.VM.Status.Provider).ToNot(BeNil())
 					Expect(vmCtx.VM.Status.Provider.CreationTimestamp).To(BeNil())
+				})
+			})
+		})
+
+		Context("Provider.HostID", func() {
+			When("the VM runs on a host", func() {
+				var hostRef vimtypes.ManagedObjectReference
+
+				BeforeEach(func() {
+					host, err := vcVM.HostSystem(vmCtx)
+					Expect(err).ToNot(HaveOccurred())
+					hostRef = host.Reference()
+
+					vmCtx.VM.Status.Provider = nil
+					vmCtx.MoVM.Summary.Runtime.Host = &hostRef
+				})
+
+				It("should set Provider.HostID to the host's managed object ID", func() {
+					Expect(vmCtx.VM.Status.Provider).ToNot(BeNil())
+					Expect(vmCtx.VM.Status.Provider.HostID).To(Equal(hostRef.Value))
+				})
+			})
+
+			When("the VM does not run on a host", func() {
+				BeforeEach(func() {
+					vmCtx.VM.Status.Provider = &vmopv1.VirtualMachineProviderStatus{
+						HostID: "host-42",
+					}
+					vmCtx.MoVM.Summary.Runtime.Host = nil
+				})
+
+				It("should clear Provider.HostID", func() {
+					Expect(vmCtx.VM.Status.Provider).ToNot(BeNil())
+					Expect(vmCtx.VM.Status.Provider.HostID).To(BeEmpty())
 				})
 			})
 		})

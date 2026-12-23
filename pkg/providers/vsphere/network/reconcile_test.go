@@ -308,10 +308,10 @@ var _ = Describe("ReconcileNetworkInterfaces unit numbers", func() {
 	ethCardV := func(
 		key int32,
 		unit *int32,
-		addressType, mac, externalID string,
+		addressType, mac string,
 		backing vimtypes.BaseVirtualDeviceBackingInfo,
 	) vimtypes.BaseVirtualEthernetCard {
-		return ethCard(key, unit, addressType, mac, externalID, backing).(vimtypes.BaseVirtualEthernetCard)
+		return ethCard(key, unit, addressType, mac, "", backing).(vimtypes.BaseVirtualEthernetCard)
 	}
 
 	netBacking := func(name string) vimtypes.BaseVirtualDeviceBackingInfo {
@@ -354,7 +354,7 @@ var _ = Describe("ReconcileNetworkInterfaces unit numbers", func() {
 			}
 			Expect(network.FindMatchingEthCard(
 				cards,
-				ethCardV(0, ptr.To(int32(9)), generated, "", "", netBacking(netA)),
+				ethCardV(0, ptr.To(int32(9)), generated, "", netBacking(netA)),
 				ptr.To(int32(9)))).To(Equal(1))
 		})
 
@@ -366,7 +366,7 @@ var _ = Describe("ReconcileNetworkInterfaces unit numbers", func() {
 			// different, unoccupied unit: no match, ever.
 			Expect(network.FindMatchingEthCard(
 				cards,
-				ethCardV(0, ptr.To(int32(9)), generated, "", "", netBacking(netA)),
+				ethCardV(0, ptr.To(int32(9)), generated, "", netBacking(netA)),
 				ptr.To(int32(9)))).To(Equal(-1))
 		})
 
@@ -376,7 +376,7 @@ var _ = Describe("ReconcileNetworkInterfaces unit numbers", func() {
 			}
 			Expect(network.FindMatchingEthCard(
 				cards,
-				ethCardV(0, nil, generated, "", "", netBacking(netA)),
+				ethCardV(0, nil, generated, "", netBacking(netA)),
 				nil)).To(Equal(0))
 		})
 	})
@@ -742,7 +742,7 @@ var _ = Describe("ReconcileNetworkInterfaces unit numbers", func() {
 			dev = vmx
 			e1000e := &vimtypes.VirtualE1000e{}
 			e1000e.VirtualEthernetCard = *ethCardV(
-				4008, ptr.To(int32(9)), generated, "aa:bb:cc:dd:ee:09", "", netBacking(netA)).GetVirtualEthernetCard()
+				4008, ptr.To(int32(9)), generated, "aa:bb:cc:dd:ee:09", netBacking(netA)).GetVirtualEthernetCard()
 			cards = object.VirtualDeviceList{e1000e}
 			results.Devices = []network.Device{
 				result("eth0", dev, ptr.To(int32(9))),

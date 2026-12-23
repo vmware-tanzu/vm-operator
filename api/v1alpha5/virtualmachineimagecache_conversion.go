@@ -5,8 +5,6 @@
 package v1alpha5
 
 import (
-	"fmt"
-
 	apiconversion "k8s.io/apimachinery/pkg/conversion"
 	ctrlconversion "sigs.k8s.io/controller-runtime/pkg/conversion"
 
@@ -18,20 +16,16 @@ import (
 func (src *VirtualMachineImageCache) ConvertTo(dstRaw ctrlconversion.Hub) error {
 	dst := dstRaw.(*vmopv1.VirtualMachineImageCache)
 	if err := Convert_v1alpha5_VirtualMachineImageCache_To_v1alpha6_VirtualMachineImageCache(src, dst, nil); err != nil {
-		return fmt.Errorf("failed to convert v1alpha5 VirtualMachineImageCache to v1alpha6: %w", err)
+		return err
 	}
 
 	// Manually restore data.
 	restored := &vmopv1.VirtualMachineImageCache{}
-	ok, err := utilconversion.UnmarshalData(src, restored)
-	if err != nil {
-		return fmt.Errorf("failed to restore v1alpha6 VirtualMachineImageCache data: %w", err)
-	}
-	if !ok {
-		return nil
+	if ok, err := utilconversion.UnmarshalData(src, restored); err != nil || !ok {
+		return err
 	}
 
-	dst.Status.Blob = restored.Status.Blob
+	dst.Status = restored.Status
 
 	return nil
 }
@@ -40,15 +34,11 @@ func (src *VirtualMachineImageCache) ConvertTo(dstRaw ctrlconversion.Hub) error 
 func (dst *VirtualMachineImageCache) ConvertFrom(srcRaw ctrlconversion.Hub) error {
 	src := srcRaw.(*vmopv1.VirtualMachineImageCache)
 	if err := Convert_v1alpha6_VirtualMachineImageCache_To_v1alpha5_VirtualMachineImageCache(src, dst, nil); err != nil {
-		return fmt.Errorf("failed to convert v1alpha6 VirtualMachineImageCache to v1alpha5: %w", err)
+		return err
 	}
 
-	// Preserve Hub data on down-conversion except for metadata.
-	if err := utilconversion.MarshalData(src, dst); err != nil {
-		return fmt.Errorf("failed to preserve v1alpha6 VirtualMachineImageCache data: %w", err)
-	}
-
-	return nil
+	// Preserve Hub data on down-conversion except for metadata
+	return utilconversion.MarshalData(src, dst)
 }
 
 // ConvertTo converts this VirtualMachineImageCacheList to the Hub version.

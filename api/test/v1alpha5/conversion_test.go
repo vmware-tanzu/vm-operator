@@ -267,6 +267,27 @@ var _ = Describe("FuzzyConversion", Label("api", "fuzz"), func() {
 	})
 })
 
+var _ = DescribeTable("VirtualMachineImageCache preserves blob status", Label("api"),
+	func(spoke ctrlconversion.Convertible) {
+		hub := &vmopv1.VirtualMachineImageCache{
+			ObjectMeta: metav1.ObjectMeta{Name: "blob", Annotations: map[string]string{"user": "keep"}},
+			Status: vmopv1.VirtualMachineImageCacheStatus{
+				Blob: &vmopv1.VirtualMachineImageCacheBlobStatus{ConfigMapName: "blob", ProviderVersion: "2"},
+			},
+		}
+		want := hub.DeepCopy()
+		Expect(spoke.ConvertFrom(hub)).To(Succeed())
+		Expect(spoke.(metav1.Object).GetAnnotations()).To(HaveKey(utilconversion.AnnotationKey))
+
+		var restored vmopv1.VirtualMachineImageCache
+		Expect(spoke.ConvertTo(&restored)).To(Succeed())
+		Expect(&restored).To(Equal(want))
+	},
+	Entry("v1alpha3", &vmopv1a3.VirtualMachineImageCache{}),
+	Entry("v1alpha4", &vmopv1a4.VirtualMachineImageCache{}),
+	Entry("v1alpha5", &vmopv1a5.VirtualMachineImageCache{}),
+)
+
 var _ = Describe("Client-side conversion", func() {
 	It("should convert VirtualMachine from current API version to latest API version", func() {
 		scheme := runtime.NewScheme()

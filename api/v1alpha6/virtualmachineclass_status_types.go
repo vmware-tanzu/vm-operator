@@ -33,13 +33,39 @@ const (
 	// VirtualMachineClassReasonNotCompliant is the reason for a False
 	// VirtualMachineClassCompatible condition on a zone when one or more
 	// sections cannot be resolved to a valid policy. Each such section is
-	// omitted from the zone status, and the message names it.
+	// omitted from the zone status, and the message names it. It takes
+	// precedence over VirtualMachineClassReasonNarrowed.
 	VirtualMachineClassReasonNotCompliant = "NotCompliant"
+
+	// VirtualMachineClassReasonNarrowed is the reason for a False
+	// VirtualMachineClassCompatible condition on a zone when every section is
+	// valid but at least one is narrower than the class asks, for example a
+	// bound above the zone's hardware or a device the zone lacks. The section
+	// shows the narrowed policy, and the message names each narrowed field.
+	VirtualMachineClassReasonNarrowed = "Narrowed"
+
+	// VirtualMachineClassReasonResourcesNotAvailable is the reason for a
+	// False VirtualMachineClassReady condition on a zone whose resources
+	// cannot be read, for example when the zone has no resources or they are
+	// not read yet. The message does not name the infrastructure.
+	VirtualMachineClassReasonResourcesNotAvailable = "ResourcesNotAvailable"
+
+	// VirtualMachineClassReasonZonesNotReady is the reason for a False
+	// VirtualMachineClassReady condition on the class when at least one zone
+	// is not ready. The message names the zones.
+	VirtualMachineClassReasonZonesNotReady = "ZonesNotReady"
+
+	// VirtualMachineClassReasonEvaluationFailed is the reason for a False
+	// VirtualMachineClassReady condition on the class when the class cannot
+	// be evaluated, for example on a transient error. The message does not
+	// carry the error. The zones keep their earlier value and
+	// status.observedGeneration is not changed.
+	VirtualMachineClassReasonEvaluationFailed = "EvaluationFailed"
 )
 
 // VirtualMachineClassZoneStatus is what a VM of the class can get in one
-// zone. Each section uses the same type as the class spec and holds the
-// resolved policy: the class spec, inherited from the parent class and
+// zone. Each section uses the same type as the class spec, except the device
+// lists (see VirtualMachineClassZoneHardware), and holds the resolved policy: the class spec, inherited from the parent class and
 // clamped to the zone's hardware.
 //
 // A section is omitted when the class does not list it, or when its resolved
@@ -66,7 +92,7 @@ type VirtualMachineClassZoneStatus struct {
 
 	// Hardware describes the resolved virtual hardware policy.
 	// +optional
-	Hardware *VirtualMachineClassHardware `json:"hardware,omitempty"`
+	Hardware *VirtualMachineClassZoneHardware `json:"hardware,omitempty"`
 
 	// Network describes the resolved network policy.
 	// +optional
@@ -99,4 +125,110 @@ type VirtualMachineClassZoneStatus struct {
 	// ReservedProfileName is the resolved reservation profile policy.
 	// +optional
 	ReservedProfileName *EnumPolicy `json:"reservedProfileName,omitempty"`
+}
+
+// VirtualMachineClassZoneHardware is the resolved virtual hardware policy of
+// a class in a zone. It is VirtualMachineClassHardware with each device list
+// resolved to the devices of the zone.
+type VirtualMachineClassZoneHardware struct {
+	// VGPUs is the resolved vGPU device policy.
+	// +optional
+	VGPUs *VGPUDeviceResolvedListPolicy `json:"vGPUs,omitempty"`
+
+	// DynamicDirectPathIODevices is the resolved Dynamic DirectPath I/O
+	// device policy.
+	// +optional
+	DynamicDirectPathIODevices *DynamicDirectPathIODeviceResolvedListPolicy `json:"dynamicDirectPathIODevices,omitempty"`
+
+	// InstanceStorage describes instance storage volumes.
+	// +optional
+	InstanceStorage InstanceStorage `json:"instanceStorage,omitempty"`
+
+	// Version is the resolved virtual hardware version policy.
+	// +optional
+	Version *IntRange `json:"version,omitempty"`
+}
+
+// VGPUDeviceResolvedListPolicy is a VGPUDeviceListPolicy resolved to the vGPU
+// profiles of a zone. It has no denied list, because the allowed entries
+// already exclude denied profiles.
+type VGPUDeviceResolvedListPolicy struct {
+	// Count bounds how many devices a VM may have.
+	// +optional
+	Count *CountRange `json:"count,omitempty"`
+
+	// Default is the list a VM gets when it omits the list.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	Default []VGPUDevice `json:"default,omitempty"`
+
+	// Allowed has one entry for each allowed entry of the class that matches
+	// at least one profile of the zone, in the order of the class. A class with
+	// no allowed list resolves to one entry with every profile of the zone
+	// that the class does not deny. When empty, no profile is allowed.
+	// +optional
+	// +listType=atomic
+	Allowed *[]VGPUDeviceResolvedAllowed `json:"allowed,omitempty"`
+}
+
+// VGPUDeviceResolvedAllowed is one allowed entry of a class resolved to the
+// vGPU profiles of a zone.
+type VGPUDeviceResolvedAllowed struct {
+	// ProfileNames lists the profiles of the zone this entry applies to. A
+	// profile is in the list of the first class entry that matches it only.
+	// +listType=atomic
+	ProfileNames []string `json:"profileNames"`
+
+	// Count bounds how many devices with any of these profiles a VM may have
+	// in total.
+	// +optional
+	Count *CountRange `json:"count,omitempty"`
+}
+
+// DynamicDirectPathIODeviceResolvedListPolicy is a
+// DynamicDirectPathIODeviceListPolicy resolved to the devices of a zone. It
+// has no denied list, because the allowed entries already exclude denied
+// devices.
+type DynamicDirectPathIODeviceResolvedListPolicy struct {
+	// Count bounds how many devices a VM may have.
+	// +optional
+	Count *CountRange `json:"count,omitempty"`
+
+	// Default is the list a VM gets when it omits the list.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	Default []DynamicDirectPathIODevice `json:"default,omitempty"`
+
+	// Allowed has one entry for each allowed entry of the class that matches
+	// at least one device of the zone, in the order of the class. A class with
+	// no allowed list resolves to one entry with every device of the zone
+	// that the class does not deny. When empty, no device is allowed.
+	// +optional
+	// +listType=atomic
+	Allowed *[]DynamicDirectPathIODeviceResolvedAllowed `json:"allowed,omitempty"`
+}
+
+// DynamicDirectPathIODeviceResolvedAllowed is one allowed entry of a class
+// resolved to the Dynamic DirectPath I/O devices of a zone.
+type DynamicDirectPathIODeviceResolvedAllowed struct {
+	// Devices lists the devices of the zone this entry applies to. A device
+	// is in the list of the first class entry that matches it only.
+	// +listType=atomic
+	Devices []DynamicDirectPathIODeviceID `json:"devices"`
+
+	// Count bounds how many of these devices a VM may have in total.
+	// +optional
+	Count *CountRange `json:"count,omitempty"`
+}
+
+// DynamicDirectPathIODeviceID identifies one Dynamic DirectPath I/O device
+// model.
+type DynamicDirectPathIODeviceID struct {
+	// VendorID identifies the device vendor.
+	VendorID int64 `json:"vendorID"`
+
+	// DeviceID identifies the device model.
+	DeviceID int64 `json:"deviceID"`
 }

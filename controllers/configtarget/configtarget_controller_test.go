@@ -145,10 +145,11 @@ func unitTests() {
 			Expect(result).To(Equal(ctrl.Result{}))
 		})
 
-		It("publishes the minimum host CPU frequency from inventory even when discovery is cached", func() {
+		It("publishes the host CPU frequency and NUMA node limits from inventory even when discovery is cached", func() {
 			mhz := int64(2400)
+			numaNodes := int32(2)
 			provider.GetEnvironmentBrowserInventoryFn = func(context.Context, string) (providers.EnvironmentBrowserInventory, error) {
-				return providers.EnvironmentBrowserInventory{Revision: "hosts-1", MinHostCPUMHz: mhz}, nil
+				return providers.EnvironmentBrowserInventory{Revision: "hosts-1", MinHostCPUMHz: mhz, MaxHostNumaNodes: numaNodes}, nil
 			}
 			calls := 0
 			provider.GetVirtualMachineConfigTargetFn = func(context.Context, string) (*vimtypes.ConfigTarget, []vimtypes.VirtualMachineConfigOptionDescriptor, error) {
@@ -160,14 +161,17 @@ func unitTests() {
 			var got vimv1.ConfigTarget
 			Expect(client.Get(ctx, objReq.NamespacedName, &got)).To(Succeed())
 			Expect(got.Status.MinHostCPUMHz).To(Equal(int64(2400)))
+			Expect(got.Status.MaxHostNumaNodes).To(Equal(int32(2)))
 
-			// A frequency change under the same revision is still published
-			// and does not trigger an EnvironmentBrowser query.
+			// A change under the same revision is still published and does
+			// not trigger an EnvironmentBrowser query.
 			mhz = 1800
+			numaNodes = 4
 			_, err = reconciler.Reconcile(ctx, objReq)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(client.Get(ctx, objReq.NamespacedName, &got)).To(Succeed())
 			Expect(got.Status.MinHostCPUMHz).To(Equal(int64(1800)))
+			Expect(got.Status.MaxHostNumaNodes).To(Equal(int32(4)))
 			Expect(calls).To(Equal(1))
 		})
 
@@ -902,6 +906,37 @@ func vcsimTests() {
 			removed, err := provider.GetEnvironmentBrowserInventory(vcsimCtx, ccr.Reference().Value)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(removed.MinHostCPUMHz).To(Equal(int64(3000)))
+		})
+
+		It("reports the largest host NUMA node count and detects changes", func() {
+			provider := reconciler.VMProvider
+			first, err := provider.GetEnvironmentBrowserInventory(vcsimCtx, ccr.Reference().Value)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(first.MaxHostNumaNodes).To(BeNumerically(">", 0))
+			hosts, err := ccr.Hosts(vcsimCtx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(hosts).To(HaveLen(2))
+			simCtx := vcsimCtx.SimulatorContext()
+			setNumaNodes := func(i int, n int32) {
+				host := simCtx.Map.Get(hosts[i].Reference()).(*simulator.HostSystem)
+				// Copy the hardware info, which vcsim hosts may share.
+				hw := *host.Hardware
+				numa := *hw.NumaInfo
+				numa.NumNodes = n
+				hw.NumaInfo = &numa
+				simCtx.Map.Update(simCtx, host, []vimtypes.PropertyChange{{Name: "hardware", Val: &hw}})
+			}
+			setNumaNodes(0, 4)
+			setNumaNodes(1, 2)
+			largest, err := provider.GetEnvironmentBrowserInventory(vcsimCtx, ccr.Reference().Value)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(largest.MaxHostNumaNodes).To(Equal(int32(4)))
+			Expect(largest.Revision).NotTo(Equal(first.Revision))
+			cluster := simCtx.Map.Get(ccr.Reference())
+			simCtx.Map.Update(simCtx, cluster, []vimtypes.PropertyChange{{Name: "host", Val: []vimtypes.ManagedObjectReference{hosts[1].Reference()}}})
+			removed, err := provider.GetEnvironmentBrowserInventory(vcsimCtx, ccr.Reference().Value)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(removed.MaxHostNumaNodes).To(Equal(int32(2)))
 		})
 
 		It("maps device inventory from a QueryConfigTarget result fed through the real EnvironmentBrowser", func() {

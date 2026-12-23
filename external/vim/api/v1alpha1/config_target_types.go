@@ -112,6 +112,14 @@ type ConfigTargetStatus struct {
 
 	// +optional
 
+	// MaxHostNumaNodes describes the largest number of NUMA nodes on a single
+	// host of the compute resource. Zero means unknown. Unlike NumNumaNodes,
+	// which is the total across the hosts, it bounds the NUMA node IDs a VM
+	// may use: 0 through MaxHostNumaNodes-1.
+	MaxHostNumaNodes int32 `json:"maxHostNumaNodes,omitempty"`
+
+	// +optional
+
 	// AvailablePersistentMemoryReservation describes the maximum available
 	// persistent memory reservation on a compute resource.
 	AvailablePersistentMemoryReservation *resource.Quantity `json:"availablePersistentMemoryReservation,omitempty"`

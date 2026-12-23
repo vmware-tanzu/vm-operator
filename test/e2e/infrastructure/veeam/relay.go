@@ -6,6 +6,7 @@ package veeam
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -77,6 +78,10 @@ const (
 	// relayCleanupBudget bounds Close's cleanup: the lock file wait and a
 	// keep-alive period for the rest of the script.
 	relayCleanupBudget = relayLockWait + relayKeepAlive
+
+	// relaySetupTimeout is the default RelayConfig.SetupTimeout: the lock
+	// file wait in apply and a keep-alive period for the rest of the setup.
+	relaySetupTimeout = relayLockWait + relayKeepAlive
 )
 
 // ErrLeaseLost is returned once this run no longer holds the relay lease,
@@ -121,6 +126,11 @@ type RelayConfig struct {
 	// LockInterval how long to wait between attempts (default 30s).
 	LockTimeout  time.Duration
 	LockInterval time.Duration
+
+	// SetupTimeout bounds the setup once this run holds the lease: opening
+	// the remote forwards and applying the relay on the VBR host (default
+	// 90s).
+	SetupTimeout time.Duration
 
 	// Dial opens a connection to a testbed address from the E2E runner,
 	// typically through the jumphost tunnel.
@@ -203,6 +213,10 @@ func StartRelay(ctx context.Context, cfg RelayConfig) (*Relay, error) {
 
 	if cfg.LockInterval <= 0 {
 		cfg.LockInterval = relayKeepAlive
+	}
+
+	if cfg.SetupTimeout <= 0 {
+		cfg.SetupTimeout = relaySetupTimeout
 	}
 
 	if cfg.Now == nil {
@@ -329,6 +343,9 @@ func (r *Relay) start(ctx context.Context) error {
 	if err := r.Err(); err != nil {
 		return err
 	}
+
+	ctx, cancel := context.WithTimeout(ctx, r.cfg.SetupTimeout)
+	defer cancel()
 
 	// As an administrator on the VBR host, apply removes what an earlier
 	// relay left, adds each target address to the dedicated loopback
@@ -1104,7 +1121,7 @@ func listenerPort(l net.Listener) (int, error) {
 func (r *Relay) runScript(ctx context.Context, p relayParams) ([]byte, error) {
 	// ctx bounds the whole session, opening and closing included, so a
 	// wedged connection cannot block the caller.
-	cmd, stdin, err := relayCommand(p)
+	cmd, err := relayCommand(p)
 	if err != nil {
 		return nil, err
 	}
@@ -1144,7 +1161,6 @@ func (r *Relay) runScript(ctx context.Context, p relayParams) ([]byte, error) {
 
 		var stdout, stderr bytes.Buffer
 
-		s.Stdin = strings.NewReader(stdin)
 		s.Stdout = &stdout
 		s.Stderr = &stderr
 
@@ -1182,29 +1198,82 @@ func stripCLIXML(s string) string {
 	return strings.Join(kept, " ")
 }
 
-// relayCommand returns the command line to run on the VBR host and the script
-// to send on its standard input. The script is too long for a cmd.exe command
-// line, the default OpenSSH shell on Windows, so only a short bootstrap that
-// reads the script from standard input goes on the command line, encoded so
-// that neither cmd.exe nor PowerShell, if it is the default shell, alters it.
-func relayCommand(p relayParams) (string, string, error) {
+// relayCommand returns the command line that runs relayScript with p on the
+// VBR host, for cmd.exe, the default shell of OpenSSH on Windows.
+func relayCommand(p relayParams) (string, error) {
 	params, err := json.Marshal(p)
 	if err != nil {
-		return "", "", err
+		return "", fmt.Errorf(
+			"%s relay script: failed to encode its parameters: %w",
+			p.Mode, err)
 	}
 
 	script := "$relayParams = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" +
-		base64.StdEncoding.EncodeToString(params) + "')) | ConvertFrom-Json\n" + relayScript
+		base64.StdEncoding.EncodeToString(params) + "')) | ConvertFrom-Json\n" +
+		compactPowerShell(relayScript)
+
+	// Windows PowerShell 5.1 can wait forever for a script of over 4 KB on
+	// standard input from Windows OpenSSH. So the script goes in an
+	// environment variable on the command line instead: compressed to fit
+	// in the 8191 characters cmd.exe accepts, and base64-encoded so that
+	// cmd.exe does not alter it.
+	const scriptVar = "VMOP_RELAY"
+
+	payload, err := gzipBase64(script)
+	if err != nil {
+		return "", fmt.Errorf(
+			"%s relay script: failed to compress it: %w",
+			p.Mode, err)
+	}
 
 	// Errors are caught and printed as plain text: with redirected output,
 	// PowerShell writes them (and progress records) as CLIXML on stderr,
-	// which hides the message.
+	// which hides the message. GZipStream gets the enum value, since
+	// PowerShell 5.1 finds its constructors ambiguous for 'Decompress'.
 	const bootstrap = "$global:ProgressPreference = 'SilentlyContinue'; " +
-		"try { $s = [Console]::In.ReadToEnd(); & ([scriptblock]::Create($s)) } " +
+		"try { $z = New-Object IO.Compression.GZipStream(" +
+		"(New-Object IO.MemoryStream(, " +
+		"[Convert]::FromBase64String($env:" + scriptVar + "))), " +
+		"([IO.Compression.CompressionMode]::Decompress)); " +
+		"$s = (New-Object IO.StreamReader($z)).ReadToEnd(); " +
+		"& ([scriptblock]::Create($s)) } " +
 		"catch { [Console]::Out.WriteLine('ERROR: ' + $_.Exception.Message + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }"
 
-	return "powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " +
-		encodePowerShell(bootstrap), script, nil
+	return "set " + scriptVar + "=" + payload + "&& powershell.exe -NoLogo " +
+		"-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " +
+		encodePowerShell(bootstrap), nil
+}
+
+// compactPowerShell drops the comment lines, blank lines, and indentation of
+// a script in which no string or comment spans lines.
+func compactPowerShell(script string) string {
+	var lines []string
+
+	for line := range strings.SplitSeq(script, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "#") {
+			lines = append(lines, line)
+		}
+	}
+
+	return strings.Join(lines, "\n")
+}
+
+// gzipBase64 returns s gzip-compressed and base64-encoded.
+func gzipBase64(s string) (string, error) {
+	var b bytes.Buffer
+
+	w := gzip.NewWriter(&b)
+
+	if _, err := io.WriteString(w, s); err != nil {
+		return "", err
+	}
+
+	if err := w.Close(); err != nil {
+		return "", err
+	}
+
+	return base64.StdEncoding.EncodeToString(b.Bytes()), nil
 }
 
 // encodePowerShell encodes a script for powershell.exe -EncodedCommand:

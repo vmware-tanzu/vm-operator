@@ -139,6 +139,20 @@ type VirtualMachineClassSpec struct {
 
 	// +optional
 
+	// Zones describes the zones in which the class is available. Each entry is
+	// the name of a zone.
+	// If unset, the class is available in every zone of its namespace,
+	// including zones that are added later. An empty list makes the class
+	// available in no zone.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=253
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	Zones *[]string `json:"zones,omitempty"`
+
+	// +optional
+
 	// ControllerName describes the name of the controller responsible for
 	// reconciling VirtualMachine resources that are realized from this
 	// VirtualMachineClass.

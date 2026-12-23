@@ -2195,6 +2195,11 @@ equals metadata.name; in the system namespace it is the name that copies
 of the class get, and it need not be unique there. It cannot be changed
 once set.
 If unset, it is set to metadata.name. |
+| `zones` _string_ | Zones describes the zones in which the class is available. Each entry is
+the name of a zone.
+If unset, the class is available in every zone of its namespace,
+including zones that are added later. An empty list makes the class
+available in no zone. |
 | `controllerName` _string_ | ControllerName describes the name of the controller responsible for
 reconciling VirtualMachine resources that are realized from this
 VirtualMachineClass.
@@ -2346,6 +2351,11 @@ equals metadata.name; in the system namespace it is the name that copies
 of the class get, and it need not be unique there. It cannot be changed
 once set.
 If unset, it is set to metadata.name. |
+| `zones` _string_ | Zones describes the zones in which the class is available. Each entry is
+the name of a zone.
+If unset, the class is available in every zone of its namespace,
+including zones that are added later. An empty list makes the class
+available in no zone. |
 | `controllerName` _string_ | ControllerName describes the name of the controller responsible for
 reconciling VirtualMachine resources that are realized from this
 VirtualMachineClass.

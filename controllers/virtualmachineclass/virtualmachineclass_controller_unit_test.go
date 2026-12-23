@@ -310,6 +310,28 @@ func unitTestsReconcile() {
 				})
 			})
 
+			Context("when only the zones change", func() {
+				It("should keep the same instance", func() {
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+
+					list := &vmopv1.VirtualMachineClassInstanceList{}
+					Expect(ctx.Client.List(ctx, list, client.InNamespace(vmClass.Namespace))).To(Succeed())
+					Expect(list.Items).To(HaveLen(1))
+					name := list.Items[0].Name
+
+					for _, zones := range []*[]string{{"zone-a"}, {}, nil} {
+						vmClassCtx.VMClass.Spec.Zones = zones
+						Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+
+						list = &vmopv1.VirtualMachineClassInstanceList{}
+						Expect(ctx.Client.List(ctx, list, client.InNamespace(vmClass.Namespace))).To(Succeed())
+						Expect(list.Items).To(HaveLen(1))
+						Expect(list.Items[0].Name).To(Equal(name))
+						Expect(list.Items[0].Labels).To(HaveKey(vmopv1.VMClassInstanceActiveLabelKey))
+					}
+				})
+			})
+
 			Context("when VirtualMachineClass has invalid config", func() {
 				BeforeEach(func() {
 					vmClass.Spec.ConfigSpec = nil

@@ -70,4 +70,28 @@ func ClassSchemaSpec(ctx context.Context, inputGetter func() SpecInput) {
 		Expect(props).To(HaveKey("reservedProfileID"))
 		Expect(props).NotTo(HaveKey("reservedProfileName"))
 	})
+
+	// New behavior: v1alpha6 classes have a set of zones. Existing behavior:
+	// v1alpha5 classes have no zones.
+	ginkgo.It("publishes the class zones in v1alpha6 only", ginkgo.Label(FeatureLabel, "extended-functional", "experimental"), func() {
+		names := []string{"virtualmachineclasses"}
+		// The class instance CRD is installed only with immutable classes.
+		if inputGetter().Config.SupervisorCapabilities[consts.VMServiceImmutableClassesCapabilityName] {
+			names = append(names, "virtualmachineclassinstances")
+		}
+		for _, name := range names {
+			version := classCRDVersion(ctx, client, name+".vmoperator.vmware.com", "v1alpha6")
+			listType, found, err := unstructured.NestedString(version,
+				"schema", "openAPIV3Schema", "properties", "spec", "properties", "zones", "x-kubernetes-list-type")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(found).To(BeTrue(), "%s has no spec.zones list type", name)
+			Expect(listType).To(Equal("set"), name)
+
+			version = classCRDVersion(ctx, client, name+".vmoperator.vmware.com", "v1alpha5")
+			props, _, err := unstructured.NestedMap(version,
+				"schema", "openAPIV3Schema", "properties", "spec", "properties")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(props).NotTo(HaveKey("zones"), name)
+		}
+	})
 }

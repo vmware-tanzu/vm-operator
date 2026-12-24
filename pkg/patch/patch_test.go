@@ -17,7 +17,6 @@ limitations under the License.
 package patch
 
 import (
-	"context"
 	"reflect"
 	"testing"
 	"time"
@@ -821,7 +820,7 @@ func TestStatusOptimisticLock(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := NewWithT(t)
-			ctx := context.Background()
+			ctx := t.Context()
 			vm := &vmopv1.VirtualMachine{
 				ObjectMeta: metav1.ObjectMeta{Name: "vm", Namespace: "default"},
 				Status: vmopv1.VirtualMachineStatus{

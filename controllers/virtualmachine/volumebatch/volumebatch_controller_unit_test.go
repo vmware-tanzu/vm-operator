@@ -1823,9 +1823,7 @@ func unitTestsConcurrentStatusUpdates() {
 						PersistentVolumeClaim: cnsv1alpha1.PersistentVolumeClaimStatus{
 							ClaimName: claimName1,
 							DiskUUID:  dummyDiskUUID,
-							Conditions: []metav1.Condition{
-								{Type: cnsv1alpha1.ConditionAttached, Status: metav1.ConditionTrue},
-							},
+							Attached:  true,
 						},
 					},
 				)

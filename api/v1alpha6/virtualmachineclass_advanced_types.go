@@ -217,4 +217,23 @@ type VirtualMachineClassAdvancedPolicy struct {
 	// default items and unlistedFieldPolicy decides whether a VM may set any.
 	// +optional
 	ExtraConfig *ExtraConfigListPolicy `json:"extraConfig,omitempty"`
+
+	// ChangeBlockTracking is the change block tracking a VM gets when it
+	// leaves the field unset. The field was in the VM API before this class
+	// API, so the class supplies a default and cannot bound it. Not yet
+	// applied to VMs.
+	// +optional
+	ChangeBlockTracking *BoolDefault `json:"changeBlockTracking,omitempty"`
+
+	// BootDiskCapacity is the boot disk capacity a VM gets when it leaves the
+	// field unset. The class supplies a default and cannot bound it. Not yet
+	// applied to VMs.
+	// +optional
+	BootDiskCapacity *QuantityDefault `json:"bootDiskCapacity,omitempty"`
+
+	// DefaultVolumeProvisioningMode is the provisioning mode of the volumes a
+	// VM gets when it leaves the field unset. The class supplies a default
+	// and cannot bound it. Not yet applied to VMs.
+	// +optional
+	DefaultVolumeProvisioningMode *VolumeProvisioningModeDefault `json:"defaultVolumeProvisioningMode,omitempty"`
 }

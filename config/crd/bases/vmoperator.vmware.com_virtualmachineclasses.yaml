@@ -1206,6 +1206,35 @@ spec:
                   If unset, the class lists no advanced configuration policies, and
                   unlistedFieldPolicy decides which advanced settings a VM may set.
                 properties:
+                  bootDiskCapacity:
+                    description: |-
+                      BootDiskCapacity is the boot disk capacity a VM gets when it leaves the
+                      field unset. The class supplies a default and cannot bound it. Not yet
+                      applied to VMs.
+                    properties:
+                      default:
+                        anyOf:
+                        - type: integer
+                        - type: string
+                        description: Default is the value the class supplies.
+                        pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                        x-kubernetes-int-or-string: true
+                    type: object
+                    x-kubernetes-validations:
+                    - message: default must be greater than zero
+                      rule: '!has(self.default) || quantity(string(self.default)).compareTo(quantity(''0''))
+                        > 0'
+                  changeBlockTracking:
+                    description: |-
+                      ChangeBlockTracking is the change block tracking a VM gets when it
+                      leaves the field unset. The field was in the VM API before this class
+                      API, so the class supplies a default and cannot bound it. Not yet
+                      applied to VMs.
+                    properties:
+                      default:
+                        description: Default is the value the class supplies.
+                        type: boolean
+                    type: object
                   cpuAffinityExclusiveNoStatsEnabled:
                     description: |-
                       CPUAffinityExclusiveNoStatsEnabled disables per-VM CPU accounting.
@@ -1228,6 +1257,20 @@ spec:
                     x-kubernetes-validations:
                     - message: a fixed boolean requires a default
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
+                  defaultVolumeProvisioningMode:
+                    description: |-
+                      DefaultVolumeProvisioningMode is the provisioning mode of the volumes a
+                      VM gets when it leaves the field unset. The class supplies a default
+                      and cannot bound it. Not yet applied to VMs.
+                    properties:
+                      default:
+                        description: Default is the value the class supplies.
+                        enum:
+                        - Thin
+                        - Thick
+                        - ThickEagerZero
+                        type: string
+                    type: object
                   extraConfig:
                     description: |-
                       ExtraConfig describes additional key/value configuration items that have
@@ -1594,6 +1637,81 @@ spec:
                     - message: a fixed boolean requires a default
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                 type: object
+              bootOptions:
+                description: BootOptions describes the boot option defaults of the
+                  class.
+                properties:
+                  bootDelay:
+                    description: BootDelay is the delay before starting the boot sequence.
+                    properties:
+                      default:
+                        description: Default is the value the class supplies.
+                        type: string
+                    type: object
+                    x-kubernetes-validations:
+                    - message: default must not be negative
+                      rule: '!has(self.default) || duration(self.default) >= duration(''0s'')'
+                  bootRetry:
+                    description: BootRetry controls whether a VM that fails to boot
+                      tries again.
+                    properties:
+                      default:
+                        description: Default is the value the class supplies.
+                        type: string
+                    type: object
+                  bootRetryDelay:
+                    description: |-
+                      BootRetryDelay is the interval between a boot failure and the next
+                      attempt. It requires a bootRetry default of Enabled.
+                    properties:
+                      default:
+                        description: Default is the value the class supplies.
+                        type: string
+                    type: object
+                    x-kubernetes-validations:
+                    - message: default must not be negative
+                      rule: '!has(self.default) || duration(self.default) >= duration(''0s'')'
+                  efiSecureBoot:
+                    description: EFISecureBoot controls whether EFI secure boot checks
+                      signatures.
+                    properties:
+                      default:
+                        description: Default is the value the class supplies.
+                        enum:
+                        - Enabled
+                        - Disabled
+                        type: string
+                    type: object
+                  firmware:
+                    description: Firmware is the firmware a VM gets when it, and its
+                      image, name none.
+                    properties:
+                      default:
+                        description: Default is the value the class supplies.
+                        enum:
+                        - bios
+                        - efi
+                        type: string
+                    type: object
+                  networkBootProtocol:
+                    description: |-
+                      NetworkBootProtocol is the protocol to attempt during PXE network boot or
+                      NetBoot.
+                    properties:
+                      default:
+                        description: Default is the value the class supplies.
+                        enum:
+                        - IP4
+                        - IP6
+                        type: string
+                    type: object
+                type: object
+                x-kubernetes-validations:
+                - message: a bootRetryDelay default requires a bootRetry default of
+                    Enabled
+                  rule: '!has(self.bootRetryDelay) || !has(self.bootRetryDelay.default)
+                    || (has(self.bootRetry) && has(self.bootRetry.default) && self.bootRetry.default
+                    == ''Enabled'')'
               configSpec:
                 description: |-
                   ConfigSpec describes additional configuration information for a
@@ -1818,6 +1936,24 @@ spec:
                     x-kubernetes-validations:
                     - message: a fixed boolean requires a default
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
+                  reservationLockedToMax:
+                    description: |-
+                      ReservationLockedToMax controls whether the CPU reservation is locked
+                      to the maximum the host can provide. It exists in vSphere only from
+                      hardware version vmx-23. Not yet enforced against VMs: the class stores
+                      and validates its shape.
+                    properties:
+                      allowOverride:
+                        description: AllowOverride permits a different value below
+                          this class.
+                        type: boolean
+                      default:
+                        description: Default is the value supplied by the class.
+                        type: boolean
+                    type: object
+                    x-kubernetes-validations:
+                    - message: a fixed boolean requires a default
+                      rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                   topology:
                     description: |-
                       Topology describes guest CPU topology.
@@ -1866,6 +2002,43 @@ spec:
                         - message: default must not exceed max
                           rule: '!has(self.max) || !has(self.default) || self.default
                             <= self.max'
+                      exposeVNUMAOnCPUHotAdd:
+                        description: |-
+                          ExposeVNUMAOnCPUHotAdd controls whether the VM exposes its virtual NUMA
+                          topology when CPU hot add is enabled. Not yet enforced against VMs: the
+                          class stores and validates its shape.
+                        properties:
+                          allowOverride:
+                            description: AllowOverride permits a different value below
+                              this class.
+                            type: boolean
+                          default:
+                            description: Default is the value supplied by the class.
+                            type: boolean
+                        type: object
+                        x-kubernetes-validations:
+                        - message: a fixed boolean requires a default
+                          rule: '!has(self.allowOverride) || self.allowOverride ||
+                            has(self.default)'
+                      numaFixedAutoAffinityEnabled:
+                        description: |-
+                          NUMAFixedAutoAffinityEnabled controls whether vSphere fixes the
+                          automatic NUMA affinity of the VM. It exists in vSphere only from
+                          hardware version vmx-23. Not yet enforced against VMs: the class stores
+                          and validates its shape.
+                        properties:
+                          allowOverride:
+                            description: AllowOverride permits a different value below
+                              this class.
+                            type: boolean
+                          default:
+                            description: Default is the value supplied by the class.
+                            type: boolean
+                        type: object
+                        x-kubernetes-validations:
+                        - message: a fixed boolean requires a default
+                          rule: '!has(self.allowOverride) || self.allowOverride ||
+                            has(self.default)'
                       vnumaNodeCount:
                         description: |-
                           VNUMANodeCount is the number of virtual NUMA nodes; zero means auto. The
@@ -2005,6 +2178,7 @@ spec:
                               minimum: 0
                               type: integer
                           type: object
+                        maxItems: 64
                         type: array
                         x-kubernetes-list-type: atomic
                       count:
@@ -2203,6 +2377,26 @@ spec:
                               - message: min must not exceed max
                                 rule: '!has(self.min) || !has(self.max) || self.min
                                   <= self.max'
+                            enableUVM:
+                              description: |-
+                                EnableUVM describes whether a VM may change the unified virtual memory
+                                of the devices this entry matches. Not yet enforced against VMs: the
+                                class stores and validates its shape, and the VM field and the checks
+                                against it are later changes.
+                              properties:
+                                allowOverride:
+                                  description: AllowOverride permits a different value
+                                    below this class.
+                                  type: boolean
+                                default:
+                                  description: Default is the value supplied by the
+                                    class.
+                                  type: boolean
+                              type: object
+                              x-kubernetes-validations:
+                              - message: a fixed boolean requires a default
+                                rule: '!has(self.allowOverride) || self.allowOverride
+                                  || has(self.default)'
                             profileName:
                               description: |-
                                 ProfileName is a glob pattern that is not empty. A name without any of the
@@ -2215,6 +2409,7 @@ spec:
                               minLength: 1
                               type: string
                           type: object
+                        maxItems: 64
                         type: array
                         x-kubernetes-list-type: atomic
                       count:
@@ -2250,6 +2445,12 @@ spec:
                           description: VGPUDevice is one vGPU device a class supplies
                             to a VM.
                           properties:
+                            enableUVM:
+                              description: |-
+                                EnableUVM enables unified virtual memory for the device. Not yet
+                                applied to VMs: the class stores and validates its shape, and the VM
+                                field is a later change.
+                              type: boolean
                             name:
                               description: |-
                                 Name identifies the device. It is unique among the devices of this list and
@@ -3133,6 +3334,35 @@ spec:
                         If unset, the class does not list this section, or its resolved policy
                         is not valid in the zone.
                       properties:
+                        bootDiskCapacity:
+                          description: |-
+                            BootDiskCapacity is the boot disk capacity a VM gets when it leaves the
+                            field unset. The class supplies a default and cannot bound it. Not yet
+                            applied to VMs.
+                          properties:
+                            default:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              description: Default is the value the class supplies.
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                          type: object
+                          x-kubernetes-validations:
+                          - message: default must be greater than zero
+                            rule: '!has(self.default) || quantity(string(self.default)).compareTo(quantity(''0''))
+                              > 0'
+                        changeBlockTracking:
+                          description: |-
+                            ChangeBlockTracking is the change block tracking a VM gets when it
+                            leaves the field unset. The field was in the VM API before this class
+                            API, so the class supplies a default and cannot bound it. Not yet
+                            applied to VMs.
+                          properties:
+                            default:
+                              description: Default is the value the class supplies.
+                              type: boolean
+                          type: object
                         cpuAffinityExclusiveNoStatsEnabled:
                           description: |-
                             CPUAffinityExclusiveNoStatsEnabled disables per-VM CPU accounting.
@@ -3156,6 +3386,20 @@ spec:
                           - message: a fixed boolean requires a default
                             rule: '!has(self.allowOverride) || self.allowOverride
                               || has(self.default)'
+                        defaultVolumeProvisioningMode:
+                          description: |-
+                            DefaultVolumeProvisioningMode is the provisioning mode of the volumes a
+                            VM gets when it leaves the field unset. The class supplies a default
+                            and cannot bound it. Not yet applied to VMs.
+                          properties:
+                            default:
+                              description: Default is the value the class supplies.
+                              enum:
+                              - Thin
+                              - Thick
+                              - ThickEagerZero
+                              type: string
+                          type: object
                         extraConfig:
                           description: |-
                             ExtraConfig describes additional key/value configuration items that have
@@ -3800,6 +4044,25 @@ spec:
                           - message: a fixed boolean requires a default
                             rule: '!has(self.allowOverride) || self.allowOverride
                               || has(self.default)'
+                        reservationLockedToMax:
+                          description: |-
+                            ReservationLockedToMax controls whether the CPU reservation is locked
+                            to the maximum the host can provide. It exists in vSphere only from
+                            hardware version vmx-23. Not yet enforced against VMs: the class stores
+                            and validates its shape.
+                          properties:
+                            allowOverride:
+                              description: AllowOverride permits a different value
+                                below this class.
+                              type: boolean
+                            default:
+                              description: Default is the value supplied by the class.
+                              type: boolean
+                          type: object
+                          x-kubernetes-validations:
+                          - message: a fixed boolean requires a default
+                            rule: '!has(self.allowOverride) || self.allowOverride
+                              || has(self.default)'
                         topology:
                           description: |-
                             Topology describes guest CPU topology.
@@ -3848,6 +4111,45 @@ spec:
                               - message: default must not exceed max
                                 rule: '!has(self.max) || !has(self.default) || self.default
                                   <= self.max'
+                            exposeVNUMAOnCPUHotAdd:
+                              description: |-
+                                ExposeVNUMAOnCPUHotAdd controls whether the VM exposes its virtual NUMA
+                                topology when CPU hot add is enabled. Not yet enforced against VMs: the
+                                class stores and validates its shape.
+                              properties:
+                                allowOverride:
+                                  description: AllowOverride permits a different value
+                                    below this class.
+                                  type: boolean
+                                default:
+                                  description: Default is the value supplied by the
+                                    class.
+                                  type: boolean
+                              type: object
+                              x-kubernetes-validations:
+                              - message: a fixed boolean requires a default
+                                rule: '!has(self.allowOverride) || self.allowOverride
+                                  || has(self.default)'
+                            numaFixedAutoAffinityEnabled:
+                              description: |-
+                                NUMAFixedAutoAffinityEnabled controls whether vSphere fixes the
+                                automatic NUMA affinity of the VM. It exists in vSphere only from
+                                hardware version vmx-23. Not yet enforced against VMs: the class stores
+                                and validates its shape.
+                              properties:
+                                allowOverride:
+                                  description: AllowOverride permits a different value
+                                    below this class.
+                                  type: boolean
+                                default:
+                                  description: Default is the value supplied by the
+                                    class.
+                                  type: boolean
+                              type: object
+                              x-kubernetes-validations:
+                              - message: a fixed boolean requires a default
+                                rule: '!has(self.allowOverride) || self.allowOverride
+                                  || has(self.default)'
                             vnumaNodeCount:
                               description: |-
                                 VNUMANodeCount is the number of virtual NUMA nodes; zero means auto. The
@@ -3968,6 +4270,7 @@ spec:
                                     minimum: 0
                                     type: integer
                                 type: object
+                              maxItems: 64
                               type: array
                               x-kubernetes-list-type: atomic
                             count:
@@ -4169,6 +4472,26 @@ spec:
                                     - message: min must not exceed max
                                       rule: '!has(self.min) || !has(self.max) || self.min
                                         <= self.max'
+                                  enableUVM:
+                                    description: |-
+                                      EnableUVM describes whether a VM may change the unified virtual memory
+                                      of the devices this entry matches. Not yet enforced against VMs: the
+                                      class stores and validates its shape, and the VM field and the checks
+                                      against it are later changes.
+                                    properties:
+                                      allowOverride:
+                                        description: AllowOverride permits a different
+                                          value below this class.
+                                        type: boolean
+                                      default:
+                                        description: Default is the value supplied
+                                          by the class.
+                                        type: boolean
+                                    type: object
+                                    x-kubernetes-validations:
+                                    - message: a fixed boolean requires a default
+                                      rule: '!has(self.allowOverride) || self.allowOverride
+                                        || has(self.default)'
                                   profileName:
                                     description: |-
                                       ProfileName is a glob pattern that is not empty. A name without any of the
@@ -4181,6 +4504,7 @@ spec:
                                     minLength: 1
                                     type: string
                                 type: object
+                              maxItems: 64
                               type: array
                               x-kubernetes-list-type: atomic
                             count:
@@ -4217,6 +4541,12 @@ spec:
                                 description: VGPUDevice is one vGPU device a class
                                   supplies to a VM.
                                 properties:
+                                  enableUVM:
+                                    description: |-
+                                      EnableUVM enables unified virtual memory for the device. Not yet
+                                      applied to VMs: the class stores and validates its shape, and the VM
+                                      field is a later change.
+                                    type: boolean
                                   name:
                                     description: |-
                                       Name identifies the device. It is unique among the devices of this list and

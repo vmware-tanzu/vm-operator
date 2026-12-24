@@ -206,6 +206,7 @@ func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
 		restoreUnchangedClassPolicy(&group.dst.Memory, group.preserved.Memory, group.projected.Memory)
 	}
 	restoreClassCompute(dst, preserved, projected)
+	restoreClassNewFields(dst, preserved, projected)
 	restoreUnchangedClassPolicy(&dst.ReservedProfileName, preserved.ReservedProfileName, projected.ReservedProfileName)
 	restoreUnchangedClassPolicy(&dst.Network, preserved.Network, projected.Network)
 }
@@ -274,6 +275,7 @@ func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.Object
 	data.Spec.Resources = in.Spec.Resources
 	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName
 	data.Spec.Network = in.Spec.Network
+	data.Spec.BootOptions = in.Spec.BootOptions
 	data.Spec.Hardware.VGPUs = in.Spec.Hardware.VGPUs
 	data.Spec.Hardware.DynamicDirectPathIODevices = in.Spec.Hardware.DynamicDirectPathIODevices
 	data.Spec.UnlistedFieldPolicy = in.Spec.UnlistedFieldPolicy
@@ -293,6 +295,7 @@ func PreserveClassInstanceConversionData(in *VirtualMachineClassInstance, outMet
 	data.Spec.Resources = in.Spec.Resources
 	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName
 	data.Spec.Network = in.Spec.Network
+	data.Spec.BootOptions = in.Spec.BootOptions
 	data.Spec.Hardware.VGPUs = in.Spec.Hardware.VGPUs
 	data.Spec.Hardware.DynamicDirectPathIODevices = in.Spec.Hardware.DynamicDirectPathIODevices
 	data.Spec.UnlistedFieldPolicy = in.Spec.UnlistedFieldPolicy

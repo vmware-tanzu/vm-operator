@@ -103,7 +103,6 @@ type LongRange struct {
 // unless the class names it.
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.allowed) || self.default in self.allowed",message="default must be allowed"
 // +kubebuilder:validation:XValidation:rule="!has(self.allowed) || size(self.allowed) == 0 || has(self.default)",message="a non-empty allowed list requires a default"
-// +kubebuilder:validation:XValidation:rule="!has(self.allowed) || self.allowed.all(x, self.allowed.exists_one(y, y == x))",message="allowed values must be unique"
 type EnumPolicy struct {
 	// Default is the value supplied by this class, at most 253 characters. It must
 	// be set when allowed is not empty, and must be one of the allowed values.
@@ -115,7 +114,7 @@ type EnumPolicy struct {
 	// list holds at most 64 unique values of at most 253 characters each.
 	// If unset, any value is permitted.
 	// +optional
-	// +listType=atomic
+	// +listType=set
 	// +kubebuilder:validation:MaxItems=64
 	// +kubebuilder:validation:items:MaxLength=253
 	Allowed *[]string `json:"allowed,omitempty"`

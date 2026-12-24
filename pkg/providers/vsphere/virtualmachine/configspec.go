@@ -188,7 +188,7 @@ func classSharesInfo(p *vmopv1.VirtualMachineClassSharesPolicy) *vimtypes.Shares
 	if p == nil || p.Level == nil || p.Level.Default == nil {
 		return nil
 	}
-	switch *p.Level.Default {
+	switch vmopv1.SharesLevel(*p.Level.Default) {
 	case vmopv1.SharesLevelLow:
 		return &vimtypes.SharesInfo{Level: vimtypes.SharesLevelLow}
 	case vmopv1.SharesLevelNormal:

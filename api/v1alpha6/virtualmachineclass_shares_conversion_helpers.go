@@ -73,9 +73,7 @@ func classSharesFields(spec *VirtualMachineClassSpec) []classSharesField {
 // fixedClassShares is a policy that fixes the level, and the count of the
 // custom level.
 func fixedClassShares(level SharesLevel, count *int32) *VirtualMachineClassSharesPolicy {
-	policy := &VirtualMachineClassSharesPolicy{
-		Level: &SharesLevelPolicy{Default: &level, Allowed: &[]SharesLevel{level}},
-	}
+	policy := &VirtualMachineClassSharesPolicy{Level: FixedClassEnum(string(level))}
 	if count != nil {
 		n := *count
 		policy.Value = &SharesValueRange{Min: &n, Max: &n, Default: &n}
@@ -89,7 +87,7 @@ func classSharesDefault(policy *VirtualMachineClassSharesPolicy) (SharesLevel, i
 	if policy == nil || policy.Level == nil || policy.Level.Default == nil {
 		return "", 0, false
 	}
-	level := *policy.Level.Default
+	level := SharesLevel(*policy.Level.Default)
 	if level != SharesLevelCustom {
 		return level, 0, true
 	}

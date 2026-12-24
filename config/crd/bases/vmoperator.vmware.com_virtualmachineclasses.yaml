@@ -1894,7 +1894,7 @@ spec:
                           type: string
                         maxItems: 64
                         type: array
-                        x-kubernetes-list-type: atomic
+                        x-kubernetes-list-type: set
                       default:
                         description: |-
                           Default is the value supplied by this class, at most 253 characters. It must
@@ -1913,16 +1913,11 @@ spec:
                         or HighWithHyperthreading
                       rule: '!has(self.default) || self.default in [''Normal'', ''High'',
                         ''HighWithHyperthreading'']'
-                    - message: multiple allowed values require a default
-                      rule: '!has(self.allowed) || size(self.allowed) <= 1 || has(self.default)'
                     - message: default must be allowed
                       rule: '!has(self.default) || !has(self.allowed) || self.default
                         in self.allowed'
                     - message: a non-empty allowed list requires a default
                       rule: '!has(self.allowed) || size(self.allowed) == 0 || has(self.default)'
-                    - message: allowed values must be unique
-                      rule: '!has(self.allowed) || self.allowed.all(x, self.allowed.exists_one(y,
-                        y == x))'
                   nestedHardwareVirtualizationEnabled:
                     description: |-
                       NestedHardwareVirtualizationEnabled exposes hardware-assisted
@@ -2961,7 +2956,7 @@ spec:
                       type: string
                     maxItems: 64
                     type: array
-                    x-kubernetes-list-type: atomic
+                    x-kubernetes-list-type: set
                   default:
                     description: |-
                       Default is the value supplied by this class, at most 253 characters. It must
@@ -2993,9 +2988,6 @@ spec:
                     in self.allowed'
                 - message: a non-empty allowed list requires a default
                   rule: '!has(self.allowed) || size(self.allowed) == 0 || has(self.default)'
-                - message: allowed values must be unique
-                  rule: '!has(self.allowed) || self.allowed.all(x, self.allowed.exists_one(y,
-                    y == x))'
               reservedSlots:
                 description: |-
                   ReservedSlots describes the number of slots reserved for VMs that use
@@ -3250,48 +3242,44 @@ spec:
                         properties:
                           level:
                             description: |-
-                              Level is the shares level policy: the default level and the permitted
-                              levels, each Low, Normal, High or Custom.
+                              Level is the shares level policy. The default and every allowed value must
+                              be Low, Normal, High or Custom. A default of Custom requires value.default,
+                              and allowed must include Custom when value is set.
                               If unset, the class supplies no default level.
                             properties:
                               allowed:
                                 description: |-
-                                  Allowed contains the permitted levels, at most four unique values of Low,
-                                  Normal, High and Custom. An empty list permits none. A non-empty list
-                                  requires default, and must include Custom when value is set.
-                                  If unset, every level is permitted.
+                                  Allowed contains the permitted values. An empty list permits none. The
+                                  list holds at most 64 unique values of at most 253 characters each.
+                                  If unset, any value is permitted.
                                 items:
-                                  description: |-
-                                    SharesLevel names a shares level.
-
-                                    Its values are relative priority levels.
-                                  enum:
-                                  - Low
-                                  - Normal
-                                  - High
-                                  - Custom
+                                  maxLength: 253
                                   type: string
-                                maxItems: 4
+                                maxItems: 64
                                 type: array
                                 x-kubernetes-list-type: set
                               default:
                                 description: |-
-                                  Default is the level the class supplies: Low, Normal, High or Custom. It
-                                  must be in allowed when allowed is set, and Custom requires value.default.
-                                  If unset, the class supplies no default level.
-                                enum:
-                                - Low
-                                - Normal
-                                - High
-                                - Custom
+                                  Default is the value supplied by this class, at most 253 characters. It must
+                                  be set when allowed is not empty, and must be one of the allowed values.
+                                  If unset, the class supplies no default value.
+                                maxLength: 253
                                 type: string
                               required:
                                 description: |-
-                                  Required disallows an empty level after defaulting.
-                                  If unset, an empty level is permitted.
+                                  Required disallows an empty value after defaulting.
+                                  If unset, an empty value is permitted.
                                 type: boolean
                             type: object
                             x-kubernetes-validations:
+                            - message: level default must be one of Low, Normal, High
+                                or Custom
+                              rule: '!has(self.default) || self.default in [''Low'',
+                                ''Normal'', ''High'', ''Custom'']'
+                            - message: allowed levels must be Low, Normal, High or
+                                Custom
+                              rule: '!has(self.allowed) || self.allowed.all(l, l in
+                                [''Low'', ''Normal'', ''High'', ''Custom''])'
                             - message: default must be allowed
                               rule: '!has(self.default) || !has(self.allowed) || self.default
                                 in self.allowed'
@@ -3361,48 +3349,44 @@ spec:
                         properties:
                           level:
                             description: |-
-                              Level is the shares level policy: the default level and the permitted
-                              levels, each Low, Normal, High or Custom.
+                              Level is the shares level policy. The default and every allowed value must
+                              be Low, Normal, High or Custom. A default of Custom requires value.default,
+                              and allowed must include Custom when value is set.
                               If unset, the class supplies no default level.
                             properties:
                               allowed:
                                 description: |-
-                                  Allowed contains the permitted levels, at most four unique values of Low,
-                                  Normal, High and Custom. An empty list permits none. A non-empty list
-                                  requires default, and must include Custom when value is set.
-                                  If unset, every level is permitted.
+                                  Allowed contains the permitted values. An empty list permits none. The
+                                  list holds at most 64 unique values of at most 253 characters each.
+                                  If unset, any value is permitted.
                                 items:
-                                  description: |-
-                                    SharesLevel names a shares level.
-
-                                    Its values are relative priority levels.
-                                  enum:
-                                  - Low
-                                  - Normal
-                                  - High
-                                  - Custom
+                                  maxLength: 253
                                   type: string
-                                maxItems: 4
+                                maxItems: 64
                                 type: array
                                 x-kubernetes-list-type: set
                               default:
                                 description: |-
-                                  Default is the level the class supplies: Low, Normal, High or Custom. It
-                                  must be in allowed when allowed is set, and Custom requires value.default.
-                                  If unset, the class supplies no default level.
-                                enum:
-                                - Low
-                                - Normal
-                                - High
-                                - Custom
+                                  Default is the value supplied by this class, at most 253 characters. It must
+                                  be set when allowed is not empty, and must be one of the allowed values.
+                                  If unset, the class supplies no default value.
+                                maxLength: 253
                                 type: string
                               required:
                                 description: |-
-                                  Required disallows an empty level after defaulting.
-                                  If unset, an empty level is permitted.
+                                  Required disallows an empty value after defaulting.
+                                  If unset, an empty value is permitted.
                                 type: boolean
                             type: object
                             x-kubernetes-validations:
+                            - message: level default must be one of Low, Normal, High
+                                or Custom
+                              rule: '!has(self.default) || self.default in [''Low'',
+                                ''Normal'', ''High'', ''Custom'']'
+                            - message: allowed levels must be Low, Normal, High or
+                                Custom
+                              rule: '!has(self.allowed) || self.allowed.all(l, l in
+                                [''Low'', ''Normal'', ''High'', ''Custom''])'
                             - message: default must be allowed
                               rule: '!has(self.default) || !has(self.allowed) || self.default
                                 in self.allowed'
@@ -3989,7 +3973,7 @@ spec:
                                 type: string
                               maxItems: 64
                               type: array
-                              x-kubernetes-list-type: atomic
+                              x-kubernetes-list-type: set
                             default:
                               description: |-
                                 Default is the value supplied by this class, at most 253 characters. It must
@@ -4008,18 +3992,12 @@ spec:
                               High, or HighWithHyperthreading
                             rule: '!has(self.default) || self.default in [''Normal'',
                               ''High'', ''HighWithHyperthreading'']'
-                          - message: multiple allowed values require a default
-                            rule: '!has(self.allowed) || size(self.allowed) <= 1 ||
-                              has(self.default)'
                           - message: default must be allowed
                             rule: '!has(self.default) || !has(self.allowed) || self.default
                               in self.allowed'
                           - message: a non-empty allowed list requires a default
                             rule: '!has(self.allowed) || size(self.allowed) == 0 ||
                               has(self.default)'
-                          - message: allowed values must be unique
-                            rule: '!has(self.allowed) || self.allowed.all(x, self.allowed.exists_one(y,
-                              y == x))'
                         nestedHardwareVirtualizationEnabled:
                           description: |-
                             NestedHardwareVirtualizationEnabled exposes hardware-assisted
@@ -5036,7 +5014,7 @@ spec:
                             type: string
                           maxItems: 64
                           type: array
-                          x-kubernetes-list-type: atomic
+                          x-kubernetes-list-type: set
                         default:
                           description: |-
                             Default is the value supplied by this class, at most 253 characters. It must
@@ -5056,9 +5034,6 @@ spec:
                           in self.allowed'
                       - message: a non-empty allowed list requires a default
                         rule: '!has(self.allowed) || size(self.allowed) == 0 || has(self.default)'
-                      - message: allowed values must be unique
-                        rule: '!has(self.allowed) || self.allowed.all(x, self.allowed.exists_one(y,
-                          y == x))'
                     resources:
                       description: |-
                         Resources describes the resolved reservation and limit policy.
@@ -5303,48 +5278,44 @@ spec:
                               properties:
                                 level:
                                   description: |-
-                                    Level is the shares level policy: the default level and the permitted
-                                    levels, each Low, Normal, High or Custom.
+                                    Level is the shares level policy. The default and every allowed value must
+                                    be Low, Normal, High or Custom. A default of Custom requires value.default,
+                                    and allowed must include Custom when value is set.
                                     If unset, the class supplies no default level.
                                   properties:
                                     allowed:
                                       description: |-
-                                        Allowed contains the permitted levels, at most four unique values of Low,
-                                        Normal, High and Custom. An empty list permits none. A non-empty list
-                                        requires default, and must include Custom when value is set.
-                                        If unset, every level is permitted.
+                                        Allowed contains the permitted values. An empty list permits none. The
+                                        list holds at most 64 unique values of at most 253 characters each.
+                                        If unset, any value is permitted.
                                       items:
-                                        description: |-
-                                          SharesLevel names a shares level.
-
-                                          Its values are relative priority levels.
-                                        enum:
-                                        - Low
-                                        - Normal
-                                        - High
-                                        - Custom
+                                        maxLength: 253
                                         type: string
-                                      maxItems: 4
+                                      maxItems: 64
                                       type: array
                                       x-kubernetes-list-type: set
                                     default:
                                       description: |-
-                                        Default is the level the class supplies: Low, Normal, High or Custom. It
-                                        must be in allowed when allowed is set, and Custom requires value.default.
-                                        If unset, the class supplies no default level.
-                                      enum:
-                                      - Low
-                                      - Normal
-                                      - High
-                                      - Custom
+                                        Default is the value supplied by this class, at most 253 characters. It must
+                                        be set when allowed is not empty, and must be one of the allowed values.
+                                        If unset, the class supplies no default value.
+                                      maxLength: 253
                                       type: string
                                     required:
                                       description: |-
-                                        Required disallows an empty level after defaulting.
-                                        If unset, an empty level is permitted.
+                                        Required disallows an empty value after defaulting.
+                                        If unset, an empty value is permitted.
                                       type: boolean
                                   type: object
                                   x-kubernetes-validations:
+                                  - message: level default must be one of Low, Normal,
+                                      High or Custom
+                                    rule: '!has(self.default) || self.default in [''Low'',
+                                      ''Normal'', ''High'', ''Custom'']'
+                                  - message: allowed levels must be Low, Normal, High
+                                      or Custom
+                                    rule: '!has(self.allowed) || self.allowed.all(l,
+                                      l in [''Low'', ''Normal'', ''High'', ''Custom''])'
                                   - message: default must be allowed
                                     rule: '!has(self.default) || !has(self.allowed)
                                       || self.default in self.allowed'
@@ -5419,48 +5390,44 @@ spec:
                               properties:
                                 level:
                                   description: |-
-                                    Level is the shares level policy: the default level and the permitted
-                                    levels, each Low, Normal, High or Custom.
+                                    Level is the shares level policy. The default and every allowed value must
+                                    be Low, Normal, High or Custom. A default of Custom requires value.default,
+                                    and allowed must include Custom when value is set.
                                     If unset, the class supplies no default level.
                                   properties:
                                     allowed:
                                       description: |-
-                                        Allowed contains the permitted levels, at most four unique values of Low,
-                                        Normal, High and Custom. An empty list permits none. A non-empty list
-                                        requires default, and must include Custom when value is set.
-                                        If unset, every level is permitted.
+                                        Allowed contains the permitted values. An empty list permits none. The
+                                        list holds at most 64 unique values of at most 253 characters each.
+                                        If unset, any value is permitted.
                                       items:
-                                        description: |-
-                                          SharesLevel names a shares level.
-
-                                          Its values are relative priority levels.
-                                        enum:
-                                        - Low
-                                        - Normal
-                                        - High
-                                        - Custom
+                                        maxLength: 253
                                         type: string
-                                      maxItems: 4
+                                      maxItems: 64
                                       type: array
                                       x-kubernetes-list-type: set
                                     default:
                                       description: |-
-                                        Default is the level the class supplies: Low, Normal, High or Custom. It
-                                        must be in allowed when allowed is set, and Custom requires value.default.
-                                        If unset, the class supplies no default level.
-                                      enum:
-                                      - Low
-                                      - Normal
-                                      - High
-                                      - Custom
+                                        Default is the value supplied by this class, at most 253 characters. It must
+                                        be set when allowed is not empty, and must be one of the allowed values.
+                                        If unset, the class supplies no default value.
+                                      maxLength: 253
                                       type: string
                                     required:
                                       description: |-
-                                        Required disallows an empty level after defaulting.
-                                        If unset, an empty level is permitted.
+                                        Required disallows an empty value after defaulting.
+                                        If unset, an empty value is permitted.
                                       type: boolean
                                   type: object
                                   x-kubernetes-validations:
+                                  - message: level default must be one of Low, Normal,
+                                      High or Custom
+                                    rule: '!has(self.default) || self.default in [''Low'',
+                                      ''Normal'', ''High'', ''Custom'']'
+                                  - message: allowed levels must be Low, Normal, High
+                                      or Custom
+                                    rule: '!has(self.allowed) || self.allowed.all(l,
+                                      l in [''Low'', ''Normal'', ''High'', ''Custom''])'
                                   - message: default must be allowed
                                     rule: '!has(self.default) || !has(self.allowed)
                                       || self.default in self.allowed'

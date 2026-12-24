@@ -97,10 +97,10 @@ var _ = Describe("CreateConfigSpec", func() {
 			BeforeEach(func() {
 				vmClassSpec.Resources.Shares = &vmopv1.VirtualMachineClassResourceShares{
 					CPU: &vmopv1.VirtualMachineClassSharesPolicy{
-						Level: &vmopv1.SharesLevelPolicy{Default: ptr.To(vmopv1.SharesLevelHigh)},
+						Level: &vmopv1.EnumPolicy{Default: ptr.To(string(vmopv1.SharesLevelHigh))},
 					},
 					Memory: &vmopv1.VirtualMachineClassSharesPolicy{
-						Level: &vmopv1.SharesLevelPolicy{Default: ptr.To(vmopv1.SharesLevelCustom)},
+						Level: &vmopv1.EnumPolicy{Default: ptr.To(string(vmopv1.SharesLevelCustom))},
 						Value: &vmopv1.SharesValueRange{Default: ptr.To[int32](5000)},
 					},
 				}
@@ -118,7 +118,7 @@ var _ = Describe("CreateConfigSpec", func() {
 			BeforeEach(func() {
 				vmClassSpec.Resources.Shares = &vmopv1.VirtualMachineClassResourceShares{
 					CPU: &vmopv1.VirtualMachineClassSharesPolicy{
-						Level: &vmopv1.SharesLevelPolicy{Default: ptr.To(vmopv1.SharesLevelCustom)},
+						Level: &vmopv1.EnumPolicy{Default: ptr.To(string(vmopv1.SharesLevelCustom))},
 					},
 				}
 			})

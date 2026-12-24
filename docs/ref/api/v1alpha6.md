@@ -576,18 +576,20 @@ unless the class names it.
 _Appears in:_
 - [VirtualMachineClassCPUAdvancedPolicy](#virtualmachineclasscpuadvancedpolicy)
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
+- [VirtualMachineClassSharesPolicy](#virtualmachineclasssharespolicy)
 - [VirtualMachineClassSpec](#virtualmachineclassspec)
 - [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
 | Field | Description |
 | --- | --- |
-| `default` _string_ | Default is the value supplied by this class. |
-| `allowed` _string_ | Allowed contains the permitted values. Unset permits any value; an empty
-list permits none.
-The list and its items are bounded so the CEL rules that range over them
-have a fixed worst-case cost. Values are names of namespaced objects, so
-253 (a DNS subdomain) covers any name. |
-| `required` _boolean_ | Required disallows an empty value after defaulting. |
+| `default` _string_ | Default is the value supplied by this class, at most 253 characters. It must
+be set when allowed is not empty, and must be one of the allowed values.
+If unset, the class supplies no default value. |
+| `allowed` _string_ | Allowed contains the permitted values. An empty list permits none. The
+list holds at most 64 unique values of at most 253 characters each.
+If unset, any value is permitted. |
+| `required` _boolean_ | Required disallows an empty value after defaulting.
+If unset, an empty value is permitted. |
 
 ### ExtraConfigAllowed
 
@@ -1175,34 +1177,8 @@ SharesLevel names a shares level.
 Its values are relative priority levels.
 
 _Appears in:_
-- [SharesLevelPolicy](#shareslevelpolicy)
 - [VirtualMachineSharesSpec](#virtualmachinesharesspec)
 
-
-### SharesLevelPolicy
-
-
-
-SharesLevelPolicy describes a default shares level and the permitted levels.
-It has the shape of EnumPolicy, over the four levels. An unset allowed list
-permits every level and an empty one permits none. A non-empty allowed list
-requires an explicit default, so no level is supplied to VMs unless the
-class names it.
-
-_Appears in:_
-- [VirtualMachineClassSharesPolicy](#virtualmachineclasssharespolicy)
-
-| Field | Description |
-| --- | --- |
-| `default` _[SharesLevel](#shareslevel)_ | Default is the level the class supplies: Low, Normal, High or Custom. It
-must be in allowed when allowed is set, and Custom requires value.default.
-If unset, the class supplies no default level. |
-| `allowed` _[SharesLevel](#shareslevel)_ | Allowed contains the permitted levels, at most four unique values of Low,
-Normal, High and Custom. An empty list permits none. A non-empty list
-requires default, and must include Custom when value is set.
-If unset, every level is permitted. |
-| `required` _boolean_ | Required disallows an empty level after defaulting.
-If unset, an empty level is permitted. |
 
 ### SharesValueRange
 
@@ -2639,8 +2615,9 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `level` _[SharesLevelPolicy](#shareslevelpolicy)_ | Level is the shares level policy: the default level and the permitted
-levels, each Low, Normal, High or Custom.
+| `level` _[EnumPolicy](#enumpolicy)_ | Level is the shares level policy. The default and every allowed value must
+be Low, Normal, High or Custom. A default of Custom requires value.default,
+and allowed must include Custom when value is set.
 If unset, the class supplies no default level. |
 | `value` _[SharesValueRange](#sharesvaluerange)_ | Value is the number of shares of the Custom level. A value default
 requires a level default of Custom, a level default of Custom requires a

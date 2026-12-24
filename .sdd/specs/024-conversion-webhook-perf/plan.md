@@ -9,3 +9,7 @@ The current annotation writer converts the entire hub object into nested maps be
 3. Compare decoded annotations with the previous writer, verify older API edits survive round trips and benchmark VM conversion with managed fields. JSON key order can change. The annotation key and decoded data must remain compatible across upgrades and rollbacks.
 
 This refactor leaves field restoration, API schemas and the webhook registration unchanged. It requires no cluster configuration or rollout coordination.
+
+## Phase 2
+
+Only the v1alpha5 VirtualMachine writer stores a subset of the hub spec. Retain the hub JSON field names and full status so the existing reader works with either annotation. Save the complete hub network spec to avoid duplicating the NIC schema. Restore only hub-only fields and explicit DHCP false values, matching NICs by name so client edits and reordering on the spoke survive. Keep the other kinds and versions on the phase 1 writer.

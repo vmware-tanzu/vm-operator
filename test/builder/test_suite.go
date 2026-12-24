@@ -409,6 +409,16 @@ func (s *TestSuite) createManager() {
 		Logger:              ptr.To(pkglog.FromContextOrDefault(s.Context)),
 	}
 
+	// In production, main resolves the cluster's supported network provider
+	// types before creating the manager, and the manager only registers the
+	// APIs of those types. Mirror that here, defaulting to the configured
+	// network provider type.
+	pkgcfg.SetContext(s, func(c *pkgcfg.Config) {
+		if c.ClusterNetworkProviderTypes == "" {
+			c.ClusterNetworkProviderTypes = string(c.NetworkProviderType)
+		}
+	})
+
 	opts.Scheme = runtime.NewScheme()
 	s.manager, err = pkgmgr.New(s, opts)
 

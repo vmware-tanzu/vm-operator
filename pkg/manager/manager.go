@@ -7,6 +7,7 @@ package manager
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/go-logr/logr"
 	admissionv1 "k8s.io/api/admissionregistration/v1"
@@ -48,6 +49,7 @@ import (
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
+	netsetutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube/networksettings"
 )
 
 // Manager is a VM Operator controller manager.
@@ -73,7 +75,6 @@ func New(ctx context.Context, opts Options) (Manager, error) {
 	//
 	// External -- VMware
 	//
-	_ = ncpv1alpha1.AddToScheme(opts.Scheme)
 	_ = cnsv1alpha1.AddToScheme(opts.Scheme)
 	_ = netopv1alpha1.AddToScheme(opts.Scheme)
 	_ = topologyv1.AddToScheme(opts.Scheme)
@@ -102,7 +103,19 @@ func New(ctx context.Context, opts Options) (Manager, error) {
 		_ = mobilityv1a4.AddToScheme(opts.Scheme)
 	}
 
-	if pkgcfg.FromContext(ctx).NetworkProviderType == pkgcfg.NetworkProviderTypeVPC {
+	// Only add the network provider types' APIs that are supported by the
+	// cluster, as resolved at startup from the WorkloadNetworkConfiguration.
+	//
+	// There is intentionally no check for the VDS (and NAMED) provider type:
+	// their network interface types come from the net-operator API, which is
+	// always added above because that same API group also defines the
+	// WorkloadNetworkConfiguration and NetworkSettings types that are needed
+	// regardless of which provider types the cluster supports.
+	providerTypes := netsetutil.GetClusterSupportedProviderTypesFromConfig(ctx)
+	if slices.Contains(providerTypes, pkgcfg.NetworkProviderTypeNSXT) {
+		_ = ncpv1alpha1.AddToScheme(opts.Scheme)
+	}
+	if slices.Contains(providerTypes, pkgcfg.NetworkProviderTypeVPC) {
 		_ = vpcv1alpha1.AddToScheme(opts.Scheme)
 	}
 

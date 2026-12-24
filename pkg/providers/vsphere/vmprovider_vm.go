@@ -2600,6 +2600,12 @@ func (vs *vSphereVMProvider) vmCreateGetVirtualMachineClass(
 		return err
 	}
 
+	if !IsVirtualMachineClassReady(vmCtx, &vmClass) {
+		// The class is written when zone data arrives, which re-enqueues the
+		// VMs that use it, so there is nothing to poll for.
+		return pkgerr.NoRequeueNoErr(fmt.Sprintf("class %s is not ready", vmClass.Name))
+	}
+
 	createArgs.VMClass = vmClass
 
 	return nil
@@ -2695,7 +2701,7 @@ func (vs *vSphereVMProvider) vmCreateGetStoragePrereqs(
 		var addedVolumes bool
 		createArgs.HasInstanceStorage, addedVolumes = AddInstanceStorageVolumes(
 			vmCtx,
-			createArgs.VMClass.Spec.Hardware.InstanceStorage)
+			createArgs.VMClass.Spec.Hardware.InstanceStorage.GetDefault())
 		if addedVolumes {
 			// Return to update the VM Spec with the just added volumes. This is so
 			// that the VM controller will see the VM has instance storage volumes
@@ -3543,7 +3549,10 @@ func (vs *vSphereVMProvider) vmResizeGetArgs(
 			if !apierrors.IsNotFound(err) {
 				return nil, err
 			}
-		} else {
+		} else if IsVirtualMachineClassReady(vmCtx, &vmClass) {
+			// A class that is not ready cannot resize the VM yet, but it
+			// must not hold back the rest of the update, so it is skipped
+			// like a missing class until it is ready.
 			resizeArgs.VMClass = &vmClass
 		}
 	}

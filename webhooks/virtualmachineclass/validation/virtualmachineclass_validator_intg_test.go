@@ -865,7 +865,7 @@ func intgTestsIdentity() {
 		})
 	})
 
-	DescribeTable("a class id or name that is not a DNS subdomain",
+	DescribeTable("a class id or name that is not a DNS subdomain or is too long",
 		func(id, name string) {
 			class.Spec.ExternalID, class.Spec.Name = id, name
 			Expect(ctx.Client.Create(ctx, class)).To(MatchError(ContainSubstring("spec.")))
@@ -873,8 +873,21 @@ func intgTestsIdentity() {
 		Entry("uppercase and underscore id", "Not_A_DNS_Name", ""),
 		Entry("empty label in id", "a..b", ""),
 		Entry("label that starts with a dash in name", "", "a.-b"),
-		Entry("name over 253 characters", "", strings.Repeat("a", 254)),
+		Entry("id over 200 characters", strings.Repeat("a", 201), ""),
+		Entry("name over 200 characters", "", strings.Repeat("a", 201)),
 	)
+
+	It("accepts an id and a name of 200 characters", func() {
+		class.Name = strings.Repeat("n", 200)
+		class.Spec.ExternalID, class.Spec.Name = strings.Repeat("i", 200), class.Name
+		Expect(ctx.Client.Create(ctx, class)).To(Succeed())
+	})
+
+	It("accepts an id scoped with dots", func() {
+		const uuid = "0b7c2f0e-6a53-4c0e-9d0b-3f1f5a6b7c8d"
+		class.Spec.ExternalID = "provider." + uuid + ".tenant." + uuid + ".gold"
+		Expect(ctx.Client.Create(ctx, class)).To(Succeed())
+	})
 
 	When("a class outside the system namespace has a name other than metadata.name", func() {
 		It("rejects it", func() {

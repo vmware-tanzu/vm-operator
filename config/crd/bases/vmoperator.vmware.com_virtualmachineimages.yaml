@@ -1876,16 +1876,15 @@ spec:
                   VMwareSystemProperties describes the observed VMware system properties defined for
                   this image.
                 items:
-                  description: |-
-                    KeyValuePair is useful when wanting to realize a map as a list of key/value
-                    pairs.
+                  description: KeyValuePair is a key with an optional value.
                   properties:
                     key:
                       description: Key is the key part of the key/value pair.
                       type: string
                     value:
-                      description: Value is the optional value part of the key/value
-                        pair.
+                      description: |-
+                        Value is the optional value part of the key/value pair.
+                        If unset, the value is empty.
                       type: string
                   required:
                   - key

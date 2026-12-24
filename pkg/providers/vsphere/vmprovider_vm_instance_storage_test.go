@@ -94,14 +94,16 @@ func vmInstanceStorageTests() {
 	It("create VM with instance storage", func() {
 		Expect(vm.Spec.Volumes).To(BeEmpty())
 
-		vmClass.Spec.Hardware.InstanceStorage = vmopv1.InstanceStorage{
-			StorageClass: vm.Spec.StorageClass,
-			Volumes: []vmopv1.InstanceStorageVolume{
-				{
-					Size: resource.MustParse("256Gi"),
-				},
-				{
-					Size: resource.MustParse("512Gi"),
+		vmClass.Spec.Hardware.InstanceStorage = &vmopv1.InstanceStoragePolicy{
+			Default: &vmopv1.InstanceStorage{
+				StorageClass: vm.Spec.StorageClass,
+				Volumes: []vmopv1.InstanceStorageVolume{
+					{
+						Size: resource.MustParse("256Gi"),
+					},
+					{
+						Size: resource.MustParse("512Gi"),
+					},
 				},
 			},
 		}
@@ -114,7 +116,7 @@ func vmInstanceStorageTests() {
 
 		By("Instance storage volumes should be added to VM", func() {
 			Expect(vmopv1util.IsInstanceStoragePresent(vm)).To(BeTrue())
-			expectInstanceStorageVolumes(vm, vmClass.Spec.Hardware.InstanceStorage)
+			expectInstanceStorageVolumes(vm, vmClass.Spec.Hardware.InstanceStorage.GetDefault())
 		})
 
 		_, err = createOrUpdateAndGetVcVM(ctx, vmProvider, vm)

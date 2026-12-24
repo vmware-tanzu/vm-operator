@@ -42,9 +42,14 @@ func Convert_v1alpha3_VirtualMachineClass_To_v1alpha6_VirtualMachineClass(in *Vi
 	if err := autoConvert_v1alpha3_VirtualMachineClass_To_v1alpha6_VirtualMachineClass(in, out, s); err != nil {
 		return err
 	}
-	return vmopv1.RestoreClassConversionData(&in.ObjectMeta, out,
+	if err := vmopv1.RestoreClassConversionData(&in.ObjectMeta, out,
 		Convert_v1alpha6_VirtualMachineClassSpec_To_v1alpha3_VirtualMachineClassSpec,
-		Convert_v1alpha3_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClassSpec, s)
+		Convert_v1alpha3_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClassSpec, s); err != nil {
+		return err
+	}
+	vmopv1.ApplyClassCPUCores(&out.Spec, &out.ObjectMeta,
+		in.Spec.Policies.Resources.Requests.Cpu, in.Spec.Policies.Resources.Limits.Cpu)
+	return nil
 }
 
 // Convert_v1alpha6_VirtualMachineClass_To_v1alpha3_VirtualMachineClass preserves policies that this API cannot express.
@@ -52,6 +57,7 @@ func Convert_v1alpha6_VirtualMachineClass_To_v1alpha3_VirtualMachineClass(in *vm
 	if err := autoConvert_v1alpha6_VirtualMachineClass_To_v1alpha3_VirtualMachineClass(in, out, s); err != nil {
 		return err
 	}
+	out.Spec.Policies.Resources.Requests.Cpu, out.Spec.Policies.Resources.Limits.Cpu = vmopv1.ProjectClassCPUCores(&in.Spec, in.Annotations)
 	return vmopv1.PreserveClassConversionData(in, &out.ObjectMeta)
 }
 
@@ -86,7 +92,7 @@ func Convert_v1alpha6_VirtualMachineClassSpec_To_v1alpha3_VirtualMachineClassSpe
 	return nil
 }
 
-// Convert_v1alpha3_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClassHardware converts hardware presets; resources are moved by the spec conversion, and the legacy device lists become the default of the device policies.
+// Convert_v1alpha3_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClassHardware converts hardware presets; resources are moved by the spec conversion, the legacy device lists become the default of the device policies, and the instance storage becomes the default of the instance storage policy.
 func Convert_v1alpha3_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClassHardware(in *VirtualMachineClassHardware, out *vmopv1.VirtualMachineClassHardware, s apiconversion.Scope) error {
 	if err := autoConvert_v1alpha3_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClassHardware(in, out, s); err != nil {
 		return err
@@ -101,10 +107,15 @@ func Convert_v1alpha3_VirtualMachineClassHardware_To_v1alpha6_VirtualMachineClas
 		return err
 	}
 	out.DynamicDirectPathIODevices = vmopv1.ClassDynamicDirectPathIOPolicy(ddpio)
+	var is vmopv1.InstanceStorage
+	if err := Convert_v1alpha3_InstanceStorage_To_v1alpha6_InstanceStorage(&in.InstanceStorage, &is, s); err != nil {
+		return err
+	}
+	out.InstanceStorage = vmopv1.ClassInstanceStoragePolicy(is)
 	return nil
 }
 
-// Convert_v1alpha6_VirtualMachineClassHardware_To_v1alpha3_VirtualMachineClassHardware converts hardware presets; resources are restored by the spec conversion, and the default of the device policies becomes the legacy device lists.
+// Convert_v1alpha6_VirtualMachineClassHardware_To_v1alpha3_VirtualMachineClassHardware converts hardware presets; resources are restored by the spec conversion, the default of the device policies becomes the legacy device lists, and the default of the instance storage policy becomes the instance storage.
 func Convert_v1alpha6_VirtualMachineClassHardware_To_v1alpha3_VirtualMachineClassHardware(in *vmopv1.VirtualMachineClassHardware, out *VirtualMachineClassHardware, s apiconversion.Scope) error {
 	if err := autoConvert_v1alpha6_VirtualMachineClassHardware_To_v1alpha3_VirtualMachineClassHardware(in, out, s); err != nil {
 		return err
@@ -114,7 +125,11 @@ func Convert_v1alpha6_VirtualMachineClassHardware_To_v1alpha3_VirtualMachineClas
 		return err
 	}
 	out.Devices.DynamicDirectPathIODevices, err = vmopv1.ConvertClassDevices(in.DynamicDirectPathIODevices.GetDefault(), s, Convert_v1alpha6_DynamicDirectPathIODevice_To_v1alpha3_DynamicDirectPathIODevice)
-	return err
+	if err != nil {
+		return err
+	}
+	is := in.InstanceStorage.GetDefault()
+	return Convert_v1alpha6_InstanceStorage_To_v1alpha3_InstanceStorage(&is, &out.InstanceStorage, s)
 }
 
 // Convert_v1alpha6_VGPUDevice_To_v1alpha3_VGPUDevice drops the device name, which this API cannot express.
@@ -152,15 +167,13 @@ func Convert_v1alpha6_VirtualMachineClassResources_To_v1alpha3_VirtualMachineCla
 // Convert_v1alpha3_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourceSpec converts legacy allocations to fixed ranges, leaving zero or empty values unset.
 func Convert_v1alpha3_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourceSpec(in *VirtualMachineResourceSpec, out *vmopv1.VirtualMachineClassResourceSpec, _ apiconversion.Scope) error {
 	*out = vmopv1.VirtualMachineClassResourceSpec{
-		CPUFrequency: vmopv1.LegacyClassCPUAllocation(in.Cpu),
-		Memory:       vmopv1.LegacyClassAllocation(in.Memory),
+		Memory: vmopv1.LegacyClassAllocation(in.Memory),
 	}
 	return nil
 }
 
 // Convert_v1alpha6_VirtualMachineClassResourceSpec_To_v1alpha3_VirtualMachineResourceSpec projects allocation defaults.
 func Convert_v1alpha6_VirtualMachineClassResourceSpec_To_v1alpha3_VirtualMachineResourceSpec(in *vmopv1.VirtualMachineClassResourceSpec, out *VirtualMachineResourceSpec, _ apiconversion.Scope) error {
-	out.Cpu = vmopv1.ClassCPUDefault(in.CPUFrequency)
 	out.Memory = vmopv1.ClassResourceDefault(in.Memory)
 	return nil
 }

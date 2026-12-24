@@ -10,16 +10,21 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/cespare/xxhash/v2"
 	"github.com/go-logr/logr"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
+	ctrlbuilder "sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	ctrlutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
+
+	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
@@ -40,15 +45,35 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 		controllerNameShort = fmt.Sprintf("%s-controller", strings.ToLower(controlledTypeName))
 	)
 
-	r := NewReconciler(
+	r := NewReconcilerWithMinCPUFrequency(
 		ctx,
 		mgr.GetClient(),
 		ctrl.Log.WithName("controllers").WithName(controlledTypeName),
 		record.New(mgr.GetEventRecorder(controllerNameShort)),
+		cpuMinFrequencyFn(ctx),
 	)
 
-	return ctrl.NewControllerManagedBy(mgr).
-		For(controlledType).
+	builder := ctrl.NewControllerManagedBy(mgr).
+		For(controlledType)
+
+	// A class whose defaults need zone data that was not available when it
+	// was written is written again once the data is, see nudgeZoneBackfill.
+	// The zone data objects exist only with the classless VM capability.
+	if pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
+		zoneData := handler.EnqueueRequestsFromMapFunc(ZoneDataMapper(mgr.GetClient()))
+		for _, obj := range []client.Object{
+			&vimv1.ConfigTarget{},
+			&vimv1.VirtualMachineConfigOptions{},
+			&vimv1.VirtualMachineGuestOptions{},
+		} {
+			builder = builder.Watches(
+				obj,
+				zoneData,
+				ctrlbuilder.WithPredicates(ZoneDataPredicate()))
+		}
+	}
+
+	return builder.
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: ctx.GetMaxConcurrentReconciles(controllerNameShort, 1),
 			LogConstructor:          pkglog.ControllerLogConstructor(controllerNameShort, controlledType, mgr.GetScheme()),
@@ -56,16 +81,47 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 		Complete(r)
 }
 
+// cpuMinFrequencyFn returns the function that reads the minimum host CPU
+// frequency the VM provider cached, or nil if there is no provider.
+func cpuMinFrequencyFn(ctx *pkgctx.ControllerManagerContext) func() uint64 {
+	if ctx.VMProvider == nil {
+		return nil
+	}
+	return ctx.VMProvider.CPUMinFrequencyMHz
+}
+
+// zoneDataRequeueAfter is how long to wait to look again for zone data that is
+// not available yet and that no watch reports, see nudgeZoneBackfill.
+const zoneDataRequeueAfter = 30 * time.Second
+
+// NewReconciler returns a new Reconciler. It has no source for the minimum
+// host CPU frequency, see NewReconcilerWithMinCPUFrequency.
 func NewReconciler(
 	ctx context.Context,
 	client client.Client,
 	logger logr.Logger,
 	recorder record.Recorder) *Reconciler {
+
+	return NewReconcilerWithMinCPUFrequency(ctx, client, logger, recorder, nil)
+}
+
+// NewReconcilerWithMinCPUFrequency returns a new Reconciler. If the classless
+// VM capability is disabled, minCPUFrequencyMHz tells whether the zone data of
+// the classes is available: it returns the minimum host CPU frequency the VM
+// provider cached, or zero until it is known.
+func NewReconcilerWithMinCPUFrequency(
+	ctx context.Context,
+	client client.Client,
+	logger logr.Logger,
+	recorder record.Recorder,
+	minCPUFrequencyMHz func() uint64) *Reconciler {
+
 	return &Reconciler{
-		Context:  ctx,
-		Client:   client,
-		Logger:   logger,
-		Recorder: recorder,
+		Context:            ctx,
+		Client:             client,
+		Logger:             logger,
+		Recorder:           recorder,
+		minCPUFrequencyMHz: minCPUFrequencyMHz,
 	}
 }
 
@@ -75,12 +131,15 @@ type Reconciler struct {
 	Context  context.Context
 	Logger   logr.Logger
 	Recorder record.Recorder
+
+	minCPUFrequencyMHz func() uint64
 }
 
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclasses,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclasses/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclassinstances,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclassinstances/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=vim.vmware.com,resources=configtargets;virtualmachineconfigoptions;virtualmachineguestoptions,verbs=get;list;watch
 
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result, reterr error) {
 	ctx = pkgcfg.JoinContext(ctx, r.Context)
@@ -88,6 +147,23 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 	vmClass := &vmopv1.VirtualMachineClass{}
 	if err := r.Get(ctx, req.NamespacedName, vmClass); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+
+	var result ctrl.Result
+	if vmClass.DeletionTimestamp.IsZero() {
+		changed, wait, err := r.nudgeZoneBackfill(ctx, vmClass)
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf(
+				"failed to backfill the zone defaults of VirtualMachineClass %s: %w", req.NamespacedName, err)
+		}
+		if changed {
+			// The write enqueues the class again with the result.
+			return ctrl.Result{}, nil
+		}
+		if wait {
+			// Nothing reports the data when it becomes available.
+			result.RequeueAfter = zoneDataRequeueAfter
+		}
 	}
 
 	vmClassCtx := &pkgctx.VirtualMachineClassContext{
@@ -119,7 +195,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 		return ctrl.Result{}, err
 	}
 
-	return ctrl.Result{}, nil
+	return result, nil
 }
 
 func (r *Reconciler) ReconcileNormal(vmClassCtx *pkgctx.VirtualMachineClassContext) error {
@@ -229,6 +305,14 @@ func (r *Reconciler) reconcileInstance(ctx *pkgctx.VirtualMachineClassContext) e
 			vmClassInstance.Annotations = make(map[string]string)
 		}
 		vmClassInstance.Annotations[pkgconst.VirtualMachineClassHashAnnotationKey] = hash
+
+		// Copy the legacy CPU annotation, which an older API version needs to
+		// read the instance's CPU in cores, see vmopv1.ProjectClassCPUCores.
+		if legacyCPU, ok := ctx.VMClass.Annotations[vmopv1.ClassLegacyCPUAnnotationKey]; ok {
+			vmClassInstance.Annotations[vmopv1.ClassLegacyCPUAnnotationKey] = legacyCPU
+		} else {
+			delete(vmClassInstance.Annotations, vmopv1.ClassLegacyCPUAnnotationKey)
+		}
 
 		// Set a label to mark the instance as active.
 		if vmClassInstance.Labels == nil {

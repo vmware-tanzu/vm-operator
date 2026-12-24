@@ -5,6 +5,7 @@
 package v1alpha6
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 
@@ -192,6 +193,7 @@ func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
 	}
 	restoreIntRange(&dst.Hardware.Version, preserved.Hardware.Version, projected.Hardware.Version)
 	restoreClassDevices(&dst.Hardware, &preserved.Hardware, &projected.Hardware)
+	restoreUnchangedClassPolicy(&dst.Hardware.InstanceStorage, preserved.Hardware.InstanceStorage, projected.Hardware.InstanceStorage)
 	restoreUnchangedClassPolicy(&dst.CPU, preserved.CPU, projected.CPU)
 	restoreUnchangedClassPolicy(&dst.Memory, preserved.Memory, projected.Memory)
 	for _, group := range []struct {
@@ -276,6 +278,7 @@ func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.Object
 	data.Spec.Hardware.DynamicDirectPathIODevices = in.Spec.Hardware.DynamicDirectPathIODevices
 	data.Spec.UnlistedFieldPolicy = in.Spec.UnlistedFieldPolicy
 	data.Spec.Hardware.Version = in.Spec.Hardware.Version
+	data.Spec.Hardware.InstanceStorage = in.Spec.Hardware.InstanceStorage
 	preserveClassCompute(&data.Spec, &in.Spec)
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClass")
 }
@@ -294,6 +297,7 @@ func PreserveClassInstanceConversionData(in *VirtualMachineClassInstance, outMet
 	data.Spec.Hardware.DynamicDirectPathIODevices = in.Spec.Hardware.DynamicDirectPathIODevices
 	data.Spec.UnlistedFieldPolicy = in.Spec.UnlistedFieldPolicy
 	data.Spec.Hardware.Version = in.Spec.Hardware.Version
+	data.Spec.Hardware.InstanceStorage = in.Spec.Hardware.InstanceStorage
 	preserveClassCompute(&data.Spec.VirtualMachineClassSpec, &in.Spec.VirtualMachineClassSpec)
 	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClassInstance")
 }
@@ -303,12 +307,34 @@ func preserveClassData(in metav1.Object, inMeta, outMeta *metav1.ObjectMeta, kin
 	if err := utilconversion.MarshalData(in, outMeta); err != nil {
 		return fmt.Errorf("preserve %s conversion data: %w", kind, err)
 	}
+	// The legacy CPU annotation holds the older API's cores, which that API
+	// reads from its own fields, so it is kept in the conversion data and not
+	// shown on the older object.
+	if legacy, ok := inMeta.Annotations[ClassLegacyCPUAnnotationKey]; ok {
+		delete(outMeta.Annotations, ClassLegacyCPUAnnotationKey)
+		if err := setLegacyCPUInConversionData(outMeta, legacy); err != nil {
+			return fmt.Errorf("preserve %s conversion data: %w", kind, err)
+		}
+	}
 	return nil
 }
 
 func restoreClassData(inMeta, outMeta *metav1.ObjectMeta, preserved any, kind string) (bool, error) {
 	*outMeta = *inMeta.DeepCopy()
+	// The legacy CPU annotation is never shown on an older object, so one
+	// there is not a real one.
+	delete(outMeta.Annotations, ClassLegacyCPUAnnotationKey)
+	legacy, hasLegacy, err := legacyCPUFromConversionData(outMeta)
+	if err != nil {
+		return false, fmt.Errorf("restore %s conversion data: %w", kind, err)
+	}
 	ok, err := utilconversion.UnmarshalData(outMeta, preserved)
+	if ok && hasLegacy {
+		if outMeta.Annotations == nil {
+			outMeta.Annotations = map[string]string{}
+		}
+		outMeta.Annotations[ClassLegacyCPUAnnotationKey] = legacy
+	}
 	if len(outMeta.Annotations) == 0 {
 		outMeta.Annotations = nil
 	}
@@ -316,6 +342,47 @@ func restoreClassData(inMeta, outMeta *metav1.ObjectMeta, preserved any, kind st
 		return false, fmt.Errorf("restore %s conversion data: %w", kind, err)
 	}
 	return ok, nil
+}
+
+// legacyCPUDataKey is the key in the conversion data of the legacy CPU
+// annotation's value.
+const legacyCPUDataKey = "legacyCPU"
+
+func setLegacyCPUInConversionData(meta *metav1.ObjectMeta, legacy string) error {
+	// Keep the other entries as raw JSON so that a large integer in the
+	// preserved spec survives without a decode and encode through float64.
+	var data map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(meta.Annotations[utilconversion.AnnotationKey]), &data); err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(legacy)
+	if err != nil {
+		return err
+	}
+	data[legacyCPUDataKey] = encoded
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	meta.Annotations[utilconversion.AnnotationKey] = string(raw)
+	return nil
+}
+
+func legacyCPUFromConversionData(meta *metav1.ObjectMeta) (string, bool, error) {
+	raw, ok := meta.Annotations[utilconversion.AnnotationKey]
+	if !ok {
+		return "", false, nil
+	}
+	var data struct {
+		LegacyCPU *string `json:"legacyCPU"`
+	}
+	if err := json.Unmarshal([]byte(raw), &data); err != nil {
+		return "", false, err
+	}
+	if data.LegacyCPU == nil {
+		return "", false, nil
+	}
+	return *data.LegacyCPU, true, nil
 }
 
 func restoreClassSpec[S any](
@@ -409,6 +476,25 @@ func (p *DynamicDirectPathIODeviceListPolicy) GetDefault() []DynamicDirectPathIO
 		return nil
 	}
 	return p.Default
+}
+
+// ClassInstanceStoragePolicy returns an instance storage policy whose default
+// is a copy of the given legacy instance storage. Empty instance storage has no
+// policy, because an older API cannot tell it from unset.
+func ClassInstanceStoragePolicy(is InstanceStorage) *InstanceStoragePolicy {
+	if is.StorageClass == "" && len(is.Volumes) == 0 {
+		return nil
+	}
+	return &InstanceStoragePolicy{Default: is.DeepCopy()}
+}
+
+// GetDefault returns a copy of the default instance storage, or empty instance
+// storage when the policy or its default is unset.
+func (p *InstanceStoragePolicy) GetDefault() InstanceStorage {
+	if p == nil || p.Default == nil {
+		return InstanceStorage{}
+	}
+	return *p.Default.DeepCopy()
 }
 
 // ConvertClassDevices converts a list of legacy devices one item at a time. A

@@ -54,6 +54,7 @@ type funcs struct {
 	UpdateVcPNIDFn           func(ctx context.Context, vcPNID, vcPort string) error
 	UpdateVcCredsFn          func(ctx context.Context, data map[string][]byte) error
 	ComputeCPUMinFrequencyFn func(ctx context.Context) error
+	CPUMinFrequencyMHzFn     func() uint64
 
 	CreateOrUpdateVirtualMachineSetResourcePolicyFn func(ctx context.Context, rp *vmopv1.VirtualMachineSetResourcePolicy) error
 	DeleteVirtualMachineSetResourcePolicyFn         func(ctx context.Context, rp *vmopv1.VirtualMachineSetResourcePolicy) error
@@ -266,6 +267,18 @@ func (s *VMProvider) ComputeCPUMinFrequency(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// CPUMinFrequencyMHz returns the minimum host CPU frequency in MHz that the
+// fake provider reports, or zero if CPUMinFrequencyMHzFn is not set.
+func (s *VMProvider) CPUMinFrequencyMHz() uint64 {
+	s.Lock()
+	defer s.Unlock()
+	if s.CPUMinFrequencyMHzFn != nil {
+		return s.CPUMinFrequencyMHzFn()
+	}
+
+	return 0
 }
 
 func (s *VMProvider) UpdateVcPNID(ctx context.Context, vcPNID, vcPort string) error {

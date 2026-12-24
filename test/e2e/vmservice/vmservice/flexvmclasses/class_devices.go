@@ -138,6 +138,10 @@ func ClassDevicesSpec(ctx context.Context, inputGetter func() SpecInput) {
 		a6 := &vmopv1.VirtualMachineClass{}
 		Expect(client.Get(ctx, classKey, a6)).To(Succeed())
 		expectClassDevices(a6, a5.Spec.Hardware.Devices)
+		// The class mutating webhook defaults an unset unlistedFieldPolicy to
+		// Deny, which is also what conversion writes for a class from the VI
+		// admin API, so such a class reads back with Deny either way.
+		Expect(a6.Spec.UnlistedFieldPolicy).To(Equal(vmopv1.UnlistedFieldPolicyDeny))
 		Expect(a6.Spec.Hardware.VGPUs.Count).To(BeNil())
 		Expect(a6.Spec.Hardware.VGPUs.Allowed).To(BeNil())
 		Expect(a6.Spec.Hardware.VGPUs.Denied).To(BeEmpty())
@@ -168,6 +172,7 @@ func ClassDevicesSpec(ctx context.Context, inputGetter func() SpecInput) {
 		Expect(a5.Spec.Hardware.Devices.VGPUDevices).To(Equal([]vmopv1a5.VGPUDevice{{ProfileName: "mockup-vmiop-edited"}}))
 		Expect(a5.Spec.Hardware.Devices.DynamicDirectPathIODevices).To(BeEmpty())
 		expectClassDevices(a6, a5.Spec.Hardware.Devices)
+		Expect(a6.Spec.UnlistedFieldPolicy).To(Equal(vmopv1.UnlistedFieldPolicyDeny))
 	})
 }
 

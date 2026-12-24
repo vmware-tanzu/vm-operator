@@ -21,7 +21,7 @@ import (
 )
 
 // SourceFile refers to a file that is to be copied, including information about
-// what the destination file.
+// its destination.
 type SourceFile struct {
 	// Path is the path to the file on the datastore.
 	Path string
@@ -34,6 +34,8 @@ type SourceFile struct {
 	// This field contains the value of the original file name, disk1.vmdk.
 	OriginalName string
 
+	// Opaque files are copied verbatim even when their names end in .vmdk.
+	Opaque  bool
 	VDiskID string
 
 	DstDir                string
@@ -44,6 +46,11 @@ type SourceFile struct {
 	// TODO(akutz) In the future there may be additional information about the
 	//             disk, such as its sector format (512 vs 4k), thin-provisioned,
 	//             adapter type, etc.
+}
+
+// IsDisk reports whether this file should be copied and reported as a virtual disk.
+func (f SourceFile) IsDisk() bool {
+	return !f.Opaque && strings.EqualFold(".vmdk", path.Ext(f.Path))
 }
 
 // CachedFile refers to file that has been cached.
@@ -145,7 +152,7 @@ func copyFile(
 		srcFileExt  = path.Ext(srcFile.Path)
 		dstFileName = GetCachedFileName(srcFileName) + srcFileExt
 		dstFilePath = path.Join(srcFile.DstDir, dstFileName)
-		isDisk      = strings.EqualFold(".vmdk", srcFileExt)
+		isDisk      = srcFile.IsDisk()
 		logger      = pkglog.FromContextOrDefault(ctx)
 	)
 

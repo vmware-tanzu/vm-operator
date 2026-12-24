@@ -22,6 +22,7 @@ import (
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/contentlibrary"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/blobtemplate"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 	"github.com/vmware-tanzu/vm-operator/test/testutil"
@@ -411,5 +412,40 @@ var _ = Describe("UpdateVmiWithVirtualMachine", func() {
 		It("V1Alpha1Compatible condition is true", func() {
 			Expect(conditions.IsTrue(image, vmopv1.VirtualMachineImageV1Alpha1CompatibleCondition)).To(BeTrue())
 		})
+	})
+})
+
+var _ = Describe("UpdateVmiWithBlobMetadata", func() {
+	It("sets the hardware version on a VirtualMachineImage", func() {
+		var vmi vmopv1.VirtualMachineImage
+		contentlibrary.UpdateVmiWithBlobMetadata(&vmi, &blobtemplate.Metadata{
+			Compatibility: blobtemplate.Compatibility{MinHardwareVersion: 23},
+		})
+		Expect(vmi.Status.HardwareVersion).To(HaveValue(Equal(int32(23))))
+	})
+
+	It("sets the hardware version on a ClusterVirtualMachineImage", func() {
+		var cvmi vmopv1.ClusterVirtualMachineImage
+		contentlibrary.UpdateVmiWithBlobMetadata(&cvmi, &blobtemplate.Metadata{
+			Compatibility: blobtemplate.Compatibility{MinHardwareVersion: 22},
+		})
+		Expect(cvmi.Status.HardwareVersion).To(HaveValue(Equal(int32(22))))
+	})
+
+	It("leaves the hardware version unset when the metadata has none", func() {
+		var vmi vmopv1.VirtualMachineImage
+		contentlibrary.UpdateVmiWithBlobMetadata(&vmi, &blobtemplate.Metadata{})
+		Expect(vmi.Status.HardwareVersion).To(BeNil())
+	})
+
+	It("clears a previously set hardware version when the metadata drops it", func() {
+		var vmi vmopv1.VirtualMachineImage
+		contentlibrary.UpdateVmiWithBlobMetadata(&vmi, &blobtemplate.Metadata{
+			Compatibility: blobtemplate.Compatibility{MinHardwareVersion: 17},
+		})
+		Expect(vmi.Status.HardwareVersion).To(HaveValue(Equal(int32(17))))
+
+		contentlibrary.UpdateVmiWithBlobMetadata(&vmi, &blobtemplate.Metadata{})
+		Expect(vmi.Status.HardwareVersion).To(BeNil())
 	})
 })

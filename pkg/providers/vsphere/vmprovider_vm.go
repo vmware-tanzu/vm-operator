@@ -2417,9 +2417,23 @@ func (vs *vSphereVMProvider) vmCreateGetSourceFilePaths(
 		}
 	}
 
-	// The cached files are not yet ready, so return the following error.
+	// The cached files are not yet ready. Include the reason if the hardware
+	// stage failed, because the files may never be cached in that case.
+	message := "cached files not ready"
+	if pkgcond.IsFalse(
+		obj,
+		vmopv1.VirtualMachineImageCacheConditionHardwareReady) {
+
+		message = fmt.Sprintf(
+			"%s: failed to get hardware: %s",
+			message,
+			pkgcond.GetMessage(
+				obj,
+				vmopv1.VirtualMachineImageCacheConditionHardwareReady))
+	}
+
 	return pkgerr.VMICacheNotReadyError{
-		Message:      "cached files not ready",
+		Message:      message,
 		Name:         obj.Name,
 		DatacenterID: datacenterID,
 		DatastoreID:  datastoreID,

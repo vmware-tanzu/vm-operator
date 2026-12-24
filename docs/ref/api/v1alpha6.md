@@ -808,6 +808,7 @@ _Appears in:_
 | `max` _integer_ | Max is the inclusive upper bound. |
 | `default` _integer_ | Default is the value supplied by the class. |
 
+
 ### LoadBalancerIngress
 
 
@@ -1153,6 +1154,8 @@ _Underlying type:_ `string`
 
 SharesLevel names a shares level.
 
+Its values are relative priority levels.
+
 _Appears in:_
 - [SharesLevelPolicy](#shareslevelpolicy)
 - [VirtualMachineSharesSpec](#virtualmachinesharesspec)
@@ -1173,10 +1176,15 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `default` _[SharesLevel](#shareslevel)_ | Default is the level the class supplies. |
-| `allowed` _[SharesLevel](#shareslevel)_ | Allowed contains the permitted levels. Unset permits every level; an
-empty list permits none. |
-| `required` _boolean_ | Required disallows an empty level after defaulting. |
+| `default` _[SharesLevel](#shareslevel)_ | Default is the level the class supplies: Low, Normal, High or Custom. It
+must be in allowed when allowed is set, and Custom requires value.default.
+If unset, the class supplies no default level. |
+| `allowed` _[SharesLevel](#shareslevel)_ | Allowed contains the permitted levels, at most four unique values of Low,
+Normal, High and Custom. An empty list permits none. A non-empty list
+requires default, and must include Custom when value is set.
+If unset, every level is permitted. |
+| `required` _boolean_ | Required disallows an empty level after defaulting.
+If unset, an empty level is permitted. |
 
 ### SharesValueRange
 
@@ -1192,10 +1200,14 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `min` _integer_ | Min is the inclusive lower bound. |
-| `max` _integer_ | Max is the inclusive upper bound. |
-| `default` _integer_ | Default is the number of shares the class supplies. It is allowed, and
-required, only when the level default is Custom. |
+| `min` _integer_ | Min is the inclusive lower bound, at least 1 and at most max.
+If unset, there is no lower bound. |
+| `max` _integer_ | Max is the inclusive upper bound, at least 1 and at least min.
+If unset, there is no upper bound. |
+| `default` _integer_ | Default is the number of shares the class supplies. It is at least 1,
+within min and max, and set only when the level default is Custom, which
+requires it.
+If unset, the class supplies no number of shares. |
 
 ### StringPolicy
 
@@ -2548,8 +2560,12 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `cpu` _[VirtualMachineClassSharesPolicy](#virtualmachineclasssharespolicy)_ | CPU describes the CPU shares. |
-| `memory` _[VirtualMachineClassSharesPolicy](#virtualmachineclasssharespolicy)_ | Memory describes the memory shares. |
+| `cpu` _[VirtualMachineClassSharesPolicy](#virtualmachineclasssharespolicy)_ | CPU describes the CPU shares.
+If unset, the class lists no CPU shares policy, so it supplies no default
+and unlistedFieldPolicy decides whether a VM may set them. |
+| `memory` _[VirtualMachineClassSharesPolicy](#virtualmachineclasssharespolicy)_ | Memory describes the memory shares.
+If unset, the class lists no memory shares policy, so it supplies no
+default and unlistedFieldPolicy decides whether a VM may set them. |
 
 ### VirtualMachineClassResourceSpec
 
@@ -2588,26 +2604,30 @@ class. A min of 0 lets a VM reserve anything from nothing up to max. |
 vCenter rejects it; leave a limit unset for unlimited. A limit without a
 default is unlimited, and a limit without a max lets a VM choose any
 limit, including unlimited. |
-| `shares` _[VirtualMachineClassResourceShares](#virtualmachineclassresourceshares)_ | Shares describes the CPU and memory shares. A VM's shares decide how
-the VM competes for a resource under contention. They sit at the same
-path as the VM's spec.resources.shares. |
+| `shares` _[VirtualMachineClassResourceShares](#virtualmachineclassresourceshares)_ | Shares describes the CPU and memory shares, which decide how a VM competes
+for a resource under contention.
+If unset, the class lists no shares policy, so it supplies no default and
+unlistedFieldPolicy decides whether a VM may set shares. |
 
 ### VirtualMachineClassSharesPolicy
 
 
 
 VirtualMachineClassSharesPolicy describes the shares of one resource. It is
-the class counterpart of the shares of a VM's spec.resources.shares. Not yet
-enforced against VMs: the class stores and validates its shape, and the VM
-field and the checks against it are later changes.
+the class counterpart of the shares of a VM's spec.resources.shares.
 
 _Appears in:_
 - [VirtualMachineClassResourceShares](#virtualmachineclassresourceshares)
 
 | Field | Description |
 | --- | --- |
-| `level` _[SharesLevelPolicy](#shareslevelpolicy)_ | Level selects Low, Normal, High or Custom. |
-| `value` _[SharesValueRange](#sharesvaluerange)_ | Value is the number of shares of the Custom level. |
+| `level` _[SharesLevelPolicy](#shareslevelpolicy)_ | Level is the shares level policy: the default level and the permitted
+levels, each Low, Normal, High or Custom.
+If unset, the class supplies no default level. |
+| `value` _[SharesValueRange](#sharesvaluerange)_ | Value is the number of shares of the Custom level. A value default
+requires a level default of Custom, a level default of Custom requires a
+value default, and value requires Custom to be permitted by level.allowed.
+If unset, the class sets no bounds on the number of shares. |
 
 ### VirtualMachineClassSpec
 

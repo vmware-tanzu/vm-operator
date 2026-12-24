@@ -142,21 +142,28 @@ type VirtualMachineClassBootOptionsPolicy struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.min) || !has(self.default) || self.default >= self.min",message="default must not be below min"
 // +kubebuilder:validation:XValidation:rule="!has(self.max) || !has(self.default) || self.default <= self.max",message="default must not exceed max"
 type SharesValueRange struct {
-	// Min is the inclusive lower bound.
+	// Min is the inclusive lower bound, at least 1 and at most max.
+	// If unset, there is no lower bound.
 	// +optional
 	Min *int32 `json:"min,omitempty"`
 
-	// Max is the inclusive upper bound.
+	// Max is the inclusive upper bound, at least 1 and at least min.
+	// If unset, there is no upper bound.
 	// +optional
 	Max *int32 `json:"max,omitempty"`
 
-	// Default is the number of shares the class supplies. It is allowed, and
-	// required, only when the level default is Custom.
+	// Default is the number of shares the class supplies. It is at least 1,
+	// within min and max, and set only when the level default is Custom, which
+	// requires it.
+	// If unset, the class supplies no number of shares.
 	// +optional
 	Default *int32 `json:"default,omitempty"`
 }
 
 // SharesLevel names a shares level.
+// +enum
+//
+// Its values are relative priority levels.
 // +kubebuilder:validation:Enum=Low;Normal;High;Custom
 type SharesLevel string
 
@@ -182,35 +189,43 @@ const (
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.allowed) || self.default in self.allowed",message="default must be allowed"
 // +kubebuilder:validation:XValidation:rule="!has(self.allowed) || size(self.allowed) == 0 || has(self.default)",message="a non-empty allowed list requires a default"
 type SharesLevelPolicy struct {
-	// Default is the level the class supplies.
+	// Default is the level the class supplies: Low, Normal, High or Custom. It
+	// must be in allowed when allowed is set, and Custom requires value.default.
+	// If unset, the class supplies no default level.
 	// +optional
 	Default *SharesLevel `json:"default,omitempty"`
 
-	// Allowed contains the permitted levels. Unset permits every level; an
-	// empty list permits none.
+	// Allowed contains the permitted levels, at most four unique values of Low,
+	// Normal, High and Custom. An empty list permits none. A non-empty list
+	// requires default, and must include Custom when value is set.
+	// If unset, every level is permitted.
 	// +optional
 	// +listType=set
 	// +kubebuilder:validation:MaxItems=4
 	Allowed *[]SharesLevel `json:"allowed,omitempty"`
 
 	// Required disallows an empty level after defaulting.
+	// If unset, an empty level is permitted.
 	// +optional
 	Required *bool `json:"required,omitempty"`
 }
 
 // VirtualMachineClassSharesPolicy describes the shares of one resource. It is
-// the class counterpart of the shares of a VM's spec.resources.shares. Not yet
-// enforced against VMs: the class stores and validates its shape, and the VM
-// field and the checks against it are later changes.
+// the class counterpart of the shares of a VM's spec.resources.shares.
 // +kubebuilder:validation:XValidation:rule="!has(self.value) || !has(self.value.default) || (has(self.level) && has(self.level.default) && self.level.default == 'Custom')",message="a value default requires a level default of Custom"
 // +kubebuilder:validation:XValidation:rule="!has(self.level) || !has(self.level.default) || self.level.default != 'Custom' || (has(self.value) && has(self.value.default))",message="a level default of Custom requires a value default"
 // +kubebuilder:validation:XValidation:rule="!has(self.value) || !has(self.level) || !has(self.level.allowed) || 'Custom' in self.level.allowed",message="a value requires Custom to be an allowed level"
 type VirtualMachineClassSharesPolicy struct {
-	// Level selects Low, Normal, High or Custom.
+	// Level is the shares level policy: the default level and the permitted
+	// levels, each Low, Normal, High or Custom.
+	// If unset, the class supplies no default level.
 	// +optional
 	Level *SharesLevelPolicy `json:"level,omitempty"`
 
-	// Value is the number of shares of the Custom level.
+	// Value is the number of shares of the Custom level. A value default
+	// requires a level default of Custom, a level default of Custom requires a
+	// value default, and value requires Custom to be permitted by level.allowed.
+	// If unset, the class sets no bounds on the number of shares.
 	// +optional
 	Value *SharesValueRange `json:"value,omitempty"`
 }
@@ -219,10 +234,14 @@ type VirtualMachineClassSharesPolicy struct {
 // class.
 type VirtualMachineClassResourceShares struct {
 	// CPU describes the CPU shares.
+	// If unset, the class lists no CPU shares policy, so it supplies no default
+	// and unlistedFieldPolicy decides whether a VM may set them.
 	// +optional
 	CPU *VirtualMachineClassSharesPolicy `json:"cpu,omitempty"`
 
 	// Memory describes the memory shares.
+	// If unset, the class lists no memory shares policy, so it supplies no
+	// default and unlistedFieldPolicy decides whether a VM may set them.
 	// +optional
 	Memory *VirtualMachineClassSharesPolicy `json:"memory,omitempty"`
 }

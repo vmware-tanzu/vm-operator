@@ -4,9 +4,9 @@
 
 package v1alpha6
 
-// VirtualMachineClassCPUTopologySpec describes permitted guest CPU topology.
+// VirtualMachineClassCPUTopologyPolicy describes permitted guest CPU topology.
 // +kubebuilder:validation:XValidation:rule="!has(self.vnumaNodeCount) || !has(self.vnumaNodeCount.default) || self.vnumaNodeCount.default <= 0 || (has(self.coresPerSocket) && has(self.coresPerSocket.default) && self.coresPerSocket.default > 0)",message="a positive vnumaNodeCount default requires positive coresPerSocket default"
-type VirtualMachineClassCPUTopologySpec struct {
+type VirtualMachineClassCPUTopologyPolicy struct {
 	// CoresPerSocket is the number of cores per virtual socket; zero means auto.
 	// The default, minimum and maximum cannot be negative.
 	// If unset, the class lists no cores-per-socket policy, so it supplies no
@@ -29,6 +29,18 @@ type VirtualMachineClassCPUTopologySpec struct {
 	// +kubebuilder:validation:XValidation:rule="!has(self.max) || self.max >= 0",message="max must be nonnegative"
 	// +kubebuilder:validation:XValidation:rule="!has(self.default) || self.default >= 0",message="default must be nonnegative"
 	VNUMANodeCount *IntRange `json:"vnumaNodeCount,omitempty"`
+	// NUMAFixedAutoAffinityEnabled fixes the automatic NUMA affinity of the VM.
+	// It has an effect only from hardware version vmx-23.
+	// If unset, the class lists no policy for this setting, so it supplies no
+	// default and unlistedFieldPolicy decides whether a VM may set it.
+	// +optional
+	NUMAFixedAutoAffinityEnabled *BoolPolicy `json:"numaFixedAutoAffinityEnabled,omitempty"`
+	// ExposeVNUMAOnCPUHotAdd controls whether the VM exposes its virtual NUMA
+	// topology when CPU hot add is enabled.
+	// If unset, the class lists no policy for this setting, so it supplies no
+	// default and unlistedFieldPolicy decides whether a VM may set it.
+	// +optional
+	ExposeVNUMAOnCPUHotAdd *BoolPolicy `json:"exposeVNUMAOnCPUHotAdd,omitempty"`
 }
 
 // VirtualMachineClassCPUAdvancedPolicy describes class cpu presets and policy.
@@ -37,7 +49,7 @@ type VirtualMachineClassCPUAdvancedPolicy struct {
 	// If unset, the class lists no CPU topology policy, and
 	// unlistedFieldPolicy decides whether a VM may set the topology.
 	// +optional
-	Topology *VirtualMachineClassCPUTopologySpec `json:"topology,omitempty"`
+	Topology *VirtualMachineClassCPUTopologyPolicy `json:"topology,omitempty"`
 	// LatencySensitivity is the VM's latency sensitivity level. The default and
 	// every allowed value must be Normal, High or HighWithHyperthreading. A
 	// default of Normal or High is rejected when configSpec sets
@@ -71,6 +83,12 @@ type VirtualMachineClassCPUAdvancedPolicy struct {
 	// unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
 	PerformanceCountersEnabled *BoolPolicy `json:"performanceCountersEnabled,omitempty"`
+	// ReservationLockedToMax locks the CPU reservation to the maximum the host
+	// can provide. It has an effect only from hardware version vmx-23.
+	// If unset, the class lists no policy for this setting, so it supplies no
+	// default and unlistedFieldPolicy decides whether a VM may set it.
+	// +optional
+	ReservationLockedToMax *BoolPolicy `json:"reservationLockedToMax,omitempty"`
 }
 
 // VirtualMachineClassMemoryAdvancedPolicy describes class memory presets and policy.

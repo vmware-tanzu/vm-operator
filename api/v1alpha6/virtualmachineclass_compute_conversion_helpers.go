@@ -26,13 +26,13 @@ func initClassCompute(spec *VirtualMachineClassSpec) {
 		spec.MemoryAdvanced = &VirtualMachineClassMemoryAdvancedPolicy{}
 	}
 	if spec.CPUAdvanced.Topology == nil {
-		spec.CPUAdvanced.Topology = &VirtualMachineClassCPUTopologySpec{}
+		spec.CPUAdvanced.Topology = &VirtualMachineClassCPUTopologyPolicy{}
 	}
 }
 
 func trimClassCompute(spec *VirtualMachineClassSpec) {
 	if spec.CPUAdvanced != nil {
-		if spec.CPUAdvanced.Topology != nil && apiequality.Semantic.DeepEqual(*spec.CPUAdvanced.Topology, VirtualMachineClassCPUTopologySpec{}) {
+		if spec.CPUAdvanced.Topology != nil && apiequality.Semantic.DeepEqual(*spec.CPUAdvanced.Topology, VirtualMachineClassCPUTopologyPolicy{}) {
 			spec.CPUAdvanced.Topology = nil
 		}
 		if apiequality.Semantic.DeepEqual(*spec.CPUAdvanced, VirtualMachineClassCPUAdvancedPolicy{}) {
@@ -296,7 +296,7 @@ func restoreClassCompute(dst, preserved, projected *VirtualMachineClassSpec) {
 	// Container-level comparisons use dst as the older API's write produced
 	// it, before any field below is restored.
 	dstCPU, dstMemory := dst.CPUAdvanced.DeepCopy(), dst.MemoryAdvanced.DeepCopy()
-	var dstTopology, pTopology, jTopology *VirtualMachineClassCPUTopologySpec
+	var dstTopology, pTopology, jTopology *VirtualMachineClassCPUTopologyPolicy
 	if dstCPU != nil {
 		dstTopology = dstCPU.Topology
 	}

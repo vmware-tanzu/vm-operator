@@ -7,11 +7,13 @@ package validation_test
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -264,17 +266,17 @@ func intgTestsValidateCreate() {
 			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{HotAddEnabled: &vmopv1.BoolPolicy{AllowOverride: ptr.To(false)}}
 		}, true),
 		Entry("rejects negative topology defaults", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(-1)}}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{CoresPerSocket: vmopv1.FixedClassInt(-1)}}
 		}, true),
 		Entry("rejects positive NUMA node default without cores per socket", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{VNUMANodeCount: vmopv1.FixedClassInt(2)}}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{VNUMANodeCount: vmopv1.FixedClassInt(2)}}
 		}, true),
 		Entry("rejects unsupported latency defaults", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Low")}}
 		}, true),
 		Entry("rejects NUMA defaults without divisible guest CPU size", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("3"))
-			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(1), VNUMANodeCount: vmopv1.FixedClassInt(2)}}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{CoresPerSocket: vmopv1.FixedClassInt(1), VNUMANodeCount: vmopv1.FixedClassInt(2)}}
 		}, true),
 		Entry("rejects multiple allowed latency levels without a default", func(class *vmopv1.VirtualMachineClass) {
 			values := []string{"Normal", "High"}
@@ -294,7 +296,7 @@ func intgTestsValidateCreate() {
 		}, true),
 		Entry("rejects CPU and NUMA topology with incompatible socket divisibility", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("6"))
-			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(2), VNUMANodeCount: vmopv1.FixedClassInt(2)}}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{CoresPerSocket: vmopv1.FixedClassInt(2), VNUMANodeCount: vmopv1.FixedClassInt(2)}}
 		}, true),
 		Entry("accepts enum default in allowed values", func(class *vmopv1.VirtualMachineClass) {
 			allowed := []string{"gold", "silver"}
@@ -359,6 +361,22 @@ func intgTestsValidateCreate() {
 			}
 			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: &allowed[0], Allowed: &allowed}
 		}, false),
+		Entry("accepts 64 denied devices of each type", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{Denied: make([]vmopv1.VGPUDeviceMatcher, 64)}
+			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{Denied: make([]vmopv1.DynamicDirectPathIODeviceMatcher, 64)}
+		}, false),
+		Entry("rejects 65 denied vGPU devices", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{Denied: make([]vmopv1.VGPUDeviceMatcher, 65)}
+		}, true),
+		Entry("rejects 65 denied Dynamic DirectPath I/O devices", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{Denied: make([]vmopv1.DynamicDirectPathIODeviceMatcher, 65)}
+		}, true),
+		Entry("accepts a vGPU profile pattern of 512 characters", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{Denied: []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To(strings.Repeat("a", 512))}}}
+		}, false),
+		Entry("rejects a vGPU profile pattern longer than 512 characters", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{Denied: []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To(strings.Repeat("a", 513))}}}
+		}, true),
 		Entry("rejects an allowed profile name longer than 253 characters", func(class *vmopv1.VirtualMachineClass) {
 			allowed := []string{"a", strings.Repeat("a", 254)}
 			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("a"), Allowed: &allowed}
@@ -582,6 +600,118 @@ func intgTestsValidateCreate() {
 				Default: []vmopv1.VirtualMachineNetworkInterfaceTemplate{{}},
 			}
 		}, "the default list must have at least count.min interfaces"),
+		Entry("accepts the CPU and NUMA policies that are new in v1alpha6", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+				ReservationLockedToMax: &vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(false)},
+				Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
+					NUMAFixedAutoAffinityEnabled: &vmopv1.BoolPolicy{Default: ptr.To(true)},
+					ExposeVNUMAOnCPUHotAdd:       &vmopv1.BoolPolicy{AllowOverride: ptr.To(true)},
+				},
+			}
+		}, ""),
+		Entry("rejects a fixed CPU reservationLockedToMax without a default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+				ReservationLockedToMax: &vmopv1.BoolPolicy{AllowOverride: ptr.To(false)},
+			}
+		}, "a fixed boolean requires a default"),
+		Entry("rejects a fixed numaFixedAutoAffinityEnabled without a default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+				Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
+					NUMAFixedAutoAffinityEnabled: &vmopv1.BoolPolicy{AllowOverride: ptr.To(false)},
+				},
+			}
+		}, "a fixed boolean requires a default"),
+		Entry("accepts defaults for the VM fields that shipped in v1alpha5", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
+				ChangeBlockTracking:           &vmopv1.ChangeBlockTrackingPolicy{Default: ptr.To(true)},
+				BootDiskCapacity:              &vmopv1.BootDiskCapacityPolicy{Default: ptr.To(resource.MustParse("20Gi"))},
+				DefaultVolumeProvisioningMode: &vmopv1.VolumeProvisioningModePolicy{Default: vmopv1.VolumeProvisioningModeThin},
+			}
+			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
+				BootDelay:           &vmopv1.BootDelayPolicy{Default: &metav1.Duration{Duration: 5 * time.Second}},
+				Firmware:            &vmopv1.FirmwarePolicy{Default: vmopv1.VirtualMachineBootOptionsFirmwareTypeEFI},
+				NetworkBootProtocol: &vmopv1.NetworkBootProtocolPolicy{Default: vmopv1.VirtualMachineBootOptionsNetworkBootProtocolIP6},
+				BootRetry:           &vmopv1.BootRetryPolicy{Default: vmopv1.VirtualMachineBootOptionsBootRetryEnabled},
+				BootRetryDelay:      &vmopv1.BootRetryDelayPolicy{Default: &metav1.Duration{Duration: time.Minute}},
+				EFISecureBoot:       &vmopv1.EFISecureBootPolicy{Default: vmopv1.VirtualMachineBootOptionsEFISecureBootEnabled},
+			}
+		}, ""),
+		Entry("rejects an unknown firmware default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
+				Firmware: &vmopv1.FirmwarePolicy{Default: "uefi"},
+			}
+		}, "Unsupported value"),
+		Entry("rejects an unknown network boot protocol default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
+				NetworkBootProtocol: &vmopv1.NetworkBootProtocolPolicy{Default: "IP5"},
+			}
+		}, "Unsupported value"),
+		Entry("accepts those fields listed with no default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
+				ChangeBlockTracking:           &vmopv1.ChangeBlockTrackingPolicy{},
+				BootDiskCapacity:              &vmopv1.BootDiskCapacityPolicy{},
+				DefaultVolumeProvisioningMode: &vmopv1.VolumeProvisioningModePolicy{},
+			}
+			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
+				BootDelay:      &vmopv1.BootDelayPolicy{},
+				BootRetry:      &vmopv1.BootRetryPolicy{},
+				BootRetryDelay: &vmopv1.BootRetryDelayPolicy{},
+				EFISecureBoot:  &vmopv1.EFISecureBootPolicy{},
+			}
+		}, ""),
+		Entry("rejects a zero bootDiskCapacity default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
+				BootDiskCapacity: &vmopv1.BootDiskCapacityPolicy{Default: ptr.To(resource.MustParse("0"))},
+			}
+		}, "default must be greater than zero"),
+		Entry("rejects an unknown provisioning mode default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
+				DefaultVolumeProvisioningMode: &vmopv1.VolumeProvisioningModePolicy{Default: "Bogus"},
+			}
+		}, "Unsupported value"),
+		Entry("rejects a negative bootDelay default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
+				BootDelay: &vmopv1.BootDelayPolicy{Default: &metav1.Duration{Duration: -time.Second}},
+			}
+		}, "default must not be negative"),
+		Entry("rejects an unknown efiSecureBoot default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
+				EFISecureBoot: &vmopv1.EFISecureBootPolicy{Default: "Bogus"},
+			}
+		}, "Unsupported value"),
+		Entry("rejects an unknown bootRetry default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
+				BootRetry: &vmopv1.BootRetryPolicy{Default: "Bogus"},
+			}
+		}, "Unsupported value"),
+		Entry("rejects a bootRetryDelay default without a bootRetry default of Enabled", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
+				BootRetry:      &vmopv1.BootRetryPolicy{Default: vmopv1.VirtualMachineBootOptionsBootRetryDisabled},
+				BootRetryDelay: &vmopv1.BootRetryDelayPolicy{Default: &metav1.Duration{Duration: time.Minute}},
+			}
+		}, "a bootRetryDelay default requires a bootRetry default of Enabled"),
+		Entry("rejects a bootRetryDelay default with no bootRetry default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
+				BootRetryDelay: &vmopv1.BootRetryDelayPolicy{Default: &metav1.Duration{Duration: time.Minute}},
+			}
+		}, "a bootRetryDelay default requires a bootRetry default of Enabled"),
+		Entry("accepts enableUVM on a vGPU default and on an allowed entry", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "gpu-a", EnableUVM: ptr.To(true)}},
+				Allowed: &[]vmopv1.VGPUDeviceAllowed{{
+					VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("gpu-*")},
+					EnableUVM:         &vmopv1.BoolPolicy{Default: ptr.To(false), AllowOverride: ptr.To(false)},
+				}},
+			}
+		}, ""),
+		Entry("rejects a fixed enableUVM without a default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Allowed: &[]vmopv1.VGPUDeviceAllowed{{
+					VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("gpu-*")},
+					EnableUVM:         &vmopv1.BoolPolicy{AllowOverride: ptr.To(false)},
+				}},
+			}
+		}, "a fixed boolean requires a default"),
 		Entry("rejects a network interface count max above the VM API cap", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Network.Interfaces = &vmopv1.NetworkInterfaceListPolicy{
 				Count: &vmopv1.CountRange{Max: ptr.To[int32](11)},
@@ -859,11 +989,11 @@ func intgTestsIdentity() {
 		Entry("empty label in id", "a..b", ""),
 		Entry("label that starts with a dash in name", "", "a.-b"),
 		Entry("id over 200 characters", strings.Repeat("a", 201), ""),
-		Entry("name over 200 characters", "", strings.Repeat("a", 201)),
+		Entry("name over 63 characters", "", strings.Repeat("a", 64)),
 	)
 
-	It("accepts an id and a name of 200 characters", func() {
-		class.Name = strings.Repeat("n", 200)
+	It("accepts an id of 200 characters and a name of 63", func() {
+		class.Name = strings.Repeat("n", 63)
 		class.Spec.ExternalID, class.Spec.Name = strings.Repeat("i", 200), class.Name
 		Expect(ctx.Client.Create(ctx, class)).To(Succeed())
 	})

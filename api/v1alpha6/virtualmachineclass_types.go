@@ -161,10 +161,10 @@ type VirtualMachineClassSpec struct {
 	// the class get, and it need not be unique there. It is a DNS subdomain of at
 	// most 63 characters: lowercase letters, digits, "-" and ".", where each
 	// part between dots starts and ends with a letter or digit. It cannot be
-	// changed once set.
+	// changed once set. It must be set when the class's id is longer than 63
+	// characters.
 	// If unset, it is set to the name the class is created with, which in the
-	// system namespace is the class's id. It must be set when that name is longer
-	// than 63 characters.
+	// system namespace is the class's id.
 	// +kubebuilder:validation:MaxLength=63
 	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$`
 	Name string `json:"name,omitempty"`

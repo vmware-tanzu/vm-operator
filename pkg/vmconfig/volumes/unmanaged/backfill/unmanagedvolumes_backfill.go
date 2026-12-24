@@ -17,6 +17,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgcond "github.com/vmware-tanzu/vm-operator/pkg/conditions"
+	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
@@ -126,6 +127,25 @@ func (r reconciler) Reconcile(
 	return nil
 }
 
+// unmanagedDiskVolumeName returns the name of the volume, and so of the PVC,
+// backfilled for an unmanaged disk. When MultiwriterDiskVMotion is enabled, a
+// multi-writer disk can be shared by several imported VMs, so its name is
+// derived from the disk UUID, which is the same on every VM that has the disk:
+// each of those VMs then resolves the disk to the same PVC instead of creating
+// its own. Any other disk gets a random name scoped to the VM.
+func unmanagedDiskVolumeName(
+	ctx context.Context,
+	vmName string,
+	di pkgvol.VirtualDiskInfo) string {
+
+	if pkgcfg.FromContext(ctx).Features.MultiwriterDiskVMotion &&
+		di.Sharing == vimtypes.VirtualDiskSharingSharingMultiWriter {
+		return strings.ToLower(
+			strings.NewReplacer("-", "", " ", "").Replace(di.UUID))
+	}
+	return pkgutil.GeneratePVCName(vmName, uuid.NewString())
+}
+
 func updateSpecWithUnmanagedDisks(
 	ctx context.Context,
 	vm *vmopv1.VirtualMachine,
@@ -144,7 +164,7 @@ func updateSpecWithUnmanagedDisks(
 		// Step 1: Look for existing volume entry with the disk target ID.
 		if _, exists := info.Volumes[di.Target.String()]; !exists {
 			var errMessages []string
-			diskName := pkgutil.GeneratePVCName(vm.Name, uuid.NewString())
+			diskName := unmanagedDiskVolumeName(ctx, vm.Name, di)
 
 			// Convert vSphere disk mode to VM Operator disk mode
 			diskMode, err := pkgutil.GetVolumeDiskModeFromDiskMode(di.DiskMode)

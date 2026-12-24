@@ -72,17 +72,23 @@ Found on 2026-12-22 by comparing WIKI page 3143162934 ("VM Operator integration 
 - [ ] Update the page, or the code and `spec.md`, `plan.md` and `model.md`, to match.
 - [ ] Align the failure message. The page has `<Stage> hook failed, waiting for VirtualMachine update: ...`; the code has `<Stage> hook failed: ...`.
 
-## 6. Finalizer cleanup with the capability off (needs a decision)
+## 6. Finalizer cleanup with the capability off
 
 **Page**: when a VM is deleted, VM Operator still removes its finalizer from the VM's `LifecycleState`, even with the capability off.
 
-**Code**: `ReconcileStage` is a no-op with the capability off. The VM is deleted, but a leftover `LifecycleState` and its namespace can stay `Terminating` until someone removes the finalizer by hand. `spec.md` G6 on `main` matched the page; `85dacc575` on this branch reversed it to avoid a read on every VM delete.
+**Code**: `ReconcileStage` is a no-op with the capability off.
 
-**Recommendation**: follow the page. A stuck namespace is worse than one extra read per VM delete.
+**Decision**: keep the code. With the capability off the `LifecycleState` CRD should not exist, so there is nothing to clean up.
 
-- [ ] Decide with the page's owners.
-- [ ] If following the page: remove the finalizer on VM delete with the capability off, and tolerate the CRD not being installed. No `LifecycleState` informer runs in that case, so decide which client does the read.
-- [ ] Restore G6 in `spec.md`, update `plan.md` and `model.md`, and change the unit test that expects the `LifecycleState` to be left alone.
+**Cost of following the page**: a read of a kind whose CRD is not installed is not a cheap "not found". From reading controller-runtime v0.25.2 (not measured):
+
+- The client has to map the kind to a resource first. The `RESTMapper` does not remember that a kind is missing, so every read sends an API discovery request, `GET /apis/lifecycle.vcfa.vmware.com/v1alpha1`, gets a 404 and returns a `NoMatch` error. That is one request for each pass that reaches the end of a VM delete, on every Supervisor without the CRD.
+- The `RESTMapper` holds its write lock during that request, so every other lookup in the process waits for it. A read through the manager's cached client also holds the lock on the informer map, so other cached reads wait too.
+- Both the cached client and an `APIReader` do this, so choosing the other client does not avoid it.
+- The error is `NoMatch`, not `NotFound`, so `IgnoreNotFound` does not drop it. Not handling it would block every VM delete.
+
+- [x] Decide whether to follow the page. No, for the reasons above.
+- [ ] Ask the page's owners to drop the exception from both pages (WIKI pages 3143162934 and 3143162932).
 
 ## 7. An unreadable `LifecycleState` stops all reconciliation
 
@@ -113,7 +119,8 @@ Found on 2026-12-22 by comparing WIKI page 3143162934 ("VM Operator integration 
 
 ## 9. Smaller differences
 
-- [ ] **Finalizer name** (needs a decision before release, since a later rename needs a migration): the page has `vmoperator.vmware.com/vm-operator-state`; the code has `vmoperator.vmware.com/lifecyclestate`.
+- [x] **Finalizer name**: the page has `vmoperator.vmware.com/vm-operator-state`; the code has `vmoperator.vmware.com/lifecyclestate`. Decided to keep the code's name, which follows the repository's `vmoperator.vmware.com/<resource>` convention. A rename after release would need a migration.
+- [ ] Correct the finalizer name on the page.
 - [x] **`AlreadyExists` on create**: if the cache is behind or the framework creates the State first, the create returns `AlreadyExists`, and the VM briefly showed `Unknown` and retried after 1s. The stage is now held with no condition written and no timed requeue; the watch passes every create, so it reconciles the VM once the State is cached. (A checkpoint now uses the State it just created, as the page says, since item 7 removed the earlier create in `ReconcileNormal`.)
 - [x] **Conflict at the Create or PowerStateChange checkpoint**: the retry resolves it, but the controller emitted `CreateFailure` or `UpdateFailure` first, like item 4 did for Delete. A conflict is now returned as `lifecycle.ErrHooksConflict`, a hold that requeues, so the controller reports no failure and does not check for conflicts itself. This also replaces the check item 4 added.
 - [x] **`PowerStateChange` description**: the published text left out "resume".

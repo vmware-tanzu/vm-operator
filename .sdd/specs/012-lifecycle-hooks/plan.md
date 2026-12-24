@@ -204,7 +204,7 @@ Envtest needs no extra wiring: `test/builder/test_suite.go` loads all of `config
 
 **Finalizer release** — part of `ReconcileStage(ResourceDelete)`, not a separate helper:
 
-- **Capability off → no-op**: no read, no write. A live `GET` on every VM delete would be a cost on every Supervisor that never enabled the capability (G6). A `LifecycleState` left behind when the capability is turned off is cleaned up by the operator (see "Rollout / migration").
+- **Capability off → no-op**: no read, no write. The CRD should not exist then, so there is nothing to release (G6). Reading anyway is not free: controller-runtime's `RESTMapper` does not remember a missing kind, so every read, cached or not, sends an API discovery request and holds the mapper's lock until it returns, then fails with a `NoMatch` error rather than `NotFound`. That would happen on every VM delete, on every Supervisor without the CRD. A `LifecycleState` left behind when the capability is turned off is cleaned up by the operator (see "Rollout / migration").
 - With the capability on, removes `lifecycleStateFinalizer` and releases any other paused stage in one write under the optimistic lock. An unbound object is an error and holds the VM, as at the other checkpoints.
 - No `LifecycleState` → done; any error keeps the VM finalizer and retries.
 - Never deletes the `LifecycleState`; GC or the namespace controller does.

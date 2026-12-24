@@ -57,7 +57,7 @@ func initClassNewFields(spec *VirtualMachineClassSpec) {
 		spec.CPUAdvanced = &VirtualMachineClassCPUAdvancedPolicy{}
 	}
 	if spec.CPUAdvanced.Topology == nil {
-		spec.CPUAdvanced.Topology = &VirtualMachineClassCPUTopologySpec{}
+		spec.CPUAdvanced.Topology = &VirtualMachineClassCPUTopologyPolicy{}
 	}
 	if spec.BootOptions == nil {
 		spec.BootOptions = &VirtualMachineClassBootOptionsPolicy{}

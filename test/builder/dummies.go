@@ -283,11 +283,11 @@ func DummyVirtualMachineClass(name string) *vmopv1.VirtualMachineClass {
 			CPU:    &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("2"))},
 			Memory: &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("4Gi"))},
 			Resources: vmopv1.VirtualMachineClassResources{
-				Requests: vmopv1.VirtualMachineClassResourceSpec{
+				Requests: vmopv1.VirtualMachineClassResourcePolicy{
 					CPUFrequency: &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("1GHz"))},
 					Memory:       &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("2Gi"))},
 				},
-				Limits: vmopv1.VirtualMachineClassResourceSpec{
+				Limits: vmopv1.VirtualMachineClassResourcePolicy{
 					CPUFrequency: &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("2GHz"))},
 					Memory:       &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("4Gi"))},
 				},

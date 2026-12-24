@@ -1062,7 +1062,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				hub.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("4"))
 				hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
 					HotAddEnabled: &vmopv1.BoolPolicy{Default: &yes, AllowOverride: &no},
-					Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+					Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 						CoresPerSocket: &vmopv1.IntRange{Min: ptr.To(int32(1)), Max: ptr.To(int32(4)), Default: ptr.To(int32(2))},
 					},
 				}
@@ -1101,7 +1101,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				hub := classWithPolicies()
 				hub.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("4"))
 				hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
-					Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+					Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 						CoresPerSocket: vmopv1.FixedClassInt(2),
 						VNUMANodeCount: &vmopv1.IntRange{Min: ptr.To(int32(1)), Max: ptr.To(int32(4)), Default: ptr.To(int32(2))},
 					},
@@ -1214,7 +1214,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 			cpuTyped := func(f func(c *vmopv1.VirtualMachineClassCPUAdvancedPolicy) bool) func(vmopv1.VirtualMachineClassSpec) bool {
 				return func(s vmopv1.VirtualMachineClassSpec) bool { return s.CPUAdvanced != nil && f(s.CPUAdvanced) }
 			}
-			topologyTyped := func(f func(t *vmopv1.VirtualMachineClassCPUTopologySpec) bool) func(vmopv1.VirtualMachineClassSpec) bool {
+			topologyTyped := func(f func(t *vmopv1.VirtualMachineClassCPUTopologyPolicy) bool) func(vmopv1.VirtualMachineClassSpec) bool {
 				return cpuTyped(func(c *vmopv1.VirtualMachineClassCPUAdvancedPolicy) bool { return c.Topology != nil && f(c.Topology) })
 			}
 			computeKeys := []computeKey{
@@ -1233,10 +1233,10 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				{[]string{"memoryHotAddEnabled"}, flipBool, func(s vmopv1.VirtualMachineClassSpec) bool {
 					return s.MemoryAdvanced != nil && vmopv1.ClassBoolDefault(s.MemoryAdvanced.HotAddEnabled) != nil
 				}},
-				{[]string{"numCoresPerSocket"}, halve, topologyTyped(func(t *vmopv1.VirtualMachineClassCPUTopologySpec) bool {
+				{[]string{"numCoresPerSocket"}, halve, topologyTyped(func(t *vmopv1.VirtualMachineClassCPUTopologyPolicy) bool {
 					return vmopv1.ClassIntDefault(t.CoresPerSocket) != nil
 				})},
-				{[]string{"virtualNuma", "coresPerNumaNode"}, halve, topologyTyped(func(t *vmopv1.VirtualMachineClassCPUTopologySpec) bool {
+				{[]string{"virtualNuma", "coresPerNumaNode"}, halve, topologyTyped(func(t *vmopv1.VirtualMachineClassCPUTopologyPolicy) bool {
 					return vmopv1.ClassIntDefault(t.VNUMANodeCount) != nil
 				})},
 				{[]string{"latencySensitivity", "level"}, func(old any) any {
@@ -1686,7 +1686,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 						name: "topology",
 						typed: func(spec *vmopv1.VirtualMachineClassSpec) {
 							spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
-								Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(2)},
+								Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{CoresPerSocket: vmopv1.FixedClassInt(2)},
 							}
 						},
 						assert: func(spec vmopv1.VirtualMachineClassSpec) {
@@ -2207,8 +2207,8 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(spoke.ConvertFrom(hub)).To(Succeed())
 				var restored vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&restored)).To(Succeed())
-				Expect(restored.Spec.Resources.Requests).To(Equal(vmopv1.VirtualMachineClassResourceSpec{}))
-				Expect(restored.Spec.Resources.Limits).To(Equal(vmopv1.VirtualMachineClassResourceSpec{}))
+				Expect(restored.Spec.Resources.Requests).To(Equal(vmopv1.VirtualMachineClassResourcePolicy{}))
+				Expect(restored.Spec.Resources.Limits).To(Equal(vmopv1.VirtualMachineClassResourcePolicy{}))
 			})
 
 			DescribeTable("preserves profile selection states through older clients",
@@ -2279,7 +2279,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				zero := resource.MustParse("0")
 				hub := &vmopv1.VirtualMachineClass{Spec: vmopv1.VirtualMachineClassSpec{
 					UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyDeny,
-					Resources:           vmopv1.VirtualMachineClassResources{Requests: vmopv1.VirtualMachineClassResourceSpec{Memory: &vmopv1.ResourceQuantityRange{Default: &zero}}},
+					Resources:           vmopv1.VirtualMachineClassResources{Requests: vmopv1.VirtualMachineClassResourcePolicy{Memory: &vmopv1.ResourceQuantityRange{Default: &zero}}},
 					Hardware: vmopv1.VirtualMachineClassHardware{
 						VGPUs: &vmopv1.VGPUDeviceListPolicy{Default: []vmopv1.VGPUDevice{}},
 					},
@@ -2470,10 +2470,10 @@ func classWithPolicies() *vmopv1.VirtualMachineClass {
 			CPU:                 &vmopv1.ResourceQuantityRange{Min: &minimum, Max: &maximum, Default: &def},
 			Memory:              &vmopv1.ResourceQuantityRange{Default: &memory},
 			Resources: vmopv1.VirtualMachineClassResources{
-				Requests: vmopv1.VirtualMachineClassResourceSpec{
+				Requests: vmopv1.VirtualMachineClassResourcePolicy{
 					CPUFrequency: &vmopv1.CPUFrequencyRange{Min: ptr.To(vmopv1.CPUFrequency("0MHz")), Max: ptr.To(vmopv1.CPUFrequency("2GHz")), Default: ptr.To(vmopv1.CPUFrequency("500MHz"))},
 				},
-				Limits: vmopv1.VirtualMachineClassResourceSpec{
+				Limits: vmopv1.VirtualMachineClassResourcePolicy{
 					CPUFrequency: &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("2.4GHz"))},
 				},
 			},
@@ -2529,7 +2529,7 @@ func withNewClassFields(class *vmopv1.VirtualMachineClass) *vmopv1.VirtualMachin
 	}
 	spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
 		ReservationLockedToMax: &vmopv1.BoolPolicy{Default: ptrTo(true), AllowOverride: ptrTo(false)},
-		Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+		Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 			NUMAFixedAutoAffinityEnabled: &vmopv1.BoolPolicy{Default: ptrTo(true)},
 			ExposeVNUMAOnCPUHotAdd:       &vmopv1.BoolPolicy{AllowOverride: ptrTo(true)},
 		},
@@ -2740,7 +2740,7 @@ var _ = Describe("VMClassInstance down-conversion", Label("api"), func() {
 	It("converts an instance whose vNUMA node count cannot be derived from the CPU size", func() {
 		instance := &vmopv1.VirtualMachineClassInstance{}
 		instance.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
-			Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+			Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 				CoresPerSocket: vmopv1.FixedClassInt(2),
 				VNUMANodeCount: vmopv1.FixedClassInt(2),
 			},
@@ -2784,7 +2784,7 @@ var _ = Describe("Class ConfigSpec projection errors", Label("api"), func() {
 	It("returns an error for a vNUMA node count the CPU size cannot divide", func() {
 		class := &vmopv1.VirtualMachineClass{}
 		class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
-			Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+			Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 				CoresPerSocket: vmopv1.FixedClassInt(2),
 				VNUMANodeCount: vmopv1.FixedClassInt(2),
 			},

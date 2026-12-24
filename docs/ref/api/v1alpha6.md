@@ -2623,22 +2623,36 @@ can get there. |
 
 
 VirtualMachineClassZoneAdvancedPolicy is the advanced VM configuration
-policy of a class in one zone. It holds the settings of
-VirtualMachineClassAdvancedPolicy that bound a VM. Those for which the
-class only supplies a default are not in the status.
+policy of a class in one zone. It holds the advanced settings that bound a
+VM. A setting for which the class only supplies a default is not reported.
 
 _Appears in:_
 - [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
 | Field | Description |
 | --- | --- |
-| `preferHtEnabled` _[BoolPolicy](#boolpolicy)_ | PreferHTEnabled prefers hyperthreads of the same physical core. |
-| `hugePages1GEnabled` _[BoolPolicy](#boolpolicy)_ | HugePages1GEnabled enables 1 GB huge-page memory backing. |
-| `timeTrackerLowLatencyEnabled` _[BoolPolicy](#boolpolicy)_ | TimeTrackerLowLatencyEnabled enables low-latency time tracking. |
-| `cpuAffinityExclusiveNoStatsEnabled` _[BoolPolicy](#boolpolicy)_ | CPUAffinityExclusiveNoStatsEnabled disables per-VM CPU accounting. |
-| `vmxSwapEnabled` _[BoolPolicy](#boolpolicy)_ | VMXSwapEnabled permits swapping the VMX process's memory. |
-| `pnumaNodeAffinity` _[Int32ListPolicy](#int32listpolicy)_ | PNUMANodeAffinity pins the VM to physical NUMA node IDs. |
-| `extraConfig` _[ExtraConfigListPolicy](#extraconfiglistpolicy)_ | ExtraConfig describes VMX properties without a typed policy. |
+| `preferHtEnabled` _[BoolPolicy](#boolpolicy)_ | PreferHTEnabled prefers hyperthreads of the same physical core.
+If unset, the class lists no policy for this setting, so it supplies no default and
+unlistedFieldPolicy decides whether a VM may set it. |
+| `hugePages1GEnabled` _[BoolPolicy](#boolpolicy)_ | HugePages1GEnabled enables 1 GB huge-page memory backing.
+If unset, the class lists no policy for this setting, so it supplies no default and
+unlistedFieldPolicy decides whether a VM may set it. |
+| `timeTrackerLowLatencyEnabled` _[BoolPolicy](#boolpolicy)_ | TimeTrackerLowLatencyEnabled enables low-latency time tracking.
+If unset, the class lists no policy for this setting, so it supplies no default and
+unlistedFieldPolicy decides whether a VM may set it. |
+| `cpuAffinityExclusiveNoStatsEnabled` _[BoolPolicy](#boolpolicy)_ | CPUAffinityExclusiveNoStatsEnabled disables per-VM CPU accounting.
+If unset, the class lists no policy for this setting, so it supplies no default and
+unlistedFieldPolicy decides whether a VM may set it. |
+| `vmxSwapEnabled` _[BoolPolicy](#boolpolicy)_ | VMXSwapEnabled permits swapping the VMX process's memory.
+If unset, the class lists no policy for this setting, so it supplies no default and
+unlistedFieldPolicy decides whether a VM may set it. |
+| `pnumaNodeAffinity` _[Int32ListPolicy](#int32listpolicy)_ | PNUMANodeAffinity pins the VM to physical NUMA node IDs.
+If unset, the class lists no physical NUMA node affinity, so it supplies
+no default and unlistedFieldPolicy decides whether a VM may set one. |
+| `extraConfig` _[ExtraConfigListPolicy](#extraconfiglistpolicy)_ | ExtraConfig describes additional key/value configuration items that have
+no dedicated policy.
+If unset, the class lists no extra configuration items, so it supplies no
+default items and unlistedFieldPolicy decides whether a VM may set any. |
 
 ### VirtualMachineClassZoneStatus
 
@@ -4499,6 +4513,11 @@ hypervisor reports when the VM is successfully created.
 
 This value should be immutable, but ultimately it is up to the
 provider as to whether or not the value ever changes. |
+| `hostID` _string_ | HostID describes the observed managed object ID of the ESXi host on
+which the VirtualMachine is scheduled, ex. host-42.
+
+Unlike status.nodeName, which is the host's name in vCenter, this is the
+host's vSphere managed object ID. |
 
 ### VirtualMachinePublishRequestSource
 

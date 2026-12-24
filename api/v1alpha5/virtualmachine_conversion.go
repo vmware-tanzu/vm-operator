@@ -5,7 +5,7 @@
 package v1alpha5
 
 import (
-	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	apiconversion "k8s.io/apimachinery/pkg/conversion"
 	ctrlconversion "sigs.k8s.io/controller-runtime/pkg/conversion"
 
@@ -320,6 +320,52 @@ func (src *VirtualMachine) ConvertTo(dstRaw ctrlconversion.Hub) error {
 	return nil
 }
 
+// These fields use the hub's JSON names so that older readers can restore
+// the annotation. Keep this projection in sync with ConvertTo above.
+type preservedVMSpec struct {
+	ReservedProfileName       *string                                  `json:"reservedProfileName,omitempty"`
+	Affinity                  *vmopv1.AffinitySpec                     `json:"affinity,omitempty"`
+	VolumeAttributesClassName string                                   `json:"volumeAttributesClassName,omitempty"`
+	Bootstrap                 *vmopv1.VirtualMachineBootstrapSpec      `json:"bootstrap,omitempty"`
+	Network                   *vmopv1.VirtualMachineNetworkSpec        `json:"network,omitempty"`
+	Advanced                  *vmopv1.VirtualMachineAdvancedSpec       `json:"advanced,omitempty"`
+	Hardware                  *vmopv1.VirtualMachineHardwareSpec       `json:"hardware,omitempty"`
+	CPU                       *resource.Quantity                       `json:"cpu,omitempty"`
+	Memory                    *resource.Quantity                       `json:"memory,omitempty"`
+	Resources                 *vmopv1.VirtualMachineResourcesSpec      `json:"resources,omitempty"`
+	CPUAdvanced               *vmopv1.VirtualMachineCPUAdvancedSpec    `json:"cpuAdvanced,omitempty"`
+	MemoryAdvanced            *vmopv1.VirtualMachineMemoryAdvancedSpec `json:"memoryAdvanced,omitempty"`
+}
+
+func preserveVMSpec(src *vmopv1.VirtualMachine) *preservedVMSpec {
+	// Reuse the restore logic to select nested fields shared with v1alpha5.
+	var saved vmopv1.VirtualMachine
+	restore_v1alpha6_VirtualMachineAdvanced(&saved, src)
+	restore_v1alpha6_VirtualMachineAffinityRequiredDuringExecution(&saved, src)
+	restore_v1alpha6_VirtualMachineBootstrapDisabled(&saved, src)
+	s := &src.Spec
+	spec := &preservedVMSpec{
+		ReservedProfileName:       s.ReservedProfileName,
+		Affinity:                  saved.Spec.Affinity,
+		VolumeAttributesClassName: s.VolumeAttributesClassName,
+		Bootstrap:                 saved.Spec.Bootstrap,
+		Network:                   s.Network,
+		Advanced:                  saved.Spec.Advanced,
+		CPU:                       s.CPU,
+		Memory:                    s.Memory,
+		Resources:                 s.Resources,
+		CPUAdvanced:               s.CPUAdvanced,
+		MemoryAdvanced:            s.MemoryAdvanced,
+	}
+	if hw := s.Hardware; hw != nil && (len(hw.VGPUs) > 0 || len(hw.DynamicDirectPathIODevices) > 0) {
+		spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{
+			VGPUs:                      hw.VGPUs,
+			DynamicDirectPathIODevices: hw.DynamicDirectPathIODevices,
+		}
+	}
+	return spec
+}
+
 // ConvertFrom converts the hub version to this VirtualMachine.
 func (dst *VirtualMachine) ConvertFrom(srcRaw ctrlconversion.Hub) error {
 	src := srcRaw.(*vmopv1.VirtualMachine)
@@ -327,8 +373,8 @@ func (dst *VirtualMachine) ConvertFrom(srcRaw ctrlconversion.Hub) error {
 		return err
 	}
 
-	// Preserve Hub data on down-conversion except for metadata
-	return utilconversion.MarshalSpecStatus(src.TypeMeta, &src.Spec, &src.Status, dst)
+	// ConvertTo replaces the entire status but restores only selected spec fields.
+	return utilconversion.MarshalSpecStatus(src.TypeMeta, preserveVMSpec(src), &src.Status, dst)
 }
 
 // ConvertTo converts this VirtualMachineList to the Hub version.

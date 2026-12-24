@@ -122,7 +122,14 @@ func TestVMConversionAnnotation(t *testing.T) {
 				t.Fatal(err)
 			}
 			meta := spoke.(metav1.Object)
-			if diff := cmp.Diff(want, annotation(t, meta)); diff != "" {
+			expected := want
+			if _, ok := spoke.(*vmopv1a5.VirtualMachine); ok {
+				// v1alpha5 carries className directly. All other fields in this
+				// fixture are needed for restoration or identify the saved NIC.
+				expected = annotation(t, &legacy)
+				delete(expected["spec"].(map[string]any), "className")
+			}
+			if diff := cmp.Diff(expected, annotation(t, meta)); diff != "" {
 				t.Fatalf("conversion data changed (-legacy +typed)\n%s", diff)
 			}
 
@@ -141,6 +148,62 @@ func TestVMConversionAnnotation(t *testing.T) {
 			}
 			if diff := cmp.Diff(vm.Spec.ReservedProfileName, restored.Spec.ReservedProfileName); diff != "" {
 				t.Errorf("reserved profile changed (-want +got)\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestV1Alpha5VMAnnotationCompatibility(t *testing.T) {
+	vm := hubVM()
+	vm.Spec.Network.HostName = "before"
+	vm.Spec.Network.Interfaces = []vmopv1.VirtualMachineNetworkInterfaceSpec{
+		{Name: "eth2", DHCP4: new(true), MACAddr: "00:50:56:00:00:01"},
+		{Name: "eth0", DHCP6: new(false), UnitNumber: new(int32(9)), MTU: new(int64(1500))},
+		{Name: "eth1", UnitNumber: new(int32(7))},
+	}
+
+	var spoke vmopv1a5.VirtualMachine
+	if err := spoke.ConvertFrom(vm.DeepCopy()); err != nil {
+		t.Fatal(err)
+	}
+	saved := annotation(t, &spoke)
+	var full metav1.ObjectMeta
+	if err := utilconversion.MarshalSpecStatus(vm.TypeMeta, &vm.Spec, &vm.Status, &full); err != nil {
+		t.Fatal(err)
+	}
+	wantSpec := annotation(t, &full)["spec"].(map[string]any)
+	delete(wantSpec, "className")
+	if diff := cmp.Diff(wantSpec, saved["spec"]); diff != "" {
+		t.Fatalf("unexpected saved fields (-want +got)\n%s", diff)
+	}
+
+	// An older client can change shared fields and reorder NICs. Hub-only
+	// fields must follow their names with either generation of annotation.
+	spoke.Spec.ClassName = "large"
+	spoke.Spec.Network.HostName = "after"
+	nics := spoke.Spec.Network.Interfaces
+	nics[0], nics[2] = nics[2], nics[0]
+	nics[1].MTU = new(int64(9000))
+	want := vm.DeepCopy()
+	want.Spec.ClassName = "large"
+	want.Spec.Network.HostName = "after"
+	wantNICs := want.Spec.Network.Interfaces
+	wantNICs[0], wantNICs[2] = wantNICs[2], wantNICs[0]
+	wantNICs[1].MTU = new(int64(9000))
+
+	legacy := spoke.DeepCopy()
+	legacy.Annotations[utilconversion.AnnotationKey] = full.Annotations[utilconversion.AnnotationKey]
+	for name, input := range map[string]*vmopv1a5.VirtualMachine{"full": legacy, "compact": &spoke} {
+		t.Run(name, func(t *testing.T) {
+			var restored vmopv1.VirtualMachine
+			if err := input.ConvertTo(&restored); err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(want.Spec, restored.Spec); diff != "" {
+				t.Errorf("restored spec (-want +got)\n%s", diff)
+			}
+			if diff := cmp.Diff(want.Status, restored.Status); diff != "" {
+				t.Errorf("restored status (-want +got)\n%s", diff)
 			}
 		})
 	}
@@ -200,4 +263,41 @@ func BenchmarkVMConversionAnnotation(b *testing.B) {
 			})
 		})
 	}
+}
+
+// BenchmarkV1Alpha5VMConversion measures the annotation size and both directions
+// of conversion with two NICs, one of which needs hub fields restored.
+func BenchmarkV1Alpha5VMConversion(b *testing.B) {
+	vm := hubVM()
+	vm.Spec.Network.Interfaces = append(vm.Spec.Network.Interfaces,
+		vmopv1.VirtualMachineNetworkInterfaceSpec{
+			Name: "eth1", DHCP4: new(true), MACAddr: "00:50:56:00:00:01",
+		})
+	// Generated conversions share the metadata map. Start each down-conversion
+	// without annotations so the measured VM does not acquire the last result.
+	vm.Annotations = nil
+	var spoke vmopv1a5.VirtualMachine
+	if err := spoke.ConvertFrom(vm); err != nil {
+		b.Fatal(err)
+	}
+	data := spoke.Annotations[utilconversion.AnnotationKey]
+	b.Run("ConvertFrom", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if err := new(vmopv1a5.VirtualMachine).ConvertFrom(vm); err != nil {
+				b.Fatal(err)
+			}
+		}
+		b.ReportMetric(float64(len(data)), "annotation-B/op")
+	})
+	b.Run("ConvertTo", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			// ConvertTo removes the annotation on success.
+			spoke.Annotations[utilconversion.AnnotationKey] = data
+			if err := spoke.ConvertTo(new(vmopv1.VirtualMachine)); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }

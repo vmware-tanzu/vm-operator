@@ -143,12 +143,14 @@ type VirtualMachineClassResources struct {
 // VirtualMachineClassParentReference refers to the parent of a
 // VirtualMachineClass.
 type VirtualMachineClassParentReference struct {
-	// Name is the name of the parent class. The parent is always resolved in
-	// the system namespace, also for a copy of the child class in another
-	// namespace.
+	// Name is the id of the parent class. The parent is always looked up in the
+	// system namespace, also for a copy of the child class in another namespace.
+	// It is a DNS subdomain of 1 to 200 characters: lowercase letters, digits,
+	// "-" and ".", where each part between dots starts and ends with a letter or
+	// digit.
 	// +required
 	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:MaxLength=200
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	Name string `json:"name"`
 }
@@ -230,13 +232,12 @@ type VirtualMachineClassSpec struct {
 
 	// +optional
 
-	// ParentClassRefs lists the class this class narrows. A VM of this class
-	// can do only what this class and its parent, and the parent's parent
-	// and so on, all allow. The class validating webhook accepts at most one
-	// entry, rejects cycles and rejects the field while the
-	// supports_vm_service_classless_vm capability is off. Only the top class
-	// of a chain may set configSpec.
+	// ParentClassRefs refers to the parent class that this class narrows. It
+	// holds at most one entry, a chain of parent classes must not lead back to
+	// this class, and a class with a parent must not set configSpec.
+	// If unset, the class has no parent.
 	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=1
 	ParentClassRefs []VirtualMachineClassParentReference `json:"parentClassRefs,omitempty"`
 
 	// +optional

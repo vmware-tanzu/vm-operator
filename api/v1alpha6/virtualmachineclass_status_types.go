@@ -76,19 +76,15 @@ const (
 )
 
 // VirtualMachineClassZoneStatus is what a VM of the class can get in one
-// zone. Each section has the same form as in the class spec, except the device
-// lists (see VirtualMachineClassZoneHardware), and holds the resolved policy:
-// the class spec, inherited from the parent class and
-// clamped to the zone's hardware.
+// zone. Each section holds the class's policy limited to what the zone
+// supports. Settings for which the class only supplies a default are not
+// reported. A device list shows the devices of the zone and has no denied
+// list.
 //
-// A section is omitted when the class does not list it, or when its resolved
-// policy is not valid, for example when a parent class bound excludes the
-// class default. In the second case the zone's VirtualMachineClassCompatible
-// condition is False with the reason NotCompliant. The status never keeps an
-// earlier value for an omitted section.
-//
-// The denied lists are always empty in status, because the resolved allowed
-// lists already exclude denied values.
+// A section is omitted when the class does not list it and nothing is open to
+// a VM, or when the policy cannot be met in the zone. In the second case the
+// zone's VirtualMachineClassCompatible condition is False with the reason
+// NotCompliant.
 type VirtualMachineClassZoneStatus struct {
 	// Name is the name of the zone.
 	Name string `json:"name"`
@@ -164,15 +160,21 @@ type VirtualMachineClassZoneStatus struct {
 // resolved to the devices of the zone.
 type VirtualMachineClassZoneHardware struct {
 	// VGPUs is the resolved vGPU device policy.
+	// If unset, a VM may have no vGPU devices in the zone, or the class's vGPU
+	// policy cannot be met there.
 	// +optional
 	VGPUs *VGPUDeviceResolvedListPolicy `json:"vGPUs,omitempty"`
 
-	// DynamicDirectPathIODevices is the resolved Dynamic DirectPath I/O
-	// device policy.
+	// DynamicDirectPathIODevices is the resolved Dynamic DirectPath I/O device
+	// policy.
+	// If unset, a VM may have no Dynamic DirectPath I/O devices in the zone, or
+	// the class's policy for them cannot be met there.
 	// +optional
 	DynamicDirectPathIODevices *DynamicDirectPathIODeviceResolvedListPolicy `json:"dynamicDirectPathIODevices,omitempty"`
 
 	// Version is the resolved virtual hardware version policy.
+	// If unset, no hardware version policy applies in the zone, or the class's
+	// version policy cannot be met there.
 	// +optional
 	Version *IntRange `json:"version,omitempty"`
 }
@@ -182,19 +184,22 @@ type VirtualMachineClassZoneHardware struct {
 // already exclude denied profiles.
 type VGPUDeviceResolvedListPolicy struct {
 	// Count bounds how many devices a VM may have.
+	// If unset, the class sets no limit on the number of devices.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 
 	// Default is the list a VM gets when it omits the list.
+	// If unset, the class supplies no default devices.
 	// +optional
 	// +listType=map
 	// +listMapKey=name
 	Default []VGPUDevice `json:"default,omitempty"`
 
-	// Allowed has one entry for each allowed entry of the class that matches
-	// at least one profile of the zone, in the order of the class. A class with
-	// no allowed list resolves to one entry with every profile of the zone
-	// that the class does not deny. When empty, no profile is allowed.
+	// Allowed has one entry for each allowed entry of the class that matches at
+	// least one profile of the zone, in the order of the class. A class with no
+	// allowed list resolves to one entry with every profile of the zone that the
+	// class does not deny.
+	// If unset, or when empty, no profile is allowed.
 	// +optional
 	// +listType=atomic
 	Allowed *[]VGPUDeviceResolvedAllowed `json:"allowed,omitempty"`
@@ -208,8 +213,9 @@ type VGPUDeviceResolvedAllowed struct {
 	// +listType=atomic
 	ProfileNames []string `json:"profileNames"`
 
-	// Count bounds how many devices with any of these profiles a VM may have
-	// in total.
+	// Count bounds how many devices with any of these profiles a VM may have in
+	// total.
+	// If unset, the class sets no limit for these profiles.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 
@@ -227,19 +233,22 @@ type VGPUDeviceResolvedAllowed struct {
 // devices.
 type DynamicDirectPathIODeviceResolvedListPolicy struct {
 	// Count bounds how many devices a VM may have.
+	// If unset, the class sets no limit on the number of devices.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 
 	// Default is the list a VM gets when it omits the list.
+	// If unset, the class supplies no default devices.
 	// +optional
 	// +listType=map
 	// +listMapKey=name
 	Default []DynamicDirectPathIODevice `json:"default,omitempty"`
 
-	// Allowed has one entry for each allowed entry of the class that matches
-	// at least one device of the zone, in the order of the class. A class with
-	// no allowed list resolves to one entry with every device of the zone
-	// that the class does not deny. When empty, no device is allowed.
+	// Allowed has one entry for each allowed entry of the class that matches at
+	// least one device of the zone, in the order of the class. A class with no
+	// allowed list resolves to one entry with every device of the zone that the
+	// class does not deny.
+	// If unset, or when empty, no device is allowed.
 	// +optional
 	// +listType=atomic
 	Allowed *[]DynamicDirectPathIODeviceResolvedAllowed `json:"allowed,omitempty"`
@@ -254,6 +263,7 @@ type DynamicDirectPathIODeviceResolvedAllowed struct {
 	Devices []DynamicDirectPathIODeviceID `json:"devices"`
 
 	// Count bounds how many of these devices a VM may have in total.
+	// If unset, the class sets no limit for these devices.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 }

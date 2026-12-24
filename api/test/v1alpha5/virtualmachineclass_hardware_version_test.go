@@ -242,7 +242,7 @@ var _ = Describe("VMClass unlistedFieldPolicy and hardware.version conversion", 
 						[]byte(spoke.(metav1.Object).GetAnnotations()[utilconversion.AnnotationKey]),
 						&data)).To(Succeed())
 					Expect(data["spec"]["unlistedFieldPolicy"]).To(MatchJSON(`"Allow"`))
-					Expect(data["spec"]["hardware"]).To(MatchJSON(`{"instanceStorage":{},"version":{"max":21,"default":19}}`))
+					Expect(data["spec"]["hardware"]).To(MatchJSON(`{"version":{"max":21,"default":19}}`))
 				})
 			})
 

@@ -304,6 +304,7 @@ type VirtualMachineClassSpec struct {
 
 	// +optional
 	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=2147483647
 
 	// ReservedSlots describes the number of slots reserved for VMs that use
 	// this VirtualMachineClass.

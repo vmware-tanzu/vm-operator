@@ -15264,6 +15264,7 @@ spec:
                   cpuAdvanced.hotAddEnabled is already enabled on the live VM; a
                   decrease always requires power-off.
                 format: int32
+                maximum: 2147483647
                 minimum: 1
                 type: integer
               cpuAdvanced:

@@ -20,6 +20,7 @@ The `.sdd/memory/` files define what is correct. Use this section only to calibr
 
 - Architecture boundary violations: business logic in `controllers/`, vSphere API calls outside `pkg/providers/vsphere/`
 - API breaking changes without a version bump or conversion webhook
+- Hub-only fields lost through older API versions. Check both preservation and restoration, including selective annotation writers. See [API conversion data preservation](.sdd/memory/operator-best-practices.md#api-conversion-data-preservation).
 - CRD manifests not regenerated after API type changes
 - VM update reconcile order changed — see `operator-best-practices.md`; the sequence has hidden inter-step dependencies
 - Conditions used to gate reconciliation flow rather than communicate state

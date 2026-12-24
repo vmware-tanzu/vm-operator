@@ -82,10 +82,10 @@ For a VM that predates this feature, `spec.cpu`, `spec.memory`, `spec.resources`
 
 ## Conversion strategy
 
-`spec.cpu`, `spec.memory`, `spec.resources`, `spec.cpuAdvanced`, and `spec.memoryAdvanced` are defined only on `v1alpha6`. Older API versions (`v1alpha1`-`v1alpha5`) MUST NOT carry any equivalent representation of these fields, but the values MUST survive a down-convert/up-convert round trip, same as every other `v1alpha6`-only field:
-- Down-converting (`ConvertFrom`, hub → spoke) MUST drop these fields from the visible spoke spec (the older type has no field to hold them), but MUST preserve them by having `utilconversion.MarshalData` encode the full hub object into an annotation on the spoke object.
-- Up-converting (`ConvertTo`, spoke → hub) MUST restore them from that annotation via `restore_v1alpha6_VirtualMachineResources`, `restore_v1alpha6_VirtualMachineCPUAdvanced`, and `restore_v1alpha6_VirtualMachineMemoryAdvanced`, following the same `MarshalData`/`UnmarshalData` + `restore_*` pattern used for other hub-only fields (e.g. `Spec.Bootstrap.Disabled`, `Spec.VolumeAttributesClassName`, `Spec.Network.VLANs`).
-- No new conversion webhook logic is needed beyond wiring those three `restore_*` functions into each spoke version's `ConvertTo` (`v1alpha1` through `v1alpha5`) — the existing hub-spoke round-trip machinery covers the rest.
+The hub-only fields `spec.cpu`, `spec.memory`, `spec.resources`, `spec.cpuAdvanced` and `spec.memoryAdvanced` MUST survive a round trip through v1alpha1–v1alpha5 without appearing in the visible spoke spec.
+
+- `ConvertFrom` MUST preserve all five fields in `vmoperator.vmware.com/conversion` using `utilconversion.MarshalSpecStatus`. The v1alpha1–v1alpha4 writers pass the full VM spec. The v1alpha5 writer explicitly includes these fields in `preservedVMSpec` through `preserveVMSpec`.
+- Each spoke's `ConvertTo` MUST read the annotation using `utilconversion.UnmarshalData` and restore these values through `restore_v1alpha6_VirtualMachineResources`, `restore_v1alpha6_VirtualMachineCPUAdvanced` and `restore_v1alpha6_VirtualMachineMemoryAdvanced`. See [API conversion data preservation](../../memory/operator-best-practices.md#api-conversion-data-preservation).
 
 ## Example YAML
 

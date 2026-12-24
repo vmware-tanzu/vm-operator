@@ -18,7 +18,7 @@
 
 ## Phase 3 — API Conversion & Webhook
 
-- [x] T007 [vmop-52730] Implement `ConvertTo` and `ConvertFrom` methods with `utilconversion.MarshalData`/`UnmarshalData` in `api/v1alpha5/virtualmachinesnapshot_conversion.go`.
+- [x] T007 [vmop-52730] Implement `ConvertTo` and `ConvertFrom` methods with `utilconversion.MarshalSpecStatus`/`UnmarshalData` in `api/v1alpha5/virtualmachinesnapshot_conversion.go`.
 - [x] T008 [vmop-52730] Run `make generate-go-conversions` to update `api/v1alpha5/zz_generated.conversion.go`.
 - [x] T009 [vmop-52730] Configure CRD conversion webhook patches in `config/crd/patches/webhook_in_virtualmachinesnapshots.yaml`, `config/crd/patches/cainjection_in_virtualmachinesnapshots.yaml`, and `config/crd/kustomization.yaml`.
 - [x] T010 [P] [vmop-52730] Add conversion unit test suite in `api/test/v1alpha5/virtualmachinesnapshot_conversion_test.go`.

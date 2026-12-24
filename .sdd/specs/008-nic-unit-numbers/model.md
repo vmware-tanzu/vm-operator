@@ -252,7 +252,9 @@ A condition is the better mechanism for all of these: it is recomputed from spec
 
 Required changes:
 
-**Matching interfaces during the restore: `Name` only.** Each version's `restore_v1alpha6_VirtualMachineNetworkInterfaces` already builds a `map[name]*iface` from the saved hub object and looks up each down-converted interface by name (`api/v1alpha5/virtualmachine_conversion.go:100-108`) — not by index, which is the failure mode worth guarding against and is already avoided. `Name` is also the API's own identity for these entries (`+listType=map` / `+listMapKey=name`), so it is the strongest key available.
+The v1alpha5 writer saves the complete hub network spec, including each interface name and `UnitNumber`.
+
+**Match interfaces by name only.** In v1alpha2–v1alpha5, `restore_v1alpha6_VirtualMachineNetworkInterfaces` indexes saved interfaces by name and walks the current spoke list in order. This matches the API identity (`+listType=map` / `+listMapKey=name`) and preserves edits when an older client reorders NICs.
 
 Adding `unitNumber` to that match key would not help, for a structural reason: the restore runs in `ConvertTo`, where `dst` is the hub built from the *old-version* spoke. `unitNumber` is hub-only, so the spoke cannot carry it and `dst`'s value is always nil at that point — which is exactly why it needs restoring. There is nothing on the incoming side to compare against, so a name-plus-unit-number key degenerates to the name alone, and a variant that only restored when the saved entry had a unit number would skip restoring the other hub-only fields (`type`, `vnumaNodeID`, `vmxnet3`, …) for interfaces that have none.
 

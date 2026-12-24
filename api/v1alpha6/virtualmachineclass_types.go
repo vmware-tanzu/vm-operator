@@ -139,6 +139,19 @@ type VirtualMachineClassResources struct {
 	Shares *VirtualMachineClassResourceShares `json:"shares,omitempty"`
 }
 
+// VirtualMachineClassParentReference refers to the parent of a
+// VirtualMachineClass.
+type VirtualMachineClassParentReference struct {
+	// Name is the name of the parent class. The parent is always resolved in
+	// the system namespace, also for a copy of the child class in another
+	// namespace.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	Name string `json:"name"`
+}
+
 // VirtualMachineClassSpec defines the desired state of VirtualMachineClass.
 // The vNUMA node count must be consistent with the CPU size and the cores per
 // socket.
@@ -211,6 +224,17 @@ type VirtualMachineClassSpec struct {
 	// zone's vSphere environment reports as supported. If unset, Deny is
 	// used.
 	UnlistedFieldPolicy UnlistedFieldPolicy `json:"unlistedFieldPolicy,omitempty"`
+
+	// +optional
+
+	// ParentClassRefs lists the class this class narrows. A VM of this class
+	// can do only what this class and its parent, and the parent's parent
+	// and so on, all allow. The class validating webhook accepts at most one
+	// entry, rejects cycles and rejects the field while the
+	// supports_vm_service_classless_vm capability is off. Only the top class
+	// of a chain may set configSpec.
+	// +listType=atomic
+	ParentClassRefs []VirtualMachineClassParentReference `json:"parentClassRefs,omitempty"`
 
 	// +optional
 

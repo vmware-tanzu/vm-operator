@@ -17,6 +17,7 @@ import (
 	"github.com/go-logr/logr"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	ctrlbuilder "sigs.k8s.io/controller-runtime/pkg/builder"
@@ -37,8 +38,13 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/patch"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
+	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 	pkgvmclass "github.com/vmware-tanzu/vm-operator/pkg/vmclass"
 )
+
+// parentClassNameField is the field index on a VirtualMachineClass's
+// spec.parentClassRefs[].name, used to find the children of a class.
+const parentClassNameField = "spec.parentClassRefs.name"
 
 // AddToManager adds this package's controller to the provided manager.
 func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) error {
@@ -49,6 +55,22 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 		controllerNameShort = fmt.Sprintf("%s-controller", strings.ToLower(controlledTypeName))
 	)
 
+	if err := mgr.GetFieldIndexer().IndexField(
+		ctx,
+		controlledType,
+		parentClassNameField,
+		func(obj client.Object) []string {
+			class := obj.(*vmopv1.VirtualMachineClass)
+			names := make([]string, 0, len(class.Spec.ParentClassRefs))
+			for _, ref := range class.Spec.ParentClassRefs {
+				names = append(names, ref.Name)
+			}
+			return names
+		}); err != nil {
+
+		return err
+	}
+
 	r := NewReconcilerWithMinCPUFrequency(
 		ctx,
 		mgr.GetClient(),
@@ -58,7 +80,15 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 	)
 
 	builder := ctrl.NewControllerManagedBy(mgr).
-		For(controlledType)
+		For(controlledType).
+		// A change to a class, including its creation and deletion, requeues
+		// the classes that name it as a parent, so a child reports a parent
+		// that disappears or comes back. The child's own status update then
+		// requeues its children in turn.
+		Watches(
+			controlledType,
+			handler.EnqueueRequestsFromMapFunc(
+				childClassMapper(mgr.GetClient(), pkgcfg.FromContext(ctx).PodNamespace)))
 
 	// A class whose defaults need zone data that was not available when it
 	// was written is written again once the data is, see nudgeZoneBackfill.
@@ -317,10 +347,34 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 
 func (r *Reconciler) ReconcileNormal(vmClassCtx *pkgctx.VirtualMachineClassContext) error {
 	// The status is display only, so a failure to compute it does not stop
-	// the instances below from being reconciled.
+	// the parent check or the instances below from being reconciled.
+	var readyBefore *metav1.Condition
+	if c := apimeta.FindStatusCondition(
+		vmClassCtx.VMClass.Status.Conditions,
+		vmopv1.VirtualMachineClassConditionReady); c != nil {
+
+		readyBefore = c.DeepCopy()
+	}
+
 	var statusErr error
 	if pkgcfg.FromContext(vmClassCtx).Features.VMServiceClasslessVM {
 		statusErr = r.reconcileStatus(vmClassCtx)
+	}
+
+	// A missing or cyclic parent wins over the readiness of the zones, so
+	// this runs after the status.
+	if err := r.reconcileParent(vmClassCtx); err != nil {
+		return errors.Join(statusErr, err)
+	}
+
+	// The zones and the parent may each set Ready, so keep the time of the
+	// last real change to not patch the class on every reconcile.
+	if c := apimeta.FindStatusCondition(
+		vmClassCtx.VMClass.Status.Conditions,
+		vmopv1.VirtualMachineClassConditionReady); c != nil &&
+		readyBefore != nil && c.Status == readyBefore.Status {
+
+		c.LastTransitionTime = readyBefore.LastTransitionTime
 	}
 
 	// Reconcile VM class instances if the Supervisor supports it.
@@ -615,4 +669,89 @@ func (r *Reconciler) reconcileInstance(ctx *pkgctx.VirtualMachineClassContext) e
 	}
 
 	return nil
+}
+
+// reconcileParent reports a broken parent chain as VirtualMachineClassReady=False:
+// a chain that leads back to the class (ParentCycle), or a parent that is not in
+// the system namespace (ParentNotFound). It only owns those two reasons: it
+// clears the condition once the chain is sound, and leaves a Ready condition
+// with any other reason alone.
+func (r *Reconciler) reconcileParent(
+	vmClassCtx *pkgctx.VirtualMachineClassContext) error {
+
+	vmClass := vmClassCtx.VMClass
+
+	var reason, message string
+
+	err := vmopv1util.ResolveParentClassChain(
+		vmClassCtx,
+		r.Client,
+		pkgcfg.FromContext(vmClassCtx).PodNamespace,
+		vmClass)
+	switch {
+	case err == nil:
+	case errors.Is(err, vmopv1util.ParentCycleError{}):
+		reason = vmopv1.VirtualMachineClassReasonParentCycle
+		message = err.Error()
+	case errors.Is(err, vmopv1util.MissingParentError{}):
+		reason = vmopv1.VirtualMachineClassReasonParentNotFound
+		message = err.Error()
+	default:
+		return err
+	}
+
+	if reason != "" {
+		apimeta.SetStatusCondition(&vmClass.Status.Conditions, metav1.Condition{
+			Type:               vmopv1.VirtualMachineClassConditionReady,
+			Status:             metav1.ConditionFalse,
+			Reason:             reason,
+			Message:            message,
+			ObservedGeneration: vmClass.Generation,
+		})
+		return nil
+	}
+
+	if c := apimeta.FindStatusCondition(
+		vmClass.Status.Conditions,
+		vmopv1.VirtualMachineClassConditionReady); c != nil &&
+		(c.Reason == vmopv1.VirtualMachineClassReasonParentCycle ||
+			c.Reason == vmopv1.VirtualMachineClassReasonParentNotFound) {
+
+		apimeta.RemoveStatusCondition(
+			&vmClass.Status.Conditions,
+			vmopv1.VirtualMachineClassConditionReady)
+	}
+
+	return nil
+}
+
+// childClassMapper maps a class in the system namespace to the classes in any
+// namespace that list it as a parent. Parents are only resolved in the system
+// namespace, so a class elsewhere has no children.
+func childClassMapper(
+	c client.Reader,
+	systemNS string) func(context.Context, client.Object) []reconcile.Request {
+
+	return func(ctx context.Context, o client.Object) []reconcile.Request {
+		if o.GetNamespace() != systemNS {
+			return nil
+		}
+
+		var list vmopv1.VirtualMachineClassList
+		if err := c.List(
+			ctx,
+			&list,
+			client.MatchingFields{parentClassNameField: o.GetName()}); err != nil {
+
+			return nil
+		}
+
+		requests := make([]reconcile.Request, 0, len(list.Items))
+		for i := range list.Items {
+			requests = append(requests, reconcile.Request{
+				NamespacedName: client.ObjectKeyFromObject(&list.Items[i]),
+			})
+		}
+		return requests
+	}
 }

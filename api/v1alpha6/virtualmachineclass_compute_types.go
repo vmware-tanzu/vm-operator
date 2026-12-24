@@ -8,6 +8,7 @@ package v1alpha6
 // +kubebuilder:validation:XValidation:rule="!has(self.vnumaNodeCount) || !has(self.vnumaNodeCount.default) || self.vnumaNodeCount.default <= 0 || (has(self.coresPerSocket) && has(self.coresPerSocket.default) && self.coresPerSocket.default > 0)",message="a positive vnumaNodeCount default requires positive coresPerSocket default"
 type VirtualMachineClassCPUTopologySpec struct {
 	// CoresPerSocket is the number of cores per virtual socket; zero means auto.
+	// The default, minimum and maximum cannot be negative.
 	// If unset, the class lists no cores-per-socket policy, so it supplies no
 	// default and unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
@@ -15,7 +16,11 @@ type VirtualMachineClassCPUTopologySpec struct {
 	// +kubebuilder:validation:XValidation:rule="!has(self.max) || self.max >= 0",message="max must be nonnegative"
 	// +kubebuilder:validation:XValidation:rule="!has(self.default) || self.default >= 0",message="default must be nonnegative"
 	CoresPerSocket *IntRange `json:"coresPerSocket,omitempty"`
-	// VNUMANodeCount is the number of virtual NUMA nodes; zero means auto.
+	// VNUMANodeCount is the number of virtual NUMA nodes; zero means auto. The
+	// default, minimum and maximum cannot be negative. A default above 0 requires
+	// a coresPerSocket default above 0 and a cpu default that it divides evenly,
+	// and the resulting vCPUs per node must be a multiple or divisor of the
+	// coresPerSocket default.
 	// If unset, the class lists no virtual NUMA node count policy, so it
 	// supplies no default and unlistedFieldPolicy decides whether a VM may set
 	// it.
@@ -33,8 +38,10 @@ type VirtualMachineClassCPUAdvancedPolicy struct {
 	// unlistedFieldPolicy decides whether a VM may set the topology.
 	// +optional
 	Topology *VirtualMachineClassCPUTopologySpec `json:"topology,omitempty"`
-	// LatencySensitivity is the VM's latency sensitivity level: Normal, High or
-	// HighWithHyperthreading.
+	// LatencySensitivity is the VM's latency sensitivity level. The default and
+	// every allowed value must be Normal, High or HighWithHyperthreading. A
+	// default of Normal or High is rejected when configSpec sets
+	// simultaneousThreads to a value other than 1.
 	// If unset, the class lists no latency sensitivity policy, so it supplies
 	// no default and unlistedFieldPolicy decides whether a VM may set it.
 	// +optional

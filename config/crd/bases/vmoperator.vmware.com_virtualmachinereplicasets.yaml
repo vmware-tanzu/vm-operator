@@ -7850,9 +7850,8 @@ spec:
                               (ethernetX.*) must use spec.network.interfaces[].vmxnet3 for first-class
                               VMXNet3 fields, or spec.network.interfaces[].advancedProperties for other keys.
                             items:
-                              description: |-
-                                KeyValuePair is useful when wanting to realize a map as a list of key/value
-                                pairs.
+                              description: KeyValuePair is a key with an optional
+                                value.
                               properties:
                                 key:
                                   description: Key is the key part of the key/value
@@ -10401,9 +10400,8 @@ spec:
                                     The admission webhook rejects keys that duplicate a first-class field
                                     above (e.g. "ctxPerDev" is rejected because VMXNet3.CtxPerDev exists).
                                   items:
-                                    description: |-
-                                      KeyValuePair is useful when wanting to realize a map as a list of key/value
-                                      pairs.
+                                    description: KeyValuePair is a key with an optional
+                                      value.
                                     properties:
                                       key:
                                         description: Key is the key part of the key/value
@@ -10708,9 +10706,8 @@ spec:
                                   type: array
                                 type:
                                   description: |-
-                                    Type is the NIC device model when set (VMXNet3, SRIOV, or legacy vSphere
-                                    types: E1000, E1000e, VMXNet2, PCNet32). When vmxnet3 tuning is present,
-                                    Type must be VMXNet3.
+                                    Type is the NIC device model: VMXNet3, SRIOV, E1000, E1000e, VMXNet2 or
+                                    PCNet32. When vmxnet3 is set, type must also be set, to VMXNet3.
                                     If unset, VMXNet3 is used for new network interfaces.
                                   enum:
                                   - VMXNet3
@@ -10762,17 +10759,18 @@ spec:
                                 vmxnet3:
                                   description: |-
                                     VMXNet3 contains configuration options specific to VMXNet3 interfaces.
-                                    Type must be VMXNet3 when this field is set.
+                                    When this field is set, type must also be set, to VMXNet3.
                                     If unset, no VMXNet3-specific tuning is applied to the interface.
                                   properties:
                                     coalescingParams:
                                       description: |-
                                         CoalescingParams sets the coalescing parameter when coalescingScheme is
-                                        RateBasedCoalescing or Static. The format depends on the scheme:
-                                          - RateBasedCoalescing: integer string for interrupts/sec (e.g. "4000")
-                                          - Static: integer string for packet queue limit (e.g. "64")
+                                        RateBasedCoalescing or Static. It is shorter than 128 characters, and its
+                                        meaning depends on the scheme:
+                                          - RateBasedCoalescing: a 32-bit unsigned integer, in interrupts per
+                                            second (e.g. "4000")
+                                          - Static: an integer packet queue limit (e.g. "64")
                                         Ignored when coalescingScheme is Disabled or Adapt.
-                                        Must be length < 128 and valid 32-bit unsigned integer for RateBasedCoalescing.
 
                                         If unset, vSphere uses the default for the
                                         coalescing scheme.
@@ -10801,7 +10799,6 @@ spec:
                                         PerDevice gives one TX thread per vNIC.
                                         PerQueue gives 2-8 TX threads per vNIC queue (scheduler-determined);
                                         recommended for 100G workloads combined with pnicFeatures including ReceiveSideScaling.
-                                        Visible in esxtop as NetWorld-Dev-<name>-Tx threads.
                                         One of PerDevice, PerVM or PerQueue, or a single digit from 1 to 9 for a
                                         direct value.
 
@@ -10818,18 +10815,19 @@ spec:
                                         primary use is including ReceiveSideScaling, which allows the vNIC to leverage physical
                                         NIC RSS hardware queues. Typically set to ["ReceiveSideScaling"] alongside
                                         ctxPerDev=PerQueue for maximum 100G throughput.
-                                        Each item is LargeReceiveOffload or ReceiveSideScaling, or an integer
-                                        string that is a power of 2 from 1 to 128 for a direct feature bit
-                                        value.
+                                        The list holds at most 16 unique items. Each is LargeReceiveOffload,
+                                        ReceiveSideScaling, or a string of at most 50 digits, not starting with
+                                        0, that gives a feature bit value directly. A direct value is meaningful
+                                        only as a power of 2 from 1 to 128.
 
                                         If unset, no extra pNIC queue features are
                                         enabled.
                                       items:
                                         description: |-
                                           PNICQueueFeature names one physical NIC queue offload feature for VMXNet3
-                                          pnicFeatures.
-                                          Its value is one of the constants below, or a decimal string that is a
-                                          power of two for a feature bit value.
+                                          pnicFeatures: LargeReceiveOffload, ReceiveSideScaling, or a string of
+                                          digits, not starting with 0, that gives a feature bit value directly. A
+                                          direct value is meaningful only as a power of 2 from 1 to 128.
                                         maxLength: 50
                                         type: string
                                         x-kubernetes-validations:
@@ -10879,7 +10877,8 @@ spec:
                                 vnumaNodeID:
                                   description: |-
                                     VNUMANodeID assigns this interface to a specific virtual NUMA node.
-                                    The value must be the ID of a virtual NUMA node in the VM's CPU topology.
+                                    The value is 0 or greater and identifies a virtual NUMA node of the VM's
+                                    CPU topology.
                                     Co-locating a NIC with the vCPUs that process its traffic reduces
                                     cross-NUMA memory latency for latency-sensitive workloads.
                                     Requires EFI firmware, because legacy BIOS does not support device

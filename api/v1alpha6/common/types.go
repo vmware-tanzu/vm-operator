@@ -71,8 +71,7 @@ type ValueOrSecretKeySelector struct {
 	Value *string `json:"value,omitempty"`
 }
 
-// KeyValuePair is useful when wanting to realize a map as a list of key/value
-// pairs.
+// KeyValuePair is a key with an optional value.
 type KeyValuePair struct {
 	// Key is the key part of the key/value pair.
 	Key string `json:"key"`

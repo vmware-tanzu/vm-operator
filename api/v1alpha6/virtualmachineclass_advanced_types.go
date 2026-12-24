@@ -14,13 +14,21 @@ import vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 // pattern that ends in a lone \ is invalid. Denied is checked first.
 // +kubebuilder:validation:XValidation:rule="!has(self.allowed) || size(self.allowed) == 0 || has(self.default)",message="a non-empty allowed list requires a default"
 type StringPolicy struct {
-	// Default is the value supplied by this class.
+	// Default is the value supplied by this class, at most 1024 characters. It
+	// must be set when allowed is not empty, must not match a denied pattern, and
+	// must match an allowed pattern when allowed is set.
 	// If unset, the class supplies no default value.
 	// +optional
 	// +kubebuilder:validation:MaxLength=1024
 	Default *string `json:"default,omitempty"`
 
-	// Allowed contains the permitted values. An empty list permits none.
+	// Allowed contains glob patterns for the permitted values, at most 64 of at
+	// most 1024 characters each. An empty list permits none. A pattern
+	// without any of the characters *, ?, [ and
+	// \ matches exactly. A * matches any sequence of characters other than /, a ?
+	// matches any single character other than /, [ ] matches one character from a
+	// set or range, and \ escapes the next character, so \* matches a literal
+	// asterisk. A pattern with invalid syntax is rejected.
 	// If unset, any value that is not denied is permitted.
 	// +optional
 	// +listType=atomic
@@ -28,7 +36,13 @@ type StringPolicy struct {
 	// +kubebuilder:validation:items:MaxLength=1024
 	Allowed *[]string `json:"allowed,omitempty"`
 
-	// Denied contains the prohibited values. It is checked before allowed.
+	// Denied contains glob patterns for the prohibited values, at most 64 of at
+	// most 1024 characters each. It is checked before allowed. A
+	// pattern without any of the characters *, ?, [ and
+	// \ matches exactly. A * matches any sequence of characters other than /, a ?
+	// matches any single character other than /, [ ] matches one character from a
+	// set or range, and \ escapes the next character, so \* matches a literal
+	// asterisk. A pattern with invalid syntax is rejected.
 	// If unset, no value is denied.
 	// +optional
 	// +listType=atomic
@@ -57,7 +71,8 @@ type Int32ListPolicy struct {
 
 	// Default is the list of values a VM of this class gets when the VM does
 	// not specify its own list. A list the VM specifies replaces it and is
-	// never merged with it.
+	// never merged with it. It holds at most 64 unique values, each 0 or greater,
+	// that allowed and denied permit, and their number must be within count.
 	// If unset, a VM gets no values by default.
 	// +optional
 	// +listType=set
@@ -65,8 +80,9 @@ type Int32ListPolicy struct {
 	// +kubebuilder:validation:items:Minimum=0
 	Default *[]int32 `json:"default,omitempty"`
 
-	// Allowed lists the values a VM may have. When set, a value that is not
-	// listed is not permitted, and when empty, no value is permitted.
+	// Allowed lists the values a VM may have, at most 64 unique values, each 0 or
+	// greater. When set, a value that is not listed is not permitted, and when
+	// empty, no value is permitted.
 	// If unset, any valid value is allowed.
 	// +optional
 	// +listType=set
@@ -74,7 +90,8 @@ type Int32ListPolicy struct {
 	// +kubebuilder:validation:items:Minimum=0
 	Allowed *[]int32 `json:"allowed,omitempty"`
 
-	// Denied lists the values a VM may not have. It is checked before allowed.
+	// Denied lists the values a VM may not have, at most 64 unique values, each 0
+	// or greater. It is checked before allowed.
 	// If unset, no value is denied.
 	// +optional
 	// +listType=set
@@ -127,7 +144,11 @@ type ExtraConfigListPolicy struct {
 
 	// Default is the list of items a VM of this class gets when the VM does not
 	// specify its own list. A list the VM specifies replaces it and is never
-	// merged with it.
+	// merged with it. It holds at most 256 items with unique, non-empty keys. Each
+	// item must be permitted by denied and by the allowed entry that applies to
+	// it, and the number of items must be within count and within the count of
+	// each allowed entry. A key that a typed field of advanced covers, a key
+	// reserved for the system and a network device key are not permitted.
 	// If unset, a VM gets no items by default.
 	// +optional
 	// +listType=map
@@ -135,16 +156,17 @@ type ExtraConfigListPolicy struct {
 	// +kubebuilder:validation:MaxItems=256
 	Default []vmopv1common.KeyValuePair `json:"default,omitempty"`
 
-	// Allowed lists the items a VM may have. The first entry that matches an
-	// item applies to it. When set, an item that no entry matches is not
-	// permitted, and when empty, no item is permitted.
+	// Allowed lists the items a VM may have, in at most 256 entries. The first
+	// entry that matches an item applies to it. When set, an item that no entry
+	// matches is not permitted, and when empty, no item is permitted.
 	// If unset, any item is allowed.
 	// +optional
 	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=256
 	Allowed *[]ExtraConfigAllowed `json:"allowed,omitempty"`
 
-	// Denied lists the items a VM may not have. It is checked before allowed.
+	// Denied lists the items a VM may not have, in at most 256 entries. It is
+	// checked before allowed.
 	// If unset, no item is denied.
 	// +optional
 	// +listType=atomic

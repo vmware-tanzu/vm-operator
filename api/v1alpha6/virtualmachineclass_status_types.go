@@ -38,7 +38,7 @@ const (
 )
 
 // VirtualMachineClassZoneStatus is what a VM of the class can get in one
-// zone. Each section uses the same type as the class spec and holds the
+// zone. Each section has the same form as in the class spec and holds the
 // resolved policy: the class spec, inherited from the parent class and
 // clamped to the zone's hardware.
 //
@@ -48,8 +48,8 @@ const (
 // condition is False with the reason NotCompliant. The status never keeps an
 // earlier value for an omitted section.
 //
-// The denied lists of the reused types are always empty in status, because
-// the resolved allowed lists already exclude denied values.
+// The denied lists are always empty in status, because the resolved allowed
+// lists already exclude denied values.
 type VirtualMachineClassZoneStatus struct {
 	// Name is the name of the zone.
 	Name string `json:"name"`

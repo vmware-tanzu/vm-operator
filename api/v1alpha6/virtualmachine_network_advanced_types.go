@@ -8,6 +8,9 @@
 package v1alpha6
 
 // VirtualMachineNetworkInterfaceType specifies the NIC device type.
+// +enum
+//
+// Its values are NIC device models.
 type VirtualMachineNetworkInterfaceType string
 
 const (
@@ -90,9 +93,9 @@ const (
 )
 
 // PNICQueueFeature names one physical NIC queue offload feature for VMXNet3
-// pnicFeatures.
-// Its value is one of the constants below, or a decimal string that is a
-// power of two for a feature bit value.
+// pnicFeatures: LargeReceiveOffload, ReceiveSideScaling, or a string of
+// digits, not starting with 0, that gives a feature bit value directly. A
+// direct value is meaningful only as a power of 2 from 1 to 128.
 //
 // +kubebuilder:validation:MaxLength=50
 // +kubebuilder:validation:XValidation:rule="self.matches(\"^(LargeReceiveOffload|ReceiveSideScaling|[1-9][0-9]*)$\")",message="must be LargeReceiveOffload, ReceiveSideScaling, or a non-empty decimal digits string for VMX pNICFeatures bitmask values (powers of two such as 1, 2, 4, 8)"
@@ -153,7 +156,6 @@ type VirtualMachineNetworkInterfaceVMXNet3Spec struct {
 	// PerDevice gives one TX thread per vNIC.
 	// PerQueue gives 2-8 TX threads per vNIC queue (scheduler-determined);
 	// recommended for 100G workloads combined with pnicFeatures including ReceiveSideScaling.
-	// Visible in esxtop as NetWorld-Dev-<name>-Tx threads.
 	// One of PerDevice, PerVM or PerQueue, or a single digit from 1 to 9 for a
 	// direct value.
 	//
@@ -189,9 +191,10 @@ type VirtualMachineNetworkInterfaceVMXNet3Spec struct {
 	// primary use is including ReceiveSideScaling, which allows the vNIC to leverage physical
 	// NIC RSS hardware queues. Typically set to ["ReceiveSideScaling"] alongside
 	// ctxPerDev=PerQueue for maximum 100G throughput.
-	// Each item is LargeReceiveOffload or ReceiveSideScaling, or an integer
-	// string that is a power of 2 from 1 to 128 for a direct feature bit
-	// value.
+	// The list holds at most 16 unique items. Each is LargeReceiveOffload,
+	// ReceiveSideScaling, or a string of at most 50 digits, not starting with
+	// 0, that gives a feature bit value directly. A direct value is meaningful
+	// only as a power of 2 from 1 to 128.
 	//
 	// If unset, no extra pNIC queue features are
 	// enabled.
@@ -211,11 +214,12 @@ type VirtualMachineNetworkInterfaceVMXNet3Spec struct {
 	// +optional
 
 	// CoalescingParams sets the coalescing parameter when coalescingScheme is
-	// RateBasedCoalescing or Static. The format depends on the scheme:
-	//   - RateBasedCoalescing: integer string for interrupts/sec (e.g. "4000")
-	//   - Static: integer string for packet queue limit (e.g. "64")
+	// RateBasedCoalescing or Static. It is shorter than 128 characters, and its
+	// meaning depends on the scheme:
+	//   - RateBasedCoalescing: a 32-bit unsigned integer, in interrupts per
+	//     second (e.g. "4000")
+	//   - Static: an integer packet queue limit (e.g. "64")
 	// Ignored when coalescingScheme is Disabled or Adapt.
-	// Must be length < 128 and valid 32-bit unsigned integer for RateBasedCoalescing.
 	//
 	// If unset, vSphere uses the default for the
 	// coalescing scheme.

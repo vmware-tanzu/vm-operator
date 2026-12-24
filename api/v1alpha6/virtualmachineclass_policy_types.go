@@ -23,7 +23,8 @@ type ResourceQuantityRange struct {
 	// +optional
 	Max *resource.Quantity `json:"max,omitempty"`
 	// Default is the value supplied by this class, as a quantity
-	// string, for example "4" for a vCPU count or "8Gi" for memory.
+	// string, for example "4" for a vCPU count or "8Gi" for memory. It must be
+	// set when min or max is set, and must be within them.
 	// If unset, the class supplies no default value.
 	// +optional
 	Default *resource.Quantity `json:"default,omitempty"`
@@ -32,7 +33,8 @@ type ResourceQuantityRange struct {
 // BoolPolicy describes a boolean default and whether it can be overridden.
 // +kubebuilder:validation:XValidation:rule="!has(self.allowOverride) || self.allowOverride || has(self.default)",message="a fixed boolean requires a default"
 type BoolPolicy struct {
-	// Default is the value supplied by the class.
+	// Default is the value supplied by the class. It must be set when
+	// allowOverride is false.
 	// If unset, the class supplies no value and vSphere decides.
 	// +optional
 	Default *bool `json:"default,omitempty"`
@@ -56,7 +58,8 @@ type IntRange struct {
 	// If unset, the range has no upper bound.
 	// +optional
 	Max *int32 `json:"max,omitempty"`
-	// Default is the value supplied by the class.
+	// Default is the value supplied by the class. It must be set when min or max
+	// is set, and must be within them.
 	// If unset, the class supplies no default value.
 	// +optional
 	Default *int32 `json:"default,omitempty"`
@@ -64,6 +67,7 @@ type IntRange struct {
 
 // UnlistedFieldPolicy describes what a VM of a class may do with a field the
 // class does not list.
+// +enum
 // +kubebuilder:validation:Enum=Deny;Allow
 type UnlistedFieldPolicy string
 
@@ -101,13 +105,14 @@ type LongRange struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.allowed) || size(self.allowed) == 0 || has(self.default)",message="a non-empty allowed list requires a default"
 // +kubebuilder:validation:XValidation:rule="!has(self.allowed) || self.allowed.all(x, self.allowed.exists_one(y, y == x))",message="allowed values must be unique"
 type EnumPolicy struct {
-	// Default is the value supplied by this class.
+	// Default is the value supplied by this class, at most 253 characters. It must
+	// be set when allowed is not empty, and must be one of the allowed values.
 	// If unset, the class supplies no default value.
 	// +optional
 	// +kubebuilder:validation:MaxLength=253
 	Default *string `json:"default,omitempty"`
 	// Allowed contains the permitted values. An empty list permits none. The
-	// list holds at most 64 values of at most 253 characters each.
+	// list holds at most 64 unique values of at most 253 characters each.
 	// If unset, any value is permitted.
 	// +optional
 	// +listType=atomic
@@ -125,13 +130,13 @@ type EnumPolicy struct {
 // An unset bound sets no class limit.
 // +kubebuilder:validation:XValidation:rule="!has(self.min) || !has(self.max) || self.min <= self.max",message="min must not exceed max"
 type CountRange struct {
-	// Min is the inclusive lower bound.
+	// Min is the inclusive lower bound, 0 or greater.
 	// If unset, the class sets no minimum count.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	Min *int32 `json:"min,omitempty"`
 
-	// Max is the inclusive upper bound.
+	// Max is the inclusive upper bound, 0 or greater and not less than min.
 	// If unset, the class sets no maximum count.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
@@ -140,15 +145,16 @@ type CountRange struct {
 
 // VGPUDevice is one vGPU device a class supplies to a VM.
 type VGPUDevice struct {
-	// Name identifies the device. It is unique among the devices of this
-	// list.
+	// Name identifies the device. It is unique among the devices of this list and
+	// is 1 to 63 lowercase letters, digits or "-", starting and ending with a
+	// letter or digit.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	Name string `json:"name"`
 
-	// ProfileName identifies the vGPU profile.
+	// ProfileName identifies the vGPU profile. It must not be empty.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	ProfileName string `json:"profileName"`
@@ -164,28 +170,29 @@ type VGPUDevice struct {
 // DynamicDirectPathIODevice is one Dynamic DirectPath I/O device a class
 // supplies to a VM.
 type DynamicDirectPathIODevice struct {
-	// Name identifies the device. It is unique among the devices of this
-	// list.
+	// Name identifies the device. It is unique among the devices of this list and
+	// is 1 to 63 lowercase letters, digits or "-", starting and ending with a
+	// letter or digit.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	Name string `json:"name"`
 
-	// VendorID identifies the device vendor.
+	// VendorID identifies the device vendor, from 0 to 65535.
 	// +required
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=65535
 	VendorID int64 `json:"vendorID"`
 
-	// DeviceID identifies the device model.
+	// DeviceID identifies the device model, from 0 to 65535.
 	// +required
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=65535
 	DeviceID int64 `json:"deviceID"`
 
-	// CustomLabel selects a device backing. It is passed through to the
-	// device and is neither a key nor bounded by the class.
+	// CustomLabel selects a device backing. It is passed through to the device,
+	// and the class does not restrict which devices a VM may have by it.
 	// If unset, no custom label is passed to the device.
 	// +optional
 	CustomLabel string `json:"customLabel,omitempty"`
@@ -194,11 +201,12 @@ type DynamicDirectPathIODevice struct {
 // VGPUDeviceMatcher matches vGPU devices by their key field. An unset key
 // field matches any device.
 type VGPUDeviceMatcher struct {
-	// ProfileName is a glob pattern. A name without any of the characters *,
-	// ?, [ and \ matches exactly. A * matches any sequence of characters other
-	// than /, a ? matches any single character other than /, [ ] matches one
-	// character from a set or range, and \ escapes the next character, so \*
-	// matches a literal asterisk.
+	// ProfileName is a glob pattern that is not empty. A name without any of the
+	// characters *, ?, [ and \ matches exactly. A * matches any sequence of
+	// characters other than /, a ? matches any single character other than /, [ ]
+	// matches one character from a set or range, and \ escapes the next
+	// character, so \* matches a literal asterisk. A pattern with invalid syntax,
+	// such as an unclosed [ or a trailing lone \, is rejected.
 	// If unset, the entry matches a device with any profile name.
 	// +optional
 	// +kubebuilder:validation:MinLength=1
@@ -219,14 +227,14 @@ type VGPUDeviceAllowed struct {
 // DynamicDirectPathIODeviceMatcher matches Dynamic DirectPath I/O devices by
 // their key fields. An unset key field matches any device.
 type DynamicDirectPathIODeviceMatcher struct {
-	// VendorID matches the vendor exactly.
+	// VendorID matches the vendor exactly, from 0 to 65535.
 	// If unset, the entry matches a device from any vendor.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=65535
 	VendorID *int64 `json:"vendorID,omitempty"`
 
-	// DeviceID matches the device model exactly.
+	// DeviceID matches the device model exactly, from 0 to 65535.
 	// If unset, the entry matches any device model.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
@@ -258,7 +266,7 @@ type VGPUDeviceListPolicy struct {
 
 	// Default is the list of devices a VM of this class gets when the VM does
 	// not specify its own list. A list the VM specifies replaces it and is
-	// never merged with it.
+	// never merged with it. The number of devices in it must be within count.
 	// If unset, a VM gets no devices by default.
 	// +optional
 	// +listType=map
@@ -293,7 +301,7 @@ type DynamicDirectPathIODeviceListPolicy struct {
 
 	// Default is the list of devices a VM of this class gets when the VM does
 	// not specify its own list. A list the VM specifies replaces it and is
-	// never merged with it.
+	// never merged with it. The number of devices in it must be within count.
 	// If unset, a VM gets no devices by default.
 	// +optional
 	// +listType=map
@@ -328,10 +336,11 @@ type NetworkInterfaceListPolicy struct {
 	// +kubebuilder:validation:XValidation:rule="(!has(self.min) || self.min <= 10) && (!has(self.max) || self.max <= 10)",message="a VM can have at most 10 network interfaces"
 	Count *CountRange `json:"count,omitempty"`
 
-	// Default is the ordered list of interfaces a VM of this class gets when
-	// the VM does not specify its own list. A list the VM specifies replaces it
-	// and is never merged with it. Each item sets only the interface type and
-	// tuning options, so it has neither a name nor a network.
+	// Default is the ordered list of at most 10 interfaces a VM of this class gets
+	// when the VM does not specify its own list. A list the VM specifies replaces
+	// it and is never merged with it. Each item sets only the interface type,
+	// virtual NUMA node and tuning options, so it has neither a name nor a
+	// network. The number of interfaces in it must be within count.
 	// If unset, the class supplies no default list of interfaces.
 	// +optional
 	// +listType=atomic

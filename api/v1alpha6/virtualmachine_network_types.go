@@ -26,18 +26,16 @@ type VirtualMachineNetworkRouteSpec struct {
 	Metric int32 `json:"metric,omitempty"`
 }
 
-// VirtualMachineNetworkInterfaceTemplate holds the network interface fields
-// shared by a VirtualMachine and the default network interfaces of a
-// VirtualMachineClass.
+// VirtualMachineNetworkInterfaceTemplate holds the type, virtual NUMA node
+// and tuning settings of a network interface.
 //
 // +kubebuilder:validation:XValidation:rule="!has(self.vmxnet3) || (has(self.type) && self.type == 'VMXNet3')",message="vmxnet3 tuning fields require interface type VMXNet3"
 type VirtualMachineNetworkInterfaceTemplate struct {
 	// +optional
 	// +kubebuilder:validation:Enum=VMXNet3;SRIOV;E1000;E1000e;VMXNet2;PCNet32
 
-	// Type is the NIC device model when set (VMXNet3, SRIOV, or legacy vSphere
-	// types: E1000, E1000e, VMXNet2, PCNet32). When vmxnet3 tuning is present,
-	// Type must be VMXNet3.
+	// Type is the NIC device model: VMXNet3, SRIOV, E1000, E1000e, VMXNet2 or
+	// PCNet32. When vmxnet3 is set, type must also be set, to VMXNet3.
 	// If unset, VMXNet3 is used for new network interfaces.
 	Type VirtualMachineNetworkInterfaceType `json:"type,omitempty"`
 
@@ -45,7 +43,8 @@ type VirtualMachineNetworkInterfaceTemplate struct {
 	// +kubebuilder:validation:Minimum=0
 
 	// VNUMANodeID assigns this interface to a specific virtual NUMA node.
-	// The value must be the ID of a virtual NUMA node in the VM's CPU topology.
+	// The value is 0 or greater and identifies a virtual NUMA node of the VM's
+	// CPU topology.
 	// Co-locating a NIC with the vCPUs that process its traffic reduces
 	// cross-NUMA memory latency for latency-sensitive workloads.
 	// Requires EFI firmware, because legacy BIOS does not support device
@@ -57,7 +56,7 @@ type VirtualMachineNetworkInterfaceTemplate struct {
 	// +optional
 
 	// VMXNet3 contains configuration options specific to VMXNet3 interfaces.
-	// Type must be VMXNet3 when this field is set.
+	// When this field is set, type must also be set, to VMXNet3.
 	// If unset, no VMXNet3-specific tuning is applied to the interface.
 	VMXNet3 *VirtualMachineNetworkInterfaceVMXNet3Spec `json:"vmxnet3,omitempty"`
 }

@@ -57,7 +57,7 @@ func (dst *VirtualMachineGroup) ConvertFrom(srcRaw ctrlconversion.Hub) error {
 	}
 
 	// Preserve Hub data on down-conversion except for metadata.
-	return utilconversion.MarshalData(src, dst)
+	return utilconversion.MarshalSpecStatus(src.TypeMeta, &src.Spec, &src.Status, dst)
 }
 
 // ConvertTo converts this VirtualMachineGroupList to the Hub version.

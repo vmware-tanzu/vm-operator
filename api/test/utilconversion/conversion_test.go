@@ -1,0 +1,203 @@
+// © Broadcom. All Rights Reserved.
+// The term "Broadcom" refers to Broadcom Inc. and/or its subsidiaries.
+// SPDX-License-Identifier: Apache-2.0
+
+package utilconversion_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	ctrlconversion "sigs.k8s.io/controller-runtime/pkg/conversion"
+
+	"github.com/vmware-tanzu/vm-operator/api/utilconversion"
+	vmopv1a1 "github.com/vmware-tanzu/vm-operator/api/v1alpha1"
+	vmopv1a2 "github.com/vmware-tanzu/vm-operator/api/v1alpha2"
+	vmopv1a3 "github.com/vmware-tanzu/vm-operator/api/v1alpha3"
+	vmopv1a4 "github.com/vmware-tanzu/vm-operator/api/v1alpha4"
+	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
+	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+)
+
+func hubVM() *vmopv1.VirtualMachine {
+	return &vmopv1.VirtualMachine{
+		TypeMeta: metav1.TypeMeta{Kind: "VirtualMachine", APIVersion: vmopv1.GroupVersion.String()},
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "vm", Namespace: "test",
+			Labels:      map[string]string{"app": "old"},
+			Annotations: map[string]string{"example.com/remove": "old"},
+		},
+		Spec: vmopv1.VirtualMachineSpec{
+			ClassName:           "medium",
+			ReservedProfileName: new("profile"),
+			Network: &vmopv1.VirtualMachineNetworkSpec{
+				Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
+					{Name: "eth0", DHCP4: new(false), UnitNumber: new(int32(9))},
+				},
+			},
+		},
+		Status: vmopv1.VirtualMachineStatus{
+			Conditions: []metav1.Condition{{
+				Type: "Ready", Status: metav1.ConditionTrue, ObservedGeneration: 1<<53 + 1,
+			}},
+		},
+	}
+}
+
+func annotation(t *testing.T, obj metav1.Object) map[string]any {
+	t.Helper()
+	// Ignore key order while preserving integers too large for float64.
+	d := json.NewDecoder(strings.NewReader(obj.GetAnnotations()[utilconversion.AnnotationKey]))
+	d.UseNumber()
+	var data map[string]any
+	if err := d.Decode(&data); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := data["metadata"]; ok {
+		t.Fatal("unexpected top-level metadata in conversion annotation")
+	}
+	return data
+}
+
+func vmSpokes() []ctrlconversion.Convertible {
+	return []ctrlconversion.Convertible{
+		&vmopv1a1.VirtualMachine{}, &vmopv1a2.VirtualMachine{},
+		&vmopv1a3.VirtualMachine{}, &vmopv1a4.VirtualMachine{},
+		&vmopv1a5.VirtualMachine{},
+	}
+}
+
+func TestVMNetworkInterfaceOrder(t *testing.T) {
+	vm := hubVM()
+	// Some callers pair NICs by index. Keep both names and unit numbers unsorted.
+	vm.Spec.Network.Interfaces = []vmopv1.VirtualMachineNetworkInterfaceSpec{
+		{Name: "eth2", UnitNumber: new(int32(9))},
+		{Name: "eth0", UnitNumber: new(int32(11))},
+		{Name: "eth1", UnitNumber: new(int32(7))},
+	}
+
+	for _, spoke := range vmSpokes() {
+		t.Run(fmt.Sprintf("%T", spoke), func(t *testing.T) {
+			// Decode into a fresh spoke so only fields carried over JSON survive.
+			decoded := spoke.DeepCopyObject().(ctrlconversion.Convertible)
+			if err := spoke.ConvertFrom(vm.DeepCopy()); err != nil {
+				t.Fatal(err)
+			}
+			data, err := json.Marshal(spoke)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(data, decoded); err != nil {
+				t.Fatal(err)
+			}
+			var restored vmopv1.VirtualMachine
+			if err := decoded.ConvertTo(&restored); err != nil {
+				t.Fatal(err)
+			}
+			if restored.Spec.Network == nil {
+				t.Fatal("network missing after conversion")
+			}
+			if diff := cmp.Diff(vm.Spec.Network.Interfaces, restored.Spec.Network.Interfaces); diff != "" {
+				t.Errorf("interface order or values changed (-want +got)\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestVMConversionAnnotation(t *testing.T) {
+	vm := hubVM()
+	var legacy metav1.ObjectMeta
+	if err := utilconversion.MarshalData(vm, &legacy); err != nil {
+		t.Fatal(err)
+	}
+	want := annotation(t, &legacy)
+
+	for _, spoke := range vmSpokes() {
+		t.Run(fmt.Sprintf("%T", spoke), func(t *testing.T) {
+			if err := spoke.ConvertFrom(vm.DeepCopy()); err != nil {
+				t.Fatal(err)
+			}
+			meta := spoke.(metav1.Object)
+			if diff := cmp.Diff(want, annotation(t, meta)); diff != "" {
+				t.Fatalf("conversion data changed (-legacy +typed)\n%s", diff)
+			}
+
+			meta.GetLabels()["app"] = "new"
+			delete(meta.GetAnnotations(), "example.com/remove")
+			meta.GetAnnotations()["example.com/add"] = "new"
+			var restored vmopv1.VirtualMachine
+			if err := spoke.ConvertTo(&restored); err != nil {
+				t.Fatal(err)
+			}
+			if restored.Labels["app"] != "new" || restored.Name != vm.Name || restored.Namespace != vm.Namespace {
+				t.Errorf("unexpected metadata after conversion: %+v", restored.ObjectMeta)
+			}
+			if diff := cmp.Diff(map[string]string{"example.com/add": "new"}, restored.Annotations); diff != "" {
+				t.Errorf("annotations after conversion (-want +got)\n%s", diff)
+			}
+			if diff := cmp.Diff(vm.Spec.ReservedProfileName, restored.Spec.ReservedProfileName); diff != "" {
+				t.Errorf("reserved profile changed (-want +got)\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestReplicaSetTemplateMetadata(t *testing.T) {
+	var rs vmopv1.VirtualMachineReplicaSet
+	rs.Name = "replicas"
+	rs.Spec.Template.Labels = map[string]string{"app": "web"}
+	rs.Spec.Template.Annotations = map[string]string{"example.com/key": "value"}
+	var dst metav1.ObjectMeta
+	if err := utilconversion.MarshalSpecStatus(rs.TypeMeta, &rs.Spec, &rs.Status, &dst); err != nil {
+		t.Fatal(err)
+	}
+	annotation(t, &dst)
+	var restored vmopv1.VirtualMachineReplicaSet
+	if ok, err := utilconversion.UnmarshalData(&dst, &restored); err != nil || !ok {
+		t.Fatalf("restore conversion annotation: found=%t err=%v", ok, err)
+	}
+	if diff := cmp.Diff(rs.Spec.Template.ObjectMeta, restored.Spec.Template.ObjectMeta); diff != "" {
+		t.Errorf("template metadata changed (-want +got)\n%s", diff)
+	}
+}
+
+func BenchmarkVMConversionAnnotation(b *testing.B) {
+	for _, fields := range []int{0, 100} {
+		vm := hubVM()
+		if fields > 0 {
+			managed := make(map[string]struct{}, fields)
+			for i := range fields {
+				managed[fmt.Sprintf("f:field%d", i)] = struct{}{}
+			}
+			raw, err := json.Marshal(managed)
+			if err != nil {
+				b.Fatal(err)
+			}
+			vm.ManagedFields = []metav1.ManagedFieldsEntry{{
+				Manager: "test", FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: raw},
+			}}
+		}
+		b.Run(fmt.Sprintf("fields=%d", fields), func(b *testing.B) {
+			b.Run("MarshalData", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					if err := utilconversion.MarshalData(vm, &metav1.ObjectMeta{}); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+			b.Run("MarshalSpecStatus", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					if err := utilconversion.MarshalSpecStatus(vm.TypeMeta, &vm.Spec, &vm.Status, &metav1.ObjectMeta{}); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		})
+	}
+}

@@ -54,7 +54,7 @@ func Convert_v1alpha6_VirtualMachineVolumeStatus_To_v1alpha5_VirtualMachineVolum
 }
 
 // Convert_v1alpha6_VMAffinitySpec_To_v1alpha5_VMAffinitySpec drops fields
-// that do not exist in v1alpha5; they are preserved via MarshalData on
+// that do not exist in v1alpha5; they are preserved via MarshalSpecStatus on
 // ConvertFrom.
 func Convert_v1alpha6_VMAffinitySpec_To_v1alpha5_VMAffinitySpec(
 	in *vmopv1.VMAffinitySpec, out *VMAffinitySpec, s apiconversion.Scope) error {
@@ -63,7 +63,7 @@ func Convert_v1alpha6_VMAffinitySpec_To_v1alpha5_VMAffinitySpec(
 }
 
 // Convert_v1alpha6_VMAntiAffinitySpec_To_v1alpha5_VMAntiAffinitySpec drops
-// fields that do not exist in v1alpha5; they are preserved via MarshalData on
+// fields that do not exist in v1alpha5; they are preserved via MarshalSpecStatus on
 // ConvertFrom.
 func Convert_v1alpha6_VMAntiAffinitySpec_To_v1alpha5_VMAntiAffinitySpec(
 	in *vmopv1.VMAntiAffinitySpec, out *VMAntiAffinitySpec, s apiconversion.Scope) error {
@@ -72,7 +72,7 @@ func Convert_v1alpha6_VMAntiAffinitySpec_To_v1alpha5_VMAntiAffinitySpec(
 }
 
 // Convert_v1alpha6_VirtualMachineAdvancedSpec_To_v1alpha5_VirtualMachineAdvancedSpec drops
-// fields that do not exist in v1alpha5; they are preserved via MarshalData on ConvertFrom.
+// fields that do not exist in v1alpha5; they are preserved via MarshalSpecStatus on ConvertFrom.
 func Convert_v1alpha6_VirtualMachineAdvancedSpec_To_v1alpha5_VirtualMachineAdvancedSpec(
 	in *vmopv1.VirtualMachineAdvancedSpec, out *VirtualMachineAdvancedSpec, s apiconversion.Scope) error {
 
@@ -80,7 +80,7 @@ func Convert_v1alpha6_VirtualMachineAdvancedSpec_To_v1alpha5_VirtualMachineAdvan
 }
 
 // Convert_v1alpha6_VirtualMachineNetworkInterfaceSpec_To_v1alpha5_VirtualMachineNetworkInterfaceSpec drops
-// fields that do not exist in v1alpha5; they are preserved via MarshalData on ConvertFrom.
+// fields that do not exist in v1alpha5; they are preserved via MarshalSpecStatus on ConvertFrom.
 func Convert_v1alpha6_VirtualMachineNetworkInterfaceSpec_To_v1alpha5_VirtualMachineNetworkInterfaceSpec(
 	in *vmopv1.VirtualMachineNetworkInterfaceSpec, out *VirtualMachineNetworkInterfaceSpec, s apiconversion.Scope) error {
 
@@ -167,7 +167,7 @@ func restore_v1alpha6_VirtualMachineNetworkInterfaces(dst, src *vmopv1.VirtualMa
 }
 
 // Convert_v1alpha6_VirtualMachineCPUAllocationStatus_To_v1alpha5_VirtualMachineCPUAllocationStatus drops
-// v1alpha6 fields that do not exist in v1alpha5; they are preserved via MarshalData on ConvertFrom.
+// v1alpha6 fields that do not exist in v1alpha5; they are preserved via MarshalSpecStatus on ConvertFrom.
 func Convert_v1alpha6_VirtualMachineCPUAllocationStatus_To_v1alpha5_VirtualMachineCPUAllocationStatus(
 	in *vmopv1.VirtualMachineCPUAllocationStatus, out *VirtualMachineCPUAllocationStatus, s apiconversion.Scope) error {
 
@@ -175,7 +175,7 @@ func Convert_v1alpha6_VirtualMachineCPUAllocationStatus_To_v1alpha5_VirtualMachi
 }
 
 // Convert_v1alpha6_VirtualMachineMemoryAllocationStatus_To_v1alpha5_VirtualMachineMemoryAllocationStatus drops
-// v1alpha6 fields that do not exist in v1alpha5; they are preserved via MarshalData on ConvertFrom.
+// v1alpha6 fields that do not exist in v1alpha5; they are preserved via MarshalSpecStatus on ConvertFrom.
 func Convert_v1alpha6_VirtualMachineMemoryAllocationStatus_To_v1alpha5_VirtualMachineMemoryAllocationStatus(
 	in *vmopv1.VirtualMachineMemoryAllocationStatus, out *VirtualMachineMemoryAllocationStatus, s apiconversion.Scope) error {
 
@@ -328,7 +328,7 @@ func (dst *VirtualMachine) ConvertFrom(srcRaw ctrlconversion.Hub) error {
 	}
 
 	// Preserve Hub data on down-conversion except for metadata
-	return utilconversion.MarshalData(src, dst)
+	return utilconversion.MarshalSpecStatus(src.TypeMeta, &src.Spec, &src.Status, dst)
 }
 
 // ConvertTo converts this VirtualMachineList to the Hub version.

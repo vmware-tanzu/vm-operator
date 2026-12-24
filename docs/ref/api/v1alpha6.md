@@ -2195,8 +2195,10 @@ equals metadata.name; in the system namespace it is the name that copies
 of the class get, and it need not be unique there. It cannot be changed
 once set.
 If unset, it is set to metadata.name. |
-| `zones` _string_ | Zones describes the zones in which the class is available. Each entry is
-the name of a zone.
+| `zones` _string_ | Zones lists the names of the zones in which the class is available. The
+list holds at most 64 unique names. Each name is a DNS subdomain of at
+most 253 characters: lowercase letters, digits, "-" and ".", where each
+part between dots starts and ends with a letter or digit.
 If unset, the class is available in every zone of its namespace,
 including zones that are added later. An empty list makes the class
 available in no zone. |
@@ -2351,8 +2353,10 @@ equals metadata.name; in the system namespace it is the name that copies
 of the class get, and it need not be unique there. It cannot be changed
 once set.
 If unset, it is set to metadata.name. |
-| `zones` _string_ | Zones describes the zones in which the class is available. Each entry is
-the name of a zone.
+| `zones` _string_ | Zones lists the names of the zones in which the class is available. The
+list holds at most 64 unique names. Each name is a DNS subdomain of at
+most 253 characters: lowercase letters, digits, "-" and ".", where each
+part between dots starts and ends with a letter or digit.
 If unset, the class is available in every zone of its namespace,
 including zones that are added later. An empty list makes the class
 available in no zone. |

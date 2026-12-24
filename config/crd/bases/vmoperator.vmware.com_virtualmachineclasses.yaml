@@ -4656,6 +4656,30 @@ spec:
                                     - message: min must not exceed max
                                       rule: '!has(self.min) || !has(self.max) || self.min
                                         <= self.max'
+                                  enableUVM:
+                                    description: |-
+                                      EnableUVM is the unified virtual memory policy of the devices with these
+                                      profiles: the default and whether a VM may change it.
+                                      If unset, the class sets no unified virtual memory policy for these
+                                      devices.
+                                    properties:
+                                      allowOverride:
+                                        description: |-
+                                          AllowOverride permits a VM of this class to set a different value. When
+                                          false, the default is fixed and a VM may not change it.
+                                          If unset, a VM may set a different value.
+                                        type: boolean
+                                      default:
+                                        description: |-
+                                          Default is the value supplied by the class. It must be set when
+                                          allowOverride is false.
+                                          If unset, the class supplies no value and vSphere decides.
+                                        type: boolean
+                                    type: object
+                                    x-kubernetes-validations:
+                                    - message: a fixed boolean requires a default
+                                      rule: '!has(self.allowOverride) || self.allowOverride
+                                        || has(self.default)'
                                   profileNames:
                                     description: |-
                                       ProfileNames lists the profiles of the zone this entry applies to. A

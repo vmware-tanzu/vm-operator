@@ -200,6 +200,9 @@ func ResolveVGPUs(
 	allowed := make([]vmopv1.VGPUDeviceResolvedAllowed, len(groups))
 	for i, g := range groups {
 		allowed[i] = vmopv1.VGPUDeviceResolvedAllowed{ProfileNames: g.keys, Count: g.count.DeepCopy()}
+		if a.Allowed != nil {
+			allowed[i].EnableUVM = (*a.Allowed)[g.index].EnableUVM.DeepCopy()
+		}
 	}
 	return &vmopv1.VGPUDeviceResolvedListPolicy{
 		Count:   a.Count.DeepCopy(),
@@ -216,6 +219,9 @@ func vgpuDenied(p *vmopv1.VGPUDeviceListPolicy, name string) bool {
 
 // group is the items of b that one allowed entry of a gets.
 type group[K any] struct {
+	// index is the position of the entry in the class's allowed list, or 0
+	// when the class has none.
+	index int
 	keys  []K
 	count *vmopv1.CountRange
 }
@@ -275,7 +281,7 @@ func resolve[E, K any](
 			}
 			continue
 		}
-		out = append(out, group[K]{keys: assigned[i], count: c})
+		out = append(out, group[K]{index: i, keys: assigned[i], count: c})
 	}
 	return out, true
 }

@@ -212,6 +212,13 @@ type VGPUDeviceResolvedAllowed struct {
 	// in total.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
+
+	// EnableUVM is the unified virtual memory policy of the devices with these
+	// profiles: the default and whether a VM may change it.
+	// If unset, the class sets no unified virtual memory policy for these
+	// devices.
+	// +optional
+	EnableUVM *BoolPolicy `json:"enableUVM,omitempty"`
 }
 
 // DynamicDirectPathIODeviceResolvedListPolicy is a

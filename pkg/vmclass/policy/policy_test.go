@@ -280,6 +280,20 @@ var _ = Describe("Intersect helpers", Label(testlabels.API), func() {
 			Expect(issues.Empty()).To(BeTrue())
 		})
 
+		It("carries the unified virtual memory policy of each entry", func() {
+			uvm := &vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(false)}
+			out := policy.ResolveVGPUs("v", &vmopv1.VGPUDeviceListPolicy{
+				Allowed: &[]vmopv1.VGPUDeviceAllowed{
+					vgpu("none-*"),
+					vgpu("grid_h100-*"),
+					{VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("*")}, EnableUVM: uvm},
+				},
+			}, zone, &issues)
+			Expect(*out.Allowed).To(HaveLen(2))
+			Expect((*out.Allowed)[0].EnableUVM).To(BeNil())
+			Expect((*out.Allowed)[1].EnableUVM).To(Equal(uvm))
+		})
+
 		It("gives a profile only to the first entry that matches it", func() {
 			out := policy.ResolveVGPUs("v", &vmopv1.VGPUDeviceListPolicy{
 				Allowed: &[]vmopv1.VGPUDeviceAllowed{
@@ -1160,6 +1174,26 @@ var _ = Describe("Intersect cpuAdvanced", Label(testlabels.API), func() {
 		Expect(issues.Narrowed).To(ConsistOf(
 			"cpuAdvanced.topology.vnumaNodeCount: max 16 narrowed to 8",
 			"cpuAdvanced.performanceCountersEnabled: narrowed to false only"))
+	})
+
+	It("keeps the fields with no rule when b lists the section", func() {
+		fixed := func() *vmopv1.BoolPolicy { return vmopv1.FixedClassBool(true) }
+		a.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+			Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+				NUMAFixedAutoAffinityEnabled: fixed(),
+				ExposeVNUMAOnCPUHotAdd:       fixed(),
+			},
+			ReservationLockedToMax: fixed(),
+		}
+		a.Resources.Shares = &vmopv1.VirtualMachineClassResourceShares{
+			CPU: &vmopv1.VirtualMachineClassSharesPolicy{},
+		}
+		out, issues := policy.Intersect(&a, &b)
+		Expect(issues.NotCompliant).To(BeEmpty())
+		Expect(out.CPUAdvanced.ReservationLockedToMax).To(Equal(fixed()))
+		Expect(out.CPUAdvanced.Topology.NUMAFixedAutoAffinityEnabled).To(Equal(fixed()))
+		Expect(out.CPUAdvanced.Topology.ExposeVNUMAOnCPUHotAdd).To(Equal(fixed()))
+		Expect(out.Resources.Shares).To(Equal(a.Resources.Shares))
 	})
 
 	It("omits cpuAdvanced that a Deny a does not list", func() {

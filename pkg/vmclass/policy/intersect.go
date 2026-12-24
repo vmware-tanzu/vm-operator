@@ -25,9 +25,10 @@ import (
 //
 // b's defaults are not used, except that a fixed boolean of b permits only
 // its default, and b's device counts are not applied. Fields with no
-// intersect rule yet (network.interfaces, the cpuAdvanced fields other than
-// the topology, nested hardware virtualization and performance counters,
-// memoryAdvanced, reservedProfileName, extraConfig and the advanced booleans)
+// intersect rule yet (network.interfaces, resources.shares, the cpuAdvanced
+// fields other than the topology ranges, nested hardware virtualization and
+// performance counters, memoryAdvanced, reservedProfileName, extraConfig and
+// the advanced booleans)
 // are not compliant when both sides list them. A zone and the hardware
 // version options never list them, so this only matters for a parent class
 // (Milestone 2).
@@ -73,6 +74,9 @@ func Intersect(a, b *vmopv1.VirtualMachineClassSpec) (vmopv1.VirtualMachineClass
 		ar.Limits.CPUFrequency, br.Limits.CPUFrequency, IntersectCPUFrequencyRange)
 	out.Resources.Limits.Memory = intersectField(u, "resources.limits.memory",
 		ar.Limits.Memory, br.Limits.Memory, IntersectQuantityRange)
+
+	out.Resources.Shares = intersectField[vmopv1.VirtualMachineClassResourceShares](u, "resources.shares",
+		ar.Shares, br.Shares, nil)
 
 	out.Advanced = intersectAdvanced(u, a.Advanced, b.Advanced)
 

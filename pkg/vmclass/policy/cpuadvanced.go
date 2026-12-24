@@ -39,6 +39,12 @@ func intersectCPUAdvanced(
 						a.CoresPerSocket, b.CoresPerSocket, IntersectIntRange),
 					VNUMANodeCount: intersectField(u, name+".vnumaNodeCount",
 						a.VNUMANodeCount, b.VNUMANodeCount, IntersectIntRange),
+					NUMAFixedAutoAffinityEnabled: intersectField[vmopv1.BoolPolicy](u,
+						name+".numaFixedAutoAffinityEnabled",
+						a.NUMAFixedAutoAffinityEnabled, b.NUMAFixedAutoAffinityEnabled, nil),
+					ExposeVNUMAOnCPUHotAdd: intersectField[vmopv1.BoolPolicy](u,
+						name+".exposeVNUMAOnCPUHotAdd",
+						a.ExposeVNUMAOnCPUHotAdd, b.ExposeVNUMAOnCPUHotAdd, nil),
 				}
 			}),
 		LatencySensitivity: intersectField[vmopv1.EnumPolicy](u, name+".latencySensitivity",
@@ -51,6 +57,8 @@ func intersectCPUAdvanced(
 			a.NestedHardwareVirtualizationEnabled, b.NestedHardwareVirtualizationEnabled, IntersectBool),
 		PerformanceCountersEnabled: intersectField(u, name+".performanceCountersEnabled",
 			a.PerformanceCountersEnabled, b.PerformanceCountersEnabled, IntersectBool),
+		ReservationLockedToMax: intersectField[vmopv1.BoolPolicy](u, name+".reservationLockedToMax",
+			a.ReservationLockedToMax, b.ReservationLockedToMax, nil),
 	}
 }
 

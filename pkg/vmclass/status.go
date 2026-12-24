@@ -182,7 +182,7 @@ func zoneSections(
 		z.Network = &n
 	}
 	if r := s.Resources; r.Requests.CPUFrequency != nil || r.Requests.Memory != nil ||
-		r.Limits.CPUFrequency != nil || r.Limits.Memory != nil {
+		r.Limits.CPUFrequency != nil || r.Limits.Memory != nil || r.Shares != nil {
 		z.Resources = &r
 	}
 	if a := s.Advanced; a != nil {
@@ -220,6 +220,7 @@ func omitOpen(class, out *vmopv1.VirtualMachineClassSpec) {
 	or.Requests.Memory = omitIfOpen(cr.Requests.Memory, or.Requests.Memory)
 	or.Limits.CPUFrequency = omitIfOpen(cr.Limits.CPUFrequency, or.Limits.CPUFrequency)
 	or.Limits.Memory = omitIfOpen(cr.Limits.Memory, or.Limits.Memory)
+	or.Shares = omitIfOpen(cr.Shares, or.Shares)
 
 	if oa := out.Advanced; oa != nil {
 		ca := class.Advanced
@@ -247,6 +248,9 @@ func omitOpen(class, out *vmopv1.VirtualMachineClassSpec) {
 			}
 			ot.CoresPerSocket = omitIfOpen(ct.CoresPerSocket, ot.CoresPerSocket)
 			ot.VNUMANodeCount = omitIfOpen(ct.VNUMANodeCount, ot.VNUMANodeCount)
+			ot.NUMAFixedAutoAffinityEnabled = omitIfOpen(
+				ct.NUMAFixedAutoAffinityEnabled, ot.NUMAFixedAutoAffinityEnabled)
+			ot.ExposeVNUMAOnCPUHotAdd = omitIfOpen(ct.ExposeVNUMAOnCPUHotAdd, ot.ExposeVNUMAOnCPUHotAdd)
 		}
 		oc.Topology = omitIfOpen(cc.Topology, oc.Topology)
 		oc.LatencySensitivity = omitIfOpen(cc.LatencySensitivity, oc.LatencySensitivity)
@@ -256,6 +260,7 @@ func omitOpen(class, out *vmopv1.VirtualMachineClassSpec) {
 			cc.NestedHardwareVirtualizationEnabled, oc.NestedHardwareVirtualizationEnabled)
 		oc.PerformanceCountersEnabled = omitIfOpen(
 			cc.PerformanceCountersEnabled, oc.PerformanceCountersEnabled)
+		oc.ReservationLockedToMax = omitIfOpen(cc.ReservationLockedToMax, oc.ReservationLockedToMax)
 	}
 	out.CPUAdvanced = omitIfOpen(class.CPUAdvanced, out.CPUAdvanced)
 	out.MemoryAdvanced = omitIfOpen(class.MemoryAdvanced, out.MemoryAdvanced)

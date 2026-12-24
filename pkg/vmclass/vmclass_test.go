@@ -5,6 +5,9 @@
 package vmclass_test
 
 import (
+	"encoding/json"
+	"reflect"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -17,6 +20,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	pkgvmclass "github.com/vmware-tanzu/vm-operator/pkg/vmclass"
+	"github.com/vmware-tanzu/vm-operator/pkg/vmclass/policy"
 )
 
 func qty(s string) *resource.Quantity {
@@ -441,6 +445,29 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 		class.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
 	})
 
+	It("reports shares when the class sets no reservation or limit", func() {
+		class.Spec.Resources.Shares = &vmopv1.VirtualMachineClassResourceShares{
+			CPU: &vmopv1.VirtualMachineClassSharesPolicy{},
+		}
+		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
+			{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}},
+		})
+		Expect(class.Status.Zones[0].Resources).ToNot(BeNil())
+		Expect(class.Status.Zones[0].Resources.Shares).To(Equal(class.Spec.Resources.Shares))
+	})
+
+	It("does not report what the class only supplies a default for", func() {
+		class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
+			ChangeBlockTracking: &vmopv1.BoolDefault{Default: ptr.To(true)},
+		}
+		class.Spec.Hardware.InstanceStorage = &vmopv1.InstanceStoragePolicy{}
+		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
+			{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}},
+		})
+		Expect(class.Status.Zones[0].Advanced).To(BeNil())
+		Expect(class.Status.Zones[0].Hardware).To(BeNil())
+	})
+
 	It("reports a compatible zone and a ready class", func() {
 		class.Spec.CPU = qrange("1", "2", "8")
 		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
@@ -740,5 +767,128 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 			Expect(c.Message).To(Equal("the class cannot be evaluated, retrying"))
 			Expect(c.ObservedGeneration).To(Equal(int64(3)))
 		})
+	})
+})
+
+// fill sets every exported field below v, with one element in each list.
+func fill(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.Pointer:
+		v.Set(reflect.New(v.Type().Elem()))
+		fill(v.Elem())
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Field(i).CanSet() {
+				fill(v.Field(i))
+			}
+		}
+	case reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+		fill(v.Index(0))
+	case reflect.String:
+		v.SetString("x")
+	case reflect.Int32, reflect.Int64:
+		v.SetInt(1)
+	case reflect.Bool:
+		v.SetBool(true)
+	}
+}
+
+// jsonPaths returns the path of every field of obj's JSON form.
+func jsonPaths(obj any) []string {
+	data, err := json.Marshal(obj)
+	Expect(err).ToNot(HaveOccurred())
+	var doc any
+	Expect(json.Unmarshal(data, &doc)).To(Succeed())
+
+	var paths []string
+	var walk func(prefix string, v any)
+	walk = func(prefix string, v any) {
+		switch t := v.(type) {
+		case map[string]any:
+			for k, e := range t {
+				paths = append(paths, prefix+k)
+				walk(prefix+k+".", e)
+			}
+		case []any:
+			for _, e := range t {
+				walk(prefix, e)
+			}
+		}
+	}
+	walk("", doc)
+	return paths
+}
+
+var _ = Describe("zone status fields", Label(testlabels.API), func() {
+	It("carries every governing field of the class spec", func() {
+		var spec vmopv1.VirtualMachineClassSpec
+		fill(reflect.ValueOf(&spec).Elem())
+
+		// What is not a governing policy. A new field belongs here only when
+		// the class cannot bound a VM with it.
+		spec.ExternalID, spec.Name, spec.ControllerName, spec.Description = "", "", "", ""
+		spec.Zones, spec.ParentClassRefs, spec.ConfigSpec = nil, nil, nil
+		spec.ReservedSlots = 0
+		spec.BootOptions = nil
+		spec.Hardware.InstanceStorage = nil
+		spec.Advanced.ChangeBlockTracking = nil
+		spec.Advanced.BootDiskCapacity = nil
+		spec.Advanced.DefaultVolumeProvisioningMode = nil
+		// The keys of extraConfig are not a finite list.
+		spec.Advanced.ExtraConfig = nil
+		// The resolved lists have no denied entries.
+		spec.Hardware.VGPUs.Denied = nil
+		spec.Hardware.DynamicDirectPathIODevices.Denied = nil
+		spec.CPUAdvanced.Topology.CoresPerSocket = &vmopv1.IntRange{}
+		spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+
+		// A zone that lists every section and limits nothing, so that each
+		// section is rebuilt field by field.
+		open := vmopv1.VirtualMachineClassSpec{
+			UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyAllow,
+			Advanced:            &vmopv1.VirtualMachineClassAdvancedPolicy{},
+			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+				Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{},
+			},
+		}
+		out, issues := policy.Intersect(&spec, &open)
+		Expect(issues.NotCompliant).To(BeEmpty())
+
+		zone := &vmopv1.VirtualMachineClassHardware{
+			VGPUs: &vmopv1.VGPUDeviceListPolicy{
+				Allowed: &[]vmopv1.VGPUDeviceAllowed{{
+					VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("x")},
+				}},
+			},
+			DynamicDirectPathIODevices: &vmopv1.DynamicDirectPathIODeviceListPolicy{
+				Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{{
+					DynamicDirectPathIODeviceMatcher: vmopv1.DynamicDirectPathIODeviceMatcher{
+						VendorID: ptr.To[int64](1),
+						DeviceID: ptr.To[int64](1),
+					},
+				}},
+			},
+		}
+		status := pkgvmclass.ZoneSections(&out, zone)
+
+		// The resolved device lists name what an entry matches differently.
+		renamed := map[string]string{
+			"hardware.vGPUs.allowed.profileName": "hardware.vGPUs.allowed.profileNames",
+			"hardware.dynamicDirectPathIODevices.allowed.vendorID": "" +
+				"hardware.dynamicDirectPathIODevices.allowed.devices.vendorID",
+			"hardware.dynamicDirectPathIODevices.allowed.deviceID": "" +
+				"hardware.dynamicDirectPathIODevices.allowed.devices.deviceID",
+		}
+		got := jsonPaths(status)
+		for _, p := range jsonPaths(spec) {
+			if p == "unlistedFieldPolicy" {
+				continue
+			}
+			if r, ok := renamed[p]; ok {
+				p = r
+			}
+			Expect(got).To(ContainElement(p))
+		}
 	})
 })

@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
+	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
@@ -422,6 +423,21 @@ func unitTestsValidateCreate() {
 
 		It("allows a class with no advanced policies", func() {
 			allowed, _ := create()
+			Expect(allowed).To(BeTrue())
+		})
+		It("allows a converted v1alpha5 class with fixed ExtraConfig", func() {
+			legacy := &vmopv1a5.VirtualMachineClass{}
+			legacy.Spec.ConfigSpec = []byte(`{"extraConfig":[` +
+				`{"key":"example.empty","value":""},` +
+				`{"key":"example.[a]*?","value":"C:\\x\\*[0-9]?"},` +
+				`{"key":"numa.nodeAffinity","value":"0,1"}]}`)
+			converted := &vmopv1.VirtualMachineClass{}
+			Expect(legacy.ConvertTo(converted)).To(Succeed())
+			Expect(converted.Spec.Advanced.ExtraConfig.Allowed).To(HaveValue(HaveLen(2)))
+			ctx.vmClass.Spec.Advanced = converted.Spec.Advanced
+
+			allowed, message := create()
+			Expect(message).To(BeEmpty())
 			Expect(allowed).To(BeTrue())
 		})
 		It("allows defaults that pass their policies", func() {

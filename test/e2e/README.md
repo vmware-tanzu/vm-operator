@@ -121,7 +121,7 @@ Set-DnsClient -InterfaceAlias vmop-e2e-loopback `
 Set-Service iphlpsvc -StartupType Automatic; Start-Service iphlpsvc
 ```
 
-Do not move the Veeam Reverse Proxy Service off 443 to make room: consoles and other Veeam components connect through it. The relay removes every `/32` address on that adapter, so do not use it for anything else. Port `10443` must be free on the Veeam host. Inbound SSH (`22`) must be reachable from the runners, like the REST API (`9419`). The jobs let Veeam pick the backup proxy, and only the Veeam host itself can reach a relayed testbed, so the built-in VMware backup proxy on the Veeam host must be its only VMware backup proxy.
+Do not move the Veeam Reverse Proxy Service off 443 to make room: consoles and other Veeam components connect through it. The relay removes every `/32` address on that adapter, so do not use it for anything else. Port `10443` must be free on the Veeam host. Inbound SSH (`22`) must be reachable from the runners, like the REST API (`9419`), and the SSH server must keep its default shell, `cmd.exe`. The jobs let Veeam pick the backup proxy, and only the Veeam host itself can reach a relayed testbed, so the built-in VMware backup proxy on the Veeam host must be its only VMware backup proxy.
 
 #### Focused Test Execution
 
@@ -210,6 +210,8 @@ The primary configuration is in `vmservice/config/wcp.yaml`:
 |----------|-------------|---------|------------------|
 | `NETWORK` | Networking topology (vds/nsx) | `vds` | ❌ |
 | `STORAGE_CLASS` | Storage class for VMs | `wcpglobal-storage-profile` | ❌ |
+| `HOST_LOCAL_STORAGE_CLASS` | WaitForFirstConsumer storage class whose policy requires host-local storage, assigned to the test namespace. The VM-HOSTLOCAL-STORAGE specs that need it are skipped when unset | (unset) | ❌ |
+| `HOST_LOCAL_IMMEDIATE_STORAGE_CLASS` | Immediate storage class whose policy requires host-local storage, assigned to the test namespace. The VM-HOSTLOCAL-STORAGE specs that need it are skipped when unset | (unset) | ❌ |
 | `E2E_KUBECONFIG_PATH` | Supervisor kubeconfig path (set by `setup-testbed-env.sh --e2e`; a unique file per invocation avoids concurrent local runs stomping on each other) | `~/.kube/wcp-config` | ❌ |
 | `E2E_NAMESPACE` | Fixed namespace for tests | Random namespace | ✅ |
 | `TEST_FOCUS` | Ginkgo focus pattern | All tests | ✅ |

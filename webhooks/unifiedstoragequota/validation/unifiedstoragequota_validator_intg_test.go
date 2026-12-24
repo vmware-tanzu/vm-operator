@@ -138,17 +138,18 @@ func intgTestsValidateCreateVM() {
 			resp *http.Response
 		)
 
-		obj, _ = json.Marshal(vm)
-		Expect(err).NotTo(HaveOccurred())
+		obj, err = json.Marshal(vm)
+		Expect(err).ToNot(HaveOccurred())
 
-		oldObj, _ = json.Marshal(oldVM)
-		Expect(err).NotTo(HaveOccurred())
+		oldObj, err = json.Marshal(oldVM)
+		Expect(err).ToNot(HaveOccurred())
 
 		ar.Request.Object.Raw = obj
 		ar.Request.OldObject.Raw = oldObj
 
 		port := suite.GetManager().GetWebhookServer().(*webhook.DefaultServer).Options.Port
-		body, _ := json.Marshal(ar)
+		body, err := json.Marshal(ar)
+		Expect(err).ToNot(HaveOccurred())
 
 		resp, err = postJSON(httpClient, fmt.Sprintf(url, port), body)
 		Expect(err).NotTo(HaveOccurred())
@@ -302,7 +303,8 @@ func intgTestsValidateUpdate() {
 		ar.Request.OldObject.Raw = oldObj
 
 		port := suite.GetManager().GetWebhookServer().(*webhook.DefaultServer).Options.Port
-		body, _ := json.Marshal(ar)
+		body, err := json.Marshal(ar)
+		Expect(err).ToNot(HaveOccurred())
 
 		resp, err = postJSON(httpClient, fmt.Sprintf(url, port), body)
 		Expect(err).NotTo(HaveOccurred())
@@ -399,7 +401,8 @@ func intgTestsValidateCreateVMSnapshot() {
 
 				ar.Request.Object.Raw = obj
 				port := suite.GetManager().GetWebhookServer().(*webhook.DefaultServer).Options.Port
-				body, _ := json.Marshal(ar)
+				body, err := json.Marshal(ar)
+				Expect(err).ToNot(HaveOccurred())
 
 				httpClient := &http.Client{
 					Transport: &http.Transport{

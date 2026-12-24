@@ -954,7 +954,12 @@ func syncServiceReadyCondition(
 	if readyCond != nil {
 		switch readyCond.Status {
 		case metav1.ConditionTrue:
-			pkgcond.MarkTrue(ctx.VMService, vmopv1.ServiceReadyConditionType)
+			// Forward the message so consumers can see what the provider
+			// reports as ready, for example the DNS hostnames a provider
+			// configured for the Service.
+			cond := pkgcond.TrueCondition(vmopv1.ServiceReadyConditionType)
+			cond.Message = readyCond.Message
+			pkgcond.Set(ctx.VMService, cond)
 		case metav1.ConditionFalse:
 			reason := "ServiceNotReady"
 			if readyCond.Reason != "" {

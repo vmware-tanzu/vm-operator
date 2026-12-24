@@ -5,6 +5,8 @@
 package veeam_test
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -14,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	mathrand "math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -796,6 +799,37 @@ type fakeLease struct {
 
 var relayParamsPattern = regexp.MustCompile(`FromBase64String\('([^']*)'\)`)
 
+// relayCommandPattern matches the cmd.exe command line of a relay script: the
+// script in an environment variable, gzip-compressed and base64-encoded, and
+// the encoded PowerShell bootstrap that runs it.
+var relayCommandPattern = regexp.MustCompile(`^set VMOP_RELAY=([A-Za-z0-9+/=]+)&& powershell\.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ([A-Za-z0-9+/=]+)$`)
+
+// decodeRelayCommand returns the relay script and the encoded PowerShell
+// bootstrap in a relay command line.
+func decodeRelayCommand(command string) (string, string, error) {
+	m := relayCommandPattern.FindStringSubmatch(command)
+	if m == nil {
+		return "", "", fmt.Errorf("not a relay command line: %q", command)
+	}
+
+	compressed, err := base64.StdEncoding.DecodeString(m[1])
+	if err != nil {
+		return "", "", fmt.Errorf("relay script is not base64: %w", err)
+	}
+
+	zr, err := gzip.NewReader(bytes.NewReader(compressed))
+	if err != nil {
+		return "", "", fmt.Errorf("relay script is not gzip: %w", err)
+	}
+
+	script, err := io.ReadAll(zr)
+	if err != nil {
+		return "", "", fmt.Errorf("relay script is not gzip: %w", err)
+	}
+
+	return string(script), m[2], nil
+}
+
 func newFakeSSHHost(t *testing.T) *fakeSSHHost {
 	t.Helper()
 
@@ -996,7 +1030,7 @@ func (h *fakeSSHHost) serveSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
 		_ = ssh.Unmarshal(req.Payload, &p)
 		_ = req.Reply(true, nil)
 
-		script, _ := io.ReadAll(ch)
+		stdin, _ := io.ReadAll(ch)
 
 		// The request channel closes when the client closes the session.
 		closed := make(chan struct{})
@@ -1008,7 +1042,7 @@ func (h *fakeSSHHost) serveSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
 			close(closed)
 		}()
 
-		status, mode := h.run(ch, p.Command, string(script))
+		status, mode := h.run(ch, p.Command, stdin)
 
 		h.stallIfAsked(mode, closed)
 
@@ -1018,11 +1052,24 @@ func (h *fakeSSHHost) serveSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
 	}
 }
 
-func (h *fakeSSHHost) run(out io.Writer, command, script string) (uint32, string) {
+func (h *fakeSSHHost) run(out io.Writer, command string, stdin []byte) (uint32, string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
 	h.commands = append(h.commands, command)
+
+	// Windows PowerShell 5.1 can wait forever for a script on standard input
+	// from Windows OpenSSH.
+	if len(stdin) > 0 {
+		h.t.Errorf("relay sent %d bytes on standard input", len(stdin))
+		return 1, ""
+	}
+
+	script, _, err := decodeRelayCommand(command)
+	if err != nil {
+		h.t.Error(err)
+		return 1, ""
+	}
 
 	m := relayParamsPattern.FindStringSubmatch(script)
 	if m == nil {
@@ -1448,15 +1495,17 @@ func TestRelayForwardsAndCleansUp(t *testing.T) {
 		t.Fatalf("modes = %v, want [acquire apply]", modes)
 	}
 
-	// The command line is a short bootstrap that reads the script from
-	// standard input, so it fits in cmd.exe and survives either shell.
-	const prefix = "powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "
-	if !strings.HasPrefix(commands[0], prefix) {
-		t.Fatalf("command = %q", commands[0])
+	// The bootstrap runs the script from the environment variable.
+	_, encoded, err := decodeRelayCommand(commands[0])
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	if got := decodePowerShell(t, strings.TrimPrefix(commands[0], prefix)); !strings.Contains(got, "[Console]::In.ReadToEnd()") {
-		t.Errorf("bootstrap = %q", got)
+	bootstrap := decodePowerShell(t, encoded)
+	for _, want := range []string{"$env:VMOP_RELAY", "([IO.Compression.CompressionMode]::Decompress)", "[scriptblock]::Create($s)"} {
+		if !strings.Contains(bootstrap, want) {
+			t.Errorf("bootstrap = %q, want it to contain %q", bootstrap, want)
+		}
 	}
 
 	// params[0] is the acquire; params[1] is the apply that sets the host up.
@@ -2861,6 +2910,195 @@ func TestRelayStartGivesUpOnWedgedForward(t *testing.T) {
 	// Setup gave up after taking the lease, and the cleanup released it.
 	if owner := h.leaseOwner(); owner != "" {
 		t.Errorf("lease owner = %q; the failed setup kept its lease", owner)
+	}
+}
+
+func TestRelayCommandFitsCmdExe(t *testing.T) {
+	h := newFakeSSHHost(t)
+	target := newEchoTarget(t)
+
+	// A testbed with 16 ESXi hosts, with names and addresses that compress no
+	// better than real ones.
+	cfg := relayConfig(h, veeam.RelayTarget{IP: "10.0.0.1", Ports: []int{443}, ListenPorts: map[int]int{443: 10443}})
+	cfg.HostNames = map[string]string{"vcenter-0123abcd.example-lab.internal": "10.0.0.1"}
+
+	rnd := mathrand.New(mathrand.NewPCG(1, 2))
+
+	for i := range 16 {
+		ip := fmt.Sprintf("10.%d.%d.%d", 1+i, rnd.IntN(256), 1+rnd.IntN(254))
+		cfg.Targets = append(cfg.Targets, veeam.RelayTarget{IP: ip, Ports: []int{902}})
+		cfg.HostNames[fmt.Sprintf("esx-%08x-%04x.lab%02d.example-datacenter.internal", rnd.Uint32(), rnd.IntN(1<<16), rnd.IntN(100))] = ip
+	}
+
+	// Every testbed address reaches the same endpoint.
+	var d net.Dialer
+
+	cfg.Dial = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return d.DialContext(ctx, network, net.JoinHostPort("127.0.0.1", strconv.Itoa(target)))
+	}
+
+	r, err := veeam.StartRelay(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := r.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// cmd.exe, which runs the command, accepts at most 8191 characters.
+	_, _, commands := h.recorded()
+
+	var longest int
+
+	for i, c := range commands {
+		longest = max(longest, len(c))
+
+		if len(c) > 8191 {
+			t.Errorf("command %d is %d characters, more than cmd.exe accepts", i, len(c))
+		}
+
+		// The script is sent without comments and indentation, which is safe
+		// only while no string or comment in it spans lines.
+		script, _, err := decodeRelayCommand(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, multiline := range []string{"@'", `@"`, "<#"} {
+			if strings.Contains(script, multiline) {
+				t.Errorf("relay script contains %s, which spans lines", multiline)
+			}
+		}
+
+		// Lines that hold a # inside a string are code, not comments: without
+		// them, apply would add no host names and removing a relay would empty
+		// the hosts file.
+		for _, code := range []string{`$markerPattern = '#\s*'`, `"# " + $p.marker`} {
+			if !strings.Contains(script, code) {
+				t.Errorf("relay script lost the line with %s", code)
+			}
+		}
+	}
+
+	t.Logf("longest command: %d characters", longest)
+}
+
+func TestRelaySetupTimesOut(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		stall func(h *fakeSSHHost) func()
+	}{
+		{
+			// The VBR host never answers the apply, as when PowerShell stalls.
+			name: "apply",
+			stall: func(h *fakeSSHHost) func() {
+				_, resume := h.stall("apply")
+				return resume
+			},
+		},
+		{
+			// The VBR host never answers a request for a remote forward.
+			name: "remote forward",
+			stall: func(h *fakeSSHHost) func() {
+				h.setHoldGlobal(true)
+				return func() { h.setHoldGlobal(false) }
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newFakeSSHHost(t)
+			target := newEchoTarget(t)
+
+			t.Cleanup(tc.stall(h))
+
+			cfg := relayConfig(h, veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}})
+			cfg.SetupTimeout = 500 * time.Millisecond
+
+			results := make(chan error, 1)
+
+			// The caller's context has no deadline, as in the suite.
+			go func() {
+				_, err := veeam.StartRelay(t.Context(), cfg)
+				results <- err
+			}()
+
+			wait, stop := context.WithTimeout(t.Context(), 10*time.Second)
+			defer stop()
+
+			select {
+			case err := <-results:
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+				}
+			case <-wait.Done():
+				t.Fatal("setup did not stop at SetupTimeout")
+			}
+
+			// Setup gave up after taking the lease, and the cleanup released it.
+			if owner := h.leaseOwner(); owner != "" {
+				t.Errorf("lease owner = %q; the failed setup kept its lease", owner)
+			}
+		})
+	}
+}
+
+func TestRelaySetupTimeoutExcludesLeaseWait(t *testing.T) {
+	h := newFakeSSHHost(t)
+	target := newEchoTarget(t)
+	tgt := veeam.RelayTarget{IP: "127.0.0.1", Ports: []int{target}}
+
+	firstCfg := relayConfig(h, tgt)
+	firstCfg.Owner = "run first"
+
+	first, err := veeam.StartRelay(t.Context(), firstCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = first.Close(context.Background()) })
+
+	// The second run waits for the lease longer than its SetupTimeout, which
+	// counts only from when it holds the lease.
+	cfg := relayConfig(h, tgt)
+	cfg.SetupTimeout = time.Second
+	cfg.LockTimeout = 10 * time.Second
+
+	results := make(chan error, 1)
+	start := time.Now()
+
+	go func() {
+		r, err := veeam.StartRelay(t.Context(), cfg)
+		if err == nil {
+			err = r.Close(t.Context())
+		}
+		results <- err
+	}()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	for time.Since(start) < 2*cfg.SetupTimeout {
+		select {
+		case <-h.armRefused():
+		case err := <-results:
+			t.Fatalf("the waiting run ended while the lease was held: %v", err)
+		case <-ctx.Done():
+			t.Fatal("the waiting run stopped asking for the lease")
+		}
+	}
+
+	if err := first.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case err := <-results:
+		if err != nil {
+			t.Fatalf("the waiting run failed after the lease was released: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("the waiting run did not take the released lease in time")
 	}
 }
 

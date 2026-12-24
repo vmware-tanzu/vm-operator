@@ -2078,42 +2078,51 @@ spec:
                         || size(self.default) <= self.count.max'
                   instanceStorage:
                     description: |-
-                      InstanceStorage describes instance storage volumes.
-                      If unset, no instance storage is configured.
+                      InstanceStorage describes the instance storage volumes a VM gets by
+                      default.
+                      If unset, the class configures no instance storage.
                     properties:
-                      storageClass:
+                      default:
                         description: |-
-                          StorageClass is the name of the storage class that provides the instance
-                          storage volumes. It must exist in the namespace of the
-                          VirtualMachineClass, and is independent of the storage class of the VM's
-                          other volumes. Set it whenever volumes is set.
-                          If unset, the instance storage volumes cannot be provisioned.
-                        type: string
-                      volumes:
-                        description: |-
-                          Volumes describes instance storage volumes created for a VirtualMachine
-                          instance that use this VirtualMachineClass. The volumes are added to a
-                          VirtualMachine when it is created, and later changes to this list do not
-                          affect existing VMs.
-                          If unset, no instance storage volumes are created.
-                        items:
-                          description: |-
-                            InstanceStorageVolume contains information required to create an
-                            instance storage volume on a VirtualMachine.
-                          properties:
-                            size:
-                              anyOf:
-                              - type: integer
-                              - type: string
+                          Default is the instance storage a VM gets when it is created from the
+                          class. The VM's instance storage volumes are a copy of it, and later
+                          changes to the class do not affect existing VMs.
+                          If unset, the class configures no instance storage.
+                        properties:
+                          storageClass:
+                            description: |-
+                              StorageClass is the name of the storage class that provides the instance
+                              storage volumes. It must exist in the namespace of the
+                              VirtualMachineClass, and is independent of the storage class of the VM's
+                              other volumes. Set it whenever volumes is set.
+                              If unset, the instance storage volumes cannot be provisioned.
+                            type: string
+                          volumes:
+                            description: |-
+                              Volumes describes instance storage volumes created for a VirtualMachine
+                              instance that use this VirtualMachineClass. The volumes are added to a
+                              VirtualMachine when it is created, and later changes to this list do not
+                              affect existing VMs.
+                              If unset, no instance storage volumes are created.
+                            items:
                               description: |-
-                                Size is the capacity of the instance storage volume, as a quantity
-                                string such as "256Gi".
-                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                              x-kubernetes-int-or-string: true
-                          required:
-                          - size
-                          type: object
-                        type: array
+                                InstanceStorageVolume contains information required to create an
+                                instance storage volume on a VirtualMachine.
+                              properties:
+                                size:
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  description: |-
+                                    Size is the capacity of the instance storage volume, as a quantity
+                                    string such as "256Gi".
+                                  pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                  x-kubernetes-int-or-string: true
+                              required:
+                              - size
+                              type: object
+                            type: array
+                        type: object
                     type: object
                   vGPUs:
                     description: |-
@@ -3963,42 +3972,51 @@ spec:
                               || size(self.default) <= self.count.max'
                         instanceStorage:
                           description: |-
-                            InstanceStorage describes instance storage volumes.
-                            If unset, no instance storage is configured.
+                            InstanceStorage describes the instance storage volumes a VM gets by
+                            default.
+                            If unset, the class configures no instance storage.
                           properties:
-                            storageClass:
+                            default:
                               description: |-
-                                StorageClass is the name of the storage class that provides the instance
-                                storage volumes. It must exist in the namespace of the
-                                VirtualMachineClass, and is independent of the storage class of the VM's
-                                other volumes. Set it whenever volumes is set.
-                                If unset, the instance storage volumes cannot be provisioned.
-                              type: string
-                            volumes:
-                              description: |-
-                                Volumes describes instance storage volumes created for a VirtualMachine
-                                instance that use this VirtualMachineClass. The volumes are added to a
-                                VirtualMachine when it is created, and later changes to this list do not
-                                affect existing VMs.
-                                If unset, no instance storage volumes are created.
-                              items:
-                                description: |-
-                                  InstanceStorageVolume contains information required to create an
-                                  instance storage volume on a VirtualMachine.
-                                properties:
-                                  size:
-                                    anyOf:
-                                    - type: integer
-                                    - type: string
+                                Default is the instance storage a VM gets when it is created from the
+                                class. The VM's instance storage volumes are a copy of it, and later
+                                changes to the class do not affect existing VMs.
+                                If unset, the class configures no instance storage.
+                              properties:
+                                storageClass:
+                                  description: |-
+                                    StorageClass is the name of the storage class that provides the instance
+                                    storage volumes. It must exist in the namespace of the
+                                    VirtualMachineClass, and is independent of the storage class of the VM's
+                                    other volumes. Set it whenever volumes is set.
+                                    If unset, the instance storage volumes cannot be provisioned.
+                                  type: string
+                                volumes:
+                                  description: |-
+                                    Volumes describes instance storage volumes created for a VirtualMachine
+                                    instance that use this VirtualMachineClass. The volumes are added to a
+                                    VirtualMachine when it is created, and later changes to this list do not
+                                    affect existing VMs.
+                                    If unset, no instance storage volumes are created.
+                                  items:
                                     description: |-
-                                      Size is the capacity of the instance storage volume, as a quantity
-                                      string such as "256Gi".
-                                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                                    x-kubernetes-int-or-string: true
-                                required:
-                                - size
-                                type: object
-                              type: array
+                                      InstanceStorageVolume contains information required to create an
+                                      instance storage volume on a VirtualMachine.
+                                    properties:
+                                      size:
+                                        anyOf:
+                                        - type: integer
+                                        - type: string
+                                        description: |-
+                                          Size is the capacity of the instance storage volume, as a quantity
+                                          string such as "256Gi".
+                                        pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                        x-kubernetes-int-or-string: true
+                                    required:
+                                    - size
+                                    type: object
+                                  type: array
+                              type: object
                           type: object
                         vGPUs:
                           description: |-

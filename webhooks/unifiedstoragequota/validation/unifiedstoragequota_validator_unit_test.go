@@ -474,8 +474,10 @@ func testVMRequestedCapacityHandlerServeHTTP() {
 
 			oldVM := vm.DeepCopy()
 
-			obj, _ := json.Marshal(vm)
-			oldObj, _ := json.Marshal(oldVM)
+			obj, err := json.Marshal(vm)
+			Expect(err).ToNot(HaveOccurred())
+			oldObj, err := json.Marshal(oldVM)
+			Expect(err).ToNot(HaveOccurred())
 
 			ar = &admissionv1.AdmissionReview{
 				TypeMeta: metav1.TypeMeta{
@@ -523,7 +525,8 @@ func testVMRequestedCapacityHandlerServeHTTP() {
 		JustBeforeEach(func() {
 			ar.Request.Operation = operation
 
-			body, _ := json.Marshal(ar)
+			body, err := json.Marshal(ar)
+			Expect(err).ToNot(HaveOccurred())
 
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/getrequestedcapacityforvirtualmachine", bytes.NewReader(body))
 			req.Header.Add("Content-Type", "application/json")
@@ -533,7 +536,7 @@ func testVMRequestedCapacityHandlerServeHTTP() {
 			handler.ServeHTTP(resp, req)
 
 			respBody := resp.Body.String()
-			err := json.Unmarshal([]byte(respBody), &actual)
+			err = json.Unmarshal([]byte(respBody), &actual)
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Code).To(Equal(http.StatusOK))
@@ -783,7 +786,9 @@ func testVMRequestedCapacityHandlerHandle() {
 					vm.Name = dummyVMName
 					vm.Namespace = dummyNamespaceName
 					vm.Spec.StorageClass = builder.DummyStorageClassName
-					obj, _ = json.Marshal(vm)
+					var err error
+					obj, err = json.Marshal(vm)
+					Expect(err).ToNot(HaveOccurred())
 				})
 
 				It("should write StatusOK code to the response object", func() {
@@ -813,7 +818,9 @@ func testVMRequestedCapacityHandlerHandle() {
 					vm.Namespace = dummyNamespaceName
 					vm.Spec.StorageClass = builder.DummyStorageClassName
 
-					obj, _ = json.Marshal(vm)
+					var err error
+					obj, err = json.Marshal(vm)
+					Expect(err).ToNot(HaveOccurred())
 				})
 
 				It("should write StatusBadRequest code to the response object", func() {
@@ -828,10 +835,13 @@ func testVMRequestedCapacityHandlerHandle() {
 					vm.Name = dummyVMName
 					vm.Namespace = dummyNamespaceName
 					vm.Spec.StorageClass = builder.DummyStorageClassName
-					obj, _ = json.Marshal(vm)
+					var err error
+					obj, err = json.Marshal(vm)
+					Expect(err).ToNot(HaveOccurred())
 
 					oldVM = vm.DeepCopy()
-					oldObj, _ = json.Marshal(oldVM)
+					oldObj, err = json.Marshal(oldVM)
+					Expect(err).ToNot(HaveOccurred())
 				})
 
 				It("should write StatusOK code to the response object", func() {
@@ -2406,7 +2416,8 @@ func testVMSnapshotRequestedCapacityHandlerServeHTTP() {
 			}
 
 			vmSnapshot := builder.DummyVirtualMachineSnapshot(dummyNamespaceName, dummyVMName, dummyVMName)
-			obj, _ := json.Marshal(vmSnapshot)
+			obj, err := json.Marshal(vmSnapshot)
+			Expect(err).ToNot(HaveOccurred())
 
 			ar = &admissionv1.AdmissionReview{
 				TypeMeta: metav1.TypeMeta{
@@ -2440,7 +2451,8 @@ func testVMSnapshotRequestedCapacityHandlerServeHTTP() {
 		})
 
 		JustBeforeEach(func() {
-			body, _ := json.Marshal(ar)
+			body, err := json.Marshal(ar)
+			Expect(err).ToNot(HaveOccurred())
 
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/getrequestedcapacityforvirtualmachinesnapshot", bytes.NewReader(body))
 			req.Header.Add("Content-Type", "application/json")
@@ -2548,9 +2560,10 @@ func testVMSnapshotRequestedCapacityHandlerHandle() {
 			When("a valid request object is passed in", func() {
 				BeforeEach(func() {
 					vmSnapshot = builder.DummyVirtualMachineSnapshot(dummyNamespaceName, dummyVMSnapshotName, dummyVMName)
-					obj, _ = json.Marshal(vmSnapshot)
+					var err error
+					obj, err = json.Marshal(vmSnapshot)
+					Expect(err).ToNot(HaveOccurred())
 				})
-
 				It("should write StatusOK code to the response object", func() {
 					Expect(resp.Allowed).To(BeTrue())
 					Expect(int(resp.Result.Code)).To(Equal(http.StatusOK))

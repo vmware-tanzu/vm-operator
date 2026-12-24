@@ -126,7 +126,7 @@ func MapEthernetDevicesToSpecIdx(
 	ethCards := devices.SelectByType((*vimtypes.VirtualEthernetCard)(nil))
 	devKeyToSpecIdx := make(map[int32]int)
 
-	if !pkgcfg.FromContext(vmCtx).Features.MutableNetworks {
+	if !pkgcfg.FromContext(vmCtx.Context).Features.MutableNetworks {
 		// For immutable, just zip these lists together. This assumes that the
 		// devices are in the same order as the VM Spec.Network.Interfaces.
 		for i := range min(len(ethCards), len(vmCtx.VM.Spec.Network.Interfaces)) {
@@ -160,8 +160,8 @@ func FindMatchingEthCardForInterfaceSpec(
 	interfaceSpec vmopv1.VirtualMachineNetworkInterfaceSpec,
 	ethCards object.VirtualDeviceList) int {
 
-	if !pkgcfg.FromContext(vmCtx).Features.PerNamespaceNetworkProvider {
-		if pkgcfg.FromContext(vmCtx).NetworkProviderType == pkgcfg.NetworkProviderTypeNamed {
+	if cfg := pkgcfg.FromContext(vmCtx.Context); !cfg.Features.PerNamespaceNetworkProvider {
+		if cfg.NetworkProviderType == pkgcfg.NetworkProviderTypeNamed {
 			return findMatchingEthCardNamed(vmCtx, client, interfaceSpec, ethCards)
 		}
 	}

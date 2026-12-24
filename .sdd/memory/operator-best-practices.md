@@ -240,6 +240,18 @@ For direct child-object writes, use `client.MergeFromWithOptimisticLock` at the 
 
 Do **not** enable this option for every status patch: the resourceVersion precondition covers the whole object, so concurrent annotation, spec, or unrelated status writes can also cause conflicts. A deferred patch conflict returns as a reconcile error with rate-limited backoff. The option locks all non-condition status changes in that call, rather than only the shared list.
 
+## Conversion Functions Stay Pure
+
+API version conversions (`ConvertTo` / `ConvertFrom` and helpers under `api/`) MUST NOT use a client, read another resource, call vSphere, or depend on process state set from outside (a package-level variable a controller updates). They run on every read and write on every replica, so impure inputs make the same object convert differently by caller and time (constitution, "API compatibility").
+
+When a conversion needs a value it cannot compute from the object, record the input the object has and resolve it elsewhere:
+
+- The conversion stores the raw input, for example in an annotation, and leaves the dependent field unset.
+- A mutating webhook or a controller, which may use a client, computes the dependent field and records the basis it used.
+- Down-conversion inverts using the recorded basis only.
+
+Example: a legacy VM class CPU in cores is recorded in the `vmoperator.vmware.com/class-legacy-cpu` annotation; the class mutating webhook sets `cpuFrequency` from the `ConfigTarget` minimum host CPU MHz.
+
 ## VM Update Reconcile Order
 
 The `updateVirtualMachine` method in the vSphere provider follows a strict, intentional ordering. Each step depends on the state established by prior steps. Do NOT reorder these without understanding the dependencies:
@@ -247,15 +259,16 @@ The `updateVirtualMachine` method in the vSphere provider follows a strict, inte
 ```
  1. Fetch properties        — get the VM's current state from vCenter
  2. Fetch recent tasks      — check for in-flight vSphere tasks
- 3. Fetch attached tags      — get tags for policy evaluation
- 4. Fetch volume info        — get disk/volume metadata
- 5. Reconcile status         — sync k8s status from vCenter state (MUST be before schema upgrade)
- 6. Reconcile schema upgrade — backfill/upgrade spec fields using status data from step 5
- 7. Reconcile backup state   — backup ExtraConfig/annotations
- 8. Reconcile snapshot revert — revert BEFORE config changes (restores VM to snapshot state first)
- 9. Reconcile config         — apply desired config (hardware, crypto, boot options, etc.)
-10. Reconcile power state    — power on/off after config is applied
-11. Reconcile snapshot create — snapshot AFTER power state (captures final desired state)
+ 3. Fetch attached tags     — get tags for policy evaluation
+ 4. Fetch volume info       — get disk/volume metadata
+ 5. Reconcile status        — sync k8s status from vCenter state (MUST be before schema upgrade)
+ 6. Reconcile location      — validate the VM is in its expected RP/folder hierarchy
+ 7. Reconcile schema upgrade — backfill/upgrade spec fields using status data from step 5
+ 8. Reconcile backup state  — backup ExtraConfig/annotations
+ 9. Reconcile snapshot revert — revert BEFORE config changes (restores VM to snapshot state first)
+10. Reconcile config        — apply desired config (hardware, crypto, boot options, etc.)
+11. Reconcile power state   — power on/off after config is applied
+12. Reconcile snapshot create — snapshot AFTER power state (captures final desired state)
 ```
 
 Key ordering rationale:

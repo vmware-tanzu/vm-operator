@@ -12,6 +12,7 @@ import (
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	corev1 "k8s.io/api/core/v1"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgcond "github.com/vmware-tanzu/vm-operator/pkg/conditions"
@@ -300,11 +301,23 @@ func (vs *vSphereVMProvider) vmGroupGetVMPlacementConfigSpec(
 			}
 		}
 
-		placementConfigSpec, err := virtualmachine.CreateConfigSpecForPlacement(
-			vmCtx,
-			createArgs.ConfigSpec,
-			createArgs.Storage.StorageClassToPolicyID,
-			vs.labelDerivedTags(vmCtx))
+		if pkgcfg.FromContext(vmCtx).Features.HostLocalStorage {
+			// This only checks that no host-local PVC is waiting to bind to a
+			// host it was already given. Group placement always asks for a
+			// host recommendation, so whether one is needed does not matter.
+			// The VirtualMachineGroup controller does not watch PVCs, so the
+			// error is returned as is and the group is retried with backoff.
+			if _, err := hostLocalPlacementNeeded(
+				createArgs.HostLocalPVCs); err != nil {
+				return nil, err
+			}
+		}
+
+		// The same ConfigSpec as for a VM placed on its own. PlaceVmsXCluster
+		// keeps a disk named by its existing datastore path where it is and
+		// only recommends hosts that can reach it.
+		placementConfigSpec, err := vs.vmCreatePlacementConfigSpec(
+			vmCtx, vcClient, createArgs)
 		if err != nil {
 			return nil, err
 		}
@@ -353,7 +366,9 @@ func applyPlacementResultsToGroups(
 	return nil
 }
 
-func getOrAddVMMemberStatus(
+// getVMMemberStatus returns the VM's member status in the group's status, or
+// nil if the group has none for the VM.
+func getVMMemberStatus(
 	vmGroup *vmopv1.VirtualMachineGroup,
 	vm *vmopv1.VirtualMachine) *vmopv1.VirtualMachineGroupMemberStatus {
 
@@ -361,6 +376,17 @@ func getOrAddVMMemberStatus(
 		if m.Kind == vmKind && m.Name == vm.Name && m.UID == vm.UID {
 			return &vmGroup.Status.Members[i]
 		}
+	}
+
+	return nil
+}
+
+func getOrAddVMMemberStatus(
+	vmGroup *vmopv1.VirtualMachineGroup,
+	vm *vmopv1.VirtualMachine) *vmopv1.VirtualMachineGroupMemberStatus {
+
+	if memberStatus := getVMMemberStatus(vmGroup, vm); memberStatus != nil {
+		return memberStatus
 	}
 
 	vmGroup.Status.Members = append(vmGroup.Status.Members,
@@ -372,6 +398,38 @@ func getOrAddVMMemberStatus(
 	)
 
 	return &vmGroup.Status.Members[len(vmGroup.Status.Members)-1]
+}
+
+// invalidateGroupMemberPlacement sets the VM's PlacementReady condition in the
+// given group's status to false with the given reason and message, so the
+// group controller places the VM again. The status is patched with an
+// optimistic lock, since the group controller also writes the members list.
+// Nothing is written if the group has no member status for the VM.
+func (vs *vSphereVMProvider) invalidateGroupMemberPlacement(
+	vmCtx pkgctx.VirtualMachineContext,
+	vmg *vmopv1.VirtualMachineGroup,
+	reason, msg string) error {
+
+	base := vmg.DeepCopy()
+
+	memberStatus := getVMMemberStatus(vmg, vmCtx.VM)
+	if memberStatus == nil {
+		return nil
+	}
+
+	pkgcond.MarkFalse(
+		memberStatus,
+		vmopv1.VirtualMachineGroupMemberConditionPlacementReady,
+		reason,
+		"%s",
+		msg)
+
+	return vs.k8sClient.Status().Patch(
+		vmCtx,
+		vmg,
+		ctrlclient.MergeFromWithOptions(
+			base,
+			ctrlclient.MergeFromWithOptimisticLock{}))
 }
 
 func placeResultToGroupMemberPlacement(

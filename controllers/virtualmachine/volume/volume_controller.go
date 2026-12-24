@@ -6,7 +6,6 @@ package volume
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -34,6 +33,7 @@ import (
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
+	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
 	pkgmgr "github.com/vmware-tanzu/vm-operator/pkg/manager"
 	"github.com/vmware-tanzu/vm-operator/pkg/patch"
@@ -41,6 +41,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
+	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 )
 
@@ -474,7 +475,15 @@ func (r *Reconciler) processAttachments(
 		}
 
 		if err := r.handlePVCWithWFFC(ctx, volume); err != nil {
-			createErrs = append(createErrs, err)
+			if pkgerr.IsNoRequeueNoError(err) {
+				// An expected wait, such as for the VM's host or zone to be
+				// set. The VM is reconciled again once its status changes, so
+				// this is not reported as an error.
+				ctx.Logger.V(4).Info("Waiting to set the selected node of PVC",
+					"volume", volume.Name, "reason", err.Error())
+			} else {
+				createErrs = append(createErrs, err)
+			}
 			// Must mark this as true now so that if a later PVC is bound we do not create the attachment
 			// for it.
 			hasPendingAttachment = true
@@ -604,28 +613,27 @@ func (r *Reconciler) handlePVCWithWFFC(
 		return fmt.Errorf("cannot get StorageClass for PVC %s: %w", pvc.Name, err)
 	}
 
-	if mode := sc.VolumeBindingMode; mode == nil || *mode != storagev1.VolumeBindingWaitForFirstConsumer {
+	// Which node to hand off, if any, is decided in kubeutil so both volume
+	// controllers agree on it.
+	selectedNode, isZone, err := kubeutil.GetSelectedNodeForWFFCPVC(
+		ctx, r.Client, ctx.VM, pvc, *sc)
+	if err != nil {
+		return err
+	}
+	if selectedNode == "" {
 		return nil
 	}
 
-	if !pkgcfg.FromContext(ctx).Features.VMWaitForFirstConsumerPVC {
-		return errors.New("PVC with WFFC storage class support is not enabled")
-	}
-
-	zoneName := ctx.VM.Status.Zone
-	if zoneName == "" {
-		// Fallback to the label value if Status hasn't been updated yet.
-		zoneName = ctx.VM.Labels[corev1.LabelTopologyZone]
-		if zoneName == "" {
-			return errors.New("VM does not have Zone set")
-		}
+	selectedNodeIsZone := "false"
+	if isZone {
+		selectedNodeIsZone = "true"
 	}
 
 	if pvc.Annotations == nil {
 		pvc.Annotations = map[string]string{}
 	}
-	pvc.Annotations[constants.CNSSelectedNodeIsZoneAnnotationKey] = "true"
-	pvc.Annotations[storagehelpers.AnnSelectedNode] = zoneName
+	pvc.Annotations[constants.CNSSelectedNodeIsZoneAnnotationKey] = selectedNodeIsZone
+	pvc.Annotations[storagehelpers.AnnSelectedNode] = selectedNode
 
 	if err := r.Client.Update(ctx, &pvc); err != nil {
 		return fmt.Errorf("cannot update PVC to add selected-node annotation: %w", err)

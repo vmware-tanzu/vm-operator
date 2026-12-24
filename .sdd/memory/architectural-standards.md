@@ -216,3 +216,4 @@ func GetVirtualMachine(ctx context.Context, name string) (*vmopv1.VirtualMachine
 4. **Skipping error wrapping** - Always add context to errors
 5. **Using `interface{}` without type assertion** - Prefer generics or typed interfaces
 6. **Ignoring feature flags** - Check `pkgcfg.FromContext(ctx).Features.*` before feature-gated logic
+7. **Impure API conversions** - Conversion functions must not use a client, other resources, vSphere, or externally fed process state; see `operator-best-practices.md`

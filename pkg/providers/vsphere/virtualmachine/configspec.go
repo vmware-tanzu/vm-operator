@@ -9,11 +9,15 @@ import (
 
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
+	corev1 "k8s.io/api/core/v1"
+
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/constants"
+	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/storage"
 	"github.com/vmware-tanzu/vm-operator/pkg/util"
+	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 )
@@ -179,10 +183,14 @@ func nonZeroMHzDefault(r *vmopv1.CPUFrequencyRange) *int64 {
 // CreateConfigSpecForPlacement creates a ConfigSpec that is suitable for
 // Placement. configSpec will likely be - or at least derived from - the
 // ConfigSpec returned by CreateConfigSpec above.
+//
+// diskPaths optionally maps a PVC name to the datastore path of its
+// already-provisioned volume. See addPVCPlacementDisks.
 func CreateConfigSpecForPlacement(
 	vmCtx pkgctx.VirtualMachineContext,
 	configSpec vimtypes.VirtualMachineConfigSpec,
-	storageClassesToIDs map[string]string,
+	storageData storage.VMStorageData,
+	diskPaths map[string]string,
 	labelTags *LabelDerivedTags) (vimtypes.VirtualMachineConfigSpec, error) {
 
 	pciDevKey := pciDevicesStartDeviceKey - 28000
@@ -292,8 +300,19 @@ func CreateConfigSpecForPlacement(
 
 	if !hasVirtualDisk {
 		// PlaceVmsXCluster expects there to always be at least one disk so add a dummy disk. Typically
-		// because of fast deploy, the image's disks will be present, but for like ISO there is no image
-		// and since we aren't adding the PVCs yet, add the dummy disk.
+		// because of fast deploy, the image's disks will be present, but for like ISO there is no image,
+		// so add the dummy disk.
+		//
+		// The dummy disk is added even when the VM has PVCs, and it must come
+		// before their placement disks below. DRS puts the VM's home on the
+		// datastore of the first disk in DeviceChange that it places itself,
+		// and returns it in files.vmPathName, and a PVC disk named by its
+		// existing datastore path is pinned rather than placed (vCenter 9.2
+		// and later). Leading with a disk that carries the VM's own
+		// storage policy keeps the VM's home on a datastore that complies with
+		// that policy, rather than on the datastore of one of its volumes --
+		// for example a host-local datastore when the VM's storage class is a
+		// shared one.
 		configSpec.DeviceChange = append(configSpec.DeviceChange, &vimtypes.VirtualDeviceConfigSpec{
 			Operation:     vimtypes.VirtualDeviceConfigSpecOperationAdd,
 			FileOperation: vimtypes.VirtualDeviceConfigSpecFileOperationCreate,
@@ -309,10 +328,25 @@ func CreateConfigSpecForPlacement(
 			},
 			Profile: []vimtypes.BaseVirtualMachineProfileSpec{
 				&vimtypes.VirtualMachineDefinedProfileSpec{
-					ProfileId: storageClassesToIDs[vmCtx.VM.Spec.StorageClass],
+					ProfileId: storageData.StorageClassToPolicyID[vmCtx.VM.Spec.StorageClass],
 				},
 			},
 		})
+	}
+
+	// Add a placement-only disk for each of the VM's PVCs, so the recommendation
+	// accounts for their storage policies and, for the volumes that already
+	// exist, for where they actually live. These are added after the VM's own
+	// disks; see the dummy disk above for why the order matters.
+	//
+	// This is only done when host-local storage is supported, which also means
+	// vCenter 9.2 or later. Only from that release does placement keep a disk
+	// named by its existing path where it is, and keep the VM's home off that
+	// disk's datastore. On earlier releases, the VM's home could land on the
+	// datastore of one of its PVCs, so the placement ConfigSpec is left as it
+	// was before PVC disks were added to it.
+	if pkgcfg.FromContext(vmCtx).Features.HostLocalStorage {
+		addPVCPlacementDisks(&configSpec, storageData, diskPaths, vmCtx.VM.Name)
 	}
 
 	if pkgcfg.FromContext(vmCtx).Features.InstanceStorage {
@@ -325,7 +359,7 @@ func CreateConfigSpecForPlacement(
 				Device:        dev,
 				Profile: []vimtypes.BaseVirtualMachineProfileSpec{
 					&vimtypes.VirtualMachineDefinedProfileSpec{
-						ProfileId: storageClassesToIDs[isVolumes[idx].PersistentVolumeClaim.InstanceVolumeClaim.StorageClass],
+						ProfileId: storageData.StorageClassToPolicyID[isVolumes[idx].PersistentVolumeClaim.InstanceVolumeClaim.StorageClass],
 						ProfileData: &vimtypes.VirtualMachineProfileRawData{
 							ExtensionKey: "com.vmware.vim.sps",
 						},
@@ -348,7 +382,6 @@ func CreateConfigSpecForPlacement(
 
 	// TODO: Add more devices and fields
 	//  - storage profile/class
-	//  - PVC volumes
 	//  - anything in ExtraConfig matter here?
 	//  - any way to do the cluster modules for anti-affinity?
 	//  - whatever else I'm forgetting
@@ -534,4 +567,79 @@ func placementDiskWithoutBackingFile(
 	specCopy.FileOperation = vimtypes.VirtualDeviceConfigSpecFileOperationCreate
 
 	return &specCopy
+}
+
+// addPVCPlacementDisks adds one placement-only disk to the given placement
+// ConfigSpec for each of the VM's PVCs, carrying that PVC's storage policy, so
+// that the recommended host and datastore are compatible with all of the VM's
+// storage rather than only with the VM's own files.
+//
+// diskPaths optionally maps a PVC name to the datastore path of its
+// already-provisioned volume. A disk given its real path is what lets DRS
+// resolve the host for host-local storage: only one host can reach a host-local
+// datastore, so naming the path narrows placement to that host without
+// placement having to be told which host to use.
+//
+// Each disk carries the PVC's effective storage policy, which is the policy of
+// its VolumeAttributesClass when one applies (see storageData.PVCToPolicyID).
+//
+// PVCs whose data source is the VM itself, named vmName, are skipped: those
+// disks originate from the image and are already present in the ConfigSpec,
+// where vmCreateGenConfigSpecImagePVCDataSourceRefs applies their policy and
+// size. Adding them again would count the same storage twice. A PVC whose data
+// source is another VM is an ordinary volume to this one, so it is kept.
+//
+// Controllers for these disks are not created here. The caller runs
+// EnsureDisksHaveControllers once for the whole ConfigSpec.
+func addPVCPlacementDisks(
+	configSpec *vimtypes.VirtualMachineConfigSpec,
+	storageData storage.VMStorageData,
+	diskPaths map[string]string,
+	vmName string) {
+
+	for _, pvc := range storageData.PVCs {
+		if !kubeutil.IsVirtualMachineDataSourceRef(pvc, vmName) {
+			capacity, ok := pvc.Status.Capacity[corev1.ResourceStorage]
+			if !ok {
+				capacity = pvc.Spec.Resources.Requests[corev1.ResourceStorage]
+			}
+
+			policyID := storageData.PVCToPolicyID[pvc.Name]
+
+			backing := &vimtypes.VirtualDiskFlatVer2BackingInfo{
+				ThinProvisioned: new(false),
+			}
+
+			// A volume that already exists is named by its path, so it is not
+			// created. One that does not exist yet -- a WaitForFirstConsumer volume,
+			// or a Bound volume CNS returned no path for -- has no file, so
+			// placement must account for the space its disk will need on the
+			// candidate datastore. This is the same rule fastDeployDirect applies,
+			// and it only affects how DRS accounts for the disk: this ConfigSpec is
+			// used to ask for a recommendation and never creates anything.
+			fileOp := vimtypes.VirtualDeviceConfigSpecFileOperationCreate
+			if p := diskPaths[pvc.Name]; p != "" {
+				backing.FileName = p
+				fileOp = ""
+			}
+
+			configSpec.DeviceChange = append(
+				configSpec.DeviceChange,
+				&vimtypes.VirtualDeviceConfigSpec{
+					Operation:     vimtypes.VirtualDeviceConfigSpecOperationAdd,
+					FileOperation: fileOp,
+					Device: &vimtypes.VirtualDisk{
+						CapacityInBytes: capacity.Value(),
+						VirtualDevice: vimtypes.VirtualDevice{
+							Backing: backing,
+						},
+					},
+					Profile: []vimtypes.BaseVirtualMachineProfileSpec{
+						&vimtypes.VirtualMachineDefinedProfileSpec{
+							ProfileId: policyID,
+						},
+					},
+				})
+		}
+	}
 }

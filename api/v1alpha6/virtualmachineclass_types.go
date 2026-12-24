@@ -61,10 +61,11 @@ type VirtualMachineClassHardware struct {
 	// +optional
 	DynamicDirectPathIODevices *DynamicDirectPathIODeviceListPolicy `json:"dynamicDirectPathIODevices,omitempty"`
 
-	// InstanceStorage describes instance storage volumes.
-	// If unset, no instance storage is configured.
+	// InstanceStorage describes the instance storage volumes a VM gets by
+	// default.
+	// If unset, the class configures no instance storage.
 	// +optional
-	InstanceStorage InstanceStorage `json:"instanceStorage,omitempty"`
+	InstanceStorage *InstanceStoragePolicy `json:"instanceStorage,omitempty"`
 
 	// Version bounds the virtual hardware version of a VM of this class. The
 	// default is the version the class supplies and the bounds limit the

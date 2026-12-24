@@ -27,8 +27,12 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 	if err := configmap.AddToManager(ctx, mgr); err != nil {
 		return fmt.Errorf("failed to initialize infra configmap controller: %w", err)
 	}
-	if err := node.AddToManager(ctx, mgr); err != nil {
-		return fmt.Errorf("failed to initialize infra node controller: %w", err)
+	// The capability controller restarts the process if the classless VM
+	// capability changes, so this decision holds for the process's lifetime.
+	if node.Enabled(ctx) {
+		if err := node.AddToManager(ctx, mgr); err != nil {
+			return fmt.Errorf("failed to initialize infra node controller: %w", err)
+		}
 	}
 	if err := secret.AddToManager(ctx, mgr); err != nil {
 		return fmt.Errorf("failed to initialize infra secret controller: %w", err)

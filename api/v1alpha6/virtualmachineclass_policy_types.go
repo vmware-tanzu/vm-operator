@@ -338,3 +338,16 @@ type NetworkInterfaceListPolicy struct {
 	// +kubebuilder:validation:MaxItems=10
 	Default []VirtualMachineNetworkInterfaceTemplate `json:"default,omitempty"`
 }
+
+// InstanceStoragePolicy describes the instance storage of a class. Unlike a
+// device list, instance storage is only a default: it is copied to a VM once,
+// when the VM is created, and the class has no count, allowed or denied bounds
+// for it.
+type InstanceStoragePolicy struct {
+	// Default is the instance storage a VM gets when it is created from the
+	// class. The VM's instance storage volumes are a copy of it, and later
+	// changes to the class do not affect existing VMs.
+	// If unset, the class configures no instance storage.
+	// +optional
+	Default *InstanceStorage `json:"default,omitempty"`
+}

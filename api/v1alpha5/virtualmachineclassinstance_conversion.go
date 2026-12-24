@@ -41,9 +41,14 @@ func Convert_v1alpha5_VirtualMachineClassInstance_To_v1alpha6_VirtualMachineClas
 	if err := autoConvert_v1alpha5_VirtualMachineClassInstance_To_v1alpha6_VirtualMachineClassInstance(in, out, s); err != nil {
 		return err
 	}
-	return vmopv1.RestoreClassInstanceConversionData(&in.ObjectMeta, out,
+	if err := vmopv1.RestoreClassInstanceConversionData(&in.ObjectMeta, out,
 		Convert_v1alpha6_VirtualMachineClassSpec_To_v1alpha5_VirtualMachineClassSpec,
-		Convert_v1alpha5_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClassSpec, s)
+		Convert_v1alpha5_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClassSpec, s); err != nil {
+		return err
+	}
+	vmopv1.ApplyClassCPUCores(&out.Spec.VirtualMachineClassSpec, &out.ObjectMeta,
+		in.Spec.VirtualMachineClassSpec.Policies.Resources.Requests.Cpu, in.Spec.VirtualMachineClassSpec.Policies.Resources.Limits.Cpu)
+	return nil
 }
 
 // Convert_v1alpha6_VirtualMachineClassInstance_To_v1alpha5_VirtualMachineClassInstance preserves the immutable class snapshot.
@@ -51,5 +56,6 @@ func Convert_v1alpha6_VirtualMachineClassInstance_To_v1alpha5_VirtualMachineClas
 	if err := autoConvert_v1alpha6_VirtualMachineClassInstance_To_v1alpha5_VirtualMachineClassInstance(in, out, s); err != nil {
 		return err
 	}
+	out.Spec.VirtualMachineClassSpec.Policies.Resources.Requests.Cpu, out.Spec.VirtualMachineClassSpec.Policies.Resources.Limits.Cpu = vmopv1.ProjectClassCPUCores(&in.Spec.VirtualMachineClassSpec, in.Annotations)
 	return vmopv1.PreserveClassInstanceConversionData(in, &out.ObjectMeta)
 }

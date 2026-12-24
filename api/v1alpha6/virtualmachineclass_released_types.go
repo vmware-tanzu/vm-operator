@@ -18,7 +18,8 @@ import (
 // BoolDefault is a boolean a class supplies to a VM that leaves the field
 // unset.
 type BoolDefault struct {
-	// Default is the value the class supplies.
+	// Default is the default value: true or false.
+	// If unset, the class supplies no default value.
 	// +optional
 	Default *bool `json:"default,omitempty"`
 }
@@ -27,7 +28,9 @@ type BoolDefault struct {
 // field unset.
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || quantity(string(self.default)).compareTo(quantity('0')) > 0",message="default must be greater than zero"
 type QuantityDefault struct {
-	// Default is the value the class supplies.
+	// Default is the default capacity, as a quantity string such as "100Gi". It
+	// must be greater than zero.
+	// If unset, the class supplies no default capacity.
 	// +optional
 	Default *resource.Quantity `json:"default,omitempty"`
 }
@@ -36,7 +39,9 @@ type QuantityDefault struct {
 // field unset.
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || duration(self.default) >= duration('0s')",message="default must not be negative"
 type DurationDefault struct {
-	// Default is the value the class supplies.
+	// Default is the default duration, as a duration string such as "10s" or
+	// "1m30s". It must not be negative.
+	// If unset, the class supplies no default duration.
 	// +optional
 	Default *metav1.Duration `json:"default,omitempty"`
 }
@@ -44,7 +49,8 @@ type DurationDefault struct {
 // VolumeProvisioningModeDefault is a provisioning mode a class supplies to a
 // VM that leaves the field unset.
 type VolumeProvisioningModeDefault struct {
-	// Default is the value the class supplies.
+	// Default is the default provisioning mode: Thin, Thick or ThickEagerZero.
+	// If unset, the class supplies no default provisioning mode.
 	// +optional
 	Default VolumeProvisioningMode `json:"default,omitempty"`
 }
@@ -52,15 +58,18 @@ type VolumeProvisioningModeDefault struct {
 // BootRetryDefault is a boot retry setting a class supplies to a VM that
 // leaves the field unset.
 type BootRetryDefault struct {
-	// Default is the value the class supplies.
+	// Default is Enabled or Disabled.
+	// If unset, the class supplies no default.
 	// +optional
+	// +kubebuilder:validation:Enum=Enabled;Disabled
 	Default VirtualMachineBootOptionsBootRetry `json:"default,omitempty"`
 }
 
 // FirmwareDefault is a firmware type a class supplies to a VM that leaves the
 // field unset. The image's firmware outranks it.
 type FirmwareDefault struct {
-	// Default is the value the class supplies.
+	// Default is the default firmware type: bios or efi.
+	// If unset, the class supplies no default firmware type.
 	// +optional
 	Default VirtualMachineBootOptionsFirmwareType `json:"default,omitempty"`
 }
@@ -68,7 +77,8 @@ type FirmwareDefault struct {
 // NetworkBootProtocolDefault is a network boot protocol a class supplies to a
 // VM that leaves the field unset.
 type NetworkBootProtocolDefault struct {
-	// Default is the value the class supplies.
+	// Default is the default protocol: IP4 or IP6.
+	// If unset, the class supplies no default protocol.
 	// +optional
 	Default VirtualMachineBootOptionsNetworkBootProtocol `json:"default,omitempty"`
 }
@@ -76,41 +86,47 @@ type NetworkBootProtocolDefault struct {
 // EFISecureBootDefault is an EFI secure boot setting a class supplies to a VM
 // that leaves the field unset.
 type EFISecureBootDefault struct {
-	// Default is the value the class supplies.
+	// Default is Enabled or Disabled.
+	// If unset, the class supplies no default.
 	// +optional
 	Default VirtualMachineBootOptionsEFISecureBoot `json:"default,omitempty"`
 }
 
 // VirtualMachineClassBootOptionsPolicy describes the boot option defaults of a
-// class. Each field sits at the same path as the VM's spec.bootOptions. A VM
-// gets a default only when it leaves the field unset, and only when it is
-// created. Not yet applied to VMs: the class stores and validates its shape,
-// and the VM mutating webhook writing it is a later change.
+// class. Each field has the same path as in the VM's spec.bootOptions.
 // +kubebuilder:validation:XValidation:rule="!has(self.bootRetryDelay) || !has(self.bootRetryDelay.default) || (has(self.bootRetry) && has(self.bootRetry.default) && self.bootRetry.default == 'Enabled')",message="a bootRetryDelay default requires a bootRetry default of Enabled"
 type VirtualMachineClassBootOptionsPolicy struct {
-	// Firmware is the firmware a VM gets when it, and its image, name none.
+	// Firmware is the default firmware type. A firmware type set on the VM or by
+	// its image takes precedence.
+	// If unset, the class supplies no default firmware type.
 	// +optional
 	Firmware *FirmwareDefault `json:"firmware,omitempty"`
 
-	// NetworkBootProtocol is the protocol to attempt during PXE network boot or
-	// NetBoot.
+	// NetworkBootProtocol is the default protocol to attempt during PXE network
+	// boot or NetBoot.
+	// If unset, the class supplies no default protocol.
 	// +optional
 	NetworkBootProtocol *NetworkBootProtocolDefault `json:"networkBootProtocol,omitempty"`
 
-	// BootDelay is the delay before starting the boot sequence.
+	// BootDelay is the default delay before the boot sequence starts.
+	// If unset, the class supplies no default boot delay.
 	// +optional
 	BootDelay *DurationDefault `json:"bootDelay,omitempty"`
 
-	// BootRetry controls whether a VM that fails to boot tries again.
+	// BootRetry is the default for whether a VM that fails to boot tries again.
+	// If unset, the class supplies no default.
 	// +optional
 	BootRetry *BootRetryDefault `json:"bootRetry,omitempty"`
 
-	// BootRetryDelay is the interval between a boot failure and the next
-	// attempt. It requires a bootRetry default of Enabled.
+	// BootRetryDelay is the default interval between a boot failure and the next
+	// attempt. A default requires a bootRetry default of Enabled.
+	// If unset, the class supplies no default interval.
 	// +optional
 	BootRetryDelay *DurationDefault `json:"bootRetryDelay,omitempty"`
 
-	// EFISecureBoot controls whether EFI secure boot checks signatures.
+	// EFISecureBoot is the default for whether EFI secure boot checks the
+	// signatures of images loaded at startup.
+	// If unset, the class supplies no default.
 	// +optional
 	EFISecureBoot *EFISecureBootDefault `json:"efiSecureBoot,omitempty"`
 }

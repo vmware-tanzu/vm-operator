@@ -138,7 +138,7 @@ type VirtualMachineClassZoneStatus struct {
 	// If unset, the class does not list this section, or its resolved policy
 	// is not valid in the zone.
 	// +optional
-	Advanced *VirtualMachineClassAdvancedPolicy `json:"advanced,omitempty"`
+	Advanced *VirtualMachineClassZoneAdvancedPolicy `json:"advanced,omitempty"`
 
 	// CPUAdvanced describes the resolved advanced CPU policy.
 	// If unset, the class does not list this section, or its resolved policy
@@ -259,4 +259,38 @@ type DynamicDirectPathIODeviceID struct {
 
 	// DeviceID identifies the device model.
 	DeviceID int64 `json:"deviceID"`
+}
+
+// VirtualMachineClassZoneAdvancedPolicy is the advanced VM configuration
+// policy of a class in one zone. It holds the settings of
+// VirtualMachineClassAdvancedPolicy that bound a VM. Those for which the
+// class only supplies a default are not in the status.
+type VirtualMachineClassZoneAdvancedPolicy struct {
+	// PreferHTEnabled prefers hyperthreads of the same physical core.
+	// +optional
+	PreferHTEnabled *BoolPolicy `json:"preferHtEnabled,omitempty"`
+
+	// HugePages1GEnabled enables 1 GB huge-page memory backing.
+	// +optional
+	HugePages1GEnabled *BoolPolicy `json:"hugePages1GEnabled,omitempty"`
+
+	// TimeTrackerLowLatencyEnabled enables low-latency time tracking.
+	// +optional
+	TimeTrackerLowLatencyEnabled *BoolPolicy `json:"timeTrackerLowLatencyEnabled,omitempty"`
+
+	// CPUAffinityExclusiveNoStatsEnabled disables per-VM CPU accounting.
+	// +optional
+	CPUAffinityExclusiveNoStatsEnabled *BoolPolicy `json:"cpuAffinityExclusiveNoStatsEnabled,omitempty"`
+
+	// VMXSwapEnabled permits swapping the VMX process's memory.
+	// +optional
+	VMXSwapEnabled *BoolPolicy `json:"vmxSwapEnabled,omitempty"`
+
+	// PNUMANodeAffinity pins the VM to physical NUMA node IDs.
+	// +optional
+	PNUMANodeAffinity *Int32ListPolicy `json:"pnumaNodeAffinity,omitempty"`
+
+	// ExtraConfig describes VMX properties without a typed policy.
+	// +optional
+	ExtraConfig *ExtraConfigListPolicy `json:"extraConfig,omitempty"`
 }

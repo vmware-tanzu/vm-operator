@@ -185,11 +185,17 @@ func zoneSections(
 		r.Limits.CPUFrequency != nil || r.Limits.Memory != nil {
 		z.Resources = &r
 	}
-	if s.Advanced != nil {
-		a := *s.Advanced
-		a.ExtraConfig = nil
-		if a != (vmopv1.VirtualMachineClassAdvancedPolicy{}) {
-			z.Advanced = &a
+	if a := s.Advanced; a != nil {
+		za := vmopv1.VirtualMachineClassZoneAdvancedPolicy{
+			PreferHTEnabled:                    a.PreferHTEnabled,
+			HugePages1GEnabled:                 a.HugePages1GEnabled,
+			TimeTrackerLowLatencyEnabled:       a.TimeTrackerLowLatencyEnabled,
+			CPUAffinityExclusiveNoStatsEnabled: a.CPUAffinityExclusiveNoStatsEnabled,
+			VMXSwapEnabled:                     a.VMXSwapEnabled,
+			PNUMANodeAffinity:                  a.PNUMANodeAffinity,
+		}
+		if za != (vmopv1.VirtualMachineClassZoneAdvancedPolicy{}) {
+			z.Advanced = &za
 		}
 	}
 	return z

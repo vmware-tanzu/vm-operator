@@ -380,7 +380,7 @@ func intgTestsReconcile() {
 							Count: &vmopv1.CountRange{Min: ptr.To[int32](1), Max: ptr.To[int32](2)},
 						},
 					},
-					Advanced: &vmopv1.VirtualMachineClassAdvancedPolicy{
+					Advanced: &vmopv1.VirtualMachineClassZoneAdvancedPolicy{
 						PreferHTEnabled: &vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(true)},
 					},
 				}

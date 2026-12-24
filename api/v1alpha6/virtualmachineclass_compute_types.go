@@ -29,15 +29,16 @@ type VirtualMachineClassCPUTopologySpec struct {
 	// +kubebuilder:validation:XValidation:rule="!has(self.max) || self.max >= 0",message="max must be nonnegative"
 	// +kubebuilder:validation:XValidation:rule="!has(self.default) || self.default >= 0",message="default must be nonnegative"
 	VNUMANodeCount *IntRange `json:"vnumaNodeCount,omitempty"`
-	// NUMAFixedAutoAffinityEnabled controls whether vSphere fixes the
-	// automatic NUMA affinity of the VM. It exists in vSphere only from
-	// hardware version vmx-23. Not yet enforced against VMs: the class stores
-	// and validates its shape.
+	// NUMAFixedAutoAffinityEnabled fixes the automatic NUMA affinity of the VM.
+	// It has an effect only from hardware version vmx-23.
+	// If unset, the class lists no policy for this setting, so it supplies no
+	// default and unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
 	NUMAFixedAutoAffinityEnabled *BoolPolicy `json:"numaFixedAutoAffinityEnabled,omitempty"`
 	// ExposeVNUMAOnCPUHotAdd controls whether the VM exposes its virtual NUMA
-	// topology when CPU hot add is enabled. Not yet enforced against VMs: the
-	// class stores and validates its shape.
+	// topology when CPU hot add is enabled.
+	// If unset, the class lists no policy for this setting, so it supplies no
+	// default and unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
 	ExposeVNUMAOnCPUHotAdd *BoolPolicy `json:"exposeVNUMAOnCPUHotAdd,omitempty"`
 }
@@ -82,10 +83,10 @@ type VirtualMachineClassCPUAdvancedPolicy struct {
 	// unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
 	PerformanceCountersEnabled *BoolPolicy `json:"performanceCountersEnabled,omitempty"`
-	// ReservationLockedToMax controls whether the CPU reservation is locked
-	// to the maximum the host can provide. It exists in vSphere only from
-	// hardware version vmx-23. Not yet enforced against VMs: the class stores
-	// and validates its shape.
+	// ReservationLockedToMax locks the CPU reservation to the maximum the host
+	// can provide. It has an effect only from hardware version vmx-23.
+	// If unset, the class lists no policy for this setting, so it supplies no
+	// default and unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
 	ReservationLockedToMax *BoolPolicy `json:"reservationLockedToMax,omitempty"`
 }

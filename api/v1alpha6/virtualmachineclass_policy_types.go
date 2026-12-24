@@ -166,9 +166,8 @@ type VGPUDevice struct {
 	// +kubebuilder:validation:Enum=Nvidia
 	Type VirtualMachineVGPUType `json:"type,omitempty"`
 
-	// EnableUVM enables unified virtual memory for the device. Not yet
-	// applied to VMs: the class stores and validates its shape, and the VM
-	// field is a later change.
+	// EnableUVM enables unified virtual memory for the device.
+	// If unset, the class supplies no value.
 	// +optional
 	EnableUVM *bool `json:"enableUVM,omitempty"`
 }
@@ -229,10 +228,10 @@ type VGPUDeviceAllowed struct {
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 
-	// EnableUVM describes whether a VM may change the unified virtual memory
-	// of the devices this entry matches. Not yet enforced against VMs: the
-	// class stores and validates its shape, and the VM field and the checks
-	// against it are later changes.
+	// EnableUVM is the unified virtual memory policy of the devices this entry
+	// matches: the default and whether a VM may change it.
+	// If unset, the class sets no unified virtual memory policy for these
+	// devices.
 	// +optional
 	EnableUVM *BoolPolicy `json:"enableUVM,omitempty"`
 }

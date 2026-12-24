@@ -27,7 +27,7 @@ Added field:
 - **Hub version**: `v1alpha6`
 - **Down-conversion (`v1alpha6` → `v1alpha5`)**:
   - The `status.disks` field does not exist in `v1alpha5`.
-  - `utilconversion.MarshalData(src, dst)` stores the full `v1alpha6` object into the `vmoperator.vmware.com/conversion-data` annotation on the `v1alpha5` object.
+  - `utilconversion.MarshalSpecStatus(src.TypeMeta, &src.Spec, &src.Status, dst)` stores the hub type metadata, full snapshot spec and full status in the `vmoperator.vmware.com/conversion` annotation. Top-level object metadata travels separately.
 - **Up-conversion (`v1alpha5` → `v1alpha6`)**:
   - `utilconversion.UnmarshalData(src, restored)` deserializes the stored annotation and restores `dst.Status.Disks = restored.Status.Disks`.
 

@@ -252,6 +252,20 @@ When a conversion needs a value it cannot compute from the object, record the in
 
 Example: a legacy VM class CPU in cores is recorded in the `vmoperator.vmware.com/class-legacy-cpu` annotation; the class mutating webhook sets `cpuFrequency` from the `ConfigTarget` minimum host CPU MHz.
 
+## API Conversion Data Preservation
+
+When adding a hub-only field, check both directions for every older served version. A client can read a resource through an older API, edit a shared field and write it back. The conversion must retain the hub-only value and honor the client's edit.
+
+- In `ConvertFrom` (hub → spoke), use `utilconversion.MarshalSpecStatus` for standard resources that need a conversion annotation. It writes `TypeMeta`, the supplied spec and status to `vmoperator.vmware.com/conversion`. Carry top-level `ObjectMeta` through the normal conversion so later metadata edits survive. Preserve nested metadata such as ReplicaSet template labels.
+- In `ConvertTo` (spoke → hub), convert the current spoke first. Use `utilconversion.UnmarshalData` to recover preserved values and restore only the fields the spoke cannot represent. Keep existing behavior when the annotation is absent.
+- Check what the writer actually saves. A restore function cannot recover a field omitted from a selective annotation. Keep the hub JSON field names and test compatibility with earlier annotations.
+
+### VirtualMachine round trips
+
+- The [v1alpha5 VM writer](../../api/v1alpha5/virtualmachine_conversion.go) saves a subset of the spec. For each new field, check `preservedVMSpec`, `preserveVMSpec` and the corresponding restore helper. The v1alpha1–v1alpha4 VM writers still save the full spec. All five VM readers replace `dst.Status` with the saved status, so the writers must retain the full hub status.
+- The v1alpha5 writer saves the full hub network spec. For a new hub-only NIC field, update the restore helpers. In v1alpha2–v1alpha5, match by name and preserve the current spoke order. v1alpha1 lacks NIC names and restores the saved list when the spoke list is nonempty.
+- Test a JSON round trip through each affected spoke, including an older client's edits. For NICs, cover unsorted names, reordering and a NIC that needs no saved fields. Distinguish explicit zero values from absent values where the API does. When adding a spoke, review `vmSpokes()` and the annotation expectations in the [shared conversion tests](../../api/test/utilconversion/conversion_test.go). The schema generator does not extend that list.
+
 ## VM Update Reconcile Order
 
 The `updateVirtualMachine` method in the vSphere provider follows a strict, intentional ordering. Each step depends on the state established by prior steps. Do NOT reorder these without understanding the dependencies:

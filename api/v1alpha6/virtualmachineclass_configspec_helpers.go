@@ -161,12 +161,19 @@ func (d *ClassConfigSpecDocument) Marshal() (json.RawMessage, error) {
 // is not a JSON object, or that a mapping cannot edit, is left as it is and
 // nothing is promoted. It never returns an error.
 func PromoteClassConfigSpec(spec *VirtualMachineClassSpec) error {
+	return PromoteLegacyClassConfigSpec(spec, LegacyClassResourcesSet{})
+}
+
+// PromoteLegacyClassConfigSpec is PromoteClassConfigSpec for a legacy class,
+// which says for which resources policies.resources sets a request or limit.
+func PromoteLegacyClassConfigSpec(spec *VirtualMachineClassSpec, legacy LegacyClassResourcesSet) error {
 	original := spec.ConfigSpec
 	leaveUnpromoted := func() error {
 		// Start from the old wire's values, as a successful promotion does.
 		spec.ConfigSpec = original
 		spec.Advanced, spec.CPUAdvanced, spec.MemoryAdvanced = nil, nil, nil
 		spec.Hardware.Version = &IntRange{}
+		spec.Resources.Shares = nil
 		return nil
 	}
 
@@ -181,6 +188,9 @@ func PromoteClassConfigSpec(spec *VirtualMachineClassSpec) error {
 		return leaveUnpromoted()
 	}
 	if err := promoteClassHardwareVersion(spec, doc); err != nil {
+		return leaveUnpromoted()
+	}
+	if err := promoteClassShares(spec, doc, legacy); err != nil {
 		return leaveUnpromoted()
 	}
 	raw, err := doc.Marshal()
@@ -208,6 +218,9 @@ func ProjectClassConfigSpec(spec *VirtualMachineClassSpec) (json.RawMessage, err
 	if err := (classProjection{doc: doc}).projectHardwareVersion(spec); err != nil {
 		return nil, err
 	}
+	if err := (classProjection{doc: doc}).projectShares(spec); err != nil {
+		return nil, err
+	}
 	return doc.Marshal()
 }
 
@@ -223,6 +236,7 @@ func ProjectClassConfigSpecForOlderAPI(spec *VirtualMachineClassSpec) json.RawMe
 	_ = projectClassAdvanced(spec, doc)
 	_ = projectClassCompute(spec, doc, true)
 	_ = (classProjection{doc: doc, lenient: true}).projectHardwareVersion(spec)
+	_ = (classProjection{doc: doc, lenient: true}).projectShares(spec)
 	raw, err := doc.Marshal()
 	if err != nil {
 		return append(json.RawMessage(nil), spec.ConfigSpec...)

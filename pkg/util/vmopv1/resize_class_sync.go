@@ -63,6 +63,8 @@ func syncClassSizeToSpec(vm *vmopv1.VirtualMachine, cs vimtypes.VirtualMachineCo
 }
 
 func syncClassAllocationToSpec(vm *vmopv1.VirtualMachine, cs vimtypes.VirtualMachineConfigSpec) {
+	syncClassSharesToSpec(vm, cs)
+
 	if a := cs.CpuAllocation; a != nil {
 		if res := a.Reservation; res != nil {
 			if *res > 0 {
@@ -153,4 +155,50 @@ func ensureMemoryAdvanced(vm *vmopv1.VirtualMachine) {
 	if vm.Spec.MemoryAdvanced == nil {
 		vm.Spec.MemoryAdvanced = &vmopv1.VirtualMachineMemoryAdvancedSpec{}
 	}
+}
+
+// syncClassSharesToSpec writes the shares of the class ConfigSpec to the VM
+// spec. A class ConfigSpec that carries no shares leaves the VM's alone.
+func syncClassSharesToSpec(vm *vmopv1.VirtualMachine, cs vimtypes.VirtualMachineConfigSpec) {
+	if a := cs.CpuAllocation; a != nil && a.Shares != nil {
+		if s := SharesSpecFromInfo(a.Shares); s != nil {
+			ensureShares(vm).CPU = s
+		}
+	}
+	if a := cs.MemoryAllocation; a != nil && a.Shares != nil {
+		if s := SharesSpecFromInfo(a.Shares); s != nil {
+			ensureShares(vm).Memory = s
+		}
+	}
+}
+
+func ensureShares(vm *vmopv1.VirtualMachine) *vmopv1.VirtualMachineResourceShares {
+	if vm.Spec.Resources == nil {
+		vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{}
+	}
+	if vm.Spec.Resources.Shares == nil {
+		vm.Spec.Resources.Shares = &vmopv1.VirtualMachineResourceShares{}
+	}
+	return vm.Spec.Resources.Shares
+}
+
+// SharesSpecFromInfo converts vSphere shares to the VM API. It returns nil for a
+// level the API cannot represent, or a custom level with no count.
+func SharesSpecFromInfo(in *vimtypes.SharesInfo) *vmopv1.VirtualMachineSharesSpec {
+	switch in.Level {
+	case vimtypes.SharesLevelLow:
+		return &vmopv1.VirtualMachineSharesSpec{Level: vmopv1.SharesLevelLow}
+	case vimtypes.SharesLevelNormal:
+		return &vmopv1.VirtualMachineSharesSpec{Level: vmopv1.SharesLevelNormal}
+	case vimtypes.SharesLevelHigh:
+		return &vmopv1.VirtualMachineSharesSpec{Level: vmopv1.SharesLevelHigh}
+	case vimtypes.SharesLevelCustom:
+		if in.Shares > 0 {
+			return &vmopv1.VirtualMachineSharesSpec{
+				Level: vmopv1.SharesLevelCustom,
+				Value: ptr.To(in.Shares),
+			}
+		}
+	}
+	return nil
 }

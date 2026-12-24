@@ -101,7 +101,7 @@ type Int32ListPolicy struct {
 // ExtraConfigMatcher matches ExtraConfig items by their key field. An unset
 // key field matches any item.
 type ExtraConfigMatcher struct {
-	// Key is a glob pattern. A key without any of the characters *, ?, [ and \
+	// Key is a glob pattern of 1 to 512 characters. A key without any of the characters *, ?, [ and \
 	// matches exactly. A * matches any sequence of characters other than /, a ?
 	// matches any single character other than /, [ ] matches one character from
 	// a set or range, and \ escapes the next character, so \* matches a
@@ -217,4 +217,21 @@ type VirtualMachineClassAdvancedPolicy struct {
 	// default items and unlistedFieldPolicy decides whether a VM may set any.
 	// +optional
 	ExtraConfig *ExtraConfigListPolicy `json:"extraConfig,omitempty"`
+
+	// ChangeBlockTracking is the default for change block tracking.
+	// If unset, the class supplies no default for change block tracking.
+	// +optional
+	ChangeBlockTracking *ChangeBlockTrackingPolicy `json:"changeBlockTracking,omitempty"`
+
+	// BootDiskCapacity is the default capacity of the boot disk, as a quantity
+	// string such as "100Gi". It must be greater than zero.
+	// If unset, the class supplies no default boot disk capacity.
+	// +optional
+	BootDiskCapacity *BootDiskCapacityPolicy `json:"bootDiskCapacity,omitempty"`
+
+	// DefaultVolumeProvisioningMode is the default provisioning mode of a VM's
+	// volumes.
+	// If unset, the class supplies no default provisioning mode.
+	// +optional
+	DefaultVolumeProvisioningMode *VolumeProvisioningModePolicy `json:"defaultVolumeProvisioningMode,omitempty"`
 }

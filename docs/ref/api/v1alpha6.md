@@ -289,14 +289,80 @@ VMs. |
 BoolPolicy describes a boolean default and whether it can be overridden.
 
 _Appears in:_
+- [VGPUDeviceAllowed](#vgpudeviceallowed)
 - [VirtualMachineClassAdvancedPolicy](#virtualmachineclassadvancedpolicy)
 - [VirtualMachineClassCPUAdvancedPolicy](#virtualmachineclasscpuadvancedpolicy)
+- [VirtualMachineClassCPUTopologyPolicy](#virtualmachineclasscputopologypolicy)
 - [VirtualMachineClassMemoryAdvancedPolicy](#virtualmachineclassmemoryadvancedpolicy)
+- [VirtualMachineClassZoneAdvancedPolicy](#virtualmachineclasszoneadvancedpolicy)
 
 | Field | Description |
 | --- | --- |
 | `default` _boolean_ | Default is the value supplied by the class. |
 | `allowOverride` _boolean_ | AllowOverride permits a different value below this class. |
+
+### BootDelayPolicy
+
+
+
+BootDelayPolicy is the boot delay a class supplies to a VM that leaves the
+field unset.
+
+_Appears in:_
+- [VirtualMachineClassBootOptionsPolicy](#virtualmachineclassbootoptionspolicy)
+
+| Field | Description |
+| --- | --- |
+| `default` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#duration-v1-meta)_ | Default is the default duration, as a duration string such as "10s" or
+"1m30s". It must not be negative.
+If unset, the class supplies no default duration. |
+
+### BootDiskCapacityPolicy
+
+
+
+BootDiskCapacityPolicy is the boot disk capacity a class supplies to a VM
+that leaves the field unset.
+
+_Appears in:_
+- [VirtualMachineClassAdvancedPolicy](#virtualmachineclassadvancedpolicy)
+
+| Field | Description |
+| --- | --- |
+| `default` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Default is the default capacity, as a quantity string such as "100Gi". It
+must be greater than zero.
+If unset, the class supplies no default capacity. |
+
+### BootRetryDelayPolicy
+
+
+
+BootRetryDelayPolicy is the boot retry delay a class supplies to a VM that
+leaves the field unset.
+
+_Appears in:_
+- [VirtualMachineClassBootOptionsPolicy](#virtualmachineclassbootoptionspolicy)
+
+| Field | Description |
+| --- | --- |
+| `default` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#duration-v1-meta)_ | Default is the default duration, as a duration string such as "10s" or
+"1m30s". It must not be negative.
+If unset, the class supplies no default duration. |
+
+### BootRetryPolicy
+
+
+
+BootRetryPolicy is a boot retry setting a class supplies to a VM that
+leaves the field unset.
+
+_Appears in:_
+- [VirtualMachineClassBootOptionsPolicy](#virtualmachineclassbootoptionspolicy)
+
+| Field | Description |
+| --- | --- |
+| `default` _[VirtualMachineBootOptionsBootRetry](#virtualmachinebootoptionsbootretry)_ | Default is Enabled or Disabled.
+If unset, the class supplies no default. |
 
 ### CPUFrequency
 
@@ -321,7 +387,7 @@ CPUFrequencyRange describes a CPU frequency default with optional inclusive
 bounds. An omitted bound is open. Bounds do not supply an implicit default.
 
 _Appears in:_
-- [VirtualMachineClassResourceSpec](#virtualmachineclassresourcespec)
+- [VirtualMachineClassResourcePolicy](#virtualmachineclassresourcepolicy)
 
 | Field | Description |
 | --- | --- |
@@ -329,6 +395,44 @@ _Appears in:_
 | `max` _[CPUFrequency](#cpufrequency)_ | Max is the inclusive upper bound. |
 | `default` _[CPUFrequency](#cpufrequency)_ | Default is the value supplied by this class. |
 
+
+
+### ChangeBlockTrackingPolicy
+
+
+
+ChangeBlockTrackingPolicy is the change block tracking setting a class
+supplies to a VM that leaves the field unset.
+
+_Appears in:_
+- [VirtualMachineClassAdvancedPolicy](#virtualmachineclassadvancedpolicy)
+
+| Field | Description |
+| --- | --- |
+| `default` _boolean_ | Default is the default value: true or false.
+If unset, the class supplies no default value. |
+
+
+
+### ClassLegacyCPUValue
+
+
+
+ClassLegacyCPUValue is one legacy CPU request or limit.
+
+_Appears in:_
+- [ClassLegacyCPU](#classlegacycpu)
+
+| Field | Description |
+| --- | --- |
+| `cores` _string_ | Cores is the CPU in cores as an older API version wrote it, in the
+notation of a resource quantity. It is empty if the older API did not
+set it. A limit of -1 means no limit and is never stored here: it
+converts to an empty frequency range instead. |
+| `mhz` _integer_ | MHz is the minimum host CPU frequency, in MHz, that converts between
+the cores and the frequency of this value. It is zero until the class
+mutation webhook records it, and it is fixed from then on, so a later
+change in the cluster does not move a class. |
 
 ### CoalescingScheme
 
@@ -414,20 +518,19 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `count` _[CountRange](#countrange)_ | Count bounds how many devices a VM may have. Not yet enforced against
-VMs: the class stores and validates its shape, and VM device lists and the
-checks against them are later changes. |
-| `default` _[DynamicDirectPathIODevice](#dynamicdirectpathiodevice) array_ | Default is the list a VM gets when it omits the list. An explicit list
-is never merged with it. |
-| `allowed` _[DynamicDirectPathIODeviceAllowed](#dynamicdirectpathiodeviceallowed)_ | Allowed lists the devices a VM may have. The first entry that matches a
-device applies to it. When set, a device that no entry matches is
-rejected; when unset, any device is allowed; when empty, no device is
-allowed. Not yet enforced against VMs:
-the class stores and validates its shape, and VM device lists and the
-checks against them are later changes. |
-| `denied` _[DynamicDirectPathIODeviceMatcher](#dynamicdirectpathiodevicematcher) array_ | Denied lists the devices a VM may not have. It is checked before
-Allowed. Not yet enforced against VMs: the class stores and validates its
-shape, and VM device lists and the checks against them are later changes. |
+| `count` _[CountRange](#countrange)_ | Count bounds how many devices a VM may have.
+If unset, the class sets no limit on the number of devices. |
+| `default` _[DynamicDirectPathIODevice](#dynamicdirectpathiodevice) array_ | Default is the list of devices a VM of this class gets when the VM does
+not specify its own list. A list the VM specifies replaces it and is
+never merged with it. The number of devices in it must be within count.
+If unset, a VM gets no devices by default. |
+| `allowed` _[DynamicDirectPathIODeviceAllowed](#dynamicdirectpathiodeviceallowed)_ | Allowed lists the devices a VM may have, in at most 64 entries. The first
+entry that matches a device applies to it. When set, a device that no entry
+matches is not permitted, and when empty, no device is permitted.
+If unset, any device is allowed. |
+| `denied` _[DynamicDirectPathIODeviceMatcher](#dynamicdirectpathiodevicematcher) array_ | Denied lists the devices a VM may not have, in at most 64 entries. It is
+checked before allowed.
+If unset, no device is denied. |
 
 ### DynamicDirectPathIODeviceMatcher
 
@@ -445,6 +548,21 @@ _Appears in:_
 | `vendorID` _integer_ | VendorID matches the vendor exactly. |
 | `deviceID` _integer_ | DeviceID matches the device model exactly. |
 
+### EFISecureBootPolicy
+
+
+
+EFISecureBootPolicy is an EFI secure boot setting a class supplies to a VM
+that leaves the field unset.
+
+_Appears in:_
+- [VirtualMachineClassBootOptionsPolicy](#virtualmachineclassbootoptionspolicy)
+
+| Field | Description |
+| --- | --- |
+| `default` _[VirtualMachineBootOptionsEFISecureBoot](#virtualmachinebootoptionsefisecureboot)_ | Default is Enabled or Disabled.
+If unset, the class supplies no default. |
+
 ### EnumPolicy
 
 
@@ -457,18 +575,20 @@ unless the class names it.
 _Appears in:_
 - [VirtualMachineClassCPUAdvancedPolicy](#virtualmachineclasscpuadvancedpolicy)
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
+- [VirtualMachineClassSharesPolicy](#virtualmachineclasssharespolicy)
 - [VirtualMachineClassSpec](#virtualmachineclassspec)
 - [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
 | Field | Description |
 | --- | --- |
-| `default` _string_ | Default is the value supplied by this class. |
-| `allowed` _string_ | Allowed contains the permitted values. Unset permits any value; an empty
-list permits none.
-The list and its items are bounded so the CEL rules that range over them
-have a fixed worst-case cost. Values are names of namespaced objects, so
-253 (a DNS subdomain) covers any name. |
-| `required` _boolean_ | Required disallows an empty value after defaulting. |
+| `default` _string_ | Default is the value supplied by this class, at most 253 characters. It must
+be set when allowed is not empty, and must be one of the allowed values.
+If unset, the class supplies no default value. |
+| `allowed` _string_ | Allowed contains the permitted values. An empty list permits none. The
+list holds at most 64 unique values of at most 253 characters each.
+If unset, any value is permitted. |
+| `required` _boolean_ | Required disallows an empty value after defaulting.
+If unset, an empty value is permitted. |
 
 ### ExtraConfigAllowed
 
@@ -481,16 +601,17 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `key` _string_ | Key is a pattern with path.Match semantics. A key without any of the
-characters *, ?, [ and \ matches exactly, and \* matches a literal
-asterisk. A * or ? does not match a /, and a pattern that ends in a lone \
-is invalid. |
-| `count` _[CountRange](#countrange)_ | Count bounds how many items this entry matches. Not yet enforced against
-VMs: the class stores and validates its shape, and the checks against
-VMs are a later change. |
-| `value` _[StringPolicy](#stringpolicy)_ | Value bounds the value of the items this entry matches. Not yet enforced
-against VMs: the class stores and validates its shape, and the checks
-against VMs are a later change. |
+| `key` _string_ | Key is a glob pattern of 1 to 512 characters. A key without any of the characters *, ?, [ and \
+matches exactly. A * matches any sequence of characters other than /, a ?
+matches any single character other than /, [ ] matches one character from
+a set or range, and \ escapes the next character, so \* matches a
+literal asterisk. A pattern that ends in a lone \ is invalid.
+If unset, the entry matches an item with any key. |
+| `count` _[CountRange](#countrange)_ | Count bounds how many items this entry matches.
+If unset, the class sets no limit on how many items the entry matches. |
+| `value` _[StringPolicy](#stringpolicy)_ | Value bounds the value of the items this entry matches.
+If unset, the class does not restrict the value of the items the entry
+matches. |
 
 ### ExtraConfigListPolicy
 
@@ -501,6 +622,7 @@ items by key.
 
 _Appears in:_
 - [VirtualMachineClassAdvancedPolicy](#virtualmachineclassadvancedpolicy)
+- [VirtualMachineClassZoneAdvancedPolicy](#virtualmachineclasszoneadvancedpolicy)
 
 | Field | Description |
 | --- | --- |
@@ -531,10 +653,27 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `key` _string_ | Key is a pattern with path.Match semantics. A key without any of the
-characters *, ?, [ and \ matches exactly, and \* matches a literal
-asterisk. A * or ? does not match a /, and a pattern that ends in a lone \
-is invalid. |
+| `key` _string_ | Key is a glob pattern of 1 to 512 characters. A key without any of the characters *, ?, [ and \
+matches exactly. A * matches any sequence of characters other than /, a ?
+matches any single character other than /, [ ] matches one character from
+a set or range, and \ escapes the next character, so \* matches a
+literal asterisk. A pattern that ends in a lone \ is invalid.
+If unset, the entry matches an item with any key. |
+
+### FirmwarePolicy
+
+
+
+FirmwarePolicy is a firmware type a class supplies to a VM that leaves the
+field unset. The image's firmware outranks it.
+
+_Appears in:_
+- [VirtualMachineClassBootOptionsPolicy](#virtualmachineclassbootoptionspolicy)
+
+| Field | Description |
+| --- | --- |
+| `default` _[VirtualMachineBootOptionsFirmwareType](#virtualmachinebootoptionsfirmwaretype)_ | Default is the default firmware type: bios or efi.
+If unset, the class supplies no default firmware type. |
 
 ### GroupMember
 
@@ -679,6 +818,7 @@ policy.
 
 _Appears in:_
 - [VirtualMachineClassAdvancedPolicy](#virtualmachineclassadvancedpolicy)
+- [VirtualMachineClassZoneAdvancedPolicy](#virtualmachineclasszoneadvancedpolicy)
 
 | Field | Description |
 | --- | --- |
@@ -697,7 +837,7 @@ value is allowed. |
 IntRange describes a 32-bit integer default and optional inclusive bounds.
 
 _Appears in:_
-- [VirtualMachineClassCPUTopologySpec](#virtualmachineclasscputopologyspec)
+- [VirtualMachineClassCPUTopologyPolicy](#virtualmachineclasscputopologypolicy)
 - [VirtualMachineClassHardware](#virtualmachineclasshardware)
 
 | Field | Description |
@@ -705,6 +845,7 @@ _Appears in:_
 | `min` _integer_ | Min is the inclusive lower bound. |
 | `max` _integer_ | Max is the inclusive upper bound. |
 | `default` _integer_ | Default is the value supplied by the class. |
+
 
 ### LoadBalancerIngress
 
@@ -756,6 +897,21 @@ _Appears in:_
 | `sharingMode` _[VirtualControllerSharingMode](#virtualcontrollersharingmode)_ | SharingMode describes the sharing mode for the controller.
 
 Defaults to None. |
+
+### NetworkBootProtocolPolicy
+
+
+
+NetworkBootProtocolPolicy is a network boot protocol a class supplies to a
+VM that leaves the field unset.
+
+_Appears in:_
+- [VirtualMachineClassBootOptionsPolicy](#virtualmachineclassbootoptionspolicy)
+
+| Field | Description |
+| --- | --- |
+| `default` _[VirtualMachineBootOptionsNetworkBootProtocol](#virtualmachinebootoptionsnetworkbootprotocol)_ | Default is the default protocol: IP4 or IP6.
+If unset, the class supplies no default protocol. |
 
 ### NetworkDeviceStatus
 
@@ -962,7 +1118,7 @@ An omitted bound is open. Bounds do not supply an implicit default.
 
 _Appears in:_
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
-- [VirtualMachineClassResourceSpec](#virtualmachineclassresourcespec)
+- [VirtualMachineClassResourcePolicy](#virtualmachineclassresourcepolicy)
 - [VirtualMachineClassSpec](#virtualmachineclassspec)
 - [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
@@ -1013,6 +1169,41 @@ _Underlying type:_ `string`
 _Appears in:_
 - [SCSIControllerSpec](#scsicontrollerspec)
 
+
+### SharesLevel
+
+_Underlying type:_ `string`
+
+SharesLevel names a shares level.
+
+Its values are relative priority levels.
+
+_Appears in:_
+- [VirtualMachineSharesSpec](#virtualmachinesharesspec)
+
+
+### SharesValueRange
+
+
+
+SharesValueRange describes the number of shares of the Custom level. Unlike
+IntRange, a default is not required for a bound: the value follows the
+level, so the default is allowed, and required, only when the level default
+is Custom, and the bounds apply only to a VM that chooses Custom.
+
+_Appears in:_
+- [VirtualMachineClassSharesPolicy](#virtualmachineclasssharespolicy)
+
+| Field | Description |
+| --- | --- |
+| `min` _integer_ | Min is the inclusive lower bound, at least 1 and at most max.
+If unset, there is no lower bound. |
+| `max` _integer_ | Max is the inclusive upper bound, at least 1 and at least min.
+If unset, there is no upper bound. |
+| `default` _integer_ | Default is the number of shares the class supplies. It is at least 1,
+within min and max, and set only when the level default is Custom, which
+requires it.
+If unset, the class supplies no number of shares. |
 
 ### StringPolicy
 
@@ -1102,6 +1293,8 @@ list. |
 | `profileName` _string_ | ProfileName identifies the vGPU profile. |
 | `type` _[VirtualMachineVGPUType](#virtualmachinevgputype)_ | Type identifies the vGPU vendor plugin. Only Nvidia is supported. It
 matches the type of the vGPU devices of a VM. |
+| `enableUVM` _boolean_ | EnableUVM enables unified virtual memory for the device.
+If unset, the class supplies no value. |
 
 ### VGPUDeviceAllowed
 
@@ -1114,12 +1307,19 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `profileName` _string_ | ProfileName is a pattern with path.Match semantics. A name without any
-of the characters *, ? and [ matches exactly, and \* matches a literal
-asterisk. |
-| `count` _[CountRange](#countrange)_ | Count bounds how many devices this entry matches. Not yet enforced: the
-class stores and validates its shape, and VM device lists and the checks
-against them are later changes. |
+| `profileName` _string_ | ProfileName is a glob pattern of 1 to 512 characters. A name without any of the
+characters *, ?, [ and \ matches exactly. A * matches any sequence of
+characters other than /, a ? matches any single character other than /, [ ]
+matches one character from a set or range, and \ escapes the next
+character, so \* matches a literal asterisk. A pattern with invalid syntax,
+such as an unclosed [ or a trailing lone \, is rejected.
+If unset, the entry matches a device with any profile name. |
+| `count` _[CountRange](#countrange)_ | Count bounds how many devices this entry matches.
+If unset, the class sets no limit on how many devices the entry matches. |
+| `enableUVM` _[BoolPolicy](#boolpolicy)_ | EnableUVM is the unified virtual memory policy of the devices this entry
+matches: the default and whether a VM may change it.
+If unset, the class sets no unified virtual memory policy for these
+devices. |
 
 ### VGPUDeviceListPolicy
 
@@ -1133,20 +1333,19 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `count` _[CountRange](#countrange)_ | Count bounds how many devices a VM may have. Not yet enforced against
-VMs: the class stores and validates its shape, and VM device lists and the
-checks against them are later changes. |
-| `default` _[VGPUDevice](#vgpudevice) array_ | Default is the list a VM gets when it omits the list. An explicit list
-is never merged with it. |
-| `allowed` _[VGPUDeviceAllowed](#vgpudeviceallowed)_ | Allowed lists the devices a VM may have. The first entry that matches a
-device applies to it. When set, a device that no entry matches is
-rejected; when unset, any device is allowed; when empty, no device is
-allowed. Not yet enforced against VMs:
-the class stores and validates its shape, and VM device lists and the
-checks against them are later changes. |
-| `denied` _[VGPUDeviceMatcher](#vgpudevicematcher) array_ | Denied lists the devices a VM may not have. It is checked before
-Allowed. Not yet enforced against VMs: the class stores and validates its
-shape, and VM device lists and the checks against them are later changes. |
+| `count` _[CountRange](#countrange)_ | Count bounds how many devices a VM may have.
+If unset, the class sets no limit on the number of devices. |
+| `default` _[VGPUDevice](#vgpudevice) array_ | Default is the list of devices a VM of this class gets when the VM does
+not specify its own list. A list the VM specifies replaces it and is
+never merged with it. The number of devices in it must be within count.
+If unset, a VM gets no devices by default. |
+| `allowed` _[VGPUDeviceAllowed](#vgpudeviceallowed)_ | Allowed lists the devices a VM may have, in at most 64 entries. The first
+entry that matches a device applies to it. When set, a device that no entry
+matches is not permitted, and when empty, no device is permitted.
+If unset, any device is allowed. |
+| `denied` _[VGPUDeviceMatcher](#vgpudevicematcher) array_ | Denied lists the devices a VM may not have, in at most 64 entries. It is
+checked before allowed.
+If unset, no device is denied. |
 
 ### VGPUDeviceMatcher
 
@@ -1161,9 +1360,13 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `profileName` _string_ | ProfileName is a pattern with path.Match semantics. A name without any
-of the characters *, ? and [ matches exactly, and \* matches a literal
-asterisk. |
+| `profileName` _string_ | ProfileName is a glob pattern of 1 to 512 characters. A name without any of the
+characters *, ?, [ and \ matches exactly. A * matches any sequence of
+characters other than /, a ? matches any single character other than /, [ ]
+matches one character from a set or range, and \ escapes the next
+character, so \* matches a literal asterisk. A pattern with invalid syntax,
+such as an unclosed [ or a trailing lone \, is rejected.
+If unset, the entry matches a device with any profile name. |
 
 ### VMAffinitySpec
 
@@ -1596,7 +1799,10 @@ _Underlying type:_ `string`
 VirtualMachineBootOptionsBootRetry represents whether a virtual machine that fails to boot
 will automatically try again.
 
+Its values turn boot retry on or off.
+
 _Appears in:_
+- [BootRetryPolicy](#bootretrypolicy)
 - [VirtualMachineBootOptions](#virtualmachinebootoptions)
 
 
@@ -1640,7 +1846,10 @@ _Underlying type:_ `string`
 VirtualMachineBootOptionsEFISecureBoot represents whether the virtual machine will
 perform EFI Secure Boot.
 
+Its values turn secure boot on or off.
+
 _Appears in:_
+- [EFISecureBootPolicy](#efisecurebootpolicy)
 - [VirtualMachineBootOptions](#virtualmachinebootoptions)
 
 
@@ -1650,7 +1859,10 @@ _Underlying type:_ `string`
 
 VirtualMachineBootOptionsFirmwareType represents the firmware to use.
 
+Its values are firmware types.
+
 _Appears in:_
+- [FirmwarePolicy](#firmwarepolicy)
 - [VirtualMachineBootOptions](#virtualmachinebootoptions)
 - [VirtualMachineHardwareStatus](#virtualmachinehardwarestatus)
 
@@ -1663,7 +1875,10 @@ _Underlying type:_ `string`
 VirtualMachineBootOptionsNetworkBootProtocol represents the protocol to
 use during PXE network boot or NetBoot.
 
+Its values are IP versions.
+
 _Appears in:_
+- [NetworkBootProtocolPolicy](#networkbootprotocolpolicy)
 - [VirtualMachineBootOptions](#virtualmachinebootoptions)
 
 
@@ -2100,7 +2315,6 @@ policies. Each field sits at the same path as the VM's spec.advanced.
 _Appears in:_
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
 - [VirtualMachineClassSpec](#virtualmachineclassspec)
-- [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
 | Field | Description |
 | --- | --- |
@@ -2111,6 +2325,44 @@ _Appears in:_
 | `vmxSwapEnabled` _[BoolPolicy](#boolpolicy)_ | VMXSwapEnabled permits swapping the VMX process's memory. |
 | `pnumaNodeAffinity` _[Int32ListPolicy](#int32listpolicy)_ | PNUMANodeAffinity pins the VM to physical NUMA node IDs. |
 | `extraConfig` _[ExtraConfigListPolicy](#extraconfiglistpolicy)_ | ExtraConfig describes VMX properties without a typed policy. |
+| `changeBlockTracking` _[ChangeBlockTrackingPolicy](#changeblocktrackingpolicy)_ | ChangeBlockTracking is the default for change block tracking.
+If unset, the class supplies no default for change block tracking. |
+| `bootDiskCapacity` _[BootDiskCapacityPolicy](#bootdiskcapacitypolicy)_ | BootDiskCapacity is the default capacity of the boot disk, as a quantity
+string such as "100Gi". It must be greater than zero.
+If unset, the class supplies no default boot disk capacity. |
+| `defaultVolumeProvisioningMode` _[VolumeProvisioningModePolicy](#volumeprovisioningmodepolicy)_ | DefaultVolumeProvisioningMode is the default provisioning mode of a VM's
+volumes.
+If unset, the class supplies no default provisioning mode. |
+
+### VirtualMachineClassBootOptionsPolicy
+
+
+
+VirtualMachineClassBootOptionsPolicy describes the boot option defaults of a
+class. Each field has the same path as in the VM's spec.bootOptions.
+
+_Appears in:_
+- [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
+- [VirtualMachineClassSpec](#virtualmachineclassspec)
+
+| Field | Description |
+| --- | --- |
+| `firmware` _[FirmwarePolicy](#firmwarepolicy)_ | Firmware is the default firmware type. A firmware type set on the VM or by
+its image takes precedence.
+If unset, the class supplies no default firmware type. |
+| `networkBootProtocol` _[NetworkBootProtocolPolicy](#networkbootprotocolpolicy)_ | NetworkBootProtocol is the default protocol to attempt during PXE network
+boot or NetBoot.
+If unset, the class supplies no default protocol. |
+| `bootDelay` _[BootDelayPolicy](#bootdelaypolicy)_ | BootDelay is the default delay before the boot sequence starts.
+If unset, the class supplies no default boot delay. |
+| `bootRetry` _[BootRetryPolicy](#bootretrypolicy)_ | BootRetry is the default for whether a VM that fails to boot tries again.
+If unset, the class supplies no default. |
+| `bootRetryDelay` _[BootRetryDelayPolicy](#bootretrydelaypolicy)_ | BootRetryDelay is the default interval between a boot failure and the next
+attempt. A default requires a bootRetry default of Enabled.
+If unset, the class supplies no default interval. |
+| `efiSecureBoot` _[EFISecureBootPolicy](#efisecurebootpolicy)_ | EFISecureBoot is the default for whether EFI secure boot checks the
+signatures of images loaded at startup.
+If unset, the class supplies no default. |
 
 ### VirtualMachineClassCPUAdvancedPolicy
 
@@ -2125,18 +2377,22 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `topology` _[VirtualMachineClassCPUTopologySpec](#virtualmachineclasscputopologyspec)_ | Topology describes guest CPU topology. |
+| `topology` _[VirtualMachineClassCPUTopologyPolicy](#virtualmachineclasscputopologypolicy)_ | Topology describes guest CPU topology. |
 | `latencySensitivity` _[EnumPolicy](#enumpolicy)_ | LatencySensitivity selects Normal, High or HighWithHyperthreading. |
 | `hotAddEnabled` _[BoolPolicy](#boolpolicy)_ | HotAddEnabled controls the cpuHotAddEnabled setting. |
 | `iommuEnabled` _[BoolPolicy](#boolpolicy)_ | IOMMUEnabled controls the flags.vvtdEnabled setting. |
 | `nestedHardwareVirtualizationEnabled` _[BoolPolicy](#boolpolicy)_ | NestedHardwareVirtualizationEnabled controls the nestedHVEnabled setting. |
 | `performanceCountersEnabled` _[BoolPolicy](#boolpolicy)_ | PerformanceCountersEnabled controls the vPMCEnabled setting. |
+| `reservationLockedToMax` _[BoolPolicy](#boolpolicy)_ | ReservationLockedToMax locks the CPU reservation to the maximum the host
+can provide. It has an effect only from hardware version vmx-23.
+If unset, the class lists no policy for this setting, so it supplies no
+default and unlistedFieldPolicy decides whether a VM may set it. |
 
-### VirtualMachineClassCPUTopologySpec
+### VirtualMachineClassCPUTopologyPolicy
 
 
 
-VirtualMachineClassCPUTopologySpec describes permitted guest CPU topology.
+VirtualMachineClassCPUTopologyPolicy describes permitted guest CPU topology.
 
 _Appears in:_
 - [VirtualMachineClassCPUAdvancedPolicy](#virtualmachineclasscpuadvancedpolicy)
@@ -2145,6 +2401,14 @@ _Appears in:_
 | --- | --- |
 | `coresPerSocket` _[IntRange](#intrange)_ | CoresPerSocket is the number of cores per virtual socket; zero means auto. |
 | `vnumaNodeCount` _[IntRange](#intrange)_ | VNUMANodeCount is the number of virtual NUMA nodes; zero means auto. |
+| `numaFixedAutoAffinityEnabled` _[BoolPolicy](#boolpolicy)_ | NUMAFixedAutoAffinityEnabled fixes the automatic NUMA affinity of the VM.
+It has an effect only from hardware version vmx-23.
+If unset, the class lists no policy for this setting, so it supplies no
+default and unlistedFieldPolicy decides whether a VM may set it. |
+| `exposeVNUMAOnCPUHotAdd` _[BoolPolicy](#boolpolicy)_ | ExposeVNUMAOnCPUHotAdd controls whether the VM exposes its virtual NUMA
+topology when CPU hot add is enabled.
+If unset, the class lists no policy for this setting, so it supplies no
+default and unlistedFieldPolicy decides whether a VM may set it. |
 
 ### VirtualMachineClassHardware
 
@@ -2224,6 +2488,9 @@ multiple of 4 MiB. |
 | `advanced` _[VirtualMachineClassAdvancedPolicy](#virtualmachineclassadvancedpolicy)_ | Advanced describes advanced VM configuration policies. |
 | `cpuAdvanced` _[VirtualMachineClassCPUAdvancedPolicy](#virtualmachineclasscpuadvancedpolicy)_ | CPUAdvanced describes advanced CPU presets and policies. |
 | `memoryAdvanced` _[VirtualMachineClassMemoryAdvancedPolicy](#virtualmachineclassmemoryadvancedpolicy)_ | MemoryAdvanced describes advanced memory presets and policies. |
+| `bootOptions` _[VirtualMachineClassBootOptionsPolicy](#virtualmachineclassbootoptionspolicy)_ | BootOptions describes the boot option defaults of the class. A
+bootRetryDelay default requires a bootRetry default of Enabled.
+If unset, the class supplies no boot option defaults. |
 | `description` _string_ | Description describes the configuration of the VirtualMachineClass which
 is not related to virtual hardware or infrastructure policy. This field
 is used to address remaining specs about this VirtualMachineClass. |
@@ -2283,11 +2550,11 @@ _Appears in:_
 | `interfaces` _[NetworkInterfaceListPolicy](#networkinterfacelistpolicy)_ | Interfaces describes the network interfaces a VM gets by default and how
 many a VM may have. |
 
-### VirtualMachineClassResourceSpec
+### VirtualMachineClassResourcePolicy
 
 
 
-VirtualMachineClassResourceSpec describes CPU frequency and memory value
+VirtualMachineClassResourcePolicy describes CPU frequency and memory value
 ranges for requests or limits.
 
 _Appears in:_
@@ -2299,6 +2566,25 @@ _Appears in:_
 example "200MHz" or "2.4GHz". It is the host CPU capacity a VM reserves
 or is limited to, and it is not a count of vCPUs. |
 | `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is measured in bytes. |
+
+### VirtualMachineClassResourceShares
+
+
+
+VirtualMachineClassResourceShares describes the CPU and memory shares of a
+class.
+
+_Appears in:_
+- [VirtualMachineClassResources](#virtualmachineclassresources)
+
+| Field | Description |
+| --- | --- |
+| `cpu` _[VirtualMachineClassSharesPolicy](#virtualmachineclasssharespolicy)_ | CPU describes the CPU shares.
+If unset, the class lists no CPU shares policy, so it supplies no default
+and unlistedFieldPolicy decides whether a VM may set them. |
+| `memory` _[VirtualMachineClassSharesPolicy](#virtualmachineclasssharespolicy)_ | Memory describes the memory shares.
+If unset, the class lists no memory shares policy, so it supplies no
+default and unlistedFieldPolicy decides whether a VM may set them. |
 
 ### VirtualMachineClassResources
 
@@ -2313,13 +2599,38 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `requests` _[VirtualMachineClassResourceSpec](#virtualmachineclassresourcespec)_ | Requests describes CPU and memory reservations. A request default must
+| `requests` _[VirtualMachineClassResourcePolicy](#virtualmachineclassresourcepolicy)_ | Requests describes CPU and memory reservations. A request default must
 be greater than 0; leave a request unset for no reservation from the
 class. A min of 0 lets a VM reserve anything from nothing up to max. |
-| `limits` _[VirtualMachineClassResourceSpec](#virtualmachineclassresourcespec)_ | Limits describes CPU and memory limits. A limit of 0 is invalid, because
+| `limits` _[VirtualMachineClassResourcePolicy](#virtualmachineclassresourcepolicy)_ | Limits describes CPU and memory limits. A limit of 0 is invalid, because
 vCenter rejects it; leave a limit unset for unlimited. A limit without a
 default is unlimited, and a limit without a max lets a VM choose any
 limit, including unlimited. |
+| `shares` _[VirtualMachineClassResourceShares](#virtualmachineclassresourceshares)_ | Shares describes the CPU and memory shares, which decide how a VM competes
+for a resource under contention.
+If unset, the class lists no shares policy, so it supplies no default and
+unlistedFieldPolicy decides whether a VM may set shares. |
+
+### VirtualMachineClassSharesPolicy
+
+
+
+VirtualMachineClassSharesPolicy describes the shares of one resource. It is
+the class counterpart of the shares of a VM's spec.resources.shares.
+
+_Appears in:_
+- [VirtualMachineClassResourceShares](#virtualmachineclassresourceshares)
+
+| Field | Description |
+| --- | --- |
+| `level` _[EnumPolicy](#enumpolicy)_ | Level is the shares level policy. The default and every allowed value must
+be Low, Normal, High or Custom. A default of Custom requires value.default,
+and allowed must include Custom when value is set.
+If unset, the class supplies no default level. |
+| `value` _[SharesValueRange](#sharesvaluerange)_ | Value is the number of shares of the Custom level. A value default
+requires a level default of Custom, a level default of Custom requires a
+value default, and value requires Custom to be permitted by level.allowed.
+If unset, the class sets no bounds on the number of shares. |
 
 ### VirtualMachineClassSpec
 
@@ -2375,6 +2686,9 @@ multiple of 4 MiB. |
 | `advanced` _[VirtualMachineClassAdvancedPolicy](#virtualmachineclassadvancedpolicy)_ | Advanced describes advanced VM configuration policies. |
 | `cpuAdvanced` _[VirtualMachineClassCPUAdvancedPolicy](#virtualmachineclasscpuadvancedpolicy)_ | CPUAdvanced describes advanced CPU presets and policies. |
 | `memoryAdvanced` _[VirtualMachineClassMemoryAdvancedPolicy](#virtualmachineclassmemoryadvancedpolicy)_ | MemoryAdvanced describes advanced memory presets and policies. |
+| `bootOptions` _[VirtualMachineClassBootOptionsPolicy](#virtualmachineclassbootoptionspolicy)_ | BootOptions describes the boot option defaults of the class. A
+bootRetryDelay default requires a bootRetry default of Enabled.
+If unset, the class supplies no boot option defaults. |
 | `description` _string_ | Description describes the configuration of the VirtualMachineClass which
 is not related to virtual hardware or infrastructure policy. This field
 is used to address remaining specs about this VirtualMachineClass. |
@@ -2412,6 +2726,39 @@ condition is display only. |
 | `zones` _[VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus) array_ | Zones describes, for each zone the class covers, what a VM of the class
 can get there. |
 
+### VirtualMachineClassZoneAdvancedPolicy
+
+
+
+VirtualMachineClassZoneAdvancedPolicy is the advanced VM configuration
+policy of a class in one zone. It holds the advanced settings that bound a
+VM. A setting for which the class only supplies a default is not reported,
+and neither is extraConfig, whose keys are not a finite list.
+
+_Appears in:_
+- [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
+
+| Field | Description |
+| --- | --- |
+| `preferHtEnabled` _[BoolPolicy](#boolpolicy)_ | PreferHTEnabled prefers hyperthreads of the same physical core.
+If unset, the class lists no policy for this setting, so it supplies no default and
+unlistedFieldPolicy decides whether a VM may set it. |
+| `hugePages1GEnabled` _[BoolPolicy](#boolpolicy)_ | HugePages1GEnabled enables 1 GB huge-page memory backing.
+If unset, the class lists no policy for this setting, so it supplies no default and
+unlistedFieldPolicy decides whether a VM may set it. |
+| `timeTrackerLowLatencyEnabled` _[BoolPolicy](#boolpolicy)_ | TimeTrackerLowLatencyEnabled enables low-latency time tracking.
+If unset, the class lists no policy for this setting, so it supplies no default and
+unlistedFieldPolicy decides whether a VM may set it. |
+| `cpuAffinityExclusiveNoStatsEnabled` _[BoolPolicy](#boolpolicy)_ | CPUAffinityExclusiveNoStatsEnabled disables per-VM CPU accounting.
+If unset, the class lists no policy for this setting, so it supplies no default and
+unlistedFieldPolicy decides whether a VM may set it. |
+| `vmxSwapEnabled` _[BoolPolicy](#boolpolicy)_ | VMXSwapEnabled permits swapping the VMX process's memory.
+If unset, the class lists no policy for this setting, so it supplies no default and
+unlistedFieldPolicy decides whether a VM may set it. |
+| `pnumaNodeAffinity` _[Int32ListPolicy](#int32listpolicy)_ | PNUMANodeAffinity pins the VM to physical NUMA node IDs.
+If unset, the class lists no physical NUMA node affinity, so it supplies
+no default and unlistedFieldPolicy decides whether a VM may set one. |
+
 ### VirtualMachineClassZoneStatus
 
 
@@ -2446,7 +2793,7 @@ available in the zone. The conditions are display only. |
 | `cpu` _[ResourceQuantityRange](#resourcequantityrange)_ | CPU is the resolved guest-visible vCPU count policy. |
 | `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the resolved guest-visible memory policy, in bytes. |
 | `resources` _[VirtualMachineClassResources](#virtualmachineclassresources)_ | Resources describes the resolved reservation and limit policy. |
-| `advanced` _[VirtualMachineClassAdvancedPolicy](#virtualmachineclassadvancedpolicy)_ | Advanced describes the resolved advanced VM configuration policy. |
+| `advanced` _[VirtualMachineClassZoneAdvancedPolicy](#virtualmachineclasszoneadvancedpolicy)_ | Advanced describes the resolved advanced VM configuration policy. |
 | `cpuAdvanced` _[VirtualMachineClassCPUAdvancedPolicy](#virtualmachineclasscpuadvancedpolicy)_ | CPUAdvanced describes the resolved advanced CPU policy. |
 | `memoryAdvanced` _[VirtualMachineClassMemoryAdvancedPolicy](#virtualmachineclassmemoryadvancedpolicy)_ | MemoryAdvanced describes the resolved advanced memory policy. |
 | `reservedProfileName` _[EnumPolicy](#enumpolicy)_ | ReservedProfileName is the resolved reservation profile policy. |
@@ -4271,6 +4618,11 @@ hypervisor reports when the VM is successfully created.
 
 This value should be immutable, but ultimately it is up to the
 provider as to whether or not the value ever changes. |
+| `hostID` _string_ | HostID describes the observed managed object ID of the ESXi host on
+which the VirtualMachine is scheduled, ex. host-42.
+
+Unlike status.nodeName, which is the host's name in vCenter, this is the
+host's vSphere managed object ID. |
 
 ### VirtualMachinePublishRequestSource
 
@@ -4639,6 +4991,23 @@ An unset limit means unlimited. |
 For spec.resources.requests and spec.resources.limits, maps to
 MemoryAllocation.Reservation and MemoryAllocation.Limit respectively. |
 
+### VirtualMachineResourceShares
+
+
+
+VirtualMachineResourceShares describes the CPU and memory shares of a
+VirtualMachine.
+
+_Appears in:_
+- [VirtualMachineResourcesSpec](#virtualmachineresourcesspec)
+
+| Field | Description |
+| --- | --- |
+| `cpu` _[VirtualMachineSharesSpec](#virtualmachinesharesspec)_ | CPU describes the CPU shares.
+Maps to CpuAllocation.Shares. |
+| `memory` _[VirtualMachineSharesSpec](#virtualmachinesharesspec)_ | Memory describes the memory shares.
+Maps to MemoryAllocation.Shares. |
+
 ### VirtualMachineResourceSpec
 
 
@@ -4679,6 +5048,10 @@ request no ceiling; a nil value also means unlimited, deferring to the
 VM Class or vSphere default. No other negative value is valid. A CPU
 frequency limit has no -1; leave it unset for unlimited.
 Maps to CpuAllocation.Limit and MemoryAllocation.Limit.
+Can be reconfigured while the VM is powered on. |
+| `shares` _[VirtualMachineResourceShares](#virtualmachineresourceshares)_ | Shares decides how the VM competes for CPU and memory with other VMs
+under contention. A nil value defers to the VM Class; when neither sets
+shares, vSphere's Normal level applies.
 Can be reconfigured while the VM is powered on. |
 
 ### VirtualMachineServicePort
@@ -4830,6 +5203,22 @@ _Appears in:_
 | --- | --- |
 | `resourcePools` _[ResourcePoolStatus](#resourcepoolstatus) array_ |  |
 | `clustermodules` _[VSphereClusterModuleStatus](#vsphereclustermodulestatus) array_ |  |
+
+### VirtualMachineSharesSpec
+
+
+
+VirtualMachineSharesSpec is the shares of one resource: a level, and the
+number of shares when the level is Custom.
+
+_Appears in:_
+- [VirtualMachineResourceShares](#virtualmachineresourceshares)
+
+| Field | Description |
+| --- | --- |
+| `level` _[SharesLevel](#shareslevel)_ | Level is Low, Normal, High or Custom. Custom uses value. |
+| `value` _integer_ | Value is the number of shares. It is required with level Custom, and
+not allowed with any other level. |
 
 ### VirtualMachineSnapshotDiskStatus
 
@@ -5834,10 +6223,28 @@ _Underlying type:_ `string`
 VolumeProvisioningMode is the type used to express the
 desired or observed provisioning mode for a virtual machine disk.
 
+Its values are disk provisioning types.
+
 _Appears in:_
 - [VirtualMachineAdvancedSpec](#virtualmachineadvancedspec)
 - [VirtualMachineVolumeStatus](#virtualmachinevolumestatus)
+- [VolumeProvisioningModePolicy](#volumeprovisioningmodepolicy)
 
+
+### VolumeProvisioningModePolicy
+
+
+
+VolumeProvisioningModePolicy is a provisioning mode a class supplies to a
+VM that leaves the field unset.
+
+_Appears in:_
+- [VirtualMachineClassAdvancedPolicy](#virtualmachineclassadvancedpolicy)
+
+| Field | Description |
+| --- | --- |
+| `default` _[VolumeProvisioningMode](#volumeprovisioningmode)_ | Default is the default provisioning mode: Thin, Thick or ThickEagerZero.
+If unset, the class supplies no default provisioning mode. |
 
 ### VolumeSharingMode
 

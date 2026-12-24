@@ -168,7 +168,42 @@ func CreateConfigSpec(
 		initResourceAllocation(&configSpec.MemoryAllocation)
 	}
 
+	// A class that names a shares default supplies it; otherwise the level
+	// stays Normal.
+	if s := vmClassSpec.Resources.Shares; s != nil {
+		if info := classSharesInfo(s.CPU); info != nil {
+			configSpec.CpuAllocation.Shares = info
+		}
+		if info := classSharesInfo(s.Memory); info != nil {
+			configSpec.MemoryAllocation.Shares = info
+		}
+	}
+
 	return configSpec
+}
+
+// classSharesInfo returns the vSphere shares a class default names, or nil when
+// the class names no usable default.
+func classSharesInfo(p *vmopv1.VirtualMachineClassSharesPolicy) *vimtypes.SharesInfo {
+	if p == nil || p.Level == nil || p.Level.Default == nil {
+		return nil
+	}
+	switch vmopv1.SharesLevel(*p.Level.Default) {
+	case vmopv1.SharesLevelLow:
+		return &vimtypes.SharesInfo{Level: vimtypes.SharesLevelLow}
+	case vmopv1.SharesLevelNormal:
+		return &vimtypes.SharesInfo{Level: vimtypes.SharesLevelNormal}
+	case vmopv1.SharesLevelHigh:
+		return &vimtypes.SharesInfo{Level: vimtypes.SharesLevelHigh}
+	case vmopv1.SharesLevelCustom:
+		if p.Value != nil && p.Value.Default != nil {
+			return &vimtypes.SharesInfo{
+				Level:  vimtypes.SharesLevelCustom,
+				Shares: *p.Value.Default,
+			}
+		}
+	}
+	return nil
 }
 
 // nonZeroMHzDefault returns a pointer to the default of a class CPU frequency

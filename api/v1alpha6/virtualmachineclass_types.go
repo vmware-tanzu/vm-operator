@@ -87,9 +87,9 @@ type VirtualMachineClassNetwork struct {
 	Interfaces *NetworkInterfaceListPolicy `json:"interfaces,omitempty"`
 }
 
-// VirtualMachineClassResourceSpec describes CPU frequency and memory value
+// VirtualMachineClassResourcePolicy describes CPU frequency and memory value
 // ranges for requests or limits.
-type VirtualMachineClassResourceSpec struct {
+type VirtualMachineClassResourcePolicy struct {
 	// CPUFrequency is the host CPU capacity a VM reserves or is limited to; it is
 	// not a count of vCPUs. Each value is a whole number of MHz, or a number of
 	// GHz with up to three decimal places, for example "200MHz" or "2.4GHz". The
@@ -121,7 +121,7 @@ type VirtualMachineClassResources struct {
 	// the class. A min of 0 lets a VM reserve anything from nothing up to max.
 	// If unset, the class requests no CPU or memory reservation.
 	// +optional
-	Requests VirtualMachineClassResourceSpec `json:"requests,omitempty"`
+	Requests VirtualMachineClassResourcePolicy `json:"requests,omitempty"`
 
 	// +kubebuilder:validation:XValidation:rule="[?self.?memory.?min, ?self.?memory.?max, ?self.?memory.?default].all(q, quantity(string(q)).compareTo(quantity('0')) > 0)",message="limits must be greater than 0"
 	// +kubebuilder:validation:XValidation:rule="!has(self.cpuFrequency) || ((!has(self.cpuFrequency.min) || quantity(self.cpuFrequency.min.replace('Hz', '')).compareTo(quantity('0')) > 0) && (!has(self.cpuFrequency.max) || quantity(self.cpuFrequency.max.replace('Hz', '')).compareTo(quantity('0')) > 0) && (!has(self.cpuFrequency.default) || quantity(self.cpuFrequency.default.replace('Hz', '')).compareTo(quantity('0')) > 0))",message="limits must be greater than 0"
@@ -130,7 +130,14 @@ type VirtualMachineClassResources struct {
 	// and a limit without a max lets a VM choose any limit, including unlimited.
 	// If unset, the class sets no CPU or memory limit.
 	// +optional
-	Limits VirtualMachineClassResourceSpec `json:"limits,omitempty"`
+	Limits VirtualMachineClassResourcePolicy `json:"limits,omitempty"`
+
+	// Shares describes the CPU and memory shares, which decide how a VM competes
+	// for a resource under contention.
+	// If unset, the class lists no shares policy, so it supplies no default and
+	// unlistedFieldPolicy decides whether a VM may set shares.
+	// +optional
+	Shares *VirtualMachineClassResourceShares `json:"shares,omitempty"`
 }
 
 // VirtualMachineClassSpec defines the desired state of VirtualMachineClass.
@@ -159,12 +166,13 @@ type VirtualMachineClassSpec struct {
 	// class. In a namespace other than the system namespace it is the name the
 	// class is created with; in the system namespace it is the name that copies of
 	// the class get, and it need not be unique there. It is a DNS subdomain of at
-	// most 200 characters: lowercase letters, digits, "-" and ".", where each
+	// most 63 characters: lowercase letters, digits, "-" and ".", where each
 	// part between dots starts and ends with a letter or digit. It cannot be
-	// changed once set.
+	// changed once set. It must be set when the class's id is longer than 63
+	// characters.
 	// If unset, it is set to the name the class is created with, which in the
 	// system namespace is the class's id.
-	// +kubebuilder:validation:MaxLength=200
+	// +kubebuilder:validation:MaxLength=63
 	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$`
 	Name string `json:"name,omitempty"`
 
@@ -249,6 +257,12 @@ type VirtualMachineClassSpec struct {
 	// unlistedFieldPolicy decides which advanced memory settings a VM may set.
 	// +optional
 	MemoryAdvanced *VirtualMachineClassMemoryAdvancedPolicy `json:"memoryAdvanced,omitempty"`
+
+	// BootOptions describes the boot option defaults of the class. A
+	// bootRetryDelay default requires a bootRetry default of Enabled.
+	// If unset, the class supplies no boot option defaults.
+	// +optional
+	BootOptions *VirtualMachineClassBootOptionsPolicy `json:"bootOptions,omitempty"`
 
 	// +optional
 

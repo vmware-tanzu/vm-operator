@@ -159,11 +159,13 @@ type SharesValueRange struct {
 	// Min is the inclusive lower bound, at least 1 and at most max.
 	// If unset, there is no lower bound.
 	// +optional
+	// +kubebuilder:validation:Maximum=2147483647
 	Min *int32 `json:"min,omitempty"`
 
 	// Max is the inclusive upper bound, at least 1 and at least min.
 	// If unset, there is no upper bound.
 	// +optional
+	// +kubebuilder:validation:Maximum=2147483647
 	Max *int32 `json:"max,omitempty"`
 
 	// Default is the number of shares the class supplies. It is at least 1,
@@ -171,6 +173,7 @@ type SharesValueRange struct {
 	// requires it.
 	// If unset, the class supplies no number of shares.
 	// +optional
+	// +kubebuilder:validation:Maximum=2147483647
 	Default *int32 `json:"default,omitempty"`
 }
 

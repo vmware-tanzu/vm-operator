@@ -11342,6 +11342,7 @@ spec:
                                       Value is the number of shares. It is required with level Custom, and
                                       not allowed with any other level.
                                     format: int32
+                                    maximum: 2147483647
                                     type: integer
                                 required:
                                 - level
@@ -11372,6 +11373,7 @@ spec:
                                       Value is the number of shares. It is required with level Custom, and
                                       not allowed with any other level.
                                     format: int32
+                                    maximum: 2147483647
                                     type: integer
                                 required:
                                 - level

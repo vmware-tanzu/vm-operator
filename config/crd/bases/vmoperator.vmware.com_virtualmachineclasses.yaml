@@ -3304,18 +3304,21 @@ spec:
                                   requires it.
                                   If unset, the class supplies no number of shares.
                                 format: int32
+                                maximum: 2147483647
                                 type: integer
                               max:
                                 description: |-
                                   Max is the inclusive upper bound, at least 1 and at least min.
                                   If unset, there is no upper bound.
                                 format: int32
+                                maximum: 2147483647
                                 type: integer
                               min:
                                 description: |-
                                   Min is the inclusive lower bound, at least 1 and at most max.
                                   If unset, there is no lower bound.
                                 format: int32
+                                maximum: 2147483647
                                 type: integer
                             type: object
                             x-kubernetes-validations:
@@ -3411,18 +3414,21 @@ spec:
                                   requires it.
                                   If unset, the class supplies no number of shares.
                                 format: int32
+                                maximum: 2147483647
                                 type: integer
                               max:
                                 description: |-
                                   Max is the inclusive upper bound, at least 1 and at least min.
                                   If unset, there is no upper bound.
                                 format: int32
+                                maximum: 2147483647
                                 type: integer
                               min:
                                 description: |-
                                   Min is the inclusive lower bound, at least 1 and at most max.
                                   If unset, there is no lower bound.
                                 format: int32
+                                maximum: 2147483647
                                 type: integer
                             type: object
                             x-kubernetes-validations:
@@ -5344,18 +5350,21 @@ spec:
                                         requires it.
                                         If unset, the class supplies no number of shares.
                                       format: int32
+                                      maximum: 2147483647
                                       type: integer
                                     max:
                                       description: |-
                                         Max is the inclusive upper bound, at least 1 and at least min.
                                         If unset, there is no upper bound.
                                       format: int32
+                                      maximum: 2147483647
                                       type: integer
                                     min:
                                       description: |-
                                         Min is the inclusive lower bound, at least 1 and at most max.
                                         If unset, there is no lower bound.
                                       format: int32
+                                      maximum: 2147483647
                                       type: integer
                                   type: object
                                   x-kubernetes-validations:
@@ -5456,18 +5465,21 @@ spec:
                                         requires it.
                                         If unset, the class supplies no number of shares.
                                       format: int32
+                                      maximum: 2147483647
                                       type: integer
                                     max:
                                       description: |-
                                         Max is the inclusive upper bound, at least 1 and at least min.
                                         If unset, there is no upper bound.
                                       format: int32
+                                      maximum: 2147483647
                                       type: integer
                                     min:
                                       description: |-
                                         Min is the inclusive lower bound, at least 1 and at most max.
                                         If unset, there is no lower bound.
                                       format: int32
+                                      maximum: 2147483647
                                       type: integer
                                   type: object
                                   x-kubernetes-validations:

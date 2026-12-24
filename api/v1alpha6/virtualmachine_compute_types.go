@@ -96,6 +96,7 @@ type VirtualMachineSharesSpec struct {
 
 	// Value is the number of shares. It is required with level Custom, and
 	// not allowed with any other level.
+	// +kubebuilder:validation:Maximum=2147483647
 	Value *int32 `json:"value,omitempty"`
 }
 

@@ -3263,22 +3263,34 @@ spec:
                         > 0'
                   shares:
                     description: |-
-                      Shares describes the CPU and memory shares. A VM's shares decide how
-                      the VM competes for a resource under contention. They sit at the same
-                      path as the VM's spec.resources.shares.
+                      Shares describes the CPU and memory shares, which decide how a VM competes
+                      for a resource under contention.
+                      If unset, the class lists no shares policy, so it supplies no default and
+                      unlistedFieldPolicy decides whether a VM may set shares.
                     properties:
                       cpu:
-                        description: CPU describes the CPU shares.
+                        description: |-
+                          CPU describes the CPU shares.
+                          If unset, the class lists no CPU shares policy, so it supplies no default
+                          and unlistedFieldPolicy decides whether a VM may set them.
                         properties:
                           level:
-                            description: Level selects Low, Normal, High or Custom.
+                            description: |-
+                              Level is the shares level policy: the default level and the permitted
+                              levels, each Low, Normal, High or Custom.
+                              If unset, the class supplies no default level.
                             properties:
                               allowed:
                                 description: |-
-                                  Allowed contains the permitted levels. Unset permits every level; an
-                                  empty list permits none.
+                                  Allowed contains the permitted levels, at most four unique values of Low,
+                                  Normal, High and Custom. An empty list permits none. A non-empty list
+                                  requires default, and must include Custom when value is set.
+                                  If unset, every level is permitted.
                                 items:
-                                  description: SharesLevel names a shares level.
+                                  description: |-
+                                    SharesLevel names a shares level.
+
+                                    Its values are relative priority levels.
                                   enum:
                                   - Low
                                   - Normal
@@ -3289,7 +3301,10 @@ spec:
                                 type: array
                                 x-kubernetes-list-type: set
                               default:
-                                description: Default is the level the class supplies.
+                                description: |-
+                                  Default is the level the class supplies: Low, Normal, High or Custom. It
+                                  must be in allowed when allowed is set, and Custom requires value.default.
+                                  If unset, the class supplies no default level.
                                 enum:
                                 - Low
                                 - Normal
@@ -3297,8 +3312,9 @@ spec:
                                 - Custom
                                 type: string
                               required:
-                                description: Required disallows an empty level after
-                                  defaulting.
+                                description: |-
+                                  Required disallows an empty level after defaulting.
+                                  If unset, an empty level is permitted.
                                 type: boolean
                             type: object
                             x-kubernetes-validations:
@@ -3309,21 +3325,30 @@ spec:
                               rule: '!has(self.allowed) || size(self.allowed) == 0
                                 || has(self.default)'
                           value:
-                            description: Value is the number of shares of the Custom
-                              level.
+                            description: |-
+                              Value is the number of shares of the Custom level. A value default
+                              requires a level default of Custom, a level default of Custom requires a
+                              value default, and value requires Custom to be permitted by level.allowed.
+                              If unset, the class sets no bounds on the number of shares.
                             properties:
                               default:
                                 description: |-
-                                  Default is the number of shares the class supplies. It is allowed, and
-                                  required, only when the level default is Custom.
+                                  Default is the number of shares the class supplies. It is at least 1,
+                                  within min and max, and set only when the level default is Custom, which
+                                  requires it.
+                                  If unset, the class supplies no number of shares.
                                 format: int32
                                 type: integer
                               max:
-                                description: Max is the inclusive upper bound.
+                                description: |-
+                                  Max is the inclusive upper bound, at least 1 and at least min.
+                                  If unset, there is no upper bound.
                                 format: int32
                                 type: integer
                               min:
-                                description: Min is the inclusive lower bound.
+                                description: |-
+                                  Min is the inclusive lower bound, at least 1 and at most max.
+                                  If unset, there is no lower bound.
                                 format: int32
                                 type: integer
                             type: object
@@ -3355,17 +3380,28 @@ spec:
                           rule: '!has(self.value) || !has(self.level) || !has(self.level.allowed)
                             || ''Custom'' in self.level.allowed'
                       memory:
-                        description: Memory describes the memory shares.
+                        description: |-
+                          Memory describes the memory shares.
+                          If unset, the class lists no memory shares policy, so it supplies no
+                          default and unlistedFieldPolicy decides whether a VM may set them.
                         properties:
                           level:
-                            description: Level selects Low, Normal, High or Custom.
+                            description: |-
+                              Level is the shares level policy: the default level and the permitted
+                              levels, each Low, Normal, High or Custom.
+                              If unset, the class supplies no default level.
                             properties:
                               allowed:
                                 description: |-
-                                  Allowed contains the permitted levels. Unset permits every level; an
-                                  empty list permits none.
+                                  Allowed contains the permitted levels, at most four unique values of Low,
+                                  Normal, High and Custom. An empty list permits none. A non-empty list
+                                  requires default, and must include Custom when value is set.
+                                  If unset, every level is permitted.
                                 items:
-                                  description: SharesLevel names a shares level.
+                                  description: |-
+                                    SharesLevel names a shares level.
+
+                                    Its values are relative priority levels.
                                   enum:
                                   - Low
                                   - Normal
@@ -3376,7 +3412,10 @@ spec:
                                 type: array
                                 x-kubernetes-list-type: set
                               default:
-                                description: Default is the level the class supplies.
+                                description: |-
+                                  Default is the level the class supplies: Low, Normal, High or Custom. It
+                                  must be in allowed when allowed is set, and Custom requires value.default.
+                                  If unset, the class supplies no default level.
                                 enum:
                                 - Low
                                 - Normal
@@ -3384,8 +3423,9 @@ spec:
                                 - Custom
                                 type: string
                               required:
-                                description: Required disallows an empty level after
-                                  defaulting.
+                                description: |-
+                                  Required disallows an empty level after defaulting.
+                                  If unset, an empty level is permitted.
                                 type: boolean
                             type: object
                             x-kubernetes-validations:
@@ -3396,21 +3436,30 @@ spec:
                               rule: '!has(self.allowed) || size(self.allowed) == 0
                                 || has(self.default)'
                           value:
-                            description: Value is the number of shares of the Custom
-                              level.
+                            description: |-
+                              Value is the number of shares of the Custom level. A value default
+                              requires a level default of Custom, a level default of Custom requires a
+                              value default, and value requires Custom to be permitted by level.allowed.
+                              If unset, the class sets no bounds on the number of shares.
                             properties:
                               default:
                                 description: |-
-                                  Default is the number of shares the class supplies. It is allowed, and
-                                  required, only when the level default is Custom.
+                                  Default is the number of shares the class supplies. It is at least 1,
+                                  within min and max, and set only when the level default is Custom, which
+                                  requires it.
+                                  If unset, the class supplies no number of shares.
                                 format: int32
                                 type: integer
                               max:
-                                description: Max is the inclusive upper bound.
+                                description: |-
+                                  Max is the inclusive upper bound, at least 1 and at least min.
+                                  If unset, there is no upper bound.
                                 format: int32
                                 type: integer
                               min:
-                                description: Min is the inclusive lower bound.
+                                description: |-
+                                  Min is the inclusive lower bound, at least 1 and at most max.
+                                  If unset, there is no lower bound.
                                 format: int32
                                 type: integer
                             type: object
@@ -5315,23 +5364,34 @@ spec:
                               '''')).compareTo(quantity(''0'')) > 0'
                         shares:
                           description: |-
-                            Shares describes the CPU and memory shares. A VM's shares decide how
-                            the VM competes for a resource under contention. They sit at the same
-                            path as the VM's spec.resources.shares.
+                            Shares describes the CPU and memory shares, which decide how a VM competes
+                            for a resource under contention.
+                            If unset, the class lists no shares policy, so it supplies no default and
+                            unlistedFieldPolicy decides whether a VM may set shares.
                           properties:
                             cpu:
-                              description: CPU describes the CPU shares.
+                              description: |-
+                                CPU describes the CPU shares.
+                                If unset, the class lists no CPU shares policy, so it supplies no default
+                                and unlistedFieldPolicy decides whether a VM may set them.
                               properties:
                                 level:
-                                  description: Level selects Low, Normal, High or
-                                    Custom.
+                                  description: |-
+                                    Level is the shares level policy: the default level and the permitted
+                                    levels, each Low, Normal, High or Custom.
+                                    If unset, the class supplies no default level.
                                   properties:
                                     allowed:
                                       description: |-
-                                        Allowed contains the permitted levels. Unset permits every level; an
-                                        empty list permits none.
+                                        Allowed contains the permitted levels, at most four unique values of Low,
+                                        Normal, High and Custom. An empty list permits none. A non-empty list
+                                        requires default, and must include Custom when value is set.
+                                        If unset, every level is permitted.
                                       items:
-                                        description: SharesLevel names a shares level.
+                                        description: |-
+                                          SharesLevel names a shares level.
+
+                                          Its values are relative priority levels.
                                         enum:
                                         - Low
                                         - Normal
@@ -5342,8 +5402,10 @@ spec:
                                       type: array
                                       x-kubernetes-list-type: set
                                     default:
-                                      description: Default is the level the class
-                                        supplies.
+                                      description: |-
+                                        Default is the level the class supplies: Low, Normal, High or Custom. It
+                                        must be in allowed when allowed is set, and Custom requires value.default.
+                                        If unset, the class supplies no default level.
                                       enum:
                                       - Low
                                       - Normal
@@ -5351,8 +5413,9 @@ spec:
                                       - Custom
                                       type: string
                                     required:
-                                      description: Required disallows an empty level
-                                        after defaulting.
+                                      description: |-
+                                        Required disallows an empty level after defaulting.
+                                        If unset, an empty level is permitted.
                                       type: boolean
                                   type: object
                                   x-kubernetes-validations:
@@ -5363,21 +5426,30 @@ spec:
                                     rule: '!has(self.allowed) || size(self.allowed)
                                       == 0 || has(self.default)'
                                 value:
-                                  description: Value is the number of shares of the
-                                    Custom level.
+                                  description: |-
+                                    Value is the number of shares of the Custom level. A value default
+                                    requires a level default of Custom, a level default of Custom requires a
+                                    value default, and value requires Custom to be permitted by level.allowed.
+                                    If unset, the class sets no bounds on the number of shares.
                                   properties:
                                     default:
                                       description: |-
-                                        Default is the number of shares the class supplies. It is allowed, and
-                                        required, only when the level default is Custom.
+                                        Default is the number of shares the class supplies. It is at least 1,
+                                        within min and max, and set only when the level default is Custom, which
+                                        requires it.
+                                        If unset, the class supplies no number of shares.
                                       format: int32
                                       type: integer
                                     max:
-                                      description: Max is the inclusive upper bound.
+                                      description: |-
+                                        Max is the inclusive upper bound, at least 1 and at least min.
+                                        If unset, there is no upper bound.
                                       format: int32
                                       type: integer
                                     min:
-                                      description: Min is the inclusive lower bound.
+                                      description: |-
+                                        Min is the inclusive lower bound, at least 1 and at most max.
+                                        If unset, there is no lower bound.
                                       format: int32
                                       type: integer
                                   type: object
@@ -5414,18 +5486,28 @@ spec:
                                 rule: '!has(self.value) || !has(self.level) || !has(self.level.allowed)
                                   || ''Custom'' in self.level.allowed'
                             memory:
-                              description: Memory describes the memory shares.
+                              description: |-
+                                Memory describes the memory shares.
+                                If unset, the class lists no memory shares policy, so it supplies no
+                                default and unlistedFieldPolicy decides whether a VM may set them.
                               properties:
                                 level:
-                                  description: Level selects Low, Normal, High or
-                                    Custom.
+                                  description: |-
+                                    Level is the shares level policy: the default level and the permitted
+                                    levels, each Low, Normal, High or Custom.
+                                    If unset, the class supplies no default level.
                                   properties:
                                     allowed:
                                       description: |-
-                                        Allowed contains the permitted levels. Unset permits every level; an
-                                        empty list permits none.
+                                        Allowed contains the permitted levels, at most four unique values of Low,
+                                        Normal, High and Custom. An empty list permits none. A non-empty list
+                                        requires default, and must include Custom when value is set.
+                                        If unset, every level is permitted.
                                       items:
-                                        description: SharesLevel names a shares level.
+                                        description: |-
+                                          SharesLevel names a shares level.
+
+                                          Its values are relative priority levels.
                                         enum:
                                         - Low
                                         - Normal
@@ -5436,8 +5518,10 @@ spec:
                                       type: array
                                       x-kubernetes-list-type: set
                                     default:
-                                      description: Default is the level the class
-                                        supplies.
+                                      description: |-
+                                        Default is the level the class supplies: Low, Normal, High or Custom. It
+                                        must be in allowed when allowed is set, and Custom requires value.default.
+                                        If unset, the class supplies no default level.
                                       enum:
                                       - Low
                                       - Normal
@@ -5445,8 +5529,9 @@ spec:
                                       - Custom
                                       type: string
                                     required:
-                                      description: Required disallows an empty level
-                                        after defaulting.
+                                      description: |-
+                                        Required disallows an empty level after defaulting.
+                                        If unset, an empty level is permitted.
                                       type: boolean
                                   type: object
                                   x-kubernetes-validations:
@@ -5457,21 +5542,30 @@ spec:
                                     rule: '!has(self.allowed) || size(self.allowed)
                                       == 0 || has(self.default)'
                                 value:
-                                  description: Value is the number of shares of the
-                                    Custom level.
+                                  description: |-
+                                    Value is the number of shares of the Custom level. A value default
+                                    requires a level default of Custom, a level default of Custom requires a
+                                    value default, and value requires Custom to be permitted by level.allowed.
+                                    If unset, the class sets no bounds on the number of shares.
                                   properties:
                                     default:
                                       description: |-
-                                        Default is the number of shares the class supplies. It is allowed, and
-                                        required, only when the level default is Custom.
+                                        Default is the number of shares the class supplies. It is at least 1,
+                                        within min and max, and set only when the level default is Custom, which
+                                        requires it.
+                                        If unset, the class supplies no number of shares.
                                       format: int32
                                       type: integer
                                     max:
-                                      description: Max is the inclusive upper bound.
+                                      description: |-
+                                        Max is the inclusive upper bound, at least 1 and at least min.
+                                        If unset, there is no upper bound.
                                       format: int32
                                       type: integer
                                     min:
-                                      description: Min is the inclusive lower bound.
+                                      description: |-
+                                        Min is the inclusive lower bound, at least 1 and at most max.
+                                        If unset, there is no lower bound.
                                       format: int32
                                       type: integer
                                   type: object

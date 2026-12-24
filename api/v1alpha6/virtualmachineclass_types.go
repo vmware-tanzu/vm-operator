@@ -132,9 +132,10 @@ type VirtualMachineClassResources struct {
 	// +optional
 	Limits VirtualMachineClassResourceSpec `json:"limits,omitempty"`
 
-	// Shares describes the CPU and memory shares. A VM's shares decide how
-	// the VM competes for a resource under contention. They sit at the same
-	// path as the VM's spec.resources.shares.
+	// Shares describes the CPU and memory shares, which decide how a VM competes
+	// for a resource under contention.
+	// If unset, the class lists no shares policy, so it supplies no default and
+	// unlistedFieldPolicy decides whether a VM may set shares.
 	// +optional
 	Shares *VirtualMachineClassResourceShares `json:"shares,omitempty"`
 }

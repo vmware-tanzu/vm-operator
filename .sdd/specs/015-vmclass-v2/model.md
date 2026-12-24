@@ -21,7 +21,7 @@ Every field a class can bound has one shape. Each shape is a concrete, named Go 
 | `ListPolicy` | `count`, `default`, `allowed`, `denied` | See "List policies", including the keyless variant for lists of scalar values. |
 | ~~`SetPolicy`~~ | Removed (2026-12-03) | A collection that is one setting is a keyless `ListPolicy` of scalar values ("List policies"). The loss of "approved combinations" is accepted: a list policy can't say "exactly {0,1} or exactly {2,3}". |
 
-**Type names (decided 2026-12-24).** The vAPI is generated from these Go types, so a type name is part of a published API there, and changing the type of a field breaks clients.
+**Type names (decided 2026-12-24).** Clients use these Go types, and types generated from them, so a type name is part of the published API, and changing the type of a field breaks clients.
 
 - A field that supports everything in a shared shape uses the shared type (`BoolPolicy`, `EnumPolicy`, `IntRange` and so on). When the shape grows, every field that uses it grows too. Something that only one field needs is a new field next to it, not a new sub-field of the shared type.
 - A field for which a class only supplies a default has a type of its own, named `<Setting>Policy` and not `<Setting>Default`, with only `default` in it (`FirmwarePolicy`, `BootRetryPolicy`, `BootDiskCapacityPolicy`). It can gain `allowed` or bounds later by adding fields to that type or embedding a shared one. The type of the field itself never changes.

@@ -206,7 +206,7 @@ type DynamicDirectPathIODevice struct {
 // VGPUDeviceMatcher matches vGPU devices by their key field. An unset key
 // field matches any device.
 type VGPUDeviceMatcher struct {
-	// ProfileName is a glob pattern that is not empty. A name without any of the
+	// ProfileName is a glob pattern of 1 to 512 characters. A name without any of the
 	// characters *, ?, [ and \ matches exactly. A * matches any sequence of
 	// characters other than /, a ? matches any single character other than /, [ ]
 	// matches one character from a set or range, and \ escapes the next
@@ -215,6 +215,7 @@ type VGPUDeviceMatcher struct {
 	// If unset, the entry matches a device with any profile name.
 	// +optional
 	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=512
 	ProfileName *string `json:"profileName,omitempty"`
 }
 
@@ -285,20 +286,21 @@ type VGPUDeviceListPolicy struct {
 	// +listMapKey=name
 	Default []VGPUDevice `json:"default,omitempty"`
 
-	// Allowed lists the devices a VM may have. The first entry that matches a
-	// device applies to it. When set, a device that no entry matches is not
-	// permitted, and when empty, no device is permitted.
+	// Allowed lists the devices a VM may have, in at most 64 entries. The first
+	// entry that matches a device applies to it. When set, a device that no entry
+	// matches is not permitted, and when empty, no device is permitted.
 	// If unset, any device is allowed.
 	// +optional
 	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=64
 	Allowed *[]VGPUDeviceAllowed `json:"allowed,omitempty"`
 
-	// Denied lists the devices a VM may not have. It is checked before
-	// allowed.
+	// Denied lists the devices a VM may not have, in at most 64 entries. It is
+	// checked before allowed.
 	// If unset, no device is denied.
 	// +optional
 	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=64
 	Denied []VGPUDeviceMatcher `json:"denied,omitempty"`
 }
 
@@ -321,20 +323,21 @@ type DynamicDirectPathIODeviceListPolicy struct {
 	// +listMapKey=name
 	Default []DynamicDirectPathIODevice `json:"default,omitempty"`
 
-	// Allowed lists the devices a VM may have. The first entry that matches a
-	// device applies to it. When set, a device that no entry matches is not
-	// permitted, and when empty, no device is permitted.
+	// Allowed lists the devices a VM may have, in at most 64 entries. The first
+	// entry that matches a device applies to it. When set, a device that no entry
+	// matches is not permitted, and when empty, no device is permitted.
 	// If unset, any device is allowed.
 	// +optional
 	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=64
 	Allowed *[]DynamicDirectPathIODeviceAllowed `json:"allowed,omitempty"`
 
-	// Denied lists the devices a VM may not have. It is checked before
-	// allowed.
+	// Denied lists the devices a VM may not have, in at most 64 entries. It is
+	// checked before allowed.
 	// If unset, no device is denied.
 	// +optional
 	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=64
 	Denied []DynamicDirectPathIODeviceMatcher `json:"denied,omitempty"`
 }
 

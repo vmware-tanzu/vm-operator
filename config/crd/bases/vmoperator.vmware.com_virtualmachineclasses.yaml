@@ -1319,7 +1319,7 @@ spec:
                                   <= self.max'
                             key:
                               description: |-
-                                Key is a glob pattern. A key without any of the characters *, ?, [ and \
+                                Key is a glob pattern of 1 to 512 characters. A key without any of the characters *, ?, [ and \
                                 matches exactly. A * matches any sequence of characters other than /, a ?
                                 matches any single character other than /, [ ] matches one character from
                                 a set or range, and \ escapes the next character, so \* matches a
@@ -1450,7 +1450,7 @@ spec:
                           properties:
                             key:
                               description: |-
-                                Key is a glob pattern. A key without any of the characters *, ?, [ and \
+                                Key is a glob pattern of 1 to 512 characters. A key without any of the characters *, ?, [ and \
                                 matches exactly. A * matches any sequence of characters other than /, a ?
                                 matches any single character other than /, [ ] matches one character from
                                 a set or range, and \ escapes the next character, so \* matches a
@@ -2177,9 +2177,9 @@ spec:
                     properties:
                       allowed:
                         description: |-
-                          Allowed lists the devices a VM may have. The first entry that matches a
-                          device applies to it. When set, a device that no entry matches is not
-                          permitted, and when empty, no device is permitted.
+                          Allowed lists the devices a VM may have, in at most 64 entries. The first
+                          entry that matches a device applies to it. When set, a device that no entry
+                          matches is not permitted, and when empty, no device is permitted.
                           If unset, any device is allowed.
                         items:
                           description: |-
@@ -2304,8 +2304,8 @@ spec:
                         x-kubernetes-list-type: map
                       denied:
                         description: |-
-                          Denied lists the devices a VM may not have. It is checked before
-                          allowed.
+                          Denied lists the devices a VM may not have, in at most 64 entries. It is
+                          checked before allowed.
                           If unset, no device is denied.
                         items:
                           description: |-
@@ -2329,6 +2329,7 @@ spec:
                               minimum: 0
                               type: integer
                           type: object
+                        maxItems: 64
                         type: array
                         x-kubernetes-list-type: atomic
                     type: object
@@ -2394,9 +2395,9 @@ spec:
                     properties:
                       allowed:
                         description: |-
-                          Allowed lists the devices a VM may have. The first entry that matches a
-                          device applies to it. When set, a device that no entry matches is not
-                          permitted, and when empty, no device is permitted.
+                          Allowed lists the devices a VM may have, in at most 64 entries. The first
+                          entry that matches a device applies to it. When set, a device that no entry
+                          matches is not permitted, and when empty, no device is permitted.
                           If unset, any device is allowed.
                         items:
                           description: VGPUDeviceAllowed permits the vGPU devices
@@ -2452,13 +2453,14 @@ spec:
                                   || has(self.default)'
                             profileName:
                               description: |-
-                                ProfileName is a glob pattern that is not empty. A name without any of the
+                                ProfileName is a glob pattern of 1 to 512 characters. A name without any of the
                                 characters *, ?, [ and \ matches exactly. A * matches any sequence of
                                 characters other than /, a ? matches any single character other than /, [ ]
                                 matches one character from a set or range, and \ escapes the next
                                 character, so \* matches a literal asterisk. A pattern with invalid syntax,
                                 such as an unclosed [ or a trailing lone \, is rejected.
                                 If unset, the entry matches a device with any profile name.
+                              maxLength: 512
                               minLength: 1
                               type: string
                           type: object
@@ -2535,8 +2537,8 @@ spec:
                         x-kubernetes-list-type: map
                       denied:
                         description: |-
-                          Denied lists the devices a VM may not have. It is checked before
-                          allowed.
+                          Denied lists the devices a VM may not have, in at most 64 entries. It is
+                          checked before allowed.
                           If unset, no device is denied.
                         items:
                           description: |-
@@ -2545,16 +2547,18 @@ spec:
                           properties:
                             profileName:
                               description: |-
-                                ProfileName is a glob pattern that is not empty. A name without any of the
+                                ProfileName is a glob pattern of 1 to 512 characters. A name without any of the
                                 characters *, ?, [ and \ matches exactly. A * matches any sequence of
                                 characters other than /, a ? matches any single character other than /, [ ]
                                 matches one character from a set or range, and \ escapes the next
                                 character, so \* matches a literal asterisk. A pattern with invalid syntax,
                                 such as an unclosed [ or a trailing lone \, is rejected.
                                 If unset, the entry matches a device with any profile name.
+                              maxLength: 512
                               minLength: 1
                               type: string
                           type: object
+                        maxItems: 64
                         type: array
                         x-kubernetes-list-type: atomic
                     type: object

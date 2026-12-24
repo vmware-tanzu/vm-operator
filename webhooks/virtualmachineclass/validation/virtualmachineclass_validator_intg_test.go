@@ -376,6 +376,22 @@ func intgTestsValidateCreate() {
 			}
 			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: &allowed[0], Allowed: &allowed}
 		}, false),
+		Entry("accepts 64 denied devices of each type", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{Denied: make([]vmopv1.VGPUDeviceMatcher, 64)}
+			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{Denied: make([]vmopv1.DynamicDirectPathIODeviceMatcher, 64)}
+		}, false),
+		Entry("rejects 65 denied vGPU devices", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{Denied: make([]vmopv1.VGPUDeviceMatcher, 65)}
+		}, true),
+		Entry("rejects 65 denied Dynamic DirectPath I/O devices", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{Denied: make([]vmopv1.DynamicDirectPathIODeviceMatcher, 65)}
+		}, true),
+		Entry("accepts a vGPU profile pattern of 512 characters", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{Denied: []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To(strings.Repeat("a", 512))}}}
+		}, false),
+		Entry("rejects a vGPU profile pattern longer than 512 characters", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{Denied: []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To(strings.Repeat("a", 513))}}}
+		}, true),
 		Entry("rejects an allowed profile name longer than 253 characters", func(class *vmopv1.VirtualMachineClass) {
 			allowed := []string{"a", strings.Repeat("a", 254)}
 			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("a"), Allowed: &allowed}

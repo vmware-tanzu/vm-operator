@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrlconversion "sigs.k8s.io/controller-runtime/pkg/conversion"
 
@@ -300,4 +301,120 @@ func BenchmarkV1Alpha5VMConversion(b *testing.B) {
 			}
 		}
 	})
+}
+
+func TestVMRestoreCdromEdits(t *testing.T) {
+	vm := hubVM()
+	vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{
+		Cdrom: []vmopv1.VirtualMachineCdromSpec{
+			{Name: "first", ControllerType: vmopv1.VirtualControllerTypeIDE, ControllerBusNumber: new(int32(0)), UnitNumber: new(int32(1))},
+			{Name: "removed"},
+			{Name: "last", ControllerType: vmopv1.VirtualControllerTypeSATA, ControllerBusNumber: new(int32(1)), UnitNumber: new(int32(2))},
+		},
+	}
+	for _, spoke := range []ctrlconversion.Convertible{&vmopv1a3.VirtualMachine{}, &vmopv1a4.VirtualMachine{}} {
+		t.Run(fmt.Sprintf("%T", spoke), func(t *testing.T) {
+			if err := spoke.ConvertFrom(vm.DeepCopy()); err != nil {
+				t.Fatal(err)
+			}
+			// Replace the spoke list while retaining the original annotation.
+			if err := json.Unmarshal([]byte(`{"spec":{"cdrom":[{"name":"last","connected":true},{"name":"first"}]}}`), spoke); err != nil {
+				t.Fatal(err)
+			}
+			var restored vmopv1.VirtualMachine
+			if err := spoke.ConvertTo(&restored); err != nil {
+				t.Fatal(err)
+			}
+			cdroms := vm.Spec.Hardware.Cdrom
+			want := []vmopv1.VirtualMachineCdromSpec{cdroms[2], cdroms[0]}
+			want[0].Connected = new(true)
+			if diff := cmp.Diff(want, restored.Spec.Hardware.Cdrom); diff != "" {
+				t.Errorf("CD-ROM edits or controller placement changed (-want +got)\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestVMRestoreEmptyPolicies(t *testing.T) {
+	for _, spoke := range vmSpokes() {
+		// v1alpha5 carries policies directly.
+		if _, ok := spoke.(*vmopv1a5.VirtualMachine); ok {
+			continue
+		}
+		t.Run(fmt.Sprintf("%T", spoke), func(t *testing.T) {
+			if err := spoke.ConvertFrom(hubVM()); err != nil {
+				t.Fatal(err)
+			}
+			// The normal writer omits empty policies. Supply an explicit empty array.
+			spoke.(metav1.Object).GetAnnotations()[utilconversion.AnnotationKey] = `{"spec":{"policies":[]}}`
+			var restored vmopv1.VirtualMachine
+			if err := spoke.ConvertTo(&restored); err != nil {
+				t.Fatal(err)
+			}
+			if restored.Spec.Policies == nil || len(restored.Spec.Policies) != 0 {
+				t.Errorf("expected empty policies, got %#v", restored.Spec.Policies)
+			}
+		})
+	}
+}
+
+func vmWithDevices() *vmopv1.VirtualMachine {
+	vm := hubVM()
+	vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{
+		VGPUs:                      []vmopv1.VirtualMachineVGPUDevice{{Name: "gpu", ProfileName: "small", EnableUVM: new(false)}},
+		DynamicDirectPathIODevices: []vmopv1.VirtualMachineDynamicDirectPathIODevice{{Name: "pci", VendorID: new(int64(4318))}},
+	}
+	vm.Spec.Affinity = &vmopv1.AffinitySpec{VMAffinity: &vmopv1.VMAffinitySpec{
+		RequiredDuringSchedulingPreferredDuringExecution: []vmopv1.VMAffinityTerm{{TopologyKey: "zone"}},
+	}}
+	vm.Spec.Policies = []vmopv1.PolicySpec{{Name: "policy"}}
+	vm.Spec.Network.Interfaces[0].IPAMModes = []corev1.IPFamily{corev1.IPv4Protocol, corev1.IPv6Protocol}
+	return vm
+}
+
+func TestVMRestoreOwnership(t *testing.T) {
+	for _, spoke := range vmSpokes() {
+		t.Run(fmt.Sprintf("%T", spoke), func(t *testing.T) {
+			vm := vmWithDevices()
+			if err := spoke.ConvertFrom(vm); err != nil {
+				t.Fatal(err)
+			}
+			var restored vmopv1.VirtualMachine
+			if err := spoke.ConvertTo(&restored); err != nil {
+				t.Fatal(err)
+			}
+			// Mutating restored fields must leave the original hub values intact.
+			*restored.Spec.Hardware.VGPUs[0].EnableUVM = true
+			*restored.Spec.Hardware.DynamicDirectPathIODevices[0].VendorID = 0
+			restored.Spec.Network.Interfaces[0].IPAMModes[0] = corev1.IPv6Protocol
+			// v1alpha5 already represents policies and this affinity term.
+			if _, ok := spoke.(*vmopv1a5.VirtualMachine); !ok {
+				restored.Spec.Policies[0].Name = "changed"
+				restored.Spec.Affinity.VMAffinity.RequiredDuringSchedulingPreferredDuringExecution[0].TopologyKey = "changed"
+			}
+			if diff := cmp.Diff(vmWithDevices().Spec, vm.Spec); diff != "" {
+				t.Errorf("original VM changed (-want +got)\n%s", diff)
+			}
+		})
+	}
+}
+
+// BenchmarkVMRestore measures conversion with hardware, affinity, policies and IPAM modes.
+func BenchmarkVMRestore(b *testing.B) {
+	for _, spoke := range vmSpokes() {
+		b.Run(fmt.Sprintf("%T", spoke), func(b *testing.B) {
+			if err := spoke.ConvertFrom(vmWithDevices()); err != nil {
+				b.Fatal(err)
+			}
+			annotations := spoke.(metav1.Object).GetAnnotations()
+			data := annotations[utilconversion.AnnotationKey]
+			b.ReportAllocs()
+			for b.Loop() {
+				annotations[utilconversion.AnnotationKey] = data
+				if err := spoke.ConvertTo(new(vmopv1.VirtualMachine)); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }

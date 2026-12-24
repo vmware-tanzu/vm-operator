@@ -5,9 +5,6 @@
 package v1alpha4
 
 import (
-	"slices"
-
-	corev1 "k8s.io/api/core/v1"
 	apiconversion "k8s.io/apimachinery/pkg/conversion"
 	ctrlconversion "sigs.k8s.io/controller-runtime/pkg/conversion"
 
@@ -171,7 +168,7 @@ func restore_v1alpha6_VirtualMachineNetworkInterfaces(dst, src *vmopv1.VirtualMa
 		dstIface := &dst.Spec.Network.Interfaces[i]
 		dstIface.ExternalRef = srcIface.ExternalRef
 		dstIface.PortSettingName = srcIface.PortSettingName
-		dstIface.IPAMModes = append([]corev1.IPFamily(nil), srcIface.IPAMModes...)
+		dstIface.IPAMModes = srcIface.IPAMModes
 		dstIface.Type = srcIface.Type
 		dstIface.VNUMANodeID = srcIface.VNUMANodeID
 		// UnitNumber is restored by Name only: the hub being restored into was
@@ -325,14 +322,16 @@ func restore_v1alpha6_VirtualMachineHardware(dst, src *vmopv1.VirtualMachine) {
 		return
 	}
 
-	// Create a copy of the CD-ROMs currently stored on the dst VM.
+	// Keep the spoke CD-ROM list, including any edits or removals.
 	var cdromChanges []vmopv1.VirtualMachineCdromSpec
 	if dst.Spec.Hardware != nil && len(dst.Spec.Hardware.Cdrom) > 0 {
 		cdromChanges = dst.Spec.Hardware.Cdrom
 	}
 
-	// Restore the missing hardware.
-	dst.Spec.Hardware = src.Spec.Hardware.DeepCopy()
+	// Take ownership of the decoded hardware. Save the original CD-ROM
+	// slice before replacing it so we can restore controller fields by name.
+	savedCdroms := src.Spec.Hardware.Cdrom
+	dst.Spec.Hardware = src.Spec.Hardware
 	dst.Spec.Hardware.Cdrom = cdromChanges
 
 	// Restore the old CD-ROM device information.
@@ -340,7 +339,7 @@ func restore_v1alpha6_VirtualMachineHardware(dst, src *vmopv1.VirtualMachine) {
 		dstCdrom := &dst.Spec.Hardware.Cdrom[i]
 
 		// Find the matching CD-ROM from the source.
-		for _, srcCdrom := range src.Spec.Hardware.Cdrom {
+		for _, srcCdrom := range savedCdroms {
 			if srcCdrom.Name == dstCdrom.Name {
 				dstCdrom.ControllerBusNumber = srcCdrom.ControllerBusNumber
 				dstCdrom.ControllerType = srcCdrom.ControllerType
@@ -352,7 +351,7 @@ func restore_v1alpha6_VirtualMachineHardware(dst, src *vmopv1.VirtualMachine) {
 }
 
 func restore_v1alpha6_VirtualMachinePolicies(dst, src *vmopv1.VirtualMachine) {
-	dst.Spec.Policies = slices.Clone(src.Spec.Policies)
+	dst.Spec.Policies = src.Spec.Policies
 }
 
 func restore_v1alpha6_VirtualMachineCryptoVTPM(dst, src *vmopv1.VirtualMachine) {
@@ -429,11 +428,7 @@ func restore_v1alpha6_VirtualMachineBootstrapDisabled(dst, src *vmopv1.VirtualMa
 }
 
 func restore_v1alpha6_VirtualMachineAffinity(dst, src *vmopv1.VirtualMachine) {
-	if src.Spec.Affinity == nil {
-		dst.Spec.Affinity = nil
-	} else {
-		dst.Spec.Affinity = src.Spec.Affinity.DeepCopy()
-	}
+	dst.Spec.Affinity = src.Spec.Affinity
 }
 
 func restore_v1alpha6_VirtualMachineNetworkVLANs(dst, src *vmopv1.VirtualMachine) {

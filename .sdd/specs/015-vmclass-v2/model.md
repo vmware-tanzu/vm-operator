@@ -21,6 +21,11 @@ Every field a class can bound has one shape. Each shape is a concrete, named Go 
 | `ListPolicy` | `count`, `default`, `allowed`, `denied` | See "List policies", including the keyless variant for lists of scalar values. |
 | ~~`SetPolicy`~~ | Removed (2026-12-03) | A collection that is one setting is a keyless `ListPolicy` of scalar values ("List policies"). The loss of "approved combinations" is accepted: a list policy can't say "exactly {0,1} or exactly {2,3}". |
 
+**Type names (decided 2026-12-24).** The vAPI is generated from these Go types, so a type name is part of a published API there, and changing the type of a field breaks clients.
+
+- A field that supports everything in a shared shape uses the shared type (`BoolPolicy`, `EnumPolicy`, `IntRange` and so on). When the shape grows, every field that uses it grows too. Something that only one field needs is a new field next to it, not a new sub-field of the shared type.
+- A field for which a class only supplies a default has a type of its own, named `<Setting>Policy` and not `<Setting>Default`, with only `default` in it (`FirmwarePolicy`, `BootRetryPolicy`, `BootDiskCapacityPolicy`). It can gain `allowed` or bounds later by adding fields to that type or embedding a shared one. The type of the field itself never changes.
+
 `{}` is the same for every shape: the field is listed, any value the hardware allows is admitted, and the class supplies no default.
 
 **String matcher.** One string, matched with Go `path.Match` semantics: a string without `*`, `?` or `[` is an exact match, and `\*` matches a literal `*`. No regex: no requirement needs it, alternation is two entries or a character class (`nvidia-a100-[48]0c`), and a regex can't be rendered as a form or checked for overlaps. The class webhook rejects a malformed pattern. None of the key fields a class matches on (vGPU `profileName`, extraConfig and `advancedProperties` keys) contain wildcard characters.

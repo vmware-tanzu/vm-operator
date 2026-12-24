@@ -2429,17 +2429,17 @@ func withNewClassFields(class *vmopv1.VirtualMachineClass) *vmopv1.VirtualMachin
 		},
 	}
 	spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
-		ChangeBlockTracking:           &vmopv1.BoolDefault{Default: ptrTo(true)},
-		BootDiskCapacity:              &vmopv1.QuantityDefault{Default: ptrTo(resource.MustParse("20Gi"))},
-		DefaultVolumeProvisioningMode: &vmopv1.VolumeProvisioningModeDefault{Default: vmopv1.VolumeProvisioningModeThick},
+		ChangeBlockTracking:           &vmopv1.ChangeBlockTrackingPolicy{Default: ptrTo(true)},
+		BootDiskCapacity:              &vmopv1.BootDiskCapacityPolicy{Default: ptrTo(resource.MustParse("20Gi"))},
+		DefaultVolumeProvisioningMode: &vmopv1.VolumeProvisioningModePolicy{Default: vmopv1.VolumeProvisioningModeThick},
 	}
 	spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
-		BootDelay:           &vmopv1.DurationDefault{Default: &metav1.Duration{Duration: 5 * time.Second}},
-		Firmware:            &vmopv1.FirmwareDefault{Default: vmopv1.VirtualMachineBootOptionsFirmwareTypeEFI},
-		NetworkBootProtocol: &vmopv1.NetworkBootProtocolDefault{Default: vmopv1.VirtualMachineBootOptionsNetworkBootProtocolIP6},
-		BootRetry:           &vmopv1.BootRetryDefault{Default: vmopv1.VirtualMachineBootOptionsBootRetryEnabled},
-		BootRetryDelay:      &vmopv1.DurationDefault{Default: &metav1.Duration{Duration: time.Minute}},
-		EFISecureBoot:       &vmopv1.EFISecureBootDefault{Default: vmopv1.VirtualMachineBootOptionsEFISecureBootEnabled},
+		BootDelay:           &vmopv1.BootDelayPolicy{Default: &metav1.Duration{Duration: 5 * time.Second}},
+		Firmware:            &vmopv1.FirmwarePolicy{Default: vmopv1.VirtualMachineBootOptionsFirmwareTypeEFI},
+		NetworkBootProtocol: &vmopv1.NetworkBootProtocolPolicy{Default: vmopv1.VirtualMachineBootOptionsNetworkBootProtocolIP6},
+		BootRetry:           &vmopv1.BootRetryPolicy{Default: vmopv1.VirtualMachineBootOptionsBootRetryEnabled},
+		BootRetryDelay:      &vmopv1.BootRetryDelayPolicy{Default: &metav1.Duration{Duration: time.Minute}},
+		EFISecureBoot:       &vmopv1.EFISecureBootPolicy{Default: vmopv1.VirtualMachineBootOptionsEFISecureBootEnabled},
 	}
 	spec.Hardware.VGPUs.Default[0].EnableUVM = ptrTo(true)
 	(*spec.Hardware.VGPUs.Allowed)[0].EnableUVM = &vmopv1.BoolPolicy{Default: ptrTo(false), AllowOverride: ptrTo(false)}

@@ -92,6 +92,17 @@ func expectFixedRange(r *vmopv1.ResourceQuantityRange, want resource.Quantity, w
 	Expect(r.Default.Cmp(want)).To(BeZero(), "%s default is %s, want %s", what, r.Default, &want)
 }
 
+// expectFixedCPU asserts that the vCPU range is fixed at the given count, which
+// is how a legacy count is represented in v1alpha6.
+func expectFixedCPU(r *vmopv1.IntRange, want int64, what string) {
+	ginkgo.GinkgoHelper()
+
+	Expect(r).NotTo(BeNil(), "%s range is unset", what)
+	Expect(r.Min).To(HaveValue(BeEquivalentTo(want)), "%s min", what)
+	Expect(r.Max).To(HaveValue(BeEquivalentTo(want)), "%s max", what)
+	Expect(r.Default).To(HaveValue(BeEquivalentTo(want)), "%s default", what)
+}
+
 // expectLegacyAllocation asserts how a legacy request or limit appears in
 // v1alpha6: a zero legacy value is an unset range and anything else a fixed
 // range.

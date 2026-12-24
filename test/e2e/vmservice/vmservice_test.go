@@ -317,6 +317,12 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 			Context("CLASS-DEVICES", func() {
 				flexvmclasses.ClassDevicesSpec(context.TODO(), input)
 			})
+			Context("CLASS-STATUS", func() {
+				flexvmclasses.ClassStatusSpec(context.TODO(), input)
+			})
+			Context("CLASS-PARENT", func() {
+				flexvmclasses.ClassParentSpec(context.TODO(), input)
+			})
 			Context("STAGED-UPGRADE", func() {
 				flexvmclasses.UpgradeSpec(context.TODO(), input)
 			})

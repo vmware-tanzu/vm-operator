@@ -685,6 +685,9 @@ const (
 
 // VirtualMachineBootOptionsNetworkBootProtocol represents the protocol to
 // use during PXE network boot or NetBoot.
+// +enum
+//
+// Its values are IP versions.
 type VirtualMachineBootOptionsNetworkBootProtocol string
 
 const (
@@ -695,6 +698,9 @@ const (
 // +kubebuilder:validation:Enum=bios;efi
 
 // VirtualMachineBootOptionsFirmwareType represents the firmware to use.
+// +enum
+//
+// Its values are firmware types.
 type VirtualMachineBootOptionsFirmwareType string
 
 const (
@@ -717,6 +723,9 @@ const (
 
 // VirtualMachineBootOptionsEFISecureBoot represents whether the virtual machine will
 // perform EFI Secure Boot.
+// +enum
+//
+// Its values turn secure boot on or off.
 type VirtualMachineBootOptionsEFISecureBoot string
 
 const (
@@ -726,6 +735,9 @@ const (
 
 // VirtualMachineBootOptionsBootRetry represents whether a virtual machine that fails to boot
 // will automatically try again.
+// +enum
+//
+// Its values turn boot retry on or off.
 type VirtualMachineBootOptionsBootRetry string
 
 const (
@@ -1302,17 +1314,17 @@ type VirtualMachineSpec struct {
 	Policies []PolicySpec `json:"policies,omitempty"`
 
 	// +optional
-	// +kubebuilder:validation:XValidation:rule="type(self) != string || !self.endsWith('m')",message="CPU must be a whole number of vCPUs (e.g. '4'). The 'm' (milli) suffix is not supported."
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=2147483647
 
-	// CPU is the guest-visible vCPU count and must be a whole number
-	// (e.g. "4"). Maps to ConfigSpec.NumCPUs.
+	// CPU is the guest-visible vCPU count. Maps to ConfigSpec.NumCPUs.
 	// When set, overrides the corresponding VirtualMachineClass hardware
 	// value.
 	//
 	// An increase can be applied while the VM is powered on when
 	// cpuAdvanced.hotAddEnabled is already enabled on the live VM; a
 	// decrease always requires power-off.
-	CPU *resource.Quantity `json:"cpu,omitempty"`
+	CPU *int32 `json:"cpu,omitempty"`
 
 	// +optional
 

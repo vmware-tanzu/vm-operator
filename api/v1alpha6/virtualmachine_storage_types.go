@@ -30,6 +30,9 @@ const (
 
 // VolumeProvisioningMode is the type used to express the
 // desired or observed provisioning mode for a virtual machine disk.
+// +enum
+//
+// Its values are disk provisioning types.
 type VolumeProvisioningMode string
 
 const (

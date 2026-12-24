@@ -61,7 +61,7 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 	Context("spec.cpu — powered-off", func() {
 		BeforeEach(func() {
 			poweredOn = false
-			q := resource.MustParse("8")
+			q := int32(8)
 			vm.Spec.CPU = &q
 		})
 		It("writes NumCPUs to cs", func() {
@@ -76,7 +76,7 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 		BeforeEach(func() {
 			poweredOn = true
 			liveCI.CpuHotAddEnabled = ptr.To(false)
-			q := resource.MustParse("8")
+			q := int32(8)
 			vm.Spec.CPU = &q
 		})
 		It("does not write NumCPUs", func() {
@@ -92,7 +92,7 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 			poweredOn = true
 			liveCI.Hardware.NumCPU = 4
 			liveCI.CpuHotAddEnabled = ptr.To(true)
-			q := resource.MustParse("8") // 8 > 4 → increase
+			q := int32(8) // 8 > 4 → increase
 			vm.Spec.CPU = &q
 		})
 		It("writes NumCPUs (hot-add allowed)", func() {
@@ -108,7 +108,7 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 			poweredOn = true
 			liveCI.Hardware.NumCPU = 8
 			liveCI.CpuHotAddEnabled = ptr.To(true)
-			q := resource.MustParse("4") // 4 < 8 → decrease, not hot-pluggable
+			q := int32(4) // 4 < 8 → decrease, not hot-pluggable
 			vm.Spec.CPU = &q
 		})
 		It("does not write NumCPUs", func() {
@@ -134,7 +134,7 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 			poweredOn = true
 			liveCI.Hardware.NumCPU = 4
 			liveCI.CpuHotAddEnabled = ptr.To(true)
-			q := resource.MustParse("4") // same as live
+			q := int32(4) // same as live
 			vm.Spec.CPU = &q
 		})
 		It("does not write NumCPUs (no diff)", func() {
@@ -209,6 +209,90 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 		})
 		It("does not add to blockedPowerOff (hot-pluggable)", func() {
 			Expect(blockedPO).NotTo(ContainElement(ContainSubstring("cpu")))
+		})
+	})
+
+	Context("resources.shares — powered-on", func() {
+		BeforeEach(func() {
+			poweredOn = true
+			liveCI.CpuAllocation = &vimtypes.ResourceAllocationInfo{
+				Shares: &vimtypes.SharesInfo{Level: vimtypes.SharesLevelNormal},
+			}
+			liveCI.MemoryAllocation = &vimtypes.ResourceAllocationInfo{
+				Shares: &vimtypes.SharesInfo{Level: vimtypes.SharesLevelHigh},
+			}
+		})
+
+		When("the spec sets no shares, and live is not Normal", func() {
+			It("leaves the live shares alone", func() {
+				Expect(cs.MemoryAllocation).To(BeNil())
+				Expect(cs.CpuAllocation).To(BeNil())
+			})
+		})
+
+		When("the spec sets a different CPU level", func() {
+			BeforeEach(func() {
+				vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
+					Shares: &vmopv1.VirtualMachineResourceShares{
+						CPU: &vmopv1.VirtualMachineSharesSpec{Level: vmopv1.SharesLevelLow},
+					},
+				}
+			})
+			It("writes the level and does not block power-on edits", func() {
+				Expect(cs.CpuAllocation).NotTo(BeNil())
+				Expect(cs.CpuAllocation.Shares).To(Equal(&vimtypes.SharesInfo{Level: vimtypes.SharesLevelLow}))
+				Expect(blockedPO).To(BeEmpty())
+			})
+		})
+
+		When("the spec sets Custom memory shares", func() {
+			BeforeEach(func() {
+				vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
+					Shares: &vmopv1.VirtualMachineResourceShares{
+						Memory: &vmopv1.VirtualMachineSharesSpec{
+							Level: vmopv1.SharesLevelCustom,
+							Value: ptr.To[int32](4000),
+						},
+					},
+				}
+			})
+			It("writes the level and the count", func() {
+				Expect(cs.MemoryAllocation).NotTo(BeNil())
+				Expect(cs.MemoryAllocation.Shares).To(Equal(&vimtypes.SharesInfo{
+					Level:  vimtypes.SharesLevelCustom,
+					Shares: 4000,
+				}))
+			})
+		})
+
+		When("the spec matches the live shares", func() {
+			BeforeEach(func() {
+				vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
+					Shares: &vmopv1.VirtualMachineResourceShares{
+						Memory: &vmopv1.VirtualMachineSharesSpec{Level: vmopv1.SharesLevelHigh},
+					},
+				}
+			})
+			It("writes nothing for shares", func() {
+				Expect(cs.MemoryAllocation).To(BeNil())
+			})
+		})
+
+		When("a live custom count differs from the spec", func() {
+			BeforeEach(func() {
+				liveCI.CpuAllocation.Shares = &vimtypes.SharesInfo{Level: vimtypes.SharesLevelCustom, Shares: 100}
+				vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
+					Shares: &vmopv1.VirtualMachineResourceShares{
+						CPU: &vmopv1.VirtualMachineSharesSpec{
+							Level: vmopv1.SharesLevelCustom,
+							Value: ptr.To[int32](200),
+						},
+					},
+				}
+			})
+			It("writes the new count", func() {
+				Expect(cs.CpuAllocation.Shares.Shares).To(Equal(int32(200)))
+			})
 		})
 	})
 
@@ -898,7 +982,7 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 		BeforeEach(func() {
 			poweredOn = false
 			liveCI.Hardware.NumCPU = 4
-			q := resource.MustParse("4")
+			q := int32(4)
 			vm.Spec.CPU = &q
 			cs.NumCPUs = 8 // class wrote 8
 		})
@@ -923,7 +1007,7 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 		BeforeEach(func() {
 			poweredOn = false
 			liveCI.Hardware.NumCPU = 4
-			q := resource.MustParse("4")
+			q := int32(4)
 			vm.Spec.CPU = &q
 			cs.NumCPUs = 4 // class already agrees with spec
 		})
@@ -936,7 +1020,7 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 		BeforeEach(func() {
 			poweredOn = false
 			liveCI.Hardware.NumCPU = 4
-			q := resource.MustParse("4")
+			q := int32(4)
 			vm.Spec.CPU = &q
 			// cs.NumCPUs=0 (class did not change CPU)
 		})

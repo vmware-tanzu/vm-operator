@@ -239,6 +239,13 @@ func (m mutator) resolveLegacyCPUStep(
 // as it is, and a later write resolves it.
 func (m mutator) resolveLegacyCPU(ctx *pkgctx.WebhookRequestContext, class *vmopv1.VirtualMachineClass) bool {
 	legacy := vmopv1.ParseClassLegacyCPU(class.Annotations)
+	// A ConfigSpec allocation is already a frequency, and no older API reads
+	// it in cores.
+	if vmopv1.ClassCPUAllocationInConfigSpec(&class.Spec, legacy) &&
+		legacy.Requests.MHz == 0 && legacy.Limits.MHz == 0 {
+
+		return false
+	}
 
 	var (
 		requests = class.Spec.Resources.Requests.CPUFrequency

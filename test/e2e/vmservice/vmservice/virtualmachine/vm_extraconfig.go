@@ -18,7 +18,6 @@ import (
 	"github.com/vmware/govmomi/vim25"
 	"github.com/vmware/govmomi/vim25/mo"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	e2eframework "k8s.io/kubernetes/test/e2e/framework"
@@ -826,7 +825,7 @@ func VMExtraConfigSpec(ctx context.Context, inputGetter func() VMExtraConfigSpec
 			By("Patching spec.cpu=4 and vnumaNodeCount=4/coresPerSocket=1 while powered off")
 			latest := getExtraConfigVM(ctx, svClusterClient, vmKey)
 			patch := ctrlclient.MergeFrom(latest.DeepCopy())
-			latest.Spec.CPU = ptr.To(resource.MustParse("4"))
+			latest.Spec.CPU = ptr.To[int32](4)
 			latest.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
 				Topology: &vmopv1.VirtualMachineCPUTopologySpec{
 					CoresPerSocket: ptr.To(int32(1)),

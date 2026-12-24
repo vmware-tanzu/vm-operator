@@ -284,6 +284,14 @@ func expectAdvancedPresetOneCopy(g Gomega, class *vmopv1.VirtualMachineClass) {
 					typedExtra, typedExtraFound = item.Value, true
 				}
 			}
+			if typedExtraFound {
+				// The key is one the legacy class supplied, so the converted
+				// class allows it with its own value only.
+				g.Expect(advanced.ExtraConfig.Allowed).To(HaveValue(ContainElement(And(
+					HaveField("Key", HaveValue(Equal("example.vmclass-upgrade"))),
+					HaveField("Value", HaveValue(HaveField("Allowed", HaveValue(Equal([]string{typedExtra}))))),
+				))), "example.vmclass-upgrade is not fixed to its value")
+			}
 		}
 	}
 
@@ -643,7 +651,7 @@ func verifyLegacyCase(
 			pkgconst.ClassZoneBackfillVersion))
 	}, 5*time.Minute, 5*time.Second).Should(Succeed())
 	Expect(string(class.UID)).To(Equal(rec.ClassUID))
-	expectFixedRange(class.Spec.CPU, *resource.NewQuantity(rec.CPUs, resource.DecimalSI), "size cpu")
+	expectFixedCPU(class.Spec.CPU, rec.CPUs, "size cpu")
 	expectFixedRange(class.Spec.Memory, rec.Memory, "size memory")
 	// A legacy CPU request or limit is in cores and converts to a frequency
 	// with the cluster minimum host frequency, so each case checks its own.
@@ -745,10 +753,10 @@ func editClass(
 		g.Expect(client.Get(ctx, classKey, class)).To(Succeed())
 		g.Expect(class.Spec.CPU).NotTo(BeNil())
 		g.Expect(class.Spec.Memory).NotTo(BeNil())
-		g.Expect(class.Spec.CPU.Default.Value()).To(BeEquivalentTo(*edited.CPUCount))
+		g.Expect(*class.Spec.CPU.Default).To(BeEquivalentTo(*edited.CPUCount))
 		g.Expect(class.Spec.Memory.Default.Value()).To(BeEquivalentTo(int64(*edited.MemoryMB) * mib))
 	}, 5*time.Minute, 5*time.Second).Should(Succeed(), "the VI admin edit must be reflected in the v1alpha6 view")
-	expectFixedRange(class.Spec.CPU, *resource.NewQuantity(int64(*edited.CPUCount), resource.DecimalSI), "edited size cpu")
+	expectFixedCPU(class.Spec.CPU, int64(*edited.CPUCount), "edited size cpu")
 	expectFixedRange(class.Spec.Memory, *resource.NewQuantity(int64(*edited.MemoryMB)*mib, resource.BinarySI), "edited size memory")
 	Expect(string(class.UID)).To(Equal(rec.ClassUID))
 	if c.VerifyEdited != nil {

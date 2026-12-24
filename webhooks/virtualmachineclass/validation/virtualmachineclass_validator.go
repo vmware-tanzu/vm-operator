@@ -35,7 +35,7 @@ const (
 	invalidMemoryReqMsg = "memory request must not be larger than the memory limit"
 )
 
-// +kubebuilder:webhook:verbs=create;update,path=/default-validate-vmoperator-vmware-com-v1alpha6-virtualmachineclass,mutating=false,failurePolicy=fail,groups=vmoperator.vmware.com,resources=virtualmachineclasses,versions=v1alpha6,name=default.validating.virtualmachineclass.v1alpha6.vmoperator.vmware.com,sideEffects=None,admissionReviewVersions=v1;v1beta1
+// +kubebuilder:webhook:verbs=create;update;delete,path=/default-validate-vmoperator-vmware-com-v1alpha6-virtualmachineclass,mutating=false,failurePolicy=fail,groups=vmoperator.vmware.com,resources=virtualmachineclasses,versions=v1alpha6,name=default.validating.virtualmachineclass.v1alpha6.vmoperator.vmware.com,sideEffects=None,admissionReviewVersions=v1;v1beta1
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclasses,verbs=get;list
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclasses/status,verbs=get
 
@@ -51,13 +51,15 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr ctrlmgr.Manager) err
 }
 
 // NewValidator returns the package's Validator.
-func NewValidator(_ client.Client) builder.Validator {
+func NewValidator(c client.Client) builder.Validator {
 	return validator{
+		client:    c,
 		converter: runtime.DefaultUnstructuredConverter,
 	}
 }
 
 type validator struct {
+	client    client.Client
 	converter runtime.UnstructuredConverter
 }
 
@@ -74,6 +76,13 @@ func (v validator) ValidateCreate(ctx *pkgctx.WebhookRequestContext) admission.R
 	var fieldErrs field.ErrorList
 
 	fieldErrs = append(fieldErrs, validateIdentity(ctx, vmClass)...)
+	fieldErrs = append(fieldErrs, validateParentClassRefsCount(ctx, vmClass)...)
+	fieldErrs = append(fieldErrs, validateParentClassConfigSpec(vmClass)...)
+	cycleErrs, err := validateParentClassRefsCycle(ctx, v.client, vmClass)
+	if err != nil {
+		return webhook.Errored(http.StatusInternalServerError, err)
+	}
+	fieldErrs = append(fieldErrs, cycleErrs...)
 	fieldErrs = append(fieldErrs, v.validatePolicies(ctx, vmClass)...)
 	vGPUErrs, warnings := v.validateVGPUs(vmClass.Spec.Hardware.VGPUs)
 	fieldErrs = append(fieldErrs, vGPUErrs...)
@@ -91,8 +100,19 @@ func (v validator) ValidateCreate(ctx *pkgctx.WebhookRequestContext) admission.R
 	return common.BuildValidationResponse(ctx, warnings, validationErrs, nil)
 }
 
-func (v validator) ValidateDelete(*pkgctx.WebhookRequestContext) admission.Response {
-	return admission.Allowed("")
+func (v validator) ValidateDelete(ctx *pkgctx.WebhookRequestContext) admission.Response {
+	// For a delete, the object is the class being deleted.
+	vmClass, err := v.vmClassFromUnstructured(ctx.Obj)
+	if err != nil {
+		return webhook.Errored(http.StatusBadRequest, err)
+	}
+
+	validationErrs, err := validateNotParentOfClass(ctx, v.client, vmClass)
+	if err != nil {
+		return webhook.Errored(http.StatusInternalServerError, err)
+	}
+
+	return common.BuildValidationResponse(ctx, nil, validationErrs, nil)
 }
 
 func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.Response {
@@ -109,6 +129,25 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 	var fieldErrs field.ErrorList
 
 	fieldErrs = append(fieldErrs, validateIdentity(ctx, vmClass)...)
+
+	// Check the parent references only when they change, so an update that
+	// leaves them alone is not rejected for a cycle that another class's edit
+	// completed, or for a reference written while the capability was on. The
+	// configSpec rule also runs when configSpec changes.
+	refsChanged := !apiequality.Semantic.DeepEqual(vmClass.Spec.ParentClassRefs, oldVMClass.Spec.ParentClassRefs)
+	if refsChanged ||
+		!apiequality.Semantic.DeepEqual(vmClass.Spec.ConfigSpec, oldVMClass.Spec.ConfigSpec) {
+
+		fieldErrs = append(fieldErrs, validateParentClassConfigSpec(vmClass)...)
+	}
+	if refsChanged {
+		fieldErrs = append(fieldErrs, validateParentClassRefsCount(ctx, vmClass)...)
+		cycleErrs, err := validateParentClassRefsCycle(ctx, v.client, vmClass)
+		if err != nil {
+			return webhook.Errored(http.StatusInternalServerError, err)
+		}
+		fieldErrs = append(fieldErrs, cycleErrs...)
+	}
 
 	// Check requests, limits and device policies only when they change, so an
 	// update that leaves them alone, such as vCenter re-syncing a class, is not
@@ -369,9 +408,8 @@ func validateCPUTopology(class *vmopv1.VirtualMachineClass) field.ErrorList {
 		return field.ErrorList{field.Invalid(path, *nodes,
 			"a positive vnumaNodeCount default requires positive coresPerSocket default")}
 	}
-	size := vmopv1.ClassResourceDefault(class.Spec.CPU)
-	count, whole := size.AsInt64()
-	if !whole || count <= 0 || count%int64(*nodes) != 0 {
+	count := vmopv1.ClassCPUDefault(class.Spec.CPU)
+	if count <= 0 || count%int64(*nodes) != 0 {
 		return field.ErrorList{field.Invalid(path, *nodes,
 			"a positive vnumaNodeCount default requires a divisible CPU size default")}
 	}
@@ -430,7 +468,7 @@ func validateRawConfigSpecKeys(class *vmopv1.VirtualMachineClass) field.ErrorLis
 	for _, key := range vmopv1.ExpressibleClassConfigSpecKeys(spec) {
 		errs = append(errs, field.Invalid(
 			field.NewPath("spec", "configSpec", key), "",
-			"set this value with the typed field in spec.cpuAdvanced or spec.memoryAdvanced instead"))
+			"set this value with the typed field in spec.resources, spec.cpuAdvanced or spec.memoryAdvanced instead"))
 	}
 	for _, key := range vmopv1.ExpressibleClassExtraConfigKeys(spec) {
 		errs = append(errs, field.Invalid(

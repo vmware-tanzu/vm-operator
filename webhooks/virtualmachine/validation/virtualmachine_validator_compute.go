@@ -6,7 +6,6 @@ package validation
 
 import (
 	"fmt"
-	"math"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -130,25 +129,13 @@ func validateComputeResourceFields(specPath *field.Path, vm *vmopv1.VirtualMachi
 }
 
 // validateComputeSize checks that spec.cpu and spec.memory are greater than 0
-// when set, and that spec.cpu does not exceed the int32 range that
-// OverwriteSpecComputeConfig converts it into for ConfigSpec.NumCPUs.
+// when set.
 func validateComputeSize(specPath *field.Path, vm *vmopv1.VirtualMachine) field.ErrorList {
 	var allErrs field.ErrorList
-	if cpu := vm.Spec.CPU; cpu != nil {
-		switch {
-		case cpu.IsZero() || cpu.Value() < 0:
-			allErrs = append(allErrs, field.Invalid(
-				specPath.Child("cpu"), cpu.String(),
-				"must be greater than 0 when set"))
-		case cpu.Value() > math.MaxInt32:
-			allErrs = append(allErrs, field.Invalid(
-				specPath.Child("cpu"), cpu.String(),
-				fmt.Sprintf("must not exceed %d", math.MaxInt32)))
-		case cpu.Cmp(*resource.NewQuantity(cpu.Value(), resource.DecimalSI)) != 0:
-			allErrs = append(allErrs, field.Invalid(
-				specPath.Child("cpu"), cpu.String(),
-				"must be a whole number of vCPUs"))
-		}
+	if cpu := vm.Spec.CPU; cpu != nil && *cpu <= 0 {
+		allErrs = append(allErrs, field.Invalid(
+			specPath.Child("cpu"), *cpu,
+			"must be greater than 0 when set"))
 	}
 	if mem := vm.Spec.Memory; mem != nil && (mem.IsZero() || mem.Value() < 0) {
 		allErrs = append(allErrs, field.Invalid(
@@ -412,7 +399,7 @@ func validateComputeTopology(specPath *field.Path, vm *vmopv1.VirtualMachine) fi
 	if t.VNUMANodeCount != nil && *t.VNUMANodeCount > 0 &&
 		t.CoresPerSocket != nil && *t.CoresPerSocket > 0 {
 		if vm.Spec.CPU != nil {
-			numCPU := vm.Spec.CPU.Value()
+			numCPU := int64(*vm.Spec.CPU)
 			vnumaNodes := int64(*t.VNUMANodeCount)
 			coresPerSocket := int64(*t.CoresPerSocket)
 

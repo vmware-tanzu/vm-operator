@@ -230,7 +230,7 @@ var _ = Describe("Utils", func() {
 							obj, err := vsphere.GetVirtualMachineClass(vmCtx, k8sClient)
 							Expect(err).ToNot(HaveOccurred())
 							Expect(obj).ToNot(BeNil())
-							Expect(obj.Spec.CPU.Default.String()).To(Equal("2"))
+							Expect(obj.Spec.CPU.Default).To(HaveValue(Equal(int32(2))))
 							Expect(obj.Spec.Memory.Default.String()).To(Equal("1Gi"))
 							configSpec, err := util.UnmarshalConfigSpecFromJSON(obj.Spec.ConfigSpec)
 							Expect(err).ToNot(HaveOccurred())

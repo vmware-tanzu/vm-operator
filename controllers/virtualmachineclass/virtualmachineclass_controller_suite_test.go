@@ -19,7 +19,13 @@ import (
 )
 
 var suite = builder.NewTestSuiteForControllerWithContext(
-	pkgcfg.NewContextWithDefaultConfig(),
+	// The zone status watches ConfigTarget and Zone, which the controller only
+	// registers when this feature is on.
+	pkgcfg.UpdateContext(
+		pkgcfg.NewContextWithDefaultConfig(),
+		func(config *pkgcfg.Config) {
+			config.Features.VMServiceClasslessVM = true
+		}),
 	virtualmachineclass.AddToManager,
 	manager.InitializeProvidersNoopFn)
 
@@ -35,7 +41,7 @@ var _ = AfterSuite(suite.AfterSuite)
 func setConfigSpec(vmClass *vmopv1.VirtualMachineClass) {
 	var spec types.VirtualMachineConfigSpec
 	if r := vmClass.Spec.CPU; r != nil && r.Default != nil {
-		spec.NumCPUs = int32(r.Default.Value())
+		spec.NumCPUs = *r.Default
 	}
 	if r := vmClass.Spec.Memory; r != nil && r.Default != nil {
 		spec.MemoryMB = r.Default.Value()

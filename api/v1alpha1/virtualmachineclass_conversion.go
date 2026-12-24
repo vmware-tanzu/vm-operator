@@ -49,6 +49,10 @@ func Convert_v1alpha1_VirtualMachineClass_To_v1alpha6_VirtualMachineClass(in *Vi
 	}
 	vmopv1.ApplyClassCPUCores(&out.Spec, &out.ObjectMeta,
 		in.Spec.Policies.Resources.Requests.Cpu, in.Spec.Policies.Resources.Limits.Cpu)
+	requests, limits := in.Spec.Policies.Resources.Requests, in.Spec.Policies.Resources.Limits
+	vmopv1.ApplyClassAllocations(&out.Spec, &out.ObjectMeta, in.Spec.ConfigSpec,
+		vmopv1.ClassLegacyAllocation{Request: &requests.Cpu, Limit: &limits.Cpu},
+		vmopv1.ClassLegacyAllocation{Request: &requests.Memory, Limit: &limits.Memory})
 	return nil
 }
 
@@ -58,6 +62,10 @@ func Convert_v1alpha6_VirtualMachineClass_To_v1alpha1_VirtualMachineClass(in *vm
 		return err
 	}
 	out.Spec.Policies.Resources.Requests.Cpu, out.Spec.Policies.Resources.Limits.Cpu = vmopv1.ProjectClassCPUCores(&in.Spec, in.Annotations)
+	requests, limits := &out.Spec.Policies.Resources.Requests, &out.Spec.Policies.Resources.Limits
+	vmopv1.ProjectClassAllocations(&in.Spec, in.Annotations, &out.Spec.ConfigSpec,
+		vmopv1.ClassLegacyAllocation{Request: &requests.Cpu, Limit: &limits.Cpu},
+		vmopv1.ClassLegacyAllocation{Request: &requests.Memory, Limit: &limits.Memory})
 	return vmopv1.PreserveClassConversionData(in, &out.ObjectMeta)
 }
 
@@ -92,6 +100,7 @@ func Convert_v1alpha6_VirtualMachineClassSpec_To_v1alpha1_VirtualMachineClassSpe
 		return err
 	}
 	out.ConfigSpec = vmopv1.ProjectClassConfigSpecForOlderAPI(in)
+	vmopv1.ClearClassPolicyMemory(in, &out.Policies.Resources.Requests.Memory, &out.Policies.Resources.Limits.Memory)
 	return nil
 }
 

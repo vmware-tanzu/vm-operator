@@ -24,6 +24,10 @@ const (
 type LegacyClassResourcesSet struct {
 	CPU    bool
 	Memory bool
+	// CPUInCores reports that policies.resources sets a CPU request or limit
+	// in cores, which spec.resources cannot hold, so it replaces the
+	// ConfigSpec CPU allocation. A limit of -1 does not.
+	CPUInCores bool
 }
 
 // SharesLevelFromConfigSpec returns the class level a vSphere level names.
@@ -200,5 +204,7 @@ func NewLegacyClassResourcesSet(requestCPU, limitCPU, requestMemory, limitMemory
 	return LegacyClassResourcesSet{
 		CPU:    !requestCPU.IsZero() || !limitCPU.IsZero(),
 		Memory: !requestMemory.IsZero() || !limitMemory.IsZero(),
+
+		CPUInCores: requestCPU.Sign() > 0 || limitCPU.Sign() > 0,
 	}
 }

@@ -226,6 +226,38 @@ func unitTestsValidateCreate() {
 			return ctx.ValidateCreate(&ctx.WebhookRequestContext)
 		}
 
+		DescribeTable("CPU and memory allocations",
+			func(allocations string, allowed bool, path string) {
+				// A typed default would supply the raw value, so set none.
+				ctx.vmClass.Spec.Resources = vmopv1.VirtualMachineClassResources{}
+				response := create(`{"_typeName":"VirtualMachineConfigSpec",`+allocations+`}`, nil)
+				Expect(response.Allowed).To(Equal(allowed))
+				if !allowed {
+					Expect(string(response.Result.Reason)).To(ContainSubstring(path))
+					return
+				}
+				if path == "" {
+					Expect(response.Warnings).To(BeEmpty())
+					return
+				}
+				Expect(response.Warnings).To(ContainElement(ContainSubstring(path)))
+			},
+			Entry("denies a reservation", `"cpuAllocation":{"reservation":100}`,
+				false, "spec.configSpec.cpuAllocation.reservation"),
+			Entry("denies a limit", `"memoryAllocation":{"limit":1024}`,
+				false, "spec.configSpec.memoryAllocation.limit"),
+			Entry("denies a limit of -1", `"memoryAllocation":{"limit":-1}`,
+				false, "spec.configSpec.memoryAllocation.limit"),
+			Entry("allows a limit of 0 with a warning", `"cpuAllocation":{"limit":0}`,
+				true, "spec.configSpec.cpuAllocation.limit"),
+			Entry("allows a reservation of 0 with a warning", `"memoryAllocation":{"reservation":0}`,
+				true, "spec.configSpec.memoryAllocation.reservation"),
+			Entry("allows a reservation above its limit with a warning", `"cpuAllocation":{"reservation":20,"limit":10}`,
+				true, "spec.configSpec.cpuAllocation.reservation"),
+			Entry("allows members with no typed field", `"cpuAllocation":{"expandableReservation":false,"shares":{"level":"high","shares":0}}`,
+				true, ""),
+		)
+
 		It("denies an expressible value and names the path", func() {
 			response := create(`{"_typeName":"VirtualMachineConfigSpec","numCoresPerSocket":4}`, nil)
 			Expect(response.Allowed).To(BeFalse())
@@ -984,3 +1016,54 @@ var _ = Describe("class id and name", Label(testlabels.API, testlabels.Validatio
 		Entry("rejects a name that differs from metadata.name", "abc123", "silver", false),
 	)
 })
+
+var _ = Describe("class ConfigSpec allocations next to typed resources",
+	Label(testlabels.API, testlabels.Validation, testlabels.Webhook), func() {
+
+		const (
+			shares = `"shares":{"level":"custom","shares":123}`
+			memory = `{"memoryAllocation":`
+		)
+
+		request := func() vmopv1.VirtualMachineClassResourceSpec {
+			return vmopv1.VirtualMachineClassResourceSpec{
+				Memory: vmopv1.FixedClassResource(resource.MustParse("1Gi")),
+			}
+		}
+		It("denies a raw limit on a new class with a typed request, not its shares", func() {
+			ctx := newUnitTestContextForValidatingWebhook(false)
+			ctx.vmClass.Spec.Resources = vmopv1.VirtualMachineClassResources{Requests: request()}
+			ctx.vmClass.Spec.ConfigSpec = []byte(memory + `{"limit":2048,` + shares + `}}`)
+			obj, err := builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.Obj = obj
+
+			response := ctx.ValidateCreate(&ctx.WebhookRequestContext)
+			Expect(response.Allowed).To(BeFalse())
+			Expect(string(response.Result.Reason)).To(ContainSubstring("spec.configSpec.memoryAllocation.limit"))
+			Expect(string(response.Result.Reason)).ToNot(ContainSubstring("shares"))
+			Expect(response.Warnings).To(BeEmpty())
+		})
+
+		// The class controller writes a class back unchanged to make it ready,
+		// so what conversion leaves in the ConfigSpec must be admitted.
+		DescribeTable("admits an update that leaves the ConfigSpec alone",
+			func(allocation string) {
+				ctx := newUnitTestContextForValidatingWebhook(true)
+				ctx.oldVMClass.Spec.Resources = vmopv1.VirtualMachineClassResources{Requests: request()}
+				ctx.oldVMClass.Spec.ConfigSpec = []byte(memory + allocation + `}`)
+				var err error
+				ctx.WebhookRequestContext.OldObj, err = builder.ToUnstructured(ctx.oldVMClass)
+				Expect(err).ToNot(HaveOccurred())
+				ctx.WebhookRequestContext.Obj, err = builder.ToUnstructured(ctx.oldVMClass.DeepCopy())
+				Expect(err).ToNot(HaveOccurred())
+
+				response := ctx.ValidateUpdate(&ctx.WebhookRequestContext)
+				Expect(response.Allowed).To(BeTrue(), "%v", response.Result)
+			},
+			Entry("with a reservation of 0", `{"reservation":0}`),
+			Entry("with a limit of 0", `{"limit":0}`),
+			Entry("with a reservation above its limit", `{"reservation":2048,"limit":1024}`),
+			Entry("with only shares", `{`+shares+`}`),
+		)
+	})

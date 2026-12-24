@@ -1944,11 +1944,16 @@ spec:
                       and validates its shape.
                     properties:
                       allowOverride:
-                        description: AllowOverride permits a different value below
-                          this class.
+                        description: |-
+                          AllowOverride permits a VM of this class to set a different value. When
+                          false, the default is fixed and a VM may not change it.
+                          If unset, a VM may set a different value.
                         type: boolean
                       default:
-                        description: Default is the value supplied by the class.
+                        description: |-
+                          Default is the value supplied by the class. It must be set when
+                          allowOverride is false.
+                          If unset, the class supplies no value and vSphere decides.
                         type: boolean
                     type: object
                     x-kubernetes-validations:
@@ -2009,11 +2014,16 @@ spec:
                           class stores and validates its shape.
                         properties:
                           allowOverride:
-                            description: AllowOverride permits a different value below
-                              this class.
+                            description: |-
+                              AllowOverride permits a VM of this class to set a different value. When
+                              false, the default is fixed and a VM may not change it.
+                              If unset, a VM may set a different value.
                             type: boolean
                           default:
-                            description: Default is the value supplied by the class.
+                            description: |-
+                              Default is the value supplied by the class. It must be set when
+                              allowOverride is false.
+                              If unset, the class supplies no value and vSphere decides.
                             type: boolean
                         type: object
                         x-kubernetes-validations:
@@ -2028,11 +2038,16 @@ spec:
                           and validates its shape.
                         properties:
                           allowOverride:
-                            description: AllowOverride permits a different value below
-                              this class.
+                            description: |-
+                              AllowOverride permits a VM of this class to set a different value. When
+                              false, the default is fixed and a VM may not change it.
+                              If unset, a VM may set a different value.
                             type: boolean
                           default:
-                            description: Default is the value supplied by the class.
+                            description: |-
+                              Default is the value supplied by the class. It must be set when
+                              allowOverride is false.
+                              If unset, the class supplies no value and vSphere decides.
                             type: boolean
                         type: object
                         x-kubernetes-validations:
@@ -2385,12 +2400,16 @@ spec:
                                 against it are later changes.
                               properties:
                                 allowOverride:
-                                  description: AllowOverride permits a different value
-                                    below this class.
+                                  description: |-
+                                    AllowOverride permits a VM of this class to set a different value. When
+                                    false, the default is fixed and a VM may not change it.
+                                    If unset, a VM may set a different value.
                                   type: boolean
                                 default:
-                                  description: Default is the value supplied by the
-                                    class.
+                                  description: |-
+                                    Default is the value supplied by the class. It must be set when
+                                    allowOverride is false.
+                                    If unset, the class supplies no value and vSphere decides.
                                   type: boolean
                               type: object
                               x-kubernetes-validations:
@@ -4233,11 +4252,16 @@ spec:
                             and validates its shape.
                           properties:
                             allowOverride:
-                              description: AllowOverride permits a different value
-                                below this class.
+                              description: |-
+                                AllowOverride permits a VM of this class to set a different value. When
+                                false, the default is fixed and a VM may not change it.
+                                If unset, a VM may set a different value.
                               type: boolean
                             default:
-                              description: Default is the value supplied by the class.
+                              description: |-
+                                Default is the value supplied by the class. It must be set when
+                                allowOverride is false.
+                                If unset, the class supplies no value and vSphere decides.
                               type: boolean
                           type: object
                           x-kubernetes-validations:
@@ -4299,12 +4323,16 @@ spec:
                                 class stores and validates its shape.
                               properties:
                                 allowOverride:
-                                  description: AllowOverride permits a different value
-                                    below this class.
+                                  description: |-
+                                    AllowOverride permits a VM of this class to set a different value. When
+                                    false, the default is fixed and a VM may not change it.
+                                    If unset, a VM may set a different value.
                                   type: boolean
                                 default:
-                                  description: Default is the value supplied by the
-                                    class.
+                                  description: |-
+                                    Default is the value supplied by the class. It must be set when
+                                    allowOverride is false.
+                                    If unset, the class supplies no value and vSphere decides.
                                   type: boolean
                               type: object
                               x-kubernetes-validations:
@@ -4319,12 +4347,16 @@ spec:
                                 and validates its shape.
                               properties:
                                 allowOverride:
-                                  description: AllowOverride permits a different value
-                                    below this class.
+                                  description: |-
+                                    AllowOverride permits a VM of this class to set a different value. When
+                                    false, the default is fixed and a VM may not change it.
+                                    If unset, a VM may set a different value.
                                   type: boolean
                                 default:
-                                  description: Default is the value supplied by the
-                                    class.
+                                  description: |-
+                                    Default is the value supplied by the class. It must be set when
+                                    allowOverride is false.
+                                    If unset, the class supplies no value and vSphere decides.
                                   type: boolean
                               type: object
                               x-kubernetes-validations:
@@ -4661,12 +4693,16 @@ spec:
                                       against it are later changes.
                                     properties:
                                       allowOverride:
-                                        description: AllowOverride permits a different
-                                          value below this class.
+                                        description: |-
+                                          AllowOverride permits a VM of this class to set a different value. When
+                                          false, the default is fixed and a VM may not change it.
+                                          If unset, a VM may set a different value.
                                         type: boolean
                                       default:
-                                        description: Default is the value supplied
-                                          by the class.
+                                        description: |-
+                                          Default is the value supplied by the class. It must be set when
+                                          allowOverride is false.
+                                          If unset, the class supplies no value and vSphere decides.
                                         type: boolean
                                     type: object
                                     x-kubernetes-validations:

@@ -236,7 +236,10 @@ func ClassPolicyFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 			configSpecs := []string{
 				`{"_typeName":"VirtualMachineConfigSpec"}`,
 				`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep"}`,
-				`{"_typeName":"VirtualMachineConfigSpec","memoryAllocation":{"limit":-1,"reservation":512}}`,
+				// Allocations hold only the members with no typed field.
+				// The typed resources, if any, extend them.
+				`{"_typeName":"VirtualMachineConfigSpec","memoryAllocation":{}}`,
+				`{"_typeName":"VirtualMachineConfigSpec","cpuAllocation":{"shares":{"level":"high","shares":0}},"memoryAllocation":{"expandableReservation":false}}`,
 			}
 			in.Spec.ConfigSpec = json.RawMessage(configSpecs[c.Intn(len(configSpecs))])
 			data, err := json.Marshal(in)

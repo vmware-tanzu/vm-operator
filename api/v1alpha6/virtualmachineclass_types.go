@@ -12,7 +12,7 @@ import (
 )
 
 // Documentation convention: the field comments on the VirtualMachineClass types
-// become the public vAPI reference docs. Every optional field reachable from
+// become the published reference docs. Every optional field reachable from
 // VirtualMachineClassSpec, except controllerName and reservedSlots, has a
 // sentence that starts with "If unset, " and describes what happens when the
 // field is omitted. The test in config/crd enforces this against the generated
@@ -224,13 +224,13 @@ type VirtualMachineClassSpec struct {
 	Network VirtualMachineClassNetwork `json:"network,omitempty"`
 
 	// +optional
-	// +kubebuilder:validation:XValidation:rule="[?self.?min, ?self.?max, ?self.?default].all(q, quantity(string(q)).isInteger() && quantity(string(q)).asInteger() >= 1 && quantity(string(q)).asInteger() <= 2147483647)",message="CPU must be a whole number of vCPUs between 1 and 2147483647"
+	// +kubebuilder:validation:XValidation:rule="(!has(self.min) || self.min >= 1) && (!has(self.max) || self.max >= 1) && (!has(self.default) || self.default >= 1)",message="CPU must be at least 1"
 
 	// CPU is the guest-visible vCPU count. The default, minimum and maximum are
-	// quantity strings holding a whole number from 1 to 2147483647, such as "4".
+	// each at least 1.
 	// If unset, the class supplies no default vCPU count, and
 	// unlistedFieldPolicy decides whether a VM may set one.
-	CPU *ResourceQuantityRange `json:"cpu,omitempty"`
+	CPU *IntRange `json:"cpu,omitempty"`
 
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="[?self.?min, ?self.?max, ?self.?default].all(q, quantity(string(q)).isInteger() && quantity(string(q)).asInteger() >= 4194304 && quantity(string(q)).asInteger() % 4194304 == 0)",message="memory must be a multiple of 4Mi and at least 4Mi"
@@ -355,7 +355,7 @@ type VirtualMachineClassStatus struct {
 // +kubebuilder:resource:scope=Namespaced,shortName=vmclass
 // +kubebuilder:storageversion
 // +kubebuilder:subresource:status
-// +kubebuilder:printcolumn:name="CPU",type="string",JSONPath=".spec.cpu.default"
+// +kubebuilder:printcolumn:name="CPU",type="integer",JSONPath=".spec.cpu.default"
 // +kubebuilder:printcolumn:name="Memory",type="string",JSONPath=".spec.memory.default"
 // +kubebuilder:printcolumn:name="Capabilities",type="string",priority=1,JSONPath=".status.capabilities"
 

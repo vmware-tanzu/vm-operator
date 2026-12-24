@@ -27,7 +27,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"k8s.io/apimachinery/pkg/api/apitesting/fuzzer"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metafuzzer "k8s.io/apimachinery/pkg/apis/meta/fuzzer"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -198,7 +197,7 @@ func ClassPolicyFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 					counts := []int32{0, 1, 2, 4}
 					cpu.Topology.VNUMANodeCount = vmopv1.FixedClassInt(counts[c.Intn(len(counts))])
 					cpu.Topology.CoresPerSocket = vmopv1.FixedClassInt(2)
-					in.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("4"))
+					in.Spec.CPU = vmopv1.FixedClassInt(4)
 				}
 			}
 			if adv := in.Spec.Advanced; adv != nil {

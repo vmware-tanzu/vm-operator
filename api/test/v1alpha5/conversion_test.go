@@ -482,9 +482,9 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				before := spoke.DeepCopyObject()
 				var hub vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&hub)).To(Succeed())
-				Expect(hub.Spec.CPU.Default.String()).To(Equal("4"))
-				Expect(hub.Spec.CPU.Min.Cmp(*hub.Spec.CPU.Default)).To(BeZero())
-				Expect(hub.Spec.CPU.Max.Cmp(*hub.Spec.CPU.Default)).To(BeZero())
+				Expect(hub.Spec.CPU.Default).To(HaveValue(Equal(int32(4))))
+				Expect(hub.Spec.CPU.Min).To(Equal(hub.Spec.CPU.Default))
+				Expect(hub.Spec.CPU.Max).To(Equal(hub.Spec.CPU.Default))
 				Expect(hub.Spec.Memory.Default.String()).To(Equal("4Gi"))
 				// The legacy CPU is in cores, which a conversion cannot turn into
 				// a frequency because it cannot read the host frequency. It
@@ -919,7 +919,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 			It("keeps the preserved governance when an older writer changes only the default", func() {
 				yes, no := true, false
 				hub := classWithPolicies()
-				hub.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("4"))
+				hub.Spec.CPU = vmopv1.FixedClassInt(4)
 				hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
 					HotAddEnabled: &vmopv1.BoolPolicy{Default: &yes, AllowOverride: &no},
 					Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
@@ -959,7 +959,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 
 			It("derives the node count from the raw cores per NUMA node and the new CPU count", func() {
 				hub := classWithPolicies()
-				hub.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("4"))
+				hub.Spec.CPU = vmopv1.FixedClassInt(4)
 				hub.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
 					Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
 						CoresPerSocket: vmopv1.FixedClassInt(2),
@@ -975,7 +975,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 					})
 					var restored vmopv1.VirtualMachineClass
 					Expect(edited.ConvertTo(&restored)).To(Succeed())
-					Expect(restored.Spec.CPU.Default.Value()).To(BeEquivalentTo(tc.cpus))
+					Expect(*restored.Spec.CPU.Default).To(BeEquivalentTo(tc.cpus))
 					// The preserved bounds stay, and the derived count is the default.
 					Expect(restored.Spec.CPUAdvanced.Topology.VNUMANodeCount).To(Equal(
 						&vmopv1.IntRange{Min: ptr.To(int32(1)), Max: ptr.To(int32(4)), Default: ptr.To(tc.nodes)}))
@@ -1014,7 +1014,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 			// conversion annotation.
 			rawOnlyClass := func() *vmopv1.VirtualMachineClass {
 				hub := classWithPolicies()
-				hub.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("2"))
+				hub.Spec.CPU = vmopv1.FixedClassInt(2)
 				hub.Spec.CPUAdvanced = nil
 				hub.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","cpuHotAddEnabled":false,"numCPUs":2,"numCoresPerSocket":2}`)
 				return hub
@@ -1210,7 +1210,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 			}
 			computeBase := func(cs string) *vmopv1.VirtualMachineClass {
 				hub := classWithPolicies()
-				hub.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("8"))
+				hub.Spec.CPU = vmopv1.FixedClassInt(8)
 				hub.Spec.CPUAdvanced = nil
 				hub.Spec.ConfigSpec = []byte(cs)
 				return hub
@@ -1432,7 +1432,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				})
 				var restored vmopv1.VirtualMachineClass
 				Expect(edited.ConvertTo(&restored)).To(Succeed())
-				Expect(restored.Spec.CPU.Default.Value()).To(BeEquivalentTo(4))
+				Expect(*restored.Spec.CPU.Default).To(BeEquivalentTo(4))
 				expectOneCopy(restored.Spec, ptr.To(false), ptr.To(int32(2)))
 				Expect(string(restored.Spec.ConfigSpec)).To(ContainSubstring(`"numCPUs":4`))
 			})
@@ -1568,7 +1568,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 					},
 				} {
 					hub := classWithPolicies()
-					hub.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("2"))
+					hub.Spec.CPU = vmopv1.FixedClassInt(2)
 					tc.typed(&hub.Spec)
 					hub.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","nestedHVEnabled":true,"numCPUs":2}`)
 					spoke := version.newSpoke()
@@ -1744,9 +1744,9 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"cpus":8},"reservedProfileID":"profile-b","reservedSlots":0}}`), spoke)).To(Succeed())
 				var restored vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&restored)).To(Succeed())
-				Expect(restored.Spec.CPU.Default.String()).To(Equal("8"))
-				Expect(restored.Spec.CPU.Min.String()).To(Equal("8"))
-				Expect(restored.Spec.CPU.Max.String()).To(Equal("8"))
+				Expect(restored.Spec.CPU.Default).To(HaveValue(Equal(int32(8))))
+				Expect(restored.Spec.CPU.Min).To(HaveValue(Equal(int32(8))))
+				Expect(restored.Spec.CPU.Max).To(HaveValue(Equal(int32(8))))
 				Expect(restored.Spec.Memory).To(Equal(hub.Spec.Memory))
 				Expect(restored.Spec.Hardware.VGPUs).To(Equal(hub.Spec.Hardware.VGPUs))
 				Expect(restored.Spec.Hardware.DynamicDirectPathIODevices).To(Equal(hub.Spec.Hardware.DynamicDirectPathIODevices))
@@ -2060,7 +2060,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 			It("projects unset requests and limits to zero legacy values", func() {
 				hub := &vmopv1.VirtualMachineClass{Spec: vmopv1.VirtualMachineClassSpec{
 					UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyDeny,
-					CPU:                 vmopv1.FixedClassResource(resource.MustParse("2")),
+					CPU:                 vmopv1.FixedClassInt(2),
 					Memory:              vmopv1.FixedClassResource(resource.MustParse("2Gi")),
 				}}
 				spoke := version.newSpoke()
@@ -2317,7 +2317,7 @@ var _ = Describe("VMClass allocation conversions", Label("api"), func() {
 })
 
 func classWithPolicies() *vmopv1.VirtualMachineClass {
-	minimum, maximum, def := resource.MustParse("2"), resource.MustParse("16"), resource.MustParse("4")
+	minimum, maximum, def := int32(2), int32(16), int32(4)
 	memory := resource.MustParse("4Gi")
 	profile := "profile-a"
 	profiles := []string{"profile-a", "profile-b"}
@@ -2327,7 +2327,7 @@ func classWithPolicies() *vmopv1.VirtualMachineClass {
 		ObjectMeta: metav1.ObjectMeta{Name: "class", Namespace: "tenant"},
 		Spec: vmopv1.VirtualMachineClassSpec{
 			UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyDeny,
-			CPU:                 &vmopv1.ResourceQuantityRange{Min: &minimum, Max: &maximum, Default: &def},
+			CPU:                 &vmopv1.IntRange{Min: &minimum, Max: &maximum, Default: &def},
 			Memory:              &vmopv1.ResourceQuantityRange{Default: &memory},
 			Resources: vmopv1.VirtualMachineClassResources{
 				Requests: vmopv1.VirtualMachineClassResourceSpec{

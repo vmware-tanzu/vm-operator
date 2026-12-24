@@ -13,18 +13,18 @@ import "k8s.io/apimachinery/pkg/api/resource"
 // +kubebuilder:validation:XValidation:rule="!has(self.max) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.max))) <= 0",message="default must not exceed max"
 type ResourceQuantityRange struct {
 	// Min is the inclusive lower bound, as a quantity string, for
-	// example "2" for a vCPU count or "4Gi" for memory.
+	// example "4Gi".
 	// If unset, the range has no lower bound.
 	// +optional
 	Min *resource.Quantity `json:"min,omitempty"`
 	// Max is the inclusive upper bound, as a quantity string, for
-	// example "16" for a vCPU count or "64Gi" for memory.
+	// example "64Gi".
 	// If unset, the range has no upper bound.
 	// +optional
 	Max *resource.Quantity `json:"max,omitempty"`
 	// Default is the value supplied by this class, as a quantity
-	// string, for example "4" for a vCPU count or "8Gi" for memory. It must be
-	// set when min or max is set, and must be within them.
+	// string, for example "8Gi". It must be set when min or max is set, and must
+	// be within them.
 	// If unset, the class supplies no default value.
 	// +optional
 	Default *resource.Quantity `json:"default,omitempty"`

@@ -7,6 +7,7 @@ package v1alpha6
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -122,6 +123,23 @@ func ClassBoolDefault(policy *BoolPolicy) *bool {
 func FixedClassInt(value int32) *IntRange {
 	minimum, maximum, def := value, value, value
 	return &IntRange{Min: &minimum, Max: &maximum, Default: &def}
+}
+
+// FixedClassCPU converts a legacy vCPU count into a fixed class range. An older
+// API stores the count as 64 bits without an upper bound, so a count that does
+// not fit in 32 bits, which no VM can have, converts to the nearest one that
+// does.
+func FixedClassCPU(value int64) *IntRange {
+	return FixedClassInt(int32(min(max(value, math.MinInt32), math.MaxInt32))) //nolint:gosec // bounded above
+}
+
+// ClassCPUDefault returns a class's default vCPU count for an older API, or
+// zero when the class has none.
+func ClassCPUDefault(policy *IntRange) int64 {
+	if policy == nil || policy.Default == nil {
+		return 0
+	}
+	return int64(*policy.Default)
 }
 
 // ClassIntDefault returns an isolated integer default, preserving omission.

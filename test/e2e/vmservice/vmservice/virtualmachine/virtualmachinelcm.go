@@ -1370,7 +1370,7 @@ func virtualMachineClassSize(vmClass *vmopv1.VirtualMachineClass) (int64, int64)
 	Expect(vmClass.Spec.CPU.Default).NotTo(BeNil(), "VirtualMachineClass %s has no CPU size default", vmClass.Name)
 	Expect(vmClass.Spec.Memory).NotTo(BeNil(), "VirtualMachineClass %s has no memory size default", vmClass.Name)
 	Expect(vmClass.Spec.Memory.Default).NotTo(BeNil(), "VirtualMachineClass %s has no memory size default", vmClass.Name)
-	return vmClass.Spec.CPU.Default.Value(), vmClass.Spec.Memory.Default.Value()
+	return int64(*vmClass.Spec.CPU.Default), vmClass.Spec.Memory.Default.Value()
 }
 
 func verifyCdromConnectionState(

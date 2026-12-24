@@ -2252,7 +2252,7 @@ func (in *VirtualMachineClassSpec) DeepCopyInto(out *VirtualMachineClassSpec) {
 	in.Network.DeepCopyInto(&out.Network)
 	if in.CPU != nil {
 		in, out := &in.CPU, &out.CPU
-		*out = new(ResourceQuantityRange)
+		*out = new(IntRange)
 		(*in).DeepCopyInto(*out)
 	}
 	if in.Memory != nil {
@@ -2349,7 +2349,7 @@ func (in *VirtualMachineClassZoneStatus) DeepCopyInto(out *VirtualMachineClassZo
 	}
 	if in.CPU != nil {
 		in, out := &in.CPU, &out.CPU
-		*out = new(ResourceQuantityRange)
+		*out = new(IntRange)
 		(*in).DeepCopyInto(*out)
 	}
 	if in.Memory != nil {
@@ -5156,8 +5156,8 @@ func (in *VirtualMachineSpec) DeepCopyInto(out *VirtualMachineSpec) {
 	}
 	if in.CPU != nil {
 		in, out := &in.CPU, &out.CPU
-		x := (*in).DeepCopy()
-		*out = &x
+		*out = new(int32)
+		**out = **in
 	}
 	if in.Memory != nil {
 		in, out := &in.Memory, &out.Memory

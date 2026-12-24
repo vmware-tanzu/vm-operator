@@ -73,6 +73,7 @@ func restoreClassNewFields(dst, preserved, projected *VirtualMachineClassSpec) {
 	initClassNewFields(p)
 	initClassNewFields(j)
 
+	restoreUnchangedClassPolicy(&dst.Resources.Shares, p.Resources.Shares, j.Resources.Shares)
 	restoreUnchangedClassPolicy(&dst.CPUAdvanced.ReservationLockedToMax, p.CPUAdvanced.ReservationLockedToMax, j.CPUAdvanced.ReservationLockedToMax)
 	restoreUnchangedClassPolicy(&dst.CPUAdvanced.Topology.NUMAFixedAutoAffinityEnabled, p.CPUAdvanced.Topology.NUMAFixedAutoAffinityEnabled, j.CPUAdvanced.Topology.NUMAFixedAutoAffinityEnabled)
 	restoreUnchangedClassPolicy(&dst.CPUAdvanced.Topology.ExposeVNUMAOnCPUHotAdd, p.CPUAdvanced.Topology.ExposeVNUMAOnCPUHotAdd, j.CPUAdvanced.Topology.ExposeVNUMAOnCPUHotAdd)

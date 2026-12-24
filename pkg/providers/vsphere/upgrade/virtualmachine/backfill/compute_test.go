@@ -266,6 +266,54 @@ var _ = Describe("ComputeConfigFromMoVM", func() {
 	// Group C — spec.cpuAdvanced.latencySensitivity
 	// ------------------------------------------------------------------ //
 
+	Context("Group B2 — spec.resources.shares", func() {
+		It("backfills a non-Normal level and a custom count", func() {
+			moVM.Config.CpuAllocation = &vimtypes.ResourceAllocationInfo{
+				Shares: &vimtypes.SharesInfo{Level: vimtypes.SharesLevelHigh},
+			}
+			moVM.Config.MemoryAllocation = &vimtypes.ResourceAllocationInfo{
+				Shares: &vimtypes.SharesInfo{Level: vimtypes.SharesLevelCustom, Shares: 6000},
+			}
+			Expect(backfill.ComputeConfigFromMoVM(ctx, vm, moVM)).To(BeTrue())
+			Expect(vm.Spec.Resources.Shares.CPU).To(Equal(&vmopv1.VirtualMachineSharesSpec{
+				Level: vmopv1.SharesLevelHigh,
+			}))
+			Expect(vm.Spec.Resources.Shares.Memory).To(Equal(&vmopv1.VirtualMachineSharesSpec{
+				Level: vmopv1.SharesLevelCustom,
+				Value: ptr.To[int32](6000),
+			}))
+		})
+
+		It("does not backfill the Normal level", func() {
+			moVM.Config.CpuAllocation = &vimtypes.ResourceAllocationInfo{
+				Shares: &vimtypes.SharesInfo{Level: vimtypes.SharesLevelNormal},
+			}
+			Expect(backfill.ComputeConfigFromMoVM(ctx, vm, moVM)).To(BeFalse())
+			Expect(vm.Spec.Resources).To(BeNil())
+		})
+
+		It("does not backfill a custom level with no count", func() {
+			moVM.Config.CpuAllocation = &vimtypes.ResourceAllocationInfo{
+				Shares: &vimtypes.SharesInfo{Level: vimtypes.SharesLevelCustom},
+			}
+			Expect(backfill.ComputeConfigFromMoVM(ctx, vm, moVM)).To(BeFalse())
+			Expect(vm.Spec.Resources).To(BeNil())
+		})
+
+		It("keeps shares the spec already sets", func() {
+			vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
+				Shares: &vmopv1.VirtualMachineResourceShares{
+					CPU: &vmopv1.VirtualMachineSharesSpec{Level: vmopv1.SharesLevelLow},
+				},
+			}
+			moVM.Config.CpuAllocation = &vimtypes.ResourceAllocationInfo{
+				Shares: &vimtypes.SharesInfo{Level: vimtypes.SharesLevelHigh},
+			}
+			Expect(backfill.ComputeConfigFromMoVM(ctx, vm, moVM)).To(BeFalse())
+			Expect(vm.Spec.Resources.Shares.CPU.Level).To(Equal(vmopv1.SharesLevelLow))
+		})
+	})
+
 	Context("Group C — spec.cpuAdvanced.latencySensitivity", func() {
 
 		DescribeTable("LatencySensitivity level mapping",

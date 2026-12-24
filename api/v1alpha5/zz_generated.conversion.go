@@ -2769,6 +2769,7 @@ func autoConvert_v1alpha6_VirtualMachineClassResources_To_v1alpha5_VirtualMachin
 	if err := Convert_v1alpha6_VirtualMachineClassResourceSpec_To_v1alpha5_VirtualMachineResourceSpec(&in.Limits, &out.Limits, s); err != nil {
 		return err
 	}
+	// WARNING: in.Shares requires manual conversion: does not exist in peer-type
 	return nil
 }
 

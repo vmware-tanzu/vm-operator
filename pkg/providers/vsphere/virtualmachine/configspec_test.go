@@ -93,6 +93,41 @@ var _ = Describe("CreateConfigSpec", func() {
 			classConfigSpec = vimtypes.VirtualMachineConfigSpec{}
 		})
 
+		When("the class names shares defaults", func() {
+			BeforeEach(func() {
+				vmClassSpec.Resources.Shares = &vmopv1.VirtualMachineClassResourceShares{
+					CPU: &vmopv1.VirtualMachineClassSharesPolicy{
+						Level: &vmopv1.SharesLevelPolicy{Default: ptr.To(vmopv1.SharesLevelHigh)},
+					},
+					Memory: &vmopv1.VirtualMachineClassSharesPolicy{
+						Level: &vmopv1.SharesLevelPolicy{Default: ptr.To(vmopv1.SharesLevelCustom)},
+						Value: &vmopv1.SharesValueRange{Default: ptr.To[int32](5000)},
+					},
+				}
+			})
+
+			It("uses them in place of Normal", func() {
+				Expect(configSpec.CpuAllocation.Shares).To(Equal(
+					&vimtypes.SharesInfo{Level: vimtypes.SharesLevelHigh}))
+				Expect(configSpec.MemoryAllocation.Shares).To(Equal(
+					&vimtypes.SharesInfo{Level: vimtypes.SharesLevelCustom, Shares: 5000}))
+			})
+		})
+
+		When("the class names a Custom default with no count", func() {
+			BeforeEach(func() {
+				vmClassSpec.Resources.Shares = &vmopv1.VirtualMachineClassResourceShares{
+					CPU: &vmopv1.VirtualMachineClassSharesPolicy{
+						Level: &vmopv1.SharesLevelPolicy{Default: ptr.To(vmopv1.SharesLevelCustom)},
+					},
+				}
+			})
+
+			It("keeps Normal", func() {
+				Expect(configSpec.CpuAllocation.Shares.Level).To(Equal(vimtypes.SharesLevelNormal))
+			})
+		})
+
 		When("Basic ConfigSpec assertions", func() {
 			It("returns expected config spec", func() {
 				Expect(configSpec).ToNot(BeNil())

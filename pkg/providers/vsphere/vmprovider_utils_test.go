@@ -1106,7 +1106,10 @@ var _ = Describe("Utils", func() {
 
 	Context("GetAttachedDiskUuidToPVC", func() {
 		const (
-			attachedDiskUUID = "dummy-uuid"
+			// The UUID in the volume info is lower case, while the backup
+			// is looked up using the UUID exactly as vCenter reports it.
+			attachedDiskUUID    = "dummy-uuid"
+			attachedDiskRawUUID = "Dummy-UUID"
 		)
 		var (
 			attachedPVC *corev1.PersistentVolumeClaim
@@ -1132,6 +1135,7 @@ var _ = Describe("Utils", func() {
 							FileName: "[datastore] vm/my-disk-101.vmdk",
 							UUID:     attachedDiskUUID,
 						},
+						RawUUID: attachedDiskRawUUID,
 						Target: vmopv1util.TargetID{
 							ControllerType: vmopv1.VirtualControllerTypeSCSI,
 							ControllerBus:  0,
@@ -1164,8 +1168,8 @@ var _ = Describe("Utils", func() {
 			diskUUIDToPVCMap, err := vsphere.GetAttachedDiskUUIDToPVC(vmCtx, k8sClient)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(diskUUIDToPVCMap).To(HaveLen(1))
-			Expect(diskUUIDToPVCMap).To(HaveKey(attachedDiskUUID))
-			pvc := diskUUIDToPVCMap[attachedDiskUUID]
+			Expect(diskUUIDToPVCMap).To(HaveKey(attachedDiskRawUUID))
+			pvc := diskUUIDToPVCMap[attachedDiskRawUUID]
 			Expect(pvc.Name).To(Equal(attachedPVC.Name))
 			Expect(pvc.Namespace).To(Equal(attachedPVC.Namespace))
 		})
@@ -1181,6 +1185,7 @@ var _ = Describe("Utils", func() {
 							FileName: "[datastore] vm/my-disk-102.vmdk",
 							UUID:     "attached-classic-disk-uuid",
 						},
+						RawUUID: "Attached-Classic-Disk-UUID",
 						Target: vmopv1util.TargetID{
 							ControllerType: vmopv1.VirtualControllerTypeSCSI,
 							ControllerBus:  0,
@@ -1192,6 +1197,7 @@ var _ = Describe("Utils", func() {
 							FileName: "[datastore] vm/my-disk-101.vmdk",
 							UUID:     "attached-pvc-disk-uuid",
 						},
+						RawUUID: "attached-pvc-disk-uuid",
 						Target: vmopv1util.TargetID{
 							ControllerType: vmopv1.VirtualControllerTypeSCSI,
 							ControllerBus:  0,
@@ -1228,7 +1234,8 @@ var _ = Describe("Utils", func() {
 		It("Should return only the attached classic disk UUID", func() {
 			diskUUIDs := vsphere.GetAttachedClassicDiskUUIDs(vmCtx)
 			Expect(diskUUIDs).To(HaveLen(1))
-			Expect(diskUUIDs).To(HaveKey("attached-classic-disk-uuid"))
+			// The key is the UUID as vCenter reports it.
+			Expect(diskUUIDs).To(HaveKey("Attached-Classic-Disk-UUID"))
 		})
 	})
 

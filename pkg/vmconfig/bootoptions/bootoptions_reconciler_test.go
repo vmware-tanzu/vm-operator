@@ -538,6 +538,28 @@ var _ = Describe("Reconcile", Label(testlabels.V1Alpha4), func() {
 				})
 			})
 
+			When("the volume status diskUUID differs from the disk UUID only by letter case", func() {
+				BeforeEach(func() {
+					vm.Status.Volumes[0].DiskUUID = "6000c298-df15-fe89-ddcb-8ea33329595d"
+					vm.Spec.BootOptions = &vmopv1.VirtualMachineBootOptions{
+						BootOrder: []vmopv1.VirtualMachineBootOptionsBootableDevice{
+							{
+								Type: vmopv1.VirtualMachineBootOptionsBootableDiskDevice,
+								Name: "disk-0",
+							},
+						},
+					}
+				})
+
+				It("should still locate the disk and set it in configSpec", func() {
+					Expect(err).NotTo(HaveOccurred())
+					Expect(configSpec.BootOptions).NotTo(BeNil())
+					Expect(configSpec.BootOptions.BootOrder).To(HaveLen(1))
+					diskDevice := configSpec.BootOptions.BootOrder[0].(*vimtypes.VirtualMachineBootOptionsBootableDiskDevice)
+					Expect(diskDevice.DeviceKey).To(Equal(int32(2000)))
+				})
+			})
+
 			When("bootOrder is remains unchanged", func() {
 				BeforeEach(func() {
 					vm.Spec.BootOptions = &vmopv1.VirtualMachineBootOptions{

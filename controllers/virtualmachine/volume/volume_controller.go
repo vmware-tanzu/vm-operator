@@ -704,7 +704,7 @@ func (r *Reconciler) preserveOrphanedAttachmentStatus(
 	uuidAttachments := make(map[string]cnsv1alpha1.CnsNodeVmAttachment, len(orphanedAttachments))
 	for _, attachment := range orphanedAttachments {
 		if uuid := attachment.Status.AttachmentMetadata[cnsv1alpha1.AttributeFirstClassDiskUUID]; uuid != "" {
-			uuidAttachments[uuid] = attachment
+			uuidAttachments[pkgutil.DiskUUIDKey(uuid)] = attachment
 		}
 	}
 
@@ -714,7 +714,7 @@ func (r *Reconciler) preserveOrphanedAttachmentStatus(
 	// the Volume status has a reference to the CnsNodeVmAttachment.
 	var volumeStatus []vmopv1.VirtualMachineVolumeStatus
 	for _, volume := range ctx.VM.Status.Volumes {
-		if attachment, ok := uuidAttachments[volume.DiskUUID]; ok {
+		if attachment, ok := uuidAttachments[pkgutil.DiskUUIDKey(volume.DiskUUID)]; ok {
 			volName := volume.Name
 			if !strings.HasSuffix(volName, ":detaching") {
 				volName += ":detaching"
@@ -779,7 +779,7 @@ func attachmentToVolumeStatus(
 	return vmopv1.VirtualMachineVolumeStatus{
 		Name:     volumeName, // Name of the volume as in the Spec
 		Attached: attachment.Status.Attached,
-		DiskUUID: attachment.Status.AttachmentMetadata[cnsv1alpha1.AttributeFirstClassDiskUUID],
+		DiskUUID: pkgutil.DiskUUIDKey(attachment.Status.AttachmentMetadata[cnsv1alpha1.AttributeFirstClassDiskUUID]),
 		Error:    pkgutil.SanitizeCNSErrorMessage(attachment.Status.Error),
 		Type:     vmopv1.VolumeTypeManaged,
 	}

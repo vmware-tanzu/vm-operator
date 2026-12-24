@@ -2705,6 +2705,58 @@ var _ = Describe("UpdateStatus", func() {
 				})
 			})
 
+			When("a managed volume's status diskUUID differs from the vSphere disk UUID only by letter case", func() {
+				BeforeEach(func() {
+					// The vSphere disk UUID is mixed-case, while the value that an
+					// earlier version copied from CNS into the status is upper-case.
+					vmCtx.MoVM.Config.Hardware.Device[6].(*vimtypes.VirtualDisk).
+						Backing.(*vimtypes.VirtualDiskSeSparseBackingInfo).Uuid = "Disk-UUID-105"
+					vmCtx.VM.Status.Volumes = []vmopv1.VirtualMachineVolumeStatus{
+						{
+							Name:     "my-disk-105",
+							DiskUUID: "DISK-UUID-105",
+							Type:     vmopv1.VolumeTypeManaged,
+							Attached: false,
+							Limit:    kubeutil.BytesToResource(100 * oneGiBInBytes),
+						},
+					}
+				})
+				Specify("the existing status entry is updated, its diskUUID is normalized to lower case and no duplicate is added", func() {
+					Expect(vmCtx.VM.Status.Volumes).To(HaveLen(6))
+					Expect(vmCtx.VM.Status.Volumes[5].Name).To(Equal("my-disk-105"))
+					Expect(vmCtx.VM.Status.Volumes[5].DiskUUID).To(Equal("disk-uuid-105"))
+					Expect(vmCtx.VM.Status.Volumes[5].Type).To(Equal(vmopv1.VolumeTypeManaged))
+					Expect(vmCtx.VM.Status.Volumes[5].Used).To(Equal(
+						kubeutil.BytesToResource(500 + (50 * oneGiBInBytes))))
+				})
+			})
+
+			When("a classic disk's vSphere UUID is mixed-case", func() {
+				BeforeEach(func() {
+					vmCtx.MoVM.Config.Hardware.Device[1].(*vimtypes.VirtualDisk).
+						Backing.(*vimtypes.VirtualDiskFlatVer2BackingInfo).Uuid = "Disk-UUID-100"
+				})
+				Specify("the status diskUUID is lower case, while its name and usage come from the vSphere UUID", func() {
+					Expect(vmCtx.VM.Status.Volumes).To(HaveLen(5))
+					Expect(vmCtx.VM.Status.Volumes).To(ContainElement(Equal(
+						vmopv1.VirtualMachineVolumeStatus{
+							// The name is still derived from the UUID as vSphere
+							// reports it, so it does not change.
+							Name:     pkgutil.GeneratePVCName("disk", "Disk-UUID-100"),
+							DiskUUID: "disk-uuid-100",
+							Type:     vmopv1.VolumeTypeClassic,
+							Crypto: &vmopv1.VirtualMachineVolumeCryptoStatus{
+								ProviderID: "my-provider-id",
+								KeyID:      "my-key-id",
+							},
+							Attached:  true,
+							Limit:     kubeutil.BytesToResource(10 * oneGiBInBytes),
+							Requested: kubeutil.BytesToResource(10 * oneGiBInBytes),
+							Used:      kubeutil.BytesToResource(500 + (1 * oneGiBInBytes)),
+						})))
+				})
+			})
+
 			When("brownfield vm was upgraded from v1alpha3 VM, it has a managed volume which doesn't has 'requested'", func() {
 				BeforeEach(func() {
 					vmCtx.VM.Status.Volumes = []vmopv1.VirtualMachineVolumeStatus{

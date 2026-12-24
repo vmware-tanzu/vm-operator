@@ -1553,6 +1553,13 @@ func updateVolumeStatus(vmCtx pkgctx.VirtualMachineContext) {
 		return !diskPath.FromString(e.FileName)
 	})
 
+	// Normalize the disk UUIDs in the status. A UUID is stored in lower case,
+	// but entries written by an earlier version may not be.
+	for i := range vm.Status.Volumes {
+		vm.Status.Volumes[i].DiskUUID = pkgutil.DiskUUIDKey(
+			vm.Status.Volumes[i].DiskUUID)
+	}
+
 	// Remove stale entries from the status.
 	existingDisksInStatus := map[string]int{}
 	for i := range vm.Status.Volumes {
@@ -1603,7 +1610,7 @@ func updateVolumeStatus(vmCtx pkgctx.VirtualMachineContext) {
 				moVM,        /* use props from this object */
 				false,       /* do not refetch props */
 				snapEnabled, /* exclude disks related to snapshots */
-				di.UUID)
+				di.RawUUID)
 			vm.Status.Volumes[diskIndex].Used = kubeutil.BytesToResource(ddi.UniqueSize)
 			if ddi.CryptoKey.ProviderID != "" || ddi.CryptoKey.KeyID != "" {
 				vm.Status.Volumes[diskIndex].Crypto = &vmopv1.VirtualMachineVolumeCryptoStatus{
@@ -1651,7 +1658,7 @@ func updateVolumeStatus(vmCtx pkgctx.VirtualMachineContext) {
 			if volSpec, ok := info.Volumes[di.Target.String()]; ok {
 				volName = volSpec.Name
 			} else {
-				volName = pkgutil.GeneratePVCName("disk", di.UUID)
+				volName = pkgutil.GeneratePVCName("disk", di.RawUUID)
 			}
 
 			// The disk is a classic, non-FCD that must be added to the list
@@ -1662,7 +1669,7 @@ func updateVolumeStatus(vmCtx pkgctx.VirtualMachineContext) {
 				moVM,        /* use props from this object */
 				false,       /* do not refetch props */
 				snapEnabled, /* exclude disks related to snapshots */
-				di.UUID)
+				di.RawUUID)
 
 			volStatus := vmopv1.VirtualMachineVolumeStatus{
 				Name:      volName,

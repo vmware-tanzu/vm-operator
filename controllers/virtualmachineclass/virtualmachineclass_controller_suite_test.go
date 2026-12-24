@@ -41,7 +41,7 @@ var _ = AfterSuite(suite.AfterSuite)
 func setConfigSpec(vmClass *vmopv1.VirtualMachineClass) {
 	var spec types.VirtualMachineConfigSpec
 	if r := vmClass.Spec.CPU; r != nil && r.Default != nil {
-		spec.NumCPUs = int32(r.Default.Value())
+		spec.NumCPUs = *r.Default
 	}
 	if r := vmClass.Spec.Memory; r != nil && r.Default != nil {
 		spec.MemoryMB = r.Default.Value()

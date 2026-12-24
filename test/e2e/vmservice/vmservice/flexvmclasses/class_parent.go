@@ -69,17 +69,17 @@ func ClassParentSpec(ctx context.Context, inputGetter func() SpecInput) {
 
 	// newClass returns a class in the system namespace whose cpu is bounded by
 	// max, with parent as its parent when it is not empty.
-	newClass := func(prefix, parent string, maxCPU int) *vmopv1.VirtualMachineClass {
+	newClass := func(prefix, parent string, maxCPU int32) *vmopv1.VirtualMachineClass {
 		class := &vmopv1.VirtualMachineClass{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      fmt.Sprintf("%s-%s", prefix, capiutil.RandomString(6)),
 				Namespace: consts.VMOperatorSystemNamespace,
 			},
 			Spec: vmopv1.VirtualMachineClassSpec{
-				CPU: &vmopv1.ResourceQuantityRange{
-					Min:     new(resource.MustParse("1")),
-					Max:     new(resource.MustParse(fmt.Sprint(maxCPU))),
-					Default: new(resource.MustParse("1")),
+				CPU: &vmopv1.IntRange{
+					Min:     new(int32(1)),
+					Max:     new(maxCPU),
+					Default: new(int32(1)),
 				},
 				Memory: &vmopv1.ResourceQuantityRange{
 					Default: new(resource.MustParse("1Gi")),
@@ -171,7 +171,7 @@ func ClassParentSpec(ctx context.Context, inputGetter func() SpecInput) {
 				ctx, &input.Config.Config, client, namespace,
 				vmservice.GetDefaultImageDisplayName(resources))
 
-			newVM := func(cpu string) *vmopv1.VirtualMachine {
+			newVM := func(cpu int32) *vmopv1.VirtualMachine {
 				return &vmopv1.VirtualMachine{
 					ObjectMeta: metav1.ObjectMeta{
 						Name:      "flex-parent-vm-" + capiutil.RandomString(4),
@@ -182,16 +182,16 @@ func ClassParentSpec(ctx context.Context, inputGetter func() SpecInput) {
 						ImageName:    imageName,
 						StorageClass: resources.StorageClassName,
 						PowerState:   vmopv1.VirtualMachinePowerStateOff,
-						CPU:          new(resource.MustParse(cpu)),
+						CPU:          new(cpu),
 					},
 				}
 			}
 
 			// The webhook declares sideEffects None, so a dry run exercises it
 			// without creating a VM.
-			Expect(client.Create(ctx, newVM("2"), ctrlclient.DryRunAll)).To(Succeed(),
+			Expect(client.Create(ctx, newVM(2), ctrlclient.DryRunAll)).To(Succeed(),
 				"a VM within the child and its parent must be admitted")
-			err := client.Create(ctx, newVM("8"), ctrlclient.DryRunAll)
+			err := client.Create(ctx, newVM(8), ctrlclient.DryRunAll)
 			Expect(err).To(HaveOccurred(), "a VM beyond the child's cpu.max must be rejected")
 			Expect(err.Error()).To(ContainSubstring("cpu"))
 		})

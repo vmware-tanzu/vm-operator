@@ -5,6 +5,8 @@
 package virtualmachineclass_test
 
 import (
+	"fmt"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -53,7 +55,7 @@ func intgTestsReconcile() {
 				Namespace: "default",
 			},
 			Spec: vmopv1.VirtualMachineClassSpec{
-				CPU:    &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("4"))},
+				CPU:    &vmopv1.IntRange{Default: ptr.To[int32](4)},
 				Memory: &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("1Gi"))},
 				Resources: vmopv1.VirtualMachineClassResources{
 					Requests: vmopv1.VirtualMachineClassResourceSpec{
@@ -119,7 +121,7 @@ func intgTestsReconcile() {
 				g.Expect(class.Status.Zones).To(HaveLen(1))
 				g.Expect(class.Status.Zones[0].CPU).ToNot(BeNil())
 				g.Expect(class.Status.Zones[0].CPU.Max).ToNot(BeNil())
-				return class.Status.Zones[0].CPU.Max.String()
+				return fmt.Sprint(*class.Status.Zones[0].CPU.Max)
 			}
 
 			BeforeEach(func() {
@@ -191,8 +193,8 @@ func intgTestsReconcile() {
 				By("reporting Narrowed when the hardware is below the class max")
 				Eventually(func(g Gomega) {
 					g.Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(vmClass), vmClass)).To(Succeed())
-					vmClass.Spec.CPU.Min = ptr.To(resource.MustParse("1"))
-					vmClass.Spec.CPU.Max = ptr.To(resource.MustParse("48"))
+					vmClass.Spec.CPU.Min = ptr.To[int32](1)
+					vmClass.Spec.CPU.Max = ptr.To[int32](48)
 					g.Expect(ctx.Client.Update(ctx, vmClass)).To(Succeed())
 				}).Should(Succeed())
 				setMaxCPUs(32)
@@ -201,7 +203,7 @@ func intgTestsReconcile() {
 					g.Expect(class.Status.Zones).To(HaveLen(1))
 					g.Expect(class.Status.Zones[0].CPU).ToNot(BeNil())
 					g.Expect(class.Status.Zones[0].CPU.Max).ToNot(BeNil())
-					g.Expect(class.Status.Zones[0].CPU.Max.String()).To(Equal("32"))
+					g.Expect(class.Status.Zones[0].CPU.Max).To(HaveValue(Equal(int32(32))))
 					conds := pkgcond.Conditions(class.Status.Zones[0].Conditions)
 					g.Expect(conds.GetReason(vmopv1.VirtualMachineClassConditionCompatible)).To(
 						Equal(vmopv1.VirtualMachineClassReasonNarrowed))
@@ -243,7 +245,7 @@ func intgTestsReconcile() {
 				// until the update does not conflict.
 				Eventually(func(g Gomega) {
 					g.Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(vmClass), vmClass)).To(Succeed())
-					vmClass.Spec.CPU.Default = ptr.To(resource.MustParse("3"))
+					vmClass.Spec.CPU.Default = ptr.To[int32](3)
 					setConfigSpec(vmClass)
 					g.Expect(ctx.Client.Update(ctx, vmClass)).To(Succeed())
 				}).Should(Succeed())
@@ -322,10 +324,10 @@ func intgTestsReconcile() {
 
 				zone = vmopv1.VirtualMachineClassZoneStatus{
 					Name: "zone-a",
-					CPU: &vmopv1.ResourceQuantityRange{
-						Min:     ptr.To(resource.MustParse("1")),
-						Max:     ptr.To(resource.MustParse("6")),
-						Default: ptr.To(resource.MustParse("2")),
+					CPU: &vmopv1.IntRange{
+						Min:     ptr.To[int32](1),
+						Max:     ptr.To[int32](6),
+						Default: ptr.To[int32](2),
 					},
 					CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
 						IOMMUEnabled: &vmopv1.BoolPolicy{Default: ptr.To(false), AllowOverride: ptr.To(true)},
@@ -408,7 +410,7 @@ func intgTestsReconcile() {
 				Expect(obj.Status.Zones).To(HaveLen(1))
 				z := obj.Status.Zones[0]
 				Expect(z.Memory).To(BeNil())
-				Expect(z.CPU.Default.Equal(resource.MustParse("2"))).To(BeTrue())
+				Expect(z.CPU.Default).To(HaveValue(Equal(int32(2))))
 				Expect(z.CPUAdvanced.IOMMUEnabled.Default).To(HaveValue(BeFalse()))
 				Expect(z.Conditions).To(HaveLen(1))
 				Expect(z.Resources.Requests.CPUFrequency.Max).To(HaveValue(Equal(vmopv1.CPUFrequency("2.4GHz"))))
@@ -420,7 +422,7 @@ func intgTestsReconcile() {
 			})
 
 			It("Should reject a default outside the bounds", func() {
-				zone.CPU.Default = ptr.To(resource.MustParse("8"))
+				zone.CPU.Default = ptr.To[int32](8)
 				Expect(updateStatus()).To(MatchError(ContainSubstring("default must not exceed max")))
 			})
 

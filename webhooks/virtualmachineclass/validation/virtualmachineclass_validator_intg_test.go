@@ -214,40 +214,55 @@ func intgTestsValidateCreate() {
 		}, true),
 	)
 
+	DescribeTable("CPU size values the Go type cannot hold",
+		func(value any, expected string) {
+			obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			class := &unstructured.Unstructured{Object: obj}
+			class.SetGroupVersionKind(vmopv1.GroupVersion.WithKind("VirtualMachineClass"))
+			Expect(unstructured.SetNestedField(class.Object, value, "spec", "cpu", "default")).To(Succeed())
+
+			err = ctx.Client.Create(ctx, class)
+			if expected == "" {
+				Expect(err).ToNot(HaveOccurred())
+			} else {
+				Expect(err).To(MatchError(ContainSubstring(expected)))
+			}
+		},
+		Entry("accepts an integer", int64(4), ""),
+		Entry("rejects a string", "4", "spec.cpu.default"),
+		Entry("rejects a fraction", 1.5, "spec.cpu.default"),
+		Entry("rejects a value above int32", int64(2147483648), "spec.cpu.default"),
+	)
+
 	DescribeTable("class policy schema", validateSchema,
-		Entry("accepts numeric and string quantities", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPU = &vmopv1.ResourceQuantityRange{
-				Min: ptr.To(resource.MustParse("1")), Max: ptr.To(resource.MustParse("4")), Default: ptr.To(resource.MustParse("2")),
+		Entry("accepts a CPU and a memory range", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.CPU = &vmopv1.IntRange{
+				Min: ptr.To[int32](1), Max: ptr.To[int32](4), Default: ptr.To[int32](2),
 			}
 			class.Spec.Memory = &vmopv1.ResourceQuantityRange{
 				Min: ptr.To(resource.MustParse("1Gi")), Max: ptr.To(resource.MustParse("8Gi")), Default: ptr.To(resource.MustParse("4Gi")),
 			}
 		}, false),
 		Entry("rejects bound without default", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPU = &vmopv1.ResourceQuantityRange{Min: ptr.To(resource.MustParse("1"))}
+			class.Spec.CPU = &vmopv1.IntRange{Min: ptr.To[int32](1)}
 		}, true),
 		Entry("rejects default below minimum", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPU = &vmopv1.ResourceQuantityRange{
-				Min: ptr.To(resource.MustParse("4")), Default: ptr.To(resource.MustParse("2")),
+			class.Spec.CPU = &vmopv1.IntRange{
+				Min: ptr.To[int32](4), Default: ptr.To[int32](2),
 			}
 		}, true),
 		Entry("rejects default above maximum", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPU = &vmopv1.ResourceQuantityRange{
-				Max: ptr.To(resource.MustParse("4")), Default: ptr.To(resource.MustParse("8")),
+			class.Spec.CPU = &vmopv1.IntRange{
+				Max: ptr.To[int32](4), Default: ptr.To[int32](8),
 			}
 		}, true),
-		Entry("rejects fractional CPU size defaults", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("1500m"))}
-		}, true),
-		Entry("rejects CPU size defaults above int32", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("2147483648"))}
-		}, true),
 		Entry("rejects a zero CPU size", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("0"))}
+			class.Spec.CPU = &vmopv1.IntRange{Default: ptr.To[int32](0)}
 		}, true),
 		Entry("rejects a zero CPU size min", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPU = &vmopv1.ResourceQuantityRange{
-				Min: ptr.To(resource.MustParse("0")), Default: ptr.To(resource.MustParse("2")),
+			class.Spec.CPU = &vmopv1.IntRange{
+				Min: ptr.To[int32](0), Default: ptr.To[int32](2),
 			}
 		}, true),
 		Entry("rejects a zero memory size", func(class *vmopv1.VirtualMachineClass) {
@@ -293,7 +308,7 @@ func intgTestsValidateCreate() {
 			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Low")}}
 		}, true),
 		Entry("rejects NUMA defaults without divisible guest CPU size", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("3"))
+			class.Spec.CPU = vmopv1.FixedClassInt(3)
 			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(1), VNUMANodeCount: vmopv1.FixedClassInt(2)}}
 		}, true),
 		Entry("rejects multiple allowed latency levels without a default", func(class *vmopv1.VirtualMachineClass) {
@@ -313,7 +328,7 @@ func intgTestsValidateCreate() {
 			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Normal"), Allowed: &values}}
 		}, true),
 		Entry("rejects CPU and NUMA topology with incompatible socket divisibility", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("6"))
+			class.Spec.CPU = vmopv1.FixedClassInt(6)
 			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(2), VNUMANodeCount: vmopv1.FixedClassInt(2)}}
 		}, true),
 		Entry("accepts enum default in allowed values", func(class *vmopv1.VirtualMachineClass) {

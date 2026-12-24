@@ -23,14 +23,14 @@ import (
 func CheckDefaults(a, b *vmopv1.VirtualMachineClassSpec, where string) ComplianceIssues {
 	var issues ComplianceIssues
 
-	quantity := func(name string, a, b *vmopv1.ResourceQuantityRange) {
-		if a != nil && b != nil {
-			defaultWithin(name, where, quantityBounds(a), quantityBounds(b),
-				compareQuantity, quantityString, &issues)
-		}
+	if a.CPU != nil && b.CPU != nil {
+		defaultWithin("cpu", where, intBounds(a.CPU), intBounds(b.CPU),
+			cmp.Compare[int32], intString, &issues)
 	}
-	quantity("cpu", a.CPU, b.CPU)
-	quantity("memory", a.Memory, b.Memory)
+	if a.Memory != nil && b.Memory != nil {
+		defaultWithin("memory", where, quantityBounds(a.Memory), quantityBounds(b.Memory),
+			compareQuantity, quantityString, &issues)
+	}
 
 	ac, bc := a.CPUAdvanced, b.CPUAdvanced
 	if ac == nil || bc == nil {

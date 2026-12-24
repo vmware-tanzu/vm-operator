@@ -74,7 +74,7 @@ func Check(
 		}
 	}
 
-	checkField(&c, spec.Child("cpu"), p.CPU, v.cpu, o.cpu, checkQuantityRange)
+	checkField(&c, spec.Child("cpu"), p.CPU, v.cpu, o.cpu, checkIntRangePtr)
 	checkField(&c, spec.Child("memory"), p.Memory, v.memory, o.memory, checkQuantityRange)
 
 	req, lim := spec.Child("resources", "requests"), spec.Child("resources", "limits")
@@ -277,7 +277,8 @@ func ptrOr[T any](p *T) *T {
 // empty.
 type vmFields struct {
 	minHardwareVersion  int32
-	cpu, memory         *resource.Quantity
+	cpu                 *int32
+	memory              *resource.Quantity
 	requests, limits    vmopv1.VirtualMachineResourceQuantity
 	vGPUs               []vmopv1.VirtualMachineVGPUDevice
 	devices             []vmopv1.VirtualMachineDynamicDirectPathIODevice

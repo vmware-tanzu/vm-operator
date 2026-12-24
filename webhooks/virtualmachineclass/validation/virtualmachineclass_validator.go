@@ -408,9 +408,8 @@ func validateCPUTopology(class *vmopv1.VirtualMachineClass) field.ErrorList {
 		return field.ErrorList{field.Invalid(path, *nodes,
 			"a positive vnumaNodeCount default requires positive coresPerSocket default")}
 	}
-	size := vmopv1.ClassResourceDefault(class.Spec.CPU)
-	count, whole := size.AsInt64()
-	if !whole || count <= 0 || count%int64(*nodes) != 0 {
+	count := vmopv1.ClassCPUDefault(class.Spec.CPU)
+	if count <= 0 || count%int64(*nodes) != 0 {
 		return field.ErrorList{field.Invalid(path, *nodes,
 			"a positive vnumaNodeCount default requires a divisible CPU size default")}
 	}

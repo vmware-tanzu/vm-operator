@@ -186,7 +186,7 @@ func unitTestsValidateCreate() {
 			if cpu == nil {
 				ctx.vmClass.Spec.CPU = nil
 			} else {
-				ctx.vmClass.Spec.CPU = vmopv1.FixedClassResource(*resource.NewQuantity(int64(*cpu), resource.DecimalSI))
+				ctx.vmClass.Spec.CPU = vmopv1.FixedClassCPU(int64(*cpu))
 			}
 			topology := &vmopv1.VirtualMachineClassCPUTopologySpec{}
 			if nodes != nil {
@@ -739,7 +739,7 @@ func unitTestsValidateUpdate() {
 			ctx.vmClass.Spec.Resources.Limits.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("1Gi"))}
 		}
 		if args.changeHwCPU {
-			ctx.vmClass.Spec.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("64"))}
+			ctx.vmClass.Spec.CPU = &vmopv1.IntRange{Default: ptr.To[int32](64)}
 		}
 		if args.changeHwMemory {
 			ctx.vmClass.Spec.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("5Gi"))}

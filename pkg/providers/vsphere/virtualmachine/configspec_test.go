@@ -135,7 +135,7 @@ var _ = Describe("CreateConfigSpec", func() {
 				Expect(configSpec.Name).To(Equal(vmName))
 				Expect(configSpec.Version).To(BeEmpty())
 				Expect(configSpec.Annotation).ToNot(BeEmpty())
-				Expect(configSpec.NumCPUs).To(BeEquivalentTo(vmClassSpec.CPU.Default.Value()))
+				Expect(configSpec.NumCPUs).To(BeEquivalentTo(*vmClassSpec.CPU.Default))
 				Expect(configSpec.MemoryMB).To(BeEquivalentTo(4 * 1024))
 				Expect(configSpec.CpuAllocation.Shares).ToNot(BeNil())
 				Expect(configSpec.CpuAllocation.Shares.Level).To(Equal(vimtypes.SharesLevelNormal))
@@ -348,7 +348,7 @@ var _ = Describe("CreateConfigSpec", func() {
 			Expect(configSpec.Name).To(Equal(vmName))
 			Expect(configSpec.Version).To(BeEmpty())
 			Expect(configSpec.Annotation).To(Equal("test-annotation"))
-			Expect(configSpec.NumCPUs).To(BeEquivalentTo(vmClassSpec.CPU.Default.Value()))
+			Expect(configSpec.NumCPUs).To(BeEquivalentTo(*vmClassSpec.CPU.Default))
 			Expect(configSpec.MemoryMB).To(BeEquivalentTo(4 * 1024))
 			Expect(configSpec.CpuAllocation).ToNot(BeNil())
 			Expect(configSpec.CpuAllocation.Shares).ToNot(BeNil())
@@ -3609,7 +3609,7 @@ var _ = Describe("Class vNUMA for the VM's CPU count", Label(testlabels.API), fu
 
 		// Class cpu 4 with two nodes projects two cores per node.
 		spec = vmopv1.VirtualMachineClassSpec{
-			CPU: vmopv1.FixedClassResource(resource.MustParse("4")),
+			CPU: vmopv1.FixedClassInt(4),
 			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
 				Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
 					CoresPerSocket: vmopv1.FixedClassInt(2),
@@ -3630,9 +3630,8 @@ var _ = Describe("Class vNUMA for the VM's CPU count", Label(testlabels.API), fu
 		return out.VirtualNuma.CoresPerNumaNode
 	}
 
-	setVMCPU := func(cpu string) {
-		q := resource.MustParse(cpu)
-		vm.Spec.CPU = &q
+	setVMCPU := func(cpu int32) {
+		vm.Spec.CPU = &cpu
 	}
 
 	It("keeps the class cores per node when the VM sets no CPU count", func() {
@@ -3640,35 +3639,35 @@ var _ = Describe("Class vNUMA for the VM's CPU count", Label(testlabels.API), fu
 	})
 
 	It("keeps the class cores per node when the VM CPU count equals the class's", func() {
-		setVMCPU("4")
+		setVMCPU(4)
 		Expect(coresPerNode()).To(HaveValue(BeEquivalentTo(2)))
 	})
 
 	It("keeps the node count for a VM with its own CPU count", func() {
-		setVMCPU("8")
+		setVMCPU(8)
 		Expect(coresPerNode()).To(HaveValue(BeEquivalentTo(4)))
 	})
 
 	It("leaves vNUMA to vSphere when the VM CPU count does not divide by the node count", func() {
-		setVMCPU("6")
+		setVMCPU(6)
 		spec.CPUAdvanced.Topology.VNUMANodeCount = vmopv1.FixedClassInt(4)
 		spec.CPUAdvanced.Topology.CoresPerSocket = vmopv1.FixedClassInt(1)
-		spec.CPU = vmopv1.FixedClassResource(resource.MustParse("8"))
+		spec.CPU = vmopv1.FixedClassInt(8)
 		Expect(coresPerNode()).To(BeNil())
 	})
 
 	It("leaves vNUMA to vSphere when the cores per node do not fit the cores per socket", func() {
 		// Class cpu 4, two cores per socket, two nodes; the VM's six CPUs give
 		// three cores per node, which neither divides nor is divided by two.
-		setVMCPU("6")
+		setVMCPU(6)
 		Expect(coresPerNode()).To(BeNil())
 	})
 
 	It("checks the VM's own cores per socket even when its CPU count is the class's", func() {
 		// Class cpu 8 with two nodes gives four cores per node; a VM that keeps
 		// cpu 8 but sets three cores per socket cannot use it.
-		spec.CPU = vmopv1.FixedClassResource(resource.MustParse("8"))
-		setVMCPU("8")
+		spec.CPU = vmopv1.FixedClassInt(8)
+		setVMCPU(8)
 		vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
 			Topology: &vmopv1.VirtualMachineCPUTopologySpec{CoresPerSocket: ptr.To(int32(3))},
 		}
@@ -3676,7 +3675,7 @@ var _ = Describe("Class vNUMA for the VM's CPU count", Label(testlabels.API), fu
 	})
 
 	It("checks the VM's own cores per socket when the VM sets no CPU count", func() {
-		spec.CPU = vmopv1.FixedClassResource(resource.MustParse("8"))
+		spec.CPU = vmopv1.FixedClassInt(8)
 		vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
 			Topology: &vmopv1.VirtualMachineCPUTopologySpec{CoresPerSocket: ptr.To(int32(3))},
 		}
@@ -3684,7 +3683,7 @@ var _ = Describe("Class vNUMA for the VM's CPU count", Label(testlabels.API), fu
 	})
 
 	It("uses the VM's own cores per socket when it sets one", func() {
-		setVMCPU("6")
+		setVMCPU(6)
 		vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
 			Topology: &vmopv1.VirtualMachineCPUTopologySpec{CoresPerSocket: ptr.To(int32(3))},
 		}
@@ -3692,7 +3691,7 @@ var _ = Describe("Class vNUMA for the VM's CPU count", Label(testlabels.API), fu
 	})
 
 	It("does not touch a VM that sets its own node count", func() {
-		setVMCPU("8")
+		setVMCPU(8)
 		vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
 			Topology: &vmopv1.VirtualMachineCPUTopologySpec{VNUMANodeCount: ptr.To(int32(2))},
 		}
@@ -3701,7 +3700,7 @@ var _ = Describe("Class vNUMA for the VM's CPU count", Label(testlabels.API), fu
 
 	It("does nothing without the classless VM capability", func() {
 		pkgcfg.SetContext(vmCtx, func(c *pkgcfg.Config) { c.Features.VMServiceClasslessVM = false })
-		setVMCPU("8")
+		setVMCPU(8)
 		Expect(coresPerNode()).To(HaveValue(BeEquivalentTo(2)))
 	})
 })

@@ -61,8 +61,7 @@ func backfillSize(vm *vmopv1.VirtualMachine, ci *vimtypes.VirtualMachineConfigIn
 	mutated := false
 
 	if ci.Hardware.NumCPU > 0 && vm.Spec.CPU == nil {
-		vm.Spec.CPU = resource.NewQuantity(
-			int64(ci.Hardware.NumCPU), resource.DecimalSI)
+		vm.Spec.CPU = ptr.To(ci.Hardware.NumCPU)
 		mutated = true
 	}
 

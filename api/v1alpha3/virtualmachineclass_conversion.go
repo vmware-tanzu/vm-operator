@@ -5,7 +5,6 @@
 package v1alpha3
 
 import (
-	"k8s.io/apimachinery/pkg/api/resource"
 	apiconversion "k8s.io/apimachinery/pkg/conversion"
 
 	ctrlconversion "sigs.k8s.io/controller-runtime/pkg/conversion"
@@ -74,7 +73,7 @@ func Convert_v1alpha3_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClassSpe
 	if err := autoConvert_v1alpha3_VirtualMachineClassSpec_To_v1alpha6_VirtualMachineClassSpec(in, out, s); err != nil {
 		return err
 	}
-	out.CPU = vmopv1.FixedClassResource(*resource.NewQuantity(in.Hardware.Cpus, resource.DecimalSI))
+	out.CPU = vmopv1.FixedClassCPU(in.Hardware.Cpus)
 	out.Memory = vmopv1.FixedClassResource(in.Hardware.Memory)
 	out.ReservedProfileName = vmopv1.FixedClassProfile(in.ReservedProfileID)
 	if err := Convert_v1alpha3_VirtualMachineClassResources_To_v1alpha6_VirtualMachineClassResources(&in.Policies.Resources, &out.Resources, s); err != nil {
@@ -92,9 +91,8 @@ func Convert_v1alpha6_VirtualMachineClassSpec_To_v1alpha3_VirtualMachineClassSpe
 	if err := autoConvert_v1alpha6_VirtualMachineClassSpec_To_v1alpha3_VirtualMachineClassSpec(in, out, s); err != nil {
 		return err
 	}
-	cpu, memory := vmopv1.ClassResourceDefault(in.CPU), vmopv1.ClassResourceDefault(in.Memory)
-	out.Hardware.Cpus = cpu.Value()
-	out.Hardware.Memory = memory
+	out.Hardware.Cpus = vmopv1.ClassCPUDefault(in.CPU)
+	out.Hardware.Memory = vmopv1.ClassResourceDefault(in.Memory)
 	out.ReservedProfileID = vmopv1.ClassProfileDefault(in.ReservedProfileName)
 	if err := Convert_v1alpha6_VirtualMachineClassResources_To_v1alpha3_VirtualMachineClassResources(&in.Resources, &out.Policies.Resources, s); err != nil {
 		return err

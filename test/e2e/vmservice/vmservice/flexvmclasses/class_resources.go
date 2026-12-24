@@ -163,7 +163,7 @@ func ClassResourcesSpec(ctx context.Context, inputGetter func() SpecInput) {
 		}, 5*time.Minute, 5*time.Second).Should(Succeed())
 
 		ginkgo.By("verifying the v1alpha6 class has fixed ranges that match")
-		expectFixedRange(a6.Spec.CPU, *resource.NewQuantity(cpuCount, resource.DecimalSI), "size cpu")
+		expectFixedCPU(a6.Spec.CPU, cpuCount, "size cpu")
 		expectFixedRange(a6.Spec.Memory, a5.Spec.Hardware.Memory, "size memory")
 		// A legacy CPU request is in cores. The conversion turns it into a
 		// fixed frequency range with the cluster minimum host frequency.

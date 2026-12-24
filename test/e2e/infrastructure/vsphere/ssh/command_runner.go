@@ -7,11 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -44,13 +46,48 @@ type SSHCommandRunner interface {
 	Close() error
 }
 
-// sshCommandRunnerImpl implements the SSHCommandRunner interface, using the
-// Golang ssh library.
-type sshCommandRunnerImpl struct {
+// sshConn is one established SSH connection to the target, plus the jump box
+// connection, if any, that it is tunneled through.
+type sshConn struct {
 	client *ssh.Client
 	// gatewayClient is the jump box connection, if any, that client is
 	// tunneled through.
 	gatewayClient *ssh.Client
+}
+
+// close closes the connection to the target and then the jump box.
+func (c *sshConn) close() error {
+	var errs []error
+
+	if c.client != nil {
+		errs = append(errs, c.client.Close())
+	}
+	if c.gatewayClient != nil {
+		errs = append(errs, c.gatewayClient.Close())
+	}
+
+	return errors.Join(errs...)
+}
+
+// sshCommandRunnerImpl implements the SSHCommandRunner interface, using the
+// Golang ssh library.
+//
+// The runner is long-lived, and the connection under it is not: on an isolated
+// testbed it runs through a jumphost tunnel that can be relaunched mid-run,
+// which drops every connection made through it. So the runner remembers how to
+// dial and, when the connection turns out to be dead, dials a new one instead
+// of failing every later command.
+type sshCommandRunnerImpl struct {
+	// dial establishes a new connection to the target.
+	dial func() (*sshConn, error)
+	// target is the address the connection is for, used in messages. The
+	// connection's own RemoteAddr is the SOCKS proxy when one is in use, so it
+	// does not say which host a command ran on.
+	target string
+
+	mu     sync.Mutex
+	conn   *sshConn
+	closed bool
 }
 
 type Gateway struct {
@@ -149,85 +186,187 @@ func DialSSH(addr string, config *ssh.ClientConfig) (*ssh.Client, error) {
 	return ssh.NewClient(ncc, chans, reqs), nil
 }
 
-// NewSSHCommandRunner returns a helper configured with the given host, for the given username and auth methods.
-func NewSSHCommandRunner(hostname string, port int, user string, authMethods []ssh.AuthMethod) (SSHCommandRunner, error) {
-	newClient, err := newSSHDialerWithRetries(hostname, port, newClientConfig(user, authMethods), sshRetryInterval, sshRetryDuration)
-	if err != nil {
+// newReconnectingRunner returns a runner for target that dials with dial, and
+// connects it now so that a target that cannot be reached is reported here
+// rather than by the first command.
+func newReconnectingRunner(target string, dial func() (*sshConn, error)) (*sshCommandRunnerImpl, error) {
+	s := &sshCommandRunnerImpl{dial: dial, target: target}
+	if _, err := s.current(); err != nil {
 		return nil, err
 	}
 
-	return &sshCommandRunnerImpl{
-		client: newClient,
-	}, nil
+	return s, nil
+}
+
+// NewSSHCommandRunner returns a helper configured with the given host, for the given username and auth methods.
+func NewSSHCommandRunner(hostname string, port int, user string, authMethods []ssh.AuthMethod) (SSHCommandRunner, error) {
+	target := net.JoinHostPort(hostname, strconv.Itoa(port))
+
+	return newReconnectingRunner(target, func() (*sshConn, error) {
+		client, err := newSSHDialerWithRetries(hostname, port, newClientConfig(user, authMethods), sshRetryInterval, sshRetryDuration)
+		if err != nil {
+			return nil, err
+		}
+
+		return &sshConn{client: client}, nil
+	})
+}
+
+// NewSSHCommandRunnerWithDialer returns a helper that connects with dial, and
+// calls it again for a new connection when the current one is found dead. It
+// is meant for callers that already know how to reach the host, and for tests.
+func NewSSHCommandRunnerWithDialer(target string, dial func() (*ssh.Client, error)) (SSHCommandRunner, error) {
+	return newReconnectingRunner(target, func() (*sshConn, error) {
+		client, err := dial()
+		if err != nil {
+			return nil, err
+		}
+
+		return &sshConn{client: client}, nil
+	})
 }
 
 // NewSSHCommandRunnerWithinGateway uses the gateway as a jump box to create and return a helper configured with the given host, for the given username and auth methods.
 func NewSSHCommandRunnerWithinGateway(hostname string, port int, user string, authMethods []ssh.AuthMethod, gw Gateway) (SSHCommandRunner, error) {
-	gatewayClient, err := newSSHDialerWithRetries(gw.Hostname, gw.Port, newClientConfig(gw.Username, gw.AuthMethods), sshRetryInterval, sshRetryDuration)
+	targetHost := net.JoinHostPort(hostname, strconv.Itoa(port))
+
+	return newReconnectingRunner(targetHost, func() (*sshConn, error) {
+		gatewayClient, err := newSSHDialerWithRetries(gw.Hostname, gw.Port, newClientConfig(gw.Username, gw.AuthMethods), sshRetryInterval, sshRetryDuration)
+		if err != nil {
+			return nil, err
+		}
+
+		conn, err := gatewayClient.Dial("tcp", targetHost)
+		if err != nil {
+			_ = gatewayClient.Close()
+			return nil, fmt.Errorf("failed to dial %s through gateway %s: %w", targetHost, gw.Hostname, err)
+		}
+
+		ncc, chans, reqs, err := ssh.NewClientConn(conn, targetHost, newClientConfig(user, authMethods))
+		if err != nil {
+			_ = conn.Close()
+			_ = gatewayClient.Close()
+			return nil, fmt.Errorf("failed to create SSH connection to %s through gateway %s: %w", targetHost, gw.Hostname, err)
+		}
+
+		return &sshConn{client: ssh.NewClient(ncc, chans, reqs), gatewayClient: gatewayClient}, nil
+	})
+}
+
+// current returns the live connection, dialing one if there is none. The lock
+// is held while dialing so that concurrent callers share one new connection
+// instead of each dialing their own.
+func (s *sshCommandRunnerImpl) current() (*sshConn, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.closed {
+		return nil, errors.New("SSH command runner is closed")
+	}
+	if s.conn != nil {
+		return s.conn, nil
+	}
+
+	conn, err := s.dial()
 	if err != nil {
 		return nil, err
 	}
+	s.conn = conn
 
-	targetHost := net.JoinHostPort(hostname, strconv.Itoa(port))
+	return conn, nil
+}
 
-	conn, err := gatewayClient.Dial("tcp", targetHost)
+// invalidate closes conn and forgets it, so that the next call to current
+// dials a new one. It does nothing if conn has already been replaced, so a
+// caller that lost a race cannot close its replacement.
+func (s *sshCommandRunnerImpl) invalidate(conn *sshConn) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.conn == conn {
+		s.conn = nil
+		_ = conn.close()
+	}
+}
+
+// newSession opens a session on the connection. If that fails because the
+// connection is dead, no command has been sent yet, so it is always safe to
+// dial a new connection and try once more.
+func (s *sshCommandRunnerImpl) newSession() (*ssh.Session, *sshConn, error) {
+	conn, err := s.current()
 	if err != nil {
-		_ = gatewayClient.Close()
-		return nil, fmt.Errorf("failed to dial %s through gateway %s: %w", targetHost, gw.Hostname, err)
+		return nil, nil, fmt.Errorf("failed to connect to %s: %w", s.target, err)
 	}
 
-	ncc, chans, reqs, err := ssh.NewClientConn(conn, targetHost, newClientConfig(user, authMethods))
-	if err != nil {
-		_ = conn.Close()
-		_ = gatewayClient.Close()
-		return nil, fmt.Errorf("failed to create SSH connection to %s through gateway %s: %w", targetHost, gw.Hostname, err)
+	session, err := conn.client.NewSession()
+	if err == nil {
+		return session, conn, nil
 	}
 
-	return &sshCommandRunnerImpl{
-		client:        ssh.NewClient(ncc, chans, reqs),
-		gatewayClient: gatewayClient,
-	}, nil
+	// The server refused the channel; the connection itself is fine.
+	if _, ok := errors.AsType[*ssh.OpenChannelError](err); ok {
+		return nil, nil, fmt.Errorf("failed to create SSH session on %s: %w", s.target, err)
+	}
+
+	e2eframework.Logf("SSH connection to %s is dead (%v), reconnecting", s.target, err)
+	s.invalidate(conn)
+
+	conn, redialErr := s.current()
+	if redialErr != nil {
+		return nil, nil, fmt.Errorf("failed to create SSH session on %s: %w; failed to reconnect: %w", s.target, err, redialErr)
+	}
+
+	session, err = conn.client.NewSession()
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to create SSH session on %s after reconnecting: %w", s.target, err)
+	}
+
+	return session, conn, nil
 }
 
 func (s *sshCommandRunnerImpl) RunCommand(cmd string) ([]byte, error) {
-	if s.client == nil {
-		return nil, fmt.Errorf("s.client is nil")
-	}
-
 	// Ignore python warnings if the env var is not specified in the command.
 	// This avoids parsing errors when the command output contains warnings.
 	if !strings.Contains(cmd, "PYTHONWARNINGS") {
 		cmd = fmt.Sprintf("PYTHONWARNINGS=ignore %s", cmd)
 	}
 
-	remote := s.client.RemoteAddr()
-
-	session, err := s.client.NewSession()
+	session, conn, err := s.newSession()
 	if err != nil {
-		return nil, fmt.Errorf("failed to create SSH session on %s: %w", remote, err)
+		return nil, err
 	}
 	defer func() { _ = session.Close() }()
 
-	e2eframework.Logf("Running command via SSH on %s: %s", remote, redact.RedactSensitiveFlags(cmd))
+	e2eframework.Logf("Running command via SSH on %s (via %s): %s", s.target, conn.client.RemoteAddr(), redact.RedactSensitiveFlags(cmd))
 
 	out, err := session.CombinedOutput(cmd)
 
-	e2eframework.Logf("Ran command via SSH on %s, output: %s, error: %v", remote, redact.RedactSensitiveOutput(string(out)), err)
+	e2eframework.Logf("Ran command via SSH on %s, output: %s, error: %v", s.target, redact.RedactSensitiveOutput(string(out)), err)
+
+	// The connection dropped while the command ran, so it is not known whether
+	// the command finished and it is not retried here, but the next command
+	// must not reuse the dead connection.
+	if _, ok := errors.AsType[*ssh.ExitMissingError](err); ok || errors.Is(err, io.EOF) {
+		e2eframework.Logf("SSH connection to %s dropped during the command, the next command will reconnect", s.target)
+		s.invalidate(conn)
+	}
 
 	return out, err
 }
 
 func (s *sshCommandRunnerImpl) Close() error {
-	var errs []error
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
-	if s.client != nil {
-		errs = append(errs, s.client.Close())
-	}
-	if s.gatewayClient != nil {
-		errs = append(errs, s.gatewayClient.Close())
+	s.closed = true
+	if s.conn == nil {
+		return nil
 	}
 
-	return errors.Join(errs...)
+	conn := s.conn
+	s.conn = nil
+
+	return conn.close()
 }
 
 // GetGatewayHost returns the host of the SSH gateway VM (the external gateway

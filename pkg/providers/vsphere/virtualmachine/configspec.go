@@ -39,8 +39,8 @@ func CreateConfigSpec(
 		configSpec.Annotation = constants.VCVMAnnotation
 	}
 	// Explicit size defaults take precedence over values in the config spec.
-	if q := vmopv1.ClassResourceDefaultOrNil(vmClassSpec.CPU); q != nil {
-		configSpec.NumCPUs = int32(q.Value()) //nolint:gosec // validated as an int32 vCPU count
+	if n := vmopv1.ClassIntDefault(vmClassSpec.CPU); n != nil {
+		configSpec.NumCPUs = *n
 	}
 	if q := vmopv1.ClassResourceDefaultOrNil(vmClassSpec.Memory); q != nil {
 		configSpec.MemoryMB = MemoryQuantityToMb(*q)

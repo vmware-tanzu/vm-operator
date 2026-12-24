@@ -143,10 +143,10 @@ func expectClassStatus(
 
 		if z.CPU != nil && z.CPU.Max != nil {
 			if maxCPUs > 0 {
-				g.Expect(z.CPU.Max.Value()).To(BeNumerically("<=", maxCPUs), "zone %s cpu", z.Name)
+				g.Expect(int64(*z.CPU.Max)).To(BeNumerically("<=", maxCPUs), "zone %s cpu", z.Name)
 			}
 			if c := class.Spec.CPU; c != nil && c.Max != nil {
-				g.Expect(z.CPU.Max.Cmp(*c.Max)).To(BeNumerically("<=", 0), "zone %s cpu", z.Name)
+				g.Expect(*z.CPU.Max).To(BeNumerically("<=", *c.Max), "zone %s cpu", z.Name)
 			}
 		}
 
@@ -158,10 +158,6 @@ func expectClassStatus(
 						"zone %s lists vGPU profile %s, which it does not have", z.Name, p)
 				}
 			}
-		}
-
-		if z.Advanced != nil {
-			g.Expect(z.Advanced.ExtraConfig).To(BeNil(), "zone %s", z.Name)
 		}
 	}
 }

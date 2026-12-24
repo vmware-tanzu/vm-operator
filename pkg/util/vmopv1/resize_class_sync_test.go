@@ -62,7 +62,7 @@ var _ = Describe("SyncClassSizeAndAllocationToSpec", func() {
 			}
 		})
 		It("syncs only size and allocation — leaves topology and flags untouched", func() {
-			Expect(vm.Spec.CPU.Value()).To(Equal(int64(16)))
+			Expect(vm.Spec.CPU).To(HaveValue(Equal(int32(16))))
 			Expect(vm.Spec.Memory.Value()).To(Equal(int64(32768 * 1024 * 1024)))
 			Expect(vm.Spec.Resources.Requests.CPUFrequency).To(HaveValue(Equal(vmopv1.CPUFrequency("3200MHz"))))
 			Expect(vm.Spec.Resources.Requests.Memory.Value()).To(Equal(int64(16384 * 1024 * 1024)))
@@ -93,7 +93,7 @@ var _ = Describe("SyncClassSizeAndAllocationToSpec", func() {
 		})
 
 		It("sets size, full reservations, and memory reservation lock", func() {
-			Expect(vm.Spec.CPU.Value()).To(Equal(int64(2)))
+			Expect(vm.Spec.CPU).To(HaveValue(Equal(int32(2))))
 			Expect(vm.Spec.Memory.Value()).To(Equal(int64(2048 * 1024 * 1024)))
 			Expect(vm.Spec.Resources.Requests.CPUFrequency).To(HaveValue(Equal(vmopv1.CPUFrequency("2000MHz"))))
 			Expect(vm.Spec.Resources.Requests.Memory.Value()).To(Equal(int64(2048 * 1024 * 1024)))
@@ -105,7 +105,7 @@ var _ = Describe("SyncClassSizeAndAllocationToSpec", func() {
 
 	Context("resize from guaranteed-xsmall to best-effort-xsmall (VMResizeCPUMemory path)", func() {
 		BeforeEach(func() {
-			vm.Spec.CPU = ptr.To(resource.MustParse("2"))
+			vm.Spec.CPU = ptr.To[int32](2)
 			vm.Spec.Memory = ptr.To(resource.MustParse("2Gi"))
 			vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
 				Requests: &vmopv1.VirtualMachineResourceQuantity{
@@ -131,7 +131,7 @@ var _ = Describe("SyncClassSizeAndAllocationToSpec", func() {
 		})
 
 		It("clears CPU and memory reservations and the memory reservation lock", func() {
-			Expect(vm.Spec.CPU.Value()).To(Equal(int64(2)))
+			Expect(vm.Spec.CPU).To(HaveValue(Equal(int32(2))))
 			Expect(vm.Spec.Resources.Requests.CPUFrequency).To(BeNil())
 			Expect(vm.Spec.Resources.Requests.Memory).To(BeNil())
 			Expect(vm.Spec.MemoryAdvanced.ReservationLockedToMax).To(Equal(ptr.To(false)))

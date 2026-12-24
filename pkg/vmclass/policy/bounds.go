@@ -32,7 +32,7 @@ func withinBounds(
 		if b == nil {
 			continue
 		}
-		p.CPU = boundQuantity(allow, p.CPU, b.CPU)
+		p.CPU = boundInt(allow, p.CPU, b.CPU)
 		p.Memory = boundQuantity(allow, p.Memory, b.Memory)
 		p.Hardware.Version = boundInt(allow, p.Hardware.Version, b.Hardware.Version)
 

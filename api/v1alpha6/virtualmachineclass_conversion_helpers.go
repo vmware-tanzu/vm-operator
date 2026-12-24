@@ -7,6 +7,7 @@ package v1alpha6
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -125,22 +126,25 @@ func FixedClassInt(value int32) *IntRange {
 	return &IntRange{Min: &minimum, Max: &maximum, Default: &def}
 }
 
+// FixedClassCPU converts a legacy vCPU count into a fixed class range. An older
+// API stores the count as 64 bits without an upper bound, so a count that does
+// not fit in 32 bits, which no VM can have, converts to the nearest one that
+// does.
+func FixedClassCPU(value int64) *IntRange {
+	return FixedClassInt(int32(min(max(value, math.MinInt32), math.MaxInt32)))
+}
+
+// ClassCPUDefault returns a class's default vCPU count for an older API, or
+// zero when the class has none.
+func ClassCPUDefault(policy *IntRange) int64 {
+	if policy == nil || policy.Default == nil {
+		return 0
+	}
+	return int64(*policy.Default)
+}
+
 // ClassIntDefault returns an isolated integer default, preserving omission.
 func ClassIntDefault(policy *IntRange) *int32 {
-	if policy == nil {
-		return nil
-	}
-	return classScalarCopy(policy.Default)
-}
-
-// FixedClassLong converts a legacy 64-bit preset into a fixed range.
-func FixedClassLong(value int64) *LongRange {
-	minimum, maximum, def := value, value, value
-	return &LongRange{Min: &minimum, Max: &maximum, Default: &def}
-}
-
-// ClassLongDefault returns an isolated integer default, preserving omission.
-func ClassLongDefault(policy *LongRange) *int64 {
 	if policy == nil {
 		return nil
 	}

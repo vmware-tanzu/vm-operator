@@ -10,6 +10,7 @@ package vmclass
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -75,7 +76,7 @@ func ZonePolicy(cts []vimv1.ConfigTarget) vmopv1.VirtualMachineClassSpec {
 		UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyAllow,
 	}
 	if maxCPUs != nil {
-		spec.CPU = &vmopv1.ResourceQuantityRange{Max: maxCPUs}
+		spec.CPU = &vmopv1.IntRange{Max: cpuCount(maxCPUs.Value())}
 	}
 	if maxMem != nil {
 		spec.Memory = &vmopv1.ResourceQuantityRange{Max: maxMem}
@@ -190,7 +191,7 @@ func OptionsPolicy(
 		}
 
 		if maxCPUs > 0 {
-			spec.CPU = &vmopv1.ResourceQuantityRange{Max: resource.NewQuantity(maxCPUs, resource.DecimalSI)}
+			spec.CPU = &vmopv1.IntRange{Max: cpuCount(maxCPUs)}
 		}
 		if minMem != nil || maxMem != nil {
 			spec.Memory = &vmopv1.ResourceQuantityRange{Min: minMem, Max: maxMem}
@@ -341,7 +342,7 @@ func IntersectZone(
 		return out, issues
 	}
 	if out.CPU.Default != nil {
-		hi := out.CPU.Default.Value() * minMHz
+		hi := int64(*out.CPU.Default) * minMHz
 		if v, ok := f.Default.MHzValue(); ok && v > hi {
 			issues.NotCompliantf(field, "default %s is above %dMHz", *f.Default, hi)
 			out.Resources.Requests.CPUFrequency = nil
@@ -349,7 +350,7 @@ func IntersectZone(
 		}
 	}
 	if out.CPU.Max != nil {
-		hi := vmopv1.NewCPUFrequencyMHz(out.CPU.Max.Value() * minMHz)
+		hi := vmopv1.NewCPUFrequencyMHz(int64(*out.CPU.Max) * minMHz)
 		out.Resources.Requests.CPUFrequency = policy.IntersectCPUFrequencyRange(
 			field, f, &vmopv1.CPUFrequencyRange{Max: &hi}, &issues)
 	}
@@ -360,9 +361,31 @@ func IntersectZone(
 // and fixed booleans of hi, the options policies of the lowest and highest
 // hardware versions.
 func withOptions(zp *vmopv1.VirtualMachineClassSpec, lo, hi vmopv1.VirtualMachineClassSpec) {
-	zp.CPU = tighter(zp.CPU, minOf(lo.CPU), maxOf(hi.CPU))
+	zp.CPU = tighterCPU(zp.CPU, hi.CPU)
 	zp.Memory = tighter(zp.Memory, minOf(lo.Memory), maxOf(hi.Memory))
 	zp.CPUAdvanced = hi.CPUAdvanced
+}
+
+// cpuCount returns n as a vCPU count of a class, limited to 32 bits.
+func cpuCount(n int64) *int32 {
+	v := int32(min(n, math.MaxInt32)) //nolint:gosec // bounded above
+	return &v
+}
+
+// tighterCPU returns r with its max lowered to that of hi. The options
+// policies set no minimum vCPU count.
+func tighterCPU(r, hi *vmopv1.IntRange) *vmopv1.IntRange {
+	if hi == nil || hi.Max == nil {
+		return r
+	}
+	out := &vmopv1.IntRange{}
+	if r != nil {
+		out = r.DeepCopy()
+	}
+	if out.Max == nil || *hi.Max < *out.Max {
+		out.Max = hi.Max
+	}
+	return out
 }
 
 func minOf(r *vmopv1.ResourceQuantityRange) *resource.Quantity {

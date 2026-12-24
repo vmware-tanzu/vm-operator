@@ -54,7 +54,7 @@ var _ = Describe("ComputeConfigFromMoVM", func() {
 	Context("Group A — spec.cpu and spec.memory", func() {
 
 		DescribeTable("spec.cpu backfilled from Hardware.NumCPU",
-			func(numCPU int32, expectCPU *int64) {
+			func(numCPU int32, expectCPU *int32) {
 				moVM.Config.Hardware.NumCPU = numCPU
 				mutated := backfill.ComputeConfigFromMoVM(ctx, vm, moVM)
 				if expectCPU == nil {
@@ -62,12 +62,12 @@ var _ = Describe("ComputeConfigFromMoVM", func() {
 					Expect(mutated).To(BeFalse())
 				} else {
 					Expect(vm.Spec.CPU).ToNot(BeNil())
-					Expect(vm.Spec.CPU.Value()).To(Equal(*expectCPU))
+					Expect(vm.Spec.CPU).To(Equal(expectCPU))
 					Expect(mutated).To(BeTrue())
 				}
 			},
-			Entry("NumCPU=4 → spec.cpu=4", int32(4), ptr.To(int64(4))),
-			Entry("NumCPU=1 → spec.cpu=1", int32(1), ptr.To(int64(1))),
+			Entry("NumCPU=4 → spec.cpu=4", int32(4), ptr.To(int32(4))),
+			Entry("NumCPU=1 → spec.cpu=1", int32(1), ptr.To(int32(1))),
 			Entry("NumCPU=0 → no backfill", int32(0), nil),
 		)
 
@@ -89,12 +89,12 @@ var _ = Describe("ComputeConfigFromMoVM", func() {
 		)
 
 		It("spec.cpu already set → not overwritten (spec wins)", func() {
-			q := resource.MustParse("2")
+			q := int32(2)
 			vm.Spec.CPU = &q
 			moVM.Config.Hardware.NumCPU = 8
 			mutated := backfill.ComputeConfigFromMoVM(ctx, vm, moVM)
 			Expect(mutated).To(BeFalse())
-			Expect(vm.Spec.CPU.Value()).To(Equal(int64(2)))
+			Expect(vm.Spec.CPU).To(HaveValue(Equal(int32(2))))
 		})
 
 		It("spec.memory already set → not overwritten (spec wins)", func() {
@@ -468,8 +468,7 @@ var _ = Describe("ComputeConfigFromMoVM", func() {
 
 		It("spec.cpuAdvanced.topology.vnumaNodeCount already set → not overwritten (spec wins)", func() {
 			// Pre-set spec.cpu to suppress the size backfill that NumCPU=8 would otherwise trigger.
-			cpu := resource.MustParse("8")
-			vm.Spec.CPU = &cpu
+			vm.Spec.CPU = ptr.To[int32](8)
 			vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
 				Topology: &vmopv1.VirtualMachineCPUTopologySpec{
 					VNUMANodeCount: ptr.To(int32(2)),

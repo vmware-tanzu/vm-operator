@@ -18,7 +18,6 @@ import (
 	"github.com/vmware/govmomi/vim25"
 	"github.com/vmware/govmomi/vim25/mo"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	e2eframework "k8s.io/kubernetes/test/e2e/framework"
@@ -153,6 +152,8 @@ func VMExtraConfigSpec(ctx context.Context, inputGetter func() VMExtraConfigSpec
 			By("Waiting for VM to be created in vSphere")
 			vmoperator.WaitForVirtualMachineConditionCreated(
 				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(
+				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 
 			By("Waiting for ExtraConfigSynced=True")
 			waitForExtraConfigSynced(ctx, svClusterClient, config, vmKey, metav1.ConditionTrue, "")
@@ -221,6 +222,8 @@ func VMExtraConfigSpec(ctx context.Context, inputGetter func() VMExtraConfigSpec
 
 			vmoperator.WaitForVirtualMachineConditionCreated(
 				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(
+				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 			waitForExtraConfigSynced(ctx, svClusterClient, config, vmKey, metav1.ConditionTrue, "")
 			vmoperator.WaitForVirtualMachinePowerState(
 				ctx, config, svClusterClient, input.WCPNamespaceName, vmName, vmopv1.VirtualMachinePowerStateOn)
@@ -286,6 +289,8 @@ func VMExtraConfigSpec(ctx context.Context, inputGetter func() VMExtraConfigSpec
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vm, input.SkipCleanup)
 
 			vmoperator.WaitForVirtualMachineConditionCreated(
+				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(
 				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 			waitForExtraConfigSynced(ctx, svClusterClient, config, vmKey, metav1.ConditionTrue, "")
 			vmoperator.WaitForVirtualMachinePowerState(
@@ -360,6 +365,8 @@ func VMExtraConfigSpec(ctx context.Context, inputGetter func() VMExtraConfigSpec
 
 			vmoperator.WaitForVirtualMachineConditionCreated(
 				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(
+				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 			waitForExtraConfigSynced(ctx, svClusterClient, config, vmKey, metav1.ConditionTrue, "")
 
 			By("Powering off VM via spec before deletion")
@@ -383,6 +390,8 @@ func VMExtraConfigSpec(ctx context.Context, inputGetter func() VMExtraConfigSpec
 
 			By("Waiting for recreated VM to be created in vSphere")
 			vmoperator.WaitForVirtualMachineConditionCreated(
+				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(
 				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 
 			By("Waiting for ExtraConfigSynced=True on the recreated VM")
@@ -423,6 +432,8 @@ func VMExtraConfigSpec(ctx context.Context, inputGetter func() VMExtraConfigSpec
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vm, input.SkipCleanup)
 
 			vmoperator.WaitForVirtualMachineConditionCreated(
+				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(
 				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 			waitForExtraConfigSynced(ctx, svClusterClient, config, vmKey, metav1.ConditionTrue, "")
 
@@ -494,6 +505,8 @@ func VMExtraConfigSpec(ctx context.Context, inputGetter func() VMExtraConfigSpec
 
 			vmoperator.WaitForVirtualMachineConditionCreated(
 				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(
+				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 			condBaseline := waitForExtraConfigSynced(ctx, svClusterClient, config, vmKey, metav1.ConditionTrue, "")
 
 			By("Powering off VM cleanly via spec before destroy")
@@ -539,6 +552,8 @@ func VMExtraConfigSpec(ctx context.Context, inputGetter func() VMExtraConfigSpec
 			By("Waiting for VirtualMachineCreated=True on the recreated VM")
 			vmoperator.WaitForVirtualMachineConditionCreated(
 				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(
+				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 
 			// reconcileStatusExtraConfig (update_status.go) skips updating
 			// ExtraConfigSynced whenever moVM.Config is nil — i.e. for the
@@ -583,6 +598,8 @@ func VMExtraConfigSpec(ctx context.Context, inputGetter func() VMExtraConfigSpec
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vm, input.SkipCleanup)
 
 			vmoperator.WaitForVirtualMachineConditionCreated(
+				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(
 				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 			waitForExtraConfigSynced(ctx, svClusterClient, config, vmKey, metav1.ConditionTrue, "")
 
@@ -657,6 +674,8 @@ func VMExtraConfigSpec(ctx context.Context, inputGetter func() VMExtraConfigSpec
 			By("Waiting for VM to be created in vSphere")
 			vmoperator.WaitForVirtualMachineConditionCreated(
 				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(
+				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 
 			By("Waiting for ExtraConfigSynced=True while disk promotion may be running concurrently")
 			waitForExtraConfigSynced(ctx, svClusterClient, config, vmKey, metav1.ConditionTrue, "")
@@ -692,6 +711,8 @@ func VMExtraConfigSpec(ctx context.Context, inputGetter func() VMExtraConfigSpec
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vm, input.SkipCleanup)
 
 			vmoperator.WaitForVirtualMachineConditionCreated(
+				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(
 				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 			waitForExtraConfigSynced(ctx, svClusterClient, config, vmKey, metav1.ConditionTrue, "")
 
@@ -786,6 +807,8 @@ func VMExtraConfigSpec(ctx context.Context, inputGetter func() VMExtraConfigSpec
 			By("Waiting for VM to be created in vSphere (powered off)")
 			vmoperator.WaitForVirtualMachineConditionCreated(
 				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(
+				ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 
 			By("Waiting for ExtraConfigSynced=True (preferHT + NUMA scheduler affinity + asset tag)")
 			waitForExtraConfigSynced(ctx, svClusterClient, config, vmKey, metav1.ConditionTrue, "")
@@ -802,7 +825,7 @@ func VMExtraConfigSpec(ctx context.Context, inputGetter func() VMExtraConfigSpec
 			By("Patching spec.cpu=4 and vnumaNodeCount=4/coresPerSocket=1 while powered off")
 			latest := getExtraConfigVM(ctx, svClusterClient, vmKey)
 			patch := ctrlclient.MergeFrom(latest.DeepCopy())
-			latest.Spec.CPU = ptr.To(resource.MustParse("4"))
+			latest.Spec.CPU = ptr.To[int32](4)
 			latest.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
 				Topology: &vmopv1.VirtualMachineCPUTopologySpec{
 					CoresPerSocket: ptr.To(int32(1)),

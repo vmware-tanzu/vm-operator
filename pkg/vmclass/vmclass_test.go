@@ -33,6 +33,20 @@ func mhz(s string) *vmopv1.CPUFrequency {
 	return &f
 }
 
+func irange(lo, def, hi int32) *vmopv1.IntRange {
+	r := &vmopv1.IntRange{}
+	if lo != 0 {
+		r.Min = &lo
+	}
+	if def != 0 {
+		r.Default = &def
+	}
+	if hi != 0 {
+		r.Max = &hi
+	}
+	return r
+}
+
 func qrange(lo, def, hi string) *vmopv1.ResourceQuantityRange {
 	r := &vmopv1.ResourceQuantityRange{}
 	if lo != "" {
@@ -86,7 +100,7 @@ var _ = Describe("ZonePolicy", Label(testlabels.API), func() {
 
 		p := pkgvmclass.ZonePolicy([]vimv1.ConfigTarget{a, b})
 		Expect(p.UnlistedFieldPolicy).To(Equal(vmopv1.UnlistedFieldPolicyAllow))
-		Expect(p.CPU.Max.Value()).To(Equal(int64(32)))
+		Expect(p.CPU.Max).To(HaveValue(Equal(int32(32))))
 		Expect(p.Memory.Max.String()).To(Equal("1Ti"))
 		Expect(*p.Hardware.Version.Max).To(Equal(int32(21)))
 		Expect(*p.Advanced.PNUMANodeAffinity.Allowed).To(Equal([]int32{0, 1, 2}))
@@ -130,7 +144,7 @@ var _ = Describe("IntersectZone", Label(testlabels.API), func() {
 	})
 
 	It("omits a CPU request default above the default vCPUs on the slowest host", func() {
-		spec.CPU = qrange("1", "2", "4")
+		spec.CPU = irange(1, 2, 4)
 		spec.Resources.Requests.CPUFrequency = &vmopv1.CPUFrequencyRange{Default: mhz("5GHz")}
 		out, issues := pkgvmclass.IntersectZone(&spec, cts, nil)
 		Expect(out.Resources.Requests.CPUFrequency).To(BeNil())
@@ -138,7 +152,7 @@ var _ = Describe("IntersectZone", Label(testlabels.API), func() {
 	})
 
 	It("narrows a CPU request max to the max vCPUs on the slowest host", func() {
-		spec.CPU = qrange("1", "2", "8")
+		spec.CPU = irange(1, 2, 8)
 		spec.Resources.Requests.CPUFrequency = &vmopv1.CPUFrequencyRange{
 			Default: mhz("1GHz"), Max: mhz("40GHz"),
 		}
@@ -197,7 +211,7 @@ var _ = Describe("OptionsPolicy", Label(testlabels.API), func() {
 		p := pkgvmclass.OptionsPolicy(co, guest)
 		Expect(p.UnlistedFieldPolicy).To(Equal(vmopv1.UnlistedFieldPolicyAllow))
 		Expect(p.CPU.Min).To(BeNil())
-		Expect(p.CPU.Max.Value()).To(Equal(int64(64)))
+		Expect(p.CPU.Max).To(HaveValue(Equal(int32(64))))
 		Expect(p.Memory.Min.String()).To(Equal("1Gi"))
 		Expect(p.Memory.Max.String()).To(Equal("6Ti"))
 		By("listing no topology minimum, because 0 means auto")
@@ -209,7 +223,7 @@ var _ = Describe("OptionsPolicy", Label(testlabels.API), func() {
 
 	It("uses the hardware version alone without guest options", func() {
 		p := pkgvmclass.OptionsPolicy(co, nil)
-		Expect(p.CPU.Max.Value()).To(Equal(int64(128)))
+		Expect(p.CPU.Max).To(HaveValue(Equal(int32(128))))
 		Expect(p.Memory.Min.String()).To(Equal("4Mi"))
 		Expect(p.Memory.Max.String()).To(Equal("24Ti"))
 	})
@@ -217,7 +231,7 @@ var _ = Describe("OptionsPolicy", Label(testlabels.API), func() {
 	It("ignores guest options for another hardware version", func() {
 		guest.HardwareVersions = guest.HardwareVersions[:1]
 		p := pkgvmclass.OptionsPolicy(co, guest)
-		Expect(p.CPU.Max.Value()).To(Equal(int64(128)))
+		Expect(p.CPU.Max).To(HaveValue(Equal(int32(128))))
 	})
 
 	It("fixes the booleans the hardware version does not support to false", func() {
@@ -322,10 +336,10 @@ var _ = Describe("IntersectZone with hardware version options", Label(testlabels
 	})
 
 	It("narrows the min by the lowest version and the max by the highest", func() {
-		spec.CPU = qrange("1", "8", "1024")
+		spec.CPU = irange(1, 8, 1024)
 		spec.Memory = qrange("4Mi", "4Gi", "32Ti")
 		out, issues := pkgvmclass.IntersectZone(&spec, cts, options)
-		Expect(rangeString(out.CPU)).To(Equal("1/8/768"))
+		Expect(out.CPU).To(Equal(irange(1, 8, 768)))
 		Expect(rangeString(out.Memory)).To(Equal("8Mi/4Gi/24Ti"))
 		Expect(issues.NotCompliant).To(BeEmpty())
 		Expect(issues.Narrowed).To(ConsistOf(
@@ -335,9 +349,9 @@ var _ = Describe("IntersectZone with hardware version options", Label(testlabels
 	})
 
 	It("reports a default the default version does not permit without narrowing", func() {
-		spec.CPU = qrange("1", "512", "1024")
+		spec.CPU = irange(1, 512, 1024)
 		out, issues := pkgvmclass.IntersectZone(&spec, cts, options)
-		Expect(rangeString(out.CPU)).To(Equal("1/512/768"))
+		Expect(out.CPU).To(Equal(irange(1, 512, 768)))
 		Expect(issues.NotCompliant).To(ConsistOf(
 			"cpu: default 512 is above the maximum 256 at hardware version 20"))
 	})
@@ -370,9 +384,9 @@ var _ = Describe("IntersectZone with hardware version options", Label(testlabels
 
 	It("sets no limit for a version with no options", func() {
 		options = nil
-		spec.CPU = qrange("1", "512", "2048")
+		spec.CPU = irange(1, 512, 2048)
 		out, issues := pkgvmclass.IntersectZone(&spec, cts, options)
-		Expect(rangeString(out.CPU)).To(Equal("1/512/1024"))
+		Expect(out.CPU).To(Equal(irange(1, 512, 1024)))
 		Expect(issues.NotCompliant).To(BeEmpty())
 	})
 })
@@ -469,7 +483,7 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 	})
 
 	It("reports a compatible zone and a ready class", func() {
-		class.Spec.CPU = qrange("1", "2", "8")
+		class.Spec.CPU = irange(1, 2, 8)
 		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
 			{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}},
 		})
@@ -478,7 +492,7 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 		Expect(pkgcond.Conditions(class.Status.Conditions).IsTrue(vmopv1.VirtualMachineClassConditionReady)).To(BeTrue())
 		Expect(class.Status.Zones).To(HaveLen(1))
 		z := class.Status.Zones[0]
-		Expect(z.CPU).To(Equal(qrange("1", "2", "8")))
+		Expect(z.CPU).To(Equal(irange(1, 2, 8)))
 		Expect(cond(z.Conditions, vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionTrue))
 		c := cond(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible)
 		Expect(c.Status).To(Equal(metav1.ConditionTrue))
@@ -486,25 +500,25 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 	})
 
 	It("shows the zone's max for a range with only a default", func() {
-		class.Spec.CPU = qrange("", "4", "")
+		class.Spec.CPU = irange(0, 4, 0)
 		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
 			{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}},
 		})
 		z := class.Status.Zones[0]
 		Expect(z.CPU.Min).To(BeNil())
-		Expect(z.CPU.Default.Value()).To(Equal(int64(4)))
-		Expect(z.CPU.Max.Value()).To(Equal(int64(64)))
+		Expect(z.CPU.Default).To(HaveValue(Equal(int32(4))))
+		Expect(z.CPU.Max).To(HaveValue(Equal(int32(64))))
 		c := cond(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible)
 		Expect(c.Status).To(Equal(metav1.ConditionTrue))
 	})
 
 	It("reports Narrowed for a clamped section", func() {
-		class.Spec.CPU = qrange("1", "2", "128")
+		class.Spec.CPU = irange(1, 2, 128)
 		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
 			{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}},
 		})
 		z := class.Status.Zones[0]
-		Expect(z.CPU.Max.Value()).To(Equal(int64(64)))
+		Expect(z.CPU.Max).To(HaveValue(Equal(int32(64))))
 		c := cond(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible)
 		Expect(c.Status).To(Equal(metav1.ConditionFalse))
 		Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNarrowed))
@@ -512,7 +526,7 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 	})
 
 	It("reports NotCompliant over Narrowed and omits the section", func() {
-		class.Spec.CPU = qrange("1", "2", "128")
+		class.Spec.CPU = irange(1, 2, 128)
 		class.Spec.Memory = qrange("", "2Ti", "")
 		ct := ready()
 		ct.Status.SupportedMaxMem = qty("1Ti")
@@ -529,7 +543,7 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 	})
 
 	It("reports a zone that is not ready, with no Compatible and no sections", func() {
-		class.Spec.CPU = qrange("1", "2", "8")
+		class.Spec.CPU = irange(1, 2, 8)
 		class.Status.Zones = []vmopv1.VirtualMachineClassZoneStatus{{
 			Name: "zone-b",
 			Conditions: []metav1.Condition{{
@@ -716,7 +730,7 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 	})
 
 	It("keeps the transition time of an unchanged condition", func() {
-		class.Spec.CPU = qrange("1", "2", "8")
+		class.Spec.CPU = irange(1, 2, 8)
 		zones := []pkgvmclass.Zone{{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}}}
 		pkgvmclass.SetStatus(class, zones)
 
@@ -731,7 +745,7 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 	})
 
 	It("moves an unchanged condition to the new generation", func() {
-		class.Spec.CPU = qrange("1", "2", "8")
+		class.Spec.CPU = irange(1, 2, 8)
 		zones := []pkgvmclass.Zone{{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}}}
 		pkgvmclass.SetStatus(class, zones)
 

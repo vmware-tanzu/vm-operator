@@ -65,7 +65,7 @@ var _ = Describe("VMClass zones conversion", Label("api"), func() {
 					Expect(stored.ConvertTo(restored)).To(Succeed())
 					Expect(restoredSpec.Zones).To(Equal(zones))
 					Expect(restoredSpec.Description).To(Equal("edited"))
-					Expect(restoredSpec.CPU.Default.Value()).To(Equal(int64(4)))
+					Expect(restoredSpec.CPU.Default).To(HaveValue(Equal(int32(4))))
 				},
 				Entry("unset", nil),
 				Entry("empty", &[]string{}),
@@ -82,7 +82,7 @@ var _ = Describe("VMClass zones conversion", Label("api"), func() {
 				hubSpec.Zones = &[]string{"zone-a"}
 				Expect(spoke.ConvertTo(hub)).To(Succeed())
 				Expect(hubSpec.Zones).To(BeNil())
-				Expect(hubSpec.CPU.Default.Value()).To(Equal(int64(2)))
+				Expect(hubSpec.CPU.Default).To(HaveValue(Equal(int32(2))))
 			})
 		})
 	}

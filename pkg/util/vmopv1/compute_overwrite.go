@@ -146,7 +146,7 @@ func cpuSizeField() computeFieldDef {
 				return false
 			}
 			if vm.Spec.CPU != nil {
-				return int32(vm.Spec.CPU.Value()) > ci.Hardware.NumCPU //nolint:gosec
+				return *vm.Spec.CPU > ci.Hardware.NumCPU
 			}
 			return false
 		},
@@ -154,13 +154,13 @@ func cpuSizeField() computeFieldDef {
 			if vm.Spec.CPU == nil {
 				return false
 			}
-			specCPU := int32(vm.Spec.CPU.Value()) //nolint:gosec
+			specCPU := *vm.Spec.CPU
 			return specCPU != ci.Hardware.NumCPU ||
 				(cs.NumCPUs != 0 && specCPU != cs.NumCPUs)
 		},
 		apply: func(vm vmopv1.VirtualMachine, _ vimtypes.VirtualMachineConfigInfo, cs *vimtypes.VirtualMachineConfigSpec) {
 			if vm.Spec.CPU != nil {
-				cs.NumCPUs = int32(vm.Spec.CPU.Value()) //nolint:gosec
+				cs.NumCPUs = *vm.Spec.CPU
 			}
 		},
 	}

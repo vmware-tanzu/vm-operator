@@ -29,6 +29,20 @@ func mhz(s string) *vmopv1.CPUFrequency {
 	return &f
 }
 
+func irange(lo, def, hi int32) *vmopv1.IntRange {
+	r := &vmopv1.IntRange{}
+	if lo != 0 {
+		r.Min = &lo
+	}
+	if def != 0 {
+		r.Default = &def
+	}
+	if hi != 0 {
+		r.Max = &hi
+	}
+	return r
+}
+
 func qrange(lo, def, hi string) *vmopv1.ResourceQuantityRange {
 	r := &vmopv1.ResourceQuantityRange{}
 	if lo != "" {
@@ -469,7 +483,7 @@ var _ = Describe("Intersect", Label(testlabels.API), func() {
 	})
 
 	It("omits a field a does not list under Deny, even when b lists it", func() {
-		b.CPU = qrange("", "", "64")
+		b.CPU = irange(0, 0, 64)
 		out, issues := policy.Intersect(&a, &b)
 		Expect(out.CPU).To(BeNil())
 		Expect(issues.Empty()).To(BeTrue())
@@ -522,7 +536,7 @@ var _ = Describe("Intersect", Label(testlabels.API), func() {
 			PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1}},
 		}
 		out, issues := policy.Intersect(&a, &b)
-		Expect(out.CPU).To(Equal(&vmopv1.ResourceQuantityRange{}))
+		Expect(out.CPU).To(Equal(&vmopv1.IntRange{}))
 		Expect(out.CPUAdvanced).To(Equal(&vmopv1.VirtualMachineClassCPUAdvancedPolicy{}))
 		Expect(*out.Advanced.PNUMANodeAffinity.Allowed).To(Equal([]int32{0, 1}))
 		Expect(issues.Empty()).To(BeTrue())
@@ -539,7 +553,7 @@ var _ = Describe("Intersect", Label(testlabels.API), func() {
 
 	It("reports a value of a that b closes under Deny", func() {
 		b.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
-		a.CPU = qrange("", "2", "")
+		a.CPU = irange(0, 2, 0)
 		out, issues := policy.Intersect(&a, &b)
 		Expect(out.CPU).To(BeNil())
 		Expect(issues.NotCompliant).To(ConsistOf("cpu: is not allowed"))
@@ -554,10 +568,10 @@ var _ = Describe("Intersect", Label(testlabels.API), func() {
 	})
 
 	It("does not change a", func() {
-		a.CPU = qrange("1", "2", "128")
-		b.CPU = qrange("", "", "64")
+		a.CPU = irange(1, 2, 128)
+		b.CPU = irange(0, 0, 64)
 		_, _ = policy.Intersect(&a, &b)
-		Expect(a.CPU).To(Equal(qrange("1", "2", "128")))
+		Expect(a.CPU).To(Equal(irange(1, 2, 128)))
 	})
 })
 
@@ -587,8 +601,8 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 
 	When("nothing changes", func() {
 		It("is not modified and reports existing issues", func() {
-			p.CPU = qrange("1", "2", "4")
-			vm.Spec.CPU = qty("8")
+			p.CPU = irange(1, 2, 4)
+			vm.Spec.CPU = ptr.To[int32](8)
 			oldVM = vm.DeepCopy()
 			issues, modified := check()
 			Expect(modified).To(BeFalse())
@@ -621,11 +635,11 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 
 	When("a governed field changes", func() {
 		It("is modified and reports every field", func() {
-			p.CPU = qrange("1", "2", "4")
+			p.CPU = irange(1, 2, 4)
 			p.Memory = qrange("1Gi", "2Gi", "4Gi")
 			vm.Spec.Memory = qty("8Gi")
 			oldVM = vm.DeepCopy()
-			vm.Spec.CPU = qty("2")
+			vm.Spec.CPU = ptr.To[int32](2)
 			issues, modified := check()
 			Expect(modified).To(BeTrue())
 			Expect(issues).To(ConsistOf("spec.memory: 8Gi is above the maximum 4Gi"))
@@ -634,7 +648,7 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 
 	When("the class is missing", func() {
 		It("reports the class and computes modified", func() {
-			vm.Spec.CPU = qty("2")
+			vm.Spec.CPU = ptr.To[int32](2)
 			issues, modified := policy.Check(nil, nil, vm, oldVM)
 			Expect(modified).To(BeTrue())
 			Expect(issues.NotCompliant).To(ConsistOf(`spec.className: class "small" is not found`))
@@ -654,7 +668,7 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 		BeforeEach(func() {
 			zone = &vmopv1.VirtualMachineClassSpec{
 				UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyAllow,
-				CPU:                 qrange("", "", "64"),
+				CPU:                 irange(0, 0, 64),
 			}
 			zone.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
 				Allowed: &[]vmopv1.VGPUDeviceAllowed{vgpu("nvidia-a100-40c"), vgpu("nvidia-a100-80c")},
@@ -668,22 +682,22 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 		When("the class range has no default", func() {
 			It("applies the zone max to a listed {}", func() {
 				p.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
-				p.CPU = &vmopv1.ResourceQuantityRange{}
-				vm.Spec.CPU = qty("100")
+				p.CPU = &vmopv1.IntRange{}
+				vm.Spec.CPU = ptr.To[int32](100)
 				issues, _ := check()
 				Expect(issues).To(ConsistOf("spec.cpu: 100 is above the maximum 64"))
 			})
 			It("applies the zone max to an unlisted field under Allow", func() {
-				vm.Spec.CPU = qty("100")
+				vm.Spec.CPU = ptr.To[int32](100)
 				issues, _ := check()
 				Expect(issues).To(ConsistOf("spec.cpu: 100 is above the maximum 64"))
 			})
 			It("applies the smallest max of every bound", func() {
 				bounds = append(bounds, &vmopv1.VirtualMachineClassSpec{
 					UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyAllow,
-					CPU:                 qrange("", "", "32"),
+					CPU:                 irange(0, 0, 32),
 				})
-				vm.Spec.CPU = qty("40")
+				vm.Spec.CPU = ptr.To[int32](40)
 				issues, _ := check()
 				Expect(issues).To(ConsistOf("spec.cpu: 40 is above the maximum 32"))
 			})
@@ -723,17 +737,17 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 
 		When("the class does not fit the zone", func() {
 			BeforeEach(func() {
-				zone.CPU = qrange("", "", "4")
-				p.CPU = qrange("1", "8", "16")
+				zone.CPU = irange(0, 0, 4)
+				p.CPU = irange(1, 8, 16)
 			})
 			It("still checks the field against the class and the zone", func() {
-				vm.Spec.CPU = qty("100")
+				vm.Spec.CPU = ptr.To[int32](100)
 				issues, _ := check()
 				Expect(issues).To(ConsistOf("spec.cpu: 100 is above the maximum 4"))
 			})
 			It("accepts a value within both under Deny", func() {
 				p.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
-				vm.Spec.CPU = qty("2")
+				vm.Spec.CPU = ptr.To[int32](2)
 				issues, _ := check()
 				Expect(issues).To(BeEmpty())
 			})
@@ -787,7 +801,7 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 
 	Context("unlistedFieldPolicy", func() {
 		BeforeEach(func() {
-			vm.Spec.CPU = qty("64")
+			vm.Spec.CPU = ptr.To[int32](64)
 		})
 		It("allows any value of an unlisted field under Allow", func() {
 			issues, _ := check()
@@ -869,8 +883,8 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 			Expect(issues).To(ConsistOf("spec.memory: 1Gi is below the minimum 2Gi"))
 		})
 		It("ignores the default", func() {
-			p.CPU = qrange("1", "2", "4")
-			vm.Spec.CPU = qty("3")
+			p.CPU = irange(1, 2, 4)
+			vm.Spec.CPU = ptr.To[int32](3)
 			issues, _ := check()
 			Expect(issues).To(BeEmpty())
 		})
@@ -1209,7 +1223,7 @@ var _ = Describe("CheckDefaults", Label(testlabels.API), func() {
 	BeforeEach(func() {
 		a = vmopv1.VirtualMachineClassSpec{}
 		b = vmopv1.VirtualMachineClassSpec{
-			CPU: qrange("", "", "256"),
+			CPU: irange(0, 0, 256),
 			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
 				Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
 					CoresPerSocket: &vmopv1.IntRange{Min: ptr.To[int32](1), Max: ptr.To[int32](32)},
@@ -1220,7 +1234,7 @@ var _ = Describe("CheckDefaults", Label(testlabels.API), func() {
 	})
 
 	It("reports defaults outside b without changing a", func() {
-		a.CPU = qrange("1", "512", "1024")
+		a.CPU = irange(1, 512, 1024)
 		a.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
 			Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
 				CoresPerSocket: &vmopv1.IntRange{Default: ptr.To[int32](64)},
@@ -1233,11 +1247,11 @@ var _ = Describe("CheckDefaults", Label(testlabels.API), func() {
 			"cpuAdvanced.topology.coresPerSocket: default 64 is above the maximum 32 at hardware version 20",
 			"cpuAdvanced.nestedHardwareVirtualizationEnabled: default true is not supported at hardware version 20"))
 		Expect(issues.Narrowed).To(BeEmpty())
-		Expect(a.CPU).To(Equal(qrange("1", "512", "1024")))
+		Expect(a.CPU).To(Equal(irange(1, 512, 1024)))
 	})
 
 	It("permits defaults within b and a topology default of auto", func() {
-		a.CPU = qrange("1", "8", "1024")
+		a.CPU = irange(1, 8, 1024)
 		a.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
 			Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
 				CoresPerSocket: &vmopv1.IntRange{Default: ptr.To[int32](0)},

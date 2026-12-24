@@ -143,7 +143,7 @@ func unitTestsReconcile() {
 
 			BeforeEach(func() {
 				vmClass.Generation = 2
-				vmClass.Spec.CPU = &vmopv1.ResourceQuantityRange{Default: resource.NewQuantity(2, resource.DecimalSI)}
+				vmClass.Spec.CPU = &vmopv1.IntRange{Default: ptr.To[int32](2)}
 				initObjects = append(initObjects,
 					newZone("zone-b", "domain-c2"),
 					newZone("zone-a", "domain-c1"),
@@ -180,7 +180,7 @@ func unitTestsReconcile() {
 
 					a := vmClass.Status.Zones[0]
 					Expect(a.Name).To(Equal("zone-a"))
-					Expect(a.CPU.Max.String()).To(Equal("64"))
+					Expect(a.CPU.Max).To(HaveValue(Equal(int32(64))))
 					Expect(zoneCond(a, vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionTrue))
 					Expect(zoneCond(a, vmopv1.VirtualMachineClassConditionCompatible).Status).To(Equal(metav1.ConditionTrue))
 
@@ -237,7 +237,7 @@ func unitTestsReconcile() {
 					Expect(ctx.Client.Create(ctx, newConfigTarget("domain-c2", true, 32))).To(Succeed())
 					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
 					Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionTrue))
-					Expect(vmClass.Status.Zones[1].CPU.Max.String()).To(Equal("32"))
+					Expect(vmClass.Status.Zones[1].CPU.Max).To(HaveValue(Equal(int32(32))))
 				})
 
 				It("keeps the status when nothing changed", func() {
@@ -623,7 +623,7 @@ func unitTestsReconcile() {
 					Expect(instance.Labels).To(HaveKey(vmopv1.VMClassInstanceActiveLabelKey))
 
 					// Modify the VM class config
-					vmClass.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("8"))
+					vmClass.Spec.CPU = vmopv1.FixedClassInt(8)
 					setConfigSpec(vmClass)
 					Expect(ctx.Client.Update(ctx, vmClass)).To(Succeed())
 

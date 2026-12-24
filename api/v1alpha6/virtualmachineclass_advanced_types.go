@@ -101,7 +101,7 @@ type Int32ListPolicy struct {
 // ExtraConfigMatcher matches ExtraConfig items by their key field. An unset
 // key field matches any item.
 type ExtraConfigMatcher struct {
-	// Key is a glob pattern. A key without any of the characters *, ?, [ and \
+	// Key is a glob pattern of 1 to 512 characters. A key without any of the characters *, ?, [ and \
 	// matches exactly. A * matches any sequence of characters other than /, a ?
 	// matches any single character other than /, [ ] matches one character from
 	// a set or range, and \ escapes the next character, so \* matches a

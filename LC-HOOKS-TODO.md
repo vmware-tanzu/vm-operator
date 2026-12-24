@@ -21,7 +21,11 @@ Follow-ups from the lifecycle hooks rework. Spec: [`.sdd/specs/012-lifecycle-hoo
 
 `LifecycleStages` publishes `DeleteSuccess` as the Delete stage's event, but `ReconcileDelete` emits no Delete event while ResourceDelete is held. The event therefore fires only once ResourceDelete resolves, not when the vSphere VM is gone.
 
-- [ ] Decide whether consumers need the event as soon as the vSphere VM is deleted. If so, it must still be emitted only once, although `DeleteVirtualMachine` returns success again on every later pass.
+**Decision**: keep the timing. `DeleteSuccess` means the whole delete finished. Without a ResourceDelete hook nothing is different. With one, a consumer that needs to know when the Delete stage is done can watch for `LifecycleHookReady` to be `False` with the ResourceDelete stage's reason, since ResourceDelete is evaluated only after Delete resolves.
+
+Emitting it earlier would need a record on the VM to emit it only once, because `DeleteVirtualMachine` returns success again on every later pass. A ResourceDelete failure would also come after a `DeleteSuccess`.
+
+- [x] Decide whether consumers need the event as soon as the vSphere VM is deleted. No, for the reasons above.
 
 ## 3. "Not found" error on the last delete pass
 

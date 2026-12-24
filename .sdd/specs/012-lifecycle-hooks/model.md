@@ -16,7 +16,7 @@ One instance for the `VirtualMachine` CRD, `vmoperator-stages`. VM Operator publ
 | `spec.target.group` / `spec.target.kind` | `vmoperator.vmware.com` / `VirtualMachine`. |
 | `spec.stages[].name` | `Create`, `PowerStateChange`, `Delete`, `ResourceDelete`. |
 | `spec.stages[].type` / `.blocking` | `Reentrant` / `true` for all four; see "Stage `type`/`blocking` defaults". |
-| `spec.stages[].eventName` | The `VirtualMachine` Event emitted after the stage's action: `CreateSuccess`, `UpdateSuccess`, `DeleteSuccess`; unset for `ResourceDelete`. |
+| `spec.stages[].eventName` | The `VirtualMachine` Event emitted after the stage's action: `CreateSuccess`, `UpdateSuccess`, `DeleteSuccess`; unset for `ResourceDelete`. `DeleteSuccess` is emitted once ResourceDelete resolves, not when the vSphere VM is gone. |
 | `spec.stages[].conditionName` | `LifecycleHookReady` for all four. |
 | `spec.stages[].description` | Human-readable summary of what the stage pauses before; informational. |
 

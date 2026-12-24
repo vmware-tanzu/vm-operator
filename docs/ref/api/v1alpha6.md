@@ -518,20 +518,19 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `count` _[CountRange](#countrange)_ | Count bounds how many devices a VM may have. Not yet enforced against
-VMs: the class stores and validates its shape, and VM device lists and the
-checks against them are later changes. |
-| `default` _[DynamicDirectPathIODevice](#dynamicdirectpathiodevice) array_ | Default is the list a VM gets when it omits the list. An explicit list
-is never merged with it. |
-| `allowed` _[DynamicDirectPathIODeviceAllowed](#dynamicdirectpathiodeviceallowed)_ | Allowed lists the devices a VM may have. The first entry that matches a
-device applies to it. When set, a device that no entry matches is
-rejected; when unset, any device is allowed; when empty, no device is
-allowed. Not yet enforced against VMs:
-the class stores and validates its shape, and VM device lists and the
-checks against them are later changes. |
-| `denied` _[DynamicDirectPathIODeviceMatcher](#dynamicdirectpathiodevicematcher) array_ | Denied lists the devices a VM may not have. It is checked before
-Allowed. Not yet enforced against VMs: the class stores and validates its
-shape, and VM device lists and the checks against them are later changes. |
+| `count` _[CountRange](#countrange)_ | Count bounds how many devices a VM may have.
+If unset, the class sets no limit on the number of devices. |
+| `default` _[DynamicDirectPathIODevice](#dynamicdirectpathiodevice) array_ | Default is the list of devices a VM of this class gets when the VM does
+not specify its own list. A list the VM specifies replaces it and is
+never merged with it. The number of devices in it must be within count.
+If unset, a VM gets no devices by default. |
+| `allowed` _[DynamicDirectPathIODeviceAllowed](#dynamicdirectpathiodeviceallowed)_ | Allowed lists the devices a VM may have, in at most 64 entries. The first
+entry that matches a device applies to it. When set, a device that no entry
+matches is not permitted, and when empty, no device is permitted.
+If unset, any device is allowed. |
+| `denied` _[DynamicDirectPathIODeviceMatcher](#dynamicdirectpathiodevicematcher) array_ | Denied lists the devices a VM may not have, in at most 64 entries. It is
+checked before allowed.
+If unset, no device is denied. |
 
 ### DynamicDirectPathIODeviceMatcher
 
@@ -602,16 +601,17 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `key` _string_ | Key is a pattern with path.Match semantics. A key without any of the
-characters *, ?, [ and \ matches exactly, and \* matches a literal
-asterisk. A * or ? does not match a /, and a pattern that ends in a lone \
-is invalid. |
-| `count` _[CountRange](#countrange)_ | Count bounds how many items this entry matches. Not yet enforced against
-VMs: the class stores and validates its shape, and the checks against
-VMs are a later change. |
-| `value` _[StringPolicy](#stringpolicy)_ | Value bounds the value of the items this entry matches. Not yet enforced
-against VMs: the class stores and validates its shape, and the checks
-against VMs are a later change. |
+| `key` _string_ | Key is a glob pattern of 1 to 512 characters. A key without any of the characters *, ?, [ and \
+matches exactly. A * matches any sequence of characters other than /, a ?
+matches any single character other than /, [ ] matches one character from
+a set or range, and \ escapes the next character, so \* matches a
+literal asterisk. A pattern that ends in a lone \ is invalid.
+If unset, the entry matches an item with any key. |
+| `count` _[CountRange](#countrange)_ | Count bounds how many items this entry matches.
+If unset, the class sets no limit on how many items the entry matches. |
+| `value` _[StringPolicy](#stringpolicy)_ | Value bounds the value of the items this entry matches.
+If unset, the class does not restrict the value of the items the entry
+matches. |
 
 ### ExtraConfigListPolicy
 
@@ -653,10 +653,12 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `key` _string_ | Key is a pattern with path.Match semantics. A key without any of the
-characters *, ?, [ and \ matches exactly, and \* matches a literal
-asterisk. A * or ? does not match a /, and a pattern that ends in a lone \
-is invalid. |
+| `key` _string_ | Key is a glob pattern of 1 to 512 characters. A key without any of the characters *, ?, [ and \
+matches exactly. A * matches any sequence of characters other than /, a ?
+matches any single character other than /, [ ] matches one character from
+a set or range, and \ escapes the next character, so \* matches a
+literal asterisk. A pattern that ends in a lone \ is invalid.
+If unset, the entry matches an item with any key. |
 
 ### FirmwarePolicy
 
@@ -1305,12 +1307,15 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `profileName` _string_ | ProfileName is a pattern with path.Match semantics. A name without any
-of the characters *, ? and [ matches exactly, and \* matches a literal
-asterisk. |
-| `count` _[CountRange](#countrange)_ | Count bounds how many devices this entry matches. Not yet enforced: the
-class stores and validates its shape, and VM device lists and the checks
-against them are later changes. |
+| `profileName` _string_ | ProfileName is a glob pattern of 1 to 512 characters. A name without any of the
+characters *, ?, [ and \ matches exactly. A * matches any sequence of
+characters other than /, a ? matches any single character other than /, [ ]
+matches one character from a set or range, and \ escapes the next
+character, so \* matches a literal asterisk. A pattern with invalid syntax,
+such as an unclosed [ or a trailing lone \, is rejected.
+If unset, the entry matches a device with any profile name. |
+| `count` _[CountRange](#countrange)_ | Count bounds how many devices this entry matches.
+If unset, the class sets no limit on how many devices the entry matches. |
 | `enableUVM` _[BoolPolicy](#boolpolicy)_ | EnableUVM is the unified virtual memory policy of the devices this entry
 matches: the default and whether a VM may change it.
 If unset, the class sets no unified virtual memory policy for these
@@ -1328,20 +1333,19 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `count` _[CountRange](#countrange)_ | Count bounds how many devices a VM may have. Not yet enforced against
-VMs: the class stores and validates its shape, and VM device lists and the
-checks against them are later changes. |
-| `default` _[VGPUDevice](#vgpudevice) array_ | Default is the list a VM gets when it omits the list. An explicit list
-is never merged with it. |
-| `allowed` _[VGPUDeviceAllowed](#vgpudeviceallowed)_ | Allowed lists the devices a VM may have. The first entry that matches a
-device applies to it. When set, a device that no entry matches is
-rejected; when unset, any device is allowed; when empty, no device is
-allowed. Not yet enforced against VMs:
-the class stores and validates its shape, and VM device lists and the
-checks against them are later changes. |
-| `denied` _[VGPUDeviceMatcher](#vgpudevicematcher) array_ | Denied lists the devices a VM may not have. It is checked before
-Allowed. Not yet enforced against VMs: the class stores and validates its
-shape, and VM device lists and the checks against them are later changes. |
+| `count` _[CountRange](#countrange)_ | Count bounds how many devices a VM may have.
+If unset, the class sets no limit on the number of devices. |
+| `default` _[VGPUDevice](#vgpudevice) array_ | Default is the list of devices a VM of this class gets when the VM does
+not specify its own list. A list the VM specifies replaces it and is
+never merged with it. The number of devices in it must be within count.
+If unset, a VM gets no devices by default. |
+| `allowed` _[VGPUDeviceAllowed](#vgpudeviceallowed)_ | Allowed lists the devices a VM may have, in at most 64 entries. The first
+entry that matches a device applies to it. When set, a device that no entry
+matches is not permitted, and when empty, no device is permitted.
+If unset, any device is allowed. |
+| `denied` _[VGPUDeviceMatcher](#vgpudevicematcher) array_ | Denied lists the devices a VM may not have, in at most 64 entries. It is
+checked before allowed.
+If unset, no device is denied. |
 
 ### VGPUDeviceMatcher
 
@@ -1356,9 +1360,13 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `profileName` _string_ | ProfileName is a pattern with path.Match semantics. A name without any
-of the characters *, ? and [ matches exactly, and \* matches a literal
-asterisk. |
+| `profileName` _string_ | ProfileName is a glob pattern of 1 to 512 characters. A name without any of the
+characters *, ?, [ and \ matches exactly. A * matches any sequence of
+characters other than /, a ? matches any single character other than /, [ ]
+matches one character from a set or range, and \ escapes the next
+character, so \* matches a literal asterisk. A pattern with invalid syntax,
+such as an unclosed [ or a trailing lone \, is rejected.
+If unset, the entry matches a device with any profile name. |
 
 ### VMAffinitySpec
 

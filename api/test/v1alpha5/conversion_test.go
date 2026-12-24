@@ -1232,6 +1232,22 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec","cpuAllocation":{}}`))
 			})
 
+			It("keeps shares that a v1alpha6 class holds in its ConfigSpec", func() {
+				raw := `{"_typeName":"VirtualMachineConfigSpec",` +
+					`"cpuAllocation":{"shares":{"level":"high","shares":0}},` +
+					`"memoryAllocation":{"shares":{"level":"custom","shares":4000}}}`
+				hub := &vmopv1.VirtualMachineClass{}
+				hub.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+				hub.Spec.ConfigSpec = json.RawMessage(raw)
+
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(hub.DeepCopy())).To(Succeed())
+				again := &vmopv1.VirtualMachineClass{}
+				Expect(spoke.ConvertTo(again)).To(Succeed())
+				Expect(again.Spec.ConfigSpec).To(MatchJSON(raw))
+				Expect(again.Spec.Resources.Shares).To(BeNil())
+			})
+
 			It("leaves a ConfigSpec shares value it cannot express raw", func() {
 				for _, raw := range []string{
 					`{"level":"bogus"}`,

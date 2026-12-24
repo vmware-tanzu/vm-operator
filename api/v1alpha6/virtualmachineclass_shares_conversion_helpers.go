@@ -4,7 +4,13 @@
 
 package v1alpha6
 
-import "k8s.io/apimachinery/pkg/api/resource"
+import (
+	"encoding/json"
+	"fmt"
+
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/resource"
+)
 
 // A legacy class states its shares in the ConfigSpec allocations, as
 // cpuAllocation.shares and memoryAllocation.shares: a level and, for the custom
@@ -24,10 +30,6 @@ const (
 type LegacyClassResourcesSet struct {
 	CPU    bool
 	Memory bool
-	// CPUInCores reports that policies.resources sets a CPU request or limit
-	// in cores, which spec.resources cannot hold, so it replaces the
-	// ConfigSpec CPU allocation. A limit of -1 does not.
-	CPUInCores bool
 }
 
 // SharesLevelFromConfigSpec returns the class level a vSphere level names.
@@ -197,14 +199,68 @@ func elevatedClassSharesKeys(spec *VirtualMachineClassSpec) []string {
 	return keys
 }
 
+// keepRawClassShares puts back the shares that the preserved class held in its
+// ConfigSpec, which a v1alpha6 write may do. Promotion moved them into
+// resources.shares and the restore then dropped them from there, so without
+// this an older API loses them. base holds the preserved ConfigSpec
+// allocations. written is what the older writer's values promoted to, and
+// projected what the preserved class promotes to: they differ when the writer
+// changed the shares, and then the writer's value stays.
+func keepRawClassShares(
+	dst, preserved, base *VirtualMachineClassSpec,
+	written, projected *VirtualMachineClassResourceShares) error {
+
+	raw, err := ParseClassConfigSpec(base.ConfigSpec)
+	if err != nil {
+		return nil
+	}
+	doc, err := ParseClassConfigSpec(dst.ConfigSpec)
+	if err != nil {
+		return nil
+	}
+	of := func(s *VirtualMachineClassResourceShares, key string) *VirtualMachineClassSharesPolicy {
+		switch {
+		case s == nil:
+			return nil
+		case key == classCPUSharesKey:
+			return s.CPU
+		default:
+			return s.Memory
+		}
+	}
+	for _, key := range []string{classCPUSharesKey, classMemorySharesKey} {
+		var value json.RawMessage
+		if ok, err := raw.Get(key, &value); err != nil || !ok {
+			continue
+		}
+		// A typed default supplies the setting, so a raw copy next to one is
+		// stale.
+		if _, _, ok := classSharesDefault(of(preserved.Resources.Shares, key)); ok {
+			continue
+		}
+		if of(projected, key) == nil ||
+			!apiequality.Semantic.DeepEqual(of(written, key), of(projected, key)) {
+			continue
+		}
+		if err := doc.Set(key, value); err != nil {
+			return fmt.Errorf("restore class %s: %w", key, err)
+		}
+	}
+	out, err := doc.Marshal()
+	if err != nil {
+		return fmt.Errorf("restore class shares: %w", err)
+	}
+	dst.ConfigSpec = out
+	return nil
+}
+
 // NewLegacyClassResourcesSet reports, from the legacy CPU and memory requests
 // and limits, which resources the class sets. A zero or empty quantity is no
-// setting.
+// setting, and neither is a limit of -1, which does not replace the ConfigSpec
+// allocation.
 func NewLegacyClassResourcesSet(requestCPU, limitCPU, requestMemory, limitMemory resource.Quantity) LegacyClassResourcesSet {
 	return LegacyClassResourcesSet{
-		CPU:    !requestCPU.IsZero() || !limitCPU.IsZero(),
-		Memory: !requestMemory.IsZero() || !limitMemory.IsZero(),
-
-		CPUInCores: requestCPU.Sign() > 0 || limitCPU.Sign() > 0,
+		CPU:    requestCPU.Sign() > 0 || limitCPU.Sign() > 0,
+		Memory: requestMemory.Sign() > 0 || limitMemory.Sign() > 0,
 	}
 }

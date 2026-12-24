@@ -242,6 +242,9 @@ func ClassPolicyFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 				`{"_typeName":"VirtualMachineConfigSpec","cpuAllocation":{"shares":{"level":"high","shares":0}},"memoryAllocation":{"expandableReservation":false}}`,
 			}
 			in.Spec.ConfigSpec = json.RawMessage(configSpecs[c.Intn(len(configSpecs))])
+			// A typed default supplies its ConfigSpec setting, so a hub class
+			// holds no raw copy of it.
+			vmopv1.DropElevatedClassConfigSpecKeys(&in.Spec)
 			data, err := json.Marshal(in)
 			if err != nil {
 				panic(err)

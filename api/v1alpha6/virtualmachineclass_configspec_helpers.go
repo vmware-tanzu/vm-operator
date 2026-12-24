@@ -212,7 +212,7 @@ func PromoteLegacyClassConfigSpec(spec *VirtualMachineClassSpec, legacy LegacyCl
 	if err := promoteClassShares(spec, doc, legacy); err != nil {
 		return leaveUnpromoted()
 	}
-	if err := promoteClassAllocations(spec, doc, legacy.CPUInCores); err != nil {
+	if err := promoteClassAllocations(spec, doc, legacy.CPU); err != nil {
 		return leaveUnpromoted()
 	}
 	raw, err := doc.Marshal()

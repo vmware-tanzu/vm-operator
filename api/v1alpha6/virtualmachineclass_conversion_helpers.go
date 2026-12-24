@@ -469,8 +469,10 @@ func restoreClassSpec[S any](
 	if err := up(&spoke, &projected, s); err != nil {
 		return err
 	}
+	// What the older writer's own values promoted to, before the restore.
+	written := out.Resources.Shares.DeepCopy()
 	RestoreClassPolicies(out, preserved, &projected)
-	return nil
+	return keepRawClassShares(out, preserved, base, written, projected.Resources.Shares)
 }
 
 // ClassVGPUPolicy returns a vGPU list policy whose default is a copy of the

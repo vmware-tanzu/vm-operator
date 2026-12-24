@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package policy combines two VirtualMachineClass policies into the narrower
-// one. The same rules narrow a class by a zone's hardware and, in Milestone 2,
-// a child class by its parent.
+// one, and checks a VM against the result. The same rules narrow a class by a
+// zone's hardware and, in Milestone 2, a child class by its parent.
 package policy
 
 import (
@@ -14,7 +14,8 @@ import (
 )
 
 // ComplianceIssues collects how an intersected policy differs from the left
-// policy.
+// policy, or how a VM differs from its policy (Check fills only
+// NotCompliant).
 type ComplianceIssues struct {
 	// NotCompliant names the fields that have no valid intersection. Each
 	// such field is omitted from the result.

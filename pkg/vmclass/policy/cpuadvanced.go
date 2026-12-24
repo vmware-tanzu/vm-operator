@@ -18,7 +18,7 @@ func intersectCPUAdvanced(
 
 	const name = "cpuAdvanced"
 	if b == nil {
-		return field[vmopv1.VirtualMachineClassCPUAdvancedPolicy](u, name, a, b, nil)
+		return intersectField[vmopv1.VirtualMachineClassCPUAdvancedPolicy](u, name, a, b, nil)
 	}
 	if a == nil {
 		if !u.a {
@@ -28,28 +28,28 @@ func intersectCPUAdvanced(
 	}
 
 	return &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
-		Topology: field(u, name+".topology", a.Topology, b.Topology,
+		Topology: intersectField(u, name+".topology", a.Topology, b.Topology,
 			func(
 				name string,
 				a, b *vmopv1.VirtualMachineClassCPUTopologySpec,
 				_ *ComplianceIssues) *vmopv1.VirtualMachineClassCPUTopologySpec {
 
 				return &vmopv1.VirtualMachineClassCPUTopologySpec{
-					CoresPerSocket: field(u, name+".coresPerSocket",
+					CoresPerSocket: intersectField(u, name+".coresPerSocket",
 						a.CoresPerSocket, b.CoresPerSocket, IntersectIntRange),
-					VNUMANodeCount: field(u, name+".vnumaNodeCount",
+					VNUMANodeCount: intersectField(u, name+".vnumaNodeCount",
 						a.VNUMANodeCount, b.VNUMANodeCount, IntersectIntRange),
 				}
 			}),
-		LatencySensitivity: field[vmopv1.EnumPolicy](u, name+".latencySensitivity",
+		LatencySensitivity: intersectField[vmopv1.EnumPolicy](u, name+".latencySensitivity",
 			a.LatencySensitivity, b.LatencySensitivity, nil),
-		HotAddEnabled: field[vmopv1.BoolPolicy](u, name+".hotAddEnabled",
+		HotAddEnabled: intersectField[vmopv1.BoolPolicy](u, name+".hotAddEnabled",
 			a.HotAddEnabled, b.HotAddEnabled, nil),
-		IOMMUEnabled: field[vmopv1.BoolPolicy](u, name+".iommuEnabled",
+		IOMMUEnabled: intersectField[vmopv1.BoolPolicy](u, name+".iommuEnabled",
 			a.IOMMUEnabled, b.IOMMUEnabled, nil),
-		NestedHardwareVirtualizationEnabled: field(u, name+".nestedHardwareVirtualizationEnabled",
+		NestedHardwareVirtualizationEnabled: intersectField(u, name+".nestedHardwareVirtualizationEnabled",
 			a.NestedHardwareVirtualizationEnabled, b.NestedHardwareVirtualizationEnabled, IntersectBool),
-		PerformanceCountersEnabled: field(u, name+".performanceCountersEnabled",
+		PerformanceCountersEnabled: intersectField(u, name+".performanceCountersEnabled",
 			a.PerformanceCountersEnabled, b.PerformanceCountersEnabled, IntersectBool),
 	}
 }

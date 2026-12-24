@@ -37,6 +37,7 @@ Every field a class can bound has one shape. Each shape is a concrete, named Go 
 - A field the class lists always follows its own policy; the flag never changes it.
 - A child class's `Allow` means its unlisted fields follow its parent's evaluated policy; a child can't open what its parent closes. A child's `Deny` closes them ("Class hierarchy (Milestone 2)").
 - A VM must have CPU and memory, so a `Deny` class must list `cpu` and `memory` (`{}` lets the VM choose, up to the zone's hardware maximum); the class webhook rejects one that doesn't, so a `Deny` class never leaves the VM's size unbounded by omission. An `Allow` class that doesn't list them requires every VM of the class to set them.
+- NICs are the one exception to `Deny`: the mutating webhook adds one default NIC (`eth0`) to a VM that has none, so a `Deny` class that doesn't list `network.interfaces` permits at most one NIC, whether the webhook added it or the VM set it. `network.interfaces: {}` sets no class limit.
 - A field added in a later release is closed in every `Deny` class until an admin lists it, and open in every `Allow` class.
 
 ### List policies
@@ -188,7 +189,7 @@ A VM with `network.disabled: true`, or with the v1alpha1 annotation `vmoperator.
 
 `vendorID` and `deviceID` are required on both the class item and the VM item, because vpxd's `VirtualPCIPassthroughAllowedDevice` requires both (T108d, vmop-3791). A vGPU class item carries `type` as the VM item does. The class item's `type` is optional, an enum with the single value `Nvidia` and default `Nvidia`, matching the VM item (decided, implemented in #2194); matchers stay keyed by `profileName`.
 
-**Mapping to VM fields.** Each class policy bounds the VM field at the same path, with one named exception: `hardware.version`, which bounds the VM's actual hardware version rather than its `spec.minHardwareVersion` ("Hardware version"). One reflection-based evaluator applies every policy; a schema test pairs each class policy with exactly one VM field and reserves `count`, `default`, `allowed` and `denied` as policy names. `type` is not reserved: it is a real item field on vGPU items and on NIC default items.
+**Mapping to VM fields.** Each class policy bounds the VM field at the same path, with one named exception: `hardware.version`, which bounds the VM's actual hardware version rather than its `spec.minHardwareVersion` ("Hardware version"). One evaluator (`policy.Check`, T200) applies every policy, with one typed line per field; a schema test pairs each class policy with exactly one VM field and reserves `count`, `default`, `allowed` and `denied` as policy names. `type` is not reserved: it is a real item field on vGPU items and on NIC default items.
 
 ## `VirtualMachineClass.spec`
 

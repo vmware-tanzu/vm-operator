@@ -51,11 +51,11 @@ func intgTestsReconcile() {
 				CPU:    &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("4"))},
 				Memory: &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("1Gi"))},
 				Resources: vmopv1.VirtualMachineClassResources{
-					Requests: vmopv1.VirtualMachineClassResourceSpec{
+					Requests: vmopv1.VirtualMachineClassResourcePolicy{
 						CPUFrequency: &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("1000MHz"))},
 						Memory:       &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("100Mi"))},
 					},
-					Limits: vmopv1.VirtualMachineClassResourceSpec{
+					Limits: vmopv1.VirtualMachineClassResourcePolicy{
 						CPUFrequency: &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("2000MHz"))},
 						Memory:       &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("200Mi"))},
 					},
@@ -190,7 +190,7 @@ func intgTestsReconcile() {
 							Default: ptr.To("Normal"),
 							Allowed: &[]string{"Normal", "High"},
 						},
-						Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+						Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 							CoresPerSocket: &vmopv1.IntRange{Min: ptr.To[int32](1), Max: ptr.To[int32](6), Default: ptr.To[int32](1)},
 						},
 					},
@@ -202,7 +202,7 @@ func intgTestsReconcile() {
 						LastTransitionTime: metav1.Now(),
 					}},
 					Resources: &vmopv1.VirtualMachineClassResources{
-						Requests: vmopv1.VirtualMachineClassResourceSpec{
+						Requests: vmopv1.VirtualMachineClassResourcePolicy{
 							CPUFrequency: &vmopv1.CPUFrequencyRange{
 								Min:     ptr.To(vmopv1.CPUFrequency("200MHz")),
 								Max:     ptr.To(vmopv1.CPUFrequency("2.4GHz")),

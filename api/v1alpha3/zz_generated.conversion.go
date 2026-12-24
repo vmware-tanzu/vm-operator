@@ -1047,8 +1047,8 @@ func RegisterConversions(s *runtime.Scheme) error {
 	}); err != nil {
 		return err
 	}
-	if err := s.AddConversionFunc((*VirtualMachineResourceSpec)(nil), (*v1alpha6.VirtualMachineClassResourceSpec)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha3_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourceSpec(a.(*VirtualMachineResourceSpec), b.(*v1alpha6.VirtualMachineClassResourceSpec), scope)
+	if err := s.AddConversionFunc((*VirtualMachineResourceSpec)(nil), (*v1alpha6.VirtualMachineClassResourcePolicy)(nil), func(a, b interface{}, scope conversion.Scope) error {
+		return Convert_v1alpha3_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourcePolicy(a.(*VirtualMachineResourceSpec), b.(*v1alpha6.VirtualMachineClassResourcePolicy), scope)
 	}); err != nil {
 		return err
 	}
@@ -1132,8 +1132,8 @@ func RegisterConversions(s *runtime.Scheme) error {
 	}); err != nil {
 		return err
 	}
-	if err := s.AddConversionFunc((*v1alpha6.VirtualMachineClassResourceSpec)(nil), (*VirtualMachineResourceSpec)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha6_VirtualMachineClassResourceSpec_To_v1alpha3_VirtualMachineResourceSpec(a.(*v1alpha6.VirtualMachineClassResourceSpec), b.(*VirtualMachineResourceSpec), scope)
+	if err := s.AddConversionFunc((*v1alpha6.VirtualMachineClassResourcePolicy)(nil), (*VirtualMachineResourceSpec)(nil), func(a, b interface{}, scope conversion.Scope) error {
+		return Convert_v1alpha6_VirtualMachineClassResourcePolicy_To_v1alpha3_VirtualMachineResourceSpec(a.(*v1alpha6.VirtualMachineClassResourcePolicy), b.(*VirtualMachineResourceSpec), scope)
 	}); err != nil {
 		return err
 	}
@@ -2085,20 +2085,20 @@ func Convert_v1alpha6_VirtualMachineClassList_To_v1alpha3_VirtualMachineClassLis
 }
 
 func autoConvert_v1alpha3_VirtualMachineClassResources_To_v1alpha6_VirtualMachineClassResources(in *VirtualMachineClassResources, out *v1alpha6.VirtualMachineClassResources, s conversion.Scope) error {
-	if err := Convert_v1alpha3_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourceSpec(&in.Requests, &out.Requests, s); err != nil {
+	if err := Convert_v1alpha3_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourcePolicy(&in.Requests, &out.Requests, s); err != nil {
 		return err
 	}
-	if err := Convert_v1alpha3_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourceSpec(&in.Limits, &out.Limits, s); err != nil {
+	if err := Convert_v1alpha3_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourcePolicy(&in.Limits, &out.Limits, s); err != nil {
 		return err
 	}
 	return nil
 }
 
 func autoConvert_v1alpha6_VirtualMachineClassResources_To_v1alpha3_VirtualMachineClassResources(in *v1alpha6.VirtualMachineClassResources, out *VirtualMachineClassResources, s conversion.Scope) error {
-	if err := Convert_v1alpha6_VirtualMachineClassResourceSpec_To_v1alpha3_VirtualMachineResourceSpec(&in.Requests, &out.Requests, s); err != nil {
+	if err := Convert_v1alpha6_VirtualMachineClassResourcePolicy_To_v1alpha3_VirtualMachineResourceSpec(&in.Requests, &out.Requests, s); err != nil {
 		return err
 	}
-	if err := Convert_v1alpha6_VirtualMachineClassResourceSpec_To_v1alpha3_VirtualMachineResourceSpec(&in.Limits, &out.Limits, s); err != nil {
+	if err := Convert_v1alpha6_VirtualMachineClassResourcePolicy_To_v1alpha3_VirtualMachineResourceSpec(&in.Limits, &out.Limits, s); err != nil {
 		return err
 	}
 	return nil

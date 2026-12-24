@@ -266,17 +266,17 @@ func intgTestsValidateCreate() {
 			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{HotAddEnabled: &vmopv1.BoolPolicy{AllowOverride: ptr.To(false)}}
 		}, true),
 		Entry("rejects negative topology defaults", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(-1)}}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{CoresPerSocket: vmopv1.FixedClassInt(-1)}}
 		}, true),
 		Entry("rejects positive NUMA node default without cores per socket", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{VNUMANodeCount: vmopv1.FixedClassInt(2)}}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{VNUMANodeCount: vmopv1.FixedClassInt(2)}}
 		}, true),
 		Entry("rejects unsupported latency defaults", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Low")}}
 		}, true),
 		Entry("rejects NUMA defaults without divisible guest CPU size", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("3"))
-			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(1), VNUMANodeCount: vmopv1.FixedClassInt(2)}}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{CoresPerSocket: vmopv1.FixedClassInt(1), VNUMANodeCount: vmopv1.FixedClassInt(2)}}
 		}, true),
 		Entry("rejects multiple allowed latency levels without a default", func(class *vmopv1.VirtualMachineClass) {
 			values := []string{"Normal", "High"}
@@ -296,7 +296,7 @@ func intgTestsValidateCreate() {
 		}, true),
 		Entry("rejects CPU and NUMA topology with incompatible socket divisibility", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("6"))
-			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(2), VNUMANodeCount: vmopv1.FixedClassInt(2)}}
+			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{CoresPerSocket: vmopv1.FixedClassInt(2), VNUMANodeCount: vmopv1.FixedClassInt(2)}}
 		}, true),
 		Entry("accepts enum default in allowed values", func(class *vmopv1.VirtualMachineClass) {
 			allowed := []string{"gold", "silver"}
@@ -603,7 +603,7 @@ func intgTestsValidateCreate() {
 		Entry("accepts the CPU and NUMA policies that are new in v1alpha6", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
 				ReservationLockedToMax: &vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(false)},
-				Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+				Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 					NUMAFixedAutoAffinityEnabled: &vmopv1.BoolPolicy{Default: ptr.To(true)},
 					ExposeVNUMAOnCPUHotAdd:       &vmopv1.BoolPolicy{AllowOverride: ptr.To(true)},
 				},
@@ -616,7 +616,7 @@ func intgTestsValidateCreate() {
 		}, "a fixed boolean requires a default"),
 		Entry("rejects a fixed numaFixedAutoAffinityEnabled without a default", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
-				Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+				Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 					NUMAFixedAutoAffinityEnabled: &vmopv1.BoolPolicy{AllowOverride: ptr.To(false)},
 				},
 			}

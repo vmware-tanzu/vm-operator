@@ -4,9 +4,9 @@
 
 package v1alpha6
 
-// VirtualMachineClassCPUTopologySpec describes permitted guest CPU topology.
+// VirtualMachineClassCPUTopologyPolicy describes permitted guest CPU topology.
 // +kubebuilder:validation:XValidation:rule="!has(self.vnumaNodeCount) || !has(self.vnumaNodeCount.default) || self.vnumaNodeCount.default <= 0 || (has(self.coresPerSocket) && has(self.coresPerSocket.default) && self.coresPerSocket.default > 0)",message="a positive vnumaNodeCount default requires positive coresPerSocket default"
-type VirtualMachineClassCPUTopologySpec struct {
+type VirtualMachineClassCPUTopologyPolicy struct {
 	// CoresPerSocket is the number of cores per virtual socket; zero means auto.
 	// The default, minimum and maximum cannot be negative.
 	// If unset, the class lists no cores-per-socket policy, so it supplies no
@@ -49,7 +49,7 @@ type VirtualMachineClassCPUAdvancedPolicy struct {
 	// If unset, the class lists no CPU topology policy, and
 	// unlistedFieldPolicy decides whether a VM may set the topology.
 	// +optional
-	Topology *VirtualMachineClassCPUTopologySpec `json:"topology,omitempty"`
+	Topology *VirtualMachineClassCPUTopologyPolicy `json:"topology,omitempty"`
 	// LatencySensitivity is the VM's latency sensitivity level. The default and
 	// every allowed value must be Normal, High or HighWithHyperthreading. A
 	// default of Normal or High is rejected when configSpec sets

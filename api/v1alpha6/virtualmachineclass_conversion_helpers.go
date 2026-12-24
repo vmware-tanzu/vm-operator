@@ -195,7 +195,7 @@ func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
 	restoreUnchangedClassPolicy(&dst.CPU, preserved.CPU, projected.CPU)
 	restoreUnchangedClassPolicy(&dst.Memory, preserved.Memory, projected.Memory)
 	for _, group := range []struct {
-		dst, preserved, projected *VirtualMachineClassResourceSpec
+		dst, preserved, projected *VirtualMachineClassResourcePolicy
 	}{
 		{&dst.Resources.Requests, &preserved.Resources.Requests, &projected.Resources.Requests},
 		{&dst.Resources.Limits, &preserved.Resources.Limits, &projected.Resources.Limits},

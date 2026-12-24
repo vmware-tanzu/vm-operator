@@ -772,7 +772,7 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 
 // fill sets every exported field below v, with one element in each list.
 func fill(v reflect.Value) {
-	switch v.Kind() {
+	switch v.Kind() { //nolint:exhaustive // The class spec has no other kinds.
 	case reflect.Pointer:
 		v.Set(reflect.New(v.Type().Elem()))
 		fill(v.Elem())
@@ -829,7 +829,7 @@ var _ = Describe("zone status fields", Label(testlabels.API), func() {
 		// the class cannot bound a VM with it.
 		spec.ExternalID, spec.Name, spec.ControllerName, spec.Description = "", "", "", ""
 		spec.Zones, spec.ParentClassRefs, spec.ConfigSpec = nil, nil, nil
-		spec.ReservedSlots = 0
+		spec.ReservedSlots = 0 //nolint:staticcheck // Deprecated, but still in the schema.
 		spec.BootOptions = nil
 		spec.Hardware.InstanceStorage = nil
 		spec.Advanced.ChangeBlockTracking = nil

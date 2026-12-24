@@ -241,16 +241,16 @@ func omitOpen(class, out *vmopv1.VirtualMachineClassSpec) {
 		if cc == nil {
 			cc = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{}
 		}
-		if ot := oc.Topology; ot != nil {
-			ct := cc.Topology
-			if ct == nil {
-				ct = &vmopv1.VirtualMachineClassCPUTopologySpec{}
+		if outTopology := oc.Topology; outTopology != nil {
+			classTopology := cc.Topology
+			if classTopology == nil {
+				classTopology = &vmopv1.VirtualMachineClassCPUTopologySpec{}
 			}
-			ot.CoresPerSocket = omitIfOpen(ct.CoresPerSocket, ot.CoresPerSocket)
-			ot.VNUMANodeCount = omitIfOpen(ct.VNUMANodeCount, ot.VNUMANodeCount)
-			ot.NUMAFixedAutoAffinityEnabled = omitIfOpen(
-				ct.NUMAFixedAutoAffinityEnabled, ot.NUMAFixedAutoAffinityEnabled)
-			ot.ExposeVNUMAOnCPUHotAdd = omitIfOpen(ct.ExposeVNUMAOnCPUHotAdd, ot.ExposeVNUMAOnCPUHotAdd)
+			outTopology.CoresPerSocket = omitIfOpen(classTopology.CoresPerSocket, outTopology.CoresPerSocket)
+			outTopology.VNUMANodeCount = omitIfOpen(classTopology.VNUMANodeCount, outTopology.VNUMANodeCount)
+			outTopology.NUMAFixedAutoAffinityEnabled = omitIfOpen(
+				classTopology.NUMAFixedAutoAffinityEnabled, outTopology.NUMAFixedAutoAffinityEnabled)
+			outTopology.ExposeVNUMAOnCPUHotAdd = omitIfOpen(classTopology.ExposeVNUMAOnCPUHotAdd, outTopology.ExposeVNUMAOnCPUHotAdd)
 		}
 		oc.Topology = omitIfOpen(cc.Topology, oc.Topology)
 		oc.LatencySensitivity = omitIfOpen(cc.LatencySensitivity, oc.LatencySensitivity)

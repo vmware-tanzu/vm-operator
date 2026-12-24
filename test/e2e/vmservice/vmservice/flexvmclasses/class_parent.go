@@ -69,7 +69,7 @@ func ClassParentSpec(ctx context.Context, inputGetter func() SpecInput) {
 
 	// newClass returns a class in the system namespace whose cpu is bounded by
 	// max, with parent as its parent when it is not empty.
-	newClass := func(prefix, parent string, max int) *vmopv1.VirtualMachineClass {
+	newClass := func(prefix, parent string, maxCPU int) *vmopv1.VirtualMachineClass {
 		class := &vmopv1.VirtualMachineClass{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      fmt.Sprintf("%s-%s", prefix, capiutil.RandomString(6)),
@@ -78,7 +78,7 @@ func ClassParentSpec(ctx context.Context, inputGetter func() SpecInput) {
 			Spec: vmopv1.VirtualMachineClassSpec{
 				CPU: &vmopv1.ResourceQuantityRange{
 					Min:     new(resource.MustParse("1")),
-					Max:     new(resource.MustParse(fmt.Sprint(max))),
+					Max:     new(resource.MustParse(fmt.Sprint(maxCPU))),
 					Default: new(resource.MustParse("1")),
 				},
 				Memory: &vmopv1.ResourceQuantityRange{

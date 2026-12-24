@@ -1041,6 +1041,32 @@ func unitTestsReconcile() {
 				})
 			})
 
+			When("the VMI cache failed to get the hardware", func() {
+				JustBeforeEach(func() {
+					vmic := &vmopv1.VirtualMachineImageCache{}
+					Expect(ctx.Client.Get(ctx, client.ObjectKey{
+						Namespace: pkgcfg.FromContext(vmCtx).PodNamespace,
+						Name:      vmicName,
+					}, vmic)).To(Succeed())
+					vmic.Status.Conditions[0].Status = metav1.ConditionFalse
+					vmic.Status.Conditions[0].Reason = "Failed"
+					vmic.Status.Conditions[0].Message = "blob image caching requires PodVM v2"
+					Expect(ctx.Client.Status().Update(ctx, vmic)).To(Succeed())
+				})
+
+				It("keeps waiting and reports the reason on the VM", func() {
+					err := reconciler.ReconcileNormal(vmCtx)
+					Expect(err).To(MatchError("disk image cache is not ready"))
+					Expect(pkgerr.IsNoRequeueError(err)).To(BeTrue())
+					Expect(vm.Labels).To(HaveKeyWithValue(pkgconst.VMICacheLabelKey, vmicName))
+
+					c := pkgcond.Get(vm, vmopv1.VirtualMachineConditionImageCacheReady)
+					Expect(c).ToNot(BeNil())
+					Expect(c.Status).To(Equal(metav1.ConditionFalse))
+					Expect(c.Message).To(ContainSubstring("requires PodVM v2"))
+				})
+			})
+
 			When("the location is in the VMI cache spec but not yet ready", func() {
 				BeforeEach(func() {
 					specLocations = []vmopv1.VirtualMachineImageCacheLocationSpec{

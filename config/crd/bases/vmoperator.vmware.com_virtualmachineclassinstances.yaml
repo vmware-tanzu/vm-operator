@@ -605,12 +605,11 @@ spec:
                                 allowed:
                                   description: |-
                                     Allowed contains glob patterns for the permitted values, at most 64 of at
-                                    most 1024 characters each. An empty list permits none. A pattern
-                                    without any of the characters *, ?, [ and
-                                    \ matches exactly. A * matches any sequence of characters other than /, a ?
-                                    matches any single character other than /, [ ] matches one character from a
-                                    set or range, and \ escapes the next character, so \* matches a literal
-                                    asterisk. A pattern with invalid syntax is rejected.
+                                    most 1024 characters each. An empty list permits none. A pattern without any of the characters
+                                    *, ?, [ and \ matches exactly. A * matches any sequence of characters other
+                                    than /, a ? matches any single character other than /, [ ] matches one
+                                    character from a set or range, and \ escapes the next character, so \*
+                                    matches a literal asterisk. A pattern with invalid syntax is rejected.
                                     If unset, any value that is not denied is permitted.
                                   items:
                                     maxLength: 1024
@@ -629,12 +628,11 @@ spec:
                                 denied:
                                   description: |-
                                     Denied contains glob patterns for the prohibited values, at most 64 of at
-                                    most 1024 characters each. It is checked before allowed. A
-                                    pattern without any of the characters *, ?, [ and
-                                    \ matches exactly. A * matches any sequence of characters other than /, a ?
-                                    matches any single character other than /, [ ] matches one character from a
-                                    set or range, and \ escapes the next character, so \* matches a literal
-                                    asterisk. A pattern with invalid syntax is rejected.
+                                    most 1024 characters each. It is checked before allowed. A pattern without any of the characters
+                                    *, ?, [ and \ matches exactly. A * matches any sequence of characters other
+                                    than /, a ? matches any single character other than /, [ ] matches one
+                                    character from a set or range, and \ escapes the next character, so \*
+                                    matches a literal asterisk. A pattern with invalid syntax is rejected.
                                     If unset, no value is denied.
                                   items:
                                     maxLength: 1024
@@ -1362,7 +1360,7 @@ spec:
                             customLabel:
                               description: |-
                                 CustomLabel selects a device backing. It is passed through to the device,
-                                and the class does not restrict which devices a VM may have by it.
+                                and the allowed and denied lists do not match on it.
                                 If unset, no custom label is passed to the device.
                               type: string
                             deviceID:

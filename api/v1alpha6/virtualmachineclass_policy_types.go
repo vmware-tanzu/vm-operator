@@ -192,7 +192,7 @@ type DynamicDirectPathIODevice struct {
 	DeviceID int64 `json:"deviceID"`
 
 	// CustomLabel selects a device backing. It is passed through to the device,
-	// and the class does not restrict which devices a VM may have by it.
+	// and the allowed and denied lists do not match on it.
 	// If unset, no custom label is passed to the device.
 	// +optional
 	CustomLabel string `json:"customLabel,omitempty"`

@@ -23,12 +23,11 @@ type StringPolicy struct {
 	Default *string `json:"default,omitempty"`
 
 	// Allowed contains glob patterns for the permitted values, at most 64 of at
-	// most 1024 characters each. An empty list permits none. A pattern
-	// without any of the characters *, ?, [ and
-	// \ matches exactly. A * matches any sequence of characters other than /, a ?
-	// matches any single character other than /, [ ] matches one character from a
-	// set or range, and \ escapes the next character, so \* matches a literal
-	// asterisk. A pattern with invalid syntax is rejected.
+	// most 1024 characters each. An empty list permits none. A pattern without any of the characters
+	// *, ?, [ and \ matches exactly. A * matches any sequence of characters other
+	// than /, a ? matches any single character other than /, [ ] matches one
+	// character from a set or range, and \ escapes the next character, so \*
+	// matches a literal asterisk. A pattern with invalid syntax is rejected.
 	// If unset, any value that is not denied is permitted.
 	// +optional
 	// +listType=atomic
@@ -37,12 +36,11 @@ type StringPolicy struct {
 	Allowed *[]string `json:"allowed,omitempty"`
 
 	// Denied contains glob patterns for the prohibited values, at most 64 of at
-	// most 1024 characters each. It is checked before allowed. A
-	// pattern without any of the characters *, ?, [ and
-	// \ matches exactly. A * matches any sequence of characters other than /, a ?
-	// matches any single character other than /, [ ] matches one character from a
-	// set or range, and \ escapes the next character, so \* matches a literal
-	// asterisk. A pattern with invalid syntax is rejected.
+	// most 1024 characters each. It is checked before allowed. A pattern without any of the characters
+	// *, ?, [ and \ matches exactly. A * matches any sequence of characters other
+	// than /, a ? matches any single character other than /, [ ] matches one
+	// character from a set or range, and \ escapes the next character, so \*
+	// matches a literal asterisk. A pattern with invalid syntax is rejected.
 	// If unset, no value is denied.
 	// +optional
 	// +listType=atomic

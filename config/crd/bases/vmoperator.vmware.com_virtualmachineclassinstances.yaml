@@ -2034,12 +2034,13 @@ spec:
                   class. In a namespace other than the system namespace it is the name the
                   class is created with; in the system namespace it is the name that copies of
                   the class get, and it need not be unique there. It is a DNS subdomain of at
-                  most 200 characters: lowercase letters, digits, "-" and ".", where each
+                  most 63 characters: lowercase letters, digits, "-" and ".", where each
                   part between dots starts and ends with a letter or digit. It cannot be
                   changed once set.
                   If unset, it is set to the name the class is created with, which in the
-                  system namespace is the class's id.
-                maxLength: 200
+                  system namespace is the class's id. It must be set when that name is longer
+                  than 63 characters.
+                maxLength: 63
                 pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$
                 type: string
               network:

@@ -221,17 +221,17 @@ type VirtualMachineClassAdvancedPolicy struct {
 	// ChangeBlockTracking is the default for change block tracking.
 	// If unset, the class supplies no default for change block tracking.
 	// +optional
-	ChangeBlockTracking *BoolDefault `json:"changeBlockTracking,omitempty"`
+	ChangeBlockTracking *ChangeBlockTrackingPolicy `json:"changeBlockTracking,omitempty"`
 
 	// BootDiskCapacity is the default capacity of the boot disk, as a quantity
 	// string such as "100Gi". It must be greater than zero.
 	// If unset, the class supplies no default boot disk capacity.
 	// +optional
-	BootDiskCapacity *QuantityDefault `json:"bootDiskCapacity,omitempty"`
+	BootDiskCapacity *BootDiskCapacityPolicy `json:"bootDiskCapacity,omitempty"`
 
 	// DefaultVolumeProvisioningMode is the default provisioning mode of a VM's
 	// volumes.
 	// If unset, the class supplies no default provisioning mode.
 	// +optional
-	DefaultVolumeProvisioningMode *VolumeProvisioningModeDefault `json:"defaultVolumeProvisioningMode,omitempty"`
+	DefaultVolumeProvisioningMode *VolumeProvisioningModePolicy `json:"defaultVolumeProvisioningMode,omitempty"`
 }

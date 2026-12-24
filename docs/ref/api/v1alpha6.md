@@ -3086,7 +3086,8 @@ If unset, no zone status has been reported for the class yet. |
 
 VirtualMachineClassZoneAdvancedPolicy is the advanced VM configuration
 policy of a class in one zone. It holds the advanced settings that bound a
-VM. A setting for which the class only supplies a default is not reported.
+VM. A setting for which the class only supplies a default is not reported,
+and neither is extraConfig, whose keys are not a finite list.
 
 _Appears in:_
 - [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
@@ -3111,10 +3112,6 @@ unlistedFieldPolicy decides whether a VM may set it. |
 | `pnumaNodeAffinity` _[Int32ListPolicy](#int32listpolicy)_ | PNUMANodeAffinity pins the VM to physical NUMA node IDs.
 If unset, the class lists no physical NUMA node affinity, so it supplies
 no default and unlistedFieldPolicy decides whether a VM may set one. |
-| `extraConfig` _[ExtraConfigListPolicy](#extraconfiglistpolicy)_ | ExtraConfig describes additional key/value configuration items that have
-no dedicated policy.
-If unset, the class lists no extra configuration items, so it supplies no
-default items and unlistedFieldPolicy decides whether a VM may set any. |
 
 ### VirtualMachineClassZoneHardware
 

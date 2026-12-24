@@ -692,7 +692,6 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 
 		class.Spec.Advanced.VMXSwapEnabled = &vmopv1.BoolPolicy{Default: ptr.To(true)}
 		pkgvmclass.SetStatus(class, zones)
-		Expect(class.Status.Zones[0].Advanced.ExtraConfig).To(BeNil())
 		Expect(class.Status.Zones[0].Advanced.VMXSwapEnabled).ToNot(BeNil())
 	})
 

@@ -495,9 +495,9 @@ One row per planned class field. The class path is the same as the VM path unles
 | `advanced.changeBlockTracking` | `{default}` (released-field default) | `spec.advanced.changeBlockTracking` | `ChangeTrackingEnabled` | — | Unverified (needs a stun, not power-off) | — | Class schema only (T103t); not applied to VMs until vmop-4330 |
 | `advanced.bootDiskCapacity` | `{default}` (released-field default) | `spec.advanced.bootDiskCapacity` | boot disk capacity | — | Create only | — | Class schema only (T103t); not applied to VMs until vmop-4330 |
 | `advanced.defaultVolumeProvisioningMode` | `{default}` (released-field default) | `spec.advanced.defaultVolumeProvisioningMode` | volume provisioning | — | Create only | — | Class schema only (T103t); not applied to VMs until vmop-4330 |
-| `bootOptions.firmware` | `EnumPolicy` ("Boot options and firmware rules", spec.md) | `spec.bootOptions.firmware` | `Firmware` | EFI for `cpuAdvanced.iommuEnabled` | Unverified | P1 | This release (its own PR) |
+| `bootOptions.firmware` | `{default}` ("Released-field defaults"; decided 2026-12-23, replacing the `EnumPolicy`) | `spec.bootOptions.firmware` | `Firmware` | EFI for `cpuAdvanced.iommuEnabled`, checked on the VM (T103o) | Unverified | P1 | This release |
 | `bootOptions.{efiSecureBoot,bootDelay,bootRetry,bootRetryDelay}` | `{default}` (released-field default) | `spec.bootOptions.*` | `BootOptions` | `efiSecureBoot` needs EFI; `bootRetryDelay` needs `bootRetry` Enabled | Unverified | — | Class schema only (T103t); not applied to VMs until vmop-4330 and T108e |
-| `bootOptions.networkBootProtocol` | — | `spec.bootOptions.networkBootProtocol` | `BootOptions` | — | Unverified | — | Not in this version |
+| `bootOptions.networkBootProtocol` | `{default}` ("Released-field defaults"; decided 2026-12-23) | `spec.bootOptions.networkBootProtocol` | `BootOptions` | — | Unverified | — | This release |
 | `hardware.version` | Number (`int32`) | the VM's actual version (`spec.minHardwareVersion`, `status.hardwareVersion`); not the same path | `Version` (`vmx-N`) | — | Upgrade at power-off | P1 | This release |
 | `hardware.instanceStorage` | As today (preset) | — (volumes are created from it) | instance-storage disks | — | Create only | P1 | This release |
 | `reservedProfileName` | `EnumPolicy` of profile names | `spec.reservedProfileName` | extraConfig `resourcepool.vmResourceProfileId` | — | Can't change from one set value to another while on | P1 | This release |
@@ -542,7 +542,7 @@ The items below are genuinely future. For NICs, they are the *policies* that bou
 - **SR-IOV NICs.** The SR-IOV NIC type end to end, `sriov.autoSelectPF`, `sriov.dvx` (DVX backing and DVX devices) and `sriov.allowGuestOSMTUChange`, and their class policies.
 
 - **`exposeVnumaOnCpuHotadd` on the VM.** The VM already has `cpuAdvanced.topology.exposeVNUMAOnCPUHotAdd`. The class gets a `BoolPolicy` at the same path (decided 2026-12-23, replacing the 2026-12-09 decision to keep it a `configSpec` pass-through), because the field is new in v1alpha6 and the rule is that a class bounds every VM field that is new in v1alpha6. The class schema only stores it; nothing reads it yet.
-- **Released boot options and change block tracking: class policies.** (Replaced by a class default on 2026-12-23; see "Released-field defaults".) Class policies on `advanced.changeBlockTracking` and `bootOptions.{efiSecureBoot, bootDelay, bootRetry, bootRetryDelay, networkBootProtocol}` (decided 2026-12-11). All of them are VM fields in the 9.1 release (v1alpha5) and none is a telco field, so a class bound could reject an existing VM spec, and a field a class doesn't list stays a per-VM input. The values stay in the class's `configSpec` as today (`changeTrackingEnabled`, `bootOptions`), applied as 9.1 does. Only `bootOptions.firmware` is a class policy, because telco needs it (vIOMMU needs EFI).
+- **Released boot options and change block tracking: class policies.** (Replaced by a class default on 2026-12-23; see "Released-field defaults".) Class policies on `advanced.changeBlockTracking` and `bootOptions.{efiSecureBoot, bootDelay, bootRetry, bootRetryDelay, networkBootProtocol}` (decided 2026-12-11). All of them are VM fields in the 9.1 release (v1alpha5) and none is a telco field, so a class bound could reject an existing VM spec, and a field a class doesn't list stays a per-VM input. The values stay in the class's `configSpec` as today (`changeTrackingEnabled`, `bootOptions`), applied as 9.1 does. `bootOptions.firmware` was the one class policy, because telco needs it (vIOMMU needs EFI); on 2026-12-23 it became a class default too, and the vIOMMU-needs-EFI rule moved to the VM webhook, which checks the effective firmware (the VM's, else the image's, else the class default; skipped when none is known), so no class `allowed` list is needed.
 - **Device groups.** `hardware.pciDeviceGroups` (vmop-4485), the class `ListPolicy` keyed by `vendorGroupName`, and the per-device `deviceGroup` field (decided 2026-12-09).
 
 ## Released-field defaults
@@ -556,10 +556,12 @@ A VM field that was already in the v1alpha5 VM API cannot be bounded by a class,
 | `advanced.defaultVolumeProvisioningMode` | `{default}`, one of `Thin`, `Thick`, `ThickEagerZero` |
 | `bootOptions.efiSecureBoot` | `{default}`, `Enabled` or `Disabled` |
 | `bootOptions.bootRetry` | `{default}`, `Enabled` or `Disabled` |
+| `bootOptions.firmware` | `{default}`, `bios` or `efi`; the image's firmware outranks it, as the VM > image > class rule says |
+| `bootOptions.networkBootProtocol` | `{default}`, `IP4` or `IP6`; needs the VM CRD default dropped (T108e) |
 | `bootOptions.bootDelay` | `{default: duration}`, not negative |
 | `bootOptions.bootRetryDelay` | `{default: duration}`, not negative; needs a `bootRetry` default of `Enabled` (CEL), because the VM rejects a retry delay without it |
 
-Not in this list: `bootOptions.firmware` (its own PR, with the firmware rules), `bootOptions.networkBootProtocol` (allowed only, no class default), `bootOptions.bootOrder` and `enterBootSetup` (per-VM; `enterBootSetup` is not an API field).
+Not in this list: `bootOptions.bootOrder` and `enterBootSetup` (per-VM; `enterBootSetup` is not an API field).
 
 These are stored and validated only. The VM mutating webhook that writes them (vmop-4330) is a later change; `efiSecureBoot` and `bootRetry` also wait for T108e, because the VM CRD defaults (`Disabled`) make a class default unreachable once the VM has a `bootOptions` object.
 

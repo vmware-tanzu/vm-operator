@@ -615,6 +615,20 @@ characters *, ?, [ and \ matches exactly, and \* matches a literal
 asterisk. A * or ? does not match a /, and a pattern that ends in a lone \
 is invalid. |
 
+### FirmwareDefault
+
+
+
+FirmwareDefault is a firmware type a class supplies to a VM that leaves the
+field unset. The image's firmware outranks it.
+
+_Appears in:_
+- [VirtualMachineClassBootOptionsPolicy](#virtualmachineclassbootoptionspolicy)
+
+| Field | Description |
+| --- | --- |
+| `default` _[VirtualMachineBootOptionsFirmwareType](#virtualmachinebootoptionsfirmwaretype)_ | Default is the value the class supplies. |
+
 ### GroupMember
 
 
@@ -835,6 +849,20 @@ _Appears in:_
 | `sharingMode` _[VirtualControllerSharingMode](#virtualcontrollersharingmode)_ | SharingMode describes the sharing mode for the controller.
 
 Defaults to None. |
+
+### NetworkBootProtocolDefault
+
+
+
+NetworkBootProtocolDefault is a network boot protocol a class supplies to a
+VM that leaves the field unset.
+
+_Appears in:_
+- [VirtualMachineClassBootOptionsPolicy](#virtualmachineclassbootoptionspolicy)
+
+| Field | Description |
+| --- | --- |
+| `default` _[VirtualMachineBootOptionsNetworkBootProtocol](#virtualmachinebootoptionsnetworkbootprotocol)_ | Default is the value the class supplies. |
 
 ### NetworkDeviceStatus
 
@@ -1753,6 +1781,7 @@ _Underlying type:_ `string`
 VirtualMachineBootOptionsFirmwareType represents the firmware to use.
 
 _Appears in:_
+- [FirmwareDefault](#firmwaredefault)
 - [VirtualMachineBootOptions](#virtualmachinebootoptions)
 - [VirtualMachineHardwareStatus](#virtualmachinehardwarestatus)
 
@@ -1766,6 +1795,7 @@ VirtualMachineBootOptionsNetworkBootProtocol represents the protocol to
 use during PXE network boot or NetBoot.
 
 _Appears in:_
+- [NetworkBootProtocolDefault](#networkbootprotocoldefault)
 - [VirtualMachineBootOptions](#virtualmachinebootoptions)
 
 
@@ -2240,6 +2270,9 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
+| `firmware` _[FirmwareDefault](#firmwaredefault)_ | Firmware is the firmware a VM gets when it, and its image, name none. |
+| `networkBootProtocol` _[NetworkBootProtocolDefault](#networkbootprotocoldefault)_ | NetworkBootProtocol is the protocol to attempt during PXE network boot or
+NetBoot. |
 | `bootDelay` _[DurationDefault](#durationdefault)_ | BootDelay is the delay before starting the boot sequence. |
 | `bootRetry` _[BootRetryDefault](#bootretrydefault)_ | BootRetry controls whether a VM that fails to boot tries again. |
 | `bootRetryDelay` _[DurationDefault](#durationdefault)_ | BootRetryDelay is the interval between a boot failure and the next

@@ -45,14 +45,14 @@ var (
 		"spec.bootOptions.bootDelay":                  "bootOptions.bootDelay",
 		"spec.bootOptions.bootRetry":                  "bootOptions.bootRetry",
 		"spec.bootOptions.bootRetryDelay":             "bootOptions.bootRetryDelay",
+		"spec.bootOptions.firmware":                   "bootOptions.firmware",
+		"spec.bootOptions.networkBootProtocol":        "bootOptions.networkBootProtocol",
 	}
 
 	// classPathPending lists VM spec paths whose class policy is planned but
 	// not in the v1alpha6 class schema yet (model.md, "Per-field reference"),
 	// with the class path it will use. The class path must not exist yet.
 	classPathPending = map[string]string{
-		"spec.bootOptions.firmware":            "bootOptions.firmware",
-		"spec.bootOptions.networkBootProtocol": "bootOptions.networkBootProtocol",
 	}
 
 	// classPathExcluded lists VM spec paths that have no class policy path and

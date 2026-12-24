@@ -458,7 +458,7 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 
 	It("does not report what the class only supplies a default for", func() {
 		class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
-			ChangeBlockTracking: &vmopv1.BoolDefault{Default: ptr.To(true)},
+			ChangeBlockTracking: &vmopv1.ChangeBlockTrackingPolicy{Default: ptr.To(true)},
 		}
 		class.Spec.Hardware.InstanceStorage = &vmopv1.InstanceStoragePolicy{}
 		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{

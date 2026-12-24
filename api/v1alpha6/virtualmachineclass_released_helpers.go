@@ -16,34 +16,34 @@ func OpenReleasedClassFields(spec *VirtualMachineClassSpec) {
 		spec.Advanced = &VirtualMachineClassAdvancedPolicy{}
 	}
 	if spec.Advanced.ChangeBlockTracking == nil {
-		spec.Advanced.ChangeBlockTracking = &BoolDefault{}
+		spec.Advanced.ChangeBlockTracking = &ChangeBlockTrackingPolicy{}
 	}
 	if spec.Advanced.BootDiskCapacity == nil {
-		spec.Advanced.BootDiskCapacity = &QuantityDefault{}
+		spec.Advanced.BootDiskCapacity = &BootDiskCapacityPolicy{}
 	}
 	if spec.Advanced.DefaultVolumeProvisioningMode == nil {
-		spec.Advanced.DefaultVolumeProvisioningMode = &VolumeProvisioningModeDefault{}
+		spec.Advanced.DefaultVolumeProvisioningMode = &VolumeProvisioningModePolicy{}
 	}
 	if spec.BootOptions == nil {
 		spec.BootOptions = &VirtualMachineClassBootOptionsPolicy{}
 	}
 	if spec.BootOptions.Firmware == nil {
-		spec.BootOptions.Firmware = &FirmwareDefault{}
+		spec.BootOptions.Firmware = &FirmwarePolicy{}
 	}
 	if spec.BootOptions.NetworkBootProtocol == nil {
-		spec.BootOptions.NetworkBootProtocol = &NetworkBootProtocolDefault{}
+		spec.BootOptions.NetworkBootProtocol = &NetworkBootProtocolPolicy{}
 	}
 	if spec.BootOptions.BootDelay == nil {
-		spec.BootOptions.BootDelay = &DurationDefault{}
+		spec.BootOptions.BootDelay = &BootDelayPolicy{}
 	}
 	if spec.BootOptions.BootRetry == nil {
-		spec.BootOptions.BootRetry = &BootRetryDefault{}
+		spec.BootOptions.BootRetry = &BootRetryPolicy{}
 	}
 	if spec.BootOptions.BootRetryDelay == nil {
-		spec.BootOptions.BootRetryDelay = &DurationDefault{}
+		spec.BootOptions.BootRetryDelay = &BootRetryDelayPolicy{}
 	}
 	if spec.BootOptions.EFISecureBoot == nil {
-		spec.BootOptions.EFISecureBoot = &EFISecureBootDefault{}
+		spec.BootOptions.EFISecureBoot = &EFISecureBootPolicy{}
 	}
 }
 

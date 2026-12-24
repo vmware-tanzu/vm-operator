@@ -622,76 +622,76 @@ func intgTestsValidateCreate() {
 		}, "a fixed boolean requires a default"),
 		Entry("accepts defaults for the VM fields that shipped in v1alpha5", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
-				ChangeBlockTracking:           &vmopv1.BoolDefault{Default: ptr.To(true)},
-				BootDiskCapacity:              &vmopv1.QuantityDefault{Default: ptr.To(resource.MustParse("20Gi"))},
-				DefaultVolumeProvisioningMode: &vmopv1.VolumeProvisioningModeDefault{Default: vmopv1.VolumeProvisioningModeThin},
+				ChangeBlockTracking:           &vmopv1.ChangeBlockTrackingPolicy{Default: ptr.To(true)},
+				BootDiskCapacity:              &vmopv1.BootDiskCapacityPolicy{Default: ptr.To(resource.MustParse("20Gi"))},
+				DefaultVolumeProvisioningMode: &vmopv1.VolumeProvisioningModePolicy{Default: vmopv1.VolumeProvisioningModeThin},
 			}
 			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
-				BootDelay:           &vmopv1.DurationDefault{Default: &metav1.Duration{Duration: 5 * time.Second}},
-				Firmware:            &vmopv1.FirmwareDefault{Default: vmopv1.VirtualMachineBootOptionsFirmwareTypeEFI},
-				NetworkBootProtocol: &vmopv1.NetworkBootProtocolDefault{Default: vmopv1.VirtualMachineBootOptionsNetworkBootProtocolIP6},
-				BootRetry:           &vmopv1.BootRetryDefault{Default: vmopv1.VirtualMachineBootOptionsBootRetryEnabled},
-				BootRetryDelay:      &vmopv1.DurationDefault{Default: &metav1.Duration{Duration: time.Minute}},
-				EFISecureBoot:       &vmopv1.EFISecureBootDefault{Default: vmopv1.VirtualMachineBootOptionsEFISecureBootEnabled},
+				BootDelay:           &vmopv1.BootDelayPolicy{Default: &metav1.Duration{Duration: 5 * time.Second}},
+				Firmware:            &vmopv1.FirmwarePolicy{Default: vmopv1.VirtualMachineBootOptionsFirmwareTypeEFI},
+				NetworkBootProtocol: &vmopv1.NetworkBootProtocolPolicy{Default: vmopv1.VirtualMachineBootOptionsNetworkBootProtocolIP6},
+				BootRetry:           &vmopv1.BootRetryPolicy{Default: vmopv1.VirtualMachineBootOptionsBootRetryEnabled},
+				BootRetryDelay:      &vmopv1.BootRetryDelayPolicy{Default: &metav1.Duration{Duration: time.Minute}},
+				EFISecureBoot:       &vmopv1.EFISecureBootPolicy{Default: vmopv1.VirtualMachineBootOptionsEFISecureBootEnabled},
 			}
 		}, ""),
 		Entry("rejects an unknown firmware default", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
-				Firmware: &vmopv1.FirmwareDefault{Default: "uefi"},
+				Firmware: &vmopv1.FirmwarePolicy{Default: "uefi"},
 			}
 		}, "Unsupported value"),
 		Entry("rejects an unknown network boot protocol default", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
-				NetworkBootProtocol: &vmopv1.NetworkBootProtocolDefault{Default: "IP5"},
+				NetworkBootProtocol: &vmopv1.NetworkBootProtocolPolicy{Default: "IP5"},
 			}
 		}, "Unsupported value"),
 		Entry("accepts those fields listed with no default", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
-				ChangeBlockTracking:           &vmopv1.BoolDefault{},
-				BootDiskCapacity:              &vmopv1.QuantityDefault{},
-				DefaultVolumeProvisioningMode: &vmopv1.VolumeProvisioningModeDefault{},
+				ChangeBlockTracking:           &vmopv1.ChangeBlockTrackingPolicy{},
+				BootDiskCapacity:              &vmopv1.BootDiskCapacityPolicy{},
+				DefaultVolumeProvisioningMode: &vmopv1.VolumeProvisioningModePolicy{},
 			}
 			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
-				BootDelay:      &vmopv1.DurationDefault{},
-				BootRetry:      &vmopv1.BootRetryDefault{},
-				BootRetryDelay: &vmopv1.DurationDefault{},
-				EFISecureBoot:  &vmopv1.EFISecureBootDefault{},
+				BootDelay:      &vmopv1.BootDelayPolicy{},
+				BootRetry:      &vmopv1.BootRetryPolicy{},
+				BootRetryDelay: &vmopv1.BootRetryDelayPolicy{},
+				EFISecureBoot:  &vmopv1.EFISecureBootPolicy{},
 			}
 		}, ""),
 		Entry("rejects a zero bootDiskCapacity default", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
-				BootDiskCapacity: &vmopv1.QuantityDefault{Default: ptr.To(resource.MustParse("0"))},
+				BootDiskCapacity: &vmopv1.BootDiskCapacityPolicy{Default: ptr.To(resource.MustParse("0"))},
 			}
 		}, "default must be greater than zero"),
 		Entry("rejects an unknown provisioning mode default", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
-				DefaultVolumeProvisioningMode: &vmopv1.VolumeProvisioningModeDefault{Default: "Bogus"},
+				DefaultVolumeProvisioningMode: &vmopv1.VolumeProvisioningModePolicy{Default: "Bogus"},
 			}
 		}, "Unsupported value"),
 		Entry("rejects a negative bootDelay default", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
-				BootDelay: &vmopv1.DurationDefault{Default: &metav1.Duration{Duration: -time.Second}},
+				BootDelay: &vmopv1.BootDelayPolicy{Default: &metav1.Duration{Duration: -time.Second}},
 			}
 		}, "default must not be negative"),
 		Entry("rejects an unknown efiSecureBoot default", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
-				EFISecureBoot: &vmopv1.EFISecureBootDefault{Default: "Bogus"},
+				EFISecureBoot: &vmopv1.EFISecureBootPolicy{Default: "Bogus"},
 			}
 		}, "Unsupported value"),
 		Entry("rejects an unknown bootRetry default", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
-				BootRetry: &vmopv1.BootRetryDefault{Default: "Bogus"},
+				BootRetry: &vmopv1.BootRetryPolicy{Default: "Bogus"},
 			}
 		}, "Unsupported value"),
 		Entry("rejects a bootRetryDelay default without a bootRetry default of Enabled", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
-				BootRetry:      &vmopv1.BootRetryDefault{Default: vmopv1.VirtualMachineBootOptionsBootRetryDisabled},
-				BootRetryDelay: &vmopv1.DurationDefault{Default: &metav1.Duration{Duration: time.Minute}},
+				BootRetry:      &vmopv1.BootRetryPolicy{Default: vmopv1.VirtualMachineBootOptionsBootRetryDisabled},
+				BootRetryDelay: &vmopv1.BootRetryDelayPolicy{Default: &metav1.Duration{Duration: time.Minute}},
 			}
 		}, "a bootRetryDelay default requires a bootRetry default of Enabled"),
 		Entry("rejects a bootRetryDelay default with no bootRetry default", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
-				BootRetryDelay: &vmopv1.DurationDefault{Default: &metav1.Duration{Duration: time.Minute}},
+				BootRetryDelay: &vmopv1.BootRetryDelayPolicy{Default: &metav1.Duration{Duration: time.Minute}},
 			}
 		}, "a bootRetryDelay default requires a bootRetry default of Enabled"),
 		Entry("accepts a Custom shares default with a value", func(class *vmopv1.VirtualMachineClass) {
@@ -1061,11 +1061,11 @@ func intgTestsIdentity() {
 		Entry("empty label in id", "a..b", ""),
 		Entry("label that starts with a dash in name", "", "a.-b"),
 		Entry("id over 200 characters", strings.Repeat("a", 201), ""),
-		Entry("name over 200 characters", "", strings.Repeat("a", 201)),
+		Entry("name over 63 characters", "", strings.Repeat("a", 64)),
 	)
 
-	It("accepts an id and a name of 200 characters", func() {
-		class.Name = strings.Repeat("n", 200)
+	It("accepts an id of 200 characters and a name of 63", func() {
+		class.Name = strings.Repeat("n", 63)
 		class.Spec.ExternalID, class.Spec.Name = strings.Repeat("i", 200), class.Name
 		Expect(ctx.Client.Create(ctx, class)).To(Succeed())
 	})

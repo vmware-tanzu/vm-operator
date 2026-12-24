@@ -282,21 +282,6 @@ _Appears in:_
 | `vmAntiAffinity` _[VMAntiAffinitySpec](#vmantiaffinityspec)_ | VMAntiAffinity describes anti-affinity scheduling rules related to other
 VMs. |
 
-### BoolDefault
-
-
-
-BoolDefault is a boolean a class supplies to a VM that leaves the field
-unset.
-
-_Appears in:_
-- [VirtualMachineClassAdvancedPolicy](#virtualmachineclassadvancedpolicy)
-
-| Field | Description |
-| --- | --- |
-| `default` _boolean_ | Default is the default value: true or false.
-If unset, the class supplies no default value. |
-
 ### BoolPolicy
 
 
@@ -321,11 +306,59 @@ If unset, the class supplies no value and vSphere decides. |
 false, the default is fixed and a VM may not change it.
 If unset, a VM may set a different value. |
 
-### BootRetryDefault
+### BootDelayPolicy
 
 
 
-BootRetryDefault is a boot retry setting a class supplies to a VM that
+BootDelayPolicy is the boot delay a class supplies to a VM that leaves the
+field unset.
+
+_Appears in:_
+- [VirtualMachineClassBootOptionsPolicy](#virtualmachineclassbootoptionspolicy)
+
+| Field | Description |
+| --- | --- |
+| `default` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#duration-v1-meta)_ | Default is the default duration, as a duration string such as "10s" or
+"1m30s". It must not be negative.
+If unset, the class supplies no default duration. |
+
+### BootDiskCapacityPolicy
+
+
+
+BootDiskCapacityPolicy is the boot disk capacity a class supplies to a VM
+that leaves the field unset.
+
+_Appears in:_
+- [VirtualMachineClassAdvancedPolicy](#virtualmachineclassadvancedpolicy)
+
+| Field | Description |
+| --- | --- |
+| `default` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Default is the default capacity, as a quantity string such as "100Gi". It
+must be greater than zero.
+If unset, the class supplies no default capacity. |
+
+### BootRetryDelayPolicy
+
+
+
+BootRetryDelayPolicy is the boot retry delay a class supplies to a VM that
+leaves the field unset.
+
+_Appears in:_
+- [VirtualMachineClassBootOptionsPolicy](#virtualmachineclassbootoptionspolicy)
+
+| Field | Description |
+| --- | --- |
+| `default` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#duration-v1-meta)_ | Default is the default duration, as a duration string such as "10s" or
+"1m30s". It must not be negative.
+If unset, the class supplies no default duration. |
+
+### BootRetryPolicy
+
+
+
+BootRetryPolicy is a boot retry setting a class supplies to a VM that
 leaves the field unset.
 
 _Appears in:_
@@ -369,6 +402,24 @@ If unset, the range has no lower bound. |
 If unset, the range has no upper bound. |
 | `default` _[CPUFrequency](#cpufrequency)_ | Default is the value supplied by this class, for example "2.4GHz". It must
 be set when min or max is set, and must be within them.
+If unset, the class supplies no default value. |
+
+
+
+
+### ChangeBlockTrackingPolicy
+
+
+
+ChangeBlockTrackingPolicy is the change block tracking setting a class
+supplies to a VM that leaves the field unset.
+
+_Appears in:_
+- [VirtualMachineClassAdvancedPolicy](#virtualmachineclassadvancedpolicy)
+
+| Field | Description |
+| --- | --- |
+| `default` _boolean_ | Default is the default value: true or false.
 If unset, the class supplies no default value. |
 
 
@@ -435,22 +486,6 @@ _Appears in:_
 If unset, the class sets no minimum count. |
 | `max` _integer_ | Max is the inclusive upper bound, 0 or greater and not less than min.
 If unset, the class sets no maximum count. |
-
-### DurationDefault
-
-
-
-DurationDefault is a duration a class supplies to a VM that leaves the
-field unset.
-
-_Appears in:_
-- [VirtualMachineClassBootOptionsPolicy](#virtualmachineclassbootoptionspolicy)
-
-| Field | Description |
-| --- | --- |
-| `default` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#duration-v1-meta)_ | Default is the default duration, as a duration string such as "10s" or
-"1m30s". It must not be negative.
-If unset, the class supplies no default duration. |
 
 ### DynamicDirectPathIODevice
 
@@ -593,11 +628,11 @@ allowed list resolves to one entry with every device of the zone that the
 class does not deny.
 If unset, or when empty, no device is allowed. |
 
-### EFISecureBootDefault
+### EFISecureBootPolicy
 
 
 
-EFISecureBootDefault is an EFI secure boot setting a class supplies to a VM
+EFISecureBootPolicy is an EFI secure boot setting a class supplies to a VM
 that leaves the field unset.
 
 _Appears in:_
@@ -708,11 +743,11 @@ a set or range, and \ escapes the next character, so \* matches a
 literal asterisk. A pattern that ends in a lone \ is invalid.
 If unset, the entry matches an item with any key. |
 
-### FirmwareDefault
+### FirmwarePolicy
 
 
 
-FirmwareDefault is a firmware type a class supplies to a VM that leaves the
+FirmwarePolicy is a firmware type a class supplies to a VM that leaves the
 field unset. The image's firmware outranks it.
 
 _Appears in:_
@@ -977,11 +1012,11 @@ _Appears in:_
 
 Defaults to None. |
 
-### NetworkBootProtocolDefault
+### NetworkBootProtocolPolicy
 
 
 
-NetworkBootProtocolDefault is a network boot protocol a class supplies to a
+NetworkBootProtocolPolicy is a network boot protocol a class supplies to a
 VM that leaves the field unset.
 
 _Appears in:_
@@ -1140,22 +1175,6 @@ _Appears in:_
 | --- | --- |
 | `generation` _integer_ | Generation describes the observed generation of the policy applied to
 this VM. |
-
-### QuantityDefault
-
-
-
-QuantityDefault is a quantity a class supplies to a VM that leaves the
-field unset.
-
-_Appears in:_
-- [VirtualMachineClassAdvancedPolicy](#virtualmachineclassadvancedpolicy)
-
-| Field | Description |
-| --- | --- |
-| `default` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Default is the default capacity, as a quantity string such as "100Gi". It
-must be greater than zero.
-If unset, the class supplies no default capacity. |
 
 ### QuiesceSpec
 
@@ -1994,7 +2013,7 @@ will automatically try again.
 Its values turn boot retry on or off.
 
 _Appears in:_
-- [BootRetryDefault](#bootretrydefault)
+- [BootRetryPolicy](#bootretrypolicy)
 - [VirtualMachineBootOptions](#virtualmachinebootoptions)
 
 
@@ -2041,7 +2060,7 @@ perform EFI Secure Boot.
 Its values turn secure boot on or off.
 
 _Appears in:_
-- [EFISecureBootDefault](#efisecurebootdefault)
+- [EFISecureBootPolicy](#efisecurebootpolicy)
 - [VirtualMachineBootOptions](#virtualmachinebootoptions)
 
 
@@ -2054,7 +2073,7 @@ VirtualMachineBootOptionsFirmwareType represents the firmware to use.
 Its values are firmware types.
 
 _Appears in:_
-- [FirmwareDefault](#firmwaredefault)
+- [FirmwarePolicy](#firmwarepolicy)
 - [VirtualMachineBootOptions](#virtualmachinebootoptions)
 - [VirtualMachineHardwareStatus](#virtualmachinehardwarestatus)
 
@@ -2070,7 +2089,7 @@ use during PXE network boot or NetBoot.
 Its values are IP versions.
 
 _Appears in:_
-- [NetworkBootProtocolDefault](#networkbootprotocoldefault)
+- [NetworkBootProtocolPolicy](#networkbootprotocolpolicy)
 - [VirtualMachineBootOptions](#virtualmachinebootoptions)
 
 
@@ -2532,12 +2551,12 @@ no default and unlistedFieldPolicy decides whether a VM may set one. |
 no dedicated policy.
 If unset, the class lists no extra configuration items, so it supplies no
 default items and unlistedFieldPolicy decides whether a VM may set any. |
-| `changeBlockTracking` _[BoolDefault](#booldefault)_ | ChangeBlockTracking is the default for change block tracking.
+| `changeBlockTracking` _[ChangeBlockTrackingPolicy](#changeblocktrackingpolicy)_ | ChangeBlockTracking is the default for change block tracking.
 If unset, the class supplies no default for change block tracking. |
-| `bootDiskCapacity` _[QuantityDefault](#quantitydefault)_ | BootDiskCapacity is the default capacity of the boot disk, as a quantity
+| `bootDiskCapacity` _[BootDiskCapacityPolicy](#bootdiskcapacitypolicy)_ | BootDiskCapacity is the default capacity of the boot disk, as a quantity
 string such as "100Gi". It must be greater than zero.
 If unset, the class supplies no default boot disk capacity. |
-| `defaultVolumeProvisioningMode` _[VolumeProvisioningModeDefault](#volumeprovisioningmodedefault)_ | DefaultVolumeProvisioningMode is the default provisioning mode of a VM's
+| `defaultVolumeProvisioningMode` _[VolumeProvisioningModePolicy](#volumeprovisioningmodepolicy)_ | DefaultVolumeProvisioningMode is the default provisioning mode of a VM's
 volumes.
 If unset, the class supplies no default provisioning mode. |
 
@@ -2554,20 +2573,20 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `firmware` _[FirmwareDefault](#firmwaredefault)_ | Firmware is the default firmware type. A firmware type set on the VM or by
+| `firmware` _[FirmwarePolicy](#firmwarepolicy)_ | Firmware is the default firmware type. A firmware type set on the VM or by
 its image takes precedence.
 If unset, the class supplies no default firmware type. |
-| `networkBootProtocol` _[NetworkBootProtocolDefault](#networkbootprotocoldefault)_ | NetworkBootProtocol is the default protocol to attempt during PXE network
+| `networkBootProtocol` _[NetworkBootProtocolPolicy](#networkbootprotocolpolicy)_ | NetworkBootProtocol is the default protocol to attempt during PXE network
 boot or NetBoot.
 If unset, the class supplies no default protocol. |
-| `bootDelay` _[DurationDefault](#durationdefault)_ | BootDelay is the default delay before the boot sequence starts.
+| `bootDelay` _[BootDelayPolicy](#bootdelaypolicy)_ | BootDelay is the default delay before the boot sequence starts.
 If unset, the class supplies no default boot delay. |
-| `bootRetry` _[BootRetryDefault](#bootretrydefault)_ | BootRetry is the default for whether a VM that fails to boot tries again.
+| `bootRetry` _[BootRetryPolicy](#bootretrypolicy)_ | BootRetry is the default for whether a VM that fails to boot tries again.
 If unset, the class supplies no default. |
-| `bootRetryDelay` _[DurationDefault](#durationdefault)_ | BootRetryDelay is the default interval between a boot failure and the next
+| `bootRetryDelay` _[BootRetryDelayPolicy](#bootretrydelaypolicy)_ | BootRetryDelay is the default interval between a boot failure and the next
 attempt. A default requires a bootRetry default of Enabled.
 If unset, the class supplies no default interval. |
-| `efiSecureBoot` _[EFISecureBootDefault](#efisecurebootdefault)_ | EFISecureBoot is the default for whether EFI secure boot checks the
+| `efiSecureBoot` _[EFISecureBootPolicy](#efisecurebootpolicy)_ | EFISecureBoot is the default for whether EFI secure boot checks the
 signatures of images loaded at startup.
 If unset, the class supplies no default. |
 
@@ -6635,14 +6654,14 @@ Its values are disk provisioning types.
 _Appears in:_
 - [VirtualMachineAdvancedSpec](#virtualmachineadvancedspec)
 - [VirtualMachineVolumeStatus](#virtualmachinevolumestatus)
-- [VolumeProvisioningModeDefault](#volumeprovisioningmodedefault)
+- [VolumeProvisioningModePolicy](#volumeprovisioningmodepolicy)
 
 
-### VolumeProvisioningModeDefault
+### VolumeProvisioningModePolicy
 
 
 
-VolumeProvisioningModeDefault is a provisioning mode a class supplies to a
+VolumeProvisioningModePolicy is a provisioning mode a class supplies to a
 VM that leaves the field unset.
 
 _Appears in:_

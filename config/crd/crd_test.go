@@ -23,10 +23,10 @@ import (
 // starts at the beginning of a line or after sentence-ending punctuation.
 var ifUnsetRE = regexp.MustCompile(`(?m)(^|[.!?]\s+)If unset, `)
 
-// excludedFromVAPI lists the VirtualMachineClass spec properties, by JSON
-// path, that do not need an "If unset, " sentence. They are excluded from the
-// vAPI, so their descriptions are not published there.
-var excludedFromVAPI = map[string]struct{}{
+// excludedFromDocs lists the VirtualMachineClass spec properties, by JSON
+// path, that do not need an "If unset, " sentence. They are not part of the
+// published class reference docs.
+var excludedFromDocs = map[string]struct{}{
 	"spec.controllerName": {},
 	"spec.reservedSlots":  {},
 }
@@ -34,8 +34,8 @@ var excludedFromVAPI = map[string]struct{}{
 var _ = Describe("VirtualMachineClass v1alpha6 CRD schema",
 	Label(testlabels.API),
 	func() {
-		// Every optional property of the class spec is documented in the vAPI,
-		// where the sentence beginning "If unset, " describes what happens when
+		// Every optional property of the class spec is in the published
+		// reference docs, where the sentence beginning "If unset, " describes what happens when
 		// the field is omitted. This test enforces that convention for the
 		// Go comments on the v1alpha6 class types.
 		It("describes every optional spec property with an \"If unset, \" sentence", func() {
@@ -89,19 +89,19 @@ func walkSchema(path string, schema *apiextensionsv1.JSONSchemaProps, missing, m
 
 	for name, prop := range schema.Properties {
 		p := path + "." + name
-		if _, excluded := excludedFromVAPI[p]; !excluded &&
+		if _, excluded := excludedFromDocs[p]; !excluded &&
 			!startsWithFieldName(name, prop.Description) {
 
 			*misnamed = append(*misnamed, p)
 		}
 		if _, isRequired := required[name]; !isRequired {
-			if _, excluded := excludedFromVAPI[p]; !excluded &&
+			if _, excluded := excludedFromDocs[p]; !excluded &&
 				!ifUnsetRE.MatchString(prop.Description) {
 
 				*missing = append(*missing, p)
 			}
 		}
-		if _, excluded := excludedFromVAPI[p]; excluded {
+		if _, excluded := excludedFromDocs[p]; excluded {
 			continue
 		}
 		walkSchema(p, &prop, missing, misnamed)

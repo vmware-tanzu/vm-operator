@@ -336,7 +336,7 @@ type VirtualMachineClassStatus struct {
 	// bounded. The quantity rules of ResourceQuantityRange (default within
 	// min and max, request within limit) parse int-or-string values with no
 	// maxLength, so the API server prices each parse at the request size
-	// limit. With 5 or more zones, the total cost of the CRD's rules exceeds
+	// limit. With 6 or more zones, the total cost of the CRD's rules exceeds
 	// the budget. A namespace can use at most 3 zones today. Options: add
 	// maxLength to the quantity fields after controller-gen runs, or move
 	// the type-level rules to the spec fields.

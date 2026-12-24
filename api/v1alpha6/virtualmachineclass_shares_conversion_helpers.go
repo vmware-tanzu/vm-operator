@@ -212,11 +212,11 @@ func keepRawClassShares(
 
 	raw, err := ParseClassConfigSpec(base.ConfigSpec)
 	if err != nil {
-		return nil
+		return nil //nolint:nilerr // Nothing to keep in a ConfigSpec that cannot be read.
 	}
 	doc, err := ParseClassConfigSpec(dst.ConfigSpec)
 	if err != nil {
-		return nil
+		return nil //nolint:nilerr // Nothing to keep in a ConfigSpec that cannot be read.
 	}
 	of := func(s *VirtualMachineClassResourceShares, key string) *VirtualMachineClassSharesPolicy {
 		switch {

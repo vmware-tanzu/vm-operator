@@ -1041,7 +1041,7 @@ func testVMRequestedCapacityHandlerHandleCreate() {
 				}
 				classConfigSpec = vimtypes.VirtualMachineConfigSpec{
 					Name:     builder.DummyClassName,
-					NumCPUs:  int32(*vmClass.Spec.CPU.Default),
+					NumCPUs:  *vmClass.Spec.CPU.Default,
 					MemoryMB: virtualmachine.MemoryQuantityToMb(*vmClass.Spec.Memory.Default),
 				}
 				rawConfigSpec, err = json.Marshal(classConfigSpec)

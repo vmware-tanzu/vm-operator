@@ -31,10 +31,10 @@ func intersectCPUAdvanced(
 		Topology: intersectField(u, name+".topology", a.Topology, b.Topology,
 			func(
 				name string,
-				a, b *vmopv1.VirtualMachineClassCPUTopologySpec,
-				_ *ComplianceIssues) *vmopv1.VirtualMachineClassCPUTopologySpec {
+				a, b *vmopv1.VirtualMachineClassCPUTopologyPolicy,
+				_ *ComplianceIssues) *vmopv1.VirtualMachineClassCPUTopologyPolicy {
 
-				return &vmopv1.VirtualMachineClassCPUTopologySpec{
+				return &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 					CoresPerSocket: intersectField(u, name+".coresPerSocket",
 						a.CoresPerSocket, b.CoresPerSocket, IntersectIntRange),
 					VNUMANodeCount: intersectField(u, name+".vnumaNodeCount",

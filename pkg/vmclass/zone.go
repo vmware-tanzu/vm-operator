@@ -197,14 +197,14 @@ func OptionsPolicy(
 			spec.Memory = &vmopv1.ResourceQuantityRange{Min: minMem, Max: maxMem}
 		}
 
-		var topo vmopv1.VirtualMachineClassCPUTopologySpec
+		var topo vmopv1.VirtualMachineClassCPUTopologyPolicy
 		if maxCPS > 0 {
 			topo.CoresPerSocket = &vmopv1.IntRange{Max: &maxCPS}
 		}
 		if maxNuma > 0 {
 			topo.VNUMANodeCount = &vmopv1.IntRange{Max: &maxNuma}
 		}
-		if topo != (vmopv1.VirtualMachineClassCPUTopologySpec{}) {
+		if topo != (vmopv1.VirtualMachineClassCPUTopologyPolicy{}) {
 			cpuAdv.Topology = &topo
 		}
 	}

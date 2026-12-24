@@ -862,7 +862,7 @@ var _ = Describe("zone status fields", Label(testlabels.API), func() {
 			UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyAllow,
 			Advanced:            &vmopv1.VirtualMachineClassAdvancedPolicy{},
 			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
-				Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{},
+				Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{},
 			},
 		}
 		out, issues := policy.Intersect(&spec, &open)

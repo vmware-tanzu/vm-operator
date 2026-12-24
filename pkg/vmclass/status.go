@@ -244,7 +244,7 @@ func omitOpen(class, out *vmopv1.VirtualMachineClassSpec) {
 		if outTopology := oc.Topology; outTopology != nil {
 			classTopology := cc.Topology
 			if classTopology == nil {
-				classTopology = &vmopv1.VirtualMachineClassCPUTopologySpec{}
+				classTopology = &vmopv1.VirtualMachineClassCPUTopologyPolicy{}
 			}
 			outTopology.CoresPerSocket = omitIfOpen(classTopology.CoresPerSocket, outTopology.CoresPerSocket)
 			outTopology.VNUMANodeCount = omitIfOpen(classTopology.VNUMANodeCount, outTopology.VNUMANodeCount)

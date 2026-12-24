@@ -150,8 +150,8 @@ var _ = Describe("CreateConfigSpec", func() {
 
 			Context("VM Class has no requests/limits (best effort)", func() {
 				BeforeEach(func() {
-					vmClassSpec.Resources.Requests = vmopv1.VirtualMachineClassResourceSpec{}
-					vmClassSpec.Resources.Limits = vmopv1.VirtualMachineClassResourceSpec{}
+					vmClassSpec.Resources.Requests = vmopv1.VirtualMachineClassResourcePolicy{}
+					vmClassSpec.Resources.Limits = vmopv1.VirtualMachineClassResourcePolicy{}
 				})
 
 				It("returns expected config spec", func() {
@@ -168,7 +168,7 @@ var _ = Describe("CreateConfigSpec", func() {
 
 			Context("VM Class has limits with no default", func() {
 				BeforeEach(func() {
-					vmClassSpec.Resources.Limits = vmopv1.VirtualMachineClassResourceSpec{
+					vmClassSpec.Resources.Limits = vmopv1.VirtualMachineClassResourcePolicy{
 						CPUFrequency: &vmopv1.CPUFrequencyRange{},
 						Memory:       &vmopv1.ResourceQuantityRange{},
 					}
@@ -184,7 +184,7 @@ var _ = Describe("CreateConfigSpec", func() {
 
 			Context("VM Class has request but no limits", func() {
 				BeforeEach(func() {
-					vmClassSpec.Resources.Limits = vmopv1.VirtualMachineClassResourceSpec{}
+					vmClassSpec.Resources.Limits = vmopv1.VirtualMachineClassResourcePolicy{}
 				})
 
 				It("returns expected config spec", func() {
@@ -650,8 +650,8 @@ var _ = Describe("CreateConfigSpec", func() {
 
 		When("VM Class has reservations", func() {
 			BeforeEach(func() {
-				vmClassSpec.Resources.Requests = vmopv1.VirtualMachineClassResourceSpec{}
-				vmClassSpec.Resources.Limits = vmopv1.VirtualMachineClassResourceSpec{}
+				vmClassSpec.Resources.Requests = vmopv1.VirtualMachineClassResourcePolicy{}
+				vmClassSpec.Resources.Limits = vmopv1.VirtualMachineClassResourcePolicy{}
 				classConfigSpec.CpuAllocation = &vimtypes.ResourceAllocationInfo{
 					Reservation: ptr.To[int64](200),
 				}
@@ -3611,7 +3611,7 @@ var _ = Describe("Class vNUMA for the VM's CPU count", Label(testlabels.API), fu
 		spec = vmopv1.VirtualMachineClassSpec{
 			CPU: vmopv1.FixedClassInt(4),
 			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
-				Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+				Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 					CoresPerSocket: vmopv1.FixedClassInt(2),
 					VNUMANodeCount: vmopv1.FixedClassInt(2),
 				},

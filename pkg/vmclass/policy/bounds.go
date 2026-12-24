@@ -48,7 +48,7 @@ func withinBounds(
 				p.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{}
 			}
 			if p.CPUAdvanced.Topology == nil {
-				p.CPUAdvanced.Topology = &vmopv1.VirtualMachineClassCPUTopologySpec{}
+				p.CPUAdvanced.Topology = &vmopv1.VirtualMachineClassCPUTopologyPolicy{}
 			}
 			t := p.CPUAdvanced.Topology
 			t.CoresPerSocket = boundInt(allow, t.CoresPerSocket, bt.CoresPerSocket)

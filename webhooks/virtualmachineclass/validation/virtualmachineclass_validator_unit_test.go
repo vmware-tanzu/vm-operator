@@ -188,7 +188,7 @@ func unitTestsValidateCreate() {
 			} else {
 				ctx.vmClass.Spec.CPU = vmopv1.FixedClassCPU(int64(*cpu))
 			}
-			topology := &vmopv1.VirtualMachineClassCPUTopologySpec{}
+			topology := &vmopv1.VirtualMachineClassCPUTopologyPolicy{}
 			if nodes != nil {
 				topology.VNUMANodeCount = vmopv1.FixedClassInt(*nodes)
 			}
@@ -1043,8 +1043,8 @@ var _ = Describe("class ConfigSpec allocations next to typed resources",
 			memory = `{"memoryAllocation":`
 		)
 
-		request := func() vmopv1.VirtualMachineClassResourceSpec {
-			return vmopv1.VirtualMachineClassResourceSpec{
+		request := func() vmopv1.VirtualMachineClassResourcePolicy {
+			return vmopv1.VirtualMachineClassResourcePolicy{
 				Memory: vmopv1.FixedClassResource(resource.MustParse("1Gi")),
 			}
 		}

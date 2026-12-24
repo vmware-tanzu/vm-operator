@@ -293,7 +293,7 @@ _Appears in:_
 - [VGPUDeviceResolvedAllowed](#vgpudeviceresolvedallowed)
 - [VirtualMachineClassAdvancedPolicy](#virtualmachineclassadvancedpolicy)
 - [VirtualMachineClassCPUAdvancedPolicy](#virtualmachineclasscpuadvancedpolicy)
-- [VirtualMachineClassCPUTopologySpec](#virtualmachineclasscputopologyspec)
+- [VirtualMachineClassCPUTopologyPolicy](#virtualmachineclasscputopologypolicy)
 - [VirtualMachineClassMemoryAdvancedPolicy](#virtualmachineclassmemoryadvancedpolicy)
 - [VirtualMachineClassZoneAdvancedPolicy](#virtualmachineclasszoneadvancedpolicy)
 
@@ -392,7 +392,7 @@ CPUFrequencyRange describes a CPU frequency default with optional inclusive
 bounds. An omitted bound is open. Bounds do not supply an implicit default.
 
 _Appears in:_
-- [VirtualMachineClassResourceSpec](#virtualmachineclassresourcespec)
+- [VirtualMachineClassResourcePolicy](#virtualmachineclassresourcepolicy)
 
 | Field | Description |
 | --- | --- |
@@ -947,7 +947,7 @@ If unset, no value is denied. |
 IntRange describes a 32-bit integer default and optional inclusive bounds.
 
 _Appears in:_
-- [VirtualMachineClassCPUTopologySpec](#virtualmachineclasscputopologyspec)
+- [VirtualMachineClassCPUTopologyPolicy](#virtualmachineclasscputopologypolicy)
 - [VirtualMachineClassHardware](#virtualmachineclasshardware)
 - [VirtualMachineClassZoneHardware](#virtualmachineclasszonehardware)
 
@@ -1234,7 +1234,7 @@ An omitted bound is open. Bounds do not supply an implicit default.
 
 _Appears in:_
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
-- [VirtualMachineClassResourceSpec](#virtualmachineclassresourcespec)
+- [VirtualMachineClassResourcePolicy](#virtualmachineclassresourcepolicy)
 - [VirtualMachineClassSpec](#virtualmachineclassspec)
 - [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
@@ -2578,7 +2578,7 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `topology` _[VirtualMachineClassCPUTopologySpec](#virtualmachineclasscputopologyspec)_ | Topology describes guest CPU topology.
+| `topology` _[VirtualMachineClassCPUTopologyPolicy](#virtualmachineclasscputopologypolicy)_ | Topology describes guest CPU topology.
 If unset, the class lists no CPU topology policy, and
 unlistedFieldPolicy decides whether a VM may set the topology. |
 | `latencySensitivity` _[EnumPolicy](#enumpolicy)_ | LatencySensitivity is the VM's latency sensitivity level. The default and
@@ -2607,11 +2607,11 @@ can provide. It has an effect only from hardware version vmx-23.
 If unset, the class lists no policy for this setting, so it supplies no
 default and unlistedFieldPolicy decides whether a VM may set it. |
 
-### VirtualMachineClassCPUTopologySpec
+### VirtualMachineClassCPUTopologyPolicy
 
 
 
-VirtualMachineClassCPUTopologySpec describes permitted guest CPU topology.
+VirtualMachineClassCPUTopologyPolicy describes permitted guest CPU topology.
 
 _Appears in:_
 - [VirtualMachineClassCPUAdvancedPolicy](#virtualmachineclasscpuadvancedpolicy)
@@ -2849,6 +2849,29 @@ It is a DNS subdomain of 1 to 200 characters: lowercase letters, digits,
 "-" and ".", where each part between dots starts and ends with a letter or
 digit. |
 
+### VirtualMachineClassResourcePolicy
+
+
+
+VirtualMachineClassResourcePolicy describes CPU frequency and memory value
+ranges for requests or limits.
+
+_Appears in:_
+- [VirtualMachineClassResources](#virtualmachineclassresources)
+
+| Field | Description |
+| --- | --- |
+| `cpuFrequency` _[CPUFrequencyRange](#cpufrequencyrange)_ | CPUFrequency is the host CPU capacity a VM reserves or is limited to; it is
+not a count of vCPUs. Each value is a whole number of MHz, or a number of
+GHz with up to three decimal places, for example "200MHz" or "2.4GHz". The
+unit is required and case-sensitive, and a value has at most 20 characters.
+If unset, no CPU reservation (under requests) or CPU limit (under
+limits) comes from the class. |
+| `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the amount of memory a VM reserves or is limited to, as a
+quantity string measured in bytes, such as "4Gi".
+If unset, no memory reservation (under requests) or memory limit (under
+limits) comes from the class. |
+
 ### VirtualMachineClassResourceShares
 
 
@@ -2868,29 +2891,6 @@ and unlistedFieldPolicy decides whether a VM may set them. |
 If unset, the class lists no memory shares policy, so it supplies no
 default and unlistedFieldPolicy decides whether a VM may set them. |
 
-### VirtualMachineClassResourceSpec
-
-
-
-VirtualMachineClassResourceSpec describes CPU frequency and memory value
-ranges for requests or limits.
-
-_Appears in:_
-- [VirtualMachineClassResources](#virtualmachineclassresources)
-
-| Field | Description |
-| --- | --- |
-| `cpuFrequency` _[CPUFrequencyRange](#cpufrequencyrange)_ | CPUFrequency is the host CPU capacity a VM reserves or is limited to; it is
-not a count of vCPUs. Each value is a whole number of MHz, or a number of
-GHz with up to three decimal places, for example "200MHz" or "2.4GHz". The
-unit is required and case-sensitive, and a value has at most 20 characters.
-If unset, no CPU reservation (under requests) or CPU limit (under
-limits) comes from the class. |
-| `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the amount of memory a VM reserves or is limited to, as a
-quantity string measured in bytes, such as "4Gi".
-If unset, no memory reservation (under requests) or memory limit (under
-limits) comes from the class. |
-
 ### VirtualMachineClassResources
 
 
@@ -2904,12 +2904,12 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `requests` _[VirtualMachineClassResourceSpec](#virtualmachineclassresourcespec)_ | Requests describes CPU and memory reservations. No value may be negative,
+| `requests` _[VirtualMachineClassResourcePolicy](#virtualmachineclassresourcepolicy)_ | Requests describes CPU and memory reservations. No value may be negative,
 and a request default must be greater than 0 and must not exceed the limit
 default of the same resource; leave a request unset for no reservation from
 the class. A min of 0 lets a VM reserve anything from nothing up to max.
 If unset, the class requests no CPU or memory reservation. |
-| `limits` _[VirtualMachineClassResourceSpec](#virtualmachineclassresourcespec)_ | Limits describes CPU and memory limits. Every value must be greater than 0;
+| `limits` _[VirtualMachineClassResourcePolicy](#virtualmachineclassresourcepolicy)_ | Limits describes CPU and memory limits. Every value must be greater than 0;
 leave a limit unset for unlimited. A limit without a default is unlimited,
 and a limit without a max lets a VM choose any limit, including unlimited.
 If unset, the class sets no CPU or memory limit. |

@@ -230,8 +230,8 @@ func unitTestsMutating() {
 			class := ctx.vmClass.DeepCopy()
 			// A class as a writer sends it, before the webhook stamps it.
 			delete(class.Annotations, pkgconst.ClassZoneBackfillVersionAnnotationKey)
-			class.Spec.Resources.Requests = vmopv1.VirtualMachineClassResourceSpec{}
-			class.Spec.Resources.Limits = vmopv1.VirtualMachineClassResourceSpec{}
+			class.Spec.Resources.Requests = vmopv1.VirtualMachineClassResourcePolicy{}
+			class.Spec.Resources.Limits = vmopv1.VirtualMachineClassResourcePolicy{}
 			// Keep the unlistedFieldPolicy default out of these cases, which
 			// are about the legacy CPU.
 			class.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyAllow

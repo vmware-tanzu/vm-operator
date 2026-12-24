@@ -150,20 +150,6 @@ func ClassIntDefault(policy *IntRange) *int32 {
 	return classScalarCopy(policy.Default)
 }
 
-// FixedClassLong converts a legacy 64-bit preset into a fixed range.
-func FixedClassLong(value int64) *LongRange {
-	minimum, maximum, def := value, value, value
-	return &LongRange{Min: &minimum, Max: &maximum, Default: &def}
-}
-
-// ClassLongDefault returns an isolated integer default, preserving omission.
-func ClassLongDefault(policy *LongRange) *int64 {
-	if policy == nil {
-		return nil
-	}
-	return classScalarCopy(policy.Default)
-}
-
 // FixedClassEnum converts a legacy preset into a fixed enum policy: the one
 // allowed value is the default.
 func FixedClassEnum(value string) *EnumPolicy {

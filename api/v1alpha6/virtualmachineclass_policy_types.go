@@ -81,22 +81,6 @@ const (
 	UnlistedFieldPolicyAllow UnlistedFieldPolicy = "Allow"
 )
 
-// LongRange describes a 64-bit integer default and optional inclusive bounds.
-// +kubebuilder:validation:XValidation:rule="(!has(self.min) && !has(self.max)) || has(self.default)",message="a bounded range requires a default"
-// +kubebuilder:validation:XValidation:rule="!has(self.min) || !has(self.default) || self.default >= self.min",message="default must not be below min"
-// +kubebuilder:validation:XValidation:rule="!has(self.max) || !has(self.default) || self.default <= self.max",message="default must not exceed max"
-type LongRange struct {
-	// Min is the inclusive lower bound.
-	// +optional
-	Min *int64 `json:"min,omitempty"`
-	// Max is the inclusive upper bound.
-	// +optional
-	Max *int64 `json:"max,omitempty"`
-	// Default is the value supplied by the class.
-	// +optional
-	Default *int64 `json:"default,omitempty"`
-}
-
 // EnumPolicy describes a default and the permitted scalar values. An unset
 // allowed list permits any value and an empty one permits none. A non-empty
 // allowed list requires an explicit default, so no value is supplied to VMs

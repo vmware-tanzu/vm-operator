@@ -556,8 +556,8 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 						{Name: "ddpio-1", VendorID: 1, DeviceID: 2, CustomLabel: "b"},
 					},
 				}))
-				Expect(hub.Spec.Hardware.InstanceStorage.StorageClass).To(Equal("local"))
-				Expect(hub.Spec.Hardware.InstanceStorage.Volumes[0].Size.String()).To(Equal("16Gi"))
+				Expect(hub.Spec.Hardware.InstanceStorage.Default.StorageClass).To(Equal("local"))
+				Expect(hub.Spec.Hardware.InstanceStorage.Default.Volumes[0].Size.String()).To(Equal("16Gi"))
 				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec","annotation":"keep"}`))
 				Expect(apiequality.Semantic.DeepEqual(spoke, before)).To(BeTrue())
 			})
@@ -739,7 +739,109 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(json.Unmarshal(data["spec"]["hardware"], &hardware)).To(Succeed())
 				Expect(hardware).To(HaveKey("vGPUs"))
 				Expect(hardware).To(HaveKey("dynamicDirectPathIODevices"))
-				Expect(hardware["instanceStorage"]).To(MatchJSON(`{}`))
+				Expect(hardware).NotTo(HaveKey("instanceStorage"))
+			})
+
+			// New behavior: hardware.instanceStorage is a policy with a default.
+			It("moves instance storage to and from hardware.instanceStorage.default", func() {
+				spoke := version.newSpoke()
+				Expect(json.Unmarshal([]byte(`{
+					"metadata":{"name":"is","namespace":"tenant"},
+					"spec":{"hardware":{"cpus":2,"memory":"1Gi",
+						"instanceStorage":{"storageClass":"local","volumes":[{"size":"16Gi"},{"size":"32Gi"}]}}}}`), spoke)).To(Succeed())
+				var hub vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&hub)).To(Succeed())
+				Expect(hub.Spec.Hardware.InstanceStorage).NotTo(BeNil())
+				Expect(hub.Spec.Hardware.InstanceStorage.Default.StorageClass).To(Equal("local"))
+				Expect(hub.Spec.Hardware.InstanceStorage.Default.Volumes).To(HaveLen(2))
+				Expect(hub.Spec.Hardware.InstanceStorage.GetDefault().Volumes[1].Size.String()).To(Equal("32Gi"))
+
+				data, err := json.Marshal(hub.Spec.Hardware)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(data).To(ContainSubstring(`"instanceStorage":{"default":{"storageClass":"local","volumes":[{"size":"16Gi"},{"size":"32Gi"}]}}`))
+
+				back := version.newSpoke()
+				Expect(back.ConvertFrom(&hub)).To(Succeed())
+				backJSON, err := json.Marshal(back)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(backJSON)).To(ContainSubstring(`"instanceStorage":{"storageClass":"local","volumes":[{"size":"16Gi"},{"size":"32Gi"}]}`))
+			})
+
+			It("treats an unset or empty legacy instance storage as no policy", func() {
+				spoke := version.newSpoke()
+				Expect(json.Unmarshal([]byte(`{"metadata":{"name":"none","namespace":"tenant"},"spec":{"hardware":{"cpus":2,"memory":"1Gi"}}}`), spoke)).To(Succeed())
+				var hub vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&hub)).To(Succeed())
+				Expect(hub.Spec.Hardware.InstanceStorage).To(BeNil())
+				Expect(hub.Spec.Hardware.InstanceStorage.GetDefault()).To(Equal(vmopv1.InstanceStorage{}))
+			})
+
+			It("restores the instance storage policy shapes an older API cannot express", func() {
+				for _, policy := range []*vmopv1.InstanceStoragePolicy{
+					{},
+					{Default: &vmopv1.InstanceStorage{}},
+					{Default: &vmopv1.InstanceStorage{StorageClass: "local", Volumes: []vmopv1.InstanceStorageVolume{{Size: resource.MustParse("1Gi")}}}},
+				} {
+					hub := vmopv1.VirtualMachineClass{Spec: vmopv1.VirtualMachineClassSpec{Hardware: vmopv1.VirtualMachineClassHardware{InstanceStorage: policy}}}
+					spoke := version.newSpoke()
+					Expect(spoke.ConvertFrom(&hub)).To(Succeed())
+					var restored vmopv1.VirtualMachineClass
+					Expect(spoke.ConvertTo(&restored)).To(Succeed())
+					Expect(restored.Spec.Hardware.InstanceStorage).To(Equal(policy))
+				}
+			})
+
+			It("lets an older writer clear or edit only the volumes of the preserved instance storage", func() {
+				hub := vmopv1.VirtualMachineClass{Spec: vmopv1.VirtualMachineClassSpec{Hardware: vmopv1.VirtualMachineClassHardware{
+					InstanceStorage: &vmopv1.InstanceStoragePolicy{Default: &vmopv1.InstanceStorage{StorageClass: "local", Volumes: []vmopv1.InstanceStorageVolume{{Size: resource.MustParse("1Gi")}}}},
+				}}}
+				edit := func(change func(map[string]interface{})) vmopv1.VirtualMachineClass {
+					spoke := version.newSpoke()
+					Expect(spoke.ConvertFrom(&hub)).To(Succeed())
+					var obj map[string]interface{}
+					encoded, err := json.Marshal(spoke)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(json.Unmarshal(encoded, &obj)).To(Succeed())
+					change(obj["spec"].(map[string]interface{})["hardware"].(map[string]interface{}))
+					encoded, err = json.Marshal(obj)
+					Expect(err).NotTo(HaveOccurred())
+					spoke = version.newSpoke()
+					Expect(json.Unmarshal(encoded, spoke)).To(Succeed())
+					var out vmopv1.VirtualMachineClass
+					Expect(spoke.ConvertTo(&out)).To(Succeed())
+					return out
+				}
+
+				cleared := edit(func(hw map[string]interface{}) { delete(hw, "instanceStorage") })
+				Expect(cleared.Spec.Hardware.InstanceStorage).To(BeNil())
+
+				volumes := edit(func(hw map[string]interface{}) {
+					hw["instanceStorage"].(map[string]interface{})["volumes"] = []interface{}{map[string]interface{}{"size": "2Gi"}, map[string]interface{}{"size": "3Gi"}}
+				})
+				Expect(volumes.Spec.Hardware.InstanceStorage.Default.StorageClass).To(Equal("local"))
+				Expect(volumes.Spec.Hardware.InstanceStorage.Default.Volumes).To(HaveLen(2))
+				Expect(volumes.Spec.Hardware.InstanceStorage.Default.Volumes[0].Size.String()).To(Equal("2Gi"))
+			})
+
+			It("lets an older writer's instance storage edit win over the preserved policy", func() {
+				hub := vmopv1.VirtualMachineClass{Spec: vmopv1.VirtualMachineClassSpec{Hardware: vmopv1.VirtualMachineClassHardware{
+					InstanceStorage: &vmopv1.InstanceStoragePolicy{Default: &vmopv1.InstanceStorage{StorageClass: "local", Volumes: []vmopv1.InstanceStorageVolume{{Size: resource.MustParse("1Gi")}}}},
+				}}}
+				spoke := version.newSpoke()
+				Expect(spoke.ConvertFrom(&hub)).To(Succeed())
+				var obj map[string]interface{}
+				encoded, err := json.Marshal(spoke)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(json.Unmarshal(encoded, &obj)).To(Succeed())
+				is := obj["spec"].(map[string]interface{})["hardware"].(map[string]interface{})["instanceStorage"].(map[string]interface{})
+				is["storageClass"] = "remote"
+				encoded, err = json.Marshal(obj)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(json.Unmarshal(encoded, spoke)).To(Succeed())
+				var edited vmopv1.VirtualMachineClass
+				Expect(spoke.ConvertTo(&edited)).To(Succeed())
+				Expect(edited.Spec.Hardware.InstanceStorage.Default.StorageClass).To(Equal("remote"))
+				Expect(edited.Spec.Hardware.InstanceStorage.Default.Volumes).To(HaveLen(1))
 			})
 
 			It("promotes supported compute fields using effective legacy size and preserves unknown raw values", func() {

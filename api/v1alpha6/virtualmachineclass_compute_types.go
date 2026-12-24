@@ -58,7 +58,6 @@ type VirtualMachineClassCPUAdvancedPolicy struct {
 	// no default and unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="!has(self.default) || self.default in ['Normal', 'High', 'HighWithHyperthreading']",message="latencySensitivity default must be one of Normal, High, or HighWithHyperthreading"
-	// +kubebuilder:validation:XValidation:rule="!has(self.allowed) || size(self.allowed) <= 1 || has(self.default)",message="multiple allowed values require a default"
 	LatencySensitivity *EnumPolicy `json:"latencySensitivity,omitempty"`
 	// HotAddEnabled allows vCPUs to be added to the VM while it is powered on.
 	// If unset, the class lists no policy for this setting, so it supplies no default and

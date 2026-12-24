@@ -1157,7 +1157,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 			It("promotes ConfigSpec shares into fixed class shares and round trips them", func() {
 				fixed := func(level vmopv1.SharesLevel, count *int32) *vmopv1.VirtualMachineClassSharesPolicy {
 					p := &vmopv1.VirtualMachineClassSharesPolicy{
-						Level: &vmopv1.SharesLevelPolicy{Default: &level, Allowed: &[]vmopv1.SharesLevel{level}},
+						Level: &vmopv1.EnumPolicy{Default: ptrTo(string(level)), Allowed: &[]string{string(level)}},
 					}
 					if count != nil {
 						p.Value = &vmopv1.SharesValueRange{Min: count, Max: count, Default: count}
@@ -1232,7 +1232,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"cpus":2,"memory":"4Gi"},"policies":{"resources":{"requests":{"memory":"1Gi"}}},"configSpec":{"cpuAllocation":{"shares":{"level":"high"}},"memoryAllocation":{"shares":{"level":"high"}}}}}`), spoke)).To(Succeed())
 				var hub vmopv1.VirtualMachineClass
 				Expect(spoke.ConvertTo(&hub)).To(Succeed())
-				Expect(hub.Spec.Resources.Shares.CPU.Level.Default).To(HaveValue(Equal(vmopv1.SharesLevelHigh)))
+				Expect(hub.Spec.Resources.Shares.CPU.Level.Default).To(HaveValue(Equal(string(vmopv1.SharesLevelHigh))))
 				Expect(hub.Spec.Resources.Shares.Memory).To(BeNil())
 				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec","cpuAllocation":{}}`))
 			})
@@ -2913,11 +2913,11 @@ func withNewClassFields(class *vmopv1.VirtualMachineClass) *vmopv1.VirtualMachin
 	spec := &class.Spec
 	spec.Resources.Shares = &vmopv1.VirtualMachineClassResourceShares{
 		CPU: &vmopv1.VirtualMachineClassSharesPolicy{
-			Level: &vmopv1.SharesLevelPolicy{Default: ptrTo(vmopv1.SharesLevelCustom), Allowed: &[]vmopv1.SharesLevel{vmopv1.SharesLevelNormal, vmopv1.SharesLevelCustom}},
+			Level: &vmopv1.EnumPolicy{Default: ptrTo(string(vmopv1.SharesLevelCustom)), Allowed: &[]string{string(vmopv1.SharesLevelNormal), string(vmopv1.SharesLevelCustom)}},
 			Value: &vmopv1.SharesValueRange{Min: ptrTo[int32](100), Max: ptrTo[int32](5000), Default: ptrTo[int32](4000)},
 		},
 		Memory: &vmopv1.VirtualMachineClassSharesPolicy{
-			Level: &vmopv1.SharesLevelPolicy{Default: ptrTo(vmopv1.SharesLevelHigh)},
+			Level: &vmopv1.EnumPolicy{Default: ptrTo(string(vmopv1.SharesLevelHigh))},
 		},
 	}
 	spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{

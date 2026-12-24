@@ -973,11 +973,11 @@ func intgTestsIdentity() {
 		Entry("empty label in id", "a..b", ""),
 		Entry("label that starts with a dash in name", "", "a.-b"),
 		Entry("id over 200 characters", strings.Repeat("a", 201), ""),
-		Entry("name over 200 characters", "", strings.Repeat("a", 201)),
+		Entry("name over 63 characters", "", strings.Repeat("a", 64)),
 	)
 
-	It("accepts an id and a name of 200 characters", func() {
-		class.Name = strings.Repeat("n", 200)
+	It("accepts an id of 200 characters and a name of 63", func() {
+		class.Name = strings.Repeat("n", 63)
 		class.Spec.ExternalID, class.Spec.Name = strings.Repeat("i", 200), class.Name
 		Expect(ctx.Client.Create(ctx, class)).To(Succeed())
 	})

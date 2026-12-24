@@ -50,7 +50,7 @@ The coordination surface VM Operator reads and writes at each stage checkpoint.
 1. **Get or create.**
    - Get the `LifecycleState` by name and verify the binding.
    - If it is absent and `LifecycleSubscribedStages` lists stages, create it (owner reference, finalizer) with every listed stage as never held (both switches `false`). If none are listed, create nothing.
-   - On `AlreadyExists`, another creator won; re-read.
+   - On `AlreadyExists`, another creator won or the cache is behind; hold until the watch sees the object.
    - Add VM Operator's finalizer if it is missing (adoption). 
 2. **Decide.** Check the rows top to bottom; the first row that matches decides what VM Operator does.
 
@@ -68,7 +68,7 @@ The coordination surface VM Operator reads and writes at each stage checkpoint.
 
    **Abandon**: when the caller will no longer run the stage's action, VM Operator releases the paused stage without running the action, ignoring whatever `HooksReady` says. This ends the hold, so hook owners stop waiting and abort in-flight work. For example: `spec.powerState` is reverted while a power change is held, the VM is deleted while `Create` or a power change is held, or the vSphere VM is already gone while `Delete` is held. Every checkpoint releases any other stage still paused, in the same write as its own change, since reaching it means the other stage's action will no longer run.
 
-3. **Watch.** The `LifecycleState` watch re-triggers the VM on status changes and when the Lifecycle Operator creates a State.
+3. **Watch.** The `LifecycleState` watch re-triggers the VM on status changes and when a State first appears, whoever created it.
 4. **Finish.** Once `ResourceDelete` resolves, VM Operator removes its finalizer. It never deletes the `LifecycleState`; GC or the namespace controller does.
 
 Notes:

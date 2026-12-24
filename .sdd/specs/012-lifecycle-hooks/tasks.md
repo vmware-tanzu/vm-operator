@@ -130,6 +130,13 @@ An older VM Operator starting during an upgrade no longer removes stages that a 
 - [x] T068 [P] `pkg/lifecycle/stages.go`: `PublishStages` adds its missing stages to `vmoperator-stages`, updates descriptions and keeps the other stages, with an optimistic-lock patch instead of `CreateOrPatch`. For any other difference it writes nothing and emits a `DeclarationMismatch` Warning event. Tests in `stages_test.go`: unknown stage kept, missing stage added, description updated, each kind of mismatch, and a stage added between the read and the write
 - [x] T069 `main.go`: call `initLifecycleStages()` after `initManager()` and pass the manager's event recorder
 
+## No false signals from a retry
+
+A checkpoint that only has to run again no longer looks like a failure on the VM.
+
+- [x] T070 [vmop-3851] `pkg/lifecycle/stage.go`: on `AlreadyExists`, return `ErrHooksBlocked` instead of a `RequeueError`, so `LifecycleHookReady` is not set to `Unknown`. `StatusChangedPredicate` passes every create, so the watch replaces the timed requeue. Tests: `stage_test.go`, and a `LifecycleState` that already has the finalizer reconciles the VM (`testlabels.EnvTest`)
+- [x] T071 [vmop-3851] `pkg/lifecycle/stage.go`: return a write conflict as `ErrHooksConflict`, which is a hold that requeues, so the VM controller reports no failure and needs no conflict check, including the one T062 added. `reconcilePowerState` returns it instead of `nil`. Tests: events for a create, an update and a delete (VM controller); a power change that conflicts (`testlabels.VCSim`)
+
 ## Not in this change set
 
 Tracked for follow-up PRs, derived from `plan.md`'s "Controller / webhook impact" and "Test strategy" sections:

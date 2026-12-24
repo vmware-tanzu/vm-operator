@@ -12,10 +12,12 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/vmware/govmomi/object"
@@ -323,6 +325,42 @@ func vmPowerStateChangeHookTests() {
 			Expect(stagePaused()).To(BeFalse())
 			Expect(stageResumed()).To(BeTrue())
 			Expect(hookReadyCondition().Status).To(Equal(metav1.ConditionTrue))
+		})
+
+		It("requeues without powering off when the pause conflicts", func() {
+			conflictProvider := vsphere.NewVSphereVMProviderFromClient(
+				ctx,
+				interceptor.NewClient(
+					ctx.Client.(client.WithWatch),
+					interceptor.Funcs{
+						Patch: func(
+							ctx context.Context,
+							c client.WithWatch,
+							obj client.Object,
+							patch client.Patch,
+							opts ...client.PatchOption) error {
+
+							if _, ok := obj.(*lifecyclev1.LifecycleState); ok {
+								return apierrors.NewConflict(
+									schema.GroupResource{Resource: "lifecyclestates"},
+									obj.GetName(),
+									errors.New("stale"))
+							}
+							return c.Patch(ctx, obj, patch, opts...)
+						},
+					}),
+				ctx.Recorder)
+
+			err := createOrUpdateVM(ctx, conflictProvider, vm)
+			Expect(err).To(MatchError(lifecycle.ErrHooksConflict))
+			Expect(pkgerr.IsRequeueError(err)).To(BeTrue())
+			expectVCPowerState(vimtypes.VirtualMachinePowerStatePoweredOn)
+			Expect(hookReadyCondition()).To(BeNil())
+
+			By("pausing the stage on the retry")
+			Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+			expectVCPowerState(vimtypes.VirtualMachinePowerStatePoweredOn)
+			Expect(stagePaused()).To(BeTrue())
 		})
 
 		It("still runs the rest of the update, including snapshot create", func() {

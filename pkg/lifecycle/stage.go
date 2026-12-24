@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -80,7 +79,16 @@ const (
 // reconciles the VM again when the hooks resolve.
 var ErrHooksBlocked = pkgerr.NoRequeueNoErr("waiting for lifecycle hooks")
 
-// IsHooksBlocked returns true if err is, or wraps, ErrHooksBlocked.
+// ErrHooksConflict is returned when the LifecycleState changed after it was read,
+// so VM Operator's write was rejected. It wraps ErrHooksBlocked, since the stage is
+// held until a retry evaluates it again, but unlike it also requeues: the watch
+// does not pass every change that can cause a conflict.
+var ErrHooksConflict = fmt.Errorf("%w: %w",
+	ErrHooksBlocked,
+	pkgerr.RequeueError{Message: "LifecycleState changed"})
+
+// IsHooksBlocked returns true if err is, or wraps, ErrHooksBlocked. That includes
+// ErrHooksConflict.
 func IsHooksBlocked(err error) bool {
 	return errors.Is(err, ErrHooksBlocked)
 }
@@ -112,7 +120,7 @@ func AdoptLifecycleState(
 	if err != nil || state == nil {
 		return err
 	}
-	if err := adoptState(ctx, k8sClient, state); !apierrors.IsConflict(err) {
+	if err := adoptState(ctx, k8sClient, state); !errors.Is(err, ErrHooksConflict) {
 		return err
 	}
 	return nil
@@ -124,8 +132,9 @@ func adoptState(
 	k8sClient ctrlclient.Client,
 	state *lifecyclev1.LifecycleState) error {
 
-	if !state.DeletionTimestamp.IsZero() {
-		// A finalizer cannot be added to an object that is being deleted.
+	if controllerutil.ContainsFinalizer(state, lifecycleStateFinalizer) ||
+		!state.DeletionTimestamp.IsZero() {
+		// Already adopted, or being deleted, when a finalizer cannot be added.
 		return nil
 	}
 
@@ -210,11 +219,9 @@ func getOrCreateState(
 		switch {
 		case apierrors.IsAlreadyExists(err):
 			// Another creator won or the cache is behind. Never treat this as
-			// "no hook".
-			return nil, pkgerr.RequeueError{
-				After:   time.Second,
-				Message: "LifecycleState exists but is not yet cached",
-			}
+			// "no hook": hold until the watch sees the object, which
+			// reconciles the VM again.
+			return nil, ErrHooksBlocked
 		case apierrors.HasStatusCause(err, corev1.NamespaceTerminatingCause):
 			// Accepted race: the namespace is already being deleted.
 			return nil, nil
@@ -243,7 +250,7 @@ func getOrCreateState(
 //
 // Of the VM, only vm.Status.Conditions is mutated; the caller persists it.
 // Writes to the LifecycleState are optimistic-lock patches, and a conflict is
-// returned for the caller's requeue to retry.
+// returned as ErrHooksConflict, which requeues the VM.
 func ReconcileStage(
 	ctx context.Context,
 	k8sClient ctrlclient.Client,
@@ -405,12 +412,8 @@ func AbandonStage(
 	return nil
 }
 
-// markUnknown records that hooks could not be evaluated. Nothing is written for
-// a conflict, which the caller's requeue retries.
+// markUnknown records that hooks could not be evaluated.
 func markUnknown(vm *vmopv1.VirtualMachine, stageName string, err error) {
-	if apierrors.IsConflict(err) {
-		return
-	}
 	conditions.Set(vm, &metav1.Condition{
 		Type:    conditionType,
 		Status:  metav1.ConditionUnknown,
@@ -493,7 +496,8 @@ func releaseOtherStages(
 }
 
 // patchState writes the changes made to state since base with an optimistic
-// lock. It writes nothing if there are none.
+// lock. It writes nothing if there are none, and returns ErrHooksConflict if the
+// object changed since it was read.
 func patchState(
 	ctx context.Context,
 	k8sClient ctrlclient.Client,
@@ -503,11 +507,15 @@ func patchState(
 		return nil
 	}
 
-	return k8sClient.Patch(
+	err := k8sClient.Patch(
 		ctx,
 		state,
 		ctrlclient.MergeFromWithOptions(
 			base, ctrlclient.MergeFromWithOptimisticLock{}))
+	if apierrors.IsConflict(err) {
+		return ErrHooksConflict
+	}
+	return err
 }
 
 func stageIndex(state *lifecyclev1.LifecycleState, stageName string) int {
@@ -591,23 +599,22 @@ func suffix(msg string) string {
 	return ": " + msg
 }
 
-// StatusChangedPredicate filters LifecycleState events down to the ones that
-// carry information VM Operator lacks: creates and updates that leave the object
-// without VM Operator's finalizer, for adoption; deletes; and changes to status.
-// It drops VM Operator's own creates and spec writes.
+// StatusChangedPredicate filters LifecycleState events down to the ones that VM
+// Operator may have to act on: creates; deletes; changes to status; and updates
+// that leave the object without VM Operator's finalizer, for adoption. It drops
+// VM Operator's own spec writes.
+//
+// Creates include VM Operator's own, since a checkpoint that finds the object
+// missing from the cache waits for it to appear.
 type StatusChangedPredicate struct {
 	predicate.TypedFuncs[ctrlclient.Object]
 }
 
 // Create implements predicate.Predicate.
 func (StatusChangedPredicate) Create(
-	e event.TypedCreateEvent[ctrlclient.Object]) bool {
+	event.TypedCreateEvent[ctrlclient.Object]) bool {
 
-	state, ok := e.Object.(*lifecyclev1.LifecycleState)
-	if !ok {
-		return false
-	}
-	return !controllerutil.ContainsFinalizer(state, lifecycleStateFinalizer)
+	return true
 }
 
 // Generic implements predicate.Predicate.

@@ -1681,6 +1681,35 @@ func (vs *vSphereVMProvider) reconcileBackupState(
 	return virtualmachine.BackupVirtualMachine(backupOpts)
 }
 
+// finishPowerStateHold returns the error reconcilePowerState should return, given
+// the one it got and whether it wanted to change the power state. It releases a
+// PowerStateChange hold that no longer applies.
+func (vs *vSphereVMProvider) finishPowerStateHold(
+	vmCtx pkgctx.VirtualMachineContext,
+	powerChangeWanted bool,
+	err error) error {
+
+	switch {
+	case errors.Is(err, lifecycle.ErrHooksConflict):
+		// Keep it, since it requeues the VM.
+		return err
+	case lifecycle.IsHooksBlocked(err):
+		// Only the power operation is held. Do not stop the rest of the update,
+		// such as snapshot create.
+		return nil
+	case err == nil && !powerChangeWanted:
+		// Release a held stage whose power change is no longer wanted, such as
+		// after spec.powerState is reverted. A return with an error cannot decide
+		// yet and keeps the hold.
+		return lifecycle.AbandonStage(
+			vmCtx,
+			vs.k8sClient,
+			vmCtx.VM,
+			lifecycle.StagePowerStateChange)
+	}
+	return err
+}
+
 func (vs *vSphereVMProvider) reconcilePowerState(
 	vmCtx pkgctx.VirtualMachineContext,
 	vcVM *object.VirtualMachine) (retErr error) {
@@ -1712,21 +1741,7 @@ func (vs *vSphereVMProvider) reconcilePowerState(
 
 	var powerChangeWanted bool
 	defer func() {
-		switch {
-		case lifecycle.IsHooksBlocked(retErr):
-			// Only the power operation is held. Do not stop the rest of the
-			// update, such as snapshot create.
-			retErr = nil
-		case retErr == nil && !powerChangeWanted:
-			// Release a held stage whose power change is no longer wanted, such
-			// as after spec.powerState is reverted. A return with an error
-			// cannot decide yet and keeps the hold.
-			retErr = lifecycle.AbandonStage(
-				vmCtx,
-				vs.k8sClient,
-				vmCtx.VM,
-				lifecycle.StagePowerStateChange)
-		}
+		retErr = vs.finishPowerStateHold(vmCtx, powerChangeWanted, retErr)
 	}()
 
 	const (

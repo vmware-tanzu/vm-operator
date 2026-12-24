@@ -904,6 +904,31 @@ func unitTestsReconcile() {
 			expectEvents(ctx, "ReconcileNormalFailure")
 		})
 
+		DescribeTable("Should emit no failure event if a LifecycleState write conflicts",
+			func(async bool, markOp func(context.Context), events ...string) {
+				pkgcfg.SetContext(vmCtx, func(config *pkgcfg.Config) {
+					config.AsyncCreateEnabled = async
+					config.AsyncSignalEnabled = async
+				})
+				providerfake.SetCreateOrUpdateFunction(
+					vmCtx,
+					fakeVMProvider,
+					func(ctx context.Context, vm *vmopv1.VirtualMachine) error {
+						markOp(ctx)
+						return fmt.Errorf("wrapped: %w", lifecycle.ErrHooksConflict)
+					},
+				)
+
+				Expect(reconciler.ReconcileNormal(vmCtx)).To(
+					MatchError(lifecycle.ErrHooksConflict))
+				expectEvents(ctx, events...)
+			},
+			Entry("blocking create", false, ctxop.MarkCreate, "CreatePending"),
+			Entry("non-blocking create", true, ctxop.MarkCreate, "CreatePending"),
+			Entry("update", true, ctxop.MarkUpdate, "UpdateSuccess"),
+			Entry("neither create nor update", true, func(context.Context) {}),
+		)
+
 		It("reports that the image cache is not ready while waiting for create prerequisites", func() {
 			pkgcfg.SetContext(vmCtx, func(config *pkgcfg.Config) {
 				config.Features.FastDeploy = true
@@ -1581,8 +1606,8 @@ func unitTestsReconcile() {
 								},
 							})
 
-						err := reconciler.ReconcileDelete(vmCtx)
-						Expect(apierrors.IsConflict(err)).To(BeTrue())
+						Expect(reconciler.ReconcileDelete(vmCtx)).To(
+							MatchError(lifecycle.ErrHooksConflict))
 						Expect(vm.Finalizers).To(ContainElement(finalizer))
 						Consistently(ctx.Events).ShouldNot(Receive())
 					})

@@ -126,7 +126,7 @@ Envtest needs no extra wiring: `test/builder/test_suite.go` loads all of `config
 - **Returns** `nil` when the guarded step may run, `ErrHooksBlocked` while the stage is held, and any other error when the hooks could not be evaluated. Call sites return the error as is; only `reconcilePowerState` translates `ErrHooksBlocked` (§2).
 - **`LifecycleState`**: read through the cache with the get-or-create in §3; none means no hook.
 - **`vm`**: only `vm.Status.Conditions` is mutated, via `conditions.Set`; the caller's patch persists it. `LifecycleHookReady` gets `reason=<stageName>Stage` and the status and message from model.md "New `VirtualMachine` API surface". It is not written when the stage has no hook, unless the checkpoint releases another stage (below).
-- **Writes** patch the `LifecycleState` with `MergeFromWithOptimisticLock`. A `409` is returned as a plain error and retried by the caller's requeue. A stale copy can delay a stage but never let it run early (model.md "Stale copies").
+- **Writes** patch the `LifecycleState` with `MergeFromWithOptimisticLock`. A `409` is returned as `ErrHooksConflict`. It wraps `ErrHooksBlocked`, so callers treat the stage as held and report no failure, and a `RequeueError`, so the VM is requeued with no error logged; the watch does not pass every change that can cause a conflict. No caller checks for a `409` itself. A stale copy can delay a stage but never let it run early (model.md "Stale copies").
 - **Capability off**: returns `nil`; no `LifecycleState` access. A `LifecycleHookReady` left from before is not touched.
 - **Evaluation failure**: when the get-or-create or a pause/release write fails at a checkpoint with anything other than a `409`, `ReconcileStage` sets `LifecycleHookReady` `Unknown`, `reason=<stageName>Stage`, message `Could not evaluate <stageName> hooks: <error>`, and returns the error, so the action stays held and is retried. A `409` writes no condition. Outside a checkpoint nothing is held, so a failed adoption (§3) writes no condition. Each pass sets the condition once, so a repeated failure does not change `lastTransitionTime`.
 
@@ -161,9 +161,9 @@ Envtest needs no extra wiring: `test/builder/test_suite.go` loads all of `config
 - **`ErrHooksBlocked`** is `pkgerr.NoRequeueNoErr("waiting for lifecycle hooks")`, matched with `errors.Is`.
 - **Create keys off `getVM`, not `Status.UniqueID`**: snapshot revert wipes `Status` for a VM that still exists, and `getVM` still finds it via `Spec.InstanceUUID`.
 - **Create gates after `getCreateArgs`**: the hooks fire only once the create can actually run. Prerequisites such as the network interface, image cache, policy and placement fail transiently; a gate before them would pause again on every retry, because a released stage's status entry is cleared and the next reach is a new hold. A failure in the vSphere create itself still re-pauses (below). The gate follows `ctxop.MarkCreate`, so a blocked create is emitted by the controller as `CreatePending` (a `NoRequeueError` on create), not `CreateFailure`.
-- **PowerStateChange returns `nil`, not `ErrHooksBlocked`**: `updateVirtualMachine` stops at a `NoRequeueError` from the power step, which would skip snapshot create (G2). `reconcilePowerState`'s existing deferred abandon step does the translation once for both of its gates.
+- **PowerStateChange returns `nil`, not `ErrHooksBlocked`**: `updateVirtualMachine` stops at a `NoRequeueError` from the power step, which would skip snapshot create (G2). `reconcilePowerState`'s existing deferred abandon step does the translation once for both of its gates. `ErrHooksConflict` is returned instead, since it must requeue; the retry runs the rest of the update.
 - **Restart**: `RestartAndWait`'s due check (`spec.nextRestartTime` newer than the last restart recorded in ExtraConfig, and not in the future) is split out as `vmutil.IsRestartDue`, so the gate runs only when a restart will happen.
-- **Delete events**: `ReconcileDelete`'s deferred `EmitEvent(ctx.VM, "Delete", ...)` emits nothing when the returned error is `ErrHooksBlocked`, from either the Delete or the ResourceDelete gate, or a conflict, which the retry resolves. ResourceDelete is evaluated in the pass that released Delete, so its write can conflict after the vSphere delete succeeded. Other delete errors still emit `DeleteFailure`; each VM gets one `DeleteSuccess`. Not `filterNoRequeueErr`: it would turn existing `DeleteFailure` warnings into `DeleteSuccess`.
+- **Delete events**: `ReconcileDelete`'s deferred `EmitEvent(ctx.VM, "Delete", ...)` emits nothing when the returned error is `ErrHooksBlocked`, from either the Delete or the ResourceDelete gate, which includes `ErrHooksConflict`. ResourceDelete is evaluated in the pass that released Delete, so its write can conflict after the vSphere delete succeeded. Other delete errors still emit `DeleteFailure`; each VM gets one `DeleteSuccess`. Not `filterNoRequeueErr`: it would turn existing `DeleteFailure` warnings into `DeleteSuccess`.
 - **ResourceDelete proceed**: `ReconcileStage(ResourceDelete)` has already removed VM Operator's finalizer from the `LifecycleState`, hooked or not, so only the VM finalizers are left to remove. With the capability off it does nothing, so a delete makes no `LifecycleState` read (§3).
 - **Adoption without a checkpoint**: `updateVirtualMachine` calls `AdoptLifecycleState` before its first step, so a `LifecycleState` the Lifecycle Operator creates gets VM Operator's finalizer on the reconcile its watch triggers, even when no checkpoint is reached. It is first because later steps can return early. It never creates one. A failure is accumulated like any other step's, so the rest of the update runs, the VM is retried, and a power change is still held by its own checkpoint. A VM that does not exist in vSphere yet is adopted by the Create checkpoint; no hook has run for it before then.
 - **Abandon call site**: only `reconcilePowerState`, since a reverted power change reaches no checkpoint. One `defer`, registered after the `isVMPaused`/`HasVMRunningTask` returns, calls `AbandonStage(PowerStateChange)` unless a local `powerChangeWanted` is set or `retErr` is already non-nil; its own error becomes `retErr`. `powerChangeWanted` is set where `setPowerState` is true, where a restart is due, and at the `CheckAnnotationPowerOn` skip (power-on still wanted). Every later return without an error, including the `On`/`On` ones and any added later, is covered; earlier returns ("cannot decide now") and any return with an error, such as an unparsable `nextRestartTime` or an `IsRestartDue` failure, keep the hold, and the next clean reconcile abandons it if the change is still not wanted. The same `defer` turns `ErrHooksBlocked` from either gate into `nil`.
@@ -184,7 +184,7 @@ Envtest needs no extra wiring: `test/builder/test_suite.go` loads all of `config
    - Return it.
 2. `NotFound`: cached `Get` of `SubscribedStagesName("vmoperator.vmware.com", "VirtualMachine")` in the namespace; `NotFound` → `nil` (G5).
 3. `Create` the `LifecycleState` with `controllerutil.SetControllerReference(vm, state, scheme, controllerutil.WithBlockOwnerDeletion(false))`, the `target-group`/`target-kind` labels, `lifecycleStateFinalizer`, and every listed stage at `(false, false)`. Return the created object.
-4. `AlreadyExists` (another creator won, or the cache is behind) → `pkgerr.RequeueError{After: time.Second}`, so the next pass re-reads it; never `nil`.
+4. `AlreadyExists` (another creator won, or the cache is behind) → `ErrHooksBlocked`; never `nil`. The action stays held and no condition is written, since nothing is known about the stage yet. There is no timed requeue: the watch passes every create (§4), so the VM is reconciled once the object is cached.
 5. Rejected because the namespace is terminating (`apierrors.HasStatusCause(err, corev1.NamespaceTerminatingCause)`) → `nil`, the accepted race in model.md "Namespace-deletion protection".
 
 - Never `List`s or watches `LifecycleHook`.
@@ -193,7 +193,7 @@ Envtest needs no extra wiring: `test/builder/test_suite.go` loads all of `config
 **`AdoptLifecycleState(ctx, k8sClient, vm) error`** — called once per `updateVirtualMachine` (§2):
 
 - Capability off or no `LifecycleState` → `nil`. Never reads `LifecycleSubscribedStages` and never creates.
-- Same binding check and finalizer write as the "Found" cases of get-or-create, but a `409` is ignored: it means a newer object exists, and `StatusChangedPredicate` passes any update that leaves it without the finalizer, so the VM is reconciled again. Returning it would emit a false `UpdateFailure`.
+- Same binding check and finalizer write as the "Found" cases of get-or-create, but a `409` is ignored: it means a newer object exists, and `StatusChangedPredicate` passes any update that leaves it without the finalizer, so the VM is reconciled again. Returning it would stop the update for nothing.
 - Never writes `LifecycleHookReady`: no stage is evaluated, and the last stage's result must not be overwritten.
 
 **`AbandonStage(ctx, k8sClient, vm, stageName)`**:
@@ -214,7 +214,7 @@ Envtest needs no extra wiring: `test/builder/test_suite.go` loads all of `config
 ### 4. Watch
 
 - `Watches(&lifecyclev1.LifecycleState{}, handler.EnqueueRequestForOwner(mgr.GetScheme(), mgr.GetRESTMapper(), &vmopv1.VirtualMachine{}), builder.WithPredicates(StatusChangedPredicate{}))`, gated on `Features.LifecycleHooks` — the same shape as the `PolicyEvaluation` watch.
-- `StatusChangedPredicate` (exported; the controller package uses it): `Create` → true only without `lifecycleStateFinalizer` (Lifecycle-Operator-created, for adoption); `Generic` → false; `Delete` → true; `Update` → true when the new object lacks `lifecycleStateFinalizer` (still to be adopted) or `status` differs (`apiequality.Semantic.DeepEqual`). This drops VM Operator's own creates and `spec` writes.
+- `StatusChangedPredicate` (exported; the controller package uses it): `Create` → true, with or without `lifecycleStateFinalizer`: one without it is adopted, and one with it may be what a checkpoint is waiting for after `AlreadyExists` (§3); `Generic` → false; `Delete` → true; `Update` → true when the new object lacks `lifecycleStateFinalizer` (still to be adopted) or `status` differs (`apiequality.Semantic.DeepEqual`). This drops VM Operator's own `spec` writes. Its own creates cost about one extra reconcile each.
 - `LifecycleSubscribedStages` is never watched — one object covers every VM in the namespace. Its informer only backs the cached `Get`.
 
 ### 5. Webhooks
@@ -280,7 +280,7 @@ The library is unit-testable on its own, with no cluster and no capability rollo
 - **Creation**, through `ReconcileStage` at an unhooked stage:
   - No `LifecycleState` and no `LifecycleSubscribedStages` at `lss-1b52874a51e98527` → proceeds, nothing created.
   - Hooks listed → object created with the finalizer, `controller: true`, `blockOwnerDeletion: false`, and every listed stage at `(false, false)`; a second call makes no write.
-  - Cache `NotFound` but `Create` returns `AlreadyExists` → `RequeueError`, never `nil`.
+  - Cache `NotFound` but `Create` returns `AlreadyExists` → `ErrHooksBlocked` and no condition written, never `nil`.
   - `Create` rejected with `NamespaceTerminatingCause` → proceeds.
 - **`AdoptLifecycleState`**, which never creates and never writes the condition:
   - Hooks listed but no `LifecycleState` → nothing created; capability off → no API call.
@@ -295,7 +295,7 @@ The library is unit-testable on its own, with no cluster and no capability rollo
   - Create then pause in one pass with no intermediate read.
   - ResourceDelete release also removes the finalizer and releases any other paused stage in the same write, other finalizers kept; an object without the finalizer releases normally.
   - ResourceDelete on `True/HookFailed` releases without removing the finalizer.
-  - A stale-copy or concurrently-modified pause/release → `409` returned, not retried internally, no condition written.
+  - A stale-copy or concurrently-modified pause/release → `ErrHooksConflict`, not retried internally, no condition written.
   - Get-or-create or a pause/release failing with an API error or binding mismatch → error returned, `LifecycleHookReady` `Unknown` with the stage reason and error message, including at the first stage reached.
 - **ResourceDelete without a hook**: removes only VM Operator's finalizer and releases other paused stages in one write under the lock; no `LifecycleState` → nothing created; a concurrent writer → conflict, both finalizers kept. Capability off → no read and no write, counted by an `interceptor.Funcs` on the client; an unbound object with the capability on → error and the finalizer kept.
 - **Repeated evaluation failure**: `lastTransitionTime` does not change.
@@ -303,7 +303,7 @@ The library is unit-testable on its own, with no cluster and no capability rollo
 - **Another stage still paused**: released in one write with a pause, a wait, a release or an unhooked checkpoint; the unhooked checkpoint sets `True` with the released stage's reason, and does not proceed on a conflict.
 - **`AbandonStage`**: paused, with `HooksReady` absent, `False` or `True` → `(false, true)`, condition `True`; other paused stages untouched; not paused or no `LifecycleState` → no patch and nothing created.
 - **`PublishStages`** (`pkg/lifecycle/stages_test.go`, fake client): absent → created with exactly the four stages; different description → updated; any other difference, alone or with a missing stage → no write and one `DeclarationMismatch` event; missing stage → added; unknown stage → kept; stage added between the read and the write → conflict retried and the stage kept; already correct → no write; capability off → zero API calls (call-counting fake).
-- **`StatusChangedPredicate`**: `Create` and spec-only `Update` with the finalizer and `Generic` filtered; `Create` and any `Update` without it, status `Update` and `Delete` pass.
+- **`StatusChangedPredicate`**: spec-only `Update` with the finalizer and `Generic` filtered; every `Create`, any `Update` without the finalizer, status `Update` and `Delete` pass.
 
 `pkg/providers/vsphere/vmprovider_vm_lifecyclehooks_test.go`, registered from the `vmprovider_vm_test.go` index like the other per-topic files:
 
@@ -360,6 +360,6 @@ New suite `test/e2e/vmservice/vmservice/virtualmachine/vm_lifecycle_hooks.go`, r
 | Depends on Lifecycle-Operator-owned `LifecycleSubscribedStages` | Zero-hook VMs must cost nothing (G5) | Watching `LifecycleHook` locally duplicates the Lifecycle Operator's matching logic (`research.md` Candidate 1) |
 | Get-or-create at every checkpoint | VM Operator and the Lifecycle Operator can each reach a VM first | A single create point misses VMs whose first reconcile passed before a hook existed |
 | Optimistic-lock patches on `spec.stages[]` and `metadata.finalizers` | Both lists have two writers | A plain merge patch replaces the list and silently drops the other writer's entry |
-| `StatusChangedPredicate` on the watch | Only `status` changes and Lifecycle-Operator creates (adoption) carry information VM Operator lacks | No predicate re-reconciles the VM on its own creates and `spec` writes |
+| `StatusChangedPredicate` on the watch | VM Operator only has to act on `status` changes, creates, deletes and objects still to be adopted | No predicate re-reconciles the VM on its own `spec` writes |
 | VM Operator publishes its own cluster-scoped `LifecycleStages` | The Lifecycle Operator needs the stage catalog before any VM is reconciled, and VM Operator owns the stage names | Shipping YAML in the Lifecycle Operator's package splits ownership of the stage list from the code that implements the stages |
 | Gate decided at each call site | PowerStateChange is only known inside `if setPowerState` or once a restart is due; ResourceDelete must wait for Delete | An upfront pass would duplicate that logic or pause stages that are not being reached |

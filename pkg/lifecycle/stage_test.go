@@ -7,6 +7,7 @@ package lifecycle_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/event"
@@ -258,6 +260,18 @@ func conflictOnPatch() interceptor.Funcs {
 	}
 }
 
+var _ = Describe("ErrHooksConflict", Label(testlabels.Controller), func() {
+	It("is a hold that requeues without an error", func() {
+		err := fmt.Errorf("wrapped: %w", lifecycle.ErrHooksConflict)
+		Expect(lifecycle.IsHooksBlocked(err)).To(BeTrue())
+		Expect(errors.Is(lifecycle.ErrHooksBlocked, lifecycle.ErrHooksConflict)).To(BeFalse())
+
+		res, err := pkgerr.ResultFromError(err)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(res).To(Equal(ctrl.Result{Requeue: true}))
+	})
+})
+
 var _ = Describe("AdoptLifecycleState", Label(testlabels.Controller), func() {
 	var (
 		vm    *vmopv1.VirtualMachine
@@ -338,7 +352,7 @@ var _ = Describe("AdoptLifecycleState", Label(testlabels.Controller), func() {
 
 				It("still returns the conflict from a checkpoint", func() {
 					err := lifecycle.ReconcileStage(ctx, c, vm, lifecycle.StageCreate)
-					Expect(apierrors.IsConflict(err)).To(BeTrue())
+					Expect(err).To(MatchError(lifecycle.ErrHooksConflict))
 				})
 			})
 		})
@@ -486,10 +500,9 @@ var _ = Describe("ReconcileStage creating the LifecycleState", Label(testlabels.
 				}
 			})
 
-			It("returns a RequeueError and does not proceed", func() {
-				var rerr pkgerr.RequeueError
-				Expect(errors.As(reach(), &rerr)).To(BeTrue())
-				Expect(rerr.After).To(Equal(time.Second))
+			It("holds the stage without writing the condition", func() {
+				Expect(reach()).To(MatchError(lifecycle.ErrHooksBlocked))
+				Expect(cond(vm)).To(BeNil())
 			})
 		})
 
@@ -734,7 +747,7 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 			c = builder.NewFakeClientWithInterceptors(funcs, state.DeepCopy())
 
 			err := lifecycle.ReconcileStage(ctx, c, vm, lifecycle.StageCreate)
-			Expect(apierrors.IsConflict(err)).To(BeTrue())
+			Expect(err).To(MatchError(lifecycle.ErrHooksConflict))
 			Expect(cond(vm)).To(BeNil())
 		})
 	})
@@ -865,7 +878,7 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 
 				It("returns the conflict and does not proceed", func() {
 					err := lifecycle.ReconcileStage(ctx, c, vm, lifecycle.StageDelete)
-					Expect(apierrors.IsConflict(err)).To(BeTrue())
+					Expect(err).To(MatchError(lifecycle.ErrHooksConflict))
 					Expect(specOf(getState(c), other)).To(
 						Equal(stage(other, true, false)))
 					Expect(cond(vm)).To(BeNil())
@@ -970,7 +983,7 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 			It("returns the conflict and keeps the finalizers", func() {
 				err := lifecycle.ReconcileStage(
 					ctx, c, vm, lifecycle.StageResourceDelete)
-				Expect(apierrors.IsConflict(err)).To(BeTrue())
+				Expect(err).To(MatchError(lifecycle.ErrHooksConflict))
 				Expect(getState(c).Finalizers).To(ConsistOf(finalizer, otherFin))
 				Expect(cond(vm)).To(BeNil())
 			})
@@ -1017,7 +1030,7 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 
 		It("returns the conflict and writes no condition", func() {
 			err := lifecycle.ReconcileStage(ctx, c, vm, lifecycle.StageCreate)
-			Expect(apierrors.IsConflict(err)).To(BeTrue())
+			Expect(err).To(MatchError(lifecycle.ErrHooksConflict))
 			Expect(cond(vm)).To(BeNil())
 		})
 	})
@@ -1118,7 +1131,7 @@ var _ = Describe("AbandonStage", Label(testlabels.Controller), func() {
 			newState(stage(lifecycle.StagePowerStateChange, true, false)))
 		err := lifecycle.AbandonStage(
 			ctxOn(), c, vm, lifecycle.StagePowerStateChange)
-		Expect(apierrors.IsConflict(err)).To(BeTrue())
+		Expect(err).To(MatchError(lifecycle.ErrHooksConflict))
 		Expect(cond(vm)).To(BeNil())
 	})
 })
@@ -1132,9 +1145,9 @@ var _ = Describe("StatusChangedPredicate", Label(testlabels.Controller), func() 
 		return s
 	}
 
-	It("passes Create only without VM Operator's finalizer", func() {
+	It("passes Create with or without VM Operator's finalizer", func() {
 		Expect(p.Create(event.TypedCreateEvent[ctrlclient.Object]{
-			Object: newState()})).To(BeFalse())
+			Object: newState()})).To(BeTrue())
 		Expect(p.Create(event.TypedCreateEvent[ctrlclient.Object]{
 			Object: withoutFinalizer()})).To(BeTrue())
 	})

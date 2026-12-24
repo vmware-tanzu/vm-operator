@@ -40,7 +40,7 @@ The same message during the "Delete VirtualMachine" test cleanup is a test artif
 
 **Problem**: the simplification refactor removed the requeue after a released Delete hold, so ResourceDelete is now evaluated in the same pass, and `ReconcileStage` reads the `LifecycleState` from the cache. If the cache does not have the Delete release yet, or the Lifecycle Operator writes to the object in between, the next write fails with a 409. The retry succeeds and no stage runs early, but `ReconcileDelete` emits a `DeleteFailure` event for a VM that was deleted from vSphere. Envtest hits this because its fake vSphere delete is instant. A real delete takes longer, which makes it less likely but not impossible. Fix this before merging, since users can see the event.
 
-**Fix**, in the deferred event of `ReconcileDelete` (tried earlier; the test below fails without it and passes with it):
+**Fix**, in the deferred event of `ReconcileDelete` (tried earlier; the test below fails without it and passes with it). Item 9 later replaced the conflict check with `lifecycle.ErrHooksConflict`:
 
 ```go
 // Delete held on lifecycle hooks is neither a success nor a failure,
@@ -114,8 +114,8 @@ Found on 2026-12-22 by comparing WIKI page 3143162934 ("VM Operator integration 
 ## 9. Smaller differences
 
 - [ ] **Finalizer name** (needs a decision before release, since a later rename needs a migration): the page has `vmoperator.vmware.com/vm-operator-state`; the code has `vmoperator.vmware.com/lifecyclestate`.
-- [ ] **`AlreadyExists` on create**: if the cache is behind or the framework creates the State first, the create returns `AlreadyExists`, and the VM briefly shows `Unknown` and retries after 1s. Do not write `Unknown` for that requeue. (A checkpoint now uses the State it just created, as the page says, since item 7 removed the earlier create in `ReconcileNormal`.)
-- [ ] **Conflict at the Create or PowerStateChange checkpoint**: the retry resolves it, but the controller emits `CreateFailure` or `UpdateFailure` first, like item 4 did for Delete. Found by reading the code; not reproduced.
+- [x] **`AlreadyExists` on create**: if the cache is behind or the framework creates the State first, the create returns `AlreadyExists`, and the VM briefly showed `Unknown` and retried after 1s. The stage is now held with no condition written and no timed requeue; the watch passes every create, so it reconciles the VM once the State is cached. (A checkpoint now uses the State it just created, as the page says, since item 7 removed the earlier create in `ReconcileNormal`.)
+- [x] **Conflict at the Create or PowerStateChange checkpoint**: the retry resolves it, but the controller emitted `CreateFailure` or `UpdateFailure` first, like item 4 did for Delete. A conflict is now returned as `lifecycle.ErrHooksConflict`, a hold that requeues, so the controller reports no failure and does not check for conflicts itself. This also replaces the check item 4 added.
 - [x] **`PowerStateChange` description**: the published text left out "resume".
 - [ ] **`lifecyclestages` permissions**: the page lists get, list, watch, create and update; the code has get, create and patch, which is all it needs. Correct the page.
 

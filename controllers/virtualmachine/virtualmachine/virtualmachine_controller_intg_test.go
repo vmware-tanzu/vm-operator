@@ -169,24 +169,7 @@ func intgTestsReconcile() {
 				createdVM := getVirtualMachine(ctx, vmKey)
 				Expect(createdVM).ToNot(BeNil())
 
-				state := &lifecyclev1.LifecycleState{
-					ObjectMeta: metav1.ObjectMeta{
-						Namespace: vm.Namespace,
-						Name:      lifecyclev1.LifecycleStateName(lifecycle.TargetKind, createdVM.UID),
-						Labels: map[string]string{
-							lifecycle.TargetGroupLabel: lifecycle.TargetGroup,
-							lifecycle.TargetKindLabel:  lifecycle.TargetKind,
-						},
-					},
-					Spec: lifecyclev1.LifecycleStateSpec{
-						Stages: []lifecyclev1.StageSpec{{Name: lifecycle.StageCreate}},
-					},
-				}
-				Expect(controllerutil.SetControllerReference(
-					createdVM,
-					state,
-					ctx.Client.Scheme(),
-					controllerutil.WithBlockOwnerDeletion(false))).To(Succeed())
+				state := newCreateStageState(ctx, createdVM)
 				Expect(ctx.Client.Create(ctx, state)).To(Succeed())
 				stateKey := client.ObjectKeyFromObject(state)
 
@@ -200,15 +183,7 @@ func intgTestsReconcile() {
 
 				By("VM Operator's own finalizer write does not requeue the VM", func() {
 					// Wait for the reconcile that adopted the object to finish.
-					last := int32(-1)
-					Eventually(func() bool {
-						cur := atomic.LoadInt32(&reconciles)
-						settled := cur == last
-						last = cur
-						return settled
-					}, "10s", "1s").Should(BeTrue())
-
-					before := atomic.LoadInt32(&reconciles)
+					before := waitForReconcilesToSettle(&reconciles)
 					Consistently(func() int32 {
 						return atomic.LoadInt32(&reconciles)
 					}, "2s").Should(Equal(before))
@@ -232,6 +207,37 @@ func intgTestsReconcile() {
 						return atomic.LoadInt32(&reconciles)
 					}).Should(BeNumerically(">", before))
 				})
+			})
+
+			// A checkpoint that finds its LifecycleState missing from a stale
+			// cache relies on this to be reached again.
+			It("reconciles when a LifecycleState that has its finalizer is first seen", func() {
+				var reconciles int32
+				providerfake.SetCreateOrUpdateFunction(
+					ctx,
+					intgFakeVMProvider,
+					func(_ context.Context, vm *vmopv1.VirtualMachine) error {
+						atomic.AddInt32(&reconciles, 1)
+						// Without Created, the VM requeues itself.
+						conditions.MarkTrue(vm, vmopv1.VirtualMachineConditionCreated)
+						return nil
+					},
+				)
+
+				Expect(ctx.Client.Create(ctx, vm)).To(Succeed())
+				waitForVirtualMachineFinalizer(ctx, vmKey)
+				createdVM := getVirtualMachine(ctx, vmKey)
+				Expect(createdVM).ToNot(BeNil())
+
+				before := waitForReconcilesToSettle(&reconciles)
+
+				state := newCreateStageState(ctx, createdVM)
+				state.Finalizers = []string{stateFinalizer}
+				Expect(ctx.Client.Create(ctx, state)).To(Succeed())
+
+				Eventually(func() int32 {
+					return atomic.LoadInt32(&reconciles)
+				}).Should(BeNumerically(">", before))
 			})
 
 			// The fake provider stands in for the vSphere provider's Create
@@ -1569,3 +1575,43 @@ var _ = Describe(
 			})
 		})
 	})
+
+// newCreateStageState returns a LifecycleState owned by the VM, with only the
+// Create stage, as the Lifecycle Operator would create it.
+func newCreateStageState(
+	ctx *builder.IntegrationTestContext,
+	vm *vmopv1.VirtualMachine) *lifecyclev1.LifecycleState {
+
+	state := &lifecyclev1.LifecycleState{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: vm.Namespace,
+			Name:      lifecyclev1.LifecycleStateName(lifecycle.TargetKind, vm.UID),
+			Labels: map[string]string{
+				lifecycle.TargetGroupLabel: lifecycle.TargetGroup,
+				lifecycle.TargetKindLabel:  lifecycle.TargetKind,
+			},
+		},
+		Spec: lifecyclev1.LifecycleStateSpec{
+			Stages: []lifecyclev1.StageSpec{{Name: lifecycle.StageCreate}},
+		},
+	}
+	ExpectWithOffset(1, controllerutil.SetControllerReference(
+		vm,
+		state,
+		ctx.Client.Scheme(),
+		controllerutil.WithBlockOwnerDeletion(false))).To(Succeed())
+	return state
+}
+
+// waitForReconcilesToSettle waits until the VM was reconciled at least once and
+// the count stopped changing, and returns the count.
+func waitForReconcilesToSettle(reconciles *int32) int32 {
+	last := int32(-1)
+	EventuallyWithOffset(1, func() bool {
+		cur := atomic.LoadInt32(reconciles)
+		settled := cur > 0 && cur == last
+		last = cur
+		return settled
+	}, "10s", "1s").Should(BeTrue())
+	return last
+}

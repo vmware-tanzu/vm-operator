@@ -72,6 +72,9 @@ Found on 2026-12-22 by comparing WIKI page 3143162934 ("VM Operator integration 
 - Its condition table says "next reconcile would retry the hook", which is what the code does.
 - Its failure policy says a failed Delete or ResourceDelete does not run, but its acceptance table says deletion proceeds. The code does not proceed.
 
+**Recommendation**: ask the owners to change the page to match the code. Most hook failures are fixed outside the VM, so waiting for a spec change means an unrelated edit to the VM after the fix. The general page, WIKI page 3143162932, allows "release and hold again later" and leaves the choice to VM Operator.
+
+- [x] Make a failure visible after the next hold replaces the condition's message. Each failed hold emits a `<Stage>HookFailed` Warning event on the VM.
 - [ ] Agree with the page's owners on the retry trigger, and on what a failed Delete or ResourceDelete does.
 - [ ] Update the page, or the code and `spec.md`, `plan.md` and `model.md`, to match.
 - [ ] Align the failure message. The page has `<Stage> hook failed, waiting for VirtualMachine update: ...`; the code has `<Stage> hook failed: ...`.

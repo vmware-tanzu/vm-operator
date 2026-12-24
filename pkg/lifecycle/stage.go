@@ -30,6 +30,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
+	"github.com/vmware-tanzu/vm-operator/pkg/record"
 )
 
 const (
@@ -240,6 +241,9 @@ func getOrCreateState(
 // on the LifecycleHookReady condition, and the step stays held until a retry
 // succeeds. It is a no-op if the capability is off.
 //
+// When it releases a hold because a hook failed, it emits a <Stage>HookFailed
+// warning event on the VM with the recorder from the context, which must have one.
+//
 // Any other stage still paused is released in the same write, since its action
 // will no longer run. If this stage has no hook, the condition is set to True for
 // the released stage.
@@ -371,6 +375,16 @@ func reconcileStage(
 		return nil
 	case failed:
 		markFailed(vm, stageName, ready)
+		if base.Spec.Stages[idx].WorkflowPaused {
+			// This pass released the failed hold, so the event is emitted once
+			// for each hold. The next hold overwrites the condition, which
+			// leaves the event as the only lasting record of the failure.
+			record.FromContext(ctx).Warnf(
+				vm,
+				stageName+"HookFailed",
+				"%s hook failed%s",
+				stageName, suffix(ready.Message))
+		}
 	default:
 		markWaiting(vm, stageName, ready)
 	}

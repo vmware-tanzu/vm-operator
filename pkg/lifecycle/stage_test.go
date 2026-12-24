@@ -33,6 +33,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
 	"github.com/vmware-tanzu/vm-operator/pkg/lifecycle"
+	"github.com/vmware-tanzu/vm-operator/pkg/record"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
 
@@ -558,6 +559,8 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 		cnt   *counts
 		c     ctrlclient.Client
 		ctx   context.Context
+
+		events chan string
 	)
 
 	BeforeEach(func() {
@@ -565,7 +568,10 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 		state = nil
 		funcs = interceptor.Funcs{}
 		cnt = &counts{}
-		ctx = ctxOn()
+
+		var recorder record.Recorder
+		recorder, events = builder.NewFakeRecorder()
+		ctx = record.WithContext(ctxOn(), recorder)
 	})
 
 	JustBeforeEach(func() {
@@ -579,6 +585,11 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 		}
 		cnt.get.Store(0)
 		cnt.patch.Store(0)
+	})
+
+	AfterEach(func() {
+		// A spec that expects an event receives it, so any left is unexpected.
+		Expect(events).ToNot(Receive())
 	})
 
 	It("proceeds with no API call and an untouched condition when the capability is off", func() {
@@ -767,11 +778,42 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 			Expect(cond(vm).Status).To(Equal(metav1.ConditionFalse))
 			Expect(cond(vm).Reason).To(Equal("CreateStage"))
 			Expect(cond(vm).Message).To(Equal("Create hook failed: boom"))
+			Expect(events).To(Receive(Equal(
+				"Warning CreateHookFailed Create hook failed: boom")))
+		})
+
+		When("the release conflicts", func() {
+			BeforeEach(func() {
+				conflict := conflictOnPatch().Patch
+				funcs.Patch = func(
+					ctx context.Context,
+					cl ctrlclient.WithWatch,
+					obj ctrlclient.Object,
+					patch ctrlclient.Patch,
+					opts ...ctrlclient.PatchOption) error {
+
+					if cnt.patch.Load() == 1 {
+						return conflict(ctx, cl, obj, patch, opts...)
+					}
+					return cl.Patch(ctx, obj, patch, opts...)
+				}
+			})
+
+			It("emits the event only once the retry releases the hold", func() {
+				Expect(lifecycle.ReconcileStage(
+					ctx, c, vm, lifecycle.StageCreate)).To(MatchError(lifecycle.ErrHooksConflict))
+				Expect(events).ToNot(Receive())
+
+				Expect(lifecycle.ReconcileStage(
+					ctx, c, vm, lifecycle.StageCreate)).To(MatchError(lifecycle.ErrHooksBlocked))
+				Expect(events).To(Receive(HavePrefix("Warning CreateHookFailed ")))
+			})
 		})
 
 		It("loops: re-pauses once the Lifecycle Operator clears the entry", func() {
 			Expect(lifecycle.ReconcileStage(
 				ctx, c, vm, lifecycle.StageCreate)).To(MatchError(lifecycle.ErrHooksBlocked))
+			Expect(events).To(Receive(HavePrefix("Warning CreateHookFailed ")))
 
 			// The entry lingers: wait, no pause.
 			state = getState(c)
@@ -780,6 +822,7 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 				ctx, c, vm, lifecycle.StageCreate)).To(MatchError(lifecycle.ErrHooksBlocked))
 			Expect(cnt.patch.Load()).To(BeZero())
 			Expect(cond(vm).Message).To(ContainSubstring("hook failed"))
+			Expect(events).ToNot(Receive())
 
 			// The Lifecycle Operator clears the status entry.
 			state.Status.Stages = nil
@@ -791,6 +834,17 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 			Expect(specOf(getState(c), lifecycle.StageCreate)).To(
 				Equal(stage(lifecycle.StageCreate, true, false)))
 			Expect(cond(vm).Message).To(Equal("Waiting for Create hooks"))
+			Expect(events).ToNot(Receive())
+
+			// The new hold fails too, which is a new failure to report.
+			state = withReady(
+				getState(c),
+				lifecycle.StageCreate, metav1.ConditionTrue, reasonFailed, "boom again")
+			Expect(c.Status().Update(context.Background(), state)).To(Succeed())
+			Expect(lifecycle.ReconcileStage(
+				ctx, c, vm, lifecycle.StageCreate)).To(MatchError(lifecycle.ErrHooksBlocked))
+			Expect(events).To(Receive(Equal(
+				"Warning CreateHookFailed Create hook failed: boom again")))
 		})
 	})
 
@@ -942,6 +996,7 @@ var _ = Describe("ReconcileStage", Label(testlabels.Controller), func() {
 				Equal(stage(lifecycle.StageDelete, false, true)))
 			Expect(cond(vm).Status).To(Equal(metav1.ConditionFalse))
 			Expect(cond(vm).Reason).To(Equal("ResourceDeleteStage"))
+			Expect(events).To(Receive(HavePrefix("Warning ResourceDeleteHookFailed ")))
 		})
 	})
 

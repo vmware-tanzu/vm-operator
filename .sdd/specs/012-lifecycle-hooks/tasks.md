@@ -137,6 +137,12 @@ A checkpoint that only has to run again no longer looks like a failure on the VM
 - [x] T070 [vmop-3851] `pkg/lifecycle/stage.go`: on `AlreadyExists`, return `ErrHooksBlocked` instead of a `RequeueError`, so `LifecycleHookReady` is not set to `Unknown`. `StatusChangedPredicate` passes every create, so the watch replaces the timed requeue. Tests: `stage_test.go`, and a `LifecycleState` that already has the finalizer reconciles the VM (`testlabels.EnvTest`)
 - [x] T071 [vmop-3851] `pkg/lifecycle/stage.go`: return a write conflict as `ErrHooksConflict`, which is a hold that requeues, so the VM controller reports no failure and needs no conflict check, including the one T062 added. `reconcilePowerState` returns it instead of `nil`. Tests: events for a create, an update and a delete (VM controller); a power change that conflicts (`testlabels.VCSim`)
 
+## Report a failed hook with an event
+
+The next hold replaces the hook-failed message on `LifecycleHookReady`, so a failure was easy to miss.
+
+- [x] T072 [vmop-3851] `pkg/lifecycle/stage.go`: when `ReconcileStage` releases a hold on `HooksReady=True/HookFailed`, emit a `<Stage>HookFailed` Warning event on the VM with the recorder from the context. Tests in `stage_test.go`: one event for each failed hold, none while the previous hold is being cleared, and none for a conflict until the retry
+
 ## Not in this change set
 
 Tracked for follow-up PRs, derived from `plan.md`'s "Controller / webhook impact" and "Test strategy" sections:

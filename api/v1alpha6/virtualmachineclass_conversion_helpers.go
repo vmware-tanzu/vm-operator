@@ -130,7 +130,7 @@ func FixedClassInt(value int32) *IntRange {
 // not fit in 32 bits, which no VM can have, converts to the nearest one that
 // does.
 func FixedClassCPU(value int64) *IntRange {
-	return FixedClassInt(int32(min(max(value, math.MinInt32), math.MaxInt32))) //nolint:gosec // bounded above
+	return FixedClassInt(int32(min(max(value, math.MinInt32), math.MaxInt32)))
 }
 
 // ClassCPUDefault returns a class's default vCPU count for an older API, or

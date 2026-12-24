@@ -254,11 +254,19 @@ if [ "${COLLECT_SUPPORT_BUNDLE_MODE}" = "always" ] || \
     fi
 fi
 
-# 7. Report result last, once bundle collection (if any) is done, since the
+# 7. Save the isolated-testbed tunnel log (no-op on ordinary testbeds) into the
+# artifacts. It shows whether and when the jumphost tunnel reconnected, which
+# explains SSH and API failures that are otherwise only seen as an EOF. It is
+# copied before the callback, which tells UTS the pod's work is complete.
+if declare -F _iso_save_log >/dev/null 2>&1; then
+    _iso_save_log "${ARTIFACT_FOLDER}"
+fi
+
+# 8. Report result last, once bundle collection (if any) is done, since the
 # callback tells UTS the pod's work is complete.
 report_result "${E2E_EXIT}" "${REPORT_DIR}/report.json"
 
-# 8. Propagate the test suite's own exit code — bundle collection above never
+# 9. Propagate the test suite's own exit code — bundle collection above never
 # affects it — or the interrupt status if the run was interrupted.
 if [ "${E2E_SIGNAL_EXIT}" -ne 0 ]; then
     exit "${E2E_SIGNAL_EXIT}"

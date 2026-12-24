@@ -1,0 +1,591 @@
+{
+  "apiVersion": "vmoperator.vmware.com/v1alpha6",
+  "kind": "VirtualMachine",
+  "metadata": {
+    "annotations": {
+      "vmoperator.vmware.com/first-boot-done": "true",
+      "vmoperator.vmware.com/image-supported-check": "disabled",
+      "vsphere-cluster-module-group": "web-frontend-group"
+    },
+    "creationTimestamp": "2026-03-02T09:14:31Z",
+    "finalizers": [
+      "vmoperator.vmware.com/virtualmachine"
+    ],
+    "generation": 6,
+    "labels": {
+      "app": "web-frontend",
+      "tier": "frontend",
+      "topology.kubernetes.io/zone": "zone-1",
+      "vmoperator.vmware.com/created-by": "web-frontend"
+    },
+    "managedFields": [
+      {
+        "apiVersion": "vmoperator.vmware.com/v1alpha6",
+        "fieldsType": "FieldsV1",
+        "fieldsV1": {
+          "f:metadata": {
+            "f:labels": {
+              "f:app": {},
+              "f:tier": {},
+              "f:topology.kubernetes.io/zone": {},
+              "f:vmoperator.vmware.com/created-by": {}
+            }
+          },
+          "f:spec": {
+            "f:bootstrap": {
+              "f:cloudInit": {
+                "f:instanceID": {},
+                "f:rawCloudConfig": {
+                  "f:key": {},
+                  "f:name": {}
+                },
+                "f:sshAuthorizedKeys": {},
+                "f:waitOnNetwork4": {}
+              }
+            },
+            "f:className": {},
+            "f:guestID": {},
+            "f:imageName": {},
+            "f:minHardwareVersion": {},
+            "f:network": {
+              "f:hostName": {},
+              "f:interfaces": {
+                "k:{\"name\":\"eth0\"}": {
+                  "f:name": {},
+                  "f:network": {
+                    "f:apiVersion": {},
+                    "f:kind": {},
+                    "f:name": {}
+                  }
+                }
+              }
+            },
+            "f:powerOffMode": {},
+            "f:powerState": {},
+            "f:readinessProbe": {
+              "f:periodSeconds": {},
+              "f:tcpSocket": {
+                "f:port": {}
+              },
+              "f:timeoutSeconds": {}
+            },
+            "f:resources": {
+              "f:size": {
+                "f:cpu": {},
+                "f:memory": {}
+              }
+            },
+            "f:storageClass": {},
+            "f:suspendMode": {},
+            "f:volumes": {
+              "k:{\"name\":\"data-1\"}": {
+                "f:name": {},
+                "f:persistentVolumeClaim": {
+                  "f:claimName": {}
+                }
+              }
+            }
+          }
+        },
+        "manager": "vcfa",
+        "operation": "Update",
+        "time": "2026-03-02T09:16:41Z"
+      },
+      {
+        "apiVersion": "vmoperator.vmware.com/v1alpha6",
+        "fieldsType": "FieldsV1",
+        "fieldsV1": {
+          "f:metadata": {
+            "f:annotations": {
+              "f:vmoperator.vmware.com/first-boot-done": {},
+              "f:vmoperator.vmware.com/image-supported-check": {},
+              "f:vsphere-cluster-module-group": {}
+            },
+            "f:finalizers": {}
+          }
+        },
+        "manager": "vm-operator",
+        "operation": "Update",
+        "time": "2026-03-02T09:16:41Z"
+      },
+      {
+        "apiVersion": "vmoperator.vmware.com/v1alpha6",
+        "fieldsType": "FieldsV1",
+        "fieldsV1": {
+          "f:status": {
+            "f:biosUUID": {},
+            "f:changeBlockTracking": {},
+            "f:class": {
+              "f:kind": {},
+              "f:name": {}
+            },
+            "f:conditions": {
+              "k:{\"type\":\"GuestCustomization\"}": {
+                "f:lastTransitionTime": {},
+                "f:observedGeneration": {},
+                "f:reason": {},
+                "f:status": {},
+                "f:type": {}
+              },
+              "k:{\"type\":\"VirtualMachineClassReady\"}": {
+                "f:lastTransitionTime": {},
+                "f:observedGeneration": {},
+                "f:reason": {},
+                "f:status": {},
+                "f:type": {}
+              },
+              "k:{\"type\":\"VirtualMachineCreated\"}": {
+                "f:lastTransitionTime": {},
+                "f:observedGeneration": {},
+                "f:reason": {},
+                "f:status": {},
+                "f:type": {}
+              },
+              "k:{\"type\":\"VirtualMachineImageReady\"}": {
+                "f:lastTransitionTime": {},
+                "f:observedGeneration": {},
+                "f:reason": {},
+                "f:status": {},
+                "f:type": {}
+              },
+              "k:{\"type\":\"VirtualMachineNetworkReady\"}": {
+                "f:lastTransitionTime": {},
+                "f:observedGeneration": {},
+                "f:reason": {},
+                "f:status": {},
+                "f:type": {}
+              },
+              "k:{\"type\":\"VirtualMachineReadinessProbe\"}": {
+                "f:lastTransitionTime": {},
+                "f:observedGeneration": {},
+                "f:reason": {},
+                "f:status": {},
+                "f:type": {}
+              },
+              "k:{\"type\":\"VirtualMachineReconcileReady\"}": {
+                "f:lastTransitionTime": {},
+                "f:observedGeneration": {},
+                "f:reason": {},
+                "f:status": {},
+                "f:type": {}
+              },
+              "k:{\"type\":\"VirtualMachineStorageReady\"}": {
+                "f:lastTransitionTime": {},
+                "f:observedGeneration": {},
+                "f:reason": {},
+                "f:status": {},
+                "f:type": {}
+              }
+            },
+            "f:guest": {
+              "f:guestFullName": {},
+              "f:guestID": {}
+            },
+            "f:hardware": {
+              "f:controllers": {
+                "k:{\"type\":\"SATA\"}": {
+                  "f:busNumber": {},
+                  "f:deviceKey": {},
+                  "f:devices": {
+                    "k:{\"type\":\"CDROM\"}": {
+                      "f:type": {},
+                      "f:unitNumber": {}
+                    }
+                  },
+                  "f:type": {}
+                },
+                "k:{\"type\":\"SCSI\"}": {
+                  "f:busNumber": {},
+                  "f:deviceKey": {},
+                  "f:devices": {
+                    "k:{\"type\":\"Disk\"}": {
+                      "f:type": {},
+                      "f:unitNumber": {}
+                    }
+                  },
+                  "f:type": {}
+                }
+              },
+              "f:cpu": {
+                "f:reservation": {},
+                "f:total": {}
+              },
+              "f:memory": {
+                "f:reservation": {},
+                "f:total": {}
+              }
+            },
+            "f:hardwareVersion": {},
+            "f:instanceUUID": {},
+            "f:network": {
+              "f:config": {
+                "f:interfaces": {
+                  "k:{\"name\":\"eth0\"}": {
+                    "f:ip": {
+                      "f:addresses": {},
+                      "f:gateway4": {}
+                    },
+                    "f:name": {}
+                  }
+                }
+              },
+              "f:hostName": {},
+              "f:interfaces": {
+                "k:{\"name\":\"eth0\"}": {
+                  "f:deviceKey": {},
+                  "f:dns": {
+                    "f:domainName": {},
+                    "f:hostName": {},
+                    "f:nameservers": {},
+                    "f:searchDomains": {}
+                  },
+                  "f:ip": {
+                    "f:addresses": {},
+                    "f:macAddr": {}
+                  },
+                  "f:name": {}
+                }
+              },
+              "f:ipStacks": {},
+              "f:primaryIP4": {}
+            },
+            "f:nodeName": {},
+            "f:powerState": {},
+            "f:provider": {
+              "f:creationTimestamp": {}
+            },
+            "f:storage": {
+              "f:requested": {
+                "f:disks": {}
+              },
+              "f:total": {},
+              "f:usage": {
+                "f:disks": {},
+                "f:other": {}
+              }
+            },
+            "f:uniqueID": {},
+            "f:volumes": {
+              "k:{\"name\":\"data-1\"}": {
+                "f:attached": {},
+                "f:controllerBusNumber": {},
+                "f:controllerType": {},
+                "f:diskUUID": {},
+                "f:limit": {},
+                "f:name": {},
+                "f:requested": {},
+                "f:type": {},
+                "f:unitNumber": {},
+                "f:used": {}
+              },
+              "k:{\"name\":\"web-frontend-0\"}": {
+                "f:attached": {},
+                "f:diskUUID": {},
+                "f:limit": {},
+                "f:name": {},
+                "f:requested": {},
+                "f:type": {},
+                "f:used": {}
+              }
+            },
+            "f:zone": {}
+          }
+        },
+        "manager": "vm-operator",
+        "operation": "Update",
+        "subresource": "status",
+        "time": "2026-03-02T09:16:41Z"
+      }
+    ],
+    "name": "web-frontend-0",
+    "namespace": "team-a-ns-0042",
+    "resourceVersion": "48211093",
+    "uid": "6d1f4c52-8a37-4b0e-9c61-2f7d3a9b15e8"
+  },
+  "spec": {
+    "bootstrap": {
+      "cloudInit": {
+        "instanceID": "6d1f4c52-8a37-4b0e-9c61-2f7d3a9b15e8",
+        "rawCloudConfig": {
+          "key": "user-data",
+          "name": "web-frontend-0-cloud-init"
+        },
+        "sshAuthorizedKeys": [
+          "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQC8vVq0y2m7Qn3m9kq1o4Yt0cF1u5nq0J8bXw5G3hY2rP7sKd9eLzA6TfB1cNn4uV0mXg8jQ2yHk5oRtW3sD7fE9pL1aZ6vC4xB0nM8qJ2kU5wY3tG7hR1dS9fP6oL4zA0eN2cV8xB5mQ7yK3jH1uT6wG9rD4sF2pE0aL8zC6vN3xM5qB7kJ2hU1tY4wR9dG6sP3fO0lA5zV8cN2xB4mK7qJ1yH3uT6gR9dS4fP2oE0lL8aC6zV3nX5mB7qK2jH1uY4tW9rG6dD3sF0pO5aE8lZ2cV4xN7mB1qK3jU6yH9tR2gS5dP0fL4oA8eC6zX1nV3mQ7bK5jH2uY9tW4rD6gF3sO0pE8aL1cZ5vN2xM4qB7kJ3hU6yT9wR1dG5sP2fO4lA0eC8zV6nX3mQ1bK7jH5uY2tW9rG4dS6fP3oE0aL8cZ2vN5xM1qB4kJ7hU3yT6wR9dG2sF5pO0eA8lC1zV4nX7mQ3bK6jH9uY5tW2rD1gS4fP7oL0aE3cZ6vN9xM2qB5kJ8hU1yT4wR7dG0sF3pO6eA9lC2zV5nX8mQ4bK1jH7uY3tW6rD9gS2fP5oL8aE1cZ4vN7xM0qB3kJ6hU9yT2wR5dG8 user@workstation"
+        ],
+        "waitOnNetwork4": true
+      }
+    },
+    "className": "best-effort-medium",
+    "guestID": "ubuntu64Guest",
+    "imageName": "vmi-0a1b2c3d4e5f60718",
+    "minHardwareVersion": 19,
+    "network": {
+      "hostName": "web-frontend-0",
+      "interfaces": [
+        {
+          "name": "eth0",
+          "network": {
+            "apiVersion": "netoperator.vmware.com/v1alpha1",
+            "kind": "Network",
+            "name": "primary"
+          }
+        }
+      ]
+    },
+    "powerOffMode": "TrySoft",
+    "powerState": "PoweredOn",
+    "readinessProbe": {
+      "periodSeconds": 10,
+      "tcpSocket": {
+        "port": 22
+      },
+      "timeoutSeconds": 10
+    },
+    "resources": {
+      "size": {
+        "cpu": "2",
+        "memory": "4Gi"
+      }
+    },
+    "storageClass": "vsan-default-storage-policy",
+    "suspendMode": "TrySoft",
+    "volumes": [
+      {
+        "name": "data-1",
+        "persistentVolumeClaim": {
+          "claimName": "web-frontend-0-data-1"
+        }
+      }
+    ]
+  },
+  "status": {
+    "biosUUID": "423a1e5c-91d4-7b2a-6f3c-0d8e5a41b972",
+    "changeBlockTracking": false,
+    "class": {
+      "kind": "VirtualMachineClass",
+      "name": "best-effort-medium"
+    },
+    "conditions": [
+      {
+        "lastTransitionTime": "2026-03-02T09:14:31Z",
+        "observedGeneration": 6,
+        "reason": "Ready",
+        "status": "True",
+        "type": "VirtualMachineClassReady"
+      },
+      {
+        "lastTransitionTime": "2026-03-02T09:14:31Z",
+        "observedGeneration": 6,
+        "reason": "Ready",
+        "status": "True",
+        "type": "VirtualMachineImageReady"
+      },
+      {
+        "lastTransitionTime": "2026-03-02T09:14:32Z",
+        "observedGeneration": 6,
+        "reason": "Ready",
+        "status": "True",
+        "type": "VirtualMachineStorageReady"
+      },
+      {
+        "lastTransitionTime": "2026-03-02T09:14:33Z",
+        "observedGeneration": 6,
+        "reason": "Ready",
+        "status": "True",
+        "type": "VirtualMachineNetworkReady"
+      },
+      {
+        "lastTransitionTime": "2026-03-02T09:15:02Z",
+        "observedGeneration": 6,
+        "reason": "Ready",
+        "status": "True",
+        "type": "VirtualMachineCreated"
+      },
+      {
+        "lastTransitionTime": "2026-03-02T09:16:40Z",
+        "observedGeneration": 6,
+        "reason": "Succeeded",
+        "status": "True",
+        "type": "GuestCustomization"
+      },
+      {
+        "lastTransitionTime": "2026-03-02T09:16:41Z",
+        "observedGeneration": 6,
+        "reason": "Ready",
+        "status": "True",
+        "type": "VirtualMachineReconcileReady"
+      },
+      {
+        "lastTransitionTime": "2026-03-02T09:17:10Z",
+        "observedGeneration": 6,
+        "reason": "Ready",
+        "status": "True",
+        "type": "VirtualMachineReadinessProbe"
+      }
+    ],
+    "guest": {
+      "guestFullName": "Ubuntu Linux (64-bit)",
+      "guestID": "ubuntu64Guest"
+    },
+    "hardware": {
+      "controllers": [
+        {
+          "busNumber": 0,
+          "deviceKey": 1000,
+          "devices": [
+            {
+              "type": "Disk",
+              "unitNumber": 0
+            },
+            {
+              "type": "Disk",
+              "unitNumber": 1
+            }
+          ],
+          "type": "SCSI"
+        },
+        {
+          "busNumber": 0,
+          "deviceKey": 15000,
+          "devices": [
+            {
+              "type": "CDROM",
+              "unitNumber": 0
+            }
+          ],
+          "type": "SATA"
+        }
+      ],
+      "cpu": {
+        "reservation": 0,
+        "total": 2
+      },
+      "memory": {
+        "reservation": "0",
+        "total": "4Gi"
+      }
+    },
+    "hardwareVersion": 19,
+    "instanceUUID": "503a8f2e-1b6d-4c07-a9e3-7d5b2c4f8a16",
+    "network": {
+      "config": {
+        "interfaces": [
+          {
+            "ip": {
+              "addresses": [
+                "10.244.3.17/24"
+              ],
+              "gateway4": "10.244.3.1"
+            },
+            "name": "eth0"
+          }
+        ]
+      },
+      "hostName": "web-frontend-0",
+      "interfaces": [
+        {
+          "deviceKey": 4000,
+          "dns": {
+            "domainName": "sc2.lab.local",
+            "hostName": "web-frontend-0",
+            "nameservers": [
+              "10.244.0.2"
+            ],
+            "searchDomains": [
+              "sc2.lab.local"
+            ]
+          },
+          "ip": {
+            "addresses": [
+              {
+                "address": "10.244.3.17/24",
+                "lifetime": "2026-03-09T09:15:40Z",
+                "origin": "dhcp",
+                "state": "preferred"
+              },
+              {
+                "address": "fe80::250:56ff:fea1:4c92/64",
+                "origin": "other",
+                "state": "preferred"
+              }
+            ],
+            "macAddr": "00:50:56:a1:4c:92"
+          },
+          "name": "eth0"
+        }
+      ],
+      "ipStacks": [
+        {
+          "dns": {
+            "domainName": "sc2.lab.local",
+            "hostName": "web-frontend-0",
+            "nameservers": [
+              "10.244.0.2"
+            ],
+            "searchDomains": [
+              "sc2.lab.local"
+            ]
+          },
+          "ipRoutes": [
+            {
+              "gateway": {
+                "address": "10.244.3.1",
+                "device": "eth0"
+              },
+              "networkAddress": "0.0.0.0/0"
+            },
+            {
+              "gateway": {
+                "address": "0.0.0.0",
+                "device": "eth0"
+              },
+              "networkAddress": "10.244.3.0/24"
+            }
+          ]
+        }
+      ],
+      "primaryIP4": "10.244.3.17"
+    },
+    "nodeName": "esx-12.sc2.lab.local",
+    "powerState": "PoweredOn",
+    "provider": {
+      "creationTimestamp": "2026-03-02T09:15:02Z"
+    },
+    "storage": {
+      "requested": {
+        "disks": "60Gi"
+      },
+      "total": "61Gi",
+      "usage": {
+        "disks": "4Gi",
+        "other": "8Gi"
+      }
+    },
+    "uniqueID": "vm-48211",
+    "volumes": [
+      {
+        "attached": true,
+        "diskUUID": "6000C29a-1b2c-3d4e-5f60-718293a4b5c6",
+        "limit": "40Gi",
+        "name": "web-frontend-0",
+        "requested": "40Gi",
+        "type": "Classic",
+        "used": "3Gi"
+      },
+      {
+        "attached": true,
+        "controllerBusNumber": 0,
+        "controllerType": "SCSI",
+        "diskUUID": "6000C29b-2c3d-4e5f-6071-8293a4b5c6d7",
+        "limit": "20Gi",
+        "name": "data-1",
+        "requested": "20Gi",
+        "type": "Managed",
+        "unitNumber": 1,
+        "used": "1Gi"
+      }
+    ],
+    "zone": "zone-1"
+  }
+}

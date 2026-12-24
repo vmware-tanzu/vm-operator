@@ -101,6 +101,9 @@ func VMNetworkSpec(ctx context.Context, inputGetter func() VMNetworkSpecInput) {
 
 		vmoperator.WaitForVirtualMachineToExist(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 		vmMoID := vmoperator.WaitForVirtualMachineMOID(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+		// With classless VMs or NIC unit numbers enabled, the webhook denies
+		// interface changes until the VM has been upgraded.
+		vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 		vmMoRef := types.ManagedObjectReference{Type: "VirtualMachine", Value: vmMoID}
 
 		vCenterClient := vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
@@ -198,6 +201,9 @@ func VMNetworkSpec(ctx context.Context, inputGetter func() VMNetworkSpecInput) {
 
 		vmoperator.WaitForVirtualMachineToExist(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 		vmMoID := vmoperator.WaitForVirtualMachineMOID(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+		// With classless VMs or NIC unit numbers enabled, the webhook denies
+		// interface changes until the VM has been upgraded.
+		vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 		vmMoRef := types.ManagedObjectReference{Type: "VirtualMachine", Value: vmMoID}
 
 		vCenterClient := vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
@@ -331,6 +337,7 @@ func VMNetworkSpec(ctx context.Context, inputGetter func() VMNetworkSpecInput) {
 				vmopv1.VirtualMachinePowerStateOff)
 
 			moRef := vmoperator.WaitForVirtualMachineMoRef(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 			expectEthCards(ctx, config, propCollector, moRef, false)
 
 			By("Add external network interface to VM Spec as a privileged user")

@@ -144,7 +144,7 @@ func restore_v1alpha6_VirtualMachineNetworkInterfaces(dst, src *vmopv1.VirtualMa
 		dstIface := &dst.Spec.Network.Interfaces[i]
 		dstIface.ExternalRef = srcIface.ExternalRef
 		dstIface.PortSettingName = srcIface.PortSettingName
-		dstIface.IPAMModes = append([]corev1.IPFamily(nil), srcIface.IPAMModes...)
+		dstIface.IPAMModes = srcIface.IPAMModes
 		dstIface.Type = srcIface.Type
 		dstIface.VNUMANodeID = srcIface.VNUMANodeID
 		// UnitNumber is restored by Name only: the hub being restored into was
@@ -223,15 +223,10 @@ func restore_v1alpha6_VirtualMachineNetworkVLANs(dst, src *vmopv1.VirtualMachine
 }
 
 func restore_v1alpha6_VirtualMachineHardwareDevices(dst, src *vmopv1.VirtualMachine) {
-	if src.Spec.Hardware == nil {
+	hw := src.Spec.Hardware
+	if hw == nil || (len(hw.VGPUs) == 0 && len(hw.DynamicDirectPathIODevices) == 0) {
 		return
 	}
-	if len(src.Spec.Hardware.VGPUs) == 0 &&
-		len(src.Spec.Hardware.DynamicDirectPathIODevices) == 0 {
-
-		return
-	}
-	hw := src.Spec.Hardware.DeepCopy()
 	if dst.Spec.Hardware == nil {
 		dst.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{}
 	}

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net"
 	"reflect"
-	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -1055,11 +1054,7 @@ func restore_v1alpha6_VirtualMachineVolumes(dst, src *vmopv1.VirtualMachine) {
 }
 
 func restore_v1alpha6_VirtualMachineHardware(dst, src *vmopv1.VirtualMachine) {
-	if src.Spec.Hardware != nil {
-		dst.Spec.Hardware = src.Spec.Hardware.DeepCopy()
-	} else {
-		dst.Spec.Hardware = nil
-	}
+	dst.Spec.Hardware = src.Spec.Hardware
 }
 
 func restore_v1alpha6_VirtualMachineAdvanced(dst, src *vmopv1.VirtualMachine) {
@@ -1320,7 +1315,7 @@ func Convert_v1alpha1_VirtualMachine_To_v1alpha6_VirtualMachine(in *VirtualMachi
 }
 
 func restore_v1alpha6_VirtualMachinePolicies(dst, src *vmopv1.VirtualMachine) {
-	dst.Spec.Policies = slices.Clone(src.Spec.Policies)
+	dst.Spec.Policies = src.Spec.Policies
 }
 
 func restore_v1alpha6_VirtualMachineVolumeAttributesClassName(dst, src *vmopv1.VirtualMachine) {

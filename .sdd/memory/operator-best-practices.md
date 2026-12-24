@@ -258,6 +258,7 @@ When adding a hub-only field, check both directions for every older served versi
 
 - In `ConvertFrom` (hub → spoke), use `utilconversion.MarshalSpecStatus` for standard resources that need a conversion annotation. It writes `TypeMeta`, the supplied spec and status to `vmoperator.vmware.com/conversion`. Carry top-level `ObjectMeta` through the normal conversion so later metadata edits survive. Preserve nested metadata such as ReplicaSet template labels.
 - In `ConvertTo` (spoke → hub), convert the current spoke first. Use `utilconversion.UnmarshalData` to recover preserved values and restore only the fields the spoke cannot represent. Keep existing behavior when the annotation is absent.
+- When `UnmarshalData` decodes into a fresh, local object, the destination can take ownership of its fields. Avoid cloning slices or deep-copying objects that have no other owner. If a merge still needs the decoded values, save them before overwriting the field, as v1alpha3 and v1alpha4 do for VM CD-ROMs. Preserve nil versus empty behavior. Check ownership separately for caller-provided objects and fields shared by generated conversions.
 - Check what the writer actually saves. A restore function cannot recover a field omitted from a selective annotation. Keep the hub JSON field names and test compatibility with earlier annotations.
 
 ### VirtualMachine round trips

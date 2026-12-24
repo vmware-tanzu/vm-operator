@@ -156,6 +156,8 @@ func ClearClassPolicyMemory(spec *VirtualMachineClassSpec, request, limit *resou
 
 // classResourceAllocation adapts one resource of the class to the ConfigSpec
 // allocation object that holds it.
+//
+// +k8s:openapi-gen=false
 type classResourceAllocation struct {
 	key string
 	// unlimited reports whether the typed limit is set with no default.

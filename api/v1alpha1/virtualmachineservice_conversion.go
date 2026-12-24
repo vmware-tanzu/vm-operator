@@ -56,7 +56,7 @@ func (dst *VirtualMachineService) ConvertFrom(srcRaw ctrlconversion.Hub) error {
 	if err := Convert_v1alpha6_VirtualMachineService_To_v1alpha1_VirtualMachineService(src, dst, nil); err != nil {
 		return err
 	}
-	return utilconversion.MarshalData(src, dst)
+	return utilconversion.MarshalSpecStatus(src.TypeMeta, &src.Spec, &src.Status, dst)
 }
 
 // ConvertTo converts this VirtualMachineServiceList to the Hub version.

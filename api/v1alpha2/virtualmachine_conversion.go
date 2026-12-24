@@ -65,7 +65,7 @@ func Convert_v1alpha6_VirtualMachineNetworkSpec_To_v1alpha2_VirtualMachineNetwor
 }
 
 // Convert_v1alpha6_VMAffinitySpec_To_v1alpha2_VMAffinitySpec drops fields
-// that do not exist in v1alpha2; they are preserved via MarshalData on
+// that do not exist in v1alpha2; they are preserved via MarshalSpecStatus on
 // ConvertFrom.
 func Convert_v1alpha6_VMAffinitySpec_To_v1alpha2_VMAffinitySpec(
 	in *vmopv1.VMAffinitySpec, out *VMAffinitySpec, s apiconversion.Scope) error {
@@ -74,7 +74,7 @@ func Convert_v1alpha6_VMAffinitySpec_To_v1alpha2_VMAffinitySpec(
 }
 
 // Convert_v1alpha6_VMAntiAffinitySpec_To_v1alpha2_VMAntiAffinitySpec drops
-// fields that do not exist in v1alpha2; they are preserved via MarshalData on
+// fields that do not exist in v1alpha2; they are preserved via MarshalSpecStatus on
 // ConvertFrom.
 func Convert_v1alpha6_VMAntiAffinitySpec_To_v1alpha2_VMAntiAffinitySpec(
 	in *vmopv1.VMAntiAffinitySpec, out *VMAntiAffinitySpec, s apiconversion.Scope) error {
@@ -83,7 +83,7 @@ func Convert_v1alpha6_VMAntiAffinitySpec_To_v1alpha2_VMAntiAffinitySpec(
 }
 
 // Convert_v1alpha6_VirtualMachineAdvancedSpec_To_v1alpha2_VirtualMachineAdvancedSpec drops
-// fields that do not exist in v1alpha2; they are preserved via MarshalData on ConvertFrom.
+// fields that do not exist in v1alpha2; they are preserved via MarshalSpecStatus on ConvertFrom.
 func Convert_v1alpha6_VirtualMachineAdvancedSpec_To_v1alpha2_VirtualMachineAdvancedSpec(
 	in *vmopv1.VirtualMachineAdvancedSpec, out *VirtualMachineAdvancedSpec, s apiconversion.Scope) error {
 
@@ -91,7 +91,7 @@ func Convert_v1alpha6_VirtualMachineAdvancedSpec_To_v1alpha2_VirtualMachineAdvan
 }
 
 // Convert_v1alpha6_VirtualMachineNetworkInterfaceSpec_To_v1alpha2_VirtualMachineNetworkInterfaceSpec drops
-// fields that do not exist in v1alpha2; they are preserved via MarshalData on ConvertFrom.
+// fields that do not exist in v1alpha2; they are preserved via MarshalSpecStatus on ConvertFrom.
 func Convert_v1alpha6_VirtualMachineNetworkInterfaceSpec_To_v1alpha2_VirtualMachineNetworkInterfaceSpec(
 	in *vmopv1.VirtualMachineNetworkInterfaceSpec, out *VirtualMachineNetworkInterfaceSpec, s apiconversion.Scope) error {
 
@@ -637,7 +637,7 @@ func (dst *VirtualMachine) ConvertFrom(srcRaw ctrlconversion.Hub) error {
 	}
 
 	// Preserve Hub data on down-conversion except for metadata
-	return utilconversion.MarshalData(src, dst)
+	return utilconversion.MarshalSpecStatus(src.TypeMeta, &src.Spec, &src.Status, dst)
 }
 
 // ConvertTo converts this VirtualMachineList to the Hub version.

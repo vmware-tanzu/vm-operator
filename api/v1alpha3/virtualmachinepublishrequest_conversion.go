@@ -36,7 +36,7 @@ func (dst *VirtualMachinePublishRequest) ConvertFrom(srcRaw ctrlconversion.Hub) 
 		return err
 	}
 
-	return utilconversion.MarshalData(src, dst)
+	return utilconversion.MarshalSpecStatus(src.TypeMeta, &src.Spec, &src.Status, dst)
 }
 
 // ConvertTo converts this VirtualMachinePublishRequestList to the Hub version.

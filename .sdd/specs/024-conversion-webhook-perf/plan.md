@@ -1,0 +1,11 @@
+# Conversion webhook performance
+
+**Epic**: Pending
+
+The current annotation writer converts the entire hub object into nested maps before discarding metadata. Managed fields make this particularly expensive on VM reads through older API versions.
+
+1. Add a generic writer in `api/utilconversion` that encodes type metadata and pointers to the spec and status directly. Share annotation storage with the existing `MarshalData` helper and keep the existing reader.
+2. Migrate the v1alpha1 to v1alpha5 writers. Keep class and class instance projections, metadata isolation and legacy CPU handling intact. Retain nested metadata such as ReplicaSet template labels.
+3. Compare decoded annotations with the previous writer, verify older API edits survive round trips and benchmark VM conversion with managed fields. JSON key order can change. The annotation key and decoded data must remain compatible across upgrades and rollbacks.
+
+This refactor leaves field restoration, API schemas and the webhook registration unchanged. It requires no cluster configuration or rollout coordination.

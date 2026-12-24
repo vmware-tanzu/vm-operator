@@ -142,11 +142,19 @@ func ClassDevicesSpec(ctx context.Context, inputGetter func() SpecInput) {
 		// Deny, which is also what conversion writes for a class from the VI
 		// admin API, so such a class reads back with Deny either way.
 		Expect(a6.Spec.UnlistedFieldPolicy).To(Equal(vmopv1.UnlistedFieldPolicyDeny))
-		Expect(a6.Spec.Hardware.VGPUs.Count).To(BeNil())
-		Expect(a6.Spec.Hardware.VGPUs.Allowed).To(BeNil())
+		ginkgo.By("checking the converted device policies are fixed to the legacy devices")
+		// count min = max = the number of devices; allowed has one entry per
+		// distinct identity (profile name; vendor and device ID, not the
+		// label), in first-seen order, bounded by the devices that share it.
+		expectFixedVGPUs(a6.Spec.Hardware.VGPUs, []fixedVGPU{
+			{profile: "mockup-vmiop", count: 2},
+			{profile: "mockup-vmiop-other", count: 1},
+		})
 		Expect(a6.Spec.Hardware.VGPUs.Denied).To(BeEmpty())
-		Expect(a6.Spec.Hardware.DynamicDirectPathIODevices.Count).To(BeNil())
-		Expect(a6.Spec.Hardware.DynamicDirectPathIODevices.Allowed).To(BeNil())
+		expectFixedDDPIO(a6.Spec.Hardware.DynamicDirectPathIODevices, []fixedDDPIO{
+			{vendorID: 4318, deviceID: 7632, count: 2},
+			{vendorID: 32902, deviceID: 5523, count: 1},
+		})
 		Expect(a6.Spec.Hardware.DynamicDirectPathIODevices.Denied).To(BeEmpty())
 
 		ginkgo.By("editing the devices through the VI admin API as a not-yet-upgraded vCenter would")
@@ -173,7 +181,72 @@ func ClassDevicesSpec(ctx context.Context, inputGetter func() SpecInput) {
 		Expect(a5.Spec.Hardware.Devices.DynamicDirectPathIODevices).To(BeEmpty())
 		expectClassDevices(a6, a5.Spec.Hardware.Devices)
 		Expect(a6.Spec.UnlistedFieldPolicy).To(Equal(vmopv1.UnlistedFieldPolicyDeny))
+
+		ginkgo.By("checking the policies follow the edited device lists")
+		expectFixedVGPUs(a6.Spec.Hardware.VGPUs, []fixedVGPU{
+			{profile: "mockup-vmiop-edited", count: 1},
+		})
+		// An emptied list has no policy.
+		Expect(a6.Spec.Hardware.DynamicDirectPathIODevices).To(BeNil())
 	})
+}
+
+type fixedVGPU struct {
+	profile string
+	count   int32
+}
+
+type fixedDDPIO struct {
+	vendorID, deviceID int64
+	count              int32
+}
+
+// expectFixedVGPUs asserts the policy's count and allowed entries are fixed to
+// exactly the given distinct profiles, in order.
+func expectFixedVGPUs(policy *vmopv1.VGPUDeviceListPolicy, want []fixedVGPU) {
+	ginkgo.GinkgoHelper()
+
+	Expect(policy).NotTo(BeNil())
+	var total int32
+	for _, w := range want {
+		total += w.count
+	}
+	Expect(policy.Count).NotTo(BeNil())
+	Expect(policy.Count.Min).To(HaveValue(Equal(total)), "vGPU count min")
+	Expect(policy.Count.Max).To(HaveValue(Equal(total)), "vGPU count max")
+	Expect(policy.Allowed).NotTo(BeNil())
+	Expect(*policy.Allowed).To(HaveLen(len(want)), "vGPU allowed entries")
+	for i, w := range want {
+		a := (*policy.Allowed)[i]
+		Expect(a.ProfileName).To(HaveValue(Equal(w.profile)), "vGPU allowed %d profile", i)
+		Expect(a.Count).NotTo(BeNil(), "vGPU allowed %d count", i)
+		Expect(a.Count.Min).To(HaveValue(Equal(w.count)), "vGPU allowed %d min", i)
+		Expect(a.Count.Max).To(HaveValue(Equal(w.count)), "vGPU allowed %d max", i)
+	}
+}
+
+// expectFixedDDPIO is expectFixedVGPUs for Dynamic DirectPath I/O devices.
+func expectFixedDDPIO(policy *vmopv1.DynamicDirectPathIODeviceListPolicy, want []fixedDDPIO) {
+	ginkgo.GinkgoHelper()
+
+	Expect(policy).NotTo(BeNil())
+	var total int32
+	for _, w := range want {
+		total += w.count
+	}
+	Expect(policy.Count).NotTo(BeNil())
+	Expect(policy.Count.Min).To(HaveValue(Equal(total)), "DirectPath I/O count min")
+	Expect(policy.Count.Max).To(HaveValue(Equal(total)), "DirectPath I/O count max")
+	Expect(policy.Allowed).NotTo(BeNil())
+	Expect(*policy.Allowed).To(HaveLen(len(want)), "DirectPath I/O allowed entries")
+	for i, w := range want {
+		a := (*policy.Allowed)[i]
+		Expect(a.VendorID).To(HaveValue(Equal(w.vendorID)), "DirectPath I/O allowed %d vendor", i)
+		Expect(a.DeviceID).To(HaveValue(Equal(w.deviceID)), "DirectPath I/O allowed %d device", i)
+		Expect(a.Count).NotTo(BeNil(), "DirectPath I/O allowed %d count", i)
+		Expect(a.Count.Min).To(HaveValue(Equal(w.count)), "DirectPath I/O allowed %d min", i)
+		Expect(a.Count.Max).To(HaveValue(Equal(w.count)), "DirectPath I/O allowed %d max", i)
+	}
 }
 
 // expectClassDevices asserts that the v1alpha6 class holds one default item

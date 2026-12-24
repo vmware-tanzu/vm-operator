@@ -2751,8 +2751,10 @@ spec:
                 type: string
               zones:
                 description: |-
-                  Zones describes the zones in which the class is available. Each entry is
-                  the name of a zone.
+                  Zones lists the names of the zones in which the class is available. The
+                  list holds at most 64 unique names. Each name is a DNS subdomain of at
+                  most 253 characters: lowercase letters, digits, "-" and ".", where each
+                  part between dots starts and ends with a letter or digit.
                   If unset, the class is available in every zone of its namespace,
                   including zones that are added later. An empty list makes the class
                   available in no zone.

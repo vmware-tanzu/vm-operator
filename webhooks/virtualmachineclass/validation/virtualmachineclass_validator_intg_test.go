@@ -216,6 +216,8 @@ func intgTestsValidateCreate() {
 
 	DescribeTable("CPU size values the Go type cannot hold",
 		func(value any, expected string) {
+			// API servers before Kubernetes 1.36 do not enforce format int32,
+			// so the schema needs an explicit maximum.
 			obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(ctx.vmClass)
 			Expect(err).ToNot(HaveOccurred())
 			class := &unstructured.Unstructured{Object: obj}

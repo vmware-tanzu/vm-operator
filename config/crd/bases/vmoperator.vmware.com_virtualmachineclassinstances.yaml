@@ -619,6 +619,7 @@ spec:
                                     Max is the inclusive upper bound, 0 or greater and not less than min.
                                     If unset, the class sets no maximum count.
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 0
                                   type: integer
                                 min:
@@ -626,6 +627,7 @@ spec:
                                     Min is the inclusive lower bound, 0 or greater.
                                     If unset, the class sets no minimum count.
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 0
                                   type: integer
                               type: object
@@ -712,6 +714,7 @@ spec:
                               Max is the inclusive upper bound, 0 or greater and not less than min.
                               If unset, the class sets no maximum count.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                           min:
@@ -719,6 +722,7 @@ spec:
                               Min is the inclusive lower bound, 0 or greater.
                               If unset, the class sets no minimum count.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                         type: object
@@ -823,6 +827,7 @@ spec:
                           If unset, any valid value is allowed.
                         items:
                           format: int32
+                          maximum: 2147483647
                           minimum: 0
                           type: integer
                         maxItems: 64
@@ -838,6 +843,7 @@ spec:
                               Max is the inclusive upper bound, 0 or greater and not less than min.
                               If unset, the class sets no maximum count.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                           min:
@@ -845,6 +851,7 @@ spec:
                               Min is the inclusive lower bound, 0 or greater.
                               If unset, the class sets no minimum count.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                         type: object
@@ -860,6 +867,7 @@ spec:
                           If unset, a VM gets no values by default.
                         items:
                           format: int32
+                          maximum: 2147483647
                           minimum: 0
                           type: integer
                         maxItems: 64
@@ -872,6 +880,7 @@ spec:
                           If unset, no value is denied.
                         items:
                           format: int32
+                          maximum: 2147483647
                           minimum: 0
                           type: integer
                         maxItems: 64
@@ -1101,18 +1110,21 @@ spec:
                       is set, and must be within them.
                       If unset, the class supplies no default value.
                     format: int32
+                    maximum: 2147483647
                     type: integer
                   max:
                     description: |-
                       Max is the inclusive upper bound.
                       If unset, the range has no upper bound.
                     format: int32
+                    maximum: 2147483647
                     type: integer
                   min:
                     description: |-
                       Min is the inclusive lower bound.
                       If unset, the range has no lower bound.
                     format: int32
+                    maximum: 2147483647
                     type: integer
                 type: object
                 x-kubernetes-validations:
@@ -1307,18 +1319,21 @@ spec:
                               is set, and must be within them.
                               If unset, the class supplies no default value.
                             format: int32
+                            maximum: 2147483647
                             type: integer
                           max:
                             description: |-
                               Max is the inclusive upper bound.
                               If unset, the range has no upper bound.
                             format: int32
+                            maximum: 2147483647
                             type: integer
                           min:
                             description: |-
                               Min is the inclusive lower bound.
                               If unset, the range has no lower bound.
                             format: int32
+                            maximum: 2147483647
                             type: integer
                         type: object
                         x-kubernetes-validations:
@@ -1401,18 +1416,21 @@ spec:
                               is set, and must be within them.
                               If unset, the class supplies no default value.
                             format: int32
+                            maximum: 2147483647
                             type: integer
                           max:
                             description: |-
                               Max is the inclusive upper bound.
                               If unset, the range has no upper bound.
                             format: int32
+                            maximum: 2147483647
                             type: integer
                           min:
                             description: |-
                               Min is the inclusive lower bound.
                               If unset, the range has no lower bound.
                             format: int32
+                            maximum: 2147483647
                             type: integer
                         type: object
                         x-kubernetes-validations:
@@ -1492,6 +1510,7 @@ spec:
                                     Max is the inclusive upper bound, 0 or greater and not less than min.
                                     If unset, the class sets no maximum count.
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 0
                                   type: integer
                                 min:
@@ -1499,6 +1518,7 @@ spec:
                                     Min is the inclusive lower bound, 0 or greater.
                                     If unset, the class sets no minimum count.
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 0
                                   type: integer
                               type: object
@@ -1536,6 +1556,7 @@ spec:
                               Max is the inclusive upper bound, 0 or greater and not less than min.
                               If unset, the class sets no maximum count.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                           min:
@@ -1543,6 +1564,7 @@ spec:
                               Min is the inclusive lower bound, 0 or greater.
                               If unset, the class sets no minimum count.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                         type: object
@@ -1709,6 +1731,7 @@ spec:
                                     Max is the inclusive upper bound, 0 or greater and not less than min.
                                     If unset, the class sets no maximum count.
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 0
                                   type: integer
                                 min:
@@ -1716,6 +1739,7 @@ spec:
                                     Min is the inclusive lower bound, 0 or greater.
                                     If unset, the class sets no minimum count.
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 0
                                   type: integer
                               type: object
@@ -1773,6 +1797,7 @@ spec:
                               Max is the inclusive upper bound, 0 or greater and not less than min.
                               If unset, the class sets no maximum count.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                           min:
@@ -1780,6 +1805,7 @@ spec:
                               Min is the inclusive lower bound, 0 or greater.
                               If unset, the class sets no minimum count.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                         type: object
@@ -1880,18 +1906,21 @@ spec:
                           is set, and must be within them.
                           If unset, the class supplies no default value.
                         format: int32
+                        maximum: 2147483647
                         type: integer
                       max:
                         description: |-
                           Max is the inclusive upper bound.
                           If unset, the range has no upper bound.
                         format: int32
+                        maximum: 2147483647
                         type: integer
                       min:
                         description: |-
                           Min is the inclusive lower bound.
                           If unset, the range has no lower bound.
                         format: int32
+                        maximum: 2147483647
                         type: integer
                     type: object
                     x-kubernetes-validations:
@@ -2051,6 +2080,7 @@ spec:
                               Max is the inclusive upper bound, 0 or greater and not less than min.
                               If unset, the class sets no maximum count.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                           min:
@@ -2058,6 +2088,7 @@ spec:
                               Min is the inclusive lower bound, 0 or greater.
                               If unset, the class sets no minimum count.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                         type: object
@@ -2329,6 +2360,7 @@ spec:
 
                   Deprecated: retained for compatibility with older namespace writers.
                 format: int32
+                maximum: 2147483647
                 minimum: 0
                 type: integer
               resources:

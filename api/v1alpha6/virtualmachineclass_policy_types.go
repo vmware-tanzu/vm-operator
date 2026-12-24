@@ -53,15 +53,18 @@ type IntRange struct {
 	// Min is the inclusive lower bound.
 	// If unset, the range has no lower bound.
 	// +optional
+	// +kubebuilder:validation:Maximum=2147483647
 	Min *int32 `json:"min,omitempty"`
 	// Max is the inclusive upper bound.
 	// If unset, the range has no upper bound.
 	// +optional
+	// +kubebuilder:validation:Maximum=2147483647
 	Max *int32 `json:"max,omitempty"`
 	// Default is the value supplied by the class. It must be set when min or max
 	// is set, and must be within them.
 	// If unset, the class supplies no default value.
 	// +optional
+	// +kubebuilder:validation:Maximum=2147483647
 	Default *int32 `json:"default,omitempty"`
 }
 
@@ -117,12 +120,14 @@ type CountRange struct {
 	// If unset, the class sets no minimum count.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=2147483647
 	Min *int32 `json:"min,omitempty"`
 
 	// Max is the inclusive upper bound, 0 or greater and not less than min.
 	// If unset, the class sets no maximum count.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=2147483647
 	Max *int32 `json:"max,omitempty"`
 }
 

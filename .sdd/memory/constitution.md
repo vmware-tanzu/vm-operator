@@ -93,6 +93,7 @@ See [`sdd-standards.md`](./sdd-standards.md) for templates, the file contracts f
 - **Zone status shows what limits a VM.** `status.zones[]` holds the policies that limit a VM, resolved for the zone, each at its spec path. It leaves out default-only fields and settings whose values are not a finite list (`advanced.extraConfig`), and has no `denied`, because `allowed` is already resolved.
 - **Unset and empty differ.** An unset `allowed` permits everything and `[]` permits nothing, so the Go field is a pointer to a slice.
 - **New lists and strings have a maximum.** Set `MaxItems` and `MaxLength`. They also keep the cost of the CRD's CEL rules within the API server's budget.
+- **Integers have a maximum.** Set `Maximum=2147483647` on an `int32` that has no lower limit of its own. API servers before Kubernetes 1.36 do not enforce `format: int32`, and the operator cannot read a stored object with a larger value. The comment does not need to state this limit.
 - **Comments are the reference docs.** Every field's comment starts with the field name and states each limit the schema or the webhook enforces. Every optional field has a sentence that starts with "If unset, ". The test in `config/crd` checks the first word and that sentence.
 
 ## Controller design

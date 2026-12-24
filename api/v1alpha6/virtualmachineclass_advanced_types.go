@@ -76,6 +76,7 @@ type Int32ListPolicy struct {
 	// +listType=set
 	// +kubebuilder:validation:MaxItems=64
 	// +kubebuilder:validation:items:Minimum=0
+	// +kubebuilder:validation:items:Maximum=2147483647
 	Default *[]int32 `json:"default,omitempty"`
 
 	// Allowed lists the values a VM may have, at most 64 unique values, each 0 or
@@ -86,6 +87,7 @@ type Int32ListPolicy struct {
 	// +listType=set
 	// +kubebuilder:validation:MaxItems=64
 	// +kubebuilder:validation:items:Minimum=0
+	// +kubebuilder:validation:items:Maximum=2147483647
 	Allowed *[]int32 `json:"allowed,omitempty"`
 
 	// Denied lists the values a VM may not have, at most 64 unique values, each 0
@@ -95,6 +97,7 @@ type Int32ListPolicy struct {
 	// +listType=set
 	// +kubebuilder:validation:MaxItems=64
 	// +kubebuilder:validation:items:Minimum=0
+	// +kubebuilder:validation:items:Maximum=2147483647
 	Denied []int32 `json:"denied,omitempty"`
 }
 

@@ -11,6 +11,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -201,6 +203,21 @@ func intgTestsValidateCreate() {
 	})
 
 	specPath := field.NewPath("spec")
+
+	DescribeTable("spec.cpu values the Go type cannot hold",
+		func(value any) {
+			// API servers before Kubernetes 1.36 do not enforce format int32,
+			// so the schema needs an explicit maximum.
+			obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(ctx.vm)
+			Expect(err).ToNot(HaveOccurred())
+			vm := &unstructured.Unstructured{Object: obj}
+			vm.SetGroupVersionKind(vmopv1.GroupVersion.WithKind("VirtualMachine"))
+			Expect(unstructured.SetNestedField(vm.Object, value, "spec", "cpu")).To(Succeed())
+			Expect(ctx.Client.Create(ctx, vm)).To(MatchError(ContainSubstring("spec.cpu")))
+		},
+		Entry("rejects a string", "4"),
+		Entry("rejects a value above int32", int64(2147483648)),
+	)
 
 	DescribeTable("create table", validateCreate,
 		Entry("should work", createArgs{}, true, "", nil),

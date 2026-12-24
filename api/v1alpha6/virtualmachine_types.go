@@ -1315,6 +1315,7 @@ type VirtualMachineSpec struct {
 
 	// +optional
 	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=2147483647
 
 	// CPU is the guest-visible vCPU count. Maps to ConfigSpec.NumCPUs.
 	// When set, overrides the corresponding VirtualMachineClass hardware

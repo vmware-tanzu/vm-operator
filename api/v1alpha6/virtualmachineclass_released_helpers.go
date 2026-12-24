@@ -27,6 +27,12 @@ func OpenReleasedClassFields(spec *VirtualMachineClassSpec) {
 	if spec.BootOptions == nil {
 		spec.BootOptions = &VirtualMachineClassBootOptionsPolicy{}
 	}
+	if spec.BootOptions.Firmware == nil {
+		spec.BootOptions.Firmware = &FirmwareDefault{}
+	}
+	if spec.BootOptions.NetworkBootProtocol == nil {
+		spec.BootOptions.NetworkBootProtocol = &NetworkBootProtocolDefault{}
+	}
 	if spec.BootOptions.BootDelay == nil {
 		spec.BootOptions.BootDelay = &DurationDefault{}
 	}
@@ -74,6 +80,8 @@ func restoreClassNewFields(dst, preserved, projected *VirtualMachineClassSpec) {
 	restoreUnchangedClassPolicy(&dst.Advanced.ChangeBlockTracking, p.Advanced.ChangeBlockTracking, j.Advanced.ChangeBlockTracking)
 	restoreUnchangedClassPolicy(&dst.Advanced.BootDiskCapacity, p.Advanced.BootDiskCapacity, j.Advanced.BootDiskCapacity)
 	restoreUnchangedClassPolicy(&dst.Advanced.DefaultVolumeProvisioningMode, p.Advanced.DefaultVolumeProvisioningMode, j.Advanced.DefaultVolumeProvisioningMode)
+	restoreUnchangedClassPolicy(&dst.BootOptions.Firmware, p.BootOptions.Firmware, j.BootOptions.Firmware)
+	restoreUnchangedClassPolicy(&dst.BootOptions.NetworkBootProtocol, p.BootOptions.NetworkBootProtocol, j.BootOptions.NetworkBootProtocol)
 	restoreUnchangedClassPolicy(&dst.BootOptions.BootDelay, p.BootOptions.BootDelay, j.BootOptions.BootDelay)
 	restoreUnchangedClassPolicy(&dst.BootOptions.BootRetry, p.BootOptions.BootRetry, j.BootOptions.BootRetry)
 	restoreUnchangedClassPolicy(&dst.BootOptions.BootRetryDelay, p.BootOptions.BootRetryDelay, j.BootOptions.BootRetryDelay)

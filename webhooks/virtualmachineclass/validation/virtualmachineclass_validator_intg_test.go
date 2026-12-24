@@ -612,12 +612,24 @@ func intgTestsValidateCreate() {
 				DefaultVolumeProvisioningMode: &vmopv1.VolumeProvisioningModeDefault{Default: vmopv1.VolumeProvisioningModeThin},
 			}
 			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
-				BootDelay:      &vmopv1.DurationDefault{Default: &metav1.Duration{Duration: 5 * time.Second}},
-				BootRetry:      &vmopv1.BootRetryDefault{Default: vmopv1.VirtualMachineBootOptionsBootRetryEnabled},
-				BootRetryDelay: &vmopv1.DurationDefault{Default: &metav1.Duration{Duration: time.Minute}},
-				EFISecureBoot:  &vmopv1.EFISecureBootDefault{Default: vmopv1.VirtualMachineBootOptionsEFISecureBootEnabled},
+				BootDelay:           &vmopv1.DurationDefault{Default: &metav1.Duration{Duration: 5 * time.Second}},
+				Firmware:            &vmopv1.FirmwareDefault{Default: vmopv1.VirtualMachineBootOptionsFirmwareTypeEFI},
+				NetworkBootProtocol: &vmopv1.NetworkBootProtocolDefault{Default: vmopv1.VirtualMachineBootOptionsNetworkBootProtocolIP6},
+				BootRetry:           &vmopv1.BootRetryDefault{Default: vmopv1.VirtualMachineBootOptionsBootRetryEnabled},
+				BootRetryDelay:      &vmopv1.DurationDefault{Default: &metav1.Duration{Duration: time.Minute}},
+				EFISecureBoot:       &vmopv1.EFISecureBootDefault{Default: vmopv1.VirtualMachineBootOptionsEFISecureBootEnabled},
 			}
 		}, ""),
+		Entry("rejects an unknown firmware default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
+				Firmware: &vmopv1.FirmwareDefault{Default: "uefi"},
+			}
+		}, "Unsupported value"),
+		Entry("rejects an unknown network boot protocol default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
+				NetworkBootProtocol: &vmopv1.NetworkBootProtocolDefault{Default: "IP5"},
+			}
+		}, "Unsupported value"),
 		Entry("accepts those fields listed with no default", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
 				ChangeBlockTracking:           &vmopv1.BoolDefault{},

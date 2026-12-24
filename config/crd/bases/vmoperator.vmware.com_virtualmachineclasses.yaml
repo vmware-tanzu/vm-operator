@@ -1598,6 +1598,29 @@ spec:
                         - Disabled
                         type: string
                     type: object
+                  firmware:
+                    description: Firmware is the firmware a VM gets when it, and its
+                      image, name none.
+                    properties:
+                      default:
+                        description: Default is the value the class supplies.
+                        enum:
+                        - bios
+                        - efi
+                        type: string
+                    type: object
+                  networkBootProtocol:
+                    description: |-
+                      NetworkBootProtocol is the protocol to attempt during PXE network boot or
+                      NetBoot.
+                    properties:
+                      default:
+                        description: Default is the value the class supplies.
+                        enum:
+                        - IP4
+                        - IP6
+                        type: string
+                    type: object
                 type: object
                 x-kubernetes-validations:
                 - message: a bootRetryDelay default requires a bootRetry default of

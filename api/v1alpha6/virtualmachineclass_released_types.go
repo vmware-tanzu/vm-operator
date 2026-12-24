@@ -57,6 +57,22 @@ type BootRetryDefault struct {
 	Default VirtualMachineBootOptionsBootRetry `json:"default,omitempty"`
 }
 
+// FirmwareDefault is a firmware type a class supplies to a VM that leaves the
+// field unset. The image's firmware outranks it.
+type FirmwareDefault struct {
+	// Default is the value the class supplies.
+	// +optional
+	Default VirtualMachineBootOptionsFirmwareType `json:"default,omitempty"`
+}
+
+// NetworkBootProtocolDefault is a network boot protocol a class supplies to a
+// VM that leaves the field unset.
+type NetworkBootProtocolDefault struct {
+	// Default is the value the class supplies.
+	// +optional
+	Default VirtualMachineBootOptionsNetworkBootProtocol `json:"default,omitempty"`
+}
+
 // EFISecureBootDefault is an EFI secure boot setting a class supplies to a VM
 // that leaves the field unset.
 type EFISecureBootDefault struct {
@@ -72,6 +88,15 @@ type EFISecureBootDefault struct {
 // and the VM mutating webhook writing it is a later change.
 // +kubebuilder:validation:XValidation:rule="!has(self.bootRetryDelay) || !has(self.bootRetryDelay.default) || (has(self.bootRetry) && has(self.bootRetry.default) && self.bootRetry.default == 'Enabled')",message="a bootRetryDelay default requires a bootRetry default of Enabled"
 type VirtualMachineClassBootOptionsPolicy struct {
+	// Firmware is the firmware a VM gets when it, and its image, name none.
+	// +optional
+	Firmware *FirmwareDefault `json:"firmware,omitempty"`
+
+	// NetworkBootProtocol is the protocol to attempt during PXE network boot or
+	// NetBoot.
+	// +optional
+	NetworkBootProtocol *NetworkBootProtocolDefault `json:"networkBootProtocol,omitempty"`
+
 	// BootDelay is the delay before starting the boot sequence.
 	// +optional
 	BootDelay *DurationDefault `json:"bootDelay,omitempty"`

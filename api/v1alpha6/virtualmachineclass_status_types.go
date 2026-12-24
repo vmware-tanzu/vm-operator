@@ -122,7 +122,8 @@ type VirtualMachineClassZoneStatus struct {
 
 // VirtualMachineClassZoneAdvancedPolicy is the advanced VM configuration
 // policy of a class in one zone. It holds the advanced settings that bound a
-// VM. A setting for which the class only supplies a default is not reported.
+// VM. A setting for which the class only supplies a default is not reported,
+// and neither is extraConfig, whose keys are not a finite list.
 type VirtualMachineClassZoneAdvancedPolicy struct {
 	// PreferHTEnabled prefers hyperthreads of the same physical core.
 	// If unset, the class lists no policy for this setting, so it supplies no default and
@@ -159,11 +160,4 @@ type VirtualMachineClassZoneAdvancedPolicy struct {
 	// no default and unlistedFieldPolicy decides whether a VM may set one.
 	// +optional
 	PNUMANodeAffinity *Int32ListPolicy `json:"pnumaNodeAffinity,omitempty"`
-
-	// ExtraConfig describes additional key/value configuration items that have
-	// no dedicated policy.
-	// If unset, the class lists no extra configuration items, so it supplies no
-	// default items and unlistedFieldPolicy decides whether a VM may set any.
-	// +optional
-	ExtraConfig *ExtraConfigListPolicy `json:"extraConfig,omitempty"`
 }

@@ -663,6 +663,11 @@ func intgTestsValidateCreate() {
 				EFISecureBoot: &vmopv1.EFISecureBootDefault{Default: "Bogus"},
 			}
 		}, "Unsupported value"),
+		Entry("rejects an unknown bootRetry default", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
+				BootRetry: &vmopv1.BootRetryDefault{Default: "Bogus"},
+			}
+		}, "Unsupported value"),
 		Entry("rejects a bootRetryDelay default without a bootRetry default of Enabled", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
 				BootRetry:      &vmopv1.BootRetryDefault{Default: vmopv1.VirtualMachineBootOptionsBootRetryDisabled},

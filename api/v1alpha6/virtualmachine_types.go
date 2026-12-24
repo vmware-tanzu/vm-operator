@@ -685,6 +685,9 @@ const (
 
 // VirtualMachineBootOptionsNetworkBootProtocol represents the protocol to
 // use during PXE network boot or NetBoot.
+// +enum
+//
+// Its values are IP versions.
 type VirtualMachineBootOptionsNetworkBootProtocol string
 
 const (
@@ -695,6 +698,9 @@ const (
 // +kubebuilder:validation:Enum=bios;efi
 
 // VirtualMachineBootOptionsFirmwareType represents the firmware to use.
+// +enum
+//
+// Its values are firmware types.
 type VirtualMachineBootOptionsFirmwareType string
 
 const (
@@ -717,6 +723,9 @@ const (
 
 // VirtualMachineBootOptionsEFISecureBoot represents whether the virtual machine will
 // perform EFI Secure Boot.
+// +enum
+//
+// Its values turn secure boot on or off.
 type VirtualMachineBootOptionsEFISecureBoot string
 
 const (
@@ -726,6 +735,9 @@ const (
 
 // VirtualMachineBootOptionsBootRetry represents whether a virtual machine that fails to boot
 // will automatically try again.
+// +enum
+//
+// Its values turn boot retry on or off.
 type VirtualMachineBootOptionsBootRetry string
 
 const (

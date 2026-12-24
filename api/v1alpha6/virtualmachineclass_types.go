@@ -204,7 +204,9 @@ type VirtualMachineClassSpec struct {
 	// +optional
 	MemoryAdvanced *VirtualMachineClassMemoryAdvancedPolicy `json:"memoryAdvanced,omitempty"`
 
-	// BootOptions describes the boot option defaults of the class.
+	// BootOptions describes the boot option defaults of the class. A
+	// bootRetryDelay default requires a bootRetry default of Enabled.
+	// If unset, the class supplies no boot option defaults.
 	// +optional
 	BootOptions *VirtualMachineClassBootOptionsPolicy `json:"bootOptions,omitempty"`
 

@@ -3005,6 +3005,21 @@ spec:
                 - Deny
                 - Allow
                 type: string
+              zones:
+                description: |-
+                  Zones describes the zones in which the class is available. Each entry is
+                  the name of a zone.
+                  If unset, the class is available in every zone of its namespace,
+                  including zones that are added later. An empty list makes the class
+                  available in no zone.
+                items:
+                  maxLength: 253
+                  minLength: 1
+                  pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                  type: string
+                maxItems: 64
+                type: array
+                x-kubernetes-list-type: set
             type: object
             x-kubernetes-validations:
             - messageExpression: '''spec.externalID is immutable once set (current

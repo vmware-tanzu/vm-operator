@@ -183,6 +183,8 @@ func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
 	// An older API cannot see the class's id or name, so the preserved ones win.
 	dst.ExternalID = preserved.ExternalID
 	dst.Name = preserved.Name
+	// The same holds for the zones: unset, empty and a list stay distinct.
+	dst.Zones = preserved.Zones
 	// An older API cannot see or edit the unlisted-field policy, so the
 	// preserved one wins. An unset policy restores as Deny.
 	dst.UnlistedFieldPolicy = preserved.UnlistedFieldPolicy
@@ -224,6 +226,8 @@ func RestoreClassConversionData[S any](
 	up func(*S, *VirtualMachineClassSpec, apiconversion.Scope) error,
 	s apiconversion.Scope,
 ) error {
+	// An older API has no zones, so clear what a reused destination holds.
+	out.Spec.Zones = nil
 	var preserved VirtualMachineClass
 	ok, err := restoreClassData(inMeta, &out.ObjectMeta, &preserved, "VMClass")
 	if err != nil {
@@ -248,6 +252,8 @@ func RestoreClassInstanceConversionData[S any](
 	up func(*S, *VirtualMachineClassSpec, apiconversion.Scope) error,
 	s apiconversion.Scope,
 ) error {
+	// An older API has no zones, so clear what a reused destination holds.
+	out.Spec.Zones = nil
 	var preserved VirtualMachineClassInstance
 	ok, err := restoreClassData(inMeta, &out.ObjectMeta, &preserved, "VMClassInstance")
 	if err != nil || !ok {
@@ -263,6 +269,7 @@ func RestoreClassInstanceConversionData[S any](
 func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.ObjectMeta) error {
 	data := &VirtualMachineClass{}
 	data.Spec.ExternalID, data.Spec.Name = in.Spec.ExternalID, in.Spec.Name
+	data.Spec.Zones = in.Spec.Zones
 	data.Spec.CPU, data.Spec.Memory = in.Spec.CPU, in.Spec.Memory
 	data.Spec.Resources = in.Spec.Resources
 	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName
@@ -281,6 +288,7 @@ func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.Object
 func PreserveClassInstanceConversionData(in *VirtualMachineClassInstance, outMeta *metav1.ObjectMeta) error {
 	data := &VirtualMachineClassInstance{}
 	data.Spec.ExternalID, data.Spec.Name = in.Spec.ExternalID, in.Spec.Name
+	data.Spec.Zones = in.Spec.Zones
 	data.Spec.CPU, data.Spec.Memory = in.Spec.CPU, in.Spec.Memory
 	data.Spec.Resources = in.Spec.Resources
 	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName

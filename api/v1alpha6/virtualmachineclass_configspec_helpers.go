@@ -17,6 +17,8 @@ type ClassConfigSpecDocument struct {
 	original json.RawMessage
 	root     map[string]json.RawMessage
 	dirty    bool
+	// keep keeps a ConfigSpec that holds no setting.
+	keep bool
 }
 
 // ParseClassConfigSpec parses a class ConfigSpec while preserving unknown fields.
@@ -79,9 +81,20 @@ func (d *ClassConfigSpecDocument) Set(path string, value any) error {
 
 // Delete removes one field and any parent object left wholly empty. Deleting a
 // field that is not there changes nothing, so the document keeps its original
-// bytes: an untouched document is never rewritten, reordered or pruned.
+// bytes: an untouched document is never rewritten, reordered or pruned. A CPU
+// or memory allocation is kept when it is left empty, because it says how the
+// typed resources apply.
 func (d *ClassConfigSpecDocument) Delete(path string) error {
-	changed, err := d.edit(strings.Split(path, "."), nil, true)
+	parts := strings.Split(path, ".")
+	if len(parts) == 2 && (parts[0] == classCPUAllocationKey || parts[0] == classMemoryAllocationKey) {
+		object := d.allocation(parts[0])
+		if _, ok := object[parts[1]]; !ok {
+			return nil
+		}
+		delete(object, parts[1])
+		return d.setAllocation(parts[0], object)
+	}
+	changed, err := d.edit(parts, nil, true)
 	if err != nil {
 		return err
 	}
@@ -144,7 +157,7 @@ func (d *ClassConfigSpecDocument) Marshal() (json.RawMessage, error) {
 	if !d.dirty {
 		return append(json.RawMessage(nil), d.original...), nil
 	}
-	if classConfigSpecObjectEmpty(d.root) {
+	if classConfigSpecObjectEmpty(d.root) && !d.keep {
 		return nil, nil
 	}
 	raw, err := json.Marshal(d.root)
@@ -160,11 +173,18 @@ func (d *ClassConfigSpecDocument) Marshal() (json.RawMessage, error) {
 // Up-conversion must accept whatever an older API accepts, so a ConfigSpec that
 // is not a JSON object, or that a mapping cannot edit, is left as it is and
 // nothing is promoted. It never returns an error.
-func PromoteClassConfigSpec(spec *VirtualMachineClassSpec) error {
+//
+// The CPU and memory allocations are moved into spec.Resources, or removed for
+// a resource that spec.Resources already sets. legacyCPU reports that
+// policies.resources sets the CPU in cores, which spec.Resources cannot hold.
+func PromoteClassConfigSpec(spec *VirtualMachineClassSpec, legacyCPU ...bool) error {
 	original := spec.ConfigSpec
+	var resources VirtualMachineClassResources
+	spec.Resources.DeepCopyInto(&resources)
 	leaveUnpromoted := func() error {
 		// Start from the old wire's values, as a successful promotion does.
 		spec.ConfigSpec = original
+		spec.Resources = resources
 		spec.Advanced, spec.CPUAdvanced, spec.MemoryAdvanced = nil, nil, nil
 		spec.Hardware.Version = &IntRange{}
 		return nil
@@ -181,6 +201,9 @@ func PromoteClassConfigSpec(spec *VirtualMachineClassSpec) error {
 		return leaveUnpromoted()
 	}
 	if err := promoteClassHardwareVersion(spec, doc); err != nil {
+		return leaveUnpromoted()
+	}
+	if err := promoteClassAllocations(spec, doc, len(legacyCPU) > 0 && legacyCPU[0]); err != nil {
 		return leaveUnpromoted()
 	}
 	raw, err := doc.Marshal()
@@ -208,6 +231,9 @@ func ProjectClassConfigSpec(spec *VirtualMachineClassSpec) (json.RawMessage, err
 	if err := (classProjection{doc: doc}).projectHardwareVersion(spec); err != nil {
 		return nil, err
 	}
+	if err := projectClassAllocations(spec, doc); err != nil {
+		return nil, err
+	}
 	return doc.Marshal()
 }
 
@@ -223,6 +249,7 @@ func ProjectClassConfigSpecForOlderAPI(spec *VirtualMachineClassSpec) json.RawMe
 	_ = projectClassAdvanced(spec, doc)
 	_ = projectClassCompute(spec, doc, true)
 	_ = (classProjection{doc: doc, lenient: true}).projectHardwareVersion(spec)
+	_ = projectClassAllocations(spec, doc)
 	raw, err := doc.Marshal()
 	if err != nil {
 		return append(json.RawMessage(nil), spec.ConfigSpec...)

@@ -352,9 +352,9 @@ Non-privileged users cannot remove the annotation is because it is designed to b
 
 ### Configuration
 
-CPU and memory of a VM are derived from the `VirtualMachineClass` resource used to deploy the VM. Specifically, the `spec.configSpec.numCPUs` and `spec.configSpec.memoryMB` properties in the `VirtualMachineClass` resource dictate the number of CPUs and amount of memory allocated to the VM.
+CPU and memory of a VM are derived from the `VirtualMachineClass` resource used to deploy the VM. Specifically, the `spec.cpu` and `spec.memory` properties of the class dictate the number of vCPUs and the amount of memory allocated to the VM.
 
-Additionally, an administrator might also define certain policies in a `VirtualMachineClass` resource in the form of resource [reservations](https://docs.vmware.com/en/VMware-vSphere/7.0/com.vmware.vsphere.resmgmt.doc/GUID-8B88D3D8-E9D9-4C05-A065-B3DE1FFFB401.html) or [limits](https://docs.vmware.com/en/VMware-vSphere/7.0/com.vmware.vsphere.resmgmt.doc/GUID-117972E3-F5D3-4641-9EAC-F9DD2B0761C3.html). These are vSphere constructs reserve or set a ceiling on resources consumed by a VM. Users may view these policies by inspecting the `spec.configSpec.cpuAllocation` and `spec.configSpec.memoryAllocation` fields of a `VirtualMachineClass` resource.
+Additionally, an administrator might also define resource [reservations](https://docs.vmware.com/en/VMware-vSphere/7.0/com.vmware.vsphere.resmgmt.doc/GUID-8B88D3D8-E9D9-4C05-A065-B3DE1FFFB401.html) or [limits](https://docs.vmware.com/en/VMware-vSphere/7.0/com.vmware.vsphere.resmgmt.doc/GUID-117972E3-F5D3-4641-9EAC-F9DD2B0761C3.html) in a `VirtualMachineClass` resource. These are vSphere constructs that reserve or set a ceiling on resources consumed by a VM. Users may view them in the `spec.resources.requests` (reservations) and `spec.resources.limits` (limits) fields of a `VirtualMachineClass` resource.
 
 For an example, consider the following VM Class:
 
@@ -364,26 +364,30 @@ kind: VirtualMachineClass
 metadata:
   name: my-vm-class
 spec:
-  configSpec:
-    _typeName: VirtualMachineConfigSpec
-    cpuAllocation:
-      _typeName: ResourceAllocationInfo
-      limit: 400
-      reservation: 200
-    memoryAllocation:
-      _typeName: ResourceAllocationInfo
-      limit: 2048
-      reservation: 1024
-  hardware:
-    cpus: 2
-    memory: 4Gi
+  cpu:
+    default: 2
+  memory:
+    default: 4Gi
+  resources:
+    requests:
+      cpuFrequency:
+        default: 200MHz
+      memory:
+        default: 1Gi
+    limits:
+      cpuFrequency:
+        default: 400MHz
+      memory:
+        default: 2Gi
 ```
 
-A VM created with this VM class will have 2 CPUs and 4 GiB of memory. Additionally, the VM will be created with a guaranteed CPU bandwidth of 200MHz and 1024 MB of memory. The CPU bandwidth of the VM will never be allowed to exceed 400MHz and the memory will not exceed 2GB.
+A VM created with this VM class will have 2 vCPUs and 4 GiB of memory. Additionally, the VM will be created with a guaranteed CPU bandwidth of 200MHz and 1 GiB of memory. The CPU bandwidth of the VM will never be allowed to exceed 400MHz and the memory will not exceed 2 GiB.
 
-!!! note "Units for CPU reservations/limits are in MHz"
+Some allocation settings have no field in `spec.resources`, such as CPU and memory shares, and remain in `spec.configSpec.cpuAllocation` and `spec.configSpec.memoryAllocation`. A reservation or limit that `spec.resources` cannot express, such as a reservation of 0, may also remain there. A class converted from an older API version has its other reservations and limits moved to `spec.resources`.
 
-    Please note that the units for CPU are different in hardware and reservations/limits. Virtual hardware is specified in units of vCPUs, whereas CPU reservations/limits are in MHz. Memory can be specified in MiB, GiB, whereas memory reservations/limits are always in MB.
+!!! note "Units for CPU reservations and limits"
+
+    The units for CPU are different in the class size and in reservations and limits. The size is a number of vCPUs, whereas CPU reservations and limits are frequencies, in MHz or GHz.
 
 ### Status
 

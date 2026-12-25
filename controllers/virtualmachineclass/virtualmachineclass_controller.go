@@ -234,6 +234,9 @@ func vmClassHash(ctx *pkgctx.VirtualMachineClassContext, class *vmopv1.VirtualMa
 	if err != nil {
 		return "", fmt.Errorf("failed to project class %s presets: %w", class.Name, err)
 	}
+	// Conversion removes a ConfigSpec allocation that policies.resources
+	// replaces. It stays in the hash, so that the class keeps its hash.
+	raw = vmopv1.ProjectClassDroppedAllocations(&class.Spec, class.Annotations, raw)
 	if len(raw) == 0 {
 		// wcpsvc is expected to always set configSpec when creating a VM class.
 		return "", fmt.Errorf("%s configSpec is nil", class.Name)
@@ -306,12 +309,18 @@ func (r *Reconciler) reconcileInstance(ctx *pkgctx.VirtualMachineClassContext) e
 		}
 		vmClassInstance.Annotations[pkgconst.VirtualMachineClassHashAnnotationKey] = hash
 
-		// Copy the legacy CPU annotation, which an older API version needs to
-		// read the instance's CPU in cores, see vmopv1.ProjectClassCPUCores.
-		if legacyCPU, ok := ctx.VMClass.Annotations[vmopv1.ClassLegacyCPUAnnotationKey]; ok {
-			vmClassInstance.Annotations[vmopv1.ClassLegacyCPUAnnotationKey] = legacyCPU
-		} else {
-			delete(vmClassInstance.Annotations, vmopv1.ClassLegacyCPUAnnotationKey)
+		// Copy the annotations that an older API version needs to read the
+		// instance's allocation, see vmopv1.ProjectClassCPUCores and
+		// vmopv1.ProjectClassAllocations.
+		for _, key := range []string{
+			vmopv1.ClassLegacyCPUAnnotationKey,
+			vmopv1.ClassAllocationAnnotationKey,
+		} {
+			if value, ok := ctx.VMClass.Annotations[key]; ok {
+				vmClassInstance.Annotations[key] = value
+			} else {
+				delete(vmClassInstance.Annotations, key)
+			}
 		}
 
 		// Set a label to mark the instance as active.

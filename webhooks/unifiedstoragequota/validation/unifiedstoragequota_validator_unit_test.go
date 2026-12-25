@@ -34,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
+	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgcond "github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
@@ -1426,6 +1427,300 @@ func testVMRequestedCapacityHandlerHandleCreate() {
 							Expect(resp.RequestedCapacities[0].Capacity.String()).To(Equal(expected.RequestedCapacities[0].Capacity.String()))
 							Expect(resp.RequestedCapacities[0].StoragePolicyID).To(Equal(expected.RequestedCapacities[0].StoragePolicyID))
 							Expect(resp.RequestedCapacities[0].StorageClassName).To(Equal(expected.RequestedCapacities[0].StorageClassName))
+						})
+					})
+
+					Context("swap size comes from the VM, then the class", func() {
+						const gi = int64(1024 * 1024 * 1024)
+
+						// expectCapacity asserts the 10Gi image disk plus the given
+						// number of Gi of swap.
+						expectCapacity := func(swapGi int64) {
+							Expect(resp.Allowed).To(BeTrue())
+							Expect(int(resp.Result.Code)).To(Equal(http.StatusOK))
+							Expect(resp.RequestedCapacities).To(HaveLen(1))
+							Expect(resp.RequestedCapacities[0].Capacity.String()).To(
+								Equal(resource.NewQuantity((10+swapGi)*gi, resource.BinarySI).String()))
+						}
+
+						setClassAllocation := func(reservation string) {
+							reservedMemory := virtualmachine.MemoryQuantityToMb(resource.MustParse(reservation))
+							classConfigSpec.MemoryAllocation = &vimtypes.ResourceAllocationInfo{
+								Reservation: &reservedMemory,
+							}
+							rawConfigSpec, err = json.Marshal(classConfigSpec)
+							Expect(err).NotTo(HaveOccurred())
+							vmClass.Spec.ConfigSpec = rawConfigSpec
+						}
+
+						BeforeEach(func() {
+							vmi.Status.Disks = []vmopv1.VirtualMachineImageDiskInfo{
+								{
+									Name:  disk0,
+									Limit: resource.NewQuantity(10*gi, resource.BinarySI),
+								},
+							}
+						})
+
+						// swapGi is what a VM of a 4Gi class is charged. It is
+						// what was charged before conversion moved the class's
+						// ConfigSpec allocation to the typed resources, except
+						// where the entry says otherwise.
+						DescribeTableSubtree("the class was converted from v1alpha5",
+							func(allocation, request, limit string, swapGi int64) {
+								BeforeEach(func() {
+									old := &vmopv1a5.VirtualMachineClass{}
+									old.Spec.Hardware.Memory = *resource.NewQuantity(4*gi, resource.BinarySI)
+									configSpec := `{"_typeName":"VirtualMachineConfigSpec"}`
+									if allocation != "" {
+										configSpec = `{"_typeName":"VirtualMachineConfigSpec","memoryAllocation":` + allocation + `}`
+									}
+									old.Spec.ConfigSpec = []byte(configSpec)
+									if request != "" {
+										old.Spec.Policies.Resources.Requests.Memory = resource.MustParse(request)
+									}
+									if limit != "" {
+										old.Spec.Policies.Resources.Limits.Memory = resource.MustParse(limit)
+									}
+									hub := &vmopv1.VirtualMachineClass{}
+									Expect(old.ConvertTo(hub)).To(Succeed())
+									vmClass.Spec = hub.Spec
+								})
+
+								It("should charge swap", func() {
+									expectCapacity(swapGi)
+								})
+							},
+							Entry("ConfigSpec reservation", `{"reservation":1024}`, "", "", int64(3)),
+							Entry("ConfigSpec reservation of 0", `{"reservation":0}`, "", "", int64(4)),
+							Entry("ConfigSpec limit only", `{"limit":2048}`, "", "", int64(0)),
+							Entry("ConfigSpec reservation and limit of 0", `{"reservation":1024,"limit":0}`, "", "", int64(3)),
+							Entry("ConfigSpec reservation above its limit", `{"reservation":2048,"limit":1024}`, "", "", int64(2)),
+							Entry("no allocation", "", "", "", int64(0)),
+							Entry("policies limit of -1 and a ConfigSpec reservation", `{"reservation":1024}`, "", "-1", int64(3)),
+							// The rest follow policies.resources, as the
+							// provider does, where the ConfigSpec alone was
+							// read before: 0, 2, 3 and 0. A limit with no
+							// request reserves nothing.
+							Entry("policies request", "", "1Gi", "", int64(3)),
+							Entry("policies request and a ConfigSpec reservation", `{"reservation":2048}`, "1Gi", "", int64(3)),
+							Entry("policies limit and a ConfigSpec reservation", `{"reservation":1024}`, "", "2Gi", int64(4)),
+							Entry("policies limit only", "", "", "2Gi", int64(4)),
+						)
+
+						When("the class locks the reservation to the memory size", func() {
+							BeforeEach(func() {
+								setClassAllocation("1Gi")
+								vmClass.Spec.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvancedPolicy{
+									ReservationLockedToMax: vmopv1.FixedClassBool(true),
+								}
+								vm.Spec.Memory = resource.NewQuantity(8*gi, resource.BinarySI)
+							})
+
+							It("should not charge swap", func() {
+								expectCapacity(0)
+							})
+
+							When("the VM unlocks it", func() {
+								BeforeEach(func() {
+									vm.Spec.MemoryAdvanced = &vmopv1.VirtualMachineMemoryAdvancedSpec{
+										ReservationLockedToMax: ptr.To(false),
+									}
+								})
+
+								It("should charge swap", func() {
+									expectCapacity(7)
+								})
+							})
+						})
+
+						When("the class has a typed limit and no allocation in its ConfigSpec", func() {
+							BeforeEach(func() {
+								vmClass.Spec.ConfigSpec = nil
+								vmClass.Spec.Resources.Requests.Memory = nil
+								vmClass.Spec.Resources.Limits.Memory = vmopv1.FixedClassResource(
+									resource.MustParse("2Gi"))
+							})
+
+							It("should charge swap for the full size", func() {
+								expectCapacity(4)
+							})
+
+							When("the VM sets only a limit", func() {
+								BeforeEach(func() {
+									vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
+										Limits: &vmopv1.VirtualMachineResourceQuantity{
+											Memory: resource.NewQuantity(3*gi, resource.BinarySI),
+										},
+									}
+								})
+
+								It("should charge swap for the full size", func() {
+									expectCapacity(4)
+								})
+							})
+						})
+
+						When("the class has a typed request of 0 and a raw reservation", func() {
+							BeforeEach(func() {
+								setClassAllocation("1Gi")
+								vmClass.Spec.Resources.Requests.Memory = &vmopv1.ResourceQuantityRange{
+									Default: resource.NewQuantity(0, resource.BinarySI),
+								}
+							})
+
+							It("should charge swap for the raw reservation", func() {
+								expectCapacity(3)
+							})
+						})
+
+						When("the typed class request is not a whole number of MiB", func() {
+							BeforeEach(func() {
+								vmClass.Spec.ConfigSpec = nil
+								vmClass.Spec.Resources.Requests.Memory = vmopv1.FixedClassResource(
+									resource.MustParse("1500000000"))
+							})
+
+							It("should round it up, as the provider does", func() {
+								Expect(resp.RequestedCapacities).To(HaveLen(1))
+								// 4096 MiB less 1431 MiB.
+								Expect(resp.RequestedCapacities[0].Capacity.Value()).To(
+									Equal(10*gi + (4096-1431)*1024*1024))
+							})
+						})
+
+						When("the VM overrides the memory size", func() {
+							BeforeEach(func() {
+								// The class is 4Gi with a 2Gi reservation.
+								setClassAllocation("2Gi")
+								vm.Spec.Memory = resource.NewQuantity(8*gi, resource.BinarySI)
+							})
+
+							It("should charge swap for the VM's size, not the class's", func() {
+								expectCapacity(6)
+							})
+						})
+
+						When("the VM overrides the memory reservation", func() {
+							BeforeEach(func() {
+								setClassAllocation("2Gi")
+								vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
+									Requests: &vmopv1.VirtualMachineResourceQuantity{
+										Memory: resource.NewQuantity(3*gi, resource.BinarySI),
+									},
+								}
+							})
+
+							It("should charge swap for the VM's reservation, not the class's", func() {
+								expectCapacity(1)
+							})
+						})
+
+						When("the VM sets a reservation and the class has none", func() {
+							BeforeEach(func() {
+								vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
+									Requests: &vmopv1.VirtualMachineResourceQuantity{
+										Memory: resource.NewQuantity(1*gi, resource.BinarySI),
+									},
+								}
+							})
+
+							It("should charge swap for the VM's reservation", func() {
+								expectCapacity(3)
+							})
+						})
+
+						When("the VM reserves all of its memory", func() {
+							BeforeEach(func() {
+								setClassAllocation("1Gi")
+								vm.Spec.MemoryAdvanced = &vmopv1.VirtualMachineMemoryAdvancedSpec{
+									ReservationLockedToMax: ptr.To(true),
+								}
+							})
+
+							It("should not charge swap", func() {
+								expectCapacity(0)
+							})
+						})
+
+						When("the reservation is larger than the memory size", func() {
+							BeforeEach(func() {
+								setClassAllocation("8Gi")
+							})
+
+							It("should not charge negative swap", func() {
+								expectCapacity(0)
+							})
+						})
+
+						When("the class supplies the size and reservation only as typed fields", func() {
+							BeforeEach(func() {
+								vmClass.Spec.ConfigSpec = nil
+								vmClass.Spec.Resources.Requests.Memory = &vmopv1.ResourceQuantityRange{
+									Default: resource.NewQuantity(1*gi, resource.BinarySI),
+								}
+							})
+
+							It("should charge swap for the typed values", func() {
+								expectCapacity(3)
+							})
+						})
+
+						When("the class supplies the size and reservation only in the raw ConfigSpec", func() {
+							BeforeEach(func() {
+								vmClass.Spec.Memory = nil
+								setClassAllocation("1Gi")
+							})
+
+							It("should charge swap for the raw values", func() {
+								expectCapacity(3)
+							})
+						})
+
+						When("the class was promoted and its raw ConfigSpec no longer has the allocation", func() {
+							BeforeEach(func() {
+								// The raw ConfigSpec still exists but holds no memory
+								// allocation; the reservation is only in resources.
+								classConfigSpec.MemoryAllocation = nil
+								rawConfigSpec, err = json.Marshal(classConfigSpec)
+								Expect(err).NotTo(HaveOccurred())
+								vmClass.Spec.ConfigSpec = rawConfigSpec
+								vmClass.Spec.Resources.Requests.Memory = &vmopv1.ResourceQuantityRange{
+									Default: resource.NewQuantity(1*gi, resource.BinarySI),
+								}
+							})
+
+							It("should still charge swap", func() {
+								expectCapacity(3)
+							})
+						})
+
+						When("a typed class request and a raw reservation disagree", func() {
+							BeforeEach(func() {
+								setClassAllocation("2Gi")
+								vmClass.Spec.Resources.Requests.Memory = &vmopv1.ResourceQuantityRange{
+									Default: resource.NewQuantity(1*gi, resource.BinarySI),
+								}
+							})
+
+							It("should use the typed request, as the provider does", func() {
+								expectCapacity(3)
+							})
+						})
+
+						When("the class has a typed limit but no request", func() {
+							BeforeEach(func() {
+								// The provider lays the typed limit over the raw
+								// allocation, so the raw reservation applies.
+								setClassAllocation("2Gi")
+								vmClass.Spec.Resources.Limits.Memory = &vmopv1.ResourceQuantityRange{
+									Default: resource.NewQuantity(6*gi, resource.BinarySI),
+								}
+							})
+
+							It("should charge swap for the raw reservation", func() {
+								expectCapacity(2)
+							})
 						})
 					})
 

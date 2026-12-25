@@ -23,6 +23,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/google/go-cmp/cmp"
+
 	"k8s.io/apimachinery/pkg/api/apitesting/fuzzer"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -859,27 +861,252 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"latencySensitivity":{"level":"low"},"virtualNuma":{"coresPerNumaNode":3}}`))
 			})
 
-			It("leaves a ConfigSpec memory allocation raw and does not move it into resources", func() {
-				for _, raw := range []string{
-					`{"limit":2048,"reservation":1024,"shares":{"level":"normal","shares":0}}`,
-					`{"limit":-1,"reservation":512}`,
-					`{"limit":512,"reservation":1024}`,
-					`{"reservation":1024,"shares":{"level":"high"}}`,
-				} {
-					spoke := version.newSpoke()
-					Expect(json.Unmarshal([]byte(`{"spec":{"hardware":{"cpus":2,"memory":"4Gi"},"configSpec":{"memoryAllocation":`+raw+`}}}`), spoke)).To(Succeed())
-					var hub vmopv1.VirtualMachineClass
-					Expect(spoke.ConvertTo(&hub)).To(Succeed(), raw)
-					Expect(hub.Spec.Resources.Requests.Memory).To(BeNil(), raw)
-					Expect(hub.Spec.Resources.Limits.Memory).To(BeNil(), raw)
-					Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"memoryAllocation":`+raw+`}`), raw)
-
-					older := version.newSpoke()
-					Expect(older.ConvertFrom(&hub)).To(Succeed())
-					var again vmopv1.VirtualMachineClass
-					Expect(older.ConvertTo(&again)).To(Succeed())
-					Expect(apiequality.Semantic.DeepEqual(again.Spec, hub.Spec)).To(BeTrue(), raw)
+			Context("CPU and memory allocations", func() {
+				type olderResources struct {
+					Spec struct {
+						ConfigSpec json.RawMessage `json:"configSpec,omitempty"`
+						Policies   struct {
+							Resources struct {
+								Requests map[string]string `json:"requests,omitempty"`
+								Limits   map[string]string `json:"limits,omitempty"`
+							} `json:"resources,omitempty"`
+						} `json:"policies,omitempty"`
+					} `json:"spec"`
 				}
+
+				// convertUp converts an older class with the given ConfigSpec
+				// allocations and policies.resources to the hub.
+				convertUp := func(allocations, policies string) *vmopv1.VirtualMachineClass {
+					GinkgoHelper()
+					spec := `{"hardware":{"cpus":2,"memory":"4Gi"}`
+					if allocations != "" {
+						spec += `,"configSpec":{"_typeName":"VirtualMachineConfigSpec",` + allocations + `}`
+					}
+					if policies != "" {
+						spec += `,"policies":{"resources":` + policies + `}`
+					}
+					spoke := version.newSpoke()
+					Expect(json.Unmarshal([]byte(`{"spec":`+spec+`}}`), spoke)).To(Succeed())
+					hub := &vmopv1.VirtualMachineClass{}
+					Expect(spoke.ConvertTo(hub)).To(Succeed())
+					return hub
+				}
+
+				older := func(hub *vmopv1.VirtualMachineClass) (ctrlconversion.Convertible, olderResources) {
+					GinkgoHelper()
+					spoke := version.newSpoke()
+					Expect(spoke.ConvertFrom(hub.DeepCopy())).To(Succeed())
+					body, err := json.Marshal(spoke)
+					Expect(err).NotTo(HaveOccurred())
+					var out olderResources
+					Expect(json.Unmarshal(body, &out)).To(Succeed())
+					return spoke, out
+				}
+
+				// edit changes the older class's spec as an older client would,
+				// keeping its annotations, and converts the result up.
+				edit := func(spoke ctrlconversion.Convertible, change func(spec map[string]any)) *vmopv1.VirtualMachineClass {
+					GinkgoHelper()
+					body, err := json.Marshal(spoke)
+					Expect(err).NotTo(HaveOccurred())
+					var object map[string]any
+					Expect(json.Unmarshal(body, &object)).To(Succeed())
+					change(object["spec"].(map[string]any))
+					body, err = json.Marshal(object)
+					Expect(err).NotTo(HaveOccurred())
+					edited := version.newSpoke()
+					Expect(json.Unmarshal(body, edited)).To(Succeed())
+					hub := &vmopv1.VirtualMachineClass{}
+					Expect(edited.ConvertTo(hub)).To(Succeed())
+					return hub
+				}
+
+				mhz := func(r *vmopv1.CPUFrequencyRange) string {
+					if r == nil {
+						return "unset"
+					}
+					if r.Default == nil {
+						return "unlimited"
+					}
+					return string(*r.Default)
+				}
+				bytes := func(r *vmopv1.ResourceQuantityRange) string {
+					if r == nil {
+						return "unset"
+					}
+					if r.Default == nil {
+						return "unlimited"
+					}
+					return r.Default.String()
+				}
+				typed := func(hub *vmopv1.VirtualMachineClass) []string {
+					r := hub.Spec.Resources
+					return []string{
+						mhz(r.Requests.CPUFrequency), mhz(r.Limits.CPUFrequency),
+						bytes(r.Requests.Memory), bytes(r.Limits.Memory),
+					}
+				}
+
+				expectStable := func(hub *vmopv1.VirtualMachineClass) {
+					GinkgoHelper()
+					spoke, _ := older(hub)
+					again := &vmopv1.VirtualMachineClass{}
+					Expect(spoke.ConvertTo(again)).To(Succeed())
+					Expect(apiequality.Semantic.DeepEqual(again.Spec, hub.Spec)).To(BeTrue(),
+						cmp.Diff(hub.Spec, again.Spec))
+					Expect(again.Annotations[vmopv1.ClassAllocationAnnotationKey]).To(
+						Equal(hub.Annotations[vmopv1.ClassAllocationAnnotationKey]))
+					Expect(again.Annotations[vmopv1.ClassLegacyCPUAnnotationKey]).To(
+						Equal(hub.Annotations[vmopv1.ClassLegacyCPUAnnotationKey]))
+				}
+
+				DescribeTable("moves a ConfigSpec allocation into the typed resources",
+					func(allocations, residual string, expected []string) {
+						hub := convertUp(allocations, "")
+						Expect(typed(hub)).To(Equal(expected))
+						Expect(hub.Spec.ConfigSpec).To(MatchJSON(
+							`{"_typeName":"VirtualMachineConfigSpec",` + residual + `}`))
+						Expect(hub.Annotations).NotTo(HaveKey(vmopv1.ClassAllocationAnnotationKey))
+
+						// The older view reads every value in the ConfigSpec.
+						_, view := older(hub)
+						Expect(view.Spec.ConfigSpec).To(MatchJSON(
+							`{"_typeName":"VirtualMachineConfigSpec",` + allocations + `}`))
+						Expect(view.Spec.Policies.Resources.Requests).To(HaveEach("0"))
+						Expect(view.Spec.Policies.Resources.Limits).To(HaveEach("0"))
+						expectStable(hub)
+					},
+					Entry("reservation and limit, with custom shares kept",
+						`"cpuAllocation":{"reservation":1000,"limit":3000,"shares":{"level":"custom","shares":123}},`+
+							`"memoryAllocation":{"reservation":512,"limit":2048,"expandableReservation":false}`,
+						`"cpuAllocation":{"shares":{"level":"custom","shares":123}},`+
+							`"memoryAllocation":{"expandableReservation":false}`,
+						[]string{"1000MHz", "3000MHz", "512Mi", "2Gi"}),
+					Entry("reservation only",
+						`"cpuAllocation":{"reservation":1000},"memoryAllocation":{"reservation":512}`,
+						`"cpuAllocation":{},"memoryAllocation":{}`,
+						[]string{"1000MHz", "unset", "512Mi", "unset"}),
+					Entry("limit of -1",
+						`"cpuAllocation":{"limit":-1},"memoryAllocation":{"limit":-1}`,
+						`"cpuAllocation":{},"memoryAllocation":{}`,
+						[]string{"unset", "unlimited", "unset", "unlimited"}),
+					Entry("limit of 0 stays raw and the reservation moves",
+						`"cpuAllocation":{"reservation":500,"limit":0},"memoryAllocation":{"reservation":256,"limit":0}`,
+						`"cpuAllocation":{"limit":0},"memoryAllocation":{"limit":0}`,
+						[]string{"500MHz", "unset", "256Mi", "unset"}),
+					Entry("reservation of 0 stays raw",
+						`"cpuAllocation":{"reservation":0},"memoryAllocation":{"reservation":0,"limit":1024}`,
+						`"cpuAllocation":{"reservation":0},"memoryAllocation":{"reservation":0}`,
+						[]string{"unset", "unset", "unset", "1Gi"}),
+					Entry("reservation above its limit stays raw",
+						`"cpuAllocation":{"reservation":2000,"limit":1000},"memoryAllocation":{"reservation":512,"limit":256}`,
+						`"cpuAllocation":{"reservation":2000,"limit":1000},"memoryAllocation":{"reservation":512,"limit":256}`,
+						[]string{"unset", "unset", "unset", "unset"}),
+					Entry("values of the wrong type or sign stay raw",
+						`"cpuAllocation":{"reservation":"a","limit":-2},"memoryAllocation":{"reservation":-1}`,
+						`"cpuAllocation":{"reservation":"a","limit":-2},"memoryAllocation":{"reservation":-1}`,
+						[]string{"unset", "unset", "unset", "unset"}),
+				)
+
+				const both = `"cpuAllocation":{"reservation":7,"limit":9,"shares":{"level":"custom","shares":123}},` +
+					`"memoryAllocation":{"reservation":7,"limit":9}`
+
+				It("drops the allocation that policies.resources replaces and reads it back", func() {
+					hub := convertUp(both, `{"requests":{"cpu":"1","memory":"1Gi"}}`)
+					Expect(typed(hub)).To(Equal([]string{"unset", "unset", "1Gi", "unset"}))
+					Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec"}`))
+					// The cores wait for the host frequency, and the ConfigSpec
+					// MHz is not used in their place.
+					Expect(vmopv1.ParseClassLegacyCPU(hub.Annotations).Requests.Cores).To(Equal("1"))
+
+					_, view := older(hub)
+					Expect(view.Spec.ConfigSpec).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec",` + both + `}`))
+					Expect(view.Spec.Policies.Resources.Requests).To(HaveKeyWithValue("cpu", "1"))
+					Expect(view.Spec.Policies.Resources.Requests).To(HaveKeyWithValue("memory", "1Gi"))
+					expectStable(hub)
+				})
+
+				It("reads policies.resources back where it was written", func() {
+					hub := convertUp("", `{"requests":{"memory":"1Gi"},"limits":{"cpu":"2","memory":"2Gi"}}`)
+					Expect(hub.Spec.ConfigSpec).To(BeEmpty())
+					_, view := older(hub)
+					Expect(view.Spec.ConfigSpec).To(BeEmpty())
+					Expect(view.Spec.Policies.Resources.Requests).To(HaveKeyWithValue("memory", "1Gi"))
+					Expect(view.Spec.Policies.Resources.Limits).To(HaveKeyWithValue("memory", "2Gi"))
+					Expect(view.Spec.Policies.Resources.Limits).To(HaveKeyWithValue("cpu", "2"))
+					expectStable(hub)
+				})
+
+				DescribeTable("keeps a policies limit of -1 next to a ConfigSpec allocation",
+					func(allocations string, expected []string) {
+						hub := convertUp(allocations, `{"limits":{"cpu":"-1","memory":"-1"}}`)
+						Expect(typed(hub)).To(Equal(expected))
+						_, view := older(hub)
+						Expect(view.Spec.ConfigSpec).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec",` + allocations + `}`))
+						Expect(view.Spec.Policies.Resources.Limits).To(HaveKeyWithValue("cpu", "-1"))
+						Expect(view.Spec.Policies.Resources.Limits).To(HaveKeyWithValue("memory", "-1"))
+						expectStable(hub)
+					},
+					Entry("with a ConfigSpec limit",
+						`"cpuAllocation":{"reservation":100,"limit":3000},"memoryAllocation":{"limit":2048}`,
+						[]string{"100MHz", "3000MHz", "unset", "2Gi"}),
+					Entry("with a ConfigSpec limit of -1",
+						`"cpuAllocation":{"limit":-1},"memoryAllocation":{"limit":-1}`,
+						[]string{"unset", "unlimited", "unset", "unlimited"}),
+					Entry("with no ConfigSpec limit",
+						`"cpuAllocation":{"reservation":100},"memoryAllocation":{"reservation":128}`,
+						[]string{"100MHz", "unlimited", "128Mi", "unlimited"}),
+				)
+
+				It("takes an older writer's edit of a ConfigSpec allocation and keeps the rest", func() {
+					hub := convertUp(`"cpuAllocation":{"reservation":1000,"limit":3000},"memoryAllocation":{"reservation":512}`, "")
+					lower, upper := vmopv1.NewCPUFrequencyMHz(100), vmopv1.NewCPUFrequencyMHz(4000)
+					hub.Spec.Resources.Limits.CPUFrequency.Min = &lower
+					hub.Spec.Resources.Limits.CPUFrequency.Max = &upper
+					spoke, _ := older(hub)
+
+					edited := edit(spoke, func(spec map[string]any) {
+						cs := spec["configSpec"].(map[string]any)
+						cs["cpuAllocation"].(map[string]any)["reservation"] = 2000
+						delete(cs["memoryAllocation"].(map[string]any), "reservation")
+					})
+					Expect(typed(edited)).To(Equal([]string{"2000MHz", "3000MHz", "unset", "unset"}))
+					Expect(edited.Spec.Resources.Limits.CPUFrequency).To(Equal(hub.Spec.Resources.Limits.CPUFrequency))
+				})
+
+				It("takes policies.resources that an older writer adds", func() {
+					spoke, _ := older(convertUp(both, ""))
+					edited := edit(spoke, func(spec map[string]any) {
+						spec["policies"] = map[string]any{"resources": map[string]any{
+							"requests": map[string]any{"cpu": "1", "memory": "1Gi"},
+						}}
+					})
+					Expect(typed(edited)).To(Equal([]string{"unset", "unset", "1Gi", "unset"}))
+					Expect(edited.Spec.ConfigSpec).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec"}`))
+					Expect(vmopv1.ParseClassLegacyCPU(edited.Annotations).Requests.Cores).To(Equal("1"))
+					expectStable(edited)
+				})
+
+				It("uses the ConfigSpec allocation when an older writer removes policies.resources", func() {
+					spoke, _ := older(convertUp(both, `{"requests":{"cpu":"1","memory":"1Gi"}}`))
+					edited := edit(spoke, func(spec map[string]any) {
+						delete(spec, "policies")
+					})
+					Expect(typed(edited)).To(Equal([]string{"7MHz", "9MHz", "7Mi", "9Mi"}))
+					Expect(edited.Annotations).NotTo(HaveKey(vmopv1.ClassAllocationAnnotationKey))
+					Expect(edited.Annotations).NotTo(HaveKey(vmopv1.ClassLegacyCPUAnnotationKey))
+					expectStable(edited)
+				})
+
+				It("takes an older writer's edit of policies.resources", func() {
+					spoke, _ := older(convertUp(both, `{"requests":{"memory":"1Gi"}}`))
+					edited := edit(spoke, func(spec map[string]any) {
+						resources := spec["policies"].(map[string]any)["resources"].(map[string]any)
+						resources["requests"].(map[string]any)["memory"] = "2Gi"
+					})
+					Expect(bytes(edited.Spec.Resources.Requests.Memory)).To(Equal("2Gi"))
+					expectStable(edited)
+				})
 			})
 
 			// A v1alpha5 VM has none of these fields, so the class was the only

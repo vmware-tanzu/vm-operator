@@ -274,7 +274,7 @@ func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.Object
 	data.Spec.Hardware.Version = in.Spec.Hardware.Version
 	data.Spec.Hardware.InstanceStorage = in.Spec.Hardware.InstanceStorage
 	preserveClassCompute(&data.Spec, &in.Spec)
-	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClass")
+	return preserveClassData(&data.Spec, &data.Status, &in.ObjectMeta, outMeta, "VMClass")
 }
 
 // PreserveClassInstanceConversionData preserves the resources and device
@@ -292,12 +292,16 @@ func PreserveClassInstanceConversionData(in *VirtualMachineClassInstance, outMet
 	data.Spec.Hardware.Version = in.Spec.Hardware.Version
 	data.Spec.Hardware.InstanceStorage = in.Spec.Hardware.InstanceStorage
 	preserveClassCompute(&data.Spec.VirtualMachineClassSpec, &in.Spec.VirtualMachineClassSpec)
-	return preserveClassData(data, &in.ObjectMeta, outMeta, "VMClassInstance")
+	return preserveClassData(&data.Spec, &data.Status, &in.ObjectMeta, outMeta, "VMClassInstance")
 }
 
-func preserveClassData(in metav1.Object, inMeta, outMeta *metav1.ObjectMeta, kind string) error {
+func preserveClassData[S, T any](
+	spec *S, status *T,
+	inMeta, outMeta *metav1.ObjectMeta,
+	kind string,
+) error {
 	*outMeta = *inMeta.DeepCopy()
-	if err := utilconversion.MarshalData(in, outMeta); err != nil {
+	if err := utilconversion.MarshalSpecStatus(metav1.TypeMeta{}, spec, status, outMeta); err != nil {
 		return fmt.Errorf("preserve %s conversion data: %w", kind, err)
 	}
 	// The legacy CPU annotation holds the older API's cores, which that API

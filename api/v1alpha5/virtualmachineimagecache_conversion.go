@@ -44,7 +44,7 @@ func (dst *VirtualMachineImageCache) ConvertFrom(srcRaw ctrlconversion.Hub) erro
 	}
 
 	// Preserve Hub data on down-conversion except for metadata.
-	if err := utilconversion.MarshalData(src, dst); err != nil {
+	if err := utilconversion.MarshalSpecStatus(src.TypeMeta, &src.Spec, &src.Status, dst); err != nil {
 		return fmt.Errorf("failed to preserve v1alpha6 VirtualMachineImageCache data: %w", err)
 	}
 

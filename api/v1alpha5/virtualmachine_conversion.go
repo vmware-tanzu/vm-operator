@@ -5,7 +5,7 @@
 package v1alpha5
 
 import (
-	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	apiconversion "k8s.io/apimachinery/pkg/conversion"
 	ctrlconversion "sigs.k8s.io/controller-runtime/pkg/conversion"
 
@@ -54,7 +54,7 @@ func Convert_v1alpha6_VirtualMachineVolumeStatus_To_v1alpha5_VirtualMachineVolum
 }
 
 // Convert_v1alpha6_VMAffinitySpec_To_v1alpha5_VMAffinitySpec drops fields
-// that do not exist in v1alpha5; they are preserved via MarshalData on
+// that do not exist in v1alpha5; they are preserved via MarshalSpecStatus on
 // ConvertFrom.
 func Convert_v1alpha6_VMAffinitySpec_To_v1alpha5_VMAffinitySpec(
 	in *vmopv1.VMAffinitySpec, out *VMAffinitySpec, s apiconversion.Scope) error {
@@ -63,7 +63,7 @@ func Convert_v1alpha6_VMAffinitySpec_To_v1alpha5_VMAffinitySpec(
 }
 
 // Convert_v1alpha6_VMAntiAffinitySpec_To_v1alpha5_VMAntiAffinitySpec drops
-// fields that do not exist in v1alpha5; they are preserved via MarshalData on
+// fields that do not exist in v1alpha5; they are preserved via MarshalSpecStatus on
 // ConvertFrom.
 func Convert_v1alpha6_VMAntiAffinitySpec_To_v1alpha5_VMAntiAffinitySpec(
 	in *vmopv1.VMAntiAffinitySpec, out *VMAntiAffinitySpec, s apiconversion.Scope) error {
@@ -72,7 +72,7 @@ func Convert_v1alpha6_VMAntiAffinitySpec_To_v1alpha5_VMAntiAffinitySpec(
 }
 
 // Convert_v1alpha6_VirtualMachineAdvancedSpec_To_v1alpha5_VirtualMachineAdvancedSpec drops
-// fields that do not exist in v1alpha5; they are preserved via MarshalData on ConvertFrom.
+// fields that do not exist in v1alpha5; they are preserved via MarshalSpecStatus on ConvertFrom.
 func Convert_v1alpha6_VirtualMachineAdvancedSpec_To_v1alpha5_VirtualMachineAdvancedSpec(
 	in *vmopv1.VirtualMachineAdvancedSpec, out *VirtualMachineAdvancedSpec, s apiconversion.Scope) error {
 
@@ -80,7 +80,7 @@ func Convert_v1alpha6_VirtualMachineAdvancedSpec_To_v1alpha5_VirtualMachineAdvan
 }
 
 // Convert_v1alpha6_VirtualMachineNetworkInterfaceSpec_To_v1alpha5_VirtualMachineNetworkInterfaceSpec drops
-// fields that do not exist in v1alpha5; they are preserved via MarshalData on ConvertFrom.
+// fields that do not exist in v1alpha5; they are preserved via MarshalSpecStatus on ConvertFrom.
 func Convert_v1alpha6_VirtualMachineNetworkInterfaceSpec_To_v1alpha5_VirtualMachineNetworkInterfaceSpec(
 	in *vmopv1.VirtualMachineNetworkInterfaceSpec, out *VirtualMachineNetworkInterfaceSpec, s apiconversion.Scope) error {
 
@@ -144,7 +144,7 @@ func restore_v1alpha6_VirtualMachineNetworkInterfaces(dst, src *vmopv1.VirtualMa
 		dstIface := &dst.Spec.Network.Interfaces[i]
 		dstIface.ExternalRef = srcIface.ExternalRef
 		dstIface.PortSettingName = srcIface.PortSettingName
-		dstIface.IPAMModes = append([]corev1.IPFamily(nil), srcIface.IPAMModes...)
+		dstIface.IPAMModes = srcIface.IPAMModes
 		dstIface.Type = srcIface.Type
 		dstIface.VNUMANodeID = srcIface.VNUMANodeID
 		// UnitNumber is restored by Name only: the hub being restored into was
@@ -167,7 +167,7 @@ func restore_v1alpha6_VirtualMachineNetworkInterfaces(dst, src *vmopv1.VirtualMa
 }
 
 // Convert_v1alpha6_VirtualMachineCPUAllocationStatus_To_v1alpha5_VirtualMachineCPUAllocationStatus drops
-// v1alpha6 fields that do not exist in v1alpha5; they are preserved via MarshalData on ConvertFrom.
+// v1alpha6 fields that do not exist in v1alpha5; they are preserved via MarshalSpecStatus on ConvertFrom.
 func Convert_v1alpha6_VirtualMachineCPUAllocationStatus_To_v1alpha5_VirtualMachineCPUAllocationStatus(
 	in *vmopv1.VirtualMachineCPUAllocationStatus, out *VirtualMachineCPUAllocationStatus, s apiconversion.Scope) error {
 
@@ -175,7 +175,7 @@ func Convert_v1alpha6_VirtualMachineCPUAllocationStatus_To_v1alpha5_VirtualMachi
 }
 
 // Convert_v1alpha6_VirtualMachineMemoryAllocationStatus_To_v1alpha5_VirtualMachineMemoryAllocationStatus drops
-// v1alpha6 fields that do not exist in v1alpha5; they are preserved via MarshalData on ConvertFrom.
+// v1alpha6 fields that do not exist in v1alpha5; they are preserved via MarshalSpecStatus on ConvertFrom.
 func Convert_v1alpha6_VirtualMachineMemoryAllocationStatus_To_v1alpha5_VirtualMachineMemoryAllocationStatus(
 	in *vmopv1.VirtualMachineMemoryAllocationStatus, out *VirtualMachineMemoryAllocationStatus, s apiconversion.Scope) error {
 
@@ -223,15 +223,10 @@ func restore_v1alpha6_VirtualMachineNetworkVLANs(dst, src *vmopv1.VirtualMachine
 }
 
 func restore_v1alpha6_VirtualMachineHardwareDevices(dst, src *vmopv1.VirtualMachine) {
-	if src.Spec.Hardware == nil {
+	hw := src.Spec.Hardware
+	if hw == nil || (len(hw.VGPUs) == 0 && len(hw.DynamicDirectPathIODevices) == 0) {
 		return
 	}
-	if len(src.Spec.Hardware.VGPUs) == 0 &&
-		len(src.Spec.Hardware.DynamicDirectPathIODevices) == 0 {
-
-		return
-	}
-	hw := src.Spec.Hardware.DeepCopy()
 	if dst.Spec.Hardware == nil {
 		dst.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{}
 	}
@@ -320,6 +315,52 @@ func (src *VirtualMachine) ConvertTo(dstRaw ctrlconversion.Hub) error {
 	return nil
 }
 
+// These fields use the hub's JSON names so that older readers can restore
+// the annotation. Keep this projection in sync with ConvertTo above.
+type preservedVMSpec struct {
+	ReservedProfileName       *string                                  `json:"reservedProfileName,omitempty"`
+	Affinity                  *vmopv1.AffinitySpec                     `json:"affinity,omitempty"`
+	VolumeAttributesClassName string                                   `json:"volumeAttributesClassName,omitempty"`
+	Bootstrap                 *vmopv1.VirtualMachineBootstrapSpec      `json:"bootstrap,omitempty"`
+	Network                   *vmopv1.VirtualMachineNetworkSpec        `json:"network,omitempty"`
+	Advanced                  *vmopv1.VirtualMachineAdvancedSpec       `json:"advanced,omitempty"`
+	Hardware                  *vmopv1.VirtualMachineHardwareSpec       `json:"hardware,omitempty"`
+	CPU                       *resource.Quantity                       `json:"cpu,omitempty"`
+	Memory                    *resource.Quantity                       `json:"memory,omitempty"`
+	Resources                 *vmopv1.VirtualMachineResourcesSpec      `json:"resources,omitempty"`
+	CPUAdvanced               *vmopv1.VirtualMachineCPUAdvancedSpec    `json:"cpuAdvanced,omitempty"`
+	MemoryAdvanced            *vmopv1.VirtualMachineMemoryAdvancedSpec `json:"memoryAdvanced,omitempty"`
+}
+
+func preserveVMSpec(src *vmopv1.VirtualMachine) *preservedVMSpec {
+	// Reuse the restore logic to select nested fields shared with v1alpha5.
+	var saved vmopv1.VirtualMachine
+	restore_v1alpha6_VirtualMachineAdvanced(&saved, src)
+	restore_v1alpha6_VirtualMachineAffinityRequiredDuringExecution(&saved, src)
+	restore_v1alpha6_VirtualMachineBootstrapDisabled(&saved, src)
+	s := &src.Spec
+	spec := &preservedVMSpec{
+		ReservedProfileName:       s.ReservedProfileName,
+		Affinity:                  saved.Spec.Affinity,
+		VolumeAttributesClassName: s.VolumeAttributesClassName,
+		Bootstrap:                 saved.Spec.Bootstrap,
+		Network:                   s.Network,
+		Advanced:                  saved.Spec.Advanced,
+		CPU:                       s.CPU,
+		Memory:                    s.Memory,
+		Resources:                 s.Resources,
+		CPUAdvanced:               s.CPUAdvanced,
+		MemoryAdvanced:            s.MemoryAdvanced,
+	}
+	if hw := s.Hardware; hw != nil && (len(hw.VGPUs) > 0 || len(hw.DynamicDirectPathIODevices) > 0) {
+		spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{
+			VGPUs:                      hw.VGPUs,
+			DynamicDirectPathIODevices: hw.DynamicDirectPathIODevices,
+		}
+	}
+	return spec
+}
+
 // ConvertFrom converts the hub version to this VirtualMachine.
 func (dst *VirtualMachine) ConvertFrom(srcRaw ctrlconversion.Hub) error {
 	src := srcRaw.(*vmopv1.VirtualMachine)
@@ -327,8 +368,8 @@ func (dst *VirtualMachine) ConvertFrom(srcRaw ctrlconversion.Hub) error {
 		return err
 	}
 
-	// Preserve Hub data on down-conversion except for metadata
-	return utilconversion.MarshalData(src, dst)
+	// ConvertTo replaces the entire status but restores only selected spec fields.
+	return utilconversion.MarshalSpecStatus(src.TypeMeta, preserveVMSpec(src), &src.Status, dst)
 }
 
 // ConvertTo converts this VirtualMachineList to the Hub version.

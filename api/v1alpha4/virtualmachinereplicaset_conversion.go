@@ -70,7 +70,7 @@ func (dst *VirtualMachineReplicaSet) ConvertFrom(srcRaw ctrlconversion.Hub) erro
 	}
 
 	// Preserve Hub data on down-conversion except for metadata
-	return utilconversion.MarshalData(src, dst)
+	return utilconversion.MarshalSpecStatus(src.TypeMeta, &src.Spec, &src.Status, dst)
 }
 
 // ConvertTo converts this VirtualMachineReplicaSetList to the Hub version.

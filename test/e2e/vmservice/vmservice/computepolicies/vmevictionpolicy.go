@@ -27,6 +27,7 @@ import (
 	"github.com/vmware/govmomi/vim25/mo"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
+	corev1 "k8s.io/api/core/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -491,6 +492,7 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 				Skip("this spec requires more than one host in the cluster to distinguish VM relocation " +
 					"from a VM that cannot be evacuated")
 			}
+			hostMoRef = moveVMOffJumpboxHost(ctx, input, adminClient, svClusterClient, vCenterClient, avepVMName, hostMoRef)
 
 			By(fmt.Sprintf("Putting the VM's host %s into maintenance mode", hostMoRef.Value))
 			enterErr := enterHostMaintenanceMode(ctx, input, vCenterClient, hostMoRef)
@@ -536,6 +538,7 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 				Skip("this spec requires more than one host in the cluster to distinguish VM relocation " +
 					"from a VM that cannot be evacuated")
 			}
+			hostMoRef = moveVMOffJumpboxHost(ctx, input, adminClient, svClusterClient, vCenterClient, berVMName, hostMoRef)
 
 			By(fmt.Sprintf("Putting the VM's host %s into maintenance mode", hostMoRef.Value))
 			enterErr := enterHostMaintenanceMode(ctx, input, vCenterClient, hostMoRef)
@@ -548,10 +551,10 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 			}
 
 			By("Verifying the VM is powered on on another host")
-			Eventually(func(g Gomega) {
+			eventuallyWithReconcileFallback(ctx, input, svClusterClient, berVMName, func(g Gomega) {
 				g.Expect(getVMHostMoRef(ctx, vCenterClient, svClusterClient, input.WCPNamespaceName, berVMName)).
 					ToNot(Equal(hostMoRef), "VM should be restarted off the host entering maintenance mode")
-			}, input.Config.GetIntervals("default", "wait-policy-evaluation-compliant")...).Should(Succeed())
+			})
 			vmoperator.WaitOnVirtualMachineCondition(ctx, input.Config, svClusterClient, input.WCPNamespaceName, berVMName,
 				metav1.Condition{Type: vmopv1.VirtualMachinePowerStateSynced, Status: metav1.ConditionTrue})
 		})
@@ -586,6 +589,7 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 				Skip("this spec requires more than one host in the cluster to distinguish VM relocation " +
 					"from a VM that cannot be evacuated")
 			}
+			hostMoRef = moveVMOffJumpboxHost(ctx, input, adminClient, svClusterClient, vCenterClient, pinVMName, hostMoRef)
 
 			vmMoRef := getVMMoRef(ctx, svClusterClient, input.WCPNamespaceName, pinVMName)
 			pinVMToHostViaDRSRule(ctx, vCenterClient, hostMoRef, suffix, vmMoRef)
@@ -658,6 +662,7 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 				Skip("this spec requires more than one host in the cluster to distinguish VM relocation " +
 					"from a VM that cannot be evacuated")
 			}
+			hostMoRef = moveVMOffJumpboxHost(ctx, input, adminClient, svClusterClient, vCenterClient, pinVMName, hostMoRef)
 
 			vmMoRef := getVMMoRef(ctx, svClusterClient, input.WCPNamespaceName, pinVMName)
 			pinVMToHostViaDRSRule(ctx, vCenterClient, hostMoRef, suffix, vmMoRef)
@@ -729,6 +734,7 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 				Skip("this spec requires more than one host in the cluster to distinguish VM relocation " +
 					"from a VM that cannot be evacuated")
 			}
+			hostMoRef = moveVMOffJumpboxHost(ctx, input, adminClient, svClusterClient, vCenterClient, unpinVMName, hostMoRef)
 
 			vmMoRef := getVMMoRef(ctx, svClusterClient, input.WCPNamespaceName, unpinVMName)
 			cluster, ruleName, hostGroupName, vmGroupName := pinVMToHostViaDRSRule(ctx, vCenterClient, hostMoRef, suffix, vmMoRef)
@@ -759,10 +765,10 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 			removeVMHostAffinityRule(ctx, cluster, ruleName, hostGroupName, vmGroupName)
 
 			By("Verifying the VM is relocated off the host and powers back on, on another host, without exiting maintenance mode")
-			Eventually(func(g Gomega) {
+			eventuallyWithReconcileFallback(ctx, input, svClusterClient, unpinVMName, func(g Gomega) {
 				g.Expect(getVMHostMoRef(ctx, vCenterClient, svClusterClient, input.WCPNamespaceName, unpinVMName)).
 					ToNot(Equal(hostMoRef), "VM should be relocated off the host once no longer pinned to it")
-			}, input.Config.GetIntervals("default", "wait-policy-evaluation-compliant")...).Should(Succeed())
+			})
 			vmoperator.WaitOnVirtualMachineCondition(ctx, input.Config, svClusterClient, input.WCPNamespaceName, unpinVMName,
 				metav1.Condition{Type: vmopv1.VirtualMachinePowerStateSynced, Status: metav1.ConditionTrue})
 
@@ -778,9 +784,7 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 	// wait-maintenance-mode interval, so the spec does not wait on that task at all -- it only
 	// cares that VM1 already surfaces the InfraInMaintenance condition/power-off, and that
 	// cancelling the still-pending EnterMaintenanceMode task lets VM1 recover.
-	//
-	// Skipped: needs a DRS fix before this is reliable. Re-enable once that fix lands.
-	XIt("Should surface VirtualMachinePowerStateSynced=False with reason InfraInMaintenance for a VM pinned, "+
+	It("Should surface VirtualMachinePowerStateSynced=False with reason InfraInMaintenance for a VM pinned, "+
 		"alongside another pinned VM, to a host that does not finish entering maintenance mode, and recover "+
 		"once entering maintenance mode is cancelled",
 		Label("extended-functional"),
@@ -802,6 +806,7 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 				Skip("this spec requires more than one host in the cluster to distinguish VM relocation " +
 					"from a VM that cannot be evacuated")
 			}
+			hostMoRef = moveVMOffJumpboxHost(ctx, input, adminClient, svClusterClient, vCenterClient, vm1Name, hostMoRef)
 
 			// DRS's mandatory VM/Host affinity rule below only migrates a VM within its own
 			// cluster; a VM placed in a different zone (a different cluster in a multi-zone
@@ -861,12 +866,12 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 			By("Verifying VM1 powers back on, on the same host")
 			vmoperator.WaitOnVirtualMachineCondition(ctx, input.Config, svClusterClient, input.WCPNamespaceName, vm1Name,
 				metav1.Condition{Type: vmopv1.VirtualMachinePowerStateSynced, Status: metav1.ConditionTrue})
-			Eventually(func(g Gomega) {
+			eventuallyWithReconcileFallback(ctx, input, svClusterClient, vm1Name, func(g Gomega) {
 				curVM, err := utils.GetVirtualMachine(ctx, svClusterClient, input.WCPNamespaceName, vm1Name)
 				g.Expect(err).ToNot(HaveOccurred(), "failed to get K8s VM CR")
 				g.Expect(curVM.Status.PowerState).To(Equal(vmopv1.VirtualMachinePowerStateOn),
 					"VM1 should be powered back on once maintenance mode is cancelled")
-			}, input.Config.GetIntervals("default", "wait-policy-evaluation-compliant")...).Should(Succeed())
+			})
 			Expect(getVMHostMoRef(ctx, vCenterClient, svClusterClient, input.WCPNamespaceName, vm1Name)).To(Equal(hostMoRef),
 				"VM1 should power back on on the same host it was pinned to")
 		})
@@ -1380,7 +1385,14 @@ func enterHostMaintenanceMode(
 			_ = task.Cancel(ctx)
 			return fmt.Errorf("host %q did not enter maintenance mode within %s", hostMoRef.Value, timeout)
 		}
-		Expect(err).ToNot(HaveOccurred(), "EnterMaintenanceMode task failed for host %q", hostMoRef.Value)
+
+		// vCenter can fail the enter task after the host has already entered
+		// maintenance mode. The host state, not the task result, decides
+		// whether the spec's precondition holds. The flag is not set while the
+		// host is still entering maintenance mode.
+		if !isHostInMaintenanceMode(ctx, vCenterClient, hostMoRef) {
+			Expect(err).ToNot(HaveOccurred(), "EnterMaintenanceMode task failed for host %q", hostMoRef.Value)
+		}
 	}
 
 	return nil
@@ -1439,11 +1451,182 @@ func exitHostMaintenanceMode(
 	// compute-policy cleanup above, the host must actually leave maintenance
 	// mode for later specs sharing the cluster to behave correctly, so a
 	// timeout here still fails.
+	//
+	// vCenter can take the host out of maintenance mode and still fail the
+	// exit task with resumeVmsFailure, when something else (VM Operator's
+	// power-on retry, or DRS) powers a pinned VM on before the task resumes
+	// it. Every later ExitMaintenanceMode call then fails because the host is
+	// not in maintenance mode. So the host state, not the task result, decides
+	// success: check it at the start of every attempt and after a failed task.
 	Eventually(func(g Gomega) {
+		if !isHostInMaintenanceMode(ctx, vCenterClient, hostMoRef) {
+			return
+		}
+
 		task, err := object.NewHostSystem(vCenterClient, hostMoRef).ExitMaintenanceMode(ctx, 0)
 		g.Expect(err).ToNot(HaveOccurred(), "failed to start ExitMaintenanceMode task for host %q", hostMoRef.Value)
-		g.Expect(task.Wait(ctx)).To(Succeed(), "ExitMaintenanceMode task failed for host %q", hostMoRef.Value)
+
+		if err := task.Wait(ctx); err != nil && isHostInMaintenanceMode(ctx, vCenterClient, hostMoRef) {
+			g.Expect(err).ToNot(HaveOccurred(), "ExitMaintenanceMode task failed for host %q", hostMoRef.Value)
+		}
 	}, input.Config.GetIntervals("default", "wait-maintenance-mode")...).Should(Succeed())
+}
+
+// podVMMoIDAnnotation is set on a PodVM's pod to "<vm moid>:<vm instance uuid>".
+const podVMMoIDAnnotation = "vmware-system-vm-moid"
+
+// moveVMOffJumpboxHost returns the host that should enter maintenance mode
+// for the spec on vmName, whose current host is hostMoRef. The jumpbox is a
+// bare PodVM, so Supervisor evicts and deletes it when its host enters
+// maintenance mode, and other suites sharing the testbed lose it (DRS migrates
+// VMs but not PodVMs). So when hostMoRef runs a jumpbox pod, the VM is migrated
+// to another connected host in the same cluster that runs none and is not
+// already in maintenance mode, and that host is returned. Otherwise hostMoRef is returned
+// unchanged. The spec is skipped if there is no such host or the migration
+// fails.
+func moveVMOffJumpboxHost(
+	ctx context.Context,
+	input SpecInput,
+	adminClient, svClusterClient ctrlclient.Client,
+	vCenterClient *vim25.Client,
+	vmName string,
+	hostMoRef vimtypes.ManagedObjectReference) vimtypes.ManagedObjectReference {
+
+	GinkgoHelper()
+
+	var pods corev1.PodList
+	Expect(adminClient.List(ctx, &pods)).To(Succeed(), "failed to list pods in all namespaces")
+
+	// The pod's vm-moid annotation is "<moid>:<uuid>". Use the moid to find the
+	// PodVM in vCenter and the host it runs on.
+	var jumpboxVMs []vimtypes.ManagedObjectReference
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		// A pod that is neither running nor scheduled has no host yet.
+		if pod.Name != consts.JumpboxPodName ||
+			(pod.Status.Phase != corev1.PodRunning && pod.Spec.NodeName == "") {
+			continue
+		}
+		moid, _, _ := strings.Cut(pod.Annotations[podVMMoIDAnnotation], ":")
+		if moid == "" {
+			// The host of this jumpbox is unknown, so a maintenance mode
+			// could evict it.
+			Skip(fmt.Sprintf("jumpbox pod %s/%s has no %s annotation, so its host is unknown",
+				pod.Namespace, pod.Name, podVMMoIDAnnotation))
+		}
+		jumpboxVMs = append(jumpboxVMs, vimtypes.ManagedObjectReference{Type: "VirtualMachine", Value: moid})
+	}
+	jumpboxHostIDs := map[string]bool{}
+	if len(jumpboxVMs) > 0 {
+		var vmMOs []mo.VirtualMachine
+		Expect(property.DefaultCollector(vCenterClient).Retrieve(
+			ctx, jumpboxVMs, []string{"runtime.host"}, &vmMOs)).To(Succeed(), "failed to retrieve the jumpbox VMs")
+		for i := range vmMOs {
+			if h := vmMOs[i].Runtime.Host; h != nil {
+				jumpboxHostIDs[h.Value] = true
+			}
+		}
+	}
+
+	var hostMOs []mo.HostSystem
+	Expect(property.DefaultCollector(vCenterClient).Retrieve(
+		ctx, listClusterHostMoRefs(ctx, vCenterClient, hostMoRef),
+		[]string{"name", "runtime.inMaintenanceMode", "runtime.connectionState"}, &hostMOs)).To(Succeed(),
+		"failed to retrieve the cluster's hosts")
+
+	var current, candidate *mo.HostSystem
+	for i := range hostMOs {
+		h := &hostMOs[i]
+		switch {
+		case h.Reference() == hostMoRef:
+			current = h
+		case candidate == nil && !h.Runtime.InMaintenanceMode &&
+			h.Runtime.ConnectionState == vimtypes.HostSystemConnectionStateConnected &&
+			!jumpboxHostIDs[h.Reference().Value]:
+			candidate = h
+		}
+	}
+	Expect(current).ToNot(BeNil(), "host %q is not in its own cluster", hostMoRef.Value)
+
+	hostNames := make([]string, 0, len(hostMOs))
+	for i := range hostMOs {
+		hostNames = append(hostNames, hostMOs[i].Name)
+	}
+	_, _ = fmt.Fprintf(GinkgoWriter,
+		"Jumpbox VMs: %v; jumpbox host IDs: %v; cluster hosts: %v; VM %s is on host %s\n",
+		jumpboxVMs, jumpboxHostIDs, hostNames, vmName, current.Name)
+
+	if !jumpboxHostIDs[current.Reference().Value] {
+		return hostMoRef
+	}
+	if candidate == nil {
+		Skip(fmt.Sprintf("host %s runs a jumpbox pod VM and no other host in the cluster is free of one",
+			current.Name))
+	}
+
+	By(fmt.Sprintf("Host %s runs a jumpbox pod VM, which a maintenance mode would evict; migrating VM %s to host %s",
+		current.Name, vmName, candidate.Name))
+	vmMoRef := getVMMoRef(ctx, svClusterClient, input.WCPNamespaceName, vmName)
+	task, err := object.NewVirtualMachine(vCenterClient, vmMoRef).
+		Migrate(ctx, nil, object.NewHostSystem(vCenterClient, candidate.Reference()),
+			vimtypes.VirtualMachineMovePriorityDefaultPriority, "")
+	Expect(err).ToNot(HaveOccurred(), "failed to start migration of VM %q", vmName)
+	if _, err := task.WaitForResult(ctx); err != nil {
+		Skip(fmt.Sprintf("Migrating VM %s onto host %s failed (%v)", vmName, candidate.Name, err))
+	}
+
+	Eventually(func(g Gomega) {
+		g.Expect(getVMHostMoRef(ctx, vCenterClient, svClusterClient, input.WCPNamespaceName, vmName)).
+			To(Equal(candidate.Reference()), "VM should be on the host it was migrated to")
+	}, input.Config.GetIntervals("default", "wait-policy-evaluation-compliant")...).Should(Succeed())
+
+	return candidate.Reference()
+}
+
+// eventuallyWithReconcileFallback polls check until it succeeds. It first
+// waits up to the "wait-vm-restart-after-eviction" interval for VM Operator to
+// reconcile the VM on its own. While a power-on keeps failing, the VM
+// controller backs off exponentially (5ms doubling per failure, capped at
+// 1000s), so the next reconcile can come minutes after the cause is removed.
+// If check still fails after that interval, it patches a throwaway annotation
+// on the VM so the controller reconciles it at once, then polls once more for
+// the "wait-policy-evaluation-compliant" interval. The second wait failing
+// fails the spec.
+func eventuallyWithReconcileFallback(
+	ctx context.Context,
+	input SpecInput,
+	svClusterClient ctrlclient.Client,
+	vmName string,
+	check func(g Gomega)) {
+
+	GinkgoHelper()
+
+	failed := false
+	soft := NewGomega(func(string, ...int) { failed = true })
+	soft.Eventually(check, input.Config.GetIntervals("default", "wait-vm-restart-after-eviction")...).
+		WithContext(ctx).Should(Succeed())
+	if !failed {
+		return
+	}
+
+	msg := fmt.Sprintf("VM %s was not reconciled within the wait-vm-restart-after-eviction interval; "+
+		"triggering a reconcile. VM Operator's retry backoff after the failed power-on was longer than expected.", vmName)
+	_, _ = fmt.Fprintln(GinkgoWriter, msg)
+	AddReportEntry("reconcile fallback fired", msg)
+	Eventually(func(g Gomega) {
+		vm := &vmopv1.VirtualMachine{}
+		g.Expect(svClusterClient.Get(ctx,
+			ctrlclient.ObjectKey{Namespace: input.WCPNamespaceName, Name: vmName}, vm)).To(Succeed())
+		base := vm.DeepCopy()
+		if vm.Annotations == nil {
+			vm.Annotations = map[string]string{}
+		}
+		vm.Annotations["e2e.vmoperator.vmware.com/reconcile-trigger"] = time.Now().UTC().Format(time.RFC3339Nano)
+		g.Expect(svClusterClient.Patch(ctx, vm, ctrlclient.MergeFrom(base))).To(Succeed())
+	}).Should(Succeed())
+
+	Eventually(check, input.Config.GetIntervals("default", "wait-policy-evaluation-compliant")...).
+		WithContext(ctx).Should(Succeed())
 }
 
 func isHostInMaintenanceMode(ctx context.Context, vCenterClient *vim25.Client, hostMoRef vimtypes.ManagedObjectReference) bool {

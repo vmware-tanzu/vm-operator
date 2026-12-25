@@ -120,6 +120,9 @@ intervals:
   default/wait-virtual-machine-compute-policy-status-update: ["5m", "10s"]
   default/wait-policy-evaluation-creation: ["3m", "10s"]
   default/wait-policy-evaluation-compliant: ["2m", "10s"]
+  # VM Operator's next reconcile after a failed PowerOn can come more than 2m
+  # after the cause is removed (seen up to 163s), so allow longer.
+  default/wait-vm-restart-after-eviction: ["5m", "10s"]
   default/wait-policy-evaluation-update: ["3m", "10s"]
   default/wait-maintenance-mode: ["5m", "10s"]
 

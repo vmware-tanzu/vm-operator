@@ -12,8 +12,12 @@ This refactor leaves field restoration, API schemas and the webhook registration
 
 ## Phase 2
 
-Only the v1alpha5 VirtualMachine writer stores a subset of the hub spec. Retain the hub JSON field names and full status so the existing reader works with either annotation. Save the complete hub network spec to avoid duplicating the NIC schema. Restore only hub-only fields and explicit DHCP false values, matching NICs by name so client edits and reordering on the spoke survive. Keep the other kinds and versions on the phase 1 writer.
+The v1alpha5 VirtualMachine writer stores a subset of the hub spec. Retain the hub JSON field names and full status so the existing reader works with either annotation. Save the complete hub network spec to avoid duplicating the NIC schema. Restore only hub-only fields and explicit DHCP false values, matching NICs by name so client edits and reordering on the spoke survive.
 
 ## VM restoration
 
 When converting a VM back to the hub, transfer hardware, affinity, policies and NIC IPAM modes from the freshly decoded annotation wherever the reader previously copied them. Keep spoke CD-ROM edits and match controller fields by name. Preserve explicitly empty policy lists. Assign decoded IPAM modes directly in v1alpha2–v1alpha5 because the writer omits empty lists. Verify ownership with mutation tests and measure allocations across all five spokes.
+
+## VirtualMachineGroup
+
+Share the v1alpha2–v1alpha5 annotation writer and reader in v1alpha6. Copy only `spec.bootOrder[].powerOffDelay` in both directions using hub types. Keep every boot order position, including entries without a delay, and restore only positions still present in the spoke. Verify that both full and compact annotations preserve spoke edits.

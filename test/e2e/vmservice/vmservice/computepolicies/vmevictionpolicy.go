@@ -778,12 +778,11 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 
 	// Unlike the two pinned-VM Its above, this one pins *two* powered-on VMs to the host and
 	// enters maintenance mode via enterHostMaintenanceModeNoWait rather than
-	// enterHostMaintenanceMode: with two mandatorily-pinned VMs to evacuate instead of one, and
-	// only an Optional (rather than Mandatory) AutomaticVMEvictionPolicy backing the tag/autoevac
-	// mechanism, the host is not expected to reliably finish entering maintenance mode within the
-	// wait-maintenance-mode interval, so the spec does not wait on that task at all -- it only
-	// cares that VM1 already surfaces the InfraInMaintenance condition/power-off, and that
-	// cancelling the still-pending EnterMaintenanceMode task lets VM1 recover.
+	// enterHostMaintenanceMode. Only VM1 references the Optional AutomaticVMEvictionPolicy; VM2
+	// has no policy, so nothing evacuates it. It stays powered on and keeps the host stuck in
+	// "entering maintenance mode", so the spec does not wait on that task at all -- it only
+	// cares that VM1 surfaces the InfraInMaintenance condition/power-off, and that cancelling
+	// the still-pending EnterMaintenanceMode task lets VM1 recover.
 	It("Should surface VirtualMachinePowerStateSynced=False with reason InfraInMaintenance for a VM pinned, "+
 		"alongside another pinned VM, to a host that does not finish entering maintenance mode, and recover "+
 		"once entering maintenance mode is cancelled",
@@ -816,14 +815,12 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 			Expect(err).ToNot(HaveOccurred(), "failed to get K8s VM1 CR")
 			Expect(vm1.Status.Zone).ToNot(BeEmpty(), "VM1 should have a zone assigned")
 
-			By(fmt.Sprintf("Creating the second VM in VM1's zone %q, also referencing the Optional policy", vm1.Status.Zone))
-			vm2Labels := make(map[string]string, len(matchLabel)+1)
-			for k, v := range matchLabel {
-				vm2Labels[k] = v
-			}
-			vm2Labels["topology.kubernetes.io/zone"] = vm1.Status.Zone
-			createAndWaitForPoweredOnVM(ctx, input, svClusterClient, vm2Name, vm2Labels,
-				explicitPolicyRef(automaticVMEvictionPolicyKind, evacuationPolicy.Name))
+			// VM2 deliberately has no policy and does not match the label. Nothing evacuates
+			// it, so it stays powered on and keeps the host stuck in "entering maintenance
+			// mode", while VM1 (tagged by the policy) is the one DRS powers off.
+			By(fmt.Sprintf("Creating the second VM in VM1's zone %q, without any policy", vm1.Status.Zone))
+			vm2Labels := map[string]string{"topology.kubernetes.io/zone": vm1.Status.Zone}
+			createAndWaitForPoweredOnVM(ctx, input, svClusterClient, vm2Name, vm2Labels)
 
 			vm1MoRef := getVMMoRef(ctx, svClusterClient, input.WCPNamespaceName, vm1Name)
 			vm2MoRef := getVMMoRef(ctx, svClusterClient, input.WCPNamespaceName, vm2Name)

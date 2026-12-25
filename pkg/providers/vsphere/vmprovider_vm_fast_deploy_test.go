@@ -112,7 +112,7 @@ func vmFastDeployTests() {
 
 		vmClass, vm = newVMTestObjects("test-vm")
 
-		testConfig.WithNetworkEnv = builder.NetworkEnvNamed
+		testConfig.WithNetworkConfig = builder.NetworkConfigNamed
 	})
 
 	JustBeforeEach(func() {

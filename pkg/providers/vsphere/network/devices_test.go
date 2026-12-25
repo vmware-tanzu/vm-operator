@@ -50,8 +50,7 @@ var _ = Describe("CreateVirtualEthernetCard", Label(testlabels.VCSim), func() {
 
 	BeforeEach(func() {
 		testConfig = builder.VCSimTestConfig{
-			NumNetworks:    1,
-			WithNetworkEnv: builder.NetworkEnvVDS,
+			WithNetworkConfig: builder.NetworkConfigVDS,
 		}
 
 		dev = network.Device{
@@ -182,8 +181,7 @@ var _ = Describe("UpdateVMClassEthCardFromDevice", Label(testlabels.VCSim), func
 
 	BeforeEach(func() {
 		testConfig = builder.VCSimTestConfig{
-			NumNetworks:    1,
-			WithNetworkEnv: builder.NetworkEnvVDS,
+			WithNetworkConfig: builder.NetworkConfigVDS,
 		}
 
 		dev = network.Device{

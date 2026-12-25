@@ -47,8 +47,8 @@ var _ = Describe("ReconcileNetworkInterfaces", func() {
 			currentEthCards)
 	})
 
-	DescribeTableSubtree("NetworkEnv",
-		func(networkEnv builder.NetworkEnv) {
+	DescribeTableSubtree("NetworkConfig",
+		func(networkCfg builder.VCSimNetworkConfig) {
 			const (
 				interfaceName0 = "eth0"
 			)
@@ -61,8 +61,8 @@ var _ = Describe("ReconcileNetworkInterfaces", func() {
 			BeforeEach(func() {
 				ethCard = &vimtypes.VirtualVmxnet3{}
 
-				switch networkEnv {
-				case builder.NetworkEnvVDS:
+				switch networkCfg.Provider {
+				case pkgcfg.NetworkProviderTypeVDS:
 					ethCard.GetVirtualEthernetCard().AddressType = string(vimtypes.VirtualEthernetCardMacTypeGenerated)
 					ethCard.GetVirtualEthernetCard().MacAddress = ""
 					ethCard.GetVirtualEthernetCard().ExternalId = ""
@@ -71,7 +71,7 @@ var _ = Describe("ReconcileNetworkInterfaces", func() {
 							PortgroupKey: "pg-1",
 						},
 					}
-				case builder.NetworkEnvNSXT:
+				case pkgcfg.NetworkProviderTypeNSXT:
 					ethCard.GetVirtualEthernetCard().MacAddress = "my-mac"
 					ethCard.GetVirtualEthernetCard().AddressType = string(vimtypes.VirtualEthernetCardMacTypeAssigned)
 					ethCard.GetVirtualEthernetCard().ExternalId = "my-ext-id"
@@ -80,7 +80,7 @@ var _ = Describe("ReconcileNetworkInterfaces", func() {
 							PortgroupKey: "pg-1",
 						},
 					}
-				case builder.NetworkEnvVPC:
+				case pkgcfg.NetworkProviderTypeVPC:
 					ethCard.GetVirtualEthernetCard().MacAddress = "my-mac"
 					ethCard.GetVirtualEthernetCard().AddressType = string(vimtypes.VirtualEthernetCardMacTypeAssigned)
 					ethCard.GetVirtualEthernetCard().ExternalId = "my-ext-id"
@@ -94,8 +94,8 @@ var _ = Describe("ReconcileNetworkInterfaces", func() {
 					// The named network environment requires no setup.
 				}
 
-				switch networkEnv {
-				case builder.NetworkEnvVDS:
+				switch networkCfg.Provider {
+				case pkgcfg.NetworkProviderTypeVDS:
 					obj = &netopv1alpha1.NetworkInterface{
 						ObjectMeta: metav1.ObjectMeta{
 							Name: "my-vds-interface",
@@ -107,7 +107,7 @@ var _ = Describe("ReconcileNetworkInterfaces", func() {
 							NetworkID: "pg-1",
 						},
 					}
-				case builder.NetworkEnvNSXT:
+				case pkgcfg.NetworkProviderTypeNSXT:
 					obj = &ncpv1alpha1.VirtualNetworkInterface{
 						ObjectMeta: metav1.ObjectMeta{
 							Name: "my-ncp-interface",
@@ -120,7 +120,7 @@ var _ = Describe("ReconcileNetworkInterfaces", func() {
 							MacAddress:  ethCard.GetVirtualEthernetCard().MacAddress,
 						},
 					}
-				case builder.NetworkEnvVPC:
+				case pkgcfg.NetworkProviderTypeVPC:
 					obj = &vpcv1alpha1.SubnetPort{
 						ObjectMeta: metav1.ObjectMeta{
 							Name: "my-vpc-interface",
@@ -270,9 +270,9 @@ var _ = Describe("ReconcileNetworkInterfaces", func() {
 				})
 			})
 		},
-		Entry("VDS", builder.NetworkEnvVDS),
-		Entry("NSX-T", builder.NetworkEnvNSXT),
-		Entry("VPC", builder.NetworkEnvVPC),
+		Entry("VDS", builder.VCSimNetworkVDS),
+		Entry("NSX-T", builder.VCSimNetworkNSXT),
+		Entry("VPC", builder.VCSimNetworkVPC),
 	)
 })
 

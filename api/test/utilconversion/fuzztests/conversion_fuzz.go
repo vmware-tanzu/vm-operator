@@ -101,13 +101,14 @@ func SpokeHubSpoke(input FuzzTestFuncInput) {
 	fuzzer := GetFuzzer(input.Scheme, input.FuzzerFuncs...)
 
 	for range 10000 {
-		// Create the spoke and fuzz it
-		spokeBefore := input.Spoke.DeepCopyObject().(ctrlconversion.Convertible)
-		fuzzer.Fill(spokeBefore)
+		// Keep the expected value independent of any mutations during conversion.
+		spoke := input.Spoke.DeepCopyObject().(ctrlconversion.Convertible)
+		fuzzer.Fill(spoke)
+		spokeBefore := spoke.DeepCopyObject()
 
 		// First convert spoke to hub
 		hubCopy := input.Hub.DeepCopyObject().(ctrlconversion.Hub)
-		gomega.ExpectWithOffset(1, spokeBefore.ConvertTo(hubCopy)).To(gomega.Succeed())
+		gomega.ExpectWithOffset(1, spoke.ConvertTo(hubCopy)).To(gomega.Succeed())
 
 		// Convert hub back to spoke and check if the resulting spoke is equal to the spoke before the round trip
 		spokeAfter := input.Spoke.DeepCopyObject().(ctrlconversion.Convertible)
@@ -135,13 +136,14 @@ func HubSpokeHub(input FuzzTestFuncInput) {
 	fuzzer := GetFuzzer(input.Scheme, input.FuzzerFuncs...)
 
 	for range 10000 {
-		// Create the hub and fuzz it
-		hubBefore := input.Hub.DeepCopyObject().(ctrlconversion.Hub)
-		fuzzer.Fill(hubBefore)
+		// Keep the expected value independent of any mutations during conversion.
+		hub := input.Hub.DeepCopyObject().(ctrlconversion.Hub)
+		fuzzer.Fill(hub)
+		hubBefore := hub.DeepCopyObject()
 
 		// First convert hub to spoke
 		dstCopy := input.Spoke.DeepCopyObject().(ctrlconversion.Convertible)
-		gomega.ExpectWithOffset(1, dstCopy.ConvertFrom(hubBefore)).To(gomega.Succeed())
+		gomega.ExpectWithOffset(1, dstCopy.ConvertFrom(hub)).To(gomega.Succeed())
 
 		// Convert spoke back to hub and check if the resulting hub is equal to the hub before the round trip
 		hubAfter := input.Hub.DeepCopyObject().(ctrlconversion.Hub)

@@ -9,6 +9,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/backuprestore"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/computepolicies"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/devops"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/viadmin"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/virtualmachine"
@@ -264,6 +265,17 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 					WCPNamespaceName: wcpNamespaceName,
 				}
 			})
+		})
+	})
+
+	Context("VM-EVICTION-POLICY", func() {
+		computepolicies.Spec(context.TODO(), func() computepolicies.SpecInput {
+			return computepolicies.SpecInput{
+				ClusterProxy:     svClusterProxy,
+				Config:           config,
+				WCPClient:        wcpClient,
+				WCPNamespaceName: wcpNamespaceName,
+			}
 		})
 	})
 

@@ -1361,9 +1361,13 @@ func (vs *vSphereVMProvider) reconcileBackupState(
 
 func (vs *vSphereVMProvider) reconcilePowerState(
 	vmCtx pkgctx.VirtualMachineContext,
-	vcVM *object.VirtualMachine) error {
+	vcVM *object.VirtualMachine) (retErr error) {
 
 	vmCtx.Logger.V(4).Info("Reconciling power state")
+
+	defer func() {
+		SetPowerStateSyncedCondition(vmCtx, retErr)
+	}()
 
 	if err := verifyConnectionState(vmCtx); err != nil {
 		return err
@@ -1520,6 +1524,44 @@ func (vs *vSphereVMProvider) reconcilePowerState(
 	return nil
 }
 
+// SetPowerStateSyncedCondition sets the VirtualMachinePowerStateSynced
+// condition based on the outcome of this reconcile's attempt (in
+// reconcilePowerState) to converge spec.powerState. It runs after
+// reconcileStatusPowerState (pkg/providers/vsphere/vmlifecycle/update_status.go)
+// has already refreshed vmCtx.VM.Status.PowerState earlier in the same pass,
+// so comparing status against spec here reflects this pass's pre-op state for
+// every exit path of reconcilePowerState, including its early returns.
+// Exported so its branches can be unit tested with a synthetic error, since
+// vcsim cannot produce a real NoCompatibleHost/autoevac task fault.
+func SetPowerStateSyncedCondition(vmCtx pkgctx.VirtualMachineContext, err error) {
+	// ErrSetPowerState is a NoRequeueNoErr sentinel: SetPowerState returns it
+	// when the power op it just performed actually changed the VM's power
+	// state, i.e. success, not failure.
+	if vmCtx.VM.Status.PowerState == vmCtx.VM.Spec.PowerState || errors.Is(err, ErrSetPowerState) {
+		c := pkgcnd.TrueCondition(vmopv1.VirtualMachinePowerStateSynced)
+		c.Reason = "Synced"
+		c.Message = string(vmCtx.VM.Spec.PowerState)
+		pkgcnd.Set(vmCtx.VM, c)
+		return
+	}
+
+	if pkgcfg.FromContext(vmCtx).Features.VMEviction && errors.Is(err, vmutil.ErrInfraMaintenanceFault) {
+		pkgcnd.MarkFalse(
+			vmCtx.VM,
+			vmopv1.VirtualMachinePowerStateSynced,
+			vmopv1.VirtualMachineInfraInMaintenanceReason,
+			"Unable to reconcile virtual machine power state because the underlying infrastructure is in maintenance")
+		return
+	}
+
+	pkgcnd.MarkFalse(
+		vmCtx.VM,
+		vmopv1.VirtualMachinePowerStateSynced,
+		"NotSynced",
+		"spec.powerState=%s != status.powerState=%s",
+		vmCtx.VM.Spec.PowerState, vmCtx.VM.Status.PowerState)
+}
+
 func (vs *vSphereVMProvider) reconcileCurrentSnapshot(
 	vmCtx pkgctx.VirtualMachineContext,
 	vcVM *object.VirtualMachine) error {
@@ -1582,9 +1624,13 @@ func (vs *vSphereVMProvider) vmCreateDoPlacement(
 			// processPlacementResult may already have set a more specific
 			// reason (e.g. ZoneMismatch); only fall back to the generic
 			// NotReady reason when the condition is not already False.
+			// Update message (which may contain updated details) only
+			// when its the same "NotReady" reason.
 			if !pkgcnd.IsFalse(
 				vmCtx.VM,
-				vmopv1.VirtualMachineConditionPlacementReady) {
+				vmopv1.VirtualMachineConditionPlacementReady) ||
+				pkgcnd.GetReason(vmCtx.VM,
+					vmopv1.VirtualMachineConditionPlacementReady) == "NotReady" {
 				pkgcnd.MarkError(
 					vmCtx.VM,
 					vmopv1.VirtualMachineConditionPlacementReady,

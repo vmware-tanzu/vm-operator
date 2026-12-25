@@ -128,6 +128,11 @@ const (
 	// CD-ROM device configuration does not match the desired state specified in the spec.
 	VirtualMachineHardwareCDROMMismatchReason = "HardwareCDROMMismatch"
 
+	// VirtualMachineInfraInMaintenanceReason is used on the PowerStateSynced
+	// condition when VM Operator's attempt to converge spec.powerState fails
+	// because the underlying infrastructure is undergoing maintenance.
+	VirtualMachineInfraInMaintenanceReason = "InfraInMaintenance"
+
 	// VirtualMachineHardwareDeviceConfigMismatchReason indicates that the VM's
 	// hardware device configuration does not match the desired state specified
 	// in the spec. This is used for the aggregated condition.
@@ -1120,7 +1125,8 @@ type VirtualMachineSpec struct {
 	// has a field named spec.type. Only ComputePolicy objects with
 	// type=Optional may be applied explicitly to a VM.
 	//
-	// Valid policy types are: ComputePolicy.
+	// Valid policy types are: ComputePolicy, AutomaticVMEvictionPolicy,
+	// BestEffortRestartPolicy.
 	Policies []PolicySpec `json:"policies,omitempty"`
 }
 

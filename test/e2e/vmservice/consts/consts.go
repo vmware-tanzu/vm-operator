@@ -51,4 +51,9 @@ const (
 	// extension-compatibility INVARIANT constraints on VMs it manages; must
 	// match pkg/config/capabilities.CapabilityKeyExtensionCompatConstraint.
 	ExtensionCompatConstraintCapabilityName = "supports_extension_compat_constraint"
+
+	// VMEvictionCapabilityName gates the AutomaticVMEvictionPolicy and
+	// BestEffortRestartPolicy CRDs; must match
+	// pkg/config/capabilities.CapabilityKeyVMEviction.
+	VMEvictionCapabilityName = "supports_infrapolicy_vm_evacuation"
 )

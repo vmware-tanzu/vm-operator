@@ -7,6 +7,7 @@ package v1alpha6
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -125,22 +126,25 @@ func FixedClassInt(value int32) *IntRange {
 	return &IntRange{Min: &minimum, Max: &maximum, Default: &def}
 }
 
+// FixedClassCPU converts a legacy vCPU count into a fixed class range. An older
+// API stores the count as 64 bits without an upper bound, so a count that does
+// not fit in 32 bits, which no VM can have, converts to the nearest one that
+// does.
+func FixedClassCPU(value int64) *IntRange {
+	return FixedClassInt(int32(min(max(value, math.MinInt32), math.MaxInt32)))
+}
+
+// ClassCPUDefault returns a class's default vCPU count for an older API, or
+// zero when the class has none.
+func ClassCPUDefault(policy *IntRange) int64 {
+	if policy == nil || policy.Default == nil {
+		return 0
+	}
+	return int64(*policy.Default)
+}
+
 // ClassIntDefault returns an isolated integer default, preserving omission.
 func ClassIntDefault(policy *IntRange) *int32 {
-	if policy == nil {
-		return nil
-	}
-	return classScalarCopy(policy.Default)
-}
-
-// FixedClassLong converts a legacy 64-bit preset into a fixed range.
-func FixedClassLong(value int64) *LongRange {
-	minimum, maximum, def := value, value, value
-	return &LongRange{Min: &minimum, Max: &maximum, Default: &def}
-}
-
-// ClassLongDefault returns an isolated integer default, preserving omission.
-func ClassLongDefault(policy *LongRange) *int64 {
 	if policy == nil {
 		return nil
 	}
@@ -184,6 +188,8 @@ func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
 	// An older API cannot see the class's id or name, so the preserved ones win.
 	dst.ExternalID = preserved.ExternalID
 	dst.Name = preserved.Name
+	// The same holds for the zones: unset, empty and a list stay distinct.
+	dst.Zones = preserved.Zones
 	// An older API cannot see or edit the unlisted-field policy, so the
 	// preserved one wins. An unset policy restores as Deny.
 	dst.UnlistedFieldPolicy = preserved.UnlistedFieldPolicy
@@ -225,6 +231,8 @@ func RestoreClassConversionData[S any](
 	up func(*S, *VirtualMachineClassSpec, apiconversion.Scope) error,
 	s apiconversion.Scope,
 ) error {
+	// An older API has no zones, so clear what a reused destination holds.
+	out.Spec.Zones = nil
 	var preserved VirtualMachineClass
 	ok, err := restoreClassData(inMeta, &out.ObjectMeta, &preserved, "VMClass")
 	if err != nil {
@@ -249,6 +257,8 @@ func RestoreClassInstanceConversionData[S any](
 	up func(*S, *VirtualMachineClassSpec, apiconversion.Scope) error,
 	s apiconversion.Scope,
 ) error {
+	// An older API has no zones, so clear what a reused destination holds.
+	out.Spec.Zones = nil
 	var preserved VirtualMachineClassInstance
 	ok, err := restoreClassData(inMeta, &out.ObjectMeta, &preserved, "VMClassInstance")
 	if err != nil || !ok {
@@ -264,6 +274,7 @@ func RestoreClassInstanceConversionData[S any](
 func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.ObjectMeta) error {
 	data := &VirtualMachineClass{}
 	data.Spec.ExternalID, data.Spec.Name = in.Spec.ExternalID, in.Spec.Name
+	data.Spec.Zones = in.Spec.Zones
 	data.Spec.CPU, data.Spec.Memory = in.Spec.CPU, in.Spec.Memory
 	data.Spec.Resources = in.Spec.Resources
 	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName
@@ -282,6 +293,7 @@ func PreserveClassConversionData(in *VirtualMachineClass, outMeta *metav1.Object
 func PreserveClassInstanceConversionData(in *VirtualMachineClassInstance, outMeta *metav1.ObjectMeta) error {
 	data := &VirtualMachineClassInstance{}
 	data.Spec.ExternalID, data.Spec.Name = in.Spec.ExternalID, in.Spec.Name
+	data.Spec.Zones = in.Spec.Zones
 	data.Spec.CPU, data.Spec.Memory = in.Spec.CPU, in.Spec.Memory
 	data.Spec.Resources = in.Spec.Resources
 	data.Spec.ReservedProfileName = in.Spec.ReservedProfileName

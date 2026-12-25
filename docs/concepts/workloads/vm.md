@@ -445,7 +445,7 @@ When a VM is [resized](#resizing) onto a new `VirtualMachineClass`, the new clas
 
 | Field | Description |
 |-------|-------------|
-| `spec.cpu` | Guest-visible vCPU count (whole number, e.g. `"4"`). Maps to `ConfigSpec.NumCPUs`. Overrides the corresponding `VirtualMachineClass` hardware value when set. |
+| `spec.cpu` | Guest-visible vCPU count (an integer of at least 1, e.g. `4`). Maps to `ConfigSpec.NumCPUs`. Overrides the corresponding `VirtualMachineClass` hardware value when set. |
 | `spec.memory` | Guest-visible memory (e.g. `"8Gi"`). Maps to `ConfigSpec.MemoryMB`. Overrides the corresponding `VirtualMachineClass` hardware value when set. |
 
 #### spec.resources
@@ -459,7 +459,7 @@ When a VM is [resized](#resizing) onto a new `VirtualMachineClass`, the new clas
 
 !!! note "CPU units differ between `spec.cpu` and `requests`/`limits`"
 
-    `spec.cpu` is a **vCPU count** (whole number, e.g. `"4"`). `spec.resources.requests.cpuFrequency` and `spec.resources.limits.cpuFrequency` are **frequencies** with a required `MHz` or `GHz` unit (e.g. `"2000MHz"` or `"2.4GHz"`; the unit is case-sensitive). A bare integer, the `m` (milli) suffix and other quantity suffixes are not supported for CPU frequencies.
+    `spec.cpu` is a **vCPU count** (an integer, e.g. `4`; the string `"4"` is rejected). `spec.resources.requests.cpuFrequency` and `spec.resources.limits.cpuFrequency` are **frequencies** with a required `MHz` or `GHz` unit (e.g. `"2000MHz"` or `"2.4GHz"`; the unit is case-sensitive). A bare integer, the `m` (milli) suffix and other quantity suffixes are not supported for CPU frequencies.
 
 ```yaml
 apiVersion: vmoperator.vmware.com/v1alpha6
@@ -467,7 +467,7 @@ kind: VirtualMachine
 metadata:
   name: my-telco-vm
 spec:
-  cpu: "8"
+  cpu: 8
   memory: 16Gi
   resources:
     requests:
@@ -506,7 +506,7 @@ spec:
 
     ```yaml
     spec:
-      cpu: "8"
+      cpu: 8
       memory: 16Gi
       resources:
         requests:

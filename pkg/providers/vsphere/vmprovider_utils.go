@@ -160,9 +160,7 @@ func getVirtualMachineClassFromVM(
 
 	var obj vmopv1.VirtualMachineClass
 	obj.Spec.ConfigSpec = rawConfigSpec
-	cpuQuantity := resource.NewQuantity(
-		int64(vmCtx.MoVM.Config.Hardware.NumCPU), resource.DecimalSI)
-	obj.Spec.CPU = vmopv1.FixedClassResource(*cpuQuantity)
+	obj.Spec.CPU = vmopv1.FixedClassInt(vmCtx.MoVM.Config.Hardware.NumCPU)
 	// Please note that the VMODL (https://via.vmw.com/vm-configinfo-memorymb)
 	// for a VM's hardware.memoryMB does not indicate this is the scientific
 	// MiB. The name of the property has the suffix "MB", which certainly

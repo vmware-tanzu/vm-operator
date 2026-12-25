@@ -5,6 +5,7 @@
 package validation_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -15,7 +16,9 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
+	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
@@ -45,6 +48,18 @@ func intgTests() {
 			testlabels.Webhook,
 		),
 		intgTestsIdentity,
+	)
+	Describe(
+		"Zones",
+		Label(
+			testlabels.Create,
+			testlabels.Update,
+			testlabels.EnvTest,
+			testlabels.API,
+			testlabels.Validation,
+			testlabels.Webhook,
+		),
+		intgTestsZones,
 	)
 	Describe(
 		"Delete",
@@ -197,40 +212,57 @@ func intgTestsValidateCreate() {
 		}, true),
 	)
 
+	DescribeTable("CPU size values the Go type cannot hold",
+		func(value any, expected string) {
+			// API servers before Kubernetes 1.36 do not enforce format int32,
+			// so the schema needs an explicit maximum.
+			obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			class := &unstructured.Unstructured{Object: obj}
+			class.SetGroupVersionKind(vmopv1.GroupVersion.WithKind("VirtualMachineClass"))
+			Expect(unstructured.SetNestedField(class.Object, value, "spec", "cpu", "default")).To(Succeed())
+
+			err = ctx.Client.Create(ctx, class)
+			if expected == "" {
+				Expect(err).ToNot(HaveOccurred())
+			} else {
+				Expect(err).To(MatchError(ContainSubstring(expected)))
+			}
+		},
+		Entry("accepts an integer", int64(4), ""),
+		Entry("rejects a string", "4", "spec.cpu.default"),
+		Entry("rejects a fraction", 1.5, "spec.cpu.default"),
+		Entry("rejects a value above int32", int64(2147483648), "spec.cpu.default"),
+	)
+
 	DescribeTable("class policy schema", validateSchema,
-		Entry("accepts numeric and string quantities", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPU = &vmopv1.ResourceQuantityRange{
-				Min: ptr.To(resource.MustParse("1")), Max: ptr.To(resource.MustParse("4")), Default: ptr.To(resource.MustParse("2")),
+		Entry("accepts a CPU and a memory range", func(class *vmopv1.VirtualMachineClass) {
+			class.Spec.CPU = &vmopv1.IntRange{
+				Min: ptr.To[int32](1), Max: ptr.To[int32](4), Default: ptr.To[int32](2),
 			}
 			class.Spec.Memory = &vmopv1.ResourceQuantityRange{
 				Min: ptr.To(resource.MustParse("1Gi")), Max: ptr.To(resource.MustParse("8Gi")), Default: ptr.To(resource.MustParse("4Gi")),
 			}
 		}, false),
 		Entry("rejects bound without default", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPU = &vmopv1.ResourceQuantityRange{Min: ptr.To(resource.MustParse("1"))}
+			class.Spec.CPU = &vmopv1.IntRange{Min: ptr.To[int32](1)}
 		}, true),
 		Entry("rejects default below minimum", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPU = &vmopv1.ResourceQuantityRange{
-				Min: ptr.To(resource.MustParse("4")), Default: ptr.To(resource.MustParse("2")),
+			class.Spec.CPU = &vmopv1.IntRange{
+				Min: ptr.To[int32](4), Default: ptr.To[int32](2),
 			}
 		}, true),
 		Entry("rejects default above maximum", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPU = &vmopv1.ResourceQuantityRange{
-				Max: ptr.To(resource.MustParse("4")), Default: ptr.To(resource.MustParse("8")),
+			class.Spec.CPU = &vmopv1.IntRange{
+				Max: ptr.To[int32](4), Default: ptr.To[int32](8),
 			}
 		}, true),
-		Entry("rejects fractional CPU size defaults", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("1500m"))}
-		}, true),
-		Entry("rejects CPU size defaults above int32", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("2147483648"))}
-		}, true),
 		Entry("rejects a zero CPU size", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("0"))}
+			class.Spec.CPU = &vmopv1.IntRange{Default: ptr.To[int32](0)}
 		}, true),
 		Entry("rejects a zero CPU size min", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPU = &vmopv1.ResourceQuantityRange{
-				Min: ptr.To(resource.MustParse("0")), Default: ptr.To(resource.MustParse("2")),
+			class.Spec.CPU = &vmopv1.IntRange{
+				Min: ptr.To[int32](0), Default: ptr.To[int32](2),
 			}
 		}, true),
 		Entry("rejects a zero memory size", func(class *vmopv1.VirtualMachineClass) {
@@ -273,7 +305,7 @@ func intgTestsValidateCreate() {
 			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Low")}}
 		}, true),
 		Entry("rejects NUMA defaults without divisible guest CPU size", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("3"))
+			class.Spec.CPU = vmopv1.FixedClassInt(3)
 			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(1), VNUMANodeCount: vmopv1.FixedClassInt(2)}}
 		}, true),
 		Entry("rejects multiple allowed latency levels without a default", func(class *vmopv1.VirtualMachineClass) {
@@ -293,7 +325,7 @@ func intgTestsValidateCreate() {
 			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{LatencySensitivity: &vmopv1.EnumPolicy{Default: ptr.To("Normal"), Allowed: &values}}
 		}, true),
 		Entry("rejects CPU and NUMA topology with incompatible socket divisibility", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("6"))
+			class.Spec.CPU = vmopv1.FixedClassInt(6)
 			class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: vmopv1.FixedClassInt(2), VNUMANodeCount: vmopv1.FixedClassInt(2)}}
 		}, true),
 		Entry("accepts enum default in allowed values", func(class *vmopv1.VirtualMachineClass) {
@@ -880,4 +912,102 @@ func intgTestsIdentity() {
 			Expect(ctx.Client.Create(ctx, class)).To(MatchError(ContainSubstring("spec.name")))
 		})
 	})
+}
+
+func intgTestsZones() {
+	var (
+		ctx   *intgValidatingWebhookContext
+		class *vmopv1.VirtualMachineClass
+	)
+
+	BeforeEach(func() {
+		ctx = newIntgValidatingWebhookContext()
+		class = ctx.vmClass.DeepCopy()
+		class.GenerateName = ""
+		class.Name = "gold"
+	})
+
+	AfterEach(func() {
+		ctx = nil
+	})
+
+	get := func() *vmopv1.VirtualMachineClass {
+		GinkgoHelper()
+		current := &vmopv1.VirtualMachineClass{}
+		Expect(ctx.Client.Get(ctx, ctrlclient.ObjectKeyFromObject(class), current)).To(Succeed())
+		return current
+	}
+
+	// write stores spec with CreateOrUpdate, as the writer of a namespace copy
+	// does.
+	write := func(spec vmopv1.VirtualMachineClassSpec) controllerutil.OperationResult {
+		GinkgoHelper()
+		obj := &vmopv1.VirtualMachineClass{}
+		obj.Namespace, obj.Name = class.Namespace, class.Name
+		result, err := controllerutil.CreateOrUpdate(ctx, ctx.Client, obj, func() error {
+			obj.Spec = *spec.DeepCopy()
+			return nil
+		})
+		Expect(err).ToNot(HaveOccurred())
+		return result
+	}
+
+	DescribeTable("stores the zones and keeps them through an older version",
+		func(before, zones *[]string) {
+			class.Spec.Zones = before
+			Expect(write(class.Spec)).To(Equal(controllerutil.OperationResultCreated))
+			Expect(get().Spec.Zones).To(Equal(before))
+
+			class.Spec.Zones = zones
+			Expect(write(class.Spec)).To(Equal(controllerutil.OperationResultUpdated))
+			current := get()
+			Expect(current.Spec.Zones).To(Equal(zones))
+
+			// Convert the stored class to v1alpha5, edit it there and write
+			// the result back.
+			older := &vmopv1a5.VirtualMachineClass{}
+			Expect(older.ConvertFrom(current)).To(Succeed())
+			older.Spec.Description = "older writer"
+			data, err := json.Marshal(older)
+			Expect(err).ToNot(HaveOccurred())
+			older = &vmopv1a5.VirtualMachineClass{}
+			Expect(json.Unmarshal(data, older)).To(Succeed())
+			converted := &vmopv1.VirtualMachineClass{}
+			Expect(older.ConvertTo(converted)).To(Succeed())
+
+			Expect(write(converted.Spec)).To(Equal(controllerutil.OperationResultUpdated))
+			current = get()
+			Expect(current.Spec.Zones).To(Equal(zones))
+			Expect(current.Spec.Description).To(Equal("older writer"))
+		},
+		Entry("a list to unset", &[]string{"zone-a"}, nil),
+		Entry("unset to empty", nil, &[]string{}),
+		Entry("empty to a list", &[]string{}, &[]string{"zone-b", "zone-a.example"}),
+	)
+
+	DescribeTable("rejects invalid zones",
+		func(zones []string, message string) {
+			class.Spec.Zones = &zones
+			Expect(ctx.Client.Create(ctx, class)).To(MatchError(And(
+				ContainSubstring("spec.zones"), ContainSubstring(message))))
+		},
+		Entry("duplicate", []string{"zone-a", "zone-a"}, "Duplicate value"),
+		Entry("empty name", []string{""}, "at least 1 chars long"),
+		Entry("uppercase name", []string{"Zone-A"}, "should match"),
+		Entry("name over 253 characters", []string{strings.Repeat("a", 254)}, "may not be more than 253"),
+		Entry("too many", zoneNames(65), "must have at most 64 items"),
+	)
+
+	It("accepts the maximum number of zones", func() {
+		class.Spec.Zones = ptr.To(zoneNames(64))
+		Expect(ctx.Client.Create(ctx, class)).To(Succeed())
+	})
+}
+
+func zoneNames(n int) []string {
+	names := make([]string, n)
+	for i := range names {
+		names[i] = fmt.Sprintf("zone-%d", i)
+	}
+	return names
 }

@@ -27,7 +27,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"k8s.io/apimachinery/pkg/api/apitesting/fuzzer"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metafuzzer "k8s.io/apimachinery/pkg/apis/meta/fuzzer"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -36,6 +35,11 @@ import (
 	"sigs.k8s.io/randfill"
 
 	"github.com/vmware-tanzu/vm-operator/api/utilconversion"
+	vmopv1a1 "github.com/vmware-tanzu/vm-operator/api/v1alpha1"
+	vmopv1a2 "github.com/vmware-tanzu/vm-operator/api/v1alpha2"
+	vmopv1a3 "github.com/vmware-tanzu/vm-operator/api/v1alpha3"
+	vmopv1a4 "github.com/vmware-tanzu/vm-operator/api/v1alpha4"
+	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 )
@@ -163,6 +167,28 @@ func HubSpokeHub(input FuzzTestFuncInput) {
 // empty array.
 func ClassPolicyFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 	return []interface{}{
+		// A v1alpha6 class holds the vCPU count as 32 bits, so a larger legacy
+		// count does not round trip.
+		func(in *vmopv1a1.VirtualMachineClassHardware, c randfill.Continue) {
+			c.FillNoCustom(in)
+			in.Cpus = int64(int32(in.Cpus)) //nolint:gosec
+		},
+		func(in *vmopv1a2.VirtualMachineClassHardware, c randfill.Continue) {
+			c.FillNoCustom(in)
+			in.Cpus = int64(int32(in.Cpus)) //nolint:gosec
+		},
+		func(in *vmopv1a3.VirtualMachineClassHardware, c randfill.Continue) {
+			c.FillNoCustom(in)
+			in.Cpus = int64(int32(in.Cpus)) //nolint:gosec
+		},
+		func(in *vmopv1a4.VirtualMachineClassHardware, c randfill.Continue) {
+			c.FillNoCustom(in)
+			in.Cpus = int64(int32(in.Cpus)) //nolint:gosec
+		},
+		func(in *vmopv1a5.VirtualMachineClassHardware, c randfill.Continue) {
+			c.FillNoCustom(in)
+			in.Cpus = int64(int32(in.Cpus)) //nolint:gosec
+		},
 		func(in *vmopv1.VirtualMachineClass, c randfill.Continue) {
 			c.FillNoCustom(in)
 			// An unset policy restores as Deny, so only valid values round trip.
@@ -198,7 +224,7 @@ func ClassPolicyFuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 					counts := []int32{0, 1, 2, 4}
 					cpu.Topology.VNUMANodeCount = vmopv1.FixedClassInt(counts[c.Intn(len(counts))])
 					cpu.Topology.CoresPerSocket = vmopv1.FixedClassInt(2)
-					in.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("4"))
+					in.Spec.CPU = vmopv1.FixedClassInt(4)
 				}
 			}
 			if adv := in.Spec.Advanced; adv != nil {

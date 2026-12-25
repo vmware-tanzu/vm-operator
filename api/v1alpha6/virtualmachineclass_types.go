@@ -12,7 +12,7 @@ import (
 )
 
 // Documentation convention: the field comments on the VirtualMachineClass types
-// become the public vAPI reference docs. Every optional field reachable from
+// become the published reference docs. Every optional field reachable from
 // VirtualMachineClassSpec, except controllerName and reservedSlots, has a
 // sentence that starts with "If unset, " and describes what happens when the
 // field is omitted. The test in config/crd enforces this against the generated
@@ -170,6 +170,22 @@ type VirtualMachineClassSpec struct {
 
 	// +optional
 
+	// Zones lists the names of the zones in which the class is available. The
+	// list holds at most 64 unique names. Each name is a DNS subdomain of at
+	// most 253 characters: lowercase letters, digits, "-" and ".", where each
+	// part between dots starts and ends with a letter or digit.
+	// If unset, the class is available in every zone of its namespace,
+	// including zones that are added later. An empty list makes the class
+	// available in no zone.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=253
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	Zones *[]string `json:"zones,omitempty"`
+
+	// +optional
+
 	// ControllerName describes the name of the controller responsible for
 	// reconciling VirtualMachine resources that are realized from this
 	// VirtualMachineClass.
@@ -208,13 +224,13 @@ type VirtualMachineClassSpec struct {
 	Network VirtualMachineClassNetwork `json:"network,omitempty"`
 
 	// +optional
-	// +kubebuilder:validation:XValidation:rule="[?self.?min, ?self.?max, ?self.?default].all(q, quantity(string(q)).isInteger() && quantity(string(q)).asInteger() >= 1 && quantity(string(q)).asInteger() <= 2147483647)",message="CPU must be a whole number of vCPUs between 1 and 2147483647"
+	// +kubebuilder:validation:XValidation:rule="(!has(self.min) || self.min >= 1) && (!has(self.max) || self.max >= 1) && (!has(self.default) || self.default >= 1)",message="CPU must be at least 1"
 
 	// CPU is the guest-visible vCPU count. The default, minimum and maximum are
-	// quantity strings holding a whole number from 1 to 2147483647, such as "4".
+	// each at least 1.
 	// If unset, the class supplies no default vCPU count, and
 	// unlistedFieldPolicy decides whether a VM may set one.
-	CPU *ResourceQuantityRange `json:"cpu,omitempty"`
+	CPU *IntRange `json:"cpu,omitempty"`
 
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="[?self.?min, ?self.?max, ?self.?default].all(q, quantity(string(q)).isInteger() && quantity(string(q)).asInteger() >= 4194304 && quantity(string(q)).asInteger() % 4194304 == 0)",message="memory must be a multiple of 4Mi and at least 4Mi"
@@ -288,6 +304,7 @@ type VirtualMachineClassSpec struct {
 
 	// +optional
 	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=2147483647
 
 	// ReservedSlots describes the number of slots reserved for VMs that use
 	// this VirtualMachineClass.
@@ -320,7 +337,7 @@ type VirtualMachineClassStatus struct {
 	// bounded. The quantity rules of ResourceQuantityRange (default within
 	// min and max, request within limit) parse int-or-string values with no
 	// maxLength, so the API server prices each parse at the request size
-	// limit. With 5 or more zones, the total cost of the CRD's rules exceeds
+	// limit. With 6 or more zones, the total cost of the CRD's rules exceeds
 	// the budget. A namespace can use at most 3 zones today. Options: add
 	// maxLength to the quantity fields after controller-gen runs, or move
 	// the type-level rules to the spec fields.
@@ -339,7 +356,7 @@ type VirtualMachineClassStatus struct {
 // +kubebuilder:resource:scope=Namespaced,shortName=vmclass
 // +kubebuilder:storageversion
 // +kubebuilder:subresource:status
-// +kubebuilder:printcolumn:name="CPU",type="string",JSONPath=".spec.cpu.default"
+// +kubebuilder:printcolumn:name="CPU",type="integer",JSONPath=".spec.cpu.default"
 // +kubebuilder:printcolumn:name="Memory",type="string",JSONPath=".spec.memory.default"
 // +kubebuilder:printcolumn:name="Capabilities",type="string",priority=1,JSONPath=".status.capabilities"
 

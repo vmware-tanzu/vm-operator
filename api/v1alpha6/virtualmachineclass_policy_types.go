@@ -13,18 +13,18 @@ import "k8s.io/apimachinery/pkg/api/resource"
 // +kubebuilder:validation:XValidation:rule="!has(self.max) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.max))) <= 0",message="default must not exceed max"
 type ResourceQuantityRange struct {
 	// Min is the inclusive lower bound, as a quantity string, for
-	// example "2" for a vCPU count or "4Gi" for memory.
+	// example "4Gi".
 	// If unset, the range has no lower bound.
 	// +optional
 	Min *resource.Quantity `json:"min,omitempty"`
 	// Max is the inclusive upper bound, as a quantity string, for
-	// example "16" for a vCPU count or "64Gi" for memory.
+	// example "64Gi".
 	// If unset, the range has no upper bound.
 	// +optional
 	Max *resource.Quantity `json:"max,omitempty"`
 	// Default is the value supplied by this class, as a quantity
-	// string, for example "4" for a vCPU count or "8Gi" for memory. It must be
-	// set when min or max is set, and must be within them.
+	// string, for example "8Gi". It must be set when min or max is set, and must
+	// be within them.
 	// If unset, the class supplies no default value.
 	// +optional
 	Default *resource.Quantity `json:"default,omitempty"`
@@ -53,15 +53,18 @@ type IntRange struct {
 	// Min is the inclusive lower bound.
 	// If unset, the range has no lower bound.
 	// +optional
+	// +kubebuilder:validation:Maximum=2147483647
 	Min *int32 `json:"min,omitempty"`
 	// Max is the inclusive upper bound.
 	// If unset, the range has no upper bound.
 	// +optional
+	// +kubebuilder:validation:Maximum=2147483647
 	Max *int32 `json:"max,omitempty"`
 	// Default is the value supplied by the class. It must be set when min or max
 	// is set, and must be within them.
 	// If unset, the class supplies no default value.
 	// +optional
+	// +kubebuilder:validation:Maximum=2147483647
 	Default *int32 `json:"default,omitempty"`
 }
 
@@ -80,22 +83,6 @@ const (
 	// within the limits of what the zone supports.
 	UnlistedFieldPolicyAllow UnlistedFieldPolicy = "Allow"
 )
-
-// LongRange describes a 64-bit integer default and optional inclusive bounds.
-// +kubebuilder:validation:XValidation:rule="(!has(self.min) && !has(self.max)) || has(self.default)",message="a bounded range requires a default"
-// +kubebuilder:validation:XValidation:rule="!has(self.min) || !has(self.default) || self.default >= self.min",message="default must not be below min"
-// +kubebuilder:validation:XValidation:rule="!has(self.max) || !has(self.default) || self.default <= self.max",message="default must not exceed max"
-type LongRange struct {
-	// Min is the inclusive lower bound.
-	// +optional
-	Min *int64 `json:"min,omitempty"`
-	// Max is the inclusive upper bound.
-	// +optional
-	Max *int64 `json:"max,omitempty"`
-	// Default is the value supplied by the class.
-	// +optional
-	Default *int64 `json:"default,omitempty"`
-}
 
 // EnumPolicy describes a default and the permitted scalar values. An unset
 // allowed list permits any value and an empty one permits none. A non-empty
@@ -134,12 +121,14 @@ type CountRange struct {
 	// If unset, the class sets no minimum count.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=2147483647
 	Min *int32 `json:"min,omitempty"`
 
 	// Max is the inclusive upper bound, 0 or greater and not less than min.
 	// If unset, the class sets no maximum count.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=2147483647
 	Max *int32 `json:"max,omitempty"`
 }
 

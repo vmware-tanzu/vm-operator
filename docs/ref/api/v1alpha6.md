@@ -699,12 +699,19 @@ IntRange describes a 32-bit integer default and optional inclusive bounds.
 _Appears in:_
 - [VirtualMachineClassCPUTopologySpec](#virtualmachineclasscputopologyspec)
 - [VirtualMachineClassHardware](#virtualmachineclasshardware)
+- [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
+- [VirtualMachineClassSpec](#virtualmachineclassspec)
+- [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
 | Field | Description |
 | --- | --- |
-| `min` _integer_ | Min is the inclusive lower bound. |
-| `max` _integer_ | Max is the inclusive upper bound. |
-| `default` _integer_ | Default is the value supplied by the class. |
+| `min` _integer_ | Min is the inclusive lower bound.
+If unset, the range has no lower bound. |
+| `max` _integer_ | Max is the inclusive upper bound.
+If unset, the range has no upper bound. |
+| `default` _integer_ | Default is the value supplied by the class. It must be set when min or max
+is set, and must be within them.
+If unset, the class supplies no default value. |
 
 ### LoadBalancerIngress
 
@@ -968,9 +975,16 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `min` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Min is the inclusive lower bound. |
-| `max` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Max is the inclusive upper bound. |
-| `default` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Default is the value supplied by this class. |
+| `min` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Min is the inclusive lower bound, as a quantity string, for
+example "4Gi".
+If unset, the range has no lower bound. |
+| `max` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Max is the inclusive upper bound, as a quantity string, for
+example "64Gi".
+If unset, the range has no upper bound. |
+| `default` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Default is the value supplied by this class, as a quantity
+string, for example "8Gi". It must be set when min or max is set, and must
+be within them.
+If unset, the class supplies no default value. |
 
 ### SATAControllerSpec
 
@@ -2195,6 +2209,13 @@ equals metadata.name; in the system namespace it is the name that copies
 of the class get, and it need not be unique there. It cannot be changed
 once set.
 If unset, it is set to metadata.name. |
+| `zones` _string_ | Zones lists the names of the zones in which the class is available. The
+list holds at most 64 unique names. Each name is a DNS subdomain of at
+most 253 characters: lowercase letters, digits, "-" and ".", where each
+part between dots starts and ends with a letter or digit.
+If unset, the class is available in every zone of its namespace,
+including zones that are added later. An empty list makes the class
+available in no zone. |
 | `controllerName` _string_ | ControllerName describes the name of the controller responsible for
 reconciling VirtualMachine resources that are realized from this
 VirtualMachineClass.
@@ -2217,7 +2238,10 @@ this field is used to customize the virtual hardware characteristics of
 any VirtualMachine associated with this VirtualMachineClass. |
 | `network` _[VirtualMachineClassNetwork](#virtualmachineclassnetwork)_ | Network describes the network presets and constraints of the
 VirtualMachineClass. |
-| `cpu` _[ResourceQuantityRange](#resourcequantityrange)_ | CPU is the guest-visible vCPU count. |
+| `cpu` _[IntRange](#intrange)_ | CPU is the guest-visible vCPU count. The default, minimum and maximum are
+each at least 1.
+If unset, the class supplies no default vCPU count, and
+unlistedFieldPolicy decides whether a VM may set one. |
 | `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the guest-visible memory, in bytes. vSphere requires a
 multiple of 4 MiB. |
 | `resources` _[VirtualMachineClassResources](#virtualmachineclassresources)_ | Resources describes reservations and limits. |
@@ -2346,6 +2370,13 @@ equals metadata.name; in the system namespace it is the name that copies
 of the class get, and it need not be unique there. It cannot be changed
 once set.
 If unset, it is set to metadata.name. |
+| `zones` _string_ | Zones lists the names of the zones in which the class is available. The
+list holds at most 64 unique names. Each name is a DNS subdomain of at
+most 253 characters: lowercase letters, digits, "-" and ".", where each
+part between dots starts and ends with a letter or digit.
+If unset, the class is available in every zone of its namespace,
+including zones that are added later. An empty list makes the class
+available in no zone. |
 | `controllerName` _string_ | ControllerName describes the name of the controller responsible for
 reconciling VirtualMachine resources that are realized from this
 VirtualMachineClass.
@@ -2368,7 +2399,10 @@ this field is used to customize the virtual hardware characteristics of
 any VirtualMachine associated with this VirtualMachineClass. |
 | `network` _[VirtualMachineClassNetwork](#virtualmachineclassnetwork)_ | Network describes the network presets and constraints of the
 VirtualMachineClass. |
-| `cpu` _[ResourceQuantityRange](#resourcequantityrange)_ | CPU is the guest-visible vCPU count. |
+| `cpu` _[IntRange](#intrange)_ | CPU is the guest-visible vCPU count. The default, minimum and maximum are
+each at least 1.
+If unset, the class supplies no default vCPU count, and
+unlistedFieldPolicy decides whether a VM may set one. |
 | `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the guest-visible memory, in bytes. vSphere requires a
 multiple of 4 MiB. |
 | `resources` _[VirtualMachineClassResources](#virtualmachineclassresources)_ | Resources describes reservations and limits. |
@@ -2443,7 +2477,9 @@ VirtualMachineClassCompatible is not set when the class is not
 available in the zone. The conditions are display only. |
 | `hardware` _[VirtualMachineClassHardware](#virtualmachineclasshardware)_ | Hardware describes the resolved virtual hardware policy. |
 | `network` _[VirtualMachineClassNetwork](#virtualmachineclassnetwork)_ | Network describes the resolved network policy. |
-| `cpu` _[ResourceQuantityRange](#resourcequantityrange)_ | CPU is the resolved guest-visible vCPU count policy. |
+| `cpu` _[IntRange](#intrange)_ | CPU is the resolved guest-visible vCPU count policy.
+If unset, the class does not list this section, or its resolved policy
+is not valid in the zone. |
 | `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the resolved guest-visible memory policy, in bytes. |
 | `resources` _[VirtualMachineClassResources](#virtualmachineclassresources)_ | Resources describes the resolved reservation and limit policy. |
 | `advanced` _[VirtualMachineClassAdvancedPolicy](#virtualmachineclassadvancedpolicy)_ | Advanced describes the resolved advanced VM configuration policy. |
@@ -5316,8 +5352,7 @@ type=Optional may be applied explicitly to a VM.
 
 Valid policy types are: ComputePolicy, AutomaticVMEvictionPolicy,
 BestEffortRestartPolicy, ControlledRebalancingPolicy. |
-| `cpu` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | CPU is the guest-visible vCPU count and must be a whole number
-(e.g. "4"). Maps to ConfigSpec.NumCPUs.
+| `cpu` _integer_ | CPU is the guest-visible vCPU count. Maps to ConfigSpec.NumCPUs.
 When set, overrides the corresponding VirtualMachineClass hardware
 value.
 

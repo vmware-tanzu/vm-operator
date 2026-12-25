@@ -1,7 +1,7 @@
 # Constitution: vm-operator Spec-Driven Development
 
 - **Repository**: [`github.com/vmware-tanzu/vm-operator`](https://github.com/vmware-tanzu/vm-operator)
-- **Last updated**: 2026-07-30
+- **Last updated**: 2026-12-24
 - **Applies to**: All feature specs under `.sdd/specs/`
 
 ---
@@ -79,6 +79,22 @@ See [`sdd-standards.md`](./sdd-standards.md) for templates, the file contracts f
   - By default these live under the `external/` directory.
   - Each of them belong to their own Go module.
   - Their manifests may be generated with `make generate-external-manifests`.
+
+### VirtualMachineClass CRDs
+
+`VirtualMachineClass` sets defaults and limits for the fields of a `VirtualMachine`. These rules keep its schema consistent (added 2026-12-24). The reasoning and the full shapes are in [`model.md`](../specs/015-vmclass-v2/model.md) of spec 015.
+
+- **Mirror the VM.** A class field sits at the same path as the VM field it governs, and its values have the VM field's value type. Change both in the same PR.
+- **Integers for counts, strings for values with a unit.** A count (`cpu`) is an integer. A string is for a value that needs a unit: a size (`"8Gi"`), a frequency (`"2.4GHz"`) or a duration (`"10s"`).
+- **Use the shared policy types.** A field that a shared type fits uses it: `BoolPolicy`, `EnumPolicy`, `StringPolicy`, `IntRange`, `ResourceQuantityRange`, `CPUFrequencyRange`, `CountRange`, `Int32ListPolicy`. Put a rule for one field on the field, not in a new type. A type of its own is for a field whose rules the shared type contradicts, and its comment says which rule.
+- **A field's type does not change once released.** When a field needs more, add an optional field to its type. When only one field needs it, add a new field next to it instead of changing the shared type.
+- **A default-only field has a type of its own.** When a class may only supply a default, the field's type is named for the setting (`FirmwarePolicy`), holds only `default`, and can gain limits later.
+- **Limits of a list belong to the list.** `count`, `default`, `allowed` and `denied` are on the list policy. An entry of `allowed` or `denied` only matches items; an `allowed` entry can also limit the items it matches.
+- **Zone status shows what limits a VM.** `status.zones[]` holds the policies that limit a VM, resolved for the zone, each at its spec path. It leaves out default-only fields and settings whose values are not a finite list (`advanced.extraConfig`), and has no `denied`, because `allowed` is already resolved.
+- **Unset and empty differ.** An unset `allowed` permits everything and `[]` permits nothing, so the Go field is a pointer to a slice.
+- **New lists and strings have a maximum.** Set `MaxItems` and `MaxLength`. They also keep the cost of the CRD's CEL rules within the API server's budget.
+- **Integers have a maximum.** Set `Maximum=2147483647` on an `int32` that has no lower limit of its own. API servers before Kubernetes 1.36 do not enforce `format: int32`, and the operator cannot read a stored object with a larger value. The comment does not need to state this limit.
+- **Comments are the reference docs.** Every field's comment starts with the field name and states each limit the schema or the webhook enforces. Every optional field has a sentence that starts with "If unset, ". The test in `config/crd` checks the first word and that sentence.
 
 ## Controller design
 

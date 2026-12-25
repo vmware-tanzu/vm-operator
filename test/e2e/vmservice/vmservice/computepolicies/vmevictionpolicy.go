@@ -1532,8 +1532,10 @@ func moveVMOffJumpboxHost(
 		"failed to retrieve the cluster's hosts")
 
 	var current, candidate *mo.HostSystem
+	hostNames := make([]string, 0, len(hostMOs))
 	for i := range hostMOs {
 		h := &hostMOs[i]
+		hostNames = append(hostNames, h.Name)
 		switch {
 		case h.Reference() == hostMoRef:
 			current = h
@@ -1545,10 +1547,6 @@ func moveVMOffJumpboxHost(
 	}
 	Expect(current).ToNot(BeNil(), "host %q is not in its own cluster", hostMoRef.Value)
 
-	hostNames := make([]string, 0, len(hostMOs))
-	for i := range hostMOs {
-		hostNames = append(hostNames, hostMOs[i].Name)
-	}
 	_, _ = fmt.Fprintf(GinkgoWriter,
 		"Jumpbox VMs: %v; jumpbox host IDs: %v; cluster hosts: %v; VM %s is on host %s\n",
 		jumpboxVMs, jumpboxHostIDs, hostNames, vmName, current.Name)
@@ -1610,17 +1608,14 @@ func eventuallyWithReconcileFallback(
 		"triggering a reconcile. VM Operator's retry backoff after the failed power-on was longer than expected.", vmName)
 	_, _ = fmt.Fprintln(GinkgoWriter, msg)
 	AddReportEntry("reconcile fallback fired", msg)
-	Eventually(func(g Gomega) {
-		vm := &vmopv1.VirtualMachine{}
-		g.Expect(svClusterClient.Get(ctx,
-			ctrlclient.ObjectKey{Namespace: input.WCPNamespaceName, Name: vmName}, vm)).To(Succeed())
-		base := vm.DeepCopy()
-		if vm.Annotations == nil {
-			vm.Annotations = map[string]string{}
-		}
-		vm.Annotations["e2e.vmoperator.vmware.com/reconcile-trigger"] = time.Now().UTC().Format(time.RFC3339Nano)
-		g.Expect(svClusterClient.Patch(ctx, vm, ctrlclient.MergeFrom(base))).To(Succeed())
-	}).Should(Succeed())
+	Expect(vmoperator.PatchVirtualMachineWithRetry(ctx, svClusterClient, input.WCPNamespaceName, vmName,
+		func(vm *vmopv1.VirtualMachine) error {
+			if vm.Annotations == nil {
+				vm.Annotations = map[string]string{}
+			}
+			vm.Annotations["e2e.vmoperator.vmware.com/reconcile-trigger"] = time.Now().UTC().Format(time.RFC3339Nano)
+			return nil
+		})).To(Succeed(), "failed to trigger a reconcile of VM %s", vmName)
 
 	Eventually(check, input.Config.GetIntervals("default", "wait-policy-evaluation-compliant")...).
 		WithContext(ctx).Should(Succeed())

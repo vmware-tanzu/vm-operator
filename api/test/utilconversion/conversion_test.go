@@ -477,3 +477,54 @@ func TestGroupConversionAnnotation(t *testing.T) {
 		})
 	}
 }
+
+func TestSnapshotConversionAnnotation(t *testing.T) {
+	hub := &vmopv1.VirtualMachineSnapshot{
+		Spec: vmopv1.VirtualMachineSnapshotSpec{Description: "before"},
+		Status: vmopv1.VirtualMachineSnapshotStatus{
+			UniqueID: "old",
+			Disks: []vmopv1.VirtualMachineSnapshotDiskStatus{
+				{ID: "disk-1", ChangedBlockTrackingID: "cbt-1"},
+			},
+		},
+	}
+	var spoke vmopv1a5.VirtualMachineSnapshot
+	if err := spoke.ConvertFrom(hub); err != nil {
+		t.Fatal(err)
+	}
+	var full metav1.ObjectMeta
+	if err := utilconversion.MarshalSpecStatus(hub.TypeMeta, &hub.Spec, &hub.Status, &full); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"spec": map[string]any{},
+		"status": map[string]any{"disks": []any{
+			map[string]any{"id": "disk-1", "changedBlockTrackingID": "cbt-1"},
+		}},
+	}
+	if diff := cmp.Diff(want, annotation(t, &spoke)); diff != "" {
+		t.Fatalf("saved snapshot data (-want +got)\n%s", diff)
+	}
+
+	spoke.Spec.Description = "after"
+	spoke.Status.UniqueID = "new"
+	expected := hub.DeepCopy()
+	expected.Spec.Description = "after"
+	expected.Status.UniqueID = "new"
+	for format, data := range map[string]string{
+		"compact": spoke.Annotations[utilconversion.AnnotationKey],
+		"full":    full.Annotations[utilconversion.AnnotationKey],
+	} {
+		spoke.Annotations = map[string]string{utilconversion.AnnotationKey: data}
+		var restored vmopv1.VirtualMachineSnapshot
+		if err := spoke.ConvertTo(&restored); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff(expected.Spec, restored.Spec); diff != "" {
+			t.Errorf("%s annotation restored snapshot spec (-want +got)\n%s", format, diff)
+		}
+		if diff := cmp.Diff(expected.Status, restored.Status); diff != "" {
+			t.Errorf("%s annotation restored snapshot status (-want +got)\n%s", format, diff)
+		}
+	}
+}

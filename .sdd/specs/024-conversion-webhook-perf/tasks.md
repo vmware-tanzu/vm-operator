@@ -8,3 +8,4 @@
 - [x] T004 Save selected v1alpha5 VirtualMachine spec fields, including the full hub network spec, and test both annotation formats with spoke edits and reordered NICs.
 - [x] T005 Reuse decoded VM fields in v1alpha1–v1alpha5 and test ownership, CD-ROM edits and empty policy lists in `api/test/utilconversion`.
 - [x] T006 Share VirtualMachineGroup delay preservation in `api/v1alpha6/virtualmachinegroup_conversion.go` across v1alpha2–v1alpha5 and test both annotation formats in `api/test/utilconversion/conversion_test.go`.
+- [x] T007 Preserve snapshot disks in `api/v1alpha5/virtualmachinesnapshot_conversion.go` and test both annotation formats in `api/test/utilconversion/conversion_test.go`.

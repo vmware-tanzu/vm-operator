@@ -76,50 +76,61 @@ func (v validator) For() schema.GroupVersionKind {
 /* NOTE: If the user is privileged user, the request will not be validated.*/
 
 func (v validator) ValidateCreate(ctx *pkgctx.WebhookRequestContext) admission.Response {
-	if isPrivilegedAccountForISPVC(ctx) {
+	if !isInstanceStorageLabelPresent(ctx.Obj.GetLabels()) || isPrivilegedAccountForISPVC(ctx) {
 		return common.BuildValidationResponse(ctx, nil, nil, nil)
 	}
 
-	var fieldErrs field.ErrorList
-	if isInstanceStorageLabelPresent(ctx.Obj.GetLabels()) {
-		fieldErrs = append(fieldErrs, field.Forbidden(labelPath,
-			fmt.Sprintf(operationNotAllowedOnPVC, admissionv1.Create)))
-	}
+	fieldErrs := field.ErrorList{field.Forbidden(labelPath,
+		fmt.Sprintf(operationNotAllowedOnPVC, admissionv1.Create))}
 
 	return common.BuildValidationResponse(ctx, nil, convertToStringArray(fieldErrs), nil)
 }
 
 func (v validator) ValidateDelete(ctx *pkgctx.WebhookRequestContext) admission.Response {
-	if isPrivilegedAccountForISPVC(ctx) {
+	if !isInstanceStorageLabelPresent(ctx.Obj.GetLabels()) || isPrivilegedAccountForISPVC(ctx) {
 		return common.BuildValidationResponse(ctx, nil, nil, nil)
 	}
 
-	var fieldErrs field.ErrorList
-	if isInstanceStorageLabelPresent(ctx.Obj.GetLabels()) {
-		fieldErrs = append(fieldErrs, field.Forbidden(labelPath,
-			fmt.Sprintf(operationNotAllowedOnPVC, admissionv1.Delete)))
-	}
+	fieldErrs := field.ErrorList{field.Forbidden(labelPath,
+		fmt.Sprintf(operationNotAllowedOnPVC, admissionv1.Delete))}
 
 	return common.BuildValidationResponse(ctx, nil, convertToStringArray(fieldErrs), nil)
 }
 
 func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.Response {
-	if isPrivilegedAccountForISPVC(ctx) {
+	var (
+		hadLabel = isInstanceStorageLabelPresent(ctx.OldObj.GetLabels())
+		hasLabel = isInstanceStorageLabelPresent(ctx.Obj.GetLabels())
+	)
+
+	if (!hadLabel && !hasLabel) || isPrivilegedAccountForISPVC(ctx) {
 		return common.BuildValidationResponse(ctx, nil, nil, nil)
 	}
-	var fieldErrs field.ErrorList
-	// If instance storage labels already exists for resource, do not allow update resource
-	if isInstanceStorageLabelPresent(ctx.OldObj.GetLabels()) {
-		fieldErrs = append(fieldErrs, field.Forbidden(labelPath,
-			fmt.Sprintf(operationNotAllowedOnPVC, admissionv1.Update)))
-	} else if isInstanceStorageLabelPresent(ctx.Obj.GetLabels()) {
-		fieldErrs = append(fieldErrs, field.Forbidden(labelPath, addingISLabelNotAllowed))
+
+	var fieldErr *field.Error
+	if hadLabel {
+		// If the instance storage label already exists, do not allow the
+		// update.
+		fieldErr = field.Forbidden(labelPath,
+			fmt.Sprintf(operationNotAllowedOnPVC, admissionv1.Update))
+	} else {
+		fieldErr = field.Forbidden(labelPath, addingISLabelNotAllowed)
 	}
 
-	return common.BuildValidationResponse(ctx, nil, convertToStringArray(fieldErrs), nil)
+	return common.BuildValidationResponse(ctx, nil,
+		convertToStringArray(field.ErrorList{fieldErr}), nil)
 }
 
-// isInstanceStorageLabelPresent - returns true/false depending on presence of instance storage label.
+// isInstanceStorageLabelPresent returns true if the instance storage label is
+// present.
+//
+// The API server pre-filters the requests sent to this webhook, so in a
+// deployed cluster this label is already present on the object, or was present
+// on the old object, for every request that reaches this check. The
+// controller-gen webhook marker cannot express an objectSelector, so the
+// selector is added by the kustomize patch
+// config/webhook/pvc_object_selector_patch.yaml. If the label key changes,
+// update the patch to match.
 func isInstanceStorageLabelPresent(labels map[string]string) bool {
 	_, isLabelPresent := labels[constants.InstanceStorageLabelKey]
 	return isLabelPresent

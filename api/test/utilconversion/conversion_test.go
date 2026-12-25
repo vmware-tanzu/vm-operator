@@ -418,3 +418,62 @@ func BenchmarkVMRestore(b *testing.B) {
 		})
 	}
 }
+
+func TestGroupConversionAnnotation(t *testing.T) {
+	hub := &vmopv1.VirtualMachineGroup{
+		Spec: vmopv1.VirtualMachineGroupSpec{
+			GroupName: "before",
+			BootOrder: []vmopv1.VirtualMachineGroupBootOrderGroup{
+				{Members: []vmopv1.GroupMember{{Name: "db"}}},
+				{PowerOffDelay: &metav1.Duration{}},
+			},
+		},
+		Status: vmopv1.VirtualMachineGroupStatus{
+			Members: []vmopv1.VirtualMachineGroupMemberStatus{{Name: "db", Kind: "VirtualMachine"}},
+		},
+	}
+	var full metav1.ObjectMeta
+	if err := utilconversion.MarshalSpecStatus(hub.TypeMeta, &hub.Spec, &hub.Status, &full); err != nil {
+		t.Fatal(err)
+	}
+	for _, spoke := range []interface {
+		ctrlconversion.Convertible
+		metav1.Object
+		SetGroupName(string)
+	}{
+		&vmopv1a2.VirtualMachineGroup{}, &vmopv1a3.VirtualMachineGroup{},
+		&vmopv1a4.VirtualMachineGroup{}, &vmopv1a5.VirtualMachineGroup{},
+	} {
+		t.Run(fmt.Sprintf("%T", spoke), func(t *testing.T) {
+			if err := spoke.ConvertFrom(hub.DeepCopy()); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]any{
+				"spec": map[string]any{"bootOrder": []any{
+					map[string]any{}, map[string]any{"powerOffDelay": "0s"},
+				}},
+				"status": map[string]any{},
+			}
+			if diff := cmp.Diff(want, annotation(t, spoke)); diff != "" {
+				t.Fatalf("saved group data (-want +got)\n%s", diff)
+			}
+
+			spoke.SetGroupName("after")
+			expected := hub.DeepCopy()
+			expected.Spec.GroupName = "after"
+			for format, data := range map[string]string{
+				"compact": spoke.GetAnnotations()[utilconversion.AnnotationKey],
+				"full":    full.Annotations[utilconversion.AnnotationKey],
+			} {
+				spoke.SetAnnotations(map[string]string{utilconversion.AnnotationKey: data})
+				var restored vmopv1.VirtualMachineGroup
+				if err := spoke.ConvertTo(&restored); err != nil {
+					t.Fatal(err)
+				}
+				if diff := cmp.Diff(expected.Spec, restored.Spec); diff != "" {
+					t.Errorf("%s annotation restored group spec (-want +got)\n%s", format, diff)
+				}
+			}
+		})
+	}
+}

@@ -21,3 +21,7 @@ When converting a VM back to the hub, transfer hardware, affinity, policies and 
 ## VirtualMachineGroup
 
 Share the v1alpha2–v1alpha5 annotation writer and reader in v1alpha6. Copy only `spec.bootOrder[].powerOffDelay` in both directions using hub types. Keep every boot order position, including entries without a delay, and restore only positions still present in the spoke. Verify that both full and compact annotations preserve spoke edits.
+
+## VirtualMachineSnapshot
+
+Save only `status.disks` in the v1alpha5 conversion annotation using the hub status type. Keep the full disk entries and verify that both full and compact annotations restore them without overwriting spoke edits to shared spec or status fields.

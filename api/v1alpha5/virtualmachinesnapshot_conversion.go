@@ -36,8 +36,9 @@ func (dst *VirtualMachineSnapshot) ConvertFrom(srcRaw ctrlconversion.Hub) error 
 		return err
 	}
 
-	// Preserve Hub data on down-conversion except for metadata
-	return utilconversion.MarshalSpecStatus(src.TypeMeta, &src.Spec, &src.Status, dst)
+	// ConvertTo restores only disks. The spoke carries all other fields.
+	status := vmopv1.VirtualMachineSnapshotStatus{Disks: src.Status.Disks}
+	return utilconversion.MarshalSpecStatus(src.TypeMeta, &vmopv1.VirtualMachineSnapshotSpec{}, &status, dst)
 }
 
 // ConvertTo converts this VirtualMachineSnapshotList to the Hub version.

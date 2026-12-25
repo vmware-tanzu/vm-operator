@@ -27,6 +27,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/internal"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
+	faultutil "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/fault"
 )
 
 //nolint:gocyclo
@@ -162,10 +163,14 @@ func fastDeploy(
 			return
 		}
 
-		// Wait for the delete call to return.
-		if err := t.Wait(ctx); err != nil &&
-			!fault.Is(err, &vimtypes.FileNotFound{}) {
-
+		// When vCenter deletes the directory at the same time, for example
+		// while rolling back a failed create, the task may fail with a
+		// SystemError instead of FileNotFound.
+		switch err := t.Wait(ctx); {
+		case faultutil.IsFileNotFound(err):
+			logger.Info("Ignored a not-found error while deleting VM directory",
+				"vmDirPath", vmDirPath, "error", err.Error())
+		case err != nil:
 			retErr = fmt.Errorf(
 				"failed to delete vm dir %q: %w,%w",
 				vmDirPath, err, retErr)

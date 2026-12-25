@@ -64,6 +64,7 @@ const (
 	VMClassNotFound            = "Server error: com.vmware.vapi.std.errors.NotFound"
 	VMClassInstanceStorage     = "e2etest-instance-storage-small"
 	VMClassE1000               = "e2etest-vmclass-config-e1000"
+	VMClassBootTrace           = "e2etest-vmclass-config-boottrace"
 	VMClassMockVGPUConfigSpec  = "e2etest-vmclass-config-mockvgpu"
 	VMClassGPUnDDPIOConfigSpec = "e2etest-vmclass-config-gpuddpio"
 	VMClassVMX22               = "e2etest-vmclass-22"
@@ -78,6 +79,7 @@ var (
 		"e2etest-guaranteed-xsmall": CreateSpecE2eTestGuaranteedXSmall,
 		"e2etest-guaranteed-medium": CreateSpecE2eTestGuaranteedMedium,
 		VMClassE1000:                CreateSpecE2eVMClassE1000,
+		VMClassBootTrace:            CreateSpecE2eVMClassBootTrace,
 		VMClassInstanceStorage:      CreateSpecInstanceStorageSmall,
 		"best-effort-small":         CreateSpecBestEffortSmall,
 		"guaranteed-large":          CreateGuaranteedLarge,
@@ -86,6 +88,16 @@ var (
 		VMClassGPUnDDPIOConfigSpec:  CreateSpecE2eVMClassGPUnDDPIOConfigSpec,
 		VMClassVMX22:                CreateSpecE2eVMClassVMX22,
 		VMClassReservedVGPU:         CreateSpecE2eVMClassReservedVGPU,
+	}
+
+	// BootTraceExtraConfig is the extraConfig of the VMClassBootTrace class,
+	// which makes ESX write the EFI firmware's SCSI and boot manager trace and
+	// samples of each vCPU's state to the VM's vmware.log.
+	BootTraceExtraConfig = map[string]string{
+		// 1048607 is 0x10001f: bits 0-4 trace the firmware's SCSI drivers
+		// and bit 20 its boot manager. vSphere can return the value in decimal.
+		"efi.fwTrcLogMask":             "1048607",
+		"monitor_control.log_vmsample": "TRUE",
 	}
 )
 
@@ -315,6 +327,19 @@ func CreateSpecE2eVMClassE1000() wcp.VMClassSpec {
 					Value: "hello-test-value",
 				},
 			},
+		},
+	}
+}
+
+// CreateSpecE2eVMClassBootTrace creates a best-effort-small sized VM class spec
+// whose ConfigSpec carries BootTraceExtraConfig.
+func CreateSpecE2eVMClassBootTrace() wcp.VMClassSpec {
+	return wcp.VMClassSpec{
+		ID:       VMClassBootTrace,
+		CPUCount: new(2),
+		MemoryMB: new(4096),
+		ConfigSpec: &types.VirtualMachineConfigSpec{
+			ExtraConfig: object.OptionValueListFromMap(BootTraceExtraConfig),
 		},
 	}
 }

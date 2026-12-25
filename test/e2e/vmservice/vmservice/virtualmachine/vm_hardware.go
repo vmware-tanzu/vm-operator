@@ -800,6 +800,30 @@ func isClassicVolume(v vmopv1.VirtualMachineVolumeStatus) bool {
 	return v.Type == vmopv1.VolumeTypeClassic
 }
 
+// expectBootTraceExtraConfig fails the spec unless the VirtualMachine's vSphere
+// VM has each key of vmservice.BootTraceExtraConfig with its value.
+func expectBootTraceExtraConfig(
+	ctx context.Context,
+	vimClient *vim25.Client,
+	k8sClient ctrlclient.Client,
+	namespace, name string) {
+
+	GinkgoHelper()
+
+	vcVM := vcVMForVM(ctx, k8sClient, vimClient, namespace, name)
+	var moVM mo.VirtualMachine
+	Expect(vcVM.Properties(ctx, vcVM.Reference(),
+		[]string{"config.extraConfig"}, &moVM)).
+		To(Succeed(), "failed to get the extraConfig of VM %s", name)
+	Expect(moVM.Config).ToNot(BeNil(), "VM %s has no config", name)
+
+	extraConfig := object.OptionValueList(moVM.Config.ExtraConfig).StringMap()
+	for key, value := range vmservice.BootTraceExtraConfig {
+		Expect(extraConfig).To(HaveKeyWithValue(key, value),
+			"VM %s lacks a boot trace key", name)
+	}
+}
+
 func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput) {
 	const (
 		specName              = "vm-hardware"
@@ -1615,6 +1639,12 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					Skip("Skipping EZT storage profile tests as VSAN Datastore is present")
 				}
 
+				By("Creating the VM class that turns on the boot trace")
+				DeferCleanup(vmservice.VerifyVMClassDeletion,
+					wcpClient, vmservice.VMClassBootTrace)
+				vmservice.EnsureVMClassAccess(wcpClient,
+					vmservice.VMClassBootTrace, vmSvcNamespace)
+
 				pvcs := createPvcsFromSpec(input, vmName, manifestbuilders.PVC{
 					StorageClassName: eztStorageProfileName,
 					SharingMode:      ptr.To(string(vmopv1.VolumeSharingModeMultiWriter)),
@@ -1639,7 +1669,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 						Namespace:        vmSvcNamespace,
 						Name:             vmName,
 						ImageName:        linuxVMIName,
-						VMClassName:      clusterResources.VMClassName,
+						VMClassName:      vmservice.VMClassBootTrace,
 						StorageClassName: clusterResources.StorageClassName,
 						PVCs:             pvcs,
 					}
@@ -1676,6 +1706,10 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					By("Waiting for Virtual Machine to Power On: " + vmName)
 					vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, vmName,
 						vmopv1.VirtualMachinePowerStateOn)
+
+					By("Checking the boot trace keys on VM: " + vmName)
+					expectBootTraceExtraConfig(ctx, vCenterClient,
+						svClusterClient, vmSvcNamespace, vmName)
 				}
 			})
 		})

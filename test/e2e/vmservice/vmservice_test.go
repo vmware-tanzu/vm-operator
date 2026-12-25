@@ -13,6 +13,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/devops"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/environmentbrowser"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/flexvmclasses"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/persistentvolumeclaim"
 	tagcr "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/tag"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/viadmin"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice/virtualmachine"
@@ -434,6 +435,17 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 					ClusterProxy:     svClusterProxy,
 					Config:           config,
 					WCPNamespaceName: wcpNamespaceName,
+				}
+			})
+		})
+
+		Context("PVC-INSTANCE-STORAGE-WEBHOOK", func() {
+			persistentvolumeclaim.Spec(context.TODO(), func() persistentvolumeclaim.SpecInput {
+				return persistentvolumeclaim.SpecInput{
+					ClusterProxy:     svClusterProxy,
+					Config:           config,
+					WCPNamespaceName: wcpNamespaceName,
+					StorageClassName: config.InfraConfig.ManagementClusterConfig.Resources.StorageClassName,
 				}
 			})
 		})

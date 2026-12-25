@@ -693,6 +693,13 @@ func PowerOffVirtualMachineAndWait(ctx context.Context, config *config.E2EConfig
 	UpdateVirtualMachinePowerStateAndWait(ctx, config, client, ns, vmName, vmopv1.VirtualMachinePowerStateOff)
 }
 
+// PowerCycleVirtualMachineAndWait powers a VM off and back on, waiting for each transition.
+func PowerCycleVirtualMachineAndWait(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName string) {
+	GinkgoHelper()
+	PowerOffVirtualMachineAndWait(ctx, config, client, ns, vmName)
+	PowerOnVirtualMachineAndWait(ctx, config, client, ns, vmName)
+}
+
 // SuspendVirtualMachineAndWait suspends an existing VM using the specified
 // suspend mode and waits for it to be suspended.
 func SuspendVirtualMachineAndWait(

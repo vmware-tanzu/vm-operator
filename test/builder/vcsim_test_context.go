@@ -85,14 +85,43 @@ import (
 	"github.com/vmware-tanzu/vm-operator/test/testutil"
 )
 
-type NetworkEnv string
+// Single-network configurations for use with VCSimTestConfig.WithNetworkConfig
+// or VCSimNetworks.
+var (
+	// VCSimNetworkVDS is a network backed by a distributed port group.
+	VCSimNetworkVDS = VCSimNetworkConfig{Provider: pkgcfg.NetworkProviderTypeVDS}
 
-const (
-	NetworkEnvVDS   = NetworkEnv("vds")
-	NetworkEnvNSXT  = NetworkEnv("nsx-t")
-	NetworkEnvVPC   = NetworkEnv("nsx-t-vpc")
-	NetworkEnvNamed = NetworkEnv("named")
+	// VCSimNetworkVDSStandardPG is a VDS network backed by a standard
+	// (non-distributed) port group.
+	VCSimNetworkVDSStandardPG = VCSimNetworkConfig{
+		Provider:          pkgcfg.NetworkProviderTypeVDS,
+		StandardPortGroup: true,
+	}
+
+	// VCSimNetworkNSXT is an NSX-T (NCP) network.
+	VCSimNetworkNSXT = VCSimNetworkConfig{Provider: pkgcfg.NetworkProviderTypeNSXT}
+
+	// VCSimNetworkVPC is an NSX VPC network.
+	VCSimNetworkVPC = VCSimNetworkConfig{Provider: pkgcfg.NetworkProviderTypeVPC}
+
+	// VCSimNetworkNamed is a named network.
+	VCSimNetworkNamed = VCSimNetworkConfig{Provider: pkgcfg.NetworkProviderTypeNamed}
 )
+
+// Ready-made WithNetworkConfig values for a single network. Treat them as
+// read-only; use VCSimNetworks to build a configuration with several networks.
+var (
+	NetworkConfigVDS           = []VCSimNetworkConfig{VCSimNetworkVDS}
+	NetworkConfigVDSStandardPG = []VCSimNetworkConfig{VCSimNetworkVDSStandardPG}
+	NetworkConfigNSXT          = []VCSimNetworkConfig{VCSimNetworkNSXT}
+	NetworkConfigVPC           = []VCSimNetworkConfig{VCSimNetworkVPC}
+	NetworkConfigNamed         = []VCSimNetworkConfig{VCSimNetworkNamed}
+)
+
+// VCSimNetworks returns a new network configuration containing n copies of c.
+func VCSimNetworks(c VCSimNetworkConfig, n int) []VCSimNetworkConfig {
+	return slices.Repeat([]VCSimNetworkConfig{c}, n)
+}
 
 // VCSimTestConfig configures the vcsim environment.
 type VCSimTestConfig struct {
@@ -135,14 +164,8 @@ type VCSimTestConfig struct {
 	// limitations of gce2e.
 	WithDefaultNetwork string
 
-	// WithNetworkEnv is the network environment type.
-	WithNetworkEnv NetworkEnv
-
-	// NumNetworks is the number of networks.
-	NumNetworks int
-
-	// WithNetworkConfig determines the network configuration. Takes precedence
-	// over WithNetworkEnv and NumNetworks.
+	// WithNetworkConfig determines the network configuration. See
+	// VCSimNetworks and the VCSimNetwork* variables for convenient values.
 	WithNetworkConfig []VCSimNetworkConfig
 
 	// WithoutEncryptionClass disables the creation of the EncryptionClass
@@ -429,24 +452,7 @@ func newTestContextForVCSim(
 	ctx.ClustersPerZone = clustersPerZone
 	ctx.workloadDomainIsolation = !config.WithoutWorkloadDomainIsolation
 
-	if len(config.WithNetworkConfig) > 0 {
-		Expect(config.WithNetworkEnv).To(BeEmpty())
-		Expect(config.NumNetworks).To(BeZero())
-		ctx.networkConfig = config.WithNetworkConfig
-	} else if config.WithNetworkEnv != "" {
-		c := VCSimNetworkConfig{}
-		switch config.WithNetworkEnv {
-		case NetworkEnvVDS:
-			c.Provider = pkgcfg.NetworkProviderTypeVDS
-		case NetworkEnvNSXT:
-			c.Provider = pkgcfg.NetworkProviderTypeNSXT
-		case NetworkEnvVPC:
-			c.Provider = pkgcfg.NetworkProviderTypeVPC
-		case NetworkEnvNamed:
-			c.Provider = pkgcfg.NetworkProviderTypeNamed
-		}
-		ctx.networkConfig = slices.Repeat([]VCSimNetworkConfig{c}, max(1, config.NumNetworks))
-	}
+	ctx.networkConfig = config.WithNetworkConfig
 
 	return ctx
 }

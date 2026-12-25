@@ -181,7 +181,7 @@ func vmExtraConfigTests() {
 	// nicBeforeEach configures the VM spec for a single eth0 NIC using the
 	// named network environment. Must be called from an inner BeforeEach.
 	nicBeforeEach := func(iface vmopv1.VirtualMachineNetworkInterfaceSpec) {
-		testConfig.WithNetworkEnv = builder.NetworkEnvNamed
+		testConfig.WithNetworkConfig = builder.NetworkConfigNamed
 		vm.Spec.Network.Disabled = false
 		vm.Spec.Network.Interfaces = []vmopv1.VirtualMachineNetworkInterfaceSpec{iface}
 	}

@@ -62,7 +62,7 @@ func vmConfigSpecTests() {
 
 		vmClass, vm = newVMTestObjects("test-vm")
 
-		testConfig.WithNetworkEnv = builder.NetworkEnvNamed
+		testConfig.WithNetworkConfig = builder.NetworkConfigNamed
 
 		ethCard = vimtypes.VirtualEthernetCard{
 			VirtualDevice: vimtypes.VirtualDevice{
@@ -680,7 +680,7 @@ func vmConfigSpecTests() {
 	Context("VM Class ConfigSpec specifies a network interface", func() {
 
 		BeforeEach(func() {
-			testConfig.WithNetworkEnv = builder.NetworkEnvNamed
+			testConfig.WithNetworkConfig = builder.NetworkConfigNamed
 
 			// Create the ConfigSpec with an ethernet card.
 			configSpec = &vimtypes.VirtualMachineConfigSpec{
@@ -729,7 +729,7 @@ func vmConfigSpecTests() {
 	Context("ConfigSpec does not specify any network interfaces", func() {
 
 		BeforeEach(func() {
-			testConfig.WithNetworkEnv = builder.NetworkEnvNamed
+			testConfig.WithNetworkConfig = builder.NetworkConfigNamed
 
 			configSpec = &vimtypes.VirtualMachineConfigSpec{}
 		})

@@ -32,7 +32,7 @@ func vmNPETests() {
 	BeforeEach(func() {
 		parentCtx = newVMTestParentContext()
 		testConfig = newVMTestConfig()
-		testConfig.WithNetworkEnv = builder.NetworkEnvVDS
+		testConfig.WithNetworkConfig = builder.NetworkConfigVDS
 
 		vmClass, vm = newVMTestObjects("test-vm")
 	})

@@ -67,8 +67,7 @@ func benchmarkVMUpdate(b *testing.B, withGuestNetwork bool, pvcCount int) {
 	vmClass, vm := newVMTestObjects("allocation-benchmark-vm")
 	testConfig := newVMTestConfig()
 	if withGuestNetwork {
-		testConfig.NumNetworks = 0
-		testConfig.WithNetworkEnv = builder.NetworkEnvNamed
+		testConfig.WithNetworkConfig = builder.NetworkConfigNamed
 		vm.Spec.Network.Disabled = false
 		vm.Spec.Network.Interfaces = []vmopv1.VirtualMachineNetworkInterfaceSpec{
 			{Name: "eth0", Network: &vmopv1common.PartialObjectRef{Name: "VM Network"}},

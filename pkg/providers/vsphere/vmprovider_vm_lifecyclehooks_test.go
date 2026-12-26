@@ -7,6 +7,7 @@ package vsphere_test
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -28,10 +29,12 @@ import (
 	lifecyclev1 "github.com/vmware-tanzu/vm-operator/external/lifecycle/api/v1alpha1"
 	"github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
+	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
 	"github.com/vmware-tanzu/vm-operator/pkg/lifecycle"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
+	vmutil "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/vm"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
 
@@ -189,7 +192,7 @@ func vmPowerStateChangeHookTests() {
 			ctx, vcVM.Reference(), nil, &moVM)).To(Succeed())
 		for i := range moVM.Config.ExtraConfig {
 			ov := moVM.Config.ExtraConfig[i].GetOptionValue()
-			if ov.Key == "vmservice.lastRestartTime" {
+			if ov.Key == vmutil.ExtraConfigKeyLastRestartTime {
 				return ov.Value.(string)
 			}
 		}
@@ -542,6 +545,37 @@ func vmPowerStateChangeHookTests() {
 				Expect(lastRestartTime()).ToNot(Equal(oldLastRestartTime))
 				Expect(stagePaused()).To(BeFalse())
 			})
+		})
+
+		It("skips a restart already recorded in the reconcile's VM snapshot", func() {
+			// Only the local copy records the restart. A second due check
+			// against vCenter would allow a restart without running the hook.
+			requested := time.Now().UTC()
+			epoch := strconv.FormatInt(requested.UnixNano(), 10)
+			vm.Spec.NextRestartTime = requested.Format(time.RFC3339Nano)
+			vmCtx := pkgctx.NewVirtualMachineContext(ctx, vm)
+			Expect(vcVM.Properties(ctx, vcVM.Reference(),
+				vsphere.VMUpdatePropertiesSelectorFor(vmCtx), &vmCtx.MoVM)).To(Succeed())
+			vmCtx.MoVM.Config.ExtraConfig = append(vmCtx.MoVM.Config.ExtraConfig,
+				&vimtypes.OptionValue{
+					Key:   vmutil.ExtraConfigKeyLastRestartTime,
+					Value: epoch,
+				})
+
+			err := vsphere.ReconcilePowerState(vmCtx, ctx.Client, vcVM)
+			Expect(lastRestartTime()).To(Equal(oldLastRestartTime))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(hookReadyCondition()).To(BeNil())
+
+			By("holding the restart on the next reconcile with fresh properties")
+			Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+			Expect(stagePaused()).To(BeTrue())
+			Expect(lastRestartTime()).To(Equal(oldLastRestartTime))
+
+			setHooksReady(&ready)
+			Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(Succeed())
+			Expect(lastRestartTime()).To(Equal(epoch))
+			Expect(stageResumed()).To(BeTrue())
 		})
 
 		When("the restart is not due", func() {

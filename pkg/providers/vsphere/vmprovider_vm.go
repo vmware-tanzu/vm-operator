@@ -1240,7 +1240,7 @@ func (vs *vSphereVMProvider) updateVirtualMachine(
 	//
 	// 11. Reconcile power state
 	//
-	if err := vs.reconcilePowerState(vmCtx, vcVM); err != nil {
+	if err := ReconcilePowerState(vmCtx, vs.k8sClient, vcVM); err != nil {
 		if pkgerr.IsNoRequeueError(err) {
 			return errOrReconcileErr(reconcileErr, err)
 		}
@@ -1681,11 +1681,12 @@ func (vs *vSphereVMProvider) reconcileBackupState(
 	return virtualmachine.BackupVirtualMachine(backupOpts)
 }
 
-// finishPowerStateHold returns the error reconcilePowerState should return, given
+// finishPowerStateHold returns the error ReconcilePowerState should return, given
 // the one it got and whether it wanted to change the power state. It releases a
 // PowerStateChange hold that no longer applies.
-func (vs *vSphereVMProvider) finishPowerStateHold(
+func finishPowerStateHold(
 	vmCtx pkgctx.VirtualMachineContext,
+	k8sClient ctrlclient.Client,
 	powerChangeWanted bool,
 	err error) error {
 
@@ -1703,15 +1704,19 @@ func (vs *vSphereVMProvider) finishPowerStateHold(
 		// yet and keeps the hold.
 		return lifecycle.AbandonStage(
 			vmCtx,
-			vs.k8sClient,
+			k8sClient,
 			vmCtx.VM,
 			lifecycle.StagePowerStateChange)
 	}
 	return err
 }
 
-func (vs *vSphereVMProvider) reconcilePowerState(
+// ReconcilePowerState applies a requested power transition or restart once
+// its lifecycle hooks allow it. The caller must populate vmCtx.MoVM with
+// the properties from VMUpdatePropertiesSelectorFor.
+func ReconcilePowerState(
 	vmCtx pkgctx.VirtualMachineContext,
+	k8sClient ctrlclient.Client,
 	vcVM *object.VirtualMachine) (retErr error) {
 
 	vmCtx.Logger.V(4).Info("Reconciling power state")
@@ -1741,7 +1746,7 @@ func (vs *vSphereVMProvider) reconcilePowerState(
 
 	var powerChangeWanted bool
 	defer func() {
-		retErr = vs.finishPowerStateHold(vmCtx, powerChangeWanted, retErr)
+		retErr = finishPowerStateHold(vmCtx, k8sClient, powerChangeWanted, retErr)
 	}()
 
 	const (
@@ -1785,22 +1790,24 @@ func (vs *vSphereVMProvider) reconcilePowerState(
 					vmCtx.VM.Spec.NextRestartTime, time.RFC3339Nano, err)
 			}
 
-			// Only gate the restart when it will happen.
 			due, err := vmutil.IsRestartDue(vmCtx, vmCtx.MoVM, nextRestartTime)
 			if err != nil {
 				return err
 			}
-			if due {
-				powerChangeWanted = true
+			if !due {
+				// RestartAndWait checks the time again. If the restart becomes
+				// due during its property read, it would bypass the hook.
+				return nil
+			}
 
-				if err := lifecycle.ReconcileStage(
-					vmCtx,
-					vs.k8sClient,
-					vmCtx.VM,
-					lifecycle.StagePowerStateChange); err != nil {
+			powerChangeWanted = true
+			if err := lifecycle.ReconcileStage(
+				vmCtx,
+				k8sClient,
+				vmCtx.VM,
+				lifecycle.StagePowerStateChange); err != nil {
 
-					return err
-				}
+				return err
 			}
 
 			result, err := vmutil.RestartAndWait(
@@ -1861,7 +1868,7 @@ func (vs *vSphereVMProvider) reconcilePowerState(
 
 		if err := lifecycle.ReconcileStage(
 			vmCtx,
-			vs.k8sClient,
+			k8sClient,
 			vmCtx.VM,
 			lifecycle.StagePowerStateChange); err != nil {
 
@@ -1923,11 +1930,11 @@ func reconcileApplyPowerStateTime(vmCtx pkgctx.VirtualMachineContext) error {
 
 // SetPowerStateSyncedCondition sets the VirtualMachinePowerStateSynced
 // condition based on the outcome of this reconcile's attempt (in
-// reconcilePowerState) to converge spec.powerState. It runs after
+// ReconcilePowerState) to converge spec.powerState. It runs after
 // reconcileStatusPowerState (pkg/providers/vsphere/vmlifecycle/update_status.go)
 // has already refreshed vmCtx.VM.Status.PowerState earlier in the same pass,
 // so comparing status against spec here reflects this pass's pre-op state for
-// every exit path of reconcilePowerState, including its early returns.
+// every exit path of ReconcilePowerState, including its early returns.
 // Exported so its branches can be unit tested with a synthetic error, since
 // vcsim cannot produce a real NoCompatibleHost/autoevac task fault.
 func SetPowerStateSyncedCondition(vmCtx pkgctx.VirtualMachineContext, err error) {

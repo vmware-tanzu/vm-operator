@@ -753,7 +753,7 @@ var _ = Describe(
 			testConfig = builder.VCSimTestConfig{
 				WithContentLibrary: true,
 				WithVMSnapshots:    true,
-				WithNetworkEnv:     builder.NetworkEnvNamed,
+				WithNetworkConfig:  builder.NetworkConfigNamed,
 			}
 
 			vmClass = builder.DummyVirtualMachineClassGenName()

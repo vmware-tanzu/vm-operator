@@ -125,8 +125,7 @@ func vmNetworkTests() {
 
 	When("multiple NICs are specified", func() {
 		BeforeEach(func() {
-			testConfig.NumNetworks = 0
-			testConfig.WithNetworkEnv = builder.NetworkEnvNamed
+			testConfig.WithNetworkConfig = builder.NetworkConfigNamed
 
 			vm.Spec.Network.Interfaces = []vmopv1.VirtualMachineNetworkInterfaceSpec{
 				{
@@ -167,8 +166,7 @@ func vmNetworkTests() {
 
 	When("multiple NICs mix an explicit Type with class-provided cards", func() {
 		BeforeEach(func() {
-			testConfig.NumNetworks = 0
-			testConfig.WithNetworkEnv = builder.NetworkEnvNamed
+			testConfig.WithNetworkConfig = builder.NetworkConfigNamed
 
 			// The VM Class provides two Ethernet devices, positionally zipped
 			// with the two VM Spec interfaces below. eth0 has an explicit
@@ -244,8 +242,7 @@ func vmNetworkTests() {
 
 	When("the VM Class ConfigSpec has more Ethernet cards than the VM has network interfaces", func() {
 		BeforeEach(func() {
-			testConfig.NumNetworks = 0
-			testConfig.WithNetworkEnv = builder.NetworkEnvNamed
+			testConfig.WithNetworkConfig = builder.NetworkConfigNamed
 
 			// The VM Class provides three Ethernet devices, but the VM Spec
 			// only has one interface. The first class device is positionally
@@ -310,8 +307,6 @@ func vmNetworkTests() {
 		)
 
 		BeforeEach(func() {
-			testConfig.NumNetworks = 3
-
 			// Speed up tests until we Watch the network interface types. Sigh.
 			network.RetryTimeout = 1 * time.Millisecond
 
@@ -359,7 +354,7 @@ func vmNetworkTests() {
 				var np fakeNetworkProvider
 
 				BeforeEach(func() {
-					testConfig.WithNetworkEnv = builder.NetworkEnvVPC
+					testConfig.WithNetworkConfig = builder.VCSimNetworks(builder.VCSimNetworkVPC, 3)
 					np = vpcNetworkProvider{}
 
 					vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
@@ -510,8 +505,6 @@ func vmNetworkTests() {
 					BeforeEach(func() {
 						Expect(netCfg).To(HaveLen(2))
 
-						testConfig.NumNetworks = 0
-						testConfig.WithNetworkEnv = ""
 						testConfig.WithNetworkConfig = netCfg
 
 						np0 = fakeNPForType(netCfg[0].Provider)
@@ -861,20 +854,20 @@ func vmNetworkTests() {
 
 		Context("simulate vm power on/off", func() {
 			DescribeTableSubtree("with adding/removing network interfaces ",
-				func(networkEnv builder.NetworkEnv, bootstrap string, standardPortGroup bool) {
+				func(networkCfg builder.VCSimNetworkConfig, bootstrap string, standardPortGroup bool) {
 					var np fakeNetworkProvider
 
 					BeforeEach(func() {
 						var providerType pkgcfg.NetworkProviderType
 
-						switch networkEnv {
-						case builder.NetworkEnvVDS:
+						switch networkCfg.Provider {
+						case pkgcfg.NetworkProviderTypeVDS:
 							providerType = pkgcfg.NetworkProviderTypeVDS
 							np = vdsNetworkProvider{isStandardPG: standardPortGroup}
-						case builder.NetworkEnvNSXT:
+						case pkgcfg.NetworkProviderTypeNSXT:
 							providerType = pkgcfg.NetworkProviderTypeNSXT
 							np = nsxtNetworkProvider{}
-						case builder.NetworkEnvVPC:
+						case pkgcfg.NetworkProviderTypeVPC:
 							providerType = pkgcfg.NetworkProviderTypeVPC
 							np = vpcNetworkProvider{}
 						default:
@@ -888,7 +881,6 @@ func vmNetworkTests() {
 							})
 						}
 
-						testConfig.NumNetworks = 0
 						testConfig.WithNetworkConfig = []builder.VCSimNetworkConfig{
 							{Provider: providerType, StandardPortGroup: standardPortGroup},
 							{Provider: providerType, StandardPortGroup: standardPortGroup},
@@ -1039,27 +1031,27 @@ func vmNetworkTests() {
 						})
 					})
 				},
-				Entry("VDS with CloudInit", builder.NetworkEnvVDS, bsCloudInit, false),
-				Entry("VDS Standard Portgroup with CloudInit", builder.NetworkEnvVDS, bsCloudInit, true),
-				Entry("NSX-T with CloudInit", builder.NetworkEnvNSXT, bsCloudInit, false),
-				Entry("VPC with Sysprep", builder.NetworkEnvVPC, bsSysprep, false),
+				Entry("VDS with CloudInit", builder.VCSimNetworkVDS, bsCloudInit, false),
+				Entry("VDS Standard Portgroup with CloudInit", builder.VCSimNetworkVDS, bsCloudInit, true),
+				Entry("NSX-T with CloudInit", builder.VCSimNetworkNSXT, bsCloudInit, false),
+				Entry("VPC with Sysprep", builder.VCSimNetworkVPC, bsSysprep, false),
 			)
 
 			DescribeTableSubtree("with modifying network interface",
-				func(networkEnv builder.NetworkEnv, bootstrap string, standardPortGroup bool) {
+				func(networkCfg builder.VCSimNetworkConfig, bootstrap string, standardPortGroup bool) {
 					var np fakeNetworkProvider
 
 					BeforeEach(func() {
 						var providerType pkgcfg.NetworkProviderType
 
-						switch networkEnv {
-						case builder.NetworkEnvVDS:
+						switch networkCfg.Provider {
+						case pkgcfg.NetworkProviderTypeVDS:
 							providerType = pkgcfg.NetworkProviderTypeVDS
 							np = vdsNetworkProvider{isStandardPG: standardPortGroup}
-						case builder.NetworkEnvNSXT:
+						case pkgcfg.NetworkProviderTypeNSXT:
 							providerType = pkgcfg.NetworkProviderTypeNSXT
 							np = nsxtNetworkProvider{}
-						case builder.NetworkEnvVPC:
+						case pkgcfg.NetworkProviderTypeVPC:
 							providerType = pkgcfg.NetworkProviderTypeVPC
 							np = vpcNetworkProvider{}
 						default:
@@ -1073,7 +1065,6 @@ func vmNetworkTests() {
 							})
 						}
 
-						testConfig.NumNetworks = 0
 						testConfig.WithNetworkConfig = []builder.VCSimNetworkConfig{
 							{Provider: providerType, StandardPortGroup: standardPortGroup},
 							{Provider: providerType, StandardPortGroup: standardPortGroup},
@@ -1314,11 +1305,11 @@ func vmNetworkTests() {
 						})
 					})
 				},
-				Entry("VDS with CloudInit", builder.NetworkEnvVDS, bsCloudInit, false),
-				Entry("VDS Standard Portgroup with CloudInit", builder.NetworkEnvVDS, bsCloudInit, true),
-				Entry("VPC with CloudInit", builder.NetworkEnvVPC, bsCloudInit, false),
-				Entry("VDS with LinuxPrep", builder.NetworkEnvVDS, bsLinuxPrep, false),
-				Entry("NSX-T with Sysprep", builder.NetworkEnvNSXT, bsSysprep, false),
+				Entry("VDS with CloudInit", builder.VCSimNetworkVDS, bsCloudInit, false),
+				Entry("VDS Standard Portgroup with CloudInit", builder.VCSimNetworkVDS, bsCloudInit, true),
+				Entry("VPC with CloudInit", builder.VCSimNetworkVPC, bsCloudInit, false),
+				Entry("VDS with LinuxPrep", builder.VCSimNetworkVDS, bsLinuxPrep, false),
+				Entry("NSX-T with Sysprep", builder.VCSimNetworkNSXT, bsSysprep, false),
 			)
 		})
 	})

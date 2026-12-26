@@ -44,12 +44,6 @@ type VirtualMachineYaml struct {
 	Hardware         *vmopv1.VirtualMachineHardwareSpec `json:"hardware,omitempty"`
 }
 
-// GetPersistentVolumeClaimYaml returns a PersistentVolumeClaim YAML manifest
-// from the same PVC fields used by VirtualMachineA5.
-func GetPersistentVolumeClaimYaml(pvc PVC) []byte {
-	return ToYAML(must(PersistentVolumeClaim(pvc)))
-}
-
 // must returns obj, failing the current test if err is not nil.
 func must[T any](obj T, err error) T {
 	GinkgoHelper()

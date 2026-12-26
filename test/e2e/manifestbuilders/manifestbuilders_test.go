@@ -72,11 +72,6 @@ var _ = Describe("Manifest builders", func() {
 		Entry("VirtualMachine v1alpha5",
 			func() []byte { return mb.ToYAML(mb.VirtualMachineA5(minimalVM())) },
 			"vmoperator.vmware.com/v1alpha5", "VirtualMachine"),
-		Entry("PersistentVolumeClaim",
-			func() []byte {
-				return mb.GetPersistentVolumeClaimYaml(mb.PVC{ClaimName: "claim", Namespace: "my-ns", RequestSize: "1Gi"})
-			},
-			"v1", "PersistentVolumeClaim"),
 		Entry("VirtualMachineSnapshot",
 			func() []byte { return mb.GetVirtualMachineSnapshotYaml(mb.VirtualMachineSnapshotYaml{Name: "s"}) },
 			"vmoperator.vmware.com/v1alpha5", "VirtualMachineSnapshot"),

@@ -1700,8 +1700,7 @@ func EnsureVMSnapshotDeleted(
 ) {
 	GinkgoHelper()
 
-	vmSnapshotYaml := manifestbuilders.GetVirtualMachineSnapshotYaml(params)
-	e2eframework.Logf("Delete VirtualMachineSnapshot:\n%v", string(vmSnapshotYaml))
+	e2eframework.Logf("Delete VirtualMachineSnapshot: %s/%s", params.Namespace, params.Name)
 	Eventually(func(g Gomega) {
 		err := utils.DeleteVirtualMachineSnapshot(ctx, client, params.Namespace, params.Name)
 		g.Expect(err).To(HaveOccurred())

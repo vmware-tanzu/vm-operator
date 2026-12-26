@@ -5,9 +5,6 @@
 package manifestbuilders
 
 import (
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -42,13 +39,6 @@ type VirtualMachineYaml struct {
 	GroupName        string                             `json:"groupName,omitempty"`
 	PVCs             []PVC                              `json:"pvcs,omitempty"`
 	Hardware         *vmopv1.VirtualMachineHardwareSpec `json:"hardware,omitempty"`
-}
-
-// must returns obj, failing the current test if err is not nil.
-func must[T any](obj T, err error) T {
-	GinkgoHelper()
-	Expect(err).ToNot(HaveOccurred(), "Failed to build manifest")
-	return obj
 }
 
 // typeMeta returns the TypeMeta for the given kind in the given API version.

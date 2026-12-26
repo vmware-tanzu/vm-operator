@@ -25,18 +25,11 @@ type VirtualMachineSnapshotYaml struct {
 	ImportedSnapshot bool   `json:"importedSnapshot,omitempty"`
 }
 
-// GetVirtualMachineSnapshotYaml returns a v1alpha5 VirtualMachineSnapshot YAML
-// manifest.
-func GetVirtualMachineSnapshotYaml(vmSnapshotYaml VirtualMachineSnapshotYaml) []byte {
-	return ToYAML(must(VirtualMachineSnapshotA5(vmSnapshotYaml)))
-}
-
 // VirtualMachineSnapshotA5 returns the v1alpha5 VirtualMachineSnapshot
 // described by vmSnapshotYaml. An error is returned if Quiesce is not a valid
 // duration.
 func VirtualMachineSnapshotA5(vmSnapshotYaml VirtualMachineSnapshotYaml) (*vmopv1a5.VirtualMachineSnapshot, error) {
 	obj := &vmopv1a5.VirtualMachineSnapshot{
-		TypeMeta: typeMeta(vmopv1a5.GroupVersion.String(), "VirtualMachineSnapshot"),
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      vmSnapshotYaml.Name,
 			Namespace: vmSnapshotYaml.Namespace,

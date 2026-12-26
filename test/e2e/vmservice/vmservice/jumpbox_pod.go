@@ -15,9 +15,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	e2eframework "github.com/vmware-tanzu/vm-operator/test/e2e/framework"
-	"github.com/vmware-tanzu/vm-operator/test/e2e/manifestbuilders"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/utils"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/common"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/config"
@@ -28,16 +28,11 @@ const jumpboxPodImage = "dockerhub.packages.vcfd.broadcom.net/library/photon:5.0
 
 // DeployJumpboxPod creates a jumpbox Pod named consts.JumpboxPodName in
 // the given namespace. The jumpbox reaches VM Service VMs that are not directly
-// reachable from the test runner.
+// reachable from the test runner. An existing Pod is left as is.
 func DeployJumpboxPod(ctx context.Context, clusterProxy *common.VMServiceClusterProxy, namespace string) {
-	podYAML := jumpboxPodYAML(consts.JumpboxPodName, namespace)
-	Expect(clusterProxy.ApplyWithArgs(ctx, podYAML)).To(Succeed(), "failed to create jumpbox pod")
-}
-
-// jumpboxPodYAML returns the manifest for a jumpbox Pod with the given name
-// in the given namespace.
-func jumpboxPodYAML(name, namespace string) []byte {
-	return manifestbuilders.ToYAML(jumpboxPod(name, namespace))
+	pod := jumpboxPod(consts.JumpboxPodName, namespace)
+	Expect(ctrlclient.IgnoreAlreadyExists(clusterProxy.GetClient().Create(ctx, pod))).
+		To(Succeed(), "failed to create jumpbox pod")
 }
 
 // jumpboxPod returns a Photon OS Pod that installs the SSH client tools when

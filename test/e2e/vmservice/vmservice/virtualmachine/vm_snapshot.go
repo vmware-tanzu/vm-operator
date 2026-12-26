@@ -15,6 +15,7 @@ import (
 	capiutil "sigs.k8s.io/cluster-api/util"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
+	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	mopv1a2 "github.com/vmware-tanzu/vm-operator/external/mobility-operator/api/v1alpha2"
 
@@ -168,15 +169,15 @@ func VMSnapshotSpec(ctx context.Context, inputGetter func() VMSnapshotSpecInput)
 				vmopv1.VirtualMachinePowerStateOn)
 
 			By("update vm snapshot 1")
-			vmservice.UpdateVMSnapshot(ctx, vmSvcClusterProxy, vmSvcE2EConfig,
-				manifestbuilders.VirtualMachineSnapshotYaml{
-					Namespace:   vmSvcNamespace,
-					Name:        vmSnapshot1Name,
-					VMName:      vmName,
-					Memory:      true,
-					Quiesce:     "10m",
-					Description: "updated snapshot 1",
-				})
+			Expect(vmoperator.PatchVirtualMachineSnapshotWithRetry(
+				ctx,
+				vmSvcClusterProxy.GetClient(),
+				vmSvcNamespace,
+				vmSnapshot1Name,
+				func(snapshot *vmopv1a5.VirtualMachineSnapshot) error {
+					snapshot.Spec.Description = "updated snapshot 1"
+					return nil
+				})).To(Succeed())
 
 			By("create a new vm snapshot 2")
 			vmservice.CreateVMSnapshot(ctx, vmSvcClusterProxy, manifestbuilders.VirtualMachineSnapshotYaml{

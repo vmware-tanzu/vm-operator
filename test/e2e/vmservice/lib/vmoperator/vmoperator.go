@@ -692,6 +692,36 @@ func PatchVirtualMachineGroupPublishRequestWithRetry(
 		})
 }
 
+// PatchVirtualMachineSnapshotWithRetry patches the snapshot with the changes
+// made by mutateFn, re-applying them to the latest object while the patch
+// fails with a conflict. As with PatchVirtualMachineWithRetry, mutateFn must
+// be idempotent.
+func PatchVirtualMachineSnapshotWithRetry(
+	ctx context.Context,
+	client ctrlclient.Client,
+	ns, name string,
+	mutateFn func(*vmopv1a5.VirtualMachineSnapshot) error,
+	opts ...ctrlclient.MergeFromOption) error {
+
+	return retry.OnError(patchRetryBackoff, apierrors.IsConflict, func() error {
+		obj := &vmopv1a5.VirtualMachineSnapshot{}
+		key := ctrlclient.ObjectKey{Namespace: ns, Name: name}
+		if err := client.Get(ctx, key, obj); err != nil {
+			return fmt.Errorf("failed to get VirtualMachineSnapshot %s: %w", key, err)
+		}
+
+		base := obj.DeepCopy()
+		if err := mutateFn(obj); err != nil {
+			return err
+		}
+
+		if err := client.Patch(ctx, obj, ctrlclient.MergeFromWithOptions(base, opts...)); err != nil {
+			return fmt.Errorf("failed to patch VirtualMachineSnapshot %s: %w", key, err)
+		}
+		return nil
+	})
+}
+
 // UpdateVirtualMachinePowerState patches the desired power state of an existing
 // VM, re-applying the change with the latest VM on conflict. Power state is a
 // scalar the controllers never write for an ungrouped VM, so the patch needs no

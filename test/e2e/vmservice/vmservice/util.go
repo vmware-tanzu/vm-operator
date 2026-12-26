@@ -1326,30 +1326,6 @@ func CreateSnapshotInVC(
 	ExpectWithOffset(1, vmMO.Snapshot).ToNot(BeNil())
 }
 
-func UpdateVMSnapshot(
-	ctx context.Context,
-	vmSvcClusterProxy *common.VMServiceClusterProxy,
-	vmSvcE2EConfig *config.E2EConfig,
-	params manifestbuilders.VirtualMachineSnapshotYaml,
-) {
-	desired, err := manifestbuilders.VirtualMachineSnapshotA5(params)
-	Expect(err).ToNot(HaveOccurred())
-	framework.Logf("Update VirtualMachineSnapshot: %s/%s", params.Namespace, params.Name)
-
-	c := vmSvcClusterProxy.GetClient()
-	Eventually(func() error {
-		current := &vmopv1a5.VirtualMachineSnapshot{}
-		if err := c.Get(ctx, ctrlclient.ObjectKeyFromObject(desired), current); err != nil {
-			return err
-		}
-
-		base := current.DeepCopy()
-		current.Spec = desired.Spec
-
-		return c.Patch(ctx, current, ctrlclient.MergeFrom(base))
-	}, vmSvcE2EConfig.GetIntervals("default", "wait-virtual-machine-snapshot-update")...).Should(Succeed())
-}
-
 func RevertVMSnapshot(
 	ctx context.Context,
 	vmSvcClusterProxy e2eframework.ClusterProxyInterface,

@@ -71,8 +71,7 @@ func GetSubnetSet(ctx context.Context, client ctrlclient.Client, ns, name string
 	return subnetSet, nil
 }
 
-// CreateSubnetOrSubnetSetObject returns the Subnet or SubnetSet to create, with
-// only the fields that were set.
+// CreateSubnetOrSubnetSetObject returns the Subnet or SubnetSet to create.
 func CreateSubnetOrSubnetSetObject(kind, name, ns, networkConfigType string, private bool) (ctrlclient.Object, error) {
 	s := manifestbuilders.SubnetOrSubnetSet{
 		Namespace: ns,
@@ -99,14 +98,11 @@ func CreateSubnetOrSubnetSetObject(kind, name, ns, networkConfigType string, pri
 		return nil, err
 	}
 
-	return manifestbuilders.SubnetToUnstructured(obj), nil
+	return obj, nil
 }
 
 // CreateSecurityPolicyObject returns the SecurityPolicy that allows ingress
 // to VMs labeled role=allow-ingress.
 func CreateSecurityPolicyObject(name, ns string) *vpcv1alpha1.SecurityPolicy {
-	return manifestbuilders.VPCSecurityPolicy(manifestbuilders.SecurityPolicy{
-		Namespace: ns,
-		Name:      name,
-	})
+	return manifestbuilders.VPCSecurityPolicy(name, ns)
 }

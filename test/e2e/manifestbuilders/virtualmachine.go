@@ -51,13 +51,6 @@ func GetPersistentVolumeClaimYaml(pvc PVC) []byte {
 }
 
 // objectMeta returns the ObjectMeta shared by all the VirtualMachine builders.
-func objectMeta(vmYaml VirtualMachineYaml) metav1.ObjectMeta {
-	return metav1.ObjectMeta{
-		Name:      vmYaml.Name,
-		Namespace: vmYaml.Namespace,
-	}
-}
-
 // must returns obj, failing the current test if err is not nil.
 func must[T any](obj T, err error) T {
 	GinkgoHelper()

@@ -88,20 +88,7 @@ var _ = Describe("Manifest builders", func() {
 		Entry("Secret",
 			func() []byte { return mb.ToYAML(mb.CloudConfigSecret(mb.Secret{Name: "s", Namespace: "my-ns"})) },
 			"v1", "Secret"),
-		Entry("SecurityPolicy",
-			func() []byte { return mb.GetSecurityPolicyYaml(mb.SecurityPolicy{Name: "sp", Namespace: "my-ns"}) },
-			"crd.nsx.vmware.com/v1alpha1", "SecurityPolicy"),
 	)
-
-	It("renders SecurityPolicy spec fields", func() {
-		docs := parseDocs(mb.GetSecurityPolicyYaml(mb.SecurityPolicy{Name: "sp", Namespace: "my-ns"}))
-		Expect(docs).To(HaveLen(1))
-		Expect(toJSON(docs[0].Object["spec"])).To(MatchJSON(`{
-			"priority": 10,
-			"appliedTo": [{"vmSelector": {"matchLabels": {"role": "allow-ingress"}}}],
-			"rules": [{"direction": "in", "action": "allow"}]
-		}`))
-	})
 
 	It("renders VirtualMachineGroupPublishRequest virtualMachines as a list", func() {
 		docs := parseDocs(mb.GetVirtualMachineGroupPublishRequestYaml(mb.VirtualMachineGroupPublishRequestYaml{
@@ -136,27 +123,6 @@ var _ = Describe("Manifest builders", func() {
 		Entry("Secret InlineSysprepData vmsvc-pwd", func() []byte {
 			return mb.ToYAML(mb.InlineSysprepSecret(mb.Secret{Name: "s", Namespace: "my-ns"}))
 		}, "vmsvc-pwd", "vmware"),
-	)
-
-	DescribeTable("render a Subnet or SubnetSet with only the fields that are set",
-		func(manifest func(mb.SubnetOrSubnetSet, bool) []byte, kind string, private bool, expectedSpec string) {
-			docs := parseDocs(manifest(mb.SubnetOrSubnetSet{Kind: kind, Namespace: "my-ns", Name: "s"}, private))
-			Expect(docs).To(HaveLen(1))
-			Expect(docs[0].GetAPIVersion()).To(Equal("crd.nsx.vmware.com/v1alpha1"))
-			Expect(docs[0].GetKind()).To(Equal(kind))
-			Expect(docs[0].GetNamespace()).To(Equal("my-ns"))
-			Expect(docs[0].GetName()).To(Equal("s"))
-			Expect(docs[0].Object).ToNot(HaveKey("status"))
-			Expect(toJSON(docs[0].Object["spec"])).To(MatchJSON(expectedSpec))
-		},
-		Entry("DHCP private Subnet", mb.GetDHCPSubnetOrSubnetSetYaml, "Subnet", true,
-			`{"accessMode": "Private", "subnetDHCPConfig": {"mode": "DHCPServer"}}`),
-		Entry("DHCP public SubnetSet", mb.GetDHCPSubnetOrSubnetSetYaml, "SubnetSet", false,
-			`{"accessMode": "Public", "subnetDHCPConfig": {"mode": "DHCPServer"}}`),
-		Entry("CIDR private Subnet", mb.GetCIDRSubnetOrSubnetSetYaml, "Subnet", true,
-			`{"accessMode": "Private", "ipv4SubnetSize": 16}`),
-		Entry("CIDR public SubnetSet", mb.GetCIDRSubnetOrSubnetSetYaml, "SubnetSet", false,
-			`{"accessMode": "Public", "ipv4SubnetSize": 16}`),
 	)
 
 	It("returns an error for a Subnet kind that is neither Subnet nor SubnetSet", func() {

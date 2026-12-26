@@ -71,17 +71,6 @@ func GetVirtualMachineReplicaSet(ctx context.Context, client ctrlclient.Client, 
 	return replicaSet, nil
 }
 
-func DeleteVirtualMachineReplicaSet(ctx context.Context, client ctrlclient.Client, ns, name string) error {
-	replicaSet := &vmopv1.VirtualMachineReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: ns,
-			Name:      name,
-		},
-	}
-
-	return client.Delete(ctx, replicaSet)
-}
-
 // ListVirtualMachinesOwnedByReplicaSet returns the VirtualMachine objects in
 // ns that are controlled (owner reference, not just label) by the named
 // VirtualMachineReplicaSet.

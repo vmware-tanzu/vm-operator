@@ -6,6 +6,7 @@ package manifestbuilders
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
@@ -16,8 +17,11 @@ import (
 // PersistentVolumeClaims.
 func VirtualMachineA5(vmYaml VirtualMachineYaml) *vmopv1a5.VirtualMachine {
 	vm := &vmopv1a5.VirtualMachine{
-		TypeMeta:   typeMeta(vmopv1a5.GroupVersion.String(), "VirtualMachine"),
-		ObjectMeta: objectMeta(vmYaml),
+		TypeMeta: typeMeta(vmopv1a5.GroupVersion.String(), "VirtualMachine"),
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      vmYaml.Name,
+			Namespace: vmYaml.Namespace,
+		},
 		Spec: vmopv1a5.VirtualMachineSpec{
 			GroupName:    vmYaml.GroupName,
 			ClassName:    vmYaml.VMClassName,

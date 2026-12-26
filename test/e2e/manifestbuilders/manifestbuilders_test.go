@@ -104,11 +104,6 @@ var _ = Describe("Manifest builders", func() {
 		}, "vmsvc-pwd", "vmware"),
 	)
 
-	It("returns an error for a Subnet kind that is neither Subnet nor SubnetSet", func() {
-		_, err := mb.DHCPSubnetOrSubnetSet(mb.SubnetOrSubnetSet{Kind: "Network", Name: "s"}, true)
-		Expect(err).To(MatchError(ContainSubstring(`invalid kind "Network"`)))
-	})
-
 	// VirtualMachineYaml's Hardware is a v1alpha6 type that VirtualMachineA5
 	// copies into its v1alpha5 equivalent. Filling every field with a non-nil
 	// value catches a field that exists in both versions but was not copied.

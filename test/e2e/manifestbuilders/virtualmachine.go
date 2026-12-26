@@ -50,7 +50,6 @@ func GetPersistentVolumeClaimYaml(pvc PVC) []byte {
 	return ToYAML(must(PersistentVolumeClaim(pvc)))
 }
 
-// objectMeta returns the ObjectMeta shared by all the VirtualMachine builders.
 // must returns obj, failing the current test if err is not nil.
 func must[T any](obj T, err error) T {
 	GinkgoHelper()

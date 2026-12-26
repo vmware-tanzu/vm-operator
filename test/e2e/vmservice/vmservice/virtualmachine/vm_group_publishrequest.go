@@ -19,6 +19,7 @@ import (
 	capiutil "sigs.k8s.io/cluster-api/util"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
+	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	imgregv1a2 "github.com/vmware-tanzu/vm-operator/external/image-registry-operator/api/v1alpha2"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
@@ -244,13 +245,9 @@ func VMGroupPublishRequestSpec(ctx context.Context, inputGetter func() VMGroupPu
 	})
 
 	vmGroupPublish := func(groupPubName, target string, vms []string) {
-		vmservice.CreateVMGroupPub(ctx, vmSvcClusterProxy, manifestbuilders.VirtualMachineGroupPublishRequestYaml{
-			Namespace:       vmSvcNamespace,
-			Name:            groupPubName,
-			Source:          vmGroupName,
-			Target:          target,
-			VirtualMachines: vms,
-		}, "")
+		vmservice.CreateVMGroupPub(ctx, vmSvcClusterProxy,
+			newVMGroupPublishRequest(vmSvcNamespace, groupPubName, vmGroupName, target, vms...),
+			"")
 
 		// Publishing to an Inventory library clones each source VM as a
 		// template via vSphere's CloneVM_Task, which can take far longer
@@ -272,13 +269,15 @@ func VMGroupPublishRequestSpec(ctx context.Context, inputGetter func() VMGroupPu
 			groupPubName)
 
 		By("set spec.TTLSecondsAfterFinished should delete the vm group publish request after TTL")
-		vmservice.UpdateVMGroupPub(ctx, vmSvcClusterProxy, manifestbuilders.VirtualMachineGroupPublishRequestYaml{
-			Namespace:               vmSvcNamespace,
-			Name:                    groupPubName,
-			Source:                  vmGroupName,
-			Target:                  target,
-			TTLSecondsAfterFinished: int64(1),
-		})
+		Expect(vmoperator.PatchVirtualMachineGroupPublishRequestWithRetry(
+			ctx,
+			vmSvcClusterProxy.GetClient(),
+			vmSvcNamespace,
+			groupPubName,
+			func(req *vmopv1a5.VirtualMachineGroupPublishRequest) error {
+				req.Spec.TTLSecondsAfterFinished = new(int64(1))
+				return nil
+			})).To(Succeed())
 		vmoperator.VerifyVirtualMachineGroupPublishRequestDeleted(
 			ctx,
 			vmSvcE2EConfig,
@@ -289,12 +288,9 @@ func VMGroupPublishRequestSpec(ctx context.Context, inputGetter func() VMGroupPu
 
 	It("should succeed when vm group publish request with created with proper inputs", Label("smoke"), func() {
 		By("create a vm group publish without a content library should fail when there is no default content library")
-		vmservice.CreateVMGroupPub(ctx, vmSvcClusterProxy, manifestbuilders.VirtualMachineGroupPublishRequestYaml{
-			Namespace: vmSvcNamespace,
-			Name:      vmGroupPubName,
-			Source:    vmGroupName,
-			Target:    "",
-		}, "cannot find a default content library with the \"imageregistry.vmware.com/default\" label")
+		vmservice.CreateVMGroupPub(ctx, vmSvcClusterProxy,
+			newVMGroupPublishRequest(vmSvcNamespace, vmGroupPubName, vmGroupName, ""),
+			"cannot find a default content library with the \"imageregistry.vmware.com/default\" label")
 
 		targetCLName, err := vmservice.GetK8sContentLibraryNameByUUID(
 			ctx,
@@ -306,23 +302,16 @@ func VMGroupPublishRequestSpec(ctx context.Context, inputGetter func() VMGroupPu
 		Expect(targetCLName).NotTo(BeEmpty(), "new publishing content library ID is empty")
 
 		By("create a vm group publish without a source vm group should fail when there is no vm group with the same name as the request")
-		vmservice.CreateVMGroupPub(ctx, vmSvcClusterProxy, manifestbuilders.VirtualMachineGroupPublishRequestYaml{
-			Namespace: vmSvcNamespace,
-			Name:      vmGroupPubName,
-			Source:    "",
-			Target:    targetCLName,
-		}, fmt.Sprintf("VirtualMachineGroup.vmoperator.vmware.com %q not found", vmGroupPubName))
+		vmservice.CreateVMGroupPub(ctx, vmSvcClusterProxy,
+			newVMGroupPublishRequest(vmSvcNamespace, vmGroupPubName, "", targetCLName),
+			fmt.Sprintf("VirtualMachineGroup.vmoperator.vmware.com %q not found", vmGroupPubName))
 
 		By("create a vm group publish with vms that are not in the vm group should fail")
-		vmservice.CreateVMGroupPub(ctx, vmSvcClusterProxy, manifestbuilders.VirtualMachineGroupPublishRequestYaml{
-			Namespace: vmSvcNamespace,
-			Name:      vmGroupPubName,
-			Source:    vmGroupName,
-			Target:    targetCLName,
-			VirtualMachines: []string{
+		vmservice.CreateVMGroupPub(ctx, vmSvcClusterProxy,
+			newVMGroupPublishRequest(vmSvcNamespace, vmGroupPubName, vmGroupName, targetCLName,
 				fmt.Sprintf("vm-%s", capiutil.RandomString(4)),
-				fmt.Sprintf("vm-%s", capiutil.RandomString(4))},
-		}, "virtual machines must be a direct or indirect member of the source group")
+				fmt.Sprintf("vm-%s", capiutil.RandomString(4))),
+			"virtual machines must be a direct or indirect member of the source group")
 
 		By("create a vm group publish with source vm group and content library defined per created resource should succeed")
 		// all VMs are published when the spec.virtualMachines is omitted
@@ -335,6 +324,25 @@ func VMGroupPublishRequestSpec(ctx context.Context, inputGetter func() VMGroupPu
 		createInventoryContentLibrary()
 		vmGroupPublish(vmGroupPubName+"-inventory", inventoryCLName, []string{vm0Name})
 	})
+}
+
+// newVMGroupPublishRequest returns a request to publish the named VMs of the
+// source group to the target library. An empty vms publishes all of them.
+func newVMGroupPublishRequest(
+	namespace, name, source, target string,
+	vms ...string) *vmopv1a5.VirtualMachineGroupPublishRequest {
+
+	return &vmopv1a5.VirtualMachineGroupPublishRequest{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: namespace,
+		},
+		Spec: vmopv1a5.VirtualMachineGroupPublishRequestSpec{
+			Source:          source,
+			Target:          target,
+			VirtualMachines: vms,
+		},
+	}
 }
 
 // newGroupMemberVM returns a VirtualMachine that joins the named group.

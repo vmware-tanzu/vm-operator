@@ -1250,11 +1250,10 @@ func DeleteVMGroup(
 func CreateVMGroupPub(
 	ctx context.Context,
 	vmSvcClusterProxy e2eframework.ClusterProxyInterface,
-	params manifestbuilders.VirtualMachineGroupPublishRequestYaml,
+	vmGroupPub *vmopv1a5.VirtualMachineGroupPublishRequest,
 	errMsg string,
 ) {
-	vmGroupPub := manifestbuilders.VirtualMachineGroupPublishRequestA5(params)
-	framework.Logf("Create VirtualMachineGroupPublishRequest: %s/%s", params.Namespace, params.Name)
+	framework.Logf("Create VirtualMachineGroupPublishRequest: %s/%s", vmGroupPub.Namespace, vmGroupPub.Name)
 
 	err := vmSvcClusterProxy.GetClient().Create(ctx, vmGroupPub)
 	if errMsg == "" {
@@ -1262,22 +1261,6 @@ func CreateVMGroupPub(
 	} else {
 		Expect(err).To(MatchError(ContainSubstring(errMsg)))
 	}
-}
-
-func UpdateVMGroupPub(
-	ctx context.Context,
-	vmSvcClusterProxy *common.VMServiceClusterProxy,
-	params manifestbuilders.VirtualMachineGroupPublishRequestYaml) {
-	desired := manifestbuilders.VirtualMachineGroupPublishRequestA5(params)
-	framework.Logf("Update VirtualMachineGroupPublishRequest: %s/%s", params.Namespace, params.Name)
-
-	c := vmSvcClusterProxy.GetClient()
-	current := &vmopv1a5.VirtualMachineGroupPublishRequest{}
-	Expect(c.Get(ctx, ctrlclient.ObjectKeyFromObject(desired), current)).To(Succeed())
-
-	base := current.DeepCopy()
-	current.Spec = desired.Spec
-	Expect(c.Patch(ctx, current, ctrlclient.MergeFrom(base))).To(Succeed())
 }
 
 func CreateVMSnapshot(

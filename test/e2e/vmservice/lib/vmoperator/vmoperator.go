@@ -37,6 +37,7 @@ import (
 	netopv1alpha1 "github.com/vmware-tanzu/net-operator-api/api/v1alpha1"
 	vpcv1alpha1 "github.com/vmware-tanzu/nsx-operator/pkg/apis/vpc/v1alpha1"
 
+	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	ncpv1alpha1 "github.com/vmware-tanzu/vm-operator/external/ncp/api/v1alpha1"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
@@ -656,6 +657,39 @@ func PatchVirtualMachineWithRetry(
 	}, func() error {
 		return PatchVirtualMachine(ctx, client, ns, vmName, mutateFn, opts...)
 	})
+}
+
+// PatchVirtualMachineGroupPublishRequestWithRetry patches the group publish
+// request with the changes made by mutateFn, re-applying them to the latest
+// object while the patch fails with a conflict. As with
+// PatchVirtualMachineWithRetry, mutateFn must be idempotent.
+func PatchVirtualMachineGroupPublishRequestWithRetry(
+	ctx context.Context,
+	client ctrlclient.Client,
+	ns, name string,
+	mutateFn func(*vmopv1a5.VirtualMachineGroupPublishRequest) error,
+	opts ...ctrlclient.MergeFromOption) error {
+
+	return retry.OnError(
+		patchRetryBackoff,
+		apierrors.IsConflict,
+		func() error {
+			obj := &vmopv1a5.VirtualMachineGroupPublishRequest{}
+			key := ctrlclient.ObjectKey{Namespace: ns, Name: name}
+			if err := client.Get(ctx, key, obj); err != nil {
+				return fmt.Errorf("failed to get VirtualMachineGroupPublishRequest %s: %w", key, err)
+			}
+
+			base := obj.DeepCopy()
+			if err := mutateFn(obj); err != nil {
+				return err
+			}
+
+			if err := client.Patch(ctx, obj, ctrlclient.MergeFromWithOptions(base, opts...)); err != nil {
+				return fmt.Errorf("failed to patch VirtualMachineGroupPublishRequest %s: %w", key, err)
+			}
+			return nil
+		})
 }
 
 // UpdateVirtualMachinePowerState patches the desired power state of an existing

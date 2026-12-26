@@ -77,11 +77,6 @@ var _ = Describe("Manifest builders", func() {
 				return mb.GetPersistentVolumeClaimYaml(mb.PVC{ClaimName: "claim", Namespace: "my-ns", RequestSize: "1Gi"})
 			},
 			"v1", "PersistentVolumeClaim"),
-		Entry("VirtualMachineGroupPublishRequest",
-			func() []byte {
-				return mb.GetVirtualMachineGroupPublishRequestYaml(mb.VirtualMachineGroupPublishRequestYaml{Name: "p"})
-			},
-			"vmoperator.vmware.com/v1alpha5", "VirtualMachineGroupPublishRequest"),
 		Entry("VirtualMachineSnapshot",
 			func() []byte { return mb.GetVirtualMachineSnapshotYaml(mb.VirtualMachineSnapshotYaml{Name: "s"}) },
 			"vmoperator.vmware.com/v1alpha5", "VirtualMachineSnapshot"),
@@ -89,17 +84,6 @@ var _ = Describe("Manifest builders", func() {
 			func() []byte { return mb.ToYAML(mb.CloudConfigSecret(mb.Secret{Name: "s", Namespace: "my-ns"})) },
 			"v1", "Secret"),
 	)
-
-	It("renders VirtualMachineGroupPublishRequest virtualMachines as a list", func() {
-		docs := parseDocs(mb.GetVirtualMachineGroupPublishRequestYaml(mb.VirtualMachineGroupPublishRequestYaml{
-			Name:            "p",
-			VirtualMachines: []string{"vm-1", "vm-2"},
-		}))
-		Expect(docs).To(HaveLen(1))
-		vms, _, err := unstructured.NestedStringSlice(docs[0].Object, "spec", "virtualMachines")
-		Expect(err).ToNot(HaveOccurred())
-		Expect(vms).To(Equal([]string{"vm-1", "vm-2"}))
-	})
 
 	DescribeTable("render Secret data",
 		func(manifest func() []byte, key, value string) {

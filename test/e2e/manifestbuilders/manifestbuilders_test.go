@@ -111,6 +111,9 @@ var _ = Describe("Manifest builders", func() {
 			p := minimalVM()
 			p.Hardware = &vmopv1.VirtualMachineHardwareSpec{}
 			filler.Fill(p.Hardware)
+			// These do not exist in v1alpha5.
+			p.Hardware.VGPUs = nil
+			p.Hardware.DynamicDirectPathIODevices = nil
 
 			vm := mb.VirtualMachineA5(p)
 

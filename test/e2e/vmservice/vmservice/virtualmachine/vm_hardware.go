@@ -530,6 +530,7 @@ type bootDiskCapacityVM struct {
 	namespace        string
 	name             string
 	imageName        string
+	className        string
 	skipCleanup      bool
 
 	// imageCapacity is the capacity of the boot disk of the image.
@@ -547,7 +548,7 @@ func (b *bootDiskCapacityVM) createPoweredOnVM(ctx context.Context) {
 	vm := &vmopv1.VirtualMachine{
 		ObjectMeta: metav1.ObjectMeta{Name: b.name, Namespace: b.namespace},
 		Spec: vmopv1.VirtualMachineSpec{
-			ClassName:    b.clusterResources.VMClassName,
+			ClassName:    b.className,
 			ImageName:    b.imageName,
 			StorageClass: b.clusterResources.StorageClassName,
 			PowerState:   vmopv1.VirtualMachinePowerStateOn,
@@ -574,7 +575,7 @@ func (b *bootDiskCapacityVM) createPoweredOffVM(
 	vm := &vmopv1.VirtualMachine{
 		ObjectMeta: metav1.ObjectMeta{Name: b.name, Namespace: b.namespace},
 		Spec: vmopv1.VirtualMachineSpec{
-			ClassName:    b.clusterResources.VMClassName,
+			ClassName:    b.className,
 			ImageName:    b.imageName,
 			StorageClass: b.clusterResources.StorageClassName,
 			PowerState:   vmopv1.VirtualMachinePowerStateOff,
@@ -601,7 +602,7 @@ func (b *bootDiskCapacityVM) createPoweredOffVMWithCapacity(ctx context.Context)
 	vm := &vmopv1.VirtualMachine{
 		ObjectMeta: metav1.ObjectMeta{Name: b.name, Namespace: b.namespace},
 		Spec: vmopv1.VirtualMachineSpec{
-			ClassName:    b.clusterResources.VMClassName,
+			ClassName:    b.className,
 			ImageName:    b.imageName,
 			StorageClass: b.clusterResources.StorageClassName,
 			PowerState:   vmopv1.VirtualMachinePowerStateOff,
@@ -800,6 +801,30 @@ func isClassicVolume(v vmopv1.VirtualMachineVolumeStatus) bool {
 	return v.Type == vmopv1.VolumeTypeClassic
 }
 
+// expectBootTraceExtraConfig fails the spec unless the VirtualMachine's vSphere
+// VM has each key of vmservice.BootTraceExtraConfig with its value.
+func expectBootTraceExtraConfig(
+	ctx context.Context,
+	vimClient *vim25.Client,
+	k8sClient ctrlclient.Client,
+	namespace, name string) {
+
+	GinkgoHelper()
+
+	vcVM := vcVMForVM(ctx, k8sClient, vimClient, namespace, name)
+	var moVM mo.VirtualMachine
+	Expect(vcVM.Properties(ctx, vcVM.Reference(),
+		[]string{"config.extraConfig"}, &moVM)).
+		To(Succeed(), "failed to get the extraConfig of VM %s", name)
+	Expect(moVM.Config).ToNot(BeNil(), "VM %s has no config", name)
+
+	extraConfig := object.OptionValueList(moVM.Config.ExtraConfig).StringMap()
+	for key, value := range vmservice.BootTraceExtraConfig {
+		Expect(extraConfig).To(HaveKeyWithValue(key, value),
+			"VM %s lacks a boot trace key", name)
+	}
+}
+
 func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput) {
 	const (
 		specName              = "vm-hardware"
@@ -821,6 +846,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 		allDisksArePVCapabilityEnabled bool
 		linuxVMIName                   string
 		eztStoragePolicyID             string
+		bootTraceClassName             string
 	)
 
 	Context("VMs with attached hardware", Ordered, func() {
@@ -932,6 +958,21 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 
 			skipper.SkipUnlessInfraIs(config.InfraConfig.InfraName, consts.WCP)
 			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.SharedDisksCapabilityName)
+
+			By("Creating the VM class that turns on the boot trace")
+			bootTraceClassName = "e2etest-vmclass-config-boottrace-" +
+				capiutil.RandomString(4)
+			Expect(wcpClient.CreateVMClass(
+				vmservice.CreateSpecE2eVMClassBootTrace(bootTraceClassName))).
+				To(Succeed(),
+					"failed to create VM class %s", bootTraceClassName)
+			DeferCleanup(vmservice.VerifyVMClassDeletion,
+				wcpClient, bootTraceClassName)
+			Expect(vmservice.EnsureNamespaceHasAccess(wcpClient,
+				bootTraceClassName, vmSvcNamespace)).
+				To(Succeed(),
+					"failed to give namespace %s access to VM class %s",
+					vmSvcNamespace, bootTraceClassName)
 		})
 
 		BeforeEach(func() {
@@ -946,7 +987,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
-					VMClassName:      clusterResources.VMClassName,
+					VMClassName:      bootTraceClassName,
 					StorageClassName: clusterResources.StorageClassName,
 					PVCs:             spec.pvcs,
 					Hardware:         &spec.hardware,
@@ -1443,7 +1484,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 						Namespace:        vmSvcNamespace,
 						Name:             vmName,
 						ImageName:        linuxVMIName,
-						VMClassName:      clusterResources.VMClassName,
+						VMClassName:      bootTraceClassName,
 						StorageClassName: clusterResources.StorageClassName,
 						PowerState:       string(vmPowerState),
 						Hardware:         &hardware,
@@ -1522,7 +1563,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
-					VMClassName:      clusterResources.VMClassName,
+					VMClassName:      bootTraceClassName,
 					StorageClassName: clusterResources.StorageClassName,
 					PowerState:       string(vmopv1.VirtualMachinePowerStateOff),
 					Hardware:         &hardware,
@@ -1572,7 +1613,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
-					VMClassName:      clusterResources.VMClassName,
+					VMClassName:      bootTraceClassName,
 					StorageClassName: clusterResources.StorageClassName,
 					PowerState:       string(vmopv1.VirtualMachinePowerStateOn),
 					Hardware:         &hardware,
@@ -1639,7 +1680,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 						Namespace:        vmSvcNamespace,
 						Name:             vmName,
 						ImageName:        linuxVMIName,
-						VMClassName:      clusterResources.VMClassName,
+						VMClassName:      bootTraceClassName,
 						StorageClassName: clusterResources.StorageClassName,
 						PVCs:             pvcs,
 					}
@@ -1676,6 +1717,10 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					By("Waiting for Virtual Machine to Power On: " + vmName)
 					vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmSvcNamespace, vmName,
 						vmopv1.VirtualMachinePowerStateOn)
+
+					By("Checking the boot trace keys on VM: " + vmName)
+					expectBootTraceExtraConfig(ctx, vCenterClient,
+						svClusterClient, vmSvcNamespace, vmName)
 				}
 			})
 		})
@@ -1690,7 +1735,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
-					VMClassName:      clusterResources.VMClassName,
+					VMClassName:      bootTraceClassName,
 					StorageClassName: clusterResources.StorageClassName,
 					PVCs:             pvcs,
 				}, false)
@@ -1771,7 +1816,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
-					VMClassName:      clusterResources.VMClassName,
+					VMClassName:      bootTraceClassName,
 					StorageClassName: clusterResources.StorageClassName,
 					PVCs:             pvcs,
 				}, false)
@@ -1852,7 +1897,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
-					VMClassName:      clusterResources.VMClassName,
+					VMClassName:      bootTraceClassName,
 					StorageClassName: clusterResources.StorageClassName,
 					PVCs:             pvcs,
 				}, false)
@@ -1935,7 +1980,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
-					VMClassName:      clusterResources.VMClassName,
+					VMClassName:      bootTraceClassName,
 					StorageClassName: clusterResources.StorageClassName,
 					PVCs:             pvcs,
 				}, false)
@@ -1980,7 +2025,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
-					VMClassName:      clusterResources.VMClassName,
+					VMClassName:      bootTraceClassName,
 					StorageClassName: clusterResources.StorageClassName,
 					PVCs:             pvcs,
 				}, false)
@@ -2153,7 +2198,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
-					VMClassName:      clusterResources.VMClassName,
+					VMClassName:      bootTraceClassName,
 					GuestID:          "ubuntu64Guest",
 					StorageClassName: clusterResources.StorageClassName,
 					Hardware: &vmopv1.VirtualMachineHardwareSpec{
@@ -2234,6 +2279,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					namespace:        vmSvcNamespace,
 					name:             vmName,
 					imageName:        linuxVMIName,
+					className:        bootTraceClassName,
 					skipCleanup:      input.SkipCleanup,
 					imageCapacity:    imageBootDiskCapacity(ctx, svClusterClient, vmSvcNamespace, linuxVMIName),
 					desiredCapacity:  extendedBootDiskCapacity(ctx, svClusterClient, vmSvcNamespace, linuxVMIName),
@@ -2493,7 +2539,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
-					VMClassName:      clusterResources.VMClassName,
+					VMClassName:      bootTraceClassName,
 					StorageClassName: clusterResources.StorageClassName,
 				}
 
@@ -3471,7 +3517,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
-					VMClassName:      clusterResources.VMClassName,
+					VMClassName:      bootTraceClassName,
 					StorageClassName: clusterResources.StorageClassName,
 					PVCs:             pvcs,
 					Hardware:         &hardware,
@@ -3578,7 +3624,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					Namespace:        vmSvcNamespace,
 					Name:             wffcVMName,
 					ImageName:        linuxVMIName,
-					VMClassName:      clusterResources.VMClassName,
+					VMClassName:      bootTraceClassName,
 					StorageClassName: clusterResources.StorageClassName,
 					PVCs:             []manifestbuilders.PVC{wffcPVC},
 				})

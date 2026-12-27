@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -62,14 +63,7 @@ func VMVPCSpec(ctx context.Context, inputGetter func() VMVPCSpecInput) {
 	const (
 		specName = "vm-vpc-networking"
 
-		vpcAPIVersion     = "crd.nsx.vmware.com/v1alpha1"
-		subnetDHCPName    = "vmsvc-subnet-dhcp"
-		subnetSetDHCPName = "vmsvc-subnetset-dhcp"
-		subnetCIDRName    = "vmsvc-subnet-cidr"
-		subnetName        = "vmsvc-subnet-test-communication"
-		subnetSetCIDRName = "vmsvc-subnetset-cidr"
-		nic1Name          = "subnet-dhcp-nic1"
-		nic2Name          = "subnetset-cidr-nic2"
+		vpcAPIVersion = "crd.nsx.vmware.com/v1alpha1"
 	)
 
 	var (
@@ -97,6 +91,14 @@ func VMVPCSpec(ctx context.Context, inputGetter func() VMVPCSpecInput) {
 			g.Expect(err).ToNot(HaveOccurred(), "failed to build the %s %s/%s", kind, ns, name)
 			g.Expect(ctrlclient.IgnoreAlreadyExists(svClusterClient.Create(ctx, subnet))).To(Succeed(), "failed to create the %s %s/%s", kind, ns, name)
 		}, config.GetIntervals("default", "wait-subnet-creation")...).Should(Succeed(), "Timed out in creating %s %s/%s", kind, ns, name)
+
+		// Describe the Subnet or SubnetSet on failure, before the cleanup
+		// deletes it, so NSX realization errors in its status are kept.
+		vmoperator.DeferCleanupWithDumpOnFailure(
+			func(ctx context.Context) {
+				vmoperator.DeleteSubnetOrSubnetSetAndWait(ctx, config, svClusterClient, ns, name, kind)
+			},
+			vmoperator.DescribeResource(clusterProxy.GetKubeconfigPath(), strings.ToLower(kind), ns, name))
 	}
 
 	BeforeEach(func() {
@@ -255,13 +257,16 @@ func VMVPCSpec(ctx context.Context, inputGetter func() VMVPCSpecInput) {
 	)
 
 	Context("VPC DHCP should successfully create VMs", func() {
+		const (
+			subnetDHCPName    = "vmsvc-subnet-dhcp"
+			subnetSetDHCPName = "vmsvc-subnetset-dhcp"
+		)
+
 		It("using customized DHCP Subnet/SubnetSet to assign valid ip addresses and ping each other", Label("smoke"), func() {
 			By("Creating a DHCP Private Subnet for VM1 and a DHCP Private SubnetSet for VM2")
 			createSubnetOrSubnetSet(utils.SubnetKind, subnetDHCPName, input.WCPNamespaceName, utils.DHCPConfig, true)
-			DeferCleanup(vmoperator.DeleteSubnetOrSubnetSetAndWait, ctx, config, svClusterClient, input.WCPNamespaceName, subnetDHCPName, utils.SubnetKind)
 
 			createSubnetOrSubnetSet(utils.SubnetSetKind, subnetSetDHCPName, input.WCPNamespaceName, utils.DHCPConfig, true)
-			DeferCleanup(vmoperator.DeleteSubnetOrSubnetSetAndWait, ctx, config, svClusterClient, input.WCPNamespaceName, subnetSetDHCPName, utils.SubnetSetKind)
 
 			vmservice.VerifySubnetOrSubnetSetCreation(ctx, config, svClusterClient, input.WCPNamespaceName, subnetDHCPName, utils.SubnetKind)
 			vmservice.VerifySubnetOrSubnetSetCreation(ctx, config, svClusterClient, input.WCPNamespaceName, subnetSetDHCPName, utils.SubnetSetKind)
@@ -310,13 +315,16 @@ func VMVPCSpec(ctx context.Context, inputGetter func() VMVPCSpecInput) {
 	})
 
 	Context("VPC CIDR should successfully create VM", func() {
+		const (
+			subnetCIDRName    = "vmsvc-subnet-cidr"
+			subnetSetCIDRName = "vmsvc-subnetset-cidr"
+		)
+
 		It("using customized CIDR Subnet to assign valid ip address", func() {
 			By("Creating a CIDR Private Subnet for VM1 and a CIDR Public SubnetSet for VM2")
 			createSubnetOrSubnetSet(utils.SubnetKind, subnetCIDRName, input.WCPNamespaceName, utils.CIDRConfig, true)
-			DeferCleanup(vmoperator.DeleteSubnetOrSubnetSetAndWait, ctx, config, svClusterClient, input.WCPNamespaceName, subnetCIDRName, utils.SubnetKind)
 
 			createSubnetOrSubnetSet(utils.SubnetSetKind, subnetSetCIDRName, input.WCPNamespaceName, utils.CIDRConfig, false)
-			DeferCleanup(vmoperator.DeleteSubnetOrSubnetSetAndWait, ctx, config, svClusterClient, input.WCPNamespaceName, subnetSetCIDRName, utils.SubnetSetKind)
 
 			vmservice.VerifySubnetOrSubnetSetCreation(ctx, config, svClusterClient, input.WCPNamespaceName, subnetCIDRName, utils.SubnetKind)
 			vmservice.VerifySubnetOrSubnetSetCreation(ctx, config, svClusterClient, input.WCPNamespaceName, subnetSetCIDRName, utils.SubnetSetKind)
@@ -364,14 +372,17 @@ func VMVPCSpec(ctx context.Context, inputGetter func() VMVPCSpecInput) {
 	})
 
 	Context("VPC supports multiple NICs", func() {
+		const (
+			nic1Name = "subnet-dhcp-nic1"
+			nic2Name = "subnetset-cidr-nic2"
+		)
+
 		It("VM deployment should succeed with 2 NICs", func() {
 			By("Creating VM with 2 NICs")
 			createSubnetOrSubnetSet(utils.SubnetKind, nic1Name, input.WCPNamespaceName, utils.DHCPConfig, true)
-			DeferCleanup(vmoperator.DeleteSubnetOrSubnetSetAndWait, ctx, config, svClusterClient, input.WCPNamespaceName, nic1Name, utils.SubnetKind)
 			vmservice.VerifySubnetOrSubnetSetCreation(ctx, config, svClusterClient, input.WCPNamespaceName, nic1Name, utils.SubnetKind)
 
 			createSubnetOrSubnetSet(utils.SubnetSetKind, nic2Name, input.WCPNamespaceName, utils.CIDRConfig, true)
-			DeferCleanup(vmoperator.DeleteSubnetOrSubnetSetAndWait, ctx, config, svClusterClient, input.WCPNamespaceName, nic2Name, utils.SubnetSetKind)
 			vmservice.VerifySubnetOrSubnetSetCreation(ctx, config, svClusterClient, input.WCPNamespaceName, nic2Name, utils.SubnetSetKind)
 
 			vm1 := vmTemplate.DeepCopy()
@@ -400,10 +411,11 @@ func VMVPCSpec(ctx context.Context, inputGetter func() VMVPCSpecInput) {
 	})
 
 	Context("Across namespaces, VPC Public and Private accessMode", func() {
+		const subnetName = "vmsvc-subnet-test-communication"
+
 		It("one VirtualMachine within Private Subnet can communicate to another VM in another ns within Public Subnet", func() {
 			By("Create VM1 using Private Subnet")
 			createSubnetOrSubnetSet(utils.SubnetKind, subnetName, input.WCPNamespaceName, utils.CIDRConfig, true)
-			DeferCleanup(vmoperator.DeleteSubnetOrSubnetSetAndWait, ctx, config, svClusterClient, input.WCPNamespaceName, subnetName, utils.SubnetKind)
 			vmservice.VerifySubnetOrSubnetSetCreation(ctx, config, svClusterClient, input.WCPNamespaceName, subnetName, utils.SubnetKind)
 
 			vm1 := vmTemplate.DeepCopy()
@@ -460,7 +472,6 @@ func VMVPCSpec(ctx context.Context, inputGetter func() VMVPCSpecInput) {
 			// Create a Public subnet with the same name but in a different ns
 			createSubnetOrSubnetSet(utils.SubnetKind, subnetName, secondNamespaceName, utils.CIDRConfig, false)
 			vmservice.VerifySubnetOrSubnetSetCreation(ctx, config, svClusterClient, secondNamespaceName, subnetName, utils.SubnetKind)
-			DeferCleanup(vmoperator.DeleteSubnetOrSubnetSetAndWait, ctx, config, svClusterClient, secondNamespaceName, subnetName, utils.SubnetKind)
 
 			vm2Parameters := vm1.DeepCopy()
 			vm2Parameters.Name = vm2Name

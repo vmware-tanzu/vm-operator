@@ -42,6 +42,8 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
+	vpcv1alpha1 "github.com/vmware-tanzu/nsx-operator/pkg/apis/vpc/v1alpha1"
+
 	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	cnsv1alpha1 "github.com/vmware-tanzu/vm-operator/external/vsphere-csi-driver/api/v1alpha1"
@@ -557,19 +559,33 @@ func VerifySecurityPolicyCreation(ctx context.Context, config *config.E2EConfig,
 func VerifySubnetOrSubnetSetCreation(ctx context.Context, config *config.E2EConfig, svClusterClient ctrlclient.Client, ns, name, kind string) {
 	By("Verify that we have a Subnet or SubnetSet CRD")
 	Eventually(func(g Gomega) {
+		var conditions []vpcv1alpha1.Condition
 		switch kind {
 		case "Subnet":
 			subnet, err := utils.GetSubnet(ctx, svClusterClient, ns, name)
 			g.Expect(err).ToNot(HaveOccurred())
 			g.Expect(subnet).ToNot(BeNil())
+			conditions = subnet.Status.Conditions
 		case "SubnetSet":
 			subnetSet, err := utils.GetSubnetSet(ctx, svClusterClient, ns, name)
 			g.Expect(err).ToNot(HaveOccurred())
 			g.Expect(subnetSet).ToNot(BeNil())
+			conditions = subnetSet.Status.Conditions
 		default:
 			g.Expect(false).To(BeTrue(), "unknown kind: %s", kind)
 		}
-	}, config.GetIntervals("default", "wait-subnet-creation")...).Should(Succeed(), "Timed out waiting for %s %s to be created in namespace %s", kind, name, ns)
+
+		// Wait for NSX to realize the object, so a realization error shows
+		// up here with its message instead of as a later VM timeout.
+		ready, msg := false, "no Ready condition"
+		for _, c := range conditions {
+			if c.Type == vpcv1alpha1.Ready {
+				ready, msg = string(c.Status) == "True", c.Message
+				break
+			}
+		}
+		g.Expect(ready).To(BeTrue(), "%s %s/%s is not realized: %s", kind, ns, name, msg)
+	}, config.GetIntervals("default", "wait-subnet-creation")...).Should(Succeed(), "Timed out waiting for %s %s to be created in namespace %s", kind, ns, name)
 }
 
 func VerifyWebConsoleRequestCreation(ctx context.Context, config *config.E2EConfig, svClusterClient ctrlclient.Client, ns, webconsoleName string) {

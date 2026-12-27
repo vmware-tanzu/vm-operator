@@ -226,9 +226,9 @@ func VIAdminRegisterVMSpec(ctx context.Context, inputGetter func() VIAdminRegist
 			Expect(taskID).To(BeEmpty())
 			Expect(err).To(HaveOccurred())
 
-			var dcliErr wcp.DcliError
-			Expect(errors.As(err, &dcliErr)).Should(BeTrue())
-			Expect(dcliErr.Response()).Should(ContainSubstring(vapiUnauthorizedErrMsg))
+			var respErr wcp.ResponseError
+			Expect(errors.As(err, &respErr)).Should(BeTrue())
+			Expect(respErr.Response()).Should(ContainSubstring(vapiUnauthorizedErrMsg))
 		})
 	})
 
@@ -243,9 +243,9 @@ func VIAdminRegisterVMSpec(ctx context.Context, inputGetter func() VIAdminRegist
 			taskID, err := wcpClient.RegisterVM(input.WCPNamespaceName, "non-exist-vm-moid")
 			Expect(err).To(HaveOccurred())
 
-			var dcliErr wcp.DcliError
-			Expect(errors.As(err, &dcliErr)).Should(BeTrue())
-			Expect(dcliErr.Response()).Should(ContainSubstring(vapiNotFoundErrMsg))
+			var respErr wcp.ResponseError
+			Expect(errors.As(err, &respErr)).Should(BeTrue())
+			Expect(respErr.Response()).Should(ContainSubstring(vapiNotFoundErrMsg))
 			Expect(taskID).To(BeEmpty())
 		})
 
@@ -259,9 +259,9 @@ func VIAdminRegisterVMSpec(ctx context.Context, inputGetter func() VIAdminRegist
 			taskID, err := wcpClient.RegisterVM("non-existent-namespace", "vm-moid")
 			Expect(err).To(HaveOccurred())
 
-			var dcliErr wcp.DcliError
-			Expect(errors.As(err, &dcliErr)).Should(BeTrue())
-			Expect(dcliErr.Response()).Should(ContainSubstring(vapiNotFoundErrMsg))
+			var respErr wcp.ResponseError
+			Expect(errors.As(err, &respErr)).Should(BeTrue())
+			Expect(respErr.Response()).Should(ContainSubstring(vapiNotFoundErrMsg))
 			Expect(taskID).To(BeEmpty())
 		})
 
@@ -290,9 +290,9 @@ func VIAdminRegisterVMSpec(ctx context.Context, inputGetter func() VIAdminRegist
 			taskID, err := wcpClient.RegisterVM(input.WCPNamespaceName, existingVM.Status.UniqueID)
 			Expect(err).To(HaveOccurred())
 
-			var dcliErr wcp.DcliError
-			Expect(errors.As(err, &dcliErr)).Should(BeTrue())
-			Expect(dcliErr.Response()).Should(ContainSubstring(vapiAlreadyInDesiredStateErrMsg))
+			var respErr wcp.ResponseError
+			Expect(errors.As(err, &respErr)).Should(BeTrue())
+			Expect(respErr.Response()).Should(ContainSubstring(vapiAlreadyInDesiredStateErrMsg))
 			Expect(taskID).To(BeEmpty())
 		})
 	})

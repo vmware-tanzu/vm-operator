@@ -279,9 +279,9 @@ func VerifyVMClassCreateWithInvalidParams(wcpClient wcp.WorkloadManagementAPI, c
 	err := wcpClient.CreateVMClass(createSpec)
 	Expect(err).Should(HaveOccurred())
 
-	var dcliErr wcp.DcliError
-	Expect(errpkg.As(err, &dcliErr)).Should(BeTrue())
-	Expect(dcliErr.Response()).Should(ContainSubstring(VMClassInvalidArg))
+	var respErr wcp.ResponseError
+	Expect(errpkg.As(err, &respErr)).Should(BeTrue())
+	Expect(respErr.Response()).Should(ContainSubstring(VMClassInvalidArg))
 }
 
 func VerifyVMClassUpdate(wcpClient wcp.WorkloadManagementAPI, expectedSpec, updateSpec wcp.VMClassSpec) {

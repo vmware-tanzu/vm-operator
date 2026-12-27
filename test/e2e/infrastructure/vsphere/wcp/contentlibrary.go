@@ -3,6 +3,8 @@
 
 package wcp
 
+import "slices"
+
 // Datastore represents VMODL output for datastore get on a vCenter.
 type Datastore struct {
 	Datastore string `json:"datastore"`
@@ -64,3 +66,33 @@ const (
 	OVF ContentLibraryItemType = "ovf"
 	ISO ContentLibraryItemType = "iso"
 )
+
+// mergeContentLibrarySpecs returns add followed by existing with duplicate
+// libraries removed. The first occurrence of a library wins.
+func mergeContentLibrarySpecs(add, existing []ContentLibrarySpec) []ContentLibrarySpec {
+	all := append(slices.Clone(add), existing...)
+	seen := make(map[string]struct{}, len(all))
+	specs := make([]ContentLibrarySpec, 0, len(all))
+
+	for _, cl := range all {
+		if _, ok := seen[cl.ContentLibrary]; !ok {
+			seen[cl.ContentLibrary] = struct{}{}
+			specs = append(specs, cl)
+		}
+	}
+
+	return specs
+}
+
+// removeContentLibrarySpecs returns existing without the given libraries.
+func removeContentLibrarySpecs(existing []ContentLibrarySpec, ids []string) []ContentLibrarySpec {
+	keep := make([]ContentLibrarySpec, 0, len(existing))
+
+	for _, cl := range existing {
+		if !slices.Contains(ids, cl.ContentLibrary) {
+			keep = append(keep, cl)
+		}
+	}
+
+	return keep
+}

@@ -69,17 +69,17 @@ func NewVimClientFromKubeconfigFile(ctx context.Context, path string) *vim25.Cli
 	return vimClient
 }
 
-// Constructs a new vim client authenticated with the given user credentials.
-func NewVimClient(vCenterHost string, username string, password string) (*vim25.Client, error) {
+// NewUnauthenticatedVimClient constructs a vim client for the vCenter without
+// logging in. It is enough to build a REST client, which authenticates itself.
+func NewUnauthenticatedVimClient(vCenterHost string) (*vim25.Client, error) {
 	clientURL := url.URL{
 		Scheme: "https",
 		Host:   vCenterHost,
 		Path:   "sdk",
 	}
-	ctx := context.Background()
 	sc := soap.NewClient(&clientURL, true)
 
-	client, err := vim25.NewClient(ctx, sc)
+	client, err := vim25.NewClient(context.Background(), sc)
 	if err != nil {
 		return nil, err
 	}
@@ -90,18 +90,36 @@ func NewVimClient(vCenterHost string, username string, password string) (*vim25.
 	client.RoundTripper = vim25.Retry(
 		client.RoundTripper, retryTransientVimError, 3)
 
+	return client, nil
+}
+
+// Constructs a new vim client authenticated with the given user credentials.
+func NewVimClient(vCenterHost string, username string, password string) (*vim25.Client, error) {
+	client, err := NewUnauthenticatedVimClient(vCenterHost)
+	if err != nil {
+		return nil, err
+	}
+
 	loginRequest := types.Login{
 		This:     *client.ServiceContent.SessionManager,
 		UserName: username,
 		Password: password,
 	}
 
-	_, err = methods.Login(ctx, client.RoundTripper, &loginRequest)
+	_, err = methods.Login(context.Background(), client.RoundTripper, &loginRequest)
 	if err != nil {
 		return nil, err
 	}
 
 	return client, nil
+}
+
+// IsTransientNetworkError returns true for temporary network errors as well as
+// io.EOF and io.ErrUnexpectedEOF, which vCenter connections can return when the
+// connection is dropped mid-call. These are worth retrying.
+func IsTransientNetworkError(err error) bool {
+	retry, _ := retryTransientVimError(err)
+	return retry
 }
 
 // retryTransientVimError retries temporary network errors as well as io.EOF

@@ -5,19 +5,16 @@ package wcp
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"slices"
 	"strings"
-	"time"
+	"sync"
 
 	. "github.com/onsi/gomega"
 	"github.com/vmware/govmomi/vim25/types"
-	"k8s.io/apimachinery/pkg/util/wait"
 
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/dcli"
-	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/testbed"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
 )
 
@@ -27,7 +24,11 @@ import (
 //	a better job of catching breaking API contracts) while also decoupling us from generated vapi-go code.
 //	(which is potentially a pain to consume from bora/VMODL)
 type wcpDcliClient struct {
+	// dcliClient is the connected runner. When nil, it is created on first use
+	// by connect so the SSH connection is only paid for if a DCLI command is run.
 	dcliClient dcli.DCLICommandRunner
+	connect    func() (dcli.DCLICommandRunner, error)
+	mu         sync.Mutex
 }
 
 const (
@@ -63,6 +64,8 @@ type DcliError struct {
 	baseErr     error
 }
 
+var _ ResponseError = DcliError{}
+
 func (e DcliError) Error() string {
 	return e.baseErr.Error()
 }
@@ -75,22 +78,37 @@ func (e DcliError) Response() string {
 	return e.rawResponse
 }
 
-// NewWCPAPIClient is a public method meant to get a WorkloadManagementAPI, regardless of the backing implementation.
-// The idea is to first implement a DCLI based one and then transition to a VAPI backed one, while
-// consumers can rely on the interface exposed by NewWCPAPIClient/WorkloadManagementAPI.
-func NewWCPAPIClient(vCenterHostname string, username, password, sshUsername, sshPassword string) (WorkloadManagementAPI, error) {
-	return newWcpDcliClient(vCenterHostname, username, password, sshUsername, sshPassword)
+// newLazyWcpDcliClient returns a DCLI backed client that does not open its SSH
+// connection until the first command is run.
+func newLazyWcpDcliClient(vCenterHostname, username, password, sshUsername, sshPassword string) *wcpDcliClient {
+	return &wcpDcliClient{
+		connect: func() (dcli.DCLICommandRunner, error) {
+			return dcli.NewDCLICommandRunner(vCenterHostname, vcenter.VCSSHPort, username, password, sshUsername, sshPassword)
+		},
+	}
 }
 
-func newWcpDcliClient(vCenterHostname, username, password, sshUsername, sshPassword string) (WorkloadManagementAPI, error) {
-	dcliClient, err := dcli.NewDCLICommandRunner(vCenterHostname, vcenter.VCSSHPort, username, password, sshUsername, sshPassword)
-	if err != nil {
-		return nil, err
+// getRunner returns the DCLI command runner, connecting if needed.
+func (d *wcpDcliClient) getRunner() (dcli.DCLICommandRunner, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.dcliClient != nil {
+		return d.dcliClient, nil
 	}
 
-	return &wcpDcliClient{
-		dcliClient: dcliClient,
-	}, nil
+	if d.connect == nil {
+		return nil, errors.New("no DCLI connection configured")
+	}
+
+	runner, err := d.connect()
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to vCenter for DCLI: %w", err)
+	}
+
+	d.dcliClient = runner
+
+	return runner, nil
 }
 
 // vmReservation is the DCLI wire form of a VM class reservation.
@@ -113,7 +131,12 @@ func vmReservations(reservedVMClassToCount map[string]int) []vmReservation {
 // run runs the DCLI command and returns its output. A failure is returned as a
 // DcliError so callers can inspect the raw response with errors.As.
 func (d *wcpDcliClient) run(cmd string) ([]byte, error) {
-	resp, err := d.dcliClient.RunDCLICommand(cmd)
+	runner, err := d.getRunner()
+	if err != nil {
+		return nil, err
+	}
+
+	resp, err := runner.RunDCLICommand(cmd)
 	if err != nil {
 		return resp, DcliError{
 			rawResponse: string(resp),
@@ -151,19 +174,6 @@ func (d *wcpDcliClient) runIgnoringAlreadyExists(cmd string) error {
 	return err
 }
 
-// retry runs the DCLI command until it succeeds or the timeout expires,
-// returning the last error.
-func (d *wcpDcliClient) retry(cmd string, interval, timeout time.Duration) error {
-	var lastErr error
-
-	_ = wait.PollUntilContextTimeout(context.Background(), interval, timeout, true, func(context.Context) (bool, error) {
-		lastErr = d.runVoid(cmd)
-		return lastErr == nil, nil
-	})
-
-	return lastErr
-}
-
 // shellQuote single-quotes s for a POSIX shell, escaping embedded quotes.
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
@@ -181,6 +191,13 @@ func jsonArg(v any) (string, error) {
 
 // Close closes the underlying DCLI command runner.
 func (d *wcpDcliClient) Close() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.dcliClient == nil {
+		return nil
+	}
+
 	return d.dcliClient.Close()
 }
 
@@ -543,23 +560,6 @@ func (d *wcpDcliClient) SetNamespaceStorageSpecs(namespace string, specs []Stora
 		namespacesInstances, namespace, storageSpecs))
 }
 
-// NewWCPAPIClientFromKubeconfigFile uses a kubeconfig file pointed at a supervisor
-// cluster context with an administrator user to return a WCP client that
-// points at the VC corresponding to that supervisor cluster.
-func NewWCPAPIClientFromKubeconfigFile(ctx context.Context, kubeconfig string) WorkloadManagementAPI {
-	vCenterHostname := vcenter.GetVCPNIDFromKubeconfigFile(ctx, kubeconfig)
-	Expect(vCenterHostname).NotTo(BeEmpty(), "Unable to determine VC PNID")
-
-	vCenterAdminUser := testbed.AdminUsername
-	vCenterAdminPassword := testbed.AdminPassword
-
-	wcpClient, err := NewWCPAPIClient(vCenterHostname, vCenterAdminUser, vCenterAdminPassword,
-		testbed.RootUsername, testbed.RootPassword)
-	Expect(err).NotTo(HaveOccurred())
-
-	return wcpClient
-}
-
 func generateVirtualDevicesCommand(devices VirtualDevices) (string, error) {
 	var result strings.Builder
 
@@ -874,19 +874,7 @@ func (d *wcpDcliClient) AssociateImageRegistryContentLibrariesToNamespace(namesp
 		return fmt.Errorf("error getting namespace %s: %w", namespace, err)
 	}
 
-	contentLibraries = append(contentLibraries, namespaceDetails.ContentLibraries...)
-
-	uniqueCLIDs := make(map[string]struct{})
-	specs := make([]ContentLibrarySpec, 0, len(contentLibraries))
-
-	for _, cl := range contentLibraries {
-		if _, ok := uniqueCLIDs[cl.ContentLibrary]; !ok {
-			uniqueCLIDs[cl.ContentLibrary] = struct{}{}
-			specs = append(specs, cl)
-		}
-	}
-
-	return d.updateNamespaceContentLibraries(namespace, specs)
+	return d.updateNamespaceContentLibraries(namespace, mergeContentLibrarySpecs(contentLibraries, namespaceDetails.ContentLibraries))
 }
 
 func (d *wcpDcliClient) DisassociateImageRegistryContentLibrariesFromNamespace(namespace string, contentLibraryIDs ...string) error {
@@ -899,16 +887,8 @@ func (d *wcpDcliClient) DisassociateImageRegistryContentLibrariesFromNamespace(n
 		return fmt.Errorf("error getting namespace %s: %w", namespace, err)
 	}
 
-	// Run update with *all existing content libraries, except the provided ones.
-	clsToKeep := []ContentLibrarySpec{}
-
-	for _, cl := range namespaceDetails.ContentLibraries {
-		if !slices.Contains(contentLibraryIDs, cl.ContentLibrary) {
-			clsToKeep = append(clsToKeep, cl)
-		}
-	}
-
-	return d.updateNamespaceContentLibraries(namespace, clsToKeep)
+	// Run update with all existing content libraries, except the provided ones.
+	return d.updateNamespaceContentLibraries(namespace, removeContentLibrarySpecs(namespaceDetails.ContentLibraries, contentLibraryIDs))
 }
 
 // updateNamespaceContentLibraries sets the namespace's content libraries.

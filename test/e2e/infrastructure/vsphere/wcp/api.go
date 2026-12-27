@@ -3,29 +3,19 @@
 
 package wcp
 
-// Missing features tracked here
-// - Resource quotas (CPU/memory). Don't think we need them in GC yet, but maybe nice to have.
-// - WCP Enablement/disablement. Not something we currently use/intend to test.
-
-// WorkloadManagementAPI exposes methods to interact with wcpsvc on a vCenter. This is not meant to be a faithful implementation
+// WorkloadManagementAPI exposes the vCenter and WCP operations the e2e framework
+// needs to set up and tear down test infrastructure: Supervisor and namespace
+// management, VM classes, content libraries, zones, tags and compute policies.
+// It is deliberately a minimal subset of the vCenter APIs, not a faithful
+// mirror of them.
 //
-//	of all WCP VAPI methods, but a minimal subset to make writing gce2e tests/enhancing the framework easier.
+// There are two implementations. wcpVCClient talks to the vCenter REST API
+// and is preferred. wcpDcliClient runs DCLI commands over SSH. The VAPI client
+// embeds the DCLI client, so any method it does not implement runs through
+// DCLI. See NewWCPAPIClient and E2E_WCP_BACKEND for how one is selected.
 //
-// For an exhaustive list of WCP VMODL methods, see https://vcode.eng.vmware.com/home/explorerepo/blob/@latest/bora.main.perforce.1666/bora/main/vpx/wcp/wcpsvc/vmodl
-// ListClusters lists all WCP enabled clusters.
-// GetClusters gets information about a specific cluster, given the cluster MoID.
-// ListNamespaces lists all WCP enabled namespaces.
-// GetNamespace returns information about a specific namespace, given the name.
-// CreateNamespace creates a namespace in the given cluster (by MoID) with the given name.
-// DeleteNamespace deletes the given namespace.
-// SetNamespaceStorageSpecs associates a list of storage policies (with optional limits) with a given namespace,
-//
-//	functioning as a PUT/Set() operation (ie. removing any old associations)
-//
-// CreateNamespacePermissions grants a principal (user/group) access (either edit or view) to a given namespace.
-//
-//	This assumes the user already has access to the namespace.
-//	RemoveNamespacePermissions removes all privileges the principal has on a given namespace.
+// Failures that carry a server response implement ResponseError, so callers can
+// match on the VAPI error type with either implementation.
 type WorkloadManagementAPI interface {
 	// Close releases the resources, e.g. SSH connections, held by the client.
 	Close() error

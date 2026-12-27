@@ -23,13 +23,6 @@ type StorageBackingInfo struct {
 	StorageBackings []BackingInfo `json:"storage_backings"`
 }
 
-// SecurityPolicyInfo represents datastore backing used for storing VMImages of the Content Library.
-type SecurityPolicyInfo struct {
-	PolicyID      string            `json:"policy"`
-	Name          string            `json:"name"`
-	ItemTypeRules map[string]string `json:"item_type_rules"`
-}
-
 // SubscriptionInfo represents subscribed Content Library related information.
 type SubscriptionInfo struct {
 	AuthenticationMethod string `json:"authentication_method"`
@@ -62,29 +55,6 @@ type ContentLibraryInfo struct {
 	PublishInfo      PublishInfo      `json:"publish_info"`
 	Name             string           `json:"name"`
 	ID               string           `json:"id"`
-}
-
-// ContentLibraryItemInfo represents VMODL output for a Content Library Item on a vCenter.
-type ContentLibraryItemInfo struct {
-	CreationTime       string                 `json:"creation_time"`
-	LastModifiedTime   string                 `json:"last_modified_time"`
-	Description        string                 `json:"description"`
-	Type               ContentLibraryItemType `json:"type"`
-	Version            string                 `json:"version"`
-	ContentVersion     string                 `json:"content_version"`
-	LibraryID          string                 `json:"library_id"`
-	Size               int                    `json:"size"`
-	Cached             bool                   `json:"cached"`
-	Name               string                 `json:"name"`
-	ID                 string                 `json:"id"`
-	SourceID           string                 `json:"source_id"`
-	SecurityCompliance bool                   `json:"security_compliance"`
-}
-
-type ProbeResult struct {
-	Status        string   `json:"status"`
-	SSLThumbprint string   `json:"ssl_thumbprint"`
-	ErrorMessages []string `json:"error_messages"`
 }
 
 // ContentLibraryItemType represents different types of supported Content Library Objects.

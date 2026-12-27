@@ -6,10 +6,8 @@ package wcp
 import (
 	"bytes"
 	"context"
-	b64 "encoding/base64"
 	"encoding/json"
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -39,11 +37,7 @@ const (
 	supervisors                        = namespaceManagement + "supervisors"
 	namespacesInstances                = dcliNamespaces + "instances "
 	namespacesAccess                   = dcliNamespaces + "access "
-	namespaceServices                  = dcliNamespaces + "supervisorservices " // for supervisor service v1 APIs
-	namespaceManagementServices        = namespaceManagement + " +show-unreleased-apis supervisorservices "
-	namespaceManagementClusterServices = namespaceManagementServices + " clustersupervisorservices "
 	namespaceManagementSupervisors     = namespaceManagement + " supervisors"
-	namespaceMgmtSupervisorsSvServices = namespaceManagementSupervisors + " supervisorservices +show-unreleased"
 	namespaceManagementVMClassServices = namespaceManagement + "virtualmachineclasses +show-unreleased"
 	computePoliciesPrefix              = " compute policies"
 	computePolicies                    = dcliVCenterPrefix + computePoliciesPrefix
@@ -56,25 +50,10 @@ const (
 	dcliContentPrefix                  = "com vmware content library"
 	dcliContentLocalPrefix             = "com vmware content locallibrary"
 	dcliContentSubscribedPrefix        = "com vmware content subscribedlibrary"
-	dcliCISLicenseEntitlementPrefix    = "com vmware cis license subscription entitlement"
 	dcliSupervisorSummary              = namespaceManagement + "supervisors summary list"
-	dcliSupervisorNetworkEdges         = namespaceManagement + "supervisors networks edges list "
 	jsonFormatter                      = "+formatter json"
 	showUnreleased                     = "+show-unreleased"
-	namespaceManagementNetworks        = namespaceManagement + "networks +show-unreleased"
-	namespacesInstancesUpdate          = dcliNamespaces + "instances update +show-unreleased"
 )
-
-type DcliOperationType int
-
-const (
-	Create DcliOperationType = iota
-	Set
-)
-
-func (op DcliOperationType) String() string {
-	return [...]string{"create", "set"}[op]
-}
 
 // DcliError is an error type to help wrap errors that get returned from DCLI commands,
 // to be able to help pass along a regular error that might have strings in the response
@@ -94,19 +73,6 @@ func (e DcliError) Unwrap() error {
 
 func (e DcliError) Response() string {
 	return e.rawResponse
-}
-
-type NamespaceNetworkConfig struct {
-	Cluster         string `json:"cluster"`
-	Network         string `json:"network"`
-	NetworkProvider string `json:"network_provider"`
-
-	// vSphere Network specific
-	VsphereNetworkMode             string `json:"vsphere_network_mode"`
-	VsphereNetworkIPAssignmentMode string `json:"vsphere_network_ip_assignment_mode"`
-	VsphereNetworkPortgroup        string `json:"vsphere_network_portgroup"`
-	VsphereNetworkGateway          string `json:"vsphere_network_gateway"`
-	VsphereNetworkSubnetMask       string `json:"vsphere_network_subnet_mask"`
 }
 
 // NewWCPAPIClient is a public method meant to get a WorkloadManagementAPI, regardless of the backing implementation.
@@ -242,14 +208,6 @@ func (d *wcpDcliClient) GetCluster(moID string) (WCPClusterDetails, error) {
 	return retVal, err
 }
 
-func (d *wcpDcliClient) ListNamespaces() ([]NamespaceDetails, error) {
-	cmd := fmt.Sprintf("%s list %s", namespacesInstances, jsonFormatter)
-	retVal := []NamespaceDetails{}
-	err := d.runJSON(cmd, &retVal)
-
-	return retVal, err
-}
-
 func (d *wcpDcliClient) GetNamespace(name string) (NamespaceDetails, error) {
 	return d.getNamespace("get", name)
 }
@@ -291,15 +249,6 @@ func (d *wcpDcliClient) RemoveNamespacePermissions(principal Principal, namespac
 		namespace,
 		principal.Name,
 		principal.Type,
-	)
-	return d.runVoid(cmd)
-}
-
-func (d *wcpDcliClient) CreateNamespace(clusterMoid, namespace string) error {
-	cmd := fmt.Sprintf("%s create --cluster %s --namespace %s",
-		namespacesInstances,
-		clusterMoid,
-		namespace,
 	)
 	return d.runVoid(cmd)
 }
@@ -550,37 +499,6 @@ func (d *wcpDcliClient) DeleteZoneBindingsWithSupervisor(supervisorID string, zo
 	return d.runVoid(cmd.String())
 }
 
-// UpdateZoneBindingsWithVMReservation updates the zone bindings with the given VM reservations
-// and waits for the zone to be ready after the update.
-func (d *wcpDcliClient) UpdateZoneBindingsWithVMReservation(supervisorID, zoneID string, reservedVMClassToCount map[string]int) error {
-	reservations, err := jsonArg(vmReservations(reservedVMClassToCount))
-	if err != nil {
-		return err
-	}
-
-	cmd := fmt.Sprintf("%s %s zones bindings update --supervisor %s --zone %s --resource-allocation-vm-reservations %s",
-		namespaceManagementSupervisors, showUnreleased, supervisorID, zoneID, reservations)
-	if err := d.runVoid(cmd); err != nil {
-		return err
-	}
-
-	err = wait.PollUntilContextTimeout(context.Background(), 5*time.Second, 60*time.Second, true, func(context.Context) (bool, error) {
-		zList, err := d.GetZonesBoundWithSupervisor(supervisorID)
-		if err != nil {
-			return false, fmt.Errorf("failed to get zones bound with supervisor %s: %w", supervisorID, err)
-		}
-
-		return slices.ContainsFunc(zList.Zones, func(z ZoneDetails) bool {
-			return z.Zone == zoneID && z.Status == "READY"
-		}), nil
-	})
-	if err != nil && wait.Interrupted(err) {
-		return fmt.Errorf("zone %s is not ready after update", zoneID)
-	}
-
-	return err
-}
-
 func (d *wcpDcliClient) DeleteNamespace(namespace string) error {
 	cmd := fmt.Sprintf("%s delete --namespace %s",
 		namespacesInstances,
@@ -623,144 +541,6 @@ func (d *wcpDcliClient) SetNamespaceStorageSpecs(namespace string, specs []Stora
 
 	return d.runVoid(fmt.Sprintf("%s update --namespace %s --storage-specs %s",
 		namespacesInstances, namespace, storageSpecs))
-}
-
-var svcInstallTimeout = 120 * time.Second
-var svcInstallInterval = 20 * time.Second
-
-// CreateOrSetClusterSupervisorService creates or sets the Supervisor Service Version in the cluster.
-// The function retries on failures until timeout. Service installation is performed by wcpsvc, which
-// depends on resources asynchronously reconciled by appplatform-operator. Retries handle the transient
-// failures that occur before those resources become ready.
-func (d *wcpDcliClient) CreateOrSetClusterSupervisorService(op DcliOperationType, cluster, serviceID, version string, serviceConfig map[string]string) error {
-	cmd := fmt.Sprintf("%s %s --cluster %s --supervisor-service %s --version %s",
-		namespaceManagementClusterServices, op.String(), cluster, serviceID, version)
-
-	if serviceConfig != nil {
-		configJSON, err := jsonArg(serviceConfig)
-		if err != nil {
-			return fmt.Errorf("error converting service_config to json %w", err)
-		}
-
-		cmd = fmt.Sprintf("%s --service-config %s", cmd, configJSON)
-	}
-
-	return d.retry(cmd, svcInstallInterval, svcInstallTimeout)
-}
-
-// CreateOrSetClusterSupervisorServiceWithYamlConfig creates or sets the Supervisor Service Version in the cluster with YAML Config.
-// The function retries on failures until timeout. Service installation is performed by wcpsvc, which
-// depends on resources asynchronously reconciled by appplatform-operator. Retries handle the transient
-// failures that occur before those resources become ready.
-func (d *wcpDcliClient) CreateOrSetClusterSupervisorServiceWithYamlConfig(op DcliOperationType, cluster, serviceID, version, yamlServiceConfig string) error {
-	cmd := fmt.Sprintf("%s %s --cluster %s --supervisor-service %s --version %s --yaml-service-config %s",
-		namespaceManagementClusterServices, op.String(), cluster, serviceID, version, yamlServiceConfig)
-
-	return d.retry(cmd, svcInstallInterval, svcInstallTimeout)
-}
-
-// EnableV1SupervisorService enables PSP supervisor service in the cluster using v1 "set" API.
-func (d *wcpDcliClient) EnableV1SupervisorService(cluster, serviceID string, version *string, serviceConfig map[string]string) error {
-	return d.setV1SupervisorService(true, cluster, serviceID, version, serviceConfig)
-}
-
-// DisableV1SupervisorService disables PSP supervisor service in the cluster using v1 "set" API.
-func (d *wcpDcliClient) DisableV1SupervisorService(cluster, serviceID string, version *string, serviceConfig map[string]string) error {
-	return d.setV1SupervisorService(false, cluster, serviceID, version, serviceConfig)
-}
-
-// setV1SupervisorService enables or disables PSP supervisor service.
-func (d *wcpDcliClient) setV1SupervisorService(enabled bool, cluster, serviceID string, version *string, serviceConfig map[string]string) error {
-	cmd := fmt.Sprintf("%s %s set --enabled %t --cluster %s --service-id %s",
-		namespaceServices, showUnreleased, enabled, cluster, serviceID) // the v1 "set" API is an internal API, thus requires +show
-
-	// v1alpha1 PSP services are *known* to only include a single version, so the version parameter can be omitted.
-	if version != nil {
-		cmd = fmt.Sprintf("%s --version %s", cmd, shellQuote(*version))
-	}
-
-	if serviceConfig != nil {
-		configJSON, err := jsonArg(serviceConfig)
-		if err != nil {
-			return fmt.Errorf("error converting service_config to json %w", err)
-		}
-
-		cmd = fmt.Sprintf("%s --service-config %s", cmd, configJSON)
-	}
-
-	return d.runVoid(cmd)
-}
-
-// DeleteClusterSupervisorService deletes the Supervisor Service from the cluster.
-func (d *wcpDcliClient) DeleteClusterSupervisorService(cluster, serviceID string) error {
-	cmd := fmt.Sprintf("%s delete --cluster %s --supervisor-service %s",
-		namespaceManagementClusterServices, cluster, serviceID)
-
-	return d.runVoid(cmd)
-}
-
-// DeleteSupervisorService removes a Service.
-func (d *wcpDcliClient) DeleteSupervisorService(serviceID string) error {
-	cmd := fmt.Sprintf("%s delete --supervisor-service %s", namespaceManagementServices, serviceID)
-
-	return d.runVoid(cmd)
-}
-
-// DeleteSupervisorServiceVersion deletes a specific version of a Supervisor Service.
-func (d *wcpDcliClient) DeleteSupervisorServiceVersion(serviceID, version string) error {
-	cmd := fmt.Sprintf("%s versions delete --supervisor-service %s --version %s", namespaceManagementServices, serviceID, version)
-
-	return d.runVoid(cmd)
-}
-
-func (d *wcpDcliClient) ActivateSupervisorService(serviceID string) error {
-	cmd := fmt.Sprintf("%s activate --supervisor-service %s", namespaceManagementServices, serviceID)
-
-	return d.runVoid(cmd)
-}
-
-func (d *wcpDcliClient) DeactivateSupervisorService(serviceID string) error {
-	cmd := fmt.Sprintf("%s deactivate --supervisor-service %s", namespaceManagementServices, serviceID)
-
-	return d.runVoid(cmd)
-}
-
-func (d *wcpDcliClient) ActivateSupervisorServiceVersion(serviceID, versionID string) error {
-	cmd := fmt.Sprintf("%s versions activate --supervisor-service %s --version %s", namespaceManagementServices, serviceID, versionID)
-
-	return d.runVoid(cmd)
-}
-
-func (d *wcpDcliClient) DeactivateSupervisorServiceVersion(serviceID, versionID string) error {
-	cmd := fmt.Sprintf("%s versions deactivate --supervisor-service %s --version %s", namespaceManagementServices, serviceID, versionID)
-
-	return d.runVoid(cmd)
-}
-
-// RegisterCarvelService creates a Carvel service with one version.
-func (d *wcpDcliClient) RegisterCarvelService(carvelYaml []byte) error {
-	content := b64.StdEncoding.EncodeToString(carvelYaml)
-	cmd := fmt.Sprintf("%s create --carvel-spec-version-spec-content %s %s",
-		namespaceManagementServices, content, jsonFormatter)
-
-	return d.runVoid(cmd)
-}
-
-// RegisterCarvelServiceVersion creates a Carvel service version.
-func (d *wcpDcliClient) RegisterCarvelServiceVersion(serviceID string, carvelYaml []byte) error {
-	content := b64.StdEncoding.EncodeToString(carvelYaml)
-	cmd := fmt.Sprintf("%s versions create --supervisor-service %s --carvel-spec-content %s %s",
-		namespaceManagementServices, serviceID, content, jsonFormatter)
-
-	return d.runVoid(cmd)
-}
-
-// Precheck initiates a pre-check task for a Supervisor Service version against a Supervisor.
-func (d *wcpDcliClient) ServicePrecheck(serviceID, version, supervisor string) error {
-	cmd := fmt.Sprintf("%s precheck --supervisor %s --supervisor-service %s --target-version %s %s",
-		namespaceMgmtSupervisorsSvServices, supervisor, serviceID, version, jsonFormatter)
-
-	return d.runVoid(cmd)
 }
 
 // NewWCPAPIClientFromKubeconfigFile uses a kubeconfig file pointed at a supervisor
@@ -1019,31 +799,6 @@ func (d *wcpDcliClient) ListDatastores() ([]Datastore, error) {
 	return retVal, err
 }
 
-func (d *wcpDcliClient) AddCLTrustedCertificate(trustedCertificate string) (string, error) {
-	cmd := fmt.Sprintf("%s com vmware content trustedcertificates create --cert-text %s", jsonFormatter, shellQuote(trustedCertificate))
-
-	resp, err := d.run(cmd)
-	if err != nil {
-		return "", err
-	}
-
-	return strings.TrimSpace(string(resp)), err
-}
-
-func (d *wcpDcliClient) DeleteCLTrustedCertificate(trustedCertificateID string) error {
-	cmd := fmt.Sprintf("%s com vmware content trustedcertificates delete --certificate %s", jsonFormatter, trustedCertificateID)
-
-	return d.runVoid(cmd)
-}
-
-func (d *wcpDcliClient) ListCLSecurityPolicies() ([]SecurityPolicyInfo, error) {
-	cmd := fmt.Sprintf("%s com vmware content securitypolicies list", jsonFormatter)
-	retVal := []SecurityPolicyInfo{}
-	err := d.runJSON(cmd, &retVal)
-
-	return retVal, err
-}
-
 func (d *wcpDcliClient) CreateLocalContentLibrary(name string, storageBackings StorageBackingInfo) (string, error) {
 	storageBackingsJSON, err := jsonArg(storageBackings.StorageBackings)
 	if err != nil {
@@ -1062,27 +817,6 @@ func (d *wcpDcliClient) CreateLocalContentLibrary(name string, storageBackings S
 
 func (d *wcpDcliClient) DeleteLocalContentLibrary(id string) error {
 	cmd := fmt.Sprintf("%s %s delete --library-id %s", showUnreleased, dcliContentLocalPrefix, id)
-
-	return d.runVoid(cmd)
-}
-
-func (d *wcpDcliClient) DeleteLocalContentLibraryByForce(id string) error {
-	cmd := fmt.Sprintf("%s %s forcedelete --library-id %s", showUnreleased, dcliContentLocalPrefix, id)
-
-	return d.runVoid(cmd)
-}
-
-func (d *wcpDcliClient) UpdateContentLibrary(contentLibraryID, description string, securityPolicyID string) error {
-	cmd := fmt.Sprintf("%s %s update --library-id %s --description %s", showUnreleased, dcliContentPrefix, contentLibraryID, shellQuote(description))
-	if securityPolicyID != "" {
-		cmd = fmt.Sprintf("%s --security-policy-id %s", cmd, securityPolicyID)
-	}
-
-	return d.runVoid(cmd)
-}
-
-func (d *wcpDcliClient) UpdateLocalContentLibrary(contentLibraryID string, enablePublishing bool) error {
-	cmd := fmt.Sprintf("%s %s update --library-id %s --publish-info-published %t", showUnreleased, dcliContentLocalPrefix, contentLibraryID, enablePublishing)
 
 	return d.runVoid(cmd)
 }
@@ -1119,69 +853,6 @@ func (d *wcpDcliClient) DeleteSubscribedContentLibrary(id string) error {
 	return d.runVoid(cmd)
 }
 
-func (d *wcpDcliClient) DeleteSubscribedContentLibraryByForce(id string) error {
-	cmd := fmt.Sprintf("%s %s forcedelete --library-id %s", showUnreleased, dcliContentSubscribedPrefix, id)
-
-	return d.runVoid(cmd)
-}
-
-func (d *wcpDcliClient) CreateContentLibraryItem(contentLibraryID, name string, itemType ContentLibraryItemType) (string, error) {
-	cmd := fmt.Sprintf("%s %s item create --library-id %s --name %s --type %s", showUnreleased, dcliContentPrefix, contentLibraryID, name, string(itemType))
-
-	resp, err := d.run(cmd)
-	if err != nil {
-		return "", err
-	}
-
-	return strings.TrimSpace(string(resp)), nil
-}
-
-func (d *wcpDcliClient) CreateContentLibraryOVFTemplateItemByPull(contentLibraryID, name, ovfFileURL string) (string, error) {
-	cmd := fmt.Sprintf("%s %s item create --library-id %s --name %s --type %s", showUnreleased, dcliContentPrefix, contentLibraryID, name, "ovf")
-
-	resp, err := d.run(cmd)
-	if err != nil {
-		return "", err
-	}
-
-	libraryItemID := strings.TrimSpace(string(resp))
-
-	// create update session to add OVF template files by URL
-	updateCmd := fmt.Sprintf("%s %s item updatesession create --library-item-id %s", showUnreleased, dcliContentPrefix, libraryItemID)
-
-	resp, err = d.run(updateCmd)
-	if err != nil {
-		return "", err
-	}
-
-	updateSessionID := strings.TrimSpace(string(resp))
-
-	probeCmd := fmt.Sprintf("%s %s item updatesession file probe --uri %s %s", showUnreleased, dcliContentPrefix, ovfFileURL, jsonFormatter)
-	probeResult := ProbeResult{}
-
-	if err = d.runJSON(probeCmd, &probeResult); err != nil {
-		return "", err
-	}
-
-	sslThumbprint := strings.TrimSpace(probeResult.SSLThumbprint)
-
-	fileName := path.Base(ovfFileURL)
-	fileCmd := fmt.Sprintf("%s %s item updatesession file add --name %s --source-type %s --update-session-id %s --source-endpoint-uri %s --source-endpoint-ssl-certificate-thumbprint %s",
-		showUnreleased, dcliContentPrefix, fileName, "PULL", updateSessionID, ovfFileURL, sslThumbprint)
-
-	if err = d.runVoid(fileCmd); err != nil {
-		return "", err
-	}
-
-	completeCmd := fmt.Sprintf("%s %s item updatesession complete --update-session-id %s", showUnreleased, dcliContentPrefix, updateSessionID)
-
-	if err = d.runVoid(completeCmd); err != nil {
-		return "", err
-	}
-
-	return libraryItemID, nil
-}
-
 func (d *wcpDcliClient) ListContentLibraryItems(contentLibraryID string) ([]string, error) {
 	cmd := fmt.Sprintf("%s %s item list --library-id %s", showUnreleased, dcliContentPrefix, contentLibraryID)
 	cmd += " " + jsonFormatter
@@ -1191,27 +862,6 @@ func (d *wcpDcliClient) ListContentLibraryItems(contentLibraryID string) ([]stri
 	err := d.runJSON(cmd, &retVal)
 
 	return retVal, err
-}
-
-func (d *wcpDcliClient) GetContentLibraryItem(id string) (ContentLibraryItemInfo, error) {
-	cmd := fmt.Sprintf("%s %s item get --library-item-id %s", showUnreleased, dcliContentPrefix, id)
-	cmd += " " + jsonFormatter
-
-	retVal := ContentLibraryItemInfo{}
-	err := d.runJSON(cmd, &retVal)
-
-	return retVal, err
-}
-
-func (d *wcpDcliClient) UpdateContentLibraryItem(id, description string) error {
-	cmd := fmt.Sprintf("%s %s item update --library-item-id %s --description %s", showUnreleased, dcliContentPrefix, id, shellQuote(description))
-	return d.runVoid(cmd)
-}
-
-func (d *wcpDcliClient) DeleteContentLibraryItem(id string) error {
-	cmd := fmt.Sprintf("%s %s item delete --library-item-id %s", showUnreleased, dcliContentPrefix, id)
-
-	return d.runVoid(cmd)
 }
 
 func (d *wcpDcliClient) AssociateImageRegistryContentLibrariesToNamespace(namespace string, contentLibraries ...ContentLibrarySpec) error {
@@ -1305,36 +955,6 @@ func (d *wcpDcliClient) AssociateContentLibrariesToCluster(cluster string, conte
 	return d.updateClusterContentLibraries(cluster, specs)
 }
 
-func (d *wcpDcliClient) DisassociateContentLibrariesFromCluster(cluster string, contentLibraryIDs ...string) error {
-	if len(contentLibraryIDs) == 0 {
-		return fmt.Errorf("expected at least one content library ID")
-	}
-
-	// Get cluster details to get the existing content libraries, so we ensure we retain them after update.
-	clusterDetails, err := d.GetCluster(cluster)
-	if err != nil {
-		return fmt.Errorf("error getting current content libraries on cluster %s: %w", cluster, err)
-	}
-
-	// Run update with all existing content libraries, except the provided ones.
-	clsToKeep := []ClusterContentLibrarySpec{}
-
-	for _, clSpec := range clusterDetails.ContentLibraries {
-		if slices.Contains(contentLibraryIDs, clSpec.ContentLibrary) {
-			continue
-		}
-
-		// Make sure that the ContentLibrary *exists* to update with.
-		if _, err := d.GetContentLibrary(clSpec.ContentLibrary); err == nil {
-			clsToKeep = append(clsToKeep, clSpec)
-		}
-	}
-
-	// Run an update, omitting the passed in contentLibraryIDs, but keeping other added content libraries
-	// (to preserve state away from tests).
-	return d.updateClusterContentLibraries(cluster, clsToKeep)
-}
-
 // updateClusterContentLibraries sets the cluster's content libraries.
 func (d *wcpDcliClient) updateClusterContentLibraries(cluster string, contentLibraries []ClusterContentLibrarySpec) error {
 	// The API requires an empty array rather than null for no supervisor services.
@@ -1367,46 +987,6 @@ func (d *wcpDcliClient) RegisterVM(namespace, vmMoID string) (string, error) {
 	return strings.TrimSpace(string(resp)), nil
 }
 
-func (d *wcpDcliClient) UpdateClusterProxyConfig(clusterMoid string, proxyConfig ClusterProxyConfig) error {
-	flagMap := map[string]string{
-		"cluster-proxy-config-http-proxy-config":  proxyConfig.HTTPProxyConfig,
-		"cluster-proxy-config-https-proxy-config": proxyConfig.HTTPSProxyConfig,
-		"cluster-proxy-config-no-proxy-config":    strings.Join(proxyConfig.NoProxyConfig, ","),
-		"cluster-proxy-config-tls-root-ca-bundle": proxyConfig.TLSRootCABundle,
-	}
-
-	var cmd strings.Builder
-	_, _ = fmt.Fprintf(&cmd, "%s clusters update --cluster %v --cluster-proxy-config-proxy-settings-source %v", namespaceManagement, clusterMoid, proxyConfig.ProxySettingsSource)
-
-	switch proxyConfig.ProxySettingsSource {
-	case VcInherited:
-		// For VcInherited, we don't need to pass any other flags
-	case ClusterConfigured:
-		// The only time we need to pass flags is when the source is ClusterConfigured
-		for flag, value := range flagMap {
-			// Filter out empty proxies, they cause an error in dcli
-			if value != "" {
-				_, _ = fmt.Fprintf(&cmd, " --%s %s", flag, shellQuote(value))
-			}
-		}
-	case None:
-		// For None, we don't need to pass any other flags
-	default:
-		return fmt.Errorf("invalid proxy source: %s", proxyConfig.ProxySettingsSource)
-	}
-
-	return d.runVoid(cmd.String())
-}
-
-func (d *wcpDcliClient) GetClusterProxyConfig(clusterMoid string) (ClusterProxyConfig, error) {
-	details, err := d.GetCluster(clusterMoid)
-	if err != nil {
-		return ClusterProxyConfig{}, err
-	}
-
-	return details.ClusterProxyConfig, nil
-}
-
 func (d *wcpDcliClient) CreateKeyProvider(provider string) error {
 	cmd := fmt.Sprintf("%s kms providers create --provider %s", cryptoManager, provider)
 	return d.runVoid(cmd)
@@ -1421,131 +1001,6 @@ func (d *wcpDcliClient) DeleteKeyProvider(provider string) error {
 // a backup before the provider can be used for encryption.
 func (d *wcpDcliClient) BackupKeyProvider(provider string) error {
 	cmd := fmt.Sprintf("%s kms providers export --provider %s", cryptoManager, provider)
-	return d.runVoid(cmd)
-}
-
-// AssignLicenseEntitlement assigns the given license entitlement to the cluster using the dcli cis command.
-func (d *wcpDcliClient) AssignLicenseEntitlement(signedEntitlement string) (string, error) {
-	cmd := fmt.Sprintf("%s %s entitlements update-task --other-vc-usages '[]' --configuration %s", showUnreleased, dcliCISLicenseEntitlementPrefix, shellQuote(signedEntitlement))
-
-	resp, err := d.run(cmd)
-	if err != nil {
-		return "", err
-	}
-
-	return strings.TrimSpace(string(resp)), nil
-}
-
-func (d *wcpDcliClient) GetSupervisorLoadBalancerProvider(supervisorID string) (string, error) {
-	cmd := fmt.Sprintf("%s --supervisor %s %s", dcliSupervisorNetworkEdges, supervisorID, jsonFormatter)
-
-	var result struct {
-		Edges []struct {
-			Provider string `json:"provider"`
-		} `json:"edges"`
-	}
-
-	if err := d.runJSON(cmd, &result); err != nil {
-		return "", fmt.Errorf("failed to run DCLI command or parse result: %w", err)
-	}
-
-	if len(result.Edges) == 0 || result.Edges[0].Provider == "" {
-		return "", fmt.Errorf("no provider found in command output")
-	}
-
-	return result.Edges[0].Provider, nil
-}
-
-func (d *wcpDcliClient) UpdateWorkerDNS(clusterMoid string, dnsServerIPs ...string) error {
-	if len(dnsServerIPs) == 0 {
-		// nothing to update
-		return nil
-	}
-
-	var dnsServerIPArgs strings.Builder
-
-	for _, dnsServerIP := range dnsServerIPs {
-		_, _ = fmt.Fprintf(&dnsServerIPArgs, " --worker-dns %s", dnsServerIP)
-	}
-
-	cmd := fmt.Sprintf("%s clusters update --cluster %s%s", namespaceManagement, clusterMoid, dnsServerIPArgs.String())
-
-	return d.runVoid(cmd)
-}
-
-func (d *wcpDcliClient) GetWorkerDNS(clusterMoid string) ([]string, error) {
-	cmd := fmt.Sprintf("%s clusters get --cluster %s %s", namespaceManagement, clusterMoid, jsonFormatter)
-
-	var result struct {
-		WorkerDNS []string `json:"worker_DNS"`
-	}
-
-	if err := d.runJSON(cmd, &result); err != nil {
-		return nil, fmt.Errorf("failed to run DCLI command or parse result: %w", err)
-	}
-
-	return result.WorkerDNS, nil
-}
-
-// CreateNamespaceNetwork creates a new vSphere network for use in WCP namespaces.
-// If the network already exists, this function returns nil (idempotent operation).
-func (d *wcpDcliClient) CreateNamespaceNetwork(config NamespaceNetworkConfig) error {
-	cmd := fmt.Sprintf(
-		"%s create "+
-			"--cluster %s "+
-			"--network %s "+
-			"--network-provider %s "+
-			"--vsphere-network-mode %s "+
-			"--vsphere-network-ip-assignment-mode %s "+
-			"--vsphere-network-portgroup %s "+
-			"--vsphere-network-gateway %s "+
-			"--vsphere-network-subnet-mask %s %s",
-		namespaceManagementNetworks,
-		config.Cluster,
-		config.Network,
-		config.NetworkProvider,
-		config.VsphereNetworkMode,
-		config.VsphereNetworkIPAssignmentMode,
-		config.VsphereNetworkPortgroup,
-		shellQuote(config.VsphereNetworkGateway),
-		shellQuote(config.VsphereNetworkSubnetMask),
-		jsonFormatter,
-	)
-
-	// If the network already exists, treat it as success (idempotent operation).
-	return d.runIgnoringAlreadyExists(cmd)
-}
-
-// GetNamespaceNetwork retrieves details about a vSphere network configured for WCP.
-func (d *wcpDcliClient) GetNamespaceNetwork(cluster, network string) (map[string]any, error) {
-	cmd := fmt.Sprintf(
-		"%s get --cluster %s --network %s %s",
-		namespaceManagementNetworks,
-		cluster,
-		network,
-		jsonFormatter,
-	)
-
-	var result map[string]any
-
-	err := d.runJSON(cmd, &result)
-
-	return result, err
-}
-
-// UpdateNamespaceWithNetworks adds one or more networks to an existing namespace.
-func (d *wcpDcliClient) UpdateNamespaceWithNetworks(namespaceName, networkProvider, networkToAdd string) error {
-	cmd := fmt.Sprintf(
-		"%s --namespace %s "+
-			"--network-spec-network-provider %s "+
-			"--network-spec-vsphere-network-config-networks-to-add %s %s",
-		namespacesInstancesUpdate,
-		namespaceName,
-		networkProvider,
-		networkToAdd,
-		jsonFormatter,
-	)
-
 	return d.runVoid(cmd)
 }
 

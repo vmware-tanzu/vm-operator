@@ -29,6 +29,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	mopv1a2 "github.com/vmware-tanzu/vm-operator/external/mobility-operator/api/v1alpha2"
+	"github.com/vmware-tanzu/vm-operator/pkg/config/capabilities"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
@@ -869,7 +870,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 				config.GetVariable("EnvFSSIsoSupport"),
 			)
 
-			allDisksArePVCapabilityEnabled = config.SupervisorCapabilities[consts.AllDisksArePVCapabilityName]
+			allDisksArePVCapabilityEnabled = config.SupervisorCapabilities[capabilities.CapabilityKeyAllDisksArePVCs]
 
 			// vCenterClient is shared with the specs in this container, and several of
 			// them reassign it with their own client. This client is only used in this
@@ -931,7 +932,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 			)
 
 			skipper.SkipUnlessInfraIs(config.InfraConfig.InfraName, consts.WCP)
-			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.SharedDisksCapabilityName)
+			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, capabilities.CapabilityKeySharedDisks)
 		})
 
 		BeforeEach(func() {
@@ -2211,7 +2212,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 
 		Describe("VM with boot disk as PVC", func() {
 			BeforeEach(func() {
-				skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.AllDisksArePVCapabilityName)
+				skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, capabilities.CapabilityKeyAllDisksArePVCs)
 			})
 
 			// The requested boot disk size must be larger than the image's boot
@@ -3164,7 +3165,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 			})
 
 			It("Import brownfield VM with shared SCSI controller and shared disk should succeed", Label("experimental"), func() {
-				skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.MultiWriterDiskVMotionCapabilityName)
+				skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, capabilities.CapabilityKeyMultiwriterDiskVMotion)
 
 				vCenterClient = vcenter.NewVimClientFromKubeconfigWithLogout(ctx, clusterProxy.GetKubeconfigPath())
 

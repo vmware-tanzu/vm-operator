@@ -31,12 +31,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
+	"github.com/vmware-tanzu/vm-operator/pkg/config/capabilities"
 
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/common"
 	e2eConfig "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/config"
-	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/consts"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/skipper"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/wcpframework"
 )
@@ -95,7 +95,7 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 		})
 
 	It("Should restrict discovery to platform admins and vm-operator", Label("extended-functional", "experimental"), func() {
-		skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.VMServiceClasslessVMCapabilityName)
+		skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, capabilities.CapabilityKeyVMServiceClasslessVM)
 		adminProxy, err := svClusterProxy.NewAdminClusterProxy(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		// Registered first so it runs last: the cleanups below delete objects
@@ -198,7 +198,7 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 
 	Context("When a workload namespace has zones", func() {
 		BeforeEach(func() {
-			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.VMServiceClasslessVMCapabilityName)
+			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, capabilities.CapabilityKeyVMServiceClasslessVM)
 		})
 
 		It("Should have at least one ConfigTarget derived from the zone's pool MoIDs",
@@ -236,7 +236,7 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 
 	Context("When the ConfigTarget controller reconciles a cluster's ConfigTarget", func() {
 		BeforeEach(func() {
-			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.VMServiceClasslessVMCapabilityName)
+			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, capabilities.CapabilityKeyVMServiceClasslessVM)
 		})
 
 		It("Should populate ConfigTarget.status from QueryConfigTarget and mark Ready=True",

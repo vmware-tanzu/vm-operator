@@ -40,6 +40,7 @@ import (
 	vmopv1a5common "github.com/vmware-tanzu/vm-operator/api/v1alpha5/common"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vspherepolv1 "github.com/vmware-tanzu/vm-operator/external/vsphere-policy/api/v1alpha1"
+	"github.com/vmware-tanzu/vm-operator/pkg/config/capabilities"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	vmopvm "github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
@@ -106,7 +107,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 		config = input.Config
 		clusterResources = config.InfraConfig.ManagementClusterConfig.Resources
 		clusterProxy = input.ClusterProxy.(*common.VMServiceClusterProxy)
-		skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.VMGroupsCapabilityName)
+		skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, capabilities.CapabilityKeyVMGroups)
 
 		cancelPodWatches := framework.WatchPodLogsAndEventsInNamespaces(ctx, []string{config.GetVariable("VMOPNamespace")}, clusterProxy.GetRESTConfig(), filepath.Join(input.ArtifactFolder, specName))
 		DeferCleanup(cancelPodWatches)
@@ -115,11 +116,11 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 		// BeforeEach nodes, which create and zone-bind a temporary namespace
 		// that a skipped spec would just throw away.
 		if slices.Contains(CurrentSpecReport().Labels(), consts.HardAffinityDuringExecutionLabel) {
-			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.VMHardAffinityDuringExecutionCapabilityName)
+			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, capabilities.CapabilityKeyVMHardAffinityDuringExecution)
 		}
 
 		if slices.Contains(CurrentSpecReport().Labels(), consts.ClasslessVMLabel) {
-			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.VMServiceClasslessVMCapabilityName)
+			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, capabilities.CapabilityKeyVMServiceClasslessVM)
 		}
 
 		svClusterClient = clusterProxy.GetClient()
@@ -2237,7 +2238,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 		BeforeEach(func() {
 			skipper.SkipUnlessStretchSupervisorIsEnabled()
-			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.VMPlacementPoliciesCapabilityName)
+			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, capabilities.CapabilityKeyVMPlacementPolicies)
 
 			By("Verifying there are at least 3 zones bound with the Supervisor")
 
@@ -2371,7 +2372,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			asyncCapabilities, err := utils.CheckSupervisorCapabilitiesCRDSupport(ctx, svClusterClient)
 			Expect(err).NotTo(HaveOccurred())
 			if utils.IsSupervisorCapabilityEnabled(ctx, svClusterClient,
-				consts.VMHardAffinityDuringExecutionCapabilityName, asyncCapabilities) {
+				capabilities.CapabilityKeyVMHardAffinityDuringExecution, asyncCapabilities) {
 				restClient, err := vcenter.NewRestClient(ctx, vCenterClient, testbed.AdminUsername, testbed.AdminPassword)
 				Expect(err).NotTo(HaveOccurred())
 				DeferCleanup(func() { Expect(restClient.Logout(ctx)).To(Succeed()) })
@@ -3031,7 +3032,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			)
 
 			BeforeEach(func() {
-				skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.IaaSComputePoliciesCapabilityName)
+				skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, capabilities.CapabilityKeyVSpherePolicies)
 
 				By("Creating a tag manager to verify actual tag assignment")
 
@@ -3177,7 +3178,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 				Expect(vm1Zone).ToNot(Equal(vm2Zone))
 				Expect(vm1Zone).ToNot(Equal(vm3Zone))
 				Expect(vm2Zone).ToNot(Equal(vm3Zone))
-				vmHardAffinityDuringExecutionEnabled := config.SupervisorCapabilities[consts.VMHardAffinityDuringExecutionCapabilityName]
+				vmHardAffinityDuringExecutionEnabled := config.SupervisorCapabilities[capabilities.CapabilityKeyVMHardAffinityDuringExecution]
 
 				verifyTagsFunc := vmservice.VerifyVMTagsAndPolicyAssignment
 				if vmHardAffinityDuringExecutionEnabled {
@@ -3501,7 +3502,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			asyncCapabilities, err := utils.CheckSupervisorCapabilitiesCRDSupport(ctx, svClusterClient)
 			Expect(err).NotTo(HaveOccurred())
 			vmHardAffinityDuringExecution := utils.IsSupervisorCapabilityEnabled(ctx, svClusterClient,
-				consts.VMHardAffinityDuringExecutionCapabilityName, asyncCapabilities)
+				capabilities.CapabilityKeyVMHardAffinityDuringExecution, asyncCapabilities)
 			var tagManager *tags.Manager
 			if vmHardAffinityDuringExecution {
 				restClient, err := vcenter.NewRestClient(ctx, vCenterClient, testbed.AdminUsername, testbed.AdminPassword)
@@ -3621,8 +3622,8 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			topologyKey = hostTopoKey
 
 			skipper.SkipUnlessStretchSupervisorIsEnabled()
-			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.VMPlacementPoliciesCapabilityName)
-			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.VMAffinityDuringExecutionCapabilityName)
+			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, capabilities.CapabilityKeyVMPlacementPolicies)
+			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, capabilities.CapabilityKeyVMAffinityDuringExecution)
 			skipper.SkipUnlessSupervisorHasAtleastOneZoneWithHostCount(ctx, clusterProxy, 3)
 
 			supervisorID := vcenter.GetSupervisorIDFromKubeconfig(ctx, config.InfraConfig.KubeconfigPath)

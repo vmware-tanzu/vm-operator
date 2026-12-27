@@ -39,6 +39,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	ncpv1alpha1 "github.com/vmware-tanzu/vm-operator/external/ncp/api/v1alpha1"
+	"github.com/vmware-tanzu/vm-operator/pkg/config/capabilities"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/manifestbuilders"
@@ -779,7 +780,7 @@ func WaitForVirtualMachineDiskPromotion(
 	ns, vmName string) {
 	GinkgoHelper()
 	By(fmt.Sprintf("Waiting for VM %s/%s to finish disk promotion", ns, vmName))
-	registration := config.SupervisorCapabilities[consts.AllDisksArePVCapabilityName]
+	registration := config.SupervisorCapabilities[capabilities.CapabilityKeyAllDisksArePVCs]
 	var absentSince time.Time
 	Eventually(func(g Gomega) {
 		vm, err := utils.GetVirtualMachine(ctx, client, ns, vmName)

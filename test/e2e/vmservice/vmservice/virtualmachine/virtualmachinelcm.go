@@ -29,6 +29,7 @@ import (
 
 	imgregv1a1 "github.com/vmware-tanzu/vm-operator/external/image-registry-operator/api/v1alpha1"
 	vspherepolv1 "github.com/vmware-tanzu/vm-operator/external/vsphere-policy/api/v1alpha1"
+	"github.com/vmware-tanzu/vm-operator/pkg/config/capabilities"
 
 	vmopv1a1 "github.com/vmware-tanzu/vm-operator/api/v1alpha1"
 	vmopv1a2 "github.com/vmware-tanzu/vm-operator/api/v1alpha2"
@@ -870,7 +871,7 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 		)
 
 		BeforeEach(func() {
-			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.IaaSComputePoliciesCapabilityName)
+			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, capabilities.CapabilityKeyVSpherePolicies)
 
 			By("Creating a tag manager to verify actual tag assignment")
 			restClient, err := vcenter.NewRestClient(ctx, vCenterClient, testbed.AdminUsername, testbed.AdminPassword)
@@ -1095,7 +1096,7 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 		)
 
 		BeforeEach(func() {
-			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.IaaSComputePoliciesCapabilityName)
+			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, capabilities.CapabilityKeyVSpherePolicies)
 
 			// Create temporary namespace for isolation.
 			tmpNamespaceName = fmt.Sprintf("%s-%s", specName, capiutil.RandomString(6))

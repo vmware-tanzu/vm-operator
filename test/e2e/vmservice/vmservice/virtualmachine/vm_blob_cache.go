@@ -27,6 +27,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	"github.com/vmware-tanzu/vm-operator/pkg/config/capabilities"
 	"github.com/vmware-tanzu/vm-operator/pkg/config/env"
 	clsutil "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/library"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/testbed"
@@ -44,7 +45,7 @@ func VMBlobCacheSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 			input := inputGetter()
 			cfg := input.Config
 			skipper.SkipUnlessInfraIs(cfg.InfraConfig.InfraName, consts.WCP)
-			skipper.SkipUnlessSupervisorCapabilityEnabled(cfg.SupervisorCapabilities, consts.PodVMV2CapabilityName)
+			skipper.SkipUnlessSupervisorCapabilityEnabled(cfg.SupervisorCapabilities, capabilities.CapabilityKeyPodVMV2)
 			client := input.ClusterProxy.GetClient()
 			ns := cfg.GetVariable("VMOPNamespace")
 			if !utils.IsFssEnabled(ctx, client, ns, cfg.GetVariable("VMOPDeploymentName"),

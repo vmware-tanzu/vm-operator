@@ -22,6 +22,7 @@ import (
 	capiutil "sigs.k8s.io/cluster-api/util"
 
 	vspherepolv1 "github.com/vmware-tanzu/vm-operator/external/vsphere-policy/api/v1alpha1"
+	"github.com/vmware-tanzu/vm-operator/pkg/config/capabilities"
 
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/common"
 	e2eConfig "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/config"
@@ -101,7 +102,7 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 		svClusterProxy = input.ClusterProxy.(*common.VMServiceClusterProxy)
 
 		if slices.Contains(CurrentSpecReport().Labels(), consts.HardAffinityDuringExecutionLabel) {
-			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.VMHardAffinityDuringExecutionCapabilityName)
+			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, capabilities.CapabilityKeyVMHardAffinityDuringExecution)
 		}
 
 		var err error

@@ -29,6 +29,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	imgregv1a2 "github.com/vmware-tanzu/vm-operator/external/image-registry-operator/api/v1alpha2"
+	"github.com/vmware-tanzu/vm-operator/pkg/config/capabilities"
 
 	vmopv1a2 "github.com/vmware-tanzu/vm-operator/api/v1alpha2"
 	vmopv1a2common "github.com/vmware-tanzu/vm-operator/api/v1alpha2/common"
@@ -366,7 +367,7 @@ func VMPublishRequestSpec(ctx context.Context, inputGetter func() VMPublishReque
 			)
 
 			BeforeAll(func() {
-				skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.InventoryContentLibraryCapabilityName)
+				skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, capabilities.CapabilityKeyInventoryContentLibrary)
 
 				kubeConfig := clusterProxy.GetKubeconfigPath()
 				svClusterClient = clusterProxy.GetClient()
@@ -609,7 +610,7 @@ func VMPublishRequestSpec(ctx context.Context, inputGetter func() VMPublishReque
 			)
 
 			BeforeAll(func() {
-				skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.InventoryContentLibraryCapabilityName)
+				skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, capabilities.CapabilityKeyInventoryContentLibrary)
 
 				kubeConfig := clusterProxy.GetKubeconfigPath()
 				svClusterClient = clusterProxy.GetClient()

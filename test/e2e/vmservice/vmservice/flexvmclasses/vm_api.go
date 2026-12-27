@@ -18,6 +18,7 @@ import (
 
 	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	"github.com/vmware-tanzu/vm-operator/pkg/config/capabilities"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/consts"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/lib/vmoperator"
@@ -184,7 +185,7 @@ func VMAPISpec(ctx context.Context, inputGetter func() SpecInput) {
 
 					// The capability message is reported independently, and
 					// only when the capability is off.
-					if input.Config.SupervisorCapabilities[consts.VMServiceClasslessVMCapabilityName] {
+					if input.Config.SupervisorCapabilities[capabilities.CapabilityKeyVMServiceClasslessVM] {
 						Expect(err.Error()).ToNot(ContainSubstring(requiresClasslessMsg))
 					} else {
 						Expect(err.Error()).To(ContainSubstring(requiresClasslessMsg))

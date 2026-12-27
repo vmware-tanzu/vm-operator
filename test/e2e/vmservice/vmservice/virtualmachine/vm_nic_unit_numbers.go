@@ -25,6 +25,7 @@ import (
 	vmopv1a2 "github.com/vmware-tanzu/vm-operator/api/v1alpha2"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
+	"github.com/vmware-tanzu/vm-operator/pkg/config/capabilities"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
@@ -78,7 +79,7 @@ func VMNICUnitNumbersSpec(ctx context.Context, inputGetter func() VMNICUnitNumbe
 
 		skipper.SkipUnlessSupervisorCapabilityEnabled(
 			input.Config.SupervisorCapabilities,
-			consts.VMNetworkInterfaceUnitNumbersCapabilityName)
+			capabilities.CapabilityKeyVMServiceNetworkInterfaceUnitNumbers)
 
 		config := input.Config
 		svClusterClient := input.ClusterProxy.GetClient()
@@ -190,7 +191,7 @@ func VMNICUnitNumbersSpec(ctx context.Context, inputGetter func() VMNICUnitNumbe
 	It("keeps each interface on its own device and ExtraConfig when the interfaces are reordered",
 		Label("core-functional", "experimental"), func() {
 			skipper.SkipUnlessSupervisorCapabilityEnabled(
-				input.Config.SupervisorCapabilities, consts.VMServiceClasslessVMCapabilityName)
+				input.Config.SupervisorCapabilities, capabilities.CapabilityKeyVMServiceClasslessVM)
 
 			resources := input.Config.InfraConfig.ManagementClusterConfig.Resources
 			vmName := "nic-un-reorder-" + capiutil.RandomString(5)

@@ -21,6 +21,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	imgregv1a2 "github.com/vmware-tanzu/vm-operator/external/image-registry-operator/api/v1alpha2"
+	"github.com/vmware-tanzu/vm-operator/pkg/config/capabilities"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/testbed"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
@@ -162,8 +163,8 @@ func VMGroupPublishRequestSpec(ctx context.Context, inputGetter func() VMGroupPu
 
 	skipChecks := func() {
 		skipper.SkipUnlessInfraIs(vmGroupPubInput.Config.InfraConfig.InfraName, consts.WCP)
-		skipper.SkipUnlessSupervisorCapabilityEnabled(vmGroupPubInput.Config.SupervisorCapabilities, consts.VMGroupsCapabilityName)
-		skipper.SkipUnlessSupervisorCapabilityEnabled(vmGroupPubInput.Config.SupervisorCapabilities, consts.InventoryContentLibraryCapabilityName)
+		skipper.SkipUnlessSupervisorCapabilityEnabled(vmGroupPubInput.Config.SupervisorCapabilities, capabilities.CapabilityKeyVMGroups)
+		skipper.SkipUnlessSupervisorCapabilityEnabled(vmGroupPubInput.Config.SupervisorCapabilities, capabilities.CapabilityKeyInventoryContentLibrary)
 
 		skipCleanup = false
 	}

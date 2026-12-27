@@ -43,7 +43,7 @@ Config file: `test/e2e/vmservice/config/wcp.yaml`. Env vars such as `NETWORK`, `
 - Follow layouts and examples under `test/e2e/vmservice/` (e.g. `vmservice/virtualmachine/`).
 - Use Ginkgo `Label(...)` with the project’s label scheme (`smoke`, `core-functional`, `extended-functional`, feature labels — see README).
 - **New tests and significant changes to existing E2E tests must include `"experimental"` in their `Label(...)` until validated on a real WCP cluster.** The `experimental` label excludes tests from all CI runs. Remove it once the test has been verified on hardware.
-- Capability constants (e.g. `"supports_vm_service_classless_vm"`) belong in `test/e2e/vmservice/consts/consts.go` as named exported constants — do not inline capability strings in spec files.
+- Capability names: use the `CapabilityKey*` constants from `pkg/config/capabilities` (e.g. `capabilities.CapabilityKeyVMServiceClasslessVM`) — do not inline capability strings in spec files or redefine them in `test/e2e`. If a capability has no constant there, add it to `pkg/config/capabilities` first.
 - Prefer helpers in `lib/vmoperator`, `manifestbuilders`, and `infrastructure/vsphere` rather than ad-hoc API calls.
 - Async behavior: `Eventually` / `Consistently`, not sleeps — same spirit as controller tests; details and snippets are in the README.
 - **Assertions:** use Gomega directly. When the actual value is an `err` variable, use `Expect(err).ToNot(HaveOccurred(), "operation context")`. When the actual value is a function call, use `Expect(f()).To(Succeed(), "operation context")`. Use Ginkgo's `Fail` when there is no error value, and mark assertion helpers with `GinkgoHelper()` so failures point at the caller.

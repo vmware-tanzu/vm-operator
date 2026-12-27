@@ -24,6 +24,7 @@ import (
 
 	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	"github.com/vmware-tanzu/vm-operator/pkg/config/capabilities"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
@@ -439,7 +440,7 @@ func UpgradeSpec(ctx context.Context, inputGetter func() SpecInput) {
 		proxy = input.ClusterProxy.(*common.VMServiceClusterProxy)
 		client = proxy.GetClient()
 		skipper.SkipUnlessInfraIs(input.Config.InfraConfig.InfraName, consts.WCP)
-		skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.VMServiceClasslessVMCapabilityName)
+		skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, capabilities.CapabilityKeyVMServiceClasslessVM)
 	})
 
 	ginkgo.It("prepares legacy Flex VM Classes fixtures for an operator upgrade", ginkgo.Label(FeatureLabel, "core-functional", "experimental"), func() {

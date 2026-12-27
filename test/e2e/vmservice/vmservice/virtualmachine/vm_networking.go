@@ -23,6 +23,7 @@ import (
 	vmopv1a2 "github.com/vmware-tanzu/vm-operator/api/v1alpha2"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
+	"github.com/vmware-tanzu/vm-operator/pkg/config/capabilities"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
@@ -88,7 +89,7 @@ func VMNetworkSpec(ctx context.Context, inputGetter func() VMNetworkSpecInput) {
 	It("honors requested NIC models on create and later addition",
 		Label("core-functional", "experimental"), func() {
 			caps := config.SupervisorCapabilities
-			if !caps[consts.VMServiceClasslessVMCapabilityName] && !caps[consts.VMNetworkInterfaceUnitNumbersCapabilityName] {
+			if !caps[capabilities.CapabilityKeyVMServiceClasslessVM] && !caps[capabilities.CapabilityKeyVMServiceNetworkInterfaceUnitNumbers] {
 				Skip("The VM CRD does not expose the NIC type")
 			}
 			By("Creating a powered-off VM with an E1000e")
@@ -335,8 +336,8 @@ func VMNetworkSpec(ctx context.Context, inputGetter func() VMNetworkSpecInput) {
 		)
 
 		BeforeEach(func() {
-			skipper.SkipUnlessSupervisorCapabilityEnabled(config.SupervisorCapabilities, consts.BringYourOwnNetworkInterfaceCapabilityName)
-			skipper.SkipUnlessSupervisorCapabilityEnabled(config.SupervisorCapabilities, consts.MutableNetworksCapabilityName)
+			skipper.SkipUnlessSupervisorCapabilityEnabled(config.SupervisorCapabilities, capabilities.CapabilityKeyBringYourOwnNetworkInterface)
+			skipper.SkipUnlessSupervisorCapabilityEnabled(config.SupervisorCapabilities, capabilities.CapabilityKeyMutableNetworks)
 
 			// Only privileged users may set an interface's ExternalRef.
 			adminProxy, err := input.ClusterProxy.(*common.VMServiceClusterProxy).NewAdminClusterProxy(ctx)

@@ -20,6 +20,7 @@ import (
 
 	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	"github.com/vmware-tanzu/vm-operator/pkg/config/capabilities"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
@@ -55,7 +56,7 @@ func ClassResourcesSpec(ctx context.Context, inputGetter func() SpecInput) {
 		Expect(input.WCPNamespaceName).NotTo(BeEmpty(), "Invalid argument. input.WCPNamespaceName can't be empty when calling %s spec", specName)
 
 		skipper.SkipUnlessInfraIs(input.Config.InfraConfig.InfraName, consts.WCP)
-		skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.VMServiceClasslessVMCapabilityName)
+		skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, capabilities.CapabilityKeyVMServiceClasslessVM)
 		if phase := StagedUpgradePhase(); phase != "" {
 			ginkgo.Skip(fmt.Sprintf("%s=%s selects the staged upgrade specs only", UpgradePhaseEnv, phase))
 		}
@@ -80,7 +81,7 @@ func ClassResourcesSpec(ctx context.Context, inputGetter func() SpecInput) {
 	ginkgo.It("publishes the v1alpha6 class size columns and request and limit rules", ginkgo.Label(FeatureLabel, "extended-functional", "experimental"), func() {
 		names := []string{"virtualmachineclasses"}
 		// The class instance CRD is installed only with immutable classes.
-		if input.Config.SupervisorCapabilities[consts.VMServiceImmutableClassesCapabilityName] {
+		if input.Config.SupervisorCapabilities[capabilities.CapabilityKeyImmutableClasses] {
 			names = append(names, "virtualmachineclassinstances")
 		}
 		for _, name := range names {

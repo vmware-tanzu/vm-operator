@@ -24,6 +24,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
+	"github.com/vmware-tanzu/vm-operator/pkg/config/capabilities"
 
 	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
@@ -130,7 +131,7 @@ func VMLocationSpec(ctx context.Context, inputGetter func() VMLocationSpecInput)
 
 		linuxImageDisplayName := vmservice.GetDefaultImageDisplayName(clusterResources)
 		linuxVMIName = vmoperator.WaitForVirtualMachineImageName(ctx, &config.Config, svClusterClient, input.WCPNamespaceName, linuxImageDisplayName)
-		extensionCompatConstraintEnabled = config.SupervisorCapabilities[consts.ExtensionCompatConstraintCapabilityName]
+		extensionCompatConstraintEnabled = config.SupervisorCapabilities[capabilities.CapabilityKeyExtensionCompatConstraint]
 
 		vmName = fmt.Sprintf("%s-%s", specName, capiutil.RandomString(4))
 	})

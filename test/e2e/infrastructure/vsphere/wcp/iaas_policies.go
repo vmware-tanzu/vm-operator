@@ -15,7 +15,7 @@ const (
 	// ControlledRebalancingCapability backs the ControlledRebalancingPolicy
 	// CRD. It is gated behind the vCenter FSS LatencySensitiveVmsResourceMgmt,
 	// same as the Supervisor capability that mirrors the CR down
-	// (consts.ControlledRebalancingPolicyCapabilityName).
+	// (capabilities.CapabilityKeyControlledRebalancingPolicy).
 	ControlledRebalancingCapability ComputePolicyCapability = "com.vmware.vcenter.compute.policies.capabilities.disable_drs_vmotion"
 )
 

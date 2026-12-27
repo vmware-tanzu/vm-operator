@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/vmware-tanzu/vm-operator/pkg/config/capabilities"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/common"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/consts"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/skipper"
@@ -43,7 +44,7 @@ func ClassSchemaSpec(ctx context.Context, inputGetter func() SpecInput) {
 	ginkgo.It("publishes the v1alpha6 reserved profile policy", ginkgo.Label(FeatureLabel, "extended-functional", "experimental"), func() {
 		names := []string{"virtualmachineclasses"}
 		// The class instance CRD is installed only with immutable classes.
-		if inputGetter().Config.SupervisorCapabilities[consts.VMServiceImmutableClassesCapabilityName] {
+		if inputGetter().Config.SupervisorCapabilities[capabilities.CapabilityKeyImmutableClasses] {
 			names = append(names, "virtualmachineclassinstances")
 		}
 		for _, name := range names {

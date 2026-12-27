@@ -33,6 +33,7 @@ import (
 	vmopv1a2 "github.com/vmware-tanzu/vm-operator/api/v1alpha2"
 	vmopv1a2common "github.com/vmware-tanzu/vm-operator/api/v1alpha2/common"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	"github.com/vmware-tanzu/vm-operator/pkg/config/capabilities"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/dcli"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/testbed"
@@ -309,7 +310,7 @@ func VIAdminRegisterVMSpec(ctx context.Context, inputGetter func() VIAdminRegist
 			if !incrementalRestoreEnabled {
 				Skip("WCP_VMService_Incremental_Restore FSS is not enabled")
 			}
-			extensionCompatConstraintEnabled := config.SupervisorCapabilities[consts.ExtensionCompatConstraintCapabilityName]
+			extensionCompatConstraintEnabled := config.SupervisorCapabilities[capabilities.CapabilityKeyExtensionCompatConstraint]
 
 			adminClusterProxy, err := clusterProxy.NewAdminClusterProxy(ctx)
 			Expect(err).ToNot(HaveOccurred())

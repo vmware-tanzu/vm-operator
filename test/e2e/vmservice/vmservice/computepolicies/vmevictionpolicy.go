@@ -32,6 +32,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vspherepolv1 "github.com/vmware-tanzu/vm-operator/external/vsphere-policy/api/v1alpha1"
+	"github.com/vmware-tanzu/vm-operator/pkg/config/capabilities"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
@@ -41,7 +42,6 @@ import (
 	"github.com/vmware-tanzu/vm-operator/test/e2e/utils"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/common"
 	e2eConfig "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/config"
-	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/consts"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/lib/vmoperator"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/skipper"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice"
@@ -106,7 +106,7 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 		clusterProxy := input.ClusterProxy.(*common.VMServiceClusterProxy)
 		svClusterClient = clusterProxy.GetClient()
 
-		skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.VMEvictionCapabilityName)
+		skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, capabilities.CapabilityKeyVMEviction)
 
 		cancelPodWatches := framework.WatchPodLogsAndEventsInNamespaces(
 			ctx,
@@ -564,8 +564,8 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 	// used elsewhere in this suite) because that capability only applies a soft/preferential DRS
 	// constraint, which a routine DRS pass can override -- observed as the VM relocating off the
 	// host the moment its tag was assigned, the opposite of the intended pin. This spec is gated
-	// only by consts.VMEvictionCapabilityName (checked in this Spec's BeforeEach); it no longer
-	// depends on consts.IaaSComputePoliciesCapabilityName since it no longer goes through a WCP
+	// only by capabilities.CapabilityKeyVMEviction (checked in this Spec's BeforeEach); it no longer
+	// depends on capabilities.CapabilityKeyVSpherePolicies since it no longer goes through a WCP
 	// ComputePolicy/InfraPolicy at all.
 	It("Should surface VirtualMachinePowerStateSynced=False with reason InfraInMaintenance for a VM "+
 		"pinned to a host entering maintenance mode, and clear once it exits",

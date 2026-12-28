@@ -78,6 +78,15 @@ When a group member's recorded placement names a host that cannot reach one of i
 | `reason` | `HostLocalVolumeNotReachable` |
 | `message` | `group placement host "<host>" cannot reach host-local PVC "<pvc>"` |
 
+When the zone of the recorded placement is not one that the member's PVCs allow, host-local or not, the condition is instead:
+
+| Field | Value |
+|-------|-------|
+| `type` | `PlacementReady` |
+| `status` | `False` |
+| `reason` | `VolumeNotAccessibleFromZone` |
+| `message` | `group placement zone "<zone>" is not one of the zones the VM's PVCs allow: <zones>` |
+
 The write uses an optimistic lock, since members are a shared list. The VirtualMachineGroup controller then places that member again.
 
 ## Internal types

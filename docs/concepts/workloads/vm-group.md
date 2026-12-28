@@ -257,6 +257,10 @@ Each member reports these conditions:
 | `PowerStateSynced` | Member's power state matches group's desired state |
 | `PlacementReady` | Placement decision is available for the member |
 
+A member's placement respects the zones of its `PersistentVolumeClaims`: the zones a Bound PVC is accessible from, and the zones a pending `WaitForFirstConsumer` PVC requests. A pending PVC with `Immediate` binding must be Bound before the member is placed or created.
+
+A PVC may be added to a member after the group has placed it, but before its VM is created. If the PVC does not allow the placed zone, `PlacementReady` becomes `False` with reason `VolumeNotAccessibleFromZone`, and the group places the member again. If no zone satisfies all of the member's PVCs, the VM is not created, and its own `PlacementReady` condition shows the error.
+
 ### Group Conditions
 
 | Condition | Description |

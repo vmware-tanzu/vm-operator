@@ -15,6 +15,7 @@ import (
 	"github.com/vmware/govmomi/object"
 	"github.com/vmware/govmomi/vim25"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
+	"k8s.io/apimachinery/pkg/util/sets"
 
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
@@ -285,6 +286,11 @@ func PlaceVMForCreate(
 type VMPlacementInput struct {
 	ConfigSpec vimtypes.VirtualMachineConfigSpec
 	ZoneName   string
+
+	// AllowedZones, when non-empty, is the set of zones the VM may be placed
+	// in, such as the zones its PVCs are accessible from. It is only used by
+	// GroupPlacement.
+	AllowedZones sets.Set[string]
 }
 
 // getClusterPlacementRecommendations calls PlaceVmsXCluster to get the placement

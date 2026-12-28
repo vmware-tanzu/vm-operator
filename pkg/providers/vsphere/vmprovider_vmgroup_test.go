@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -49,6 +50,8 @@ type placementPoolFolder struct {
 }
 
 // PlaceVmsXCluster returns recommendations from the explicitly configured pools.
+// Like DRS, it only recommends candidate pools: a VM whose configured pool is not
+// a candidate gets the first candidate.
 func (f *placementPoolFolder) PlaceVmsXCluster(
 	ctx *simulator.Context,
 	req *vimtypes.PlaceVmsXCluster) soap.HasFault {
@@ -58,7 +61,11 @@ func (f *placementPoolFolder) PlaceVmsXCluster(
 	response := &methods.PlaceVmsXClusterBody{Res: &vimtypes.PlaceVmsXClusterResponse{}}
 	for _, spec := range req.PlacementSpec.VmPlacementSpecs {
 		vmRequest := *req
-		vmRequest.PlacementSpec.ResourcePools = []vimtypes.ManagedObjectReference{f.poolsByVM[spec.ConfigSpec.Name]}
+		pool := f.poolsByVM[spec.ConfigSpec.Name]
+		if candidates := req.PlacementSpec.ResourcePools; !slices.Contains(candidates, pool) {
+			pool = candidates[0]
+		}
+		vmRequest.PlacementSpec.ResourcePools = []vimtypes.ManagedObjectReference{pool}
 		vmRequest.PlacementSpec.VmPlacementSpecs = []vimtypes.PlaceVmsXClusterSpecVmPlacementSpec{spec}
 		vmResponse := f.Folder.PlaceVmsXCluster(ctx, &vmRequest).(*methods.PlaceVmsXClusterBody)
 		if vmResponse.Fault() != nil {
@@ -633,6 +640,149 @@ var _ = Describe(
 				Entry("hard affinity disabled", false),
 				Entry("hard affinity enabled", true),
 			)
+
+			Context("PVC zones", func() {
+				// addPVC adds a PVC to the VM that is Bound and accessible from
+				// the given zones.
+				addPVC := func(vm *vmopv1.VirtualMachine, name string, zones ...string) *corev1.PersistentVolumeClaim {
+					GinkgoHelper()
+
+					topology := make([]string, len(zones))
+					for i, zone := range zones {
+						topology[i] = fmt.Sprintf(`{"topology.kubernetes.io/zone":%q}`, zone)
+					}
+					pvc := &corev1.PersistentVolumeClaim{
+						ObjectMeta: metav1.ObjectMeta{
+							Name:      name,
+							Namespace: vm.Namespace,
+							Annotations: map[string]string{
+								"csi.vsphere.volume-accessible-topology": "[" + strings.Join(topology, ",") + "]",
+							},
+						},
+						Spec: corev1.PersistentVolumeClaimSpec{
+							StorageClassName: &ctx.StorageClassName,
+						},
+						Status: corev1.PersistentVolumeClaimStatus{
+							Phase: corev1.ClaimBound,
+						},
+					}
+					Expect(ctx.Client.Create(ctx, pvc)).To(Succeed())
+					vm.Spec.Volumes = append(vm.Spec.Volumes, vmopv1.VirtualMachineVolume{
+						Name: name,
+						VirtualMachineVolumeSource: vmopv1.VirtualMachineVolumeSource{
+							PersistentVolumeClaim: &vmopv1.PersistentVolumeClaimVolumeSource{
+								PersistentVolumeClaimVolumeSource: corev1.PersistentVolumeClaimVolumeSource{
+									ClaimName: name,
+								},
+							},
+						},
+					})
+					return pvc
+				}
+
+				setPerVMZones := func(enabled bool) {
+					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+						config.Features.VMHardAffinityDuringExecution = enabled
+					})
+				}
+
+				poolOf := func(zone string) vimtypes.ManagedObjectReference {
+					return ctx.GetResourcePoolForNamespace(nsInfo.Namespace, zone, "").Reference()
+				}
+
+				BeforeEach(func() {
+					testConfig.NumFaultDomains = 3
+				})
+
+				JustBeforeEach(func() {
+					Expect(len(ctx.ZoneNames)).To(BeNumerically(">=", 3))
+				})
+
+				It("only offers the zones that the members' PVCs allow", func() {
+					addPVC(vm1, "pvc-1", ctx.ZoneNames[1])
+					addPVC(vm2, "pvc-2", ctx.ZoneNames[1])
+					folder := setPlacementPools(ctx.ZoneNames[0], ctx.ZoneNames[0])
+
+					Expect(placeGroup()).To(Succeed())
+					Expect(folder.calls.Load()).To(Equal(int32(1)))
+					Expect(folder.request.Load().ResourcePools).To(ConsistOf(poolOf(ctx.ZoneNames[1])))
+					for _, member := range vmGroup.Status.Members {
+						Expect(member.Placement.Zone).To(Equal(ctx.ZoneNames[1]))
+					}
+				})
+
+				It("sends a member's only allowed zone when per-VM zones are supported", func() {
+					setPerVMZones(true)
+					addPVC(vm1, "pvc-1", ctx.ZoneNames[1])
+					folder := setPlacementPools(ctx.ZoneNames[1], ctx.ZoneNames[0])
+
+					Expect(placeGroup()).To(Succeed())
+					Expect(folder.calls.Load()).To(Equal(int32(1)))
+					specs := folder.request.Load().VmPlacementSpecs
+					Expect(specs).To(HaveLen(2))
+					Expect(specs[0].CandidateVsphereZone).To(Equal(ctx.ZoneNames[1]))
+					Expect(specs[1].CandidateVsphereZone).To(BeEmpty())
+					Expect(vmGroup.Status.Members[0].Placement.Zone).To(Equal(ctx.ZoneNames[1]))
+					Expect(vmGroup.Status.Members[1].Placement.Zone).To(Equal(ctx.ZoneNames[0]))
+				})
+
+				DescribeTable("places the group again in the zones all members allow when a member's PVCs do not allow the recommended one",
+					func(perVMZones bool) {
+						setPerVMZones(perVMZones)
+						addPVC(vm1, "pvc-1", ctx.ZoneNames[1], ctx.ZoneNames[2])
+						folder := setPlacementPools(ctx.ZoneNames[0], ctx.ZoneNames[0])
+
+						Expect(placeGroup()).To(Succeed())
+						Expect(folder.calls.Load()).To(Equal(int32(2)))
+						Expect(folder.request.Load().ResourcePools).To(ConsistOf(
+							poolOf(ctx.ZoneNames[1]), poolOf(ctx.ZoneNames[2])))
+						Expect(vmGroup.Status.Members[0].Placement.Zone).To(BeElementOf(
+							ctx.ZoneNames[1], ctx.ZoneNames[2]))
+					},
+					Entry("per-VM zones not supported", false),
+					Entry("per-VM zones supported, which take only one zone", true),
+				)
+
+				It("fails when the recommended zone is not allowed and the members have no zone in common", func() {
+					setPerVMZones(false)
+					addPVC(vm1, "pvc-1", ctx.ZoneNames[0])
+					addPVC(vm2, "pvc-2", ctx.ZoneNames[1])
+					folder := setPlacementPools(ctx.ZoneNames[1], ctx.ZoneNames[0])
+
+					Expect(placeGroup()).To(MatchError(placement.ErrGroupPlacementZoneMismatch))
+					Expect(folder.calls.Load()).To(Equal(int32(1)))
+					for i, vm := range []*vmopv1.VirtualMachine{vm1, vm2} {
+						assertNotReadyMemberStatusForVM(vm, vmGroup.Status.Members[i], "PendingPlacement")
+					}
+				})
+
+				It("fails when a member's zone label is not one of the zones its PVCs allow", func() {
+					vm1.Labels[corev1.LabelTopologyZone] = ctx.ZoneNames[0]
+					addPVC(vm1, "pvc-1", ctx.ZoneNames[1])
+
+					err := placeGroup()
+					Expect(err).To(MatchError(placement.ErrNoPlacementCandidates))
+					Expect(err).To(MatchError(ContainSubstring("is not one of its allowed zones")))
+				})
+
+				It("fails when none of the zones a member's PVCs allow is a candidate", func() {
+					addPVC(vm1, "pvc-1", "zone-does-not-exist")
+
+					err := placeGroup()
+					Expect(err).To(MatchError(placement.ErrNoPlacementCandidates))
+					Expect(err).To(MatchError(ContainSubstring("zone-does-not-exist")))
+				})
+
+				It("fails when no zone satisfies all of a member's PVCs", func() {
+					addPVC(vm1, "pvc-1", ctx.ZoneNames[0])
+					addPVC(vm1, "pvc-2", ctx.ZoneNames[1])
+
+					err := placeGroup()
+					Expect(err).To(MatchError(vsphere.ErrVMGroupPlacementConfigSpec))
+					Expect(err).To(MatchError(ContainSubstring("no allowed zones remaining")))
+					assertNotReadyMemberStatusForVM(vm1, vmGroup.Status.Members[0], "NotReady")
+				})
+			})
 
 			When("VMHardAffinityDuringExecution is disabled", func() {
 				JustBeforeEach(func() {

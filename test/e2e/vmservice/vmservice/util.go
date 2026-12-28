@@ -87,6 +87,16 @@ var (
 		VMClassVMX22:                CreateSpecE2eVMClassVMX22,
 		VMClassReservedVGPU:         CreateSpecE2eVMClassReservedVGPU,
 	}
+
+	// BootTraceExtraConfig is the extraConfig of the boot trace VM class,
+	// which makes ESX write the EFI firmware's SCSI and boot manager trace and
+	// samples of each vCPU's state to the VM's vmware.log.
+	BootTraceExtraConfig = map[string]string{
+		// 1048607 is 0x10001f: bits 0-4 trace the firmware's SCSI drivers
+		// and bit 20 its boot manager. vSphere can return the value in decimal.
+		"efi.fwTrcLogMask":             "1048607",
+		"monitor_control.log_vmsample": "TRUE",
+	}
 )
 
 func EnsureNamespaceHasAccess(wcpClient wcp.WorkloadManagementAPI, vmClassID, ns string) error {
@@ -315,6 +325,19 @@ func CreateSpecE2eVMClassE1000() wcp.VMClassSpec {
 					Value: "hello-test-value",
 				},
 			},
+		},
+	}
+}
+
+// CreateSpecE2eVMClassBootTrace creates a best-effort-small sized VM class spec
+// named className whose ConfigSpec carries BootTraceExtraConfig.
+func CreateSpecE2eVMClassBootTrace(className string) wcp.VMClassSpec {
+	return wcp.VMClassSpec{
+		ID:       className,
+		CPUCount: new(2),
+		MemoryMB: new(4096),
+		ConfigSpec: &types.VirtualMachineConfigSpec{
+			ExtraConfig: object.OptionValueListFromMap(BootTraceExtraConfig),
 		},
 	}
 }

@@ -294,8 +294,8 @@ func reopenClassAdvanced(dst, preserved *VirtualMachineClassAdvancedPolicy) {
 func fixedClassExtraConfigPolicy(items []vmopv1common.KeyValuePair) *ExtraConfigListPolicy {
 	allowed := make([]ExtraConfigAllowed, len(items))
 	for i, item := range items {
-		key := escapeClassExtraConfigPattern(item.Key)
-		values := []string{escapeClassExtraConfigPattern(item.Value)}
+		key := escapeMatchPattern(item.Key)
+		values := []string{escapeMatchPattern(item.Value)}
 		allowed[i] = ExtraConfigAllowed{
 			ExtraConfigMatcher: ExtraConfigMatcher{Key: &key},
 			Value:              &StringPolicy{Allowed: &values},
@@ -318,17 +318,9 @@ func fixedClassNUMAPolicy(members *[]int32) *Int32ListPolicy {
 // the key is not empty, and neither pattern is longer than the CRD allows.
 func classExtraConfigCanBeFixed(key, value string) bool {
 	return key != "" &&
-		utf8.RuneCountInString(escapeClassExtraConfigPattern(key)) <= classExtraConfigMaxKeyPattern &&
-		utf8.RuneCountInString(escapeClassExtraConfigPattern(value)) <= classExtraConfigMaxValuePattern
+		utf8.RuneCountInString(escapeMatchPattern(key)) <= classExtraConfigMaxKeyPattern &&
+		utf8.RuneCountInString(escapeMatchPattern(value)) <= classExtraConfigMaxValuePattern
 }
-
-// escapeClassExtraConfigPattern escapes the characters that a path.Match
-// pattern treats as special, so the pattern matches only the given string.
-func escapeClassExtraConfigPattern(s string) string {
-	return classExtraConfigPatternEscaper.Replace(s)
-}
-
-var classExtraConfigPatternEscaper = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`)
 
 func decodeClassExtraConfigString(raw json.RawMessage, value *string) bool {
 	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {

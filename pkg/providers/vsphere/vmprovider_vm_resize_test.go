@@ -82,8 +82,8 @@ func vmResizeTests() {
 		class.Spec.ConfigSpec = encodedConfigSpec(cs)
 		class.Spec.CPU = resourceRange(resource.MustParse(fmt.Sprintf("%d", cs.NumCPUs)))
 		class.Spec.Memory = resourceRange(resource.MustParse(fmt.Sprintf("%dMi", cs.MemoryMB)))
-		class.Spec.Resources.Requests = vmopv1.VirtualMachineClassResourceSpec{}
-		class.Spec.Resources.Limits = vmopv1.VirtualMachineClassResourceSpec{}
+		class.Spec.Resources.Requests = vmopv1.VirtualMachineClassResourcePolicy{}
+		class.Spec.Resources.Limits = vmopv1.VirtualMachineClassResourcePolicy{}
 		ExpectWithOffset(1, ctx.Client.Create(ctx, class)).To(Succeed())
 		return class
 	}
@@ -242,8 +242,8 @@ func vmResizeTests() {
 				newVMClass.Spec.ConfigSpec = nil
 				newVMClass.Spec.CPU = resourceRange(resource.MustParse("4"))
 				newVMClass.Spec.Memory = resourceRange(resource.MustParse("1024Mi"))
-				newVMClass.Spec.Resources.Requests = vmopv1.VirtualMachineClassResourceSpec{}
-				newVMClass.Spec.Resources.Limits = vmopv1.VirtualMachineClassResourceSpec{}
+				newVMClass.Spec.Resources.Requests = vmopv1.VirtualMachineClassResourcePolicy{}
+				newVMClass.Spec.Resources.Limits = vmopv1.VirtualMachineClassResourcePolicy{}
 				newVMClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
 					Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "test-profile"}},
 				}
@@ -294,10 +294,10 @@ func vmResizeTests() {
 						vm.Spec.ClassName = newVMClass.Name
 
 						resources := newVMClass.Spec.Resources
-						resources.Limits = vmopv1.VirtualMachineClassResourceSpec{
+						resources.Limits = vmopv1.VirtualMachineClassResourcePolicy{
 							CPUFrequency: &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("2000MHz"))}, Memory: resourceRange(resource.MustParse("8192Mi")),
 						}
-						resources.Requests = vmopv1.VirtualMachineClassResourceSpec{
+						resources.Requests = vmopv1.VirtualMachineClassResourcePolicy{
 							CPUFrequency: &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("1000MHz"))}, Memory: resourceRange(resource.MustParse("4096Mi")),
 						}
 						updateVMClassResources(newVMClass, resources)
@@ -370,10 +370,10 @@ func vmResizeTests() {
 					vm.Spec.ClassName = newVMClass.Name
 
 					resources := newVMClass.Spec.Resources
-					resources.Limits = vmopv1.VirtualMachineClassResourceSpec{
+					resources.Limits = vmopv1.VirtualMachineClassResourcePolicy{
 						CPUFrequency: &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("2000MHz"))}, Memory: resourceRange(resource.MustParse("8192Mi")),
 					}
-					resources.Requests = vmopv1.VirtualMachineClassResourceSpec{
+					resources.Requests = vmopv1.VirtualMachineClassResourcePolicy{
 						CPUFrequency: &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("1000MHz"))}, Memory: resourceRange(resource.MustParse("4096Mi")),
 					}
 					updateVMClassResources(newVMClass, resources)

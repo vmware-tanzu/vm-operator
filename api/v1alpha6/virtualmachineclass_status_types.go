@@ -99,7 +99,7 @@ type VirtualMachineClassZoneStatus struct {
 	// If unset, the class does not list this section, or its resolved policy
 	// is not valid in the zone.
 	// +optional
-	Advanced *VirtualMachineClassAdvancedPolicy `json:"advanced,omitempty"`
+	Advanced *VirtualMachineClassZoneAdvancedPolicy `json:"advanced,omitempty"`
 
 	// CPUAdvanced describes the resolved advanced CPU policy.
 	// If unset, the class does not list this section, or its resolved policy
@@ -118,4 +118,46 @@ type VirtualMachineClassZoneStatus struct {
 	// is not valid in the zone.
 	// +optional
 	ReservedProfileName *EnumPolicy `json:"reservedProfileName,omitempty"`
+}
+
+// VirtualMachineClassZoneAdvancedPolicy is the advanced VM configuration
+// policy of a class in one zone. It holds the advanced settings that bound a
+// VM. A setting for which the class only supplies a default is not reported,
+// and neither is extraConfig, whose keys are not a finite list.
+type VirtualMachineClassZoneAdvancedPolicy struct {
+	// PreferHTEnabled prefers hyperthreads of the same physical core.
+	// If unset, the class lists no policy for this setting, so it supplies no default and
+	// unlistedFieldPolicy decides whether a VM may set it.
+	// +optional
+	PreferHTEnabled *BoolPolicy `json:"preferHtEnabled,omitempty"`
+
+	// HugePages1GEnabled enables 1 GB huge-page memory backing.
+	// If unset, the class lists no policy for this setting, so it supplies no default and
+	// unlistedFieldPolicy decides whether a VM may set it.
+	// +optional
+	HugePages1GEnabled *BoolPolicy `json:"hugePages1GEnabled,omitempty"`
+
+	// TimeTrackerLowLatencyEnabled enables low-latency time tracking.
+	// If unset, the class lists no policy for this setting, so it supplies no default and
+	// unlistedFieldPolicy decides whether a VM may set it.
+	// +optional
+	TimeTrackerLowLatencyEnabled *BoolPolicy `json:"timeTrackerLowLatencyEnabled,omitempty"`
+
+	// CPUAffinityExclusiveNoStatsEnabled disables per-VM CPU accounting.
+	// If unset, the class lists no policy for this setting, so it supplies no default and
+	// unlistedFieldPolicy decides whether a VM may set it.
+	// +optional
+	CPUAffinityExclusiveNoStatsEnabled *BoolPolicy `json:"cpuAffinityExclusiveNoStatsEnabled,omitempty"`
+
+	// VMXSwapEnabled permits swapping the VMX process's memory.
+	// If unset, the class lists no policy for this setting, so it supplies no default and
+	// unlistedFieldPolicy decides whether a VM may set it.
+	// +optional
+	VMXSwapEnabled *BoolPolicy `json:"vmxSwapEnabled,omitempty"`
+
+	// PNUMANodeAffinity pins the VM to physical NUMA node IDs.
+	// If unset, the class lists no physical NUMA node affinity, so it supplies
+	// no default and unlistedFieldPolicy decides whether a VM may set one.
+	// +optional
+	PNUMANodeAffinity *Int32ListPolicy `json:"pnumaNodeAffinity,omitempty"`
 }

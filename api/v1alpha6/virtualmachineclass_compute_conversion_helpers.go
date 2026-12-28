@@ -26,13 +26,13 @@ func initClassCompute(spec *VirtualMachineClassSpec) {
 		spec.MemoryAdvanced = &VirtualMachineClassMemoryAdvancedPolicy{}
 	}
 	if spec.CPUAdvanced.Topology == nil {
-		spec.CPUAdvanced.Topology = &VirtualMachineClassCPUTopologySpec{}
+		spec.CPUAdvanced.Topology = &VirtualMachineClassCPUTopologyPolicy{}
 	}
 }
 
 func trimClassCompute(spec *VirtualMachineClassSpec) {
 	if spec.CPUAdvanced != nil {
-		if spec.CPUAdvanced.Topology != nil && apiequality.Semantic.DeepEqual(*spec.CPUAdvanced.Topology, VirtualMachineClassCPUTopologySpec{}) {
+		if spec.CPUAdvanced.Topology != nil && apiequality.Semantic.DeepEqual(*spec.CPUAdvanced.Topology, VirtualMachineClassCPUTopologyPolicy{}) {
 			spec.CPUAdvanced.Topology = nil
 		}
 		if apiequality.Semantic.DeepEqual(*spec.CPUAdvanced, VirtualMachineClassCPUAdvancedPolicy{}) {
@@ -267,7 +267,7 @@ func preserveClassCompute(data, in *VirtualMachineClassSpec) {
 	// The hardware version is rendered into the ConfigSpec too, so a class
 	// that has a default needs its ConfigSpec stored like one with presets.
 	if in.Advanced == nil && in.CPUAdvanced == nil && in.MemoryAdvanced == nil &&
-		ClassHardwareVersionDefault(in) == 0 {
+		ClassHardwareVersionDefault(in) == 0 && len(elevatedClassSharesKeys(in)) == 0 {
 		return
 	}
 	switch {
@@ -296,7 +296,7 @@ func restoreClassCompute(dst, preserved, projected *VirtualMachineClassSpec) {
 	// Container-level comparisons use dst as the older API's write produced
 	// it, before any field below is restored.
 	dstCPU, dstMemory := dst.CPUAdvanced.DeepCopy(), dst.MemoryAdvanced.DeepCopy()
-	var dstTopology, pTopology, jTopology *VirtualMachineClassCPUTopologySpec
+	var dstTopology, pTopology, jTopology *VirtualMachineClassCPUTopologyPolicy
 	if dstCPU != nil {
 		dstTopology = dstCPU.Topology
 	}
@@ -410,7 +410,7 @@ func restoreEnumPolicy(dst **EnumPolicy, preserved, projected *EnumPolicy) {
 // a default supplies nothing, and a raw simultaneousThreads is owned by the
 // typed latency only for HighWithHyperthreading, as in projection.
 func ElevatedClassConfigSpecKeys(spec *VirtualMachineClassSpec) []string {
-	var keys []string
+	keys := elevatedClassSharesKeys(spec)
 	if spec.CPUAdvanced == nil && spec.MemoryAdvanced == nil {
 		return appendClassHardwareVersionKey(keys, spec)
 	}
@@ -501,6 +501,10 @@ func ExpressibleClassConfigSpecKeys(spec *VirtualMachineClassSpec) []string {
 	}
 	var keys []string
 	for _, key := range ElevatedClassConfigSpecKeys(probe) {
+		// A v1alpha6 write may keep the shares in the ConfigSpec.
+		if key == classCPUSharesKey || key == classMemorySharesKey {
+			continue
+		}
 		var raw json.RawMessage
 		if ok, err := doc.Get(key, &raw); err == nil && ok {
 			keys = append(keys, key)

@@ -139,4 +139,44 @@ var _ = Describe("SyncClassSizeAndAllocationToSpec", func() {
 			Expect(vm.Spec.MemoryAdvanced.HotAddEnabled).To(BeNil())
 		})
 	})
+
+	Context("classCS carries shares", func() {
+		BeforeEach(func() {
+			classCS = vimtypes.VirtualMachineConfigSpec{
+				CpuAllocation: &vimtypes.ResourceAllocationInfo{
+					Shares: &vimtypes.SharesInfo{Level: vimtypes.SharesLevelHigh},
+				},
+				MemoryAllocation: &vimtypes.ResourceAllocationInfo{
+					Shares: &vimtypes.SharesInfo{Level: vimtypes.SharesLevelCustom, Shares: 7000},
+				},
+			}
+		})
+
+		It("writes the CPU level and the custom memory count", func() {
+			Expect(vm.Spec.Resources.Shares.CPU).To(Equal(&vmopv1.VirtualMachineSharesSpec{
+				Level: vmopv1.SharesLevelHigh,
+			}))
+			Expect(vm.Spec.Resources.Shares.Memory).To(Equal(&vmopv1.VirtualMachineSharesSpec{
+				Level: vmopv1.SharesLevelCustom,
+				Value: ptr.To[int32](7000),
+			}))
+		})
+	})
+
+	Context("classCS carries no shares", func() {
+		BeforeEach(func() {
+			vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
+				Shares: &vmopv1.VirtualMachineResourceShares{
+					CPU: &vmopv1.VirtualMachineSharesSpec{Level: vmopv1.SharesLevelLow},
+				},
+			}
+			classCS = vimtypes.VirtualMachineConfigSpec{
+				CpuAllocation: &vimtypes.ResourceAllocationInfo{Reservation: ptr.To(int64(100))},
+			}
+		})
+
+		It("leaves the VM's shares alone", func() {
+			Expect(vm.Spec.Resources.Shares.CPU.Level).To(Equal(vmopv1.SharesLevelLow))
+		})
+	})
 })

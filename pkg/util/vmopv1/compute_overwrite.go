@@ -146,7 +146,7 @@ func cpuSizeField() computeFieldDef {
 				return false
 			}
 			if vm.Spec.CPU != nil {
-				return int32(vm.Spec.CPU.Value()) > ci.Hardware.NumCPU //nolint:gosec
+				return *vm.Spec.CPU > ci.Hardware.NumCPU
 			}
 			return false
 		},
@@ -154,13 +154,13 @@ func cpuSizeField() computeFieldDef {
 			if vm.Spec.CPU == nil {
 				return false
 			}
-			specCPU := int32(vm.Spec.CPU.Value()) //nolint:gosec
+			specCPU := *vm.Spec.CPU
 			return specCPU != ci.Hardware.NumCPU ||
 				(cs.NumCPUs != 0 && specCPU != cs.NumCPUs)
 		},
 		apply: func(vm vmopv1.VirtualMachine, _ vimtypes.VirtualMachineConfigInfo, cs *vimtypes.VirtualMachineConfigSpec) {
 			if vm.Spec.CPU != nil {
-				cs.NumCPUs = int32(vm.Spec.CPU.Value()) //nolint:gosec
+				cs.NumCPUs = *vm.Spec.CPU
 			}
 		},
 	}
@@ -200,6 +200,9 @@ func cpuAllocationField() computeFieldDef {
 		hotPluggable: alwaysHotPluggable,
 		differs: func(vm vmopv1.VirtualMachine, ci vimtypes.VirtualMachineConfigInfo, cs *vimtypes.VirtualMachineConfigSpec) bool {
 			desiredRes, desiredLim := desiredCPUAllocation(vm)
+			if sharesDiffer(desiredSharesSpec(vm, false), liveShares(ci.CpuAllocation), cs.CpuAllocation) {
+				return true
+			}
 			var liveRes, liveLim int64
 			if ci.CpuAllocation != nil {
 				liveRes = ptr.DerefWithDefault(ci.CpuAllocation.Reservation, 0)
@@ -224,6 +227,9 @@ func cpuAllocationField() computeFieldDef {
 			}
 			cs.CpuAllocation.Reservation = ptr.To(res)
 			cs.CpuAllocation.Limit = ptr.To(lim)
+			if s := desiredSharesSpec(vm, false); s != nil {
+				cs.CpuAllocation.Shares = toSharesInfo(s)
+			}
 		},
 	}
 }
@@ -234,6 +240,9 @@ func memoryAllocationField() computeFieldDef {
 		hotPluggable: alwaysHotPluggable,
 		differs: func(vm vmopv1.VirtualMachine, ci vimtypes.VirtualMachineConfigInfo, cs *vimtypes.VirtualMachineConfigSpec) bool {
 			desiredRes, desiredLim := desiredMemoryAllocation(vm)
+			if sharesDiffer(desiredSharesSpec(vm, true), liveShares(ci.MemoryAllocation), cs.MemoryAllocation) {
+				return true
+			}
 			var liveRes, liveLim int64
 			if ci.MemoryAllocation != nil {
 				liveRes = ptr.DerefWithDefault(ci.MemoryAllocation.Reservation, 0)
@@ -282,6 +291,9 @@ func memoryAllocationField() computeFieldDef {
 				cs.MemoryAllocation.Reservation = ptr.To(res)
 			}
 			cs.MemoryAllocation.Limit = ptr.To(lim)
+			if s := desiredSharesSpec(vm, true); s != nil {
+				cs.MemoryAllocation.Shares = toSharesInfo(s)
+			}
 		},
 	}
 }
@@ -630,6 +642,73 @@ func hasNonZeroCPUFrequency(q *vmopv1.VirtualMachineResourceQuantity) bool {
 	}
 	mhz, ok := q.CPUFrequency.MHzValue()
 	return ok && mhz > 0
+}
+
+// desiredSharesSpec returns the VM's requested shares for memory or CPU, or nil
+// when the VM does not set them. A nil value means the VM leaves the shares as
+// they are, so a live level other than Normal is never reset by the absence of
+// a field.
+func desiredSharesSpec(vm vmopv1.VirtualMachine, memory bool) *vmopv1.VirtualMachineSharesSpec {
+	res := vm.Spec.Resources
+	if res == nil || res.Shares == nil {
+		return nil
+	}
+	if memory {
+		return res.Shares.Memory
+	}
+	return res.Shares.CPU
+}
+
+// toSharesInfo converts a VM shares spec to the vSphere shares.
+func toSharesInfo(s *vmopv1.VirtualMachineSharesSpec) *vimtypes.SharesInfo {
+	switch s.Level {
+	case vmopv1.SharesLevelLow:
+		return &vimtypes.SharesInfo{Level: vimtypes.SharesLevelLow}
+	case vmopv1.SharesLevelHigh:
+		return &vimtypes.SharesInfo{Level: vimtypes.SharesLevelHigh}
+	case vmopv1.SharesLevelCustom:
+		return &vimtypes.SharesInfo{
+			Level:  vimtypes.SharesLevelCustom,
+			Shares: ptr.DerefWithDefault(s.Value, 0),
+		}
+	case vmopv1.SharesLevelNormal:
+	}
+	return &vimtypes.SharesInfo{Level: vimtypes.SharesLevelNormal}
+}
+
+func liveShares(a *vimtypes.ResourceAllocationInfo) *vimtypes.SharesInfo {
+	if a == nil {
+		return nil
+	}
+	return a.Shares
+}
+
+// sharesDiffer reports whether the desired shares differ from the live shares
+// or from the shares already in the pending ConfigSpec. The count only counts
+// for the custom level.
+func sharesDiffer(
+	desired *vmopv1.VirtualMachineSharesSpec,
+	live *vimtypes.SharesInfo,
+	pending *vimtypes.ResourceAllocationInfo) bool {
+
+	if desired == nil {
+		return false
+	}
+	want := toSharesInfo(desired)
+	if !sharesEqual(want, live) {
+		return true
+	}
+	return pending != nil && pending.Shares != nil && !sharesEqual(want, pending.Shares)
+}
+
+func sharesEqual(want, got *vimtypes.SharesInfo) bool {
+	if got == nil {
+		return want.Level == vimtypes.SharesLevelNormal
+	}
+	if want.Level != got.Level {
+		return false
+	}
+	return want.Level != vimtypes.SharesLevelCustom || want.Shares == got.Shares
 }
 
 func desiredCPUAllocation(vm vmopv1.VirtualMachine) (reservation, limit int64) {

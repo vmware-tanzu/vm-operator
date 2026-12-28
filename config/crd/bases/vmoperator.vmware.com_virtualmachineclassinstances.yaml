@@ -522,6 +522,38 @@ spec:
                   If unset, the class lists no advanced configuration policies, and
                   unlistedFieldPolicy decides which advanced settings a VM may set.
                 properties:
+                  bootDiskCapacity:
+                    description: |-
+                      BootDiskCapacity is the default capacity of the boot disk, as a quantity
+                      string such as "100Gi". It must be greater than zero.
+                      If unset, the class supplies no default boot disk capacity.
+                    properties:
+                      default:
+                        anyOf:
+                        - type: integer
+                        - type: string
+                        description: |-
+                          Default is the default capacity, as a quantity string such as "100Gi". It
+                          must be greater than zero.
+                          If unset, the class supplies no default capacity.
+                        pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                        x-kubernetes-int-or-string: true
+                    type: object
+                    x-kubernetes-validations:
+                    - message: default must be greater than zero
+                      rule: '!has(self.default) || quantity(string(self.default)).compareTo(quantity(''0''))
+                        > 0'
+                  changeBlockTracking:
+                    description: |-
+                      ChangeBlockTracking is the default for change block tracking.
+                      If unset, the class supplies no default for change block tracking.
+                    properties:
+                      default:
+                        description: |-
+                          Default is the default value: true or false.
+                          If unset, the class supplies no default value.
+                        type: boolean
+                    type: object
                   cpuAffinityExclusiveNoStatsEnabled:
                     description: |-
                       CPUAffinityExclusiveNoStatsEnabled disables per-VM CPU accounting.
@@ -544,6 +576,22 @@ spec:
                     x-kubernetes-validations:
                     - message: a fixed boolean requires a default
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
+                  defaultVolumeProvisioningMode:
+                    description: |-
+                      DefaultVolumeProvisioningMode is the default provisioning mode of a VM's
+                      volumes.
+                      If unset, the class supplies no default provisioning mode.
+                    properties:
+                      default:
+                        description: |-
+                          Default is the default provisioning mode: Thin, Thick or ThickEagerZero.
+                          If unset, the class supplies no default provisioning mode.
+                        enum:
+                        - Thin
+                        - Thick
+                        - ThickEagerZero
+                        type: string
+                    type: object
                   extraConfig:
                     description: |-
                       ExtraConfig describes additional key/value configuration items that have
@@ -571,6 +619,7 @@ spec:
                                     Max is the inclusive upper bound, 0 or greater and not less than min.
                                     If unset, the class sets no maximum count.
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 0
                                   type: integer
                                 min:
@@ -578,6 +627,7 @@ spec:
                                     Min is the inclusive lower bound, 0 or greater.
                                     If unset, the class sets no minimum count.
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 0
                                   type: integer
                               type: object
@@ -587,7 +637,7 @@ spec:
                                   <= self.max'
                             key:
                               description: |-
-                                Key is a glob pattern. A key without any of the characters *, ?, [ and \
+                                Key is a glob pattern of 1 to 512 characters. A key without any of the characters *, ?, [ and \
                                 matches exactly. A * matches any sequence of characters other than /, a ?
                                 matches any single character other than /, [ ] matches one character from
                                 a set or range, and \ escapes the next character, so \* matches a
@@ -664,6 +714,7 @@ spec:
                               Max is the inclusive upper bound, 0 or greater and not less than min.
                               If unset, the class sets no maximum count.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                           min:
@@ -671,6 +722,7 @@ spec:
                               Min is the inclusive lower bound, 0 or greater.
                               If unset, the class sets no minimum count.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                         type: object
@@ -718,7 +770,7 @@ spec:
                           properties:
                             key:
                               description: |-
-                                Key is a glob pattern. A key without any of the characters *, ?, [ and \
+                                Key is a glob pattern of 1 to 512 characters. A key without any of the characters *, ?, [ and \
                                 matches exactly. A * matches any sequence of characters other than /, a ?
                                 matches any single character other than /, [ ] matches one character from
                                 a set or range, and \ escapes the next character, so \* matches a
@@ -775,6 +827,7 @@ spec:
                           If unset, any valid value is allowed.
                         items:
                           format: int32
+                          maximum: 2147483647
                           minimum: 0
                           type: integer
                         maxItems: 64
@@ -790,6 +843,7 @@ spec:
                               Max is the inclusive upper bound, 0 or greater and not less than min.
                               If unset, the class sets no maximum count.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                           min:
@@ -797,6 +851,7 @@ spec:
                               Min is the inclusive lower bound, 0 or greater.
                               If unset, the class sets no minimum count.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                         type: object
@@ -812,6 +867,7 @@ spec:
                           If unset, a VM gets no values by default.
                         items:
                           format: int32
+                          maximum: 2147483647
                           minimum: 0
                           type: integer
                         maxItems: 64
@@ -824,6 +880,7 @@ spec:
                           If unset, no value is denied.
                         items:
                           format: int32
+                          maximum: 2147483647
                           minimum: 0
                           type: integer
                         maxItems: 64
@@ -910,6 +967,109 @@ spec:
                     - message: a fixed boolean requires a default
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                 type: object
+              bootOptions:
+                description: |-
+                  BootOptions describes the boot option defaults of the class. A
+                  bootRetryDelay default requires a bootRetry default of Enabled.
+                  If unset, the class supplies no boot option defaults.
+                properties:
+                  bootDelay:
+                    description: |-
+                      BootDelay is the default delay before the boot sequence starts.
+                      If unset, the class supplies no default boot delay.
+                    properties:
+                      default:
+                        description: |-
+                          Default is the default duration, as a duration string such as "10s" or
+                          "1m30s". It must not be negative.
+                          If unset, the class supplies no default duration.
+                        type: string
+                    type: object
+                    x-kubernetes-validations:
+                    - message: default must not be negative
+                      rule: '!has(self.default) || duration(self.default) >= duration(''0s'')'
+                  bootRetry:
+                    description: |-
+                      BootRetry is the default for whether a VM that fails to boot tries again.
+                      If unset, the class supplies no default.
+                    properties:
+                      default:
+                        description: |-
+                          Default is Enabled or Disabled.
+                          If unset, the class supplies no default.
+                        enum:
+                        - Enabled
+                        - Disabled
+                        type: string
+                    type: object
+                  bootRetryDelay:
+                    description: |-
+                      BootRetryDelay is the default interval between a boot failure and the next
+                      attempt. A default requires a bootRetry default of Enabled.
+                      If unset, the class supplies no default interval.
+                    properties:
+                      default:
+                        description: |-
+                          Default is the default duration, as a duration string such as "10s" or
+                          "1m30s". It must not be negative.
+                          If unset, the class supplies no default duration.
+                        type: string
+                    type: object
+                    x-kubernetes-validations:
+                    - message: default must not be negative
+                      rule: '!has(self.default) || duration(self.default) >= duration(''0s'')'
+                  efiSecureBoot:
+                    description: |-
+                      EFISecureBoot is the default for whether EFI secure boot checks the
+                      signatures of images loaded at startup.
+                      If unset, the class supplies no default.
+                    properties:
+                      default:
+                        description: |-
+                          Default is Enabled or Disabled.
+                          If unset, the class supplies no default.
+                        enum:
+                        - Enabled
+                        - Disabled
+                        type: string
+                    type: object
+                  firmware:
+                    description: |-
+                      Firmware is the default firmware type. A firmware type set on the VM or by
+                      its image takes precedence.
+                      If unset, the class supplies no default firmware type.
+                    properties:
+                      default:
+                        description: |-
+                          Default is the default firmware type: bios or efi.
+                          If unset, the class supplies no default firmware type.
+                        enum:
+                        - bios
+                        - efi
+                        type: string
+                    type: object
+                  networkBootProtocol:
+                    description: |-
+                      NetworkBootProtocol is the default protocol to attempt during PXE network
+                      boot or NetBoot.
+                      If unset, the class supplies no default protocol.
+                    properties:
+                      default:
+                        description: |-
+                          Default is the default protocol: IP4 or IP6.
+                          If unset, the class supplies no default protocol.
+                        enum:
+                        - IP4
+                        - IP6
+                        type: string
+                    type: object
+                type: object
+                x-kubernetes-validations:
+                - message: a bootRetryDelay default requires a bootRetry default of
+                    Enabled
+                  rule: '!has(self.bootRetryDelay) || !has(self.bootRetryDelay.default)
+                    || (has(self.bootRetry) && has(self.bootRetry.default) && self.bootRetry.default
+                    == ''Enabled'')'
               configSpec:
                 description: |-
                   ConfigSpec describes additional configuration information for a
@@ -940,55 +1100,43 @@ spec:
               cpu:
                 description: |-
                   CPU is the guest-visible vCPU count. The default, minimum and maximum are
-                  quantity strings holding a whole number from 1 to 2147483647, such as "4".
+                  each at least 1.
                   If unset, the class supplies no default vCPU count, and
                   unlistedFieldPolicy decides whether a VM may set one.
                 properties:
                   default:
-                    anyOf:
-                    - type: integer
-                    - type: string
                     description: |-
-                      Default is the value supplied by this class, as a quantity
-                      string, for example "4" for a vCPU count or "8Gi" for memory. It must be
-                      set when min or max is set, and must be within them.
+                      Default is the value supplied by the class. It must be set when min or max
+                      is set, and must be within them.
                       If unset, the class supplies no default value.
-                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                    x-kubernetes-int-or-string: true
+                    format: int32
+                    maximum: 2147483647
+                    type: integer
                   max:
-                    anyOf:
-                    - type: integer
-                    - type: string
                     description: |-
-                      Max is the inclusive upper bound, as a quantity string, for
-                      example "16" for a vCPU count or "64Gi" for memory.
+                      Max is the inclusive upper bound.
                       If unset, the range has no upper bound.
-                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                    x-kubernetes-int-or-string: true
+                    format: int32
+                    maximum: 2147483647
+                    type: integer
                   min:
-                    anyOf:
-                    - type: integer
-                    - type: string
                     description: |-
-                      Min is the inclusive lower bound, as a quantity string, for
-                      example "2" for a vCPU count or "4Gi" for memory.
+                      Min is the inclusive lower bound.
                       If unset, the range has no lower bound.
-                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                    x-kubernetes-int-or-string: true
+                    format: int32
+                    maximum: 2147483647
+                    type: integer
                 type: object
                 x-kubernetes-validations:
-                - message: CPU must be a whole number of vCPUs between 1 and 2147483647
-                  rule: '[?self.?min, ?self.?max, ?self.?default].all(q, quantity(string(q)).isInteger()
-                    && quantity(string(q)).asInteger() >= 1 && quantity(string(q)).asInteger()
-                    <= 2147483647)'
+                - message: CPU must be at least 1
+                  rule: (!has(self.min) || self.min >= 1) && (!has(self.max) || self.max
+                    >= 1) && (!has(self.default) || self.default >= 1)
                 - message: a bounded range requires a default
                   rule: (!has(self.min) && !has(self.max)) || has(self.default)
                 - message: default must not be below min
-                  rule: '!has(self.min) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.min)))
-                    >= 0'
+                  rule: '!has(self.min) || !has(self.default) || self.default >= self.min'
                 - message: default must not exceed max
-                  rule: '!has(self.max) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.max)))
-                    <= 0'
+                  rule: '!has(self.max) || !has(self.default) || self.default <= self.max'
               cpuAdvanced:
                 description: |-
                   CPUAdvanced describes advanced CPU presets and policies.
@@ -1059,7 +1207,7 @@ spec:
                           type: string
                         maxItems: 64
                         type: array
-                        x-kubernetes-list-type: atomic
+                        x-kubernetes-list-type: set
                       default:
                         description: |-
                           Default is the value supplied by this class, at most 253 characters. It must
@@ -1078,16 +1226,11 @@ spec:
                         or HighWithHyperthreading
                       rule: '!has(self.default) || self.default in [''Normal'', ''High'',
                         ''HighWithHyperthreading'']'
-                    - message: multiple allowed values require a default
-                      rule: '!has(self.allowed) || size(self.allowed) <= 1 || has(self.default)'
                     - message: default must be allowed
                       rule: '!has(self.default) || !has(self.allowed) || self.default
                         in self.allowed'
                     - message: a non-empty allowed list requires a default
                       rule: '!has(self.allowed) || size(self.allowed) == 0 || has(self.default)'
-                    - message: allowed values must be unique
-                      rule: '!has(self.allowed) || self.allowed.all(x, self.allowed.exists_one(y,
-                        y == x))'
                   nestedHardwareVirtualizationEnabled:
                     description: |-
                       NestedHardwareVirtualizationEnabled exposes hardware-assisted
@@ -1134,6 +1277,29 @@ spec:
                     x-kubernetes-validations:
                     - message: a fixed boolean requires a default
                       rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
+                  reservationLockedToMax:
+                    description: |-
+                      ReservationLockedToMax locks the CPU reservation to the maximum the host
+                      can provide. It has an effect only from hardware version vmx-23.
+                      If unset, the class lists no policy for this setting, so it supplies no
+                      default and unlistedFieldPolicy decides whether a VM may set it.
+                    properties:
+                      allowOverride:
+                        description: |-
+                          AllowOverride permits a VM of this class to set a different value. When
+                          false, the default is fixed and a VM may not change it.
+                          If unset, a VM may set a different value.
+                        type: boolean
+                      default:
+                        description: |-
+                          Default is the value supplied by the class. It must be set when
+                          allowOverride is false.
+                          If unset, the class supplies no value and vSphere decides.
+                        type: boolean
+                    type: object
+                    x-kubernetes-validations:
+                    - message: a fixed boolean requires a default
+                      rule: '!has(self.allowOverride) || self.allowOverride || has(self.default)'
                   topology:
                     description: |-
                       Topology describes guest CPU topology.
@@ -1153,18 +1319,21 @@ spec:
                               is set, and must be within them.
                               If unset, the class supplies no default value.
                             format: int32
+                            maximum: 2147483647
                             type: integer
                           max:
                             description: |-
                               Max is the inclusive upper bound.
                               If unset, the range has no upper bound.
                             format: int32
+                            maximum: 2147483647
                             type: integer
                           min:
                             description: |-
                               Min is the inclusive lower bound.
                               If unset, the range has no lower bound.
                             format: int32
+                            maximum: 2147483647
                             type: integer
                         type: object
                         x-kubernetes-validations:
@@ -1182,6 +1351,54 @@ spec:
                         - message: default must not exceed max
                           rule: '!has(self.max) || !has(self.default) || self.default
                             <= self.max'
+                      exposeVNUMAOnCPUHotAdd:
+                        description: |-
+                          ExposeVNUMAOnCPUHotAdd controls whether the VM exposes its virtual NUMA
+                          topology when CPU hot add is enabled.
+                          If unset, the class lists no policy for this setting, so it supplies no
+                          default and unlistedFieldPolicy decides whether a VM may set it.
+                        properties:
+                          allowOverride:
+                            description: |-
+                              AllowOverride permits a VM of this class to set a different value. When
+                              false, the default is fixed and a VM may not change it.
+                              If unset, a VM may set a different value.
+                            type: boolean
+                          default:
+                            description: |-
+                              Default is the value supplied by the class. It must be set when
+                              allowOverride is false.
+                              If unset, the class supplies no value and vSphere decides.
+                            type: boolean
+                        type: object
+                        x-kubernetes-validations:
+                        - message: a fixed boolean requires a default
+                          rule: '!has(self.allowOverride) || self.allowOverride ||
+                            has(self.default)'
+                      numaFixedAutoAffinityEnabled:
+                        description: |-
+                          NUMAFixedAutoAffinityEnabled fixes the automatic NUMA affinity of the VM.
+                          It has an effect only from hardware version vmx-23.
+                          If unset, the class lists no policy for this setting, so it supplies no
+                          default and unlistedFieldPolicy decides whether a VM may set it.
+                        properties:
+                          allowOverride:
+                            description: |-
+                              AllowOverride permits a VM of this class to set a different value. When
+                              false, the default is fixed and a VM may not change it.
+                              If unset, a VM may set a different value.
+                            type: boolean
+                          default:
+                            description: |-
+                              Default is the value supplied by the class. It must be set when
+                              allowOverride is false.
+                              If unset, the class supplies no value and vSphere decides.
+                            type: boolean
+                        type: object
+                        x-kubernetes-validations:
+                        - message: a fixed boolean requires a default
+                          rule: '!has(self.allowOverride) || self.allowOverride ||
+                            has(self.default)'
                       vnumaNodeCount:
                         description: |-
                           VNUMANodeCount is the number of virtual NUMA nodes; zero means auto. The
@@ -1199,18 +1416,21 @@ spec:
                               is set, and must be within them.
                               If unset, the class supplies no default value.
                             format: int32
+                            maximum: 2147483647
                             type: integer
                           max:
                             description: |-
                               Max is the inclusive upper bound.
                               If unset, the range has no upper bound.
                             format: int32
+                            maximum: 2147483647
                             type: integer
                           min:
                             description: |-
                               Min is the inclusive lower bound.
                               If unset, the range has no lower bound.
                             format: int32
+                            maximum: 2147483647
                             type: integer
                         type: object
                         x-kubernetes-validations:
@@ -1271,9 +1491,9 @@ spec:
                     properties:
                       allowed:
                         description: |-
-                          Allowed lists the devices a VM may have. The first entry that matches a
-                          device applies to it. When set, a device that no entry matches is not
-                          permitted, and when empty, no device is permitted.
+                          Allowed lists the devices a VM may have, in at most 64 entries. The first
+                          entry that matches a device applies to it. When set, a device that no entry
+                          matches is not permitted, and when empty, no device is permitted.
                           If unset, any device is allowed.
                         items:
                           description: |-
@@ -1290,6 +1510,7 @@ spec:
                                     Max is the inclusive upper bound, 0 or greater and not less than min.
                                     If unset, the class sets no maximum count.
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 0
                                   type: integer
                                 min:
@@ -1297,6 +1518,7 @@ spec:
                                     Min is the inclusive lower bound, 0 or greater.
                                     If unset, the class sets no minimum count.
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 0
                                   type: integer
                               type: object
@@ -1321,6 +1543,7 @@ spec:
                               minimum: 0
                               type: integer
                           type: object
+                        maxItems: 64
                         type: array
                         x-kubernetes-list-type: atomic
                       count:
@@ -1333,6 +1556,7 @@ spec:
                               Max is the inclusive upper bound, 0 or greater and not less than min.
                               If unset, the class sets no maximum count.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                           min:
@@ -1340,6 +1564,7 @@ spec:
                               Min is the inclusive lower bound, 0 or greater.
                               If unset, the class sets no minimum count.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                         type: object
@@ -1397,8 +1622,8 @@ spec:
                         x-kubernetes-list-type: map
                       denied:
                         description: |-
-                          Denied lists the devices a VM may not have. It is checked before
-                          allowed.
+                          Denied lists the devices a VM may not have, in at most 64 entries. It is
+                          checked before allowed.
                           If unset, no device is denied.
                         items:
                           description: |-
@@ -1422,6 +1647,7 @@ spec:
                               minimum: 0
                               type: integer
                           type: object
+                        maxItems: 64
                         type: array
                         x-kubernetes-list-type: atomic
                     type: object
@@ -1487,9 +1713,9 @@ spec:
                     properties:
                       allowed:
                         description: |-
-                          Allowed lists the devices a VM may have. The first entry that matches a
-                          device applies to it. When set, a device that no entry matches is not
-                          permitted, and when empty, no device is permitted.
+                          Allowed lists the devices a VM may have, in at most 64 entries. The first
+                          entry that matches a device applies to it. When set, a device that no entry
+                          matches is not permitted, and when empty, no device is permitted.
                           If unset, any device is allowed.
                         items:
                           description: VGPUDeviceAllowed permits the vGPU devices
@@ -1505,6 +1731,7 @@ spec:
                                     Max is the inclusive upper bound, 0 or greater and not less than min.
                                     If unset, the class sets no maximum count.
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 0
                                   type: integer
                                 min:
@@ -1512,6 +1739,7 @@ spec:
                                     Min is the inclusive lower bound, 0 or greater.
                                     If unset, the class sets no minimum count.
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 0
                                   type: integer
                               type: object
@@ -1519,18 +1747,44 @@ spec:
                               - message: min must not exceed max
                                 rule: '!has(self.min) || !has(self.max) || self.min
                                   <= self.max'
+                            enableUVM:
+                              description: |-
+                                EnableUVM is the unified virtual memory policy of the devices this entry
+                                matches: the default and whether a VM may change it.
+                                If unset, the class sets no unified virtual memory policy for these
+                                devices.
+                              properties:
+                                allowOverride:
+                                  description: |-
+                                    AllowOverride permits a VM of this class to set a different value. When
+                                    false, the default is fixed and a VM may not change it.
+                                    If unset, a VM may set a different value.
+                                  type: boolean
+                                default:
+                                  description: |-
+                                    Default is the value supplied by the class. It must be set when
+                                    allowOverride is false.
+                                    If unset, the class supplies no value and vSphere decides.
+                                  type: boolean
+                              type: object
+                              x-kubernetes-validations:
+                              - message: a fixed boolean requires a default
+                                rule: '!has(self.allowOverride) || self.allowOverride
+                                  || has(self.default)'
                             profileName:
                               description: |-
-                                ProfileName is a glob pattern that is not empty. A name without any of the
+                                ProfileName is a glob pattern of 1 to 512 characters. A name without any of the
                                 characters *, ?, [ and \ matches exactly. A * matches any sequence of
                                 characters other than /, a ? matches any single character other than /, [ ]
                                 matches one character from a set or range, and \ escapes the next
                                 character, so \* matches a literal asterisk. A pattern with invalid syntax,
                                 such as an unclosed [ or a trailing lone \, is rejected.
                                 If unset, the entry matches a device with any profile name.
+                              maxLength: 512
                               minLength: 1
                               type: string
                           type: object
+                        maxItems: 64
                         type: array
                         x-kubernetes-list-type: atomic
                       count:
@@ -1543,6 +1797,7 @@ spec:
                               Max is the inclusive upper bound, 0 or greater and not less than min.
                               If unset, the class sets no maximum count.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                           min:
@@ -1550,6 +1805,7 @@ spec:
                               Min is the inclusive lower bound, 0 or greater.
                               If unset, the class sets no minimum count.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                         type: object
@@ -1566,6 +1822,11 @@ spec:
                           description: VGPUDevice is one vGPU device a class supplies
                             to a VM.
                           properties:
+                            enableUVM:
+                              description: |-
+                                EnableUVM enables unified virtual memory for the device.
+                                If unset, the class supplies no value.
+                              type: boolean
                             name:
                               description: |-
                                 Name identifies the device. It is unique among the devices of this list and
@@ -1598,8 +1859,8 @@ spec:
                         x-kubernetes-list-type: map
                       denied:
                         description: |-
-                          Denied lists the devices a VM may not have. It is checked before
-                          allowed.
+                          Denied lists the devices a VM may not have, in at most 64 entries. It is
+                          checked before allowed.
                           If unset, no device is denied.
                         items:
                           description: |-
@@ -1608,16 +1869,18 @@ spec:
                           properties:
                             profileName:
                               description: |-
-                                ProfileName is a glob pattern that is not empty. A name without any of the
+                                ProfileName is a glob pattern of 1 to 512 characters. A name without any of the
                                 characters *, ?, [ and \ matches exactly. A * matches any sequence of
                                 characters other than /, a ? matches any single character other than /, [ ]
                                 matches one character from a set or range, and \ escapes the next
                                 character, so \* matches a literal asterisk. A pattern with invalid syntax,
                                 such as an unclosed [ or a trailing lone \, is rejected.
                                 If unset, the entry matches a device with any profile name.
+                              maxLength: 512
                               minLength: 1
                               type: string
                           type: object
+                        maxItems: 64
                         type: array
                         x-kubernetes-list-type: atomic
                     type: object
@@ -1643,18 +1906,21 @@ spec:
                           is set, and must be within them.
                           If unset, the class supplies no default value.
                         format: int32
+                        maximum: 2147483647
                         type: integer
                       max:
                         description: |-
                           Max is the inclusive upper bound.
                           If unset, the range has no upper bound.
                         format: int32
+                        maximum: 2147483647
                         type: integer
                       min:
                         description: |-
                           Min is the inclusive lower bound.
                           If unset, the range has no lower bound.
                         format: int32
+                        maximum: 2147483647
                         type: integer
                     type: object
                     x-kubernetes-validations:
@@ -1684,8 +1950,8 @@ spec:
                     - type: string
                     description: |-
                       Default is the value supplied by this class, as a quantity
-                      string, for example "4" for a vCPU count or "8Gi" for memory. It must be
-                      set when min or max is set, and must be within them.
+                      string, for example "8Gi". It must be set when min or max is set, and must
+                      be within them.
                       If unset, the class supplies no default value.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
@@ -1695,7 +1961,7 @@ spec:
                     - type: string
                     description: |-
                       Max is the inclusive upper bound, as a quantity string, for
-                      example "16" for a vCPU count or "64Gi" for memory.
+                      example "64Gi".
                       If unset, the range has no upper bound.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
@@ -1705,7 +1971,7 @@ spec:
                     - type: string
                     description: |-
                       Min is the inclusive lower bound, as a quantity string, for
-                      example "2" for a vCPU count or "4Gi" for memory.
+                      example "4Gi".
                       If unset, the range has no lower bound.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
@@ -1781,12 +2047,13 @@ spec:
                   class. In a namespace other than the system namespace it is the name the
                   class is created with; in the system namespace it is the name that copies of
                   the class get, and it need not be unique there. It is a DNS subdomain of at
-                  most 200 characters: lowercase letters, digits, "-" and ".", where each
+                  most 63 characters: lowercase letters, digits, "-" and ".", where each
                   part between dots starts and ends with a letter or digit. It cannot be
-                  changed once set.
+                  changed once set. It must be set when the class's id is longer than 63
+                  characters.
                   If unset, it is set to the name the class is created with, which in the
                   system namespace is the class's id.
-                maxLength: 200
+                maxLength: 63
                 pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$
                 type: string
               network:
@@ -1813,6 +2080,7 @@ spec:
                               Max is the inclusive upper bound, 0 or greater and not less than min.
                               If unset, the class sets no maximum count.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                           min:
@@ -1820,6 +2088,7 @@ spec:
                               Min is the inclusive lower bound, 0 or greater.
                               If unset, the class sets no minimum count.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                         type: object
@@ -2004,6 +2273,34 @@ spec:
                       rule: '!has(self.default) || !has(self.count) || !has(self.count.max)
                         || size(self.default) <= self.count.max'
                 type: object
+              parentClassRefs:
+                description: |-
+                  ParentClassRefs refers to the parent class that this class narrows. It
+                  holds at most one entry, a chain of parent classes must not lead back to
+                  this class, and a class with a parent must not set configSpec.
+                  If unset, the class has no parent.
+                items:
+                  description: |-
+                    VirtualMachineClassParentReference refers to the parent of a
+                    VirtualMachineClass.
+                  properties:
+                    name:
+                      description: |-
+                        Name is the id of the parent class. The parent is always looked up in the
+                        system namespace, also for a copy of the child class in another namespace.
+                        It is a DNS subdomain of 1 to 200 characters: lowercase letters, digits,
+                        "-" and ".", where each part between dots starts and ends with a letter or
+                        digit.
+                      maxLength: 200
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                      type: string
+                  required:
+                  - name
+                  type: object
+                maxItems: 1
+                type: array
+                x-kubernetes-list-type: atomic
               reservedProfileName:
                 description: |-
                   ReservedProfileName selects the reservation profile for the class.
@@ -2023,7 +2320,7 @@ spec:
                       type: string
                     maxItems: 64
                     type: array
-                    x-kubernetes-list-type: atomic
+                    x-kubernetes-list-type: set
                   default:
                     description: |-
                       Default is the value supplied by this class, at most 253 characters. It must
@@ -2055,9 +2352,6 @@ spec:
                     in self.allowed'
                 - message: a non-empty allowed list requires a default
                   rule: '!has(self.allowed) || size(self.allowed) == 0 || has(self.default)'
-                - message: allowed values must be unique
-                  rule: '!has(self.allowed) || self.allowed.all(x, self.allowed.exists_one(y,
-                    y == x))'
               reservedSlots:
                 description: |-
                   ReservedSlots describes the number of slots reserved for VMs that use
@@ -2066,6 +2360,7 @@ spec:
 
                   Deprecated: retained for compatibility with older namespace writers.
                 format: int32
+                maximum: 2147483647
                 minimum: 0
                 type: integer
               resources:
@@ -2137,8 +2432,8 @@ spec:
                             - type: string
                             description: |-
                               Default is the value supplied by this class, as a quantity
-                              string, for example "4" for a vCPU count or "8Gi" for memory. It must be
-                              set when min or max is set, and must be within them.
+                              string, for example "8Gi". It must be set when min or max is set, and must
+                              be within them.
                               If unset, the class supplies no default value.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                             x-kubernetes-int-or-string: true
@@ -2148,7 +2443,7 @@ spec:
                             - type: string
                             description: |-
                               Max is the inclusive upper bound, as a quantity string, for
-                              example "16" for a vCPU count or "64Gi" for memory.
+                              example "64Gi".
                               If unset, the range has no upper bound.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                             x-kubernetes-int-or-string: true
@@ -2158,7 +2453,7 @@ spec:
                             - type: string
                             description: |-
                               Min is the inclusive lower bound, as a quantity string, for
-                              example "2" for a vCPU count or "4Gi" for memory.
+                              example "4Gi".
                               If unset, the range has no lower bound.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                             x-kubernetes-int-or-string: true
@@ -2248,8 +2543,8 @@ spec:
                             - type: string
                             description: |-
                               Default is the value supplied by this class, as a quantity
-                              string, for example "4" for a vCPU count or "8Gi" for memory. It must be
-                              set when min or max is set, and must be within them.
+                              string, for example "8Gi". It must be set when min or max is set, and must
+                              be within them.
                               If unset, the class supplies no default value.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                             x-kubernetes-int-or-string: true
@@ -2259,7 +2554,7 @@ spec:
                             - type: string
                             description: |-
                               Max is the inclusive upper bound, as a quantity string, for
-                              example "16" for a vCPU count or "64Gi" for memory.
+                              example "64Gi".
                               If unset, the range has no upper bound.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                             x-kubernetes-int-or-string: true
@@ -2269,7 +2564,7 @@ spec:
                             - type: string
                             description: |-
                               Min is the inclusive lower bound, as a quantity string, for
-                              example "2" for a vCPU count or "4Gi" for memory.
+                              example "4Gi".
                               If unset, the range has no lower bound.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                             x-kubernetes-int-or-string: true
@@ -2297,6 +2592,234 @@ spec:
                       rule: '!has(self.cpuFrequency) || !has(self.cpuFrequency.default)
                         || quantity(self.cpuFrequency.default.replace(''Hz'', '''')).compareTo(quantity(''0''))
                         > 0'
+                  shares:
+                    description: |-
+                      Shares describes the CPU and memory shares, which decide how a VM competes
+                      for a resource under contention.
+                      If unset, the class lists no shares policy, so it supplies no default and
+                      unlistedFieldPolicy decides whether a VM may set shares.
+                    properties:
+                      cpu:
+                        description: |-
+                          CPU describes the CPU shares.
+                          If unset, the class lists no CPU shares policy, so it supplies no default
+                          and unlistedFieldPolicy decides whether a VM may set them.
+                        properties:
+                          level:
+                            description: |-
+                              Level is the shares level policy. The default and every allowed value must
+                              be Low, Normal, High or Custom. A default of Custom requires value.default,
+                              and allowed must include Custom when value is set.
+                              If unset, the class supplies no default level.
+                            properties:
+                              allowed:
+                                description: |-
+                                  Allowed contains the permitted values. An empty list permits none. The
+                                  list holds at most 64 unique values of at most 253 characters each.
+                                  If unset, any value is permitted.
+                                items:
+                                  maxLength: 253
+                                  type: string
+                                maxItems: 64
+                                type: array
+                                x-kubernetes-list-type: set
+                              default:
+                                description: |-
+                                  Default is the value supplied by this class, at most 253 characters. It must
+                                  be set when allowed is not empty, and must be one of the allowed values.
+                                  If unset, the class supplies no default value.
+                                maxLength: 253
+                                type: string
+                              required:
+                                description: |-
+                                  Required disallows an empty value after defaulting.
+                                  If unset, an empty value is permitted.
+                                type: boolean
+                            type: object
+                            x-kubernetes-validations:
+                            - message: level default must be one of Low, Normal, High
+                                or Custom
+                              rule: '!has(self.default) || self.default in [''Low'',
+                                ''Normal'', ''High'', ''Custom'']'
+                            - message: allowed levels must be Low, Normal, High or
+                                Custom
+                              rule: '!has(self.allowed) || self.allowed.all(l, l in
+                                [''Low'', ''Normal'', ''High'', ''Custom''])'
+                            - message: default must be allowed
+                              rule: '!has(self.default) || !has(self.allowed) || self.default
+                                in self.allowed'
+                            - message: a non-empty allowed list requires a default
+                              rule: '!has(self.allowed) || size(self.allowed) == 0
+                                || has(self.default)'
+                          value:
+                            description: |-
+                              Value is the number of shares of the Custom level. A value default
+                              requires a level default of Custom, a level default of Custom requires a
+                              value default, and value requires Custom to be permitted by level.allowed.
+                              If unset, the class sets no bounds on the number of shares.
+                            properties:
+                              default:
+                                description: |-
+                                  Default is the number of shares the class supplies. It is at least 1,
+                                  within min and max, and set only when the level default is Custom, which
+                                  requires it.
+                                  If unset, the class supplies no number of shares.
+                                format: int32
+                                maximum: 2147483647
+                                type: integer
+                              max:
+                                description: |-
+                                  Max is the inclusive upper bound, at least 1 and at least min.
+                                  If unset, there is no upper bound.
+                                format: int32
+                                maximum: 2147483647
+                                type: integer
+                              min:
+                                description: |-
+                                  Min is the inclusive lower bound, at least 1 and at most max.
+                                  If unset, there is no lower bound.
+                                format: int32
+                                maximum: 2147483647
+                                type: integer
+                            type: object
+                            x-kubernetes-validations:
+                            - message: min must be positive
+                              rule: '!has(self.min) || self.min >= 1'
+                            - message: max must be positive
+                              rule: '!has(self.max) || self.max >= 1'
+                            - message: default must be positive
+                              rule: '!has(self.default) || self.default >= 1'
+                            - message: min must not exceed max
+                              rule: '!has(self.min) || !has(self.max) || self.min
+                                <= self.max'
+                            - message: default must not be below min
+                              rule: '!has(self.min) || !has(self.default) || self.default
+                                >= self.min'
+                            - message: default must not exceed max
+                              rule: '!has(self.max) || !has(self.default) || self.default
+                                <= self.max'
+                        type: object
+                        x-kubernetes-validations:
+                        - message: a value default requires a level default of Custom
+                          rule: '!has(self.value) || !has(self.value.default) || (has(self.level)
+                            && has(self.level.default) && self.level.default == ''Custom'')'
+                        - message: a level default of Custom requires a value default
+                          rule: '!has(self.level) || !has(self.level.default) || self.level.default
+                            != ''Custom'' || (has(self.value) && has(self.value.default))'
+                        - message: a value requires Custom to be an allowed level
+                          rule: '!has(self.value) || !has(self.level) || !has(self.level.allowed)
+                            || ''Custom'' in self.level.allowed'
+                      memory:
+                        description: |-
+                          Memory describes the memory shares.
+                          If unset, the class lists no memory shares policy, so it supplies no
+                          default and unlistedFieldPolicy decides whether a VM may set them.
+                        properties:
+                          level:
+                            description: |-
+                              Level is the shares level policy. The default and every allowed value must
+                              be Low, Normal, High or Custom. A default of Custom requires value.default,
+                              and allowed must include Custom when value is set.
+                              If unset, the class supplies no default level.
+                            properties:
+                              allowed:
+                                description: |-
+                                  Allowed contains the permitted values. An empty list permits none. The
+                                  list holds at most 64 unique values of at most 253 characters each.
+                                  If unset, any value is permitted.
+                                items:
+                                  maxLength: 253
+                                  type: string
+                                maxItems: 64
+                                type: array
+                                x-kubernetes-list-type: set
+                              default:
+                                description: |-
+                                  Default is the value supplied by this class, at most 253 characters. It must
+                                  be set when allowed is not empty, and must be one of the allowed values.
+                                  If unset, the class supplies no default value.
+                                maxLength: 253
+                                type: string
+                              required:
+                                description: |-
+                                  Required disallows an empty value after defaulting.
+                                  If unset, an empty value is permitted.
+                                type: boolean
+                            type: object
+                            x-kubernetes-validations:
+                            - message: level default must be one of Low, Normal, High
+                                or Custom
+                              rule: '!has(self.default) || self.default in [''Low'',
+                                ''Normal'', ''High'', ''Custom'']'
+                            - message: allowed levels must be Low, Normal, High or
+                                Custom
+                              rule: '!has(self.allowed) || self.allowed.all(l, l in
+                                [''Low'', ''Normal'', ''High'', ''Custom''])'
+                            - message: default must be allowed
+                              rule: '!has(self.default) || !has(self.allowed) || self.default
+                                in self.allowed'
+                            - message: a non-empty allowed list requires a default
+                              rule: '!has(self.allowed) || size(self.allowed) == 0
+                                || has(self.default)'
+                          value:
+                            description: |-
+                              Value is the number of shares of the Custom level. A value default
+                              requires a level default of Custom, a level default of Custom requires a
+                              value default, and value requires Custom to be permitted by level.allowed.
+                              If unset, the class sets no bounds on the number of shares.
+                            properties:
+                              default:
+                                description: |-
+                                  Default is the number of shares the class supplies. It is at least 1,
+                                  within min and max, and set only when the level default is Custom, which
+                                  requires it.
+                                  If unset, the class supplies no number of shares.
+                                format: int32
+                                maximum: 2147483647
+                                type: integer
+                              max:
+                                description: |-
+                                  Max is the inclusive upper bound, at least 1 and at least min.
+                                  If unset, there is no upper bound.
+                                format: int32
+                                maximum: 2147483647
+                                type: integer
+                              min:
+                                description: |-
+                                  Min is the inclusive lower bound, at least 1 and at most max.
+                                  If unset, there is no lower bound.
+                                format: int32
+                                maximum: 2147483647
+                                type: integer
+                            type: object
+                            x-kubernetes-validations:
+                            - message: min must be positive
+                              rule: '!has(self.min) || self.min >= 1'
+                            - message: max must be positive
+                              rule: '!has(self.max) || self.max >= 1'
+                            - message: default must be positive
+                              rule: '!has(self.default) || self.default >= 1'
+                            - message: min must not exceed max
+                              rule: '!has(self.min) || !has(self.max) || self.min
+                                <= self.max'
+                            - message: default must not be below min
+                              rule: '!has(self.min) || !has(self.default) || self.default
+                                >= self.min'
+                            - message: default must not exceed max
+                              rule: '!has(self.max) || !has(self.default) || self.default
+                                <= self.max'
+                        type: object
+                        x-kubernetes-validations:
+                        - message: a value default requires a level default of Custom
+                          rule: '!has(self.value) || !has(self.value.default) || (has(self.level)
+                            && has(self.level.default) && self.level.default == ''Custom'')'
+                        - message: a level default of Custom requires a value default
+                          rule: '!has(self.level) || !has(self.level.default) || self.level.default
+                            != ''Custom'' || (has(self.value) && has(self.value.default))'
+                        - message: a value requires Custom to be an allowed level
+                          rule: '!has(self.value) || !has(self.level) || !has(self.level.allowed)
+                            || ''Custom'' in self.level.allowed'
+                    type: object
                 type: object
                 x-kubernetes-validations:
                 - message: the CPU request default must not exceed the CPU limit default
@@ -2321,6 +2844,23 @@ spec:
                 - Deny
                 - Allow
                 type: string
+              zones:
+                description: |-
+                  Zones lists the names of the zones in which the class is available. The
+                  list holds at most 64 unique names. Each name is a DNS subdomain of at
+                  most 253 characters: lowercase letters, digits, "-" and ".", where each
+                  part between dots starts and ends with a letter or digit.
+                  If unset, the class is available in every zone of its namespace,
+                  including zones that are added later. An empty list makes the class
+                  available in no zone.
+                items:
+                  maxLength: 253
+                  minLength: 1
+                  pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                  type: string
+                maxItems: 64
+                type: array
+                x-kubernetes-list-type: set
             type: object
             x-kubernetes-validations:
             - messageExpression: '''spec.externalID is immutable once set (current

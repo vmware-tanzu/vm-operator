@@ -129,6 +129,29 @@ func unitTestsMutating() {
 		}
 	})
 
+	Describe("raw allocation leaves a typed resource default supplies", func() {
+		It("removes the leaf and keeps the allocation, even when empty", func() {
+			ctx.vmClass.Spec.Resources.Requests.Memory = vmopv1.FixedClassResource(resource.MustParse("1Gi"))
+			ctx.vmClass.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","memoryAllocation":{"reservation":0}}`)
+			obj, err := builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.Obj = obj
+			ctx.WebhookRequestContext.OldObj = obj.DeepCopyObject().(*unstructured.Unstructured)
+			ctx.WebhookRequestContext.Op = admissionv1.Update
+			ctx.WebhookRequestContext.RawObj, err = json.Marshal(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+
+			response := ctx.Mutate(&ctx.WebhookRequestContext)
+			Expect(response.Allowed).To(BeTrue())
+			patched, err := json.Marshal(response.Patches)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(string(patched)).To(ContainSubstring(
+				`"remove","path":"/spec/configSpec/memoryAllocation/reservation"`))
+			Expect(string(patched)).ToNot(ContainSubstring(
+				`"remove","path":"/spec/configSpec/memoryAllocation"}`))
+		})
+	})
+
 	Describe("raw extraConfig items a typed advanced default supplies", func() {
 		item := func(key, value string) string {
 			return `{"_typeName":"OptionValue","key":"` + key + `","value":{"_typeName":"string","_value":"` + value + `"}}`
@@ -207,8 +230,8 @@ func unitTestsMutating() {
 			class := ctx.vmClass.DeepCopy()
 			// A class as a writer sends it, before the webhook stamps it.
 			delete(class.Annotations, pkgconst.ClassZoneBackfillVersionAnnotationKey)
-			class.Spec.Resources.Requests = vmopv1.VirtualMachineClassResourceSpec{}
-			class.Spec.Resources.Limits = vmopv1.VirtualMachineClassResourceSpec{}
+			class.Spec.Resources.Requests = vmopv1.VirtualMachineClassResourcePolicy{}
+			class.Spec.Resources.Limits = vmopv1.VirtualMachineClassResourcePolicy{}
 			// Keep the unlistedFieldPolicy default out of these cases, which
 			// are about the legacy CPU.
 			class.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyAllow
@@ -541,10 +564,10 @@ func unitTestsMutating() {
 
 				It("does not complete number ranges", func() {
 					withDevice()
-					ctx.vmClass.Spec.CPU = &vmopv1.ResourceQuantityRange{
-						Min:     ptr.To(resource.MustParse("1")),
-						Max:     ptr.To(resource.MustParse("8")),
-						Default: ptr.To(resource.MustParse("2")),
+					ctx.vmClass.Spec.CPU = &vmopv1.IntRange{
+						Min:     ptr.To[int32](1),
+						Max:     ptr.To[int32](8),
+						Default: ptr.To[int32](2),
 					}
 					ctx.vmClass.Spec.Memory = &vmopv1.ResourceQuantityRange{
 						Max: ptr.To(resource.MustParse("8Gi")),

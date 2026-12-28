@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 type classComputeBoolField struct {
@@ -26,13 +27,13 @@ func initClassCompute(spec *VirtualMachineClassSpec) {
 		spec.MemoryAdvanced = &VirtualMachineClassMemoryAdvancedPolicy{}
 	}
 	if spec.CPUAdvanced.Topology == nil {
-		spec.CPUAdvanced.Topology = &VirtualMachineClassCPUTopologySpec{}
+		spec.CPUAdvanced.Topology = &VirtualMachineClassCPUTopologyPolicy{}
 	}
 }
 
 func trimClassCompute(spec *VirtualMachineClassSpec) {
 	if spec.CPUAdvanced != nil {
-		if spec.CPUAdvanced.Topology != nil && apiequality.Semantic.DeepEqual(*spec.CPUAdvanced.Topology, VirtualMachineClassCPUTopologySpec{}) {
+		if spec.CPUAdvanced.Topology != nil && apiequality.Semantic.DeepEqual(*spec.CPUAdvanced.Topology, VirtualMachineClassCPUTopologyPolicy{}) {
 			spec.CPUAdvanced.Topology = nil
 		}
 		if apiequality.Semantic.DeepEqual(*spec.CPUAdvanced, VirtualMachineClassCPUAdvancedPolicy{}) {
@@ -86,13 +87,12 @@ func promoteClassCPUTopology(spec *VirtualMachineClassSpec, doc *ClassConfigSpec
 	}
 	var coresPerNode int32
 	if ok, err := doc.Get("virtualNuma.coresPerNumaNode", &coresPerNode); err == nil && ok {
-		cpu := ClassResourceDefault(spec.CPU)
-		cpuCount, cpuWhole := cpu.AsInt64()
+		cpuCount := ClassCPUDefault(spec.CPU)
 		var count *int32
 		if coresPerNode == 0 {
 			zero := int32(0)
 			count = &zero
-		} else if coresPerNode > 0 && cpuWhole && cpuCount > 0 && cpuCount <= math.MaxInt32 && cpuCount%int64(coresPerNode) == 0 && cores > 0 && (coresPerNode%cores == 0 || cores%coresPerNode == 0) {
+		} else if coresPerNode > 0 && cpuCount > 0 && cpuCount%int64(coresPerNode) == 0 && cores > 0 && (coresPerNode%cores == 0 || cores%coresPerNode == 0) {
 			quotient := cpuCount / int64(coresPerNode)
 			if quotient > 0 && quotient <= math.MaxInt32 {
 				n := int32(quotient)
@@ -198,9 +198,8 @@ func (p classProjection) projectCPUTopology(spec *VirtualMachineClassSpec) error
 	}
 	var cores int32
 	if *value != 0 {
-		cpu := ClassResourceDefault(spec.CPU)
-		cpuCount, cpuWhole := cpu.AsInt64()
-		if *value < 0 || !cpuWhole || cpuCount <= 0 || cpuCount > math.MaxInt32 || cpuCount%int64(*value) != 0 {
+		cpuCount := ClassCPUDefault(spec.CPU)
+		if *value < 0 || cpuCount <= 0 || cpuCount%int64(*value) != 0 {
 			return p.skip("class vnumaNodeCount requires a divisible CPU size default")
 		}
 		quotient := cpuCount / int64(*value)
@@ -267,7 +266,7 @@ func preserveClassCompute(data, in *VirtualMachineClassSpec) {
 	// The hardware version is rendered into the ConfigSpec too, so a class
 	// that has a default needs its ConfigSpec stored like one with presets.
 	if in.Advanced == nil && in.CPUAdvanced == nil && in.MemoryAdvanced == nil &&
-		ClassHardwareVersionDefault(in) == 0 {
+		ClassHardwareVersionDefault(in) == 0 && len(elevatedClassSharesKeys(in)) == 0 {
 		return
 	}
 	switch {
@@ -296,7 +295,7 @@ func restoreClassCompute(dst, preserved, projected *VirtualMachineClassSpec) {
 	// Container-level comparisons use dst as the older API's write produced
 	// it, before any field below is restored.
 	dstCPU, dstMemory := dst.CPUAdvanced.DeepCopy(), dst.MemoryAdvanced.DeepCopy()
-	var dstTopology, pTopology, jTopology *VirtualMachineClassCPUTopologySpec
+	var dstTopology, pTopology, jTopology *VirtualMachineClassCPUTopologyPolicy
 	if dstCPU != nil {
 		dstTopology = dstCPU.Topology
 	}
@@ -410,7 +409,7 @@ func restoreEnumPolicy(dst **EnumPolicy, preserved, projected *EnumPolicy) {
 // a default supplies nothing, and a raw simultaneousThreads is owned by the
 // typed latency only for HighWithHyperthreading, as in projection.
 func ElevatedClassConfigSpecKeys(spec *VirtualMachineClassSpec) []string {
-	var keys []string
+	keys := append(elevatedClassSharesKeys(spec), elevatedClassAllocationKeys(spec)...)
 	if spec.CPUAdvanced == nil && spec.MemoryAdvanced == nil {
 		return appendClassHardwareVersionKey(keys, spec)
 	}
@@ -492,6 +491,7 @@ func ExpressibleClassConfigSpecKeys(spec *VirtualMachineClassSpec) []string {
 	}
 	probe := spec.DeepCopy()
 	probe.Advanced, probe.CPUAdvanced, probe.MemoryAdvanced = nil, nil, nil
+	probe.Resources = VirtualMachineClassResources{}
 	if err := PromoteClassConfigSpec(probe); err != nil {
 		return nil
 	}
@@ -501,8 +501,26 @@ func ExpressibleClassConfigSpecKeys(spec *VirtualMachineClassSpec) []string {
 	}
 	var keys []string
 	for _, key := range ElevatedClassConfigSpecKeys(probe) {
+		// A v1alpha6 write may keep the shares in the ConfigSpec.
+		if key == classCPUSharesKey || key == classMemorySharesKey {
+			continue
+		}
 		var raw json.RawMessage
-		if ok, err := doc.Get(key, &raw); err == nil && ok {
+		if ok, err := doc.Get(key, &raw); err == nil && ok && !slices.Contains(classAllocationLeafPaths(), key) {
+			keys = append(keys, key)
+		}
+	}
+	// An allocation value is expressible when promotion moves it.
+	promoted, err := ParseClassConfigSpec(probe.ConfigSpec)
+	if err != nil {
+		return keys
+	}
+	for _, key := range classAllocationLeafPaths() {
+		var raw json.RawMessage
+		if ok, err := doc.Get(key, &raw); err != nil || !ok {
+			continue
+		}
+		if ok, err := promoted.Get(key, &raw); err == nil && !ok {
 			keys = append(keys, key)
 		}
 	}
@@ -532,6 +550,11 @@ func UnexpressibleClassConfigSpecKeys(spec *VirtualMachineClassSpec) []string {
 	all.CPUAdvanced.LatencySensitivity = FixedClassEnum(string(VirtualMachineLatencySensitivityHighWithHyperthreading))
 	one := int32(1)
 	all.Hardware.Version = &IntRange{Default: &one}
+	frequency, quantity := FixedClassCPUFrequency(1), FixedClassResource(*resource.NewQuantity(1, resource.BinarySI))
+	all.Resources = VirtualMachineClassResources{
+		Requests: VirtualMachineClassResourcePolicy{CPUFrequency: frequency, Memory: quantity},
+		Limits:   VirtualMachineClassResourcePolicy{CPUFrequency: frequency, Memory: quantity},
+	}
 
 	expressible := map[string]bool{}
 	for _, key := range ExpressibleClassConfigSpecKeys(spec) {

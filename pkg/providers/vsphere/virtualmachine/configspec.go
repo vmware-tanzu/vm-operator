@@ -39,8 +39,8 @@ func CreateConfigSpec(
 		configSpec.Annotation = constants.VCVMAnnotation
 	}
 	// Explicit size defaults take precedence over values in the config spec.
-	if q := vmopv1.ClassResourceDefaultOrNil(vmClassSpec.CPU); q != nil {
-		configSpec.NumCPUs = int32(q.Value()) //nolint:gosec // validated as an int32 vCPU count
+	if n := vmopv1.ClassIntDefault(vmClassSpec.CPU); n != nil {
+		configSpec.NumCPUs = *n
 	}
 	if q := vmopv1.ClassResourceDefaultOrNil(vmClassSpec.Memory); q != nil {
 		configSpec.MemoryMB = MemoryQuantityToMb(*q)
@@ -118,57 +118,100 @@ func CreateConfigSpec(
 	}
 
 	// Populate the CPU reservation and limits in the ConfigSpec if the class
-	// specifies any. A limit that is unset or has no default is unlimited (-1).
-	requestsCPU := nonZeroMHzDefault(vmClassSpec.Resources.Requests.CPUFrequency)
-	limitsCPU := nonZeroMHzDefault(vmClassSpec.Resources.Limits.CPUFrequency)
-	if requestsCPU != nil || limitsCPU != nil {
-		// TODO: Always override?
-		configSpec.CpuAllocation = &vimtypes.ResourceAllocationInfo{
-			Shares: &vimtypes.SharesInfo{
-				Level: vimtypes.SharesLevelNormal,
-			},
-		}
-
-		if requestsCPU != nil {
-			configSpec.CpuAllocation.Reservation = requestsCPU
-		}
-		if limitsCPU != nil {
-			configSpec.CpuAllocation.Limit = limitsCPU
-		} else {
-			configSpec.CpuAllocation.Limit = ptr.To[int64](-1)
-		}
-	} else {
-		initResourceAllocation(&configSpec.CpuAllocation)
-	}
+	// specifies any.
+	setClassAllocation(
+		&configSpec.CpuAllocation,
+		nonZeroMHzDefault(vmClassSpec.Resources.Requests.CPUFrequency),
+		nonZeroMHzDefault(vmClassSpec.Resources.Limits.CPUFrequency))
 
 	// Populate the memory reservation and limits in the ConfigSpec if the
-	// class specifies any. A limit that is unset or has no default is unlimited
-	// (-1).
-	requestsMemory := vmopv1.ClassResourceNonZeroDefault(vmClassSpec.Resources.Requests.Memory)
-	limitsMemory := vmopv1.ClassResourceNonZeroDefault(vmClassSpec.Resources.Limits.Memory)
-	if requestsMemory != nil || limitsMemory != nil {
-		// TODO: Always override?
-		configSpec.MemoryAllocation = &vimtypes.ResourceAllocationInfo{
-			Shares: &vimtypes.SharesInfo{
-				Level: vimtypes.SharesLevelNormal,
-			},
-		}
+	// class specifies any.
+	setClassAllocation(
+		&configSpec.MemoryAllocation,
+		memoryMbDefault(vmClassSpec.Resources.Requests.Memory),
+		memoryMbDefault(vmClassSpec.Resources.Limits.Memory))
 
-		if requestsMemory != nil {
-			rsv := MemoryQuantityToMb(*requestsMemory)
-			configSpec.MemoryAllocation.Reservation = &rsv
+	// A class that names a shares default supplies it; otherwise the level
+	// stays Normal.
+	if s := vmClassSpec.Resources.Shares; s != nil {
+		if info := classSharesInfo(s.CPU); info != nil {
+			configSpec.CpuAllocation.Shares = info
 		}
-		if limitsMemory != nil {
-			lim := MemoryQuantityToMb(*limitsMemory)
-			configSpec.MemoryAllocation.Limit = &lim
-		} else {
-			configSpec.MemoryAllocation.Limit = ptr.To[int64](-1)
+		if info := classSharesInfo(s.Memory); info != nil {
+			configSpec.MemoryAllocation.Shares = info
 		}
-	} else {
-		initResourceAllocation(&configSpec.MemoryAllocation)
 	}
 
 	return configSpec
+}
+
+// setClassAllocation sets the class's typed reservation and limit on an
+// allocation.
+//
+// When the class ConfigSpec has an allocation, the typed values are laid over
+// it, so that its shares and other settings survive. When it has none, a typed
+// value is the whole allocation, with normal shares and an unlimited limit
+// unless the class sets one.
+func setClassAllocation(ap **vimtypes.ResourceAllocationInfo, reservation, limit *int64) {
+	if *ap == nil && (reservation != nil || limit != nil) {
+		*ap = &vimtypes.ResourceAllocationInfo{
+			Shares: &vimtypes.SharesInfo{
+				Level: vimtypes.SharesLevelNormal,
+			},
+			Reservation: reservation,
+			Limit:       limit,
+		}
+		if limit == nil {
+			(*ap).Limit = ptr.To[int64](-1)
+		}
+		return
+	}
+
+	if *ap != nil {
+		// Copy, so that the caller's ConfigSpec is not changed.
+		a := **ap
+		if reservation != nil {
+			a.Reservation = reservation
+		}
+		if limit != nil {
+			a.Limit = limit
+		}
+		*ap = &a
+	}
+	initResourceAllocation(ap)
+}
+
+// memoryMbDefault returns a pointer to the default of a class memory range in
+// MB, or nil when the range or its default is unset or zero.
+func memoryMbDefault(r *vmopv1.ResourceQuantityRange) *int64 {
+	if q := vmopv1.ClassResourceNonZeroDefault(r); q != nil {
+		return ptr.To(MemoryQuantityToMb(*q))
+	}
+	return nil
+}
+
+// classSharesInfo returns the vSphere shares a class default names, or nil when
+// the class names no usable default.
+func classSharesInfo(p *vmopv1.VirtualMachineClassSharesPolicy) *vimtypes.SharesInfo {
+	if p == nil || p.Level == nil || p.Level.Default == nil {
+		return nil
+	}
+	switch vmopv1.SharesLevel(*p.Level.Default) {
+	case vmopv1.SharesLevelLow:
+		return &vimtypes.SharesInfo{Level: vimtypes.SharesLevelLow}
+	case vmopv1.SharesLevelNormal:
+		return &vimtypes.SharesInfo{Level: vimtypes.SharesLevelNormal}
+	case vmopv1.SharesLevelHigh:
+		return &vimtypes.SharesInfo{Level: vimtypes.SharesLevelHigh}
+	case vmopv1.SharesLevelCustom:
+		if p.Value != nil && p.Value.Default != nil {
+			return &vimtypes.SharesInfo{
+				Level:  vimtypes.SharesLevelCustom,
+				Shares: *p.Value.Default,
+			}
+		}
+	}
+	return nil
 }
 
 // nonZeroMHzDefault returns a pointer to the default of a class CPU frequency

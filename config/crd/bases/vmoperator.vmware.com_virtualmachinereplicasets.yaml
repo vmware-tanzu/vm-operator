@@ -9525,24 +9525,18 @@ spec:
                           leads to the VM being resized.
                         type: string
                       cpu:
-                        anyOf:
-                        - type: integer
-                        - type: string
                         description: |-
-                          CPU is the guest-visible vCPU count and must be a whole number
-                          (e.g. "4"). Maps to ConfigSpec.NumCPUs.
+                          CPU is the guest-visible vCPU count. Maps to ConfigSpec.NumCPUs.
                           When set, overrides the corresponding VirtualMachineClass hardware
                           value.
 
                           An increase can be applied while the VM is powered on when
                           cpuAdvanced.hotAddEnabled is already enabled on the live VM; a
                           decrease always requires power-off.
-                        pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                        x-kubernetes-int-or-string: true
-                        x-kubernetes-validations:
-                        - message: CPU must be a whole number of vCPUs (e.g. '4').
-                            The 'm' (milli) suffix is not supported.
-                          rule: type(self) != string || !self.endsWith('m')
+                        format: int32
+                        maximum: 2147483647
+                        minimum: 1
+                        type: integer
                       cpuAdvanced:
                         description: |-
                           CPUAdvanced describes advanced CPU scheduling and topology configuration
@@ -11315,6 +11309,76 @@ spec:
                                   MemoryAllocation.Reservation and MemoryAllocation.Limit respectively.
                                 pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                 x-kubernetes-int-or-string: true
+                            type: object
+                          shares:
+                            description: |-
+                              Shares decides how the VM competes for CPU and memory with other VMs
+                              under contention. A nil value defers to the VM Class; when neither sets
+                              shares, vSphere's Normal level applies.
+                              Can be reconfigured while the VM is powered on.
+                            properties:
+                              cpu:
+                                description: |-
+                                  CPU describes the CPU shares.
+                                  Maps to CpuAllocation.Shares.
+                                properties:
+                                  level:
+                                    description: Level is Low, Normal, High or Custom.
+                                      Custom uses value.
+                                    enum:
+                                    - Low
+                                    - Normal
+                                    - High
+                                    - Custom
+                                    type: string
+                                  value:
+                                    description: |-
+                                      Value is the number of shares. It is required with level Custom, and
+                                      not allowed with any other level.
+                                    format: int32
+                                    maximum: 2147483647
+                                    type: integer
+                                required:
+                                - level
+                                type: object
+                                x-kubernetes-validations:
+                                - message: value is required with level Custom and
+                                    is not allowed with any other level
+                                  rule: 'self.level == ''Custom'' ? has(self.value)
+                                    : !has(self.value)'
+                                - message: value must be positive
+                                  rule: '!has(self.value) || self.value >= 1'
+                              memory:
+                                description: |-
+                                  Memory describes the memory shares.
+                                  Maps to MemoryAllocation.Shares.
+                                properties:
+                                  level:
+                                    description: Level is Low, Normal, High or Custom.
+                                      Custom uses value.
+                                    enum:
+                                    - Low
+                                    - Normal
+                                    - High
+                                    - Custom
+                                    type: string
+                                  value:
+                                    description: |-
+                                      Value is the number of shares. It is required with level Custom, and
+                                      not allowed with any other level.
+                                    format: int32
+                                    maximum: 2147483647
+                                    type: integer
+                                required:
+                                - level
+                                type: object
+                                x-kubernetes-validations:
+                                - message: value is required with level Custom and
+                                    is not allowed with any other level
+                                  rule: 'self.level == ''Custom'' ? has(self.value)
+                                    : !has(self.value)'
+                                - message: value must be positive
+                                  rule: '!has(self.value) || self.value >= 1'
                             type: object
                         type: object
                         x-kubernetes-validations:

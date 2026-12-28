@@ -208,7 +208,7 @@ func TestVirtualMachineConversion(t *testing.T) {
 				name: "spec.cpu and spec.memory",
 				hub: &vmopv1.VirtualMachine{
 					Spec: vmopv1.VirtualMachineSpec{
-						CPU:    ptr.To(resource.MustParse("4")),
+						CPU:    ptr.To[int32](4),
 						Memory: ptr.To(resource.MustParse("8Gi")),
 					},
 				},
@@ -240,10 +240,26 @@ func TestVirtualMachineConversion(t *testing.T) {
 				},
 			},
 			{
+				name: "spec.resources.shares",
+				hub: &vmopv1.VirtualMachine{
+					Spec: vmopv1.VirtualMachineSpec{
+						Resources: &vmopv1.VirtualMachineResourcesSpec{
+							Shares: &vmopv1.VirtualMachineResourceShares{
+								CPU: &vmopv1.VirtualMachineSharesSpec{Level: vmopv1.SharesLevelHigh},
+								Memory: &vmopv1.VirtualMachineSharesSpec{
+									Level: vmopv1.SharesLevelCustom,
+									Value: ptr.To[int32](4000),
+								},
+							},
+						},
+					},
+				},
+			},
+			{
 				name: "spec.cpu, spec.memory, and spec.resources requests + limits",
 				hub: &vmopv1.VirtualMachine{
 					Spec: vmopv1.VirtualMachineSpec{
-						CPU:    ptr.To(resource.MustParse("8")),
+						CPU:    ptr.To[int32](8),
 						Memory: ptr.To(resource.MustParse("16Gi")),
 						Resources: &vmopv1.VirtualMachineResourcesSpec{
 							Requests: &vmopv1.VirtualMachineResourceQuantity{
@@ -353,7 +369,7 @@ func TestVirtualMachineConversion(t *testing.T) {
 				name: "spec.resources + spec.cpuAdvanced + spec.memoryAdvanced combined",
 				hub: &vmopv1.VirtualMachine{
 					Spec: vmopv1.VirtualMachineSpec{
-						CPU:    ptr.To(resource.MustParse("4")),
+						CPU:    ptr.To[int32](4),
 						Memory: ptr.To(resource.MustParse("8Gi")),
 						Resources: &vmopv1.VirtualMachineResourcesSpec{
 							Requests: &vmopv1.VirtualMachineResourceQuantity{
@@ -979,7 +995,7 @@ func TestVirtualMachineReplicaSetFlexAPIRoundTrip(t *testing.T) {
 						Template: vmopv1.VirtualMachineTemplateSpec{
 							Spec: vmopv1.VirtualMachineSpec{
 								ReservedProfileName: profile,
-								CPU:                 ptr.To(resource.MustParse("4")),
+								CPU:                 ptr.To[int32](4),
 								Memory:              ptr.To(resource.MustParse("8Gi")),
 								Resources: &vmopv1.VirtualMachineResourcesSpec{
 									Requests: &vmopv1.VirtualMachineResourceQuantity{

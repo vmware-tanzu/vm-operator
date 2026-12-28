@@ -8,7 +8,7 @@
 
 ## Summary
 
-VM Operator E2E setup and several framework helpers assume direct access to the vCenter and Supervisor management endpoints. On a Nimbus isolated testbed those endpoints sit behind a single perimeter jumphost, and restricted UTS containers cannot rely on privileged routing or `sshuttle`. This feature lets the existing E2E suites bootstrap and run against isolated testbeds using application-layer connectivity, independent of `NETWORK=vds|nsx`, while preserving ordinary testbeds and local development.
+VM Operator E2E setup and several framework helpers assume direct access to the vCenter and Supervisor management endpoints. On a Nimbus isolated testbed those endpoints sit behind a single perimeter jumphost, and restricted UTS containers cannot rely on privileged routing or `sshuttle`. This feature lets the existing E2E suites bootstrap and run against isolated testbeds using application-layer connectivity, independent of the cluster's network provider (VDS or NSX), while preserving ordinary testbeds and local development.
 
 ## Goals
 

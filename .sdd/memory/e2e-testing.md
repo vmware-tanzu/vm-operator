@@ -36,7 +36,7 @@ E2E_NAMESPACE=my-ns make e2e-smoke
 make test-e2e GINKGO_ARGS="-v --trace"
 ```
 
-Config file: `test/e2e/vmservice/config/wcp.yaml`. Env vars such as `NETWORK`, `STORAGE_CLASS`, `E2E_NAMESPACE`, `TEST_FOCUS`, etc. are documented in the README table.
+Config file: `test/e2e/vmservice/config/wcp.yaml`. Env vars such as `STORAGE_CLASS`, `E2E_NAMESPACE`, `TEST_FOCUS`, etc. are documented in the README table.
 
 ## Writing tests
 

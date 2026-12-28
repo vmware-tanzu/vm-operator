@@ -2,7 +2,6 @@
 infraConfig:
   infraName: "wcp"
   kubeconfigPath: "${E2E_KUBECONFIG_PATH:-$HOME/.kube/wcp-config}"
-  networkingTopology: "${NETWORK:-vds}"
   managementClusterConfig:
     managementClusterName: "wcp"
     resources:

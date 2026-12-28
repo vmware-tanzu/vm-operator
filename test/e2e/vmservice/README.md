@@ -61,7 +61,6 @@ export KUBECONFIG=~/.kube/wcp-config
 export VCSA_IP="<VC IP>"
 export SSH_PASSWORD="<VC Password>"
 export VCSA_PASSWORD="${SSH_PASSWORD}"
-export NETWORK="vds"                # vds or nsx.
 ```
 
 Run the tests

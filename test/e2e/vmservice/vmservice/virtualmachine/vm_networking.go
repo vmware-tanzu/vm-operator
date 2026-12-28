@@ -235,7 +235,7 @@ func VMNetworkSpec(ctx context.Context, inputGetter func() VMNetworkSpecInput) {
 	})
 
 	It("Should allow network interface to be moved to a different subnet when mutability cap is enabled", Label("smoke"), func() {
-		if !vmoperator.IsNetworkNsxtVPC(ctx, svClusterClient, config) {
+		if !config.IsVPC() {
 			Skip("Test requires VPC networking environment to create SubnetSet")
 		}
 
@@ -355,7 +355,7 @@ func VMNetworkSpec(ctx context.Context, inputGetter func() VMNetworkSpecInput) {
 		createExternalNetIf := func(suffix string) (ctrlclient.Object, *vmopv1common.LocalObjectRef) {
 			GinkgoHelper()
 
-			netIf, ref := newExternalNetworkInterface(ctx, config, svClusterClient, input.WCPNamespaceName, vmName+"-"+suffix)
+			netIf, ref := newExternalNetworkInterface(config, input.WCPNamespaceName, vmName+"-"+suffix)
 			DeferCleanup(func(ctx context.Context) {
 				Expect(ctrlclient.IgnoreNotFound(adminClient.Delete(ctx, netIf))).To(Succeed(),
 					"failed to delete external network interface %s", netIf.GetName())
@@ -450,7 +450,7 @@ func VMNetworkSpec(ctx context.Context, inputGetter func() VMNetworkSpecInput) {
 
 		It("Should create a VirtualMachine with mixed interfaces once its external network interfaces exist", func() {
 			// The first external interface does not exist when the VM is created.
-			missingNetIf, missingRef := newExternalNetworkInterface(ctx, config, svClusterClient, input.WCPNamespaceName, vmName+"-external1")
+			missingNetIf, missingRef := newExternalNetworkInterface(config, input.WCPNamespaceName, vmName+"-external1")
 			DeferCleanup(func(ctx context.Context) {
 				Expect(ctrlclient.IgnoreNotFound(adminClient.Delete(ctx, missingNetIf))).To(Succeed(),
 					"failed to delete external network interface %s", missingNetIf.GetName())
@@ -612,7 +612,7 @@ func VMNetworkSpec(ctx context.Context, inputGetter func() VMNetworkSpecInput) {
 			vmoperator.WaitForVirtualMachineToExist(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
 
 			// The webhook rejects the reference before the CR needs to exist.
-			_, externalRef := newExternalNetworkInterface(ctx, config, svClusterClient, input.WCPNamespaceName, vmName+"-external")
+			_, externalRef := newExternalNetworkInterface(config, input.WCPNamespaceName, vmName+"-external")
 
 			Eventually(func() error {
 				return vmoperator.PatchVirtualMachine(ctx, svClusterClient, input.WCPNamespaceName, vmName,

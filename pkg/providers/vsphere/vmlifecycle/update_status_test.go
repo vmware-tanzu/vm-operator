@@ -89,11 +89,7 @@ var _ = Describe("UpdateStatus", func() {
 		Expect(task.Wait(ctx)).To(Succeed())
 
 		// Initialize with the expected properties. Tests can overwrite this if needed.
-		Expect(vcVM.Properties(
-			ctx,
-			vcVM.Reference(),
-			vsphere.VMUpdatePropertiesSelector,
-			&vmCtx.MoVM)).To(Succeed())
+		Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 
 		data = vmlifecycle.ReconcileStatusData{
 			NetworkDeviceKeysToSpecIdxNaming: map[int32]int{},
@@ -113,15 +109,12 @@ var _ = Describe("UpdateStatus", func() {
 	When("properties are refetched", func() {
 		BeforeEach(func() {
 			vmCtx.MoVM = mo.VirtualMachine{}
-			Expect(vcVM.Properties(
-				ctx,
-				vcVM.Reference(),
-				vsphere.VMUpdatePropertiesSelector,
-				&vmCtx.MoVM)).To(Succeed())
+			Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 		})
 		Specify("the status is created from the properties fetched from vsphere", func() {
-			moVM := mo.VirtualMachine{}
-			Expect(vcVM.Properties(ctx, vcVM.Reference(), vsphere.VMUpdatePropertiesSelector, &moVM)).To(Succeed())
+			fetched := pkgctx.VirtualMachineContext{Context: ctx}
+			Expect(vsphere.GetVMUpdateProperties(&fetched, vcVM)).To(Succeed())
+			moVM := fetched.MoVM
 
 			Expect(vmCtx.VM.Status.BiosUUID).To(Equal(moVM.Summary.Config.Uuid))
 			Expect(vmCtx.VM.Status.InstanceUUID).To(Equal(moVM.Summary.Config.InstanceUuid))
@@ -3478,6 +3471,19 @@ var _ = Describe("UpdateStatus", func() {
 			It("Sets Zone", assertZones)
 		})
 
+		Context("ResourcePool properties were not returned", func() {
+			It("Returns an error and does not set Zone", func() {
+				delete(vmCtx.VM.Labels, corev1.LabelTopologyZone)
+				vmCtx.VM.Status.Zone = ""
+				vmCtx.MoResourcePool = nil
+
+				err := vmlifecycle.ReconcileStatus(vmCtx, ctx.Client, vcVM, data)
+				Expect(err).To(MatchError(ContainSubstring("cannot determine zone")))
+				Expect(vmCtx.VM.Labels).ToNot(HaveKey(corev1.LabelTopologyZone))
+				Expect(vmCtx.VM.Status.Zone).To(BeEmpty())
+			})
+		})
+
 		Context("Label and status are both set", func() {
 			BeforeEach(func() {
 				vmCtx.VM.Labels[corev1.LabelTopologyZone] = zoneName
@@ -4882,6 +4888,61 @@ var _ = Describe("UpdateStatus", func() {
 			})
 		})
 
+		Context("NodeName", func() {
+			When("the VM runs on a host", func() {
+				var hostName string
+
+				BeforeEach(func() {
+					host, err := vcVM.HostSystem(vmCtx)
+					Expect(err).ToNot(HaveOccurred())
+					hostName, err = host.ObjectName(vmCtx)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(hostName).ToNot(BeEmpty())
+
+					hostRef := host.Reference()
+					vmCtx.MoVM.Summary.Runtime.Host = &hostRef
+					vmCtx.MoHost = &mo.HostSystem{
+						ManagedEntity: mo.ManagedEntity{
+							ExtensibleManagedObject: mo.ExtensibleManagedObject{Self: hostRef},
+							Name:                    hostName,
+						},
+					}
+					vmCtx.VM.Status.NodeName = ""
+				})
+
+				It("sets NodeName to the host's name", func() {
+					Expect(vmCtx.VM.Status.NodeName).To(Equal(hostName))
+				})
+			})
+
+			When("the VM does not run on a host", func() {
+				BeforeEach(func() {
+					vmCtx.VM.Status.NodeName = "old-host"
+					vmCtx.MoVM.Summary.Runtime.Host = nil
+					vmCtx.MoHost = nil
+				})
+
+				It("clears NodeName", func() {
+					Expect(vmCtx.VM.Status.NodeName).To(BeEmpty())
+				})
+			})
+		})
+
+		Context("NodeName when the host properties were not returned", func() {
+			It("returns an error and does not change NodeName", func() {
+				host, err := vcVM.HostSystem(vmCtx)
+				Expect(err).ToNot(HaveOccurred())
+				hostRef := host.Reference()
+				vmCtx.MoVM.Summary.Runtime.Host = &hostRef
+				vmCtx.VM.Status.NodeName = "old-host"
+				vmCtx.MoHost = nil
+
+				err = vmlifecycle.ReconcileStatus(vmCtx, ctx.Client, vcVM, data)
+				Expect(err).To(MatchError(ContainSubstring("cannot determine node name")))
+				Expect(vmCtx.VM.Status.NodeName).To(Equal("old-host"))
+			})
+		})
+
 		Context("Provider.HostID", func() {
 			When("the VM runs on a host", func() {
 				var hostRef vimtypes.ManagedObjectReference
@@ -5627,11 +5688,7 @@ var _ = Describe("Group status", func() {
 		vcVM, err = ctx.Finder.VirtualMachine(ctx, "DC0_C0_RP0_VM0")
 		Expect(err).ToNot(HaveOccurred())
 
-		Expect(vcVM.Properties(
-			ctx,
-			vcVM.Reference(),
-			vsphere.VMUpdatePropertiesSelector,
-			&vmCtx.MoVM)).To(Succeed())
+		Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 
 		data = vmlifecycle.ReconcileStatusData{
 			NetworkDeviceKeysToSpecIdxNaming: map[int32]int{},
@@ -5746,11 +5803,7 @@ var _ = Describe("Hardware status", func() {
 		vcVM, err = ctx.Finder.VirtualMachine(ctx, "DC0_C0_RP0_VM0")
 		Expect(err).ToNot(HaveOccurred())
 
-		Expect(vcVM.Properties(
-			ctx,
-			vcVM.Reference(),
-			vsphere.VMUpdatePropertiesSelector,
-			&vmCtx.MoVM)).To(Succeed())
+		Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 
 		data = vmlifecycle.ReconcileStatusData{
 			NetworkDeviceKeysToSpecIdxNaming: map[int32]int{},
@@ -6470,11 +6523,7 @@ var _ = Describe("ExtraConfig status", func() {
 		vcVM, err = ctx.Finder.VirtualMachine(ctx, "DC0_C0_RP0_VM0")
 		Expect(err).ToNot(HaveOccurred())
 
-		Expect(vcVM.Properties(
-			ctx,
-			vcVM.Reference(),
-			vsphere.VMUpdatePropertiesSelector,
-			&vmCtx.MoVM)).To(Succeed())
+		Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 
 		data = vmlifecycle.ReconcileStatusData{
 			NetworkDeviceKeysToSpecIdxNaming: map[int32]int{},
@@ -6858,11 +6907,7 @@ var _ = Describe("NetworkExtraConfig status", func() {
 		vcVM, err = ctx.Finder.VirtualMachine(ctx, "DC0_C0_RP0_VM0")
 		Expect(err).ToNot(HaveOccurred())
 
-		Expect(vcVM.Properties(
-			ctx,
-			vcVM.Reference(),
-			vsphere.VMUpdatePropertiesSelector,
-			&vmCtx.MoVM)).To(Succeed())
+		Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 
 		data = vmlifecycle.ReconcileStatusData{}
 	})
@@ -7064,11 +7109,7 @@ var _ = Describe("Guest status", func() {
 		vcVM, err = ctx.Finder.VirtualMachine(ctx, "DC0_C0_RP0_VM0")
 		Expect(err).ToNot(HaveOccurred())
 
-		Expect(vcVM.Properties(
-			ctx,
-			vcVM.Reference(),
-			vsphere.VMUpdatePropertiesSelector,
-			&vmCtx.MoVM)).To(Succeed())
+		Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 
 		data = vmlifecycle.ReconcileStatusData{
 			NetworkDeviceKeysToSpecIdxNaming: map[int32]int{},
@@ -7165,11 +7206,7 @@ var _ = Describe("Snapshot status", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		// Initialize with the expected properties. Tests can overwrite this if needed.
-		Expect(vcVM.Properties(
-			ctx,
-			vcVM.Reference(),
-			vsphere.VMUpdatePropertiesSelector,
-			&vmCtx.MoVM)).To(Succeed())
+		Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 
 		data = vmlifecycle.ReconcileStatusData{
 			NetworkDeviceKeysToSpecIdxNaming: map[int32]int{},

@@ -6,6 +6,7 @@ package vmlifecycle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"reflect"
@@ -34,7 +35,6 @@ import (
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/network"
-	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/vcenter"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine/extraconfig"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine/networkextraconfig"
@@ -98,8 +98,8 @@ func ReconcileStatus(
 	errs = append(errs, reconcileStatusHardwareVersion(vmCtx, k8sClient, vcVM, data)...)
 	errs = append(errs, reconcileStatusGuest(vmCtx, k8sClient, vcVM, data)...)
 	errs = append(errs, reconcileStatusStorage(vmCtx, k8sClient, vcVM, data)...)
-	errs = append(errs, reconcileStatusZone(vmCtx, k8sClient, vcVM, data)...)
-	errs = append(errs, reconcileStatusNodeName(vmCtx, k8sClient, vcVM, data)...)
+	errs = append(errs, reconcileStatusZone(vmCtx, k8sClient, data)...)
+	errs = append(errs, reconcileStatusNodeName(vmCtx, k8sClient, data)...)
 	errs = append(errs, reconcileStatusController(vmCtx, k8sClient, vcVM, data)...)
 
 	cfg := pkgcfg.FromContext(vmCtx.Context)
@@ -492,7 +492,6 @@ func reconcileStatusHardwareVersion(
 func reconcileStatusZone(
 	vmCtx pkgctx.VirtualMachineContext,
 	k8sClient ctrlclient.Client,
-	vcVM *object.VirtualMachine,
 	_ ReconcileStatusData) []error {
 
 	var errs []error
@@ -503,13 +502,12 @@ func reconcileStatusZone(
 	// The label value is protected by the VM validation webhook for non-privileged users,
 	// but in case the value was accidentally changed by like kube-admin relook the zone.
 	if zoneLabel == "" || zoneLabel != zoneStatus {
-		clusterMoRef, err := vcenter.GetResourcePoolOwnerMoRef(
-			vmCtx, vcVM.Client(), vmCtx.MoVM.ResourcePool.Value)
-		if err != nil {
-			errs = append(errs, err)
+		if vmCtx.MoResourcePool == nil {
+			errs = append(errs, errors.New(
+				"cannot determine zone: VM resource pool properties were not returned by vCenter"))
 		} else {
 			zoneName, err := topology.LookupZoneForClusterMoID(
-				vmCtx, k8sClient, clusterMoRef.Value)
+				vmCtx, k8sClient, vmCtx.MoResourcePool.Owner.Value)
 			if err != nil {
 				errs = append(errs, err)
 			} else {
@@ -602,20 +600,22 @@ func reconcileStatusStorage(
 func reconcileStatusNodeName(
 	vmCtx pkgctx.VirtualMachineContext,
 	_ ctrlclient.Client,
-	vcVM *object.VirtualMachine,
 	_ ReconcileStatusData) []error {
 
-	var errs []error
-
-	nodeName, err := getRuntimeHostHostname(
-		vmCtx, vcVM, vmCtx.MoVM.Summary.Runtime.Host)
-	if err != nil {
-		errs = append(errs, err)
-	} else {
-		vmCtx.VM.Status.NodeName = nodeName
+	host := vmCtx.MoVM.Summary.Runtime.Host
+	if host == nil {
+		vmCtx.VM.Status.NodeName = ""
+		return nil
 	}
 
-	return errs
+	if vmCtx.MoHost == nil {
+		return []error{fmt.Errorf(
+			"cannot determine node name: properties of VM host %s were not returned by vCenter",
+			host.Value)}
+	}
+
+	vmCtx.VM.Status.NodeName = vmCtx.MoHost.Name
+	return nil
 }
 
 // updateProbeStatus updates a VM's status with the results of the configured
@@ -681,17 +681,6 @@ func reconcileStatusProbe(
 	conditions.Set(vmCtx.VM, cond)
 
 	return nil
-}
-
-func getRuntimeHostHostname(
-	ctx context.Context,
-	vcVM *object.VirtualMachine,
-	host *vimtypes.ManagedObjectReference) (string, error) {
-
-	if host != nil {
-		return object.NewHostSystem(vcVM.Client(), *host).ObjectName(ctx)
-	}
-	return "", nil
 }
 
 // extractIPFromAddress extracts the IP address from a string that may contain CIDR notation.

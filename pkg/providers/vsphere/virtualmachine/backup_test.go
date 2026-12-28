@@ -102,8 +102,7 @@ func backupTests() {
 					VM:      builder.DummyVirtualMachine(),
 				}
 
-				err = vcVM.Properties(vmCtx, vcVM.Reference(), vsphere.VMUpdatePropertiesSelector, &vmCtx.MoVM)
-				Expect(err).NotTo(HaveOccurred())
+				Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 
 				// Add last-apply annotation and managed fields to verify they are not backed up in VM's ExtraConfig.
 				vmCtx.VM.Annotations[corev1.LastAppliedConfigAnnotation] = "last-applied-vm"
@@ -359,8 +358,7 @@ func backupTests() {
 						})
 						Expect(err).NotTo(HaveOccurred())
 
-						err = vcVM.Properties(vmCtx, vcVM.Reference(), vsphere.VMUpdatePropertiesSelector, &vmCtx.MoVM)
-						Expect(err).NotTo(HaveOccurred())
+						Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 					})
 
 					It("Should skip backing up VM resource YAML in ExtraConfig", func() {
@@ -567,8 +565,7 @@ func backupTests() {
 						})
 						Expect(err).NotTo(HaveOccurred())
 
-						err = vcVM.Properties(vmCtx, vcVM.Reference(), vsphere.VMUpdatePropertiesSelector, &vmCtx.MoVM)
-						Expect(err).NotTo(HaveOccurred())
+						Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 					})
 
 					It("Should skip backing up the additional resource YAML in ExtraConfig", func() {
@@ -733,8 +730,7 @@ func backupTests() {
 
 						Expect(virtualmachine.BackupVirtualMachine(backupOpts)).To(MatchError(virtualmachine.ErrBackingUp))
 
-						err := vcVM.Properties(vmCtx, vcVM.Reference(), vsphere.VMUpdatePropertiesSelector, &backupOpts.VMCtx.MoVM)
-						Expect(err).NotTo(HaveOccurred())
+						Expect(vsphere.GetVMUpdateProperties(&backupOpts.VMCtx, vcVM)).To(Succeed())
 
 						backupOpts.DiskUUIDToPVC = nil
 
@@ -782,8 +778,7 @@ func backupTests() {
 							})
 							Expect(err).NotTo(HaveOccurred())
 
-							err = vcVM.Properties(vmCtx, vcVM.Reference(), vsphere.VMUpdatePropertiesSelector, &vmCtx.MoVM)
-							Expect(err).NotTo(HaveOccurred())
+							Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 						})
 
 						It("pause backup if annotation is newer than backup extra config version", func() {
@@ -853,8 +848,7 @@ func backupTests() {
 							})
 							Expect(err).NotTo(HaveOccurred())
 
-							err = vcVM.Properties(vmCtx, vcVM.Reference(), vsphere.VMUpdatePropertiesSelector, &vmCtx.MoVM)
-							Expect(err).NotTo(HaveOccurred())
+							Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 						})
 
 						It("try backup", func() {
@@ -941,8 +935,7 @@ func backupTests() {
 							})
 							Expect(err).NotTo(HaveOccurred())
 
-							err = vcVM.Properties(vmCtx, vcVM.Reference(), vsphere.VMUpdatePropertiesSelector, &vmCtx.MoVM)
-							Expect(err).NotTo(HaveOccurred())
+							Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 						})
 
 						It("backup fails", func() {
@@ -986,8 +979,7 @@ func backupTests() {
 							})
 							Expect(err).NotTo(HaveOccurred())
 
-							err = vcVM.Properties(vmCtx, vcVM.Reference(), vsphere.VMUpdatePropertiesSelector, &vmCtx.MoVM)
-							Expect(err).NotTo(HaveOccurred())
+							Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 						})
 
 						It("backup fails", func() {
@@ -1056,8 +1048,7 @@ func backupTests() {
 							}
 							Expect(virtualmachine.BackupVirtualMachine(backupOpts)).To(MatchError(virtualmachine.ErrBackingUp))
 
-							err := vcVM.Properties(vmCtx, vcVM.Reference(), vsphere.VMUpdatePropertiesSelector, &vmCtx.MoVM)
-							Expect(err).NotTo(HaveOccurred())
+							Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 						})
 
 						It("Should skip backing up classic disk data", func() {
@@ -1085,8 +1076,7 @@ func backupTests() {
 							}
 							Expect(virtualmachine.BackupVirtualMachine(backupOpts)).To(MatchError(virtualmachine.ErrBackingUp))
 
-							err := vcVM.Properties(vmCtx, vcVM.Reference(), vsphere.VMUpdatePropertiesSelector, &vmCtx.MoVM)
-							Expect(err).NotTo(HaveOccurred())
+							Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 						})
 
 						It("Should clear classic disk data backup if no classic disks in ExtraConfig", func() {

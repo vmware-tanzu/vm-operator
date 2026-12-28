@@ -723,7 +723,6 @@ var _ = Describe("UpdateVirtualMachine", func() {
 		vmCtx      pkgctx.VirtualMachineContext
 		updateArgs *session.VMUpdateArgs
 		resizeArgs *session.VMResizeArgs
-		vmProps    = vsphere.VMUpdatePropertiesSelector
 	)
 
 	BeforeEach(func() {
@@ -818,7 +817,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(t.Wait(ctx)).To(Succeed())
 
-		Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+		Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 
 		sess = &session.Session{
 			Client:       vcClient,
@@ -876,7 +875,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 				Expect(task.Wait(ctx)).To(Succeed())
 			}
 		}
-		Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+		Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 		if resize {
 			Expect(vmopv1util.SetLastResizedAnnotationClassName(vm, "old-class")).To(Succeed())
 			vm.Spec.ClassName = "new-class"
@@ -887,7 +886,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 			task, err := vcVM.Suspend(ctx)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(task.Wait(ctx)).To(Succeed())
-			Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+			Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 			Expect(vmCtx.MoVM.Runtime.PowerState).To(Equal(vimtypes.VirtualMachinePowerStateSuspended))
 		} else if lifecycleState == "running task" {
 			vmCtx.Context = pkgctx.WithVMRecentTasks(vmCtx.Context, []vimtypes.TaskInfo{{
@@ -904,7 +903,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 
 			err := sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)
 			Expect(err == nil || errors.Is(err, session.ErrReconfigure)).To(BeTrue(), "update returned %v", err)
-			Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+			Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 			// Affinity is skipped while the VM is paused.
 			Expect(virtualmachine.GetVMTagsFromExtraConfig(vmCtx.MoVM.Config)).To(BeEmpty())
 			policyRecord, _ := object.OptionValueList(vmCtx.MoVM.Config.ExtraConfig).GetString(virtualmachine.ExtraConfigPlacementPoliciesKey)
@@ -919,7 +918,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 		Eventually(func(g Gomega) {
 			err := sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)
 			g.Expect(err == nil || errors.Is(err, session.ErrReconfigure) || errors.Is(err, vmlifecycle.ErrBootstrapCustomize)).To(BeTrue(), "update returned %v", err)
-			g.Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+			g.Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 			g.Expect(virtualmachine.GetVMTagsFromExtraConfig(vmCtx.MoVM.Config)).To(Equal([]string{"vmoperator:af-pds-pde-host-0d65cedea5c5987a-app:nginx", "vmoperator:app:nginx"}))
 		}).Should(Succeed())
 		policyRecord, ok := object.OptionValueList(vmCtx.MoVM.Config.ExtraConfig).GetString(virtualmachine.ExtraConfigPlacementPoliciesKey)
@@ -933,7 +932,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 		vm.Spec.Affinity = nil
 		err = sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)
 		Expect(err == nil || errors.Is(err, session.ErrReconfigure) || errors.Is(err, vmlifecycle.ErrBootstrapCustomize)).To(BeTrue(), "update returned %v", err)
-		Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+		Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 		Expect(virtualmachine.GetVMTagsFromExtraConfig(vmCtx.MoVM.Config)).To(HaveLen(2))
 	},
 		Entry("powered off", false, false, ""),
@@ -984,7 +983,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 
 			err := sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)
 			Expect(err == nil || errors.Is(err, session.ErrReconfigure)).To(BeTrue(), "update returned %v", err)
-			Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+			Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 		}
 
 		versionOf := func() string {
@@ -1107,7 +1106,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 			vm.Spec.Affinity = affinity("db")
 			failCreate = true
 			Expect(update()).To(MatchError(ContainSubstring("injected tag create failure")))
-			Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+			Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 			Expect(virtualmachine.GetVMTagsFromExtraConfig(vmCtx.MoVM.Config)).To(BeEmpty())
 			policyRecord, _ := object.OptionValueList(vmCtx.MoVM.Config.ExtraConfig).GetString(virtualmachine.ExtraConfigPlacementPoliciesKey)
 			Expect(policyRecord).To(BeEmpty())
@@ -1130,7 +1129,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 				t, err := vcVM.PowerOff(ctx)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(t.Wait(ctx)).To(Succeed())
-				Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+				Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 			case vimtypes.VirtualMachinePowerStatePoweredOff:
 				// The VM is already powered off.
 			}
@@ -1164,13 +1163,13 @@ var _ = Describe("UpdateVirtualMachine", func() {
 			It("should resize the boot disk", func() {
 				// Reconfigure
 				Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(MatchError(session.ErrReconfigure))
-				Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+				Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 				// Customize
 				Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(MatchError(vmlifecycle.ErrBootstrapCustomize))
-				Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+				Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 				// No-op
 				Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(Succeed())
-				Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+				Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 
 				vmDevs := object.VirtualDeviceList(vmCtx.MoVM.Config.Hardware.Device)
 				disks := vmDevs.SelectByType(&vimtypes.VirtualDisk{})
@@ -1205,7 +1204,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 			It("should resize the boot disk", func() {
 				err := sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)
 				Expect(err == nil || errors.Is(err, session.ErrReconfigure)).To(BeTrue())
-				Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+				Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 
 				vmDevs := object.VirtualDeviceList(vmCtx.MoVM.Config.Hardware.Device)
 				disks := vmDevs.SelectByType(&vimtypes.VirtualDisk{})
@@ -1250,7 +1249,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 				// There is no reconfigure since the resize is skipped. The PVC
 				// is not attached since there is no volume controller here.
 				Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(MatchError(ContainSubstring("persistent volumes is pending")))
-				Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+				Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 
 				devs := object.VirtualDeviceList(vmCtx.MoVM.Config.Hardware.Device)
 				disks := devs.SelectByType(&vimtypes.VirtualDisk{})
@@ -1281,7 +1280,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 				// There is no reconfigure since the resize is skipped, so the next
 				// step is customize.
 				Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(MatchError(vmlifecycle.ErrBootstrapCustomize))
-				Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+				Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 
 				devs := object.VirtualDeviceList(vmCtx.MoVM.Config.Hardware.Device)
 				disks := devs.SelectByType(&vimtypes.VirtualDisk{})
@@ -1315,7 +1314,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 				// There is no reconfigure since the resize is skipped, so the next
 				// step is customize.
 				Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(MatchError(vmlifecycle.ErrBootstrapCustomize))
-				Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+				Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 
 				devs := object.VirtualDeviceList(vmCtx.MoVM.Config.Hardware.Device)
 				disks := devs.SelectByType(&vimtypes.VirtualDisk{})
@@ -1331,10 +1330,10 @@ var _ = Describe("UpdateVirtualMachine", func() {
 			It("should customize the VM", func() {
 				// Customize
 				Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(MatchError(vmlifecycle.ErrBootstrapCustomize))
-				Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+				Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 				// No-op
 				Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(Succeed())
-				Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+				Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 				assertUpdate()
 			})
 		})
@@ -1357,10 +1356,10 @@ var _ = Describe("UpdateVirtualMachine", func() {
 				It("should customize VM", func() {
 					// Customize
 					Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(MatchError(vmlifecycle.ErrBootstrapCustomize))
-					Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+					Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 					// No-op
 					Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(Succeed())
-					Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+					Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 					assertUpdate()
 				})
 			})
@@ -1400,13 +1399,13 @@ var _ = Describe("UpdateVirtualMachine", func() {
 				It("should update the VM with the specified guest ID", func() {
 					// Reconfigure
 					Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(MatchError(session.ErrReconfigure))
-					Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+					Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 					// Customize
 					Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(MatchError(vmlifecycle.ErrBootstrapCustomize))
-					Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+					Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 					// No-op
 					Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(Succeed())
-					Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+					Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 					Expect(vmCtx.MoVM.Config.GuestId).To(Equal("vmwarePhoton64Guest"))
 					assertUpdate()
 				})
@@ -1428,10 +1427,10 @@ var _ = Describe("UpdateVirtualMachine", func() {
 
 					// Customize
 					Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(MatchError(vmlifecycle.ErrBootstrapCustomize))
-					Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+					Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 					// No-op
 					Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(Succeed())
-					Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+					Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 
 					Expect(conditions.Get(vm, vmopv1.GuestIDReconfiguredCondition)).To(BeNil())
 					assertUpdate()
@@ -1487,10 +1486,10 @@ var _ = Describe("UpdateVirtualMachine", func() {
 			It("should reconfigure the VM with the expected CD-ROM device", func() {
 				// Reconfigure
 				Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(MatchError(session.ErrReconfigure))
-				Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+				Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 				// No-op
 				Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(Succeed())
-				Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+				Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 
 				cdromDeviceList := object.VirtualDeviceList(vmCtx.MoVM.Config.Hardware.Device).SelectByType(&vimtypes.VirtualCdrom{})
 				Expect(cdromDeviceList).To(HaveLen(1))
@@ -1525,10 +1524,10 @@ var _ = Describe("UpdateVirtualMachine", func() {
 				It("should reconfigure the VM without resizing the boot disk", func() {
 					// Reconfigure
 					Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(MatchError(session.ErrReconfigure))
-					Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+					Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 					// No-op
 					Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(Succeed())
-					Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+					Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 
 					vmDevs := object.VirtualDeviceList(vmCtx.MoVM.Config.Hardware.Device)
 					disks := vmDevs.SelectByType(&vimtypes.VirtualDisk{})
@@ -1648,7 +1647,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 
 					By("Verifying policy tags were added to ExtraConfig", func() {
 						// Refresh VM properties
-						Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+						Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 
 						Expect(vmCtx.MoVM.Config).ToNot(BeNil())
 						Expect(vmCtx.MoVM.Config.ExtraConfig).ToNot(BeNil())
@@ -1717,7 +1716,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 						err := sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)
 						Expect(errors.Is(err, vsphere.ErrReconfigure)).To(BeTrue())
 
-						Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+						Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 
 						ecMap := pkgutil.OptionValues(vmCtx.MoVM.Config.ExtraConfig).StringMap()
 						Expect(ecMap[vmconfpolicy.ExtraConfigPolicyTagsKey]).To(ContainSubstring(policyTag1ID))
@@ -1753,7 +1752,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 					})
 
 					By("Verifying policy tags were updated", func() {
-						Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+						Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 
 						ecMap := pkgutil.OptionValues(vmCtx.MoVM.Config.ExtraConfig).StringMap()
 
@@ -1829,7 +1828,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 
 					By("Verifying no policy tags were added to ExtraConfig", func() {
 						// Refresh VM properties
-						Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+						Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 
 						if vmCtx.MoVM.Config != nil && vmCtx.MoVM.Config.ExtraConfig != nil {
 							ecMap := pkgutil.OptionValues(vmCtx.MoVM.Config.ExtraConfig).StringMap()
@@ -1849,7 +1848,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 
 						// Second update
 						Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(Succeed())
-						Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+						Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 					})
 
 					By("Verifying no policy tags throughout updates", func() {
@@ -1891,7 +1890,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 						err := sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)
 						Expect(errors.Is(err, vsphere.ErrReconfigure)).To(BeTrue())
 						// Refresh VM properties
-						Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+						Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 					})
 
 					By("Update NVME controller's sharingMode", func() {
@@ -1913,7 +1912,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 					})
 
 					By("Verifying NVME controller was not updated", func() {
-						Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+						Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 						devList := object.VirtualDeviceList(vmCtx.MoVM.Config.Hardware.Device).SelectByType(&vimtypes.VirtualNVMEController{})
 						Expect(devList).To(HaveLen(1))
 						nvmeController := devList[0].(*vimtypes.VirtualNVMEController)
@@ -1943,7 +1942,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 
 					By("Verifying SATA controller was added", func() {
 						// Refresh VM properties
-						Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+						Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 						// Collect all the existing controller device keys.
 						devList := object.VirtualDeviceList(vmCtx.MoVM.Config.Hardware.Device).SelectByType(&vimtypes.VirtualAHCIController{})
 						Expect(devList).To(HaveLen(1))
@@ -1990,7 +1989,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 
 					By("Verifying virtual controllers were added", func() {
 						// Refresh VM properties
-						Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+						Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 						// Collect all the existing controller device keys.
 						ideControllers := []vimtypes.VirtualIDEController{}
 						nvmeControllers := []vimtypes.VirtualNVMEController{}
@@ -2049,13 +2048,13 @@ var _ = Describe("UpdateVirtualMachine", func() {
 					By("Updating the VM", func() {
 						// Update the VM
 						Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(MatchError(vmlifecycle.ErrBootstrapCustomize))
-						Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+						Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 						// No-op
 						Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(Succeed())
 					})
 
 					By("Verifying SATA controller was not added", func() {
-						Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+						Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 						// Collect all the existing controller device keys.
 						devList := object.VirtualDeviceList(vmCtx.MoVM.Config.Hardware.Device).SelectByType(&vimtypes.VirtualAHCIController{})
 						Expect(devList).To(BeEmpty())
@@ -2381,7 +2380,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 				t, err := vcVM.PowerOff(ctx)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(t.Wait(ctx)).To(Succeed())
-				Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+				Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 			case vimtypes.VirtualMachinePowerStatePoweredOff:
 				// The VM is already powered off.
 			}
@@ -2432,7 +2431,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 				Expect(err == nil || errors.Is(err, vsphere.ErrReconfigure)).To(BeTrue())
 
 				By("verifying the live VM has the new CPU count", func() {
-					Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+					Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 					Expect(vmCtx.MoVM.Config.Hardware.NumCPU).To(Equal(wantNumCPUs))
 				})
 			})
@@ -2455,7 +2454,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 				Expect(err == nil || errors.Is(err, vsphere.ErrReconfigure)).To(BeTrue())
 
 				By("verifying the live VM has the class CPU count (not the backfilled value)", func() {
-					Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+					Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 					Expect(vmCtx.MoVM.Config.Hardware.NumCPU).To(Equal(wantNumCPUs))
 				})
 			})

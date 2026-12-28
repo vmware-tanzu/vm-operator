@@ -745,9 +745,10 @@ func (c *TestContextForVCSim) setupVCSim(config VCSimTestConfig) {
 			Expect(ok).To(BeTrue())
 			Expect(hns.Host).ToNot(BeNil())
 
+			hostName, domainName := esxHostDNSName(hns.Host.Reference().Value)
 			hns.DnsConfig = &vimtypes.HostDnsConfig{
-				HostName:   hns.Host.Reference().Value,
-				DomainName: "vmop.vmware.com",
+				HostName:   hostName,
+				DomainName: domainName,
 			}
 		}
 	}
@@ -1522,9 +1523,16 @@ func (c *TestContextForVCSim) setupAZs() {
 	}
 }
 
+// esxHostDNSName returns the DNS host name and domain name of the vcsim ESXi
+// host with the provided managed object ID. Joined with a dot, they are the
+// host's FQDN, which is also the name of its Supervisor Node.
+func esxHostDNSName(moID string) (hostName, domainName string) {
+	return "esx-" + moID, "example.com"
+}
+
 // setupNodes creates a Supervisor Node for each ESXi host in the provided
-// clusters, annotated with the host's managed object ID and labeled with its
-// zone, the way a Supervisor does.
+// clusters, named after the host's FQDN, annotated with the host's managed
+// object ID and labeled with its zone, the way a Supervisor does.
 func (c *TestContextForVCSim) setupNodes(
 	zoneName string,
 	clusters []*object.ClusterComputeResource) {
@@ -1539,9 +1547,10 @@ func (c *TestContextForVCSim) setupNodes(
 
 		for _, host := range hosts {
 			moID := host.Reference().Value
+			hostName, domainName := esxHostDNSName(moID)
 			node := &corev1.Node{
 				ObjectMeta: metav1.ObjectMeta{
-					Name: fmt.Sprintf("esx-%s.example.com", moID),
+					Name: hostName + "." + domainName,
 					Annotations: map[string]string{
 						kubeutil.ESXHostMoIDNodeAnnotationKey: moID,
 					},

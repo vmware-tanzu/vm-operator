@@ -141,6 +141,9 @@ func (v ClassLegacyCPUValue) NeedsMinHostMHz(freq *CPUFrequencyRange) bool {
 // class mutation webhook resolves it as soon as the frequency is known.
 func ClassLegacyCPUPending(spec *VirtualMachineClassSpec, annotations map[string]string) bool {
 	legacy := ParseClassLegacyCPU(annotations)
+	if ClassCPUAllocationInConfigSpec(spec, legacy) {
+		return false
+	}
 	return legacy.Requests.NeedsMinHostMHz(spec.Resources.Requests.CPUFrequency) ||
 		legacy.Limits.NeedsMinHostMHz(spec.Resources.Limits.CPUFrequency)
 }
@@ -200,6 +203,10 @@ func projectClassCPUValue(freq *CPUFrequencyRange, value ClassLegacyCPUValue, li
 // A frequency with no recorded minimum host frequency projects to no cores.
 func ProjectClassCPUCores(spec *VirtualMachineClassSpec, annotations map[string]string) (requests, limits resource.Quantity) {
 	legacy := ParseClassLegacyCPU(annotations)
+	// An older API reads a ConfigSpec allocation in the ConfigSpec.
+	if ClassCPUAllocationInConfigSpec(spec, legacy) {
+		return resource.Quantity{}, resource.Quantity{}
+	}
 	return projectClassCPUValue(spec.Resources.Requests.CPUFrequency, legacy.Requests, false),
 		projectClassCPUValue(spec.Resources.Limits.CPUFrequency, legacy.Limits, true)
 }
@@ -212,6 +219,20 @@ func ProjectClassCPUCores(spec *VirtualMachineClassSpec, annotations map[string]
 // mutation webhook computes it again.
 func ApplyClassCPUCores(spec *VirtualMachineClassSpec, meta *metav1.ObjectMeta, requests, limits resource.Quantity) {
 	legacy := ParseClassLegacyCPU(meta.Annotations)
+
+	// The older writer set no cores, and the allocation is in the ConfigSpec,
+	// so the frequencies that conversion moved out of it stay. A -1 limit does
+	// not replace a ConfigSpec limit.
+	if cpu, _ := classConfigSpecAllocations(spec.ConfigSpec); cpu && requests.Sign() <= 0 && limits.Sign() <= 0 {
+		if limits.Cmp(legacyUnlimited) == 0 &&
+			(spec.Resources.Limits.CPUFrequency == nil || spec.Resources.Limits.CPUFrequency.Default == nil) {
+
+			spec.Resources.Limits.CPUFrequency = &CPUFrequencyRange{}
+		}
+		SetClassLegacyCPU(meta, ClassLegacyCPU{})
+		return
+	}
+
 	projectedRequests, projectedLimits := ProjectClassCPUCores(spec, meta.Annotations)
 
 	if requests.Cmp(projectedRequests) != 0 {

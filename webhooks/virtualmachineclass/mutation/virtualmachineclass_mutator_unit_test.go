@@ -129,6 +129,29 @@ func unitTestsMutating() {
 		}
 	})
 
+	Describe("raw allocation leaves a typed resource default supplies", func() {
+		It("removes the leaf and keeps the allocation, even when empty", func() {
+			ctx.vmClass.Spec.Resources.Requests.Memory = vmopv1.FixedClassResource(resource.MustParse("1Gi"))
+			ctx.vmClass.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","memoryAllocation":{"reservation":0}}`)
+			obj, err := builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.Obj = obj
+			ctx.WebhookRequestContext.OldObj = obj.DeepCopyObject().(*unstructured.Unstructured)
+			ctx.WebhookRequestContext.Op = admissionv1.Update
+			ctx.WebhookRequestContext.RawObj, err = json.Marshal(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+
+			response := ctx.Mutate(&ctx.WebhookRequestContext)
+			Expect(response.Allowed).To(BeTrue())
+			patched, err := json.Marshal(response.Patches)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(string(patched)).To(ContainSubstring(
+				`"remove","path":"/spec/configSpec/memoryAllocation/reservation"`))
+			Expect(string(patched)).ToNot(ContainSubstring(
+				`"remove","path":"/spec/configSpec/memoryAllocation"}`))
+		})
+	})
+
 	Describe("raw extraConfig items a typed advanced default supplies", func() {
 		item := func(key, value string) string {
 			return `{"_typeName":"OptionValue","key":"` + key + `","value":{"_typeName":"string","_value":"` + value + `"}}`

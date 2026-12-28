@@ -5,13 +5,17 @@
 package flexvmclasses
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"time"
 
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/vmware/govmomi/property"
 	"github.com/vmware/govmomi/vim25"
+	"github.com/vmware/govmomi/vim25/mo"
+	vimtypes "github.com/vmware/govmomi/vim25/types"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -192,6 +196,102 @@ func ClassResourcesSpec(ctx context.Context, inputGetter func() SpecInput) {
 		Expect(s.CPULimit).To(BeEquivalentTo(-1))
 		Expect(s.MemoryReservation).To(BeEquivalentTo(memoryMB * reservationPC / 100))
 		Expect(s.MemoryLimit).To(BeEquivalentTo(-1))
+	})
+
+	// A legacy class whose allocation is in its ConfigSpec. The reservation and
+	// limit move to the typed resources; the shares, which have no typed field,
+	// stay in the ConfigSpec, and the VM is realized as before.
+	ginkgo.It("moves a legacy class ConfigSpec allocation to typed resources and realizes it unchanged", ginkgo.Label(FeatureLabel, "core-functional", "experimental"), func() {
+		const (
+			cpuCount       = 2
+			memoryMB       = 2048
+			cpuReservation = 100
+			cpuLimit       = 2000
+			memReservation = 1024
+			memLimit       = 2048
+			cpuShares      = 3000
+			memShares      = 30000
+		)
+		className := "flex-alloc-" + capiutil.RandomString(6)
+
+		allocation := func(reservation, limit int64, shares int32) *vimtypes.ResourceAllocationInfo {
+			return &vimtypes.ResourceAllocationInfo{
+				Reservation: &reservation,
+				Limit:       &limit,
+				Shares:      &vimtypes.SharesInfo{Level: vimtypes.SharesLevelCustom, Shares: shares},
+			}
+		}
+		cpu, mem := cpuCount, memoryMB
+		Expect(input.WCPClient.CreateVMClass(wcp.VMClassSpec{
+			ID: className, CPUCount: &cpu, MemoryMB: &mem,
+			ConfigSpec: &vimtypes.VirtualMachineConfigSpec{
+				CpuAllocation:    allocation(cpuReservation, cpuLimit, cpuShares),
+				MemoryAllocation: allocation(memReservation, memLimit, memShares),
+			},
+		})).To(Succeed(), "failed to create legacy VM class %s", className)
+		ginkgo.DeferCleanup(func() { vmservice.VerifyVMClassDeletion(input.WCPClient, className) })
+		Expect(vmservice.EnsureNamespaceHasAccess(input.WCPClient, className, input.WCPNamespaceName)).To(Succeed())
+
+		classKey := ctrlclient.ObjectKey{Namespace: input.WCPNamespaceName, Name: className}
+
+		ginkgo.By("reading the allocation through v1alpha5 where it was written")
+		a5 := &vmopv1a5.VirtualMachineClass{}
+		Eventually(func(g Gomega) {
+			g.Expect(client.Get(ctx, classKey, a5)).To(Succeed())
+		}, 5*time.Minute, 5*time.Second).Should(Succeed())
+		Expect(a5.Spec.Policies.Resources.Requests.Cpu.IsZero()).To(BeTrue())
+		Expect(a5.Spec.Policies.Resources.Requests.Memory.IsZero()).To(BeTrue())
+		Expect(a5.Spec.Policies.Resources.Limits.Cpu.IsZero()).To(BeTrue())
+		Expect(a5.Spec.Policies.Resources.Limits.Memory.IsZero()).To(BeTrue())
+		var written vimtypes.VirtualMachineConfigSpec
+		Expect(vimtypes.NewJSONDecoder(bytes.NewReader(a5.Spec.ConfigSpec)).Decode(&written)).To(Succeed())
+		Expect(written.CpuAllocation).To(Equal(allocation(cpuReservation, cpuLimit, cpuShares)))
+		Expect(written.MemoryAllocation).To(Equal(allocation(memReservation, memLimit, memShares)))
+
+		ginkgo.By("reading the reservation and limit as v1alpha6 typed resources")
+		a6 := &vmopv1.VirtualMachineClass{}
+		Expect(client.Get(ctx, classKey, a6)).To(Succeed())
+		requests, limits := a6.Spec.Resources.Requests, a6.Spec.Resources.Limits
+		mhz, ok := requests.CPUFrequency.MHzDefault()
+		Expect(ok).To(BeTrue(), "the CPU reservation must be typed")
+		Expect(mhz).To(BeEquivalentTo(cpuReservation))
+		mhz, ok = limits.CPUFrequency.MHzDefault()
+		Expect(ok).To(BeTrue(), "the CPU limit must be typed")
+		Expect(mhz).To(BeEquivalentTo(cpuLimit))
+		expectFixedRange(requests.Memory, *resource.NewQuantity(memReservation*mib, resource.BinarySI), "requests memory")
+		expectFixedRange(limits.Memory, *resource.NewQuantity(memLimit*mib, resource.BinarySI), "limits memory")
+		var kept vimtypes.VirtualMachineConfigSpec
+		Expect(vimtypes.NewJSONDecoder(bytes.NewReader(a6.Spec.ConfigSpec)).Decode(&kept)).To(Succeed())
+		Expect(kept.CpuAllocation).NotTo(BeNil())
+		Expect(kept.CpuAllocation.Reservation).To(BeNil())
+		Expect(kept.CpuAllocation.Limit).To(BeNil())
+		Expect(kept.CpuAllocation.Shares).To(Equal(written.CpuAllocation.Shares))
+		Expect(kept.MemoryAllocation).NotTo(BeNil())
+		Expect(kept.MemoryAllocation.Reservation).To(BeNil())
+		Expect(kept.MemoryAllocation.Limit).To(BeNil())
+		Expect(kept.MemoryAllocation.Shares).To(Equal(written.MemoryAllocation.Shares))
+
+		ginkgo.By("creating a v1alpha5 VirtualMachine from the class")
+		vmName := "flex-alloc-vm-" + capiutil.RandomString(6)
+		vm := manifestbuilders.VirtualMachineA5(manifestbuilders.VirtualMachineYaml{
+			Namespace: input.WCPNamespaceName, Name: vmName, ImageName: imageName,
+			VMClassName: className, StorageClassName: storage, PowerState: "PoweredOff",
+		})
+		vmoperator.CreateVirtualMachine(ctx, input.Config, proxy, vm, false)
+		moID := vmoperator.WaitForVirtualMachineMOID(ctx, input.Config, client, input.WCPNamespaceName, vmName)
+
+		ginkgo.By("verifying the realized vSphere allocations")
+		s := getComputeSnapshot(ctx, vimClient, moID)
+		Expect(s.CPUReservation).To(BeEquivalentTo(cpuReservation))
+		Expect(s.CPULimit).To(BeEquivalentTo(cpuLimit))
+		Expect(s.MemoryReservation).To(BeEquivalentTo(memReservation))
+		Expect(s.MemoryLimit).To(BeEquivalentTo(memLimit))
+		var vmMO mo.VirtualMachine
+		ref := vimtypes.ManagedObjectReference{Type: "VirtualMachine", Value: moID}
+		Expect(property.DefaultCollector(vimClient).RetrieveOne(ctx, ref, []string{"config"}, &vmMO)).To(Succeed())
+		Expect(vmMO.Config).NotTo(BeNil())
+		Expect(vmMO.Config.CpuAllocation.Shares).To(Equal(written.CpuAllocation.Shares))
+		Expect(vmMO.Config.MemoryAllocation.Shares).To(Equal(written.MemoryAllocation.Shares))
 	})
 }
 

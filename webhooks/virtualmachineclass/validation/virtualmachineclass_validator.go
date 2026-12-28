@@ -430,7 +430,7 @@ func validateRawConfigSpecKeys(class *vmopv1.VirtualMachineClass) field.ErrorLis
 	for _, key := range vmopv1.ExpressibleClassConfigSpecKeys(spec) {
 		errs = append(errs, field.Invalid(
 			field.NewPath("spec", "configSpec", key), "",
-			"set this value with the typed field in spec.cpuAdvanced or spec.memoryAdvanced instead"))
+			"set this value with the typed field in spec.resources, spec.cpuAdvanced or spec.memoryAdvanced instead"))
 	}
 	for _, key := range vmopv1.ExpressibleClassExtraConfigKeys(spec) {
 		errs = append(errs, field.Invalid(

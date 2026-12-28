@@ -30,8 +30,8 @@ require (
 	github.com/google/uuid v1.6.0
 	// The version of Ginkgo must match the version in hack/tools/go.mod and api/test/go.mod.
 	// If updating one, please update the others.
-	github.com/onsi/ginkgo/v2 v2.40.0
-	github.com/onsi/gomega v1.47.2
+	github.com/onsi/ginkgo/v2 v2.40.2
+	github.com/onsi/gomega v1.47.4
 	github.com/prometheus/client_golang v1.25.0
 	github.com/vmware-tanzu/image-registry-operator-api v0.0.0-20250813160346-0f6259af5cbb
 	github.com/vmware-tanzu/net-operator-api v0.0.0-20260619161849-aeb1b9769d4b

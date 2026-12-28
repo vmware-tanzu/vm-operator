@@ -23,9 +23,40 @@ import (
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/constants"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/blobtemplate"
 	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
+
+// UpdateVmiWithBlobMetadata updates the given VMI object from the metadata of a
+// blob-type library item. Blob items have no OVF, so the only observed
+// property is the minimum hardware version.
+func UpdateVmiWithBlobMetadata(
+	obj client.Object,
+	md *blobtemplate.Metadata) {
+
+	if md == nil {
+		return
+	}
+
+	var status *vmopv1.VirtualMachineImageStatus
+
+	switch vmi := obj.(type) {
+	case *vmopv1.VirtualMachineImage:
+		status = &vmi.Status
+	case *vmopv1.ClusterVirtualMachineImage:
+		status = &vmi.Status
+	default:
+		return
+	}
+
+	// Clear any previously observed value so a content version that drops the
+	// minimum hardware version does not leave a stale one behind.
+	status.HardwareVersion = nil
+	if v := md.Compatibility.MinHardwareVersion; v > 0 {
+		status.HardwareVersion = ptr.To(v)
+	}
+}
 
 // UpdateVmiWithOvfEnvelope updates the given VMI object from an OVF envelope.
 func UpdateVmiWithOvfEnvelope(

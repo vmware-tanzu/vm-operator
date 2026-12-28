@@ -1803,18 +1803,14 @@ func autoConvert_v1alpha2_VirtualMachineClassHardware_To_v1alpha6_VirtualMachine
 	// WARNING: in.Cpus requires manual conversion: does not exist in peer-type
 	// WARNING: in.Memory requires manual conversion: does not exist in peer-type
 	// WARNING: in.Devices requires manual conversion: does not exist in peer-type
-	if err := Convert_v1alpha2_InstanceStorage_To_v1alpha6_InstanceStorage(&in.InstanceStorage, &out.InstanceStorage, s); err != nil {
-		return err
-	}
+	// WARNING: in.InstanceStorage requires manual conversion: inconvertible types (github.com/vmware-tanzu/vm-operator/api/v1alpha2.InstanceStorage vs *github.com/vmware-tanzu/vm-operator/api/v1alpha6.InstanceStoragePolicy)
 	return nil
 }
 
 func autoConvert_v1alpha6_VirtualMachineClassHardware_To_v1alpha2_VirtualMachineClassHardware(in *v1alpha6.VirtualMachineClassHardware, out *VirtualMachineClassHardware, s conversion.Scope) error {
 	// WARNING: in.VGPUs requires manual conversion: does not exist in peer-type
 	// WARNING: in.DynamicDirectPathIODevices requires manual conversion: does not exist in peer-type
-	if err := Convert_v1alpha6_InstanceStorage_To_v1alpha2_InstanceStorage(&in.InstanceStorage, &out.InstanceStorage, s); err != nil {
-		return err
-	}
+	// WARNING: in.InstanceStorage requires manual conversion: inconvertible types (*github.com/vmware-tanzu/vm-operator/api/v1alpha6.InstanceStoragePolicy vs github.com/vmware-tanzu/vm-operator/api/v1alpha2.InstanceStorage)
 	// WARNING: in.Version requires manual conversion: does not exist in peer-type
 	return nil
 }

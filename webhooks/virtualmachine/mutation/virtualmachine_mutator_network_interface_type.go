@@ -14,6 +14,26 @@ import (
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 )
 
+// mutateOnUpdateNetworkInterfaces runs the network interface mutators in a
+// fixed order: default the interface types first, then assign unit numbers.
+func mutateOnUpdateNetworkInterfaces(
+	ctx *pkgctx.WebhookRequestContext,
+	c ctrlclient.Client,
+	newVM, oldVM *vmopv1.VirtualMachine) (bool, error) {
+
+	typeMutated, err := mutateOnUpdateDefaultNetworkInterfaceType(ctx, c, newVM, oldVM)
+	if err != nil {
+		return false, err
+	}
+
+	numbersMutated, err := MutateNICUnitNumbersOnUpdate(ctx, c, newVM, oldVM)
+	if err != nil {
+		return false, err
+	}
+
+	return typeMutated || numbersMutated, nil
+}
+
 func mutateOnUpdateDefaultNetworkInterfaceType(
 	ctx *pkgctx.WebhookRequestContext,
 	_ ctrlclient.Client,

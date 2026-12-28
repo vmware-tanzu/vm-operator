@@ -150,6 +150,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			By("Waiting for VM to be created")
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient,
 				vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient,
+				vmNamespace, vmName)
 
 			By("Waiting for ComputeConfigSynced=True after creation (phase 1)")
 			waitForComputeConfigSynced(ctx, svClusterClient, config,
@@ -240,6 +242,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			By("Waiting for VM to be created and condition=True")
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient,
 				vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient,
+				vmNamespace, vmName)
 			condTrue := waitForComputeConfigSynced(ctx, svClusterClient, config,
 				types.NamespacedName{Namespace: vmNamespace, Name: vmName},
 				metav1.ConditionTrue, "")
@@ -303,6 +307,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 
 			By("Waiting for VM to be created and condition=True")
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient,
+				vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient,
 				vmNamespace, vmName)
 			condSynced := waitForComputeConfigSynced(ctx, svClusterClient, config,
 				types.NamespacedName{Namespace: vmNamespace, Name: vmName},
@@ -375,6 +381,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			By("Waiting for VM to be created and condition=True")
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient,
 				vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient,
+				vmNamespace, vmName)
 
 			By("Powering off VM")
 			vmoperator.PowerOffVirtualMachineAndWait(ctx, config, svClusterClient, vmNamespace, vmName)
@@ -422,6 +430,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 
 			By("Waiting for VM to be created and condition=True")
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient,
+				vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient,
 				vmNamespace, vmName)
 			condTrue := waitForComputeConfigSynced(ctx, svClusterClient, config,
 				types.NamespacedName{Namespace: vmNamespace, Name: vmName},
@@ -515,6 +525,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			By("Waiting for VM to be created and condition=True")
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient,
 				vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient,
+				vmNamespace, vmName)
 			condInitial := waitForClassConfigSynced(ctx, svClusterClient, config,
 				types.NamespacedName{Namespace: vmNamespace, Name: vmName})
 			Expect(condInitial).ToNot(BeNil())
@@ -596,6 +608,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			By("Waiting for VM to be created and condition=True")
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient,
 				vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient,
+				vmNamespace, vmName)
 			condClassSynced := waitForClassConfigSynced(ctx, svClusterClient, config,
 				types.NamespacedName{Namespace: vmNamespace, Name: vmName})
 			Expect(condClassSynced).ToNot(BeNil())
@@ -655,6 +669,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 
 			By("Waiting for VM to be created and condition=True (powered-off, guaranteed class)")
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient,
+				vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient,
 				vmNamespace, vmName)
 			condInitial := waitForClassConfigSynced(ctx, svClusterClient, config,
 				types.NamespacedName{Namespace: vmNamespace, Name: vmName})
@@ -721,6 +737,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 
 			By("Waiting for VM to be created and condition=True (powered-off, best-effort class)")
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient,
+				vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient,
 				vmNamespace, vmName)
 			condInitial := waitForClassConfigSynced(ctx, svClusterClient, config,
 				types.NamespacedName{Namespace: vmNamespace, Name: vmName})
@@ -789,6 +807,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient,
 				vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient,
+				vmNamespace, vmName)
 
 			By("Deleting VM")
 			vmToDelete, err := utils.GetVirtualMachine(ctx, svClusterClient, vmNamespace, vmName)
@@ -804,6 +824,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 
 			By("Waiting for recreated VM to be created and condition=True")
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient,
+				vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient,
 				vmNamespace, vmName)
 			waitForComputeConfigSynced(ctx, svClusterClient, config,
 				types.NamespacedName{Namespace: vmNamespace, Name: vmName},
@@ -843,6 +865,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 
 			By("Waiting for VM to be created and condition=True")
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient,
+				vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient,
 				vmNamespace, vmName)
 			condSynced := waitForComputeConfigSynced(ctx, svClusterClient, config,
 				types.NamespacedName{Namespace: vmNamespace, Name: vmName},
@@ -933,6 +957,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			By("Waiting for VM to be created and ComputeConfigSynced=True (powered-off)")
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient,
 				vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient,
+				vmNamespace, vmName)
 			condSynced := waitForComputeConfigSynced(ctx, svClusterClient, config,
 				types.NamespacedName{Namespace: vmNamespace, Name: vmName},
 				metav1.ConditionTrue, "")
@@ -971,6 +997,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 
 			By("Waiting for VirtualMachineCreated=True on the recreated VM")
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient,
+				vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient,
 				vmNamespace, vmName)
 
 			By("Asserting compute config fields are fully re-applied from spec on the recreated VM")
@@ -1019,6 +1047,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 
 			By("Waiting for VM to be created and ComputeConfigSynced=True (powered-off, hotAddEnabled applied)")
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient,
+				vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient,
 				vmNamespace, vmName)
 			condSynced := waitForComputeConfigSynced(ctx, svClusterClient, config,
 				types.NamespacedName{Namespace: vmNamespace, Name: vmName},
@@ -1109,6 +1139,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			By("Waiting for VM to be created and condition=True")
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient,
 				vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient,
+				vmNamespace, vmName)
 			waitForComputeConfigSynced(ctx, svClusterClient, config,
 				types.NamespacedName{Namespace: vmNamespace, Name: vmName},
 				metav1.ConditionTrue, "")
@@ -1196,6 +1228,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			By("Waiting for VM to be created and condition=True (powered-off)")
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient,
 				vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient,
+				vmNamespace, vmName)
 			waitForComputeConfigSynced(ctx, svClusterClient, config,
 				types.NamespacedName{Namespace: vmNamespace, Name: vmName},
 				metav1.ConditionTrue, "")
@@ -1260,6 +1294,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			By("Waiting for VM to be created and condition=True")
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient,
 				vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient,
+				vmNamespace, vmName)
 			condTrue := waitForComputeConfigSynced(ctx, svClusterClient, config,
 				types.NamespacedName{Namespace: vmNamespace, Name: vmName},
 				metav1.ConditionTrue, "")
@@ -1310,6 +1346,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 
 			By("Waiting for VM to be created and condition=True")
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient,
+				vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient,
 				vmNamespace, vmName)
 			condInitial := waitForComputeConfigSynced(ctx, svClusterClient, config,
 				types.NamespacedName{Namespace: vmNamespace, Name: vmName},
@@ -1396,6 +1434,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 
 			By("Waiting for VM to be created and condition=True (powered-off)")
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient,
+				vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient,
 				vmNamespace, vmName)
 			condInitial := waitForComputeConfigSynced(ctx, svClusterClient, config,
 				types.NamespacedName{Namespace: vmNamespace, Name: vmName},
@@ -1504,6 +1544,8 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 
 			By("Waiting for VM to be created and condition=True (powered-off with hot-add flags applied)")
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient,
+				vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient,
 				vmNamespace, vmName)
 			condInitial := waitForComputeConfigSynced(ctx, svClusterClient, config,
 				types.NamespacedName{Namespace: vmNamespace, Name: vmName},

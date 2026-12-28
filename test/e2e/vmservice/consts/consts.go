@@ -49,6 +49,7 @@ const (
 	VMUnmanagedVolumesBackfilledCondition = "VirtualMachineUnmanagedVolumesBackfilled"
 	VMUnmanagedVolumesRegisteredCondition = "VirtualMachineUnmanagedVolumesRegistered"
 
+	PodVMV2CapabilityName                   = "supports_podvm_v2"
 	VMGroupsCapabilityName                  = "supports_VM_service_VM_groups"
 	VMServiceImmutableClassesCapabilityName = "supports_VM_service_immutable_VM_classes"
 	VirtualMachineSnapshotCapabilityName    = "supports_VM_service_VM_snapshots"

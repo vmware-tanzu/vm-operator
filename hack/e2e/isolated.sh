@@ -255,6 +255,11 @@ _iso_probe_socks() {
 # rather than taking the SOCKS listener down with it. In-flight connections are
 # lost across a reconnect; callers retry.
 #
+# The master logs at INFO, not ERROR, so that the log says why it exited: a
+# keepalive timeout ("Timeout, server ... not responding") means the link to the
+# jumphost stalled, while a remote close or reset means the jumphost ended the
+# session. ERROR suppresses both.
+#
 # Gives up (writing <state_dir>/failed) after 5 consecutive attempts that each
 # lasted under a minute. That window is well above ConnectTimeout, so a bad
 # password and an unreachable jumphost both count, and neither can spin
@@ -271,7 +276,7 @@ _iso_supervise() {
         SSHPASS="${iso_jump_password}" sshpass -e ssh -M -S "${dir}/ctl" -N \
             -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
             -o PubkeyAuthentication=no -o PreferredAuthentications=password \
-            -o ConnectTimeout=20 -o LogLevel=ERROR \
+            -o ConnectTimeout=20 -o LogLevel=INFO \
             -o ExitOnForwardFailure=yes \
             -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
             -D "127.0.0.1:${port}" \
@@ -282,6 +287,9 @@ _iso_supervise() {
         for (( i = 0; i < 40; i++ )); do
             kill -0 "${ssh_pid}" 2>/dev/null || break
             if ssh -S "${dir}/ctl" -O check "${iso_jump_user}@${iso_jump_ip}" >/dev/null 2>&1; then
+                # Logged only once the master is up, so that a failed start
+                # leaves the ssh errors at the end of the log for setup to show.
+                printf '%s jumphost tunnel up (pid=%s)\n' "$(date -u +%FT%TZ)" "${ssh_pid}"
                 while IFS= read -r line; do
                     [[ -n "${line}" ]] || continue
                     ssh -S "${dir}/ctl" -O forward -L "${line}" "${iso_jump_user}@${iso_jump_ip}" >/dev/null 2>&1 \
@@ -493,6 +501,23 @@ _iso_add_http_proxy() {
         _export "${v}" "http://127.0.0.1:${lp}"
     done
     _log "✓ HTTP CONNECT proxy for Kubernetes streaming: http://127.0.0.1:${lp} -> ${host}:${port}"
+}
+
+# _iso_save_log <dest_dir>
+#
+# Copies the tunnel supervisor's log, which records each time the jumphost
+# master came up and exited, to <dest_dir>/jumphost-tunnel-supervisor.log. The
+# state directory is deleted when the tunnel stops, so without a copy there is
+# no record of whether the tunnel reconnected during a run. A no-op when no
+# tunnel was recorded; never fails the caller.
+_iso_save_log() {
+    local -r dest="$1"
+    local -r dir="${E2E_ISOLATED_STATE_DIR:-}"
+    [[ -n "${dir}" && -f "${dir}/supervisor.log" && -d "${dest}" ]] || return 0
+
+    cp "${dir}/supervisor.log" "${dest}/jumphost-tunnel-supervisor.log" 2>/dev/null \
+        || _warn "Could not copy the jumphost tunnel log to ${dest}"
+    return 0
 }
 
 # _iso_stop_tunnel

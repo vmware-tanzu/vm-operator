@@ -47,6 +47,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
 	"github.com/vmware-tanzu/vm-operator/pkg/topology"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/blobtemplate"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ovfcache"
 	vsclient "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/client"
 	storutil "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/storage"
@@ -183,8 +184,8 @@ func (vs *vSphereVMProvider) UpdateVcCreds(ctx context.Context, data map[string]
 	return nil
 }
 
-// SyncVirtualMachineImage syncs the vmi object with the OVF Envelope retrieved
-// from the content library item object.
+// SyncVirtualMachineImage syncs the vmi object with the hardware information of
+// the content library item: its OVF envelope, blob metadata, or source VM.
 func (vs *vSphereVMProvider) SyncVirtualMachineImage(
 	ctx context.Context,
 	cli, vmi ctrlclient.Object) error {
@@ -219,7 +220,10 @@ func (vs *vSphereVMProvider) SyncVirtualMachineImage(
 	logger := pkglog.FromContextOrDefault(ctx).V(4).WithValues(
 		"vmiName", vmi.GetName(), "cliName", cli.GetName())
 
-	var allowed bool
+	var (
+		allowed bool
+		isBlob  bool
+	)
 	switch itemType {
 	case imgregv1a1.ContentLibraryItemTypeOvf:
 		allowed = true
@@ -227,7 +231,12 @@ func (vs *vSphereVMProvider) SyncVirtualMachineImage(
 		imgregv1a1.ContentLibraryItemType("vm"):
 		allowed = pkgcfg.FromContext(ctx).Features.InventoryContentLibrary
 	default:
-		allowed = false
+		// Blob items are cached by the VirtualMachineImageCache controller,
+		// so they require Fast Deploy, and they require the PodVM v2
+		// capability.
+		isBlob = strings.EqualFold(string(itemType), contentlibrary.ItemTypeBlob)
+		features := pkgcfg.FromContext(ctx).Features
+		allowed = isBlob && features.FastDeploy && features.PodVMV2
 	}
 
 	if !allowed {
@@ -238,7 +247,8 @@ func (vs *vSphereVMProvider) SyncVirtualMachineImage(
 	}
 
 	if pkgcfg.FromContext(ctx).Features.FastDeploy {
-		return vs.syncVirtualMachineImageFastDeploy(ctx, vmi, logger, itemID, itemVersion)
+		return vs.syncVirtualMachineImageFastDeploy(
+			ctx, vmi, logger, itemID, itemVersion, isBlob)
 	}
 	return vs.syncVirtualMachineImage(ctx, vmi, itemID, itemVersion)
 }
@@ -248,7 +258,8 @@ func (vs *vSphereVMProvider) syncVirtualMachineImageFastDeploy(
 	vmi ctrlclient.Object,
 	logger logr.Logger,
 	itemID,
-	itemVersion string) error {
+	itemVersion string,
+	isBlob bool) error {
 
 	// Create or patch the VMICache object.
 	vmiCache := vmopv1.VirtualMachineImageCache{
@@ -300,12 +311,76 @@ func (vs *vSphereVMProvider) syncVirtualMachineImageFastDeploy(
 			itemID)
 	}
 
+	if isBlob {
+		return vs.syncVirtualMachineImageFastDeployBlob(
+			ctx,
+			vmiCache,
+			itemVersion,
+			logger,
+			vmi)
+	}
+
 	return vs.syncVirtualMachineImageFastDeployOVF(
 		ctx,
 		vmiCache,
 		itemVersion,
 		logger,
 		vmi)
+}
+
+func (vs *vSphereVMProvider) syncVirtualMachineImageFastDeployBlob(
+	ctx context.Context,
+	vmiCache vmopv1.VirtualMachineImageCache,
+	itemVersion string,
+	logger logr.Logger,
+	vmi ctrlclient.Object) error {
+
+	switch {
+	case vmiCache.Status.Blob == nil,
+		vmiCache.Status.Blob.ProviderVersion != itemVersion:
+
+		logger.V(4).Info(
+			"Skip sync VMI",
+			"vmiCache.status.blob", vmiCache.Status.Blob,
+			"expectedContentVersion", itemVersion)
+
+		return pkgerr.VMICacheNotReadyError{Name: vmiCache.Name}
+	}
+
+	// Get the blob metadata.
+	var (
+		blobConfigMap    corev1.ConfigMap
+		blobConfigMapKey = ctrlclient.ObjectKey{
+			Namespace: vmiCache.Namespace,
+			Name:      vmiCache.Status.Blob.ConfigMapName,
+		}
+	)
+	if err := vs.k8sClient.Get(
+		ctx,
+		blobConfigMapKey,
+		&blobConfigMap); err != nil {
+
+		return fmt.Errorf(
+			"failed to get blob configmap: %w, %w",
+			err,
+			pkgerr.VMICacheNotReadyError{Name: vmiCache.Name})
+	}
+
+	// The ConfigMap is written before the VMIC status update becomes visible.
+	if blobConfigMap.Data[contentlibrary.ConfigMapContentVersionKey] != itemVersion {
+		return pkgerr.VMICacheNotReadyError{Name: vmiCache.Name}
+	}
+
+	md, err := blobtemplate.Parse(blobConfigMap.Data[contentlibrary.ConfigMapValueKey])
+	if err != nil {
+		return fmt.Errorf(
+			"invalid blob configmap %s: %w",
+			blobConfigMapKey, err)
+	}
+
+	contentlibrary.UpdateVmiWithBlobMetadata(vmi, md)
+
+	return nil
 }
 
 func (vs *vSphereVMProvider) syncVirtualMachineImageFastDeployOVF(
@@ -348,7 +423,7 @@ func (vs *vSphereVMProvider) syncVirtualMachineImageFastDeployOVF(
 
 	var ovfEnvelope ovf.Envelope
 	if err := yaml.Unmarshal(
-		[]byte(ovfConfigMap.Data["value"]), &ovfEnvelope); err != nil {
+		[]byte(ovfConfigMap.Data[contentlibrary.ConfigMapValueKey]), &ovfEnvelope); err != nil {
 
 		return fmt.Errorf(
 			"failed to unmarshal ovf yaml into envelope: %w", err)

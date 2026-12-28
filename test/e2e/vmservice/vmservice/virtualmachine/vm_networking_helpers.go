@@ -179,7 +179,7 @@ func getEthCards(
 	vmMoRef types.ManagedObjectReference) ([]types.BaseVirtualEthernetCard, error) {
 
 	var vmMO mo.VirtualMachine
-	if err := propCollector.RetrieveOne(ctx, vmMoRef, []string{"config"}, &vmMO); err != nil {
+	if err := propCollector.RetrieveOne(ctx, vmMoRef, []string{"config.hardware.device"}, &vmMO); err != nil {
 		return nil, fmt.Errorf("failed to retrieve config of VM %s: %w", vmMoRef.Value, err)
 	}
 	if vmMO.Config == nil {

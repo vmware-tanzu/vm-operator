@@ -296,18 +296,6 @@ func waitForNICExtraConfigSyncedWithExtraConfigAbsent(
 	time.Sleep(time.Second)
 }
 
-// powerCycleVM powers key off, then back on, waiting for each transition to
-// be observed before proceeding.
-func powerCycleVM(
-	ctx context.Context,
-	svClusterClient ctrlclient.Client,
-	config *e2eConfig.E2EConfig,
-	key types.NamespacedName,
-) {
-	vmoperator.PowerOffVirtualMachineAndWait(ctx, config, svClusterClient, key.Namespace, key.Name)
-	vmoperator.PowerOnVirtualMachineAndWait(ctx, config, svClusterClient, key.Namespace, key.Name)
-}
-
 // VMNICExtraConfigSpec exercises the NIC ExtraConfig feature: live-mode
 // fields, powercycle-mode fields, the AdvancedProperties bag, UPTv2Enabled
 // prerequisites, VNUMANodeID prerequisites, and live-mode fields alongside
@@ -382,6 +370,7 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vm, input.SkipCleanup)
 
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, vmNamespace, vmName)
 
 			waitForNICExtraConfigSyncedWithExtraConfig(ctx, svClusterClient, config, vmKey,
 				"ethernet0.coalescingScheme", "disabled")
@@ -427,6 +416,7 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vm, input.SkipCleanup)
 
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, vmNamespace, vmName)
 			waitForNICExtraConfigSyncedWithExtraConfig(ctx, svClusterClient, config, vmKey,
 				"ethernet0.coalescingScheme", "adapt")
 			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmNamespace, vmName,
@@ -452,7 +442,7 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 
 			By("Phase 4: power cycling the VM")
 
-			powerCycleVM(ctx, svClusterClient, config, vmKey)
+			vmoperator.PowerCycleVirtualMachineAndWait(ctx, config, svClusterClient, vmKey.Namespace, vmKey.Name)
 
 			condPhase4 := waitForNICExtraConfigSyncedWithExtraConfigs(ctx, svClusterClient, config, vmKey,
 				map[string]string{
@@ -478,7 +468,7 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 				metav1.ConditionFalse, vmopv1.VirtualMachinePowerCyclePendingReason,
 				t1)
 
-			powerCycleVM(ctx, svClusterClient, config, vmKey)
+			vmoperator.PowerCycleVirtualMachineAndWait(ctx, config, svClusterClient, vmKey.Namespace, vmKey.Name)
 
 			Eventually(func(g Gomega) {
 				vm2, err2 := utils.GetVirtualMachine(ctx, svClusterClient, vmNamespace, vmName)
@@ -525,12 +515,13 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vm, input.SkipCleanup)
 
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, vmNamespace, vmName)
 			waitForNICExtraConfigSyncedWithExtraConfig(ctx, svClusterClient, config, vmKey,
 				"ethernet0.coalescingScheme", "adapt")
 
 			By("Power cycling so all powercycle-mode fields go live")
 
-			powerCycleVM(ctx, svClusterClient, config, vmKey)
+			vmoperator.PowerCycleVirtualMachineAndWait(ctx, config, svClusterClient, vmKey.Namespace, vmKey.Name)
 
 			waitForNICExtraConfigSyncedWithExtraConfigs(ctx, svClusterClient, config, vmKey,
 				map[string]string{
@@ -590,6 +581,7 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmA, input.SkipCleanup)
 
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, vmNamespace, vmNameA)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, vmNamespace, vmNameA)
 			waitForNICExtraConfigSyncedWithExtraConfig(ctx, svClusterClient, config,
 				types.NamespacedName{Namespace: vmNamespace, Name: vmNameA},
 				"ethernet0.coalescingScheme", "adapt")
@@ -635,6 +627,7 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmB, input.SkipCleanup)
 
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, vmNamespace, vmNameB)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, vmNamespace, vmNameB)
 			waitForNICExtraConfigSyncedWithExtraConfig(ctx, svClusterClient, config, vmKeyB,
 				"ethernet0.coalescingScheme", "adapt")
 
@@ -693,6 +686,7 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmA, input.SkipCleanup)
 
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, vmNamespace, vmNameA)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, vmNamespace, vmNameA)
 			waitForNICExtraConfigSyncedWithExtraConfig(ctx, svClusterClient, config,
 				types.NamespacedName{Namespace: vmNamespace, Name: vmNameA},
 				"ethernet0.coalescingScheme", "adapt")
@@ -741,6 +735,7 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmB, input.SkipCleanup)
 
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, vmNamespace, vmNameB)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, vmNamespace, vmNameB)
 			waitForNICExtraConfigSyncedWithExtraConfig(ctx, svClusterClient, config, vmKeyB,
 				"ethernet0.coalescingScheme", "adapt")
 			vmoperator.WaitForVirtualMachinePowerState(ctx, config, svClusterClient, vmNamespace, vmNameB,
@@ -819,6 +814,7 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vm, input.SkipCleanup)
 
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, vmNamespace, vmName)
 
 			waitForNICExtraConfigSyncedWithExtraConfig(ctx, svClusterClient, config, vmKey,
 				"ethernet0.coalescingScheme", "disabled")
@@ -843,15 +839,14 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 				"PromoteDisksMode must remain Online after NIC ExtraConfig reconciliation")
 		})
 
-	// Characterization test: pins today's known limitation that
-	// DefaultNICMatcher matches spec.network.interfaces to hardware devices
-	// purely by call order, with no notion of interface identity. See the
-	// TODO on DefaultNICMatcher (nic_matcher.go) and the unit-level
-	// characterization test in nic_test.go: this must be revisited (and
-	// this test rewritten to assert no cross-wiring) once matching moves to
-	// a stable per-NIC identity (e.g. the NIC unit-number feature).
+	// Without unit numbers, the matcher assigns ExtraConfig by position.
+	// VMNICUnitNumbersSpec covers the same reorder with unit numbers enabled.
 	It("cross-wires ExtraConfig when spec.network.interfaces entries are reordered",
 		Label("core-functional", "experimental"), func() {
+			if input.Config.SupervisorCapabilities[consts.VMNetworkInterfaceUnitNumbersCapabilityName] {
+				Skip("interfaces are matched by unit number when the unit numbers capability is enabled")
+			}
+
 			vmName := "nic-ec-reorder-" + capiutil.RandomString(5)
 			vmKey := types.NamespacedName{Namespace: vmNamespace, Name: vmName}
 
@@ -893,6 +888,7 @@ func VMNICExtraConfigSpec(ctx context.Context, inputGetter func() VMNICExtraConf
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vm, input.SkipCleanup)
 
 			vmoperator.WaitForVirtualMachineConditionCreated(ctx, config, svClusterClient, vmNamespace, vmName)
+			vmoperator.WaitForVirtualMachineUpgraded(ctx, config, svClusterClient, vmNamespace, vmName)
 
 			waitForNICExtraConfigSyncedWithExtraConfigs(ctx, svClusterClient, config, vmKey,
 				map[string]string{

@@ -389,9 +389,12 @@ func VirtualMachineImageCacheToItemMapper(
 			return nil
 		}
 
-		// Do not reconcile anything unless the OVF for this VMI Cache resource
-		// is ready.
-		if !pkgcond.IsTrue(obj, vmopv1.VirtualMachineImageCacheConditionHardwareReady) {
+		// Do not reconcile anything until the hardware stage for this VMI Cache
+		// resource has a result. A failure is also a result, because the
+		// referrers report its reason.
+		if !pkgcond.IsTrue(obj, vmopv1.VirtualMachineImageCacheConditionHardwareReady) &&
+			!pkgcond.IsFalse(obj, vmopv1.VirtualMachineImageCacheConditionHardwareReady) {
+
 			return nil
 		}
 

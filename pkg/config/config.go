@@ -236,6 +236,7 @@ type FeatureStates struct {
 	LifecycleHooks                bool
 	MultiwriterDiskVMotion        bool
 	HostLocalStorage              bool
+	PodVMV2                       bool
 }
 
 type InstanceStorage struct {

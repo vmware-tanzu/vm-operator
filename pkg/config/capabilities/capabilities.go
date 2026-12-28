@@ -106,6 +106,11 @@ const (
 	// Supervisor capabilities CRD for the VM service supports VLAN Sub-Interfaces.
 	CapabilityKeyVlanSubinterface = "supports_vm_service_vlan_subinterface"
 
+	// CapabilityKeyPodVMV2 is the name of the capability key defined in the
+	// Supervisor capabilities CRD for PodVM v2. It gates the support of
+	// blob-type content library items.
+	CapabilityKeyPodVMV2 = "supports_podvm_v2"
+
 	// CapabilityKeyVMServiceClasslessVM is the Supervisor capability for
 	// classless VMs. It jointly gates the Telco VM Service APIs and the
 	// environment-browser pipeline.
@@ -384,6 +389,8 @@ func updateCapabilitiesFeaturesFromCRD(
 			fs.LifecycleHooks = capStatus.Activated
 		case CapabilityKeyHostLocalStorage:
 			fs.HostLocalStorage = capStatus.Activated
+		case CapabilityKeyPodVMV2:
+			fs.PodVMV2 = capStatus.Activated
 		}
 	}
 	return fs

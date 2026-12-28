@@ -529,6 +529,10 @@ type VirtualMachineMemoryAllocationStatus struct {
 	HotAddEnabled *bool `json:"hotAddEnabled,omitempty"`
 }
 
+// VirtualMachineVGPUType is the vendor plugin of a vGPU device.
+// +enum
+//
+// Only Nvidia is supported.
 type VirtualMachineVGPUType string
 
 const (

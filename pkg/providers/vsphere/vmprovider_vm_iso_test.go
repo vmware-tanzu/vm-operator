@@ -173,6 +173,29 @@ func vmISOTests() {
 			})
 		})
 
+		When("the cache failed to get the hardware", func() {
+			JustBeforeEach(func() {
+				vmic.Status.Conditions = []metav1.Condition{
+					{
+						Type:    vmopv1.VirtualMachineImageCacheConditionHardwareReady,
+						Status:  metav1.ConditionFalse,
+						Reason:  "Failed",
+						Message: "unsupported item",
+					},
+				}
+				Expect(ctx.Client.Status().Update(ctx, &vmic)).To(Succeed())
+			})
+
+			It("should fail with the reason", func() {
+				assertVMICNotReady(
+					createOrUpdateVM(ctx, vmProvider, vm),
+					"cached files not ready: failed to get hardware: unsupported item",
+					vmic.Name,
+					ctx.Datacenter.Reference().Value,
+					ctx.Datastore.Reference().Value)
+			})
+		})
+
 		When("cache files are ready", func() {
 			JustBeforeEach(func() {
 				// Simulate vSAN datastore with TopLevelDirectoryCreateSupported disabled.

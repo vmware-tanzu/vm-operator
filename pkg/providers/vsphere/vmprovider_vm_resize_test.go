@@ -43,7 +43,7 @@ func vmResizeTests() {
 
 	BeforeEach(func() {
 		testConfig = newVMTestConfig()
-		testConfig.WithNetworkEnv = builder.NetworkEnvNamed
+		testConfig.WithNetworkConfig = builder.NetworkConfigNamed
 	})
 
 	JustBeforeEach(func() {

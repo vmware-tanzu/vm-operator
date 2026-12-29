@@ -99,7 +99,9 @@ The merged policy of a zone covers what at least one class permits: the
 smallest min and the largest max, the union of the allowed values, and a true
 boolean default when any class has one. Any other default is only set when
 every class that has the field has the same one. A field that a class omits
-does not change the result for the other classes.
+does not change the result for the other classes, except that a list then has
+no min count and an enum is not required, because a VM of that class can leave
+the field unset.
 
 An inventory is display only. A merged policy can include values that no
 single class permits, so a VM is always checked against the class it names.
@@ -2789,9 +2791,11 @@ _Appears in:_
 describes. |
 | `classNames` _string array_ | ClassNames lists the names of the VirtualMachineClass objects, in the
 namespace of the inventory, that zones covers.
-If unset, the inventory has not been evaluated yet. |
+If unset, the inventory has not been evaluated yet, or its classes are
+gone. |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#condition-v1-meta) array_ | Conditions describes the observed conditions of the inventory:
-VirtualMachineClassReady, which is True when every zone is ready. |
+VirtualMachineClassReady, which is True when there is at least one zone
+and every zone is ready. |
 | `zones` _[VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus) array_ | Zones describes what a VM of the classes can get in each zone: every zone
 for an inventory in the system namespace, and the zones of the namespace
 for any other inventory. |
@@ -3096,8 +3100,10 @@ class default. In the second case the zone's VirtualMachineClassCompatible
 condition is False with the reason NotCompliant. The status never keeps an
 earlier value for an omitted section.
 
-The denied lists are always empty in status, because the resolved allowed
-lists already exclude denied values.
+An allowed list never has a denied value, so a denied list is empty in status
+when there is an allowed list. Only advanced.pnumaNodeAffinity can have a denied
+list: when the zone's NUMA nodes are not known and a class has no allowed list,
+there is nothing to take the denied values out of.
 
 _Appears in:_
 - [VirtualMachineClassInventoryStatus](#virtualmachineclassinventorystatus)

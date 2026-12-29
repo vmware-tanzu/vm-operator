@@ -183,6 +183,37 @@ func inventoryUnitTests() {
 		Expect(inv.Status.Zones[0].CPU.Max.String()).To(Equal("8"))
 	})
 
+	It("clears the inventory when the last class is gone, and uses it again", func() {
+		reconcile(ns, ns)
+		first, err := get()
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(ctx.Client.Delete(ctx, newClass("cl1"))).To(Succeed())
+		Expect(ctx.Client.Delete(ctx, newClass("cl2"))).To(Succeed())
+		reconcile(ns, ns)
+		cleared, err := get()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(cleared.Status).To(BeZero())
+		// The garbage collector needs the owners to delete the inventory.
+		Expect(cleared.OwnerReferences).To(Equal(first.OwnerReferences))
+
+		By("writing nothing when it is already clear")
+		reconcile(ns, ns)
+		again, err := get()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(again.ResourceVersion).To(Equal(cleared.ResourceVersion))
+
+		By("using it for the next class")
+		Expect(ctx.Client.Create(ctx, newClass("cl2"))).To(Succeed())
+		reconcile(ns, ns)
+		used, err := get()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(used.UID).To(Equal(first.UID))
+		Expect(used.Status.ClassNames).To(Equal([]string{"cl2"}))
+		Expect(used.OwnerReferences).To(HaveLen(1))
+		Expect(used.Status.Zones[0].CPU.Max.String()).To(Equal("16"))
+	})
+
 	It("finds the system inventory by the id of a class with another name", func() {
 		class := &vmopv1.VirtualMachineClass{}
 		Expect(ctx.Client.Get(ctx, client.ObjectKey{Namespace: ns, Name: "cl2"}, class)).To(Succeed())
@@ -383,6 +414,24 @@ func inventoryIntgTests() {
 			g.Expect(inv.Status.ClassNames).To(Equal([]string{"small"}))
 			g.Expect(inv.OwnerReferences).To(HaveLen(1))
 			g.Expect(inv.OwnerReferences[0].UID).To(Equal(smallCopy.UID))
+		}).Should(Succeed())
+
+		// envtest has no garbage collector, so this is the same as a delete that
+		// leaves the dependents of a class.
+		By("clearing the inventory of a class that is deleted from the system namespace")
+		Expect(ctx.Client.Delete(ctx, newClass(systemNS, "small", small))).To(Succeed())
+		Eventually(func(g Gomega) {
+			g.Expect(get(g, systemNS, "small").Status).To(BeZero())
+			class := &vmopv1.VirtualMachineClass{}
+			g.Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(smallCopy), class)).To(Succeed())
+			g.Expect(pkgcond.Conditions(class.Status.Conditions).GetReason(vmopv1.VirtualMachineClassConditionReady)).
+				To(Equal(vmopv1.VirtualMachineClassReasonNotEvaluated))
+		}).Should(Succeed())
+
+		By("clearing the inventory of the namespace with its last class")
+		Expect(ctx.Client.Delete(ctx, smallCopy)).To(Succeed())
+		Eventually(func(g Gomega) {
+			g.Expect(get(g, ctx.Namespace, ctx.Namespace).Status).To(BeZero())
 		}).Should(Succeed())
 	})
 }

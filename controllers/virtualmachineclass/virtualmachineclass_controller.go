@@ -258,6 +258,14 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 
 	vmClass := &vmopv1.VirtualMachineClass{}
 	if err := r.Get(ctx, req.NamespacedName, vmClass); err != nil {
+		if apierrors.IsNotFound(err) &&
+			pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM &&
+			isSystemNamespace(ctx, req.Namespace) {
+
+			// The inventory outlives the class when the class is deleted
+			// without its dependents.
+			return ctrl.Result{}, pkgvmclass.ClearInventory(ctx, r.Client, req.NamespacedName)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
@@ -341,7 +349,7 @@ func (r *Reconciler) ReconcileNormal(vmClassCtx *pkgctx.VirtualMachineClassConte
 // for the zones of its own namespace.
 //
 // When the class cannot be evaluated, it is marked not ready and its inventory
-// is not changed.
+// is not changed. A write conflict on the inventory only causes a retry.
 func (r *Reconciler) reconcileStatus(vmClassCtx *pkgctx.VirtualMachineClassContext) error {
 	class := vmClassCtx.VMClass
 
@@ -353,7 +361,11 @@ func (r *Reconciler) reconcileStatus(vmClassCtx *pkgctx.VirtualMachineClassConte
 		}
 		inv, err := pkgvmclass.ApplySystemInventory(vmClassCtx, r.Client, class, zones)
 		if err != nil {
-			pkgvmclass.SetEvaluationFailed(class)
+			// A stale cache causes these two, and the retry succeeds. They say
+			// nothing about the class, so its conditions are not changed.
+			if !apierrors.IsConflict(err) && !apierrors.IsAlreadyExists(err) {
+				pkgvmclass.SetEvaluationFailed(class)
+			}
 			return err
 		}
 		pkgvmclass.SetClassStatus(class, inv.Status.Zones)

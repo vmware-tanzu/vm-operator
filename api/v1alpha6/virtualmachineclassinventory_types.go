@@ -18,13 +18,15 @@ type VirtualMachineClassInventoryStatus struct {
 
 	// ClassNames lists the names of the VirtualMachineClass objects, in the
 	// namespace of the inventory, that zones covers.
-	// If unset, the inventory has not been evaluated yet.
+	// If unset, the inventory has not been evaluated yet, or its classes are
+	// gone.
 	// +optional
 	// +listType=set
 	ClassNames []string `json:"classNames,omitempty"`
 
 	// Conditions describes the observed conditions of the inventory:
-	// VirtualMachineClassReady, which is True when every zone is ready.
+	// VirtualMachineClassReady, which is True when there is at least one zone
+	// and every zone is ready.
 	// +optional
 	// +listType=map
 	// +listMapKey=type
@@ -71,7 +73,9 @@ type VirtualMachineClassInventoryStatus struct {
 // smallest min and the largest max, the union of the allowed values, and a true
 // boolean default when any class has one. Any other default is only set when
 // every class that has the field has the same one. A field that a class omits
-// does not change the result for the other classes.
+// does not change the result for the other classes, except that a list then has
+// no min count and an enum is not required, because a VM of that class can leave
+// the field unset.
 //
 // An inventory is display only. A merged policy can include values that no
 // single class permits, so a VM is always checked against the class it names.

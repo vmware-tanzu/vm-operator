@@ -13,9 +13,9 @@ const (
 	// whether a class is available. On a zone of an inventory it is False when
 	// no class of the inventory is available in the zone. On a class it is True
 	// when the class can be evaluated and is available in every zone it covers,
-	// and on an inventory when every zone is ready. When it is False because of
-	// zones, the message names them. It does not include
-	// VirtualMachineClassCompatible.
+	// and on an inventory when every zone is ready. It is False when there are no
+	// zones. When it is False because of zones, the message names them. It does
+	// not include VirtualMachineClassCompatible.
 	VirtualMachineClassConditionReady = "VirtualMachineClassReady"
 
 	// VirtualMachineClassConditionCompatible is the condition type that
@@ -61,8 +61,9 @@ const (
 	VirtualMachineClassReasonNoClassAvailable = "NoClassAvailable"
 
 	// VirtualMachineClassReasonZonesNotReady is the reason for a False
-	// VirtualMachineClassReady condition on a class or an inventory when at
-	// least one zone is not ready. The message names the zones.
+	// VirtualMachineClassReady condition on a class or an inventory when it
+	// has no zones, or when at least one zone is not ready. The message names
+	// the zones that are not ready.
 	VirtualMachineClassReasonZonesNotReady = "ZonesNotReady"
 
 	// VirtualMachineClassReasonEvaluationFailed is the reason for a False
@@ -92,8 +93,10 @@ const (
 // condition is False with the reason NotCompliant. The status never keeps an
 // earlier value for an omitted section.
 //
-// The denied lists are always empty in status, because the resolved allowed
-// lists already exclude denied values.
+// An allowed list never has a denied value, so a denied list is empty in status
+// when there is an allowed list. Only advanced.pnumaNodeAffinity can have a denied
+// list: when the zone's NUMA nodes are not known and a class has no allowed list,
+// there is nothing to take the denied values out of.
 type VirtualMachineClassZoneStatus struct {
 	// Name is the name of the zone.
 	Name string `json:"name"`

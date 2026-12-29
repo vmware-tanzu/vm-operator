@@ -107,6 +107,13 @@ func intersectAdvanced(
 		return field[vmopv1.BoolPolicy](u, "advanced."+name, a, b, nil)
 	}
 
+	// A list b does not list still needs a's denied values taken out of its
+	// allowed values.
+	pnuma := b.PNUMANodeAffinity
+	if pnuma == nil && u.b {
+		pnuma = &vmopv1.Int32ListPolicy{}
+	}
+
 	return &vmopv1.VirtualMachineClassAdvancedPolicy{
 		PreferHTEnabled:    bools("preferHtEnabled", a.PreferHTEnabled, b.PreferHTEnabled),
 		HugePages1GEnabled: bools("hugePages1GEnabled", a.HugePages1GEnabled, b.HugePages1GEnabled),
@@ -116,7 +123,7 @@ func intersectAdvanced(
 			a.CPUAffinityExclusiveNoStatsEnabled, b.CPUAffinityExclusiveNoStatsEnabled),
 		VMXSwapEnabled: bools("vmxSwapEnabled", a.VMXSwapEnabled, b.VMXSwapEnabled),
 		PNUMANodeAffinity: field(u, "advanced.pnumaNodeAffinity",
-			a.PNUMANodeAffinity, b.PNUMANodeAffinity, IntersectInt32List),
+			a.PNUMANodeAffinity, pnuma, IntersectInt32List),
 		ExtraConfig: field[vmopv1.ExtraConfigListPolicy](u, "advanced.extraConfig",
 			a.ExtraConfig, b.ExtraConfig, nil),
 		ChangeBlockTracking:           a.ChangeBlockTracking.DeepCopy(),

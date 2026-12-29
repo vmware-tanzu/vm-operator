@@ -17,20 +17,17 @@ import (
 // into the allowed list. When neither side has an allowed list, the denied
 // values cannot be folded and are kept. The result is nil, and the field is
 // reported as not compliant, when a default value of a is not permitted by
-// both. An allowed value of a that b does not permit is reported as narrowed.
+// both, or when fewer values than a's min count are left. An allowed value of a
+// that b does not permit is reported as narrowed.
 func IntersectInt32List(
 	field string,
 	a, b *vmopv1.Int32ListPolicy,
 	issues *ComplianceIssues) *vmopv1.Int32ListPolicy {
 
-	permits := func(p *vmopv1.Int32ListPolicy, v int32) bool {
-		return !slices.Contains(p.Denied, v) && (p.Allowed == nil || slices.Contains(*p.Allowed, v))
-	}
-
 	out := a.DeepCopy()
 	if out.Default != nil {
 		for _, v := range *out.Default {
-			if !permits(a, v) || !permits(b, v) {
+			if !PermitsInt32(a, v) || !PermitsInt32(b, v) {
 				issues.notCompliantf(field, "default value %d is not available", v)
 				return nil
 			}
@@ -52,8 +49,8 @@ func IntersectInt32List(
 	var dropped []int32
 	for _, v := range src {
 		switch {
-		case !permits(a, v):
-		case !permits(b, v):
+		case !PermitsInt32(a, v):
+		case !PermitsInt32(b, v):
 			// Only a value a listed is dropped. With no allowed list, a
 			// asked for nothing specific.
 			if a.Allowed != nil {
@@ -63,12 +60,24 @@ func IntersectInt32List(
 			allowed = append(allowed, v)
 		}
 	}
+	// The values of a list are unique, so a VM cannot have more of them than
+	// there are.
+	if c := a.Count; c != nil && c.Min != nil && int(*c.Min) > len(allowed) {
+		issues.notCompliantf(field, "requires at least %d values, but only %d are available", *c.Min, len(allowed))
+		return nil
+	}
 	if len(dropped) > 0 {
 		issues.narrowedf(field, "values %v are not available", dropped)
 	}
 	out.Allowed = &allowed
 	out.Denied = nil
 	return out
+}
+
+// PermitsInt32 reports whether p permits the value: it is not denied, and it is
+// in the allowed list or p has none.
+func PermitsInt32(p *vmopv1.Int32ListPolicy, v int32) bool {
+	return !slices.Contains(p.Denied, v) && (p.Allowed == nil || slices.Contains(*p.Allowed, v))
 }
 
 // literal returns the one string a path.Match pattern matches, and false when
@@ -228,7 +237,9 @@ type group[E, K any] struct {
 // that matches it. A nil allowed list is one entry that matches every key.
 // It returns the entries that get a key, in order. It reports the field as
 // not compliant, and returns false, when an entry with a min count, or the
-// list with a min count, gets no key.
+// list with a min count, gets no key, or when the max counts of the entries
+// that get one add up to less than the min count of the list. How many devices
+// of a kind there are is not known, so it is not checked.
 func resolve[E, K any](
 	field, what string,
 	keys []K,
@@ -279,6 +290,22 @@ func resolve[E, K any](
 			continue
 		}
 		out = append(out, group[E, K]{keys: assigned[i], entry: e})
+	}
+
+	if listCount != nil && listCount.Min != nil {
+		most, limited := int64(0), true
+		for _, g := range out {
+			c := count(g.entry)
+			if c == nil || c.Max == nil {
+				limited = false
+				break
+			}
+			most += int64(*c.Max)
+		}
+		if limited && int64(*listCount.Min) > most {
+			issues.notCompliantf(field, "requires at least %d devices, but at most %d can be used", *listCount.Min, most)
+			return nil, false
+		}
 	}
 	return out, true
 }

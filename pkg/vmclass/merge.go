@@ -17,6 +17,7 @@ import (
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgcond "github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
+	"github.com/vmware-tanzu/vm-operator/pkg/vmclass/policy"
 )
 
 // maxAllowedItems is the most items the schema permits in the allowed list of
@@ -100,19 +101,112 @@ type (
 // mergeZones returns the sections of the policy that covers what at least one
 // of the zone policies permits. Name and Conditions are not set.
 func mergeZones(zones []*zoneStatusT) zoneStatusT {
-	return zoneStatusT{
-		CPU:            merge(zones, func(z *zoneStatusT) *vmopv1.ResourceQuantityRange { return z.CPU }, mergeQuantity),
-		Memory:         merge(zones, func(z *zoneStatusT) *vmopv1.ResourceQuantityRange { return z.Memory }, mergeQuantity),
-		Hardware:       merge(zones, func(z *zoneStatusT) *vmopv1.VirtualMachineClassZoneHardware { return z.Hardware }, mergeHardware),
-		Network:        merge(zones, func(z *zoneStatusT) *vmopv1.VirtualMachineClassNetwork { return z.Network }, mergeNetwork),
-		Resources:      merge(zones, func(z *zoneStatusT) *vmopv1.VirtualMachineClassResources { return z.Resources }, mergeResources),
-		Advanced:       merge(zones, func(z *zoneStatusT) *advancedT { return z.Advanced }, mergeAdvanced),
-		CPUAdvanced:    merge(zones, func(z *zoneStatusT) *cpuT { return z.CPUAdvanced }, mergeCPUAdvanced),
-		MemoryAdvanced: merge(zones, func(z *zoneStatusT) *memoryT { return z.MemoryAdvanced }, mergeMemoryAdvanced),
-		BootOptions:    merge(zones, func(z *zoneStatusT) *bootT { return z.BootOptions }, mergeBootOptions),
-		ReservedProfileName: requiredByAll(len(zones),
-			collect(zones, func(z *zoneStatusT) *vmopv1.EnumPolicy { return z.ReservedProfileName })),
+	out := zoneStatusT{
+		CPU:                 merge(zones, func(z *zoneStatusT) *vmopv1.ResourceQuantityRange { return z.CPU }, mergeQuantity),
+		Memory:              merge(zones, func(z *zoneStatusT) *vmopv1.ResourceQuantityRange { return z.Memory }, mergeQuantity),
+		Hardware:            merge(zones, func(z *zoneStatusT) *vmopv1.VirtualMachineClassZoneHardware { return z.Hardware }, mergeHardware),
+		Network:             merge(zones, func(z *zoneStatusT) *vmopv1.VirtualMachineClassNetwork { return z.Network }, mergeNetwork),
+		Resources:           merge(zones, func(z *zoneStatusT) *vmopv1.VirtualMachineClassResources { return z.Resources }, mergeResources),
+		Advanced:            merge(zones, func(z *zoneStatusT) *advancedT { return z.Advanced }, mergeAdvanced),
+		CPUAdvanced:         merge(zones, func(z *zoneStatusT) *cpuT { return z.CPUAdvanced }, mergeCPUAdvanced),
+		MemoryAdvanced:      merge(zones, func(z *zoneStatusT) *memoryT { return z.MemoryAdvanced }, mergeMemoryAdvanced),
+		BootOptions:         merge(zones, func(z *zoneStatusT) *bootT { return z.BootOptions }, mergeBootOptions),
+		ReservedProfileName: merge(zones, reservedProfileName, mergeEnum),
 	}
+	dropRequirements(&out, zones)
+	return out
+}
+
+func vgpus(z *zoneStatusT) *vmopv1.VGPUDeviceResolvedListPolicy {
+	if z.Hardware == nil {
+		return nil
+	}
+	return z.Hardware.VGPUs
+}
+
+func directPathIODevices(z *zoneStatusT) *vmopv1.DynamicDirectPathIODeviceResolvedListPolicy {
+	if z.Hardware == nil {
+		return nil
+	}
+	return z.Hardware.DynamicDirectPathIODevices
+}
+
+func networkInterfaces(z *zoneStatusT) *vmopv1.NetworkInterfaceListPolicy {
+	if z.Network == nil {
+		return nil
+	}
+	return z.Network.Interfaces
+}
+
+func pnumaNodeAffinity(z *zoneStatusT) *vmopv1.Int32ListPolicy {
+	if z.Advanced == nil {
+		return nil
+	}
+	return z.Advanced.PNUMANodeAffinity
+}
+
+func latencySensitivity(z *zoneStatusT) *vmopv1.EnumPolicy {
+	if z.CPUAdvanced == nil {
+		return nil
+	}
+	return z.CPUAdvanced.LatencySensitivity
+}
+
+func reservedProfileName(z *zoneStatusT) *vmopv1.EnumPolicy {
+	return z.ReservedProfileName
+}
+
+// dropRequirements removes from out, the merge of zones, each requirement to
+// set a field that not every zone policy has: the min of a list and the
+// required of an enum. A VM of a class that omits the field can leave it unset.
+func dropRequirements(out *zoneStatusT, zones []*zoneStatusT) {
+	if p := omittedByOne(out, zones, vgpus); p != nil {
+		p.Count = withoutMin(p.Count)
+		if p.Allowed != nil {
+			for i := range *p.Allowed {
+				e := &(*p.Allowed)[i]
+				e.Count = withoutMin(e.Count)
+			}
+		}
+	}
+	if p := omittedByOne(out, zones, directPathIODevices); p != nil {
+		p.Count = withoutMin(p.Count)
+		if p.Allowed != nil {
+			for i := range *p.Allowed {
+				e := &(*p.Allowed)[i]
+				e.Count = withoutMin(e.Count)
+			}
+		}
+	}
+	if p := omittedByOne(out, zones, networkInterfaces); p != nil {
+		p.Count = withoutMin(p.Count)
+	}
+	if p := omittedByOne(out, zones, pnumaNodeAffinity); p != nil {
+		p.Count = withoutMin(p.Count)
+	}
+	if p := omittedByOne(out, zones, latencySensitivity); p != nil {
+		p.Required = nil
+	}
+	if p := omittedByOne(out, zones, reservedProfileName); p != nil {
+		p.Required = nil
+	}
+}
+
+// omittedByOne returns the field of out when at least one of the zone policies
+// omits it, and nil otherwise.
+func omittedByOne[T any](out *zoneStatusT, zones []*zoneStatusT, get func(*zoneStatusT) *T) *T {
+	if len(collect(zones, get)) == len(zones) {
+		return nil
+	}
+	return get(out)
+}
+
+// withoutMin returns the count with no min, or nil when nothing is left.
+func withoutMin(c *vmopv1.CountRange) *vmopv1.CountRange {
+	if c == nil || c.Max == nil {
+		return nil
+	}
+	return &vmopv1.CountRange{Max: c.Max}
 }
 
 // collect returns the values of a field for the policies that have it.
@@ -309,16 +403,6 @@ func mergeEnum(ps []*vmopv1.EnumPolicy) *vmopv1.EnumPolicy {
 	return out.DeepCopy()
 }
 
-// requiredByAll merges the enums of n policies. A value is not required when a
-// policy omits the field, because a VM of that class has no value.
-func requiredByAll(n int, ps []*vmopv1.EnumPolicy) *vmopv1.EnumPolicy {
-	out := merge(ps, func(p *vmopv1.EnumPolicy) *vmopv1.EnumPolicy { return p }, mergeEnum)
-	if out != nil && len(ps) < n {
-		out.Required = nil
-	}
-	return out
-}
-
 func mergeHardware(hs []*vmopv1.VirtualMachineClassZoneHardware) *vmopv1.VirtualMachineClassZoneHardware {
 	type T = vmopv1.VirtualMachineClassZoneHardware
 
@@ -502,11 +586,8 @@ func mergeAllowed[P, E any, K comparable](
 		c := mergeCounts(g.entries, count)
 		whole := len(g.entries) == len(policies) &&
 			!slices.ContainsFunc(g.entries, func(e *E) bool { return len(keys(e)) != len(g.keys) })
-		if c != nil && !whole {
-			c.Min = nil
-			if c.Max == nil {
-				c = nil
-			}
+		if !whole {
+			c = withoutMin(c)
 		}
 		out = append(out, build(g.keys, c, g.entries))
 	}
@@ -626,6 +707,8 @@ func mergeBootOptions(ps []*bootT) *bootT {
 	return out
 }
 
+// mergeInt32List returns a policy that permits a value when at least one of the
+// policies does.
 func mergeInt32List(ps []*vmopv1.Int32ListPolicy) *vmopv1.Int32ListPolicy {
 	type T = vmopv1.Int32ListPolicy
 
@@ -638,12 +721,25 @@ func mergeInt32List(ps []*vmopv1.Int32ListPolicy) *vmopv1.Int32ListPolicy {
 		Default: same(ps, func(p *T) *[]int32 { return p.Default }),
 		Allowed: union(allowed),
 	}
-	// A value is only denied when every policy denies it.
-	for _, v := range ps[0].Denied {
-		if !slices.ContainsFunc(ps[1:], func(p *T) bool { return !slices.Contains(p.Denied, v) }) {
-			out.Denied = append(out.Denied, v)
+
+	denied := func(v int32) bool {
+		return !slices.ContainsFunc(ps, func(p *T) bool { return policy.PermitsInt32(p, v) })
+	}
+	if out.Allowed != nil {
+		*out.Allowed = slices.DeleteFunc(*out.Allowed, denied)
+		return out.DeepCopy()
+	}
+
+	// A policy with no allowed list permits every value it does not deny, so a
+	// value that no policy permits is in one of the denied lists.
+	for _, p := range ps {
+		for _, v := range p.Denied {
+			if denied(v) && !slices.Contains(out.Denied, v) {
+				out.Denied = append(out.Denied, v)
+			}
 		}
 	}
+	slices.Sort(out.Denied)
 	return out.DeepCopy()
 }
 

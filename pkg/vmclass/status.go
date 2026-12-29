@@ -80,8 +80,15 @@ func setInventoryZones(
 }
 
 // readyCondition returns the Ready condition of a class or an inventory from
-// its zones.
+// its zones. It is False with no zones, because a VM can then run nowhere.
 func readyCondition(zones []vmopv1.VirtualMachineClassZoneStatus) *metav1.Condition {
+	if len(zones) == 0 {
+		return pkgcond.FalseCondition(
+			vmopv1.VirtualMachineClassConditionReady,
+			vmopv1.VirtualMachineClassReasonZonesNotReady,
+			"there are no zones")
+	}
+
 	var notReady []string
 	for _, z := range zones {
 		if !zoneReady(&z) {

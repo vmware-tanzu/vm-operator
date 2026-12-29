@@ -62,6 +62,42 @@ func unitTests() {
 	)
 }
 
+// failInventoryStatus fails each write of the status of an inventory.
+func failInventoryStatus(err error) interceptor.Funcs {
+	return interceptor.Funcs{
+		SubResourcePatch: func(
+			ctx context.Context,
+			c client.Client,
+			subResource string,
+			obj client.Object,
+			patch client.Patch,
+			opts ...client.SubResourcePatchOption) error {
+
+			if _, ok := obj.(*vmopv1.VirtualMachineClassInventory); ok {
+				return err
+			}
+			return c.SubResource(subResource).Patch(ctx, obj, patch, opts...)
+		},
+	}
+}
+
+// failInventoryCreate fails each create of an inventory.
+func failInventoryCreate(err error) interceptor.Funcs {
+	return interceptor.Funcs{
+		Create: func(
+			ctx context.Context,
+			c client.WithWatch,
+			obj client.Object,
+			opts ...client.CreateOption) error {
+
+			if _, ok := obj.(*vmopv1.VirtualMachineClassInventory); ok {
+				return err
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+	}
+}
+
 func unitTestsReconcile() {
 	var (
 		initObjects []client.Object
@@ -280,6 +316,56 @@ func unitTestsReconcile() {
 					Expect(inv.OwnerReferences).To(HaveLen(1))
 					Expect(metav1.IsControlledBy(inv, vmClass)).To(BeTrue())
 					Expect(inv.Status.Zones).To(HaveLen(2))
+				})
+
+				DescribeTable("a failed write of the inventory",
+					func(writeErr error, funcs func(error) interceptor.Funcs, changed bool) {
+						Expect(ctx.Client.Create(ctx, newConfigTarget("domain-c2", 32))).To(Succeed())
+						Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+						Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionTrue))
+						before := vmClass.Status.DeepCopy()
+						Expect(ctx.Client.Delete(ctx, inventory())).To(Succeed())
+
+						c, ok := ctx.Client.(client.WithWatch)
+						Expect(ok).To(BeTrue())
+						failing := virtualmachineclass.NewReconciler(
+							ctx, interceptor.NewClient(c, funcs(writeErr)), ctx.Logger, ctx.Recorder)
+						Expect(failing.ReconcileNormal(vmClassCtx)).To(MatchError(ContainSubstring(writeErr.Error())))
+						if changed {
+							Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Reason).To(
+								Equal(vmopv1.VirtualMachineClassReasonEvaluationFailed))
+						} else {
+							Expect(vmClass.Status).To(Equal(*before))
+						}
+
+						By("recovering on the retry")
+						Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+						Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionTrue))
+						Expect(inventory().Status.Zones).To(HaveLen(2))
+					},
+					Entry("does not change the class on a status conflict",
+						apierrors.NewConflict(schema.GroupResource{Resource: "inventories"}, "x", errors.New("stale")),
+						failInventoryStatus, false),
+					Entry("does not change the class when the inventory exists already",
+						apierrors.NewAlreadyExists(schema.GroupResource{Resource: "inventories"}, "x"),
+						failInventoryCreate, false),
+					Entry("marks the class not ready on another error",
+						errors.New("boom"), failInventoryStatus, true),
+				)
+
+				It("clears the inventory of a class that is gone", func() {
+					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+						config.Features.VMServiceClasslessVM = true
+						config.PodNamespace = vmClass.Namespace
+					})
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+					owners := inventory().OwnerReferences
+					Expect(ctx.Client.Delete(ctx, vmClass)).To(Succeed())
+
+					_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(vmClass)})
+					Expect(err).ToNot(HaveOccurred())
+					Expect(inventory().Status).To(BeZero())
+					Expect(inventory().OwnerReferences).To(Equal(owners))
 				})
 
 				Context("a class in another namespace", func() {

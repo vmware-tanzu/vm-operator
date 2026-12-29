@@ -6,9 +6,13 @@ package vmclass_test
 
 import (
 	"fmt"
+	"math/rand"
+	"slices"
+	"time"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"time"
+	"github.com/onsi/gomega/format"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -271,6 +275,11 @@ var _ = Describe("HardwareVersions", Label(testlabels.API), func() {
 	It("keeps no version above the highest", func() {
 		spec.Hardware.Version = &vmopv1.IntRange{Default: ptr.To[int32](23)}
 		Expect(versions()).To(Equal([]int32{0, 22, 22}))
+	})
+
+	It("names the options object as vSphere does", func() {
+		Expect(pkgvmclass.ConfigOptionsName(9)).To(Equal("vmx-09"))
+		Expect(pkgvmclass.ConfigOptionsName(10)).To(Equal("vmx-10"))
 	})
 
 	It("returns 0 for versions nothing reports", func() {
@@ -556,6 +565,25 @@ var _ = Describe("SetInventoryStatus", Label(testlabels.API), func() {
 			Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNotCompliant))
 			Expect(c.Message).To(ContainSubstring(`entry "nvidia-l40-*" requires at least 1 devices`))
 		})
+
+		It("is not compliant when the zone has too few profiles for the min of the list", func() {
+			one := &vmopv1.CountRange{Max: ptr.To[int32](1)}
+			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Count: &vmopv1.CountRange{Min: ptr.To[int32](2)},
+				Allowed: &[]vmopv1.VGPUDeviceAllowed{
+					{VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("nvidia-h100-*")}, Count: one},
+					{VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("nvidia-l40-*")}, Count: one},
+				},
+			}
+			pkgvmclass.SetInventoryStatus(inv, &class.Spec, []pkgvmclass.Zone{
+				{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ct}},
+			})
+			z := inv.Status.Zones[0]
+			Expect(z.Hardware).To(BeNil())
+			c := cond(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible)
+			Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNotCompliant))
+			Expect(c.Message).To(Equal("hardware.vGPUs: requires at least 2 devices, but at most 1 can be used"))
+		})
 	})
 
 	It("shows only the unlisted fields the zone narrows under Allow", func() {
@@ -747,7 +775,8 @@ var _ = Describe("SetInventoryStatus", Label(testlabels.API), func() {
 		inv.Status.Zones = []vmopv1.VirtualMachineClassZoneStatus{{Name: "old"}}
 		pkgvmclass.SetInventoryStatus(inv, &class.Spec, nil)
 		Expect(inv.Status.Zones).To(BeNil())
-		Expect(pkgcond.Conditions(inv.Status.Conditions).IsTrue(vmopv1.VirtualMachineClassConditionReady)).To(BeTrue())
+		Expect(cond(inv.Status.Conditions, vmopv1.VirtualMachineClassConditionReady).Reason).
+			To(Equal(vmopv1.VirtualMachineClassReasonZonesNotReady))
 	})
 
 	It("keeps the transition time of an unchanged condition", func() {
@@ -866,6 +895,16 @@ var _ = Describe("Class status", Label(testlabels.API), func() {
 			Expect(c.Message).To(ContainSubstring("zone-b"))
 			Expect(c.Message).ToNot(ContainSubstring("zone-a"))
 			Expect(cond(class.Status.Conditions, compatibleType).Status).To(Equal(metav1.ConditionTrue))
+		})
+
+		It("is not ready when it has no zones", func() {
+			pkgvmclass.SetClassStatus(class, []zoneStatus{zoneResult("zone-a", true, true, "", "")})
+			pkgvmclass.SetClassStatus(class, nil)
+			c := cond(class.Status.Conditions, readyType)
+			Expect(c.Status).To(Equal(metav1.ConditionFalse))
+			Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonZonesNotReady))
+			Expect(c.Message).To(Equal("there are no zones"))
+			Expect(cond(class.Status.Conditions, compatibleType)).To(BeNil())
 		})
 
 		It("removes Compatible when no zone is ready", func() {
@@ -1035,9 +1074,66 @@ var _ = Describe("SetMergedInventoryStatus", Label(testlabels.API), func() {
 			vmopv1.EnumPolicy{Required: ptr.To(true)}, vmopv1.EnumPolicy{}, vmopv1.EnumPolicy{}),
 	)
 
-	It("does not require a profile when a class omits the field", func() {
-		out := merged(zoneStatus{ReservedProfileName: &vmopv1.EnumPolicy{Required: ptr.To(true)}}, zoneStatus{})
-		Expect(out.ReservedProfileName).To(Equal(&vmopv1.EnumPolicy{}))
+	Context("a class that omits a field another class requires", func() {
+		const none = -1
+		required := func() *vmopv1.EnumPolicy {
+			return &vmopv1.EnumPolicy{Default: ptr.To("a"), Allowed: &[]string{"a"}, Required: ptr.To(true)}
+		}
+		optional := &vmopv1.EnumPolicy{Default: ptr.To("a"), Allowed: &[]string{"a"}}
+
+		DescribeTable("drops the requirement and keeps the rest", func(in, want zoneStatus) {
+			Expect(merged(in, zoneStatus{})).To(Equal(want))
+			By("keeping it when every class has it")
+			Expect(merged(in, in)).To(Equal(in))
+		},
+			Entry("reservedProfileName",
+				zoneStatus{ReservedProfileName: required()}, zoneStatus{ReservedProfileName: optional}),
+			Entry("latencySensitivity",
+				zoneStatus{CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{LatencySensitivity: required()}},
+				zoneStatus{CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{LatencySensitivity: optional}}),
+			Entry("vGPUs",
+				zoneStatus{Hardware: &vmopv1.VirtualMachineClassZoneHardware{VGPUs: &vmopv1.VGPUDeviceResolvedListPolicy{
+					Count: count(1, 1), Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "a"}},
+					Allowed: &[]resolvedT{{ProfileNames: []string{"a"}, Count: count(1, 1)}},
+				}}},
+				zoneStatus{Hardware: &vmopv1.VirtualMachineClassZoneHardware{VGPUs: &vmopv1.VGPUDeviceResolvedListPolicy{
+					Count: count(none, 1), Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "a"}},
+					Allowed: &[]resolvedT{{ProfileNames: []string{"a"}, Count: count(none, 1)}},
+				}}}),
+			Entry("dynamicDirectPathIODevices",
+				zoneStatus{Hardware: &vmopv1.VirtualMachineClassZoneHardware{
+					DynamicDirectPathIODevices: &vmopv1.DynamicDirectPathIODeviceResolvedListPolicy{
+						Count: count(1, none),
+						Allowed: &[]vmopv1.DynamicDirectPathIODeviceResolvedAllowed{{
+							Devices: []vmopv1.DynamicDirectPathIODeviceMatcher{{VendorID: ptr.To[int64](1), DeviceID: ptr.To[int64](2)}},
+							Count:   count(1, 2),
+						}},
+					}}},
+				zoneStatus{Hardware: &vmopv1.VirtualMachineClassZoneHardware{
+					DynamicDirectPathIODevices: &vmopv1.DynamicDirectPathIODeviceResolvedListPolicy{
+						Allowed: &[]vmopv1.DynamicDirectPathIODeviceResolvedAllowed{{
+							Devices: []vmopv1.DynamicDirectPathIODeviceMatcher{{VendorID: ptr.To[int64](1), DeviceID: ptr.To[int64](2)}},
+							Count:   count(none, 2),
+						}},
+					}}}),
+			Entry("network.interfaces",
+				zoneStatus{Network: &vmopv1.VirtualMachineClassNetwork{
+					Interfaces: &vmopv1.NetworkInterfaceListPolicy{Count: count(2, 4)}}},
+				zoneStatus{Network: &vmopv1.VirtualMachineClassNetwork{
+					Interfaces: &vmopv1.NetworkInterfaceListPolicy{Count: count(none, 4)}}}),
+			Entry("pnumaNodeAffinity",
+				zoneStatus{Advanced: &vmopv1.VirtualMachineClassZoneAdvancedPolicy{
+					PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Count: count(1, none), Allowed: &[]int32{0, 1}}}},
+				zoneStatus{Advanced: &vmopv1.VirtualMachineClassZoneAdvancedPolicy{
+					PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1}}}}),
+		)
+
+		It("counts a class that has the section but not the field", func() {
+			out := merged(
+				zoneStatus{CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{LatencySensitivity: required()}},
+				zoneStatus{CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{HotAddEnabled: &vmopv1.BoolPolicy{}}})
+			Expect(out.CPUAdvanced.LatencySensitivity).To(Equal(optional))
+		})
 	})
 
 	It("permits any value when the union has more items than the schema permits", func() {
@@ -1095,19 +1191,33 @@ var _ = Describe("SetMergedInventoryStatus", Label(testlabels.API), func() {
 		Expect(out.CoresPerSocket).To(Equal(&vmopv1.IntRange{Min: ptr.To[int32](2), Max: ptr.To[int32](4)}))
 	})
 
-	It("merges the integer list, and denies only what every class denies", func() {
-		in := func(allowed, denied []int32) zoneStatus {
-			return zoneStatus{Advanced: &vmopv1.VirtualMachineClassZoneAdvancedPolicy{
-				PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
-					Allowed: &allowed, Denied: denied, Count: count(1, 2), Default: &[]int32{0},
-				}}}
+	DescribeTable("integer lists permit a value when a class does", func(a, b, want vmopv1.Int32ListPolicy) {
+		in := func(p vmopv1.Int32ListPolicy) zoneStatus {
+			return zoneStatus{Advanced: &vmopv1.VirtualMachineClassZoneAdvancedPolicy{PNUMANodeAffinity: &p}}
 		}
-		out := merged(in([]int32{0, 1}, []int32{7, 8}), in([]int32{0, 2}, []int32{8, 9})).Advanced.PNUMANodeAffinity
-		Expect(*out.Allowed).To(ConsistOf(int32(0), int32(1), int32(2)))
-		Expect(out.Denied).To(Equal([]int32{8}))
-		Expect(out.Count).To(Equal(count(1, 2)))
-		Expect(*out.Default).To(Equal([]int32{0}))
-	})
+		out := *merged(in(a), in(b)).Advanced.PNUMANodeAffinity
+		if out.Allowed != nil {
+			slices.Sort(*out.Allowed)
+		}
+		Expect(out).To(Equal(want))
+	},
+		Entry("with the same count and default",
+			vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1}, Count: count(1, 2), Default: &[]int32{0}},
+			vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 2}, Count: count(1, 2), Default: &[]int32{0}},
+			vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1, 2}, Count: count(1, 2), Default: &[]int32{0}}),
+		Entry("without an allowed value that no class permits",
+			vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1, 2}, Denied: []int32{2}},
+			vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1}},
+			vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1}}),
+		Entry("and deny a value that one class denies and the other does not allow",
+			vmopv1.Int32ListPolicy{Denied: []int32{3, 2, 1}},
+			vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1}},
+			vmopv1.Int32ListPolicy{Denied: []int32{2, 3}}),
+		Entry("and deny a value that both deny",
+			vmopv1.Int32ListPolicy{Denied: []int32{7, 8}},
+			vmopv1.Int32ListPolicy{Denied: []int32{8, 9}},
+			vmopv1.Int32ListPolicy{Denied: []int32{8}}),
+	)
 
 	It("merges the network interface count and keeps an equal default", func() {
 		in := func(c *vmopv1.CountRange) zoneStatus {
@@ -1332,6 +1442,14 @@ var _ = Describe("SetMergedInventoryStatus", Label(testlabels.API), func() {
 				To(Equal(vmopv1.VirtualMachineClassReasonZonesNotReady))
 		})
 
+		It("is not ready when there are no zones", func() {
+			pkgvmclass.SetMergedInventoryStatus(inv, []pkgvmclass.ClassZones{{Name: "cl1"}}, nil)
+			c := cond(inv.Status.Conditions, vmopv1.VirtualMachineClassConditionReady)
+			Expect(c.Status).To(Equal(metav1.ConditionFalse))
+			Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonZonesNotReady))
+			Expect(c.Message).To(Equal("there are no zones"))
+		})
+
 		It("does not change when nothing changed", func() {
 			classes := []pkgvmclass.ClassZones{{Name: "cl1", Zones: []zoneStatus{zoneResult("zone-a", true, true, "", "")}}}
 			pkgvmclass.SetMergedInventoryStatus(inv, classes, []string{"zone-a"})
@@ -1340,4 +1458,241 @@ var _ = Describe("SetMergedInventoryStatus", Label(testlabels.API), func() {
 			Expect(inv).To(Equal(first))
 		})
 	})
+})
+
+// This checks the main property of the merge on random classes: a VM that one
+// of the classes permits is permitted by the merge. For a single value, the
+// opposite is also true: the merge permits no value that every class rejects.
+var _ = Describe("SetMergedInventoryStatus with random classes", Label(testlabels.API), func() {
+	type zoneStatus = vmopv1.VirtualMachineClassZoneStatus
+
+	var r *rand.Rand
+
+	chance := func() bool { return r.Intn(2) == 0 }
+	randomCount := func() *vmopv1.CountRange {
+		if chance() {
+			return nil
+		}
+		c := &vmopv1.CountRange{}
+		lo := int32(r.Intn(3))
+		if chance() {
+			c.Min = &lo
+		}
+		if chance() {
+			c.Max = ptr.To(lo + int32(r.Intn(3)))
+		}
+		return c
+	}
+	randomValues := func() []int32 {
+		return slices.DeleteFunc([]int32{0, 1, 2}, func(int32) bool { return chance() })
+	}
+	randomEnum := func() *vmopv1.EnumPolicy {
+		p := &vmopv1.EnumPolicy{}
+		if chance() {
+			p.Allowed = &[]string{}
+			for _, v := range randomValues() {
+				*p.Allowed = append(*p.Allowed, fmt.Sprintf("p%d", v))
+			}
+		}
+		if chance() {
+			p.Required = ptr.To(true)
+		}
+		return p
+	}
+	randomClass := func() *vmopv1.VirtualMachineClassSpec {
+		spec := &vmopv1.VirtualMachineClassSpec{UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyDeny}
+		if chance() {
+			p := &vmopv1.VGPUDeviceListPolicy{Count: randomCount()}
+			if chance() {
+				p.Allowed = &[]vmopv1.VGPUDeviceAllowed{}
+				for range r.Intn(3) {
+					pattern := []string{"p0", "p1", "p2", "p[01]", "p[12]", "p*"}[r.Intn(6)]
+					*p.Allowed = append(*p.Allowed, vmopv1.VGPUDeviceAllowed{
+						VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: &pattern}, Count: randomCount()})
+				}
+			}
+			for _, v := range randomValues() {
+				p.Denied = append(p.Denied, vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To(fmt.Sprintf("p%d", v))})
+			}
+			spec.Hardware.VGPUs = p
+		}
+		if chance() {
+			p := &vmopv1.DynamicDirectPathIODeviceListPolicy{Count: randomCount()}
+			if chance() {
+				p.Allowed = &[]vmopv1.DynamicDirectPathIODeviceAllowed{}
+				for _, v := range randomValues() {
+					*p.Allowed = append(*p.Allowed, vmopv1.DynamicDirectPathIODeviceAllowed{
+						DynamicDirectPathIODeviceMatcher: vmopv1.DynamicDirectPathIODeviceMatcher{
+							VendorID: ptr.To[int64](1), DeviceID: ptr.To(int64(v))},
+						Count: randomCount()})
+				}
+			}
+			spec.Hardware.DynamicDirectPathIODevices = p
+		}
+		if chance() {
+			p := &vmopv1.Int32ListPolicy{Count: randomCount(), Denied: randomValues()}
+			if chance() {
+				p.Allowed = ptr.To(randomValues())
+			}
+			spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{PNUMANodeAffinity: p}
+		}
+		if chance() {
+			spec.Network.Interfaces = &vmopv1.NetworkInterfaceListPolicy{Count: randomCount()}
+		}
+		if chance() {
+			spec.ReservedProfileName = randomEnum()
+		}
+		if chance() {
+			spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{}
+			if chance() {
+				spec.CPUAdvanced.LatencySensitivity = randomEnum()
+			}
+		}
+		return spec
+	}
+
+	fits := func(c *vmopv1.CountRange, n int) bool {
+		return c == nil || (c.Min == nil || n >= int(*c.Min)) && (c.Max == nil || n <= int(*c.Max))
+	}
+	// listPermits checks the devices of a VM against a resolved policy. The
+	// values and counts of an allowed entry have the same index.
+	listPermits := func(count *vmopv1.CountRange, values [][]string, counts []*vmopv1.CountRange, vm []string) bool {
+		used := make([]int, len(values))
+		for _, d := range vm {
+			i := slices.IndexFunc(values, func(names []string) bool { return slices.Contains(names, d) })
+			if i < 0 {
+				return false
+			}
+			used[i]++
+		}
+		for i, c := range counts {
+			if !fits(c, used[i]) {
+				return false
+			}
+		}
+		return fits(count, len(vm))
+	}
+	enumPermits := func(p *vmopv1.EnumPolicy, v string) bool {
+		if p == nil || v == "" {
+			return v == "" && (p == nil || !ptr.Deref(p.Required))
+		}
+		return p.Allowed == nil || slices.Contains(*p.Allowed, v)
+	}
+
+	vgpus := func(z *zoneStatus, vm []string) bool {
+		if z.Hardware == nil || z.Hardware.VGPUs == nil {
+			return len(vm) == 0
+		}
+		var (
+			names  [][]string
+			counts []*vmopv1.CountRange
+		)
+		for _, e := range *z.Hardware.VGPUs.Allowed {
+			names, counts = append(names, e.ProfileNames), append(counts, e.Count)
+		}
+		return listPermits(z.Hardware.VGPUs.Count, names, counts, vm)
+	}
+	directPath := func(z *zoneStatus, vm []string) bool {
+		if z.Hardware == nil || z.Hardware.DynamicDirectPathIODevices == nil {
+			return len(vm) == 0
+		}
+		var (
+			names  [][]string
+			counts []*vmopv1.CountRange
+		)
+		for _, e := range *z.Hardware.DynamicDirectPathIODevices.Allowed {
+			var ids []string
+			for _, d := range e.Devices {
+				ids = append(ids, fmt.Sprintf("p%d", *d.DeviceID))
+			}
+			names, counts = append(names, ids), append(counts, e.Count)
+		}
+		return listPermits(z.Hardware.DynamicDirectPathIODevices.Count, names, counts, vm)
+	}
+	nodes := func(z *zoneStatus, vm []int32, counted bool) bool {
+		if z.Advanced == nil || z.Advanced.PNUMANodeAffinity == nil {
+			return len(vm) == 0
+		}
+		p := z.Advanced.PNUMANodeAffinity
+		return (!counted || fits(p.Count, len(vm))) && !slices.ContainsFunc(vm, func(v int32) bool {
+			return slices.Contains(p.Denied, v) || p.Allowed != nil && !slices.Contains(*p.Allowed, v)
+		})
+	}
+	interfaces := func(z *zoneStatus, n int) bool {
+		if z.Network == nil || z.Network.Interfaces == nil {
+			return n == 0
+		}
+		return fits(z.Network.Interfaces.Count, n)
+	}
+
+	DescribeTable("permits what a class permits", func(maxHostNumaNodes int32) {
+		r = rand.New(rand.NewSource(1))
+
+		var ct vimv1.ConfigTarget
+		ct.Status.MaxHostNumaNodes = maxHostNumaNodes
+		for i := range int32(3) {
+			ct.Status.VGPUProfile = append(ct.Status.VGPUProfile,
+				vimv1.VirtualMachineVgpuProfileInfo{ProfileName: fmt.Sprintf("p%d", i)})
+			ct.Status.DynamicPassthroughDevices = append(ct.Status.DynamicPassthroughDevices,
+				vimv1.VirtualMachineDynamicPassthroughInfo{VendorID: 1, DeviceID: i})
+		}
+
+		devices := [][]string{
+			nil, {"p0"}, {"p1"}, {"p2"}, {"p0", "p0"}, {"p0", "p1"}, {"p1", "p2"}, {"p0", "p1", "p2"}, {"p1", "p1", "p2"},
+		}
+		nodeLists := [][]int32{nil, {0}, {1}, {2}, {0, 1}, {0, 2}, {1, 2}, {0, 1, 2}}
+
+		for range 3000 {
+			var (
+				zones   []*zoneStatus
+				classes []pkgvmclass.ClassZones
+				inv     vmopv1.VirtualMachineClassInventory
+			)
+			for _, name := range []string{"a", "b", "c"}[:2+r.Intn(2)] {
+				var one vmopv1.VirtualMachineClassInventory
+				pkgvmclass.SetInventoryStatus(&one, randomClass(), []pkgvmclass.Zone{
+					{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ct}}})
+				zones = append(zones, &one.Status.Zones[0])
+				classes = append(classes, pkgvmclass.ClassZones{Name: name, Zones: one.Status.Zones})
+			}
+			pkgvmclass.SetMergedInventoryStatus(&inv, classes, []string{"zone-a"})
+			out := &inv.Status.Zones[0]
+
+			// check fails the test when a class permits vm and the merge does
+			// not. When exact is set, it also fails in the opposite case.
+			check := func(field string, vm any, exact bool, permits func(*zoneStatus) bool) {
+				GinkgoHelper()
+				want, got := slices.ContainsFunc(zones, permits), permits(out)
+				if want && !got || exact && got && !want {
+					Fail(fmt.Sprintf("%s: VM %v: permitted by a class: %t, by the merge: %t\nclasses: %s\nmerge: %s",
+						field, vm, want, got, format.Object(zones, 1), format.Object(out, 1)))
+				}
+			}
+			for _, vm := range devices {
+				check("vGPUs", vm, false, func(z *zoneStatus) bool { return vgpus(z, vm) })
+				check("dynamicDirectPathIODevices", vm, false, func(z *zoneStatus) bool { return directPath(z, vm) })
+			}
+			for _, vm := range nodeLists {
+				check("pnumaNodeAffinity", vm, false, func(z *zoneStatus) bool { return nodes(z, vm, true) })
+				if len(vm) == 1 {
+					check("pnumaNodeAffinity value", vm, true, func(z *zoneStatus) bool { return nodes(z, vm, false) })
+				}
+			}
+			for n := range 5 {
+				check("network.interfaces", n, false, func(z *zoneStatus) bool { return interfaces(z, n) })
+			}
+			for _, v := range []string{"", "p0", "p1", "p2"} {
+				check("reservedProfileName", v, true, func(z *zoneStatus) bool { return enumPermits(z.ReservedProfileName, v) })
+				check("latencySensitivity", v, true, func(z *zoneStatus) bool {
+					if z.CPUAdvanced == nil {
+						return v == ""
+					}
+					return enumPermits(z.CPUAdvanced.LatencySensitivity, v)
+				})
+			}
+		}
+	},
+		Entry("in a zone with 3 NUMA nodes", int32(3)),
+		Entry("in a zone whose NUMA nodes are not known", int32(0)),
+	)
 })

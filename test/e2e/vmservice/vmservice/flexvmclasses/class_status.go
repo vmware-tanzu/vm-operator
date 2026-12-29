@@ -224,7 +224,8 @@ func expectClassConditions(
 
 	c := apimeta.FindStatusCondition(class.Status.Conditions, vmopv1.VirtualMachineClassConditionReady)
 	g.Expect(c).NotTo(BeNil())
-	g.Expect(c.Status).To(Equal(statusOf(ready == len(zoneNames))), "Ready is %s: %s", c.Status, c.Message)
+	// A class with no zones is not ready.
+	g.Expect(c.Status).To(Equal(statusOf(ready > 0 && ready == len(zoneNames))), "Ready is %s: %s", c.Status, c.Message)
 
 	c = apimeta.FindStatusCondition(class.Status.Conditions, vmopv1.VirtualMachineClassConditionCompatible)
 	if ready == 0 {
@@ -333,7 +334,8 @@ func expectSystemZones(
 
 // expectMergedZones asserts that the inventory of a namespace has only the zones
 // of the namespace, and that each one covers the CPU range of every class that
-// is available there.
+// is available there, and requires no device or interface that one of these
+// classes does not have.
 func expectMergedZones(
 	g Gomega,
 	inv *vmopv1.VirtualMachineClassInventory,
@@ -358,6 +360,7 @@ func expectMergedZones(
 				continue
 			}
 			available++
+			expectNotRequired(g, z, sz, s.Name)
 			if sz.CPU == nil {
 				continue
 			}
@@ -377,6 +380,30 @@ func expectMergedZones(
 			}
 		}
 		g.Expect(zoneReady(z)).To(Equal(available > 0), "zone %s", z.Name)
+	}
+}
+
+// expectNotRequired asserts that the merged zone has no min count for a list that
+// the zone of one class omits, because a VM of that class can have no items.
+func expectNotRequired(g Gomega, merged, class *vmopv1.VirtualMachineClassZoneStatus, name string) {
+	noMin := func(c *vmopv1.CountRange, field string) {
+		if c != nil {
+			g.Expect(c.Min).To(BeNil(), "zone %s %s count min, class %s does not have the field", merged.Name, field, name)
+		}
+	}
+
+	if h := merged.Hardware; h != nil {
+		if h.VGPUs != nil && (class.Hardware == nil || class.Hardware.VGPUs == nil) {
+			noMin(h.VGPUs.Count, "hardware.vGPUs")
+		}
+		if h.DynamicDirectPathIODevices != nil &&
+			(class.Hardware == nil || class.Hardware.DynamicDirectPathIODevices == nil) {
+
+			noMin(h.DynamicDirectPathIODevices.Count, "hardware.dynamicDirectPathIODevices")
+		}
+	}
+	if n := merged.Network; n != nil && n.Interfaces != nil && (class.Network == nil || class.Network.Interfaces == nil) {
+		noMin(n.Interfaces.Count, "network.interfaces")
 	}
 }
 

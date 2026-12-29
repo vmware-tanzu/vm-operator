@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -86,6 +87,37 @@ func ApplyNamespaceInventory(
 			SetMergedInventoryStatus(inv, classZones, zoneNames)
 		})
 	return inv, err
+}
+
+// ClearInventory removes the status of the inventory with the given key, if there
+// is one, because its classes are gone. The next class of the inventory uses it
+// again. The owner references are not changed, because the garbage collector
+// needs them to delete the inventory with its last class.
+func ClearInventory(ctx context.Context, c client.Client, key client.ObjectKey) error {
+	inv := &vmopv1.VirtualMachineClassInventory{}
+	if err := c.Get(ctx, key, inv); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("failed to get VirtualMachineClassInventory %s: %w", key, err)
+	}
+
+	empty := vmopv1.VirtualMachineClassInventoryStatus{}
+	if !inv.DeletionTimestamp.IsZero() || apiequality.Semantic.DeepEqual(inv.Status, empty) {
+		return nil
+	}
+
+	base := inv.DeepCopy()
+	inv.Status = empty
+	if err := c.Status().Patch(ctx, inv,
+		client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("failed to clear status of VirtualMachineClassInventory %s: %w", key, err)
+	}
+	return nil
 }
 
 // applyInventory creates or patches the inventory, and then its status, which

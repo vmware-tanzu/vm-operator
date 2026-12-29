@@ -167,6 +167,25 @@ var _ = Describe("Intersect helpers", Label(testlabels.API), func() {
 			Expect(issues.NotCompliant).To(HaveLen(1))
 		})
 
+		DescribeTable("omits a policy that needs more values than there are", func(a vmopv1.Int32ListPolicy) {
+			a.Count = &vmopv1.CountRange{Min: ptr.To[int32](4)}
+			Expect(policy.IntersectInt32List("p", &a, zero2, &issues)).To(BeNil())
+			Expect(issues.NotCompliant).To(Equal([]string{"p: requires at least 4 values, but only 3 are available"}))
+			Expect(issues.Narrowed).To(BeEmpty())
+		},
+			Entry("with no allowed list", vmopv1.Int32ListPolicy{}),
+			Entry("with an allowed list", vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1, 2, 3}}),
+		)
+
+		It("keeps a min count that the values can meet, or when they are not known", func() {
+			count := &vmopv1.CountRange{Min: ptr.To[int32](3)}
+			out := policy.IntersectInt32List("p", &vmopv1.Int32ListPolicy{Count: count}, zero2, &issues)
+			Expect(out.Count).To(Equal(count))
+			out = policy.IntersectInt32List("p", &vmopv1.Int32ListPolicy{Count: count}, &vmopv1.Int32ListPolicy{}, &issues)
+			Expect(out).To(Equal(&vmopv1.Int32ListPolicy{Count: count}))
+			Expect(issues.Empty()).To(BeTrue())
+		})
+
 		It("keeps the denied values of both when neither has an allowed list", func() {
 			out := policy.IntersectInt32List("p",
 				&vmopv1.Int32ListPolicy{Denied: []int32{1}},
@@ -340,6 +359,30 @@ var _ = Describe("Intersect helpers", Label(testlabels.API), func() {
 			Expect(issues.NotCompliant).To(HaveLen(1))
 		})
 
+		DescribeTable("compares the min of the list with the max of its entries",
+			func(second *vmopv1.CountRange, ok bool) {
+				out := policy.ResolveVGPUs("v", &vmopv1.VGPUDeviceListPolicy{
+					Count: &vmopv1.CountRange{Min: ptr.To[int32](3)},
+					Allowed: &[]vmopv1.VGPUDeviceAllowed{
+						{VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("grid_a100-*")}, Count: maxN(1)},
+						{VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("grid_h100-*")}, Count: second},
+						// No profile matches it, so its max does not count.
+						{VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("grid_l40-*")}, Count: maxN(9)},
+					},
+				}, zone, &issues)
+				Expect(out != nil).To(Equal(ok))
+				if ok {
+					Expect(issues.Empty()).To(BeTrue())
+				} else {
+					Expect(issues.NotCompliant).To(Equal(
+						[]string{"v: requires at least 3 devices, but at most 2 can be used"}))
+				}
+			},
+			Entry("too low", maxN(1), false),
+			Entry("enough", maxN(2), true),
+			Entry("an entry with no max", nil, true),
+		)
+
 		It("returns nil when the list has a min and no profile is allowed", func() {
 			out := policy.ResolveVGPUs("v", &vmopv1.VGPUDeviceListPolicy{
 				Count:   &vmopv1.CountRange{Min: ptr.To[int32](1)},
@@ -476,6 +519,15 @@ var _ = Describe("Intersect", Label(testlabels.API), func() {
 		}
 		out, issues := policy.Intersect(&a, &b)
 		Expect(out.CPUAdvanced).To(Equal(a.CPUAdvanced))
+		Expect(issues.Empty()).To(BeTrue())
+	})
+
+	It("takes denied values out of allowed values when b does not list the field", func() {
+		a.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
+			PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1, 2}, Denied: []int32{2}},
+		}
+		out, issues := policy.Intersect(&a, &b)
+		Expect(out.Advanced.PNUMANodeAffinity).To(Equal(&vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1}}))
 		Expect(issues.Empty()).To(BeTrue())
 	})
 

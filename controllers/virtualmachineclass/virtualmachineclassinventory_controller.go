@@ -128,8 +128,9 @@ func (r *InventoryReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	}
 	if len(classes) == 0 {
 		// The inventory, if there is one, is garbage collected with its last
-		// owner.
-		return ctrl.Result{}, nil
+		// owner. It stays when the classes are deleted without their
+		// dependents, and must not show classes that are gone.
+		return ctrl.Result{}, pkgvmclass.ClearInventory(ctx, r.Client, req.NamespacedName)
 	}
 
 	zoneNames, err := namespaceZones(ctx, r.Client, req.Namespace)

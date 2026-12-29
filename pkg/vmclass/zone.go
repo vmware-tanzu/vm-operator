@@ -241,9 +241,10 @@ func nonZero(q *resource.Quantity) *resource.Quantity {
 }
 
 // ConfigOptionsName returns the name of the VirtualMachineConfigOptions
-// object of a hardware version, for example vmx-21.
+// object of a hardware version, for example vmx-21. vSphere writes a version
+// below 10 with a leading zero, for example vmx-09.
 func ConfigOptionsName(version int32) string {
-	return fmt.Sprintf("vmx-%d", version)
+	return fmt.Sprintf("vmx-%02d", version)
 }
 
 // HardwareVersions returns the hardware versions whose options limit a class

@@ -18,6 +18,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
+	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
@@ -56,6 +57,18 @@ func intgTests() {
 			testlabels.Webhook,
 		),
 		intgTestsValidateDelete,
+	)
+	Describe(
+		"Flex VM Classes rules",
+		Label(
+			testlabels.Create,
+			testlabels.Update,
+			testlabels.EnvTest,
+			testlabels.API,
+			testlabels.Validation,
+			testlabels.Webhook,
+		),
+		intgTestsFlexRules,
 	)
 }
 
@@ -878,6 +891,106 @@ func intgTestsIdentity() {
 		It("rejects it", func() {
 			class.Spec.Name = "silver"
 			Expect(ctx.Client.Create(ctx, class)).To(MatchError(ContainSubstring("spec.name")))
+		})
+	})
+}
+
+// intgTestsFlexRules sends classes through the API server and the webhook, so
+// they cover the CRD schema (CEL) and the webhook together: a class that breaks
+// a webhook rule is rejected with that rule's message, and the same class is
+// accepted while the capability is off.
+func intgTestsFlexRules() {
+	var ctx *intgValidatingWebhookContext
+
+	vGPUClass := func() *vmopv1.VirtualMachineClass {
+		c := ctx.vmClass.DeepCopy()
+		c.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+			Default: []vmopv1.VGPUDevice{{Name: "gpu", ProfileName: "nvidia-a100-40c"}},
+		}
+		// requests.memory (2Gi) is below the size (4Gi): not fully reserved.
+		return c
+	}
+
+	setCapability := func(enabled bool) {
+		original := pkgcfg.FromContext(suite)
+		DeferCleanup(func() { pkgcfg.SetContext(suite, func(c *pkgcfg.Config) { *c = original }) })
+		pkgcfg.SetContext(suite, func(c *pkgcfg.Config) {
+			c.Features.VMServiceClasslessVM = enabled
+		})
+	}
+
+	BeforeEach(func() {
+		ctx = newIntgValidatingWebhookContext()
+	})
+	AfterEach(func() {
+		ctx = nil
+	})
+
+	Context("the capability is on", func() {
+		BeforeEach(func() { setCapability(true) })
+
+		It("rejects a device class without full memory reservation, naming both fixes", func() {
+			err := ctx.Client.Create(ctx, vGPUClass())
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("spec.memoryAdvanced.reservationLockedToMax"))
+			Expect(err.Error()).To(ContainSubstring("spec.resources.requests.memory"))
+		})
+
+		It("accepts a device class with the memory lock", func() {
+			c := vGPUClass()
+			c.Spec.Resources.Requests.Memory = nil
+			c.Spec.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvancedPolicy{
+				ReservationLockedToMax: &vmopv1.BoolPolicy{Default: ptr.To(true)},
+			}
+			Expect(ctx.Client.Create(ctx, c)).To(Succeed())
+		})
+
+		It("accepts a device class whose memory request equals its size", func() {
+			c := vGPUClass()
+			c.Spec.Resources.Requests.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("4Gi"))}
+			Expect(ctx.Client.Create(ctx, c)).To(Succeed())
+		})
+
+		It("rejects a Deny class that does not list cpu", func() {
+			c := ctx.vmClass.DeepCopy()
+			c.Spec.CPU = nil
+			err := ctx.Client.Create(ctx, c)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("spec.cpu"))
+		})
+
+		It("re-checks the device rule only when an input changes", func() {
+			// A valid device class with the lock.
+			c := vGPUClass()
+			c.Spec.Resources.Requests.Memory = nil
+			c.Spec.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvancedPolicy{
+				ReservationLockedToMax: &vmopv1.BoolPolicy{Default: ptr.To(true)},
+			}
+			Expect(ctx.Client.Create(ctx, c)).To(Succeed())
+
+			// A description edit is allowed.
+			Expect(ctx.Client.Get(ctx, ctrlclient.ObjectKeyFromObject(c), c)).To(Succeed())
+			c.Spec.Description = "edited"
+			Expect(ctx.Client.Update(ctx, c)).To(Succeed())
+
+			// Turning the lock off while the vGPU stays is rejected.
+			c.Spec.MemoryAdvanced.ReservationLockedToMax.Default = ptr.To(false)
+			err := ctx.Client.Update(ctx, c)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("requires full memory reservation"))
+		})
+	})
+
+	Context("the capability is off", func() {
+		BeforeEach(func() { setCapability(false) })
+
+		It("accepts the device class the rules would reject", func() {
+			Expect(ctx.Client.Create(ctx, vGPUClass())).To(Succeed())
+		})
+		It("accepts a Deny class that does not list cpu", func() {
+			c := ctx.vmClass.DeepCopy()
+			c.Spec.CPU = nil
+			Expect(ctx.Client.Create(ctx, c)).To(Succeed())
 		})
 	})
 }

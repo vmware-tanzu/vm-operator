@@ -24,6 +24,7 @@ import (
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 
 	"github.com/vmware-tanzu/vm-operator/pkg/builder"
+	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	"github.com/vmware-tanzu/vm-operator/webhooks/common"
 )
@@ -82,6 +83,13 @@ func (v validator) ValidateCreate(ctx *pkgctx.WebhookRequestContext) admission.R
 	fieldErrs = append(fieldErrs, validateAdvancedPolicies(vmClass, nil)...)
 	fieldErrs = append(fieldErrs, validateRawConfigSpecKeys(vmClass)...)
 	warnings = append(warnings, warnRawConfigSpecKeys(vmClass)...)
+
+	if pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
+		fieldErrs = append(fieldErrs, validateUnlistedFieldPolicy(vmClass)...)
+		fieldErrs = append(fieldErrs, validateDefaultsVM(vmClass)...)
+		fieldErrs = append(fieldErrs, validateDeviceChangeOperations(vmClass)...)
+		fieldErrs = append(fieldErrs, validateInstanceStorage(vmClass)...)
+	}
 
 	validationErrs := make([]string, 0, len(fieldErrs))
 	for _, fieldErr := range fieldErrs {
@@ -145,6 +153,21 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 	if !apiequality.Semantic.DeepEqual(vmClass.Spec.ConfigSpec, oldVMClass.Spec.ConfigSpec) {
 		fieldErrs = append(fieldErrs, validateRawConfigSpecKeys(vmClass)...)
 		warnings = append(warnings, warnRawConfigSpecKeys(vmClass)...)
+	}
+
+	// The Flex VM Classes rules ratchet by what they read, so each runs when any
+	// of its inputs changes and not otherwise.
+	if pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
+		if unlistedFieldPolicyChanged(vmClass, oldVMClass) {
+			fieldErrs = append(fieldErrs, validateUnlistedFieldPolicy(vmClass)...)
+		}
+		if defaultsVMInputsChanged(vmClass, oldVMClass) {
+			fieldErrs = append(fieldErrs, validateDefaultsVM(vmClass)...)
+		}
+		if deviceInputsChanged(vmClass, oldVMClass) {
+			fieldErrs = append(fieldErrs, validateDeviceChangeOperations(vmClass)...)
+			fieldErrs = append(fieldErrs, validateInstanceStorage(vmClass)...)
+		}
 	}
 
 	validationErrs := make([]string, 0, len(fieldErrs))

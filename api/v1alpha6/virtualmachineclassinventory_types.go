@@ -36,7 +36,7 @@ type VirtualMachineClassInventoryStatus struct {
 	// TODO: Raise MaxItems once the CEL cost of the reused spec types is
 	// bounded. The rules of ResourceQuantityRange parse int-or-string values
 	// with no maxLength, so the API server prices each parse at the request
-	// size limit. With 7 or more zones, the total cost of the CRD's rules
+	// size limit. With 8 or more zones, the total cost of the CRD's rules
 	// exceeds the budget. An option is to add maxLength to the quantity fields
 	// after controller-gen runs.
 

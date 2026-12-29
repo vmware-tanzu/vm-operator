@@ -379,15 +379,15 @@ func omitOpen(class, out *vmopv1.VirtualMachineClassSpec) {
 		if cc == nil {
 			cc = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{}
 		}
-		if ot := oc.Topology; ot != nil {
+		if topo := oc.Topology; topo != nil {
 			ct := cc.Topology
 			if ct == nil {
 				ct = &vmopv1.VirtualMachineClassCPUTopologyPolicy{}
 			}
-			ot.CoresPerSocket = omitIfOpen(ct.CoresPerSocket, ot.CoresPerSocket)
-			ot.VNUMANodeCount = omitIfOpen(ct.VNUMANodeCount, ot.VNUMANodeCount)
-			ot.NUMAFixedAutoAffinityEnabled = omitIfOpen(
-				ct.NUMAFixedAutoAffinityEnabled, ot.NUMAFixedAutoAffinityEnabled)
+			topo.CoresPerSocket = omitIfOpen(ct.CoresPerSocket, topo.CoresPerSocket)
+			topo.VNUMANodeCount = omitIfOpen(ct.VNUMANodeCount, topo.VNUMANodeCount)
+			topo.NUMAFixedAutoAffinityEnabled = omitIfOpen(
+				ct.NUMAFixedAutoAffinityEnabled, topo.NUMAFixedAutoAffinityEnabled)
 		}
 		oc.Topology = omitIfOpen(cc.Topology, oc.Topology)
 		oc.LatencySensitivity = omitIfOpen(cc.LatencySensitivity, oc.LatencySensitivity)

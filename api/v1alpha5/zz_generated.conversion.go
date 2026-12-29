@@ -715,11 +715,6 @@ func RegisterConversions(s *runtime.Scheme) error {
 	}); err != nil {
 		return err
 	}
-	if err := s.AddGeneratedConversionFunc((*v1alpha6.VirtualMachineImageCacheStatus)(nil), (*VirtualMachineImageCacheStatus)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha6_VirtualMachineImageCacheStatus_To_v1alpha5_VirtualMachineImageCacheStatus(a.(*v1alpha6.VirtualMachineImageCacheStatus), b.(*VirtualMachineImageCacheStatus), scope)
-	}); err != nil {
-		return err
-	}
 	if err := s.AddGeneratedConversionFunc((*VirtualMachineImageDiskInfo)(nil), (*v1alpha6.VirtualMachineImageDiskInfo)(nil), func(a, b interface{}, scope conversion.Scope) error {
 		return Convert_v1alpha5_VirtualMachineImageDiskInfo_To_v1alpha6_VirtualMachineImageDiskInfo(a.(*VirtualMachineImageDiskInfo), b.(*v1alpha6.VirtualMachineImageDiskInfo), scope)
 	}); err != nil {
@@ -1445,8 +1440,8 @@ func RegisterConversions(s *runtime.Scheme) error {
 	}); err != nil {
 		return err
 	}
-	if err := s.AddConversionFunc((*VirtualMachineResourceSpec)(nil), (*v1alpha6.VirtualMachineClassResourceSpec)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha5_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourceSpec(a.(*VirtualMachineResourceSpec), b.(*v1alpha6.VirtualMachineClassResourceSpec), scope)
+	if err := s.AddConversionFunc((*VirtualMachineResourceSpec)(nil), (*v1alpha6.VirtualMachineClassResourcePolicy)(nil), func(a, b interface{}, scope conversion.Scope) error {
+		return Convert_v1alpha5_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourcePolicy(a.(*VirtualMachineResourceSpec), b.(*v1alpha6.VirtualMachineClassResourcePolicy), scope)
 	}); err != nil {
 		return err
 	}
@@ -1505,8 +1500,8 @@ func RegisterConversions(s *runtime.Scheme) error {
 	}); err != nil {
 		return err
 	}
-	if err := s.AddConversionFunc((*v1alpha6.VirtualMachineClassResourceSpec)(nil), (*VirtualMachineResourceSpec)(nil), func(a, b interface{}, scope conversion.Scope) error {
-		return Convert_v1alpha6_VirtualMachineClassResourceSpec_To_v1alpha5_VirtualMachineResourceSpec(a.(*v1alpha6.VirtualMachineClassResourceSpec), b.(*VirtualMachineResourceSpec), scope)
+	if err := s.AddConversionFunc((*v1alpha6.VirtualMachineClassResourcePolicy)(nil), (*VirtualMachineResourceSpec)(nil), func(a, b interface{}, scope conversion.Scope) error {
+		return Convert_v1alpha6_VirtualMachineClassResourcePolicy_To_v1alpha5_VirtualMachineResourceSpec(a.(*v1alpha6.VirtualMachineClassResourcePolicy), b.(*VirtualMachineResourceSpec), scope)
 	}); err != nil {
 		return err
 	}
@@ -1542,6 +1537,11 @@ func RegisterConversions(s *runtime.Scheme) error {
 	}
 	if err := s.AddConversionFunc((*v1alpha6.VirtualMachineHardwareStatus)(nil), (*VirtualMachineHardwareStatus)(nil), func(a, b interface{}, scope conversion.Scope) error {
 		return Convert_v1alpha6_VirtualMachineHardwareStatus_To_v1alpha5_VirtualMachineHardwareStatus(a.(*v1alpha6.VirtualMachineHardwareStatus), b.(*VirtualMachineHardwareStatus), scope)
+	}); err != nil {
+		return err
+	}
+	if err := s.AddConversionFunc((*v1alpha6.VirtualMachineImageCacheStatus)(nil), (*VirtualMachineImageCacheStatus)(nil), func(a, b interface{}, scope conversion.Scope) error {
+		return Convert_v1alpha6_VirtualMachineImageCacheStatus_To_v1alpha5_VirtualMachineImageCacheStatus(a.(*v1alpha6.VirtualMachineImageCacheStatus), b.(*VirtualMachineImageCacheStatus), scope)
 	}); err != nil {
 		return err
 	}
@@ -2162,6 +2162,7 @@ func autoConvert_v1alpha6_VGPUDevice_To_v1alpha5_VGPUDevice(in *v1alpha6.VGPUDev
 	// WARNING: in.Name requires manual conversion: does not exist in peer-type
 	out.ProfileName = in.ProfileName
 	// WARNING: in.Type requires manual conversion: does not exist in peer-type
+	// WARNING: in.EnableUVM requires manual conversion: does not exist in peer-type
 	return nil
 }
 
@@ -2752,20 +2753,20 @@ func Convert_v1alpha6_VirtualMachineClassList_To_v1alpha5_VirtualMachineClassLis
 }
 
 func autoConvert_v1alpha5_VirtualMachineClassResources_To_v1alpha6_VirtualMachineClassResources(in *VirtualMachineClassResources, out *v1alpha6.VirtualMachineClassResources, s conversion.Scope) error {
-	if err := Convert_v1alpha5_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourceSpec(&in.Requests, &out.Requests, s); err != nil {
+	if err := Convert_v1alpha5_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourcePolicy(&in.Requests, &out.Requests, s); err != nil {
 		return err
 	}
-	if err := Convert_v1alpha5_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourceSpec(&in.Limits, &out.Limits, s); err != nil {
+	if err := Convert_v1alpha5_VirtualMachineResourceSpec_To_v1alpha6_VirtualMachineClassResourcePolicy(&in.Limits, &out.Limits, s); err != nil {
 		return err
 	}
 	return nil
 }
 
 func autoConvert_v1alpha6_VirtualMachineClassResources_To_v1alpha5_VirtualMachineClassResources(in *v1alpha6.VirtualMachineClassResources, out *VirtualMachineClassResources, s conversion.Scope) error {
-	if err := Convert_v1alpha6_VirtualMachineClassResourceSpec_To_v1alpha5_VirtualMachineResourceSpec(&in.Requests, &out.Requests, s); err != nil {
+	if err := Convert_v1alpha6_VirtualMachineClassResourcePolicy_To_v1alpha5_VirtualMachineResourceSpec(&in.Requests, &out.Requests, s); err != nil {
 		return err
 	}
-	if err := Convert_v1alpha6_VirtualMachineClassResourceSpec_To_v1alpha5_VirtualMachineResourceSpec(&in.Limits, &out.Limits, s); err != nil {
+	if err := Convert_v1alpha6_VirtualMachineClassResourcePolicy_To_v1alpha5_VirtualMachineResourceSpec(&in.Limits, &out.Limits, s); err != nil {
 		return err
 	}
 	return nil
@@ -2800,6 +2801,7 @@ func autoConvert_v1alpha6_VirtualMachineClassSpec_To_v1alpha5_VirtualMachineClas
 	// WARNING: in.Advanced requires manual conversion: does not exist in peer-type
 	// WARNING: in.CPUAdvanced requires manual conversion: does not exist in peer-type
 	// WARNING: in.MemoryAdvanced requires manual conversion: does not exist in peer-type
+	// WARNING: in.BootOptions requires manual conversion: does not exist in peer-type
 	out.Description = in.Description
 	out.ConfigSpec = *(*json.RawMessage)(unsafe.Pointer(&in.ConfigSpec))
 	// WARNING: in.ReservedProfileName requires manual conversion: does not exist in peer-type
@@ -3384,7 +3386,17 @@ func Convert_v1alpha6_VirtualMachineImageCacheFileStatus_To_v1alpha5_VirtualMach
 
 func autoConvert_v1alpha5_VirtualMachineImageCacheList_To_v1alpha6_VirtualMachineImageCacheList(in *VirtualMachineImageCacheList, out *v1alpha6.VirtualMachineImageCacheList, s conversion.Scope) error {
 	out.ListMeta = in.ListMeta
-	out.Items = *(*[]v1alpha6.VirtualMachineImageCache)(unsafe.Pointer(&in.Items))
+	if in.Items != nil {
+		in, out := &in.Items, &out.Items
+		*out = make([]v1alpha6.VirtualMachineImageCache, len(*in))
+		for i := range *in {
+			if err := Convert_v1alpha5_VirtualMachineImageCache_To_v1alpha6_VirtualMachineImageCache(&(*in)[i], &(*out)[i], s); err != nil {
+				return err
+			}
+		}
+	} else {
+		out.Items = nil
+	}
 	return nil
 }
 
@@ -3395,7 +3407,17 @@ func Convert_v1alpha5_VirtualMachineImageCacheList_To_v1alpha6_VirtualMachineIma
 
 func autoConvert_v1alpha6_VirtualMachineImageCacheList_To_v1alpha5_VirtualMachineImageCacheList(in *v1alpha6.VirtualMachineImageCacheList, out *VirtualMachineImageCacheList, s conversion.Scope) error {
 	out.ListMeta = in.ListMeta
-	out.Items = *(*[]VirtualMachineImageCache)(unsafe.Pointer(&in.Items))
+	if in.Items != nil {
+		in, out := &in.Items, &out.Items
+		*out = make([]VirtualMachineImageCache, len(*in))
+		for i := range *in {
+			if err := Convert_v1alpha6_VirtualMachineImageCache_To_v1alpha5_VirtualMachineImageCache(&(*in)[i], &(*out)[i], s); err != nil {
+				return err
+			}
+		}
+	} else {
+		out.Items = nil
+	}
 	return nil
 }
 
@@ -3485,7 +3507,9 @@ func Convert_v1alpha6_VirtualMachineImageCacheSpec_To_v1alpha5_VirtualMachineIma
 }
 
 func autoConvert_v1alpha5_VirtualMachineImageCacheStatus_To_v1alpha6_VirtualMachineImageCacheStatus(in *VirtualMachineImageCacheStatus, out *v1alpha6.VirtualMachineImageCacheStatus, s conversion.Scope) error {
-	*out = *(*v1alpha6.VirtualMachineImageCacheStatus)(unsafe.Pointer(in))
+	out.Locations = *(*[]v1alpha6.VirtualMachineImageCacheLocationStatus)(unsafe.Pointer(&in.Locations))
+	out.OVF = (*v1alpha6.VirtualMachineImageCacheOVFStatus)(unsafe.Pointer(in.OVF))
+	out.Conditions = *(*[]v1.Condition)(unsafe.Pointer(&in.Conditions))
 	return nil
 }
 
@@ -3495,13 +3519,11 @@ func Convert_v1alpha5_VirtualMachineImageCacheStatus_To_v1alpha6_VirtualMachineI
 }
 
 func autoConvert_v1alpha6_VirtualMachineImageCacheStatus_To_v1alpha5_VirtualMachineImageCacheStatus(in *v1alpha6.VirtualMachineImageCacheStatus, out *VirtualMachineImageCacheStatus, s conversion.Scope) error {
-	*out = *(*VirtualMachineImageCacheStatus)(unsafe.Pointer(in))
+	out.Locations = *(*[]VirtualMachineImageCacheLocationStatus)(unsafe.Pointer(&in.Locations))
+	out.OVF = (*VirtualMachineImageCacheOVFStatus)(unsafe.Pointer(in.OVF))
+	// WARNING: in.Blob requires manual conversion: does not exist in peer-type
+	out.Conditions = *(*[]v1.Condition)(unsafe.Pointer(&in.Conditions))
 	return nil
-}
-
-// Convert_v1alpha6_VirtualMachineImageCacheStatus_To_v1alpha5_VirtualMachineImageCacheStatus is an autogenerated conversion function.
-func Convert_v1alpha6_VirtualMachineImageCacheStatus_To_v1alpha5_VirtualMachineImageCacheStatus(in *v1alpha6.VirtualMachineImageCacheStatus, out *VirtualMachineImageCacheStatus, s conversion.Scope) error {
-	return autoConvert_v1alpha6_VirtualMachineImageCacheStatus_To_v1alpha5_VirtualMachineImageCacheStatus(in, out, s)
 }
 
 func autoConvert_v1alpha5_VirtualMachineImageDiskInfo_To_v1alpha6_VirtualMachineImageDiskInfo(in *VirtualMachineImageDiskInfo, out *v1alpha6.VirtualMachineImageDiskInfo, s conversion.Scope) error {

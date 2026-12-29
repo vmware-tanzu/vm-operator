@@ -241,6 +241,7 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 		Context("VM-NETWORKING", func() {
 			virtualmachine.VMNetworkSpec(context.TODO(), func() virtualmachine.VMNetworkSpecInput {
 				return virtualmachine.VMNetworkSpecInput{
+					SkipCleanup:      skipCleanup,
 					ClusterProxy:     svClusterProxy,
 					Config:           config,
 					ArtifactFolder:   artifactFolder,
@@ -390,6 +391,18 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 			})
 		})
 
+		Context("VM-BLOB-CACHE", func() {
+			virtualmachine.VMBlobCacheSpec(context.TODO(), func() virtualmachine.VMSpecInput {
+				return virtualmachine.VMSpecInput{
+					ClusterProxy:     svClusterProxy,
+					Config:           config,
+					SkipCleanup:      skipCleanup,
+					WCPNamespaceName: wcpNamespaceName,
+					LinuxVMName:      linuxVMName,
+				}
+			})
+		})
+
 		Context("VM-FASTDEPLOY", func() {
 			virtualmachine.VMFastDeployDisksSpec(context.TODO(), func() virtualmachine.VMFastDeployDisksSpecInput {
 				return virtualmachine.VMFastDeployDisksSpecInput{
@@ -431,7 +444,6 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 					ClusterProxy:     svClusterProxy,
 					Config:           config,
 					ArtifactFolder:   artifactFolder,
-					SkipCleanup:      skipCleanup,
 					WCPNamespaceName: wcpNamespaceName,
 				}
 			})

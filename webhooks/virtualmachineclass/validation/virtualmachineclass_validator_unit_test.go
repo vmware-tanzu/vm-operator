@@ -185,7 +185,7 @@ func unitTestsValidateCreate() {
 			} else {
 				ctx.vmClass.Spec.CPU = vmopv1.FixedClassCPU(int64(*cpu))
 			}
-			topology := &vmopv1.VirtualMachineClassCPUTopologySpec{}
+			topology := &vmopv1.VirtualMachineClassCPUTopologyPolicy{}
 			if nodes != nil {
 				topology.VNUMANodeCount = vmopv1.FixedClassInt(*nodes)
 			}

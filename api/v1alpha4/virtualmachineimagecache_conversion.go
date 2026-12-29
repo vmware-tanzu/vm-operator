@@ -5,6 +5,7 @@
 package v1alpha4
 
 import (
+	apiconversion "k8s.io/apimachinery/pkg/conversion"
 	ctrlconversion "sigs.k8s.io/controller-runtime/pkg/conversion"
 
 	"github.com/vmware-tanzu/vm-operator/api/utilconversion"
@@ -50,4 +51,11 @@ func (src *VirtualMachineImageCacheList) ConvertTo(dstRaw ctrlconversion.Hub) er
 func (dst *VirtualMachineImageCacheList) ConvertFrom(srcRaw ctrlconversion.Hub) error {
 	src := srcRaw.(*vmopv1.VirtualMachineImageCacheList)
 	return Convert_v1alpha6_VirtualMachineImageCacheList_To_v1alpha4_VirtualMachineImageCacheList(src, dst, nil)
+}
+
+// Convert_v1alpha6_VirtualMachineImageCacheStatus_To_v1alpha4_VirtualMachineImageCacheStatus drops fields that do not exist in v1alpha4 (Blob).
+func Convert_v1alpha6_VirtualMachineImageCacheStatus_To_v1alpha4_VirtualMachineImageCacheStatus(
+	in *vmopv1.VirtualMachineImageCacheStatus, out *VirtualMachineImageCacheStatus, s apiconversion.Scope) error {
+
+	return autoConvert_v1alpha6_VirtualMachineImageCacheStatus_To_v1alpha4_VirtualMachineImageCacheStatus(in, out, s)
 }

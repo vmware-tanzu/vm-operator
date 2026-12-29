@@ -45,8 +45,7 @@ var _ = Describe("VPCPostRestoreBackingFixup", Label(testlabels.VCSim), func() {
 
 	BeforeEach(func() {
 		testConfig = builder.VCSimTestConfig{
-			NumNetworks:    3,
-			WithNetworkEnv: builder.NetworkEnvVPC,
+			WithNetworkConfig: builder.VCSimNetworks(builder.VCSimNetworkVPC, 3),
 		}
 
 		vm = &vmopv1.VirtualMachine{

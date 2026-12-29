@@ -124,8 +124,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 		const networkName = "DC0_DVPG0"
 
 		BeforeEach(func() {
-			testConfig.NumNetworks = 0
-			testConfig.WithNetworkEnv = builder.NetworkEnvNamed
+			testConfig.WithNetworkConfig = builder.NetworkConfigNamed
 		})
 
 		Context("network exists", func() {
@@ -210,6 +209,18 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 					Expect(devices[1].InterfaceName).To(Equal("eth1"))
 					Expect(devices[1].UnitNumber).To(BeNil())
 				})
+
+				When("the numbered interface is SRIOV-typed", func() {
+					BeforeEach(func() {
+						networkSpec.Interfaces[0].Type = vmopv1.VirtualMachineNetworkInterfaceTypeSRIOV
+					})
+
+					It("does not populate its result unit number", func() {
+						Expect(err).ToNot(HaveOccurred())
+						Expect(devices).To(HaveLen(2))
+						Expect(devices[0].UnitNumber).To(BeNil())
+					})
+				})
 			})
 
 			Context("feature disabled", func() {
@@ -231,7 +242,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 		)
 
 		BeforeEach(func() {
-			testConfig.WithNetworkEnv = builder.NetworkEnvVDS
+			testConfig.WithNetworkConfig = builder.NetworkConfigVDS
 		})
 
 		Context("Simulate workflow", func() {
@@ -482,7 +493,6 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 
 		Context("Standard Portgroup", func() {
 			BeforeEach(func() {
-				testConfig.WithNetworkEnv = ""
 				testConfig.WithNetworkConfig = []builder.VCSimNetworkConfig{
 					{Provider: pkgcfg.NetworkProviderTypeVDS, StandardPortGroup: true},
 				}
@@ -855,7 +865,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 		)
 
 		BeforeEach(func() {
-			testConfig.WithNetworkEnv = builder.NetworkEnvNSXT
+			testConfig.WithNetworkConfig = builder.NetworkConfigNSXT
 		})
 
 		Context("Simulate workflow", func() {
@@ -1096,7 +1106,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 		)
 
 		BeforeEach(func() {
-			testConfig.WithNetworkEnv = builder.NetworkEnvVPC
+			testConfig.WithNetworkConfig = builder.NetworkConfigVPC
 		})
 
 		Context("Simulate workflow", func() {
@@ -1926,7 +1936,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 		var netInterface *netopv1alpha1.NetworkInterface
 
 		BeforeEach(func() {
-			testConfig.WithNetworkEnv = builder.NetworkEnvVDS
+			testConfig.WithNetworkConfig = builder.NetworkConfigVDS
 			pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
 				config.Features.BringYourOwnNetworkInterface = true
 			})
@@ -2102,7 +2112,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 		var vnetIf *ncpv1alpha1.VirtualNetworkInterface
 
 		BeforeEach(func() {
-			testConfig.WithNetworkEnv = builder.NetworkEnvNSXT
+			testConfig.WithNetworkConfig = builder.NetworkConfigNSXT
 			pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
 				config.Features.BringYourOwnNetworkInterface = true
 			})
@@ -2244,7 +2254,7 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 		)
 
 		BeforeEach(func() {
-			testConfig.WithNetworkEnv = builder.NetworkEnvVPC
+			testConfig.WithNetworkConfig = builder.NetworkConfigVPC
 			pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
 				config.Features.BringYourOwnNetworkInterface = true
 			})
@@ -2387,7 +2397,6 @@ var _ = Describe("CreateAndWaitForNetworkInterfaces", Label(testlabels.VCSim), f
 		)
 
 		BeforeEach(func() {
-			testConfig.NumNetworks = 0
 			testConfig.WithNetworkConfig = []builder.VCSimNetworkConfig{
 				{Provider: pkgcfg.NetworkProviderTypeVDS},
 				{Provider: pkgcfg.NetworkProviderTypeVPC},
@@ -2683,8 +2692,7 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 		const networkName = "DC0_DVPG0"
 
 		BeforeEach(func() {
-			testConfig.NumNetworks = 0
-			testConfig.WithNetworkEnv = builder.NetworkEnvNamed
+			testConfig.WithNetworkConfig = builder.NetworkConfigNamed
 
 			vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
 				Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
@@ -2756,8 +2764,7 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 	Context("VDS", func() {
 
 		BeforeEach(func() {
-			testConfig.WithNetworkEnv = builder.NetworkEnvVDS
-			testConfig.NumNetworks = 2
+			testConfig.WithNetworkConfig = builder.VCSimNetworks(builder.VCSimNetworkVDS, 2)
 
 			vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
 				Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
@@ -2960,8 +2967,7 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 	Context("NSXT", func() {
 
 		BeforeEach(func() {
-			testConfig.WithNetworkEnv = builder.NetworkEnvNSXT
-			testConfig.NumNetworks = 2
+			testConfig.WithNetworkConfig = builder.VCSimNetworks(builder.VCSimNetworkNSXT, 2)
 
 			vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
 				Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
@@ -3151,8 +3157,7 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 	Context("VPC", func() {
 
 		BeforeEach(func() {
-			testConfig.WithNetworkEnv = builder.NetworkEnvVPC
-			testConfig.NumNetworks = 2
+			testConfig.WithNetworkConfig = builder.VCSimNetworks(builder.VCSimNetworkVPC, 2)
 
 			vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
 				Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{
@@ -3361,7 +3366,6 @@ var _ = Describe("CreateNetworkDevices", Label(testlabels.VCSim), func() {
 	Context("Mixed VDS and VCP providers interfaces", func() {
 
 		BeforeEach(func() {
-			testConfig.NumNetworks = 0
 			testConfig.WithNetworkConfig = []builder.VCSimNetworkConfig{
 				{Provider: pkgcfg.NetworkProviderTypeVDS},
 				{Provider: pkgcfg.NetworkProviderTypeVPC},

@@ -1132,6 +1132,33 @@ var _ = Describe("VirtualMachineImageCacheToItemMapper", func() {
 				Expect(reqs).To(BeEmpty())
 			})
 		})
+		When("there is a single matching resource and the hardware failed", func() {
+			BeforeEach(func() {
+				obj.Status.Conditions[0].Status = metav1.ConditionFalse
+
+				withObjs = append(withObjs,
+					&corev1.ConfigMap{
+						ObjectMeta: metav1.ObjectMeta{
+							Namespace: "ns-1",
+							Name:      "configmap-1",
+							Labels: map[string]string{
+								pkgconst.VMICacheLabelKey: vmiCacheName,
+							},
+						},
+					},
+				)
+			})
+			Specify("one reconcile request should be returned", func() {
+				Expect(reqs).To(ConsistOf(
+					reconcile.Request{
+						NamespacedName: types.NamespacedName{
+							Namespace: "ns-1",
+							Name:      "configmap-1",
+						},
+					},
+				))
+			})
+		})
 		When("there is a single matching resource", func() {
 			BeforeEach(func() {
 				withObjs = append(withObjs,

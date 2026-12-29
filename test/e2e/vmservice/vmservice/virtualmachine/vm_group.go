@@ -2240,13 +2240,18 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			skipper.SkipUnlessStretchSupervisorIsEnabled()
 			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.VMPlacementPoliciesCapabilityName)
 
-			By("Verifying there are at least 3 zones bound with the Supervisor")
+			minZones := 3
+			if slices.Contains(CurrentSpecReport().Labels(), consts.TwoZonesLabel) {
+				minZones = 2
+			}
+
+			By(fmt.Sprintf("Verifying there are at least %d zones bound with the Supervisor", minZones))
 
 			supervisorID := vcenter.GetSupervisorIDFromKubeconfig(ctx, config.InfraConfig.KubeconfigPath)
 			Expect(supervisorID).ToNot(BeEmpty(), "Supervisor ID should not be empty")
 			zoneList, err := clusterProxy.GetZonesBoundWithSupervisor(supervisorID)
 			Expect(err).ToNot(HaveOccurred(), "failed to get zones bound with Supervisor")
-			Expect(len(zoneList.Zones)).To(BeNumerically(">=", 3))
+			Expect(len(zoneList.Zones)).To(BeNumerically(">=", minZones))
 
 			By("Creating a temporary namespace")
 
@@ -2689,22 +2694,14 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			vmoperator.DeleteVirtualMachineAndWait(ctx, config, svClusterClient, tmpNamespaceName, vm3Name)
 		})
 
-		It("Should place a member again when a PVC added after its placement is in another zone", Label("experimental"), func() {
-			By("Creating a VirtualMachineGroup with one VM whose bootstrap Secret does not exist yet")
+		It("Should place a member again when a PVC added after its placement is in another zone", Label("experimental", consts.TwoZonesLabel), func() {
+			By("Creating a VM whose bootstrap Secret does not exist yet, and then its VirtualMachineGroup")
 
 			// The group places the VM without its bootstrap data, but the VM is
 			// not created until the Secret exists. That leaves time to add a PVC
-			// between the two.
+			// between the two. The VM is created first, since without the Secret it
+			// does not get far enough to trigger a reconcile of an existing group.
 			vmMemberNames = []string{vm1Name}
-			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA5(manifestbuilders.VirtualMachineGroupYaml{
-				Namespace: tmpNamespaceName,
-				Name:      vmgRootName,
-				BootOrder: []manifestbuilders.BootOrder{{Members: []vmopv1.GroupMember{{Kind: vmKind, Name: vm1Name}}}},
-			})
-			Expect(err).NotTo(HaveOccurred(), "failed to build VirtualMachineGroup")
-			rootGroup = vmgRoot
-			Expect(svClusterClient.Create(ctx, vmgRoot)).To(Succeed(), "failed to create VirtualMachineGroup")
-
 			secret := &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{Namespace: tmpNamespaceName, Name: vm1Name + "-bootstrap"},
 				StringData: map[string]string{"user-data": "#cloud-config\nssh_pwauth: true\n"},
@@ -2725,6 +2722,15 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 				},
 			}
 			Expect(svClusterClient.Create(ctx, vm)).To(Succeed(), "failed to create VM %s", vm1Name)
+
+			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA5(manifestbuilders.VirtualMachineGroupYaml{
+				Namespace: tmpNamespaceName,
+				Name:      vmgRootName,
+				BootOrder: []manifestbuilders.BootOrder{{Members: []vmopv1.GroupMember{{Kind: vmKind, Name: vm1Name}}}},
+			})
+			Expect(err).NotTo(HaveOccurred(), "failed to build VirtualMachineGroup")
+			rootGroup = vmgRoot
+			Expect(svClusterClient.Create(ctx, vmgRoot)).To(Succeed(), "failed to create VirtualMachineGroup")
 
 			By("Waiting for the group to place the VM")
 

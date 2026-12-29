@@ -644,7 +644,7 @@ var _ = Describe(
 			Context("PVC zones", func() {
 				// addPVC adds a PVC to the VM that is Bound and accessible from
 				// the given zones.
-				addPVC := func(vm *vmopv1.VirtualMachine, name string, zones ...string) *corev1.PersistentVolumeClaim {
+				addPVC := func(vm *vmopv1.VirtualMachine, name string, zones ...string) {
 					GinkgoHelper()
 
 					topology := make([]string, len(zones))
@@ -677,7 +677,6 @@ var _ = Describe(
 							},
 						},
 					})
-					return pvc
 				}
 
 				setPerVMZones := func(enabled bool) {

@@ -45,6 +45,10 @@ const (
 	// namespace.
 	ClasslessVMLabel = "classless-vm"
 
+	// TwoZonesLabel decorates the zonal VM-GROUP specs that need only 2 zones.
+	// The setup they share with the affinity specs requires 3 without it.
+	TwoZonesLabel = "two-zones"
+
 	// VM condition type strings used when waiting on backfill/registration lifecycle.
 	VMUnmanagedVolumesBackfilledCondition = "VirtualMachineUnmanagedVolumesBackfilled"
 	VMUnmanagedVolumesRegisteredCondition = "VirtualMachineUnmanagedVolumesRegistered"

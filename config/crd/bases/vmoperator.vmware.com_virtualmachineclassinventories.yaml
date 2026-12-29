@@ -943,6 +943,8 @@ spec:
                           description: |-
                             DynamicDirectPathIODevices is the resolved Dynamic DirectPath I/O
                             device policy.
+                            If unset, no class lists a policy for these devices, or its policy cannot
+                            be met in the zone.
                           properties:
                             allowed:
                               description: |-
@@ -958,8 +960,9 @@ spec:
                                   resolved to the Dynamic DirectPath I/O devices of a zone.
                                 properties:
                                   count:
-                                    description: Count bounds how many of these devices
-                                      a VM may have in total.
+                                    description: |-
+                                      Count bounds how many of these devices a VM may have in total.
+                                      If unset, the number of these devices has no limit.
                                     properties:
                                       max:
                                         description: |-
@@ -1012,8 +1015,9 @@ spec:
                               type: array
                               x-kubernetes-list-type: atomic
                             count:
-                              description: Count bounds how many devices a VM may
-                                have.
+                              description: |-
+                                Count bounds how many devices a VM may have.
+                                If unset, the number of devices has no limit.
                               properties:
                                 max:
                                   description: |-
@@ -1035,8 +1039,10 @@ spec:
                                 rule: '!has(self.min) || !has(self.max) || self.min
                                   <= self.max'
                             default:
-                              description: Default is the list a VM gets when it omits
-                                the list.
+                              description: |-
+                                Default is the list a VM gets when it omits the list.
+                                If unset, there are no default devices, or the classes of the inventory
+                                have different ones.
                               items:
                                 description: |-
                                   DynamicDirectPathIODevice is one Dynamic DirectPath I/O device a class
@@ -1129,7 +1135,10 @@ spec:
                               type: object
                           type: object
                         vGPUs:
-                          description: VGPUs is the resolved vGPU device policy.
+                          description: |-
+                            VGPUs is the resolved vGPU device policy.
+                            If unset, no class lists a vGPU policy, or its policy cannot be met in the
+                            zone.
                           properties:
                             allowed:
                               description: |-
@@ -1148,6 +1157,7 @@ spec:
                                     description: |-
                                       Count bounds how many devices with any of these profiles a VM may have
                                       in total.
+                                      If unset, the number of devices with these profiles has no limit.
                                     properties:
                                       max:
                                         description: |-
@@ -1206,8 +1216,9 @@ spec:
                               type: array
                               x-kubernetes-list-type: atomic
                             count:
-                              description: Count bounds how many devices a VM may
-                                have.
+                              description: |-
+                                Count bounds how many devices a VM may have.
+                                If unset, the number of devices has no limit.
                               properties:
                                 max:
                                   description: |-
@@ -1229,8 +1240,10 @@ spec:
                                 rule: '!has(self.min) || !has(self.max) || self.min
                                   <= self.max'
                             default:
-                              description: Default is the list a VM gets when it omits
-                                the list.
+                              description: |-
+                                Default is the list a VM gets when it omits the list.
+                                If unset, there are no default devices, or the classes of the inventory
+                                have different ones.
                               items:
                                 description: VGPUDevice is one vGPU device a class
                                   supplies to a VM.

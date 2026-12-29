@@ -636,7 +636,8 @@ _Appears in:_
 | --- | --- |
 | `devices` _[DynamicDirectPathIODeviceID](#dynamicdirectpathiodeviceid) array_ | Devices lists the devices of the zone this entry applies to. A device
 is in the list of the first class entry that matches it only. |
-| `count` _[CountRange](#countrange)_ | Count bounds how many of these devices a VM may have in total. |
+| `count` _[CountRange](#countrange)_ | Count bounds how many of these devices a VM may have in total.
+If unset, the number of these devices has no limit. |
 
 ### DynamicDirectPathIODeviceResolvedListPolicy
 
@@ -652,8 +653,11 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `count` _[CountRange](#countrange)_ | Count bounds how many devices a VM may have. |
-| `default` _[DynamicDirectPathIODevice](#dynamicdirectpathiodevice) array_ | Default is the list a VM gets when it omits the list. |
+| `count` _[CountRange](#countrange)_ | Count bounds how many devices a VM may have.
+If unset, the number of devices has no limit. |
+| `default` _[DynamicDirectPathIODevice](#dynamicdirectpathiodevice) array_ | Default is the list a VM gets when it omits the list.
+If unset, there are no default devices, or the classes of the inventory
+have different ones. |
 | `allowed` _[DynamicDirectPathIODeviceResolvedAllowed](#dynamicdirectpathiodeviceresolvedallowed)_ | Allowed has one entry for each allowed entry of the class that matches
 at least one device of the zone, in the order of the class. A class with
 no allowed list resolves to one entry with every device of the zone
@@ -1528,7 +1532,8 @@ _Appears in:_
 | `profileNames` _string array_ | ProfileNames lists the profiles of the zone this entry applies to. A
 profile is in the list of the first class entry that matches it only. |
 | `count` _[CountRange](#countrange)_ | Count bounds how many devices with any of these profiles a VM may have
-in total. |
+in total.
+If unset, the number of devices with these profiles has no limit. |
 | `enableUVM` _[BoolPolicy](#boolpolicy)_ | EnableUVM is the unified virtual memory policy of the devices with these
 profiles.
 If unset, no class sets a unified virtual memory policy for these devices. |
@@ -1546,8 +1551,11 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `count` _[CountRange](#countrange)_ | Count bounds how many devices a VM may have. |
-| `default` _[VGPUDevice](#vgpudevice) array_ | Default is the list a VM gets when it omits the list. |
+| `count` _[CountRange](#countrange)_ | Count bounds how many devices a VM may have.
+If unset, the number of devices has no limit. |
+| `default` _[VGPUDevice](#vgpudevice) array_ | Default is the list a VM gets when it omits the list.
+If unset, there are no default devices, or the classes of the inventory
+have different ones. |
 | `allowed` _[VGPUDeviceResolvedAllowed](#vgpudeviceresolvedallowed)_ | Allowed has one entry for each allowed entry of the class that matches
 at least one profile of the zone, in the order of the class. A class with
 no allowed list resolves to one entry with every profile of the zone
@@ -3079,9 +3087,13 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `vGPUs` _[VGPUDeviceResolvedListPolicy](#vgpudeviceresolvedlistpolicy)_ | VGPUs is the resolved vGPU device policy. |
+| `vGPUs` _[VGPUDeviceResolvedListPolicy](#vgpudeviceresolvedlistpolicy)_ | VGPUs is the resolved vGPU device policy.
+If unset, no class lists a vGPU policy, or its policy cannot be met in the
+zone. |
 | `dynamicDirectPathIODevices` _[DynamicDirectPathIODeviceResolvedListPolicy](#dynamicdirectpathiodeviceresolvedlistpolicy)_ | DynamicDirectPathIODevices is the resolved Dynamic DirectPath I/O
-device policy. |
+device policy.
+If unset, no class lists a policy for these devices, or its policy cannot
+be met in the zone. |
 | `instanceStorage` _[InstanceStoragePolicy](#instancestoragepolicy)_ | InstanceStorage describes the instance storage volumes a VM gets by
 default.
 If unset, a VM gets no instance storage by default, or the classes of the

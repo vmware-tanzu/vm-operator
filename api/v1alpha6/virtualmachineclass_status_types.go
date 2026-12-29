@@ -232,11 +232,15 @@ type VirtualMachineClassZoneAdvancedPolicy struct {
 // resolved to the devices of the zone.
 type VirtualMachineClassZoneHardware struct {
 	// VGPUs is the resolved vGPU device policy.
+	// If unset, no class lists a vGPU policy, or its policy cannot be met in the
+	// zone.
 	// +optional
 	VGPUs *VGPUDeviceResolvedListPolicy `json:"vGPUs,omitempty"`
 
 	// DynamicDirectPathIODevices is the resolved Dynamic DirectPath I/O
 	// device policy.
+	// If unset, no class lists a policy for these devices, or its policy cannot
+	// be met in the zone.
 	// +optional
 	DynamicDirectPathIODevices *DynamicDirectPathIODeviceResolvedListPolicy `json:"dynamicDirectPathIODevices,omitempty"`
 
@@ -261,10 +265,13 @@ type VirtualMachineClassZoneHardware struct {
 // already exclude denied profiles.
 type VGPUDeviceResolvedListPolicy struct {
 	// Count bounds how many devices a VM may have.
+	// If unset, the number of devices has no limit.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 
 	// Default is the list a VM gets when it omits the list.
+	// If unset, there are no default devices, or the classes of the inventory
+	// have different ones.
 	// +optional
 	// +listType=map
 	// +listMapKey=name
@@ -292,6 +299,7 @@ type VGPUDeviceResolvedAllowed struct {
 
 	// Count bounds how many devices with any of these profiles a VM may have
 	// in total.
+	// If unset, the number of devices with these profiles has no limit.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 
@@ -308,10 +316,13 @@ type VGPUDeviceResolvedAllowed struct {
 // devices.
 type DynamicDirectPathIODeviceResolvedListPolicy struct {
 	// Count bounds how many devices a VM may have.
+	// If unset, the number of devices has no limit.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 
 	// Default is the list a VM gets when it omits the list.
+	// If unset, there are no default devices, or the classes of the inventory
+	// have different ones.
 	// +optional
 	// +listType=map
 	// +listMapKey=name
@@ -338,6 +349,7 @@ type DynamicDirectPathIODeviceResolvedAllowed struct {
 	Devices []DynamicDirectPathIODeviceID `json:"devices"`
 
 	// Count bounds how many of these devices a VM may have in total.
+	// If unset, the number of these devices has no limit.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
 }

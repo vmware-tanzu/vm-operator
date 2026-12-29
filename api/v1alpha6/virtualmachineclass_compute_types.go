@@ -35,12 +35,6 @@ type VirtualMachineClassCPUTopologyPolicy struct {
 	// default and unlistedFieldPolicy decides whether a VM may set it.
 	// +optional
 	NUMAFixedAutoAffinityEnabled *BoolPolicy `json:"numaFixedAutoAffinityEnabled,omitempty"`
-	// ExposeVNUMAOnCPUHotAdd controls whether the VM exposes its virtual NUMA
-	// topology when CPU hot add is enabled.
-	// If unset, the class lists no policy for this setting, so it supplies no
-	// default and unlistedFieldPolicy decides whether a VM may set it.
-	// +optional
-	ExposeVNUMAOnCPUHotAdd *BoolPolicy `json:"exposeVNUMAOnCPUHotAdd,omitempty"`
 }
 
 // VirtualMachineClassCPUAdvancedPolicy describes class cpu presets and policy.

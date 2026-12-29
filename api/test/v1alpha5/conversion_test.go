@@ -2425,7 +2425,6 @@ func withNewClassFields(class *vmopv1.VirtualMachineClass) *vmopv1.VirtualMachin
 		ReservationLockedToMax: &vmopv1.BoolPolicy{Default: ptrTo(true), AllowOverride: ptrTo(false)},
 		Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 			NUMAFixedAutoAffinityEnabled: &vmopv1.BoolPolicy{Default: ptrTo(true)},
-			ExposeVNUMAOnCPUHotAdd:       &vmopv1.BoolPolicy{AllowOverride: ptrTo(true)},
 		},
 	}
 	spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{

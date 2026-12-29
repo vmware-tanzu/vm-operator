@@ -2367,10 +2367,6 @@ _Appears in:_
 It has an effect only from hardware version vmx-23.
 If unset, the class lists no policy for this setting, so it supplies no
 default and unlistedFieldPolicy decides whether a VM may set it. |
-| `exposeVNUMAOnCPUHotAdd` _[BoolPolicy](#boolpolicy)_ | ExposeVNUMAOnCPUHotAdd controls whether the VM exposes its virtual NUMA
-topology when CPU hot add is enabled.
-If unset, the class lists no policy for this setting, so it supplies no
-default and unlistedFieldPolicy decides whether a VM may set it. |
 
 ### VirtualMachineClassHardware
 

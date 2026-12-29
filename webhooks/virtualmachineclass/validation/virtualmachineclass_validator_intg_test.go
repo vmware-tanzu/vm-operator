@@ -605,7 +605,6 @@ func intgTestsValidateCreate() {
 				ReservationLockedToMax: &vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(false)},
 				Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 					NUMAFixedAutoAffinityEnabled: &vmopv1.BoolPolicy{Default: ptr.To(true)},
-					ExposeVNUMAOnCPUHotAdd:       &vmopv1.BoolPolicy{AllowOverride: ptr.To(true)},
 				},
 			}
 		}, ""),

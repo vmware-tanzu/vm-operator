@@ -2040,30 +2040,6 @@ spec:
                         - message: default must not exceed max
                           rule: '!has(self.max) || !has(self.default) || self.default
                             <= self.max'
-                      exposeVNUMAOnCPUHotAdd:
-                        description: |-
-                          ExposeVNUMAOnCPUHotAdd controls whether the VM exposes its virtual NUMA
-                          topology when CPU hot add is enabled.
-                          If unset, the class lists no policy for this setting, so it supplies no
-                          default and unlistedFieldPolicy decides whether a VM may set it.
-                        properties:
-                          allowOverride:
-                            description: |-
-                              AllowOverride permits a VM of this class to set a different value. When
-                              false, the default is fixed and a VM may not change it.
-                              If unset, a VM may set a different value.
-                            type: boolean
-                          default:
-                            description: |-
-                              Default is the value supplied by the class. It must be set when
-                              allowOverride is false.
-                              If unset, the class supplies no value and vSphere decides.
-                            type: boolean
-                        type: object
-                        x-kubernetes-validations:
-                        - message: a fixed boolean requires a default
-                          rule: '!has(self.allowOverride) || self.allowOverride ||
-                            has(self.default)'
                       numaFixedAutoAffinityEnabled:
                         description: |-
                           NUMAFixedAutoAffinityEnabled fixes the automatic NUMA affinity of the VM.
@@ -3914,30 +3890,6 @@ spec:
                               - message: default must not exceed max
                                 rule: '!has(self.max) || !has(self.default) || self.default
                                   <= self.max'
-                            exposeVNUMAOnCPUHotAdd:
-                              description: |-
-                                ExposeVNUMAOnCPUHotAdd controls whether the VM exposes its virtual NUMA
-                                topology when CPU hot add is enabled.
-                                If unset, the class lists no policy for this setting, so it supplies no
-                                default and unlistedFieldPolicy decides whether a VM may set it.
-                              properties:
-                                allowOverride:
-                                  description: |-
-                                    AllowOverride permits a VM of this class to set a different value. When
-                                    false, the default is fixed and a VM may not change it.
-                                    If unset, a VM may set a different value.
-                                  type: boolean
-                                default:
-                                  description: |-
-                                    Default is the value supplied by the class. It must be set when
-                                    allowOverride is false.
-                                    If unset, the class supplies no value and vSphere decides.
-                                  type: boolean
-                              type: object
-                              x-kubernetes-validations:
-                              - message: a fixed boolean requires a default
-                                rule: '!has(self.allowOverride) || self.allowOverride
-                                  || has(self.default)'
                             numaFixedAutoAffinityEnabled:
                               description: |-
                                 NUMAFixedAutoAffinityEnabled fixes the automatic NUMA affinity of the VM.

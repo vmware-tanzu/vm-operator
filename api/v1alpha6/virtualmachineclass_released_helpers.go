@@ -75,7 +75,6 @@ func restoreClassNewFields(dst, preserved, projected *VirtualMachineClassSpec) {
 
 	restoreUnchangedClassPolicy(&dst.CPUAdvanced.ReservationLockedToMax, p.CPUAdvanced.ReservationLockedToMax, j.CPUAdvanced.ReservationLockedToMax)
 	restoreUnchangedClassPolicy(&dst.CPUAdvanced.Topology.NUMAFixedAutoAffinityEnabled, p.CPUAdvanced.Topology.NUMAFixedAutoAffinityEnabled, j.CPUAdvanced.Topology.NUMAFixedAutoAffinityEnabled)
-	restoreUnchangedClassPolicy(&dst.CPUAdvanced.Topology.ExposeVNUMAOnCPUHotAdd, p.CPUAdvanced.Topology.ExposeVNUMAOnCPUHotAdd, j.CPUAdvanced.Topology.ExposeVNUMAOnCPUHotAdd)
 	restoreUnchangedClassPolicy(&dst.Advanced.ChangeBlockTracking, p.Advanced.ChangeBlockTracking, j.Advanced.ChangeBlockTracking)
 	restoreUnchangedClassPolicy(&dst.Advanced.BootDiskCapacity, p.Advanced.BootDiskCapacity, j.Advanced.BootDiskCapacity)
 	restoreUnchangedClassPolicy(&dst.Advanced.DefaultVolumeProvisioningMode, p.Advanced.DefaultVolumeProvisioningMode, j.Advanced.DefaultVolumeProvisioningMode)

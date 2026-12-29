@@ -23,6 +23,10 @@ import (
 // an enum or an integer list.
 const maxAllowedItems = 64
 
+// maxAllowedEntries is the most entries the schema permits in the allowed list
+// of a resolved device policy.
+const maxAllowedEntries = 256
+
 // ClassZones is the zones of the system inventory of one class.
 type ClassZones struct {
 	// Name is the name of the class.
@@ -91,9 +95,10 @@ func SetMergedInventoryStatus(
 
 type (
 	zoneStatusT = vmopv1.VirtualMachineClassZoneStatus
-	advancedT   = vmopv1.VirtualMachineClassAdvancedPolicy
+	advancedT   = vmopv1.VirtualMachineClassZoneAdvancedPolicy
 	cpuT        = vmopv1.VirtualMachineClassCPUAdvancedPolicy
 	memoryT     = vmopv1.VirtualMachineClassMemoryAdvancedPolicy
+	bootT       = vmopv1.VirtualMachineClassBootOptionsPolicy
 )
 
 // mergeZones returns the sections of the policy that covers what at least one
@@ -108,6 +113,7 @@ func mergeZones(zones []*zoneStatusT) zoneStatusT {
 		Advanced:       merge(zones, func(z *zoneStatusT) *advancedT { return z.Advanced }, mergeAdvanced),
 		CPUAdvanced:    merge(zones, func(z *zoneStatusT) *cpuT { return z.CPUAdvanced }, mergeCPUAdvanced),
 		MemoryAdvanced: merge(zones, func(z *zoneStatusT) *memoryT { return z.MemoryAdvanced }, mergeMemoryAdvanced),
+		BootOptions:    merge(zones, func(z *zoneStatusT) *bootT { return z.BootOptions }, mergeBootOptions),
 		ReservedProfileName: requiredByAll(len(zones),
 			collect(zones, func(z *zoneStatusT) *vmopv1.EnumPolicy { return z.ReservedProfileName })),
 	}
@@ -244,12 +250,7 @@ func mergeFrequency(rs []*vmopv1.CPUFrequencyRange) *vmopv1.CPUFrequencyRange {
 func mergeBool(ps []*vmopv1.BoolPolicy) *vmopv1.BoolPolicy {
 	def := func(p *vmopv1.BoolPolicy) *bool { return p.Default }
 
-	out := &vmopv1.BoolPolicy{}
-	if v := same(ps, def); v != nil {
-		out.Default = ptr.To(*v)
-	} else if slices.ContainsFunc(ps, func(p *vmopv1.BoolPolicy) bool { return ptr.Deref(p.Default) }) {
-		out.Default = ptr.To(true)
-	}
+	out := &vmopv1.BoolPolicy{Default: mergeBoolDefault(ps, def)}
 
 	overrides := collect(ps, func(p *vmopv1.BoolPolicy) *bool { return p.AllowOverride })
 	if len(overrides) == 0 {
@@ -260,6 +261,18 @@ func mergeBool(ps []*vmopv1.BoolPolicy) *vmopv1.BoolPolicy {
 		!slices.ContainsFunc(overrides, func(v *bool) bool { return *v })
 	out.AllowOverride = ptr.To(!fixed)
 	return out
+}
+
+// mergeBoolDefault returns the default every policy has, or else true when one
+// policy has true.
+func mergeBoolDefault[T any](ps []*T, def func(*T) *bool) *bool {
+	if v := same(ps, def); v != nil {
+		return ptr.To(*v)
+	}
+	if slices.ContainsFunc(ps, func(p *T) bool { return ptr.Deref(def(p)) }) {
+		return ptr.To(true)
+	}
+	return nil
 }
 
 // union returns every item of the lists once, in the order they first appear.
@@ -333,7 +346,7 @@ func mergeHardware(hs []*vmopv1.VirtualMachineClassZoneHardware) *vmopv1.Virtual
 		out.InstanceStorage = &vmopv1.InstanceStoragePolicy{Default: v.DeepCopy()}
 	}
 
-	if apiequality.Semantic.DeepEqual(out, T{}) {
+	if out == (T{}) {
 		return nil
 	}
 	return &out
@@ -348,8 +361,8 @@ func mergeVGPUs(ps []*vmopv1.VGPUDeviceResolvedListPolicy) *vmopv1.VGPUDeviceRes
 		func(p *T) *[]E { return p.Allowed },
 		func(e *E) []string { return e.ProfileNames },
 		func(e *E) *vmopv1.CountRange { return e.Count },
-		func(names []string, count *vmopv1.CountRange) E {
-			return E{ProfileNames: names, Count: count}
+		func(names []string, count *vmopv1.CountRange, entries []*E) E {
+			return E{ProfileNames: names, Count: count, EnableUVM: mergeUVM(entries)}
 		})
 	out := T{
 		Count:   mergeCounts(ps, func(p *T) *vmopv1.CountRange { return p.Count }),
@@ -359,6 +372,25 @@ func mergeVGPUs(ps []*vmopv1.VGPUDeviceResolvedListPolicy) *vmopv1.VGPUDeviceRes
 		out.Default = *v
 	}
 	return out.DeepCopy()
+}
+
+// mergeUVM merges the unified virtual memory policy of the entries that permit
+// the same devices. An entry with no policy permits any value, so the merged
+// value is then not fixed.
+func mergeUVM(entries []*vmopv1.VGPUDeviceResolvedAllowed) *vmopv1.BoolPolicy {
+	ps := make([]*vmopv1.BoolPolicy, len(entries))
+	listed := false
+	for i, e := range entries {
+		ps[i] = &vmopv1.BoolPolicy{}
+		if e.EnableUVM != nil {
+			ps[i] = e.EnableUVM
+			listed = true
+		}
+	}
+	if !listed {
+		return nil
+	}
+	return mergeBool(ps)
 }
 
 func mergeDirectPathIODevices(
@@ -373,7 +405,7 @@ func mergeDirectPathIODevices(
 		func(p *T) *[]E { return p.Allowed },
 		func(e *E) []K { return e.Devices },
 		func(e *E) *vmopv1.CountRange { return e.Count },
-		func(ids []K, count *vmopv1.CountRange) E {
+		func(ids []K, count *vmopv1.CountRange, _ []*E) E {
 			return E{Devices: ids, Count: count}
 		})
 	out := T{
@@ -401,12 +433,14 @@ func nonEmpty[T any](s []T) *[]T {
 // The count of an entry is shared by its devices, so a min is only kept when
 // every policy has an entry with exactly these devices. Otherwise a VM can meet
 // the min with another device, or can be of a class that has no min.
+//
+// It returns nil when the result has more entries than the schema permits.
 func mergeAllowed[P, E any, K comparable](
 	policies []*P,
 	allowed func(*P) *[]E,
 	keys func(*E) []K,
 	count func(*E) *vmopv1.CountRange,
-	build func([]K, *vmopv1.CountRange) E) *[]E {
+	build func([]K, *vmopv1.CountRange, []*E) E) *[]E {
 
 	type group struct {
 		keys    []K
@@ -448,6 +482,10 @@ func mergeAllowed[P, E any, K comparable](
 		g.keys = append(g.keys, k)
 	}
 
+	if len(groups) > maxAllowedEntries {
+		return nil
+	}
+
 	out := make([]E, 0, len(groups))
 	for _, g := range groups {
 		c := mergeCounts(g.entries, count)
@@ -459,7 +497,7 @@ func mergeAllowed[P, E any, K comparable](
 				c = nil
 			}
 		}
-		out = append(out, build(g.keys, c))
+		out = append(out, build(g.keys, c, g.entries))
 	}
 	return &out
 }
@@ -486,15 +524,15 @@ func mergeNetwork(ns []*vmopv1.VirtualMachineClassNetwork) *vmopv1.VirtualMachin
 func mergeResources(rs []*vmopv1.VirtualMachineClassResources) *vmopv1.VirtualMachineClassResources {
 	type T = vmopv1.VirtualMachineClassResources
 
-	section := func(get func(*T) *vmopv1.VirtualMachineClassResourceSpec) vmopv1.VirtualMachineClassResourceSpec {
-		return vmopv1.VirtualMachineClassResourceSpec{
+	section := func(get func(*T) *vmopv1.VirtualMachineClassResourcePolicy) vmopv1.VirtualMachineClassResourcePolicy {
+		return vmopv1.VirtualMachineClassResourcePolicy{
 			CPUFrequency: merge(rs, func(r *T) *vmopv1.CPUFrequencyRange { return get(r).CPUFrequency }, mergeFrequency),
 			Memory:       merge(rs, func(r *T) *vmopv1.ResourceQuantityRange { return get(r).Memory }, mergeQuantity),
 		}
 	}
 	out := &T{
-		Requests: section(func(r *T) *vmopv1.VirtualMachineClassResourceSpec { return &r.Requests }),
-		Limits:   section(func(r *T) *vmopv1.VirtualMachineClassResourceSpec { return &r.Limits }),
+		Requests: section(func(r *T) *vmopv1.VirtualMachineClassResourcePolicy { return &r.Requests }),
+		Limits:   section(func(r *T) *vmopv1.VirtualMachineClassResourcePolicy { return &r.Limits }),
 	}
 
 	// The defaults can come from different classes, when one omits the request
@@ -519,7 +557,6 @@ func mergeAdvanced(ps []*advancedT) *advancedT {
 	b := func(get func(*advancedT) *vmopv1.BoolPolicy) *vmopv1.BoolPolicy {
 		return merge(ps, get, mergeBool)
 	}
-	// extraConfig is never shown in a zone.
 	return &advancedT{
 		PreferHTEnabled:                    b(func(p *advancedT) *vmopv1.BoolPolicy { return p.PreferHTEnabled }),
 		HugePages1GEnabled:                 b(func(p *advancedT) *vmopv1.BoolPolicy { return p.HugePages1GEnabled }),
@@ -529,7 +566,53 @@ func mergeAdvanced(ps []*advancedT) *advancedT {
 		PNUMANodeAffinity: merge(ps, func(p *advancedT) *vmopv1.Int32ListPolicy {
 			return p.PNUMANodeAffinity
 		}, mergeInt32List),
+		ChangeBlockTracking: merge(ps, func(p *advancedT) *vmopv1.ChangeBlockTrackingPolicy {
+			return p.ChangeBlockTracking
+		}, func(ps []*vmopv1.ChangeBlockTrackingPolicy) *vmopv1.ChangeBlockTrackingPolicy {
+			return &vmopv1.ChangeBlockTrackingPolicy{
+				Default: mergeBoolDefault(ps, func(p *vmopv1.ChangeBlockTrackingPolicy) *bool { return p.Default }),
+			}
+		}),
+		BootDiskCapacity: merge(ps, func(p *advancedT) *vmopv1.BootDiskCapacityPolicy {
+			return p.BootDiskCapacity
+		}, sameOrEmpty),
+		DefaultVolumeProvisioningMode: merge(ps, func(p *advancedT) *vmopv1.VolumeProvisioningModePolicy {
+			return p.DefaultVolumeProvisioningMode
+		}, sameOrEmpty),
 	}
+}
+
+// sameOrEmpty merges a setting that only has a default. The default is kept
+// when every policy has the same one.
+func sameOrEmpty[T any, P interface {
+	*T
+	DeepCopy() *T
+}](ps []P) *T {
+	first := ps[0]
+	for _, p := range ps[1:] {
+		if !apiequality.Semantic.DeepEqual(p, first) {
+			return new(T)
+		}
+	}
+	return first.DeepCopy()
+}
+
+func mergeBootOptions(ps []*bootT) *bootT {
+	out := &bootT{
+		Firmware:            merge(ps, func(p *bootT) *vmopv1.FirmwarePolicy { return p.Firmware }, sameOrEmpty),
+		NetworkBootProtocol: merge(ps, func(p *bootT) *vmopv1.NetworkBootProtocolPolicy { return p.NetworkBootProtocol }, sameOrEmpty),
+		BootDelay:           merge(ps, func(p *bootT) *vmopv1.BootDelayPolicy { return p.BootDelay }, sameOrEmpty),
+		BootRetry:           merge(ps, func(p *bootT) *vmopv1.BootRetryPolicy { return p.BootRetry }, sameOrEmpty),
+		BootRetryDelay:      merge(ps, func(p *bootT) *vmopv1.BootRetryDelayPolicy { return p.BootRetryDelay }, sameOrEmpty),
+		EFISecureBoot:       merge(ps, func(p *bootT) *vmopv1.EFISecureBootPolicy { return p.EFISecureBoot }, sameOrEmpty),
+	}
+	// The schema rejects a retry delay default with no retry default of
+	// Enabled, which the merge can have when the retry defaults are different.
+	if out.BootRetryDelay != nil &&
+		(out.BootRetry == nil || out.BootRetry.Default != vmopv1.VirtualMachineBootOptionsBootRetryEnabled) {
+		out.BootRetryDelay.Default = nil
+	}
+	return out
 }
 
 func mergeInt32List(ps []*vmopv1.Int32ListPolicy) *vmopv1.Int32ListPolicy {
@@ -554,7 +637,7 @@ func mergeInt32List(ps []*vmopv1.Int32ListPolicy) *vmopv1.Int32ListPolicy {
 }
 
 func mergeCPUAdvanced(ps []*cpuT) *cpuT {
-	type topologyT = vmopv1.VirtualMachineClassCPUTopologySpec
+	type topologyT = vmopv1.VirtualMachineClassCPUTopologyPolicy
 
 	b := func(get func(*cpuT) *vmopv1.BoolPolicy) *vmopv1.BoolPolicy {
 		return merge(ps, get, mergeBool)
@@ -565,6 +648,9 @@ func mergeCPUAdvanced(ps []*cpuT) *cpuT {
 				return &topologyT{
 					CoresPerSocket: merge(ts, func(t *topologyT) *vmopv1.IntRange { return t.CoresPerSocket }, mergeInt),
 					VNUMANodeCount: merge(ts, func(t *topologyT) *vmopv1.IntRange { return t.VNUMANodeCount }, mergeInt),
+					NUMAFixedAutoAffinityEnabled: merge(ts, func(t *topologyT) *vmopv1.BoolPolicy {
+						return t.NUMAFixedAutoAffinityEnabled
+					}, mergeBool),
 				}
 			}),
 		LatencySensitivity:                  merge(ps, func(p *cpuT) *vmopv1.EnumPolicy { return p.LatencySensitivity }, mergeEnum),
@@ -572,6 +658,7 @@ func mergeCPUAdvanced(ps []*cpuT) *cpuT {
 		IOMMUEnabled:                        b(func(p *cpuT) *vmopv1.BoolPolicy { return p.IOMMUEnabled }),
 		NestedHardwareVirtualizationEnabled: b(func(p *cpuT) *vmopv1.BoolPolicy { return p.NestedHardwareVirtualizationEnabled }),
 		PerformanceCountersEnabled:          b(func(p *cpuT) *vmopv1.BoolPolicy { return p.PerformanceCountersEnabled }),
+		ReservationLockedToMax:              b(func(p *cpuT) *vmopv1.BoolPolicy { return p.ReservationLockedToMax }),
 	}
 }
 

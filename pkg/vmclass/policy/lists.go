@@ -199,11 +199,15 @@ func ResolveVGPUs(
 
 	allowed := make([]vmopv1.VGPUDeviceResolvedAllowed, len(groups))
 	for i, g := range groups {
-		allowed[i] = vmopv1.VGPUDeviceResolvedAllowed{ProfileNames: g.keys, Count: g.count.DeepCopy()}
+		allowed[i] = vmopv1.VGPUDeviceResolvedAllowed{
+			ProfileNames: g.keys,
+			Count:        g.entry.Count.DeepCopy(),
+			EnableUVM:    g.entry.EnableUVM.DeepCopy(),
+		}
 	}
 	return &vmopv1.VGPUDeviceResolvedListPolicy{
 		Count:   a.Count.DeepCopy(),
-		Default: slices.Clone(a.Default),
+		Default: a.DeepCopy().Default,
 		Allowed: &allowed,
 	}
 }
@@ -215,9 +219,9 @@ func vgpuDenied(p *vmopv1.VGPUDeviceListPolicy, name string) bool {
 }
 
 // group is the items of b that one allowed entry of a gets.
-type group[K any] struct {
+type group[E, K any] struct {
 	keys  []K
-	count *vmopv1.CountRange
+	entry E
 }
 
 // resolve assigns each key that is not denied to the first allowed entry
@@ -234,7 +238,7 @@ func resolve[E, K any](
 	matches func(E, K) bool,
 	count func(E) *vmopv1.CountRange,
 	name func(E) string,
-	issues *ComplianceIssues) ([]group[K], bool) {
+	issues *ComplianceIssues) ([]group[E, K], bool) {
 
 	var entries []E
 	if allowed == nil {
@@ -264,18 +268,17 @@ func resolve[E, K any](
 		return nil, false
 	}
 
-	out := make([]group[K], 0, len(entries))
+	out := make([]group[E, K], 0, len(entries))
 	for i, e := range entries {
-		c := count(e)
 		if len(assigned[i]) == 0 {
-			if c != nil && c.Min != nil && *c.Min > 0 {
+			if c := count(e); c != nil && c.Min != nil && *c.Min > 0 {
 				issues.notCompliantf(field, "entry %s requires at least %d devices, but no %s is available",
 					name(e), *c.Min, what)
 				return nil, false
 			}
 			continue
 		}
-		out = append(out, group[K]{keys: assigned[i], count: c})
+		out = append(out, group[E, K]{keys: assigned[i], entry: e})
 	}
 	return out, true
 }
@@ -381,7 +384,7 @@ func ResolveDirectPathIODevices(
 
 	allowed := make([]vmopv1.DynamicDirectPathIODeviceResolvedAllowed, len(groups))
 	for i, g := range groups {
-		allowed[i] = vmopv1.DynamicDirectPathIODeviceResolvedAllowed{Devices: g.keys, Count: g.count.DeepCopy()}
+		allowed[i] = vmopv1.DynamicDirectPathIODeviceResolvedAllowed{Devices: g.keys, Count: g.entry.Count.DeepCopy()}
 	}
 	return &vmopv1.DynamicDirectPathIODeviceResolvedListPolicy{
 		Count:   a.Count.DeepCopy(),

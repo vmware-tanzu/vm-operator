@@ -5,8 +5,10 @@
 package vmclass_test
 
 import (
+	"fmt"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -617,13 +619,48 @@ var _ = Describe("SetInventoryStatus", Label(testlabels.API), func() {
 
 		class.Spec.Advanced.VMXSwapEnabled = &vmopv1.BoolPolicy{Default: ptr.To(true)}
 		pkgvmclass.SetInventoryStatus(inv, &class.Spec, zones)
-		Expect(inv.Status.Zones[0].Advanced.ExtraConfig).To(BeNil())
-		Expect(inv.Status.Zones[0].Advanced.VMXSwapEnabled).ToNot(BeNil())
+		Expect(inv.Status.Zones[0].Advanced).To(Equal(&vmopv1.VirtualMachineClassZoneAdvancedPolicy{
+			VMXSwapEnabled: &vmopv1.BoolPolicy{Default: ptr.To(true)},
+		}))
 	})
+
+	DescribeTable("shows the fields that only have a default", func(policy vmopv1.UnlistedFieldPolicy) {
+		class.Spec.UnlistedFieldPolicy = policy
+		class.Spec.Hardware.InstanceStorage = &vmopv1.InstanceStoragePolicy{
+			Default: &vmopv1.InstanceStorage{StorageClass: "local"},
+		}
+		class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
+			ChangeBlockTracking:           &vmopv1.ChangeBlockTrackingPolicy{Default: ptr.To(true)},
+			BootDiskCapacity:              &vmopv1.BootDiskCapacityPolicy{Default: ptr.To(resource.MustParse("20Gi"))},
+			DefaultVolumeProvisioningMode: &vmopv1.VolumeProvisioningModePolicy{Default: vmopv1.VolumeProvisioningModeThin},
+		}
+		class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
+			Firmware:  &vmopv1.FirmwarePolicy{Default: vmopv1.VirtualMachineBootOptionsFirmwareTypeEFI},
+			BootRetry: &vmopv1.BootRetryPolicy{},
+		}
+		pkgvmclass.SetInventoryStatus(inv, &class.Spec, []pkgvmclass.Zone{
+			{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}},
+		})
+		z := inv.Status.Zones[0]
+		Expect(z.Hardware.InstanceStorage).To(Equal(class.Spec.Hardware.InstanceStorage))
+		Expect(z.Advanced.ChangeBlockTracking).To(Equal(class.Spec.Advanced.ChangeBlockTracking))
+		Expect(z.Advanced.BootDiskCapacity).To(Equal(class.Spec.Advanced.BootDiskCapacity))
+		Expect(z.Advanced.DefaultVolumeProvisioningMode).To(Equal(class.Spec.Advanced.DefaultVolumeProvisioningMode))
+		Expect(z.BootOptions).To(Equal(class.Spec.BootOptions))
+		Expect(cond(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible).Status).
+			To(Equal(metav1.ConditionTrue))
+	},
+		Entry("under Deny", vmopv1.UnlistedFieldPolicyDeny),
+		Entry("under Allow", vmopv1.UnlistedFieldPolicyAllow),
+	)
 
 	It("copies sections with no zone limit", func() {
 		class.Spec.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
-			HotAddEnabled: &vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(false)},
+			HotAddEnabled:          &vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(false)},
+			ReservationLockedToMax: &vmopv1.BoolPolicy{Default: ptr.To(true)},
+			Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
+				NUMAFixedAutoAffinityEnabled: vmopv1.FixedClassBool(true),
+			},
 		}
 		class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold"), Allowed: &[]string{"gold"}}
 		pkgvmclass.SetInventoryStatus(inv, &class.Spec, []pkgvmclass.Zone{
@@ -951,7 +988,7 @@ var _ = Describe("SetMergedInventoryStatus", Label(testlabels.API), func() {
 		It("compares CPU frequencies in MHz", func() {
 			in := func(lo, def, hi string) zoneStatus {
 				return zoneStatus{Resources: &vmopv1.VirtualMachineClassResources{
-					Requests: vmopv1.VirtualMachineClassResourceSpec{
+					Requests: vmopv1.VirtualMachineClassResourcePolicy{
 						CPUFrequency: &vmopv1.CPUFrequencyRange{Min: mhz(lo), Default: mhz(def), Max: mhz(hi)},
 					}}}
 			}
@@ -962,10 +999,10 @@ var _ = Describe("SetMergedInventoryStatus", Label(testlabels.API), func() {
 		It("drops request and limit defaults of different classes that conflict", func() {
 			out := merged(
 				zoneStatus{Resources: &vmopv1.VirtualMachineClassResources{
-					Requests: vmopv1.VirtualMachineClassResourceSpec{CPUFrequency: freq("4GHz"), Memory: qrange("", "8Gi", "")},
+					Requests: vmopv1.VirtualMachineClassResourcePolicy{CPUFrequency: freq("4GHz"), Memory: qrange("", "8Gi", "")},
 				}},
 				zoneStatus{Resources: &vmopv1.VirtualMachineClassResources{
-					Limits: vmopv1.VirtualMachineClassResourceSpec{CPUFrequency: freq("2GHz"), Memory: qrange("", "4Gi", "")},
+					Limits: vmopv1.VirtualMachineClassResourcePolicy{CPUFrequency: freq("2GHz"), Memory: qrange("", "4Gi", "")},
 				}}).Resources
 			Expect(out.Requests.CPUFrequency.Default).To(BeNil())
 			Expect(out.Limits.CPUFrequency.Default).To(BeNil())
@@ -977,7 +1014,7 @@ var _ = Describe("SetMergedInventoryStatus", Label(testlabels.API), func() {
 	It("can have a vNUMA default with no cores per socket default", func() {
 		in := func(cores int32) zoneStatus {
 			return zoneStatus{CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
-				Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+				Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 					CoresPerSocket: vmopv1.FixedClassInt(cores), VNUMANodeCount: vmopv1.FixedClassInt(2),
 				}}}
 		}
@@ -988,7 +1025,7 @@ var _ = Describe("SetMergedInventoryStatus", Label(testlabels.API), func() {
 
 	It("merges the integer list, and denies only what every class denies", func() {
 		in := func(allowed, denied []int32) zoneStatus {
-			return zoneStatus{Advanced: &vmopv1.VirtualMachineClassAdvancedPolicy{
+			return zoneStatus{Advanced: &vmopv1.VirtualMachineClassZoneAdvancedPolicy{
 				PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
 					Allowed: &allowed, Denied: denied, Count: count(1, 2), Default: &[]int32{0},
 				}}}
@@ -1012,6 +1049,73 @@ var _ = Describe("SetMergedInventoryStatus", Label(testlabels.API), func() {
 		Expect(out.Count).To(Equal(count(0, 4)))
 		Expect(out.Default).To(HaveLen(1))
 		Expect(merged(in(count(1, 2)), in(nil)).Network.Interfaces.Count).To(BeNil())
+	})
+
+	It("merges the CPU reservation lock and the NUMA affinity booleans", func() {
+		in := func(v bool) zoneStatus {
+			return zoneStatus{CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+				ReservationLockedToMax: vmopv1.FixedClassBool(v),
+				Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
+					NUMAFixedAutoAffinityEnabled: vmopv1.FixedClassBool(v),
+				}}}
+		}
+		open := &vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(true)}
+		out := merged(in(true), in(false)).CPUAdvanced
+		Expect(out.ReservationLockedToMax).To(Equal(open))
+		Expect(out.Topology.NUMAFixedAutoAffinityEnabled).To(Equal(open))
+	})
+
+	Context("fields that only have a default", func() {
+		advanced := func(cbt *bool, capacity string, mode vmopv1.VolumeProvisioningMode) zoneStatus {
+			return zoneStatus{Advanced: &vmopv1.VirtualMachineClassZoneAdvancedPolicy{
+				ChangeBlockTracking:           &vmopv1.ChangeBlockTrackingPolicy{Default: cbt},
+				BootDiskCapacity:              &vmopv1.BootDiskCapacityPolicy{Default: ptr.To(resource.MustParse(capacity))},
+				DefaultVolumeProvisioningMode: &vmopv1.VolumeProvisioningModePolicy{Default: mode},
+			}}
+		}
+		boot := func(retry vmopv1.VirtualMachineBootOptionsBootRetry, delay time.Duration) zoneStatus {
+			b := &vmopv1.VirtualMachineClassBootOptionsPolicy{
+				Firmware:  &vmopv1.FirmwarePolicy{Default: vmopv1.VirtualMachineBootOptionsFirmwareTypeEFI},
+				BootRetry: &vmopv1.BootRetryPolicy{Default: retry},
+			}
+			if delay > 0 {
+				b.BootRetryDelay = &vmopv1.BootRetryDelayPolicy{Default: &metav1.Duration{Duration: delay}}
+			}
+			return zoneStatus{BootOptions: b}
+		}
+
+		It("keeps equal defaults, compared by value", func() {
+			out := merged(
+				advanced(ptr.To(false), "1Gi", vmopv1.VolumeProvisioningModeThin),
+				advanced(ptr.To(false), "1024Mi", vmopv1.VolumeProvisioningModeThin)).Advanced
+			Expect(out.ChangeBlockTracking.Default).To(HaveValue(BeFalse()))
+			Expect(out.BootDiskCapacity.Default.Cmp(resource.MustParse("1Gi"))).To(BeZero())
+			Expect(out.DefaultVolumeProvisioningMode.Default).To(Equal(vmopv1.VolumeProvisioningModeThin))
+		})
+
+		It("has no default where the defaults are different, except true for a boolean", func() {
+			out := merged(
+				advanced(ptr.To(true), "1Gi", vmopv1.VolumeProvisioningModeThin),
+				advanced(ptr.To(false), "2Gi", vmopv1.VolumeProvisioningModeThick)).Advanced
+			Expect(out.ChangeBlockTracking.Default).To(HaveValue(BeTrue()))
+			Expect(out.BootDiskCapacity).To(Equal(&vmopv1.BootDiskCapacityPolicy{}))
+			Expect(out.DefaultVolumeProvisioningMode).To(Equal(&vmopv1.VolumeProvisioningModePolicy{}))
+		})
+
+		It("keeps the retry delay only with a retry default of Enabled", func() {
+			const (
+				enabled  = vmopv1.VirtualMachineBootOptionsBootRetryEnabled
+				disabled = vmopv1.VirtualMachineBootOptionsBootRetryDisabled
+			)
+			out := merged(boot(enabled, 10*time.Second), boot(enabled, 0)).BootOptions
+			Expect(out.Firmware.Default).To(Equal(vmopv1.VirtualMachineBootOptionsFirmwareTypeEFI))
+			Expect(out.BootRetry.Default).To(Equal(enabled))
+			Expect(out.BootRetryDelay.Default.Duration).To(Equal(10 * time.Second))
+
+			out = merged(boot(enabled, 10*time.Second), boot(disabled, 0)).BootOptions
+			Expect(out.BootRetry).To(Equal(&vmopv1.BootRetryPolicy{}))
+			Expect(out.BootRetryDelay).To(Equal(&vmopv1.BootRetryDelayPolicy{}))
+		})
 	})
 
 	It("shows instance storage only when it is the same", func() {
@@ -1059,6 +1163,35 @@ var _ = Describe("SetMergedInventoryStatus", Label(testlabels.API), func() {
 				vgpus(nil, nil, entry(count(1, 1), "a")), vgpus(nil, nil, entry(nil, "a")),
 			).Hardware.VGPUs
 			Expect(*out.Allowed).To(Equal([]resolvedT{entry(nil, "a")}))
+		})
+
+		It("fixes unified virtual memory only when every class fixes the same value", func() {
+			uvm := func(p *vmopv1.BoolPolicy) zoneStatus {
+				return vgpus(nil, nil, resolvedT{ProfileNames: []string{"a"}, EnableUVM: p})
+			}
+			get := func(a, b *vmopv1.BoolPolicy) *vmopv1.BoolPolicy {
+				GinkgoHelper()
+				allowed := *merged(uvm(a), uvm(b)).Hardware.VGPUs.Allowed
+				Expect(allowed).To(HaveLen(1))
+				return allowed[0].EnableUVM
+			}
+			fixed := vmopv1.FixedClassBool(true)
+			Expect(get(nil, nil)).To(BeNil())
+			Expect(get(fixed, fixed)).To(Equal(fixed))
+			By("treating an entry with no policy as open")
+			Expect(get(fixed, nil)).To(Equal(&vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(true)}))
+		})
+
+		It("has no allowed list when it has more entries than the schema permits", func() {
+			in := func(prefix string) zoneStatus {
+				entries := make([]resolvedT, 129)
+				for i := range entries {
+					entries[i] = entry(nil, fmt.Sprintf("%s-%d", prefix, i))
+				}
+				return vgpus(nil, nil, entries...)
+			}
+			Expect(*merged(in("a"), in("a")).Hardware.VGPUs.Allowed).To(HaveLen(129))
+			Expect(merged(in("a"), in("b")).Hardware.VGPUs.Allowed).To(BeNil())
 		})
 
 		It("keeps the default only when it is the same", func() {

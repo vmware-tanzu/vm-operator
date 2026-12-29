@@ -56,7 +56,7 @@ func validateRequiredDefaults(spec, old *vmopv1.VirtualMachineClassSpec) field.E
 	quantity(p.Child("memory"), spec.Memory, old.Memory)
 	integer(p.Child("hardware", "version"), spec.Hardware.Version, old.Hardware.Version)
 
-	resources := func(p *field.Path, r, old *vmopv1.VirtualMachineClassResourceSpec) {
+	resources := func(p *field.Path, r, old *vmopv1.VirtualMachineClassResourcePolicy) {
 		frequency(p.Child("cpuFrequency"), r.CPUFrequency, old.CPUFrequency)
 		quantity(p.Child("memory"), r.Memory, old.Memory)
 	}
@@ -72,7 +72,7 @@ func validateRequiredDefaults(spec, old *vmopv1.VirtualMachineClassSpec) field.E
 		if topology := cpu.Topology; topology != nil {
 			oldTopology := oldCPU.Topology
 			if oldTopology == nil {
-				oldTopology = &vmopv1.VirtualMachineClassCPUTopologySpec{}
+				oldTopology = &vmopv1.VirtualMachineClassCPUTopologyPolicy{}
 			}
 			p := p.Child("topology")
 			integer(p.Child("coresPerSocket"), topology.CoresPerSocket, oldTopology.CoresPerSocket)

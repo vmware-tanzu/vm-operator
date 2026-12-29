@@ -667,7 +667,7 @@ func noDefaultCases() []noDefaultCase {
 	type spec = vmopv1.VirtualMachineClassSpec
 	topology := func(cores, nodes *vmopv1.IntRange) *vmopv1.VirtualMachineClassCPUAdvancedPolicy {
 		return &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
-			Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: cores, VNUMANodeCount: nodes},
+			Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{CoresPerSocket: cores, VNUMANodeCount: nodes},
 		}
 	}
 	return []noDefaultCase{

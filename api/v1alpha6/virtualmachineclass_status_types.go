@@ -158,6 +158,11 @@ type VirtualMachineClassZoneStatus struct {
 	// +optional
 	MemoryAdvanced *VirtualMachineClassMemoryAdvancedPolicy `json:"memoryAdvanced,omitempty"`
 
+	// BootOptions describes the boot option defaults.
+	// If unset, no class supplies boot option defaults.
+	// +optional
+	BootOptions *VirtualMachineClassBootOptionsPolicy `json:"bootOptions,omitempty"`
+
 	// ReservedProfileName is the resolved reservation profile policy.
 	// If unset, the class does not list this section, or its resolved policy
 	// is not valid in the zone.
@@ -166,9 +171,8 @@ type VirtualMachineClassZoneStatus struct {
 }
 
 // VirtualMachineClassZoneAdvancedPolicy is the advanced VM configuration
-// policy of a class in one zone. It holds the advanced settings that bound a
-// VM. A setting for which the class only supplies a default is not reported,
-// and neither is extraConfig, whose keys are not a finite list.
+// policy of a class in one zone. It has every advanced setting of the class
+// except extraConfig, whose keys are not a finite list.
 type VirtualMachineClassZoneAdvancedPolicy struct {
 	// PreferHTEnabled prefers hyperthreads of the same physical core.
 	// If unset, the class lists no policy for this setting, so it supplies no default and
@@ -205,6 +209,22 @@ type VirtualMachineClassZoneAdvancedPolicy struct {
 	// no default and unlistedFieldPolicy decides whether a VM may set one.
 	// +optional
 	PNUMANodeAffinity *Int32ListPolicy `json:"pnumaNodeAffinity,omitempty"`
+
+	// ChangeBlockTracking is the default for change block tracking.
+	// If unset, no class supplies a default for change block tracking.
+	// +optional
+	ChangeBlockTracking *ChangeBlockTrackingPolicy `json:"changeBlockTracking,omitempty"`
+
+	// BootDiskCapacity is the default capacity of the boot disk.
+	// If unset, no class supplies a default boot disk capacity.
+	// +optional
+	BootDiskCapacity *BootDiskCapacityPolicy `json:"bootDiskCapacity,omitempty"`
+
+	// DefaultVolumeProvisioningMode is the default provisioning mode of a VM's
+	// volumes.
+	// If unset, no class supplies a default provisioning mode.
+	// +optional
+	DefaultVolumeProvisioningMode *VolumeProvisioningModePolicy `json:"defaultVolumeProvisioningMode,omitempty"`
 }
 
 // VirtualMachineClassZoneHardware is the resolved virtual hardware policy of
@@ -249,9 +269,12 @@ type VGPUDeviceResolvedListPolicy struct {
 	// Allowed has one entry for each allowed entry of the class that matches
 	// at least one profile of the zone, in the order of the class. A class with
 	// no allowed list resolves to one entry with every profile of the zone
-	// that the class does not deny. When empty, no profile is allowed.
+	// that the class does not deny. When empty, no profile is allowed. It has at
+	// most 256 entries.
+	// If unset, the classes of the inventory need more entries than that.
 	// +optional
 	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=256
 	Allowed *[]VGPUDeviceResolvedAllowed `json:"allowed,omitempty"`
 }
 
@@ -267,6 +290,12 @@ type VGPUDeviceResolvedAllowed struct {
 	// in total.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
+
+	// EnableUVM is the unified virtual memory policy of the devices with these
+	// profiles.
+	// If unset, no class sets a unified virtual memory policy for these devices.
+	// +optional
+	EnableUVM *BoolPolicy `json:"enableUVM,omitempty"`
 }
 
 // DynamicDirectPathIODeviceResolvedListPolicy is a
@@ -287,9 +316,12 @@ type DynamicDirectPathIODeviceResolvedListPolicy struct {
 	// Allowed has one entry for each allowed entry of the class that matches
 	// at least one device of the zone, in the order of the class. A class with
 	// no allowed list resolves to one entry with every device of the zone
-	// that the class does not deny. When empty, no device is allowed.
+	// that the class does not deny. When empty, no device is allowed. It has at
+	// most 256 entries.
+	// If unset, the classes of the inventory need more entries than that.
 	// +optional
 	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=256
 	Allowed *[]DynamicDirectPathIODeviceResolvedAllowed `json:"allowed,omitempty"`
 }
 

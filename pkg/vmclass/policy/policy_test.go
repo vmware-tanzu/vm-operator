@@ -546,7 +546,7 @@ var _ = Describe("Intersect cpuAdvanced", Label(testlabels.API), func() {
 		a = vmopv1.VirtualMachineClassSpec{UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyDeny}
 		b = vmopv1.VirtualMachineClassSpec{UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyAllow}
 		b.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
-			Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+			Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 				VNUMANodeCount: &vmopv1.IntRange{Max: ptr.To[int32](8)},
 			},
 			PerformanceCountersEnabled: vmopv1.FixedClassBool(false),
@@ -555,7 +555,7 @@ var _ = Describe("Intersect cpuAdvanced", Label(testlabels.API), func() {
 
 	It("narrows the topology and booleans and keeps the other fields", func() {
 		a.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
-			Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+			Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 				VNUMANodeCount: &vmopv1.IntRange{Default: ptr.To[int32](2), Max: ptr.To[int32](16)},
 			},
 			LatencySensitivity:         &vmopv1.EnumPolicy{Default: ptr.To("Normal")},
@@ -563,7 +563,7 @@ var _ = Describe("Intersect cpuAdvanced", Label(testlabels.API), func() {
 		}
 		out, issues := policy.Intersect(&a, &b)
 		Expect(out.CPUAdvanced).To(Equal(&vmopv1.VirtualMachineClassCPUAdvancedPolicy{
-			Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+			Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 				VNUMANodeCount: &vmopv1.IntRange{Default: ptr.To[int32](2), Max: ptr.To[int32](8)},
 			},
 			LatencySensitivity:         &vmopv1.EnumPolicy{Default: ptr.To("Normal")},
@@ -590,7 +590,7 @@ var _ = Describe("CheckDefaults", Label(testlabels.API), func() {
 		b = vmopv1.VirtualMachineClassSpec{
 			CPU: qrange("", "", "256"),
 			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
-				Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+				Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 					CoresPerSocket: &vmopv1.IntRange{Min: ptr.To[int32](1), Max: ptr.To[int32](32)},
 				},
 				NestedHardwareVirtualizationEnabled: vmopv1.FixedClassBool(false),
@@ -601,7 +601,7 @@ var _ = Describe("CheckDefaults", Label(testlabels.API), func() {
 	It("reports defaults outside b without changing a", func() {
 		a.CPU = qrange("1", "512", "1024")
 		a.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
-			Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+			Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 				CoresPerSocket: &vmopv1.IntRange{Default: ptr.To[int32](64)},
 			},
 			NestedHardwareVirtualizationEnabled: &vmopv1.BoolPolicy{Default: ptr.To(true)},
@@ -618,7 +618,7 @@ var _ = Describe("CheckDefaults", Label(testlabels.API), func() {
 	It("permits defaults within b and a topology default of auto", func() {
 		a.CPU = qrange("1", "8", "1024")
 		a.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
-			Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+			Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 				CoresPerSocket: &vmopv1.IntRange{Default: ptr.To[int32](0)},
 			},
 			NestedHardwareVirtualizationEnabled: &vmopv1.BoolPolicy{Default: ptr.To(false)},

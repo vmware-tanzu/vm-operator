@@ -23,10 +23,13 @@ import (
 // The result is Deny when either side is, so a field that b closes stays
 // closed.
 //
+// A field for which a class only supplies a default (hardware.instanceStorage,
+// bootOptions and three fields of advanced) keeps a's value.
+//
 // b's defaults are not used, except that a fixed boolean of b permits only
 // its default, and b's device counts are not applied. Fields with no
 // intersect rule yet (network.interfaces, the cpuAdvanced fields other than
-// the topology, nested hardware virtualization and performance counters,
+// the topology ranges, nested hardware virtualization and performance counters,
 // memoryAdvanced, reservedProfileName, extraConfig and the advanced booleans)
 // are not compliant when both sides list them. A zone and the hardware
 // version options never list them, so this only matters for a parent class
@@ -79,6 +82,7 @@ func Intersect(a, b *vmopv1.VirtualMachineClassSpec) (vmopv1.VirtualMachineClass
 	out.CPUAdvanced = intersectCPUAdvanced(u, a.CPUAdvanced, b.CPUAdvanced)
 	out.MemoryAdvanced = field[vmopv1.VirtualMachineClassMemoryAdvancedPolicy](u, "memoryAdvanced",
 		a.MemoryAdvanced, b.MemoryAdvanced, nil)
+	out.BootOptions = a.BootOptions.DeepCopy()
 	out.ReservedProfileName = field[vmopv1.EnumPolicy](u, "reservedProfileName",
 		a.ReservedProfileName, b.ReservedProfileName, nil)
 
@@ -115,6 +119,9 @@ func intersectAdvanced(
 			a.PNUMANodeAffinity, b.PNUMANodeAffinity, IntersectInt32List),
 		ExtraConfig: field[vmopv1.ExtraConfigListPolicy](u, "advanced.extraConfig",
 			a.ExtraConfig, b.ExtraConfig, nil),
+		ChangeBlockTracking:           a.ChangeBlockTracking.DeepCopy(),
+		BootDiskCapacity:              a.BootDiskCapacity.DeepCopy(),
+		DefaultVolumeProvisioningMode: a.DefaultVolumeProvisioningMode.DeepCopy(),
 	}
 }
 

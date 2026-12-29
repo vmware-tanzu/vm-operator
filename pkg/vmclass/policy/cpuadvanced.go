@@ -31,14 +31,16 @@ func intersectCPUAdvanced(
 		Topology: field(u, name+".topology", a.Topology, b.Topology,
 			func(
 				name string,
-				a, b *vmopv1.VirtualMachineClassCPUTopologySpec,
-				_ *ComplianceIssues) *vmopv1.VirtualMachineClassCPUTopologySpec {
+				a, b *vmopv1.VirtualMachineClassCPUTopologyPolicy,
+				_ *ComplianceIssues) *vmopv1.VirtualMachineClassCPUTopologyPolicy {
 
-				return &vmopv1.VirtualMachineClassCPUTopologySpec{
+				return &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 					CoresPerSocket: field(u, name+".coresPerSocket",
 						a.CoresPerSocket, b.CoresPerSocket, IntersectIntRange),
 					VNUMANodeCount: field(u, name+".vnumaNodeCount",
 						a.VNUMANodeCount, b.VNUMANodeCount, IntersectIntRange),
+					NUMAFixedAutoAffinityEnabled: field[vmopv1.BoolPolicy](u, name+".numaFixedAutoAffinityEnabled",
+						a.NUMAFixedAutoAffinityEnabled, b.NUMAFixedAutoAffinityEnabled, nil),
 				}
 			}),
 		LatencySensitivity: field[vmopv1.EnumPolicy](u, name+".latencySensitivity",
@@ -51,6 +53,8 @@ func intersectCPUAdvanced(
 			a.NestedHardwareVirtualizationEnabled, b.NestedHardwareVirtualizationEnabled, IntersectBool),
 		PerformanceCountersEnabled: field(u, name+".performanceCountersEnabled",
 			a.PerformanceCountersEnabled, b.PerformanceCountersEnabled, IntersectBool),
+		ReservationLockedToMax: field[vmopv1.BoolPolicy](u, name+".reservationLockedToMax",
+			a.ReservationLockedToMax, b.ReservationLockedToMax, nil),
 	}
 }
 

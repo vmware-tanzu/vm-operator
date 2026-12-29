@@ -12,6 +12,7 @@ import (
 
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -311,8 +312,13 @@ func expectSystemZones(
 			}
 		}
 
-		if z.Advanced != nil {
-			g.Expect(z.Advanced.ExtraConfig).To(BeNil(), "zone %s", z.Name)
+		// The hardware does not limit a field that only has a default.
+		g.Expect(apiequality.Semantic.DeepEqual(z.BootOptions, class.Spec.BootOptions)).To(BeTrue(),
+			"zone %s bootOptions", z.Name)
+		if s := class.Spec.Hardware.InstanceStorage; s != nil {
+			g.Expect(z.Hardware).NotTo(BeNil(), "zone %s hardware", z.Name)
+			g.Expect(apiequality.Semantic.DeepEqual(z.Hardware.InstanceStorage, s)).To(BeTrue(),
+				"zone %s hardware.instanceStorage", z.Name)
 		}
 	}
 }

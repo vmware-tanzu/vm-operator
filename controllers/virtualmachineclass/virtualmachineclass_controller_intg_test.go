@@ -6,6 +6,7 @@ package virtualmachineclass_test
 
 import (
 	"slices"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -316,7 +317,7 @@ func intgTestsReconcile() {
 				By("Modify only the advanced policies")
 				Eventually(func(g Gomega) {
 					g.Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(vmClass), vmClass)).To(Succeed())
-					vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassZoneAdvancedPolicy{
+					vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
 						PreferHTEnabled: &vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(true)},
 					}
 					g.Expect(ctx.Client.Update(ctx, vmClass)).To(Succeed())
@@ -404,7 +405,14 @@ func intgTestsReconcile() {
 					},
 				},
 				Advanced: &vmopv1.VirtualMachineClassZoneAdvancedPolicy{
-					PreferHTEnabled: &vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(true)},
+					PreferHTEnabled:               &vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(true)},
+					ChangeBlockTracking:           &vmopv1.ChangeBlockTrackingPolicy{Default: ptr.To(true)},
+					BootDiskCapacity:              &vmopv1.BootDiskCapacityPolicy{Default: ptr.To(resource.MustParse("20Gi"))},
+					DefaultVolumeProvisioningMode: &vmopv1.VolumeProvisioningModePolicy{},
+				},
+				BootOptions: &vmopv1.VirtualMachineClassBootOptionsPolicy{
+					BootRetry:      &vmopv1.BootRetryPolicy{Default: vmopv1.VirtualMachineBootOptionsBootRetryEnabled},
+					BootRetryDelay: &vmopv1.BootRetryDelayPolicy{Default: &metav1.Duration{Duration: 10 * time.Second}},
 				},
 			}
 		})
@@ -431,6 +439,10 @@ func intgTestsReconcile() {
 			Expect(z.Hardware.DynamicDirectPathIODevices.Default[0].CustomLabel).To(Equal("gpu-0"))
 			Expect(z.Network.Interfaces.Count.Max).To(HaveValue(Equal(int32(2))))
 			Expect(z.Advanced.PreferHTEnabled.Default).To(HaveValue(BeTrue()))
+			Expect(z.Advanced.ChangeBlockTracking.Default).To(HaveValue(BeTrue()))
+			Expect(z.Advanced.BootDiskCapacity.Default.Equal(resource.MustParse("20Gi"))).To(BeTrue())
+			Expect(z.Advanced.DefaultVolumeProvisioningMode).ToNot(BeNil())
+			Expect(z.BootOptions.BootRetryDelay.Default.Duration).To(Equal(10 * time.Second))
 		})
 
 		It("Should accept bounds and allowed values with no default", func() {

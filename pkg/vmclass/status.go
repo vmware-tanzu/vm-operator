@@ -280,8 +280,8 @@ func zoneStatus(
 
 // zoneSections returns the status sections of an intersected spec, with the
 // device lists resolved to the zone's devices in zh. A section with nothing
-// listed is omitted, and extraConfig is never shown, because its keys are
-// not a finite list.
+// listed is omitted, and extraConfig is never shown, because its keys are not
+// a finite list.
 func zoneSections(
 	s *vmopv1.VirtualMachineClassSpec,
 	zh *vmopv1.VirtualMachineClassHardware) vmopv1.VirtualMachineClassZoneStatus {
@@ -291,6 +291,7 @@ func zoneSections(
 		Memory:              s.Memory,
 		CPUAdvanced:         s.CPUAdvanced,
 		MemoryAdvanced:      s.MemoryAdvanced,
+		BootOptions:         s.BootOptions,
 		ReservedProfileName: s.ReservedProfileName,
 	}
 
@@ -321,9 +322,18 @@ func zoneSections(
 		z.Resources = &r
 	}
 	if s.Advanced != nil {
-		a := *s.Advanced
-		a.ExtraConfig = nil
-		if a != (vmopv1.VirtualMachineClassAdvancedPolicy{}) {
+		a := vmopv1.VirtualMachineClassZoneAdvancedPolicy{
+			PreferHTEnabled:                    s.Advanced.PreferHTEnabled,
+			HugePages1GEnabled:                 s.Advanced.HugePages1GEnabled,
+			TimeTrackerLowLatencyEnabled:       s.Advanced.TimeTrackerLowLatencyEnabled,
+			CPUAffinityExclusiveNoStatsEnabled: s.Advanced.CPUAffinityExclusiveNoStatsEnabled,
+			VMXSwapEnabled:                     s.Advanced.VMXSwapEnabled,
+			PNUMANodeAffinity:                  s.Advanced.PNUMANodeAffinity,
+			ChangeBlockTracking:                s.Advanced.ChangeBlockTracking,
+			BootDiskCapacity:                   s.Advanced.BootDiskCapacity,
+			DefaultVolumeProvisioningMode:      s.Advanced.DefaultVolumeProvisioningMode,
+		}
+		if a != (vmopv1.VirtualMachineClassZoneAdvancedPolicy{}) {
 			z.Advanced = &a
 		}
 	}
@@ -372,10 +382,12 @@ func omitOpen(class, out *vmopv1.VirtualMachineClassSpec) {
 		if ot := oc.Topology; ot != nil {
 			ct := cc.Topology
 			if ct == nil {
-				ct = &vmopv1.VirtualMachineClassCPUTopologySpec{}
+				ct = &vmopv1.VirtualMachineClassCPUTopologyPolicy{}
 			}
 			ot.CoresPerSocket = omitIfOpen(ct.CoresPerSocket, ot.CoresPerSocket)
 			ot.VNUMANodeCount = omitIfOpen(ct.VNUMANodeCount, ot.VNUMANodeCount)
+			ot.NUMAFixedAutoAffinityEnabled = omitIfOpen(
+				ct.NUMAFixedAutoAffinityEnabled, ot.NUMAFixedAutoAffinityEnabled)
 		}
 		oc.Topology = omitIfOpen(cc.Topology, oc.Topology)
 		oc.LatencySensitivity = omitIfOpen(cc.LatencySensitivity, oc.LatencySensitivity)
@@ -385,6 +397,7 @@ func omitOpen(class, out *vmopv1.VirtualMachineClassSpec) {
 			cc.NestedHardwareVirtualizationEnabled, oc.NestedHardwareVirtualizationEnabled)
 		oc.PerformanceCountersEnabled = omitIfOpen(
 			cc.PerformanceCountersEnabled, oc.PerformanceCountersEnabled)
+		oc.ReservationLockedToMax = omitIfOpen(cc.ReservationLockedToMax, oc.ReservationLockedToMax)
 	}
 	out.CPUAdvanced = omitIfOpen(class.CPUAdvanced, out.CPUAdvanced)
 	out.MemoryAdvanced = omitIfOpen(class.MemoryAdvanced, out.MemoryAdvanced)

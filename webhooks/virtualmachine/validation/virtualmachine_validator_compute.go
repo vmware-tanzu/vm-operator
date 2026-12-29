@@ -17,6 +17,7 @@ import (
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1/computerules"
 )
 
 // unlimitedSentinel is the -1 quantity used as the "unlimited" sentinel for
@@ -211,45 +212,10 @@ func validateComputeRequests(reqPath *field.Path, req *vmopv1.VirtualMachineReso
 }
 
 // validateComputeRequestBounds checks requests.cpuFrequency <=
-// limits.cpuFrequency,
-// requests.memory <= spec.memory, and requests.memory <= limits.memory.
-// A limits comparison is skipped when the limit is the -1 unlimited sentinel.
+// limits.cpuFrequency, requests.memory <= spec.memory, and requests.memory <=
+// limits.memory. The rule is shared with the class validating webhook.
 func validateComputeRequestBounds(specPath *field.Path, vm *vmopv1.VirtualMachine) field.ErrorList {
-	var (
-		allErrs field.ErrorList
-		reqPath = specPath.Child("resources", "requests")
-		mem     = vm.Spec.Memory
-		req     = vm.Spec.Resources.Requests
-		lim     = vm.Spec.Resources.Limits
-	)
-
-	if req != nil && lim != nil {
-		reqMHz, reqOK := req.CPUFrequency.MHzValue()
-		limMHz, limOK := lim.CPUFrequency.MHzValue()
-		if reqOK && limOK && reqMHz > limMHz {
-			allErrs = append(allErrs, field.Invalid(
-				reqPath.Child("cpuFrequency"), req.CPUFrequency.String(),
-				"must be less than or equal to limits.cpuFrequency"))
-		}
-	}
-
-	if req != nil && mem != nil &&
-		req.Memory != nil &&
-		req.Memory.Cmp(*mem) > 0 {
-		allErrs = append(allErrs, field.Invalid(
-			reqPath.Child("memory"), req.Memory.String(),
-			"must be less than or equal to spec.memory"))
-	}
-
-	if req != nil && lim != nil &&
-		req.Memory != nil && lim.Memory != nil && !isUnlimitedSentinel(lim.Memory) &&
-		req.Memory.Cmp(*lim.Memory) > 0 {
-		allErrs = append(allErrs, field.Invalid(
-			reqPath.Child("memory"), req.Memory.String(),
-			"must be less than or equal to limits.memory"))
-	}
-
-	return allErrs
+	return computerules.RequestBounds(specPath, vm)
 }
 
 // validateComputeLatencySensitivity enforces full CPU and memory reservation
@@ -310,49 +276,11 @@ func validateComputeLatencySensitivity(specPath *field.Path, vm *vmopv1.VirtualM
 }
 
 // validateComputeReservationLockedToMax validates mutual exclusion and ordering
-// rules when memoryAdvanced.reservationLockedToMax is true:
-//   - requests.memory must not be set: vSphere locks the reservation to the full
-//     guest size and overrides any explicit value in the first reconcile; in
-//     subsequent reconciles the reservation-only ConfigSpec is validated by
-//     vSphere, causing an InvalidArgument error if the value differs from the
-//     locked size.
-//   - limits.memory, when set, must be >= spec.memory: vSphere requires
-//     Limit >= Reservation, and the lock pins the effective Reservation to
-//     spec.memory.
+// rules when memoryAdvanced.reservationLockedToMax is true. The rule is shared
+// with the class validating webhook, which runs it on the VM a class's
+// defaults produce.
 func validateComputeReservationLockedToMax(specPath *field.Path, vm *vmopv1.VirtualMachine) field.ErrorList {
-	var (
-		allErrs   field.ErrorList
-		resources = vm.Spec.Resources
-		memAdv    = vm.Spec.MemoryAdvanced
-	)
-
-	if memAdv == nil || !ptr.Deref(memAdv.ReservationLockedToMax) {
-		return nil
-	}
-
-	if resources != nil && resources.Requests != nil && resources.Requests.Memory != nil {
-		allErrs = append(allErrs, field.Invalid(
-			specPath.Child("resources").Child("requests").Child("memory"),
-			resources.Requests.Memory.String(),
-			"must not be set when spec.memoryAdvanced.reservationLockedToMax is true: "+
-				"vSphere owns the memory reservation when the lock is active"))
-	}
-
-	if resources != nil &&
-		resources.Limits != nil && resources.Limits.Memory != nil &&
-		vm.Spec.Memory != nil &&
-		!isUnlimitedSentinel(resources.Limits.Memory) {
-		if resources.Limits.Memory.Cmp(*vm.Spec.Memory) < 0 {
-			allErrs = append(allErrs, field.Invalid(
-				specPath.Child("resources").Child("limits").Child("memory"),
-				resources.Limits.Memory.String(),
-				"must be greater than or equal to spec.memory when "+
-					"spec.memoryAdvanced.reservationLockedToMax is true: "+
-					"vSphere pins the reservation to spec.memory and requires Limit >= Reservation"))
-		}
-	}
-
-	return allErrs
+	return computerules.ReservationLockedToMax(specPath, vm)
 }
 
 // validateUPTv2MemoryReservation rejects any interface spec that sets

@@ -19,6 +19,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
+	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
@@ -983,4 +984,287 @@ var _ = Describe("class id and name", Label(testlabels.API, testlabels.Validatio
 		Entry("accepts a name that equals metadata.name and the source's id", "abc123", "gold", true),
 		Entry("rejects a name that differs from metadata.name", "abc123", "silver", false),
 	)
+})
+
+var _ = Describe("Flex VM Classes rules", Label(testlabels.API, testlabels.Validation, testlabels.Webhook), func() {
+	var ctx *unitValidatingWebhookContext
+
+	enable := func(c *unitValidatingWebhookContext, enabled bool) {
+		pkgcfg.SetContext(c, func(cfg *pkgcfg.Config) {
+			cfg.Features.VMServiceClasslessVM = enabled
+		})
+	}
+	quantity := func(s string) *resource.Quantity {
+		q := resource.MustParse(s)
+		return &q
+	}
+	create := func(c *unitValidatingWebhookContext) admission.Response {
+		var err error
+		c.WebhookRequestContext.Obj, err = builder.ToUnstructured(c.vmClass)
+		Expect(err).ToNot(HaveOccurred())
+		return c.ValidateCreate(&c.WebhookRequestContext)
+	}
+	update := func(c *unitValidatingWebhookContext) admission.Response {
+		var err error
+		c.WebhookRequestContext.Obj, err = builder.ToUnstructured(c.vmClass)
+		Expect(err).ToNot(HaveOccurred())
+		c.WebhookRequestContext.OldObj, err = builder.ToUnstructured(c.oldVMClass)
+		Expect(err).ToNot(HaveOccurred())
+		return c.ValidateUpdate(&c.WebhookRequestContext)
+	}
+	message := func(r admission.Response) string {
+		if r.Result == nil {
+			return ""
+		}
+		return r.Result.Message + string(r.Result.Reason)
+	}
+	withVGPU := func(c *vmopv1.VirtualMachineClass) {
+		c.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+			Default: []vmopv1.VGPUDevice{{Name: "gpu", ProfileName: "nvidia-a100-40c"}},
+		}
+	}
+
+	Context("capability gate", func() {
+		It("does not apply the rules when the capability is off", func() {
+			ctx = newUnitTestContextForValidatingWebhook(false)
+			enable(ctx, false)
+			withVGPU(ctx.vmClass)
+			ctx.vmClass.Spec.CPU = nil
+			Expect(create(ctx).Allowed).To(BeTrue())
+		})
+	})
+
+	Context("on create", func() {
+		BeforeEach(func() {
+			ctx = newUnitTestContextForValidatingWebhook(false)
+			enable(ctx, true)
+		})
+
+		It("accepts the default test class", func() {
+			Expect(create(ctx).Allowed).To(BeTrue())
+		})
+
+		Context("unlistedFieldPolicy Deny", func() {
+			It("rejects a class that does not list cpu", func() {
+				ctx.vmClass.Spec.CPU = nil
+				r := create(ctx)
+				Expect(r.Allowed).To(BeFalse())
+				Expect(message(r)).To(ContainSubstring("spec.cpu"))
+			})
+			It("rejects a class that does not list memory", func() {
+				ctx.vmClass.Spec.Memory = nil
+				Expect(message(create(ctx))).To(ContainSubstring("spec.memory"))
+			})
+			It("accepts cpu and memory listed as {}", func() {
+				ctx.vmClass.Spec.CPU = &vmopv1.ResourceQuantityRange{}
+				ctx.vmClass.Spec.Memory = &vmopv1.ResourceQuantityRange{}
+				ctx.vmClass.Spec.Resources = vmopv1.VirtualMachineClassResources{}
+				Expect(create(ctx).Allowed).To(BeTrue())
+			})
+			It("treats an unset policy as Deny", func() {
+				ctx.vmClass.Spec.UnlistedFieldPolicy = ""
+				ctx.vmClass.Spec.CPU = nil
+				Expect(create(ctx).Allowed).To(BeFalse())
+			})
+			It("accepts an Allow class that lists neither", func() {
+				ctx.vmClass.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyAllow
+				ctx.vmClass.Spec.CPU = nil
+				ctx.vmClass.Spec.Memory = nil
+				ctx.vmClass.Spec.Resources = vmopv1.VirtualMachineClassResources{}
+				Expect(create(ctx).Allowed).To(BeTrue())
+			})
+		})
+
+		Context("the VM the class defaults produce", func() {
+			It("rejects a request default above the size default", func() {
+				ctx.vmClass.Spec.Resources.Requests.Memory = &vmopv1.ResourceQuantityRange{Default: quantity("8Gi")}
+				ctx.vmClass.Spec.Resources.Limits.Memory = nil
+				r := create(ctx)
+				Expect(r.Allowed).To(BeFalse())
+				Expect(message(r)).To(ContainSubstring("the VM a user gets from this class's defaults"))
+				Expect(message(r)).To(ContainSubstring("spec.memory"))
+			})
+
+			Context("device memory reservation", func() {
+				It("rejects a vGPU default without full reservation, naming both fixes", func() {
+					withVGPU(ctx.vmClass)
+					r := create(ctx)
+					Expect(r.Allowed).To(BeFalse())
+					Expect(message(r)).To(ContainSubstring("spec.memoryAdvanced.reservationLockedToMax"))
+					Expect(message(r)).To(ContainSubstring("spec.resources.requests.memory"))
+				})
+				It("rejects a DirectPath I/O default without full reservation", func() {
+					ctx.vmClass.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+						Default: []vmopv1.DynamicDirectPathIODevice{{Name: "d", VendorID: 1}},
+					}
+					Expect(create(ctx).Allowed).To(BeFalse())
+				})
+				It("rejects an SR-IOV default interface without full reservation", func() {
+					ctx.vmClass.Spec.Network.Interfaces = &vmopv1.NetworkInterfaceListPolicy{
+						Default: []vmopv1.VirtualMachineNetworkInterfaceTemplate{{Type: vmopv1.VirtualMachineNetworkInterfaceTypeSRIOV}},
+					}
+					Expect(create(ctx).Allowed).To(BeFalse())
+				})
+				It("accepts a vGPU default with requests.memory equal to the size", func() {
+					withVGPU(ctx.vmClass)
+					ctx.vmClass.Spec.Resources.Requests.Memory = &vmopv1.ResourceQuantityRange{Default: quantity("4Gi")}
+					Expect(create(ctx).Allowed).To(BeTrue())
+				})
+				It("accepts a vGPU default with the lock and no memory request", func() {
+					withVGPU(ctx.vmClass)
+					ctx.vmClass.Spec.Resources.Requests.Memory = nil
+					ctx.vmClass.Spec.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvancedPolicy{
+						ReservationLockedToMax: &vmopv1.BoolPolicy{Default: ptr.To(true)},
+					}
+					Expect(create(ctx).Allowed).To(BeTrue())
+				})
+				It("rejects the lock together with a memory request default", func() {
+					withVGPU(ctx.vmClass)
+					ctx.vmClass.Spec.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvancedPolicy{
+						ReservationLockedToMax: &vmopv1.BoolPolicy{Default: ptr.To(true)},
+					}
+					r := create(ctx)
+					Expect(r.Allowed).To(BeFalse())
+					Expect(message(r)).To(ContainSubstring("must not be set when spec.memoryAdvanced.reservationLockedToMax is true"))
+				})
+				It("rejects the lock with a memory limit default below the size", func() {
+					withVGPU(ctx.vmClass)
+					ctx.vmClass.Spec.Resources.Requests.Memory = nil
+					ctx.vmClass.Spec.Resources.Limits.Memory = &vmopv1.ResourceQuantityRange{Default: quantity("2Gi")}
+					ctx.vmClass.Spec.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvancedPolicy{
+						ReservationLockedToMax: &vmopv1.BoolPolicy{Default: ptr.To(true)},
+					}
+					Expect(message(create(ctx))).To(ContainSubstring("limits.memory"))
+				})
+				It("rejects a lock policy that defaults to false with a device default", func() {
+					withVGPU(ctx.vmClass)
+					ctx.vmClass.Spec.Resources.Requests.Memory = nil
+					ctx.vmClass.Spec.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvancedPolicy{
+						ReservationLockedToMax: &vmopv1.BoolPolicy{Default: ptr.To(false)},
+					}
+					Expect(create(ctx).Allowed).To(BeFalse())
+				})
+				It("does not require the lock for a device that is only allowed", func() {
+					allowed := []vmopv1.VGPUDeviceAllowed{{ProfileName: ptr.To("nvidia-a100-40c")}}
+					ctx.vmClass.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{Allowed: &allowed}
+					Expect(create(ctx).Allowed).To(BeTrue())
+				})
+				It("rejects a device the raw configSpec adds without full reservation", func() {
+					ctx.vmClass.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","deviceChange":[` +
+						`{"_typeName":"VirtualDeviceConfigSpec","operation":"add","device":` +
+						`{"_typeName":"VirtualPCIPassthrough","key":-1}}]}`)
+					Expect(create(ctx).Allowed).To(BeFalse())
+				})
+			})
+		})
+
+		Context("configSpec.deviceChange", func() {
+			It("rejects an operation other than add", func() {
+				ctx.vmClass.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","deviceChange":[` +
+					`{"_typeName":"VirtualDeviceConfigSpec","operation":"remove","device":` +
+					`{"_typeName":"VirtualE1000","key":4000}}]}`)
+				r := create(ctx)
+				Expect(r.Allowed).To(BeFalse())
+				Expect(message(r)).To(ContainSubstring("spec.configSpec.deviceChange[0].operation"))
+			})
+			It("accepts add", func() {
+				ctx.vmClass.Spec.ConfigSpec = []byte(`{"_typeName":"VirtualMachineConfigSpec","deviceChange":[` +
+					`{"_typeName":"VirtualDeviceConfigSpec","operation":"add","device":` +
+					`{"_typeName":"VirtualE1000","key":-1}}]}`)
+				Expect(create(ctx).Allowed).To(BeTrue())
+			})
+		})
+
+		Context("instance storage", func() {
+			It("rejects a missing storage class, no volumes and a zero size", func() {
+				ctx.vmClass.Spec.Hardware.InstanceStorage = &vmopv1.InstanceStoragePolicy{
+					Default: &vmopv1.InstanceStorage{},
+				}
+				m := message(create(ctx))
+				Expect(m).To(ContainSubstring("storageClass"))
+				Expect(m).To(ContainSubstring("volumes"))
+
+				ctx.vmClass.Spec.Hardware.InstanceStorage.Default = &vmopv1.InstanceStorage{
+					StorageClass: "sc",
+					Volumes:      []vmopv1.InstanceStorageVolume{{Size: resource.MustParse("0")}},
+				}
+				Expect(message(create(ctx))).To(ContainSubstring("must be greater than 0"))
+			})
+			It("accepts a storage class and a sized volume", func() {
+				ctx.vmClass.Spec.Hardware.InstanceStorage = builder.DummyInstanceStoragePolicy()
+				Expect(create(ctx).Allowed).To(BeTrue())
+			})
+		})
+	})
+
+	// A rule that reads several fields runs whole when any of them changes, and
+	// not otherwise, so an unrelated edit of an older invalid class is allowed.
+	Context("on update", func() {
+		BeforeEach(func() {
+			ctx = newUnitTestContextForValidatingWebhook(true)
+			enable(ctx, true)
+		})
+
+		invalidDeviceClass := func(c *vmopv1.VirtualMachineClass) {
+			withVGPU(c)
+			c.Spec.Resources.Requests.Memory = nil
+		}
+
+		It("allows a description-only update of a class that predates the rules", func() {
+			invalidDeviceClass(ctx.oldVMClass)
+			invalidDeviceClass(ctx.vmClass)
+			ctx.vmClass.Spec.CPU = nil
+			ctx.oldVMClass.Spec.CPU = nil
+			ctx.vmClass.Spec.Description = "changed"
+			Expect(update(ctx).Allowed).To(BeTrue())
+		})
+
+		DescribeTable("re-runs the device rule when any input it reads changes",
+			func(change func(c *vmopv1.VirtualMachineClass)) {
+				// Start valid: a vGPU with the lock. Then change one input so the
+				// combination is invalid, without touching the device list.
+				for _, c := range []*vmopv1.VirtualMachineClass{ctx.oldVMClass, ctx.vmClass} {
+					withVGPU(c)
+					c.Spec.Resources.Requests.Memory = nil
+					c.Spec.MemoryAdvanced = &vmopv1.VirtualMachineClassMemoryAdvancedPolicy{
+						ReservationLockedToMax: &vmopv1.BoolPolicy{Default: ptr.To(true)},
+					}
+				}
+				change(ctx.vmClass)
+				Expect(update(ctx).Allowed).To(BeFalse())
+			},
+			Entry("the lock default", func(c *vmopv1.VirtualMachineClass) {
+				c.Spec.MemoryAdvanced.ReservationLockedToMax.Default = ptr.To(false)
+			}),
+			Entry("a memory request default alongside the lock", func(c *vmopv1.VirtualMachineClass) {
+				c.Spec.Resources.Requests.Memory = &vmopv1.ResourceQuantityRange{Default: quantity("2Gi")}
+			}),
+			Entry("the memory size, against a limit", func(c *vmopv1.VirtualMachineClass) {
+				c.Spec.Resources.Limits.Memory = &vmopv1.ResourceQuantityRange{Default: quantity("4Gi")}
+				c.Spec.Memory = &vmopv1.ResourceQuantityRange{Default: quantity("8Gi")}
+			}),
+		)
+
+		It("re-runs the device rule when only the device list changes", func() {
+			ctx.vmClass.Spec.Resources.Requests.Memory = nil
+			ctx.oldVMClass.Spec.Resources.Requests.Memory = nil
+			withVGPU(ctx.vmClass)
+			Expect(update(ctx).Allowed).To(BeFalse())
+		})
+
+		It("re-runs the Deny rule when the policy changes", func() {
+			ctx.oldVMClass.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyAllow
+			ctx.oldVMClass.Spec.CPU = nil
+			ctx.vmClass.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+			ctx.vmClass.Spec.CPU = nil
+			Expect(update(ctx).Allowed).To(BeFalse())
+		})
+
+		It("does not re-run the Deny rule for an unrelated change", func() {
+			ctx.oldVMClass.Spec.CPU = nil
+			ctx.vmClass.Spec.CPU = nil
+			ctx.vmClass.Spec.Description = "changed"
+			Expect(update(ctx).Allowed).To(BeTrue())
+		})
+	})
 })

@@ -390,8 +390,8 @@ var _ = Describe("Intersect helpers", Label(testlabels.API), func() {
 		zone := &vmopv1.DynamicDirectPathIODeviceListPolicy{
 			Allowed: &[]vmopv1.DynamicDirectPathIODeviceAllowed{device(1, 2), device(1, 3), device(4, 5)},
 		}
-		id := func(v, d int64) vmopv1.DynamicDirectPathIODeviceID {
-			return vmopv1.DynamicDirectPathIODeviceID{VendorID: v, DeviceID: d}
+		id := func(v, d int64) vmopv1.DynamicDirectPathIODeviceMatcher {
+			return vmopv1.DynamicDirectPathIODeviceMatcher{VendorID: &v, DeviceID: &d}
 		}
 
 		It("resolves a vendor-only entry to every device of the vendor, with one shared count", func() {
@@ -402,7 +402,7 @@ var _ = Describe("Intersect helpers", Label(testlabels.API), func() {
 				}},
 			}, zone, &issues)
 			Expect(*out.Allowed).To(Equal([]vmopv1.DynamicDirectPathIODeviceResolvedAllowed{{
-				Devices: []vmopv1.DynamicDirectPathIODeviceID{id(1, 2), id(1, 3)},
+				Devices: []vmopv1.DynamicDirectPathIODeviceMatcher{id(1, 2), id(1, 3)},
 				Count:   &vmopv1.CountRange{Max: ptr.To[int32](1)},
 			}}))
 			Expect(issues.Empty()).To(BeTrue())
@@ -413,7 +413,7 @@ var _ = Describe("Intersect helpers", Label(testlabels.API), func() {
 				Denied: []vmopv1.DynamicDirectPathIODeviceMatcher{{VendorID: ptr.To[int64](1)}},
 			}, zone, &issues)
 			Expect(*out.Allowed).To(Equal([]vmopv1.DynamicDirectPathIODeviceResolvedAllowed{{
-				Devices: []vmopv1.DynamicDirectPathIODeviceID{id(4, 5)},
+				Devices: []vmopv1.DynamicDirectPathIODeviceMatcher{id(4, 5)},
 			}}))
 		})
 

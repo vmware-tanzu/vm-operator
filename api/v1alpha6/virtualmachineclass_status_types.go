@@ -227,6 +227,13 @@ type VirtualMachineClassZoneAdvancedPolicy struct {
 	DefaultVolumeProvisioningMode *VolumeProvisioningModePolicy `json:"defaultVolumeProvisioningMode,omitempty"`
 }
 
+// TODO: Replace VirtualMachineClassZoneHardware and the resolved device types
+// below with VirtualMachineClassHardware once an allowed entry of the class spec
+// matches a list of devices (profileNames, or devices with vendorID and
+// deviceID) that share one count. Today a spec entry matches one pattern, so a
+// resolved entry with several devices cannot be written with the spec types. The
+// other fields are the same, except that the status has no denied list.
+
 // VirtualMachineClassZoneHardware is the resolved virtual hardware policy of
 // a class in a zone. It is VirtualMachineClassHardware with each device list
 // resolved to the devices of the zone.
@@ -344,22 +351,13 @@ type DynamicDirectPathIODeviceResolvedListPolicy struct {
 // resolved to the Dynamic DirectPath I/O devices of a zone.
 type DynamicDirectPathIODeviceResolvedAllowed struct {
 	// Devices lists the devices of the zone this entry applies to. A device
-	// is in the list of the first class entry that matches it only.
+	// is in the list of the first class entry that matches it only. Each item is
+	// one device model, with both vendorID and deviceID set.
 	// +listType=atomic
-	Devices []DynamicDirectPathIODeviceID `json:"devices"`
+	Devices []DynamicDirectPathIODeviceMatcher `json:"devices"`
 
 	// Count bounds how many of these devices a VM may have in total.
 	// If unset, the number of these devices has no limit.
 	// +optional
 	Count *CountRange `json:"count,omitempty"`
-}
-
-// DynamicDirectPathIODeviceID identifies one Dynamic DirectPath I/O device
-// model.
-type DynamicDirectPathIODeviceID struct {
-	// VendorID identifies the device vendor.
-	VendorID int64 `json:"vendorID"`
-
-	// DeviceID identifies the device model.
-	DeviceID int64 `json:"deviceID"`
 }

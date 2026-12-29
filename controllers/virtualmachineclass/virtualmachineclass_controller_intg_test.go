@@ -395,7 +395,7 @@ func intgTestsReconcile() {
 							{Name: "dev-0", VendorID: 4318, DeviceID: 8000, CustomLabel: "gpu-0"},
 						},
 						Allowed: &[]vmopv1.DynamicDirectPathIODeviceResolvedAllowed{{
-							Devices: []vmopv1.DynamicDirectPathIODeviceID{{VendorID: 4318, DeviceID: 8000}},
+							Devices: []vmopv1.DynamicDirectPathIODeviceMatcher{{VendorID: ptr.To[int64](4318), DeviceID: ptr.To[int64](8000)}},
 						}},
 					},
 				},

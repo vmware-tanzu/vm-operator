@@ -1276,9 +1276,9 @@ var _ = Describe("SetMergedInventoryStatus", Label(testlabels.API), func() {
 
 		It("merges DirectPath I/O devices the same way", func() {
 			in := func(ids ...int64) zoneStatus {
-				var devices []vmopv1.DynamicDirectPathIODeviceID
+				var devices []vmopv1.DynamicDirectPathIODeviceMatcher
 				for _, id := range ids {
-					devices = append(devices, vmopv1.DynamicDirectPathIODeviceID{VendorID: 1, DeviceID: id})
+					devices = append(devices, vmopv1.DynamicDirectPathIODeviceMatcher{VendorID: ptr.To[int64](1), DeviceID: ptr.To(id)})
 				}
 				return zoneStatus{Hardware: &vmopv1.VirtualMachineClassZoneHardware{
 					DynamicDirectPathIODevices: &vmopv1.DynamicDirectPathIODeviceResolvedListPolicy{
@@ -1288,7 +1288,7 @@ var _ = Describe("SetMergedInventoryStatus", Label(testlabels.API), func() {
 			var ids []int64
 			for _, e := range *merged(in(1, 2), in(2, 3)).Hardware.DynamicDirectPathIODevices.Allowed {
 				for _, d := range e.Devices {
-					ids = append(ids, d.DeviceID)
+					ids = append(ids, *d.DeviceID)
 				}
 			}
 			Expect(ids).To(ConsistOf(int64(1), int64(2), int64(3)))

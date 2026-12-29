@@ -563,21 +563,6 @@ If unset, the entry matches any device model. |
 | `count` _[CountRange](#countrange)_ | Count bounds how many devices this entry matches.
 If unset, the class sets no limit on how many devices the entry matches. |
 
-### DynamicDirectPathIODeviceID
-
-
-
-DynamicDirectPathIODeviceID identifies one Dynamic DirectPath I/O device
-model.
-
-_Appears in:_
-- [DynamicDirectPathIODeviceResolvedAllowed](#dynamicdirectpathiodeviceresolvedallowed)
-
-| Field | Description |
-| --- | --- |
-| `vendorID` _integer_ | VendorID identifies the device vendor. |
-| `deviceID` _integer_ | DeviceID identifies the device model. |
-
 ### DynamicDirectPathIODeviceListPolicy
 
 
@@ -614,6 +599,7 @@ their key fields. An unset key field matches any device.
 _Appears in:_
 - [DynamicDirectPathIODeviceAllowed](#dynamicdirectpathiodeviceallowed)
 - [DynamicDirectPathIODeviceListPolicy](#dynamicdirectpathiodevicelistpolicy)
+- [DynamicDirectPathIODeviceResolvedAllowed](#dynamicdirectpathiodeviceresolvedallowed)
 
 | Field | Description |
 | --- | --- |
@@ -634,8 +620,9 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `devices` _[DynamicDirectPathIODeviceID](#dynamicdirectpathiodeviceid) array_ | Devices lists the devices of the zone this entry applies to. A device
-is in the list of the first class entry that matches it only. |
+| `devices` _[DynamicDirectPathIODeviceMatcher](#dynamicdirectpathiodevicematcher) array_ | Devices lists the devices of the zone this entry applies to. A device
+is in the list of the first class entry that matches it only. Each item is
+one device model, with both vendorID and deviceID set. |
 | `count` _[CountRange](#countrange)_ | Count bounds how many of these devices a VM may have in total.
 If unset, the number of these devices has no limit. |
 

@@ -393,20 +393,35 @@ func mergeUVM(entries []*vmopv1.VGPUDeviceResolvedAllowed) *vmopv1.BoolPolicy {
 	return mergeBool(ps)
 }
 
+// deviceKey is a DynamicDirectPathIODeviceMatcher that can be compared.
+type deviceKey struct {
+	vendorID, deviceID int64
+}
+
 func mergeDirectPathIODevices(
 	ps []*vmopv1.DynamicDirectPathIODeviceResolvedListPolicy) *vmopv1.DynamicDirectPathIODeviceResolvedListPolicy {
 
 	type (
 		T = vmopv1.DynamicDirectPathIODeviceResolvedListPolicy
 		E = vmopv1.DynamicDirectPathIODeviceResolvedAllowed
-		K = vmopv1.DynamicDirectPathIODeviceID
+		M = vmopv1.DynamicDirectPathIODeviceMatcher
 	)
 	allowed := mergeAllowed(ps,
 		func(p *T) *[]E { return p.Allowed },
-		func(e *E) []K { return e.Devices },
+		func(e *E) []deviceKey {
+			keys := make([]deviceKey, len(e.Devices))
+			for i, d := range e.Devices {
+				keys[i] = deviceKey{vendorID: ptr.Deref(d.VendorID), deviceID: ptr.Deref(d.DeviceID)}
+			}
+			return keys
+		},
 		func(e *E) *vmopv1.CountRange { return e.Count },
-		func(ids []K, count *vmopv1.CountRange, _ []*E) E {
-			return E{Devices: ids, Count: count}
+		func(keys []deviceKey, count *vmopv1.CountRange, _ []*E) E {
+			devices := make([]M, len(keys))
+			for i, k := range keys {
+				devices[i] = M{VendorID: ptr.To(k.vendorID), DeviceID: ptr.To(k.deviceID)}
+			}
+			return E{Devices: devices, Count: count}
 		})
 	out := T{
 		Count:   mergeCounts(ps, func(p *T) *vmopv1.CountRange { return p.Count }),

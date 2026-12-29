@@ -986,25 +986,29 @@ spec:
                                   devices:
                                     description: |-
                                       Devices lists the devices of the zone this entry applies to. A device
-                                      is in the list of the first class entry that matches it only.
+                                      is in the list of the first class entry that matches it only. Each item is
+                                      one device model, with both vendorID and deviceID set.
                                     items:
                                       description: |-
-                                        DynamicDirectPathIODeviceID identifies one Dynamic DirectPath I/O device
-                                        model.
+                                        DynamicDirectPathIODeviceMatcher matches Dynamic DirectPath I/O devices by
+                                        their key fields. An unset key field matches any device.
                                       properties:
                                         deviceID:
-                                          description: DeviceID identifies the device
-                                            model.
+                                          description: |-
+                                            DeviceID matches the device model exactly, from 0 to 65535.
+                                            If unset, the entry matches any device model.
                                           format: int64
+                                          maximum: 65535
+                                          minimum: 0
                                           type: integer
                                         vendorID:
-                                          description: VendorID identifies the device
-                                            vendor.
+                                          description: |-
+                                            VendorID matches the vendor exactly, from 0 to 65535.
+                                            If unset, the entry matches a device from any vendor.
                                           format: int64
+                                          maximum: 65535
+                                          minimum: 0
                                           type: integer
-                                      required:
-                                      - deviceID
-                                      - vendorID
                                       type: object
                                     type: array
                                     x-kubernetes-list-type: atomic

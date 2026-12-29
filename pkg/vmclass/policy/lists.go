@@ -338,13 +338,13 @@ func ResolveDirectPathIODevices(
 		issues.notCompliantf(field, "the available devices are not known")
 		return nil
 	}
-	ids := make([]vmopv1.DynamicDirectPathIODeviceID, 0, len(*b.Allowed))
+	ids := make([]vmopv1.DynamicDirectPathIODeviceMatcher, 0, len(*b.Allowed))
 	for _, e := range *b.Allowed {
 		if e.VendorID == nil || e.DeviceID == nil {
 			issues.notCompliantf(field, "intersecting device patterns is not supported")
 			return nil
 		}
-		ids = append(ids, vmopv1.DynamicDirectPathIODeviceID{VendorID: *e.VendorID, DeviceID: *e.DeviceID})
+		ids = append(ids, *e.DynamicDirectPathIODeviceMatcher.DeepCopy())
 	}
 
 	for _, d := range a.Default {
@@ -356,15 +356,16 @@ func ResolveDirectPathIODevices(
 		}
 	}
 
-	denied := func(p *vmopv1.DynamicDirectPathIODeviceListPolicy, id vmopv1.DynamicDirectPathIODeviceID) bool {
+	// Both IDs of each item in ids are set.
+	denied := func(p *vmopv1.DynamicDirectPathIODeviceListPolicy, id vmopv1.DynamicDirectPathIODeviceMatcher) bool {
 		return slices.ContainsFunc(p.Denied, func(m vmopv1.DynamicDirectPathIODeviceMatcher) bool {
-			return deviceMatches(m, id.VendorID, id.DeviceID)
+			return deviceMatches(m, *id.VendorID, *id.DeviceID)
 		})
 	}
 	groups, ok := resolve(field, "device", ids, a.Count, a.Allowed,
-		func(id vmopv1.DynamicDirectPathIODeviceID) bool { return denied(a, id) || denied(b, id) },
-		func(e vmopv1.DynamicDirectPathIODeviceAllowed, id vmopv1.DynamicDirectPathIODeviceID) bool {
-			return deviceMatches(e.DynamicDirectPathIODeviceMatcher, id.VendorID, id.DeviceID)
+		func(id vmopv1.DynamicDirectPathIODeviceMatcher) bool { return denied(a, id) || denied(b, id) },
+		func(e vmopv1.DynamicDirectPathIODeviceAllowed, id vmopv1.DynamicDirectPathIODeviceMatcher) bool {
+			return deviceMatches(e.DynamicDirectPathIODeviceMatcher, *id.VendorID, *id.DeviceID)
 		},
 		func(e vmopv1.DynamicDirectPathIODeviceAllowed) *vmopv1.CountRange { return e.Count },
 		func(e vmopv1.DynamicDirectPathIODeviceAllowed) string {

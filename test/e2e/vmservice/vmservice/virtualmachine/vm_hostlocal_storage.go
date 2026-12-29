@@ -14,6 +14,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/vmware/govmomi/vim25"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	e2eframework "k8s.io/kubernetes/test/e2e/framework"
 	capiutil "sigs.k8s.io/cluster-api/util"
@@ -101,6 +102,33 @@ func VMHostLocalStorageSpec(ctx context.Context, inputGetter func() VMHostLocalS
 	Context("Single VM", func() {
 		BeforeEach(func() {
 			skipper.SkipIfEmpty(clusterResources.HostLocalImmediateStorageClassName, "HOST_LOCAL_IMMEDIATE_STORAGE_CLASS")
+		})
+
+		It("reports a missing PVC and places the VM once the claim binds", Label("experimental"), func() {
+			vmName := namePrefix + "-late-pvc"
+			pvc := hostLocalPVC(input.WCPNamespaceName, vmName, clusterResources.HostLocalImmediateStorageClassName)
+			vm := hostLocalVM(input.WCPNamespaceName, vmName, "", linuxVMIName, clusterResources, pvc)
+			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vm, false)
+
+			By("Checking that StorageReady identifies the missing claim and its volume before placement")
+			Eventually(func(g Gomega) {
+				var current vmopv1.VirtualMachine
+				g.Expect(svClusterClient.Get(ctx, ctrlclient.ObjectKeyFromObject(vm), &current)).To(Succeed())
+				ready := meta.FindStatusCondition(current.GetConditions(), vmopv1.VirtualMachineConditionStorageReady)
+				g.Expect(ready).ToNot(BeNil())
+				g.Expect(ready.Status).To(Equal(metav1.ConditionFalse))
+				g.Expect(ready.Reason).To(Equal("NotFound"))
+				g.Expect(ready.Message).To(ContainSubstring(pvc.ClaimName))
+				g.Expect(ready.Message).To(ContainSubstring(pvc.VolumeName))
+				g.Expect(current.Status.UniqueID).To(BeEmpty())
+			}, config.GetIntervals("default", "wait-virtual-machine-creation")...).Should(Succeed(),
+				"VM %s did not report missing PVC %s", vmName, pvc.ClaimName)
+
+			By("Creating the missing claim and verifying placement on its host")
+			createPVCs(ctx, svClusterClient, pvc)
+			pvHost := waitForHostLocalPVCHost(ctx, config, svClusterClient, input.WCPNamespaceName, pvc.ClaimName)
+			Expect(waitForVMHost(ctx, config, svClusterClient, vCenterClient, input.WCPNamespaceName, vmName)).
+				To(Equal(pvHost), "VM %s was not placed on the host of PVC %s", vmName, pvc.ClaimName)
 		})
 
 		It("Should place a VM on the host of its Bound host-local PVC", Label("experimental"), func() {

@@ -18,31 +18,32 @@ import (
 	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
 )
 
-// GetSelectedNodeForWFFCPVC returns the selected node that the volume
-// controllers set on the given unbound PVC, so CSI provisions the PVC's volume
-// where the given VM can reach it. It also returns whether that node is a zone
-// rather than a Supervisor Node.
-//
-// It returns "" when the PVC does not need a selected node from VM Operator:
-// its StorageClass does not wait for the first consumer, or the PVC is one of
-// the VM's own disks on host-local storage.
-//
-// A PVC whose storage policy is host-local can only be reached from a single
-// host, so it is given the Supervisor Node of the ESXi host the VM runs on.
-// This is just another flavor of WaitForFirstConsumer, so it does not depend
-// on the VMWaitForFirstConsumerPVC capability. Any other WaitForFirstConsumer
-// PVC is given the VM's zone, which requires that capability.
-//
-// The storage policy is the PVC's effective one, see GetStoragePolicyIDForPVC.
-//
-// While the VM's host or zone is not known yet, a NoRequeueNoErr error is
-// returned: the VM is reconciled again once its status names them.
+// GetSelectedNodeForWFFCPVC returns the selected node for an unbound PVC
+// and whether it is a zone. See [StoragePolicyResolver.SelectedNodeForWFFCPVC].
 func GetSelectedNodeForWFFCPVC(
 	ctx context.Context,
 	k8sClient ctrlclient.Client,
 	vm *vmopv1.VirtualMachine,
 	pvc corev1.PersistentVolumeClaim,
 	sc storagev1.StorageClass) (string, bool, error) {
+
+	return newUncachedStoragePolicyResolver(k8sClient).SelectedNodeForWFFCPVC(ctx, vm, &pvc, &sc)
+}
+
+// SelectedNodeForWFFCPVC returns the selected node to set on an unbound PVC
+// and whether the value is a zone. It returns an empty string if the class
+// does not use WaitForFirstConsumer or the PVC is a host-local disk owned
+// by the VM itself.
+//
+// Host-local volumes use the Supervisor Node for the VM's ESXi host.
+// Other volumes use the VM's zone and require VMWaitForFirstConsumerPVC.
+// If the host or zone is still unknown, the method returns a NoRequeueNoErr
+// error so reconciliation resumes when the VM status changes.
+func (r *StoragePolicyResolver) SelectedNodeForWFFCPVC(
+	ctx context.Context,
+	vm *vmopv1.VirtualMachine,
+	pvc *corev1.PersistentVolumeClaim,
+	sc *storagev1.StorageClass) (string, bool, error) {
 
 	if mode := sc.VolumeBindingMode; mode == nil ||
 		*mode != storagev1.VolumeBindingWaitForFirstConsumer {
@@ -53,7 +54,7 @@ func GetSelectedNodeForWFFCPVC(
 	var hostLocal bool
 	if pkgcfg.FromContext(ctx).Features.HostLocalStorage {
 		var err error
-		if hostLocal, err = isHostLocalPVC(ctx, k8sClient, pvc); err != nil {
+		if hostLocal, err = r.IsHostLocalForPVC(ctx, pvc); err != nil {
 			return "", false, err
 		}
 	}
@@ -65,7 +66,7 @@ func GetSelectedNodeForWFFCPVC(
 			return "", false, nil
 		}
 
-		node, err := getHostLocalSelectedNode(ctx, k8sClient, vm)
+		node, err := r.getHostLocalSelectedNode(ctx, vm)
 		return node, false, err
 	}
 
@@ -87,35 +88,13 @@ func GetSelectedNodeForWFFCPVC(
 	return zoneName, true, nil
 }
 
-// isHostLocalPVC returns true if the PVC's effective storage policy requires
-// host-local storage.
-//
-// Callers are responsible for checking the HostLocalStorage capability before
-// calling this.
-func isHostLocalPVC(
-	ctx context.Context,
-	k8sClient ctrlclient.Client,
-	pvc corev1.PersistentVolumeClaim) (bool, error) {
-
-	policyID, err := GetStoragePolicyIDForPVC(ctx, k8sClient, pvc)
-	if err != nil {
-		return false, err
-	}
-	if policyID == "" {
-		return false, nil
-	}
-
-	return IsHostLocalStorageProfile(ctx, k8sClient, policyID)
-}
-
 // getHostLocalSelectedNode returns the name of the Supervisor Node of the ESXi
 // host the VM runs on.
 //
 // The host is taken from where the VM actually is, rather than from the host
 // placement recommended, so nothing is committed to before the VM exists.
-func getHostLocalSelectedNode(
+func (r *StoragePolicyResolver) getHostLocalSelectedNode(
 	ctx context.Context,
-	k8sClient ctrlclient.Client,
 	vm *vmopv1.VirtualMachine) (string, error) {
 
 	var hostID string
@@ -127,11 +106,18 @@ func getHostLocalSelectedNode(
 		return "", pkgerr.NoRequeueNoErr("VM does not have a host set")
 	}
 
-	nodeName, err := GetNodeNameForESXHostMoID(ctx, k8sClient, hostID)
+	// All host-local PVCs in a VM's batch share the same host. Avoid listing
+	// every Node again for each PVC.
+	if hostID == r.hostID {
+		return r.nodeName, nil
+	}
+
+	nodeName, err := GetNodeNameForESXHostMoID(ctx, r.client, hostID)
 	if err != nil {
 		return "", fmt.Errorf(
 			"failed to resolve node for host %q: %w", hostID, err)
 	}
 
+	r.hostID, r.nodeName = hostID, nodeName
 	return nodeName, nil
 }

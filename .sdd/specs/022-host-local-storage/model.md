@@ -86,7 +86,8 @@ The write uses an optimistic lock, since members are a shared list. The VirtualM
 
 | Field | Meaning |
 |-------|---------|
-| `PVCToPolicyID map[string]string` | Each PVC's effective storage policy ID, keyed by PVC name. Filled by `GetVMStorageData`, read by `addPVCPlacementDisks` and `isHostLocalPVC`. |
+| `Resolver *kubeutil.StoragePolicyResolver` | Resolves classes and policies for one VM during prerequisites and placement. |
+| `PVCs []corev1.PersistentVolumeClaim` | The VM's non-instance PVCs in spec order, reused for image disks and placement. |
 
 ### `placement.Constraints` / `placement.Result` — `pkg/providers/vsphere/placement`
 

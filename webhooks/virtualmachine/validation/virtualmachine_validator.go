@@ -223,8 +223,11 @@ func (v validator) ValidateCreate(ctx *pkgctx.WebhookRequestContext) admission.R
 	fieldErrs = append(fieldErrs, v.validateAvailabilityZone(ctx, vm, nil)...)
 	fieldErrs = append(fieldErrs, v.validateImageOnCreate(ctx, vm)...)
 	fieldErrs = append(fieldErrs, v.validateClassOnCreate(ctx, vm)...)
-	fieldErrs = append(fieldErrs, v.validateStorageFields(ctx, vm)...)
-	fieldErrs = append(fieldErrs, v.validateCrypto(ctx, vm)...)
+
+	// The VM and its shared disks may use the same classes and policies.
+	policyResolver := kubeutil.NewStoragePolicyResolver(v.client)
+	fieldErrs = append(fieldErrs, v.validateStorageFields(ctx, vm, policyResolver)...)
+	fieldErrs = append(fieldErrs, v.validateCrypto(ctx, vm, policyResolver)...)
 	fieldErrs = append(fieldErrs, v.validateBootstrap(ctx, vm)...)
 
 	netFieldErrs, err := v.validateNetwork(ctx, vm, nil)
@@ -233,7 +236,7 @@ func (v validator) ValidateCreate(ctx *pkgctx.WebhookRequestContext) admission.R
 	}
 	fieldErrs = append(fieldErrs, netFieldErrs...)
 
-	fieldErrs = append(fieldErrs, v.validateVolumes(ctx, vm, nil)...)
+	fieldErrs = append(fieldErrs, v.validateVolumes(ctx, vm, nil, policyResolver)...)
 	fieldErrs = append(fieldErrs, v.validateInstanceStorageVolumes(ctx, vm, nil)...)
 
 	probeFieldErrs, err := v.validateReadinessProbe(ctx, vm)
@@ -346,8 +349,9 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 
 	// Validations for allowed updates. Return validation responses here for conditional updates regardless
 	// of whether the update is allowed or not.
-	fieldErrs = append(fieldErrs, v.validateCrypto(ctx, vm)...)
-	fieldErrs = append(fieldErrs, v.validateStorageFieldsOnUpdate(ctx, vm, oldVM)...)
+	policyResolver := kubeutil.NewStoragePolicyResolver(v.client)
+	fieldErrs = append(fieldErrs, v.validateCrypto(ctx, vm, policyResolver)...)
+	fieldErrs = append(fieldErrs, v.validateStorageFieldsOnUpdate(ctx, vm, oldVM, policyResolver)...)
 	fieldErrs = append(fieldErrs, v.validateAvailabilityZone(ctx, vm, oldVM)...)
 	fieldErrs = append(fieldErrs, v.validateBootstrapProviderImmutable(ctx, vm, oldVM)...)
 	fieldErrs = append(fieldErrs, v.validateBootstrap(ctx, vm)...)
@@ -358,7 +362,7 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 	}
 	fieldErrs = append(fieldErrs, netFieldErrs...)
 
-	fieldErrs = append(fieldErrs, v.validateVolumes(ctx, vm, oldVM)...)
+	fieldErrs = append(fieldErrs, v.validateVolumes(ctx, vm, oldVM, policyResolver)...)
 	fieldErrs = append(fieldErrs, v.validateInstanceStorageVolumes(ctx, vm, oldVM)...)
 
 	probeFieldErrs, err := v.validateReadinessProbe(ctx, vm)
@@ -774,7 +778,8 @@ func (v validator) validateClassOnUpdate(ctx *pkgctx.WebhookRequestContext, vm, 
 // silently change the VM's effective storage policy.
 func (v validator) validateStorageFieldsOnUpdate(
 	ctx *pkgctx.WebhookRequestContext,
-	vm, oldVM *vmopv1.VirtualMachine) field.ErrorList {
+	vm, oldVM *vmopv1.VirtualMachine,
+	policyResolver *kubeutil.StoragePolicyResolver) field.ErrorList {
 
 	if vm.Spec.VolumeAttributesClassName == oldVM.Spec.VolumeAttributesClassName {
 		return nil
@@ -788,45 +793,39 @@ func (v validator) validateStorageFieldsOnUpdate(
 		}
 	}
 
-	return v.validateStorageFields(ctx, vm)
+	return v.validateStorageFields(ctx, vm, policyResolver)
 }
 
 func (v validator) validateStorageFields(
 	ctx *pkgctx.WebhookRequestContext,
-	vm *vmopv1.VirtualMachine) field.ErrorList {
+	vm *vmopv1.VirtualMachine,
+	policyResolver *kubeutil.StoragePolicyResolver) field.ErrorList {
 
 	var allErrs field.ErrorList
 
 	objPath := field.NewPath("spec", "storageClass")
-	objName := vm.Spec.StorageClass
-
-	if objName == "" {
-		// The storage class is required on create. Return here since the
-		// checks below all resolve objects by the storage class name.
-		return append(allErrs,
-			field.Required(objPath, ""))
+	if vm.Spec.StorageClass == "" {
+		// The VM still requires a StorageClass when a VolumeAttributesClass
+		// supplies its policy.
+		return append(allErrs, field.Required(objPath, ""))
 	}
 
-	// Storage policyID mutability via storage VolumeAttributeClass objects
-	// VolumeAttributeClass's policyID trumps StorageClass's policyID.
-
-	if vm.Spec.VolumeAttributesClassName != "" {
+	policyID, source, err := policyResolver.PolicyIDAndSourceForVM(ctx, vm)
+	if source.IsVolumeAttributesClass() {
 		objPath = field.NewPath("spec", "volumeAttributesClassName")
-		objName = vm.Spec.VolumeAttributesClassName
+	}
+	if err != nil {
+		return append(allErrs, field.Invalid(objPath, source.Name, err.Error()))
 	}
 
-	policyID, err := kubeutil.GetStoragePolicyID(ctx, v.client, *vm)
+	ok, err := spqutil.IsStoragePolicyInNamespace(ctx, v.client, source.Name, policyID, vm.Namespace)
 	if err != nil {
-		return append(allErrs, field.Invalid(objPath, objName, err.Error()))
-	}
-
-	ok, err := spqutil.IsStoragePolicyInNamespace(ctx, v.client, objName, policyID, vm.Namespace)
-	if err != nil {
-		return append(allErrs, field.Invalid(objPath, objName, err.Error()))
+		return append(allErrs, field.Invalid(objPath, source.Name, err.Error()))
 	}
 
 	if !ok {
-		allErrs = append(allErrs, field.Invalid(objPath, objName, fmt.Sprintf(storagePolicyNotAssociatedOnNSFmt, vm.Namespace, objName)))
+		msg := fmt.Sprintf(storagePolicyNotAssociatedOnNSFmt, vm.Namespace, source.Name)
+		allErrs = append(allErrs, field.Invalid(objPath, source.Name, msg))
 	}
 
 	return allErrs
@@ -834,7 +833,8 @@ func (v validator) validateStorageFields(
 
 func (v validator) validateCrypto(
 	ctx *pkgctx.WebhookRequestContext,
-	vm *vmopv1.VirtualMachine) field.ErrorList {
+	vm *vmopv1.VirtualMachine,
+	policyResolver *kubeutil.StoragePolicyResolver) field.ErrorList {
 
 	var (
 		encClassName string
@@ -864,11 +864,7 @@ func (v validator) validateCrypto(
 
 	// The VM's storage policy comes from spec.volumeAttributesClassName when the
 	// VM is under a VolumeAttributesClass, otherwise from spec.storageClass.
-	if ok, _, err := kubeutil.IsEncryptedStoragePolicyForVM(
-		ctx,
-		v.client,
-		vm); err != nil {
-
+	if ok, _, err := policyResolver.IsEncryptedForVM(ctx, vm); err != nil {
 		if kubeutil.IsVMUnderVAC(ctx, vm) && apierrors.IsNotFound(err) {
 			// The VolumeAttributesClass, or the storage policy it refers to, does
 			// not exist. That is a problem with the VM's
@@ -1771,61 +1767,10 @@ func (h *hardwareChange) Changed() bool {
 	return h.changed
 }
 
-// storagePolicyKey identifies where a PVC's storage policy comes from. Whether
-// the name is of a VolumeAttributesClass or a StorageClass is part of the key
-// because the two may share a name.
-type storagePolicyKey struct {
-	vac  bool
-	name string
-}
-
-// storagePolicyEncryption memoizes whether the storage policy of a PVC is
-// encrypted for the duration of one admission request. Many volumes typically
-// share a handful of StorageClasses or VolumeAttributesClasses, and each
-// uncached check costs up to a StorageClass or VolumeAttributesClass read and a
-// StoragePolicy read. Results are keyed by the class the policy comes from,
-// which is the PVC's VolumeAttributesClass when it is under one and otherwise
-// its StorageClass. Failed lookups are not memoized so that every volume still
-// observes and logs its own error.
-type storagePolicyEncryption map[storagePolicyKey]bool
-
-// isEncrypted returns true if the storage policy that applies to the PVC is
-// encrypted.
-func (s storagePolicyEncryption) isEncrypted(
-	ctx context.Context,
-	k8sClient ctrlclient.Client,
-	pvc *corev1.PersistentVolumeClaim) (bool, error) {
-
-	var key storagePolicyKey
-	if kubeutil.IsPVCUnderVAC(ctx, pvc) {
-		key = storagePolicyKey{
-			vac:  true,
-			name: *pvc.Spec.VolumeAttributesClassName,
-		}
-	} else if pvc.Spec.StorageClassName != nil {
-		key = storagePolicyKey{
-			name: *pvc.Spec.StorageClassName,
-		}
-	}
-
-	if encrypted, ok := s[key]; ok {
-		return encrypted, nil
-	}
-
-	// TODO: IsEncryptedStoragePolicyForPVC will call IsPVCUnderVAC again. The
-	// caching is needed elsewhere so we should have it in a common package.
-	encrypted, _, err := kubeutil.IsEncryptedStoragePolicyForPVC(
-		ctx, k8sClient, pvc)
-	if err != nil {
-		return false, err
-	}
-	s[key] = encrypted
-	return encrypted, nil
-}
-
 func (v validator) validateVolumes(
 	ctx *pkgctx.WebhookRequestContext,
-	vm, oldVM *vmopv1.VirtualMachine) field.ErrorList {
+	vm, oldVM *vmopv1.VirtualMachine,
+	policyResolver *kubeutil.StoragePolicyResolver) field.ErrorList {
 
 	if ctx.IsVMOperatorAccount {
 		return nil
@@ -1849,7 +1794,6 @@ func (v validator) validateVolumes(
 		oldVolumesMap     = map[string]*vmopv1.VirtualMachineVolume{}
 		newVolumesMap     = map[string]*vmopv1.VirtualMachineVolume{}
 		hwChange          = hardwareChange{oldVM: oldVM, vm: vm}
-		policyEncryption  = storagePolicyEncryption{}
 	)
 
 	for i := range vm.Spec.Volumes {
@@ -1925,7 +1869,7 @@ func (v validator) validateVolumes(
 				oldVolumesMap[vol.Name],
 				&vm.Spec.Volumes[i],
 				&hwChange,
-				policyEncryption,
+				policyResolver,
 				volPath)...)
 
 	}
@@ -2033,7 +1977,7 @@ func (v validator) validateVolume(
 	oldVol *vmopv1.VirtualMachineVolume,
 	vol *vmopv1.VirtualMachineVolume,
 	hwChange *hardwareChange,
-	policyEncryption storagePolicyEncryption,
+	policyResolver *kubeutil.StoragePolicyResolver,
 	volPath *field.Path) field.ErrorList {
 
 	var allErrs field.ErrorList
@@ -2076,7 +2020,7 @@ func (v validator) validateVolume(
 				ctx,
 				vm,
 				vol,
-				policyEncryption,
+				policyResolver,
 				volPath,
 			)...,
 		)
@@ -2146,7 +2090,7 @@ func (v validator) validateSharedVolumesOrControllers(
 	ctx *pkgctx.WebhookRequestContext,
 	vm *vmopv1.VirtualMachine,
 	vol *vmopv1.VirtualMachineVolume,
-	policyEncryption storagePolicyEncryption,
+	policyResolver *kubeutil.StoragePolicyResolver,
 	volPath *field.Path) field.ErrorList {
 
 	var (
@@ -2212,10 +2156,7 @@ func (v validator) validateSharedVolumesOrControllers(
 		pvcShared = slices.Contains(obj.Spec.AccessModes, corev1.ReadWriteMany)
 		if needPVCEncrypted {
 			var err error
-			pvcEncrypted, err = policyEncryption.isEncrypted(
-				ctx,
-				v.client,
-				obj)
+			pvcEncrypted, _, err = policyResolver.IsEncryptedForPVC(ctx, obj)
 			if err != nil {
 				ctx.Logger.Error(err,
 					"failed to check PVC encryption. Assuming PVC is not encrypted.",

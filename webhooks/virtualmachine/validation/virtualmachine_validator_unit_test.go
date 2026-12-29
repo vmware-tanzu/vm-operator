@@ -36,6 +36,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/api/v1alpha6/cloudinit"
 	"github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	"github.com/vmware-tanzu/vm-operator/api/v1alpha6/sysprep"
+	infrav1 "github.com/vmware-tanzu/vm-operator/external/infra/api/v1alpha1"
 	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
 	vspherepolv1 "github.com/vmware-tanzu/vm-operator/external/vsphere-policy/api/v1alpha1"
 	pkgbuilder "github.com/vmware-tanzu/vm-operator/pkg/builder"
@@ -1647,6 +1648,45 @@ func unitTestsValidateCreate() {
 				config.Features.PodVMOnStretchedSupervisor = true
 				config.Features.StoragePolicyMutability = true
 			})
+		})
+
+		It("uses the current policy for both the VM and its shared disk on every request", Label("experimental"), func() {
+			setupVMWithVAC(ctx, false, true)
+			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+				config.Features.VMSharedDisks = true
+			})
+			pvc := builder.DummyPersistentVolumeClaim()
+			pvc.Namespace = ctx.vm.Namespace
+			pvc.Spec.VolumeAttributesClassName = ptr.To(ctx.vm.Spec.VolumeAttributesClassName)
+			Expect(ctx.Client.Create(ctx, pvc)).To(Succeed())
+			vol := builder.DummyPVCVolume("shared", pvc.Name)
+			vol.SharingMode = vmopv1.VolumeSharingModeMultiWriter
+			ctx.vm.Spec.Volumes = []vmopv1.VirtualMachineVolume{vol}
+			setControllerForPVC(ctx.vm)
+
+			var err error
+			ctx.WebhookRequestContext.Obj, err = builder.ToUnstructured(ctx.vm)
+			Expect(err).NotTo(HaveOccurred())
+			response := ctx.ValidateCreate(&ctx.WebhookRequestContext)
+			Expect(response.Allowed).To(BeFalse())
+			doValidateOnlyMsg(
+				`spec.volumes[0].sharingMode: Invalid value: "MultiWriter": MultiWriter disk sharing is not supported for encrypted volumes`)(response)
+
+			// With encryption disabled, the disk is valid but the VM's
+			// EncryptionClass is no longer allowed.
+			var policy infrav1.StoragePolicy
+			key := client.ObjectKey{
+				Namespace: pkgcfg.FromContext(ctx).PodNamespace,
+				Name:      kubeutil.GetStoragePolicyObjectName(vacProfileID),
+			}
+			Expect(ctx.Client.Get(ctx, key, &policy)).To(Succeed())
+			policy.Status.Encrypted = false
+			Expect(ctx.Client.Status().Update(ctx, &policy)).To(Succeed())
+
+			response = ctx.ValidateCreate(&ctx.WebhookRequestContext)
+			Expect(response.Allowed).To(BeFalse())
+			doValidateOnlyMsg(
+				`spec.crypto.encryptionClassName: Invalid value: "fake": requires spec.volumeAttributesClassName specify an encryption storage policy`)(response)
 		})
 
 		DescribeTable("create", doTest,

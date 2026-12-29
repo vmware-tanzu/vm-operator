@@ -227,57 +227,7 @@ func CreateConfigSpecForPlacement(
 					}
 
 					if d.VDiskId != nil && d.VDiskId.Id != "" {
-						// If the disk is not an FCD, then its file operation
-						// depends on whether or not it has a file name set in
-						// its backing.
-						//
-						// It is possible for OVFs to include disks that are not
-						// backed by any files.
-						//
-						// In order for GoVmomi's ovf.ToConfigSpec function to
-						// distinguish between a file-backed disk and when a new
-						// disk should be created, the file-backed disks include
-						// the file name in the ConfigSpec returned from
-						// ovf.ToConfigSpec. However, this file name would cause
-						// issues when the ConfigSpec is sent to the placement
-						// API since the disk will not exist at a location that
-						// is just the name of the file. Despite the field name,
-						// FileName refers to the fully-qualified datastore path
-						// for existing disks.
-						//
-						// This section wipes the file names out of the
-						// VirtualDisk devices in the config spec sent to the
-						// placement API. This ensures the disks' required
-						// policy, crypto requirements, and capacity are all
-						// considered, while not failing placement due to an
-						// invalid value in the FileName field.
-						//
-						// This section also ensures the FileOperation is
-						// considered a Create, since ovf.ToConfigSpec will set
-						// the operation to an empty string for file-backed
-						// disks.
-						spec.FileOperation = vimtypes.VirtualDeviceConfigSpecFileOperationCreate
-
-						switch tb := d.Backing.(type) {
-						case *vimtypes.VirtualDiskFlatVer1BackingInfo:
-							tb.FileName = ""
-						case *vimtypes.VirtualDiskFlatVer2BackingInfo:
-							tb.FileName = ""
-						case *vimtypes.VirtualDiskSeSparseBackingInfo:
-							tb.FileName = ""
-						case *vimtypes.VirtualDiskSparseVer1BackingInfo:
-							tb.FileName = ""
-						case *vimtypes.VirtualDiskSparseVer2BackingInfo:
-							tb.FileName = ""
-						case *vimtypes.VirtualDiskLocalPMemBackingInfo:
-							tb.FileName = ""
-						case *vimtypes.VirtualDiskRawDiskMappingVer1BackingInfo:
-							tb.FileName = ""
-						case *vimtypes.VirtualDiskRawDiskVer2BackingInfo:
-							tb.DescriptorFileName = ""
-						case *vimtypes.VirtualDiskPartitionedRawDiskVer2BackingInfo:
-							tb.DescriptorFileName = ""
-						}
+						prepareIdentifiedDiskForPlacement(spec, d)
 					} else {
 						// Disks that are not FCDs may still carry a backing that points at
 						// an existing file, ex. the source VM's disk when deploying from a
@@ -299,6 +249,15 @@ func CreateConfigSpecForPlacement(
 	configSpec.DeviceChange = deviceChangeCopy
 
 	if !hasVirtualDisk {
+		var policyID string
+		if vmCtx.VM.Spec.StorageClass != "" || vmCtx.VM.Spec.VolumeAttributesClassName != "" {
+			var err error
+			policyID, err = storageData.Resolver.PolicyIDForVM(vmCtx, vmCtx.VM)
+			if err != nil {
+				return vimtypes.VirtualMachineConfigSpec{}, fmt.Errorf("failed to resolve VM placement policy: %w", err)
+			}
+		}
+
 		// PlaceVmsXCluster expects there to always be at least one disk so add a dummy disk. Typically
 		// because of fast deploy, the image's disks will be present, but for like ISO there is no image,
 		// so add the dummy disk.
@@ -328,7 +287,7 @@ func CreateConfigSpecForPlacement(
 			},
 			Profile: []vimtypes.BaseVirtualMachineProfileSpec{
 				&vimtypes.VirtualMachineDefinedProfileSpec{
-					ProfileId: storageData.StorageClassToPolicyID[vmCtx.VM.Spec.StorageClass],
+					ProfileId: policyID,
 				},
 			},
 		})
@@ -346,20 +305,28 @@ func CreateConfigSpecForPlacement(
 	// datastore of one of its PVCs, so the placement ConfigSpec is left as it
 	// was before PVC disks were added to it.
 	if pkgcfg.FromContext(vmCtx).Features.HostLocalStorage {
-		addPVCPlacementDisks(&configSpec, storageData, diskPaths, vmCtx.VM.Name)
+		if err := addPVCPlacementDisks(vmCtx, &configSpec, storageData, diskPaths); err != nil {
+			return vimtypes.VirtualMachineConfigSpec{}, err
+		}
 	}
 
 	if pkgcfg.FromContext(vmCtx).Features.InstanceStorage {
 		isVolumes := vmopv1util.FilterInstanceStorageVolumes(vmCtx.VM)
 
 		for idx, dev := range CreateInstanceStorageDiskDevices(isVolumes) {
+			vol := isVolumes[idx]
+			policyID, err := storageData.Resolver.PolicyIDForStorageClass(
+				vmCtx, vol.PersistentVolumeClaim.InstanceVolumeClaim.StorageClass)
+			if err != nil {
+				return vimtypes.VirtualMachineConfigSpec{}, fmt.Errorf("failed to resolve policy for instance volume %q: %w", vol.Name, err)
+			}
 			configSpec.DeviceChange = append(configSpec.DeviceChange, &vimtypes.VirtualDeviceConfigSpec{
 				Operation:     vimtypes.VirtualDeviceConfigSpecOperationAdd,
 				FileOperation: vimtypes.VirtualDeviceConfigSpecFileOperationCreate,
 				Device:        dev,
 				Profile: []vimtypes.BaseVirtualMachineProfileSpec{
 					&vimtypes.VirtualMachineDefinedProfileSpec{
-						ProfileId: storageData.StorageClassToPolicyID[isVolumes[idx].PersistentVolumeClaim.InstanceVolumeClaim.StorageClass],
+						ProfileId: policyID,
 						ProfileData: &vimtypes.VirtualMachineProfileRawData{
 							ExtensionKey: "com.vmware.vim.sps",
 						},
@@ -495,6 +462,46 @@ func initResourceAllocation(ap **vimtypes.ResourceAllocationInfo) {
 	}
 }
 
+// prepareIdentifiedDiskForPlacement clears the disk's backing file name in
+// place and sets the file operation to Create.
+//
+// An OVF can include both file-backed disks and disks that need to be created.
+// To distinguish them, ovf.ToConfigSpec preserves the backing file name and
+// leaves FileOperation empty for file-backed disks. The placement API
+// interprets that name as a fully qualified datastore path to an existing disk,
+// so an OVF file name would cause placement to fail.
+//
+// Clearing the file name and setting FileOperation to Create lets placement
+// account for the disk's storage policy, encryption requirements, and capacity
+// without trying to locate an existing disk.
+func prepareIdentifiedDiskForPlacement(
+	spec *vimtypes.VirtualDeviceConfigSpec,
+	disk *vimtypes.VirtualDisk) {
+
+	spec.FileOperation = vimtypes.VirtualDeviceConfigSpecFileOperationCreate
+
+	switch tb := disk.Backing.(type) {
+	case *vimtypes.VirtualDiskFlatVer1BackingInfo:
+		tb.FileName = ""
+	case *vimtypes.VirtualDiskFlatVer2BackingInfo:
+		tb.FileName = ""
+	case *vimtypes.VirtualDiskSeSparseBackingInfo:
+		tb.FileName = ""
+	case *vimtypes.VirtualDiskSparseVer1BackingInfo:
+		tb.FileName = ""
+	case *vimtypes.VirtualDiskSparseVer2BackingInfo:
+		tb.FileName = ""
+	case *vimtypes.VirtualDiskLocalPMemBackingInfo:
+		tb.FileName = ""
+	case *vimtypes.VirtualDiskRawDiskMappingVer1BackingInfo:
+		tb.FileName = ""
+	case *vimtypes.VirtualDiskRawDiskVer2BackingInfo:
+		tb.DescriptorFileName = ""
+	case *vimtypes.VirtualDiskPartitionedRawDiskVer2BackingInfo:
+		tb.DescriptorFileName = ""
+	}
+}
+
 // placementDiskWithoutBackingFile returns a shallow copy of the disk's device
 // config spec whose backing no longer references an existing file, parent disk,
 // or datastore. Only the spec, disk, and backing structs are copied, so the
@@ -581,9 +588,9 @@ func placementDiskWithoutBackingFile(
 // placement having to be told which host to use.
 //
 // Each disk carries the PVC's effective storage policy, which is the policy of
-// its VolumeAttributesClass when one applies (see storageData.PVCToPolicyID).
+// its VolumeAttributesClass when one applies.
 //
-// PVCs whose data source is the VM itself, named vmName, are skipped: those
+// PVCs whose data source is the VM itself are skipped: those
 // disks originate from the image and are already present in the ConfigSpec,
 // where vmCreateGenConfigSpecImagePVCDataSourceRefs applies their policy and
 // size. Adding them again would count the same storage twice. A PVC whose data
@@ -592,19 +599,23 @@ func placementDiskWithoutBackingFile(
 // Controllers for these disks are not created here. The caller runs
 // EnsureDisksHaveControllers once for the whole ConfigSpec.
 func addPVCPlacementDisks(
+	vmCtx pkgctx.VirtualMachineContext,
 	configSpec *vimtypes.VirtualMachineConfigSpec,
 	storageData storage.VMStorageData,
-	diskPaths map[string]string,
-	vmName string) {
+	diskPaths map[string]string) error {
 
-	for _, pvc := range storageData.PVCs {
-		if !kubeutil.IsVirtualMachineDataSourceRef(pvc, vmName) {
+	for i := range storageData.PVCs {
+		pvc := &storageData.PVCs[i]
+		if !kubeutil.IsVirtualMachineDataSourceRef(pvc, vmCtx.VM.Name) {
 			capacity, ok := pvc.Status.Capacity[corev1.ResourceStorage]
 			if !ok {
 				capacity = pvc.Spec.Resources.Requests[corev1.ResourceStorage]
 			}
 
-			policyID := storageData.PVCToPolicyID[pvc.Name]
+			policyID, err := storageData.Resolver.PolicyIDForPVC(vmCtx, pvc)
+			if err != nil {
+				return fmt.Errorf("failed to resolve placement policy for PVC %q: %w", pvc.Name, err)
+			}
 
 			backing := &vimtypes.VirtualDiskFlatVer2BackingInfo{
 				ThinProvisioned: new(false),
@@ -642,4 +653,5 @@ func addPVCPlacementDisks(
 				})
 		}
 	}
+	return nil
 }

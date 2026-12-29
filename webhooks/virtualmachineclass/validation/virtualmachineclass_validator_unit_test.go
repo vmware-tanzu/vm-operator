@@ -5,7 +5,6 @@
 package validation_test
 
 import (
-	"path"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -95,8 +94,8 @@ func unitTestsValidateCreate() {
 		invalidMemoryRequest bool
 		noCPULimit           bool
 		noMemoryLimit        bool
-		vGPUPatterns         []string
-		deniedVGPUPatterns   []string
+		vGPUProfiles         []string
+		deniedVGPUProfiles   []string
 	}
 
 	validateCreate := func(args createArgs, expectedAllowed bool, expectedReason string, expectedErr error) {
@@ -117,8 +116,8 @@ func unitTestsValidateCreate() {
 			ctx.vmClass.Spec.Resources.Limits.Memory = nil
 		}
 
-		if len(args.vGPUPatterns)+len(args.deniedVGPUPatterns) > 0 {
-			ctx.vmClass.Spec.Hardware.VGPUs = vGPUPolicy(args.vGPUPatterns, args.deniedVGPUPatterns)
+		if len(args.vGPUProfiles)+len(args.deniedVGPUProfiles) > 0 {
+			ctx.vmClass.Spec.Hardware.VGPUs = vGPUPolicy(args.vGPUProfiles, args.deniedVGPUProfiles)
 		}
 
 		ctx.WebhookRequestContext.Obj, err = builder.ToUnstructured(ctx.vmClass)
@@ -285,17 +284,10 @@ func unitTestsValidateCreate() {
 		Entry("should deny invalid memory request", createArgs{invalidMemoryRequest: true}, false, invalidMemField.Error(), nil),
 	)
 
-	vGPUPath := field.NewPath("spec", "hardware", "vGPUs")
-	DescribeTable("create vGPU patterns", validateCreate,
-		Entry("should allow exact and wildcard patterns",
-			createArgs{vGPUPatterns: []string{"nvidia-a100-80c", "nvidia-a100-*", "nvidia-a100-[48]0c", `literal\*`}, deniedVGPUPatterns: []string{"nvidia-a100-10c"}},
+	DescribeTable("create vGPU profile names", validateCreate,
+		Entry("should allow exact profile names, including ones with special characters",
+			createArgs{vGPUProfiles: []string{"nvidia-a100-80c", "nvidia-a100-*", "nvidia-a100-[48]0c", `literal\*`}, deniedVGPUProfiles: []string{"nvidia-a100-10c"}},
 			true, nil, nil),
-		Entry("should deny a malformed allowed pattern",
-			createArgs{vGPUPatterns: []string{"ok", "nvidia-[a100"}},
-			false, field.Invalid(vGPUPath.Child("allowed").Index(1).Child("profileName"), "nvidia-[a100", path.ErrBadPattern.Error()).Error(), nil),
-		Entry("should deny a malformed denied pattern",
-			createArgs{deniedVGPUPatterns: []string{`trailing\`}},
-			false, field.Invalid(vGPUPath.Child("denied").Index(0).Child("profileName"), `trailing\`, path.ErrBadPattern.Error()).Error(), nil),
 	)
 
 	Context("device default count", func() {
@@ -403,7 +395,7 @@ func unitTestsValidateCreate() {
 				ExtraConfig: &vmopv1.ExtraConfigListPolicy{
 					Default: []vmopv1common.KeyValuePair{{Key: "example.a", Value: "on"}},
 					Allowed: &[]vmopv1.ExtraConfigAllowed{{
-						ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("example.*")},
+						ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("example.a")},
 						Value:              &vmopv1.StringPolicy{Allowed: &[]string{"on", "off"}, Default: ptr.To("on")},
 					}},
 					Denied: []vmopv1.ExtraConfigMatcher{{Key: ptr.To("example.secret")}},
@@ -440,28 +432,10 @@ func unitTestsValidateCreate() {
 			Expect(allowed).To(BeFalse())
 			Expect(message).To(ContainSubstring("default value is denied"))
 		})
-		It("denies a malformed ExtraConfig key pattern", func() {
-			extraConfig(&vmopv1.ExtraConfigListPolicy{
-				Allowed: &[]vmopv1.ExtraConfigAllowed{{ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("example.[")}}},
-				Denied:  []vmopv1.ExtraConfigMatcher{{Key: ptr.To(`trailing\`)}},
-			})
-			allowed, message := create()
-			Expect(allowed).To(BeFalse())
-			Expect(message).To(ContainSubstring("spec.advanced.extraConfig.allowed[0].key"))
-			Expect(message).To(ContainSubstring("spec.advanced.extraConfig.denied[0].key"))
-		})
-		It("denies a malformed value pattern", func() {
-			extraConfig(&vmopv1.ExtraConfigListPolicy{
-				Allowed: &[]vmopv1.ExtraConfigAllowed{{Value: &vmopv1.StringPolicy{Denied: []string{"["}}}},
-			})
-			allowed, message := create()
-			Expect(allowed).To(BeFalse())
-			Expect(message).To(ContainSubstring("spec.advanced.extraConfig.allowed[0].value.denied[0]"))
-		})
 		It("denies a default key that is denied", func() {
 			extraConfig(&vmopv1.ExtraConfigListPolicy{
 				Default: []vmopv1common.KeyValuePair{{Key: "example.secret", Value: "x"}},
-				Denied:  []vmopv1.ExtraConfigMatcher{{Key: ptr.To("example.*")}},
+				Denied:  []vmopv1.ExtraConfigMatcher{{Key: ptr.To("example.secret")}},
 			})
 			allowed, message := create()
 			Expect(allowed).To(BeFalse())
@@ -470,7 +444,7 @@ func unitTestsValidateCreate() {
 		It("denies a default key that no allowed entry matches", func() {
 			extraConfig(&vmopv1.ExtraConfigListPolicy{
 				Default: []vmopv1common.KeyValuePair{{Key: "other.key", Value: "x"}},
-				Allowed: &[]vmopv1.ExtraConfigAllowed{{ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("example.*")}}},
+				Allowed: &[]vmopv1.ExtraConfigAllowed{{ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("example.a")}}},
 			})
 			allowed, message := create()
 			Expect(allowed).To(BeFalse())
@@ -480,13 +454,34 @@ func unitTestsValidateCreate() {
 			extraConfig(&vmopv1.ExtraConfigListPolicy{
 				Default: []vmopv1common.KeyValuePair{{Key: "example.a", Value: "maybe"}},
 				Allowed: &[]vmopv1.ExtraConfigAllowed{{
-					ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("example.*")},
+					ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("example.a")},
 					Value:              &vmopv1.StringPolicy{Allowed: &[]string{"on", "off"}, Default: ptr.To("on")},
 				}},
 			})
 			allowed, message := create()
 			Expect(allowed).To(BeFalse())
-			Expect(message).To(ContainSubstring("value matches no allowed pattern"))
+			Expect(message).To(ContainSubstring("value is not allowed"))
+		})
+		It("matches ExtraConfig keys literally, not as globs", func() {
+			extraConfig(&vmopv1.ExtraConfigListPolicy{
+				Default: []vmopv1common.KeyValuePair{{Key: "a.*", Value: "x"}, {Key: "a.b", Value: "x"}},
+				Allowed: &[]vmopv1.ExtraConfigAllowed{{ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("a.*")}}},
+				Denied:  []vmopv1.ExtraConfigMatcher{{Key: ptr.To("a.*")}},
+			})
+			allowed, message := create()
+			Expect(allowed).To(BeFalse())
+			Expect(message).To(ContainSubstring("default[0]"))
+			Expect(message).To(ContainSubstring("default key is denied"))
+			Expect(message).To(ContainSubstring("default[1]"))
+			Expect(message).To(ContainSubstring("default key is not allowed"))
+		})
+		It("does not let a denied key with a * deny other keys", func() {
+			extraConfig(&vmopv1.ExtraConfigListPolicy{
+				Default: []vmopv1common.KeyValuePair{{Key: "a.b", Value: "x"}},
+				Denied:  []vmopv1.ExtraConfigMatcher{{Key: ptr.To("a.*")}},
+			})
+			allowed, message := create()
+			Expect(allowed).To(BeTrue(), message)
 		})
 		It("allows a count min with no default", func() {
 			extraConfig(&vmopv1.ExtraConfigListPolicy{Count: &vmopv1.CountRange{Min: ptr.To[int32](2), Max: ptr.To[int32](5)}})
@@ -550,26 +545,26 @@ func unitTestsValidateCreate() {
 				return &vmopv1.ExtraConfigListPolicy{
 					Default: defaults,
 					Allowed: &[]vmopv1.ExtraConfigAllowed{
-						{ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("example.a.*")}, Count: count},
+						{ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("example.a")}, Count: count},
 						{},
 					},
 				}
 			}
 
 			It("denies a default list with more matching items than count.max", func() {
-				extraConfig(policy(&vmopv1.CountRange{Max: ptr.To[int32](1)}, "example.a.1", "example.a.2"))
+				extraConfig(policy(&vmopv1.CountRange{Max: ptr.To[int32](0)}, "example.a"))
 				allowed, message := create()
 				Expect(allowed).To(BeFalse())
 				Expect(message).To(ContainSubstring("spec.advanced.extraConfig.allowed[0].count.max"))
 			})
 			It("denies a default list with fewer matching items than count.min", func() {
-				extraConfig(policy(&vmopv1.CountRange{Min: ptr.To[int32](2)}, "example.a.1", "example.b"))
+				extraConfig(policy(&vmopv1.CountRange{Min: ptr.To[int32](2)}, "example.a", "example.b"))
 				allowed, message := create()
 				Expect(allowed).To(BeFalse())
 				Expect(message).To(ContainSubstring("spec.advanced.extraConfig.allowed[0].count.min"))
 			})
 			It("counts an item only for the first entry that matches it", func() {
-				extraConfig(policy(&vmopv1.CountRange{Min: ptr.To[int32](1), Max: ptr.To[int32](1)}, "example.a.1", "example.b"))
+				extraConfig(policy(&vmopv1.CountRange{Min: ptr.To[int32](1), Max: ptr.To[int32](1)}, "example.a", "example.b"))
 				allowed, message := create()
 				Expect(allowed).To(BeTrue(), message)
 			})
@@ -626,15 +621,15 @@ func vGPUPolicy(allowed, denied []string) *vmopv1.VGPUDeviceListPolicy {
 	policy := &vmopv1.VGPUDeviceListPolicy{}
 	if allowed != nil {
 		entries := make([]vmopv1.VGPUDeviceAllowed, 0, len(allowed))
-		for _, pattern := range allowed {
+		for _, profile := range allowed {
 			entries = append(entries, vmopv1.VGPUDeviceAllowed{
-				VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To(pattern)},
+				VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To(profile)},
 			})
 		}
 		policy.Allowed = &entries
 	}
-	for _, pattern := range denied {
-		policy.Denied = append(policy.Denied, vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To(pattern)})
+	for _, profile := range denied {
+		policy.Denied = append(policy.Denied, vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To(profile)})
 	}
 	return policy
 }
@@ -655,8 +650,7 @@ func unitTestsValidateUpdate() {
 		invalidMemoryRequest bool
 		oldInvalidCPURequest bool
 
-		oldVGPUPatterns []string
-		vGPUPatterns    []string
+		vGPUProfiles []string
 	}
 
 	validateUpdate := func(args updateArgs, expectedAllowed bool, expectedReason string, expectedErr error) {
@@ -670,15 +664,8 @@ func unitTestsValidateUpdate() {
 			Expect(err).ToNot(HaveOccurred())
 			ctx.vmClass.Spec.Resources = *ctx.oldVMClass.Spec.Resources.DeepCopy()
 		}
-		if len(args.oldVGPUPatterns) > 0 {
-			// The stored class already has a malformed pattern.
-			ctx.oldVMClass.Spec.Hardware.VGPUs = vGPUPolicy(args.oldVGPUPatterns, nil)
-			ctx.WebhookRequestContext.OldObj, err = builder.ToUnstructured(ctx.oldVMClass)
-			Expect(err).ToNot(HaveOccurred())
-			ctx.vmClass.Spec.Hardware.VGPUs = ctx.oldVMClass.Spec.Hardware.VGPUs.DeepCopy()
-		}
-		if len(args.vGPUPatterns) > 0 {
-			ctx.vmClass.Spec.Hardware.VGPUs = vGPUPolicy(args.vGPUPatterns, nil)
+		if len(args.vGPUProfiles) > 0 {
+			ctx.vmClass.Spec.Hardware.VGPUs = vGPUPolicy(args.vGPUProfiles, nil)
 		}
 		if args.invalidCPURequest {
 			ctx.vmClass.Spec.Resources.Requests.CPUFrequency = &vmopv1.CPUFrequencyRange{Default: ptr.To(vmopv1.CPUFrequency("2GHz"))}
@@ -741,14 +728,8 @@ func unitTestsValidateUpdate() {
 		Entry("should deny an existing invalid request when resources change", updateArgs{oldInvalidCPURequest: true, invalidMemoryRequest: true}, false, nil, nil),
 	)
 
-	vGPUPath := field.NewPath("spec", "hardware", "vGPUs")
-	DescribeTable("update vGPU patterns", validateUpdate,
-		Entry("should allow a valid pattern", updateArgs{vGPUPatterns: []string{"nvidia-*"}}, true, nil, nil),
-		Entry("should deny a malformed pattern",
-			updateArgs{vGPUPatterns: []string{"nvidia-["}},
-			false, field.Invalid(vGPUPath.Child("allowed").Index(0).Child("profileName"), "nvidia-[", path.ErrBadPattern.Error()).Error(), nil),
-		Entry("should allow an update that leaves an existing malformed pattern unchanged",
-			updateArgs{oldVGPUPatterns: []string{"nvidia-["}, changeHwMemory: true}, true, nil, nil),
+	DescribeTable("update vGPU profile names", validateUpdate,
+		Entry("should allow a profile name with special characters", updateArgs{vGPUProfiles: []string{"nvidia-*"}}, true, nil, nil),
 	)
 
 	Context("device policies", func() {
@@ -761,16 +742,6 @@ func unitTestsValidateUpdate() {
 			response := ctx.ValidateUpdate(&ctx.WebhookRequestContext)
 			return response.Allowed, response.Warnings
 		}
-
-		It("allows a DirectPath I/O only edit when a malformed vGPU pattern is already stored", func() {
-			ctx.oldVMClass.Spec.Hardware.VGPUs = vGPUPolicy([]string{"nvidia-["}, nil)
-			ctx.vmClass.Spec.Hardware.VGPUs = vGPUPolicy([]string{"nvidia-["}, nil)
-			ctx.vmClass.Spec.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
-				Default: []vmopv1.DynamicDirectPathIODevice{{Name: "a", VendorID: 1, DeviceID: 2}},
-			}
-			allowed, _ := update()
-			Expect(allowed).To(BeTrue())
-		})
 
 		It("allows a vGPU only edit when a DirectPath I/O default outside its count is already stored", func() {
 			stored := &vmopv1.DynamicDirectPathIODeviceListPolicy{

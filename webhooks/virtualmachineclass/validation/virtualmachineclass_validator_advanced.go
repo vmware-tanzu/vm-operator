@@ -6,7 +6,6 @@ package validation
 
 import (
 	"fmt"
-	"path"
 
 	"k8s.io/apimachinery/pkg/util/validation/field"
 
@@ -16,8 +15,8 @@ import (
 )
 
 // validateAdvancedPolicies checks the relationships between the fields of
-// spec.advanced that CEL cannot evaluate: string patterns use path.Match, and
-// every default must satisfy the policy that surrounds it.
+// spec.advanced that CEL cannot evaluate: every default must satisfy the policy
+// that surrounds it. Matchers are exact strings.
 func validateAdvancedPolicies(class, old *vmopv1.VirtualMachineClass) field.ErrorList {
 	advanced := class.Spec.Advanced
 	if advanced == nil {
@@ -78,12 +77,7 @@ func validateExtraConfig(p *field.Path, policy *vmopv1.ExtraConfigListPolicy, st
 	var errs field.ErrorList
 	allowed := policy.Allowed
 	for i, entry := range policyAllowed(allowed) {
-		ep := p.Child("allowed").Index(i)
-		errs = append(errs, validateProfileNamePattern(ep.Child("key"), entry.Key)...)
-		errs = append(errs, validateStringPolicy(ep.Child("value"), entry.Value)...)
-	}
-	for i, entry := range policy.Denied {
-		errs = append(errs, validateProfileNamePattern(p.Child("denied").Index(i).Child("key"), entry.Key)...)
+		errs = append(errs, validateStringPolicy(p.Child("allowed").Index(i).Child("value"), entry.Value)...)
 	}
 	if len(policy.Default) > 0 {
 		errs = append(errs, validateDefaultCount(p, policy.Count, len(policy.Default), "items")...)
@@ -185,14 +179,9 @@ func policyAllowed(allowed *[]vmopv1.ExtraConfigAllowed) []vmopv1.ExtraConfigAll
 	return *allowed
 }
 
-// matchesKey reports whether an unset pattern, or one that matches key, applies.
-// A malformed pattern never matches; the pattern check reports it.
-func matchesKey(pattern *string, key string) bool {
-	if pattern == nil {
-		return true
-	}
-	ok, err := path.Match(*pattern, key)
-	return err == nil && ok
+// matchesKey reports whether an unset matcher, or one equal to key, applies.
+func matchesKey(match *string, key string) bool {
+	return match == nil || *match == key
 }
 
 func matchesAnyExtraConfig(matchers []vmopv1.ExtraConfigMatcher, key string) bool {
@@ -213,45 +202,33 @@ func firstExtraConfigEntry(entries []vmopv1.ExtraConfigAllowed, key string) *vmo
 	return nil
 }
 
-// validateStringPolicy checks the patterns of a string policy and that its
-// default passes them.
+// validateStringPolicy checks that the default of a string policy passes its
+// denied and allowed values.
 func validateStringPolicy(p *field.Path, policy *vmopv1.StringPolicy) field.ErrorList {
-	if policy == nil {
+	if policy == nil || policy.Default == nil {
 		return nil
 	}
-	var errs field.ErrorList
-	if policy.Allowed != nil {
-		for i, pattern := range *policy.Allowed {
-			errs = append(errs, validateProfileNamePattern(p.Child("allowed").Index(i), &pattern)...)
-		}
-	}
-	for i, pattern := range policy.Denied {
-		errs = append(errs, validateProfileNamePattern(p.Child("denied").Index(i), &pattern)...)
-	}
-	if len(errs) == 0 && policy.Default != nil {
-		errs = append(errs, validateValueAgainstPolicy(p.Child("default"), policy, *policy.Default)...)
-	}
-	return errs
+	return validateValueAgainstPolicy(p.Child("default"), policy, *policy.Default)
 }
 
 // validateValueAgainstPolicy checks a value against the denied and allowed
-// patterns of a string policy. Denied is checked first.
+// values of a string policy. Denied is checked first.
 func validateValueAgainstPolicy(p *field.Path, policy *vmopv1.StringPolicy, value string) field.ErrorList {
 	if policy == nil {
 		return nil
 	}
-	for _, pattern := range policy.Denied {
-		if matchesKey(&pattern, value) {
-			return field.ErrorList{field.Invalid(p, value, fmt.Sprintf("value matches denied pattern %q", pattern))}
+	for _, denied := range policy.Denied {
+		if denied == value {
+			return field.ErrorList{field.Invalid(p, value, "value is denied")}
 		}
 	}
 	if policy.Allowed != nil {
-		for _, pattern := range *policy.Allowed {
-			if matchesKey(&pattern, value) {
+		for _, allowed := range *policy.Allowed {
+			if allowed == value {
 				return nil
 			}
 		}
-		return field.ErrorList{field.Invalid(p, value, "value matches no allowed pattern")}
+		return field.ErrorList{field.Invalid(p, value, "value is not allowed")}
 	}
 	return nil
 }

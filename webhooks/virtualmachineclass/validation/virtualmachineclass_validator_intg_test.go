@@ -162,12 +162,12 @@ func intgTestsValidateCreate() {
 				Count: &vmopv1.CountRange{Min: ptr.To[int32](2), Max: ptr.To[int32](1)},
 			}}
 		}, true),
-		Entry("accepts ExtraConfig key patterns and a value policy", func(class *vmopv1.VirtualMachineClass) {
+		Entry("accepts ExtraConfig keys and a value policy", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
 				Default: []vmopv1common.KeyValuePair{{Key: "example.a", Value: "on"}},
 				Allowed: ptr.To([]vmopv1.ExtraConfigAllowed{
 					{
-						ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("example.*")},
+						ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("example.a")},
 						Count:              &vmopv1.CountRange{Max: ptr.To[int32](4)},
 						Value:              &vmopv1.StringPolicy{Allowed: ptr.To([]string{"on", "off"}), Default: ptr.To("on")},
 					},
@@ -176,7 +176,7 @@ func intgTestsValidateCreate() {
 				Denied: []vmopv1.ExtraConfigMatcher{{Key: ptr.To("example.secret")}},
 			}}
 		}, false),
-		Entry("rejects an empty ExtraConfig key pattern", func(class *vmopv1.VirtualMachineClass) {
+		Entry("rejects an empty ExtraConfig key", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
 				Allowed: ptr.To([]vmopv1.ExtraConfigAllowed{{ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("")}}}),
 			}}
@@ -658,11 +658,6 @@ func intgTestsValidateCreate() {
 				Denied: []vmopv1.DynamicDirectPathIODeviceMatcher{{DeviceID: ptr.To[int64](65536)}},
 			}
 		}, "spec.hardware.dynamicDirectPathIODevices.denied[0].deviceID"),
-		Entry("rejects a malformed profile name pattern", func(class *vmopv1.VirtualMachineClass) {
-			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
-				Denied: []vmopv1.VGPUDeviceMatcher{{ProfileName: ptr.To("nvidia-[a100")}},
-			}
-		}, "syntax error in pattern"),
 		Entry("rejects an empty default vGPU profile name", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
 				Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: ""}},

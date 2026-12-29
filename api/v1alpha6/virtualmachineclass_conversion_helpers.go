@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strings"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -443,7 +442,7 @@ func fixedVGPUPolicy(devices []VGPUDevice) *VGPUDeviceListPolicy {
 			i = len(allowed)
 			index[d.ProfileName] = i
 			allowed = append(allowed, VGPUDeviceAllowed{
-				VGPUDeviceMatcher: VGPUDeviceMatcher{ProfileName: ptrTo(escapeMatchPattern(d.ProfileName))},
+				VGPUDeviceMatcher: VGPUDeviceMatcher{ProfileName: ptrTo(d.ProfileName)},
 				Count:             fixedCount(0),
 			})
 		}
@@ -512,19 +511,6 @@ func fixedCount(n int32) *CountRange {
 }
 
 func ptrTo[T any](v T) *T { return &v }
-
-// escapeMatchPattern escapes the characters of a profile name that a
-// path.Match pattern treats as special, so the pattern matches only that name.
-func escapeMatchPattern(name string) string {
-	var b strings.Builder
-	for _, r := range name {
-		if strings.ContainsRune(`\*?[`, r) {
-			b.WriteByte('\\')
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
 
 // GetDefault returns the default vGPU devices, or nil when the policy or its
 // default is unset.

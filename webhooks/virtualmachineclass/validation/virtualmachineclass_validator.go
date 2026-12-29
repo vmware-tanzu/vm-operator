@@ -7,7 +7,6 @@ package validation
 import (
 	"fmt"
 	"net/http"
-	"path"
 	"reflect"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -213,8 +212,7 @@ func (v validator) validatePolicies(ctx *pkgctx.WebhookRequestContext, vmClass *
 	return allErrs
 }
 
-// validateVGPUs checks the vGPU policy: the profile name pattern syntax, which
-// CEL cannot express, and the default list against the list count, which CEL
+// validateVGPUs checks the vGPU policy: the default list against the list count, which CEL
 // does not check for a write through an older API version. It also warns about
 // default devices that older API versions cannot write back.
 func (v validator) validateVGPUs(policy *vmopv1.VGPUDeviceListPolicy) (field.ErrorList, admission.Warnings) {
@@ -228,14 +226,6 @@ func (v validator) validateVGPUs(policy *vmopv1.VGPUDeviceListPolicy) (field.Err
 		p        = field.NewPath("spec", "hardware", "vGPUs")
 	)
 
-	for i, entry := range policy.GetAllowed() {
-		allErrs = append(allErrs, validateProfileNamePattern(
-			p.Child("allowed").Index(i).Child("profileName"), entry.ProfileName)...)
-	}
-	for i, entry := range policy.Denied {
-		allErrs = append(allErrs, validateProfileNamePattern(
-			p.Child("denied").Index(i).Child("profileName"), entry.ProfileName)...)
-	}
 	if policy.Default != nil {
 		allErrs = append(allErrs, validateDefaultCount(p, policy.Count, len(policy.Default), "devices")...)
 	}
@@ -286,16 +276,6 @@ func validateDefaultCount(p *field.Path, count *vmopv1.CountRange, n int, unit s
 			fmt.Sprintf("the default list must have at most count.max %s (%d)", unit, *count.Max)))
 	}
 	return allErrs
-}
-
-func validateProfileNamePattern(p *field.Path, pattern *string) field.ErrorList {
-	if pattern == nil {
-		return nil
-	}
-	if _, err := path.Match(*pattern, ""); err != nil {
-		return field.ErrorList{field.Invalid(p, *pattern, err.Error())}
-	}
-	return nil
 }
 
 // vmClassFromUnstructured returns the VirtualMachineClass from the unstructured object.

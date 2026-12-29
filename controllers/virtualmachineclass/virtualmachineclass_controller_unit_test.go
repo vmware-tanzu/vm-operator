@@ -138,7 +138,7 @@ func unitTestsReconcile() {
 				initObjects = append(initObjects,
 					newAvailabilityZone("zone-b", "domain-c2"),
 					newAvailabilityZone("zone-a", "domain-c1"),
-					newConfigTarget("domain-c1", true, 64),
+					newConfigTarget("domain-c1", 64),
 				)
 			})
 
@@ -230,7 +230,7 @@ func unitTestsReconcile() {
 				})
 
 				It("reports Ready when every zone is ready", func() {
-					Expect(ctx.Client.Create(ctx, newConfigTarget("domain-c2", true, 32))).To(Succeed())
+					Expect(ctx.Client.Create(ctx, newConfigTarget("domain-c2", 32))).To(Succeed())
 					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
 					Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionTrue))
 					Expect(inventory().Status.Zones[1].CPU.Max.String()).To(Equal("32"))

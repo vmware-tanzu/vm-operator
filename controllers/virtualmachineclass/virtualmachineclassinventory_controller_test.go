@@ -40,17 +40,14 @@ func newNamespaceZone(namespace, name string) *topologyv1.Zone {
 	return &topologyv1.Zone{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}}
 }
 
-func newConfigTarget(moID string, ready bool, maxCPUs int32) *vimv1.ConfigTarget {
+// newConfigTarget returns a ready ConfigTarget.
+func newConfigTarget(moID string, maxCPUs int32) *vimv1.ConfigTarget {
 	ct := &vimv1.ConfigTarget{ObjectMeta: metav1.ObjectMeta{Name: moID}}
 	ct.Spec.ID.ID = moID
 	ct.Status.MaxCPUsPerVM = maxCPUs
-	status := metav1.ConditionFalse
-	if ready {
-		status = metav1.ConditionTrue
-	}
 	ct.Status.Conditions = []metav1.Condition{{
 		Type:               vimv1.ReadyConditionType,
-		Status:             status,
+		Status:             metav1.ConditionTrue,
 		Reason:             "Test",
 		LastTransitionTime: metav1.Now(),
 	}}
@@ -314,8 +311,8 @@ func inventoryIntgTests() {
 	It("keeps the inventories and class conditions up to date", func() {
 		create(newAvailabilityZone("zone-a", "domain-c1"))
 		create(newAvailabilityZone("zone-b", "domain-c2"))
-		createWithStatus(newConfigTarget("domain-c1", true, 64))
-		createWithStatus(newConfigTarget("domain-c2", true, 32))
+		createWithStatus(newConfigTarget("domain-c1", 64))
+		createWithStatus(newConfigTarget("domain-c2", 32))
 		create(newNamespaceZone(ctx.Namespace, "zone-a"))
 
 		small, large := cpuRange(1, 2, 8), cpuRange(4, 4, 128)

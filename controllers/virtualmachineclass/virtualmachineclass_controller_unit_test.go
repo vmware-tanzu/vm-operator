@@ -170,7 +170,7 @@ func unitTestsReconcile() {
 					Expect(ready.Message).To(ContainSubstring("zone-b"))
 
 					inv := inventory()
-					Expect(inv.Spec.ClassNames).To(Equal([]string{vmClass.Name}))
+					Expect(inv.Status.ClassNames).To(Equal([]string{vmClass.Name}))
 					Expect(metav1.IsControlledBy(inv, vmClass)).To(BeTrue())
 					Expect(inv.Status.Zones).To(HaveLen(2))
 
@@ -268,15 +268,15 @@ func unitTestsReconcile() {
 				It("repairs an inventory that was edited or is left from a deleted class", func() {
 					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
 					inv := inventory()
-					inv.Spec.ClassNames = []string{"other"}
 					inv.OwnerReferences[0].UID = "deleted-uid"
 					Expect(ctx.Client.Update(ctx, inv)).To(Succeed())
+					inv.Status.ClassNames = []string{"other"}
 					inv.Status.Zones = nil
 					Expect(ctx.Client.Status().Update(ctx, inv)).To(Succeed())
 
 					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
 					inv = inventory()
-					Expect(inv.Spec.ClassNames).To(Equal([]string{vmClass.Name}))
+					Expect(inv.Status.ClassNames).To(Equal([]string{vmClass.Name}))
 					Expect(inv.OwnerReferences).To(HaveLen(1))
 					Expect(metav1.IsControlledBy(inv, vmClass)).To(BeTrue())
 					Expect(inv.Status.Zones).To(HaveLen(2))

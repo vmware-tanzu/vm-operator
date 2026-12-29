@@ -99,7 +99,7 @@ func ClassStatusSpec(ctx context.Context, inputGetter func() SpecInput) {
 				var class vmopv1.VirtualMachineClass
 				g.Expect(client.Get(ctx, key, &class)).To(Succeed())
 				inv := getInventory(ctx, g, client, key.Namespace, key.Name)
-				g.Expect(inv.Spec.ClassNames).To(Equal([]string{class.Name}))
+				g.Expect(inv.Status.ClassNames).To(Equal([]string{class.Name}))
 				g.Expect(metav1.IsControlledBy(inv, &class)).To(BeTrue(), "the class must own its inventory")
 				g.Expect(inv.Status.ObservedGeneration).To(Equal(inv.Generation))
 				expectSystemZones(ctx, g, client, &class, inv)
@@ -136,7 +136,7 @@ func ClassStatusSpec(ctx context.Context, inputGetter func() SpecInput) {
 			for _, ref := range inv.OwnerReferences {
 				owners = append(owners, ref.UID)
 			}
-			g.Expect(inv.Spec.ClassNames).To(ConsistOf(names))
+			g.Expect(inv.Status.ClassNames).To(ConsistOf(names))
 			g.Expect(owners).To(ConsistOf(uids), "every class must own the inventory")
 			expectMergedZones(g, inv, system, namespaceZoneNames(ctx, g, client, namespace))
 		}).WithTimeout(timeout).WithPolling(polling).Should(Succeed(), "namespace %s", namespace)

@@ -8,16 +8,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// VirtualMachineClassInventorySpec defines the classes an inventory covers.
-type VirtualMachineClassInventorySpec struct {
-	// ClassNames lists the names of the VirtualMachineClass objects, in the
-	// namespace of the inventory, that the inventory covers.
-	// If unset, the inventory covers no class.
-	// +optional
-	// +listType=set
-	ClassNames []string `json:"classNames,omitempty"`
-}
-
 // VirtualMachineClassInventoryStatus defines what VMs of the classes of an
 // inventory can get.
 type VirtualMachineClassInventoryStatus struct {
@@ -25,6 +15,13 @@ type VirtualMachineClassInventoryStatus struct {
 	// describes.
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// ClassNames lists the names of the VirtualMachineClass objects, in the
+	// namespace of the inventory, that zones covers.
+	// If unset, the inventory has not been evaluated yet.
+	// +optional
+	// +listType=set
+	ClassNames []string `json:"classNames,omitempty"`
 
 	// Conditions describes the observed conditions of the inventory:
 	// VirtualMachineClassReady, which is True when every zone is ready.
@@ -54,13 +51,14 @@ type VirtualMachineClassInventoryStatus struct {
 // +kubebuilder:resource:scope=Namespaced,shortName=vmclassinv
 // +kubebuilder:storageversion
 // +kubebuilder:subresource:status
-// +kubebuilder:printcolumn:name="Classes",type="string",JSONPath=".spec.classNames"
+// +kubebuilder:printcolumn:name="Classes",type="string",JSONPath=".status.classNames"
 // +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=".status.conditions[?(@.type=='VirtualMachineClassReady')].status"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 
 // VirtualMachineClassInventory shows what VMs can get from one or more
 // VirtualMachineClass objects in each zone. VM Operator creates and updates
-// inventories; do not edit them.
+// inventories; do not edit them. An inventory has no spec, because there is
+// nothing for a user to set.
 //
 // In the system namespace there is one inventory for each class, with the name
 // of the class. It holds the policy of the class clamped to the hardware of
@@ -81,7 +79,6 @@ type VirtualMachineClassInventory struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	Spec   VirtualMachineClassInventorySpec   `json:"spec,omitempty"`
 	Status VirtualMachineClassInventoryStatus `json:"status,omitempty"`
 }
 

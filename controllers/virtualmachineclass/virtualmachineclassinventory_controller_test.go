@@ -94,8 +94,8 @@ func inventoryUnitTests() {
 	newSystemInventory := func(class string, zones ...vmopv1.VirtualMachineClassZoneStatus) *vmopv1.VirtualMachineClassInventory {
 		return &vmopv1.VirtualMachineClassInventory{
 			ObjectMeta: metav1.ObjectMeta{Namespace: systemNS, Name: class},
-			Spec:       vmopv1.VirtualMachineClassInventorySpec{ClassNames: []string{class}},
 			Status: vmopv1.VirtualMachineClassInventoryStatus{
+				ClassNames: []string{class},
 				Conditions: []metav1.Condition{*pkgcond.TrueCondition(vmopv1.VirtualMachineClassConditionReady)},
 				Zones:      zones,
 			},
@@ -150,7 +150,7 @@ func inventoryUnitTests() {
 		reconcile(ns, ns)
 		inv, err := get()
 		Expect(err).ToNot(HaveOccurred())
-		Expect(inv.Spec.ClassNames).To(Equal([]string{"cl1", "cl2"}))
+		Expect(inv.Status.ClassNames).To(Equal([]string{"cl1", "cl2"}))
 		Expect(inv.OwnerReferences).To(HaveLen(2))
 		for i, name := range []string{"cl1", "cl2"} {
 			Expect(inv.OwnerReferences[i].Name).To(Equal(name))
@@ -177,7 +177,7 @@ func inventoryUnitTests() {
 		reconcile(ns, ns)
 		inv, err := get()
 		Expect(err).ToNot(HaveOccurred())
-		Expect(inv.Spec.ClassNames).To(Equal([]string{"cl1"}))
+		Expect(inv.Status.ClassNames).To(Equal([]string{"cl1"}))
 		Expect(inv.OwnerReferences).To(HaveLen(1))
 		Expect(inv.OwnerReferences[0].Name).To(Equal("cl1"))
 		Expect(inv.Status.Zones[0].CPU.Max.String()).To(Equal("8"))
@@ -194,7 +194,7 @@ func inventoryUnitTests() {
 		reconcile(ns, ns)
 		inv, err := get()
 		Expect(err).ToNot(HaveOccurred())
-		Expect(inv.Spec.ClassNames).To(Equal([]string{"cl1", "cl2"}))
+		Expect(inv.Status.ClassNames).To(Equal([]string{"cl1", "cl2"}))
 		Expect(inv.Status.Zones[0].CPU.Max.String()).To(Equal("32"))
 	})
 
@@ -203,7 +203,7 @@ func inventoryUnitTests() {
 		reconcile(ns, ns)
 		inv, err := get()
 		Expect(err).ToNot(HaveOccurred())
-		Expect(inv.Spec.ClassNames).To(Equal([]string{"cl1", "cl2"}))
+		Expect(inv.Status.ClassNames).To(Equal([]string{"cl1", "cl2"}))
 		ready := pkgcond.Conditions(inv.Status.Zones[0].Conditions).Get(vmopv1.VirtualMachineClassConditionReady)
 		Expect(ready.Status).To(Equal(metav1.ConditionTrue))
 		Expect(ready.Message).To(ContainSubstring("cl2"))
@@ -338,7 +338,7 @@ func inventoryIntgTests() {
 			var list vmopv1.VirtualMachineClassInventoryList
 			g.Expect(ctx.Client.List(ctx, &list, client.InNamespace(ctx.Namespace))).To(Succeed())
 			g.Expect(list.Items).To(HaveLen(1))
-			g.Expect(list.Items[0].Spec.ClassNames).To(Equal([]string{"large", "small"}))
+			g.Expect(list.Items[0].Status.ClassNames).To(Equal([]string{"large", "small"}))
 			g.Expect(list.Items[0].OwnerReferences).To(HaveLen(2))
 			g.Expect(list.Items[0].Status.Zones).To(HaveLen(1))
 		}).Should(Succeed())
@@ -380,7 +380,7 @@ func inventoryIntgTests() {
 		expectCPU(ctx.Namespace, ctx.Namespace, "zone-a", "1", "2", "8")
 		Eventually(func(g Gomega) {
 			inv := get(g, ctx.Namespace, ctx.Namespace)
-			g.Expect(inv.Spec.ClassNames).To(Equal([]string{"small"}))
+			g.Expect(inv.Status.ClassNames).To(Equal([]string{"small"}))
 			g.Expect(inv.OwnerReferences).To(HaveLen(1))
 			g.Expect(inv.OwnerReferences[0].UID).To(Equal(smallCopy.UID))
 		}).Should(Succeed())

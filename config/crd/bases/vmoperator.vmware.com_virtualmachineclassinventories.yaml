@@ -17,7 +17,7 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .spec.classNames
+    - jsonPath: .status.classNames
       name: Classes
       type: string
     - jsonPath: .status.conditions[?(@.type=='VirtualMachineClassReady')].status
@@ -32,7 +32,8 @@ spec:
         description: |-
           VirtualMachineClassInventory shows what VMs can get from one or more
           VirtualMachineClass objects in each zone. VM Operator creates and updates
-          inventories; do not edit them.
+          inventories; do not edit them. An inventory has no spec, because there is
+          nothing for a user to set.
 
           In the system namespace there is one inventory for each class, with the name
           of the class. It holds the policy of the class clamped to the hardware of
@@ -67,25 +68,20 @@ spec:
             type: string
           metadata:
             type: object
-          spec:
-            description: VirtualMachineClassInventorySpec defines the classes an inventory
-              covers.
-            properties:
-              classNames:
-                description: |-
-                  ClassNames lists the names of the VirtualMachineClass objects, in the
-                  namespace of the inventory, that the inventory covers.
-                  If unset, the inventory covers no class.
-                items:
-                  type: string
-                type: array
-                x-kubernetes-list-type: set
-            type: object
           status:
             description: |-
               VirtualMachineClassInventoryStatus defines what VMs of the classes of an
               inventory can get.
             properties:
+              classNames:
+                description: |-
+                  ClassNames lists the names of the VirtualMachineClass objects, in the
+                  namespace of the inventory, that zones covers.
+                  If unset, the inventory has not been evaluated yet.
+                items:
+                  type: string
+                type: array
+                x-kubernetes-list-type: set
               conditions:
                 description: |-
                   Conditions describes the observed conditions of the inventory:

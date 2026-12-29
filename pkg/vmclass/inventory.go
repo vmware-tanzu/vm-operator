@@ -31,12 +31,14 @@ func ApplySystemInventory(
 	}
 	err := applyInventory(ctx, c, inv,
 		func() error {
-			inv.Spec.ClassNames = []string{class.Name}
 			// The inventory can be left from a deleted class of the same name.
 			inv.OwnerReferences = nil
 			return ctrlutil.SetControllerReference(class, inv, c.Scheme())
 		},
-		func() { SetInventoryStatus(inv, &class.Spec, zones) })
+		func() {
+			inv.Status.ClassNames = []string{class.Name}
+			SetInventoryStatus(inv, &class.Spec, zones)
+		})
 	return inv, err
 }
 
@@ -70,7 +72,6 @@ func ApplyNamespaceInventory(
 
 	err := applyInventory(ctx, c, inv,
 		func() error {
-			inv.Spec.ClassNames = names
 			// Drop the classes that are gone, or were created again.
 			inv.OwnerReferences = nil
 			for _, name := range names {
@@ -80,7 +81,10 @@ func ApplyNamespaceInventory(
 			}
 			return nil
 		},
-		func() { SetMergedInventoryStatus(inv, classZones, zoneNames) })
+		func() {
+			inv.Status.ClassNames = names
+			SetMergedInventoryStatus(inv, classZones, zoneNames)
+		})
 	return inv, err
 }
 
@@ -90,10 +94,10 @@ func applyInventory(
 	ctx context.Context,
 	c client.Client,
 	inv *vmopv1.VirtualMachineClassInventory,
-	setSpec func() error,
+	setOwners func() error,
 	setStatus func()) error {
 
-	if _, err := ctrlutil.CreateOrPatch(ctx, c, inv, setSpec); err != nil {
+	if _, err := ctrlutil.CreateOrPatch(ctx, c, inv, setOwners); err != nil {
 		return fmt.Errorf("failed to create or patch VirtualMachineClassInventory %s/%s: %w",
 			inv.Namespace, inv.Name, err)
 	}

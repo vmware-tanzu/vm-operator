@@ -97,8 +97,8 @@ func NewInventoryReconciler(
 
 // InventoryReconciler reconciles the VirtualMachineClassInventory of each
 // namespace other than the system namespace. A request names the namespace, and
-// one worker at a time handles it, so nothing else writes the class names and
-// owner references of the inventory. The class reconciler writes the inventories
+// one worker at a time handles it, so nothing else writes the owner references
+// and status of the inventory. The class reconciler writes the inventories
 // in the system namespace.
 type InventoryReconciler struct {
 	client.Client

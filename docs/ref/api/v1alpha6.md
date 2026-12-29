@@ -85,7 +85,8 @@ resource.
 
 VirtualMachineClassInventory shows what VMs can get from one or more
 VirtualMachineClass objects in each zone. VM Operator creates and updates
-inventories; do not edit them.
+inventories; do not edit them. An inventory has no spec, because there is
+nothing for a user to set.
 
 In the system namespace there is one inventory for each class, with the name
 of the class. It holds the policy of the class clamped to the hardware of
@@ -110,7 +111,6 @@ single class permits, so a VM is always checked against the class it names.
 | `apiVersion` _string_ | `vmoperator.vmware.com/v1alpha6`
 | `kind` _string_ | `VirtualMachineClassInventory`
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |
-| `spec` _[VirtualMachineClassInventorySpec](#virtualmachineclassinventoryspec)_ |  |
 | `status` _[VirtualMachineClassInventoryStatus](#virtualmachineclassinventorystatus)_ |  |
 
 ### VirtualMachineGroup
@@ -2773,21 +2773,6 @@ _Appears in:_
 - [VirtualMachineClassInstance](#virtualmachineclassinstance)
 
 
-### VirtualMachineClassInventorySpec
-
-
-
-VirtualMachineClassInventorySpec defines the classes an inventory covers.
-
-_Appears in:_
-- [VirtualMachineClassInventory](#virtualmachineclassinventory)
-
-| Field | Description |
-| --- | --- |
-| `classNames` _string array_ | ClassNames lists the names of the VirtualMachineClass objects, in the
-namespace of the inventory, that the inventory covers.
-If unset, the inventory covers no class. |
-
 ### VirtualMachineClassInventoryStatus
 
 
@@ -2802,6 +2787,9 @@ _Appears in:_
 | --- | --- |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation of the inventory the status
 describes. |
+| `classNames` _string array_ | ClassNames lists the names of the VirtualMachineClass objects, in the
+namespace of the inventory, that zones covers.
+If unset, the inventory has not been evaluated yet. |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#condition-v1-meta) array_ | Conditions describes the observed conditions of the inventory:
 VirtualMachineClassReady, which is True when every zone is ready. |
 | `zones` _[VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus) array_ | Zones describes what a VM of the classes can get in each zone: every zone

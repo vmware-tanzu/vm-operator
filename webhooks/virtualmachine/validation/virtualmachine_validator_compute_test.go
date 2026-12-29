@@ -63,7 +63,7 @@ var _ = Describe(
 							pkgcfg.SetContext(ctx, func(c *pkgcfg.Config) {
 								c.Features.VMServiceClasslessVM = false
 							})
-							ctx.vm.Spec.CPU = q("4")
+							ctx.vm.Spec.CPU = ptr.To[int32](4)
 						},
 						expectAllowed: false,
 						validate:      doValidateWithMsg("spec.cpu: Forbidden: the VM Compute Config (via VMServiceClasslessVM) feature is not enabled"),
@@ -130,7 +130,7 @@ var _ = Describe(
 				Entry("spec.cpu = 0 → rejected",
 					testParams{
 						setup: func(ctx *unitValidatingWebhookContext) {
-							ctx.vm.Spec.CPU = q("0")
+							ctx.vm.Spec.CPU = ptr.To[int32](0)
 						},
 						expectAllowed: false,
 						validate:      doValidateWithMsg("spec.cpu: Invalid value", "must be greater than 0 when set"),
@@ -147,71 +147,22 @@ var _ = Describe(
 				),
 			)
 
-			DescribeTable("spec.cpu must be a whole number of vCPUs",
+			DescribeTable("spec.cpu of at least 1 is allowed",
 				doTest,
-				Entry("spec.cpu = 1.5 → rejected",
+				Entry("spec.cpu = 1 → allowed",
 					testParams{
 						setup: func(ctx *unitValidatingWebhookContext) {
-							ctx.vm.Spec.CPU = q("1.5")
-						},
-						expectAllowed: false,
-						validate:      doValidateWithMsg("spec.cpu: Invalid value", "must be a whole number of vCPUs"),
-					},
-				),
-				Entry("spec.cpu = 0.5 → rejected",
-					testParams{
-						setup: func(ctx *unitValidatingWebhookContext) {
-							ctx.vm.Spec.CPU = q("0.5")
-						},
-						expectAllowed: false,
-						validate:      doValidateWithMsg("spec.cpu: Invalid value", "must be a whole number of vCPUs"),
-					},
-				),
-				Entry("spec.cpu = 1.9999 → rejected (rounds up to 2)",
-					testParams{
-						setup: func(ctx *unitValidatingWebhookContext) {
-							ctx.vm.Spec.CPU = q("1.9999")
-						},
-						expectAllowed: false,
-						validate:      doValidateWithMsg("spec.cpu: Invalid value", "must be a whole number of vCPUs"),
-					},
-				),
-				Entry("spec.cpu = 1999900u → rejected (rounds up to 2)",
-					testParams{
-						setup: func(ctx *unitValidatingWebhookContext) {
-							ctx.vm.Spec.CPU = q("1999900u")
-						},
-						expectAllowed: false,
-						validate:      doValidateWithMsg("spec.cpu: Invalid value", "must be a whole number of vCPUs"),
-					},
-				),
-				Entry("spec.cpu = 2 → allowed",
-					testParams{
-						setup: func(ctx *unitValidatingWebhookContext) {
-							ctx.vm.Spec.CPU = q("2")
+							ctx.vm.Spec.CPU = ptr.To[int32](1)
 						},
 						expectAllowed: true,
 					},
 				),
-			)
-
-			DescribeTable("spec.cpu must not exceed the int32 range OverwriteSpecComputeConfig converts it into",
-				doTest,
 				Entry("spec.cpu = math.MaxInt32 → allowed",
 					testParams{
 						setup: func(ctx *unitValidatingWebhookContext) {
-							ctx.vm.Spec.CPU = q("2147483647")
+							ctx.vm.Spec.CPU = ptr.To[int32](2147483647)
 						},
 						expectAllowed: true,
-					},
-				),
-				Entry("spec.cpu = math.MaxInt32 + 1 → rejected",
-					testParams{
-						setup: func(ctx *unitValidatingWebhookContext) {
-							ctx.vm.Spec.CPU = q("2147483648")
-						},
-						expectAllowed: false,
-						validate:      doValidateWithMsg("spec.cpu: Invalid value", "must not exceed 2147483647"),
 					},
 				),
 			)
@@ -759,7 +710,7 @@ var _ = Describe(
 				Entry("spec.cpu % vnumaNodeCount != 0 → rejected (uneven division)",
 					testParams{
 						setup: func(ctx *unitValidatingWebhookContext) {
-							ctx.vm.Spec.CPU = q("7")
+							ctx.vm.Spec.CPU = ptr.To[int32](7)
 							ctx.vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
 								Topology: &vmopv1.VirtualMachineCPUTopologySpec{
 									CoresPerSocket: ptr.To(int32(1)),
@@ -775,7 +726,7 @@ var _ = Describe(
 					testParams{
 						setup: func(ctx *unitValidatingWebhookContext) {
 							// spec.cpu=8, vnumaNodeCount=4 → coresPerNode=2; coresPerSocket=3: 2%3!=0 and 3%2!=0
-							ctx.vm.Spec.CPU = q("8")
+							ctx.vm.Spec.CPU = ptr.To[int32](8)
 							ctx.vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
 								Topology: &vmopv1.VirtualMachineCPUTopologySpec{
 									CoresPerSocket: ptr.To(int32(3)),
@@ -791,7 +742,7 @@ var _ = Describe(
 					testParams{
 						setup: func(ctx *unitValidatingWebhookContext) {
 							// spec.cpu=8, vnumaNodeCount=4 → coresPerNode=2; coresPerSocket=4: 4%2==0
-							ctx.vm.Spec.CPU = q("8")
+							ctx.vm.Spec.CPU = ptr.To[int32](8)
 							ctx.vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
 								Topology: &vmopv1.VirtualMachineCPUTopologySpec{
 									CoresPerSocket: ptr.To(int32(4)),
@@ -806,7 +757,7 @@ var _ = Describe(
 					testParams{
 						setup: func(ctx *unitValidatingWebhookContext) {
 							// spec.cpu=8, vnumaNodeCount=2 → coresPerNode=4; coresPerSocket=2: 4%2==0
-							ctx.vm.Spec.CPU = q("8")
+							ctx.vm.Spec.CPU = ptr.To[int32](8)
 							ctx.vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{
 								Topology: &vmopv1.VirtualMachineCPUTopologySpec{
 									CoresPerSocket: ptr.To(int32(2)),
@@ -968,7 +919,7 @@ var _ = Describe(
 						setup: func(ctx *unitValidatingWebhookContext) {
 							markNotUpgraded(ctx)
 							ctx.oldVM.Spec.CPU = nil
-							ctx.vm.Spec.CPU = q("4")
+							ctx.vm.Spec.CPU = ptr.To[int32](4)
 						},
 						expectAllowed: false,
 						validate:      doValidateWithMsg("spec.cpu: Forbidden: modifying this VM is not allowed until it is upgraded"),
@@ -1054,7 +1005,7 @@ var _ = Describe(
 						// spec.cpu=16 / spec.memory=32Gi
 						// requests < size, requests < limits, limits > requests
 						// spec.memory (32Gi) > limits.memory (16Gi) — independent fields
-						ctx.vm.Spec.CPU = q("16")
+						ctx.vm.Spec.CPU = ptr.To[int32](16)
 						ctx.vm.Spec.Memory = q("32Gi")
 						ctx.vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
 							Requests: &vmopv1.VirtualMachineResourceQuantity{

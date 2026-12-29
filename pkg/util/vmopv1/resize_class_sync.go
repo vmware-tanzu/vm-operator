@@ -54,7 +54,7 @@ func SyncClassSizeAndAllocationToSpec(
 
 func syncClassSizeToSpec(vm *vmopv1.VirtualMachine, cs vimtypes.VirtualMachineConfigSpec) {
 	if cs.NumCPUs > 0 {
-		vm.Spec.CPU = resource.NewQuantity(int64(cs.NumCPUs), resource.DecimalSI)
+		vm.Spec.CPU = ptr.To(cs.NumCPUs)
 	}
 	if cs.MemoryMB > 0 {
 		vm.Spec.Memory = resource.NewQuantity(

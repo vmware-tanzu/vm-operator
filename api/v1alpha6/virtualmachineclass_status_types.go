@@ -81,7 +81,7 @@ type VirtualMachineClassZoneStatus struct {
 	// If unset, the class does not list this section, or its resolved policy
 	// is not valid in the zone.
 	// +optional
-	CPU *ResourceQuantityRange `json:"cpu,omitempty"`
+	CPU *IntRange `json:"cpu,omitempty"`
 
 	// Memory is the resolved guest-visible memory policy, in bytes.
 	// If unset, the class does not list this section, or its resolved policy

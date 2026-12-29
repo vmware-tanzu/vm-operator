@@ -79,7 +79,7 @@ var _ = Describe("Update ConfigSpec", func() {
 
 		Context("Updates Hardware", func() {
 			BeforeEach(func() {
-				vmClassSpec.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("42"))}
+				vmClassSpec.CPU = &vmopv1.IntRange{Default: ptr.To[int32](42)}
 				vmClassSpec.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse("2000Mi"))}
 			})
 
@@ -92,7 +92,7 @@ var _ = Describe("Update ConfigSpec", func() {
 		Context("config already matches", func() {
 			BeforeEach(func() {
 				config.Hardware.NumCPU = 42
-				vmClassSpec.CPU = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse(fmt.Sprintf("%d", config.Hardware.NumCPU)))}
+				vmClassSpec.CPU = &vmopv1.IntRange{Default: ptr.To(config.Hardware.NumCPU)}
 				config.Hardware.MemoryMB = 1500
 				vmClassSpec.Memory = &vmopv1.ResourceQuantityRange{Default: ptr.To(resource.MustParse(fmt.Sprintf("%dMi", config.Hardware.MemoryMB)))}
 			})
@@ -2445,9 +2445,7 @@ var _ = Describe("UpdateVirtualMachine", func() {
 				// SyncClassSizeAndAllocationToSpec (called from resizeVMWhenPoweredStateOff
 				// else-branch) overwrites this with the class CPU count so that
 				// OverwriteSpecComputeConfig applies the class intent.
-				vm.Spec.CPU = resource.NewQuantity(
-					int64(vmCtx.MoVM.Config.Hardware.NumCPU),
-					resource.DecimalSI)
+				vm.Spec.CPU = ptr.To(vmCtx.MoVM.Config.Hardware.NumCPU)
 			})
 
 			It("class CPU count wins over the backfilled spec value", func() {

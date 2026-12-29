@@ -298,7 +298,7 @@ func unitTestsReconcile() {
 					Expect(instance.Labels).To(HaveKey(vmopv1.VMClassInstanceActiveLabelKey))
 
 					// Modify the VM class config
-					vmClass.Spec.CPU = vmopv1.FixedClassResource(resource.MustParse("8"))
+					vmClass.Spec.CPU = vmopv1.FixedClassInt(8)
 					setConfigSpec(vmClass)
 					Expect(ctx.Client.Update(ctx, vmClass)).To(Succeed())
 
@@ -355,6 +355,28 @@ func unitTestsReconcile() {
 					Expect(list.Items).To(HaveLen(1))
 					Expect(list.Items[0].Annotations).To(HaveKeyWithValue(
 						pkgconst.VirtualMachineClassHashAnnotationKey, hash))
+				})
+			})
+
+			Context("when only the zones change", func() {
+				It("should keep the same instance", func() {
+					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+
+					list := &vmopv1.VirtualMachineClassInstanceList{}
+					Expect(ctx.Client.List(ctx, list, client.InNamespace(vmClass.Namespace))).To(Succeed())
+					Expect(list.Items).To(HaveLen(1))
+					name := list.Items[0].Name
+
+					for _, zones := range []*[]string{{"zone-a"}, {}, nil} {
+						vmClassCtx.VMClass.Spec.Zones = zones
+						Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+
+						list = &vmopv1.VirtualMachineClassInstanceList{}
+						Expect(ctx.Client.List(ctx, list, client.InNamespace(vmClass.Namespace))).To(Succeed())
+						Expect(list.Items).To(HaveLen(1))
+						Expect(list.Items[0].Name).To(Equal(name))
+						Expect(list.Items[0].Labels).To(HaveKey(vmopv1.VMClassInstanceActiveLabelKey))
+					}
 				})
 			})
 

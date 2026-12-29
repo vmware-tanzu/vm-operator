@@ -1571,7 +1571,7 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			latest, err := utils.GetVirtualMachine(ctx, svClusterClient, vmNamespace, vmName)
 			Expect(err).ToNot(HaveOccurred())
 			patch := ctrlclient.MergeFrom(latest.DeepCopy())
-			latest.Spec.CPU = ptr.To(resource.MustParse("3"))
+			latest.Spec.CPU = ptr.To[int32](3)
 			latest.Spec.Memory = ptr.To(resource.MustParse("3Gi"))
 			Expect(svClusterClient.Patch(ctx, latest, patch)).To(Succeed(),
 				"failed to patch size on %s/%s", vmNamespace, vmName)

@@ -1035,13 +1035,13 @@ func testVMRequestedCapacityHandlerHandleCreate() {
 						Namespace: dummyNamespaceName,
 					},
 					Spec: vmopv1.VirtualMachineClassSpec{
-						CPU:    &vmopv1.ResourceQuantityRange{Default: resource.NewQuantity(2, resource.DecimalSI)},
+						CPU:    &vmopv1.IntRange{Default: ptr.To[int32](2)},
 						Memory: &vmopv1.ResourceQuantityRange{Default: resource.NewQuantity(4*1024*1024*1024, resource.BinarySI)},
 					},
 				}
 				classConfigSpec = vimtypes.VirtualMachineConfigSpec{
 					Name:     builder.DummyClassName,
-					NumCPUs:  int32(vmClass.Spec.CPU.Default.Value()),
+					NumCPUs:  *vmClass.Spec.CPU.Default,
 					MemoryMB: virtualmachine.MemoryQuantityToMb(*vmClass.Spec.Memory.Default),
 				}
 				rawConfigSpec, err = json.Marshal(classConfigSpec)

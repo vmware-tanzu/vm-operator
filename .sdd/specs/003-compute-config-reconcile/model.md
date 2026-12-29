@@ -15,7 +15,7 @@ All validation in this document, including the fields themselves, is gated by th
 
 | Field | Type | +optional/+required | Validation | Notes |
 |-------|------|----------------------|------------|-------|
-| `cpu` | `*resource.Quantity` | optional | must be `> 0` when set; whole number only (no `m` suffix) | guest-visible vCPU count; maps to `ConfigSpec.NumCPUs`. `nil` defers to the VM Class value. An increase can be applied while the VM is powered on when cpuAdvanced.hotAddEnabled is already enabled on the live VM; a decrease always requires power-off.|
+| `cpu` | `*int32` | optional | at least 1 when set | guest-visible vCPU count; maps to `ConfigSpec.NumCPUs`. `nil` defers to the VM Class value. An increase can be applied while the VM is powered on when cpuAdvanced.hotAddEnabled is already enabled on the live VM; a decrease always requires power-off.|
 | `memory` | `*resource.Quantity` | optional | must be `> 0` when set | guest memory; maps to `ConfigSpec.MemoryMB`. `nil` defers to the VM Class value. An increase can be applied while the VM is powered on when memoryAdvanced.hotAddEnabled is already enabled on the live VM; a decrease always requires power-off. |
 
 ### `VirtualMachine.spec.resources` (`VirtualMachineResourcesSpec`)
@@ -50,7 +50,7 @@ All validation in this document, including the fields themselves, is gated by th
 
 Two rules are structural enough to enforce as CEL directly on the CRD schema rather than in the webhook's Go validation, per `architectural-standards.md`:
 
-- **CPU quantities must be a whole number** (applies to `spec.cpu`, `requests.cpu`, and `limits.cpu`; `requests.cpu` and `limits.cpu` share the `CPU` field on `VirtualMachineResourceQuantity`, and `spec.cpu` carries its own copy of the rule): `rule="type(self) != string || !self.endsWith('m')"`, with a `message` stating the field must be a whole number (vCPUs for `spec.cpu`, MHz for `requests.cpu` and `limits.cpu`) and that the 'm' (milli) suffix is not supported.
+- **CPU quantities must be a whole number** (applies to `requests.cpu` and `limits.cpu`, which share the `CPU` field on `VirtualMachineResourceQuantity`; `spec.cpu` is an integer and needs no rule): `rule="type(self) != string || !self.endsWith('m')"`, with a `message` stating the field must be a whole number (of MHz) and that the 'm' (milli) suffix is not supported.
 - **`vnumaNodeCount` requires `coresPerSocket`**: `rule="!has(self.vnumaNodeCount) || self.vnumaNodeCount == 0 || (has(self.coresPerSocket) && self.coresPerSocket > 0)"`, `message="vnumaNodeCount requires coresPerSocket to be set to an explicit (non-zero) value"`
 
 ### Cross-field validation not tied to a single field
@@ -100,7 +100,7 @@ metadata:
 spec:
   className: my-vm-class
   imageName: my-vm-image
-  cpu: "4"
+  cpu: 4
   memory: "8Gi"
   resources:
     requests:
@@ -125,7 +125,7 @@ metadata:
 spec:
   className: my-vm-class
   imageName: my-vm-image
-  cpu: "8"
+  cpu: 8
   memory: "16Gi"
   resources:
     requests:

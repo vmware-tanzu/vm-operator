@@ -609,6 +609,78 @@ var _ = Describe("SetInventoryStatus", Label(testlabels.API), func() {
 		}))
 	})
 
+	Context("a class that does not list hardware.version", func() {
+		version := func(lo, def, hi int32) *vmopv1.IntRange {
+			r := &vmopv1.IntRange{}
+			for _, f := range []struct {
+				p **int32
+				v int32
+			}{{&r.Min, lo}, {&r.Default, def}, {&r.Max, hi}} {
+				if f.v > 0 {
+					*f.p = ptr.To(f.v)
+				}
+			}
+			return r
+		}
+		options := func(cpus int32) *vimv1.VirtualMachineConfigOptionsStatus {
+			return &vimv1.VirtualMachineConfigOptionsStatus{
+				HardwareOptions: &vimv1.VirtualHardwareOption{NumCPU: []int32{1, cpus}},
+			}
+		}
+		status := func(policy vmopv1.UnlistedFieldPolicy, v *vmopv1.IntRange, zoneDef, zoneMax int32) vmopv1.VirtualMachineClassZoneStatus {
+			GinkgoHelper()
+			ct := ready()
+			ct.Status.MaxCPUsPerVM = 1024
+			ct.Status.DefaultHardwareVersion = zoneDef
+			ct.Status.MaxHardwareVersion = zoneMax
+			spec := vmopv1.VirtualMachineClassSpec{UnlistedFieldPolicy: policy, CPU: qrange("1", "4", "1024")}
+			spec.Hardware.Version = v
+			inv := &vmopv1.VirtualMachineClassInventory{}
+			pkgvmclass.SetInventoryStatus(inv, &spec, []pkgvmclass.Zone{{
+				Name:          "zone-a",
+				ConfigTargets: []vimv1.ConfigTarget{ct},
+				ConfigOptions: map[int32]*vimv1.VirtualMachineConfigOptionsStatus{20: options(256), 22: options(768)},
+			}})
+			Expect(inv.Status.Zones).To(HaveLen(1))
+			return inv.Status.Zones[0]
+		}
+
+		DescribeTable("shows the versions a VM can get",
+			func(policy vmopv1.UnlistedFieldPolicy, zoneDef, zoneMax int32, want *vmopv1.IntRange, cpu string) {
+				z := status(policy, nil, zoneDef, zoneMax)
+				Expect(z.Hardware.Version).To(Equal(want))
+				Expect(rangeString(z.CPU)).To(Equal(cpu))
+			},
+			Entry("up to the zone maximum under Allow", vmopv1.UnlistedFieldPolicyAllow,
+				int32(20), int32(22), version(0, 20, 22), "1/4/768"),
+			Entry("only the zone default under Deny", vmopv1.UnlistedFieldPolicyDeny,
+				int32(20), int32(22), version(20, 20, 20), "1/4/256"),
+			Entry("with no maximum when the zone maximum is not known", vmopv1.UnlistedFieldPolicyAllow,
+				int32(20), int32(0), version(0, 20, 0), "1/4/1024"),
+		)
+
+		It("shows no version when the zone versions are not known", func() {
+			Expect(status(vmopv1.UnlistedFieldPolicyDeny, nil, 0, 0).Hardware).To(BeNil())
+		})
+
+		DescribeTable("merges its version with the version of another class",
+			func(policy vmopv1.UnlistedFieldPolicy, listed, want *vmopv1.IntRange, cpu string) {
+				a := status(vmopv1.UnlistedFieldPolicyDeny, listed, 20, 22)
+				b := status(policy, nil, 20, 22)
+				merged := &vmopv1.VirtualMachineClassInventory{}
+				pkgvmclass.SetMergedInventoryStatus(merged, []pkgvmclass.ClassZones{
+					{Name: "a", Zones: []vmopv1.VirtualMachineClassZoneStatus{a}},
+					{Name: "b", Zones: []vmopv1.VirtualMachineClassZoneStatus{b}},
+				}, []string{"zone-a"})
+				z := merged.Status.Zones[0]
+				Expect(z.Hardware.Version).To(Equal(want))
+				Expect(rangeString(z.CPU)).To(Equal(cpu))
+			},
+			Entry("under Allow", vmopv1.UnlistedFieldPolicyAllow, version(20, 20, 20), version(0, 20, 22), "1/4/768"),
+			Entry("under Deny", vmopv1.UnlistedFieldPolicyDeny, version(22, 22, 22), version(20, 0, 22), "1/4/768"),
+		)
+	})
+
 	It("never shows extraConfig", func() {
 		class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
 			ExtraConfig: &vmopv1.ExtraConfigListPolicy{},

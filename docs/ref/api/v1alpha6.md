@@ -3086,7 +3086,11 @@ device policy. |
 default.
 If unset, a VM gets no instance storage by default, or the classes of the
 inventory have different instance storage. |
-| `version` _[IntRange](#intrange)_ | Version is the resolved virtual hardware version policy. |
+| `version` _[IntRange](#intrange)_ | Version is the resolved virtual hardware version policy. It is shown even
+when the class does not list it, because other limits depend on it. It then
+has the zone's default version, and with an unlistedFieldPolicy of Allow the
+zone's maximum version.
+If unset, the hardware versions of the zone are not known. |
 
 ### VirtualMachineClassZoneStatus
 

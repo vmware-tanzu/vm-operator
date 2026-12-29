@@ -251,6 +251,12 @@ func zoneStatus(
 	} else {
 		out, issues := IntersectZone(spec, zone.ConfigTargets, zone.ConfigOptions)
 		omitOpen(spec, &out)
+		if spec.Hardware.Version == nil {
+			// The other limits depend on the version, so it is always shown.
+			// Otherwise a merge would show those limits next to the versions of
+			// another class.
+			out.Hardware.Version = unlistedVersion(spec, zone.ConfigTargets)
+		}
 		zp := ZonePolicy(zone.ConfigTargets)
 		z = zoneSections(&out, &zp.Hardware)
 

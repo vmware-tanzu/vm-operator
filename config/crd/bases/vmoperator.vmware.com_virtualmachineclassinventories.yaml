@@ -1272,8 +1272,12 @@ spec:
                               x-kubernetes-list-type: map
                           type: object
                         version:
-                          description: Version is the resolved virtual hardware version
-                            policy.
+                          description: |-
+                            Version is the resolved virtual hardware version policy. It is shown even
+                            when the class does not list it, because other limits depend on it. It then
+                            has the zone's default version, and with an unlistedFieldPolicy of Allow the
+                            zone's maximum version.
+                            If unset, the hardware versions of the zone are not known.
                           properties:
                             default:
                               description: |-

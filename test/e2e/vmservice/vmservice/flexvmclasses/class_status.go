@@ -402,6 +402,12 @@ func expectUnlistedOmitted(
 		omitted(spec.Hardware.VGPUs != nil, h.VGPUs != nil, "hardware.vGPUs")
 		omitted(spec.Hardware.DynamicDirectPathIODevices != nil,
 			h.DynamicDirectPathIODevices != nil, "hardware.dynamicDirectPathIODevices")
-		omitted(spec.Hardware.Version != nil, h.Version != nil, "hardware.version")
+		// The version is shown even when the class does not list it. A VM of a
+		// Deny class then always gets the same version.
+		if v := h.Version; spec.Hardware.Version == nil && v != nil {
+			g.Expect(v.Default).NotTo(BeNil(), "zone %s hardware.version", z.Name)
+			g.Expect(v.Min).To(Equal(v.Default), "zone %s hardware.version", z.Name)
+			g.Expect(v.Max).To(Equal(v.Default), "zone %s hardware.version", z.Name)
+		}
 	}
 }

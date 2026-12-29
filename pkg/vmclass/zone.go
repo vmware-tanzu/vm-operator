@@ -300,6 +300,31 @@ func HardwareVersions(
 	return lo, def, hi
 }
 
+// unlistedVersion returns the hardware versions a VM can get in a zone from a
+// class that does not list hardware.version, or nil when they are not known.
+// Under Allow a VM gets the zone's default version and can use any version up to
+// the zone's maximum. Under Deny it always gets the default version.
+func unlistedVersion(
+	spec *vmopv1.VirtualMachineClassSpec,
+	cts []vimv1.ConfigTarget) *vmopv1.IntRange {
+
+	lo, def, hi := HardwareVersions(spec, cts)
+	var r vmopv1.IntRange
+	if lo > 0 {
+		r.Min = &lo
+	}
+	if def > 0 {
+		r.Default = &def
+	}
+	if hi > 0 {
+		r.Max = &hi
+	}
+	if r == (vmopv1.IntRange{}) {
+		return nil
+	}
+	return &r
+}
+
 // IntersectZone returns the class spec narrowed by the zone with the given
 // ConfigTargets and hardware version options, and how the result differs
 // from the spec. options holds the status of the VirtualMachineConfigOptions

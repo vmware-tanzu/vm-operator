@@ -247,7 +247,11 @@ type VirtualMachineClassZoneHardware struct {
 	// +optional
 	InstanceStorage *InstanceStoragePolicy `json:"instanceStorage,omitempty"`
 
-	// Version is the resolved virtual hardware version policy.
+	// Version is the resolved virtual hardware version policy. It is shown even
+	// when the class does not list it, because other limits depend on it. It then
+	// has the zone's default version, and with an unlistedFieldPolicy of Allow the
+	// zone's maximum version.
+	// If unset, the hardware versions of the zone are not known.
 	// +optional
 	Version *IntRange `json:"version,omitempty"`
 }

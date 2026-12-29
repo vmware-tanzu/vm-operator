@@ -7,27 +7,20 @@ package v1alpha6
 import vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 
 // StringPolicy describes a free-form string. The allowed and denied values are
-// glob patterns: a string without any of the characters *, ?, [ and \ matches
-// exactly, a * matches any sequence of characters other than /, a ? matches
-// any single character other than /, [ ] matches one character from a set or
-// range, and \ escapes the next character, so \* matches a literal asterisk. A
-// pattern that ends in a lone \ is invalid. Denied is checked first.
+// exact strings: characters such as * or ? have no special meaning. Denied is
+// checked first.
 // +kubebuilder:validation:XValidation:rule="!has(self.allowed) || size(self.allowed) == 0 || has(self.default)",message="a non-empty allowed list requires a default"
 type StringPolicy struct {
 	// Default is the value supplied by this class, at most 1024 characters. It
-	// must be set when allowed is not empty, must not match a denied pattern, and
-	// must match an allowed pattern when allowed is set.
+	// must be set when allowed is not empty, must not be a denied value, and must
+	// be an allowed value when allowed is set.
 	// If unset, the class supplies no default value.
 	// +optional
 	// +kubebuilder:validation:MaxLength=1024
 	Default *string `json:"default,omitempty"`
 
-	// Allowed contains glob patterns for the permitted values, at most 64 of at
-	// most 1024 characters each. An empty list permits none. A pattern without any of the characters
-	// *, ?, [ and \ matches exactly. A * matches any sequence of characters other
-	// than /, a ? matches any single character other than /, [ ] matches one
-	// character from a set or range, and \ escapes the next character, so \*
-	// matches a literal asterisk. A pattern with invalid syntax is rejected.
+	// Allowed contains the permitted values, at most 64 of at most 1024
+	// characters each. An empty list permits none.
 	// If unset, any value that is not denied is permitted.
 	// +optional
 	// +listType=atomic
@@ -35,12 +28,8 @@ type StringPolicy struct {
 	// +kubebuilder:validation:items:MaxLength=1024
 	Allowed *[]string `json:"allowed,omitempty"`
 
-	// Denied contains glob patterns for the prohibited values, at most 64 of at
-	// most 1024 characters each. It is checked before allowed. A pattern without any of the characters
-	// *, ?, [ and \ matches exactly. A * matches any sequence of characters other
-	// than /, a ? matches any single character other than /, [ ] matches one
-	// character from a set or range, and \ escapes the next character, so \*
-	// matches a literal asterisk. A pattern with invalid syntax is rejected.
+	// Denied contains the prohibited values, at most 64 of at most 1024
+	// characters each. It is checked before allowed.
 	// If unset, no value is denied.
 	// +optional
 	// +listType=atomic
@@ -101,11 +90,8 @@ type Int32ListPolicy struct {
 // ExtraConfigMatcher matches ExtraConfig items by their key field. An unset
 // key field matches any item.
 type ExtraConfigMatcher struct {
-	// Key is a glob pattern. A key without any of the characters *, ?, [ and \
-	// matches exactly. A * matches any sequence of characters other than /, a ?
-	// matches any single character other than /, [ ] matches one character from
-	// a set or range, and \ escapes the next character, so \* matches a
-	// literal asterisk. A pattern that ends in a lone \ is invalid.
+	// Key is the ExtraConfig key the entry matches exactly. It is a literal
+	// string: characters such as * or ? have no special meaning.
 	// If unset, the entry matches an item with any key.
 	// +optional
 	// +kubebuilder:validation:MinLength=1

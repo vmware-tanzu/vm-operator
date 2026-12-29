@@ -1271,11 +1271,8 @@ spec:
                                   <= self.max'
                             key:
                               description: |-
-                                Key is a glob pattern. A key without any of the characters *, ?, [ and \
-                                matches exactly. A * matches any sequence of characters other than /, a ?
-                                matches any single character other than /, [ ] matches one character from
-                                a set or range, and \ escapes the next character, so \* matches a
-                                literal asterisk. A pattern that ends in a lone \ is invalid.
+                                Key is the ExtraConfig key the entry matches exactly. It is a literal
+                                string: characters such as * or ? have no special meaning.
                                 If unset, the entry matches an item with any key.
                               maxLength: 512
                               minLength: 1
@@ -1288,12 +1285,8 @@ spec:
                               properties:
                                 allowed:
                                   description: |-
-                                    Allowed contains glob patterns for the permitted values, at most 64 of at
-                                    most 1024 characters each. An empty list permits none. A pattern without any of the characters
-                                    *, ?, [ and \ matches exactly. A * matches any sequence of characters other
-                                    than /, a ? matches any single character other than /, [ ] matches one
-                                    character from a set or range, and \ escapes the next character, so \*
-                                    matches a literal asterisk. A pattern with invalid syntax is rejected.
+                                    Allowed contains the permitted values, at most 64 of at most 1024
+                                    characters each. An empty list permits none.
                                     If unset, any value that is not denied is permitted.
                                   items:
                                     maxLength: 1024
@@ -1304,19 +1297,15 @@ spec:
                                 default:
                                   description: |-
                                     Default is the value supplied by this class, at most 1024 characters. It
-                                    must be set when allowed is not empty, must not match a denied pattern, and
-                                    must match an allowed pattern when allowed is set.
+                                    must be set when allowed is not empty, must not be a denied value, and must
+                                    be an allowed value when allowed is set.
                                     If unset, the class supplies no default value.
                                   maxLength: 1024
                                   type: string
                                 denied:
                                   description: |-
-                                    Denied contains glob patterns for the prohibited values, at most 64 of at
-                                    most 1024 characters each. It is checked before allowed. A pattern without any of the characters
-                                    *, ?, [ and \ matches exactly. A * matches any sequence of characters other
-                                    than /, a ? matches any single character other than /, [ ] matches one
-                                    character from a set or range, and \ escapes the next character, so \*
-                                    matches a literal asterisk. A pattern with invalid syntax is rejected.
+                                    Denied contains the prohibited values, at most 64 of at most 1024
+                                    characters each. It is checked before allowed.
                                     If unset, no value is denied.
                                   items:
                                     maxLength: 1024
@@ -1402,11 +1391,8 @@ spec:
                           properties:
                             key:
                               description: |-
-                                Key is a glob pattern. A key without any of the characters *, ?, [ and \
-                                matches exactly. A * matches any sequence of characters other than /, a ?
-                                matches any single character other than /, [ ] matches one character from
-                                a set or range, and \ escapes the next character, so \* matches a
-                                literal asterisk. A pattern that ends in a lone \ is invalid.
+                                Key is the ExtraConfig key the entry matches exactly. It is a literal
+                                string: characters such as * or ? have no special meaning.
                                 If unset, the entry matches an item with any key.
                               maxLength: 512
                               minLength: 1
@@ -2205,12 +2191,9 @@ spec:
                                   <= self.max'
                             profileName:
                               description: |-
-                                ProfileName is a glob pattern that is not empty. A name without any of the
-                                characters *, ?, [ and \ matches exactly. A * matches any sequence of
-                                characters other than /, a ? matches any single character other than /, [ ]
-                                matches one character from a set or range, and \ escapes the next
-                                character, so \* matches a literal asterisk. A pattern with invalid syntax,
-                                such as an unclosed [ or a trailing lone \, is rejected.
+                                ProfileName is the profile name the entry matches exactly, and is not
+                                empty. It is a literal string: characters such as * or ? have no special
+                                meaning.
                                 If unset, the entry matches a device with any profile name.
                               minLength: 1
                               type: string
@@ -2292,12 +2275,9 @@ spec:
                           properties:
                             profileName:
                               description: |-
-                                ProfileName is a glob pattern that is not empty. A name without any of the
-                                characters *, ?, [ and \ matches exactly. A * matches any sequence of
-                                characters other than /, a ? matches any single character other than /, [ ]
-                                matches one character from a set or range, and \ escapes the next
-                                character, so \* matches a literal asterisk. A pattern with invalid syntax,
-                                such as an unclosed [ or a trailing lone \, is rejected.
+                                ProfileName is the profile name the entry matches exactly, and is not
+                                empty. It is a literal string: characters such as * or ? have no special
+                                meaning.
                                 If unset, the entry matches a device with any profile name.
                               minLength: 1
                               type: string
@@ -3184,11 +3164,8 @@ spec:
                                         <= self.max'
                                   key:
                                     description: |-
-                                      Key is a glob pattern. A key without any of the characters *, ?, [ and \
-                                      matches exactly. A * matches any sequence of characters other than /, a ?
-                                      matches any single character other than /, [ ] matches one character from
-                                      a set or range, and \ escapes the next character, so \* matches a
-                                      literal asterisk. A pattern that ends in a lone \ is invalid.
+                                      Key is the ExtraConfig key the entry matches exactly. It is a literal
+                                      string: characters such as * or ? have no special meaning.
                                       If unset, the entry matches an item with any key.
                                     maxLength: 512
                                     minLength: 1
@@ -3201,12 +3178,8 @@ spec:
                                     properties:
                                       allowed:
                                         description: |-
-                                          Allowed contains glob patterns for the permitted values, at most 64 of at
-                                          most 1024 characters each. An empty list permits none. A pattern without any of the characters
-                                          *, ?, [ and \ matches exactly. A * matches any sequence of characters other
-                                          than /, a ? matches any single character other than /, [ ] matches one
-                                          character from a set or range, and \ escapes the next character, so \*
-                                          matches a literal asterisk. A pattern with invalid syntax is rejected.
+                                          Allowed contains the permitted values, at most 64 of at most 1024
+                                          characters each. An empty list permits none.
                                           If unset, any value that is not denied is permitted.
                                         items:
                                           maxLength: 1024
@@ -3217,19 +3190,15 @@ spec:
                                       default:
                                         description: |-
                                           Default is the value supplied by this class, at most 1024 characters. It
-                                          must be set when allowed is not empty, must not match a denied pattern, and
-                                          must match an allowed pattern when allowed is set.
+                                          must be set when allowed is not empty, must not be a denied value, and must
+                                          be an allowed value when allowed is set.
                                           If unset, the class supplies no default value.
                                         maxLength: 1024
                                         type: string
                                       denied:
                                         description: |-
-                                          Denied contains glob patterns for the prohibited values, at most 64 of at
-                                          most 1024 characters each. It is checked before allowed. A pattern without any of the characters
-                                          *, ?, [ and \ matches exactly. A * matches any sequence of characters other
-                                          than /, a ? matches any single character other than /, [ ] matches one
-                                          character from a set or range, and \ escapes the next character, so \*
-                                          matches a literal asterisk. A pattern with invalid syntax is rejected.
+                                          Denied contains the prohibited values, at most 64 of at most 1024
+                                          characters each. It is checked before allowed.
                                           If unset, no value is denied.
                                         items:
                                           maxLength: 1024
@@ -3319,11 +3288,8 @@ spec:
                                 properties:
                                   key:
                                     description: |-
-                                      Key is a glob pattern. A key without any of the characters *, ?, [ and \
-                                      matches exactly. A * matches any sequence of characters other than /, a ?
-                                      matches any single character other than /, [ ] matches one character from
-                                      a set or range, and \ escapes the next character, so \* matches a
-                                      literal asterisk. A pattern that ends in a lone \ is invalid.
+                                      Key is the ExtraConfig key the entry matches exactly. It is a literal
+                                      string: characters such as * or ? have no special meaning.
                                       If unset, the entry matches an item with any key.
                                     maxLength: 512
                                     minLength: 1
@@ -4156,12 +4122,9 @@ spec:
                                         <= self.max'
                                   profileName:
                                     description: |-
-                                      ProfileName is a glob pattern that is not empty. A name without any of the
-                                      characters *, ?, [ and \ matches exactly. A * matches any sequence of
-                                      characters other than /, a ? matches any single character other than /, [ ]
-                                      matches one character from a set or range, and \ escapes the next
-                                      character, so \* matches a literal asterisk. A pattern with invalid syntax,
-                                      such as an unclosed [ or a trailing lone \, is rejected.
+                                      ProfileName is the profile name the entry matches exactly, and is not
+                                      empty. It is a literal string: characters such as * or ? have no special
+                                      meaning.
                                       If unset, the entry matches a device with any profile name.
                                     minLength: 1
                                     type: string
@@ -4244,12 +4207,9 @@ spec:
                                 properties:
                                   profileName:
                                     description: |-
-                                      ProfileName is a glob pattern that is not empty. A name without any of the
-                                      characters *, ?, [ and \ matches exactly. A * matches any sequence of
-                                      characters other than /, a ? matches any single character other than /, [ ]
-                                      matches one character from a set or range, and \ escapes the next
-                                      character, so \* matches a literal asterisk. A pattern with invalid syntax,
-                                      such as an unclosed [ or a trailing lone \, is rejected.
+                                      ProfileName is the profile name the entry matches exactly, and is not
+                                      empty. It is a literal string: characters such as * or ? have no special
+                                      meaning.
                                       If unset, the entry matches a device with any profile name.
                                     minLength: 1
                                     type: string

@@ -7,7 +7,6 @@ package v1alpha5_test
 import (
 	"encoding/json"
 	"fmt"
-	"path"
 	"strings"
 
 	"github.com/vmware-tanzu/vm-operator/api/utilconversion"
@@ -430,12 +429,12 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 			It("preserves advanced policy metadata and honors one older field edit", func() {
 				hub := classWithPolicies()
 				f, t := false, true
-				glob := "guestinfo.*"
+				key := "guestinfo.a"
 				hub.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
 					PreferHTEnabled:    &vmopv1.BoolPolicy{Default: &f, AllowOverride: &t},
 					HugePages1GEnabled: &vmopv1.BoolPolicy{Default: &t, AllowOverride: &t},
 					ExtraConfig: &vmopv1.ExtraConfigListPolicy{
-						Allowed: &[]vmopv1.ExtraConfigAllowed{{ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: &glob}}},
+						Allowed: &[]vmopv1.ExtraConfigAllowed{{ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: &key}}},
 					},
 				}
 				spoke := version.newSpoke()
@@ -2055,7 +2054,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 					}))
 				})
 
-				It("matches a profile name with pattern characters exactly", func() {
+				It("keeps a profile name with special characters as is", func() {
 					name := `gpu-*[1]?\x`
 					hub := &vmopv1.VirtualMachineClass{}
 					spoke := version.newSpoke()
@@ -2063,12 +2062,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 					Expect(spoke.ConvertTo(hub)).To(Succeed())
 					Expect(hub.Spec.Hardware.VGPUs.Default[0].ProfileName).To(Equal(name))
 					entry := (*hub.Spec.Hardware.VGPUs.Allowed)[0]
-					matched, err := path.Match(*entry.ProfileName, name)
-					Expect(err).ToNot(HaveOccurred())
-					Expect(matched).To(BeTrue())
-					matched, err = path.Match(*entry.ProfileName, `gpu-a[1]?\x`)
-					Expect(err).ToNot(HaveOccurred())
-					Expect(matched).To(BeFalse())
+					Expect(entry.ProfileName).To(HaveValue(Equal(name)))
 				})
 
 				It("fixes a mix of vGPU and DirectPath I/O devices independently", func() {
@@ -2490,7 +2484,7 @@ func classWithPolicies() *vmopv1.VirtualMachineClass {
 					Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "gpu-a"}},
 					Allowed: &[]vmopv1.VGPUDeviceAllowed{
 						{
-							VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("gpu-*")},
+							VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("gpu-a")},
 							Count:             &vmopv1.CountRange{Max: ptr.To(int32(2))},
 						},
 					},

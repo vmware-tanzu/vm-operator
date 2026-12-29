@@ -57,7 +57,7 @@ The provider generates its v2 class API definition from the v1alpha6 class's Ope
 
 ## Finding 7: list policies
 
-- **One string matcher, no regex.** A glob with no wildcard is an exact match (Go `path.Match`). The earlier `{fixed, glob, regex}` matcher had no requirement for regex, and a regex can't be rendered as a form or checked for overlaps.
+- **One string matcher, no regex.** Matchers are exact strings: no glob and no regex (a glob via Go `path.Match` was built first and removed). The earlier `{fixed, glob, regex}` matcher had no requirement for patterns, nothing requires them, and exact strings render as a form and can be checked in CEL, which a glob or regex cannot.
 - **First match, not every match.** With every matching entry applied, two overlapping entries with different defaults made the class invalid, and an item's policy depended on all entries at once. With `denied` first and then the first matching `allowed` entry, each item has one applying entry and nothing is merged. The cost: an earlier, more specific entry must repeat any policy it shares with a later catch-all; the class webhook warns when an entry is shadowed.
 - **Counts.** `count` is a `CountRange {min, max}` without `default`, because the number rule (T002) would otherwise require a default count that is really the length of `default`. Each item counts 1. There is no total across device types: no use case asks for one. The NIC total stays (telco "Number of vNICs").
 - **Defaults.** A list's `default` fills only an omitted list, as the Full Schema page already says; an explicit list is validated as supplied.

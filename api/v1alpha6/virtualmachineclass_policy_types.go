@@ -201,12 +201,9 @@ type DynamicDirectPathIODevice struct {
 // VGPUDeviceMatcher matches vGPU devices by their key field. An unset key
 // field matches any device.
 type VGPUDeviceMatcher struct {
-	// ProfileName is a glob pattern that is not empty. A name without any of the
-	// characters *, ?, [ and \ matches exactly. A * matches any sequence of
-	// characters other than /, a ? matches any single character other than /, [ ]
-	// matches one character from a set or range, and \ escapes the next
-	// character, so \* matches a literal asterisk. A pattern with invalid syntax,
-	// such as an unclosed [ or a trailing lone \, is rejected.
+	// ProfileName is the profile name the entry matches exactly, and is not
+	// empty. It is a literal string: characters such as * or ? have no special
+	// meaning.
 	// If unset, the entry matches a device with any profile name.
 	// +optional
 	// +kubebuilder:validation:MinLength=1

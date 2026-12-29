@@ -436,7 +436,7 @@ func vmFastDeployTests() {
 				When("files are ready", func() {
 
 					BeforeEach(func() {
-						// Ensure the VM has a UID so the VM path is stable.
+						// Ensure the VM has a UID because the VM path contains it.
 						vm.UID = types.UID("123")
 
 						configSpec := vimtypes.VirtualMachineConfigSpec{
@@ -997,7 +997,7 @@ func vmFastDeployTests() {
 				When("files are ready", func() {
 
 					BeforeEach(func() {
-						// Ensure the VM has a UID so the VM path is stable.
+						// Ensure the VM has a UID because the VM path contains it.
 						vm.UID = types.UID("123")
 
 						configSpec := vimtypes.VirtualMachineConfigSpec{

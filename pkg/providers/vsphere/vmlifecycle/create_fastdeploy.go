@@ -76,9 +76,11 @@ func fastDeploy(
 
 	if createArgs.Datastores[0].TopLevelDirectoryCreateSupported {
 		//
-		// The datastore supports TLD creation, so just use file manager.
+		// The datastore supports TLD creation, so just use file manager. With
+		// createParentDirectories true, vCenter reports success for a directory
+		// that already exists.
 		//
-		if err := fm.MakeDirectory(vmCtx, vmDir, datacenter, true); err != nil {
+		if err := fm.MakeDirectory(vmCtx, vmDir, datacenter, false); err != nil {
 			return nil, fmt.Errorf("failed to create vm dir %q: %w", vmDir, err)
 		}
 		vmDirPath = vmDir
@@ -110,7 +112,7 @@ func fastDeploy(
 		// Update the original VM directory path to use the newly created dir
 		// name. If the original path was:
 		//
-		//     [vsanDatastore-1] bdefaf58-234d-49c0-a152-55a592f37e34
+		//     [vsanDatastore-1] bdefaf58-234d-49c0-a152-55a592f37e34-1a2b3c4d
 		//
 		// Then using the above example, the new path would be:
 		//
@@ -122,7 +124,7 @@ func fastDeploy(
 		// Update the path to the VMX file with the newly created directory
 		// name.  If the original path was:
 		//
-		//     [vsanDatastore-1] bdefaf58-234d-49c0-a152-55a592f37e34/my-vm-1.vmx
+		//     [vsanDatastore-1] bdefaf58-234d-49c0-a152-55a592f37e34-1a2b3c4d/my-vm-1.vmx
 		//
 		// Then using the above example, the new path would be:
 		//

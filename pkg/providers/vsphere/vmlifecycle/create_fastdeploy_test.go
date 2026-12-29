@@ -12,6 +12,9 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/vmware/govmomi/fault"
+	"github.com/vmware/govmomi/object"
+	"github.com/vmware/govmomi/simulator"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	corev1 "k8s.io/api/core/v1"
@@ -229,4 +232,42 @@ var _ = Describe("createFastDeploy", func() {
 			})
 		})
 	})
+
+	DescribeTable("when the directory already exists",
+		func(vsan bool) {
+			if vsan {
+				ctx.SimulatorContext().Map.Get(ctx.Datastore.Reference()).(*simulator.Datastore).Summary.Type =
+					string(vimtypes.HostFileSystemVolumeFileSystemTypeVsan)
+			}
+			vmDir := fmt.Sprintf("[%s] %s", ctx.Datastore.Name(), vm.UID)
+			fm := object.NewFileManager(ctx.VCClient.Client)
+			Expect(fm.MakeDirectory(ctx, vmDir, ctx.Datacenter, false)).To(Succeed())
+
+			_, err := vmlifecycle.CreateVirtualMachine(
+				vmCtx,
+				ctx.Client,
+				ctx.RestClient,
+				ctx.VCClient.Client,
+				ctx.Finder,
+				&vmlifecycle.CreateArgs{
+					ConfigSpec: vimtypes.VirtualMachineConfigSpec{
+						Files: &vimtypes.VirtualMachineFileInfo{
+							VmPathName: vmDir + "/vm.vmx",
+						},
+					},
+					Datastores: []vmlifecycle.DatastoreRef{
+						{
+							MoRef:                            ctx.Datastore.Reference(),
+							TopLevelDirectoryCreateSupported: !vsan,
+						},
+					},
+					DatacenterMoID: ctx.Datacenter.Reference().Value,
+					ProviderItemID: "vm-1",
+				})
+			Expect(fault.Is(err, &vimtypes.FileAlreadyExists{})).To(BeTrue(), "unexpected error: %v", err)
+			Expect(fm.MakeDirectory(ctx, vmDir, ctx.Datacenter, false)).NotTo(Succeed(), "the directory should be kept")
+		},
+		Entry("should fail and keep the directory on VMFS or NFS", false),
+		Entry("should fail and keep the directory on vSAN", true),
+	)
 })

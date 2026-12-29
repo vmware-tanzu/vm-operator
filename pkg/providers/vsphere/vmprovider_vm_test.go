@@ -93,8 +93,8 @@ var _ = Describe("VMUpdatePropertiesSelectorFor", Label(testlabels.Controller), 
 //
 // The directory is read from the VM's VMX path rather than built from the VM's
 // name, because the two deploy paths name it differently: the content library
-// deploy names the directory after the VM, whereas Fast Deploy names it after
-// the VM's UID. See vmCreatePathNameFromDatastoreRecommendation in
+// deploy names the directory after the VM, whereas Fast Deploy starts the name
+// with the VM's UID. See vmCreatePathNameFromDatastoreRecommendation in
 // pkg/providers/vsphere/vmprovider_vm.go.
 func getVMHomeDisk(
 	o mo.VirtualMachine) (*vimtypes.VirtualDisk, *vimtypes.VirtualDiskFlatVer2BackingInfo) {

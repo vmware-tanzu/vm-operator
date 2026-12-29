@@ -197,7 +197,7 @@ func vmISOTests() {
 		})
 
 		When("cache files are ready", func() {
-			JustBeforeEach(func() {
+			useVSAN := func() {
 				// Simulate vSAN datastore with TopLevelDirectoryCreateSupported disabled.
 				sctx := ctx.SimulatorContext()
 				for _, dsEnt := range sctx.Map.All("Datastore") {
@@ -209,7 +209,9 @@ func vmISOTests() {
 							ds.Summary.Type = string(vimtypes.HostFileSystemVolumeFileSystemTypeVsan)
 						})
 				}
+			}
 
+			JustBeforeEach(func() {
 				// Set required fields for ISO VM creation in the VMIC.
 				conditions.MarkTrue(
 					&vmic,
@@ -235,6 +237,8 @@ func vmISOTests() {
 			})
 
 			It("should successfully create the ISO VM in a different UUID-based directory", func() {
+				useVSAN()
+
 				vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
 				Expect(err).NotTo(HaveOccurred())
 
@@ -256,6 +260,37 @@ func vmISOTests() {
 				Expect(err).NotTo(HaveOccurred(), "expected directory to be a UUID, got: %s", pathParts[0])
 				Expect(pathParts[0]).NotTo(Equal(string(vm.UID)), "expected directory to be different from VM's K8s UID")
 			})
+
+			DescribeTable("should create the VM after a failed attempt left its directory behind",
+				func(vsan bool, expectedDir string) {
+					if vsan {
+						useVSAN()
+					}
+
+					for _, method := range []string{"CreateVM_Task", "DeleteDatastoreFile_Task"} {
+						ctx.SimulatorService().AddFaultRule(&simulator.FaultInjectionRule{
+							MethodName:  method,
+							ObjectType:  "*",
+							ObjectName:  "*",
+							Probability: 1.0,
+							MaxCount:    1,
+							Enabled:     true,
+						})
+					}
+					Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(
+						MatchError(ContainSubstring("failed to call delete api for vm dir")))
+
+					vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+					Expect(err).NotTo(HaveOccurred())
+
+					var moVM mo.VirtualMachine
+					Expect(vcVM.Properties(ctx, vcVM.Reference(), []string{"config.files"}, &moVM)).To(Succeed())
+					Expect(moVM.Config.Files.VmPathName).To(MatchRegexp(
+						`^\[%s\] %s/%s\.vmx$`, ctx.Datastore.Name(), expectedDir, vm.Name))
+				},
+				Entry("on VMFS or NFS", false, "test-vm-iso-uid-[0-9a-f]{8}"),
+				Entry("on vSAN", true, "[0-9a-f-]{36}"),
+			)
 		})
 	})
 }

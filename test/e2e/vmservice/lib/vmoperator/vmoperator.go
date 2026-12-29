@@ -1683,7 +1683,7 @@ func VerifyVMSnapshotDeletion(
 	ctx context.Context,
 	client ctrlclient.Client,
 	vmSvcE2EConfig *config.E2EConfig,
-	params manifestbuilders.VirtualMachineSnapshotYaml,
+	params manifestbuilders.VirtualMachineSnapshotParams,
 ) {
 	GinkgoHelper()
 
@@ -1729,7 +1729,7 @@ func EnsureVMSnapshotDeleted(
 	ctx context.Context,
 	client ctrlclient.Client,
 	vmSvcE2EConfig *config.E2EConfig,
-	params manifestbuilders.VirtualMachineSnapshotYaml,
+	params manifestbuilders.VirtualMachineSnapshotParams,
 ) {
 	GinkgoHelper()
 

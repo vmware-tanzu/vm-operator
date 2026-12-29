@@ -276,7 +276,7 @@ func createHostLocalVMGroup(
 		members = append(members, vmopv1.GroupMember{Kind: vmKind, Name: vmName})
 	}
 
-	vmg, err := manifestbuilders.VirtualMachineGroupWithBootOrderA5(manifestbuilders.VirtualMachineGroupYaml{
+	vmg, err := manifestbuilders.VirtualMachineGroupWithBootOrderA5(manifestbuilders.VirtualMachineGroupParams{
 		Namespace: namespace,
 		Name:      name,
 		BootOrder: []manifestbuilders.BootOrder{{Members: members}},

@@ -12,28 +12,28 @@ import (
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 )
 
-// VirtualMachineA5 returns the v1alpha5 VirtualMachine described by vmYaml.
-// The PVCs referenced by vmYaml.PVCs are not included; see
+// VirtualMachineA5 returns the v1alpha5 VirtualMachine described by vmParams.
+// The PVCs referenced by vmParams.PVCs are not included; see
 // PersistentVolumeClaims.
-func VirtualMachineA5(vmYaml VirtualMachineYaml) *vmopv1a5.VirtualMachine {
+func VirtualMachineA5(vmParams VirtualMachineParams) *vmopv1a5.VirtualMachine {
 	vm := &vmopv1a5.VirtualMachine{
 		TypeMeta: typeMeta(vmopv1a5.GroupVersion.String(), "VirtualMachine"),
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      vmYaml.Name,
-			Namespace: vmYaml.Namespace,
+			Name:      vmParams.Name,
+			Namespace: vmParams.Namespace,
 		},
 		Spec: vmopv1a5.VirtualMachineSpec{
-			GroupName:    vmYaml.GroupName,
-			ClassName:    vmYaml.VMClassName,
-			StorageClass: vmYaml.StorageClassName,
-			ImageName:    vmYaml.ImageName,
-			GuestID:      vmYaml.GuestID,
-			PowerState:   vmopv1a5.VirtualMachinePowerState(vmYaml.PowerState),
-			Hardware:     hardwareToV1A5(vmYaml.Hardware),
+			GroupName:    vmParams.GroupName,
+			ClassName:    vmParams.VMClassName,
+			StorageClass: vmParams.StorageClassName,
+			ImageName:    vmParams.ImageName,
+			GuestID:      vmParams.GuestID,
+			PowerState:   vmopv1a5.VirtualMachinePowerState(vmParams.PowerState),
+			Hardware:     hardwareToV1A5(vmParams.Hardware),
 		},
 	}
 
-	for _, pvc := range vmYaml.PVCs {
+	for _, pvc := range vmParams.PVCs {
 		v := vmopv1a5.VirtualMachineVolume{
 			Name: pvc.VolumeName,
 			VirtualMachineVolumeSource: vmopv1a5.VirtualMachineVolumeSource{
@@ -62,7 +62,7 @@ func VirtualMachineA5(vmYaml VirtualMachineYaml) *vmopv1a5.VirtualMachine {
 	return vm
 }
 
-// VirtualMachineYaml.Hardware uses the v1alpha6 type, but VirtualMachineA5 must
+// VirtualMachineParams.Hardware uses the v1alpha6 type, but VirtualMachineA5 must
 // emit its v1alpha5 equivalent. hardwareToV1A5 copies the v1alpha6 values into
 // the structurally identical v1alpha5 type field by field.
 

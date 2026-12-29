@@ -156,7 +156,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 		It("Should create and manage a VirtualMachineGroup with VM-kind members only", Label("smoke"), func() {
 			By("Creating a VirtualMachineGroup with 3 VMs and power on delays")
 
-			vmGroupParameters := manifestbuilders.VirtualMachineGroupYaml{
+			vmGroupParameters := manifestbuilders.VirtualMachineGroupParams{
 				Namespace: input.WCPNamespaceName,
 				Name:      vmgRootName,
 				BootOrder: []manifestbuilders.BootOrder{
@@ -395,7 +395,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Creating a VirtualMachineGroup with 3 boot order groups and power on delays")
 
-			vmGroupParameters := manifestbuilders.VirtualMachineGroupYaml{
+			vmGroupParameters := manifestbuilders.VirtualMachineGroupParams{
 				Namespace: input.WCPNamespaceName,
 				Name:      vmgRootName,
 				BootOrder: []manifestbuilders.BootOrder{
@@ -485,7 +485,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Creating a VirtualMachineGroup with 2 boot order groups")
 
-			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupYaml{
+			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupParams{
 				Namespace: input.WCPNamespaceName,
 				Name:      vmgRootName,
 				BootOrder: []manifestbuilders.BootOrder{
@@ -605,7 +605,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Creating a VirtualMachineGroup (v1alpha6) with 3 boot order groups and power off delays")
 
-			vmGroupParameters := manifestbuilders.VirtualMachineGroupYaml{
+			vmGroupParameters := manifestbuilders.VirtualMachineGroupParams{
 				Namespace: input.WCPNamespaceName,
 				Name:      vmgRootName,
 				BootOrder: []manifestbuilders.BootOrder{
@@ -729,7 +729,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Creating a VirtualMachineGroup with a zero delay group, a group of two VMs, and a last group with a delay")
 
-			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupYaml{
+			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupParams{
 				Namespace: input.WCPNamespaceName,
 				Name:      vmgRootName,
 				BootOrder: []manifestbuilders.BootOrder{
@@ -909,7 +909,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Creating a VirtualMachineGroup where vm2 waits a long time")
 
-			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupYaml{
+			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupParams{
 				Namespace: input.WCPNamespaceName,
 				Name:      vmgRootName,
 				BootOrder: []manifestbuilders.BootOrder{
@@ -1046,7 +1046,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Creating a VirtualMachineGroup with 3 boot order groups")
 
-			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupYaml{
+			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupParams{
 				Namespace: input.WCPNamespaceName,
 				Name:      vmgRootName,
 				BootOrder: []manifestbuilders.BootOrder{
@@ -1130,7 +1130,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Creating a VirtualMachineGroup with 3 boot order groups and no delays")
 
-			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupYaml{
+			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupParams{
 				Namespace: input.WCPNamespaceName,
 				Name:      vmgRootName,
 				BootOrder: []manifestbuilders.BootOrder{
@@ -1199,7 +1199,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Creating a VirtualMachineGroup with 3 boot order groups")
 
-			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupYaml{
+			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupParams{
 				Namespace: input.WCPNamespaceName,
 				Name:      vmgRootName,
 				BootOrder: []manifestbuilders.BootOrder{
@@ -1286,7 +1286,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			By("Creating a VirtualMachineGroup where the groups released first hold vm6 and vm4 (not linked)")
 
 			// Power-off order is the reverse of this list.
-			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupYaml{
+			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupParams{
 				Namespace: input.WCPNamespaceName,
 				Name:      vmgRootName,
 				BootOrder: []manifestbuilders.BootOrder{
@@ -1420,7 +1420,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Creating a VirtualMachineGroup where the group released first holds vm5 (missing)")
 
-			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupYaml{
+			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupParams{
 				Namespace: input.WCPNamespaceName,
 				Name:      vmgRootName,
 				BootOrder: []manifestbuilders.BootOrder{
@@ -1482,7 +1482,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			vm1 := newPoweredOffVM(vmTemplate, vm1Name, "")
 			vm1.Annotations = map[string]string{powerOnCheckAnnotation: "blocked by the test"}
 
-			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupYaml{
+			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupParams{
 				Namespace: input.WCPNamespaceName,
 				Name:      vmgRootName,
 				BootOrder: []manifestbuilders.BootOrder{
@@ -1642,7 +1642,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Creating a VirtualMachineGroup with 3 boot order groups and no delays")
 
-			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupYaml{
+			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupParams{
 				Namespace: input.WCPNamespaceName,
 				Name:      vmgRootName,
 				BootOrder: []manifestbuilders.BootOrder{
@@ -1757,7 +1757,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 				By("Creating a VirtualMachineGroup with vm2 powering off before vm1")
 
-				vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupYaml{
+				vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupParams{
 					Namespace: input.WCPNamespaceName,
 					Name:      vmgRootName,
 					BootOrder: []manifestbuilders.BootOrder{
@@ -1887,7 +1887,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 		It("Should create and manage a VirtualMachineGroup with both VMG-kind and VM-kind members", func() {
 			By("Creating a root VirtualMachineGroup with VM-1 and a child group with power on delays")
 
-			vmgRootParameters := manifestbuilders.VirtualMachineGroupYaml{
+			vmgRootParameters := manifestbuilders.VirtualMachineGroupParams{
 				Namespace: input.WCPNamespaceName,
 				Name:      vmgRootName,
 				BootOrder: []manifestbuilders.BootOrder{
@@ -1919,7 +1919,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Creating a child VirtualMachineGroup with VM-2 and power on delay")
 
-			vmgChildParameters := manifestbuilders.VirtualMachineGroupYaml{
+			vmgChildParameters := manifestbuilders.VirtualMachineGroupParams{
 				Namespace: input.WCPNamespaceName,
 				Name:      vmgChildName,
 				GroupName: vmgRootName,
@@ -2306,7 +2306,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 		It("Should create VMs with expected zonal affinity and anti-affinity placements in the temporary namespace", func() {
 			By("Creating a VirtualMachineGroup with 4 VM-kind members")
 
-			vmgParameters := manifestbuilders.VirtualMachineGroupYaml{
+			vmgParameters := manifestbuilders.VirtualMachineGroupParams{
 				Namespace: tmpNamespaceName,
 				Name:      vmgRootName,
 				BootOrder: []manifestbuilders.BootOrder{
@@ -2715,7 +2715,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 				By("Creating root and child groups with one VM each")
 				vmMemberNames = []string{vm1Name, vm2Name}
 				vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA5(
-					manifestbuilders.VirtualMachineGroupYaml{
+					manifestbuilders.VirtualMachineGroupParams{
 						Namespace: tmpNamespaceName,
 						Name:      vmgRootName,
 						BootOrder: []manifestbuilders.BootOrder{{Members: []vmopv1.GroupMember{
@@ -2727,7 +2727,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 				rootGroup = vmgRoot
 				Expect(svClusterClient.Create(ctx, vmgRoot)).To(Succeed())
 				vmgChild, err := manifestbuilders.VirtualMachineGroupWithBootOrderA5(
-					manifestbuilders.VirtualMachineGroupYaml{
+					manifestbuilders.VirtualMachineGroupParams{
 						Namespace: tmpNamespaceName,
 						Name:      vmgChildName,
 						GroupName: vmgRootName,
@@ -2778,7 +2778,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 				By("Creating a VirtualMachineGroup with 3 VM-kind members")
 
-				vmgParameters := manifestbuilders.VirtualMachineGroupYaml{
+				vmgParameters := manifestbuilders.VirtualMachineGroupParams{
 					Namespace: tmpNamespaceName,
 					Name:      vmgRootName,
 					BootOrder: []manifestbuilders.BootOrder{
@@ -3116,7 +3116,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			It("Should create VMs with expected zonal AF/AAF and IaaS Policies & Tags applied", func() {
 				By("Creating a VirtualMachineGroup with 4 VM-kind members")
 
-				vmgParameters := manifestbuilders.VirtualMachineGroupYaml{
+				vmgParameters := manifestbuilders.VirtualMachineGroupParams{
 					Namespace: tmpNamespaceName,
 					Name:      vmgRootName,
 					BootOrder: []manifestbuilders.BootOrder{
@@ -3407,7 +3407,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 		runVmVmAffinityAtHostTopoTest := func(affinityType string, affinedVms, antiAffinedVms []string) {
 			GinkgoHelper()
 
-			vmgParameters := manifestbuilders.VirtualMachineGroupYaml{
+			vmgParameters := manifestbuilders.VirtualMachineGroupParams{
 				Namespace: tmpNamespaceName,
 				Name:      vmgRootName,
 				BootOrder: []manifestbuilders.BootOrder{
@@ -4002,7 +4002,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 					It("Should allow updating the spec of a VM without required-required terms", func() {
 						By("Creating a VirtualMachineGroup and a VM without required-required terms")
 						vmMemberNames = []string{vm1Name}
-						vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA5(manifestbuilders.VirtualMachineGroupYaml{
+						vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA5(manifestbuilders.VirtualMachineGroupParams{
 							Namespace: tmpNamespaceName,
 							Name:      vmgRootName,
 							BootOrder: []manifestbuilders.BootOrder{
@@ -4044,7 +4044,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 					It("Should reject new VMs and allow spec updates on existing VMs once the policy is deleted", func() {
 						By("Creating a VirtualMachineGroup and a VM with required-required host affinity")
 						vmMemberNames = []string{vm1Name}
-						vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA5(manifestbuilders.VirtualMachineGroupYaml{
+						vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA5(manifestbuilders.VirtualMachineGroupParams{
 							Namespace: tmpNamespaceName,
 							Name:      vmgRootName,
 							BootOrder: []manifestbuilders.BootOrder{
@@ -4225,7 +4225,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 					num := rand.IntN(len(namespaceZones.Items))
 					preferredZone := namespaceZones.Items[num].Name
 
-					aafGroupParameters := manifestbuilders.VirtualMachineGroupYaml{
+					aafGroupParameters := manifestbuilders.VirtualMachineGroupParams{
 						Namespace: tmpNamespaceName,
 						Name:      aafGroupName,
 						BootOrder: []manifestbuilders.BootOrder{
@@ -4241,7 +4241,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 					Expect(err).NotTo(HaveOccurred(), "failed to build VirtualMachineGroup")
 					Expect(svClusterClient.Create(ctx, aafGroup)).To(Succeed(), "failed to create VirtualMachineGroup")
 
-					afGroupParameters := manifestbuilders.VirtualMachineGroupYaml{
+					afGroupParameters := manifestbuilders.VirtualMachineGroupParams{
 						Namespace: tmpNamespaceName,
 						Name:      afGroupName,
 						BootOrder: []manifestbuilders.BootOrder{
@@ -4380,7 +4380,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 				By("Creating a VirtualMachineGroup with 6 VM-kind members across 3 tiers")
 
-				vmgParameters := manifestbuilders.VirtualMachineGroupYaml{
+				vmgParameters := manifestbuilders.VirtualMachineGroupParams{
 					Namespace: tmpNamespaceName,
 					Name:      vmgRootName,
 					BootOrder: []manifestbuilders.BootOrder{
@@ -4897,7 +4897,7 @@ func newVMGroup(
 
 	GinkgoHelper()
 
-	g, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupYaml{
+	g, err := manifestbuilders.VirtualMachineGroupWithBootOrderA6(manifestbuilders.VirtualMachineGroupParams{
 		Namespace: namespace,
 		Name:      name,
 		GroupName: parent,
@@ -5379,7 +5379,7 @@ func createVMGroupWithVMs(
 	}
 
 	group, err := manifestbuilders.VirtualMachineGroupWithBootOrderA5(
-		manifestbuilders.VirtualMachineGroupYaml{
+		manifestbuilders.VirtualMachineGroupParams{
 			Namespace: namespace,
 			Name:      groupName,
 			BootOrder: []manifestbuilders.BootOrder{{Members: members}},

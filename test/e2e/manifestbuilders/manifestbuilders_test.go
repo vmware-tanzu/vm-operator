@@ -23,8 +23,8 @@ import (
 	mb "github.com/vmware-tanzu/vm-operator/test/e2e/manifestbuilders"
 )
 
-func minimalVM() mb.VirtualMachineYaml {
-	return mb.VirtualMachineYaml{
+func minimalVM() mb.VirtualMachineParams {
+	return mb.VirtualMachineParams{
 		Namespace:        "my-ns",
 		Name:             "my-vm",
 		VMClassName:      "best-effort-small",
@@ -101,7 +101,7 @@ var _ = Describe("Manifest builders", func() {
 		}, "vmsvc-pwd", "vmware"),
 	)
 
-	// VirtualMachineYaml's Hardware is a v1alpha6 type that VirtualMachineA5
+	// VirtualMachineParams's Hardware is a v1alpha6 type that VirtualMachineA5
 	// copies into its v1alpha5 equivalent. Filling every field with a non-nil
 	// value catches a field that exists in both versions but was not copied.
 	It("VirtualMachineA5 copies every v1alpha6 Hardware field", func() {

@@ -28,7 +28,7 @@ type PVC struct {
 	ApplicationType vmopv1.VolumeApplicationType        `json:"application_type,omitempty"`
 }
 
-type VirtualMachineYaml struct {
+type VirtualMachineParams struct {
 	Namespace        string                             `json:"namespace,omitempty"`
 	Name             string                             `json:"name,omitempty"`
 	ImageName        string                             `json:"image_name,omitempty"`

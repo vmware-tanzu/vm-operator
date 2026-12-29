@@ -111,13 +111,13 @@ func VMGroupPublishRequestSpec(ctx context.Context, inputGetter func() VMGroupPu
 	}
 
 	createVMGroups := func() {
-		vmservice.CreateVMGroup(ctx, vmSvcClusterProxy, manifestbuilders.VirtualMachineGroupYaml{
+		vmservice.CreateVMGroup(ctx, vmSvcClusterProxy, manifestbuilders.VirtualMachineGroupParams{
 			Namespace: vmSvcNamespace,
 			Name:      vmChildGroupName,
 			GroupName: vmGroupName,
 			Members:   []vmopv1.GroupMember{{Kind: "VirtualMachine", Name: vm1Name}},
 		})
-		vmservice.CreateVMGroup(ctx, vmSvcClusterProxy, manifestbuilders.VirtualMachineGroupYaml{
+		vmservice.CreateVMGroup(ctx, vmSvcClusterProxy, manifestbuilders.VirtualMachineGroupParams{
 			Namespace: vmSvcNamespace,
 			Name:      vmGroupName,
 			Members: []vmopv1.GroupMember{
@@ -197,11 +197,11 @@ func VMGroupPublishRequestSpec(ctx context.Context, inputGetter func() VMGroupPu
 	})
 
 	deleteVMGroups := func() {
-		vmservice.DeleteVMGroup(ctx, vmSvcClusterProxy, vmSvcE2EConfig, manifestbuilders.VirtualMachineGroupYaml{
+		vmservice.DeleteVMGroup(ctx, vmSvcClusterProxy, vmSvcE2EConfig, manifestbuilders.VirtualMachineGroupParams{
 			Namespace: vmSvcNamespace,
 			Name:      vmChildGroupName,
 		})
-		vmservice.DeleteVMGroup(ctx, vmSvcClusterProxy, vmSvcE2EConfig, manifestbuilders.VirtualMachineGroupYaml{
+		vmservice.DeleteVMGroup(ctx, vmSvcClusterProxy, vmSvcE2EConfig, manifestbuilders.VirtualMachineGroupParams{
 			Namespace: vmSvcNamespace,
 			Name:      vmGroupName,
 		})
@@ -348,7 +348,7 @@ func newVMGroupPublishRequest(
 // newGroupMemberVM returns a VirtualMachine that joins the named group.
 //
 // The VM is built as a typed struct rather than rendered YAML because
-// promoteDisksMode is not a field on the shared VirtualMachineYaml fixture, and
+// promoteDisksMode is not a field on the shared VirtualMachineParams fixture, and
 // this spec needs it: the spec publishes the same VM three times, and the
 // second and third publishes land in the window where a background PromoteDisks
 // task is running on the source VM. Observed on a loaded testbed: the first

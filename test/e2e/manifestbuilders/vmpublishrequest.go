@@ -28,7 +28,7 @@ type VirtualMachinePublishRequestTargetLocation struct {
 	Name string `json:"name,omitempty"`
 }
 
-type VirtualMachinePublishRequestYaml struct {
+type VirtualMachinePublishRequestParams struct {
 	Namespace string                             `json:"namespace,omitempty"`
 	Name      string                             `json:"name,omitempty"`
 	Source    VirtualMachinePublishRequestSource `json:"source,omitempty"`
@@ -36,25 +36,25 @@ type VirtualMachinePublishRequestYaml struct {
 }
 
 // VirtualMachinePublishRequestA2 returns the v1alpha2
-// VirtualMachinePublishRequest described by vmPublishRequestYaml.
-func VirtualMachinePublishRequestA2(vmPublishRequestYaml VirtualMachinePublishRequestYaml) *vmopv1a2.VirtualMachinePublishRequest {
+// VirtualMachinePublishRequest described by vmPublishRequestParams.
+func VirtualMachinePublishRequestA2(vmPublishRequestParams VirtualMachinePublishRequestParams) *vmopv1a2.VirtualMachinePublishRequest {
 	return &vmopv1a2.VirtualMachinePublishRequest{
 		TypeMeta: typeMeta(vmopv1a2.GroupVersion.String(), "VirtualMachinePublishRequest"),
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      vmPublishRequestYaml.Name,
-			Namespace: vmPublishRequestYaml.Namespace,
+			Name:      vmPublishRequestParams.Name,
+			Namespace: vmPublishRequestParams.Namespace,
 		},
 		Spec: vmopv1a2.VirtualMachinePublishRequestSpec{
 			Source: vmopv1a2.VirtualMachinePublishRequestSource{
-				Name: vmPublishRequestYaml.Source.Name,
+				Name: vmPublishRequestParams.Source.Name,
 			},
 			Target: vmopv1a2.VirtualMachinePublishRequestTarget{
 				Item: vmopv1a2.VirtualMachinePublishRequestTargetItem{
-					Name:        vmPublishRequestYaml.Target.Item.Name,
-					Description: vmPublishRequestYaml.Target.Item.Description,
+					Name:        vmPublishRequestParams.Target.Item.Name,
+					Description: vmPublishRequestParams.Target.Item.Description,
 				},
 				Location: vmopv1a2.VirtualMachinePublishRequestTargetLocation{
-					Name: vmPublishRequestYaml.Target.Location.Name,
+					Name: vmPublishRequestParams.Target.Location.Name,
 				},
 			},
 		},

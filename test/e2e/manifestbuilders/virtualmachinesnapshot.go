@@ -4,7 +4,7 @@
 
 package manifestbuilders
 
-type VirtualMachineSnapshotYaml struct {
+type VirtualMachineSnapshotParams struct {
 	Namespace        string `json:"namespace,omitempty"`
 	Name             string `json:"name,omitempty"`
 	VMName           string `json:"vmName,omitempty"`

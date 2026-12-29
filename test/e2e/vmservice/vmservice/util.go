@@ -585,7 +585,7 @@ func VerifySubnetOrSubnetSetCreation(ctx context.Context, config *config.E2EConf
 			}
 		}
 		g.Expect(ready).To(BeTrue(), "%s %s/%s is not realized: %s", kind, ns, name, msg)
-	}, config.GetIntervals("default", "wait-subnet-creation")...).Should(Succeed(), "Timed out waiting for %s %s to be created in namespace %s", kind, ns, name)
+	}, config.GetIntervals("default", "wait-subnet-creation")...).Should(Succeed(), "Timed out waiting for %s %s/%s to be created", kind, ns, name)
 }
 
 func VerifyWebConsoleRequestCreation(ctx context.Context, config *config.E2EConfig, svClusterClient ctrlclient.Client, ns, webconsoleName string) {
@@ -1240,7 +1240,7 @@ func LabelVM(ctx context.Context, clusterProxy *common.VMServiceClusterProxy, vm
 func CreateVMGroup(
 	ctx context.Context,
 	vmSvcClusterProxy e2eframework.ClusterProxyInterface,
-	params manifestbuilders.VirtualMachineGroupYaml,
+	params manifestbuilders.VirtualMachineGroupParams,
 ) {
 	vmGroup := manifestbuilders.VirtualMachineGroupA5(params)
 	framework.Logf("Create VirtualMachineGroup: %s/%s", params.Namespace, params.Name)
@@ -1251,7 +1251,7 @@ func DeleteVMGroup(
 	ctx context.Context,
 	vmSvcClusterProxy e2eframework.ClusterProxyInterface,
 	vmSvcE2EConfig *config.E2EConfig,
-	params manifestbuilders.VirtualMachineGroupYaml,
+	params manifestbuilders.VirtualMachineGroupParams,
 ) {
 	vmGroup := manifestbuilders.VirtualMachineGroupA5(params)
 	framework.Logf("Delete VirtualMachineGroup: %s/%s", params.Namespace, params.Name)
@@ -1282,7 +1282,7 @@ func CreateVMGroupPub(
 func CreateVMSnapshot(
 	ctx context.Context,
 	vmSvcClusterProxy e2eframework.ClusterProxyInterface,
-	params manifestbuilders.VirtualMachineSnapshotYaml,
+	params manifestbuilders.VirtualMachineSnapshotParams,
 ) {
 	vmSnapshot := &vmopv1.VirtualMachineSnapshot{
 		ObjectMeta: metav1.ObjectMeta{

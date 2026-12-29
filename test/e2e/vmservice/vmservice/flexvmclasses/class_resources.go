@@ -173,7 +173,7 @@ func ClassResourcesSpec(ctx context.Context, inputGetter func() SpecInput) {
 
 		ginkgo.By("creating a v1alpha5 VirtualMachine from the class")
 		vmName := "flex-legacy-vm-" + capiutil.RandomString(6)
-		vm := manifestbuilders.VirtualMachineA5(manifestbuilders.VirtualMachineYaml{
+		vm := manifestbuilders.VirtualMachineA5(manifestbuilders.VirtualMachineParams{
 			Namespace: input.WCPNamespaceName, Name: vmName, ImageName: imageName,
 			VMClassName: className, StorageClassName: storage, PowerState: "PoweredOff",
 		})

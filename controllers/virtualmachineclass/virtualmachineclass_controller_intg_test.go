@@ -464,5 +464,10 @@ func intgTestsReconcile() {
 			zone.ReservedProfileName.Default = ptr.To("bronze")
 			Expect(updateStatus()).To(MatchError(ContainSubstring("default must be allowed")))
 		})
+
+		It("Should reject an allowed value that is listed twice", func() {
+			zone.ReservedProfileName.Allowed = &[]string{"gold", "silver", "gold"}
+			Expect(updateStatus()).To(MatchError(ContainSubstring("Duplicate value")))
+		})
 	})
 }

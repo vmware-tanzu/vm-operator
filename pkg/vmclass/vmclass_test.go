@@ -1041,15 +1041,15 @@ var _ = Describe("SetMergedInventoryStatus", Label(testlabels.API), func() {
 	})
 
 	It("permits any value when the union has more items than the schema permits", func() {
-		list := func(prefix string) *vmopv1.EnumPolicy {
-			allowed := make([]string, 40)
+		list := func(prefix string, n int) zoneStatus {
+			allowed := make([]string, n)
 			for i := range allowed {
-				allowed[i] = prefix + string(rune('A'+i))
+				allowed[i] = fmt.Sprintf("%s-%d", prefix, i)
 			}
-			return &vmopv1.EnumPolicy{Default: &allowed[0], Allowed: &allowed}
+			return zoneStatus{ReservedProfileName: &vmopv1.EnumPolicy{Default: &allowed[0], Allowed: &allowed}}
 		}
-		out := merged(zoneStatus{ReservedProfileName: list("x")}, zoneStatus{ReservedProfileName: list("y")})
-		Expect(out.ReservedProfileName.Allowed).To(BeNil())
+		Expect(*merged(list("x", 128), list("y", 128)).ReservedProfileName.Allowed).To(HaveLen(256))
+		Expect(merged(list("x", 128), list("y", 129)).ReservedProfileName.Allowed).To(BeNil())
 	})
 
 	Context("resources", func() {

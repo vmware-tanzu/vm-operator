@@ -1501,7 +1501,7 @@ spec:
                     properties:
                       allowed:
                         description: |-
-                          Allowed lists the values a VM may have, at most 64 unique values, each 0 or
+                          Allowed lists the values a VM may have, at most 256 unique values, each 0 or
                           greater. When set, a value that is not listed is not permitted, and when
                           empty, no value is permitted.
                           If unset, any valid value is allowed.
@@ -1509,7 +1509,7 @@ spec:
                           format: int32
                           minimum: 0
                           type: integer
-                        maxItems: 64
+                        maxItems: 256
                         type: array
                         x-kubernetes-list-type: set
                       count:
@@ -1885,14 +1885,14 @@ spec:
                       allowed:
                         description: |-
                           Allowed contains the permitted values. An empty list permits none. The
-                          list holds at most 64 unique values of at most 253 characters each.
+                          list holds at most 256 unique values of at most 253 characters each.
                           If unset, any value is permitted.
                         items:
                           maxLength: 253
                           type: string
-                        maxItems: 64
+                        maxItems: 256
                         type: array
-                        x-kubernetes-list-type: atomic
+                        x-kubernetes-list-type: set
                       default:
                         description: |-
                           Default is the value supplied by this class, at most 253 characters. It must
@@ -1914,9 +1914,6 @@ spec:
                     - message: default must be allowed
                       rule: '!has(self.default) || !has(self.allowed) || self.default
                         in self.allowed'
-                    - message: allowed values must be unique
-                      rule: '!has(self.allowed) || self.allowed.all(x, self.allowed.exists_one(y,
-                        y == x))'
                   nestedHardwareVirtualizationEnabled:
                     description: |-
                       NestedHardwareVirtualizationEnabled exposes hardware-assisted
@@ -2913,14 +2910,14 @@ spec:
                   allowed:
                     description: |-
                       Allowed contains the permitted values. An empty list permits none. The
-                      list holds at most 64 unique values of at most 253 characters each.
+                      list holds at most 256 unique values of at most 253 characters each.
                       If unset, any value is permitted.
                     items:
                       maxLength: 253
                       type: string
-                    maxItems: 64
+                    maxItems: 256
                     type: array
-                    x-kubernetes-list-type: atomic
+                    x-kubernetes-list-type: set
                   default:
                     description: |-
                       Default is the value supplied by this class, at most 253 characters. It must
@@ -2950,9 +2947,6 @@ spec:
                 - message: default must be allowed
                   rule: '!has(self.default) || !has(self.allowed) || self.default
                     in self.allowed'
-                - message: allowed values must be unique
-                  rule: '!has(self.allowed) || self.allowed.all(x, self.allowed.exists_one(y,
-                    y == x))'
               reservedSlots:
                 description: |-
                   ReservedSlots describes the number of slots reserved for VMs that use

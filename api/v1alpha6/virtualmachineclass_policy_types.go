@@ -95,7 +95,6 @@ const (
 // instead of the schema, because a status that merges classes with different
 // defaults has an allowed list and no default.
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.allowed) || self.default in self.allowed",message="default must be allowed"
-// +kubebuilder:validation:XValidation:rule="!has(self.allowed) || self.allowed.all(x, self.allowed.exists_one(y, y == x))",message="allowed values must be unique"
 type EnumPolicy struct {
 	// Default is the value supplied by this class, at most 253 characters. It must
 	// be set when allowed is not empty, and must be one of the allowed values.
@@ -104,11 +103,11 @@ type EnumPolicy struct {
 	// +kubebuilder:validation:MaxLength=253
 	Default *string `json:"default,omitempty"`
 	// Allowed contains the permitted values. An empty list permits none. The
-	// list holds at most 64 unique values of at most 253 characters each.
+	// list holds at most 256 unique values of at most 253 characters each.
 	// If unset, any value is permitted.
 	// +optional
-	// +listType=atomic
-	// +kubebuilder:validation:MaxItems=64
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=256
 	// +kubebuilder:validation:items:MaxLength=253
 	Allowed *[]string `json:"allowed,omitempty"`
 	// Required disallows an empty value after defaulting.

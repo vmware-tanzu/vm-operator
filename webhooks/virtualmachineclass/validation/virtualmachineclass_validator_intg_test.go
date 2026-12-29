@@ -376,8 +376,8 @@ func intgTestsValidateCreate() {
 		Entry("accepts a required profile with a default among several allowed", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold"), Allowed: &[]string{"gold", "silver"}, Required: ptr.To(true)}
 		}, false),
-		Entry("rejects more than 64 allowed profiles", func(class *vmopv1.VirtualMachineClass) {
-			allowed := make([]string, 65)
+		Entry("rejects more than 256 allowed profiles", func(class *vmopv1.VirtualMachineClass) {
+			allowed := make([]string, 257)
 			for i := range allowed {
 				allowed[i] = fmt.Sprintf("profile-%d", i)
 			}
@@ -386,8 +386,8 @@ func intgTestsValidateCreate() {
 		Entry("rejects duplicate allowed profiles", func(class *vmopv1.VirtualMachineClass) {
 			class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold"), Allowed: &[]string{"gold", "silver", "gold"}}
 		}, true),
-		Entry("accepts 64 unique allowed profiles", func(class *vmopv1.VirtualMachineClass) {
-			allowed := make([]string, 64)
+		Entry("accepts 256 unique allowed profiles", func(class *vmopv1.VirtualMachineClass) {
+			allowed := make([]string, 256)
 			for i := range allowed {
 				allowed[i] = fmt.Sprintf("profile-%d", i)
 			}

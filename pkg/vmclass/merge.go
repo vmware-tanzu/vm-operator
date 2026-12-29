@@ -20,12 +20,8 @@ import (
 )
 
 // maxAllowedItems is the most items the schema permits in the allowed list of
-// an enum or an integer list.
-const maxAllowedItems = 64
-
-// maxAllowedEntries is the most entries the schema permits in the allowed list
-// of a resolved device policy.
-const maxAllowedEntries = 256
+// an enum, an integer list or a resolved device policy.
+const maxAllowedItems = 256
 
 // ClassZones is the zones of the system inventory of one class.
 type ClassZones struct {
@@ -497,7 +493,7 @@ func mergeAllowed[P, E any, K comparable](
 		g.keys = append(g.keys, k)
 	}
 
-	if len(groups) > maxAllowedEntries {
+	if len(groups) > maxAllowedItems {
 		return nil
 	}
 

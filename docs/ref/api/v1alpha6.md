@@ -690,7 +690,7 @@ _Appears in:_
 be set when allowed is not empty, and must be one of the allowed values.
 If unset, the class supplies no default value. |
 | `allowed` _string_ | Allowed contains the permitted values. An empty list permits none. The
-list holds at most 64 unique values of at most 253 characters each.
+list holds at most 256 unique values of at most 253 characters each.
 If unset, any value is permitted. |
 | `required` _boolean_ | Required disallows an empty value after defaulting.
 If unset, an empty value is permitted. |
@@ -957,7 +957,7 @@ not specify its own list. A list the VM specifies replaces it and is
 never merged with it. It holds at most 64 unique values, each 0 or greater,
 that allowed and denied permit, and their number must be within count.
 If unset, a VM gets no values by default. |
-| `allowed` _integer_ | Allowed lists the values a VM may have, at most 64 unique values, each 0 or
+| `allowed` _integer_ | Allowed lists the values a VM may have, at most 256 unique values, each 0 or
 greater. When set, a value that is not listed is not permitted, and when
 empty, no value is permitted.
 If unset, any valid value is allowed. |

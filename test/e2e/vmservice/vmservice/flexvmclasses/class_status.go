@@ -224,7 +224,7 @@ func expectClassConditions(
 
 	c := apimeta.FindStatusCondition(class.Status.Conditions, vmopv1.VirtualMachineClassConditionReady)
 	g.Expect(c).NotTo(BeNil())
-	g.Expect(c.Status == metav1.ConditionTrue).To(Equal(ready == len(zoneNames)), "Ready is %s: %s", c.Status, c.Message)
+	g.Expect(c.Status).To(Equal(statusOf(ready == len(zoneNames))), "Ready is %s: %s", c.Status, c.Message)
 
 	c = apimeta.FindStatusCondition(class.Status.Conditions, vmopv1.VirtualMachineClassConditionCompatible)
 	if ready == 0 {
@@ -232,7 +232,15 @@ func expectClassConditions(
 		return
 	}
 	g.Expect(c).NotTo(BeNil())
-	g.Expect(c.Status == metav1.ConditionTrue).To(Equal(compatible == ready), "Compatible is %s: %s", c.Status, c.Message)
+	g.Expect(c.Status).To(Equal(statusOf(compatible == ready)), "Compatible is %s: %s", c.Status, c.Message)
+}
+
+// statusOf returns the condition status for v.
+func statusOf(v bool) metav1.ConditionStatus {
+	if v {
+		return metav1.ConditionTrue
+	}
+	return metav1.ConditionFalse
 }
 
 // expectSystemZones asserts that the inventory of a system class has every

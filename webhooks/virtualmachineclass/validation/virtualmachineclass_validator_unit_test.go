@@ -277,6 +277,37 @@ func unitTestsValidateCreate() {
 		})
 	})
 
+	Context("a bound or allowed list with no default", func() {
+		create := func() admission.Response {
+			GinkgoHelper()
+			obj, err := builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.Obj = obj
+			return ctx.ValidateCreate(&ctx.WebhookRequestContext)
+		}
+
+		for _, c := range noDefaultCases() {
+			It("denies a class with no "+c.path, func() {
+				c.mutate(&ctx.vmClass.Spec)
+				response := create()
+				Expect(response.Allowed).To(BeFalse())
+				Expect(string(response.Result.Reason)).To(ContainSubstring(c.path + ": Required value"))
+				Expect(strings.Count(string(response.Result.Reason), "Required value")).To(Equal(1))
+
+				c.fix(&ctx.vmClass.Spec)
+				response = create()
+				Expect(response.Allowed).To(BeTrue(), "%v", response.Result)
+			})
+		}
+
+		It("allows ranges and enums that are open", func() {
+			ctx.vmClass.Spec.CPU = &vmopv1.ResourceQuantityRange{}
+			ctx.vmClass.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Allowed: &[]string{}}
+			response := create()
+			Expect(response.Allowed).To(BeTrue(), "%v", response.Result)
+		})
+	})
+
 	DescribeTable("create table", validateCreate,
 		Entry("should allow valid", createArgs{}, true, nil, nil),
 		Entry("should allow no cpu limit", createArgs{noCPULimit: true}, true, nil, nil),
@@ -622,6 +653,66 @@ func unitTestsValidateCreate() {
 	})
 }
 
+// noDefaultCase is a field that has a bound or an allowed value and no default.
+type noDefaultCase struct {
+	path   string
+	mutate func(*vmopv1.VirtualMachineClassSpec)
+	// fix gives the field a default.
+	fix func(*vmopv1.VirtualMachineClassSpec)
+}
+
+func noDefaultCases() []noDefaultCase {
+	q := func(s string) *resource.Quantity { return ptr.To(resource.MustParse(s)) }
+	f := func(s string) *vmopv1.CPUFrequency { return ptr.To(vmopv1.CPUFrequency(s)) }
+	type spec = vmopv1.VirtualMachineClassSpec
+	topology := func(cores, nodes *vmopv1.IntRange) *vmopv1.VirtualMachineClassCPUAdvancedPolicy {
+		return &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+			Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{CoresPerSocket: cores, VNUMANodeCount: nodes},
+		}
+	}
+	return []noDefaultCase{
+		{"spec.cpu.default",
+			func(s *spec) { s.CPU = &vmopv1.ResourceQuantityRange{Max: q("8")} },
+			func(s *spec) { s.CPU.Default = q("2") }},
+		{"spec.memory.default",
+			func(s *spec) { s.Memory = &vmopv1.ResourceQuantityRange{Min: q("1Gi")} },
+			func(s *spec) { s.Memory.Default = q("4Gi") }},
+		{"spec.hardware.version.default",
+			func(s *spec) { s.Hardware.Version = &vmopv1.IntRange{Min: ptr.To[int32](19)} },
+			func(s *spec) { s.Hardware.Version.Default = ptr.To[int32](21) }},
+		{"spec.resources.requests.cpuFrequency.default",
+			func(s *spec) { s.Resources.Requests.CPUFrequency = &vmopv1.CPUFrequencyRange{Max: f("2GHz")} },
+			func(s *spec) { s.Resources.Requests.CPUFrequency.Default = f("1GHz") }},
+		{"spec.resources.requests.memory.default",
+			func(s *spec) { s.Resources.Requests.Memory = &vmopv1.ResourceQuantityRange{Max: q("2Gi")} },
+			func(s *spec) { s.Resources.Requests.Memory.Default = q("1Gi") }},
+		{"spec.resources.limits.cpuFrequency.default",
+			func(s *spec) { s.Resources.Limits.CPUFrequency = &vmopv1.CPUFrequencyRange{Max: f("20GHz")} },
+			func(s *spec) { s.Resources.Limits.CPUFrequency.Default = f("10GHz") }},
+		{"spec.resources.limits.memory.default",
+			func(s *spec) { s.Resources.Limits.Memory = &vmopv1.ResourceQuantityRange{Max: q("20Gi")} },
+			func(s *spec) { s.Resources.Limits.Memory.Default = q("10Gi") }},
+		{"spec.cpuAdvanced.topology.coresPerSocket.default",
+			func(s *spec) { s.CPUAdvanced = topology(&vmopv1.IntRange{Max: ptr.To[int32](4)}, nil) },
+			func(s *spec) { s.CPUAdvanced.Topology.CoresPerSocket.Default = ptr.To[int32](1) }},
+		{"spec.cpuAdvanced.topology.vnumaNodeCount.default",
+			func(s *spec) {
+				s.CPUAdvanced = topology(vmopv1.FixedClassInt(1), &vmopv1.IntRange{Max: ptr.To[int32](4)})
+			},
+			func(s *spec) { s.CPUAdvanced.Topology.VNUMANodeCount.Default = ptr.To[int32](1) }},
+		{"spec.cpuAdvanced.latencySensitivity.default",
+			func(s *spec) {
+				s.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+					LatencySensitivity: &vmopv1.EnumPolicy{Allowed: &[]string{"Normal", "High"}},
+				}
+			},
+			func(s *spec) { s.CPUAdvanced.LatencySensitivity.Default = ptr.To("Normal") }},
+		{"spec.reservedProfileName.default",
+			func(s *spec) { s.ReservedProfileName = &vmopv1.EnumPolicy{Allowed: &[]string{"gold"}} },
+			func(s *spec) { s.ReservedProfileName.Default = ptr.To("gold") }},
+	}
+}
+
 func vGPUPolicy(allowed, denied []string) *vmopv1.VGPUDeviceListPolicy {
 	policy := &vmopv1.VGPUDeviceListPolicy{}
 	if allowed != nil {
@@ -734,6 +825,37 @@ func unitTestsValidateUpdate() {
 	reqPath := field.NewPath("spec", "resources", "requests")
 	invalidCPUField := field.Invalid(reqPath.Child("cpuFrequency"), "2GHz", "CPU request must not be larger than the CPU limit")
 	invalidMemField := field.Invalid(reqPath.Child("memory"), "2Gi", "memory request must not be larger than the memory limit")
+	Context("a bound or allowed list with no default", func() {
+		update := func() admission.Response {
+			GinkgoHelper()
+			var err error
+			ctx.WebhookRequestContext.OldObj, err = builder.ToUnstructured(ctx.oldVMClass)
+			Expect(err).ToNot(HaveOccurred())
+			ctx.WebhookRequestContext.Obj, err = builder.ToUnstructured(ctx.vmClass)
+			Expect(err).ToNot(HaveOccurred())
+			return ctx.ValidateUpdate(&ctx.WebhookRequestContext)
+		}
+
+		for _, c := range noDefaultCases() {
+			It("denies an update that removes "+c.path, func() {
+				c.mutate(&ctx.oldVMClass.Spec)
+				c.fix(&ctx.oldVMClass.Spec)
+				c.mutate(&ctx.vmClass.Spec)
+				response := update()
+				Expect(response.Allowed).To(BeFalse())
+				Expect(string(response.Result.Reason)).To(ContainSubstring(c.path + ": Required value"))
+			})
+
+			It("allows an update of a class that already has no "+c.path, func() {
+				c.mutate(&ctx.oldVMClass.Spec)
+				c.mutate(&ctx.vmClass.Spec)
+				ctx.vmClass.Spec.Description = "changed"
+				response := update()
+				Expect(response.Allowed).To(BeTrue(), "%v", response.Result)
+			})
+		}
+	})
+
 	DescribeTable("update requests and limits", validateUpdate,
 		Entry("should deny a CPU request raised above its limit", updateArgs{invalidCPURequest: true}, false, invalidCPUField.Error(), nil),
 		Entry("should deny a memory request raised above its limit", updateArgs{invalidMemoryRequest: true}, false, invalidMemField.Error(), nil),

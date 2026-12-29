@@ -38,60 +38,183 @@ type Zone struct {
 	ConfigOptions map[int32]*vimv1.VirtualMachineConfigOptionsStatus
 }
 
-// SetStatus sets the zones and the Ready condition of the class from the
-// zones it covers, and sets status.observedGeneration. Conditions keep their
+// SetInventoryStatus sets the status of the inventory of one class to what a
+// VM of a class with the given spec can get in each zone. Conditions keep their
 // last transition time when their state does not change.
-func SetStatus(class *vmopv1.VirtualMachineClass, zones []Zone) {
-	old := map[string][]metav1.Condition{}
-	for _, z := range class.Status.Zones {
-		old[z.Name] = z.Conditions
-	}
+func SetInventoryStatus(
+	inv *vmopv1.VirtualMachineClassInventory,
+	spec *vmopv1.VirtualMachineClassSpec,
+	zones []Zone) {
 
-	var (
-		out      = make([]vmopv1.VirtualMachineClassZoneStatus, 0, len(zones))
-		notReady []string
-	)
+	old := zoneConditions(inv)
+	out := make([]vmopv1.VirtualMachineClassZoneStatus, 0, len(zones))
 	for _, zone := range zones {
-		z := zoneStatus(&class.Spec, zone, old[zone.Name], class.Generation)
-		if zone.NotReady != "" {
-			notReady = append(notReady, zone.Name)
-		}
-		out = append(out, z)
+		out = append(out, zoneStatus(spec, zone, old[zone.Name], inv.Generation))
 	}
-	slices.SortFunc(out, func(a, b vmopv1.VirtualMachineClassZoneStatus) int {
+	setInventoryZones(inv, out)
+}
+
+// zoneConditions returns the conditions of each zone of the inventory, by zone.
+func zoneConditions(inv *vmopv1.VirtualMachineClassInventory) map[string][]metav1.Condition {
+	out := map[string][]metav1.Condition{}
+	for _, z := range inv.Status.Zones {
+		out[z.Name] = z.Conditions
+	}
+	return out
+}
+
+// setInventoryZones sets the zones, sorted by name, and what follows from them.
+func setInventoryZones(
+	inv *vmopv1.VirtualMachineClassInventory,
+	zones []vmopv1.VirtualMachineClassZoneStatus) {
+
+	slices.SortFunc(zones, func(a, b vmopv1.VirtualMachineClassZoneStatus) int {
 		return cmp.Compare(a.Name, b.Name)
 	})
+	if len(zones) == 0 {
+		zones = nil
+	}
+	inv.Status.Zones = zones
+	inv.Status.ObservedGeneration = inv.Generation
+	inv.Status.Conditions = setCondition(inv.Status.Conditions, readyCondition(zones), inv.Generation)
+}
+
+// readyCondition returns the Ready condition of a class or an inventory from
+// its zones.
+func readyCondition(zones []vmopv1.VirtualMachineClassZoneStatus) *metav1.Condition {
+	var notReady []string
+	for _, z := range zones {
+		if !zoneReady(&z) {
+			notReady = append(notReady, z.Name)
+		}
+	}
+	if len(notReady) == 0 {
+		return pkgcond.TrueCondition(vmopv1.VirtualMachineClassConditionReady)
+	}
 	slices.Sort(notReady)
+	return pkgcond.FalseCondition(
+		vmopv1.VirtualMachineClassConditionReady,
+		vmopv1.VirtualMachineClassReasonZonesNotReady,
+		"the class is not available in zones: %s",
+		strings.Join(notReady, ", "))
+}
 
-	if len(out) == 0 {
-		out = nil
+func zoneReady(z *vmopv1.VirtualMachineClassZoneStatus) bool {
+	return pkgcond.Conditions(z.Conditions).IsTrue(vmopv1.VirtualMachineClassConditionReady)
+}
+
+// SelectZones returns the zones of the system inventory of a class with the
+// given names, sorted by name. A name the inventory does not have gives a zone
+// that is not ready.
+func SelectZones(
+	zones []vmopv1.VirtualMachineClassZoneStatus,
+	names []string) []vmopv1.VirtualMachineClassZoneStatus {
+
+	names = slices.Clone(names)
+	slices.Sort(names)
+	names = slices.Compact(names)
+
+	out := make([]vmopv1.VirtualMachineClassZoneStatus, 0, len(names))
+	for _, name := range names {
+		i := slices.IndexFunc(zones, func(z vmopv1.VirtualMachineClassZoneStatus) bool {
+			return z.Name == name
+		})
+		if i >= 0 {
+			out = append(out, *zones[i].DeepCopy())
+			continue
+		}
+		out = append(out, vmopv1.VirtualMachineClassZoneStatus{
+			Name: name,
+			Conditions: []metav1.Condition{*pkgcond.FalseCondition(
+				vmopv1.VirtualMachineClassConditionReady,
+				vmopv1.VirtualMachineClassReasonResourcesNotAvailable,
+				"the zone's resources are not available yet")},
+		})
 	}
-	class.Status.Zones = out
+	return out
+}
+
+// SetClassStatus sets the conditions of the class from the zones it covers, and
+// sets status.observedGeneration.
+func SetClassStatus(
+	class *vmopv1.VirtualMachineClass,
+	zones []vmopv1.VirtualMachineClassZoneStatus) {
+
 	class.Status.ObservedGeneration = class.Generation
+	class.Status.Conditions = setCondition(
+		class.Status.Conditions, readyCondition(zones), class.Generation)
 
-	var c *metav1.Condition
-	if len(notReady) > 0 {
-		c = pkgcond.FalseCondition(
-			vmopv1.VirtualMachineClassConditionReady,
-			vmopv1.VirtualMachineClassReasonZonesNotReady,
-			"the class is not available in zones: %s",
-			strings.Join(notReady, ", "))
+	if c := compatibleCondition(zones); c != nil {
+		class.Status.Conditions = setCondition(class.Status.Conditions, c, class.Generation)
 	} else {
-		c = pkgcond.TrueCondition(vmopv1.VirtualMachineClassConditionReady)
+		deleteCompatible(class)
 	}
-	class.Status.Conditions = setCondition(class.Status.Conditions, c, class.Generation)
+}
+
+// compatibleCondition summarizes the Compatible conditions of the zones that
+// are ready. It returns nil when no zone is ready.
+func compatibleCondition(zones []vmopv1.VirtualMachineClassZoneStatus) *metav1.Condition {
+	var (
+		messages []string
+		reason   string
+		ready    bool
+	)
+	for i := range zones {
+		z := &zones[i]
+		if !zoneReady(z) {
+			continue
+		}
+		c := pkgcond.Conditions(z.Conditions).Get(vmopv1.VirtualMachineClassConditionCompatible)
+		if c == nil {
+			continue
+		}
+		ready = true
+		if c.Status == metav1.ConditionTrue {
+			continue
+		}
+		messages = append(messages, z.Name+": "+c.Message)
+		if reason != vmopv1.VirtualMachineClassReasonNotCompliant {
+			reason = c.Reason
+		}
+	}
+	switch {
+	case !ready:
+		return nil
+	case len(messages) == 0:
+		return pkgcond.TrueCondition(vmopv1.VirtualMachineClassConditionCompatible)
+	}
+	return pkgcond.FalseCondition(
+		vmopv1.VirtualMachineClassConditionCompatible, reason,
+		"%s", strings.Join(messages, "; "))
 }
 
 // SetEvaluationFailed marks the class not ready because it cannot be
 // evaluated. The message does not carry the error, which may name the
-// infrastructure; the caller logs it. The zones and status.observedGeneration are not changed, so the
-// zones still describe the generation that observedGeneration names.
+// infrastructure; the caller logs it. The Compatible condition and
+// status.observedGeneration are not changed, so they still describe the
+// generation that observedGeneration names.
 func SetEvaluationFailed(class *vmopv1.VirtualMachineClass) {
 	c := pkgcond.FalseCondition(
 		vmopv1.VirtualMachineClassConditionReady,
 		vmopv1.VirtualMachineClassReasonEvaluationFailed,
 		"the class cannot be evaluated, retrying")
 	class.Status.Conditions = setCondition(class.Status.Conditions, c, class.Generation)
+}
+
+// SetNotEvaluated marks a class outside the system namespace not ready because
+// the class of the same name in the system namespace has no inventory.
+func SetNotEvaluated(class *vmopv1.VirtualMachineClass) {
+	c := pkgcond.FalseCondition(
+		vmopv1.VirtualMachineClassConditionReady,
+		vmopv1.VirtualMachineClassReasonNotEvaluated,
+		"the class is not evaluated yet, or it does not exist in the system namespace")
+	class.Status.Conditions = setCondition(class.Status.Conditions, c, class.Generation)
+	deleteCompatible(class)
+}
+
+func deleteCompatible(class *vmopv1.VirtualMachineClass) {
+	class.Status.Conditions = pkgcond.Conditions(class.Status.Conditions).
+		Delete(vmopv1.VirtualMachineClassConditionCompatible)
 }
 
 func zoneStatus(

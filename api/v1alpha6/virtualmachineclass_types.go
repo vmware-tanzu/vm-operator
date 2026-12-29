@@ -328,35 +328,22 @@ type VirtualMachineClassStatus struct {
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
-	// Conditions describes the observed conditions of the class:
-	// VirtualMachineClassReady. It is True when the class can be evaluated
-	// and is available in every zone it covers. It does not include
-	// VirtualMachineClassCompatible, which is reported per zone in zones. A
-	// consumer that needs per-zone detail reads zones[].conditions. The
-	// condition is display only.
+	// Conditions describes the observed conditions of the class in the zones
+	// it covers: every zone for a class in the system namespace, and the
+	// zones of the namespace for any other class.
+	//
+	// VirtualMachineClassReady is True when the class can be evaluated and is
+	// available in every zone. VirtualMachineClassCompatible is True when the
+	// class is delivered as written in every zone where it is available. It is
+	// not set when the class is available in no zone.
+	//
+	// The conditions are display only. A VirtualMachineClassInventory has the
+	// limits in each zone.
 	// If unset, no conditions have been reported for the class yet.
 	// +optional
 	// +listType=map
 	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
-
-	// TODO: Raise MaxItems once the CEL cost of the reused spec types is
-	// bounded. The quantity rules of ResourceQuantityRange (default within
-	// min and max, request within limit) parse int-or-string values with no
-	// maxLength, so the API server prices each parse at the request size
-	// limit. With 6 or more zones, the total cost of the CRD's rules exceeds
-	// the budget. A namespace can use at most 3 zones today. Options: add
-	// maxLength to the quantity fields after controller-gen runs, or move
-	// the type-level rules to the spec fields.
-
-	// Zones describes, for each zone the class covers, what a VM of the class
-	// can get there. It holds at most 4 zones.
-	// If unset, no zone status has been reported for the class yet.
-	// +optional
-	// +listType=map
-	// +listMapKey=name
-	// +kubebuilder:validation:MaxItems=4
-	Zones []VirtualMachineClassZoneStatus `json:"zones,omitempty"`
 }
 
 // +kubebuilder:object:root=true

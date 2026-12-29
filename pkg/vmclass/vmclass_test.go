@@ -373,8 +373,11 @@ var _ = Describe("IntersectZone with hardware version options", Label(testlabels
 	})
 })
 
-var _ = Describe("SetStatus", Label(testlabels.API), func() {
-	var class *vmopv1.VirtualMachineClass
+var _ = Describe("SetInventoryStatus", Label(testlabels.API), func() {
+	var (
+		class *vmopv1.VirtualMachineClass
+		inv   *vmopv1.VirtualMachineClassInventory
+	)
 
 	ready := func() vimv1.ConfigTarget {
 		ct := vimv1.ConfigTarget{}
@@ -385,19 +388,21 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 	BeforeEach(func() {
 		class = &vmopv1.VirtualMachineClass{}
 		class.Generation = 3
+		inv = &vmopv1.VirtualMachineClassInventory{}
+		inv.Generation = 3
 		class.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
 	})
 
 	It("reports a compatible zone and a ready class", func() {
 		class.Spec.CPU = qrange("1", "2", "8")
-		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
+		pkgvmclass.SetInventoryStatus(inv, &class.Spec, []pkgvmclass.Zone{
 			{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}},
 		})
 
-		Expect(class.Status.ObservedGeneration).To(Equal(int64(3)))
-		Expect(pkgcond.Conditions(class.Status.Conditions).IsTrue(vmopv1.VirtualMachineClassConditionReady)).To(BeTrue())
-		Expect(class.Status.Zones).To(HaveLen(1))
-		z := class.Status.Zones[0]
+		Expect(inv.Status.ObservedGeneration).To(Equal(int64(3)))
+		Expect(pkgcond.Conditions(inv.Status.Conditions).IsTrue(vmopv1.VirtualMachineClassConditionReady)).To(BeTrue())
+		Expect(inv.Status.Zones).To(HaveLen(1))
+		z := inv.Status.Zones[0]
 		Expect(z.CPU).To(Equal(qrange("1", "2", "8")))
 		Expect(cond(z.Conditions, vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionTrue))
 		c := cond(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible)
@@ -407,10 +412,10 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 
 	It("shows the zone's max for a range with only a default", func() {
 		class.Spec.CPU = qrange("", "4", "")
-		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
+		pkgvmclass.SetInventoryStatus(inv, &class.Spec, []pkgvmclass.Zone{
 			{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}},
 		})
-		z := class.Status.Zones[0]
+		z := inv.Status.Zones[0]
 		Expect(z.CPU.Min).To(BeNil())
 		Expect(z.CPU.Default.Value()).To(Equal(int64(4)))
 		Expect(z.CPU.Max.Value()).To(Equal(int64(64)))
@@ -420,10 +425,10 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 
 	It("reports Narrowed for a clamped section", func() {
 		class.Spec.CPU = qrange("1", "2", "128")
-		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
+		pkgvmclass.SetInventoryStatus(inv, &class.Spec, []pkgvmclass.Zone{
 			{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}},
 		})
-		z := class.Status.Zones[0]
+		z := inv.Status.Zones[0]
 		Expect(z.CPU.Max.Value()).To(Equal(int64(64)))
 		c := cond(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible)
 		Expect(c.Status).To(Equal(metav1.ConditionFalse))
@@ -436,10 +441,10 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 		class.Spec.Memory = qrange("", "2Ti", "")
 		ct := ready()
 		ct.Status.SupportedMaxMem = qty("1Ti")
-		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
+		pkgvmclass.SetInventoryStatus(inv, &class.Spec, []pkgvmclass.Zone{
 			{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ct}},
 		})
-		z := class.Status.Zones[0]
+		z := inv.Status.Zones[0]
 		Expect(z.Memory).To(BeNil())
 		Expect(z.CPU).ToNot(BeNil())
 		c := cond(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible)
@@ -450,7 +455,7 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 
 	It("reports a zone that is not ready, with no Compatible and no sections", func() {
 		class.Spec.CPU = qrange("1", "2", "8")
-		class.Status.Zones = []vmopv1.VirtualMachineClassZoneStatus{{
+		inv.Status.Zones = []vmopv1.VirtualMachineClassZoneStatus{{
 			Name: "zone-b",
 			Conditions: []metav1.Condition{{
 				Type:   vmopv1.VirtualMachineClassConditionCompatible,
@@ -458,13 +463,13 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 				Reason: "True",
 			}},
 		}}
-		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
+		pkgvmclass.SetInventoryStatus(inv, &class.Spec, []pkgvmclass.Zone{
 			{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}},
 			{Name: "zone-b", NotReady: "the zone's resources are not available yet"},
 		})
 
-		Expect(class.Status.Zones).To(HaveLen(2))
-		z := class.Status.Zones[1]
+		Expect(inv.Status.Zones).To(HaveLen(2))
+		z := inv.Status.Zones[1]
 		Expect(z.Name).To(Equal("zone-b"))
 		Expect(z.CPU).To(BeNil())
 		c := cond(z.Conditions, vmopv1.VirtualMachineClassConditionReady)
@@ -472,17 +477,17 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 		Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonResourcesNotAvailable))
 		Expect(cond(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible)).To(BeNil())
 
-		Expect(pkgcond.Conditions(class.Status.Conditions).GetReason(vmopv1.VirtualMachineClassConditionReady)).
+		Expect(pkgcond.Conditions(inv.Status.Conditions).GetReason(vmopv1.VirtualMachineClassConditionReady)).
 			To(Equal(vmopv1.VirtualMachineClassReasonZonesNotReady))
-		Expect(pkgcond.Conditions(class.Status.Conditions).GetMessage(vmopv1.VirtualMachineClassConditionReady)).
+		Expect(pkgcond.Conditions(inv.Status.Conditions).GetMessage(vmopv1.VirtualMachineClassConditionReady)).
 			To(ContainSubstring("zone-b"))
 	})
 
 	It("omits every unlisted section under Deny", func() {
-		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
+		pkgvmclass.SetInventoryStatus(inv, &class.Spec, []pkgvmclass.Zone{
 			{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}},
 		})
-		z := class.Status.Zones[0]
+		z := inv.Status.Zones[0]
 		z.Conditions = nil
 		Expect(z).To(Equal(vmopv1.VirtualMachineClassZoneStatus{Name: "zone-a"}))
 	})
@@ -511,10 +516,10 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 					},
 				},
 			}
-			pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
+			pkgvmclass.SetInventoryStatus(inv, &class.Spec, []pkgvmclass.Zone{
 				{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ct}},
 			})
-			z := class.Status.Zones[0]
+			z := inv.Status.Zones[0]
 			Expect(z.Hardware.VGPUs).To(Equal(&vmopv1.VGPUDeviceResolvedListPolicy{
 				Count: &vmopv1.CountRange{Max: ptr.To[int32](3)},
 				Allowed: &[]vmopv1.VGPUDeviceResolvedAllowed{
@@ -539,10 +544,10 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 					Count:             &vmopv1.CountRange{Min: ptr.To[int32](1)},
 				}},
 			}
-			pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
+			pkgvmclass.SetInventoryStatus(inv, &class.Spec, []pkgvmclass.Zone{
 				{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ct}},
 			})
-			z := class.Status.Zones[0]
+			z := inv.Status.Zones[0]
 			Expect(z.Hardware).To(BeNil())
 			c := cond(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible)
 			Expect(c.Status).To(Equal(metav1.ConditionFalse))
@@ -559,10 +564,10 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 		ct := ready()
 		ct.Status.MaxHostNumaNodes = 2
 		ct.Status.VGPUProfile = []vimv1.VirtualMachineVgpuProfileInfo{{ProfileName: "p1"}}
-		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
+		pkgvmclass.SetInventoryStatus(inv, &class.Spec, []pkgvmclass.Zone{
 			{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ct}},
 		})
-		z := class.Status.Zones[0]
+		z := inv.Status.Zones[0]
 		Expect(z.CPU).To(BeNil())
 		Expect(z.Memory).To(BeNil())
 		Expect(z.CPUAdvanced).To(BeNil())
@@ -591,13 +596,13 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 			},
 			Capabilities: &vimv1.VirtualMachineConfigCapability{NestedHVSupported: true},
 		}
-		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{{
+		pkgvmclass.SetInventoryStatus(inv, &class.Spec, []pkgvmclass.Zone{{
 			Name:          "zone-a",
 			ConfigTargets: []vimv1.ConfigTarget{ct},
 			ConfigOptions: map[int32]*vimv1.VirtualMachineConfigOptionsStatus{22: co},
 		}})
 		By("omitting the open topology and showing the fixed boolean")
-		Expect(class.Status.Zones[0].CPUAdvanced).To(Equal(&vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+		Expect(inv.Status.Zones[0].CPUAdvanced).To(Equal(&vmopv1.VirtualMachineClassCPUAdvancedPolicy{
 			PerformanceCountersEnabled: vmopv1.FixedClassBool(false),
 		}))
 	})
@@ -607,13 +612,13 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 			ExtraConfig: &vmopv1.ExtraConfigListPolicy{},
 		}
 		zones := []pkgvmclass.Zone{{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}}}
-		pkgvmclass.SetStatus(class, zones)
-		Expect(class.Status.Zones[0].Advanced).To(BeNil())
+		pkgvmclass.SetInventoryStatus(inv, &class.Spec, zones)
+		Expect(inv.Status.Zones[0].Advanced).To(BeNil())
 
 		class.Spec.Advanced.VMXSwapEnabled = &vmopv1.BoolPolicy{Default: ptr.To(true)}
-		pkgvmclass.SetStatus(class, zones)
-		Expect(class.Status.Zones[0].Advanced.ExtraConfig).To(BeNil())
-		Expect(class.Status.Zones[0].Advanced.VMXSwapEnabled).ToNot(BeNil())
+		pkgvmclass.SetInventoryStatus(inv, &class.Spec, zones)
+		Expect(inv.Status.Zones[0].Advanced.ExtraConfig).To(BeNil())
+		Expect(inv.Status.Zones[0].Advanced.VMXSwapEnabled).ToNot(BeNil())
 	})
 
 	It("copies sections with no zone limit", func() {
@@ -621,32 +626,32 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 			HotAddEnabled: &vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(false)},
 		}
 		class.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold"), Allowed: &[]string{"gold"}}
-		pkgvmclass.SetStatus(class, []pkgvmclass.Zone{
+		pkgvmclass.SetInventoryStatus(inv, &class.Spec, []pkgvmclass.Zone{
 			{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}},
 		})
-		z := class.Status.Zones[0]
+		z := inv.Status.Zones[0]
 		Expect(z.CPUAdvanced).To(Equal(class.Spec.CPUAdvanced))
 		Expect(z.ReservedProfileName).To(Equal(class.Spec.ReservedProfileName))
 	})
 
 	It("drops a zone that is gone", func() {
-		class.Status.Zones = []vmopv1.VirtualMachineClassZoneStatus{{Name: "old"}}
-		pkgvmclass.SetStatus(class, nil)
-		Expect(class.Status.Zones).To(BeNil())
-		Expect(pkgcond.Conditions(class.Status.Conditions).IsTrue(vmopv1.VirtualMachineClassConditionReady)).To(BeTrue())
+		inv.Status.Zones = []vmopv1.VirtualMachineClassZoneStatus{{Name: "old"}}
+		pkgvmclass.SetInventoryStatus(inv, &class.Spec, nil)
+		Expect(inv.Status.Zones).To(BeNil())
+		Expect(pkgcond.Conditions(inv.Status.Conditions).IsTrue(vmopv1.VirtualMachineClassConditionReady)).To(BeTrue())
 	})
 
 	It("keeps the transition time of an unchanged condition", func() {
 		class.Spec.CPU = qrange("1", "2", "8")
 		zones := []pkgvmclass.Zone{{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}}}
-		pkgvmclass.SetStatus(class, zones)
+		pkgvmclass.SetInventoryStatus(inv, &class.Spec, zones)
 
 		old := metav1.NewTime(metav1.Now().Add(-3600e9))
-		for i := range class.Status.Zones[0].Conditions {
-			class.Status.Zones[0].Conditions[i].LastTransitionTime = old
+		for i := range inv.Status.Zones[0].Conditions {
+			inv.Status.Zones[0].Conditions[i].LastTransitionTime = old
 		}
-		pkgvmclass.SetStatus(class, zones)
-		for _, c := range class.Status.Zones[0].Conditions {
+		pkgvmclass.SetInventoryStatus(inv, &class.Spec, zones)
+		for _, c := range inv.Status.Zones[0].Conditions {
 			Expect(c.LastTransitionTime).To(Equal(old))
 		}
 	})
@@ -654,38 +659,471 @@ var _ = Describe("SetStatus", Label(testlabels.API), func() {
 	It("moves an unchanged condition to the new generation", func() {
 		class.Spec.CPU = qrange("1", "2", "8")
 		zones := []pkgvmclass.Zone{{Name: "zone-a", ConfigTargets: []vimv1.ConfigTarget{ready()}}}
-		pkgvmclass.SetStatus(class, zones)
+		pkgvmclass.SetInventoryStatus(inv, &class.Spec, zones)
 
-		class.Generation = 4
-		pkgvmclass.SetStatus(class, zones)
-		Expect(class.Status.ObservedGeneration).To(Equal(int64(4)))
-		for _, c := range class.Status.Conditions {
+		inv.Generation = 4
+		pkgvmclass.SetInventoryStatus(inv, &class.Spec, zones)
+		Expect(inv.Status.ObservedGeneration).To(Equal(int64(4)))
+		for _, c := range inv.Status.Conditions {
 			Expect(c.ObservedGeneration).To(Equal(int64(4)), c.Type)
 		}
-		for _, c := range class.Status.Zones[0].Conditions {
+		for _, c := range inv.Status.Zones[0].Conditions {
 			Expect(c.ObservedGeneration).To(Equal(int64(4)), c.Type)
 		}
+	})
+})
 
-		pkgvmclass.SetEvaluationFailed(class)
-		class.Generation = 5
-		pkgvmclass.SetEvaluationFailed(class)
-		c := pkgcond.Conditions(class.Status.Conditions).Get(vmopv1.VirtualMachineClassConditionReady)
-		Expect(c.ObservedGeneration).To(Equal(int64(5)))
+// zoneResult is a zone of an inventory with a Ready condition, and a Compatible
+// one when reason or compatible is set.
+func zoneResult(name string, ready, compatible bool, reason, message string) vmopv1.VirtualMachineClassZoneStatus {
+	z := vmopv1.VirtualMachineClassZoneStatus{Name: name}
+	if !ready {
+		z.Conditions = []metav1.Condition{*pkgcond.FalseCondition(
+			vmopv1.VirtualMachineClassConditionReady,
+			vmopv1.VirtualMachineClassReasonResourcesNotAvailable, "not available")}
+		return z
+	}
+	z.Conditions = []metav1.Condition{*pkgcond.TrueCondition(vmopv1.VirtualMachineClassConditionReady)}
+	if compatible {
+		z.Conditions = append(z.Conditions, *pkgcond.TrueCondition(vmopv1.VirtualMachineClassConditionCompatible))
+	} else {
+		z.Conditions = append(z.Conditions, *pkgcond.FalseCondition(
+			vmopv1.VirtualMachineClassConditionCompatible, reason, "%s", message))
+	}
+	return z
+}
+
+var _ = Describe("Class status", Label(testlabels.API), func() {
+	const (
+		readyType      = vmopv1.VirtualMachineClassConditionReady
+		compatibleType = vmopv1.VirtualMachineClassConditionCompatible
+		narrowed       = vmopv1.VirtualMachineClassReasonNarrowed
+		notCompliant   = vmopv1.VirtualMachineClassReasonNotCompliant
+	)
+
+	type zoneStatus = vmopv1.VirtualMachineClassZoneStatus
+
+	var class *vmopv1.VirtualMachineClass
+
+	BeforeEach(func() {
+		class = &vmopv1.VirtualMachineClass{}
+		class.Generation = 3
 	})
 
-	Context("SetEvaluationFailed", func() {
-		It("keeps the zones and observedGeneration", func() {
-			class.Status.ObservedGeneration = 2
-			class.Status.Zones = []vmopv1.VirtualMachineClassZoneStatus{{Name: "zone-a"}}
-			pkgvmclass.SetEvaluationFailed(class)
-
-			Expect(class.Status.ObservedGeneration).To(Equal(int64(2)))
-			Expect(class.Status.Zones).To(HaveLen(1))
-			c := pkgcond.Conditions(class.Status.Conditions).Get(vmopv1.VirtualMachineClassConditionReady)
-			Expect(c.Status).To(Equal(metav1.ConditionFalse))
-			Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonEvaluationFailed))
-			Expect(c.Message).To(Equal("the class cannot be evaluated, retrying"))
+	Context("SetClassStatus", func() {
+		It("is compatible when every zone is", func() {
+			pkgvmclass.SetClassStatus(class, []zoneStatus{
+				zoneResult("zone-a", true, true, "", ""), zoneResult("zone-b", true, true, "", ""),
+			})
+			Expect(class.Status.ObservedGeneration).To(Equal(int64(3)))
+			Expect(cond(class.Status.Conditions, readyType).Status).To(Equal(metav1.ConditionTrue))
+			c := cond(class.Status.Conditions, compatibleType)
+			Expect(c.Status).To(Equal(metav1.ConditionTrue))
 			Expect(c.ObservedGeneration).To(Equal(int64(3)))
+		})
+
+		It("names each zone that is not compatible", func() {
+			pkgvmclass.SetClassStatus(class, []zoneStatus{
+				zoneResult("zone-a", true, true, "", ""),
+				zoneResult("zone-b", true, false, narrowed, "cpu: max 128 narrowed to 64"),
+			})
+			Expect(cond(class.Status.Conditions, readyType).Status).To(Equal(metav1.ConditionTrue))
+			c := cond(class.Status.Conditions, compatibleType)
+			Expect(c.Status).To(Equal(metav1.ConditionFalse))
+			Expect(c.Reason).To(Equal(narrowed))
+			Expect(c.Message).To(Equal("zone-b: cpu: max 128 narrowed to 64"))
+		})
+
+		DescribeTable("prefers NotCompliant over Narrowed", func(first, second string) {
+			pkgvmclass.SetClassStatus(class, []zoneStatus{
+				zoneResult("zone-a", true, false, first, "x"),
+				zoneResult("zone-b", true, false, second, "y"),
+			})
+			c := cond(class.Status.Conditions, compatibleType)
+			Expect(c.Reason).To(Equal(notCompliant))
+			Expect(c.Message).To(Equal("zone-a: x; zone-b: y"))
+		},
+			Entry("when it is first", notCompliant, narrowed),
+			Entry("when it is last", narrowed, notCompliant),
+		)
+
+		It("ignores the compatibility of a zone that is not ready", func() {
+			pkgvmclass.SetClassStatus(class, []zoneStatus{
+				zoneResult("zone-a", true, true, "", ""), zoneResult("zone-b", false, false, "", ""),
+			})
+			c := cond(class.Status.Conditions, readyType)
+			Expect(c.Status).To(Equal(metav1.ConditionFalse))
+			Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonZonesNotReady))
+			Expect(c.Message).To(ContainSubstring("zone-b"))
+			Expect(c.Message).ToNot(ContainSubstring("zone-a"))
+			Expect(cond(class.Status.Conditions, compatibleType).Status).To(Equal(metav1.ConditionTrue))
+		})
+
+		It("removes Compatible when no zone is ready", func() {
+			pkgvmclass.SetClassStatus(class, []zoneStatus{zoneResult("zone-a", true, true, "", "")})
+			pkgvmclass.SetClassStatus(class, []zoneStatus{zoneResult("zone-a", false, false, "", "")})
+			Expect(cond(class.Status.Conditions, compatibleType)).To(BeNil())
+		})
+	})
+
+	It("SetEvaluationFailed keeps Compatible and observedGeneration", func() {
+		pkgvmclass.SetClassStatus(class, []zoneStatus{zoneResult("zone-a", true, true, "", "")})
+		class.Generation = 4
+		pkgvmclass.SetEvaluationFailed(class)
+		Expect(class.Status.ObservedGeneration).To(Equal(int64(3)))
+		c := cond(class.Status.Conditions, readyType)
+		Expect(c.Status).To(Equal(metav1.ConditionFalse))
+		Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonEvaluationFailed))
+		Expect(c.Message).To(Equal("the class cannot be evaluated, retrying"))
+		Expect(c.ObservedGeneration).To(Equal(int64(4)))
+		Expect(cond(class.Status.Conditions, compatibleType).ObservedGeneration).To(Equal(int64(3)))
+	})
+
+	It("SetNotEvaluated removes Compatible", func() {
+		pkgvmclass.SetClassStatus(class, []zoneStatus{zoneResult("zone-a", true, true, "", "")})
+		pkgvmclass.SetNotEvaluated(class)
+		Expect(cond(class.Status.Conditions, readyType).Reason).To(Equal(vmopv1.VirtualMachineClassReasonNotEvaluated))
+		Expect(cond(class.Status.Conditions, compatibleType)).To(BeNil())
+	})
+
+	It("SelectZones returns the named zones, and one that is not ready for a missing zone", func() {
+		out := pkgvmclass.SelectZones([]zoneStatus{
+			zoneResult("zone-a", true, true, "", ""), zoneResult("zone-b", true, true, "", ""),
+		}, []string{"zone-c", "zone-b", "zone-b"})
+		Expect(out).To(HaveLen(2))
+		Expect(out[0].Name).To(Equal("zone-b"))
+		Expect(cond(out[0].Conditions, readyType).Status).To(Equal(metav1.ConditionTrue))
+		Expect(out[1].Name).To(Equal("zone-c"))
+		Expect(cond(out[1].Conditions, readyType).Status).To(Equal(metav1.ConditionFalse))
+	})
+})
+
+var _ = Describe("SetMergedInventoryStatus", Label(testlabels.API), func() {
+	type (
+		zoneStatus = vmopv1.VirtualMachineClassZoneStatus
+		resolvedT  = vmopv1.VGPUDeviceResolvedAllowed
+	)
+
+	count := func(lo, hi int32) *vmopv1.CountRange {
+		c := &vmopv1.CountRange{}
+		if lo >= 0 {
+			c.Min = &lo
+		}
+		if hi >= 0 {
+			c.Max = &hi
+		}
+		return c
+	}
+
+	// merged merges one zone of each class, and checks that the order of the
+	// classes does not change the result.
+	merged := func(sections ...zoneStatus) zoneStatus {
+		GinkgoHelper()
+		classes := make([]pkgvmclass.ClassZones, len(sections))
+		for i, s := range sections {
+			z := zoneResult("zone-a", true, true, "", "")
+			s.Name, s.Conditions = z.Name, z.Conditions
+			classes[i] = pkgvmclass.ClassZones{Name: string(rune('a' + i)), Zones: []zoneStatus{s}}
+		}
+		inv := &vmopv1.VirtualMachineClassInventory{}
+		pkgvmclass.SetMergedInventoryStatus(inv, classes, []string{"zone-a"})
+
+		reversed := &vmopv1.VirtualMachineClassInventory{}
+		for i, j := 0, len(classes)-1; i < j; i, j = i+1, j-1 {
+			classes[i], classes[j] = classes[j], classes[i]
+		}
+		pkgvmclass.SetMergedInventoryStatus(reversed, classes, []string{"zone-a"})
+
+		Expect(inv.Status.Zones).To(HaveLen(1))
+		out, rev := inv.Status.Zones[0], reversed.Status.Zones[0]
+		Expect(cond(out.Conditions, vmopv1.VirtualMachineClassConditionCompatible)).To(BeNil())
+		out.Name, out.Conditions, rev.Name, rev.Conditions = "", nil, "", nil
+		Expect(rev).To(Equal(out))
+		return out
+	}
+
+	DescribeTable("ranges", func(a, b *vmopv1.ResourceQuantityRange, want string) {
+		out := merged(zoneStatus{Memory: a}, zoneStatus{Memory: b})
+		Expect(rangeString(out.Memory)).To(Equal(want))
+	},
+		Entry("take the smallest min and the largest max", qrange("2", "4", "8"), qrange("4", "4", "16"), "2/4/16"),
+		Entry("have no default when the defaults are different", qrange("2", "4", "8"), qrange("4", "8", "16"), "2/-/16"),
+		Entry("have no default when a class has none", qrange("2", "4", "8"), qrange("", "", ""), "-/-/-"),
+		Entry("are open where a class is", qrange("2", "4", ""), qrange("", "4", "16"), "-/4/-"),
+		Entry("cover the gap between classes", qrange("2", "2", "4"), qrange("8", "8", "16"), "2/-/16"),
+		Entry("compare values, not text", qrange("1Gi", "2Gi", "4Gi"), qrange("1024Mi", "2048Mi", "4096Mi"), "1Gi/2Gi/4Gi"),
+		Entry("ignore a class that omits the field", qrange("2", "4", "8"), nil, "2/4/8"),
+	)
+
+	It("omits what every class omits", func() {
+		Expect(merged(zoneStatus{}, zoneStatus{})).To(Equal(zoneStatus{}))
+	})
+
+	It("shows the policy of a single class as is", func() {
+		in := zoneStatus{
+			CPU:         qrange("1", "2", "4"),
+			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{HotAddEnabled: &vmopv1.BoolPolicy{}},
+			ReservedProfileName: &vmopv1.EnumPolicy{
+				Default: ptr.To("gold"), Allowed: &[]string{"gold"}, Required: ptr.To(true),
+			},
+		}
+		Expect(merged(in)).To(Equal(in))
+	})
+
+	DescribeTable("booleans", func(a, b, want vmopv1.BoolPolicy) {
+		out := merged(
+			zoneStatus{CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{HotAddEnabled: &a}},
+			zoneStatus{CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{HotAddEnabled: &b}})
+		Expect(*out.CPUAdvanced.HotAddEnabled).To(Equal(want))
+	},
+		Entry("are true and open when the fixed values are different",
+			*vmopv1.FixedClassBool(true), *vmopv1.FixedClassBool(false),
+			vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(true)}),
+		Entry("stay fixed when every class fixes the same value",
+			*vmopv1.FixedClassBool(false), *vmopv1.FixedClassBool(false), *vmopv1.FixedClassBool(false)),
+		Entry("are open when one class permits an override",
+			*vmopv1.FixedClassBool(true), vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(true)},
+			vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(true)}),
+		Entry("are open when override is not set, which permits it",
+			*vmopv1.FixedClassBool(false), vmopv1.BoolPolicy{},
+			vmopv1.BoolPolicy{AllowOverride: ptr.To(true)}),
+		Entry("are true when one class has true and the other has no default",
+			vmopv1.BoolPolicy{Default: ptr.To(true)}, vmopv1.BoolPolicy{},
+			vmopv1.BoolPolicy{Default: ptr.To(true)}),
+	)
+
+	DescribeTable("enums", func(a, b, want vmopv1.EnumPolicy) {
+		out := merged(zoneStatus{ReservedProfileName: &a}, zoneStatus{ReservedProfileName: &b})
+		Expect(out.ReservedProfileName.Default).To(Equal(want.Default))
+		Expect(out.ReservedProfileName.Required).To(Equal(want.Required))
+		if want.Allowed == nil {
+			Expect(out.ReservedProfileName.Allowed).To(BeNil())
+		} else {
+			Expect(*out.ReservedProfileName.Allowed).To(ConsistOf(*want.Allowed))
+		}
+	},
+		Entry("take every allowed value once",
+			vmopv1.EnumPolicy{Default: ptr.To("x"), Allowed: &[]string{"x", "y"}},
+			vmopv1.EnumPolicy{Default: ptr.To("x"), Allowed: &[]string{"x", "z"}},
+			vmopv1.EnumPolicy{Default: ptr.To("x"), Allowed: &[]string{"x", "y", "z"}}),
+		Entry("have no default when the defaults are different",
+			vmopv1.EnumPolicy{Default: ptr.To("x"), Allowed: &[]string{"x"}},
+			vmopv1.EnumPolicy{Default: ptr.To("y"), Allowed: &[]string{"y"}},
+			vmopv1.EnumPolicy{Allowed: &[]string{"x", "y"}}),
+		Entry("permit any value when a class does",
+			vmopv1.EnumPolicy{Allowed: &[]string{}}, vmopv1.EnumPolicy{}, vmopv1.EnumPolicy{}),
+		Entry("are required only when every class requires a value",
+			vmopv1.EnumPolicy{Required: ptr.To(true)}, vmopv1.EnumPolicy{Required: ptr.To(true)},
+			vmopv1.EnumPolicy{Required: ptr.To(true)}),
+		Entry("are not required when one class does not require a value",
+			vmopv1.EnumPolicy{Required: ptr.To(true)}, vmopv1.EnumPolicy{}, vmopv1.EnumPolicy{}),
+	)
+
+	It("does not require a profile when a class omits the field", func() {
+		out := merged(zoneStatus{ReservedProfileName: &vmopv1.EnumPolicy{Required: ptr.To(true)}}, zoneStatus{})
+		Expect(out.ReservedProfileName).To(Equal(&vmopv1.EnumPolicy{}))
+	})
+
+	It("permits any value when the union has more items than the schema permits", func() {
+		list := func(prefix string) *vmopv1.EnumPolicy {
+			allowed := make([]string, 40)
+			for i := range allowed {
+				allowed[i] = prefix + string(rune('A'+i))
+			}
+			return &vmopv1.EnumPolicy{Default: &allowed[0], Allowed: &allowed}
+		}
+		out := merged(zoneStatus{ReservedProfileName: list("x")}, zoneStatus{ReservedProfileName: list("y")})
+		Expect(out.ReservedProfileName.Allowed).To(BeNil())
+	})
+
+	Context("resources", func() {
+		freq := func(def string) *vmopv1.CPUFrequencyRange {
+			return &vmopv1.CPUFrequencyRange{Default: mhz(def)}
+		}
+
+		It("compares CPU frequencies in MHz", func() {
+			in := func(lo, def, hi string) zoneStatus {
+				return zoneStatus{Resources: &vmopv1.VirtualMachineClassResources{
+					Requests: vmopv1.VirtualMachineClassResourceSpec{
+						CPUFrequency: &vmopv1.CPUFrequencyRange{Min: mhz(lo), Default: mhz(def), Max: mhz(hi)},
+					}}}
+			}
+			out := merged(in("900MHz", "2GHz", "3GHz"), in("1GHz", "2GHz", "10GHz")).Resources.Requests.CPUFrequency
+			Expect(out).To(Equal(&vmopv1.CPUFrequencyRange{Min: mhz("900MHz"), Default: mhz("2GHz"), Max: mhz("10GHz")}))
+		})
+
+		It("drops request and limit defaults of different classes that conflict", func() {
+			out := merged(
+				zoneStatus{Resources: &vmopv1.VirtualMachineClassResources{
+					Requests: vmopv1.VirtualMachineClassResourceSpec{CPUFrequency: freq("4GHz"), Memory: qrange("", "8Gi", "")},
+				}},
+				zoneStatus{Resources: &vmopv1.VirtualMachineClassResources{
+					Limits: vmopv1.VirtualMachineClassResourceSpec{CPUFrequency: freq("2GHz"), Memory: qrange("", "4Gi", "")},
+				}}).Resources
+			Expect(out.Requests.CPUFrequency.Default).To(BeNil())
+			Expect(out.Limits.CPUFrequency.Default).To(BeNil())
+			Expect(out.Requests.Memory.Default).To(BeNil())
+			Expect(out.Limits.Memory.Default).To(BeNil())
+		})
+	})
+
+	It("can have a vNUMA default with no cores per socket default", func() {
+		in := func(cores int32) zoneStatus {
+			return zoneStatus{CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+				Topology: &vmopv1.VirtualMachineClassCPUTopologySpec{
+					CoresPerSocket: vmopv1.FixedClassInt(cores), VNUMANodeCount: vmopv1.FixedClassInt(2),
+				}}}
+		}
+		out := merged(in(2), in(4)).CPUAdvanced.Topology
+		Expect(out.VNUMANodeCount).To(Equal(vmopv1.FixedClassInt(2)))
+		Expect(out.CoresPerSocket).To(Equal(&vmopv1.IntRange{Min: ptr.To[int32](2), Max: ptr.To[int32](4)}))
+	})
+
+	It("merges the integer list, and denies only what every class denies", func() {
+		in := func(allowed, denied []int32) zoneStatus {
+			return zoneStatus{Advanced: &vmopv1.VirtualMachineClassAdvancedPolicy{
+				PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
+					Allowed: &allowed, Denied: denied, Count: count(1, 2), Default: &[]int32{0},
+				}}}
+		}
+		out := merged(in([]int32{0, 1}, []int32{7, 8}), in([]int32{0, 2}, []int32{8, 9})).Advanced.PNUMANodeAffinity
+		Expect(*out.Allowed).To(ConsistOf(int32(0), int32(1), int32(2)))
+		Expect(out.Denied).To(Equal([]int32{8}))
+		Expect(out.Count).To(Equal(count(1, 2)))
+		Expect(*out.Default).To(Equal([]int32{0}))
+	})
+
+	It("merges the network interface count and keeps an equal default", func() {
+		in := func(c *vmopv1.CountRange) zoneStatus {
+			return zoneStatus{Network: &vmopv1.VirtualMachineClassNetwork{
+				Interfaces: &vmopv1.NetworkInterfaceListPolicy{
+					Count:   c,
+					Default: []vmopv1.VirtualMachineNetworkInterfaceTemplate{{Type: vmopv1.VirtualMachineNetworkInterfaceTypeVMXNet3}},
+				}}}
+		}
+		out := merged(in(count(1, 2)), in(count(0, 4))).Network.Interfaces
+		Expect(out.Count).To(Equal(count(0, 4)))
+		Expect(out.Default).To(HaveLen(1))
+		Expect(merged(in(count(1, 2)), in(nil)).Network.Interfaces.Count).To(BeNil())
+	})
+
+	It("shows instance storage only when it is the same", func() {
+		in := func(class string) zoneStatus {
+			return zoneStatus{Hardware: &vmopv1.VirtualMachineClassZoneHardware{
+				InstanceStorage: vmopv1.InstanceStorage{StorageClass: class},
+			}}
+		}
+		Expect(merged(in("x"), in("x")).Hardware.InstanceStorage.StorageClass).To(Equal("x"))
+		Expect(merged(in("x"), in("y")).Hardware).To(BeNil())
+	})
+
+	Context("device lists", func() {
+		vgpus := func(c *vmopv1.CountRange, def []vmopv1.VGPUDevice, allowed ...resolvedT) zoneStatus {
+			return zoneStatus{Hardware: &vmopv1.VirtualMachineClassZoneHardware{
+				VGPUs: &vmopv1.VGPUDeviceResolvedListPolicy{Count: c, Default: def, Allowed: &allowed},
+			}}
+		}
+		entry := func(c *vmopv1.CountRange, names ...string) resolvedT {
+			return resolvedT{ProfileNames: names, Count: c}
+		}
+
+		It("has each profile in one entry, with the count of the classes that permit it", func() {
+			out := merged(
+				vgpus(count(-1, 2), nil, entry(count(1, 1), "a", "b")),
+				vgpus(count(-1, 4), nil, entry(count(1, 3), "b", "c")),
+			).Hardware.VGPUs
+			Expect(out.Count).To(Equal(count(-1, 4)))
+			Expect(*out.Allowed).To(ConsistOf(
+				entry(count(-1, 1), "a"), entry(count(-1, 3), "b"), entry(count(-1, 3), "c")))
+		})
+
+		It("keeps the min when every class has the same entry", func() {
+			out := merged(
+				vgpus(nil, nil, entry(count(1, 1), "a", "b")),
+				vgpus(nil, nil, entry(count(2, 3), "a", "b")),
+			).Hardware.VGPUs
+			Expect(*out.Allowed).To(Equal([]resolvedT{entry(count(1, 3), "a", "b")}))
+		})
+
+		It("has no count for an entry that is open in one class", func() {
+			out := merged(
+				vgpus(nil, nil, entry(count(1, 1), "a")), vgpus(nil, nil, entry(nil, "a")),
+			).Hardware.VGPUs
+			Expect(*out.Allowed).To(Equal([]resolvedT{entry(nil, "a")}))
+		})
+
+		It("keeps the default only when it is the same", func() {
+			def := func(p string) []vmopv1.VGPUDevice { return []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: p}} }
+			a := entry(nil, "a", "b")
+			Expect(merged(vgpus(nil, def("a"), a), vgpus(nil, def("a"), a)).Hardware.VGPUs.Default).To(Equal(def("a")))
+			Expect(merged(vgpus(nil, def("a"), a), vgpus(nil, def("b"), a)).Hardware.VGPUs.Default).To(BeEmpty())
+			Expect(merged(vgpus(nil, def("a"), a), vgpus(nil, nil, a)).Hardware.VGPUs.Default).To(BeEmpty())
+		})
+
+		It("merges DirectPath I/O devices the same way", func() {
+			in := func(ids ...int64) zoneStatus {
+				var devices []vmopv1.DynamicDirectPathIODeviceID
+				for _, id := range ids {
+					devices = append(devices, vmopv1.DynamicDirectPathIODeviceID{VendorID: 1, DeviceID: id})
+				}
+				return zoneStatus{Hardware: &vmopv1.VirtualMachineClassZoneHardware{
+					DynamicDirectPathIODevices: &vmopv1.DynamicDirectPathIODeviceResolvedListPolicy{
+						Allowed: &[]vmopv1.DynamicDirectPathIODeviceResolvedAllowed{{Devices: devices}},
+					}}}
+			}
+			var ids []int64
+			for _, e := range *merged(in(1, 2), in(2, 3)).Hardware.DynamicDirectPathIODevices.Allowed {
+				for _, d := range e.Devices {
+					ids = append(ids, d.DeviceID)
+				}
+			}
+			Expect(ids).To(ConsistOf(int64(1), int64(2), int64(3)))
+		})
+	})
+
+	Context("zones", func() {
+		var inv *vmopv1.VirtualMachineClassInventory
+
+		BeforeEach(func() {
+			inv = &vmopv1.VirtualMachineClassInventory{}
+			inv.Generation = 2
+		})
+
+		It("has only the named zones, and names the classes a zone does not have", func() {
+			a, b := zoneResult("zone-a", true, true, "", ""), zoneResult("zone-b", true, true, "", "")
+			a.CPU, b.CPU = qrange("1", "2", "4"), qrange("1", "2", "8")
+			pkgvmclass.SetMergedInventoryStatus(inv, []pkgvmclass.ClassZones{
+				{Name: "cl1", Zones: []zoneStatus{a, b, zoneResult("zone-z", true, true, "", "")}},
+				{Name: "cl2"},
+			}, []string{"zone-b", "zone-a"})
+
+			Expect(inv.Status.ObservedGeneration).To(Equal(int64(2)))
+			Expect(pkgcond.Conditions(inv.Status.Conditions).IsTrue(vmopv1.VirtualMachineClassConditionReady)).To(BeTrue())
+			Expect(inv.Status.Zones).To(HaveLen(2))
+			Expect(inv.Status.Zones[0].Name).To(Equal("zone-a"))
+			Expect(rangeString(inv.Status.Zones[0].CPU)).To(Equal("1/2/4"))
+			Expect(rangeString(inv.Status.Zones[1].CPU)).To(Equal("1/2/8"))
+			c := cond(inv.Status.Zones[0].Conditions, vmopv1.VirtualMachineClassConditionReady)
+			Expect(c.Status).To(Equal(metav1.ConditionTrue))
+			Expect(c.Message).To(Equal("classes not available in the zone: cl2"))
+		})
+
+		It("is not ready when no class is available in a zone", func() {
+			pkgvmclass.SetMergedInventoryStatus(inv, []pkgvmclass.ClassZones{
+				{Name: "cl1", Zones: []zoneStatus{zoneResult("zone-a", false, false, "", "")}},
+			}, []string{"zone-a"})
+			Expect(cond(inv.Status.Zones[0].Conditions, vmopv1.VirtualMachineClassConditionReady).Reason).
+				To(Equal(vmopv1.VirtualMachineClassReasonNoClassAvailable))
+			Expect(cond(inv.Status.Conditions, vmopv1.VirtualMachineClassConditionReady).Reason).
+				To(Equal(vmopv1.VirtualMachineClassReasonZonesNotReady))
+		})
+
+		It("does not change when nothing changed", func() {
+			classes := []pkgvmclass.ClassZones{{Name: "cl1", Zones: []zoneStatus{zoneResult("zone-a", true, true, "", "")}}}
+			pkgvmclass.SetMergedInventoryStatus(inv, classes, []string{"zone-a"})
+			first := inv.DeepCopy()
+			pkgvmclass.SetMergedInventoryStatus(inv, classes, []string{"zone-a"})
+			Expect(inv).To(Equal(first))
 		})
 	})
 })

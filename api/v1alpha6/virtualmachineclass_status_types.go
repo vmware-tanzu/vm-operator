@@ -10,36 +10,41 @@ import (
 
 const (
 	// VirtualMachineClassConditionReady is the condition type that reports
-	// whether the class is available. On a zone it is False when the class is
-	// not available in the zone. On the class it is True when the class can
-	// be evaluated and is available in every zone it covers. It is False when
-	// the class cannot be evaluated, for example when its parent is missing,
-	// or when at least one zone does not have the class. The message names
-	// the zones. It does not include VirtualMachineClassCompatible.
+	// whether a class is available. On a zone of an inventory it is False when
+	// no class of the inventory is available in the zone. On a class it is True
+	// when the class can be evaluated and is available in every zone it covers,
+	// and on an inventory when every zone is ready. When it is False because of
+	// zones, the message names them. It does not include
+	// VirtualMachineClassCompatible.
 	VirtualMachineClassConditionReady = "VirtualMachineClassReady"
 
 	// VirtualMachineClassConditionCompatible is the condition type that
-	// reports whether what the class asks for is what a VM gets in a zone. It
-	// is only set on a zone. It is False when any part of the class cannot be
-	// delivered in the zone, within its parent, for any reason, for example a
-	// default device the zone lacks, a bound above the zone's hardware, or a
-	// bound that exceeds the parent's and is clamped. Its message names each
-	// failing field. A section that is clamped still shows the clamped limits.
-	// The condition is the latest observation: it turns False when the
-	// parent or the zone changes, and True again when the difference goes
-	// away.
+	// reports whether what the class asks for is what a VM gets. It is False
+	// when any part of the class cannot be delivered in a zone, within its
+	// parent, for any reason, for example a default device the zone lacks, a
+	// bound above the zone's hardware, or a bound that exceeds the parent's and
+	// is clamped. A section that is clamped still shows the clamped limits.
+	//
+	// It is set on a class, where it covers every zone in which the class is
+	// available and its message names each zone and failing field, and on a zone
+	// of an inventory of one class in the system namespace. It is not set on an
+	// inventory that merges the classes of a namespace, because it would not
+	// say which class fails.
+	//
+	// The condition is the latest observation: it turns False when the parent
+	// or the zone changes, and True again when the difference goes away.
 	VirtualMachineClassConditionCompatible = "VirtualMachineClassCompatible"
 
 	// VirtualMachineClassReasonNotCompliant is the reason for a False
-	// VirtualMachineClassCompatible condition on a zone when one or more
-	// sections cannot be resolved to a valid policy. Each such section is
-	// omitted from the zone status, and the message names it. It takes
-	// precedence over VirtualMachineClassReasonNarrowed.
+	// VirtualMachineClassCompatible condition when one or more sections cannot
+	// be resolved to a valid policy in a zone. Each such section is omitted
+	// from the zone status, and the message names it. It takes precedence over
+	// VirtualMachineClassReasonNarrowed.
 	VirtualMachineClassReasonNotCompliant = "NotCompliant"
 
 	// VirtualMachineClassReasonNarrowed is the reason for a False
-	// VirtualMachineClassCompatible condition on a zone when every section is
-	// valid but at least one is narrower than the class asks, for example a
+	// VirtualMachineClassCompatible condition when every section is valid in
+	// every zone but at least one is narrower than the class asks, for example a
 	// bound above the zone's hardware or a device the zone lacks. The section
 	// shows the narrowed policy, and the message names each narrowed field.
 	VirtualMachineClassReasonNarrowed = "Narrowed"
@@ -50,24 +55,36 @@ const (
 	// not read yet. The message does not name the infrastructure.
 	VirtualMachineClassReasonResourcesNotAvailable = "ResourcesNotAvailable"
 
+	// VirtualMachineClassReasonNoClassAvailable is the reason for a False
+	// VirtualMachineClassReady condition on a zone of an inventory that merges
+	// the classes of a namespace, when none of them is available in the zone.
+	VirtualMachineClassReasonNoClassAvailable = "NoClassAvailable"
+
 	// VirtualMachineClassReasonZonesNotReady is the reason for a False
-	// VirtualMachineClassReady condition on the class when at least one zone
-	// is not ready. The message names the zones.
+	// VirtualMachineClassReady condition on a class or an inventory when at
+	// least one zone is not ready. The message names the zones.
 	VirtualMachineClassReasonZonesNotReady = "ZonesNotReady"
 
 	// VirtualMachineClassReasonEvaluationFailed is the reason for a False
 	// VirtualMachineClassReady condition on the class when the class cannot
 	// be evaluated, for example on a transient error. The message does not
-	// carry the error. The zones keep their earlier value and
-	// status.observedGeneration is not changed.
+	// carry the error. The inventory of the class keeps its earlier value and
+	// the class's status.observedGeneration is not changed.
 	VirtualMachineClassReasonEvaluationFailed = "EvaluationFailed"
+
+	// VirtualMachineClassReasonNotEvaluated is the reason for a False
+	// VirtualMachineClassReady condition on a class outside the system
+	// namespace when the class of the same name in the system namespace has no
+	// inventory, because it does not exist or is not evaluated yet.
+	VirtualMachineClassReasonNotEvaluated = "NotEvaluated"
 )
 
-// VirtualMachineClassZoneStatus is what a VM of the class can get in one
-// zone. Each section has the same form as in the class spec, except the device
-// lists (see VirtualMachineClassZoneHardware), and holds the resolved policy:
-// the class spec, inherited from the parent class and
-// clamped to the zone's hardware.
+// VirtualMachineClassZoneStatus is what a VM can get in one zone from the
+// classes of an inventory. Each section has the same form as in the class
+// spec, except the device lists (see VirtualMachineClassZoneHardware), and holds
+// the resolved policy: the class spec, inherited from the parent class and clamped
+// to the zone's hardware. An inventory of several classes holds the merged
+// policy of the classes (see VirtualMachineClassInventory).
 //
 // A section is omitted when the class does not list it, or when its resolved
 // policy is not valid, for example when a parent class bound excludes the
@@ -81,11 +98,12 @@ type VirtualMachineClassZoneStatus struct {
 	// Name is the name of the zone.
 	Name string `json:"name"`
 
-	// Conditions describes the observed conditions of the class in the zone:
-	// VirtualMachineClassReady (the class is available in the zone) and
-	// VirtualMachineClassCompatible (the class is deliverable in the zone).
-	// VirtualMachineClassCompatible is not set when the class is not
-	// available in the zone. The conditions are display only.
+	// Conditions describes the observed conditions of the classes in the zone:
+	// VirtualMachineClassReady (at least one class is available in the zone;
+	// the message names the classes that are not) and, on an inventory in the
+	// system namespace, VirtualMachineClassCompatible (the class is deliverable
+	// in the zone). VirtualMachineClassCompatible is not set when the class is
+	// not available in the zone. The conditions are display only.
 	// If unset, no conditions have been reported for the zone.
 	// +optional
 	// +listType=map

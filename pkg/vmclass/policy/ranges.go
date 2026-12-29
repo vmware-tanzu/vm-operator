@@ -22,7 +22,7 @@ type bounds[T any] struct {
 // the field as not compliant, when a's default or bounds fall outside b. A
 // bound of a outside b is moved to b's and reported as narrowed. A range with
 // a default and an open bound gets b's bound without an issue. A range with no
-// default gets no bound, because a bounded range requires a default.
+// default gets no bound, so an open range is shown as open.
 func intersectRange[T any](
 	field string,
 	a, b bounds[T],

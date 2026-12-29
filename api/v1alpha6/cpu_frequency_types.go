@@ -107,12 +107,14 @@ func isDigits(s string) bool {
 	return true
 }
 
-// +kubebuilder:validation:XValidation:rule="(!has(self.min) && !has(self.max)) || has(self.default)",message="a bounded range requires a default"
 // +kubebuilder:validation:XValidation:rule="!has(self.min) || !has(self.default) || quantity(self.default.replace('Hz', '')).compareTo(quantity(self.min.replace('Hz', ''))) >= 0",message="default must not be below min"
 // +kubebuilder:validation:XValidation:rule="!has(self.max) || !has(self.default) || quantity(self.default.replace('Hz', '')).compareTo(quantity(self.max.replace('Hz', ''))) <= 0",message="default must not exceed max"
 
 // CPUFrequencyRange describes a CPU frequency default with optional inclusive
 // bounds. An omitted bound is open. Bounds do not supply an implicit default.
+// In a class spec, a range with a bound must have a default. The class webhook
+// checks this instead of the schema, because a status that merges classes with
+// different defaults has bounds and no default.
 type CPUFrequencyRange struct {
 	// Min is the inclusive lower bound, for example "200MHz" or "2GHz".
 	// If unset, the range has no lower bound.

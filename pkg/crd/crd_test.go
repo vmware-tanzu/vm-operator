@@ -73,8 +73,13 @@ var (
 		"virtualmachinereplicasets.vmoperator.vmware.com",
 	}
 
+	basesClasslessVM = []string{
+		"virtualmachineclassinventories.vmoperator.vmware.com",
+	}
+
 	basesAll = slices.Concat(
 		basesNonGated,
+		basesClasslessVM,
 		basesFastDeploy,
 		basesImmutableClasses,
 		basesSnapshots,
@@ -724,7 +729,7 @@ var _ = Describe("Install", func() {
 			It("should get the expected crds", func() {
 				var obj apiextensionsv1.CustomResourceDefinitionList
 				Expect(client.List(ctx, &obj)).To(Succeed())
-				assertCRDsConsistOf(obj.Items, slices.Concat(basesNonGated, basesVMGroups, externalEnvironmentBrowser)...)
+				assertCRDsConsistOf(obj.Items, slices.Concat(basesNonGated, basesVMGroups, basesClasslessVM, externalEnvironmentBrowser)...)
 			})
 
 			It("vmgroup api should have powerOffDelay", func() {
@@ -828,7 +833,7 @@ var _ = Describe("Install", func() {
 			It("should get the expected crds", func() {
 				var obj apiextensionsv1.CustomResourceDefinitionList
 				Expect(client.List(ctx, &obj)).To(Succeed())
-				assertCRDsConsistOf(obj.Items, slices.Concat(basesNonGated, externalEnvironmentBrowser)...)
+				assertCRDsConsistOf(obj.Items, slices.Concat(basesNonGated, basesClasslessVM, externalEnvironmentBrowser)...)
 			})
 			DescribeTable("vm api should have spec fields",
 				func(field string) {
@@ -1085,7 +1090,7 @@ var _ = Describe("Install", func() {
 			It("should get the expected crds", func() {
 				var obj apiextensionsv1.CustomResourceDefinitionList
 				Expect(client.List(ctx, &obj)).To(Succeed())
-				assertCRDsConsistOf(obj.Items, slices.Concat(basesNonGated, externalEnvironmentBrowser)...)
+				assertCRDsConsistOf(obj.Items, slices.Concat(basesNonGated, basesClasslessVM, externalEnvironmentBrowser)...)
 			})
 		})
 

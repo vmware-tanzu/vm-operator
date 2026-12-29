@@ -8,7 +8,9 @@ import "k8s.io/apimachinery/pkg/api/resource"
 
 // ResourceQuantityRange describes a default with optional inclusive bounds.
 // An omitted bound is open. Bounds do not supply an implicit default.
-// +kubebuilder:validation:XValidation:rule="(!has(self.min) && !has(self.max)) || has(self.default)",message="a bounded range requires a default"
+// In a class spec, a range with a bound must have a default. The class webhook
+// checks this instead of the schema, because a status that merges classes with
+// different defaults has bounds and no default.
 // +kubebuilder:validation:XValidation:rule="!has(self.min) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.min))) >= 0",message="default must not be below min"
 // +kubebuilder:validation:XValidation:rule="!has(self.max) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.max))) <= 0",message="default must not exceed max"
 type ResourceQuantityRange struct {
@@ -46,7 +48,9 @@ type BoolPolicy struct {
 }
 
 // IntRange describes a 32-bit integer default and optional inclusive bounds.
-// +kubebuilder:validation:XValidation:rule="(!has(self.min) && !has(self.max)) || has(self.default)",message="a bounded range requires a default"
+// In a class spec, a range with a bound must have a default. The class webhook
+// checks this instead of the schema, because a status that merges classes with
+// different defaults has bounds and no default.
 // +kubebuilder:validation:XValidation:rule="!has(self.min) || !has(self.default) || self.default >= self.min",message="default must not be below min"
 // +kubebuilder:validation:XValidation:rule="!has(self.max) || !has(self.default) || self.default <= self.max",message="default must not exceed max"
 type IntRange struct {
@@ -85,11 +89,12 @@ const (
 )
 
 // EnumPolicy describes a default and the permitted scalar values. An unset
-// allowed list permits any value and an empty one permits none. A non-empty
-// allowed list requires an explicit default, so no value is supplied to VMs
-// unless the class names it.
+// allowed list permits any value and an empty one permits none. In a class
+// spec, a non-empty allowed list requires an explicit default, so no value is
+// supplied to VMs unless the class names it. The class webhook checks this
+// instead of the schema, because a status that merges classes with different
+// defaults has an allowed list and no default.
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.allowed) || self.default in self.allowed",message="default must be allowed"
-// +kubebuilder:validation:XValidation:rule="!has(self.allowed) || size(self.allowed) == 0 || has(self.default)",message="a non-empty allowed list requires a default"
 // +kubebuilder:validation:XValidation:rule="!has(self.allowed) || self.allowed.all(x, self.allowed.exists_one(y, y == x))",message="allowed values must be unique"
 type EnumPolicy struct {
 	// Default is the value supplied by this class, at most 253 characters. It must

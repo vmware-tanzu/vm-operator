@@ -138,6 +138,7 @@ func KnownObjectTypes() []client.Object {
 		&vmopv1.VirtualMachineService{},
 		&vmopv1.VirtualMachineClass{},
 		&vmopv1.VirtualMachineClassInstance{},
+		&vmopv1.VirtualMachineClassInventory{},
 		&vmopv1.VirtualMachinePublishRequest{},
 		&vmopv1.ClusterVirtualMachineImage{},
 		&vmopv1.VirtualMachineImage{},

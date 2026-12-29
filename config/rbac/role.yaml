@@ -324,6 +324,7 @@ rules:
   - clustervirtualmachineimages
   - virtualmachineclasses
   - virtualmachineclassinstances
+  - virtualmachineclassinventories
   - virtualmachinegrouppublishrequests
   - virtualmachinegroups
   - virtualmachineimagecaches
@@ -359,6 +360,7 @@ rules:
   resources:
   - virtualmachineclasses/status
   - virtualmachineclassinstances/status
+  - virtualmachineclassinventories/status
   - virtualmachinegrouppublishrequests/status
   - virtualmachinegroups/status
   - virtualmachineimagecaches/status

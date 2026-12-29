@@ -122,6 +122,18 @@ func IsTransientNetworkError(err error) bool {
 	return retry
 }
 
+// IsTransientHTTPStatus returns true for the vCenter REST API responses that
+// mean the service is briefly unavailable and the call is worth retrying.
+func IsTransientHTTPStatus(code int) bool {
+	switch code {
+	case http.StatusInternalServerError, http.StatusBadGateway,
+		http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+
+	return false
+}
+
 // retryTransientVimError retries temporary network errors as well as io.EOF
 // and io.ErrUnexpectedEOF, which vCenter connections can return when the
 // connection is dropped mid-call.

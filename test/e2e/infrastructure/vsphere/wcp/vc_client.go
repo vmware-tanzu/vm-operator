@@ -25,6 +25,8 @@ import (
 	zonesapi "github.com/vmware/govmomi/vapi/vcenter/consumptiondomains/zones"
 	"github.com/vmware/govmomi/vim25/types"
 
+	"k8s.io/apimachinery/pkg/util/wait"
+
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/vcenter"
 )
 
@@ -99,9 +101,17 @@ func newWcpVCClientFromREST(rc *rest.Client, username, password string, fallback
 	}
 }
 
-func (c *wcpVCClient) login(ctx context.Context) error {
+// login creates a new REST session unless another caller already replaced the
+// one identified by stale (empty if there was none), so concurrent callers
+// that hit the same expired session share one login instead of invalidating
+// each other's.
+func (c *wcpVCClient) login(ctx context.Context, stale string) error {
 	c.loginMu.Lock()
 	defer c.loginMu.Unlock()
+
+	if cur := c.rc.SessionID(); cur != "" && cur != stale {
+		return nil
+	}
 
 	return c.rc.Login(ctx, url.UserPassword(c.username, c.password))
 }
@@ -118,48 +128,89 @@ func (c *wcpVCClient) Close() error {
 	return c.wcpDcliClient.Close()
 }
 
-// do runs fn, retrying transient failures and renewing an expired session
-// once. fn must return errors from VAPI as a VAPIError (see vapiErr) for them
-// to be recognized, and must be safe to run more than once.
+// do runs fn, retrying transient failures until vapiRetryTimeout and renewing
+// an expired session once. fn must return errors from VAPI as a VAPIError (see
+// vapiErr) for them to be recognized, and must be safe to run more than once.
+// Use doOnce for operations that are not.
 func (c *wcpVCClient) do(fn func(ctx context.Context) error) error {
+	return c.run(fn, true)
+}
+
+// doOnce is do for operations that are not safe to repeat, such as creates:
+// if the server applied the request but the response was lost, a retry would
+// fail with AlreadyExists or leave a duplicate behind. Only the session is
+// renewed, since a request rejected as unauthenticated was never executed.
+func (c *wcpVCClient) doOnce(fn func(ctx context.Context) error) error {
+	return c.run(fn, false)
+}
+
+func (c *wcpVCClient) run(fn func(ctx context.Context) error, retryTransient bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), vapiCallTimeout)
 	defer cancel()
 
 	var (
-		deadline = time.Now().Add(vapiRetryTimeout)
 		relogged bool
+		lastErr  error
+		result   error
 	)
 
-	if c.rc.SessionID() == "" {
-		if err := c.login(ctx); err != nil {
-			return fmt.Errorf("failed to log in to the vCenter REST API as %s: %w", c.username, err)
+	// retryable records err as the reason for another attempt if it is
+	// transient, and otherwise ends the polling with it.
+	retryable := func(err error, ok bool) (bool, error) {
+		if ok {
+			lastErr = err
+			return false, nil
 		}
+
+		result = err
+
+		return true, nil
 	}
 
-	for {
-		err := fn(ctx)
-
-		switch {
-		case err == nil:
-			return nil
-
-		case isUnauthenticated(err) && !relogged:
-			relogged = true
-
-			if lerr := c.login(ctx); lerr != nil {
-				return fmt.Errorf("failed to renew expired session: %w", lerr)
+	pollErr := wait.PollUntilContextTimeout(
+		ctx, vapiRetryInterval, vapiRetryTimeout, true,
+		func(context.Context) (bool, error) {
+			// The REST login is lazy. A user created just before its client may
+			// not be known to vCenter yet, so a failed login is retried too.
+			if c.rc.SessionID() == "" {
+				if err := c.login(ctx, ""); err != nil {
+					err = fmt.Errorf("failed to log in to the vCenter REST API as %s: %w", c.username, vapiErr(err))
+					return retryable(err, isUnauthenticated(err) || isTransientVAPIError(err))
+				}
 			}
 
-		case isTransientVAPIError(err) && time.Now().Before(deadline):
-			select {
-			case <-ctx.Done():
-				return err
-			case <-time.After(vapiRetryInterval):
+			sessionID := c.rc.SessionID()
+
+			err := fn(ctx)
+			if err == nil {
+				return true, nil
 			}
 
-		default:
-			return err
-		}
+			if isUnauthenticated(err) && !relogged {
+				relogged = true
+
+				if lerr := c.login(ctx, sessionID); lerr != nil {
+					result = fmt.Errorf("failed to renew expired session: %w", lerr)
+					return true, nil
+				}
+
+				if err = fn(ctx); err == nil {
+					return true, nil
+				}
+			}
+
+			return retryable(err, retryTransient && isTransientVAPIError(err))
+		})
+
+	switch {
+	case result != nil:
+		return result
+	case pollErr == nil:
+		return nil
+	case lastErr != nil:
+		return lastErr
+	default:
+		return pollErr
 	}
 }
 
@@ -169,7 +220,14 @@ func (c *wcpVCClient) do(fn func(ctx context.Context) error) error {
 func (c *wcpVCClient) call(method, path string, query url.Values, in, out any) error {
 	var body []byte
 
-	err := c.do(func(ctx context.Context) error {
+	// A POST is assumed to create something and is not retried on a transient
+	// failure, see doOnce.
+	run := c.do
+	if method == http.MethodPost {
+		run = c.doOnce
+	}
+
+	err := run(func(ctx context.Context) error {
 		var err error
 
 		body, err = c.roundTrip(ctx, method, path, query, in)
@@ -241,10 +299,7 @@ func isUnauthenticated(err error) bool {
 // responses DCLI retries and the connection errors the vim client retries.
 func isTransientVAPIError(err error) bool {
 	if vErr, ok := errors.AsType[*VAPIError](err); ok {
-		return vErr.StatusCode == http.StatusServiceUnavailable ||
-			vErr.StatusCode == http.StatusInternalServerError ||
-			vErr.StatusCode == http.StatusBadGateway ||
-			vErr.StatusCode == http.StatusGatewayTimeout
+		return vcenter.IsTransientHTTPStatus(vErr.StatusCode)
 	}
 
 	// Connection level failures, shared with the vim client's retries.
@@ -285,9 +340,21 @@ func vapiErr(err error) error {
 
 // doValue is do for a function that returns a value.
 func doValue[T any](c *wcpVCClient, fn func(ctx context.Context) (T, error)) (T, error) {
+	return doValueWith(c.do, fn)
+}
+
+// doValueOnce is doOnce for a function that returns a value.
+func doValueOnce[T any](c *wcpVCClient, fn func(ctx context.Context) (T, error)) (T, error) {
+	return doValueWith(c.doOnce, fn)
+}
+
+func doValueWith[T any](
+	run func(func(context.Context) error) error,
+	fn func(ctx context.Context) (T, error)) (T, error) {
+
 	var out T
 
-	err := c.do(func(ctx context.Context) error {
+	err := run(func(ctx context.Context) error {
 		var err error
 
 		out, err = fn(ctx)
@@ -549,23 +616,28 @@ func (c *wcpVCClient) CreateNamespaceWithVMReservation(
 		reservations = append(reservations, nsapi.VirtualMachineClassAllocationSpec{ReservedVmClass: class, Count: int64(count)})
 	}
 
-	return c.createNamespaceV2(nsapi.NamespaceInstanceCreateSpecV2{
+	spec := nsapi.NamespaceInstanceCreateSpecV2{
 		Namespace:     namespace,
 		Supervisor:    supervisorID,
-		StorageSpecs:  new(storageSpecsToVAPI(storageSpecs)),
 		VmServiceSpec: vmServiceSpecToVAPI(vmsvcSpec),
 		Zones:         &[]nsapi.ZoneSpec{{Name: zone, VmReservations: &reservations}},
-	})
+	}
+
+	if len(storageSpecs) > 0 {
+		spec.StorageSpecs = new(storageSpecsToVAPI(storageSpecs))
+	}
+
+	return c.createNamespaceV2(spec)
 }
 
 func (c *wcpVCClient) createNamespaceV2(spec nsapi.NamespaceInstanceCreateSpecV2) error {
-	return c.do(func(ctx context.Context) error {
+	return c.doOnce(func(ctx context.Context) error {
 		return vapiErr(c.ns.CreateNamespaceV2(ctx, spec))
 	})
 }
 
 func (c *wcpVCClient) RegisterVM(namespace, vmMoID string) (string, error) {
-	task, err := doValue(c, func(ctx context.Context) (string, error) {
+	task, err := doValueOnce(c, func(ctx context.Context) (string, error) {
 		return c.ns.RegisterVM(ctx, namespace, nsapi.RegisterVMSpec{VM: vmMoID})
 	})
 
@@ -729,7 +801,7 @@ func (c *wcpVCClient) createLibrary(lib library.Library, backings StorageBacking
 		lib.Storage = append(lib.Storage, library.StorageBacking{DatastoreID: b.DatastoreID, Type: b.Type})
 	}
 
-	id, err := doValue(c, func(ctx context.Context) (string, error) {
+	id, err := doValueOnce(c, func(ctx context.Context) (string, error) {
 		return c.library.CreateLibrary(ctx, lib)
 	})
 
@@ -856,7 +928,7 @@ func (c *wcpVCClient) ListVSphereZones() (VSphereZoneList, error) {
 // ---- Tagging ----
 
 func (c *wcpVCClient) CreateTagCategory(name, description string) (string, error) {
-	return doValue(c, func(ctx context.Context) (string, error) {
+	return doValueOnce(c, func(ctx context.Context) (string, error) {
 		return c.tags.CreateCategory(ctx, &tags.Category{
 			Name:        name,
 			Description: description,
@@ -866,7 +938,7 @@ func (c *wcpVCClient) CreateTagCategory(name, description string) (string, error
 }
 
 func (c *wcpVCClient) CreateTag(name, description, categoryID string) (string, error) {
-	return doValue(c, func(ctx context.Context) (string, error) {
+	return doValueOnce(c, func(ctx context.Context) (string, error) {
 		return c.tags.CreateTag(ctx, &tags.Tag{
 			Name:        name,
 			Description: description,

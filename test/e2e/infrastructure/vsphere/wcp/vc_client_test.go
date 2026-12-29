@@ -7,6 +7,7 @@ package wcp
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"testing"
 
@@ -244,4 +245,67 @@ func TestVAPIErrorResponse(t *testing.T) {
 	if hasVAPIErrorType(errors.New("boom"), "NotFound") {
 		t.Error("plain errors must not match")
 	}
+}
+
+func TestVAPIRetries(t *testing.T) {
+	transient := func() error {
+		return newVAPIError("GET", "https://vc/api", http.StatusServiceUnavailable, nil)
+	}
+
+	withVCClient(t, func(c *wcpVCClient, _ vapiEnv) {
+		var attempts int
+
+		// A transient failure is retried.
+		err := c.do(func(context.Context) error {
+			if attempts++; attempts == 1 {
+				return transient()
+			}
+
+			return nil
+		})
+		if err != nil || attempts != 2 {
+			t.Errorf("do: attempts=%d err=%v", attempts, err)
+		}
+
+		// An operation that is not safe to repeat is not.
+		attempts = 0
+		err = c.doOnce(func(context.Context) error {
+			attempts++
+			return transient()
+		})
+		if err == nil || attempts != 1 {
+			t.Errorf("doOnce: attempts=%d err=%v", attempts, err)
+		}
+
+		// An expired session is renewed once, even for doOnce.
+		attempts = 0
+		stale := c.rc.SessionID()
+		err = c.doOnce(func(context.Context) error {
+			if attempts++; attempts == 1 {
+				return newVAPIError("GET", "https://vc/api", http.StatusUnauthorized, nil)
+			}
+
+			return nil
+		})
+		if err != nil || attempts != 2 || c.rc.SessionID() == stale {
+			t.Errorf("relogin: attempts=%d err=%v renewed=%v", attempts, err, c.rc.SessionID() != stale)
+		}
+	})
+}
+
+func TestVAPILoginIsLazyAndShared(t *testing.T) {
+	withVCClient(t, func(c *wcpVCClient, _ vapiEnv) {
+		// A caller holding a stale session ID does not replace a session
+		// another caller already renewed.
+		current := c.rc.SessionID()
+		if err := c.login(context.Background(), "stale"); err != nil || c.rc.SessionID() != current {
+			t.Errorf("login replaced a current session: err=%v", err)
+		}
+
+		// A client without a session logs in on its first call.
+		c.rc.SessionID("")
+		if _, err := c.ListClusters(); err != nil || c.rc.SessionID() == "" {
+			t.Errorf("first call should log in: err=%v", err)
+		}
+	})
 }

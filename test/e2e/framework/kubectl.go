@@ -37,11 +37,6 @@ func KubectlRawWithArgs(ctx context.Context, kubeconfigPath, oper string, resour
 	return applyCmd.Run(ctx)
 }
 
-// KubectlApplyRawWithArgs applies the given yaml in bytes and arguments and return the kubectl command stdout, stderr and the error if there is any.
-func KubectlApplyRawWithArgs(ctx context.Context, kubeconfigPath string, resources []byte, args ...string) ([]byte, []byte, error) {
-	return KubectlRawWithArgs(ctx, kubeconfigPath, "apply", resources, args...)
-}
-
 func KubectlGet(ctx context.Context, kubeconfigPath string, args ...string) ([]byte, error) {
 	aargs := append([]string{"--kubeconfig", kubeconfigPath, "get"}, args...)
 
@@ -112,25 +107,6 @@ func KubectlAuth(ctx context.Context, kubeconfigPath string, args ...string) ([]
 	}
 
 	return stdout, nil
-}
-
-func KubectlLabel(ctx context.Context, kubeconfigPath string, args ...string) error {
-	aargs := append([]string{"--kubeconfig", kubeconfigPath, "label"}, args...)
-
-	applyCmd := NewCommand(
-		WithCommand("kubectl"),
-		WithArgs(aargs...),
-	)
-
-	stdout, stderr, err := applyCmd.Run(ctx)
-	if err != nil {
-		fmt.Println(string(stderr))
-		return err
-	}
-
-	fmt.Println(string(stdout))
-
-	return nil
 }
 
 func KubectlDescribeWithNamespacedName(ctx context.Context, kubeconfigPath, resource, ns, name string) ([]byte, []byte, error) {

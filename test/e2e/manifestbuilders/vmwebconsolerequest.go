@@ -22,39 +22,39 @@ hfIIwodsz4QjCpL2LDgxro//gFqWRZurZwIDAQAB
 -----END PUBLIC KEY-----
 `
 
-type VirtualMachineWebConsoleRequestYaml struct {
+type VirtualMachineWebConsoleRequestParams struct {
 	Namespace string `json:"namespace,omitempty"`
 	Name      string `json:"name,omitempty"`
 	VMName    string `json:"virtualMachineName"`
 }
 
 // WebConsoleRequestA1 returns the v1alpha1 WebConsoleRequest described by
-// vmWebConsoleRequestYaml.
-func WebConsoleRequestA1(vmWebConsoleRequestYaml VirtualMachineWebConsoleRequestYaml) *vmopv1a1.WebConsoleRequest {
+// vmWebConsoleRequestParams.
+func WebConsoleRequestA1(vmWebConsoleRequestParams VirtualMachineWebConsoleRequestParams) *vmopv1a1.WebConsoleRequest {
 	return &vmopv1a1.WebConsoleRequest{
 		TypeMeta: typeMeta(vmopv1a1.GroupVersion.String(), "WebConsoleRequest"),
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      vmWebConsoleRequestYaml.Name,
-			Namespace: vmWebConsoleRequestYaml.Namespace,
+			Name:      vmWebConsoleRequestParams.Name,
+			Namespace: vmWebConsoleRequestParams.Namespace,
 		},
 		Spec: vmopv1a1.WebConsoleRequestSpec{
-			VirtualMachineName: vmWebConsoleRequestYaml.VMName,
+			VirtualMachineName: vmWebConsoleRequestParams.VMName,
 			PublicKey:          webConsolePublicKey,
 		},
 	}
 }
 
 // VirtualMachineWebConsoleRequestA2 returns the v1alpha2
-// VirtualMachineWebConsoleRequest described by vmWebConsoleRequestYaml.
-func VirtualMachineWebConsoleRequestA2(vmWebConsoleRequestYaml VirtualMachineWebConsoleRequestYaml) *vmopv1a2.VirtualMachineWebConsoleRequest {
+// VirtualMachineWebConsoleRequest described by vmWebConsoleRequestParams.
+func VirtualMachineWebConsoleRequestA2(vmWebConsoleRequestParams VirtualMachineWebConsoleRequestParams) *vmopv1a2.VirtualMachineWebConsoleRequest {
 	return &vmopv1a2.VirtualMachineWebConsoleRequest{
 		TypeMeta: typeMeta(vmopv1a2.GroupVersion.String(), "VirtualMachineWebConsoleRequest"),
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      vmWebConsoleRequestYaml.Name,
-			Namespace: vmWebConsoleRequestYaml.Namespace,
+			Name:      vmWebConsoleRequestParams.Name,
+			Namespace: vmWebConsoleRequestParams.Namespace,
 		},
 		Spec: vmopv1a2.VirtualMachineWebConsoleRequestSpec{
-			Name:      vmWebConsoleRequestYaml.VMName,
+			Name:      vmWebConsoleRequestParams.VMName,
 			PublicKey: webConsolePublicKey,
 		},
 	}

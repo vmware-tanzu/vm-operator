@@ -44,7 +44,7 @@ func VMWebConsoleRequestSpec(ctx context.Context, inputGetter func() VMWebConsol
 		clusterProxy     framework.ClusterProxyInterface
 		svClusterClient  ctrlclient.Client
 		webconsoleName   string
-		webconsoleParams manifestbuilders.VirtualMachineWebConsoleRequestYaml
+		webconsoleParams manifestbuilders.VirtualMachineWebConsoleRequestParams
 	)
 
 	BeforeEach(func() {
@@ -67,7 +67,7 @@ func VMWebConsoleRequestSpec(ctx context.Context, inputGetter func() VMWebConsol
 		DeferCleanup(cancelPodWatches)
 
 		webconsoleName = fmt.Sprintf("%s-%s", vmWebConsoleSpecName, capiutil.RandomString(4))
-		webconsoleParams = manifestbuilders.VirtualMachineWebConsoleRequestYaml{
+		webconsoleParams = manifestbuilders.VirtualMachineWebConsoleRequestParams{
 			Namespace: input.WCPNamespaceName,
 			Name:      webconsoleName,
 			VMName:    input.LinuxVMName,

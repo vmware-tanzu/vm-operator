@@ -109,7 +109,7 @@ func createHardwareVMWithPVCs(
 	ctx context.Context,
 	config *e2eConfig.E2EConfig,
 	clusterProxy framework.ClusterProxyInterface,
-	params manifestbuilders.VirtualMachineYaml,
+	params manifestbuilders.VirtualMachineParams,
 	precreatePVCs bool) {
 
 	GinkgoHelper()
@@ -983,7 +983,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 			func(specGetter func() testSpec) {
 				spec := specGetter()
 
-				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineYaml{
+				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineParams{
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
@@ -1480,7 +1480,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					}
 
 					By("Create and wait for VM to power on")
-					createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineYaml{
+					createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineParams{
 						Namespace:        vmSvcNamespace,
 						Name:             vmName,
 						ImageName:        linuxVMIName,
@@ -1559,7 +1559,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					},
 				}
 
-				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineYaml{
+				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineParams{
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
@@ -1609,7 +1609,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					},
 				}
 
-				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineYaml{
+				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineParams{
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
@@ -1676,7 +1676,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 
 				for i, vmName := range vms {
 					By("Creating Virtual Machine: " + vmName)
-					params := manifestbuilders.VirtualMachineYaml{
+					params := manifestbuilders.VirtualMachineParams{
 						Namespace:        vmSvcNamespace,
 						Name:             vmName,
 						ImageName:        linuxVMIName,
@@ -1731,7 +1731,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					StorageClassName: clusterResources.StorageClassName,
 				}, 3)
 
-				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineYaml{
+				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineParams{
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
@@ -1812,7 +1812,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 				}, 1)
 
 				By("Creating the Virtual Machine")
-				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineYaml{
+				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineParams{
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
@@ -1893,7 +1893,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 				pvcs[0].RequestSize = "1Mi"
 				pvcs[1].RequestSize = "2Mi"
 
-				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineYaml{
+				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineParams{
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
@@ -1976,7 +1976,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					StorageClassName: clusterResources.StorageClassName,
 				}, 1)
 
-				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineYaml{
+				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineParams{
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
@@ -2021,7 +2021,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 					StorageClassName: clusterResources.StorageClassName,
 				}, 3)
 
-				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineYaml{
+				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineParams{
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
@@ -2194,7 +2194,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 				}
 
 				By("Creating the Virtual Machine")
-				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineYaml{
+				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineParams{
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
@@ -2535,7 +2535,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 			})
 
 			It("Boot disk PVC lifecycle operations should succeed", func() {
-				params := manifestbuilders.VirtualMachineYaml{
+				params := manifestbuilders.VirtualMachineParams{
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
@@ -3372,8 +3372,9 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 				pvcSpec := pvcs[0]
 
 				By("Creating the encrypted PVC before the VM")
-				Expect(clusterProxy.ApplyWithArgs(ctx, manifestbuilders.GetPersistentVolumeClaimYaml(pvcSpec))).
-					To(Succeed(), "failed to create encrypted PVC %s", pvcSpec.ClaimName)
+				pvc, pvcErr := manifestbuilders.PersistentVolumeClaim(pvcSpec)
+				Expect(pvcErr).ToNot(HaveOccurred(), "failed to build encrypted PVC %s", pvcSpec.ClaimName)
+				Expect(svClusterClient.Create(ctx, pvc)).To(Succeed(), "failed to create encrypted PVC %s", pvcSpec.ClaimName)
 				DeferCleanup(func() {
 					_ = svClusterClient.Delete(ctx, &corev1.PersistentVolumeClaim{
 						ObjectMeta: metav1.ObjectMeta{
@@ -3427,8 +3428,9 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 				pvcSpec := pvcs[0]
 
 				By("Creating the encrypted PVC before the VM")
-				Expect(clusterProxy.ApplyWithArgs(ctx, manifestbuilders.GetPersistentVolumeClaimYaml(pvcSpec))).
-					To(Succeed(), "failed to create encrypted PVC %s", pvcSpec.ClaimName)
+				pvc, pvcErr := manifestbuilders.PersistentVolumeClaim(pvcSpec)
+				Expect(pvcErr).ToNot(HaveOccurred(), "failed to build encrypted PVC %s", pvcSpec.ClaimName)
+				Expect(svClusterClient.Create(ctx, pvc)).To(Succeed(), "failed to create encrypted PVC %s", pvcSpec.ClaimName)
 				DeferCleanup(func() {
 					_ = svClusterClient.Delete(ctx, &corev1.PersistentVolumeClaim{
 						ObjectMeta: metav1.ObjectMeta{
@@ -3513,7 +3515,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 				}
 
 				By("Creating non-encrypted VM with physical-sharing SCSI controller")
-				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineYaml{
+				createHardwareVMWithPVCs(ctx, config, clusterProxy, manifestbuilders.VirtualMachineParams{
 					Namespace:        vmSvcNamespace,
 					Name:             vmName,
 					ImageName:        linuxVMIName,
@@ -3620,7 +3622,7 @@ func VMHardwareSpec(ctx context.Context, inputGetter func() VMHardwareSpecInput)
 
 				By("Creating a VirtualMachine that references the WFFC PVC")
 				// The PVC already exists, so create only the VirtualMachine.
-				wffcVM := manifestbuilders.VirtualMachineA5(manifestbuilders.VirtualMachineYaml{
+				wffcVM := manifestbuilders.VirtualMachineA5(manifestbuilders.VirtualMachineParams{
 					Namespace:        vmSvcNamespace,
 					Name:             wffcVMName,
 					ImageName:        linuxVMIName,

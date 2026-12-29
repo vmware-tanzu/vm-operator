@@ -23,8 +23,8 @@ import (
 	mb "github.com/vmware-tanzu/vm-operator/test/e2e/manifestbuilders"
 )
 
-func minimalVM() mb.VirtualMachineYaml {
-	return mb.VirtualMachineYaml{
+func minimalVM() mb.VirtualMachineParams {
+	return mb.VirtualMachineParams{
 		Namespace:        "my-ns",
 		Name:             "my-vm",
 		VMClassName:      "best-effort-small",
@@ -72,47 +72,10 @@ var _ = Describe("Manifest builders", func() {
 		Entry("VirtualMachine v1alpha5",
 			func() []byte { return mb.ToYAML(mb.VirtualMachineA5(minimalVM())) },
 			"vmoperator.vmware.com/v1alpha5", "VirtualMachine"),
-		Entry("PersistentVolumeClaim",
-			func() []byte {
-				return mb.GetPersistentVolumeClaimYaml(mb.PVC{ClaimName: "claim", Namespace: "my-ns", RequestSize: "1Gi"})
-			},
-			"v1", "PersistentVolumeClaim"),
-		Entry("VirtualMachineGroupPublishRequest",
-			func() []byte {
-				return mb.GetVirtualMachineGroupPublishRequestYaml(mb.VirtualMachineGroupPublishRequestYaml{Name: "p"})
-			},
-			"vmoperator.vmware.com/v1alpha5", "VirtualMachineGroupPublishRequest"),
-		Entry("VirtualMachineSnapshot",
-			func() []byte { return mb.GetVirtualMachineSnapshotYaml(mb.VirtualMachineSnapshotYaml{Name: "s"}) },
-			"vmoperator.vmware.com/v1alpha5", "VirtualMachineSnapshot"),
 		Entry("Secret",
 			func() []byte { return mb.ToYAML(mb.CloudConfigSecret(mb.Secret{Name: "s", Namespace: "my-ns"})) },
 			"v1", "Secret"),
-		Entry("SecurityPolicy",
-			func() []byte { return mb.GetSecurityPolicyYaml(mb.SecurityPolicy{Name: "sp", Namespace: "my-ns"}) },
-			"crd.nsx.vmware.com/v1alpha1", "SecurityPolicy"),
 	)
-
-	It("renders SecurityPolicy spec fields", func() {
-		docs := parseDocs(mb.GetSecurityPolicyYaml(mb.SecurityPolicy{Name: "sp", Namespace: "my-ns"}))
-		Expect(docs).To(HaveLen(1))
-		Expect(toJSON(docs[0].Object["spec"])).To(MatchJSON(`{
-			"priority": 10,
-			"appliedTo": [{"vmSelector": {"matchLabels": {"role": "allow-ingress"}}}],
-			"rules": [{"direction": "in", "action": "allow"}]
-		}`))
-	})
-
-	It("renders VirtualMachineGroupPublishRequest virtualMachines as a list", func() {
-		docs := parseDocs(mb.GetVirtualMachineGroupPublishRequestYaml(mb.VirtualMachineGroupPublishRequestYaml{
-			Name:            "p",
-			VirtualMachines: []string{"vm-1", "vm-2"},
-		}))
-		Expect(docs).To(HaveLen(1))
-		vms, _, err := unstructured.NestedStringSlice(docs[0].Object, "spec", "virtualMachines")
-		Expect(err).ToNot(HaveOccurred())
-		Expect(vms).To(Equal([]string{"vm-1", "vm-2"}))
-	})
 
 	DescribeTable("render Secret data",
 		func(manifest func() []byte, key, value string) {
@@ -138,33 +101,7 @@ var _ = Describe("Manifest builders", func() {
 		}, "vmsvc-pwd", "vmware"),
 	)
 
-	DescribeTable("render a Subnet or SubnetSet with only the fields that are set",
-		func(manifest func(mb.SubnetOrSubnetSet, bool) []byte, kind string, private bool, expectedSpec string) {
-			docs := parseDocs(manifest(mb.SubnetOrSubnetSet{Kind: kind, Namespace: "my-ns", Name: "s"}, private))
-			Expect(docs).To(HaveLen(1))
-			Expect(docs[0].GetAPIVersion()).To(Equal("crd.nsx.vmware.com/v1alpha1"))
-			Expect(docs[0].GetKind()).To(Equal(kind))
-			Expect(docs[0].GetNamespace()).To(Equal("my-ns"))
-			Expect(docs[0].GetName()).To(Equal("s"))
-			Expect(docs[0].Object).ToNot(HaveKey("status"))
-			Expect(toJSON(docs[0].Object["spec"])).To(MatchJSON(expectedSpec))
-		},
-		Entry("DHCP private Subnet", mb.GetDHCPSubnetOrSubnetSetYaml, "Subnet", true,
-			`{"accessMode": "Private", "subnetDHCPConfig": {"mode": "DHCPServer"}}`),
-		Entry("DHCP public SubnetSet", mb.GetDHCPSubnetOrSubnetSetYaml, "SubnetSet", false,
-			`{"accessMode": "Public", "subnetDHCPConfig": {"mode": "DHCPServer"}}`),
-		Entry("CIDR private Subnet", mb.GetCIDRSubnetOrSubnetSetYaml, "Subnet", true,
-			`{"accessMode": "Private", "ipv4SubnetSize": 16}`),
-		Entry("CIDR public SubnetSet", mb.GetCIDRSubnetOrSubnetSetYaml, "SubnetSet", false,
-			`{"accessMode": "Public", "ipv4SubnetSize": 16}`),
-	)
-
-	It("returns an error for a Subnet kind that is neither Subnet nor SubnetSet", func() {
-		_, err := mb.DHCPSubnetOrSubnetSet(mb.SubnetOrSubnetSet{Kind: "Network", Name: "s"}, true)
-		Expect(err).To(MatchError(ContainSubstring(`invalid kind "Network"`)))
-	})
-
-	// VirtualMachineYaml's Hardware is a v1alpha6 type that VirtualMachineA5
+	// VirtualMachineParams's Hardware is a v1alpha6 type that VirtualMachineA5
 	// copies into its v1alpha5 equivalent. Filling every field with a non-nil
 	// value catches a field that exists in both versions but was not copied.
 	It("VirtualMachineA5 copies every v1alpha6 Hardware field", func() {
@@ -174,6 +111,9 @@ var _ = Describe("Manifest builders", func() {
 			p := minimalVM()
 			p.Hardware = &vmopv1.VirtualMachineHardwareSpec{}
 			filler.Fill(p.Hardware)
+			// These do not exist in v1alpha5.
+			p.Hardware.VGPUs = nil
+			p.Hardware.DynamicDirectPathIODevices = nil
 
 			vm := mb.VirtualMachineA5(p)
 

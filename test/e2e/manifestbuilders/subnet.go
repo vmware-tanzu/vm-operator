@@ -7,12 +7,7 @@ package manifestbuilders
 import (
 	"fmt"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	vpcv1alpha1 "github.com/vmware-tanzu/nsx-operator/pkg/apis/vpc/v1alpha1"
@@ -30,18 +25,6 @@ type SubnetOrSubnetSet struct {
 	Kind      string `json:"kind,omitempty"`
 	Namespace string `json:"namespace,omitempty"`
 	Name      string `json:"name,omitempty"`
-}
-
-// GetDHCPSubnetOrSubnetSetYaml returns the manifest for the Subnet or
-// SubnetSet built by DHCPSubnetOrSubnetSet.
-func GetDHCPSubnetOrSubnetSetYaml(subnet SubnetOrSubnetSet, private bool) []byte {
-	return subnetToYAML(must(DHCPSubnetOrSubnetSet(subnet, private)))
-}
-
-// GetCIDRSubnetOrSubnetSetYaml returns the manifest for the Subnet or
-// SubnetSet built by CIDRSubnetOrSubnetSet.
-func GetCIDRSubnetOrSubnetSetYaml(subnet SubnetOrSubnetSet, private bool) []byte {
-	return subnetToYAML(must(CIDRSubnetOrSubnetSet(subnet, private)))
 }
 
 // DHCPSubnetOrSubnetSet returns a Subnet or SubnetSet, depending on
@@ -100,33 +83,5 @@ func subnetOrSubnetSet(
 	default:
 		return nil, fmt.Errorf("invalid kind %q: must be %s or %s",
 			subnet.Kind, subnetKind, subnetSetKind)
-	}
-}
-
-// subnetToYAML renders obj with its empty objects removed. The Subnet and
-// SubnetSet specs have nested struct fields that are not pointers, so they
-// marshal as empty objects, e.g. "advancedConfig: {}". An empty object is not
-// the same as an absent one to the API server, which applies CRD defaults to
-// it, so these are removed to send only the fields that were set.
-func subnetToYAML(obj ctrlclient.Object) []byte {
-	GinkgoHelper()
-	u, err := runtime.DefaultUnstructuredConverter.ToUnstructured(obj)
-	Expect(err).ToNot(HaveOccurred(), "Failed to convert %T to unstructured", obj)
-	if spec, ok := u["spec"].(map[string]any); ok {
-		removeEmptyObjects(spec)
-	}
-	return ToYAML(&unstructured.Unstructured{Object: u})
-}
-
-// removeEmptyObjects removes from m every nested object that is empty or
-// becomes empty after its own empty objects are removed.
-func removeEmptyObjects(m map[string]any) {
-	for k, v := range m {
-		if child, ok := v.(map[string]any); ok {
-			removeEmptyObjects(child)
-			if len(child) == 0 {
-				delete(m, k)
-			}
-		}
 	}
 }

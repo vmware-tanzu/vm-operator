@@ -8,23 +8,15 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	vpcv1alpha1 "github.com/vmware-tanzu/nsx-operator/pkg/apis/vpc/v1alpha1"
-
-	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
 
-type SecurityPolicy struct {
-	Namespace string `json:"namespace,omitempty"`
-	Name      string `json:"name,omitempty"`
-}
-
-// GetSecurityPolicyYaml returns a SecurityPolicy that allows ingress traffic
-// to VMs labeled role=allow-ingress.
-func GetSecurityPolicyYaml(securitypolicy SecurityPolicy) []byte {
-	return ToYAML(&vpcv1alpha1.SecurityPolicy{
-		TypeMeta: typeMeta(vpcv1alpha1.GroupVersion.String(), "SecurityPolicy"),
+// VPCSecurityPolicy returns a SecurityPolicy that allows ingress traffic to
+// VMs labeled role=allow-ingress.
+func VPCSecurityPolicy(name, namespace string) *vpcv1alpha1.SecurityPolicy {
+	return &vpcv1alpha1.SecurityPolicy{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      securitypolicy.Name,
-			Namespace: securitypolicy.Namespace,
+			Name:      name,
+			Namespace: namespace,
 		},
 		Spec: vpcv1alpha1.SecurityPolicySpec{
 			Priority: 10,
@@ -37,10 +29,10 @@ func GetSecurityPolicyYaml(securitypolicy SecurityPolicy) []byte {
 			},
 			Rules: []vpcv1alpha1.SecurityPolicyRule{
 				{
-					Direction: ptr.To(vpcv1alpha1.RuleDirection("in")),
-					Action:    ptr.To(vpcv1alpha1.RuleAction("allow")),
+					Direction: new(vpcv1alpha1.RuleDirection("in")),
+					Action:    new(vpcv1alpha1.RuleAction("allow")),
 				},
 			},
 		},
-	})
+	}
 }

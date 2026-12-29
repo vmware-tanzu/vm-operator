@@ -5,9 +5,6 @@
 package manifestbuilders
 
 import (
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -31,7 +28,7 @@ type PVC struct {
 	ApplicationType vmopv1.VolumeApplicationType        `json:"application_type,omitempty"`
 }
 
-type VirtualMachineYaml struct {
+type VirtualMachineParams struct {
 	Namespace        string                             `json:"namespace,omitempty"`
 	Name             string                             `json:"name,omitempty"`
 	ImageName        string                             `json:"image_name,omitempty"`
@@ -42,27 +39,6 @@ type VirtualMachineYaml struct {
 	GroupName        string                             `json:"groupName,omitempty"`
 	PVCs             []PVC                              `json:"pvcs,omitempty"`
 	Hardware         *vmopv1.VirtualMachineHardwareSpec `json:"hardware,omitempty"`
-}
-
-// GetPersistentVolumeClaimYaml returns a PersistentVolumeClaim YAML manifest
-// from the same PVC fields used by VirtualMachineA5.
-func GetPersistentVolumeClaimYaml(pvc PVC) []byte {
-	return ToYAML(must(PersistentVolumeClaim(pvc)))
-}
-
-// objectMeta returns the ObjectMeta shared by all the VirtualMachine builders.
-func objectMeta(vmYaml VirtualMachineYaml) metav1.ObjectMeta {
-	return metav1.ObjectMeta{
-		Name:      vmYaml.Name,
-		Namespace: vmYaml.Namespace,
-	}
-}
-
-// must returns obj, failing the current test if err is not nil.
-func must[T any](obj T, err error) T {
-	GinkgoHelper()
-	Expect(err).ToNot(HaveOccurred(), "Failed to build manifest")
-	return obj
 }
 
 // typeMeta returns the TypeMeta for the given kind in the given API version.

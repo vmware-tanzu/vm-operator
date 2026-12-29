@@ -16,14 +16,11 @@ import (
 )
 
 const (
-	// TransientRetryInterval and TransientRetryTimeout bound how long any e2e
-	// retry path -- the controller-runtime client retry below, and the
-	// kubectl-based retry in vmservice/common/vmservice_clusterproxy.go --
-	// keeps retrying a call that fails with a transient connectivity error,
-	// e.g. the conversion webhook being briefly unreachable during a
-	// vm-operator pod rollout, rather than a real admission/validation
-	// failure. Shared so both paths behave the same way against the same
-	// class of outage instead of drifting apart.
+	// TransientRetryInterval and TransientRetryTimeout bound how long the
+	// controller-runtime client retry below keeps retrying a call that fails
+	// with a transient connectivity error, e.g. the conversion webhook being
+	// briefly unreachable during a vm-operator pod rollout, rather than a real
+	// admission/validation failure.
 	TransientRetryInterval = 15 * time.Second
 	TransientRetryTimeout  = 4 * time.Minute
 )
@@ -33,13 +30,7 @@ const (
 // supervisor API server, or a webhook it calls out to, rather than a real
 // error that would just fail again.
 //
-// This is the single shared list for every e2e retry path that has to tell
-// "transient connectivity blip" apart from "real failure" -- both the
-// controller-runtime client retry below and the kubectl-based retry in
-// vmservice/common/vmservice_clusterproxy.go use it, so a new signature only
-// needs to be added once. The kubectl path matches it against raw
-// stdout/stderr text; IsRetryableTransientErrString below matches it against
-// a Go error's message for the client path.
+// IsRetryableTransientErrString below matches it against a Go error's message.
 var RetryableTransientErrSubstrings = []string{
 	"dial tcp",
 	"connection refused",

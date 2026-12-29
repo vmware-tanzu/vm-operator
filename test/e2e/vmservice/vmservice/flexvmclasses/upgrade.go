@@ -586,7 +586,7 @@ func prepareLegacyCase(
 	}
 
 	ginkgo.By("creating a powered-on v1alpha5 VirtualMachine")
-	vmObj := manifestbuilders.VirtualMachineA5(manifestbuilders.VirtualMachineYaml{
+	vmObj := manifestbuilders.VirtualMachineA5(manifestbuilders.VirtualMachineParams{
 		Namespace: checkpoint.Namespace, Name: vmName,
 		ImageName: checkpoint.ImageName, VMClassName: className,
 		StorageClassName: input.Config.InfraConfig.ManagementClusterConfig.Resources.StorageClassName,

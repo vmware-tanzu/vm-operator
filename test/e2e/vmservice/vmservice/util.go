@@ -42,6 +42,9 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
+	vpcv1alpha1 "github.com/vmware-tanzu/nsx-operator/pkg/apis/vpc/v1alpha1"
+
+	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	cnsv1alpha1 "github.com/vmware-tanzu/vm-operator/external/vsphere-csi-driver/api/v1alpha1"
 	e2essh "github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/ssh"
@@ -579,19 +582,33 @@ func VerifySecurityPolicyCreation(ctx context.Context, config *config.E2EConfig,
 func VerifySubnetOrSubnetSetCreation(ctx context.Context, config *config.E2EConfig, svClusterClient ctrlclient.Client, ns, name, kind string) {
 	By("Verify that we have a Subnet or SubnetSet CRD")
 	Eventually(func(g Gomega) {
+		var conditions []vpcv1alpha1.Condition
 		switch kind {
 		case "Subnet":
 			subnet, err := utils.GetSubnet(ctx, svClusterClient, ns, name)
 			g.Expect(err).ToNot(HaveOccurred())
 			g.Expect(subnet).ToNot(BeNil())
+			conditions = subnet.Status.Conditions
 		case "SubnetSet":
 			subnetSet, err := utils.GetSubnetSet(ctx, svClusterClient, ns, name)
 			g.Expect(err).ToNot(HaveOccurred())
 			g.Expect(subnetSet).ToNot(BeNil())
+			conditions = subnetSet.Status.Conditions
 		default:
 			g.Expect(false).To(BeTrue(), "unknown kind: %s", kind)
 		}
-	}, config.GetIntervals("default", "wait-subnet-creation")...).Should(Succeed(), "Timed out waiting for %s %s to be created in namespace %s", kind, name, ns)
+
+		// Wait for NSX to realize the object, so a realization error shows
+		// up here with its message instead of as a later VM timeout.
+		ready, msg := false, "no Ready condition"
+		for _, c := range conditions {
+			if c.Type == vpcv1alpha1.Ready {
+				ready, msg = string(c.Status) == "True", c.Message
+				break
+			}
+		}
+		g.Expect(ready).To(BeTrue(), "%s %s/%s is not realized: %s", kind, ns, name, msg)
+	}, config.GetIntervals("default", "wait-subnet-creation")...).Should(Succeed(), "Timed out waiting for %s %s/%s to be created", kind, ns, name)
 }
 
 func VerifyWebConsoleRequestCreation(ctx context.Context, config *config.E2EConfig, svClusterClient ctrlclient.Client, ns, webconsoleName string) {
@@ -1225,12 +1242,17 @@ func fromVmodl1ID(id string) string {
 	return id
 }
 
-func LabelVM(ctx context.Context, config *config.E2EConfig, clusterProxy *common.VMServiceClusterProxy, vmName, namespace, labelKey, labelVal string) error {
+func LabelVM(ctx context.Context, clusterProxy *common.VMServiceClusterProxy, vmName, namespace, labelKey, labelVal string) error {
 	framework.Logf("Labeling VM %s with %s=%s", vmName, labelKey, labelVal)
 
-	label := fmt.Sprintf("%s=%s", labelKey, labelVal)
-
-	err := clusterProxy.Label(ctx, "vm", vmName, "-n", namespace, label)
+	err := vmoperator.PatchVirtualMachineWithRetry(ctx, clusterProxy.GetClient(), namespace, vmName,
+		func(vm *vmopv1.VirtualMachine) error {
+			if vm.Labels == nil {
+				vm.Labels = map[string]string{}
+			}
+			vm.Labels[labelKey] = labelVal
+			return nil
+		})
 	if err != nil {
 		return fmt.Errorf("failed to label VM %s: %w", vmName, err)
 	}
@@ -1241,7 +1263,7 @@ func LabelVM(ctx context.Context, config *config.E2EConfig, clusterProxy *common
 func CreateVMGroup(
 	ctx context.Context,
 	vmSvcClusterProxy e2eframework.ClusterProxyInterface,
-	params manifestbuilders.VirtualMachineGroupYaml,
+	params manifestbuilders.VirtualMachineGroupParams,
 ) {
 	vmGroup := manifestbuilders.VirtualMachineGroupA5(params)
 	framework.Logf("Create VirtualMachineGroup: %s/%s", params.Namespace, params.Name)
@@ -1252,7 +1274,7 @@ func DeleteVMGroup(
 	ctx context.Context,
 	vmSvcClusterProxy e2eframework.ClusterProxyInterface,
 	vmSvcE2EConfig *config.E2EConfig,
-	params manifestbuilders.VirtualMachineGroupYaml,
+	params manifestbuilders.VirtualMachineGroupParams,
 ) {
 	vmGroup := manifestbuilders.VirtualMachineGroupA5(params)
 	framework.Logf("Delete VirtualMachineGroup: %s/%s", params.Namespace, params.Name)
@@ -1267,11 +1289,10 @@ func DeleteVMGroup(
 func CreateVMGroupPub(
 	ctx context.Context,
 	vmSvcClusterProxy e2eframework.ClusterProxyInterface,
-	params manifestbuilders.VirtualMachineGroupPublishRequestYaml,
+	vmGroupPub *vmopv1a5.VirtualMachineGroupPublishRequest,
 	errMsg string,
 ) {
-	vmGroupPub := manifestbuilders.VirtualMachineGroupPublishRequestA5(params)
-	framework.Logf("Create VirtualMachineGroupPublishRequest: %s/%s", params.Namespace, params.Name)
+	framework.Logf("Create VirtualMachineGroupPublishRequest: %s/%s", vmGroupPub.Namespace, vmGroupPub.Name)
 
 	err := vmSvcClusterProxy.GetClient().Create(ctx, vmGroupPub)
 	if errMsg == "" {
@@ -1281,19 +1302,10 @@ func CreateVMGroupPub(
 	}
 }
 
-func UpdateVMGroupPub(
-	ctx context.Context,
-	vmSvcClusterProxy *common.VMServiceClusterProxy,
-	params manifestbuilders.VirtualMachineGroupPublishRequestYaml) {
-	vmGroupPubYaml := manifestbuilders.GetVirtualMachineGroupPublishRequestYaml(params)
-	framework.Logf("Update VirtualMachineGroupPublishRequest:\n%s", string(vmGroupPubYaml))
-	Expect(vmSvcClusterProxy.ApplyWithArgs(ctx, vmGroupPubYaml)).To(Succeed())
-}
-
 func CreateVMSnapshot(
 	ctx context.Context,
 	vmSvcClusterProxy e2eframework.ClusterProxyInterface,
-	params manifestbuilders.VirtualMachineSnapshotYaml,
+	params manifestbuilders.VirtualMachineSnapshotParams,
 ) {
 	vmSnapshot := &vmopv1.VirtualMachineSnapshot{
 		ObjectMeta: metav1.ObjectMeta{
@@ -1351,19 +1363,6 @@ func CreateSnapshotInVC(
 	propCollector := property.DefaultCollector(vCenterClient)
 	ExpectWithOffset(1, propCollector.RetrieveOne(ctx, vmMoRef, []string{"snapshot"}, &vmMO)).To(Succeed())
 	ExpectWithOffset(1, vmMO.Snapshot).ToNot(BeNil())
-}
-
-func UpdateVMSnapshot(
-	ctx context.Context,
-	vmSvcClusterProxy *common.VMServiceClusterProxy,
-	vmSvcE2EConfig *config.E2EConfig,
-	params manifestbuilders.VirtualMachineSnapshotYaml,
-) {
-	vmSnapshotYaml := manifestbuilders.GetVirtualMachineSnapshotYaml(params)
-	framework.Logf("Update VirtualMachineSnapshot:\n%s", string(vmSnapshotYaml))
-	Eventually(func() error {
-		return vmSvcClusterProxy.ApplyWithArgs(ctx, vmSnapshotYaml)
-	}, vmSvcE2EConfig.GetIntervals("default", "wait-virtual-machine-snapshot-update")...).Should(Succeed())
 }
 
 func RevertVMSnapshot(

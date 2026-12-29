@@ -766,8 +766,8 @@ func generateVMPublishRequestBuilder(
 	vmpubName,
 	sourceName,
 	targetItemName,
-	targetLocationName string) manifestbuilders.VirtualMachinePublishRequestYaml {
-	return manifestbuilders.VirtualMachinePublishRequestYaml{
+	targetLocationName string) manifestbuilders.VirtualMachinePublishRequestParams {
+	return manifestbuilders.VirtualMachinePublishRequestParams{
 		Namespace: namespace,
 		Name:      vmpubName,
 		Source: manifestbuilders.VirtualMachinePublishRequestSource{
@@ -789,7 +789,7 @@ func createVMPublishRequest(
 	ctx context.Context,
 	config e2eConfig.E2EConfig,
 	clusterProxy framework.ClusterProxyInterface,
-	vmPubReqBuilder manifestbuilders.VirtualMachinePublishRequestYaml) {
+	vmPubReqBuilder manifestbuilders.VirtualMachinePublishRequestParams) {
 	client := clusterProxy.GetClient()
 	vmPubReq := manifestbuilders.VirtualMachinePublishRequestA2(vmPubReqBuilder)
 	Expect(client.Create(ctx, vmPubReq)).NotTo(HaveOccurred(), "failed to create VirtualMachinePublishRequest")

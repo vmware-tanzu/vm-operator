@@ -15,7 +15,7 @@ import (
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 )
 
-type VirtualMachineGroupYaml struct {
+type VirtualMachineGroupParams struct {
 	Namespace string               `json:"namespace,omitempty"`
 	Name      string               `json:"name,omitempty"`
 	GroupName string               `json:"groupName,omitempty"`
@@ -37,22 +37,22 @@ type BootOrder struct {
 
 // VirtualMachineGroupA5 returns a v1alpha5 VirtualMachineGroup whose Members
 // form a single boot order group.
-func VirtualMachineGroupA5(vmGroupYaml VirtualMachineGroupYaml) *vmopv1a5.VirtualMachineGroup {
+func VirtualMachineGroupA5(vmGroupParams VirtualMachineGroupParams) *vmopv1a5.VirtualMachineGroup {
 	obj := &vmopv1a5.VirtualMachineGroup{
 		TypeMeta: typeMeta(vmopv1a5.GroupVersion.String(), "VirtualMachineGroup"),
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      vmGroupYaml.Name,
-			Namespace: vmGroupYaml.Namespace,
+			Name:      vmGroupParams.Name,
+			Namespace: vmGroupParams.Namespace,
 		},
 		Spec: vmopv1a5.VirtualMachineGroupSpec{
-			GroupName: vmGroupYaml.GroupName,
+			GroupName: vmGroupParams.GroupName,
 		},
 	}
 
-	if len(vmGroupYaml.Members) > 0 {
+	if len(vmGroupParams.Members) > 0 {
 		obj.Spec.BootOrder = []vmopv1a5.VirtualMachineGroupBootOrderGroup{
 			{
-				Members: groupMembersToV1A5(vmGroupYaml.Members),
+				Members: groupMembersToV1A5(vmGroupParams.Members),
 			},
 		}
 	}
@@ -64,19 +64,19 @@ func VirtualMachineGroupA5(vmGroupYaml VirtualMachineGroupYaml) *vmopv1a5.Virtua
 // using the explicit BootOrder. BootOrder[].PowerOffDelay is ignored since it
 // is not part of the v1alpha5 API. An error is returned if a delay is not a
 // valid duration.
-func VirtualMachineGroupWithBootOrderA5(vmGroupYaml VirtualMachineGroupYaml) (*vmopv1a5.VirtualMachineGroup, error) {
+func VirtualMachineGroupWithBootOrderA5(vmGroupParams VirtualMachineGroupParams) (*vmopv1a5.VirtualMachineGroup, error) {
 	obj := &vmopv1a5.VirtualMachineGroup{
 		TypeMeta: typeMeta(vmopv1a5.GroupVersion.String(), "VirtualMachineGroup"),
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      vmGroupYaml.Name,
-			Namespace: vmGroupYaml.Namespace,
+			Name:      vmGroupParams.Name,
+			Namespace: vmGroupParams.Namespace,
 		},
 		Spec: vmopv1a5.VirtualMachineGroupSpec{
-			GroupName: vmGroupYaml.GroupName,
+			GroupName: vmGroupParams.GroupName,
 		},
 	}
 
-	for _, bo := range vmGroupYaml.BootOrder {
+	for _, bo := range vmGroupParams.BootOrder {
 		powerOnDelay, err := parseDuration(bo.PowerOnDelay)
 		if err != nil {
 			return nil, fmt.Errorf("invalid powerOnDelay: %w", err)
@@ -93,19 +93,19 @@ func VirtualMachineGroupWithBootOrderA5(vmGroupYaml VirtualMachineGroupYaml) (*v
 // VirtualMachineGroupWithBootOrderA6 returns a v1alpha6 VirtualMachineGroup
 // using the explicit BootOrder. An error is returned if a delay is not a valid
 // duration.
-func VirtualMachineGroupWithBootOrderA6(vmGroupYaml VirtualMachineGroupYaml) (*vmopv1.VirtualMachineGroup, error) {
+func VirtualMachineGroupWithBootOrderA6(vmGroupParams VirtualMachineGroupParams) (*vmopv1.VirtualMachineGroup, error) {
 	obj := &vmopv1.VirtualMachineGroup{
 		TypeMeta: typeMeta(vmopv1.GroupVersion.String(), "VirtualMachineGroup"),
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      vmGroupYaml.Name,
-			Namespace: vmGroupYaml.Namespace,
+			Name:      vmGroupParams.Name,
+			Namespace: vmGroupParams.Namespace,
 		},
 		Spec: vmopv1.VirtualMachineGroupSpec{
-			GroupName: vmGroupYaml.GroupName,
+			GroupName: vmGroupParams.GroupName,
 		},
 	}
 
-	for _, bo := range vmGroupYaml.BootOrder {
+	for _, bo := range vmGroupParams.BootOrder {
 		powerOnDelay, err := parseDuration(bo.PowerOnDelay)
 		if err != nil {
 			return nil, fmt.Errorf("invalid powerOnDelay: %w", err)

@@ -318,6 +318,9 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 			Context("CLASS-DEVICES", func() {
 				flexvmclasses.ClassDevicesSpec(context.TODO(), input)
 			})
+			Context("CLASS-VALIDATION", func() {
+				flexvmclasses.ClassValidationSpec(context.TODO(), input)
+			})
 			Context("STAGED-UPGRADE", func() {
 				flexvmclasses.UpgradeSpec(context.TODO(), input)
 			})

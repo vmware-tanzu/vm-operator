@@ -1124,11 +1124,11 @@ func intgTestsZones() {
 		Entry("empty name", []string{""}, "at least 1 chars long"),
 		Entry("uppercase name", []string{"Zone-A"}, "should match"),
 		Entry("name over 253 characters", []string{strings.Repeat("a", 254)}, "may not be more than 253"),
-		Entry("too many", zoneNames(65), "must have at most 64 items"),
+		Entry("too many", zoneNames(129), "must have at most 128 items"),
 	)
 
 	It("accepts the maximum number of zones", func() {
-		class.Spec.Zones = ptr.To(zoneNames(64))
+		class.Spec.Zones = ptr.To(zoneNames(128))
 		Expect(ctx.Client.Create(ctx, class)).To(Succeed())
 	})
 }

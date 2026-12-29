@@ -2575,7 +2575,7 @@ spec:
               zones:
                 description: |-
                   Zones lists the names of the zones in which the class is available. The
-                  list holds at most 64 unique names. Each name is a DNS subdomain of at
+                  list holds at most 128 unique names. Each name is a DNS subdomain of at
                   most 253 characters: lowercase letters, digits, "-" and ".", where each
                   part between dots starts and ends with a letter or digit.
                   If unset, the class is available in every zone of its namespace,
@@ -2586,7 +2586,7 @@ spec:
                   minLength: 1
                   pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                   type: string
-                maxItems: 64
+                maxItems: 128
                 type: array
                 x-kubernetes-list-type: set
             type: object

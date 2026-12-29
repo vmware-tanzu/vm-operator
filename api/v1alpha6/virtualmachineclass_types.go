@@ -172,14 +172,14 @@ type VirtualMachineClassSpec struct {
 	// +optional
 
 	// Zones lists the names of the zones in which the class is available. The
-	// list holds at most 64 unique names. Each name is a DNS subdomain of at
+	// list holds at most 128 unique names. Each name is a DNS subdomain of at
 	// most 253 characters: lowercase letters, digits, "-" and ".", where each
 	// part between dots starts and ends with a letter or digit.
 	// If unset, the class is available in every zone of its namespace,
 	// including zones that are added later. An empty list makes the class
 	// available in no zone.
 	// +listType=set
-	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:MaxItems=128
 	// +kubebuilder:validation:items:MinLength=1
 	// +kubebuilder:validation:items:MaxLength=253
 	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`

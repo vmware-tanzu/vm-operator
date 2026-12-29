@@ -30,7 +30,9 @@ const classValidationNamespace = "vmware-system-vmop"
 // that check the VM a user gets from the class defaults: a class with a vGPU
 // default needs fully reserved memory, and a class with unlistedFieldPolicy
 // Deny must list cpu and memory. The rules apply only when classless VMs are
-// supported. Classes are written with the admin client, because the E2E user
+// supported: with the capability off, the same classes are accepted, as they
+// are today, so each case runs in both states and expects the matching
+// outcome. Classes are written with the admin client, because the E2E user
 // cannot write them. The exhaustive cases are covered by unit and envtest
 // tests; this guards that the rules are active on a Supervisor.
 func ClassValidationSpec(ctx context.Context, inputGetter func() SpecInput) {
@@ -39,6 +41,9 @@ func ClassValidationSpec(ctx context.Context, inputGetter func() SpecInput) {
 	var (
 		input       SpecInput
 		adminClient ctrlclient.Client
+		// rulesOn is true when the classless VM capability is enabled, which
+		// turns the class webhook rules on.
+		rulesOn bool
 	)
 
 	ginkgo.BeforeEach(func() {
@@ -47,7 +52,7 @@ func ClassValidationSpec(ctx context.Context, inputGetter func() SpecInput) {
 		Expect(input.ClusterProxy).NotTo(BeNil(), "Invalid argument. input.ClusterProxy can't be nil when calling %s spec", specName)
 
 		skipper.SkipUnlessInfraIs(input.Config.InfraConfig.InfraName, consts.WCP)
-		skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.VMServiceClasslessVMCapabilityName)
+		rulesOn = input.Config.SupervisorCapabilities[consts.VMServiceClasslessVMCapabilityName]
 		if phase := StagedUpgradePhase(); phase != "" {
 			ginkgo.Skip(fmt.Sprintf("%s=%s selects the staged upgrade specs only", UpgradePhaseEnv, phase))
 		}
@@ -91,12 +96,17 @@ func ClassValidationSpec(ctx context.Context, inputGetter func() SpecInput) {
 		return adminClient.Create(ctx, class)
 	}
 
-	ginkgo.It("rejects a vGPU class default without fully reserved memory", ginkgo.Label(FeatureLabel, "extended-functional", "experimental"), func() {
+	ginkgo.It("handles a vGPU class default without fully reserved memory by the capability", ginkgo.Label(FeatureLabel, "extended-functional", "experimental"), func() {
 		class := newClass("4Gi")
 		half := resource.MustParse("2Gi")
 		class.Spec.Resources.Requests.Memory = &vmopv1.ResourceQuantityRange{Default: &half}
 
 		err := create(class)
+		if !rulesOn {
+			// The rules are off, so the class is accepted as it is today.
+			Expect(err).NotTo(HaveOccurred())
+			return
+		}
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("spec.memoryAdvanced.reservationLockedToMax"))
 		Expect(err.Error()).To(ContainSubstring("spec.resources.requests.memory"))
@@ -119,12 +129,16 @@ func ClassValidationSpec(ctx context.Context, inputGetter func() SpecInput) {
 		Expect(create(class)).To(Succeed())
 	})
 
-	ginkgo.It("rejects a Deny class that does not list cpu", ginkgo.Label(FeatureLabel, "extended-functional", "experimental"), func() {
+	ginkgo.It("handles a Deny class that does not list cpu by the capability", ginkgo.Label(FeatureLabel, "extended-functional", "experimental"), func() {
 		class := newClass("4Gi")
 		class.Spec.Hardware.VGPUs = nil
 		class.Spec.CPU = nil
 
 		err := create(class)
+		if !rulesOn {
+			Expect(err).NotTo(HaveOccurred())
+			return
+		}
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("spec.cpu"))
 	})

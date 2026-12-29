@@ -186,6 +186,21 @@ func inventoryUnitTests() {
 		Expect(inv.Status.Zones[0].CPU.Max.String()).To(Equal("8"))
 	})
 
+	It("finds the system inventory by the id of a class with another name", func() {
+		class := &vmopv1.VirtualMachineClass{}
+		Expect(ctx.Client.Get(ctx, client.ObjectKey{Namespace: ns, Name: "cl2"}, class)).To(Succeed())
+		class.Spec.ExternalID = "cl2-id"
+		Expect(ctx.Client.Update(ctx, class)).To(Succeed())
+		system := newSystemInventory("cl2-id", readyZone("zone-a", cpuRange(2, 2, 32)))
+		Expect(ctx.Client.Create(ctx, system)).To(Succeed())
+
+		reconcile(ns, ns)
+		inv, err := get()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(inv.Spec.ClassNames).To(Equal([]string{"cl1", "cl2"}))
+		Expect(inv.Status.Zones[0].CPU.Max.String()).To(Equal("32"))
+	})
+
 	It("names a class that has no system inventory", func() {
 		Expect(ctx.Client.Delete(ctx, newSystemInventory("cl2"))).To(Succeed())
 		reconcile(ns, ns)
@@ -305,15 +320,18 @@ func inventoryIntgTests() {
 
 		small, large := cpuRange(1, 2, 8), cpuRange(4, 4, 128)
 		create(newClass(systemNS, "small", small))
-		create(newClass(systemNS, "large", large))
+		// The copies get the name of a class. The class in the system namespace
+		// has its id as its name.
+		create(newClass(systemNS, "large-id", large))
 		smallCopy, largeCopy := newClass(ctx.Namespace, "small", small), newClass(ctx.Namespace, "large", large)
+		largeCopy.Spec.ExternalID = "large-id"
 		create(smallCopy)
 		create(largeCopy)
 
 		By("having one inventory for each class in the system namespace")
 		expectCPU(systemNS, "small", "zone-a", "1", "2", "8")
-		expectCPU(systemNS, "large", "zone-a", "4", "4", "64")
-		expectCPU(systemNS, "large", "zone-b", "4", "4", "32")
+		expectCPU(systemNS, "large-id", "zone-a", "4", "4", "64")
+		expectCPU(systemNS, "large-id", "zone-b", "4", "4", "32")
 
 		By("having one merged inventory, for the zones of the namespace, in another namespace")
 		// The classes have different defaults, so the merged range has none.
@@ -352,7 +370,7 @@ func inventoryIntgTests() {
 			ct.Status.MaxCPUsPerVM = 48
 			g.Expect(ctx.Client.Status().Update(ctx, ct)).To(Succeed())
 		}).Should(Succeed())
-		expectCPU(systemNS, "large", "zone-a", "4", "4", "48")
+		expectCPU(systemNS, "large-id", "zone-a", "4", "4", "48")
 		expectCPU(ctx.Namespace, ctx.Namespace, "zone-a", "1", "", "48")
 
 		By("creating a deleted inventory again")

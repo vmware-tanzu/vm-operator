@@ -324,13 +324,13 @@ func mergeHardware(hs []*vmopv1.VirtualMachineClassZoneHardware) *vmopv1.Virtual
 	// Instance storage is not a policy, so it is only shown when the classes
 	// that have it have the same.
 	storage := collect(hs, func(h *T) *vmopv1.InstanceStorage {
-		if h.InstanceStorage.StorageClass == "" && len(h.InstanceStorage.Volumes) == 0 {
+		if h.InstanceStorage == nil {
 			return nil
 		}
-		return &h.InstanceStorage
+		return h.InstanceStorage.Default
 	})
 	if v := same(storage, func(s *vmopv1.InstanceStorage) *vmopv1.InstanceStorage { return s }); v != nil {
-		out.InstanceStorage = *v.DeepCopy()
+		out.InstanceStorage = &vmopv1.InstanceStoragePolicy{Default: v.DeepCopy()}
 	}
 
 	if apiequality.Semantic.DeepEqual(out, T{}) {

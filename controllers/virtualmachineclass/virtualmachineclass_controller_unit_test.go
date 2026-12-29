@@ -21,8 +21,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
-	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
-
 	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/controllers/configtarget"
@@ -296,6 +294,8 @@ func unitTestsReconcile() {
 						GinkgoHelper()
 						class := vmClass.DeepCopy()
 						class.Namespace, class.UID, class.ResourceVersion = ns, "copy-uid", ""
+						// A copy has its own name, and the id of the system class.
+						class.Name, class.Spec.ExternalID = "copy", vmClass.Name
 						class.Status = vmopv1.VirtualMachineClassStatus{}
 						Expect(reconciler.ReconcileNormal(&pkgctx.VirtualMachineClassContext{
 							Context: vmClassCtx.Context,

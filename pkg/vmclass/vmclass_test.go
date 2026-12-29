@@ -779,6 +779,13 @@ var _ = Describe("Class status", Label(testlabels.API), func() {
 		Expect(cond(class.Status.Conditions, compatibleType).ObservedGeneration).To(Equal(int64(3)))
 	})
 
+	It("ClassID returns the id, or the name of a class with no id", func() {
+		class.Name = "small"
+		Expect(pkgvmclass.ClassID(class)).To(Equal("small"))
+		class.Spec.ExternalID = "small-id"
+		Expect(pkgvmclass.ClassID(class)).To(Equal("small-id"))
+	})
+
 	It("SetNotEvaluated removes Compatible", func() {
 		pkgvmclass.SetClassStatus(class, []zoneStatus{zoneResult("zone-a", true, true, "", "")})
 		pkgvmclass.SetNotEvaluated(class)
@@ -1010,10 +1017,12 @@ var _ = Describe("SetMergedInventoryStatus", Label(testlabels.API), func() {
 	It("shows instance storage only when it is the same", func() {
 		in := func(class string) zoneStatus {
 			return zoneStatus{Hardware: &vmopv1.VirtualMachineClassZoneHardware{
-				InstanceStorage: vmopv1.InstanceStorage{StorageClass: class},
+				InstanceStorage: &vmopv1.InstanceStoragePolicy{
+					Default: &vmopv1.InstanceStorage{StorageClass: class},
+				},
 			}}
 		}
-		Expect(merged(in("x"), in("x")).Hardware.InstanceStorage.StorageClass).To(Equal("x"))
+		Expect(merged(in("x"), in("x")).Hardware.InstanceStorage.Default.StorageClass).To(Equal("x"))
 		Expect(merged(in("x"), in("y")).Hardware).To(BeNil())
 	})
 

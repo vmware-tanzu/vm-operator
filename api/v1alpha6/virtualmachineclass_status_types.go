@@ -74,15 +74,15 @@ const (
 
 	// VirtualMachineClassReasonNotEvaluated is the reason for a False
 	// VirtualMachineClassReady condition on a class outside the system
-	// namespace when the class of the same name in the system namespace has no
-	// inventory, because it does not exist or is not evaluated yet.
+	// namespace when the class it was copied from has no inventory in the
+	// system namespace, because it does not exist or is not evaluated yet.
 	VirtualMachineClassReasonNotEvaluated = "NotEvaluated"
 )
 
 // VirtualMachineClassZoneStatus is what a VM can get in one zone from the
-// classes of an inventory. Each section has the same form as in the class
-// spec, except the device lists (see VirtualMachineClassZoneHardware), and holds
-// the resolved policy: the class spec, inherited from the parent class and clamped
+// classes of an inventory. Each section has the same form as in the class spec,
+// except the device lists (see VirtualMachineClassZoneHardware), and holds the
+// resolved policy: the class spec, inherited from the parent class and clamped
 // to the zone's hardware. An inventory of several classes holds the merged
 // policy of the classes (see VirtualMachineClassInventory).
 //
@@ -220,9 +220,12 @@ type VirtualMachineClassZoneHardware struct {
 	// +optional
 	DynamicDirectPathIODevices *DynamicDirectPathIODeviceResolvedListPolicy `json:"dynamicDirectPathIODevices,omitempty"`
 
-	// InstanceStorage describes instance storage volumes.
+	// InstanceStorage describes the instance storage volumes a VM gets by
+	// default.
+	// If unset, a VM gets no instance storage by default, or the classes of the
+	// inventory have different instance storage.
 	// +optional
-	InstanceStorage InstanceStorage `json:"instanceStorage,omitempty"`
+	InstanceStorage *InstanceStoragePolicy `json:"instanceStorage,omitempty"`
 
 	// Version is the resolved virtual hardware version policy.
 	// +optional

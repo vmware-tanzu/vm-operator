@@ -59,7 +59,7 @@ func Intersect(a, b *vmopv1.VirtualMachineClassSpec) (vmopv1.VirtualMachineClass
 	out.Hardware.DynamicDirectPathIODevices = field(u, "hardware.dynamicDirectPathIODevices",
 		a.Hardware.DynamicDirectPathIODevices, b.Hardware.DynamicDirectPathIODevices,
 		IntersectDirectPathIODevices)
-	out.Hardware.InstanceStorage = *a.Hardware.InstanceStorage.DeepCopy()
+	out.Hardware.InstanceStorage = a.Hardware.InstanceStorage.DeepCopy()
 
 	out.Network.Interfaces = field[vmopv1.NetworkInterfaceListPolicy](u, "network.interfaces",
 		a.Network.Interfaces, b.Network.Interfaces, nil)

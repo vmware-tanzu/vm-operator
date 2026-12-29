@@ -81,7 +81,7 @@ func ClassStatusSpec(ctx context.Context, inputGetter func() SpecInput) {
 				g.Expect(client.Get(ctx, key, &class)).To(Succeed())
 				g.Expect(class.Status.ObservedGeneration).To(Equal(class.Generation))
 
-				system := getInventory(ctx, g, client, systemNamespace, class.Name)
+				system := getInventory(ctx, g, client, systemNamespace, classID(&class))
 				zoneNames := namespaceZoneNames(ctx, g, client, namespace)
 				expectClassConditions(g, &class, system, zoneNames)
 			}).WithTimeout(timeout).WithPolling(polling).Should(Succeed(), "class %s", key)
@@ -93,7 +93,7 @@ func ClassStatusSpec(ctx context.Context, inputGetter func() SpecInput) {
 	// the zone's hardware allows.
 	ginkgo.It("has an inventory for each system class within the class and the hardware", ginkgo.Label(FeatureLabel, "core-functional", "experimental"), func() {
 		for _, c := range listClasses() {
-			key := ctrlclient.ObjectKey{Namespace: systemNamespace, Name: c.Name}
+			key := ctrlclient.ObjectKey{Namespace: systemNamespace, Name: classID(&c)}
 			Eventually(func(g Gomega) {
 				var class vmopv1.VirtualMachineClass
 				g.Expect(client.Get(ctx, key, &class)).To(Succeed())
@@ -130,7 +130,7 @@ func ClassStatusSpec(ctx context.Context, inputGetter func() SpecInput) {
 				class := &classes.Items[i]
 				names = append(names, class.Name)
 				uids = append(uids, class.UID)
-				system = append(system, getInventory(ctx, g, client, systemNamespace, class.Name))
+				system = append(system, getInventory(ctx, g, client, systemNamespace, classID(class)))
 			}
 			for _, ref := range inv.OwnerReferences {
 				owners = append(owners, ref.UID)
@@ -147,6 +147,14 @@ func ClassStatusSpec(ctx context.Context, inputGetter func() SpecInput) {
 		var classes vmopv1a5.VirtualMachineClassList
 		Expect(client.List(ctx, &classes, ctrlclient.InNamespace(namespace))).To(Succeed())
 	})
+}
+
+// classID returns the name of the system class that a class was copied from.
+func classID(class *vmopv1.VirtualMachineClass) string {
+	if class.Spec.ExternalID != "" {
+		return class.Spec.ExternalID
+	}
+	return class.Name
 }
 
 func getInventory(

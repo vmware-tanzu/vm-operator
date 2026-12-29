@@ -201,8 +201,18 @@ func SetEvaluationFailed(class *vmopv1.VirtualMachineClass) {
 	class.Status.Conditions = setCondition(class.Status.Conditions, c, class.Generation)
 }
 
+// ClassID returns the id of a class, which is the name of the class in the
+// system namespace that it was copied from. A class with no id was written
+// before ids existed, and has the name of the class it was copied from.
+func ClassID(class *vmopv1.VirtualMachineClass) string {
+	if class.Spec.ExternalID != "" {
+		return class.Spec.ExternalID
+	}
+	return class.Name
+}
+
 // SetNotEvaluated marks a class outside the system namespace not ready because
-// the class of the same name in the system namespace has no inventory.
+// the class it was copied from has no inventory in the system namespace.
 func SetNotEvaluated(class *vmopv1.VirtualMachineClass) {
 	c := pkgcond.FalseCondition(
 		vmopv1.VirtualMachineClassConditionReady,
@@ -299,8 +309,7 @@ func zoneSections(
 			s.Hardware.DynamicDirectPathIODevices, zh.DynamicDirectPathIODevices, &ignored)
 	}
 	if h.VGPUs != nil || h.DynamicDirectPathIODevices != nil ||
-		h.Version != nil || h.InstanceStorage.StorageClass != "" ||
-		len(h.InstanceStorage.Volumes) > 0 {
+		h.Version != nil || h.InstanceStorage != nil {
 		z.Hardware = &h
 	}
 	if s.Network.Interfaces != nil {

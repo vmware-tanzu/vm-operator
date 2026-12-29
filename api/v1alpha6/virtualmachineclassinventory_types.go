@@ -12,6 +12,7 @@ import (
 type VirtualMachineClassInventorySpec struct {
 	// ClassNames lists the names of the VirtualMachineClass objects, in the
 	// namespace of the inventory, that the inventory covers.
+	// If unset, the inventory covers no class.
 	// +optional
 	// +listType=set
 	ClassNames []string `json:"classNames,omitempty"`
@@ -65,7 +66,8 @@ type VirtualMachineClassInventoryStatus struct {
 // of the class. It holds the policy of the class clamped to the hardware of
 // each zone. In any other namespace with classes there is one inventory, with
 // the name of the namespace. It merges the system inventories of the classes
-// that are in the namespace, for the zones of the namespace.
+// that are in the namespace, for the zones of the namespace. A class of the
+// namespace has the inventory with the name in its spec.externalID.
 //
 // The merged policy of a zone covers what at least one class permits: the
 // smallest min and the largest max, the union of the allowed values, and a true

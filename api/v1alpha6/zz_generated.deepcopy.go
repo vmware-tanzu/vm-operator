@@ -2548,7 +2548,11 @@ func (in *VirtualMachineClassZoneHardware) DeepCopyInto(out *VirtualMachineClass
 		*out = new(DynamicDirectPathIODeviceResolvedListPolicy)
 		(*in).DeepCopyInto(*out)
 	}
-	in.InstanceStorage.DeepCopyInto(&out.InstanceStorage)
+	if in.InstanceStorage != nil {
+		in, out := &in.InstanceStorage, &out.InstanceStorage
+		*out = new(InstanceStoragePolicy)
+		(*in).DeepCopyInto(*out)
+	}
 	if in.Version != nil {
 		in, out := &in.Version, &out.Version
 		*out = new(IntRange)

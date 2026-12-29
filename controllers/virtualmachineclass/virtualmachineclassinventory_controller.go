@@ -27,7 +27,7 @@ import (
 )
 
 // addInventoryToManager adds the controller of the inventories that merge the
-// classes of a namespace. The index on classNameField must exist.
+// classes of a namespace. The index on classIDField must exist.
 func addInventoryToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) error {
 	var (
 		controlledType     = &vmopv1.VirtualMachineClassInventory{}
@@ -140,7 +140,7 @@ func (r *InventoryReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	zones := make(map[string][]vmopv1.VirtualMachineClassZoneStatus, len(classes))
 	for i := range classes {
 		name := classes[i].Name
-		if zones[name], err = systemZones(ctx, r.Client, name); err != nil {
+		if zones[name], err = systemZones(ctx, r.Client, pkgvmclass.ClassID(&classes[i])); err != nil {
 			return ctrl.Result{}, err
 		}
 	}

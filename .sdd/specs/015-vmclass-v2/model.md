@@ -308,7 +308,7 @@ Decided 2026-12-10. Many class fields depend on each other: size and requests or
 
 The class has no `status.zones` (revised 2026-12-28). What a VM can get in each zone is in the `VirtualMachineClassInventory`.
 
-A class in a user namespace is a copy of the class with the same name in the system namespace. Its conditions come from the inventory of the system class, for the zones of its own namespace. A class with no such inventory reports `VirtualMachineClassReady=False` with the reason `NotEvaluated`.
+A class in a user namespace is a copy of a class in the system namespace. `spec.externalID` is the name of that system class ("Identity: id and name"); a class with no `externalID` has the same name. Its conditions come from the inventory of the system class, for the zones of its own namespace. A class with no such inventory reports `VirtualMachineClassReady=False` with the reason `NotEvaluated`.
 
 **Evaluation errors** (decided 2026-12-16). When the class can't be evaluated, for example after a transient failure to list `ConfigTarget` objects, `Ready` is `False` with the reason `EvaluationFailed` and a generic message (the error is logged, not shown). `Compatible`, `observedGeneration` and the inventory keep their earlier values, so the lag behind `generation` tells clients that they come from an older spec. This differs from a non-compliant section, which is omitted: there the class was evaluated and the section is not valid.
 
@@ -318,7 +318,7 @@ Decided 2026-12-28. A namespaced v1alpha6 object, short name `vmclassinv`, that 
 
 | Namespace | Objects | Name | Owner references |
 |---|---|---|---|
-| System (`vmware-system-vmop`) | One for each class | The class name | The class, as controller |
+| System (`vmware-system-vmop`) | One for each class | The class `metadata.name`, which is its id | The class, as controller |
 | Any other namespace with classes | One | The namespace name | Every class of the namespace, not as controller |
 
 Only the system classes are compared with the hardware. An owner reference can't cross namespaces, so the controllers watch the system inventories to update the other namespaces. An inventory is garbage collected with its last owner.
@@ -397,7 +397,7 @@ status:
 - **`required`**: `true` only when every class requires a value.
 - **Devices**: each device is in one `allowed` entry, with a `count` merged as a range from the entries that permit it. An entry keeps `count.min` only when every class has an entry with the same devices.
 - **Requests and limits**: both defaults are dropped when the merged request default is above the merged limit default, because the schema rejects that.
-- **Instance storage**: shown only when it is the same in every class that has it.
+- **Instance storage**: the `default` is shown only when it is the same in every class that has it.
 - A field that a class omits does not change the result for the other classes.
 
 The merge can include values that no single class permits. For example, classes with `cpu` 2 to 4 and 8 to 16 merge to 2 to 16, and a VM with 6 CPUs fits neither. The inventory is display only for this reason: a VM is always checked against the class it names.

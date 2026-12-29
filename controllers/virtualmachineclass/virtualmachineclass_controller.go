@@ -87,9 +87,11 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 		if err := mgr.GetFieldIndexer().IndexField(
 			ctx,
 			&vmopv1.VirtualMachineClass{},
-			classNameField,
-			func(o client.Object) []string { return []string{o.GetName()} }); err != nil {
-			return fmt.Errorf("failed to index VirtualMachineClass by %s: %w", classNameField, err)
+			classIDField,
+			func(o client.Object) []string {
+				return []string{pkgvmclass.ClassID(o.(*vmopv1.VirtualMachineClass))}
+			}); err != nil {
+			return fmt.Errorf("failed to index VirtualMachineClass by %s: %w", classIDField, err)
 		}
 
 		systemNamespace := pkgcfg.FromContext(ctx).PodNamespace
@@ -114,9 +116,9 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 	return builder.Complete(r)
 }
 
-// classNameField indexes VirtualMachineClasses by name, to find the classes of
-// every namespace that have the name of a class in the system namespace.
-const classNameField = "metadata.name"
+// classIDField indexes VirtualMachineClasses by id, to find the classes of
+// every namespace that are copies of a class in the system namespace.
+const classIDField = "spec.externalID"
 
 // isSystemNamespace reports whether the namespace has the classes that are
 // copied into other namespaces.
@@ -140,8 +142,8 @@ func zoneToClasses(c client.Client) handler.MapFunc {
 	}
 }
 
-// systemInventoryToClasses maps an inventory in the system namespace to the
-// classes with its name in every other namespace.
+// systemInventoryToClasses maps the inventory of a class in the system
+// namespace to the copies of the class in every other namespace.
 func systemInventoryToClasses(c client.Client, systemNamespace string) handler.MapFunc {
 	return func(ctx context.Context, o client.Object) []reconcile.Request {
 		if o.GetNamespace() != systemNamespace {
@@ -149,7 +151,7 @@ func systemInventoryToClasses(c client.Client, systemNamespace string) handler.M
 		}
 
 		var list vmopv1.VirtualMachineClassList
-		if err := c.List(ctx, &list, client.MatchingFields{classNameField: o.GetName()}); err != nil {
+		if err := c.List(ctx, &list, client.MatchingFields{classIDField: o.GetName()}); err != nil {
 			pkglog.FromContextOrDefault(ctx).Error(err, "failed to list VirtualMachineClasses",
 				"name", o.GetName())
 			return nil
@@ -334,9 +336,9 @@ func (r *Reconciler) ReconcileNormal(vmClassCtx *pkgctx.VirtualMachineClassConte
 
 // reconcileStatus sets the conditions of the class. For a class in the system
 // namespace it also writes the inventory of the class, with what a VM of the
-// class can get in each zone. A class in any other namespace is a copy of the
-// class with the same name in the system namespace, so its conditions come from
-// that class's inventory, for the zones of its own namespace.
+// class can get in each zone. A class in any other namespace is a copy of a class
+// in the system namespace, so its conditions come from that class's inventory,
+// for the zones of its own namespace.
 //
 // When the class cannot be evaluated, it is marked not ready and its inventory
 // is not changed.
@@ -363,7 +365,7 @@ func (r *Reconciler) reconcileStatus(vmClassCtx *pkgctx.VirtualMachineClassConte
 		pkgvmclass.SetEvaluationFailed(class)
 		return err
 	}
-	zones, err := systemZones(vmClassCtx, r.Client, class.Name)
+	zones, err := systemZones(vmClassCtx, r.Client, pkgvmclass.ClassID(class))
 	if err != nil {
 		pkgvmclass.SetEvaluationFailed(class)
 		return err
@@ -393,15 +395,15 @@ func namespaceZones(ctx context.Context, c client.Client, namespace string) ([]s
 }
 
 // systemZones returns the zones of the system inventory of the class with the
-// given name. It returns nil when the class has no inventory with a status, and
+// given id. It returns nil when the class has no inventory with a status, and
 // an empty list when the inventory has no zones.
 func systemZones(
 	ctx context.Context,
 	c client.Client,
-	className string) ([]vmopv1.VirtualMachineClassZoneStatus, error) {
+	classID string) ([]vmopv1.VirtualMachineClassZoneStatus, error) {
 
 	var inv vmopv1.VirtualMachineClassInventory
-	key := client.ObjectKey{Namespace: pkgcfg.FromContext(ctx).PodNamespace, Name: className}
+	key := client.ObjectKey{Namespace: pkgcfg.FromContext(ctx).PodNamespace, Name: classID}
 	if err := c.Get(ctx, key, &inv); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil, nil

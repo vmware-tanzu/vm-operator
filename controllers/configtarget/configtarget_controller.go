@@ -195,6 +195,9 @@ func (r *Reconciler) ReconcileNormal(
 		var notFound *vimtypes.ManagedObjectNotFound
 		if _, ok := fault.As(err, &notFound); ok {
 			reason = ClusterNotFoundReason
+			// The status describes a cluster that is gone. Without this, a later
+			// error that replaces the reason makes it look valid again.
+			obj.Status.ObservedGeneration = 0
 		}
 		pkgcond.MarkError(obj, vimv1.ReadyConditionType, reason, err)
 		return fmt.Errorf("failed to read cluster inventory: %w", err)
@@ -212,6 +215,9 @@ func (r *Reconciler) ReconcileNormal(
 		var notFound *vimtypes.ManagedObjectNotFound
 		if _, ok := fault.As(err, &notFound); ok {
 			reason = ClusterNotFoundReason
+			// The status describes a cluster that is gone. Without this, a later
+			// error that replaces the reason makes it look valid again.
+			obj.Status.ObservedGeneration = 0
 		}
 
 		pkgcond.MarkError(obj, vimv1.ReadyConditionType, reason, err)

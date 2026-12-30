@@ -734,6 +734,71 @@ func unitTests() {
 			})
 		})
 
+		DescribeTable("does not use the status of a cluster that is gone, also when vCenter is then unreachable",
+			func(inventoryFails bool) {
+				get := func() *vimv1.ConfigTarget {
+					GinkgoHelper()
+					got := &vimv1.ConfigTarget{}
+					Expect(client.Get(ctx, ctrlclient.ObjectKeyFromObject(obj), got)).To(Succeed())
+					return got
+				}
+				setInventoryErr := func(err error) {
+					provider.GetEnvironmentBrowserInventoryFn = func(context.Context, string) (providers.EnvironmentBrowserInventory, error) {
+						// A new revision, so that the config target is queried again.
+						return providers.EnvironmentBrowserInventory{Revision: fmt.Sprintf("%v-%v", err, queryErr)}, err
+					}
+				}
+
+				// The fake client does not set the generation.
+				const generation = int64(2)
+				got := get()
+				got.Generation = generation
+				Expect(client.Update(ctx, got)).To(Succeed())
+
+				By("reading the cluster, and keeping its status when vCenter is unreachable")
+				setInventoryErr(nil)
+				_, err := reconciler.Reconcile(ctx, objReq)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(get().Status.ObservedGeneration).To(Equal(generation))
+				setInventoryErr(errors.New("unreachable"))
+				_, err = reconciler.Reconcile(ctx, objReq)
+				Expect(err).To(HaveOccurred())
+				Expect(get().Status.ObservedGeneration).To(Equal(generation))
+
+				By("removing the cluster")
+				notFound := soap.WrapVimFault(&vimtypes.ManagedObjectNotFound{
+					Obj: vimtypes.ManagedObjectReference{Type: "ClusterComputeResource", Value: clusterMoID},
+				})
+				if inventoryFails {
+					setInventoryErr(notFound)
+				} else {
+					queryErr = notFound
+					setInventoryErr(nil)
+				}
+				_, err = reconciler.Reconcile(ctx, objReq)
+				Expect(err).To(HaveOccurred())
+				Expect(pkgcond.GetReason(get(), vimv1.ReadyConditionType)).To(Equal(configtarget.ClusterNotFoundReason))
+				Expect(get().Status.ObservedGeneration).To(BeZero())
+
+				By("making vCenter unreachable")
+				setInventoryErr(errors.New("unreachable"))
+				_, err = reconciler.Reconcile(ctx, objReq)
+				Expect(err).To(HaveOccurred())
+				Expect(pkgcond.GetReason(get(), vimv1.ReadyConditionType)).To(Equal(configtarget.ClusterInventoryFailedReason))
+				Expect(get().Status.ObservedGeneration).To(BeZero())
+
+				By("reading the cluster again")
+				queryErr = nil
+				setInventoryErr(nil)
+				_, err = reconciler.Reconcile(ctx, objReq)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(pkgcond.IsTrue(get(), vimv1.ReadyConditionType)).To(BeTrue())
+				Expect(get().Status.ObservedGeneration).To(Equal(generation))
+			},
+			Entry("when the inventory read reports it", true),
+			Entry("when the config target query reports it", false),
+		)
+
 		When("the cluster inventory cannot be read", func() {
 			It("marks Ready=False with ClusterInventoryFailed and does not query the config target", func() {
 				queried := false

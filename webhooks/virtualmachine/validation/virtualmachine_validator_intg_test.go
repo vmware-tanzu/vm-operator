@@ -31,6 +31,10 @@ func intgTests() {
 		Label(testlabels.Update, testlabels.EnvTest, testlabels.API, testlabels.Validation, testlabels.Webhook),
 		intgTestsMutableAffinity)
 
+	Describe("vIOMMU firmware admission", Serial,
+		Label(testlabels.Create, testlabels.Update, testlabels.EnvTest, testlabels.API, testlabels.Validation, testlabels.Webhook),
+		intgTestsIOMMUFirmware)
+
 	Describe(
 		"Create",
 		Label(
@@ -798,4 +802,124 @@ func intgTestsMutableAffinity() {
 		Expect(ctx.Client.Get(ctx, key, ctx.vm)).To(Succeed())
 		Expect(ctx.vm.Spec.Affinity).To(BeNil())
 	}, Entry("powered on", vmopv1.VirtualMachinePowerStateOn), Entry("powered off", vmopv1.VirtualMachinePowerStateOff))
+}
+
+func intgTestsIOMMUFirmware() {
+	const (
+		className = "iommu-class"
+
+		bios = vmopv1.VirtualMachineBootOptionsFirmwareTypeBIOS
+		efi  = vmopv1.VirtualMachineBootOptionsFirmwareTypeEFI
+	)
+
+	var ctx *intgValidatingWebhookContext
+
+	// createImageAndClass creates the VM's image and class with the provided
+	// firmware. It returns once the webhook's cache has both, since the webhook
+	// skips the check while the image is missing.
+	createImageAndClass := func(
+		imageFirmware string,
+		classFirmware vmopv1.VirtualMachineBootOptionsFirmwareType) {
+
+		GinkgoHelper()
+
+		img := builder.DummyVirtualMachineImage(ctx.vm.Spec.Image.Name)
+		img.Namespace = ctx.Namespace
+		status := img.Status
+		status.Firmware = imageFirmware
+		Expect(ctx.Client.Create(ctx, img)).To(Succeed())
+		img.Status = status
+		Expect(ctx.Client.Status().Update(ctx, img)).To(Succeed())
+
+		class := builder.DummyVirtualMachineClass(ctx.vm.Spec.ClassName)
+		class.Namespace = ctx.Namespace
+		if classFirmware != "" {
+			class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{
+				Firmware: &vmopv1.FirmwarePolicy{Default: classFirmware},
+			}
+		}
+		Expect(ctx.Client.Create(ctx, class)).To(Succeed())
+
+		cached := suite.GetManager().GetClient()
+		Eventually(func(g Gomega) {
+			var gotImg vmopv1.VirtualMachineImage
+			g.Expect(cached.Get(ctx, ctrlclient.ObjectKeyFromObject(img), &gotImg)).To(Succeed())
+			g.Expect(gotImg.ResourceVersion).To(Equal(img.ResourceVersion))
+			g.Expect(cached.Get(ctx, ctrlclient.ObjectKeyFromObject(class),
+				&vmopv1.VirtualMachineClass{})).To(Succeed())
+		}).Should(Succeed())
+	}
+
+	BeforeEach(func() {
+		original := pkgcfg.FromContext(suite)
+		DeferCleanup(func() {
+			pkgcfg.SetContext(suite, func(c *pkgcfg.Config) { *c = original })
+		})
+		pkgcfg.SetContext(suite, func(c *pkgcfg.Config) {
+			c.Features.VMServiceClasslessVM = true
+		})
+
+		ctx = newIntgValidatingWebhookContext()
+		DeferCleanup(ctx.AfterEach)
+
+		// The dummy class name is not a valid resource name.
+		ctx.vm.Spec.ClassName = className
+
+		// Mark the VM as upgraded so that spec.cpuAdvanced can be updated.
+		metav1.SetMetaDataAnnotation(&ctx.vm.ObjectMeta,
+			pkgconst.UpgradedToBuildVersionAnnotationKey, testBuildVersion)
+		metav1.SetMetaDataAnnotation(&ctx.vm.ObjectMeta,
+			pkgconst.UpgradedToSchemaVersionAnnotationKey, vmopv1.GroupVersion.Version)
+		metav1.SetMetaDataAnnotation(&ctx.vm.ObjectMeta,
+			pkgconst.UpgradedToFeatureVersionAnnotationKey, vmopv1util.ActivatedFeatureVersion(suite).String())
+	})
+
+	DescribeTable("create and update",
+		func(
+			iommu bool,
+			vmFirmware vmopv1.VirtualMachineBootOptionsFirmwareType,
+			imageFirmware string,
+			classFirmware vmopv1.VirtualMachineBootOptionsFirmwareType,
+			wantErr string) {
+
+			createImageAndClass(imageFirmware, classFirmware)
+			setFirmware(ctx.vm, vmFirmware)
+
+			want := Succeed()
+			if wantErr != "" {
+				want = MatchError(ContainSubstring(wantErr))
+			}
+
+			By("creating a VM with iommuEnabled")
+			vm := ctx.vm.DeepCopy()
+			setIOMMU(vm, ptr.To(iommu))
+			Expect(ctx.Client.Create(ctx, vm, ctrlclient.DryRunAll)).To(want)
+
+			By("creating a VM without iommuEnabled")
+			Expect(ctx.Client.Create(ctx, ctx.vm)).To(Succeed())
+
+			By("setting iommuEnabled on the VM")
+			setIOMMU(ctx.vm, ptr.To(iommu))
+			Expect(ctx.Client.Update(ctx, ctx.vm)).To(want)
+		},
+		Entry("rejects VM BIOS", true, bios, "efi", efi, iommuBIOSSpecErr),
+		Entry("rejects image BIOS", true, vmopv1.VirtualMachineBootOptionsFirmwareType(""), "bios", efi, iommuBIOSImageErr),
+		Entry("rejects class BIOS", true, vmopv1.VirtualMachineBootOptionsFirmwareType(""), "", bios,
+			iommuBIOSErr+"class \""+className+"\" specifies BIOS"),
+		Entry("accepts VM EFI", true, efi, "bios", bios, ""),
+		Entry("accepts no known firmware", true, vmopv1.VirtualMachineBootOptionsFirmwareType(""), "",
+			vmopv1.VirtualMachineBootOptionsFirmwareType(""), ""),
+		Entry("does not check iommuEnabled false", false, bios, "bios", bios, ""),
+	)
+
+	It("accepts an unrelated update to a VM that already has vIOMMU and BIOS", func() {
+		setIOMMU(ctx.vm, ptr.To(true))
+
+		// The check is skipped while the image is missing.
+		Expect(ctx.Client.Create(ctx, ctx.vm)).To(Succeed())
+		createImageAndClass("bios", "")
+
+		metav1.SetMetaDataLabel(&ctx.vm.ObjectMeta, "foo", "bar")
+		Expect(ctx.Client.Update(ctx, ctx.vm)).To(Succeed())
+	})
 }

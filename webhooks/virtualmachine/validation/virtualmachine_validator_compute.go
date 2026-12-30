@@ -6,12 +6,16 @@ package validation
 
 import (
 	"fmt"
+	"strings"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/validation/field"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	"github.com/vmware-tanzu/vm-operator/pkg/builder"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
@@ -419,4 +423,131 @@ func validateComputeTopology(specPath *field.Path, vm *vmopv1.VirtualMachine) fi
 	}
 
 	return allErrs
+}
+
+// validateIOMMUFirmware rejects a VM that enables vIOMMU when its effective
+// firmware is BIOS, because vIOMMU requires EFI firmware. The check is skipped
+// when no firmware is known, which leaves the decision to vCenter.
+//
+// On update, the check only runs when the request turns on
+// spec.cpuAdvanced.iommuEnabled or changes spec.bootOptions.firmware, so that a
+// VM that already has the combination can still be updated.
+func (v validator) validateIOMMUFirmware(
+	ctx *pkgctx.WebhookRequestContext,
+	vm, oldVM *vmopv1.VirtualMachine) (field.ErrorList, error) {
+
+	if !pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
+		// The validateComputeConfig function rejects spec.cpuAdvanced.
+		return nil, nil
+	}
+
+	if !iommuEnabled(vm) {
+		return nil, nil
+	}
+
+	if oldVM != nil {
+		if iommuEnabled(oldVM) && specFirmware(vm) == specFirmware(oldVM) {
+			return nil, nil
+		}
+
+		// The schema upgrade records the observed vIOMMU setting of an existing
+		// VM in its spec. Rejecting that would block the VM's reconciliation.
+		if builder.IsVMOperatorServiceAccount(ctx.WebhookContext, ctx.UserInfo) {
+			return nil, nil
+		}
+	}
+
+	firmware, source, err := v.effectiveFirmware(ctx, vm)
+	if err != nil {
+		return nil, err
+	}
+
+	if firmware != vmopv1.VirtualMachineBootOptionsFirmwareTypeBIOS {
+		return nil, nil
+	}
+
+	return field.ErrorList{
+		field.Invalid(
+			field.NewPath("spec", "cpuAdvanced", "iommuEnabled"),
+			true,
+			fmt.Sprintf("requires EFI firmware, but %s specifies BIOS", source)),
+	}, nil
+}
+
+// effectiveFirmware returns the firmware a VM is created with, and a
+// description of where it comes from: spec.bootOptions.firmware, else the
+// image's firmware, else the default of the class. It returns an empty firmware
+// when none is known.
+func (v validator) effectiveFirmware(
+	ctx *pkgctx.WebhookRequestContext,
+	vm *vmopv1.VirtualMachine) (vmopv1.VirtualMachineBootOptionsFirmwareType, string, error) {
+
+	if firmware := specFirmware(vm); firmware != "" {
+		return firmware, "spec.bootOptions.firmware", nil
+	}
+
+	if ref := vm.Spec.Image; ref != nil && ref.Name != "" {
+		switch ref.Kind {
+		case vmiKind, cvmiKind, "":
+			// An existing VM from an older API version may have no kind.
+		default:
+			// The image reference is invalid, which is reported elsewhere.
+			return "", "", nil
+		}
+
+		img, err := vmopv1util.GetImage(ctx, v.client, *ref, vm.Namespace)
+		if err != nil {
+			if apierrors.IsNotFound(err) {
+				// The image's firmware outranks the class default, so the
+				// default says nothing while the image is missing.
+				return "", "", nil
+			}
+			return "", "", fmt.Errorf(
+				"failed to get image %q to determine the VM firmware: %w",
+				ref.Name, err)
+		}
+		if img.Status.Firmware != "" {
+			// The image's firmware is free-form text from its OVF descriptor.
+			return vmopv1.VirtualMachineBootOptionsFirmwareType(
+					strings.ToLower(img.Status.Firmware)),
+				fmt.Sprintf("image %q", ref.Name),
+				nil
+		}
+	}
+
+	if vm.Spec.ClassName == "" {
+		return "", "", nil
+	}
+
+	var class vmopv1.VirtualMachineClass
+	if err := v.client.Get(
+		ctx,
+		ctrlclient.ObjectKey{Namespace: vm.Namespace, Name: vm.Spec.ClassName},
+		&class); err != nil {
+
+		if apierrors.IsNotFound(err) {
+			return "", "", nil
+		}
+		return "", "", fmt.Errorf(
+			"failed to get class %q to determine the VM firmware: %w",
+			vm.Spec.ClassName, err)
+	}
+	if bo := class.Spec.BootOptions; bo != nil && bo.Firmware != nil {
+		return bo.Firmware.Default, fmt.Sprintf("class %q", class.Name), nil
+	}
+
+	return "", "", nil
+}
+
+// iommuEnabled returns true if spec.cpuAdvanced.iommuEnabled is true.
+func iommuEnabled(vm *vmopv1.VirtualMachine) bool {
+	return vm.Spec.CPUAdvanced != nil && ptr.Deref(vm.Spec.CPUAdvanced.IOMMUEnabled)
+}
+
+// specFirmware returns spec.bootOptions.firmware, or an empty value if unset.
+func specFirmware(vm *vmopv1.VirtualMachine) vmopv1.VirtualMachineBootOptionsFirmwareType {
+	if vm.Spec.BootOptions == nil {
+		return ""
+	}
+	return vm.Spec.BootOptions.Firmware
 }

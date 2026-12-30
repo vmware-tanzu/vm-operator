@@ -413,6 +413,44 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 			vmoperator.PowerOnVirtualMachineAndWait(ctx, config, svClusterClient, vmNamespace, vmName)
 		})
 
+	It("rejects iommuEnabled with BIOS firmware",
+		Label("extended-functional", "experimental"), func() {
+
+			// The VM webhooks have no side effects, so a server-side dry run
+			// exercises admission without creating a VM.
+			newVM := func(
+				iommuEnabled bool,
+				firmware vmopv1.VirtualMachineBootOptionsFirmwareType) *vmopv1.VirtualMachine {
+
+				vm := buildComputeConfigVM(
+					fmt.Sprintf("cc-iommu-fw-%s", capiutil.RandomString(4)),
+					vmNamespace, vmClassName, linuxVMIName, storageClass,
+					nil,
+					&vmopv1.VirtualMachineCPUAdvancedSpec{IOMMUEnabled: ptr.To(iommuEnabled)},
+					nil,
+				)
+				vm.Spec.BootOptions = &vmopv1.VirtualMachineBootOptions{Firmware: firmware}
+				return vm
+			}
+
+			By("Rejecting iommuEnabled=true with BIOS firmware")
+			err := svClusterClient.Create(ctx,
+				newVM(true, vmopv1.VirtualMachineBootOptionsFirmwareTypeBIOS), ctrlclient.DryRunAll)
+			Expect(err).To(HaveOccurred(), "expected a VM with iommuEnabled and BIOS firmware to be rejected")
+			Expect(err.Error()).To(ContainSubstring("spec.cpuAdvanced.iommuEnabled"))
+			Expect(err.Error()).To(ContainSubstring("requires EFI firmware"))
+
+			By("Admitting iommuEnabled=true with EFI firmware")
+			Expect(svClusterClient.Create(ctx,
+				newVM(true, vmopv1.VirtualMachineBootOptionsFirmwareTypeEFI), ctrlclient.DryRunAll)).
+				To(Succeed(), "expected a VM with iommuEnabled and EFI firmware to be admitted")
+
+			By("Admitting iommuEnabled=false with BIOS firmware")
+			Expect(svClusterClient.Create(ctx,
+				newVM(false, vmopv1.VirtualMachineBootOptionsFirmwareTypeBIOS), ctrlclient.DryRunAll)).
+				To(Succeed(), "expected a VM with BIOS firmware and no vIOMMU to be admitted")
+		})
+
 	It("applies iommuEnabled after power-off",
 		Label("extended-functional", "experimental"), func() {
 
@@ -425,6 +463,10 @@ func VMComputeConfigSpec(ctx context.Context, inputGetter func() VMComputeConfig
 				},
 				nil, nil,
 			)
+			// vIOMMU requires EFI firmware, and the image may declare BIOS.
+			vm.Spec.BootOptions = &vmopv1.VirtualMachineBootOptions{
+				Firmware: vmopv1.VirtualMachineBootOptionsFirmwareTypeEFI,
+			}
 
 			vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vm, input.SkipCleanup)
 

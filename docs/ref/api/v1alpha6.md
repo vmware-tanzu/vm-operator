@@ -2116,6 +2116,8 @@ Requires power-off to apply. |
 workloads. Maps to ConfigSpec.Flags.VvtdEnabled.
 Minimum hardware version depends on CPU vendor:
 vmx-14 or later on Intel CPUs; vmx-18 or later on AMD CPUs.
+Requires EFI firmware. True is rejected when the effective firmware is BIOS,
+taken from spec.bootOptions.firmware, else the image, else the class default.
 Requires power-off to apply. |
 | `nestedHardwareVirtualizationEnabled` _boolean_ | NestedHardwareVirtualizationEnabled exposes hardware-assisted
 virtualization to the guest OS, enabling the guest to run its own

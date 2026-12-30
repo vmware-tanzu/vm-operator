@@ -59,12 +59,12 @@ spec:
           and take the one whose spec.classNames has only the spec.externalID of the
           class.
 
-          The merged policy covers what at least one class permits: the smallest min and
-          the largest max, the union of the allowed values, and a true boolean default
-          when any class has one. Any other default is only set when every class that has
-          the field has the same one. A class whose VMs cannot set a field does not change
-          the result for the other classes, except that a list then has no min count and
-          an enum is not required, because a VM of that class leaves the field unset.
+          The merged policy covers what at least one class permits: the smallest min, the
+          largest max, and the union of the allowed values. A default is only set when
+          every class that is available in the zone has the same one. A class whose VMs
+          cannot set a field does not change what the other classes permit. The field then
+          has no default, a list has no min count, and an enum is not required, because a
+          VM of that class leaves the field unset.
 
           An inventory is display only. A merged policy can include values that no
           single class permits, so a VM is always checked against the class it names.

@@ -1094,7 +1094,7 @@ var _ = Describe("SetInventoryStatus for a merge", Label(testlabels.API), func()
 		Entry("are open where a class is", qrange("2", "4", ""), qrange("", "4", "16"), "-/4/-"),
 		Entry("cover the gap between classes", qrange("2", "2", "4"), qrange("8", "8", "16"), "2/-/16"),
 		Entry("compare values, not text", qrange("1Gi", "2Gi", "4Gi"), qrange("1024Mi", "2048Mi", "4096Mi"), "1Gi/2Gi/4Gi"),
-		Entry("ignore a class that omits the field", qrange("2", "4", "8"), nil, "2/4/8"),
+		Entry("keep the bounds and no default when a class omits the field", qrange("2", "4", "8"), nil, "2/-/8"),
 	)
 
 	It("omits what every class omits", func() {
@@ -1118,9 +1118,9 @@ var _ = Describe("SetInventoryStatus for a merge", Label(testlabels.API), func()
 			zoneStatus{CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{HotAddEnabled: &b}})
 		Expect(*out.CPUAdvanced.HotAddEnabled).To(Equal(want))
 	},
-		Entry("are true and open when the fixed values are different",
+		Entry("are open with no default when the fixed values are different",
 			*vmopv1.FixedClassBool(true), *vmopv1.FixedClassBool(false),
-			vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(true)}),
+			vmopv1.BoolPolicy{AllowOverride: ptr.To(true)}),
 		Entry("stay fixed when every class fixes the same value",
 			*vmopv1.FixedClassBool(false), *vmopv1.FixedClassBool(false), *vmopv1.FixedClassBool(false)),
 		Entry("are open when one class permits an override",
@@ -1129,10 +1129,18 @@ var _ = Describe("SetInventoryStatus for a merge", Label(testlabels.API), func()
 		Entry("are open when override is not set, which permits it",
 			*vmopv1.FixedClassBool(false), vmopv1.BoolPolicy{},
 			vmopv1.BoolPolicy{AllowOverride: ptr.To(true)}),
-		Entry("are true when one class has true and the other has no default",
+		Entry("have no default when one class has none",
 			vmopv1.BoolPolicy{Default: ptr.To(true)}, vmopv1.BoolPolicy{},
-			vmopv1.BoolPolicy{Default: ptr.To(true)}),
+			vmopv1.BoolPolicy{}),
 	)
+
+	It("does not keep a boolean fixed when a class omits it", func() {
+		// The schema rejects a fixed boolean with no default.
+		out := merged(
+			zoneStatus{CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{HotAddEnabled: vmopv1.FixedClassBool(true)}},
+			zoneStatus{})
+		Expect(out.CPUAdvanced.HotAddEnabled).To(Equal(&vmopv1.BoolPolicy{AllowOverride: ptr.To(true)}))
+	})
 
 	DescribeTable("enums", func(a, b, want vmopv1.EnumPolicy) {
 		out := merged(zoneStatus{ReservedProfileName: &a}, zoneStatus{ReservedProfileName: &b})
@@ -1166,9 +1174,9 @@ var _ = Describe("SetInventoryStatus for a merge", Label(testlabels.API), func()
 		required := func() *vmopv1.EnumPolicy {
 			return &vmopv1.EnumPolicy{Default: ptr.To("a"), Allowed: &[]string{"a"}, Required: ptr.To(true)}
 		}
-		optional := &vmopv1.EnumPolicy{Default: ptr.To("a"), Allowed: &[]string{"a"}}
+		optional := &vmopv1.EnumPolicy{Allowed: &[]string{"a"}}
 
-		DescribeTable("drops the requirement and keeps the rest", func(in, want zoneStatus) {
+		DescribeTable("drops the requirement and the default, and keeps the rest", func(in, want zoneStatus) {
 			Expect(merged(in, zoneStatus{})).To(Equal(want))
 			By("keeping it when every class has it")
 			Expect(merged(in, in)).To(Equal(in))
@@ -1184,7 +1192,7 @@ var _ = Describe("SetInventoryStatus for a merge", Label(testlabels.API), func()
 					Allowed: &[]resolvedT{{ProfileNames: []string{"a"}, Count: count(1, 1)}},
 				}}},
 				zoneStatus{Hardware: &vmopv1.VirtualMachineClassZoneHardware{VGPUs: &vmopv1.VGPUDeviceResolvedListPolicy{
-					Count: count(none, 1), Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "a"}},
+					Count:   count(none, 1),
 					Allowed: &[]resolvedT{{ProfileNames: []string{"a"}, Count: count(none, 1)}},
 				}}}),
 			Entry("dynamicDirectPathIODevices",
@@ -1292,6 +1300,10 @@ var _ = Describe("SetInventoryStatus for a merge", Label(testlabels.API), func()
 			vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1}, Count: count(1, 2), Default: &[]int32{0}},
 			vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 2}, Count: count(1, 2), Default: &[]int32{0}},
 			vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1, 2}, Count: count(1, 2), Default: &[]int32{0}}),
+		Entry("with the count of the only class that permits a value",
+			vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1}, Count: count(1, 2), Default: &[]int32{0}},
+			vmopv1.Int32ListPolicy{Allowed: &[]int32{}},
+			vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1}, Count: count(-1, 2)}),
 		Entry("without an allowed value that no class permits",
 			vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1, 2}, Denied: []int32{2}},
 			vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1}},
@@ -1328,7 +1340,7 @@ var _ = Describe("SetInventoryStatus for a merge", Label(testlabels.API), func()
 					NUMAFixedAutoAffinityEnabled: vmopv1.FixedClassBool(v),
 				}}}
 		}
-		open := &vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(true)}
+		open := &vmopv1.BoolPolicy{AllowOverride: ptr.To(true)}
 		out := merged(in(true), in(false)).CPUAdvanced
 		Expect(out.ReservationLockedToMax).To(Equal(open))
 		Expect(out.Topology.NUMAFixedAutoAffinityEnabled).To(Equal(open))
@@ -1362,24 +1374,37 @@ var _ = Describe("SetInventoryStatus for a merge", Label(testlabels.API), func()
 			Expect(out.DefaultVolumeProvisioningMode.Default).To(Equal(vmopv1.VolumeProvisioningModeThin))
 		})
 
-		It("has no default where the defaults are different, except true for a boolean", func() {
+		It("has no default where the defaults are different", func() {
 			out := merged(
 				advanced(ptr.To(true), "1Gi", vmopv1.VolumeProvisioningModeThin),
 				advanced(ptr.To(false), "2Gi", vmopv1.VolumeProvisioningModeThick)).Advanced
-			Expect(out.ChangeBlockTracking.Default).To(HaveValue(BeTrue()))
+			Expect(out.ChangeBlockTracking).To(Equal(&vmopv1.ChangeBlockTrackingPolicy{}))
 			Expect(out.BootDiskCapacity).To(Equal(&vmopv1.BootDiskCapacityPolicy{}))
 			Expect(out.DefaultVolumeProvisioningMode).To(Equal(&vmopv1.VolumeProvisioningModePolicy{}))
 		})
 
-		It("keeps the retry delay only with a retry default of Enabled", func() {
+		It("has no default when a class has none", func() {
+			out := merged(advanced(ptr.To(true), "1Gi", vmopv1.VolumeProvisioningModeThin), zoneStatus{}).Advanced
+			Expect(out).To(Equal(&vmopv1.VirtualMachineClassZoneAdvancedPolicy{
+				ChangeBlockTracking:           &vmopv1.ChangeBlockTrackingPolicy{},
+				BootDiskCapacity:              &vmopv1.BootDiskCapacityPolicy{},
+				DefaultVolumeProvisioningMode: &vmopv1.VolumeProvisioningModePolicy{},
+			}))
+		})
+
+		It("keeps the retry delay only when every class has the same one", func() {
 			const (
 				enabled  = vmopv1.VirtualMachineBootOptionsBootRetryEnabled
 				disabled = vmopv1.VirtualMachineBootOptionsBootRetryDisabled
 			)
-			out := merged(boot(enabled, 10*time.Second), boot(enabled, 0)).BootOptions
+			out := merged(boot(enabled, 10*time.Second), boot(enabled, 10*time.Second)).BootOptions
 			Expect(out.Firmware.Default).To(Equal(vmopv1.VirtualMachineBootOptionsFirmwareTypeEFI))
 			Expect(out.BootRetry.Default).To(Equal(enabled))
 			Expect(out.BootRetryDelay.Default.Duration).To(Equal(10 * time.Second))
+
+			out = merged(boot(enabled, 10*time.Second), boot(enabled, 0)).BootOptions
+			Expect(out.BootRetry.Default).To(Equal(enabled))
+			Expect(out.BootRetryDelay).To(Equal(&vmopv1.BootRetryDelayPolicy{}))
 
 			out = merged(boot(enabled, 10*time.Second), boot(disabled, 0)).BootOptions
 			Expect(out.BootRetry).To(Equal(&vmopv1.BootRetryPolicy{}))
@@ -1397,6 +1422,7 @@ var _ = Describe("SetInventoryStatus for a merge", Label(testlabels.API), func()
 		}
 		Expect(merged(in("x"), in("x")).Hardware.InstanceStorage.Default.StorageClass).To(Equal("x"))
 		Expect(merged(in("x"), in("y")).Hardware).To(BeNil())
+		Expect(merged(in("x"), zoneStatus{}).Hardware).To(BeNil())
 	})
 
 	Context("device lists", func() {
@@ -1448,7 +1474,22 @@ var _ = Describe("SetInventoryStatus for a merge", Label(testlabels.API), func()
 			Expect(get(nil, nil)).To(BeNil())
 			Expect(get(fixed, fixed)).To(Equal(fixed))
 			By("treating an entry with no policy as open")
-			Expect(get(fixed, nil)).To(Equal(&vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(true)}))
+			Expect(get(fixed, nil)).To(Equal(&vmopv1.BoolPolicy{AllowOverride: ptr.To(true)}))
+			By("not counting a class that does not permit the device")
+			other := vgpus(nil, nil, entry(nil, "b"))
+			Expect((*merged(uvm(fixed), other).Hardware.VGPUs.Allowed)).To(ContainElement(
+				resolvedT{ProfileNames: []string{"a"}, EnableUVM: fixed}))
+		})
+
+		It("is the same for a class that permits no device as for one that omits the list", func() {
+			gpu := vgpus(count(1, 2), []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "a"}}, entry(count(1, 2), "a"))
+			want := vgpus(count(-1, 2), nil, entry(count(-1, 2), "a"))
+			Expect(merged(gpu, zoneStatus{})).To(Equal(want))
+			Expect(merged(gpu, vgpus(nil, nil))).To(Equal(want))
+			By("having no max when a class that permits a device has none")
+			Expect(merged(gpu, vgpus(nil, nil, entry(nil, "a"))).Hardware.VGPUs.Count).To(BeNil())
+			By("keeping the count when no class permits a device")
+			Expect(merged(vgpus(count(0, 2), nil), vgpus(count(0, 1), nil)).Hardware.VGPUs.Count).To(Equal(count(0, 2)))
 		})
 
 		It("has no allowed list when it has more entries than the schema permits", func() {
@@ -1730,6 +1771,9 @@ var _ = Describe("SetInventoryStatus for a merge of random classes", Label(testl
 		}
 		if chance() {
 			spec.CPU = &vmopv1.IntRange{Max: ptr.To(int32(1 + r.Intn(5)))}
+			if chance() {
+				spec.CPU.Default = ptr.To(int32(1 + r.Intn(int(min(*spec.CPU.Max, 2)))))
+			}
 		}
 		if chance() {
 			p := &vmopv1.VGPUDeviceListPolicy{Count: randomCount()}
@@ -1918,6 +1962,14 @@ var _ = Describe("SetInventoryStatus for a merge of random classes", Label(testl
 				if len(vm) == 1 {
 					check("pnumaNodeAffinity value", vm, true, func(z *zoneStatus) bool { return nodes(z, vm, false) })
 				}
+			}
+			// The merge shows a default only when a VM of each class gets it.
+			for n := range int32(6) {
+				hasDefault := func(z *zoneStatus) bool {
+					return z.CPU != nil && z.CPU.Default != nil && *z.CPU.Default == n
+				}
+				all := !slices.ContainsFunc(zones, func(z *zoneStatus) bool { return !hasDefault(z) })
+				Expect(hasDefault(out)).To(Equal(all), "cpu default %d", n)
 			}
 			for n := range int32(6) {
 				check("cpu", n, true, func(z *zoneStatus) bool { return cpus(z, n) })

@@ -441,6 +441,9 @@ func expectCoversClasses(
 
 		oneCPU := one.Status.CPU
 		if oneCPU == nil {
+			if cpu != nil {
+				g.Expect(cpu.Default).To(BeNil(), "zone %s cpu default, class %s does not have the field", zone, name)
+			}
 			continue
 		}
 		g.Expect(cpu).NotTo(BeNil(), "zone %s cpu, class %s", zone, name)
@@ -468,9 +471,9 @@ func expectCoversClasses(
 	g.Expect(c.Status).To(Equal(statusOf(compatible == available)), "zone %s: Compatible is %s: %s", zone, c.Status, c.Message)
 }
 
-// expectNotRequired asserts that the merged inventory has no min count for a list
-// that the inventory of one class omits, because a VM of that class can have no
-// items.
+// expectNotRequired asserts that the merged inventory has no min count and no
+// default for a list that the inventory of one class omits, because a VM of that
+// class has no items.
 func expectNotRequired(g Gomega, merged, class *vmopv1.VirtualMachineClassInventory, name string) {
 	noMin := func(c *vmopv1.CountRange, field string) {
 		if c != nil {
@@ -481,15 +484,18 @@ func expectNotRequired(g Gomega, merged, class *vmopv1.VirtualMachineClassInvent
 	if h := merged.Status.Hardware; h != nil {
 		if h.VGPUs != nil && (class.Status.Hardware == nil || class.Status.Hardware.VGPUs == nil) {
 			noMin(h.VGPUs.Count, "hardware.vGPUs")
+			g.Expect(h.VGPUs.Default).To(BeEmpty(), "zone %s, class %s", merged.Spec.Zone, name)
 		}
 		if h.DynamicDirectPathIODevices != nil &&
 			(class.Status.Hardware == nil || class.Status.Hardware.DynamicDirectPathIODevices == nil) {
 
 			noMin(h.DynamicDirectPathIODevices.Count, "hardware.dynamicDirectPathIODevices")
+			g.Expect(h.DynamicDirectPathIODevices.Default).To(BeEmpty(), "zone %s, class %s", merged.Spec.Zone, name)
 		}
 	}
 	if n := merged.Status.Network; n != nil && n.Interfaces != nil && (class.Status.Network == nil || class.Status.Network.Interfaces == nil) {
 		noMin(n.Interfaces.Count, "network.interfaces")
+		g.Expect(n.Interfaces.Default).To(BeEmpty(), "zone %s, class %s", merged.Spec.Zone, name)
 	}
 }
 

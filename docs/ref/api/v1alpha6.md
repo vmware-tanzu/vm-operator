@@ -84,24 +84,22 @@ resource.
 
 
 VirtualMachineClassInventory shows what VMs can get from one or more
-VirtualMachineClass objects in each zone. VM Operator creates and updates
-inventories; do not edit them. An inventory has no spec, because there is
-nothing for a user to set.
+VirtualMachineClass objects in one zone. VM Operator creates and updates
+inventories; do not edit them.
 
-In the system namespace there is one inventory for each class, with the name
-of the class. It holds the policy of the class clamped to the hardware of
-each zone. In any other namespace with classes there is one inventory, with
-the name of the namespace. It merges the system inventories of the classes
-that are in the namespace, for the zones of the namespace. A class of the
-namespace has the inventory with the name in its spec.externalID.
+In the system namespace there is one inventory for each class in each zone.
+It holds the policy of the class clamped to the hardware of the zone. In any
+other namespace with classes there is one inventory for each zone of the
+namespace, with the name of the zone. It merges what the system inventories
+have for the classes that are in the namespace. A class of the namespace is a
+copy of the system class with the name in its spec.externalID.
 
-The merged policy of a zone covers what at least one class permits: the
-smallest min and the largest max, the union of the allowed values, and a true
-boolean default when any class has one. Any other default is only set when
-every class that has the field has the same one. A field that a class omits
-does not change the result for the other classes, except that a list then has
-no min count and an enum is not required, because a VM of that class can leave
-the field unset.
+The merged policy covers what at least one class permits: the smallest min and
+the largest max, the union of the allowed values, and a true boolean default
+when any class has one. Any other default is only set when every class that has
+the field has the same one. A field that a class omits does not change the
+result for the other classes, except that a list then has no min count and an
+enum is not required, because a VM of that class can leave the field unset.
 
 An inventory is display only. A merged policy can include values that no
 single class permits, so a VM is always checked against the class it names.
@@ -113,6 +111,7 @@ single class permits, so a VM is always checked against the class it names.
 | `apiVersion` _string_ | `vmoperator.vmware.com/v1alpha6`
 | `kind` _string_ | `VirtualMachineClassInventory`
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |
+| `spec` _[VirtualMachineClassInventorySpec](#virtualmachineclassinventoryspec)_ |  |
 | `status` _[VirtualMachineClassInventoryStatus](#virtualmachineclassinventorystatus)_ |  |
 
 ### VirtualMachineGroup
@@ -683,8 +682,8 @@ defaults has an allowed list and no default.
 _Appears in:_
 - [VirtualMachineClassCPUAdvancedPolicy](#virtualmachineclasscpuadvancedpolicy)
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
+- [VirtualMachineClassInventoryStatus](#virtualmachineclassinventorystatus)
 - [VirtualMachineClassSpec](#virtualmachineclassspec)
-- [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
 | Field | Description |
 | --- | --- |
@@ -980,9 +979,9 @@ _Appears in:_
 - [VirtualMachineClassCPUTopologyPolicy](#virtualmachineclasscputopologypolicy)
 - [VirtualMachineClassHardware](#virtualmachineclasshardware)
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
+- [VirtualMachineClassInventoryStatus](#virtualmachineclassinventorystatus)
 - [VirtualMachineClassSpec](#virtualmachineclassspec)
 - [VirtualMachineClassZoneHardware](#virtualmachineclasszonehardware)
-- [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
 | Field | Description |
 | --- | --- |
@@ -1268,9 +1267,9 @@ different defaults has bounds and no default.
 
 _Appears in:_
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
+- [VirtualMachineClassInventoryStatus](#virtualmachineclassinventorystatus)
 - [VirtualMachineClassResourcePolicy](#virtualmachineclassresourcepolicy)
 - [VirtualMachineClassSpec](#virtualmachineclassspec)
-- [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
 | Field | Description |
 | --- | --- |
@@ -2544,8 +2543,8 @@ class. Each field has the same path as in the VM's spec.bootOptions.
 
 _Appears in:_
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
+- [VirtualMachineClassInventoryStatus](#virtualmachineclassinventorystatus)
 - [VirtualMachineClassSpec](#virtualmachineclassspec)
-- [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
 | Field | Description |
 | --- | --- |
@@ -2574,8 +2573,8 @@ VirtualMachineClassCPUAdvancedPolicy describes class cpu presets and policy.
 
 _Appears in:_
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
+- [VirtualMachineClassInventoryStatus](#virtualmachineclassinventorystatus)
 - [VirtualMachineClassSpec](#virtualmachineclassspec)
-- [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
 | Field | Description |
 | --- | --- |
@@ -2784,12 +2783,60 @@ _Appears in:_
 - [VirtualMachineClassInstance](#virtualmachineclassinstance)
 
 
+### VirtualMachineClassInventorySource
+
+_Underlying type:_ `string`
+
+VirtualMachineClassInventorySource is where the values of an inventory come
+from.
+
+_Appears in:_
+- [VirtualMachineClassInventorySpec](#virtualmachineclassinventoryspec)
+
+
+### VirtualMachineClassInventorySpec
+
+
+
+VirtualMachineClassInventorySpec says which classes and which zone an
+inventory covers. Only VM Operator sets it.
+
+_Appears in:_
+- [VirtualMachineClassInventory](#virtualmachineclassinventory)
+
+| Field | Description |
+| --- | --- |
+| `source` _[VirtualMachineClassInventorySource](#virtualmachineclassinventorysource)_ | Source is where the values of the inventory come from: Hardware or
+Inventory. |
+| `zone` _string_ | Zone is the name of the zone that the inventory covers. It has 1 to 253
+characters. |
+| `classNames` _string array_ | ClassNames lists the names of the VirtualMachineClass objects, in the
+namespace of the inventory, that the inventory covers. The list holds at
+most 256 unique names. The policies of more than one class are merged.
+If unset, the inventory covers every class in its namespace, including
+classes that are added later. |
+
 ### VirtualMachineClassInventoryStatus
 
 
 
-VirtualMachineClassInventoryStatus defines what VMs of the classes of an
-inventory can get.
+VirtualMachineClassInventoryStatus is what a VM of the classes of an inventory
+can get in the zone of the inventory. Each section has the same form as in
+the class spec, except the device lists (see VirtualMachineClassZoneHardware),
+and holds the resolved policy: the class spec, inherited from the parent class
+and clamped to the zone's hardware. An inventory of several classes holds the
+merged policy of the classes (see VirtualMachineClassInventory).
+
+A section is omitted when the class does not list it, or when its resolved
+policy is not valid, for example when a parent class bound excludes the
+class default. In the second case the VirtualMachineClassCompatible condition
+is False with the reason NotCompliant. The status never keeps an earlier value
+for an omitted section.
+
+An allowed list never has a denied value, so a denied list is empty in status
+when there is an allowed list. Only advanced.pnumaNodeAffinity can have a denied
+list: when the zone's NUMA nodes are not known and a class has no allowed list,
+there is nothing to take the denied values out of.
 
 _Appears in:_
 - [VirtualMachineClassInventory](#virtualmachineclassinventory)
@@ -2798,16 +2845,51 @@ _Appears in:_
 | --- | --- |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation of the inventory the status
 describes. |
-| `classNames` _string array_ | ClassNames lists the names of the VirtualMachineClass objects, in the
-namespace of the inventory, that zones covers.
+| `classGeneration` _integer_ | ClassGeneration is the generation of the class that the status describes.
+It is lower than the generation of the class until a change of the class
+is evaluated.
+If unset, the inventory has not been evaluated yet, or it does not compute
+a single class from the hardware. |
+| `classNames` _string array_ | ClassNames lists the names of the VirtualMachineClass objects that the
+status describes.
 If unset, the inventory has not been evaluated yet, or its classes are
 gone. |
-| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#condition-v1-meta) array_ | Conditions describes the observed conditions of the inventory:
-VirtualMachineClassReady, which is True when there is at least one zone
-and every zone is ready. |
-| `zones` _[VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus) array_ | Zones describes what a VM of the classes can get in each zone: every zone
-for an inventory in the system namespace, and the zones of the namespace
-for any other inventory. |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#condition-v1-meta) array_ | Conditions describes the observed conditions of the classes in the zone:
+VirtualMachineClassReady (at least one class is available in the zone) and
+VirtualMachineClassCompatible (a VM gets what each available class asks
+for). VirtualMachineClassCompatible is not set when no class is available
+in the zone. The conditions are display only.
+If unset, the inventory has not been evaluated yet, or its classes are
+gone. |
+| `hardware` _[VirtualMachineClassZoneHardware](#virtualmachineclasszonehardware)_ | Hardware describes the resolved virtual hardware policy.
+If unset, the class does not list this section, or its resolved policy
+is not valid in the zone. |
+| `network` _[VirtualMachineClassNetwork](#virtualmachineclassnetwork)_ | Network describes the resolved network policy.
+If unset, the class does not list this section, or its resolved policy
+is not valid in the zone. |
+| `cpu` _[IntRange](#intrange)_ | CPU is the resolved guest-visible vCPU count policy.
+If unset, the class does not list this section, or its resolved policy
+is not valid in the zone. |
+| `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the resolved guest-visible memory policy, in bytes.
+If unset, the class does not list this section, or its resolved policy
+is not valid in the zone. |
+| `resources` _[VirtualMachineClassResources](#virtualmachineclassresources)_ | Resources describes the resolved reservation and limit policy.
+If unset, the class does not list this section, or its resolved policy
+is not valid in the zone. |
+| `advanced` _[VirtualMachineClassZoneAdvancedPolicy](#virtualmachineclasszoneadvancedpolicy)_ | Advanced describes the resolved advanced VM configuration policy.
+If unset, the class does not list this section, or its resolved policy
+is not valid in the zone. |
+| `cpuAdvanced` _[VirtualMachineClassCPUAdvancedPolicy](#virtualmachineclasscpuadvancedpolicy)_ | CPUAdvanced describes the resolved advanced CPU policy.
+If unset, the class does not list this section, or its resolved policy
+is not valid in the zone. |
+| `memoryAdvanced` _[VirtualMachineClassMemoryAdvancedPolicy](#virtualmachineclassmemoryadvancedpolicy)_ | MemoryAdvanced describes the resolved advanced memory policy.
+If unset, the class does not list this section, or its resolved policy
+is not valid in the zone. |
+| `bootOptions` _[VirtualMachineClassBootOptionsPolicy](#virtualmachineclassbootoptionspolicy)_ | BootOptions describes the boot option defaults.
+If unset, no class supplies boot option defaults. |
+| `reservedProfileName` _[EnumPolicy](#enumpolicy)_ | ReservedProfileName is the resolved reservation profile policy.
+If unset, the class does not list this section, or its resolved policy
+is not valid in the zone. |
 
 ### VirtualMachineClassMemoryAdvancedPolicy
 
@@ -2817,8 +2899,8 @@ VirtualMachineClassMemoryAdvancedPolicy describes class memory presets and polic
 
 _Appears in:_
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
+- [VirtualMachineClassInventoryStatus](#virtualmachineclassinventorystatus)
 - [VirtualMachineClassSpec](#virtualmachineclassspec)
-- [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
 | Field | Description |
 | --- | --- |
@@ -2839,8 +2921,8 @@ class.
 
 _Appears in:_
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
+- [VirtualMachineClassInventoryStatus](#virtualmachineclassinventorystatus)
 - [VirtualMachineClassSpec](#virtualmachineclassspec)
-- [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
 | Field | Description |
 | --- | --- |
@@ -2880,8 +2962,8 @@ VirtualMachineClassResources describes reservations and limits.
 
 _Appears in:_
 - [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
+- [VirtualMachineClassInventoryStatus](#virtualmachineclassinventorystatus)
 - [VirtualMachineClassSpec](#virtualmachineclassspec)
-- [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
 | Field | Description |
 | --- | --- |
@@ -3039,7 +3121,7 @@ policy of a class in one zone. It has every advanced setting of the class
 except extraConfig, whose keys are not a finite list.
 
 _Appears in:_
-- [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
+- [VirtualMachineClassInventoryStatus](#virtualmachineclassinventorystatus)
 
 | Field | Description |
 | --- | --- |
@@ -3078,7 +3160,7 @@ a class in a zone. It is VirtualMachineClassHardware with each device list
 resolved to the devices of the zone.
 
 _Appears in:_
-- [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
+- [VirtualMachineClassInventoryStatus](#virtualmachineclassinventorystatus)
 
 | Field | Description |
 | --- | --- |
@@ -3098,71 +3180,6 @@ when the class does not list it, because other limits depend on it. It then
 has the zone's default version, and with an unlistedFieldPolicy of Allow the
 zone's maximum version.
 If unset, the hardware versions of the zone are not known. |
-
-### VirtualMachineClassZoneStatus
-
-
-
-VirtualMachineClassZoneStatus is what a VM can get in one zone from the
-classes of an inventory. Each section has the same form as in the class spec,
-except the device lists (see VirtualMachineClassZoneHardware), and holds the
-resolved policy: the class spec, inherited from the parent class and clamped
-to the zone's hardware. An inventory of several classes holds the merged
-policy of the classes (see VirtualMachineClassInventory).
-
-A section is omitted when the class does not list it, or when its resolved
-policy is not valid, for example when a parent class bound excludes the
-class default. In the second case the zone's VirtualMachineClassCompatible
-condition is False with the reason NotCompliant. The status never keeps an
-earlier value for an omitted section.
-
-An allowed list never has a denied value, so a denied list is empty in status
-when there is an allowed list. Only advanced.pnumaNodeAffinity can have a denied
-list: when the zone's NUMA nodes are not known and a class has no allowed list,
-there is nothing to take the denied values out of.
-
-_Appears in:_
-- [VirtualMachineClassInventoryStatus](#virtualmachineclassinventorystatus)
-
-| Field | Description |
-| --- | --- |
-| `name` _string_ | Name is the name of the zone. |
-| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#condition-v1-meta) array_ | Conditions describes the observed conditions of the classes in the zone:
-VirtualMachineClassReady (at least one class is available in the zone;
-the message names the classes that are not) and, on an inventory in the
-system namespace, VirtualMachineClassCompatible (the class is deliverable
-in the zone). VirtualMachineClassCompatible is not set when the class is
-not available in the zone. The conditions are display only.
-If unset, no conditions have been reported for the zone. |
-| `hardware` _[VirtualMachineClassZoneHardware](#virtualmachineclasszonehardware)_ | Hardware describes the resolved virtual hardware policy.
-If unset, the class does not list this section, or its resolved policy
-is not valid in the zone. |
-| `network` _[VirtualMachineClassNetwork](#virtualmachineclassnetwork)_ | Network describes the resolved network policy.
-If unset, the class does not list this section, or its resolved policy
-is not valid in the zone. |
-| `cpu` _[IntRange](#intrange)_ | CPU is the resolved guest-visible vCPU count policy.
-If unset, the class does not list this section, or its resolved policy
-is not valid in the zone. |
-| `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the resolved guest-visible memory policy, in bytes.
-If unset, the class does not list this section, or its resolved policy
-is not valid in the zone. |
-| `resources` _[VirtualMachineClassResources](#virtualmachineclassresources)_ | Resources describes the resolved reservation and limit policy.
-If unset, the class does not list this section, or its resolved policy
-is not valid in the zone. |
-| `advanced` _[VirtualMachineClassZoneAdvancedPolicy](#virtualmachineclasszoneadvancedpolicy)_ | Advanced describes the resolved advanced VM configuration policy.
-If unset, the class does not list this section, or its resolved policy
-is not valid in the zone. |
-| `cpuAdvanced` _[VirtualMachineClassCPUAdvancedPolicy](#virtualmachineclasscpuadvancedpolicy)_ | CPUAdvanced describes the resolved advanced CPU policy.
-If unset, the class does not list this section, or its resolved policy
-is not valid in the zone. |
-| `memoryAdvanced` _[VirtualMachineClassMemoryAdvancedPolicy](#virtualmachineclassmemoryadvancedpolicy)_ | MemoryAdvanced describes the resolved advanced memory policy.
-If unset, the class does not list this section, or its resolved policy
-is not valid in the zone. |
-| `bootOptions` _[VirtualMachineClassBootOptionsPolicy](#virtualmachineclassbootoptionspolicy)_ | BootOptions describes the boot option defaults.
-If unset, no class supplies boot option defaults. |
-| `reservedProfileName` _[EnumPolicy](#enumpolicy)_ | ReservedProfileName is the resolved reservation profile policy.
-If unset, the class does not list this section, or its resolved policy
-is not valid in the zone. |
 
 ### VirtualMachineCryptoSpec
 

@@ -5,7 +5,6 @@
 package virtualmachineclass_test
 
 import (
-	"slices"
 	"strconv"
 	"time"
 
@@ -26,6 +25,7 @@ import (
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
+	pkgvmclass "github.com/vmware-tanzu/vm-operator/pkg/vmclass"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
 
@@ -123,26 +123,18 @@ func intgTestsReconcile() {
 
 			getInventory := func(g Gomega) *vmopv1.VirtualMachineClassInventory {
 				var inv vmopv1.VirtualMachineClassInventory
-				g.Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(systemClass), &inv)).To(Succeed())
+				g.Expect(ctx.Client.Get(ctx, client.ObjectKey{
+					Namespace: systemClass.Namespace,
+					Name:      pkgvmclass.StoredInventoryName(systemClass.Name, zone.Name),
+				}, &inv)).To(Succeed())
 				return &inv
 			}
 
-			// The suite creates another availability zone, so find the zone by
-			// name.
-			getZone := func(g Gomega) vmopv1.VirtualMachineClassZoneStatus {
-				zones := getInventory(g).Status.Zones
-				i := slices.IndexFunc(zones, func(z vmopv1.VirtualMachineClassZoneStatus) bool {
-					return z.Name == zone.Name
-				})
-				g.Expect(i).To(BeNumerically(">=", 0))
-				return zones[i]
-			}
-
 			maxCPUs := func(g Gomega) string {
-				z := getZone(g)
-				g.Expect(z.CPU).ToNot(BeNil())
-				g.Expect(z.CPU.Max).ToNot(BeNil())
-				return strconv.Itoa(int(*z.CPU.Max))
+				cpu := getInventory(g).Status.CPU
+				g.Expect(cpu).ToNot(BeNil())
+				g.Expect(cpu.Max).ToNot(BeNil())
+				return strconv.Itoa(int(*cpu.Max))
 			}
 
 			BeforeEach(func() {
@@ -167,9 +159,8 @@ func intgTestsReconcile() {
 			AfterEach(func() {
 				Expect(ctx.Client.Delete(ctx, systemClass)).To(Succeed())
 				// envtest has no garbage collector.
-				Expect(client.IgnoreNotFound(ctx.Client.Delete(ctx, &vmopv1.VirtualMachineClassInventory{
-					ObjectMeta: metav1.ObjectMeta{Name: systemClass.Name, Namespace: systemClass.Namespace},
-				}))).To(Succeed())
+				Expect(ctx.Client.DeleteAllOf(ctx, &vmopv1.VirtualMachineClassInventory{},
+					client.InNamespace(systemClass.Namespace))).To(Succeed())
 				Expect(ctx.Client.Delete(ctx, zone)).To(Succeed())
 				Expect(ctx.Client.Delete(ctx, ct)).To(Succeed())
 			})
@@ -207,7 +198,7 @@ func intgTestsReconcile() {
 				Eventually(func(g Gomega) {
 					inv := getInventory(g)
 					g.Expect(inv.Status.ObservedGeneration).To(Equal(inv.Generation))
-					conds := pkgcond.Conditions(getZone(g).Conditions)
+					conds := pkgcond.Conditions(getInventory(g).Status.Conditions)
 					g.Expect(conds.GetReason(vmopv1.VirtualMachineClassConditionReady)).To(
 						Equal(vmopv1.VirtualMachineClassReasonResourcesNotAvailable))
 					g.Expect(conds.Has(vmopv1.VirtualMachineClassConditionCompatible)).To(BeFalse())
@@ -227,7 +218,7 @@ func intgTestsReconcile() {
 				setMaxCPUs(32)
 				Eventually(func(g Gomega) {
 					g.Expect(maxCPUs(g)).To(Equal("32"))
-					conds := pkgcond.Conditions(getZone(g).Conditions)
+					conds := pkgcond.Conditions(getInventory(g).Status.Conditions)
 					g.Expect(conds.GetReason(vmopv1.VirtualMachineClassConditionCompatible)).To(
 						Equal(vmopv1.VirtualMachineClassReasonNarrowed))
 				}).Should(Succeed())
@@ -333,20 +324,23 @@ func intgTestsReconcile() {
 
 	When("the status of an inventory is written", func() {
 		var (
-			inv  *vmopv1.VirtualMachineClassInventory
-			zone vmopv1.VirtualMachineClassZoneStatus
+			inv    *vmopv1.VirtualMachineClassInventory
+			status vmopv1.VirtualMachineClassInventoryStatus
 		)
 
 		BeforeEach(func() {
-			// The name is not the name of the namespace or a class, so the
-			// controllers do not write this inventory.
+			// The namespace has no class, so the controller has nothing to
+			// write.
 			inv = &vmopv1.VirtualMachineClassInventory{
 				ObjectMeta: metav1.ObjectMeta{Name: "by-hand", Namespace: ctx.Namespace},
+				Spec: vmopv1.VirtualMachineClassInventorySpec{
+					Source: vmopv1.VirtualMachineClassInventorySourceInventory,
+					Zone:   "zone-a",
+				},
 			}
 			Expect(ctx.Client.Create(ctx, inv)).To(Succeed())
 
-			zone = vmopv1.VirtualMachineClassZoneStatus{
-				Name: "zone-a",
+			status = vmopv1.VirtualMachineClassInventoryStatus{
 				CPU: &vmopv1.IntRange{
 					Min:     ptr.To[int32](1),
 					Max:     ptr.To[int32](6),
@@ -419,17 +413,16 @@ func intgTestsReconcile() {
 		})
 
 		updateStatus := func() error {
-			inv.Status.Zones = []vmopv1.VirtualMachineClassZoneStatus{zone}
+			inv.Status = status
 			return ctx.Client.Status().Update(ctx, inv)
 		}
 
-		It("Should persist the zones", func() {
+		It("Should persist the sections", func() {
 			Expect(updateStatus()).To(Succeed())
 
 			obj := &vmopv1.VirtualMachineClassInventory{}
 			Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(inv), obj)).To(Succeed())
-			Expect(obj.Status.Zones).To(HaveLen(1))
-			z := obj.Status.Zones[0]
+			z := obj.Status
 			Expect(z.Memory).To(BeNil())
 			Expect(z.CPU.Default).To(HaveValue(Equal(int32(2))))
 			Expect(z.CPUAdvanced.IOMMUEnabled.Default).To(HaveValue(BeFalse()))
@@ -447,27 +440,27 @@ func intgTestsReconcile() {
 		})
 
 		It("Should accept bounds and allowed values with no default", func() {
-			zone.CPU.Default = nil
-			zone.CPUAdvanced.LatencySensitivity.Default = nil
-			zone.CPUAdvanced.Topology.CoresPerSocket.Default = nil
-			zone.CPUAdvanced.Topology.VNUMANodeCount = vmopv1.FixedClassInt(2)
-			zone.Resources.Requests.CPUFrequency.Default = nil
-			zone.ReservedProfileName.Default = nil
+			status.CPU.Default = nil
+			status.CPUAdvanced.LatencySensitivity.Default = nil
+			status.CPUAdvanced.Topology.CoresPerSocket.Default = nil
+			status.CPUAdvanced.Topology.VNUMANodeCount = vmopv1.FixedClassInt(2)
+			status.Resources.Requests.CPUFrequency.Default = nil
+			status.ReservedProfileName.Default = nil
 			Expect(updateStatus()).To(Succeed())
 		})
 
 		It("Should reject a default outside the bounds", func() {
-			zone.CPU.Default = ptr.To[int32](8)
+			status.CPU.Default = ptr.To[int32](8)
 			Expect(updateStatus()).To(MatchError(ContainSubstring("default must not exceed max")))
 		})
 
 		It("Should reject a default that is not allowed", func() {
-			zone.ReservedProfileName.Default = ptr.To("bronze")
+			status.ReservedProfileName.Default = ptr.To("bronze")
 			Expect(updateStatus()).To(MatchError(ContainSubstring("default must be allowed")))
 		})
 
 		It("Should reject an allowed value that is listed twice", func() {
-			zone.ReservedProfileName.Allowed = &[]string{"gold", "silver", "gold"}
+			status.ReservedProfileName.Allowed = &[]string{"gold", "silver", "gold"}
 			Expect(updateStatus()).To(MatchError(ContainSubstring("Duplicate value")))
 		})
 	})

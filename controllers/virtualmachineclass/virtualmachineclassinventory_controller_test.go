@@ -6,7 +6,6 @@ package virtualmachineclass_test
 
 import (
 	"context"
-	"slices"
 	"strconv"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -19,13 +18,17 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	"github.com/vmware-tanzu/vm-operator/controllers/configtarget"
 	"github.com/vmware-tanzu/vm-operator/controllers/virtualmachineclass"
 	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
 	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 	pkgcond "github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
+	pkgvmclass "github.com/vmware-tanzu/vm-operator/pkg/vmclass"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
 
@@ -75,6 +78,11 @@ func cpuRange(lo, def, hi int32) *vmopv1.IntRange {
 	return &vmopv1.IntRange{Min: n(lo), Default: n(def), Max: n(hi)}
 }
 
+// systemNamespace returns the name of the system namespace.
+func systemNamespace() string {
+	return pkgcfg.FromContext(pkgcfg.NewContextWithDefaultConfig()).PodNamespace
+}
+
 func inventoryUnitTests() {
 	const ns = "user-ns"
 
@@ -82,58 +90,49 @@ func inventoryUnitTests() {
 		ctx         *builder.UnitTestContextForController
 		initObjects []client.Object
 		reconciler  *virtualmachineclass.InventoryReconciler
-		systemNS    string
 		enabled     bool
 	)
 
-	newClass := func(name string) *vmopv1.VirtualMachineClass {
+	newClass := func(namespace, name string, cpu *vmopv1.IntRange) *vmopv1.VirtualMachineClass {
 		return &vmopv1.VirtualMachineClass{
-			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, UID: types.UID(name + "-uid")},
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: namespace, Name: name, UID: types.UID(namespace + name), Generation: 4},
+			Spec: vmopv1.VirtualMachineClassSpec{CPU: cpu},
 		}
 	}
-	newSystemInventory := func(class string, zones ...vmopv1.VirtualMachineClassZoneStatus) *vmopv1.VirtualMachineClassInventory {
+	newInventory := func(
+		namespace, name string,
+		source vmopv1.VirtualMachineClassInventorySource,
+		classNames ...string) *vmopv1.VirtualMachineClassInventory {
+
 		return &vmopv1.VirtualMachineClassInventory{
-			ObjectMeta: metav1.ObjectMeta{Namespace: systemNS, Name: class},
-			Status: vmopv1.VirtualMachineClassInventoryStatus{
-				ClassNames: []string{class},
-				Conditions: []metav1.Condition{*pkgcond.TrueCondition(vmopv1.VirtualMachineClassConditionReady)},
-				Zones:      zones,
+			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name, Generation: 3},
+			Spec: vmopv1.VirtualMachineClassInventorySpec{
+				Source: source, Zone: "zone-a", ClassNames: classNames,
 			},
 		}
 	}
-	readyZone := func(name string, cpu *vmopv1.IntRange) vmopv1.VirtualMachineClassZoneStatus {
-		return vmopv1.VirtualMachineClassZoneStatus{
-			Name:       name,
-			CPU:        cpu,
-			Conditions: []metav1.Condition{*pkgcond.TrueCondition(vmopv1.VirtualMachineClassConditionReady)},
-		}
-	}
-	reconcile := func(namespace, name string) {
+	reconcile := func(namespace, name string) *vmopv1.VirtualMachineClassInventory {
 		GinkgoHelper()
-		_, err := reconciler.Reconcile(ctx, ctrl.Request{
-			NamespacedName: types.NamespacedName{Namespace: namespace, Name: name}})
+		key := client.ObjectKey{Namespace: namespace, Name: name}
+		_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: key})
 		Expect(err).ToNot(HaveOccurred())
-	}
-	get := func() (*vmopv1.VirtualMachineClassInventory, error) {
 		inv := &vmopv1.VirtualMachineClassInventory{}
-		return inv, ctx.Client.Get(ctx, client.ObjectKey{Namespace: ns, Name: ns}, inv)
+		Expect(ctx.Client.Get(ctx, key, inv)).To(Succeed())
+		return inv
 	}
-	expectNone := func() {
+	ready := func(inv *vmopv1.VirtualMachineClassInventory) *metav1.Condition {
 		GinkgoHelper()
-		_, err := get()
-		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		c := pkgcond.Conditions(inv.Status.Conditions).Get(vmopv1.VirtualMachineClassConditionReady)
+		Expect(c).ToNot(BeNil())
+		return c
 	}
 
 	BeforeEach(func() {
-		systemNS = pkgcfg.FromContext(pkgcfg.NewContextWithDefaultConfig()).PodNamespace
 		enabled = true
 		initObjects = []client.Object{
-			newNamespaceZone(ns, "zone-a"),
-			newClass("cl2"),
-			newClass("cl1"),
-			newSystemInventory("cl1",
-				readyZone("zone-a", cpuRange(1, 2, 8)), readyZone("zone-b", cpuRange(1, 2, 512))),
-			newSystemInventory("cl2", readyZone("zone-a", cpuRange(2, 2, 16))),
+			newAvailabilityZone("zone-a", "domain-c1"),
+			newConfigTarget("domain-c1", 64),
 		}
 	})
 
@@ -141,132 +140,256 @@ func inventoryUnitTests() {
 		ctx = suite.NewUnitTestContextForController(initObjects...)
 		pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
 			config.Features.VMServiceClasslessVM = enabled
-			config.PodNamespace = systemNS
+			config.PodNamespace = systemNamespace()
 		})
 		reconciler = virtualmachineclass.NewInventoryReconciler(ctx, ctx.Client, ctx.Logger)
 	})
 
-	It("merges the system inventories for the zones of the namespace", func() {
-		reconcile(ns, ns)
-		inv, err := get()
+	AfterEach(func() {
+		ctx.AfterEach()
+	})
+
+	It("does nothing for an inventory that is gone", func() {
+		_, err := reconciler.Reconcile(ctx, ctrl.Request{
+			NamespacedName: types.NamespacedName{Namespace: ns, Name: "zone-a"}})
 		Expect(err).ToNot(HaveOccurred())
-		Expect(inv.Status.ClassNames).To(Equal([]string{"cl1", "cl2"}))
-		Expect(inv.OwnerReferences).To(HaveLen(2))
-		for i, name := range []string{"cl1", "cl2"} {
-			Expect(inv.OwnerReferences[i].Name).To(Equal(name))
-			Expect(inv.OwnerReferences[i].UID).To(Equal(types.UID(name + "-uid")))
-			Expect(inv.OwnerReferences[i].Controller).To(BeNil())
+	})
+
+	Context("source Hardware", func() {
+		const hardware = vmopv1.VirtualMachineClassInventorySourceHardware
+
+		updateConfigTarget := func(mutate func(*vimv1.ConfigTarget)) {
+			GinkgoHelper()
+			ct := &vimv1.ConfigTarget{}
+			Expect(ctx.Client.Get(ctx, client.ObjectKey{Name: "domain-c1"}, ct)).To(Succeed())
+			mutate(ct)
+			Expect(ctx.Client.Status().Update(ctx, ct)).To(Succeed())
 		}
-		Expect(inv.Status.Zones).To(HaveLen(1))
-		Expect(inv.Status.Zones[0].Name).To(Equal("zone-a"))
-		cpu := inv.Status.Zones[0].CPU
-		Expect(cpu.Min).To(HaveValue(Equal(int32(1))))
-		Expect(cpu.Default).To(HaveValue(Equal(int32(2))))
-		Expect(cpu.Max).To(HaveValue(Equal(int32(16))))
+		expectNotAvailable := func(inv *vmopv1.VirtualMachineClassInventory) {
+			GinkgoHelper()
+			Expect(inv.Status.CPU).To(BeNil())
+			Expect(ready(inv).Reason).To(Equal(vmopv1.VirtualMachineClassReasonResourcesNotAvailable))
+			Expect(pkgcond.Conditions(inv.Status.Conditions).
+				Has(vmopv1.VirtualMachineClassConditionCompatible)).To(BeFalse())
+		}
 
-		By("writing nothing when nothing changed")
-		reconcile(ns, ns)
-		again, err := get()
-		Expect(err).ToNot(HaveOccurred())
-		Expect(again.ResourceVersion).To(Equal(inv.ResourceVersion))
-	})
-
-	It("drops a class that is deleted, and keeps the others", func() {
-		reconcile(ns, ns)
-		Expect(ctx.Client.Delete(ctx, newClass("cl2"))).To(Succeed())
-		reconcile(ns, ns)
-		inv, err := get()
-		Expect(err).ToNot(HaveOccurred())
-		Expect(inv.Status.ClassNames).To(Equal([]string{"cl1"}))
-		Expect(inv.OwnerReferences).To(HaveLen(1))
-		Expect(inv.OwnerReferences[0].Name).To(Equal("cl1"))
-		Expect(inv.Status.Zones[0].CPU.Max).To(HaveValue(Equal(int32(8))))
-	})
-
-	It("clears the inventory when the last class is gone, and uses it again", func() {
-		reconcile(ns, ns)
-		first, err := get()
-		Expect(err).ToNot(HaveOccurred())
-
-		Expect(ctx.Client.Delete(ctx, newClass("cl1"))).To(Succeed())
-		Expect(ctx.Client.Delete(ctx, newClass("cl2"))).To(Succeed())
-		reconcile(ns, ns)
-		cleared, err := get()
-		Expect(err).ToNot(HaveOccurred())
-		Expect(cleared.Status).To(BeZero())
-		// The garbage collector needs the owners to delete the inventory.
-		Expect(cleared.OwnerReferences).To(Equal(first.OwnerReferences))
-
-		By("writing nothing when it is already clear")
-		reconcile(ns, ns)
-		again, err := get()
-		Expect(err).ToNot(HaveOccurred())
-		Expect(again.ResourceVersion).To(Equal(cleared.ResourceVersion))
-
-		By("using it for the next class")
-		Expect(ctx.Client.Create(ctx, newClass("cl2"))).To(Succeed())
-		reconcile(ns, ns)
-		used, err := get()
-		Expect(err).ToNot(HaveOccurred())
-		Expect(used.UID).To(Equal(first.UID))
-		Expect(used.Status.ClassNames).To(Equal([]string{"cl2"}))
-		Expect(used.OwnerReferences).To(HaveLen(1))
-		Expect(used.Status.Zones[0].CPU.Max).To(HaveValue(Equal(int32(16))))
-	})
-
-	It("finds the system inventory by the id of a class with another name", func() {
-		class := &vmopv1.VirtualMachineClass{}
-		Expect(ctx.Client.Get(ctx, client.ObjectKey{Namespace: ns, Name: "cl2"}, class)).To(Succeed())
-		class.Spec.ExternalID = "cl2-id"
-		Expect(ctx.Client.Update(ctx, class)).To(Succeed())
-		system := newSystemInventory("cl2-id", readyZone("zone-a", cpuRange(2, 2, 32)))
-		Expect(ctx.Client.Create(ctx, system)).To(Succeed())
-
-		reconcile(ns, ns)
-		inv, err := get()
-		Expect(err).ToNot(HaveOccurred())
-		Expect(inv.Status.ClassNames).To(Equal([]string{"cl1", "cl2"}))
-		Expect(inv.Status.Zones[0].CPU.Max).To(HaveValue(Equal(int32(32))))
-	})
-
-	It("names a class that has no system inventory", func() {
-		Expect(ctx.Client.Delete(ctx, newSystemInventory("cl2"))).To(Succeed())
-		reconcile(ns, ns)
-		inv, err := get()
-		Expect(err).ToNot(HaveOccurred())
-		Expect(inv.Status.ClassNames).To(Equal([]string{"cl1", "cl2"}))
-		ready := pkgcond.Conditions(inv.Status.Zones[0].Conditions).Get(vmopv1.VirtualMachineClassConditionReady)
-		Expect(ready.Status).To(Equal(metav1.ConditionTrue))
-		Expect(ready.Message).To(ContainSubstring("cl2"))
-	})
-
-	It("writes nothing for the system namespace or another name", func() {
-		reconcile(systemNS, systemNS)
-		reconcile(ns, "cl1")
-		var list vmopv1.VirtualMachineClassInventoryList
-		Expect(ctx.Client.List(ctx, &list)).To(Succeed())
-		Expect(list.Items).To(HaveLen(2))
-		expectNone()
-	})
-
-	When("the namespace has no classes", func() {
 		BeforeEach(func() {
-			initObjects = []client.Object{newNamespaceZone(ns, "zone-a")}
+			initObjects = append(initObjects,
+				newClass(ns, "small", cpuRange(1, 2, 128)),
+				newClass(ns, "tiny", cpuRange(0, 1, 1)),
+				newInventory(ns, "inv", hardware, "small"))
 		})
-		It("writes no inventory", func() {
-			reconcile(ns, ns)
-			expectNone()
+
+		It("computes the class from the hardware of the zone, in any namespace", func() {
+			inv := reconcile(ns, "inv")
+			Expect(inv.Status.CPU.Max).To(HaveValue(Equal(int32(64))))
+			Expect(inv.Status.ClassNames).To(Equal([]string{"small"}))
+			Expect(inv.Status.ClassGeneration).To(Equal(int64(4)))
+			Expect(inv.Status.ObservedGeneration).To(Equal(int64(3)))
+			Expect(ready(inv).Status).To(Equal(metav1.ConditionTrue))
+			Expect(pkgcond.Conditions(inv.Status.Conditions).
+				GetReason(vmopv1.VirtualMachineClassConditionCompatible)).
+				To(Equal(vmopv1.VirtualMachineClassReasonNarrowed))
+
+			By("writing nothing when nothing changed")
+			Expect(reconcile(ns, "inv").ResourceVersion).To(Equal(inv.ResourceVersion))
+		})
+
+		It("merges what it computes when it has more than one class", func() {
+			Expect(ctx.Client.Create(ctx, newInventory(ns, "two", hardware, "small", "tiny", "gone"))).To(Succeed())
+			inv := reconcile(ns, "two")
+			Expect(inv.Status.ClassNames).To(Equal([]string{"small", "tiny"}))
+			Expect(inv.Status.CPU.Max).To(HaveValue(Equal(int32(64))))
+			Expect(inv.Status.CPU.Default).To(BeNil())
+			Expect(inv.Status.ClassGeneration).To(BeZero())
+		})
+
+		It("is not available when a cluster has no ConfigTarget or the zone is gone", func() {
+			Expect(ctx.Client.Delete(ctx, newConfigTarget("domain-c1", 64))).To(Succeed())
+			expectNotAvailable(reconcile(ns, "inv"))
+			Expect(ctx.Client.Delete(ctx, newAvailabilityZone("zone-a"))).To(Succeed())
+			inv := reconcile(ns, "inv")
+			expectNotAvailable(inv)
+			Expect(ready(inv).Message).To(Equal("the zone has no resources"))
+		})
+
+		It("treats a ConfigTarget that was never populated as missing", func() {
+			updateConfigTarget(func(ct *vimv1.ConfigTarget) {
+				ct.Status.Conditions[0].Status = metav1.ConditionFalse
+			})
+			expectNotAvailable(reconcile(ns, "inv"))
+		})
+
+		It("uses a populated ConfigTarget that failed to refresh", func() {
+			updateConfigTarget(func(ct *vimv1.ConfigTarget) {
+				ct.Status.ObservedGeneration = 1
+				ct.Status.Conditions[0].Status = metav1.ConditionFalse
+				ct.Status.Conditions[0].Reason = configtarget.ClusterInventoryFailedReason
+			})
+			Expect(ready(reconcile(ns, "inv")).Status).To(Equal(metav1.ConditionTrue))
+		})
+
+		It("treats a populated ConfigTarget whose cluster is gone as missing", func() {
+			updateConfigTarget(func(ct *vimv1.ConfigTarget) {
+				ct.Status.ObservedGeneration = 1
+				ct.Status.Conditions[0].Status = metav1.ConditionFalse
+				ct.Status.Conditions[0].Reason = configtarget.ClusterNotFoundReason
+			})
+			expectNotAvailable(reconcile(ns, "inv"))
+		})
+
+		It("uses the single cluster of an availability zone that has no list", func() {
+			az := &topologyv1.AvailabilityZone{}
+			Expect(ctx.Client.Get(ctx, client.ObjectKey{Name: "zone-a"}, az)).To(Succeed())
+			az.Spec.ClusterComputeResourceMoIDs = nil
+			az.Spec.ClusterComputeResourceMoId = "domain-c1"
+			Expect(ctx.Client.Update(ctx, az)).To(Succeed())
+			Expect(reconcile(ns, "inv").Status.CPU.Max).To(HaveValue(Equal(int32(64))))
+		})
+
+		When("the feature is disabled", func() {
+			BeforeEach(func() {
+				enabled = false
+			})
+			It("writes no status", func() {
+				Expect(reconcile(ns, "inv").Status).To(BeZero())
+			})
 		})
 	})
 
-	When("the feature is disabled", func() {
+	Context("source Inventory", func() {
+		const source = vmopv1.VirtualMachineClassInventorySourceInventory
+
+		// newStored returns the inventory with the computed result of a class.
+		newStored := func(class string, cpu *vmopv1.IntRange) *vmopv1.VirtualMachineClassInventory {
+			inv := newInventory(systemNamespace(), class+"-stored",
+				vmopv1.VirtualMachineClassInventorySourceHardware, class)
+			inv.OwnerReferences = []metav1.OwnerReference{{
+				APIVersion: vmopv1.GroupVersion.String(), Kind: "VirtualMachineClass",
+				Name: class, UID: types.UID(systemNamespace() + class), Controller: ptr.To(true),
+			}}
+			inv.Status.CPU = cpu
+			inv.Status.Conditions = []metav1.Condition{
+				*pkgcond.TrueCondition(vmopv1.VirtualMachineClassConditionReady),
+				*pkgcond.TrueCondition(vmopv1.VirtualMachineClassConditionCompatible),
+			}
+			return inv
+		}
+
 		BeforeEach(func() {
-			enabled = false
+			otherZone := newStored("cl1", cpuRange(1, 2, 512))
+			otherZone.Name, otherZone.Spec.Zone = "cl1-other", "zone-b"
+			initObjects = append(initObjects,
+				newClass(systemNamespace(), "cl1", nil), newClass(systemNamespace(), "cl2", nil),
+				newClass(ns, "cl1", nil), newClass(ns, "cl2", nil),
+				newStored("cl1", cpuRange(1, 2, 8)), newStored("cl2", cpuRange(2, 2, 16)), otherZone,
+				newInventory(ns, "zone-a", source))
 		})
-		It("writes no inventory", func() {
-			reconcile(ns, ns)
-			expectNone()
+
+		It("merges the stored results of all the classes of the namespace", func() {
+			inv := reconcile(ns, "zone-a")
+			Expect(inv.Status.ClassNames).To(Equal([]string{"cl1", "cl2"}))
+			Expect(inv.Status.CPU).To(Equal(cpuRange(1, 2, 16)))
+			Expect(pkgcond.Conditions(inv.Status.Conditions).
+				IsTrue(vmopv1.VirtualMachineClassConditionCompatible)).To(BeTrue())
+
+			By("writing nothing when nothing changed")
+			Expect(reconcile(ns, "zone-a").ResourceVersion).To(Equal(inv.ResourceVersion))
 		})
+
+		It("merges only the classes that it names", func() {
+			Expect(ctx.Client.Create(ctx, newInventory(ns, "one", source, "cl1"))).To(Succeed())
+			inv := reconcile(ns, "one")
+			Expect(inv.Status.ClassNames).To(Equal([]string{"cl1"}))
+			Expect(inv.Status.CPU).To(Equal(cpuRange(1, 2, 8)))
+		})
+
+		It("drops a class that is deleted, and is cleared with the last one", func() {
+			reconcile(ns, "zone-a")
+			Expect(ctx.Client.Delete(ctx, newClass(ns, "cl2", nil))).To(Succeed())
+			inv := reconcile(ns, "zone-a")
+			Expect(inv.Status.ClassNames).To(Equal([]string{"cl1"}))
+			Expect(inv.Status.CPU).To(Equal(cpuRange(1, 2, 8)))
+
+			Expect(ctx.Client.Delete(ctx, newClass(ns, "cl1", nil))).To(Succeed())
+			cleared := reconcile(ns, "zone-a")
+			Expect(cleared.Status).To(BeZero())
+			Expect(reconcile(ns, "zone-a").ResourceVersion).To(Equal(cleared.ResourceVersion))
+
+			By("using it again for the next class")
+			Expect(ctx.Client.Create(ctx, newClass(ns, "cl2", nil))).To(Succeed())
+			Expect(reconcile(ns, "zone-a").Status.CPU).To(Equal(cpuRange(2, 2, 16)))
+		})
+
+		It("finds the result by the id of a class with another name", func() {
+			class := newClass(ns, "copy", nil)
+			class.Spec.ExternalID = "cl3"
+			Expect(ctx.Client.Create(ctx, class)).To(Succeed())
+			Expect(ctx.Client.Create(ctx, newClass(systemNamespace(), "cl3", nil))).To(Succeed())
+			Expect(ctx.Client.Create(ctx, newStored("cl3", cpuRange(2, 2, 32)))).To(Succeed())
+			inv := reconcile(ns, "zone-a")
+			Expect(inv.Status.ClassNames).To(Equal([]string{"cl1", "cl2", "copy"}))
+			Expect(inv.Status.CPU).To(Equal(cpuRange(1, 2, 32)))
+		})
+
+		It("names a class that has no result", func() {
+			Expect(ctx.Client.Delete(ctx, newStored("cl2", nil))).To(Succeed())
+			inv := reconcile(ns, "zone-a")
+			Expect(inv.Status.ClassNames).To(Equal([]string{"cl1", "cl2"}))
+			Expect(ready(inv).Status).To(Equal(metav1.ConditionTrue))
+			Expect(ready(inv).Message).To(Equal("classes not available in the zone: cl2"))
+		})
+
+		It("does not use the result of a deleted class with the same name", func() {
+			Expect(ctx.Client.Delete(ctx, newClass(systemNamespace(), "cl2", nil))).To(Succeed())
+			again := newClass(systemNamespace(), "cl2", nil)
+			again.UID = "again"
+			Expect(ctx.Client.Create(ctx, again)).To(Succeed())
+			Expect(ready(reconcile(ns, "zone-a")).Message).To(ContainSubstring("cl2"))
+		})
+	})
+
+	Context("InventoryPredicate", func() {
+		update := func(source vmopv1.VirtualMachineClassInventorySource,
+			mutate func(*vmopv1.VirtualMachineClassInventory)) bool {
+
+			before := newInventory(ns, "inv", source, "small")
+			after := before.DeepCopy()
+			mutate(after)
+			return virtualmachineclass.InventoryPredicate().Update(
+				event.UpdateEvent{ObjectOld: before, ObjectNew: after})
+		}
+		const (
+			hardware  = vmopv1.VirtualMachineClassInventorySourceHardware
+			inventory = vmopv1.VirtualMachineClassInventorySourceInventory
+		)
+
+		It("passes creates and deletes", func() {
+			inv := newInventory(ns, "inv", inventory)
+			p := virtualmachineclass.InventoryPredicate()
+			Expect(p.Create(event.CreateEvent{Object: inv})).To(BeTrue())
+			Expect(p.Delete(event.DeleteEvent{Object: inv})).To(BeTrue())
+		})
+
+		DescribeTable("filters updates",
+			func(source vmopv1.VirtualMachineClassInventorySource,
+				mutate func(*vmopv1.VirtualMachineClassInventory), want bool) {
+
+				Expect(update(source, mutate)).To(Equal(want))
+			},
+			Entry("passes a change of the spec", inventory,
+				func(i *vmopv1.VirtualMachineClassInventory) { i.Generation++ }, true),
+			Entry("passes a change of the owners", inventory,
+				func(i *vmopv1.VirtualMachineClassInventory) {
+					i.OwnerReferences = []metav1.OwnerReference{{Name: "x"}}
+				}, true),
+			Entry("passes a change of a stored result", hardware,
+				func(i *vmopv1.VirtualMachineClassInventory) { i.Status.CPU = cpuRange(1, 0, 0) }, true),
+			Entry("ignores a change of a merged result, which nothing reads", inventory,
+				func(i *vmopv1.VirtualMachineClassInventory) { i.Status.CPU = cpuRange(1, 0, 0) }, false),
+			Entry("ignores a change of the labels", hardware,
+				func(i *vmopv1.VirtualMachineClassInventory) { i.Labels = map[string]string{"a": "b"} }, false),
+		)
 	})
 }
 
@@ -306,7 +429,9 @@ func inventoryIntgTests() {
 		g.Expect(ctx.Client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, inv)).To(Succeed())
 		return inv
 	}
-	expectCPU := func(namespace, name, zone, lo, def, hi string) {
+	// systemInventory returns the name of the inventory of a system class.
+	systemInventory := pkgvmclass.StoredInventoryName
+	expectCPU := func(namespace, name, lo, def, hi string) {
 		GinkgoHelper()
 		str := func(n *int32) string {
 			if n == nil {
@@ -315,10 +440,7 @@ func inventoryIntgTests() {
 			return strconv.Itoa(int(*n))
 		}
 		Eventually(func(g Gomega) {
-			zones := get(g, namespace, name).Status.Zones
-			i := slices.IndexFunc(zones, func(z vmopv1.VirtualMachineClassZoneStatus) bool { return z.Name == zone })
-			g.Expect(i).To(BeNumerically(">=", 0), "zone %s not found", zone)
-			cpu := zones[i].CPU
+			cpu := get(g, namespace, name).Status.CPU
 			g.Expect(cpu).ToNot(BeNil())
 			g.Expect([]string{str(cpu.Min), str(cpu.Default), str(cpu.Max)}).To(Equal([]string{lo, def, hi}))
 		}).Should(Succeed())
@@ -344,7 +466,8 @@ func inventoryIntgTests() {
 		create(newAvailabilityZone("zone-b", "domain-c2"))
 		createWithStatus(newConfigTarget("domain-c1", 64))
 		createWithStatus(newConfigTarget("domain-c2", 32))
-		create(newNamespaceZone(ctx.Namespace, "zone-a"))
+		zoneA := newNamespaceZone(ctx.Namespace, "zone-a")
+		create(zoneA)
 
 		small, large := cpuRange(1, 2, 8), cpuRange(4, 4, 128)
 		create(newClass(systemNS, "small", small))
@@ -356,22 +479,26 @@ func inventoryIntgTests() {
 		create(smallCopy)
 		create(largeCopy)
 
-		By("having one inventory for each class in the system namespace")
-		expectCPU(systemNS, "small", "zone-a", "1", "2", "8")
-		expectCPU(systemNS, "large-id", "zone-a", "4", "4", "64")
-		expectCPU(systemNS, "large-id", "zone-b", "4", "4", "32")
+		By("having one inventory for each class and zone in the system namespace")
+		expectCPU(systemNS, systemInventory("small", "zone-a"), "1", "2", "8")
+		expectCPU(systemNS, systemInventory("large-id", "zone-a"), "4", "4", "64")
+		expectCPU(systemNS, systemInventory("large-id", "zone-b"), "4", "4", "32")
 
-		By("having one merged inventory, for the zones of the namespace, in another namespace")
+		By("having one merged inventory for each zone of another namespace")
 		// The classes have different defaults, so the merged range has none.
 		// This also checks that the schema permits a bounded range like that.
-		expectCPU(ctx.Namespace, ctx.Namespace, "zone-a", "1", "", "64")
+		expectCPU(ctx.Namespace, "zone-a", "1", "", "64")
 		Eventually(func(g Gomega) {
 			var list vmopv1.VirtualMachineClassInventoryList
 			g.Expect(ctx.Client.List(ctx, &list, client.InNamespace(ctx.Namespace))).To(Succeed())
 			g.Expect(list.Items).To(HaveLen(1))
-			g.Expect(list.Items[0].Status.ClassNames).To(Equal([]string{"large", "small"}))
-			g.Expect(list.Items[0].OwnerReferences).To(HaveLen(2))
-			g.Expect(list.Items[0].Status.Zones).To(HaveLen(1))
+			inv := &list.Items[0]
+			g.Expect(inv.Status.ClassNames).To(Equal([]string{"large", "small"}))
+			g.Expect(metav1.IsControlledBy(inv, zoneA)).To(BeTrue())
+			c := pkgcond.Conditions(inv.Status.Conditions).Get(vmopv1.VirtualMachineClassConditionCompatible)
+			g.Expect(c).ToNot(BeNil())
+			g.Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNarrowed))
+			g.Expect(c.Message).To(HavePrefix("large: "))
 		}).Should(Succeed())
 
 		By("copying the conditions of the system class to the class in the namespace")
@@ -388,8 +515,9 @@ func inventoryIntgTests() {
 		}).Should(Succeed())
 
 		By("adding a zone that is added to the namespace")
-		create(newNamespaceZone(ctx.Namespace, "zone-b"))
-		expectCPU(ctx.Namespace, ctx.Namespace, "zone-b", "1", "", "32")
+		zoneB := newNamespaceZone(ctx.Namespace, "zone-b")
+		create(zoneB)
+		expectCPU(ctx.Namespace, "zone-b", "1", "", "32")
 
 		By("following the hardware of a zone")
 		Eventually(func(g Gomega) {
@@ -398,30 +526,45 @@ func inventoryIntgTests() {
 			ct.Status.MaxCPUsPerVM = 48
 			g.Expect(ctx.Client.Status().Update(ctx, ct)).To(Succeed())
 		}).Should(Succeed())
-		expectCPU(systemNS, "large-id", "zone-a", "4", "4", "48")
-		expectCPU(ctx.Namespace, ctx.Namespace, "zone-a", "1", "", "48")
+		expectCPU(systemNS, systemInventory("large-id", "zone-a"), "4", "4", "48")
+		expectCPU(ctx.Namespace, "zone-a", "1", "", "48")
 
 		By("creating a deleted inventory again")
 		Expect(ctx.Client.Delete(ctx, &vmopv1.VirtualMachineClassInventory{
-			ObjectMeta: metav1.ObjectMeta{Namespace: ctx.Namespace, Name: ctx.Namespace}})).To(Succeed())
-		expectCPU(ctx.Namespace, ctx.Namespace, "zone-a", "1", "", "48")
+			ObjectMeta: metav1.ObjectMeta{Namespace: ctx.Namespace, Name: "zone-a"}})).To(Succeed())
+		expectCPU(ctx.Namespace, "zone-a", "1", "", "48")
 
 		By("dropping a class that is deleted from the namespace")
 		Expect(ctx.Client.Delete(ctx, largeCopy)).To(Succeed())
-		expectCPU(ctx.Namespace, ctx.Namespace, "zone-a", "1", "2", "8")
+		expectCPU(ctx.Namespace, "zone-a", "1", "2", "8")
 		Eventually(func(g Gomega) {
-			inv := get(g, ctx.Namespace, ctx.Namespace)
-			g.Expect(inv.Status.ClassNames).To(Equal([]string{"small"}))
-			g.Expect(inv.OwnerReferences).To(HaveLen(1))
-			g.Expect(inv.OwnerReferences[0].UID).To(Equal(smallCopy.UID))
+			g.Expect(get(g, ctx.Namespace, "zone-a").Status.ClassNames).To(Equal([]string{"small"}))
 		}).Should(Succeed())
+
+		By("deleting the inventory of a zone that leaves the namespace")
+		Expect(ctx.Client.Delete(ctx, zoneB)).To(Succeed())
+		Eventually(func(g Gomega) {
+			err := ctx.Client.Get(ctx, client.ObjectKeyFromObject(zoneB), &vmopv1.VirtualMachineClassInventory{})
+			g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		}).Should(Succeed())
+
+		By("following the spec of a class")
+		Eventually(func(g Gomega) {
+			class := &vmopv1.VirtualMachineClass{}
+			g.Expect(ctx.Client.Get(ctx, client.ObjectKey{Namespace: systemNS, Name: "small"}, class)).To(Succeed())
+			class.Spec.CPU = cpuRange(1, 2, 6)
+			setConfigSpec(class)
+			g.Expect(ctx.Client.Update(ctx, class)).To(Succeed())
+		}).Should(Succeed())
+		expectCPU(systemNS, systemInventory("small", "zone-a"), "1", "2", "6")
+		expectCPU(ctx.Namespace, "zone-a", "1", "2", "6")
 
 		// envtest has no garbage collector, so this is the same as a delete that
 		// leaves the dependents of a class.
 		By("clearing the inventory of a class that is deleted from the system namespace")
 		Expect(ctx.Client.Delete(ctx, newClass(systemNS, "small", small))).To(Succeed())
 		Eventually(func(g Gomega) {
-			g.Expect(get(g, systemNS, "small").Status).To(BeZero())
+			g.Expect(get(g, systemNS, systemInventory("small", "zone-a")).Status).To(BeZero())
 			class := &vmopv1.VirtualMachineClass{}
 			g.Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(smallCopy), class)).To(Succeed())
 			g.Expect(pkgcond.Conditions(class.Status.Conditions).GetReason(vmopv1.VirtualMachineClassConditionReady)).
@@ -431,7 +574,7 @@ func inventoryIntgTests() {
 		By("clearing the inventory of the namespace with its last class")
 		Expect(ctx.Client.Delete(ctx, smallCopy)).To(Succeed())
 		Eventually(func(g Gomega) {
-			g.Expect(get(g, ctx.Namespace, ctx.Namespace).Status).To(BeZero())
+			g.Expect(get(g, ctx.Namespace, "zone-a").Status).To(BeZero())
 		}).Should(Succeed())
 	})
 }

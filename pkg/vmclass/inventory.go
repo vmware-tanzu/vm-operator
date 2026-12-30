@@ -7,143 +7,79 @@ package vmclass
 import (
 	"context"
 	"fmt"
-	"slices"
+	"strings"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
 )
 
-// ApplySystemInventory creates or updates the inventory of a class in the
-// system namespace, and returns it. The class controls the inventory, so the
-// inventory is deleted with the class.
-func ApplySystemInventory(
-	ctx context.Context,
-	c client.Client,
-	class *vmopv1.VirtualMachineClass,
-	zones []Zone) (*vmopv1.VirtualMachineClassInventory, error) {
-
-	inv := &vmopv1.VirtualMachineClassInventory{
-		ObjectMeta: metav1.ObjectMeta{Namespace: class.Namespace, Name: class.Name},
+// StoredInventoryName returns the name of the inventory that holds the computed
+// result of a class in a zone. The hash keeps two pairs apart that are the same
+// when joined with a dash, such as a-b with c and a with b-c.
+func StoredInventoryName(className, zone string) string {
+	hash := pkgutil.XXHash64Hex(StoredResultKey(className, zone))
+	name := className + "-" + zone
+	if n := validation.DNS1123SubdomainMaxLength - len(hash) - 1; len(name) > n {
+		// A part of the name cannot end with a dash or a dot.
+		name = strings.TrimRight(name[:n], "-.")
 	}
-	err := applyInventory(ctx, c, inv,
-		func() error {
-			// The inventory can be left from a deleted class of the same name.
-			inv.OwnerReferences = nil
-			return ctrlutil.SetControllerReference(class, inv, c.Scheme())
-		},
-		func() {
-			inv.Status.ClassNames = []string{class.Name}
-			SetInventoryStatus(inv, &class.Spec, zones)
-		})
-	return inv, err
+	return name + "-" + hash
 }
 
-// ApplyNamespaceInventory creates or updates the inventory that merges the
-// classes of a namespace, and returns it. Every class owns the inventory, so it
-// is deleted with the last one. systemZones holds the zones of the system
-// inventory of each class, by class name.
-func ApplyNamespaceInventory(
+// ApplyInventory creates the inventory, or sets its spec and owner to the given
+// ones. It does not write the status. The owner controls the inventory, so the
+// inventory is deleted with it.
+func ApplyInventory(
 	ctx context.Context,
 	c client.Client,
-	namespace string,
-	classes []vmopv1.VirtualMachineClass,
-	systemZones map[string][]vmopv1.VirtualMachineClassZoneStatus,
-	zoneNames []string) (*vmopv1.VirtualMachineClassInventory, error) {
+	key client.ObjectKey,
+	spec vmopv1.VirtualMachineClassInventorySpec,
+	owner client.Object) error {
 
 	inv := &vmopv1.VirtualMachineClassInventory{
-		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: namespace},
+		ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name},
 	}
-
-	names := make([]string, len(classes))
-	classZones := make([]ClassZones, len(classes))
-	byName := make(map[string]*vmopv1.VirtualMachineClass, len(classes))
-	for i := range classes {
-		name := classes[i].Name
-		names[i] = name
-		classZones[i] = ClassZones{Name: name, Zones: systemZones[name]}
-		byName[name] = &classes[i]
-	}
-	// The order of a list is not stable, and must not cause a write.
-	slices.Sort(names)
-
-	err := applyInventory(ctx, c, inv,
-		func() error {
-			// Drop the classes that are gone, or were created again.
-			inv.OwnerReferences = nil
-			for _, name := range names {
-				if err := ctrlutil.SetOwnerReference(byName[name], inv, c.Scheme()); err != nil {
-					return err
-				}
-			}
-			return nil
-		},
-		func() {
-			inv.Status.ClassNames = names
-			SetMergedInventoryStatus(inv, classZones, zoneNames)
-		})
-	return inv, err
-}
-
-// ClearInventory removes the status of the inventory with the given key, if there
-// is one, because its classes are gone. The next class of the inventory uses it
-// again. The owner references are not changed, because the garbage collector
-// needs them to delete the inventory with its last class.
-func ClearInventory(ctx context.Context, c client.Client, key client.ObjectKey) error {
-	inv := &vmopv1.VirtualMachineClassInventory{}
-	if err := c.Get(ctx, key, inv); err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil
-		}
-		return fmt.Errorf("failed to get VirtualMachineClassInventory %s: %w", key, err)
-	}
-
-	empty := vmopv1.VirtualMachineClassInventoryStatus{}
-	if !inv.DeletionTimestamp.IsZero() || apiequality.Semantic.DeepEqual(inv.Status, empty) {
-		return nil
-	}
-
-	base := inv.DeepCopy()
-	inv.Status = empty
-	if err := c.Status().Patch(ctx, inv,
-		client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
-
-		if apierrors.IsNotFound(err) {
-			return nil
-		}
-		return fmt.Errorf("failed to clear status of VirtualMachineClassInventory %s: %w", key, err)
+	if _, err := ctrlutil.CreateOrPatch(ctx, c, inv, func() error {
+		inv.Spec = *spec.DeepCopy()
+		// The inventory can be left from a deleted owner of the same name.
+		inv.OwnerReferences = nil
+		return ctrlutil.SetControllerReference(owner, inv, c.Scheme(),
+			ctrlutil.WithBlockOwnerDeletion(false))
+	}); err != nil {
+		return fmt.Errorf("failed to create or patch VirtualMachineClassInventory %s: %w", key, err)
 	}
 	return nil
 }
 
-// applyInventory creates or patches the inventory, and then its status, which
-// is a subresource. It writes only what changed.
-func applyInventory(
+// PatchInventoryStatus sets the status of the inventory with mutate, and writes
+// it when it changed.
+func PatchInventoryStatus(
 	ctx context.Context,
 	c client.Client,
 	inv *vmopv1.VirtualMachineClassInventory,
-	setOwners func() error,
-	setStatus func()) error {
-
-	if _, err := ctrlutil.CreateOrPatch(ctx, c, inv, setOwners); err != nil {
-		return fmt.Errorf("failed to create or patch VirtualMachineClassInventory %s/%s: %w",
-			inv.Namespace, inv.Name, err)
-	}
+	mutate func()) error {
 
 	base := inv.DeepCopy()
-	setStatus()
+	mutate()
 	if apiequality.Semantic.DeepEqual(base.Status, inv.Status) {
 		return nil
 	}
 	if err := c.Status().Patch(ctx, inv,
 		client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
 
-		return fmt.Errorf("failed to patch status of VirtualMachineClassInventory %s/%s: %w",
-			inv.Namespace, inv.Name, err)
+		// The inventory was deleted while its status was computed.
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("failed to patch status of VirtualMachineClassInventory %s: %w",
+			client.ObjectKeyFromObject(inv), err)
 	}
 	return nil
 }

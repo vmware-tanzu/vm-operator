@@ -7,19 +7,21 @@ package flexvmclasses
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
 	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/infrastructure/vsphere/wcp"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/utils"
@@ -30,9 +32,8 @@ import (
 
 // ClassStatusSpec verifies the conditions the class controller writes on the
 // classes of the test namespace, and the VirtualMachineClassInventory objects
-// with what a VM can get in each zone. It only reads: classes cannot be written
-// by the E2E user, so envtest covers the narrowing cases and the cleanup. It
-// needs the classless VM capability, because only then are ConfigTargets
+// with what a VM can get in each zone. Classes cannot be written by the E2E user,
+// so envtest covers the narrowing cases and the cleanup. It needs the classless VM capability, because only then are ConfigTargets
 // created.
 func ClassStatusSpec(ctx context.Context, inputGetter func() SpecInput) {
 	const (
@@ -74,7 +75,7 @@ func ClassStatusSpec(ctx context.Context, inputGetter func() SpecInput) {
 
 	// New behavior: a class reports whether it is available in the zones of its
 	// namespace, and whether a VM gets there what the class asks for.
-	ginkgo.It("reports the class conditions from the system inventory", ginkgo.Label(FeatureLabel, "core-functional", "experimental"), func() {
+	ginkgo.It("reports the class conditions from the system inventories", ginkgo.Label(FeatureLabel, "core-functional", "experimental"), func() {
 		for _, c := range listClasses() {
 			key := ctrlclient.ObjectKeyFromObject(&c)
 			Eventually(func(g Gomega) {
@@ -82,64 +83,96 @@ func ClassStatusSpec(ctx context.Context, inputGetter func() SpecInput) {
 				g.Expect(client.Get(ctx, key, &class)).To(Succeed())
 				g.Expect(class.Status.ObservedGeneration).To(Equal(class.Generation))
 
-				system := getInventory(ctx, g, client, systemNamespace, classID(&class))
-				zoneNames := namespaceZoneNames(ctx, g, client, namespace)
-				expectClassConditions(g, &class, system, zoneNames)
+				system := storedResults(ctx, g, client, systemNamespace, classID(&class))
+				zones := namespaceZones(ctx, g, client, namespace)
+				expectClassConditions(g, &class, system, zones)
 			}).WithTimeout(timeout).WithPolling(polling).Should(Succeed(), "class %s", key)
 		}
 	})
 
-	// New behavior: the system namespace has one inventory for each class, with
-	// what a VM of the class can get in every zone, never more than the class or
+	// New behavior: the system namespace has one inventory for each class and
+	// zone, with what a VM of the class can get there, never more than the class or
 	// the zone's hardware allows.
-	ginkgo.It("has an inventory for each system class within the class and the hardware", ginkgo.Label(FeatureLabel, "core-functional", "experimental"), func() {
+	ginkgo.It("has an inventory for each system class and zone within the class and the hardware", ginkgo.Label(FeatureLabel, "core-functional", "experimental"), func() {
 		for _, c := range listClasses() {
 			key := ctrlclient.ObjectKey{Namespace: systemNamespace, Name: classID(&c)}
 			Eventually(func(g Gomega) {
 				var class vmopv1.VirtualMachineClass
 				g.Expect(client.Get(ctx, key, &class)).To(Succeed())
-				inv := getInventory(ctx, g, client, key.Namespace, key.Name)
-				g.Expect(inv.Status.ClassNames).To(Equal([]string{class.Name}))
-				g.Expect(metav1.IsControlledBy(inv, &class)).To(BeTrue(), "the class must own its inventory")
-				g.Expect(inv.Status.ObservedGeneration).To(Equal(inv.Generation))
-				expectSystemZones(ctx, g, client, &class, inv)
+				results := storedResults(ctx, g, client, key.Namespace, key.Name)
+				for zone, inv := range results {
+					g.Expect(metav1.IsControlledBy(inv, &class)).To(BeTrue(), "zone %s: the class must own the inventory", zone)
+					g.Expect(inv.Status.ClassNames).To(Equal([]string{class.Name}), "zone %s", zone)
+					g.Expect(inv.Status.ObservedGeneration).To(Equal(inv.Generation), "zone %s", zone)
+					g.Expect(inv.Status.ClassGeneration).To(Equal(class.Generation), "zone %s", zone)
+				}
+				expectWithinHardware(ctx, g, client, &class, results)
 			}).WithTimeout(timeout).WithPolling(polling).Should(Succeed(), "class %s", key)
 		}
 	})
 
-	// New behavior: a namespace has one inventory that merges its classes, for
-	// its own zones.
-	ginkgo.It("has one inventory that merges the classes of the namespace", ginkgo.Label(FeatureLabel, "core-functional", "experimental"), func() {
+	// New behavior: a namespace has one inventory for each of its zones, which
+	// merges its classes.
+	ginkgo.It("has one inventory for each zone that merges the classes of the namespace", ginkgo.Label(FeatureLabel, "core-functional", "experimental"), func() {
 		listClasses()
 		Eventually(func(g Gomega) {
-			var inventories vmopv1.VirtualMachineClassInventoryList
-			g.Expect(client.List(ctx, &inventories, ctrlclient.InNamespace(namespace))).To(Succeed())
-			g.Expect(inventories.Items).To(HaveLen(1))
-			inv := &inventories.Items[0]
-			g.Expect(inv.Name).To(Equal(namespace))
-			g.Expect(inv.Status.ObservedGeneration).To(Equal(inv.Generation))
-
-			var classes vmopv1.VirtualMachineClassList
-			g.Expect(client.List(ctx, &classes, ctrlclient.InNamespace(namespace))).To(Succeed())
 			var (
-				names  []string
-				owners []types.UID
-				uids   []types.UID
-				system []*vmopv1.VirtualMachineClassInventory
+				zones     = namespaceZones(ctx, g, client, namespace)
+				merged    vmopv1.VirtualMachineClassInventoryList
+				classes   vmopv1.VirtualMachineClassList
+				names     []string
+				zoneNames []string
+				system    = map[string]resultByZone{}
 			)
+			g.Expect(client.List(ctx, &merged, ctrlclient.InNamespace(namespace))).To(Succeed())
+			g.Expect(client.List(ctx, &classes, ctrlclient.InNamespace(namespace))).To(Succeed())
 			for i := range classes.Items {
 				class := &classes.Items[i]
 				names = append(names, class.Name)
-				uids = append(uids, class.UID)
-				system = append(system, getInventory(ctx, g, client, systemNamespace, classID(class)))
+				system[class.Name] = storedResults(ctx, g, client, systemNamespace, classID(class))
 			}
-			for _, ref := range inv.OwnerReferences {
-				owners = append(owners, ref.UID)
+
+			for i := range merged.Items {
+				inv := &merged.Items[i]
+				zoneNames = append(zoneNames, inv.Spec.Zone)
+				g.Expect(inv.Name).To(Equal(inv.Spec.Zone))
+				g.Expect(inv.Spec.Source).To(Equal(vmopv1.VirtualMachineClassInventorySourceInventory))
+				g.Expect(inv.Spec.ClassNames).To(BeEmpty())
+				g.Expect(inv.Status.ObservedGeneration).To(Equal(inv.Generation))
+				g.Expect(inv.Status.ClassNames).To(ConsistOf(names))
+
+				zone, ok := zones[inv.Spec.Zone]
+				g.Expect(ok).To(BeTrue(), "zone %s is not in the namespace", inv.Spec.Zone)
+				g.Expect(metav1.IsControlledBy(inv, zone)).To(BeTrue(), "zone %s must own its inventory", inv.Spec.Zone)
+				expectCoversClasses(g, inv, system)
 			}
-			g.Expect(inv.Status.ClassNames).To(ConsistOf(names))
-			g.Expect(owners).To(ConsistOf(uids), "every class must own the inventory")
-			expectMergedZones(g, inv, system, namespaceZoneNames(ctx, g, client, namespace))
+			g.Expect(zoneNames).To(ConsistOf(slices.Collect(maps.Keys(zones))))
 		}).WithTimeout(timeout).WithPolling(polling).Should(Succeed(), "namespace %s", namespace)
+	})
+
+	// New behavior: a deleted inventory comes back, because the classes depend on
+	// it. A user can delete it, but the next reconcile creates it again.
+	ginkgo.It("creates a deleted inventory again", ginkgo.Label(FeatureLabel, "extended-functional", "experimental"), func() {
+		listClasses()
+		var inv vmopv1.VirtualMachineClassInventory
+		Eventually(func(g Gomega) {
+			var merged vmopv1.VirtualMachineClassInventoryList
+			g.Expect(client.List(ctx, &merged, ctrlclient.InNamespace(namespace))).To(Succeed())
+			g.Expect(merged.Items).NotTo(BeEmpty())
+			inv = merged.Items[0]
+		}).WithTimeout(timeout).WithPolling(polling).Should(Succeed())
+
+		if err := client.Delete(ctx, &inv); apierrors.IsForbidden(err) {
+			ginkgo.Skip("the E2E user cannot delete inventories")
+		} else {
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Eventually(func(g Gomega) {
+			var again vmopv1.VirtualMachineClassInventory
+			g.Expect(client.Get(ctx, ctrlclient.ObjectKeyFromObject(&inv), &again)).To(Succeed())
+			g.Expect(again.UID).NotTo(Equal(inv.UID))
+			g.Expect(again.Status.ClassNames).NotTo(BeEmpty())
+		}).WithTimeout(timeout).WithPolling(polling).Should(Succeed())
 	})
 
 	// Existing behavior: the classes still read through v1alpha5, which has
@@ -158,66 +191,72 @@ func classID(class *vmopv1.VirtualMachineClass) string {
 	return class.Name
 }
 
-func getInventory(
+// resultByZone holds the inventories of one system class by zone.
+type resultByZone map[string]*vmopv1.VirtualMachineClassInventory
+
+// storedResults returns the inventories of the system class with the name.
+func storedResults(
 	ctx context.Context,
 	g Gomega,
 	client ctrlclient.Client,
-	namespace, name string) *vmopv1.VirtualMachineClassInventory {
+	namespace, className string) resultByZone {
 
-	inv := &vmopv1.VirtualMachineClassInventory{}
-	g.Expect(client.Get(ctx, ctrlclient.ObjectKey{Namespace: namespace, Name: name}, inv)).To(Succeed())
-	return inv
+	var list vmopv1.VirtualMachineClassInventoryList
+	g.Expect(client.List(ctx, &list, ctrlclient.InNamespace(namespace))).To(Succeed())
+	results := resultByZone{}
+	for i := range list.Items {
+		inv := &list.Items[i]
+		if inv.Spec.Source == vmopv1.VirtualMachineClassInventorySourceHardware &&
+			slices.Equal(inv.Spec.ClassNames, []string{className}) {
+
+			g.Expect(results).NotTo(HaveKey(inv.Spec.Zone), "class %s has two inventories for the zone", className)
+			results[inv.Spec.Zone] = inv
+		}
+	}
+	return results
 }
 
-func namespaceZoneNames(
+func namespaceZones(
 	ctx context.Context,
 	g Gomega,
 	client ctrlclient.Client,
-	namespace string) []string {
+	namespace string) map[string]*topologyv1.Zone {
 
-	zones, err := wcp.ListZonesByNamespace(ctx, client, namespace)
+	list, err := wcp.ListZonesByNamespace(ctx, client, namespace)
 	g.Expect(err).NotTo(HaveOccurred())
-	var names []string
-	for _, z := range zones.Items {
-		if z.DeletionTimestamp.IsZero() {
-			names = append(names, z.Name)
+	zones := map[string]*topologyv1.Zone{}
+	for i := range list.Items {
+		if z := &list.Items[i]; z.DeletionTimestamp.IsZero() {
+			zones[z.Name] = z
 		}
 	}
-	return names
+	return zones
 }
 
-func zoneByName(
-	inv *vmopv1.VirtualMachineClassInventory,
-	name string) *vmopv1.VirtualMachineClassZoneStatus {
-
-	for i := range inv.Status.Zones {
-		if inv.Status.Zones[i].Name == name {
-			return &inv.Status.Zones[i]
-		}
-	}
-	return nil
+func isReady(inv *vmopv1.VirtualMachineClassInventory) bool {
+	return inv != nil && apimeta.IsStatusConditionTrue(inv.Status.Conditions, vmopv1.VirtualMachineClassConditionReady)
 }
 
-func zoneReady(z *vmopv1.VirtualMachineClassZoneStatus) bool {
-	return z != nil && apimeta.IsStatusConditionTrue(z.Conditions, vmopv1.VirtualMachineClassConditionReady)
+func isCompatible(inv *vmopv1.VirtualMachineClassInventory) bool {
+	return apimeta.IsStatusConditionTrue(inv.Status.Conditions, vmopv1.VirtualMachineClassConditionCompatible)
 }
 
 // expectClassConditions asserts that the class conditions combine the
-// conditions of the named zones in the system inventory of the class.
+// conditions of the inventories of the system class for the given zones.
 func expectClassConditions(
 	g Gomega,
 	class *vmopv1.VirtualMachineClass,
-	system *vmopv1.VirtualMachineClassInventory,
-	zoneNames []string) {
+	system resultByZone,
+	zones map[string]*topologyv1.Zone) {
 
 	var ready, compatible int
-	for _, name := range zoneNames {
-		z := zoneByName(system, name)
-		if !zoneReady(z) {
+	for name := range zones {
+		inv := system[name]
+		if !isReady(inv) {
 			continue
 		}
 		ready++
-		if apimeta.IsStatusConditionTrue(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible) {
+		if isCompatible(inv) {
 			compatible++
 		}
 	}
@@ -225,7 +264,7 @@ func expectClassConditions(
 	c := apimeta.FindStatusCondition(class.Status.Conditions, vmopv1.VirtualMachineClassConditionReady)
 	g.Expect(c).NotTo(BeNil())
 	// A class with no zones is not ready.
-	g.Expect(c.Status).To(Equal(statusOf(ready > 0 && ready == len(zoneNames))), "Ready is %s: %s", c.Status, c.Message)
+	g.Expect(c.Status).To(Equal(statusOf(ready > 0 && ready == len(zones))), "Ready is %s: %s", c.Status, c.Message)
 
 	c = apimeta.FindStatusCondition(class.Status.Conditions, vmopv1.VirtualMachineClassConditionCompatible)
 	if ready == 0 {
@@ -244,54 +283,49 @@ func statusOf(v bool) metav1.ConditionStatus {
 	return metav1.ConditionFalse
 }
 
-// expectSystemZones asserts that the inventory of a system class has every
-// availability zone, and shows no more than the class or the zone allows.
-func expectSystemZones(
+// expectWithinHardware asserts that a system class has an inventory for every
+// availability zone, which shows no more than the class or the zone allows.
+func expectWithinHardware(
 	ctx context.Context,
 	g Gomega,
 	client ctrlclient.Client,
 	class *vmopv1.VirtualMachineClass,
-	inv *vmopv1.VirtualMachineClassInventory) {
+	results resultByZone) {
 
 	azs, err := utils.ListAvailabilityZones(ctx, client)
 	g.Expect(err).NotTo(HaveOccurred())
 	clusters := map[string][]string{}
-	var azNames []string
 	for _, az := range azs.Items {
 		if !az.DeletionTimestamp.IsZero() {
 			continue
 		}
-		azNames = append(azNames, az.Name)
 		clusters[az.Name] = az.Spec.ClusterComputeResourceMoIDs
 		if len(clusters[az.Name]) == 0 && az.Spec.ClusterComputeResourceMoId != "" {
 			clusters[az.Name] = []string{az.Spec.ClusterComputeResourceMoId}
 		}
 	}
-	var names []string
-	for _, z := range inv.Status.Zones {
-		names = append(names, z.Name)
-	}
-	g.Expect(names).To(ConsistOf(azNames))
+	g.Expect(slices.Collect(maps.Keys(results))).To(ConsistOf(slices.Collect(maps.Keys(clusters))))
 
-	for _, z := range inv.Status.Zones {
+	for zone, inv := range results {
+		z := &inv.Status
 		ready := apimeta.FindStatusCondition(z.Conditions, vmopv1.VirtualMachineClassConditionReady)
-		g.Expect(ready).NotTo(BeNil(), "zone %s", z.Name)
+		g.Expect(ready).NotTo(BeNil(), "zone %s", zone)
 		compatible := apimeta.FindStatusCondition(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible)
 		if ready.Status != metav1.ConditionTrue {
-			g.Expect(compatible).To(BeNil(), "zone %s is not ready", z.Name)
+			g.Expect(compatible).To(BeNil(), "zone %s is not ready", zone)
 			continue
 		}
-		g.Expect(compatible).NotTo(BeNil(), "zone %s", z.Name)
+		g.Expect(compatible).NotTo(BeNil(), "zone %s", zone)
 
 		if class.Spec.UnlistedFieldPolicy == vmopv1.UnlistedFieldPolicyDeny {
-			expectUnlistedOmitted(g, &class.Spec, &z)
+			expectUnlistedOmitted(g, &class.Spec, inv)
 		}
 
 		var (
 			maxCPUs  int64
 			profiles []string
 		)
-		for _, moID := range clusters[z.Name] {
+		for _, moID := range clusters[zone] {
 			var ct vimv1.ConfigTarget
 			g.Expect(client.Get(ctx, ctrlclient.ObjectKey{Name: moID}, &ct)).To(Succeed())
 			if v := int64(ct.Status.MaxCPUsPerVM); v > 0 && (maxCPUs == 0 || v < maxCPUs) {
@@ -304,119 +338,127 @@ func expectSystemZones(
 
 		if z.CPU != nil && z.CPU.Max != nil {
 			if maxCPUs > 0 {
-				g.Expect(int64(*z.CPU.Max)).To(BeNumerically("<=", maxCPUs), "zone %s cpu", z.Name)
+				g.Expect(int64(*z.CPU.Max)).To(BeNumerically("<=", maxCPUs), "zone %s cpu", zone)
 			}
 			if c := class.Spec.CPU; c != nil && c.Max != nil {
-				g.Expect(*z.CPU.Max).To(BeNumerically("<=", *c.Max), "zone %s cpu", z.Name)
+				g.Expect(*z.CPU.Max).To(BeNumerically("<=", *c.Max), "zone %s cpu", zone)
 			}
 		}
 
 		if h := z.Hardware; h != nil && h.VGPUs != nil && h.VGPUs.Allowed != nil {
 			for _, a := range *h.VGPUs.Allowed {
-				g.Expect(a.ProfileNames).NotTo(BeEmpty(), "zone %s", z.Name)
+				g.Expect(a.ProfileNames).NotTo(BeEmpty(), "zone %s", zone)
 				for _, p := range a.ProfileNames {
 					g.Expect(slices.Contains(profiles, p)).To(BeTrue(),
-						"zone %s lists vGPU profile %s, which it does not have", z.Name, p)
+						"zone %s lists vGPU profile %s, which it does not have", zone, p)
 				}
 			}
 		}
 
 		// The hardware does not limit a field that only has a default.
 		g.Expect(apiequality.Semantic.DeepEqual(z.BootOptions, class.Spec.BootOptions)).To(BeTrue(),
-			"zone %s bootOptions", z.Name)
+			"zone %s bootOptions", zone)
 		if s := class.Spec.Hardware.InstanceStorage; s != nil {
-			g.Expect(z.Hardware).NotTo(BeNil(), "zone %s hardware", z.Name)
+			g.Expect(z.Hardware).NotTo(BeNil(), "zone %s hardware", zone)
 			g.Expect(apiequality.Semantic.DeepEqual(z.Hardware.InstanceStorage, s)).To(BeTrue(),
-				"zone %s hardware.instanceStorage", z.Name)
+				"zone %s hardware.instanceStorage", zone)
 		}
 	}
 }
 
-// expectMergedZones asserts that the inventory of a namespace has only the zones
-// of the namespace, and that each one covers the CPU range of every class that
-// is available there, and requires no device or interface that one of these
-// classes does not have.
-func expectMergedZones(
+// expectCoversClasses asserts that the merged inventory covers the CPU range of
+// every class that is available in its zone, requires no device or interface that
+// one of these classes does not have, and combines their conditions.
+func expectCoversClasses(
 	g Gomega,
 	inv *vmopv1.VirtualMachineClassInventory,
-	system []*vmopv1.VirtualMachineClassInventory,
-	zoneNames []string) {
+	system map[string]resultByZone) {
 
-	var names []string
-	for _, z := range inv.Status.Zones {
-		names = append(names, z.Name)
-	}
-	g.Expect(names).To(ConsistOf(zoneNames))
-
-	for i := range inv.Status.Zones {
-		z := &inv.Status.Zones[i]
-		g.Expect(apimeta.FindStatusCondition(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible)).To(BeNil(),
-			"zone %s: Compatible is reported for a single class only", z.Name)
-
-		var available int
-		for _, s := range system {
-			sz := zoneByName(s, z.Name)
-			if !zoneReady(sz) {
-				continue
-			}
-			available++
-			expectNotRequired(g, z, sz, s.Name)
-			if sz.CPU == nil {
-				continue
-			}
-			g.Expect(z.CPU).NotTo(BeNil(), "zone %s cpu, class %s", z.Name, s.Name)
-			// A bound that is not set in the merge is open, so it covers the class.
-			if z.CPU.Min != nil {
-				g.Expect(sz.CPU.Min).NotTo(BeNil(), "zone %s cpu min, class %s", z.Name, s.Name)
-				g.Expect(*z.CPU.Min).To(BeNumerically("<=", *sz.CPU.Min), "zone %s cpu min, class %s", z.Name, s.Name)
-			}
-			if z.CPU.Max != nil {
-				g.Expect(sz.CPU.Max).NotTo(BeNil(), "zone %s cpu max, class %s", z.Name, s.Name)
-				g.Expect(*z.CPU.Max).To(BeNumerically(">=", *sz.CPU.Max), "zone %s cpu max, class %s", z.Name, s.Name)
-			}
-			if z.CPU.Default != nil {
-				g.Expect(sz.CPU.Default).NotTo(BeNil(), "zone %s cpu default, class %s", z.Name, s.Name)
-				g.Expect(*z.CPU.Default).To(Equal(*sz.CPU.Default), "zone %s cpu default, class %s", z.Name, s.Name)
-			}
+	var (
+		zone                  = inv.Spec.Zone
+		available, compatible int
+		cpu                   = inv.Status.CPU
+		c                     = apimeta.FindStatusCondition(inv.Status.Conditions, vmopv1.VirtualMachineClassConditionCompatible)
+	)
+	for name, results := range system {
+		one := results[zone]
+		if !isReady(one) {
+			continue
 		}
-		g.Expect(zoneReady(z)).To(Equal(available > 0), "zone %s", z.Name)
+		available++
+		if isCompatible(one) {
+			compatible++
+		} else {
+			g.Expect(c).NotTo(BeNil(), "zone %s", zone)
+			g.Expect(c.Message).To(ContainSubstring(name+": "), "zone %s", zone)
+		}
+		expectNotRequired(g, inv, one, name)
+
+		oneCPU := one.Status.CPU
+		if oneCPU == nil {
+			continue
+		}
+		g.Expect(cpu).NotTo(BeNil(), "zone %s cpu, class %s", zone, name)
+		// A bound that is not set in the merge is open, so it covers the class.
+		if cpu.Min != nil {
+			g.Expect(oneCPU.Min).NotTo(BeNil(), "zone %s cpu min, class %s", zone, name)
+			g.Expect(*cpu.Min).To(BeNumerically("<=", *oneCPU.Min), "zone %s cpu min, class %s", zone, name)
+		}
+		if cpu.Max != nil {
+			g.Expect(oneCPU.Max).NotTo(BeNil(), "zone %s cpu max, class %s", zone, name)
+			g.Expect(*cpu.Max).To(BeNumerically(">=", *oneCPU.Max), "zone %s cpu max, class %s", zone, name)
+		}
+		if cpu.Default != nil {
+			g.Expect(oneCPU.Default).NotTo(BeNil(), "zone %s cpu default, class %s", zone, name)
+			g.Expect(*cpu.Default).To(Equal(*oneCPU.Default), "zone %s cpu default, class %s", zone, name)
+		}
 	}
+
+	g.Expect(isReady(inv)).To(Equal(available > 0), "zone %s", zone)
+	if available == 0 {
+		g.Expect(c).To(BeNil(), "zone %s: no class is available", zone)
+		return
+	}
+	g.Expect(c).NotTo(BeNil(), "zone %s", zone)
+	g.Expect(c.Status).To(Equal(statusOf(compatible == available)), "zone %s: Compatible is %s: %s", zone, c.Status, c.Message)
 }
 
-// expectNotRequired asserts that the merged zone has no min count for a list that
-// the zone of one class omits, because a VM of that class can have no items.
-func expectNotRequired(g Gomega, merged, class *vmopv1.VirtualMachineClassZoneStatus, name string) {
+// expectNotRequired asserts that the merged inventory has no min count for a list
+// that the inventory of one class omits, because a VM of that class can have no items.
+func expectNotRequired(g Gomega, merged, class *vmopv1.VirtualMachineClassInventory, name string) {
 	noMin := func(c *vmopv1.CountRange, field string) {
 		if c != nil {
-			g.Expect(c.Min).To(BeNil(), "zone %s %s count min, class %s does not have the field", merged.Name, field, name)
+			g.Expect(c.Min).To(BeNil(), "zone %s %s count min, class %s does not have the field", merged.Spec.Zone, field, name)
 		}
 	}
 
-	if h := merged.Hardware; h != nil {
-		if h.VGPUs != nil && (class.Hardware == nil || class.Hardware.VGPUs == nil) {
+	if h := merged.Status.Hardware; h != nil {
+		if h.VGPUs != nil && (class.Status.Hardware == nil || class.Status.Hardware.VGPUs == nil) {
 			noMin(h.VGPUs.Count, "hardware.vGPUs")
 		}
 		if h.DynamicDirectPathIODevices != nil &&
-			(class.Hardware == nil || class.Hardware.DynamicDirectPathIODevices == nil) {
+			(class.Status.Hardware == nil || class.Status.Hardware.DynamicDirectPathIODevices == nil) {
 
 			noMin(h.DynamicDirectPathIODevices.Count, "hardware.dynamicDirectPathIODevices")
 		}
 	}
-	if n := merged.Network; n != nil && n.Interfaces != nil && (class.Network == nil || class.Network.Interfaces == nil) {
+	if n := merged.Status.Network; n != nil && n.Interfaces != nil && (class.Status.Network == nil || class.Status.Network.Interfaces == nil) {
 		noMin(n.Interfaces.Count, "network.interfaces")
 	}
 }
 
-// expectUnlistedOmitted asserts that a zone of a Deny class has no section
+// expectUnlistedOmitted asserts that the inventory of a Deny class has no section
 // for a field the class does not list.
 func expectUnlistedOmitted(
 	g Gomega,
 	spec *vmopv1.VirtualMachineClassSpec,
-	z *vmopv1.VirtualMachineClassZoneStatus) {
+	inv *vmopv1.VirtualMachineClassInventory) {
+
+	zone, z := inv.Spec.Zone, &inv.Status
 
 	omitted := func(listed, shown bool, field string) {
 		if !listed {
-			g.Expect(shown).To(BeFalse(), "zone %s shows %s, which the class does not list", z.Name, field)
+			g.Expect(shown).To(BeFalse(), "zone %s shows %s, which the class does not list", zone, field)
 		}
 	}
 
@@ -440,9 +482,9 @@ func expectUnlistedOmitted(
 		// The version is shown even when the class does not list it. A VM of a
 		// Deny class then always gets the same version.
 		if v := h.Version; spec.Hardware.Version == nil && v != nil {
-			g.Expect(v.Default).NotTo(BeNil(), "zone %s hardware.version", z.Name)
-			g.Expect(v.Min).To(Equal(v.Default), "zone %s hardware.version", z.Name)
-			g.Expect(v.Max).To(Equal(v.Default), "zone %s hardware.version", z.Name)
+			g.Expect(v.Default).NotTo(BeNil(), "zone %s hardware.version", zone)
+			g.Expect(v.Min).To(Equal(v.Default), "zone %s hardware.version", zone)
+			g.Expect(v.Max).To(Equal(v.Default), "zone %s hardware.version", zone)
 		}
 	}
 }

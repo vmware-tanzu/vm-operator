@@ -23,8 +23,6 @@ import (
 
 	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
-	"github.com/vmware-tanzu/vm-operator/controllers/configtarget"
-	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
 	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 
 	"github.com/vmware-tanzu/vm-operator/controllers/virtualmachineclass"
@@ -35,6 +33,7 @@ import (
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
+	pkgvmclass "github.com/vmware-tanzu/vm-operator/pkg/vmclass"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
 
@@ -60,25 +59,6 @@ func unitTests() {
 		),
 		inventoryUnitTests,
 	)
-}
-
-// failInventoryStatus fails each write of the status of an inventory.
-func failInventoryStatus(err error) interceptor.Funcs {
-	return interceptor.Funcs{
-		SubResourcePatch: func(
-			ctx context.Context,
-			c client.Client,
-			subResource string,
-			obj client.Object,
-			patch client.Patch,
-			opts ...client.SubResourcePatchOption) error {
-
-			if _, ok := obj.(*vmopv1.VirtualMachineClassInventory); ok {
-				return err
-			}
-			return c.SubResource(subResource).Patch(ctx, obj, patch, opts...)
-		},
-	}
 }
 
 // failInventoryCreate fails each create of an inventory.
@@ -153,21 +133,57 @@ func unitTestsReconcile() {
 		})
 
 		Context("zone status", func() {
-			inventory := func() *vmopv1.VirtualMachineClassInventory {
+			var (
+				inventories *virtualmachineclass.InventoryReconciler
+				enabled     bool
+			)
+
+			setConfig := func(ctx context.Context) {
+				pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+					config.Features.VMServiceClasslessVM = enabled
+					config.PodNamespace = systemNamespace()
+				})
+			}
+			reconcileClass := func(class *vmopv1.VirtualMachineClass) {
+				GinkgoHelper()
+				Expect(reconciler.ReconcileNormal(&pkgctx.VirtualMachineClassContext{
+					Context: vmClassCtx.Context,
+					Logger:  vmClassCtx.Logger,
+					VMClass: class,
+				})).To(Succeed())
+			}
+			list := func(opts ...client.ListOption) []vmopv1.VirtualMachineClassInventory {
+				GinkgoHelper()
+				var l vmopv1.VirtualMachineClassInventoryList
+				Expect(ctx.Client.List(ctx, &l, opts...)).To(Succeed())
+				return l.Items
+			}
+			// settle runs the two reconcilers in the order the watches cause.
+			settle := func(class *vmopv1.VirtualMachineClass) {
+				GinkgoHelper()
+				reconcileClass(class)
+				for _, inv := range list() {
+					_, err := inventories.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(&inv)})
+					Expect(err).ToNot(HaveOccurred())
+				}
+				reconcileClass(class)
+			}
+			inventory := func(zone string) *vmopv1.VirtualMachineClassInventory {
 				GinkgoHelper()
 				inv := &vmopv1.VirtualMachineClassInventory{}
-				Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(vmClass), inv)).To(Succeed())
+				Expect(ctx.Client.Get(ctx, client.ObjectKey{
+					Namespace: vmClass.Namespace,
+					Name:      pkgvmclass.StoredInventoryName(vmClass.Name, zone),
+				}, inv)).To(Succeed())
 				return inv
 			}
 			classCond := func(t string) *metav1.Condition {
 				return pkgcond.Conditions(vmClass.Status.Conditions).Get(t)
 			}
-			zoneCond := func(z vmopv1.VirtualMachineClassZoneStatus, t string) *metav1.Condition {
-				return pkgcond.Conditions(z.Conditions).Get(t)
-			}
 
 			BeforeEach(func() {
-				vmClass.Namespace = pkgcfg.FromContext(vmClassCtx).PodNamespace
+				enabled = true
+				vmClass.Namespace = systemNamespace()
 				vmClass.UID = "class-uid"
 				vmClass.Generation = 2
 				vmClass.Spec.CPU = &vmopv1.IntRange{Default: ptr.To[int32](2)}
@@ -178,242 +194,229 @@ func unitTestsReconcile() {
 				)
 			})
 
+			JustBeforeEach(func() {
+				setConfig(vmClassCtx)
+				setConfig(ctx)
+				inventories = virtualmachineclass.NewInventoryReconciler(ctx, ctx.Client, ctx.Logger)
+			})
+
 			When("the feature is disabled", func() {
+				BeforeEach(func() {
+					enabled = false
+				})
 				It("writes no status and no inventory", func() {
-					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+					reconcileClass(vmClass)
 					Expect(vmClass.Status).To(BeZero())
-					var list vmopv1.VirtualMachineClassInventoryList
-					Expect(ctx.Client.List(ctx, &list)).To(Succeed())
-					Expect(list.Items).To(BeEmpty())
+					Expect(list()).To(BeEmpty())
 				})
 			})
 
-			When("the feature is enabled", func() {
-				BeforeEach(func() {
-					pkgcfg.SetContext(vmClassCtx, func(config *pkgcfg.Config) {
-						config.Features.VMServiceClasslessVM = true
-					})
-				})
-
-				It("writes an inventory with every zone, and the conditions of the class", func() {
-					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
-
-					Expect(vmClass.Status.ObservedGeneration).To(Equal(int64(2)))
-					Expect(classCond(vmopv1.VirtualMachineClassConditionCompatible).Status).To(Equal(metav1.ConditionTrue))
-					ready := classCond(vmopv1.VirtualMachineClassConditionReady)
-					Expect(ready.Status).To(Equal(metav1.ConditionFalse))
-					Expect(ready.Reason).To(Equal(vmopv1.VirtualMachineClassReasonZonesNotReady))
-					Expect(ready.Message).To(ContainSubstring("zone-b"))
-
-					inv := inventory()
-					Expect(inv.Status.ClassNames).To(Equal([]string{vmClass.Name}))
+			It("creates one inventory for each zone, and waits for the results", func() {
+				reconcileClass(vmClass)
+				Expect(list()).To(HaveLen(2))
+				for _, zone := range []string{"zone-a", "zone-b"} {
+					inv := inventory(zone)
+					Expect(inv.Spec).To(Equal(vmopv1.VirtualMachineClassInventorySpec{
+						Source:     vmopv1.VirtualMachineClassInventorySourceHardware,
+						Zone:       zone,
+						ClassNames: []string{vmClass.Name},
+					}))
 					Expect(metav1.IsControlledBy(inv, vmClass)).To(BeTrue())
-					Expect(inv.Status.Zones).To(HaveLen(2))
+					Expect(inv.Status).To(BeZero())
+				}
+				Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Reason).To(
+					Equal(vmopv1.VirtualMachineClassReasonNotEvaluated))
+				Expect(classCond(vmopv1.VirtualMachineClassConditionCompatible)).To(BeNil())
+			})
 
-					a := inv.Status.Zones[0]
-					Expect(a.Name).To(Equal("zone-a"))
-					Expect(a.CPU.Max).To(HaveValue(Equal(int32(64))))
-					Expect(zoneCond(a, vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionTrue))
-					Expect(zoneCond(a, vmopv1.VirtualMachineClassConditionCompatible).Status).To(Equal(metav1.ConditionTrue))
+			It("sets the conditions of the class from the result in each zone", func() {
+				settle(vmClass)
+				Expect(vmClass.Status.ObservedGeneration).To(Equal(int64(2)))
+				Expect(classCond(vmopv1.VirtualMachineClassConditionCompatible).Status).To(Equal(metav1.ConditionTrue))
+				// zone-b has no ConfigTarget.
+				ready := classCond(vmopv1.VirtualMachineClassConditionReady)
+				Expect(ready.Reason).To(Equal(vmopv1.VirtualMachineClassReasonZonesNotReady))
+				Expect(ready.Message).To(Equal("the class is not available in zones: zone-b"))
 
-					// zone-b has no ConfigTarget.
-					b := inv.Status.Zones[1]
-					Expect(b.Name).To(Equal("zone-b"))
-					Expect(b.CPU).To(BeNil())
-					Expect(zoneCond(b, vmopv1.VirtualMachineClassConditionReady).Reason).To(
-						Equal(vmopv1.VirtualMachineClassReasonResourcesNotAvailable))
-					Expect(zoneCond(b, vmopv1.VirtualMachineClassConditionCompatible)).To(BeNil())
-				})
+				By("reporting Ready when every zone is ready")
+				Expect(ctx.Client.Create(ctx, newConfigTarget("domain-c2", 32))).To(Succeed())
+				settle(vmClass)
+				Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionTrue))
 
-				It("treats a ConfigTarget that was never populated as missing", func() {
-					ct := &vimv1.ConfigTarget{}
-					Expect(ctx.Client.Get(ctx, client.ObjectKey{Name: "domain-c1"}, ct)).To(Succeed())
-					ct.Status.Conditions[0].Status = metav1.ConditionFalse
-					Expect(ctx.Client.Status().Update(ctx, ct)).To(Succeed())
+				By("writing nothing when nothing changed")
+				status, before := vmClass.Status.DeepCopy(), list()
+				settle(vmClass)
+				Expect(vmClass.Status).To(Equal(*status))
+				Expect(list()).To(Equal(before))
+			})
 
-					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
-					Expect(inventory().Status.Zones[0].CPU).To(BeNil())
-					Expect(zoneCond(inventory().Status.Zones[0], vmopv1.VirtualMachineClassConditionReady).Reason).To(
-						Equal(vmopv1.VirtualMachineClassReasonResourcesNotAvailable))
-				})
+			It("names the zone that narrows the class", func() {
+				vmClass.Spec.CPU = cpuRange(1, 2, 128)
+				Expect(ctx.Client.Update(ctx, vmClass)).To(Succeed())
+				settle(vmClass)
+				c := classCond(vmopv1.VirtualMachineClassConditionCompatible)
+				Expect(c.Status).To(Equal(metav1.ConditionFalse))
+				Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNarrowed))
+				Expect(c.Message).To(HavePrefix("zone-a: "))
+			})
 
-				It("uses a populated ConfigTarget that failed to refresh", func() {
-					ct := &vimv1.ConfigTarget{}
-					Expect(ctx.Client.Get(ctx, client.ObjectKey{Name: "domain-c1"}, ct)).To(Succeed())
-					ct.Status.ObservedGeneration = 1
-					ct.Status.Conditions[0].Status = metav1.ConditionFalse
-					ct.Status.Conditions[0].Reason = configtarget.ClusterInventoryFailedReason
-					Expect(ctx.Client.Status().Update(ctx, ct)).To(Succeed())
+			It("keeps its status while a result is of an older spec", func() {
+				settle(vmClass)
+				status := vmClass.Status.DeepCopy()
 
-					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
-					Expect(inventory().Status.Zones[0].CPU).ToNot(BeNil())
-					Expect(zoneCond(inventory().Status.Zones[0], vmopv1.VirtualMachineClassConditionReady).Status).To(
-						Equal(metav1.ConditionTrue))
-				})
+				vmClass.Generation = 3
+				vmClass.Spec.CPU = cpuRange(1, 2, 128)
+				// Update a copy, because the update returns the stored status.
+				Expect(ctx.Client.Update(ctx, vmClass.DeepCopy())).To(Succeed())
+				reconcileClass(vmClass)
+				Expect(vmClass.Status).To(Equal(*status))
 
-				It("treats a populated ConfigTarget whose cluster is gone as missing", func() {
-					ct := &vimv1.ConfigTarget{}
-					Expect(ctx.Client.Get(ctx, client.ObjectKey{Name: "domain-c1"}, ct)).To(Succeed())
-					ct.Status.ObservedGeneration = 1
-					ct.Status.Conditions[0].Status = metav1.ConditionFalse
-					ct.Status.Conditions[0].Reason = configtarget.ClusterNotFoundReason
-					Expect(ctx.Client.Status().Update(ctx, ct)).To(Succeed())
+				settle(vmClass)
+				Expect(vmClass.Status.ObservedGeneration).To(Equal(int64(3)))
+				Expect(classCond(vmopv1.VirtualMachineClassConditionCompatible).Reason).To(
+					Equal(vmopv1.VirtualMachineClassReasonNarrowed))
+			})
 
-					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
-					Expect(inventory().Status.Zones[0].CPU).To(BeNil())
-					Expect(zoneCond(inventory().Status.Zones[0], vmopv1.VirtualMachineClassConditionReady).Reason).To(
-						Equal(vmopv1.VirtualMachineClassReasonResourcesNotAvailable))
-				})
+			It("deletes the inventory of a zone that is gone, and no other", func() {
+				other := vmClass.DeepCopy()
+				other.Name, other.UID, other.ResourceVersion = "other", "other-uid", ""
+				Expect(ctx.Client.Create(ctx, other)).To(Succeed())
+				settle(other)
+				settle(vmClass)
+				Expect(list()).To(HaveLen(4))
 
-				It("reports Ready when every zone is ready", func() {
+				Expect(ctx.Client.Delete(ctx, newAvailabilityZone("zone-b"))).To(Succeed())
+				settle(vmClass)
+				Expect(list()).To(HaveLen(3))
+				inventory("zone-a")
+				Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionTrue))
+			})
+
+			It("creates a deleted inventory again", func() {
+				settle(vmClass)
+				Expect(ctx.Client.Delete(ctx, inventory("zone-a"))).To(Succeed())
+				settle(vmClass)
+				Expect(inventory("zone-a").Status.CPU.Max).To(HaveValue(Equal(int32(64))))
+			})
+
+			It("repairs an inventory that was edited or is left from a deleted class", func() {
+				settle(vmClass)
+				inv := inventory("zone-a")
+				inv.OwnerReferences[0].UID = "deleted-uid"
+				inv.Spec.Source = vmopv1.VirtualMachineClassInventorySourceInventory
+				Expect(ctx.Client.Update(ctx, inv)).To(Succeed())
+
+				settle(vmClass)
+				inv = inventory("zone-a")
+				Expect(inv.Spec.Source).To(Equal(vmopv1.VirtualMachineClassInventorySourceHardware))
+				Expect(inv.OwnerReferences).To(HaveLen(1))
+				Expect(metav1.IsControlledBy(inv, vmClass)).To(BeTrue())
+			})
+
+			DescribeTable("a failed write of an inventory",
+				func(writeErr error, changed bool) {
 					Expect(ctx.Client.Create(ctx, newConfigTarget("domain-c2", 32))).To(Succeed())
-					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
+					settle(vmClass)
 					Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionTrue))
-					Expect(inventory().Status.Zones[1].CPU.Max).To(HaveValue(Equal(int32(32))))
-				})
+					before := vmClass.Status.DeepCopy()
+					Expect(ctx.Client.Delete(ctx, inventory("zone-a"))).To(Succeed())
 
-				It("keeps the status when nothing changed", func() {
-					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
-					first, firstInv := vmClass.DeepCopy(), inventory()
-					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
-					Expect(vmClass.Status).To(Equal(first.Status))
-					Expect(inventory().ResourceVersion).To(Equal(firstInv.ResourceVersion))
-				})
-
-				It("reports a class that is narrowed on the class and its zone", func() {
-					vmClass.Spec.CPU.Min = ptr.To[int32](1)
-					vmClass.Spec.CPU.Max = ptr.To[int32](128)
-					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
-					Expect(inventory().Status.Zones[0].CPU.Max).To(HaveValue(Equal(int32(64))))
-					c := classCond(vmopv1.VirtualMachineClassConditionCompatible)
-					Expect(c.Status).To(Equal(metav1.ConditionFalse))
-					Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNarrowed))
-					Expect(c.Message).To(HavePrefix("zone-a: "))
-				})
-
-				It("uses the single cluster of an availability zone that has no list", func() {
-					az := &topologyv1.AvailabilityZone{}
-					Expect(ctx.Client.Get(ctx, client.ObjectKey{Name: "zone-a"}, az)).To(Succeed())
-					az.Spec.ClusterComputeResourceMoIDs = nil
-					az.Spec.ClusterComputeResourceMoId = "domain-c1"
-					Expect(ctx.Client.Update(ctx, az)).To(Succeed())
-					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
-					Expect(inventory().Status.Zones[0].CPU.Max).To(HaveValue(Equal(int32(64))))
-				})
-
-				It("repairs an inventory that was edited or is left from a deleted class", func() {
-					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
-					inv := inventory()
-					inv.OwnerReferences[0].UID = "deleted-uid"
-					Expect(ctx.Client.Update(ctx, inv)).To(Succeed())
-					inv.Status.ClassNames = []string{"other"}
-					inv.Status.Zones = nil
-					Expect(ctx.Client.Status().Update(ctx, inv)).To(Succeed())
-
-					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
-					inv = inventory()
-					Expect(inv.Status.ClassNames).To(Equal([]string{vmClass.Name}))
-					Expect(inv.OwnerReferences).To(HaveLen(1))
-					Expect(metav1.IsControlledBy(inv, vmClass)).To(BeTrue())
-					Expect(inv.Status.Zones).To(HaveLen(2))
-				})
-
-				DescribeTable("a failed write of the inventory",
-					func(writeErr error, funcs func(error) interceptor.Funcs, changed bool) {
-						Expect(ctx.Client.Create(ctx, newConfigTarget("domain-c2", 32))).To(Succeed())
-						Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
-						Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionTrue))
-						before := vmClass.Status.DeepCopy()
-						Expect(ctx.Client.Delete(ctx, inventory())).To(Succeed())
-
-						c, ok := ctx.Client.(client.WithWatch)
-						Expect(ok).To(BeTrue())
-						failing := virtualmachineclass.NewReconciler(
-							ctx, interceptor.NewClient(c, funcs(writeErr)), ctx.Logger, ctx.Recorder)
-						Expect(failing.ReconcileNormal(vmClassCtx)).To(MatchError(ContainSubstring(writeErr.Error())))
-						if changed {
-							Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Reason).To(
-								Equal(vmopv1.VirtualMachineClassReasonEvaluationFailed))
-						} else {
-							Expect(vmClass.Status).To(Equal(*before))
-						}
-
-						By("recovering on the retry")
-						Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
-						Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionTrue))
-						Expect(inventory().Status.Zones).To(HaveLen(2))
-					},
-					Entry("does not change the class on a status conflict",
-						apierrors.NewConflict(schema.GroupResource{Resource: "inventories"}, "x", errors.New("stale")),
-						failInventoryStatus, false),
-					Entry("does not change the class when the inventory exists already",
-						apierrors.NewAlreadyExists(schema.GroupResource{Resource: "inventories"}, "x"),
-						failInventoryCreate, false),
-					Entry("marks the class not ready on another error",
-						errors.New("boom"), failInventoryStatus, true),
-				)
-
-				It("clears the inventory of a class that is gone", func() {
-					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-						config.Features.VMServiceClasslessVM = true
-						config.PodNamespace = vmClass.Namespace
-					})
-					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
-					owners := inventory().OwnerReferences
-					Expect(ctx.Client.Delete(ctx, vmClass)).To(Succeed())
-
-					_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(vmClass)})
-					Expect(err).ToNot(HaveOccurred())
-					Expect(inventory().Status).To(BeZero())
-					Expect(inventory().OwnerReferences).To(Equal(owners))
-				})
-
-				Context("a class in another namespace", func() {
-					const ns = "user-ns"
-
-					BeforeEach(func() {
-						// zone-b is not in the namespace, so it must not be seen.
-						initObjects = append(initObjects, newNamespaceZone(ns, "zone-a"))
-					})
-
-					copyOfClass := func() *vmopv1.VirtualMachineClass {
-						GinkgoHelper()
-						class := vmClass.DeepCopy()
-						class.Namespace, class.UID, class.ResourceVersion = ns, "copy-uid", ""
-						// A copy has its own name, and the id of the system class.
-						class.Name, class.Spec.ExternalID = "copy", vmClass.Name
-						class.Status = vmopv1.VirtualMachineClassStatus{}
-						Expect(reconciler.ReconcileNormal(&pkgctx.VirtualMachineClassContext{
-							Context: vmClassCtx.Context,
-							Logger:  vmClassCtx.Logger,
-							VMClass: class,
-						})).To(Succeed())
-						return class
+					c, ok := ctx.Client.(client.WithWatch)
+					Expect(ok).To(BeTrue())
+					failing := virtualmachineclass.NewReconciler(
+						ctx, interceptor.NewClient(c, failInventoryCreate(writeErr)), ctx.Logger, ctx.Recorder)
+					Expect(failing.ReconcileNormal(vmClassCtx)).To(MatchError(ContainSubstring(writeErr.Error())))
+					if changed {
+						Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Reason).To(
+							Equal(vmopv1.VirtualMachineClassReasonEvaluationFailed))
+					} else {
+						Expect(vmClass.Status).To(Equal(*before))
 					}
 
-					It("has the conditions of the system class for its own zones", func() {
-						vmClass.Spec.CPU.Min = ptr.To[int32](1)
-						vmClass.Spec.CPU.Max = ptr.To[int32](128)
-						Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
-						Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionFalse))
+					By("recovering on the retry")
+					settle(vmClass)
+					Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionTrue))
+				},
+				Entry("does not change the class on a conflict",
+					apierrors.NewConflict(schema.GroupResource{Resource: "inventories"}, "x", errors.New("stale")), false),
+				Entry("does not change the class when the inventory exists already",
+					apierrors.NewAlreadyExists(schema.GroupResource{Resource: "inventories"}, "x"), false),
+				Entry("marks the class not ready on another error",
+					errors.New("boom"), true),
+			)
 
-						conds := pkgcond.Conditions(copyOfClass().Status.Conditions)
-						Expect(conds.IsTrue(vmopv1.VirtualMachineClassConditionReady)).To(BeTrue())
-						Expect(conds.GetReason(vmopv1.VirtualMachineClassConditionCompatible)).To(
-							Equal(vmopv1.VirtualMachineClassReasonNarrowed))
+			Context("a class in another namespace", func() {
+				const ns = "user-ns"
 
-						// The class reconciler writes no inventory here.
-						var list vmopv1.VirtualMachineClassInventoryList
-						Expect(ctx.Client.List(ctx, &list, client.InNamespace(ns))).To(Succeed())
-						Expect(list.Items).To(BeEmpty())
-					})
+				var classCopy *vmopv1.VirtualMachineClass
 
-					It("is not evaluated when the system class has no inventory", func() {
-						conds := pkgcond.Conditions(copyOfClass().Status.Conditions)
+				BeforeEach(func() {
+					vmClass.Spec.CPU = cpuRange(1, 2, 128)
+					classCopy = vmClass.DeepCopy()
+					classCopy.Namespace, classCopy.UID, classCopy.Generation = ns, "copy-uid", 7
+					// A copy has its own name, and the id of the system class.
+					classCopy.Name, classCopy.Spec.ExternalID = "copy", vmClass.Name
+					zone := newNamespaceZone(ns, "zone-a")
+					zone.UID = "zone-uid"
+					// zone-b is not in the namespace, so it must not be seen.
+					initObjects = append(initObjects, classCopy, zone)
+				})
+
+				It("creates one inventory for each zone of the namespace", func() {
+					reconcileClass(classCopy)
+					inv := list(client.InNamespace(ns))
+					Expect(inv).To(HaveLen(1))
+					Expect(inv[0].Name).To(Equal("zone-a"))
+					Expect(inv[0].Spec).To(Equal(vmopv1.VirtualMachineClassInventorySpec{
+						Source: vmopv1.VirtualMachineClassInventorySourceInventory,
+						Zone:   "zone-a",
+					}))
+					// A class can leave the namespace, and the inventory stays.
+					Expect(inv[0].OwnerReferences).To(HaveLen(1))
+					Expect(inv[0].OwnerReferences[0].Kind).To(Equal("Zone"))
+					Expect(inv[0].OwnerReferences[0].UID).To(BeEquivalentTo("zone-uid"))
+				})
+
+				It("has the conditions of the system class for the zones of its namespace", func() {
+					settle(vmClass)
+					Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionFalse))
+					reconcileClass(classCopy)
+
+					Expect(classCopy.Status.ObservedGeneration).To(Equal(int64(7)))
+					conds := pkgcond.Conditions(classCopy.Status.Conditions)
+					Expect(conds.IsTrue(vmopv1.VirtualMachineClassConditionReady)).To(BeTrue())
+					Expect(conds.GetReason(vmopv1.VirtualMachineClassConditionCompatible)).To(
+						Equal(vmopv1.VirtualMachineClassReasonNarrowed))
+				})
+
+				It("deletes the inventory of a zone that leaves the namespace", func() {
+					Expect(ctx.Client.Create(ctx, newNamespaceZone(ns, "zone-b"))).To(Succeed())
+					reconcileClass(classCopy)
+					Expect(list(client.InNamespace(ns))).To(HaveLen(2))
+					Expect(ctx.Client.Delete(ctx, newNamespaceZone(ns, "zone-b"))).To(Succeed())
+					reconcileClass(classCopy)
+					Expect(list(client.InNamespace(ns))).To(HaveLen(1))
+				})
+
+				It("is not evaluated when the system class has no result or is gone", func() {
+					notEvaluated := func() {
+						GinkgoHelper()
+						conds := pkgcond.Conditions(classCopy.Status.Conditions)
 						Expect(conds.GetReason(vmopv1.VirtualMachineClassConditionReady)).To(
 							Equal(vmopv1.VirtualMachineClassReasonNotEvaluated))
 						Expect(conds.Has(vmopv1.VirtualMachineClassConditionCompatible)).To(BeFalse())
-					})
+					}
+					reconcileClass(classCopy)
+					notEvaluated()
+
+					settle(vmClass)
+					reconcileClass(classCopy)
+					Expect(pkgcond.Conditions(classCopy.Status.Conditions).
+						IsTrue(vmopv1.VirtualMachineClassConditionReady)).To(BeTrue())
+
+					Expect(ctx.Client.Delete(ctx, vmClass)).To(Succeed())
+					reconcileClass(classCopy)
+					notEvaluated()
 				})
 			})
 		})

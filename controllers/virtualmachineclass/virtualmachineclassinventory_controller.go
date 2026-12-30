@@ -11,23 +11,23 @@ import (
 	"strings"
 
 	"github.com/go-logr/logr"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
-	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
-	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
+	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
 	pkgvmclass "github.com/vmware-tanzu/vm-operator/pkg/vmclass"
 )
 
-// addInventoryToManager adds the controller of the inventories that merge the
-// classes of a namespace. The index on classIDField must exist.
+// addInventoryToManager adds the controller that writes the status of the
+// inventories. The indexes must exist.
 func addInventoryToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) error {
 	var (
 		controlledType     = &vmopv1.VirtualMachineClassInventory{}
@@ -36,50 +36,18 @@ func addInventoryToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Man
 		controllerNameShort = fmt.Sprintf("%s-controller", strings.ToLower(controlledTypeName))
 	)
 
-	systemNamespace := pkgcfg.FromContext(ctx).PodNamespace
-	toInventory := handler.EnqueueRequestsFromMapFunc(toNamespaceInventory(systemNamespace))
-
 	r := NewInventoryReconciler(
 		ctx,
 		mgr.GetClient(),
 		ctrl.Log.WithName("controllers").WithName(controlledTypeName))
 
-	return ctrl.NewControllerManagedBy(mgr).
+	builder := ctrl.NewControllerManagedBy(mgr).
 		For(controlledType).
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: ctx.GetMaxConcurrentReconciles(controllerNameShort, 1),
 			LogConstructor:          pkglog.ControllerLogConstructor(controllerNameShort, controlledType, mgr.GetScheme()),
-		}).
-		Watches(&vmopv1.VirtualMachineClass{}, toInventory).
-		Watches(&topologyv1.Zone{}, toInventory).
-		Watches(
-			&vmopv1.VirtualMachineClassInventory{},
-			handler.EnqueueRequestsFromMapFunc(systemInventoryToNamespaceInventories(mgr.GetClient(), systemNamespace))).
-		Complete(r)
-}
-
-// toNamespaceInventory maps an object to the inventory of its namespace.
-func toNamespaceInventory(systemNamespace string) handler.MapFunc {
-	return func(_ context.Context, o client.Object) []reconcile.Request {
-		ns := o.GetNamespace()
-		if ns == systemNamespace {
-			return nil
-		}
-		return []reconcile.Request{{NamespacedName: client.ObjectKey{Namespace: ns, Name: ns}}}
-	}
-}
-
-// systemInventoryToNamespaceInventories maps the system inventory of a class to
-// the inventory of each namespace that has the class.
-func systemInventoryToNamespaceInventories(c client.Client, systemNamespace string) handler.MapFunc {
-	toClasses := systemInventoryToClasses(c, systemNamespace)
-	return func(ctx context.Context, o client.Object) []reconcile.Request {
-		requests := toClasses(ctx, o)
-		for i := range requests {
-			requests[i].Name = requests[i].Namespace
-		}
-		return requests
-	}
+		})
+	return watchForInventories(mgr.GetClient(), builder).Complete(r)
 }
 
 // NewInventoryReconciler returns an InventoryReconciler.
@@ -95,11 +63,9 @@ func NewInventoryReconciler(
 	}
 }
 
-// InventoryReconciler reconciles the VirtualMachineClassInventory of each
-// namespace other than the system namespace. A request names the namespace, and
-// one worker at a time handles it, so nothing else writes the owner references
-// and status of the inventory. The class reconciler writes the inventories
-// in the system namespace.
+// InventoryReconciler writes the status of each VirtualMachineClassInventory from
+// its spec, and nothing else writes it. The class reconciler creates the
+// inventories and writes their spec.
 type InventoryReconciler struct {
 	client.Client
 	Context context.Context
@@ -109,47 +75,214 @@ type InventoryReconciler struct {
 func (r *InventoryReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	ctx = pkgcfg.JoinContext(ctx, r.Context)
 
-	if !pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM ||
-		isSystemNamespace(ctx, req.Namespace) ||
-		req.Name != req.Namespace {
-
+	if !pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
 		return ctrl.Result{}, nil
 	}
 
-	var list vmopv1.VirtualMachineClassList
-	if err := r.List(ctx, &list, client.InNamespace(req.Namespace)); err != nil {
-		return ctrl.Result{}, fmt.Errorf("failed to list classes in %s: %w", req.Namespace, err)
+	inv := &vmopv1.VirtualMachineClassInventory{}
+	if err := r.Get(ctx, req.NamespacedName, inv); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	classes := make([]vmopv1.VirtualMachineClass, 0, len(list.Items))
-	for i := range list.Items {
-		if list.Items[i].DeletionTimestamp.IsZero() {
-			classes = append(classes, list.Items[i])
-		}
-	}
-	if len(classes) == 0 {
-		// The inventory, if there is one, is garbage collected with its last
-		// owner. It stays when the classes are deleted without their
-		// dependents, and must not show classes that are gone.
-		return ctrl.Result{}, pkgvmclass.ClearInventory(ctx, r.Client, req.NamespacedName)
+	if !inv.DeletionTimestamp.IsZero() {
+		return ctrl.Result{}, nil
 	}
 
-	zoneNames, err := namespaceZones(ctx, r.Client, req.Namespace)
+	classes, err := r.classes(ctx, inv)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	results, err := r.results(ctx, inv, classes)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 
-	zones := make(map[string][]vmopv1.VirtualMachineClassZoneStatus, len(classes))
-	for i := range classes {
-		name := classes[i].Name
-		if zones[name], err = systemZones(ctx, r.Client, pkgvmclass.ClassID(&classes[i])); err != nil {
-			return ctrl.Result{}, err
+	return ctrl.Result{}, pkgvmclass.PatchInventoryStatus(ctx, r.Client, inv, func() {
+		if len(results) == 0 {
+			// The inventory must not show classes that are gone. The next class
+			// uses it again.
+			inv.Status = vmopv1.VirtualMachineClassInventoryStatus{}
+			return
+		}
+		pkgvmclass.SetInventoryStatus(inv, results)
+	})
+}
+
+// classes returns the classes that the inventory covers. A class that is gone or
+// is being deleted is left out.
+func (r *InventoryReconciler) classes(
+	ctx context.Context,
+	inv *vmopv1.VirtualMachineClassInventory) ([]vmopv1.VirtualMachineClass, error) {
+
+	var found []vmopv1.VirtualMachineClass
+	if len(inv.Spec.ClassNames) == 0 {
+		var list vmopv1.VirtualMachineClassList
+		if err := r.List(ctx, &list, client.InNamespace(inv.Namespace)); err != nil {
+			return nil, fmt.Errorf("failed to list classes in %s: %w", inv.Namespace, err)
+		}
+		found = list.Items
+	}
+	for _, name := range inv.Spec.ClassNames {
+		var class vmopv1.VirtualMachineClass
+		key := client.ObjectKey{Namespace: inv.Namespace, Name: name}
+		if err := r.Get(ctx, key, &class); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return nil, fmt.Errorf("failed to get VirtualMachineClass %s: %w", key, err)
+		}
+		found = append(found, class)
+	}
+
+	classes := make([]vmopv1.VirtualMachineClass, 0, len(found))
+	for i := range found {
+		if found[i].DeletionTimestamp.IsZero() {
+			classes = append(classes, found[i])
 		}
 	}
+	return classes, nil
+}
 
-	if _, err := pkgvmclass.ApplyNamespaceInventory(
-		ctx, r.Client, req.Namespace, classes, zones, zoneNames); err != nil {
+// results returns the result of each class in the zone of the inventory, from
+// the source that the inventory names.
+func (r *InventoryReconciler) results(
+	ctx context.Context,
+	inv *vmopv1.VirtualMachineClassInventory,
+	classes []vmopv1.VirtualMachineClass) ([]pkgvmclass.Result, error) {
 
-		return ctrl.Result{}, err
+	results := make([]pkgvmclass.Result, len(classes))
+	for i := range classes {
+		var (
+			class  = &classes[i]
+			status *vmopv1.VirtualMachineClassInventoryStatus
+			err    error
+		)
+		switch inv.Spec.Source {
+		case vmopv1.VirtualMachineClassInventorySourceHardware:
+			status, err = r.compute(ctx, class, inv.Spec.Zone)
+		case vmopv1.VirtualMachineClassInventorySourceInventory:
+			status, err = r.stored(ctx, class, inv.Spec.Zone)
+		default:
+			err = fmt.Errorf("unknown source %q", inv.Spec.Source)
+		}
+		if err != nil {
+			return nil, err
+		}
+		results[i] = pkgvmclass.Result{Name: class.Name, Status: status}
 	}
-	return ctrl.Result{}, nil
+	return results, nil
+}
+
+// stored returns what was already computed for the class in the zone.
+func (r *InventoryReconciler) stored(
+	ctx context.Context,
+	class *vmopv1.VirtualMachineClass,
+	zone string) (*vmopv1.VirtualMachineClassInventoryStatus, error) {
+
+	systemClass, err := getSystemClass(ctx, r.Client, class)
+	if err != nil || systemClass == nil {
+		return nil, err
+	}
+	return storedResult(ctx, r.Client, systemClass, zone)
+}
+
+// compute returns what a VM of the class can get from the hardware of the zone.
+func (r *InventoryReconciler) compute(
+	ctx context.Context,
+	class *vmopv1.VirtualMachineClass,
+	zoneName string) (*vmopv1.VirtualMachineClassInventoryStatus, error) {
+
+	zone, err := r.zone(ctx, class, zoneName)
+	if err != nil {
+		return nil, err
+	}
+	return pkgvmclass.Compute(class, zone), nil
+}
+
+// zone returns the ConfigTargets of the clusters of the zone, and the options of
+// the hardware versions that limit the class there. The zone is not ready when it
+// is gone, it has no cluster, or a cluster has no usable ConfigTarget.
+func (r *InventoryReconciler) zone(
+	ctx context.Context,
+	class *vmopv1.VirtualMachineClass,
+	name string) (pkgvmclass.Zone, error) {
+
+	var (
+		az     topologyv1.AvailabilityZone
+		logger = pkglog.FromContextOrDefault(ctx).WithValues("zone", name)
+	)
+	if err := r.Get(ctx, client.ObjectKey{Name: name}, &az); client.IgnoreNotFound(err) != nil {
+		return pkgvmclass.Zone{}, fmt.Errorf("failed to get AvailabilityZone %s: %w", name, err)
+	}
+	moIDs := clusterMoIDs(&az)
+	if len(moIDs) == 0 {
+		logger.V(4).Info("Zone has no cluster")
+		return pkgvmclass.Zone{NotReady: "the zone has no resources"}, nil
+	}
+
+	var (
+		zone    pkgvmclass.Zone
+		missing []string
+	)
+	for _, moID := range moIDs {
+		var ct vimv1.ConfigTarget
+		if err := r.Get(ctx, client.ObjectKey{Name: moID}, &ct); err != nil {
+			if !apierrors.IsNotFound(err) {
+				return pkgvmclass.Zone{}, fmt.Errorf("failed to get ConfigTarget %s: %w", moID, err)
+			}
+			missing = append(missing, moID)
+			continue
+		}
+		if !pkgvmclass.UsableConfigTarget(&ct) {
+			missing = append(missing, moID)
+			continue
+		}
+		zone.ConfigTargets = append(zone.ConfigTargets, ct)
+	}
+	if len(missing) > 0 {
+		logger.V(4).Info("Zone has clusters with no ready ConfigTarget", "clusters", missing)
+		return pkgvmclass.Zone{NotReady: "the zone's resources are not available yet"}, nil
+	}
+
+	var err error
+	zone.ConfigOptions, err = r.configOptions(ctx, &class.Spec, zone.ConfigTargets)
+	return zone, err
+}
+
+// clusterMoIDs returns the managed object IDs of the clusters of the zone.
+func clusterMoIDs(az *topologyv1.AvailabilityZone) []string {
+	if len(az.Spec.ClusterComputeResourceMoIDs) == 0 && az.Spec.ClusterComputeResourceMoId != "" {
+		return []string{az.Spec.ClusterComputeResourceMoId}
+	}
+	return az.Spec.ClusterComputeResourceMoIDs
+}
+
+// configOptions returns the status of the VirtualMachineConfigOptions object
+// of each hardware version that limits the class in a zone with the given
+// ConfigTargets, by version. A version that is unknown or has no object is
+// left out, and sets no limit.
+func (r *InventoryReconciler) configOptions(
+	ctx context.Context,
+	spec *vmopv1.VirtualMachineClassSpec,
+	cts []vimv1.ConfigTarget) (map[int32]*vimv1.VirtualMachineConfigOptionsStatus, error) {
+
+	lo, def, hi := pkgvmclass.HardwareVersions(spec, cts)
+	out := map[int32]*vimv1.VirtualMachineConfigOptionsStatus{}
+	for _, v := range []int32{lo, def, hi} {
+		if v <= 0 || out[v] != nil {
+			continue
+		}
+		var obj vimv1.VirtualMachineConfigOptions
+		name := pkgvmclass.ConfigOptionsName(v)
+		if err := r.Get(ctx, client.ObjectKey{Name: name}, &obj); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return nil, fmt.Errorf("failed to get VirtualMachineConfigOptions %s: %w", name, err)
+		}
+		out[v] = &obj.Status
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }

@@ -5,7 +5,6 @@
 package vmclass
 
 import (
-	"cmp"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,142 +23,113 @@ import (
 // an enum, an integer list or a resolved device policy.
 const maxAllowedItems = 256
 
-// ClassZones is the zones of the system inventory of one class.
-type ClassZones struct {
-	// Name is the name of the class.
-	Name string
-
-	// Zones is empty when the class has no system inventory.
-	Zones []vmopv1.VirtualMachineClassZoneStatus
-}
-
-// SetMergedInventoryStatus sets the status of an inventory that covers several
-// classes to what a VM can get from at least one of them in each named zone.
-// The result does not depend on the order of the classes.
-//
-// A class that is not available in a zone does not contribute to the zone, and
-// the message of the zone's Ready condition names it.
-func SetMergedInventoryStatus(
-	inv *vmopv1.VirtualMachineClassInventory,
-	classes []ClassZones,
-	zoneNames []string) {
-
-	classes = slices.Clone(classes)
-	slices.SortFunc(classes, func(a, b ClassZones) int { return cmp.Compare(a.Name, b.Name) })
-
-	selected := make([][]vmopv1.VirtualMachineClassZoneStatus, len(classes))
+// mergeResults returns what a VM can get in a zone from at least one of the
+// classes. A class that is not available in the zone does not contribute, and
+// the message of the Ready condition names it. The message of the Compatible
+// condition names each class that is not compatible.
+func mergeResults(classes []Result) statusT {
+	var (
+		available   []*statusT
+		unavailable []string
+	)
 	for i := range classes {
-		selected[i] = SelectZones(classes[i].Zones, zoneNames)
-	}
-
-	old := zoneConditions(inv)
-	// Every element of selected has the same zones in the same order.
-	names := SelectZones(nil, zoneNames)
-	out := make([]vmopv1.VirtualMachineClassZoneStatus, 0, len(names))
-	for i := range names {
-		var (
-			available   []*vmopv1.VirtualMachineClassZoneStatus
-			unavailable []string
-		)
-		for j := range classes {
-			if z := &selected[j][i]; zoneReady(z) {
-				available = append(available, z)
-			} else {
-				unavailable = append(unavailable, classes[j].Name)
-			}
-		}
-
-		var c *metav1.Condition
-		if len(available) > 0 {
-			c = pkgcond.TrueCondition(vmopv1.VirtualMachineClassConditionReady)
-			if len(unavailable) > 0 {
-				c.Message = "classes not available in the zone: " + strings.Join(unavailable, ", ")
-			}
+		if classes[i].ready() {
+			available = append(available, classes[i].Status)
 		} else {
-			c = pkgcond.FalseCondition(
-				vmopv1.VirtualMachineClassConditionReady,
-				vmopv1.VirtualMachineClassReasonNoClassAvailable,
-				"no class is available in the zone")
+			unavailable = append(unavailable, classes[i].Name)
 		}
-
-		z := mergeZones(available)
-		z.Name = names[i].Name
-		z.Conditions = setCondition(slices.Clone(old[z.Name]), c, inv.Generation)
-		out = append(out, z)
 	}
-	setInventoryZones(inv, out)
+
+	out := mergeSections(available)
+	if len(available) == 0 {
+		out.Conditions = []metav1.Condition{*pkgcond.FalseCondition(
+			vmopv1.VirtualMachineClassConditionReady,
+			vmopv1.VirtualMachineClassReasonNoClassAvailable,
+			"no class is available in the zone")}
+		return out
+	}
+
+	ready := pkgcond.TrueCondition(vmopv1.VirtualMachineClassConditionReady)
+	if len(unavailable) > 0 {
+		ready.Message = "classes not available in the zone: " + strings.Join(unavailable, ", ")
+	}
+	out.Conditions = []metav1.Condition{*ready}
+	if c := compatibleCondition(classes); c != nil {
+		out.Conditions = append(out.Conditions, *c)
+	}
+	return out
 }
 
 type (
-	zoneStatusT = vmopv1.VirtualMachineClassZoneStatus
-	advancedT   = vmopv1.VirtualMachineClassZoneAdvancedPolicy
-	cpuT        = vmopv1.VirtualMachineClassCPUAdvancedPolicy
-	memoryT     = vmopv1.VirtualMachineClassMemoryAdvancedPolicy
-	bootT       = vmopv1.VirtualMachineClassBootOptionsPolicy
+	statusT   = vmopv1.VirtualMachineClassInventoryStatus
+	advancedT = vmopv1.VirtualMachineClassZoneAdvancedPolicy
+	cpuT      = vmopv1.VirtualMachineClassCPUAdvancedPolicy
+	memoryT   = vmopv1.VirtualMachineClassMemoryAdvancedPolicy
+	bootT     = vmopv1.VirtualMachineClassBootOptionsPolicy
 )
 
-// mergeZones returns the sections of the policy that covers what at least one
-// of the zone policies permits. Name and Conditions are not set.
-func mergeZones(zones []*zoneStatusT) zoneStatusT {
-	out := zoneStatusT{
-		CPU:                 merge(zones, func(z *zoneStatusT) *vmopv1.IntRange { return z.CPU }, mergeInt),
-		Memory:              merge(zones, func(z *zoneStatusT) *vmopv1.ResourceQuantityRange { return z.Memory }, mergeQuantity),
-		Hardware:            merge(zones, func(z *zoneStatusT) *vmopv1.VirtualMachineClassZoneHardware { return z.Hardware }, mergeHardware),
-		Network:             merge(zones, func(z *zoneStatusT) *vmopv1.VirtualMachineClassNetwork { return z.Network }, mergeNetwork),
-		Resources:           merge(zones, func(z *zoneStatusT) *vmopv1.VirtualMachineClassResources { return z.Resources }, mergeResources),
-		Advanced:            merge(zones, func(z *zoneStatusT) *advancedT { return z.Advanced }, mergeAdvanced),
-		CPUAdvanced:         merge(zones, func(z *zoneStatusT) *cpuT { return z.CPUAdvanced }, mergeCPUAdvanced),
-		MemoryAdvanced:      merge(zones, func(z *zoneStatusT) *memoryT { return z.MemoryAdvanced }, mergeMemoryAdvanced),
-		BootOptions:         merge(zones, func(z *zoneStatusT) *bootT { return z.BootOptions }, mergeBootOptions),
+// mergeSections returns the sections of the policy that covers what at least one
+// of the policies permits. The other fields are not set.
+func mergeSections(zones []*statusT) statusT {
+	out := statusT{
+		CPU:                 merge(zones, func(z *statusT) *vmopv1.IntRange { return z.CPU }, mergeInt),
+		Memory:              merge(zones, func(z *statusT) *vmopv1.ResourceQuantityRange { return z.Memory }, mergeQuantity),
+		Hardware:            merge(zones, func(z *statusT) *vmopv1.VirtualMachineClassZoneHardware { return z.Hardware }, mergeHardware),
+		Network:             merge(zones, func(z *statusT) *vmopv1.VirtualMachineClassNetwork { return z.Network }, mergeNetwork),
+		Resources:           merge(zones, func(z *statusT) *vmopv1.VirtualMachineClassResources { return z.Resources }, mergeResources),
+		Advanced:            merge(zones, func(z *statusT) *advancedT { return z.Advanced }, mergeAdvanced),
+		CPUAdvanced:         merge(zones, func(z *statusT) *cpuT { return z.CPUAdvanced }, mergeCPUAdvanced),
+		MemoryAdvanced:      merge(zones, func(z *statusT) *memoryT { return z.MemoryAdvanced }, mergeMemoryAdvanced),
+		BootOptions:         merge(zones, func(z *statusT) *bootT { return z.BootOptions }, mergeBootOptions),
 		ReservedProfileName: merge(zones, reservedProfileName, mergeEnum),
 	}
 	dropRequirements(&out, zones)
 	return out
 }
 
-func vgpus(z *zoneStatusT) *vmopv1.VGPUDeviceResolvedListPolicy {
+func vgpus(z *statusT) *vmopv1.VGPUDeviceResolvedListPolicy {
 	if z.Hardware == nil {
 		return nil
 	}
 	return z.Hardware.VGPUs
 }
 
-func directPathIODevices(z *zoneStatusT) *vmopv1.DynamicDirectPathIODeviceResolvedListPolicy {
+func directPathIODevices(z *statusT) *vmopv1.DynamicDirectPathIODeviceResolvedListPolicy {
 	if z.Hardware == nil {
 		return nil
 	}
 	return z.Hardware.DynamicDirectPathIODevices
 }
 
-func networkInterfaces(z *zoneStatusT) *vmopv1.NetworkInterfaceListPolicy {
+func networkInterfaces(z *statusT) *vmopv1.NetworkInterfaceListPolicy {
 	if z.Network == nil {
 		return nil
 	}
 	return z.Network.Interfaces
 }
 
-func pnumaNodeAffinity(z *zoneStatusT) *vmopv1.Int32ListPolicy {
+func pnumaNodeAffinity(z *statusT) *vmopv1.Int32ListPolicy {
 	if z.Advanced == nil {
 		return nil
 	}
 	return z.Advanced.PNUMANodeAffinity
 }
 
-func latencySensitivity(z *zoneStatusT) *vmopv1.EnumPolicy {
+func latencySensitivity(z *statusT) *vmopv1.EnumPolicy {
 	if z.CPUAdvanced == nil {
 		return nil
 	}
 	return z.CPUAdvanced.LatencySensitivity
 }
 
-func reservedProfileName(z *zoneStatusT) *vmopv1.EnumPolicy {
+func reservedProfileName(z *statusT) *vmopv1.EnumPolicy {
 	return z.ReservedProfileName
 }
 
 // dropRequirements removes from out, the merge of zones, each requirement to
 // set a field that not every zone policy has: the min of a list and the
 // required of an enum. A VM of a class that omits the field can leave it unset.
-func dropRequirements(out *zoneStatusT, zones []*zoneStatusT) {
+func dropRequirements(out *statusT, zones []*statusT) {
 	if p := omittedByOne(out, zones, vgpus); p != nil {
 		p.Count = withoutMin(p.Count)
 		if p.Allowed != nil {
@@ -194,7 +164,7 @@ func dropRequirements(out *zoneStatusT, zones []*zoneStatusT) {
 
 // omittedByOne returns the field of out when at least one of the zone policies
 // omits it, and nil otherwise.
-func omittedByOne[T any](out *zoneStatusT, zones []*zoneStatusT, get func(*zoneStatusT) *T) *T {
+func omittedByOne[T any](out *statusT, zones []*statusT, get func(*statusT) *T) *T {
 	if len(collect(zones, get)) == len(zones) {
 		return nil
 	}

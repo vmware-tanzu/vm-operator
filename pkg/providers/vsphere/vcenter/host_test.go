@@ -5,8 +5,6 @@
 package vcenter_test
 
 import (
-	"fmt"
-
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -57,10 +55,10 @@ func hostFQDN() {
 			})
 		})
 
-		It("returns expected host name for host", func() {
+		It("returns the FQDN that the host's Node is named after", func() {
 			hostName, err := vcenter.GetESXHostFQDN(ctx, ctx.VCClient.Client, hostMoID)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(hostName).Should(Equal(fmt.Sprintf("%s.vmop.vmware.com", hostMoID)))
+			Expect(ctx.NodeNameForHost).To(HaveKeyWithValue(hostMoID, hostName))
 		})
 	})
 }

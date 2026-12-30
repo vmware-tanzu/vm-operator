@@ -10,8 +10,8 @@ import (
 
 // intersectCPUAdvanced narrows a by b. The topology ranges and the nested
 // hardware virtualization and performance counter booleans have intersect
-// rules. The other fields keep a's value when b does not list them, and are
-// not compliant when both list them, as in Intersect.
+// rules. The other fields only follow the unlisted field rules of Intersect,
+// and are not compliant when both sides list them.
 func intersectCPUAdvanced(
 	u unlisted,
 	a, b *vmopv1.VirtualMachineClassCPUAdvancedPolicy) *vmopv1.VirtualMachineClassCPUAdvancedPolicy {
@@ -59,8 +59,9 @@ func intersectTopology(
 	}
 }
 
-// intersectMemoryAdvanced keeps a's values. They have no intersect rule yet, so a
-// value that both sides list is not compliant, as in Intersect.
+// intersectMemoryAdvanced applies the unlisted field rules of Intersect to each
+// field. The fields have no intersect rule yet, so one that both sides list is
+// not compliant.
 func intersectMemoryAdvanced(
 	u unlisted,
 	a, b *vmopv1.VirtualMachineClassMemoryAdvancedPolicy) *vmopv1.VirtualMachineClassMemoryAdvancedPolicy {
@@ -81,9 +82,10 @@ func intersectMemoryAdvanced(
 
 // IntersectBool returns a narrowed by b. Only a fixed b, one that cannot be
 // overridden, sets a limit: it permits only its default. A default of a that
-// differs is not compliant. Otherwise the result is fixed to b's default, and
-// is narrowed when a permitted the other value. A nil a gives nil, and a nil
-// b gives a copy of a.
+// differs is not compliant. Otherwise the result is fixed to b's default. This
+// is reported as narrowed when a permitted the other value, but not when a is
+// empty, because a asked for nothing specific. A nil a gives nil, and a nil b
+// gives a copy of a.
 func IntersectBool(
 	field string,
 	a, b *vmopv1.BoolPolicy,

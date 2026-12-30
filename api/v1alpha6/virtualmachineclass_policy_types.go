@@ -25,8 +25,8 @@ type ResourceQuantityRange struct {
 	// +optional
 	Max *resource.Quantity `json:"max,omitempty"`
 	// Default is the value supplied by this class, as a quantity
-	// string, for example "8Gi". It must be set when min or max is set, and must
-	// be within them.
+	// string, for example "8Gi". It must be within min and max. In a class spec,
+	// it must be set when min or max is set.
 	// If unset, the class supplies no default value.
 	// +optional
 	Default *resource.Quantity `json:"default,omitempty"`
@@ -64,8 +64,8 @@ type IntRange struct {
 	// +optional
 	// +kubebuilder:validation:Maximum=2147483647
 	Max *int32 `json:"max,omitempty"`
-	// Default is the value supplied by the class. It must be set when min or max
-	// is set, and must be within them.
+	// Default is the value supplied by the class. It must be within min and max.
+	// In a class spec, it must be set when min or max is set.
 	// If unset, the class supplies no default value.
 	// +optional
 	// +kubebuilder:validation:Maximum=2147483647
@@ -97,7 +97,8 @@ const (
 // +kubebuilder:validation:XValidation:rule="!has(self.default) || !has(self.allowed) || self.default in self.allowed",message="default must be allowed"
 type EnumPolicy struct {
 	// Default is the value supplied by this class, at most 253 characters. It must
-	// be set when allowed is not empty, and must be one of the allowed values.
+	// be one of the allowed values. In a class spec, it must be set when allowed is
+	// not empty.
 	// If unset, the class supplies no default value.
 	// +optional
 	// +kubebuilder:validation:MaxLength=253

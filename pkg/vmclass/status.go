@@ -44,9 +44,10 @@ type Result struct {
 	// when the class was not evaluated there yet.
 	Status *vmopv1.VirtualMachineClassInventoryStatus
 
-	// NotAvailable is true when the class cannot be evaluated in the zone,
-	// because the class or its namespace does not have the zone. Status is then
-	// nil, and there is no result to wait for.
+	// NotAvailable is true when the class lists the zone but cannot be evaluated
+	// there, because its namespace or the system class that it was copied from
+	// does not have the zone. Status is then nil, and there is no result to wait
+	// for.
 	NotAvailable bool
 }
 
@@ -76,7 +77,7 @@ func Compute(class *vmopv1.VirtualMachineClass, zone Zone) *vmopv1.VirtualMachin
 
 	spec, issues := IntersectZone(&class.Spec, zone.ConfigTargets, zone.ConfigOptions)
 	if class.Spec.Hardware.Version == nil {
-		// The other limits depend on the version, so it is always shown.
+		// The other limits depend on the version, so it is shown when known.
 		// Otherwise a merge would show those limits next to the versions of
 		// another class.
 		spec.Hardware.Version = unlistedVersion(&class.Spec, zone.ConfigTargets)
@@ -106,7 +107,7 @@ func Compute(class *vmopv1.VirtualMachineClass, zone Zone) *vmopv1.VirtualMachin
 
 // SetInventoryStatus sets the status of the inventory from the result of each
 // of its classes. An inventory that computes one class has the result as is.
-// The others have the merged results, see merge. The result does not depend on
+// The others have the merged results, see mergeResults. It does not depend on
 // the order of the classes, and conditions keep their last transition time when
 // their state does not change.
 func SetInventoryStatus(inv *vmopv1.VirtualMachineClassInventory, classes []Result) {
@@ -267,9 +268,11 @@ func deleteCompatible(class *vmopv1.VirtualMachineClass) {
 }
 
 // zoneSections returns the status sections of an intersected spec, with the
-// device lists resolved to the zone's devices in zh. A field that is missing is one
-// that a VM cannot set, and an empty one has no limit. A merge depends on this
-// difference. extraConfig is never shown, because its keys are not a finite list.
+// device lists resolved to the zone's devices in zh. A field that is missing is
+// one that a VM cannot set or that is not compliant, and an empty one has no
+// limit. A merge depends on this difference. A field that only has a default is
+// missing when the class sets none. extraConfig is never shown, because its keys
+// are not a finite list.
 func zoneSections(
 	s *vmopv1.VirtualMachineClassSpec,
 	zh *vmopv1.VirtualMachineClassHardware) vmopv1.VirtualMachineClassInventoryStatus {

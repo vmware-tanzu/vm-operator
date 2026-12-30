@@ -40,8 +40,9 @@ func StoredInventoryName(className, zone string) string {
 // have nothing to do with either. The labels are for other clients. The
 // controllers use indexes, because two classes can have the same spec.name.
 //
-// A name that is not valid in a label is left out. That can only be a class with
-// no spec.name, whose object name is used instead and can be too long.
+// A name that is not valid in a label is left out. That can be a zone with a name
+// that is too long, or a class with no spec.name, whose object name is used
+// instead and can be too long.
 func SetInventoryLabels(inv *vmopv1.VirtualMachineClassInventory, classes []vmopv1.VirtualMachineClass) {
 	labels := map[string]string{}
 	for k, v := range inv.Labels {
@@ -86,8 +87,8 @@ func PatchInventoryLabels(
 }
 
 // ApplyInventory creates the inventory, or sets its spec and owner to the given
-// ones. It does not write the labels and the status. The owner controls the inventory, so the
-// inventory is deleted with it.
+// ones. It does not write the labels and the status. The owner is the only one, so
+// the inventory is deleted with it.
 func ApplyInventory(
 	ctx context.Context,
 	c client.Client,

@@ -64,8 +64,8 @@ func NewInventoryReconciler(
 }
 
 // InventoryReconciler writes the status and the labels of each
-// VirtualMachineClassInventory from its spec, and nothing else writes them. The class reconciler creates the
-// inventories and writes their spec.
+// VirtualMachineClassInventory from its spec, and nothing else writes them. The
+// class reconciler creates the inventories and writes their spec.
 type InventoryReconciler struct {
 	client.Client
 	Context context.Context

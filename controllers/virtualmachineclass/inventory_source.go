@@ -114,7 +114,7 @@ func (s *inventorySource) classZones(class *vmopv1.VirtualMachineClass) []string
 }
 
 // apply creates or updates the inventory of each zone, and deletes the ones of
-// zones that are gone.
+// other zones: a zone that is gone, or that a system class does not list anymore.
 func (s *inventorySource) apply(ctx context.Context, c client.Client) error {
 	for _, zone := range s.zones {
 		if err := pkgvmclass.ApplyInventory(ctx, c,

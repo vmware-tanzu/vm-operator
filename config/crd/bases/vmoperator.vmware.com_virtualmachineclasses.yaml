@@ -1790,8 +1790,8 @@ spec:
                 properties:
                   default:
                     description: |-
-                      Default is the value supplied by the class. It must be set when min or max
-                      is set, and must be within them.
+                      Default is the value supplied by the class. It must be within min and max.
+                      In a class spec, it must be set when min or max is set.
                       If unset, the class supplies no default value.
                     format: int32
                     maximum: 2147483647
@@ -1893,7 +1893,8 @@ spec:
                       default:
                         description: |-
                           Default is the value supplied by this class, at most 253 characters. It must
-                          be set when allowed is not empty, and must be one of the allowed values.
+                          be one of the allowed values. In a class spec, it must be set when allowed is
+                          not empty.
                           If unset, the class supplies no default value.
                         maxLength: 253
                         type: string
@@ -1995,8 +1996,8 @@ spec:
                         properties:
                           default:
                             description: |-
-                              Default is the value supplied by the class. It must be set when min or max
-                              is set, and must be within them.
+                              Default is the value supplied by the class. It must be within min and max.
+                              In a class spec, it must be set when min or max is set.
                               If unset, the class supplies no default value.
                             format: int32
                             maximum: 2147483647
@@ -2066,8 +2067,8 @@ spec:
                         properties:
                           default:
                             description: |-
-                              Default is the value supplied by the class. It must be set when min or max
-                              is set, and must be within them.
+                              Default is the value supplied by the class. It must be within min and max.
+                              In a class spec, it must be set when min or max is set.
                               If unset, the class supplies no default value.
                             format: int32
                             maximum: 2147483647
@@ -2547,8 +2548,8 @@ spec:
                     properties:
                       default:
                         description: |-
-                          Default is the value supplied by the class. It must be set when min or max
-                          is set, and must be within them.
+                          Default is the value supplied by the class. It must be within min and max.
+                          In a class spec, it must be set when min or max is set.
                           If unset, the class supplies no default value.
                         format: int32
                         maximum: 2147483647
@@ -2593,8 +2594,8 @@ spec:
                     - type: string
                     description: |-
                       Default is the value supplied by this class, as a quantity
-                      string, for example "8Gi". It must be set when min or max is set, and must
-                      be within them.
+                      string, for example "8Gi". It must be within min and max. In a class spec,
+                      it must be set when min or max is set.
                       If unset, the class supplies no default value.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
@@ -2937,7 +2938,8 @@ spec:
                   default:
                     description: |-
                       Default is the value supplied by this class, at most 253 characters. It must
-                      be set when allowed is not empty, and must be one of the allowed values.
+                      be one of the allowed values. In a class spec, it must be set when allowed is
+                      not empty.
                       If unset, the class supplies no default value.
                     maxLength: 253
                     type: string
@@ -2999,7 +3001,8 @@ spec:
                           default:
                             description: |-
                               Default is the value supplied by this class, for example "2.4GHz". It must
-                              be set when min or max is set, and must be within them.
+                              be within min and max. In a class spec, it must be set when min or max is
+                              set.
                               If unset, the class supplies no default value.
                             maxLength: 20
                             pattern: ^([0-9]+MHz|[0-9]+(\.[0-9]{1,3})?GHz)$
@@ -3041,8 +3044,8 @@ spec:
                             - type: string
                             description: |-
                               Default is the value supplied by this class, as a quantity
-                              string, for example "8Gi". It must be set when min or max is set, and must
-                              be within them.
+                              string, for example "8Gi". It must be within min and max. In a class spec,
+                              it must be set when min or max is set.
                               If unset, the class supplies no default value.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                             x-kubernetes-int-or-string: true
@@ -3106,7 +3109,8 @@ spec:
                           default:
                             description: |-
                               Default is the value supplied by this class, for example "2.4GHz". It must
-                              be set when min or max is set, and must be within them.
+                              be within min and max. In a class spec, it must be set when min or max is
+                              set.
                               If unset, the class supplies no default value.
                             maxLength: 20
                             pattern: ^([0-9]+MHz|[0-9]+(\.[0-9]{1,3})?GHz)$
@@ -3148,8 +3152,8 @@ spec:
                             - type: string
                             description: |-
                               Default is the value supplied by this class, as a quantity
-                              string, for example "8Gi". It must be set when min or max is set, and must
-                              be within them.
+                              string, for example "8Gi". It must be within min and max. In a class spec,
+                              it must be set when min or max is set.
                               If unset, the class supplies no default value.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                             x-kubernetes-int-or-string: true
@@ -3251,9 +3255,9 @@ spec:
             properties:
               conditions:
                 description: |-
-                  Conditions describes the observed conditions of the class in the zones
-                  it covers: every zone for a class in the system namespace, and the
-                  zones of the namespace for any other class.
+                  Conditions describes the observed conditions of the class in its zones: the
+                  ones in spec.zones, or when that is unset, every zone for a class in the
+                  system namespace, and the zones of the namespace for any other class.
 
                   VirtualMachineClassReady is True when the class can be evaluated and is
                   available in every zone. VirtualMachineClassCompatible is True when the

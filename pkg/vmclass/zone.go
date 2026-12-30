@@ -2,9 +2,9 @@
 // The term "Broadcom" refers to Broadcom Inc. and/or its subsidiaries.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package vmclass computes the status of a VirtualMachineClass: what a VM of
-// the class can get in each zone. The status is display only. Admission and
-// placement never read it.
+// Package vmclass computes what a VM of a VirtualMachineClass can get in each
+// zone, for the status of the class and of its VirtualMachineClassInventory
+// objects. The status is display only. Admission and placement never read it.
 package vmclass
 
 import (
@@ -336,9 +336,9 @@ func unlistedVersion(
 // object of each hardware version, by version; a missing version sets no
 // limit.
 //
-// The class is narrowed by ZonePolicy, with each range's minimum narrowed by
-// the options of the lowest version and its maximum by the options of the
-// highest version (HardwareVersions), plus the CPU frequency limit: a VM
+// The class is narrowed by ZonePolicy, with the memory minimum narrowed by the
+// options of the lowest version, and the maximums and booleans by the options of
+// the highest version (HardwareVersions), plus the CPU frequency limit: a VM
 // cannot reserve more CPU than its vCPUs on the slowest host. The defaults
 // must also fit the options of the default version; a default that does not
 // is not compliant, but the ranges are not narrowed by that version.
@@ -445,7 +445,7 @@ func escapeMatch(s string) string {
 
 // UsableConfigTarget reports whether a ConfigTarget's status can be used. It
 // can when it is ready, or when it was populated before and only failed to
-// refresh, so a transient vCenter error does not clear the zone status. It
+// refresh, so a transient vCenter error does not clear the inventories. It
 // cannot when it was never populated or its cluster is gone.
 func UsableConfigTarget(ct *vimv1.ConfigTarget) bool {
 	if pkgcond.IsTrue(ct, vimv1.ReadyConditionType) {

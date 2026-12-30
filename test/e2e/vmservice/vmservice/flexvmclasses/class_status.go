@@ -34,8 +34,8 @@ import (
 // ClassStatusSpec verifies the conditions the class controller writes on the
 // classes of the test namespace, and the VirtualMachineClassInventory objects
 // with what a VM can get in each zone. Classes cannot be written by the E2E user,
-// so envtest covers the narrowing cases and the cleanup. It needs the classless VM capability, because only then are ConfigTargets
-// created.
+// so envtest covers the narrowing cases and the cleanup. It needs the classless VM
+// capability, because only then are ConfigTargets created.
 func ClassStatusSpec(ctx context.Context, inputGetter func() SpecInput) {
 	const (
 		timeout = 5 * time.Minute
@@ -469,7 +469,8 @@ func expectCoversClasses(
 }
 
 // expectNotRequired asserts that the merged inventory has no min count for a list
-// that the inventory of one class omits, because a VM of that class can have no items.
+// that the inventory of one class omits, because a VM of that class can have no
+// items.
 func expectNotRequired(g Gomega, merged, class *vmopv1.VirtualMachineClassInventory, name string) {
 	noMin := func(c *vmopv1.CountRange, field string) {
 		if c != nil {

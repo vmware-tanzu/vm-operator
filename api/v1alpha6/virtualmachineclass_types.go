@@ -328,9 +328,9 @@ type VirtualMachineClassStatus struct {
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
-	// Conditions describes the observed conditions of the class in the zones
-	// it covers: every zone for a class in the system namespace, and the
-	// zones of the namespace for any other class.
+	// Conditions describes the observed conditions of the class in its zones: the
+	// ones in spec.zones, or when that is unset, every zone for a class in the
+	// system namespace, and the zones of the namespace for any other class.
 	//
 	// VirtualMachineClassReady is True when the class can be evaluated and is
 	// available in every zone. VirtualMachineClassCompatible is True when the

@@ -13,11 +13,13 @@ import (
 	"strings"
 )
 
-// ComplianceIssues collects how an intersected policy differs from the left
-// policy.
+// ComplianceIssues collects how an intersected policy differs from what the left
+// policy asks for. A limit on a field or bound that the left policy leaves open is
+// not an issue.
 type ComplianceIssues struct {
-	// NotCompliant names the fields that have no valid intersection. Each
-	// such field is omitted from the result.
+	// NotCompliant names the fields that have no valid intersection, which
+	// Intersect omits from the result, and the fields whose default
+	// CheckDefaults rejects, which stay in it.
 	NotCompliant []string
 
 	// Narrowed names the fields whose intersection is valid but narrower
@@ -33,12 +35,12 @@ func (i *ComplianceIssues) narrowedf(field, format string, args ...any) {
 	i.Narrowed = append(i.Narrowed, field+": "+fmt.Sprintf(format, args...))
 }
 
-// NotCompliantf records a field that has no valid intersection.
+// NotCompliantf records a field that is not compliant.
 func (i *ComplianceIssues) NotCompliantf(field, format string, args ...any) {
 	i.notCompliantf(field, format, args...)
 }
 
-// Empty returns true when the intersection is the left policy.
+// Empty returns true when there are no issues.
 func (i *ComplianceIssues) Empty() bool {
 	return len(i.NotCompliant) == 0 && len(i.Narrowed) == 0
 }

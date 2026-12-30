@@ -61,9 +61,9 @@ type VirtualMachineClassInventorySpec struct {
 // VirtualMachineClassInventoryStatus is what a VM of the classes of an inventory
 // can get in the zone of the inventory. Each section has the same form as in
 // the class spec, except the device lists (see VirtualMachineClassZoneHardware),
-// and holds the resolved policy: the class spec, inherited from the parent class
-// and clamped to the zone's hardware. An inventory of several classes holds the
-// merged policy of the classes (see VirtualMachineClassInventory).
+// and holds the resolved policy: the class spec clamped to the zone's hardware. An
+// inventory of several classes holds the merged policy of the classes (see
+// VirtualMachineClassInventory).
 //
 // The status has every field that a VM can set, with the limits of the class and
 // the zone. A field with no limit is empty ({}). This includes the fields that a
@@ -73,10 +73,11 @@ type VirtualMachineClassInventorySpec struct {
 //
 // A field is omitted when the class does not list it and its unlistedFieldPolicy
 // is Deny, so a VM cannot set it. It is also omitted when its resolved policy is
-// not valid, for example when a parent class bound excludes the class default. In
+// not valid, for example when the zone's hardware excludes the class default. In
 // that case the VirtualMachineClassCompatible condition is False with the reason
 // NotCompliant. The status never keeps an earlier value for an omitted field.
-// hardware.version is always shown when it is known, because a VM always has one.
+// hardware.version is shown even when the class does not list it, because a VM
+// always has one.
 //
 // An allowed list never has a denied value, so a denied list is empty in status
 // when there is an allowed list. Only advanced.pnumaNodeAffinity can have a denied
@@ -91,8 +92,8 @@ type VirtualMachineClassInventoryStatus struct {
 	// ClassGeneration is the generation of the class that the status describes.
 	// It is lower than the generation of the class until a change of the class
 	// is evaluated.
-	// If unset, the inventory has not been evaluated yet, or it does not compute
-	// a single class from the hardware.
+	// If unset, the inventory has not been evaluated yet, its class is gone, or it
+	// does not compute a single class from the hardware.
 	// +optional
 	ClassGeneration int64 `json:"classGeneration,omitempty"`
 

@@ -125,7 +125,8 @@ type CPUFrequencyRange struct {
 	// +optional
 	Max *CPUFrequency `json:"max,omitempty"`
 	// Default is the value supplied by this class, for example "2.4GHz". It must
-	// be set when min or max is set, and must be within them.
+	// be within min and max. In a class spec, it must be set when min or max is
+	// set.
 	// If unset, the class supplies no default value.
 	// +optional
 	Default *CPUFrequency `json:"default,omitempty"`

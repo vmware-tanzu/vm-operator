@@ -271,8 +271,8 @@ func mergeCount(rs []*vmopv1.CountRange) *vmopv1.CountRange {
 	return out.DeepCopy()
 }
 
-// mergeCounts merges the count of each policy. No count is open, so the result
-// is nil when one policy has none.
+// mergeCounts merges the count of each policy. A policy with no count sets no
+// limit, so the result is nil when one policy has none.
 func mergeCounts[S any](from []*S, get func(*S) *vmopv1.CountRange) *vmopv1.CountRange {
 	counts := collect(from, get)
 	if len(counts) != len(from) {
@@ -324,7 +324,7 @@ func mergeBool(ps []*vmopv1.BoolPolicy) *vmopv1.BoolPolicy {
 }
 
 // mergeBoolDefault returns the default every policy has, or else true when one
-// policy has true.
+// policy has true, or else nil.
 func mergeBoolDefault[T any](ps []*T, def func(*T) *bool) *bool {
 	if v := same(ps, def); v != nil {
 		return ptr.To(*v)
@@ -499,7 +499,8 @@ func nonEmpty[T any](s []T) *[]T {
 // every policy has an entry with exactly these devices. Otherwise a VM can meet
 // the min with another device, or can be of a class that has no min.
 //
-// It returns nil when the result has more entries than the schema permits.
+// It returns nil, which permits any device, when one policy has no allowed list,
+// or when the result has more entries than the schema permits.
 func mergeAllowed[P, E any, K comparable](
 	policies []*P,
 	allowed func(*P) *[]E,

@@ -19,8 +19,8 @@ import (
 )
 
 var suite = builder.NewTestSuiteForControllerWithContext(
-	// The zone status watches ConfigTarget and Zone, which the controller only
-	// registers when this feature is on.
+	// The controllers only create inventories, and only watch what they depend
+	// on, when this feature is on.
 	pkgcfg.UpdateContext(
 		pkgcfg.NewContextWithDefaultConfig(),
 		func(config *pkgcfg.Config) {

@@ -17,7 +17,7 @@ import (
 //
 //   - a does not list it: under Deny the field is omitted. Under Allow it is
 //     treated as {} and narrowed by b. This is also done for each field of a
-//     section, so a field that is not in the result is one that a VM cannot set.
+//     section.
 //   - b does not list it: under Allow b sets no limit and a's value is kept.
 //     Under Deny the field is closed, so a value from a is not compliant.
 //
@@ -25,7 +25,8 @@ import (
 // closed.
 //
 // A field for which a class only supplies a default (hardware.instanceStorage,
-// bootOptions and three fields of advanced) keeps a's value.
+// bootOptions and three fields of advanced) keeps a's value. Any other field
+// that is not in the result is one that a VM cannot set, or is not compliant.
 //
 // b's defaults are not used, except that a fixed boolean of b permits only
 // its default, and b's device counts are not applied. Fields with no

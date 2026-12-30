@@ -159,7 +159,7 @@ func IntersectVGPUs(
 // profile is dropped without an issue. The result is nil, and the field is
 // reported as not compliant, when b's profiles are not known, when a default
 // device's profile is not permitted by both, or when a min count cannot be
-// met because no profile is available.
+// met, see resolve.
 func ResolveVGPUs(
 	field string,
 	a, b *vmopv1.VGPUDeviceListPolicy,

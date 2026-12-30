@@ -16,10 +16,9 @@ const (
 
 	// VirtualMachineClassConditionCompatible is the condition type that
 	// reports whether what the class asks for is what a VM gets. It is False
-	// when any part of the class cannot be delivered in a zone, within its
-	// parent, for any reason, for example a default device the zone lacks, a
-	// bound above the zone's hardware, or a bound that exceeds the parent's and
-	// is clamped. A section that is clamped still shows the clamped limits.
+	// when any part of the class cannot be delivered in a zone, for any reason,
+	// for example a default device the zone lacks, or a bound above the zone's
+	// hardware. A bound that is clamped still shows the clamped limit.
 	//
 	// On a class it covers every zone in which the class is available, and its
 	// message names each zone and failing field. On an inventory it covers every
@@ -27,16 +26,16 @@ const (
 	// classes, its message names each class and failing field. It is not set
 	// when no zone or class is available, because there is nothing to compare.
 	//
-	// The condition is the latest observation: it turns False when the parent
-	// or the zone changes, and True again when the difference goes away.
+	// The condition is the latest observation: it can turn False when the class or
+	// the zone changes, and turns True again when the difference goes away.
 	VirtualMachineClassConditionCompatible = "VirtualMachineClassCompatible"
 
 	// VirtualMachineClassReasonNotCompliant is the reason for a False
-	// VirtualMachineClassCompatible condition when one or more sections cannot
-	// be resolved to a valid policy in a zone. Each such section is omitted
-	// from the inventory of the class, and the message names it. It takes
-	// precedence over
-	// VirtualMachineClassReasonNarrowed.
+	// VirtualMachineClassCompatible condition when one or more fields cannot be
+	// resolved to a valid policy in a zone. The message names each such field, and
+	// the inventory of the class omits it. A field is still shown when only its
+	// default is not valid, at the hardware version that a VM gets by default. This
+	// reason takes precedence over VirtualMachineClassReasonNarrowed.
 	VirtualMachineClassReasonNotCompliant = "NotCompliant"
 
 	// VirtualMachineClassReasonNarrowed is the reason for a False
@@ -83,38 +82,38 @@ const (
 // except extraConfig, whose keys are not a finite list.
 type VirtualMachineClassZoneAdvancedPolicy struct {
 	// PreferHTEnabled prefers hyperthreads of the same physical core.
-	// If unset, the class lists no policy for this setting, so it supplies no default and
-	// unlistedFieldPolicy decides whether a VM may set it.
+	// If unset, a VM cannot set this field, or its resolved policy is not valid in
+	// the zone.
 	// +optional
 	PreferHTEnabled *BoolPolicy `json:"preferHtEnabled,omitempty"`
 
 	// HugePages1GEnabled enables 1 GB huge-page memory backing.
-	// If unset, the class lists no policy for this setting, so it supplies no default and
-	// unlistedFieldPolicy decides whether a VM may set it.
+	// If unset, a VM cannot set this field, or its resolved policy is not valid in
+	// the zone.
 	// +optional
 	HugePages1GEnabled *BoolPolicy `json:"hugePages1GEnabled,omitempty"`
 
 	// TimeTrackerLowLatencyEnabled enables low-latency time tracking.
-	// If unset, the class lists no policy for this setting, so it supplies no default and
-	// unlistedFieldPolicy decides whether a VM may set it.
+	// If unset, a VM cannot set this field, or its resolved policy is not valid in
+	// the zone.
 	// +optional
 	TimeTrackerLowLatencyEnabled *BoolPolicy `json:"timeTrackerLowLatencyEnabled,omitempty"`
 
 	// CPUAffinityExclusiveNoStatsEnabled disables per-VM CPU accounting.
-	// If unset, the class lists no policy for this setting, so it supplies no default and
-	// unlistedFieldPolicy decides whether a VM may set it.
+	// If unset, a VM cannot set this field, or its resolved policy is not valid in
+	// the zone.
 	// +optional
 	CPUAffinityExclusiveNoStatsEnabled *BoolPolicy `json:"cpuAffinityExclusiveNoStatsEnabled,omitempty"`
 
 	// VMXSwapEnabled permits swapping the VMX process's memory.
-	// If unset, the class lists no policy for this setting, so it supplies no default and
-	// unlistedFieldPolicy decides whether a VM may set it.
+	// If unset, a VM cannot set this field, or its resolved policy is not valid in
+	// the zone.
 	// +optional
 	VMXSwapEnabled *BoolPolicy `json:"vmxSwapEnabled,omitempty"`
 
 	// PNUMANodeAffinity pins the VM to physical NUMA node IDs.
-	// If unset, the class lists no physical NUMA node affinity, so it supplies
-	// no default and unlistedFieldPolicy decides whether a VM may set one.
+	// If unset, a VM cannot set this field, or its resolved policy is not valid in
+	// the zone.
 	// +optional
 	PNUMANodeAffinity *Int32ListPolicy `json:"pnumaNodeAffinity,omitempty"`
 
@@ -147,15 +146,14 @@ type VirtualMachineClassZoneAdvancedPolicy struct {
 // resolved to the devices of the zone.
 type VirtualMachineClassZoneHardware struct {
 	// VGPUs is the resolved vGPU device policy.
-	// If unset, no class lists a vGPU policy, or its policy cannot be met in the
-	// zone.
+	// If unset, a VM cannot have a vGPU, or the policy cannot be met in the zone.
 	// +optional
 	VGPUs *VGPUDeviceResolvedListPolicy `json:"vGPUs,omitempty"`
 
 	// DynamicDirectPathIODevices is the resolved Dynamic DirectPath I/O
 	// device policy.
-	// If unset, no class lists a policy for these devices, or its policy cannot
-	// be met in the zone.
+	// If unset, a VM cannot have these devices, or the policy cannot be met in
+	// the zone.
 	// +optional
 	DynamicDirectPathIODevices *DynamicDirectPathIODeviceResolvedListPolicy `json:"dynamicDirectPathIODevices,omitempty"`
 
@@ -170,7 +168,8 @@ type VirtualMachineClassZoneHardware struct {
 	// when the class does not list it, because other limits depend on it. It then
 	// has the zone's default version, and with an unlistedFieldPolicy of Allow the
 	// zone's maximum version.
-	// If unset, the hardware versions of the zone are not known.
+	// If unset, the version policy of the class is not valid in the zone, or the
+	// class permits only the zone's default version and that is not known.
 	// +optional
 	Version *IntRange `json:"version,omitempty"`
 }

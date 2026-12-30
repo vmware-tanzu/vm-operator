@@ -19,9 +19,10 @@ type bounds[T any] struct {
 }
 
 // intersectRange narrows a by b's min and max. It returns false, and reports
-// the field as not compliant, when a's default or bounds fall outside b. A
-// bound of a outside b is moved to b's and reported as narrowed. An open bound of
-// a gets b's bound without an issue, because a asked for nothing specific.
+// the field as not compliant, when a's default is outside b, or when a and b
+// have no value in common. Otherwise a bound of a that is outside b is moved to
+// b's and reported as narrowed. An open bound of a gets b's bound without an
+// issue, because a asked for nothing specific.
 func intersectRange[T any](
 	field string,
 	a, b bounds[T],
@@ -101,7 +102,8 @@ func quantityString(x resource.Quantity) string { return x.String() }
 
 func intString(x int32) string { return fmt.Sprint(x) }
 
-// IntersectQuantityRange returns a narrowed by b. A nil a gives nil, and a nil b gives a copy of a. See intersectRange.
+// IntersectQuantityRange returns a narrowed by b. A nil a gives nil, and a nil b
+// gives a copy of a. See intersectRange.
 func IntersectQuantityRange(
 	field string,
 	a, b *vmopv1.ResourceQuantityRange,
@@ -122,7 +124,8 @@ func IntersectQuantityRange(
 	return &vmopv1.ResourceQuantityRange{Min: r.Min, Default: r.Default, Max: r.Max}
 }
 
-// IntersectIntRange returns a narrowed by b. A nil a gives nil, and a nil b gives a copy of a. See intersectRange.
+// IntersectIntRange returns a narrowed by b. A nil a gives nil, and a nil b gives
+// a copy of a. See intersectRange.
 func IntersectIntRange(
 	field string,
 	a, b *vmopv1.IntRange,
@@ -144,8 +147,8 @@ func IntersectIntRange(
 }
 
 // IntersectCPUFrequencyRange returns a narrowed by b, comparing values in
-// MHz. A nil a gives nil, and a nil b gives a copy of a. A value that is not a valid CPUFrequency is not compared. See
-// intersectRange.
+// MHz. A nil a gives nil, and a nil b gives a copy of a. A value that is not a
+// valid CPUFrequency is not compared. See intersectRange.
 func IntersectCPUFrequencyRange(
 	field string,
 	a, b *vmopv1.CPUFrequencyRange,

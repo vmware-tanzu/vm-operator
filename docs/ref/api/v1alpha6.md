@@ -448,7 +448,8 @@ If unset, the range has no lower bound. |
 | `max` _[CPUFrequency](#cpufrequency)_ | Max is the inclusive upper bound, for example "3GHz".
 If unset, the range has no upper bound. |
 | `default` _[CPUFrequency](#cpufrequency)_ | Default is the value supplied by this class, for example "2.4GHz". It must
-be set when min or max is set, and must be within them.
+be within min and max. In a class spec, it must be set when min or max is
+set.
 If unset, the class supplies no default value. |
 
 ### ChangeBlockTrackingPolicy
@@ -696,7 +697,8 @@ _Appears in:_
 | Field | Description |
 | --- | --- |
 | `default` _string_ | Default is the value supplied by this class, at most 253 characters. It must
-be set when allowed is not empty, and must be one of the allowed values.
+be one of the allowed values. In a class spec, it must be set when allowed is
+not empty.
 If unset, the class supplies no default value. |
 | `allowed` _string_ | Allowed contains the permitted values. An empty list permits none. The
 list holds at most 256 unique values of at most 253 characters each.
@@ -997,8 +999,8 @@ _Appears in:_
 If unset, the range has no lower bound. |
 | `max` _integer_ | Max is the inclusive upper bound.
 If unset, the range has no upper bound. |
-| `default` _integer_ | Default is the value supplied by the class. It must be set when min or max
-is set, and must be within them.
+| `default` _integer_ | Default is the value supplied by the class. It must be within min and max.
+In a class spec, it must be set when min or max is set.
 If unset, the class supplies no default value. |
 
 ### LoadBalancerIngress
@@ -1288,8 +1290,8 @@ If unset, the range has no lower bound. |
 example "64Gi".
 If unset, the range has no upper bound. |
 | `default` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Default is the value supplied by this class, as a quantity
-string, for example "8Gi". It must be set when min or max is set, and must
-be within them.
+string, for example "8Gi". It must be within min and max. In a class spec,
+it must be set when min or max is set.
 If unset, the class supplies no default value. |
 
 ### SATAControllerSpec
@@ -2832,9 +2834,9 @@ classes that are added later. |
 VirtualMachineClassInventoryStatus is what a VM of the classes of an inventory
 can get in the zone of the inventory. Each section has the same form as in
 the class spec, except the device lists (see VirtualMachineClassZoneHardware),
-and holds the resolved policy: the class spec, inherited from the parent class
-and clamped to the zone's hardware. An inventory of several classes holds the
-merged policy of the classes (see VirtualMachineClassInventory).
+and holds the resolved policy: the class spec clamped to the zone's hardware. An
+inventory of several classes holds the merged policy of the classes (see
+VirtualMachineClassInventory).
 
 The status has every field that a VM can set, with the limits of the class and
 the zone. A field with no limit is empty ({}). This includes the fields that a
@@ -2844,10 +2846,11 @@ which is shown when the class sets the default.
 
 A field is omitted when the class does not list it and its unlistedFieldPolicy
 is Deny, so a VM cannot set it. It is also omitted when its resolved policy is
-not valid, for example when a parent class bound excludes the class default. In
+not valid, for example when the zone's hardware excludes the class default. In
 that case the VirtualMachineClassCompatible condition is False with the reason
 NotCompliant. The status never keeps an earlier value for an omitted field.
-hardware.version is always shown when it is known, because a VM always has one.
+hardware.version is shown even when the class does not list it, because a VM
+always has one.
 
 An allowed list never has a denied value, so a denied list is empty in status
 when there is an allowed list. Only advanced.pnumaNodeAffinity can have a denied
@@ -2864,8 +2867,8 @@ describes. |
 | `classGeneration` _integer_ | ClassGeneration is the generation of the class that the status describes.
 It is lower than the generation of the class until a change of the class
 is evaluated.
-If unset, the inventory has not been evaluated yet, or it does not compute
-a single class from the hardware. |
+If unset, the inventory has not been evaluated yet, its class is gone, or it
+does not compute a single class from the hardware. |
 | `classNames` _string array_ | ClassNames lists the names of the VirtualMachineClass objects that the
 status describes. It includes a class that has the zone but is not
 available there. The message of the VirtualMachineClassReady condition
@@ -3117,9 +3120,9 @@ _Appears in:_
 | --- | --- |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation of the class the status describes.
 If unset, no status has been reported for the class yet. |
-| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#condition-v1-meta) array_ | Conditions describes the observed conditions of the class in the zones
-it covers: every zone for a class in the system namespace, and the
-zones of the namespace for any other class.
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#condition-v1-meta) array_ | Conditions describes the observed conditions of the class in its zones: the
+ones in spec.zones, or when that is unset, every zone for a class in the
+system namespace, and the zones of the namespace for any other class.
 
 VirtualMachineClassReady is True when the class can be evaluated and is
 available in every zone. VirtualMachineClassCompatible is True when the
@@ -3144,23 +3147,23 @@ _Appears in:_
 | Field | Description |
 | --- | --- |
 | `preferHtEnabled` _[BoolPolicy](#boolpolicy)_ | PreferHTEnabled prefers hyperthreads of the same physical core.
-If unset, the class lists no policy for this setting, so it supplies no default and
-unlistedFieldPolicy decides whether a VM may set it. |
+If unset, a VM cannot set this field, or its resolved policy is not valid in
+the zone. |
 | `hugePages1GEnabled` _[BoolPolicy](#boolpolicy)_ | HugePages1GEnabled enables 1 GB huge-page memory backing.
-If unset, the class lists no policy for this setting, so it supplies no default and
-unlistedFieldPolicy decides whether a VM may set it. |
+If unset, a VM cannot set this field, or its resolved policy is not valid in
+the zone. |
 | `timeTrackerLowLatencyEnabled` _[BoolPolicy](#boolpolicy)_ | TimeTrackerLowLatencyEnabled enables low-latency time tracking.
-If unset, the class lists no policy for this setting, so it supplies no default and
-unlistedFieldPolicy decides whether a VM may set it. |
+If unset, a VM cannot set this field, or its resolved policy is not valid in
+the zone. |
 | `cpuAffinityExclusiveNoStatsEnabled` _[BoolPolicy](#boolpolicy)_ | CPUAffinityExclusiveNoStatsEnabled disables per-VM CPU accounting.
-If unset, the class lists no policy for this setting, so it supplies no default and
-unlistedFieldPolicy decides whether a VM may set it. |
+If unset, a VM cannot set this field, or its resolved policy is not valid in
+the zone. |
 | `vmxSwapEnabled` _[BoolPolicy](#boolpolicy)_ | VMXSwapEnabled permits swapping the VMX process's memory.
-If unset, the class lists no policy for this setting, so it supplies no default and
-unlistedFieldPolicy decides whether a VM may set it. |
+If unset, a VM cannot set this field, or its resolved policy is not valid in
+the zone. |
 | `pnumaNodeAffinity` _[Int32ListPolicy](#int32listpolicy)_ | PNUMANodeAffinity pins the VM to physical NUMA node IDs.
-If unset, the class lists no physical NUMA node affinity, so it supplies
-no default and unlistedFieldPolicy decides whether a VM may set one. |
+If unset, a VM cannot set this field, or its resolved policy is not valid in
+the zone. |
 | `changeBlockTracking` _[ChangeBlockTrackingPolicy](#changeblocktrackingpolicy)_ | ChangeBlockTracking is the default for change block tracking.
 If unset, no class supplies a default for change block tracking. |
 | `bootDiskCapacity` _[BootDiskCapacityPolicy](#bootdiskcapacitypolicy)_ | BootDiskCapacity is the default capacity of the boot disk.
@@ -3183,12 +3186,11 @@ _Appears in:_
 | Field | Description |
 | --- | --- |
 | `vGPUs` _[VGPUDeviceResolvedListPolicy](#vgpudeviceresolvedlistpolicy)_ | VGPUs is the resolved vGPU device policy.
-If unset, no class lists a vGPU policy, or its policy cannot be met in the
-zone. |
+If unset, a VM cannot have a vGPU, or the policy cannot be met in the zone. |
 | `dynamicDirectPathIODevices` _[DynamicDirectPathIODeviceResolvedListPolicy](#dynamicdirectpathiodeviceresolvedlistpolicy)_ | DynamicDirectPathIODevices is the resolved Dynamic DirectPath I/O
 device policy.
-If unset, no class lists a policy for these devices, or its policy cannot
-be met in the zone. |
+If unset, a VM cannot have these devices, or the policy cannot be met in
+the zone. |
 | `instanceStorage` _[InstanceStoragePolicy](#instancestoragepolicy)_ | InstanceStorage describes the instance storage volumes a VM gets by
 default.
 If unset, a VM gets no instance storage by default, or the classes of the
@@ -3197,7 +3199,8 @@ inventory have different instance storage. |
 when the class does not list it, because other limits depend on it. It then
 has the zone's default version, and with an unlistedFieldPolicy of Allow the
 zone's maximum version.
-If unset, the hardware versions of the zone are not known. |
+If unset, the version policy of the class is not valid in the zone, or the
+class permits only the zone's default version and that is not known. |
 
 ### VirtualMachineCryptoSpec
 

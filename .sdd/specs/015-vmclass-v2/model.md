@@ -308,7 +308,7 @@ Decided 2026-12-10. Many class fields depend on each other: size and requests or
 
 The class has no `status.zones` (revised 2026-12-28). What a VM can get in each zone is in the `VirtualMachineClassInventory`.
 
-A class in a user namespace is a copy of a class in the system namespace. `spec.externalID` is the name of that system class ("Identity: id and name"); a class with no `externalID` has the same name. Its conditions come from the inventories of the system class, for the zones of its own namespace. The inventory follows the system class, but a VM is checked against the copy that it names, so the two can briefly differ until the copy is synced. While a result is missing, the condition that needs it is `Unknown` ("Conditions"). A class whose system class does not exist reports `VirtualMachineClassReady=False` with the reason `SystemClassNotFound`.
+A class in a user namespace is a copy of a class in the system namespace. `spec.externalID` is the name of that system class ("Identity: id and name"); a class with no `externalID` has the same name. Its conditions come from the inventories of the system class, for the zones of its own namespace. The inventory follows the system class, but a VM is checked against the copy that it names, so the two can briefly differ until the copy is synced. While a result is missing, the condition that needs it is `Unknown` ("Conditions"). A class whose system class does not exist reports `VirtualMachineClassReady=False` with the reason `NotEvaluated`.
 
 **Evaluation errors** (decided 2026-12-16). When the class can't be evaluated, for example after a failure to list its zones or to write an inventory, `Ready` is `False` with the reason `EvaluationFailed` and a generic message (the error is logged, not shown). `Compatible`, `observedGeneration` and the inventories keep their earlier values, so the lag behind `generation` tells clients that they come from an older spec. This differs from a non-compliant section, which is omitted: there the class was evaluated and the section is not valid.
 
@@ -499,7 +499,7 @@ One error condition and one compatibility condition, with the same keys on the V
 | `VirtualMachineClassReady` (class) | `EvaluationFailed` | `the class cannot be evaluated, retrying` |
 | `VirtualMachineClassReady` (class) | `ZonesNotReady` | `the class is not available in zones: zone-c` |
 | `VirtualMachineClassReady=Unknown` (class) | `NotEvaluated` | `waiting for the result in zones: zone-b` |
-| `VirtualMachineClassReady` (class) | `SystemClassNotFound` | `the class does not exist in the system namespace` |
+| `VirtualMachineClassReady` (class) | `NotEvaluated` | `the class is not evaluated yet, or it does not exist in the system namespace` |
 | `VirtualMachineClassReady=Unknown` (merged inventory) | `NotEvaluated` | `waiting for the result of classes: large` |
 | `VirtualMachineClassReady` (merged inventory) | `NoClassAvailable` | `no class is available in the zone` |
 | `VirtualMachineClassCompatible` (class) | `Narrowed` | `zone-2: cpu: max 128 narrowed to 64` |

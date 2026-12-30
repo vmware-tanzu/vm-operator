@@ -745,8 +745,10 @@ func inventoryIntgTests() {
 			g.Expect(get(g, systemNS, systemInventory("small", "zone-a")).Status).To(BeZero())
 			class := &vmopv1.VirtualMachineClass{}
 			g.Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(smallCopy), class)).To(Succeed())
-			g.Expect(pkgcond.Conditions(class.Status.Conditions).GetReason(vmopv1.VirtualMachineClassConditionReady)).
-				To(Equal(vmopv1.VirtualMachineClassReasonSystemClassNotFound))
+			c := pkgcond.Conditions(class.Status.Conditions).Get(vmopv1.VirtualMachineClassConditionReady)
+			g.Expect(c).ToNot(BeNil())
+			g.Expect(c.Status).To(Equal(metav1.ConditionFalse))
+			g.Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNotEvaluated))
 		}).Should(Succeed())
 
 		By("clearing the inventory of the namespace with its last class")

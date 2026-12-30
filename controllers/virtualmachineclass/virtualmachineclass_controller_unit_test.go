@@ -519,7 +519,7 @@ func unitTestsReconcile() {
 
 					Expect(ctx.Client.Delete(ctx, vmClass)).To(Succeed())
 					reconcileClass(classCopy)
-					expectReady(metav1.ConditionFalse, vmopv1.VirtualMachineClassReasonSystemClassNotFound)
+					expectReady(metav1.ConditionFalse, vmopv1.VirtualMachineClassReasonNotEvaluated)
 				})
 			})
 		})

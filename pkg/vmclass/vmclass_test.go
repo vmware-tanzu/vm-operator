@@ -1074,12 +1074,12 @@ var _ = Describe("Class status", Label(testlabels.API), func() {
 		Expect(pkgvmclass.ClassID(class)).To(Equal("small-id"))
 	})
 
-	It("SetSystemClassNotFound removes Compatible", func() {
+	It("SetNotEvaluated removes Compatible", func() {
 		pkgvmclass.SetClassStatus(class, []pkgvmclass.Result{result("zone-a", true, true, "", "")})
-		pkgvmclass.SetSystemClassNotFound(class)
+		pkgvmclass.SetNotEvaluated(class)
 		c := cond(class.Status.Conditions, readyType)
 		Expect(c.Status).To(Equal(metav1.ConditionFalse))
-		Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonSystemClassNotFound))
+		Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNotEvaluated))
 		Expect(cond(class.Status.Conditions, compatibleType)).To(BeNil())
 	})
 })

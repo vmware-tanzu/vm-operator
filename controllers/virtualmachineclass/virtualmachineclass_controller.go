@@ -276,7 +276,7 @@ func (r *Reconciler) reconcileInventories(
 		return err
 	}
 	if systemClass == nil {
-		pkgvmclass.SetSystemClassNotFound(class)
+		pkgvmclass.SetNotEvaluated(class)
 		return nil
 	}
 

@@ -78,12 +78,10 @@ const (
 	// On an inventory that merges classes, at least one class has no result yet,
 	// and no other class is available in the zone. The message names these zones or
 	// classes.
+	//
+	// It is also the reason for a False condition on a class outside the system
+	// namespace when the class it was copied from does not exist.
 	VirtualMachineClassReasonNotEvaluated = "NotEvaluated"
-
-	// VirtualMachineClassReasonSystemClassNotFound is the reason for a False
-	// VirtualMachineClassReady condition on a class outside the system namespace
-	// when the class it was copied from does not exist.
-	VirtualMachineClassReasonSystemClassNotFound = "SystemClassNotFound"
 )
 
 // VirtualMachineClassZoneAdvancedPolicy is the advanced VM configuration

@@ -274,13 +274,13 @@ func ClassID(class *vmopv1.VirtualMachineClass) string {
 	return class.Name
 }
 
-// SetSystemClassNotFound marks a class not ready because the class it was copied
-// from does not exist.
-func SetSystemClassNotFound(class *vmopv1.VirtualMachineClass) {
+// SetNotEvaluated marks a class not ready because the class it was copied from
+// does not exist.
+func SetNotEvaluated(class *vmopv1.VirtualMachineClass) {
 	c := pkgcond.FalseCondition(
 		vmopv1.VirtualMachineClassConditionReady,
-		vmopv1.VirtualMachineClassReasonSystemClassNotFound,
-		"the class does not exist in the system namespace")
+		vmopv1.VirtualMachineClassReasonNotEvaluated,
+		"the class is not evaluated yet, or it does not exist in the system namespace")
 	class.Status.Conditions = setCondition(class.Status.Conditions, c, class.Generation)
 	deleteCompatible(class)
 }

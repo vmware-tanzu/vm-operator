@@ -244,8 +244,8 @@ The class APIs, their generation and the namespace-copy integration are provider
 
 ### Story — Device memory reservation (vmop-4332)
 
-- [ ] T405 [US8] [vmop-4332] VM validating webhook: memory fully reserved when the effective configuration has a vGPU or DirectPath I/O device (create, and spec changes while attached; not metadata, status or vm-operator writes) — `webhooks/virtualmachine/validation`
-- [ ] T406 [US8] [vmop-4332] E2E: a device VM without full reservation is rejected; a VM of a fixed v1 class is unaffected
+- [x] T405 [US8] [vmop-4332] VM validating webhook: memory fully reserved when the VM spec has a vGPU or DirectPath I/O device (create, and updates that change a device or the reservation inputs; not other spec changes, metadata, status or vm-operator writes) — `webhooks/virtualmachine/validation`
+- [x] T406 [US8] [vmop-4332] E2E: a device VM without full reservation is rejected; a VM of a fixed v1 class is unaffected
 
 ### Story — Zone selection rule (vmop-4333)
 

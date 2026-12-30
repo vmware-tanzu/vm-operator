@@ -828,6 +828,21 @@ status:
     used: "0"
 ```
 
+#### Preventing Owner Reference Removal
+
+VM Operator sets an owner reference to the `VirtualMachine` on every PVC it registers for an unmanaged disk. By default, once a PVC is no longer attached to a VM -- its entry has been removed from `spec.volumes` -- VM Operator removes the VM's owner reference from that PVC when the VM is deleted, immediately before the VM's finalizer is removed. This lets a detached PVC survive VM deletion instead of being cascade-deleted, matching how a traditional vSphere VM behaves: only disks still attached at delete time are destroyed with the VM.
+
+To opt a specific PVC out of this behavior -- for example, if you intend to reattach it later and still want it cleaned up automatically should you never get around to it -- annotate the PVC with:
+
+```yaml
+metadata:
+  annotations:
+    vmoperator.vmware.com/keep-owner-ref: ""
+```
+
+- Only the presence of the annotation key is checked; its value is never inspected, so any value (including an empty string) opts the PVC out.
+- The annotation is evaluated only at the moment the VM is deleted, against whichever PVCs are detached at that time. It has no effect on a PVC that is still attached, since an attached PVC's owner reference is never removed in the first place.
+- The annotation lives on the PVC, not the VM, and only affects that specific PVC.
 
 ## Power Management
 

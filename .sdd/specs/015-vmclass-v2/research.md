@@ -213,6 +213,6 @@ v1alpha6 keeps what and the reset for requests, limits and shares, and the recon
 - **`source` is needed.** `classNames` can't tell the two kinds apart: a merge can be for one class, and a computed inventory can be for more than one.
 - **Rejected: compute the merge from the hardware in each namespace.** It repeats the same work for each copy of a class. A stored result for each class and zone is needed in any case, for the class conditions.
 - **Rejected: an empty `zone` for all zones.** It brings back a list of zones in the status.
-- **Queries.** The controllers find a stored result by class and zone with a field index. A label value has at most 63 characters and a class id can have 200, so labels can't be the key.
+- **Queries.** The controllers find a stored result by class and zone with a field index. A label value has at most 63 characters and a class id can have 200, so labels can't be the key. The labels are for other clients, which can't use an index of the controllers.
 - **Events.** A change of a `ConfigTarget` computes one inventory for each class in its zones. A stored result wakes the class, its copies and the merged inventories of the same zone, and only when its status changes. A merged inventory wakes nothing when its status changes.
 - **Size.** In the scale of Finding 18, with 3 zones, that is 3,000 small merged inventories, and 3 for each system class. This is not measured.

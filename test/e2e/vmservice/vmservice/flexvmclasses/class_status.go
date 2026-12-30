@@ -13,10 +13,12 @@ import (
 
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
@@ -102,6 +104,10 @@ func ClassStatusSpec(ctx context.Context, inputGetter func() SpecInput) {
 				results := storedResults(ctx, g, client, key.Namespace, key.Name)
 				for zone, inv := range results {
 					g.Expect(metav1.IsControlledBy(inv, &class)).To(BeTrue(), "zone %s: the class must own the inventory", zone)
+					if len(class.Name) <= validation.LabelValueMaxLength {
+						g.Expect(inv.Labels).To(HaveKeyWithValue(vmopv1.VirtualMachineClassInventoryClassIDLabel, class.Name), "zone %s", zone)
+					}
+					g.Expect(inv.Labels).To(HaveKeyWithValue(corev1.LabelTopologyZone, zone), "zone %s", zone)
 					g.Expect(inv.Status.ClassNames).To(Equal([]string{class.Name}), "zone %s", zone)
 					g.Expect(inv.Status.ObservedGeneration).To(Equal(inv.Generation), "zone %s", zone)
 					g.Expect(inv.Status.ClassGeneration).To(Equal(class.Generation), "zone %s", zone)

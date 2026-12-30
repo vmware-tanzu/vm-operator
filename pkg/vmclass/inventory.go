@@ -7,8 +7,10 @@ package vmclass
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 
+	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -24,17 +26,42 @@ import (
 // result of a class in a zone. The hash keeps two pairs apart that are the same
 // when joined with a dash, such as a-b with c and a with b-c.
 func StoredInventoryName(className, zone string) string {
-	hash := pkgutil.XXHash64Hex(StoredResultKey(className, zone))
-	name := className + "-" + zone
-	if n := validation.DNS1123SubdomainMaxLength - len(hash) - 1; len(name) > n {
-		// A part of the name cannot end with a dash or a dot.
-		name = strings.TrimRight(name[:n], "-.")
+	return withHash(className+"-"+zone, StoredResultKey(className, zone), validation.DNS1123SubdomainMaxLength)
+}
+
+// StoredInventoryLabels returns the labels of the inventory that holds the
+// computed result of a class in a zone. Other clients use them to find it. The
+// controllers use StoredResultIndex, because a label value can be cut.
+func StoredInventoryLabels(className, zone string) map[string]string {
+	return map[string]string{
+		vmopv1.VirtualMachineClassInventoryClassIDLabel: labelValue(className),
+		corev1.LabelTopologyZone:                        labelValue(zone),
 	}
-	return name + "-" + hash
+}
+
+// labelValue returns the name, or a cut name with a hash when it is too long for
+// a label.
+func labelValue(name string) string {
+	if len(name) <= validation.LabelValueMaxLength {
+		return name
+	}
+	return withHash(name, name, validation.LabelValueMaxLength)
+}
+
+// withHash returns s with a hash of key at the end. It cuts s so that the result
+// has at most maxLen characters.
+func withHash(s, key string, maxLen int) string {
+	hash := pkgutil.XXHash64Hex(key)
+	if n := maxLen - len(hash) - 1; len(s) > n {
+		// A part of a name cannot end with a dash or a dot.
+		s = strings.TrimRight(s[:n], "-.")
+	}
+	return s + "-" + hash
 }
 
 // ApplyInventory creates the inventory, or sets its spec and owner to the given
-// ones. It does not write the status. The owner controls the inventory, so the
+// ones, and the labels of an inventory that holds the computed result of a class.
+// It does not write the status. The owner controls the inventory, so the
 // inventory is deleted with it.
 func ApplyInventory(
 	ctx context.Context,
@@ -48,6 +75,12 @@ func ApplyInventory(
 	}
 	if _, err := ctrlutil.CreateOrPatch(ctx, c, inv, func() error {
 		inv.Spec = *spec.DeepCopy()
+		if IsStored(inv) {
+			if inv.Labels == nil {
+				inv.Labels = map[string]string{}
+			}
+			maps.Copy(inv.Labels, StoredInventoryLabels(spec.ClassNames[0], spec.Zone))
+		}
 		// The inventory can be left from a deleted owner of the same name.
 		inv.OwnerReferences = nil
 		return ctrlutil.SetControllerReference(owner, inv, c.Scheme(),

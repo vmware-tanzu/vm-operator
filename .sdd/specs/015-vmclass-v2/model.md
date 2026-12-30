@@ -318,7 +318,7 @@ Decided 2026-12-28, revised 2026-12-29. A namespaced v1alpha6 object, short name
 
 | Namespace | Objects | `source` | `classNames` | Name | Owner, as controller |
 |---|---|---|---|---|---|
-| System (`vmware-system-vmop`) | One for each class and availability zone | `Hardware` | The class | `<class>-<zone>-<hash>` | The class |
+| System (`vmware-system-vmop`) | One for each class and availability zone | `Hardware` | The class | `<class-id>-<zone>-<hash>` | The class |
 | Any other namespace with classes | One for each zone of the namespace | `Inventory` | Unset, which is every class of the namespace | The zone name | The `Zone` |
 
 Only the system classes are compared with the hardware. A namespace can have fewer zones than the system namespace. The inventories of a namespace, and the conditions of its classes, are read from the stored results of the system classes for the same zones.
@@ -332,6 +332,9 @@ metadata:
   name: large-zone-2-5f1d3c0a9b7e2468
   namespace: vmware-system-vmop
   generation: 1
+  labels:
+    vmoperator.vmware.com/class-id: large
+    topology.kubernetes.io/zone: zone-2
   ownerReferences:
   - {kind: VirtualMachineClass, name: large, controller: true}
 spec:
@@ -383,6 +386,8 @@ status:
 - The inventory controller writes the `status` of every inventory from its `spec`. It gets a result for each class, from the hardware (`source: Hardware`) or from the stored result (`source: Inventory`), and merges the results. It does not depend on the namespace.
 
 An owner reference can't cross namespaces, so the controllers watch the stored results to update the other namespaces.
+
+**Names and labels in the system namespace** (decided 2026-12-29). The hash in the name is made from the class id and the zone. A dash is valid in both, so `gpu` with `large-zone-1` and `gpu-large` with `zone-1` would otherwise have the same name. A name that is too long is cut before the hash. A client finds an inventory with the labels: `vmoperator.vmware.com/class-id` is the `spec.externalID` of the class and its copies, and `topology.kubernetes.io/zone` is the zone. A value of more than 63 characters is cut, and ends with a dash and the 64-bit xxHash of the full value in 16 hex digits. Inventories in other namespaces have no labels, because their name is the zone name.
 
 **Classes that are gone.** The inventories of a system class are deleted with the class. The inventories of a namespace stay when its last class is gone, with an empty status, and the next class uses them again. They are deleted with the `Zone`. A delete with `--cascade=orphan` leaves the inventories of a system class, also with an empty status.
 

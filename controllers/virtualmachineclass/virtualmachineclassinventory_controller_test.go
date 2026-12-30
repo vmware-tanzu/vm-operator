@@ -484,6 +484,15 @@ func inventoryIntgTests() {
 		expectCPU(systemNS, systemInventory("large-id", "zone-a"), "4", "4", "64")
 		expectCPU(systemNS, systemInventory("large-id", "zone-b"), "4", "4", "32")
 
+		By("finding the inventory of a class in a zone with the id of its copy")
+		var found vmopv1.VirtualMachineClassInventoryList
+		Expect(ctx.Client.List(ctx, &found, client.InNamespace(systemNS), client.MatchingLabels{
+			vmopv1.VirtualMachineClassInventoryClassIDLabel: largeCopy.Spec.ExternalID,
+			corev1.LabelTopologyZone:                        "zone-b",
+		})).To(Succeed())
+		Expect(found.Items).To(HaveLen(1))
+		Expect(found.Items[0].Name).To(Equal(systemInventory("large-id", "zone-b")))
+
 		By("having one merged inventory for each zone of another namespace")
 		// The classes have different defaults, so the merged range has none.
 		// This also checks that the schema permits a bounded range like that.

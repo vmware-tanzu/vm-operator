@@ -8,6 +8,13 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+// VirtualMachineClassInventoryClassIDLabel is the label with the id of the class
+// on an inventory in the system namespace, which is the spec.externalID of the
+// class and its copies. Such an inventory also has the label
+// topology.kubernetes.io/zone. A value that is longer than 63 characters is cut,
+// and ends with a dash and a hash of the full value.
+const VirtualMachineClassInventoryClassIDLabel = GroupName + "/class-id"
+
 // VirtualMachineClassInventorySource is where the values of an inventory come
 // from.
 // +kubebuilder:validation:Enum=Hardware;Inventory

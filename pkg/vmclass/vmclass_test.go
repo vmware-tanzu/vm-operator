@@ -1529,6 +1529,30 @@ var _ = Describe("Stored inventories", Label(testlabels.API), func() {
 		Expect(validation.IsDNS1123Subdomain(c)).To(BeEmpty())
 	})
 
+	It("have labels with the class id and the zone", func() {
+		Expect(pkgvmclass.StoredInventoryLabels("large-id", "zone-a")).To(Equal(map[string]string{
+			"vmoperator.vmware.com/class-id": "large-id",
+			"topology.kubernetes.io/zone":    "zone-a",
+		}))
+	})
+
+	It("have valid and different label values when the ids are long", func() {
+		value := func(id string) string {
+			return pkgvmclass.StoredInventoryLabels(id, "zone-a")[vmopv1.VirtualMachineClassInventoryClassIDLabel]
+		}
+		full := strings.Repeat("c", 63)
+		Expect(value(full)).To(Equal(full))
+
+		// The cut is after a dash.
+		long := strings.Repeat("c", 45) + "-" + strings.Repeat("d", 154)
+		a, b := value(long+"a"), value(long+"b")
+		Expect(a).ToNot(Equal(b))
+		for _, v := range []string{a, b} {
+			Expect(validation.IsValidLabelValue(v)).To(BeEmpty())
+			Expect(v).To(HavePrefix(strings.Repeat("c", 45) + "-"))
+		}
+	})
+
 	It("are found by class and zone", func() {
 		Expect(values(pkgvmclass.StoredResultIndex, hardware("large"))).
 			To(ConsistOf(pkgvmclass.StoredResultKey("large", "zone-a")))

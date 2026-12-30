@@ -102,9 +102,10 @@ var _ = Describe("Intersect helpers", Label(testlabels.API), func() {
 			Expect(issues.Empty()).To(BeTrue())
 		})
 
-		It("adds no max to a range without a default", func() {
-			out := policy.IntersectQuantityRange("cpu", qrange("", "", ""), hi, &issues)
-			Expect(out.Max).To(BeNil())
+		It("adds b's bounds to a range without a default, without an issue", func() {
+			out := policy.IntersectQuantityRange("cpu", qrange("", "", ""), qrange("2", "", "64"), &issues)
+			Expect(out).To(Equal(qrange("2", "", "64")))
+			Expect(issues.Empty()).To(BeTrue())
 		})
 
 		It("omits a range whose default is above b's max", func() {
@@ -523,8 +524,41 @@ var _ = Describe("Intersect", Label(testlabels.API), func() {
 		}
 		out, issues := policy.Intersect(&a, &b)
 		Expect(out.CPU).To(Equal(&vmopv1.IntRange{}))
-		Expect(out.CPUAdvanced).To(Equal(&vmopv1.VirtualMachineClassCPUAdvancedPolicy{}))
 		Expect(*out.Advanced.PNUMANodeAffinity.Allowed).To(Equal([]int32{0, 1}))
+		Expect(issues.Empty()).To(BeTrue())
+	})
+
+	It("lists each field of a section that a does not list under Allow", func() {
+		open := &vmopv1.BoolPolicy{}
+		topology := &vmopv1.VirtualMachineClassCPUTopologyPolicy{
+			CoresPerSocket: &vmopv1.IntRange{}, VNUMANodeCount: &vmopv1.IntRange{}, NUMAFixedAutoAffinityEnabled: open,
+		}
+		a.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyAllow
+		for _, listed := range []bool{false, true} {
+			want := &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+				Topology: topology, LatencySensitivity: &vmopv1.EnumPolicy{}, HotAddEnabled: open, IOMMUEnabled: open,
+				NestedHardwareVirtualizationEnabled: open, PerformanceCountersEnabled: open, ReservationLockedToMax: open,
+			}
+			if listed {
+				fixed := vmopv1.FixedClassBool(true)
+				a.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{HotAddEnabled: fixed}
+				want.HotAddEnabled = fixed
+			}
+			out, issues := policy.Intersect(&a, &b)
+			Expect(out.CPUAdvanced).To(Equal(want))
+			Expect(out.MemoryAdvanced).To(Equal(&vmopv1.VirtualMachineClassMemoryAdvancedPolicy{
+				HotAddEnabled: open, ReservationLockedToMax: open,
+			}))
+			Expect(issues.Empty()).To(BeTrue())
+		}
+	})
+
+	It("omits a section that a does not list and b closes, without an issue", func() {
+		a.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyAllow
+		b.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+		out, issues := policy.Intersect(&a, &b)
+		Expect(out.CPUAdvanced).To(BeNil())
+		Expect(out.MemoryAdvanced).To(BeNil())
 		Expect(issues.Empty()).To(BeTrue())
 	})
 

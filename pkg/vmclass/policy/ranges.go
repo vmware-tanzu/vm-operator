@@ -20,9 +20,8 @@ type bounds[T any] struct {
 
 // intersectRange narrows a by b's min and max. It returns false, and reports
 // the field as not compliant, when a's default or bounds fall outside b. A
-// bound of a outside b is moved to b's and reported as narrowed. A range with
-// a default and an open bound gets b's bound without an issue. A range with no
-// default gets no bound, so an open range is shown as open.
+// bound of a outside b is moved to b's and reported as narrowed. An open bound of
+// a gets b's bound without an issue, because a asked for nothing specific.
 func intersectRange[T any](
 	field string,
 	a, b bounds[T],
@@ -49,14 +48,14 @@ func intersectRange[T any](
 	case above(a.Max, b.Max):
 		issues.narrowedf(field, "max %s narrowed to %s", str(*a.Max), str(*b.Max))
 		out.Max = b.Max
-	case a.Max == nil && a.Default != nil:
+	case a.Max == nil:
 		out.Max = b.Max
 	}
 	switch {
 	case above(b.Min, a.Min):
 		issues.narrowedf(field, "min %s narrowed to %s", str(*a.Min), str(*b.Min))
 		out.Min = b.Min
-	case a.Min == nil && a.Default != nil:
+	case a.Min == nil:
 		out.Min = b.Min
 	}
 	return out, true

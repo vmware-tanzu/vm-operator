@@ -619,31 +619,85 @@ var _ = Describe("SetInventoryStatus for one computed class", Label(testlabels.A
 		})
 	})
 
-	It("shows only the unlisted fields the zone narrows under Allow", func() {
+	It("shows every field a VM can set under Allow, with the zone's limits", func() {
 		class.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyAllow
 		class.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
 			VMXSwapEnabled: &vmopv1.BoolPolicy{},
 		}
 		ct := ready()
+		ct.Status.MaxCPUsPerVM = 64
+		ct.Status.SupportedMaxMem = qty("1Ti")
+		ct.Status.MinHostCPUMHz = 1000
 		ct.Status.MaxHostNumaNodes = 2
 		ct.Status.VGPUProfile = []vimv1.VirtualMachineVgpuProfileInfo{{ProfileName: "p1"}}
 		z := computed(inv, class, pkgvmclass.Zone{ConfigTargets: []vimv1.ConfigTarget{ct}})
-		Expect(z.CPU).To(BeNil())
-		Expect(z.Memory).To(BeNil())
-		Expect(z.CPUAdvanced).To(BeNil())
-		Expect(z.MemoryAdvanced).To(BeNil())
-		Expect(z.ReservedProfileName).To(BeNil())
-		Expect(z.Network).To(BeNil())
-		Expect(z.Resources).To(BeNil())
-		Expect(z.Hardware.Version).To(BeNil())
+		Expect(z.CPU).To(Equal(irange("", "", "64")))
+		Expect(z.Memory).To(Equal(&vmopv1.ResourceQuantityRange{Max: qty("1Ti")}))
+		Expect(z.Resources.Requests.CPUFrequency.Max).To(HaveValue(Equal(vmopv1.NewCPUFrequencyMHz(64000))))
+
+		By("showing {} for a field with no limit")
+		Expect(z.Resources.Requests.Memory).To(Equal(&vmopv1.ResourceQuantityRange{}))
+		Expect(z.Resources.Limits.CPUFrequency).To(Equal(&vmopv1.CPUFrequencyRange{}))
+		Expect(z.Resources.Limits.Memory).To(Equal(&vmopv1.ResourceQuantityRange{}))
+		Expect(z.CPUAdvanced.HotAddEnabled).To(Equal(&vmopv1.BoolPolicy{}))
+		Expect(z.CPUAdvanced.Topology.CoresPerSocket).To(Equal(&vmopv1.IntRange{}))
+		Expect(z.MemoryAdvanced.HotAddEnabled).To(Equal(&vmopv1.BoolPolicy{}))
+		Expect(z.ReservedProfileName).To(Equal(&vmopv1.EnumPolicy{}))
+		Expect(z.Network.Interfaces).To(Equal(&vmopv1.NetworkInterfaceListPolicy{}))
+		Expect(z.Hardware.Version).To(Equal(&vmopv1.IntRange{}))
 		Expect(*z.Hardware.VGPUs.Allowed).To(HaveLen(1))
 		Expect(*z.Hardware.DynamicDirectPathIODevices.Allowed).To(BeEmpty())
 		Expect(*z.Advanced.PNUMANodeAffinity.Allowed).To(Equal([]int32{0, 1}))
-		Expect(z.Advanced.PreferHTEnabled).To(BeNil())
-		By("keeping a listed {}")
+		Expect(z.Advanced.PreferHTEnabled).To(Equal(&vmopv1.BoolPolicy{}))
 		Expect(z.Advanced.VMXSwapEnabled).To(Equal(&vmopv1.BoolPolicy{}))
 		Expect(cond(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible).Status).
 			To(Equal(metav1.ConditionTrue))
+	})
+
+	It("omits a field that a VM cannot set under Deny, and limits a listed {}", func() {
+		class.Spec = vmopv1.VirtualMachineClassSpec{
+			UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyDeny, CPU: &vmopv1.IntRange{},
+		}
+		ct := ready()
+		ct.Status.MaxCPUsPerVM = 64
+		ct.Status.SupportedMaxMem = qty("1Ti")
+		z := computed(inv, class, pkgvmclass.Zone{ConfigTargets: []vimv1.ConfigTarget{ct}})
+		Expect(z.CPU).To(Equal(irange("", "", "64")))
+		Expect(z.Memory).To(BeNil())
+		Expect(z.Advanced).To(BeNil())
+		Expect(z.CPUAdvanced).To(BeNil())
+		Expect(z.MemoryAdvanced).To(BeNil())
+		Expect(z.Network).To(BeNil())
+		Expect(z.Resources).To(BeNil())
+		Expect(z.ReservedProfileName).To(BeNil())
+	})
+
+	It("merges a class that lists a limit with an Allow class that does not", func() {
+		ct := ready()
+		ct.Status.MaxCPUsPerVM = 64
+		zone := pkgvmclass.Zone{ConfigTargets: []vimv1.ConfigTarget{ct}}
+		off := vmopv1.FixedClassBool(false)
+		limited, open := &vmopv1.VirtualMachineClass{}, &vmopv1.VirtualMachineClass{}
+		limited.Spec = vmopv1.VirtualMachineClassSpec{
+			UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyDeny,
+			CPU:                 irange("1", "2", "8"),
+			Memory:              &vmopv1.ResourceQuantityRange{Min: qty("1Gi"), Default: qty("4Gi"), Max: qty("16Gi")},
+			Advanced:            &vmopv1.VirtualMachineClassAdvancedPolicy{HugePages1GEnabled: off},
+			CPUAdvanced:         &vmopv1.VirtualMachineClassCPUAdvancedPolicy{HotAddEnabled: off},
+		}
+		open.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyAllow
+
+		merged := &vmopv1.VirtualMachineClassInventory{}
+		pkgvmclass.SetInventoryStatus(merged, []pkgvmclass.Result{
+			{Name: "limited", Status: pkgvmclass.Compute(limited, zone)},
+			{Name: "open", Status: pkgvmclass.Compute(open, zone)},
+		})
+		out := merged.Status
+		Expect(out.CPU).To(Equal(irange("", "", "64")))
+		Expect(out.Memory).To(Equal(&vmopv1.ResourceQuantityRange{}))
+		Expect(out.Advanced.HugePages1GEnabled.AllowOverride).To(HaveValue(BeTrue()))
+		Expect(out.CPUAdvanced.HotAddEnabled.AllowOverride).To(HaveValue(BeTrue()))
+		Expect(out.CPUAdvanced.IOMMUEnabled).To(Equal(&vmopv1.BoolPolicy{}))
 	})
 
 	It("shows the hardware version limits of an unlisted cpuAdvanced under Allow", func() {
@@ -660,10 +714,10 @@ var _ = Describe("SetInventoryStatus for one computed class", Label(testlabels.A
 			ConfigTargets: []vimv1.ConfigTarget{ct},
 			ConfigOptions: map[int32]*vimv1.VirtualMachineConfigOptionsStatus{22: co},
 		})
-		By("omitting the open topology and showing the fixed boolean")
-		Expect(z.CPUAdvanced).To(Equal(&vmopv1.VirtualMachineClassCPUAdvancedPolicy{
-			PerformanceCountersEnabled: vmopv1.FixedClassBool(false),
-		}))
+		Expect(z.CPUAdvanced.Topology.VNUMANodeCount).To(Equal(irange("", "", "8")))
+		Expect(z.CPUAdvanced.Topology.CoresPerSocket).To(Equal(&vmopv1.IntRange{}))
+		Expect(z.CPUAdvanced.PerformanceCountersEnabled).To(Equal(vmopv1.FixedClassBool(false)))
+		Expect(z.CPUAdvanced.NestedHardwareVirtualizationEnabled).To(Equal(&vmopv1.BoolPolicy{}))
 	})
 
 	Context("a class that does not list hardware.version", func() {
@@ -1672,6 +1726,12 @@ var _ = Describe("SetInventoryStatus for a merge of random classes", Label(testl
 	randomClass := func() *vmopv1.VirtualMachineClassSpec {
 		spec := &vmopv1.VirtualMachineClassSpec{UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyDeny}
 		if chance() {
+			spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyAllow
+		}
+		if chance() {
+			spec.CPU = &vmopv1.IntRange{Max: ptr.To(int32(1 + r.Intn(5)))}
+		}
+		if chance() {
 			p := &vmopv1.VGPUDeviceListPolicy{Count: randomCount()}
 			if chance() {
 				p.Allowed = &[]vmopv1.VGPUDeviceAllowed{}
@@ -1795,11 +1855,16 @@ var _ = Describe("SetInventoryStatus for a merge of random classes", Label(testl
 		return fits(z.Network.Interfaces.Count, n)
 	}
 
+	cpus := func(z *zoneStatus, n int32) bool {
+		return z.CPU != nil && (z.CPU.Max == nil || n <= *z.CPU.Max)
+	}
+
 	DescribeTable("permits what a class permits", func(maxHostNumaNodes int32) {
 		r = rand.New(rand.NewSource(1))
 
 		var ct vimv1.ConfigTarget
 		ct.Status.MaxHostNumaNodes = maxHostNumaNodes
+		ct.Status.MaxCPUsPerVM = 4
 		for i := range int32(3) {
 			ct.Status.VGPUProfile = append(ct.Status.VGPUProfile,
 				vimv1.VirtualMachineVgpuProfileInfo{ProfileName: fmt.Sprintf("p%d", i)})
@@ -1819,9 +1884,15 @@ var _ = Describe("SetInventoryStatus for a merge of random classes", Label(testl
 				inv     vmopv1.VirtualMachineClassInventory
 			)
 			for _, name := range []string{"a", "b", "c"}[:2+r.Intn(2)] {
+				spec := randomClass()
 				one := pkgvmclass.Compute(
-					&vmopv1.VirtualMachineClass{Spec: *randomClass()},
+					&vmopv1.VirtualMachineClass{Spec: *spec},
 					pkgvmclass.Zone{ConfigTargets: []vimv1.ConfigTarget{ct}})
+				if spec.CPU == nil {
+					// The result says if a VM can set a field that is not listed.
+					Expect(cpus(one, 4)).To(Equal(spec.UnlistedFieldPolicy == vmopv1.UnlistedFieldPolicyAllow))
+					Expect(cpus(one, 5)).To(BeFalse())
+				}
 				zones = append(zones, one)
 				classes = append(classes, pkgvmclass.Result{Name: name, Status: one})
 			}
@@ -1847,6 +1918,9 @@ var _ = Describe("SetInventoryStatus for a merge of random classes", Label(testl
 				if len(vm) == 1 {
 					check("pnumaNodeAffinity value", vm, true, func(z *zoneStatus) bool { return nodes(z, vm, false) })
 				}
+			}
+			for n := range int32(6) {
+				check("cpu", n, true, func(z *zoneStatus) bool { return cpus(z, n) })
 			}
 			for n := range 5 {
 				check("network.interfaces", n, false, func(z *zoneStatus) bool { return interfaces(z, n) })

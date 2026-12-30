@@ -16,7 +16,8 @@ import (
 // unlistedFieldPolicy:
 //
 //   - a does not list it: under Deny the field is omitted. Under Allow it is
-//     treated as {} and narrowed by b.
+//     treated as {} and narrowed by b. This is also done for each field of a
+//     section, so a field that is not in the result is one that a VM cannot set.
 //   - b does not list it: under Allow b sets no limit and a's value is kept.
 //     Under Deny the field is closed, so a value from a is not compliant.
 //
@@ -80,13 +81,29 @@ func Intersect(a, b *vmopv1.VirtualMachineClassSpec) (vmopv1.VirtualMachineClass
 	out.Advanced = intersectAdvanced(u, a.Advanced, b.Advanced)
 
 	out.CPUAdvanced = intersectCPUAdvanced(u, a.CPUAdvanced, b.CPUAdvanced)
-	out.MemoryAdvanced = field[vmopv1.VirtualMachineClassMemoryAdvancedPolicy](u, "memoryAdvanced",
-		a.MemoryAdvanced, b.MemoryAdvanced, nil)
+	out.MemoryAdvanced = intersectMemoryAdvanced(u, a.MemoryAdvanced, b.MemoryAdvanced)
 	out.BootOptions = a.BootOptions.DeepCopy()
 	out.ReservedProfileName = field[vmopv1.EnumPolicy](u, "reservedProfileName",
 		a.ReservedProfileName, b.ReservedProfileName, nil)
 
 	return out, issues
+}
+
+// openSection returns the two sides of a section of fields so that the fields can
+// be intersected one by one. A side that does not list the section and permits
+// unlisted fields has an empty one. It returns the sides as they are and false
+// when a side does not list the section and closes unlisted fields.
+func openSection[T any](u unlisted, a, b *T) (*T, *T, bool) {
+	if a == nil && !u.a || b == nil && !u.b {
+		return a, b, false
+	}
+	if a == nil {
+		a = new(T)
+	}
+	if b == nil {
+		b = new(T)
+	}
+	return a, b, true
 }
 
 func intersectAdvanced(

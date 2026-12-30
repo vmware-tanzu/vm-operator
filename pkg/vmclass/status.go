@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
@@ -76,7 +75,6 @@ func Compute(class *vmopv1.VirtualMachineClass, zone Zone) *vmopv1.VirtualMachin
 	}
 
 	spec, issues := IntersectZone(&class.Spec, zone.ConfigTargets, zone.ConfigOptions)
-	omitOpen(&class.Spec, &spec)
 	if class.Spec.Hardware.Version == nil {
 		// The other limits depend on the version, so it is always shown.
 		// Otherwise a merge would show those limits next to the versions of
@@ -269,9 +267,9 @@ func deleteCompatible(class *vmopv1.VirtualMachineClass) {
 }
 
 // zoneSections returns the status sections of an intersected spec, with the
-// device lists resolved to the zone's devices in zh. A section with nothing
-// listed is omitted, and extraConfig is never shown, because its keys are not
-// a finite list.
+// device lists resolved to the zone's devices in zh. A field that is missing is one
+// that a VM cannot set, and an empty one has no limit. A merge depends on this
+// difference. extraConfig is never shown, because its keys are not a finite list.
 func zoneSections(
 	s *vmopv1.VirtualMachineClassSpec,
 	zh *vmopv1.VirtualMachineClassHardware) vmopv1.VirtualMachineClassInventoryStatus {
@@ -328,77 +326,6 @@ func zoneSections(
 		}
 	}
 	return z
-}
-
-// omitOpen removes from out each field that the class does not list and the
-// zone does not narrow, so it is {}. Under Allow such a field is open up to
-// the hardware, which a missing field already says.
-func omitOpen(class, out *vmopv1.VirtualMachineClassSpec) {
-	out.CPU = omitIfOpen(class.CPU, out.CPU)
-	out.Memory = omitIfOpen(class.Memory, out.Memory)
-
-	ch, oh := &class.Hardware, &out.Hardware
-	// The device lists are not omitted: resolved to the zone, an open list
-	// lists the zone's devices.
-	oh.Version = omitIfOpen(ch.Version, oh.Version)
-
-	out.Network.Interfaces = omitIfOpen(class.Network.Interfaces, out.Network.Interfaces)
-
-	cr, or := &class.Resources, &out.Resources
-	or.Requests.CPUFrequency = omitIfOpen(cr.Requests.CPUFrequency, or.Requests.CPUFrequency)
-	or.Requests.Memory = omitIfOpen(cr.Requests.Memory, or.Requests.Memory)
-	or.Limits.CPUFrequency = omitIfOpen(cr.Limits.CPUFrequency, or.Limits.CPUFrequency)
-	or.Limits.Memory = omitIfOpen(cr.Limits.Memory, or.Limits.Memory)
-
-	if oa := out.Advanced; oa != nil {
-		ca := class.Advanced
-		if ca == nil {
-			ca = &vmopv1.VirtualMachineClassAdvancedPolicy{}
-		}
-		oa.PreferHTEnabled = omitIfOpen(ca.PreferHTEnabled, oa.PreferHTEnabled)
-		oa.HugePages1GEnabled = omitIfOpen(ca.HugePages1GEnabled, oa.HugePages1GEnabled)
-		oa.TimeTrackerLowLatencyEnabled = omitIfOpen(ca.TimeTrackerLowLatencyEnabled, oa.TimeTrackerLowLatencyEnabled)
-		oa.CPUAffinityExclusiveNoStatsEnabled = omitIfOpen(
-			ca.CPUAffinityExclusiveNoStatsEnabled, oa.CPUAffinityExclusiveNoStatsEnabled)
-		oa.VMXSwapEnabled = omitIfOpen(ca.VMXSwapEnabled, oa.VMXSwapEnabled)
-		oa.PNUMANodeAffinity = omitIfOpen(ca.PNUMANodeAffinity, oa.PNUMANodeAffinity)
-	}
-
-	if oc := out.CPUAdvanced; oc != nil {
-		cc := class.CPUAdvanced
-		if cc == nil {
-			cc = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{}
-		}
-		if topo := oc.Topology; topo != nil {
-			ct := cc.Topology
-			if ct == nil {
-				ct = &vmopv1.VirtualMachineClassCPUTopologyPolicy{}
-			}
-			topo.CoresPerSocket = omitIfOpen(ct.CoresPerSocket, topo.CoresPerSocket)
-			topo.VNUMANodeCount = omitIfOpen(ct.VNUMANodeCount, topo.VNUMANodeCount)
-			topo.NUMAFixedAutoAffinityEnabled = omitIfOpen(
-				ct.NUMAFixedAutoAffinityEnabled, topo.NUMAFixedAutoAffinityEnabled)
-		}
-		oc.Topology = omitIfOpen(cc.Topology, oc.Topology)
-		oc.LatencySensitivity = omitIfOpen(cc.LatencySensitivity, oc.LatencySensitivity)
-		oc.HotAddEnabled = omitIfOpen(cc.HotAddEnabled, oc.HotAddEnabled)
-		oc.IOMMUEnabled = omitIfOpen(cc.IOMMUEnabled, oc.IOMMUEnabled)
-		oc.NestedHardwareVirtualizationEnabled = omitIfOpen(
-			cc.NestedHardwareVirtualizationEnabled, oc.NestedHardwareVirtualizationEnabled)
-		oc.PerformanceCountersEnabled = omitIfOpen(
-			cc.PerformanceCountersEnabled, oc.PerformanceCountersEnabled)
-		oc.ReservationLockedToMax = omitIfOpen(cc.ReservationLockedToMax, oc.ReservationLockedToMax)
-	}
-	out.CPUAdvanced = omitIfOpen(class.CPUAdvanced, out.CPUAdvanced)
-	out.MemoryAdvanced = omitIfOpen(class.MemoryAdvanced, out.MemoryAdvanced)
-	out.ReservedProfileName = omitIfOpen(class.ReservedProfileName, out.ReservedProfileName)
-}
-
-func omitIfOpen[T any](listed, v *T) *T {
-	if listed == nil && v != nil && apiequality.Semantic.DeepEqual(*v, *new(T)) {
-		return nil
-	}
-	return v
 }
 
 // setCondition sets c with the given observedGeneration. pkgcond's Set keeps

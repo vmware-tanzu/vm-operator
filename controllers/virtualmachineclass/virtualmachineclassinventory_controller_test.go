@@ -633,6 +633,28 @@ func inventoryIntgTests() {
 		expectClasses("zone-b", "", "large", "small")
 		expectReadyMessage("")
 
+		By("showing the hardware limits of a class that permits every field")
+		// This also checks that the schema permits the open fields.
+		openClass := func(namespace string) *vmopv1.VirtualMachineClass {
+			class := newClass(namespace, "open", nil)
+			class.Spec.Memory = nil
+			class.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyAllow
+			return class
+		}
+		create(openClass(systemNS))
+		openCopy := openClass(ctx.Namespace)
+		create(openCopy)
+		expectCPU(systemNS, systemInventory("open", "zone-a"), "", "", "64")
+		expectCPU(ctx.Namespace, "zone-a", "", "", "64")
+		Eventually(func(g Gomega) {
+			status := get(g, ctx.Namespace, "zone-a").Status
+			g.Expect(status.Memory).To(Equal(&vmopv1.ResourceQuantityRange{}))
+			g.Expect(status.CPUAdvanced).ToNot(BeNil())
+			g.Expect(status.CPUAdvanced.HotAddEnabled).To(Equal(&vmopv1.BoolPolicy{}))
+		}).Should(Succeed())
+		Expect(ctx.Client.Delete(ctx, openCopy)).To(Succeed())
+		expectCPU(ctx.Namespace, "zone-a", "1", "", "64")
+
 		By("following the hardware of a zone")
 		Eventually(func(g Gomega) {
 			ct := &vimv1.ConfigTarget{}

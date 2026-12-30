@@ -305,9 +305,10 @@ func HardwareVersions(
 }
 
 // unlistedVersion returns the hardware versions a VM can get in a zone from a
-// class that does not list hardware.version, or nil when they are not known.
-// Under Allow a VM gets the zone's default version and can use any version up to
-// the zone's maximum. Under Deny it always gets the default version.
+// class that does not list hardware.version. Under Allow a VM gets the zone's
+// default version and can use any version up to the zone's maximum, and a version
+// that is not known sets no limit. Under Deny it always gets the default version,
+// and the result is nil when that is not known.
 func unlistedVersion(
 	spec *vmopv1.VirtualMachineClassSpec,
 	cts []vimv1.ConfigTarget) *vmopv1.IntRange {
@@ -323,7 +324,7 @@ func unlistedVersion(
 	if hi > 0 {
 		r.Max = &hi
 	}
-	if r == (vmopv1.IntRange{}) {
+	if r == (vmopv1.IntRange{}) && spec.UnlistedFieldPolicy != vmopv1.UnlistedFieldPolicyAllow {
 		return nil
 	}
 	return &r

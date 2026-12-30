@@ -105,9 +105,9 @@ class.
 The merged policy covers what at least one class permits: the smallest min and
 the largest max, the union of the allowed values, and a true boolean default
 when any class has one. Any other default is only set when every class that has
-the field has the same one. A field that a class omits does not change the
-result for the other classes, except that a list then has no min count and an
-enum is not required, because a VM of that class can leave the field unset.
+the field has the same one. A class whose VMs cannot set a field does not change
+the result for the other classes, except that a list then has no min count and
+an enum is not required, because a VM of that class leaves the field unset.
 
 An inventory is display only. A merged policy can include values that no
 single class permits, so a VM is always checked against the class it names.
@@ -2836,11 +2836,18 @@ and holds the resolved policy: the class spec, inherited from the parent class
 and clamped to the zone's hardware. An inventory of several classes holds the
 merged policy of the classes (see VirtualMachineClassInventory).
 
-A section is omitted when the class does not list it, or when its resolved
-policy is not valid, for example when a parent class bound excludes the
-class default. In the second case the VirtualMachineClassCompatible condition
-is False with the reason NotCompliant. The status never keeps an earlier value
-for an omitted section.
+The status has every field that a VM can set, with the limits of the class and
+the zone. A field with no limit is empty ({}). This includes the fields that a
+class does not list when its unlistedFieldPolicy is Allow. The exceptions are
+advanced.extraConfig, which is never shown, and a field that only has a default,
+which is shown when the class sets the default.
+
+A field is omitted when the class does not list it and its unlistedFieldPolicy
+is Deny, so a VM cannot set it. It is also omitted when its resolved policy is
+not valid, for example when a parent class bound excludes the class default. In
+that case the VirtualMachineClassCompatible condition is False with the reason
+NotCompliant. The status never keeps an earlier value for an omitted field.
+hardware.version is always shown when it is known, because a VM always has one.
 
 An allowed list never has a denied value, so a denied list is empty in status
 when there is an allowed list. Only advanced.pnumaNodeAffinity can have a denied
@@ -2873,34 +2880,34 @@ in the zone. The conditions are display only.
 If unset, the inventory has not been evaluated yet, or its classes are
 gone. |
 | `hardware` _[VirtualMachineClassZoneHardware](#virtualmachineclasszonehardware)_ | Hardware describes the resolved virtual hardware policy.
-If unset, the class does not list this section, or its resolved policy
-is not valid in the zone. |
+If unset, a VM cannot set this section, or its resolved policy is not
+valid in the zone. |
 | `network` _[VirtualMachineClassNetwork](#virtualmachineclassnetwork)_ | Network describes the resolved network policy.
-If unset, the class does not list this section, or its resolved policy
-is not valid in the zone. |
+If unset, a VM cannot set this section, or its resolved policy is not
+valid in the zone. |
 | `cpu` _[IntRange](#intrange)_ | CPU is the resolved guest-visible vCPU count policy.
-If unset, the class does not list this section, or its resolved policy
-is not valid in the zone. |
+If unset, a VM cannot set this section, or its resolved policy is not
+valid in the zone. |
 | `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the resolved guest-visible memory policy, in bytes.
-If unset, the class does not list this section, or its resolved policy
-is not valid in the zone. |
+If unset, a VM cannot set this section, or its resolved policy is not
+valid in the zone. |
 | `resources` _[VirtualMachineClassResources](#virtualmachineclassresources)_ | Resources describes the resolved reservation and limit policy.
-If unset, the class does not list this section, or its resolved policy
-is not valid in the zone. |
+If unset, a VM cannot set this section, or its resolved policy is not
+valid in the zone. |
 | `advanced` _[VirtualMachineClassZoneAdvancedPolicy](#virtualmachineclasszoneadvancedpolicy)_ | Advanced describes the resolved advanced VM configuration policy.
-If unset, the class does not list this section, or its resolved policy
-is not valid in the zone. |
+If unset, a VM cannot set this section, or its resolved policy is not
+valid in the zone. |
 | `cpuAdvanced` _[VirtualMachineClassCPUAdvancedPolicy](#virtualmachineclasscpuadvancedpolicy)_ | CPUAdvanced describes the resolved advanced CPU policy.
-If unset, the class does not list this section, or its resolved policy
-is not valid in the zone. |
+If unset, a VM cannot set this section, or its resolved policy is not
+valid in the zone. |
 | `memoryAdvanced` _[VirtualMachineClassMemoryAdvancedPolicy](#virtualmachineclassmemoryadvancedpolicy)_ | MemoryAdvanced describes the resolved advanced memory policy.
-If unset, the class does not list this section, or its resolved policy
-is not valid in the zone. |
+If unset, a VM cannot set this section, or its resolved policy is not
+valid in the zone. |
 | `bootOptions` _[VirtualMachineClassBootOptionsPolicy](#virtualmachineclassbootoptionspolicy)_ | BootOptions describes the boot option defaults.
 If unset, no class supplies boot option defaults. |
 | `reservedProfileName` _[EnumPolicy](#enumpolicy)_ | ReservedProfileName is the resolved reservation profile policy.
-If unset, the class does not list this section, or its resolved policy
-is not valid in the zone. |
+If unset, a VM cannot set this section, or its resolved policy is not
+valid in the zone. |
 
 ### VirtualMachineClassMemoryAdvancedPolicy
 

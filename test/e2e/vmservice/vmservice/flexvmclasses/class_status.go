@@ -368,6 +368,19 @@ func expectWithinHardware(
 			}
 		}
 
+		// A field that a VM can set is shown, even when the class does not list it.
+		if class.Spec.UnlistedFieldPolicy == vmopv1.UnlistedFieldPolicyAllow {
+			if class.Spec.CPU == nil {
+				g.Expect(z.CPU).NotTo(BeNil(), "zone %s cpu", zone)
+				if maxCPUs > 0 {
+					g.Expect(z.CPU.Max).NotTo(BeNil(), "zone %s cpu", zone)
+				}
+			}
+			if class.Spec.Memory == nil {
+				g.Expect(z.Memory).NotTo(BeNil(), "zone %s memory", zone)
+			}
+		}
+
 		if z.CPU != nil && z.CPU.Max != nil {
 			if maxCPUs > 0 {
 				g.Expect(int64(*z.CPU.Max)).To(BeNumerically("<=", maxCPUs), "zone %s cpu", zone)

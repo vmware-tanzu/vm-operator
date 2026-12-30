@@ -10,6 +10,8 @@ const (
 	ComputePolicyCapabilityVMToVMGroupsAntiAffinity ComputePolicyCapability = "com.vmware.vcenter.compute.policies.capabilities.vm.placement.vm_to_vm_groups_anti_affinity"
 	ComputePolicyCapabilityVMHostAffinity           ComputePolicyCapability = "com.vmware.vcenter.compute.policies.capabilities.vm_host_affinity"
 	ComputePolicyCapabilityVMHostAntiAffinity       ComputePolicyCapability = "com.vmware.vcenter.compute.policies.capabilities.vm_host_anti_affinity"
+	AutomaticVMEvictionCapability                   ComputePolicyCapability = "com.vmware.vcenter.compute.policies.capabilities.host.evacuation.automatic_vm_eviction"
+	BestEffortRestartCapability                     ComputePolicyCapability = "com.vmware.vcenter.compute.policies.capabilities.vm.evacuation.best_effort_restart"
 )
 
 type ComputePolicySpec struct {

@@ -5,8 +5,10 @@
 package vmclass_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/rand"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -1676,6 +1678,134 @@ var _ = Describe("SetInventoryStatus for a merge", Label(testlabels.API), func()
 			Expect(inv).To(Equal(first))
 		})
 	})
+})
+
+// classField is a field of the class spec that holds a policy or a plain value.
+type classField struct {
+	path string
+	typ  reflect.Type
+}
+
+// classFields returns the fields of a section of the class spec, with the fields
+// of the sections in it. A section is a struct whose name starts with
+// VirtualMachineClass. The types of the policies have other names.
+func classFields(section reflect.Type, prefix string) []classField {
+	var out []classField
+	for i := range section.NumField() {
+		f := section.Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		t := f.Type
+		if t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+		if t.Kind() == reflect.Struct && strings.HasPrefix(t.Name(), "VirtualMachineClass") {
+			out = append(out, classFields(t, prefix+name+".")...)
+			continue
+		}
+		out = append(out, classField{path: prefix + name, typ: t})
+	}
+	return out
+}
+
+// Intersect, the inventory status and the merge list the fields by hand, so a new
+// field of the class is easy to forget in one of them.
+var _ = Describe("Every field of the class spec", Label(testlabels.API), func() {
+	// notShown are the fields that the inventory does not show, and why.
+	notShown := map[string]string{
+		"externalID":           "identifies the class",
+		"name":                 "identifies the class",
+		"description":          "describes the class",
+		"controllerName":       "selects the controller of the class",
+		"zones":                "selects the inventories of the class",
+		"unlistedFieldPolicy":  "decides which fields are shown",
+		"configSpec":           "is not a policy",
+		"reservedSlots":        "is deprecated",
+		"advanced.extraConfig": "has keys that are not a finite list",
+	}
+
+	// values has a default for each type of policy, as JSON.
+	values := map[reflect.Type]string{
+		reflect.TypeFor[vmopv1.IntRange]():                            `2`,
+		reflect.TypeFor[vmopv1.ResourceQuantityRange]():               `"8Gi"`,
+		reflect.TypeFor[vmopv1.CPUFrequencyRange]():                   `"2GHz"`,
+		reflect.TypeFor[vmopv1.BoolPolicy]():                          `true`,
+		reflect.TypeFor[vmopv1.EnumPolicy]():                          `"a"`,
+		reflect.TypeFor[vmopv1.Int32ListPolicy]():                     `[0]`,
+		reflect.TypeFor[vmopv1.VGPUDeviceListPolicy]():                `[{"name": "gpu0", "profileName": "a"}]`,
+		reflect.TypeFor[vmopv1.NetworkInterfaceListPolicy]():          `[{"type": "VMXNet3"}]`,
+		reflect.TypeFor[vmopv1.InstanceStoragePolicy]():               `{"storageClass": "a"}`,
+		reflect.TypeFor[vmopv1.ChangeBlockTrackingPolicy]():           `true`,
+		reflect.TypeFor[vmopv1.BootDiskCapacityPolicy]():              `"8Gi"`,
+		reflect.TypeFor[vmopv1.VolumeProvisioningModePolicy]():        `"Thin"`,
+		reflect.TypeFor[vmopv1.FirmwarePolicy]():                      `"efi"`,
+		reflect.TypeFor[vmopv1.NetworkBootProtocolPolicy]():           `"ip4"`,
+		reflect.TypeFor[vmopv1.BootDelayPolicy]():                     `"10s"`,
+		reflect.TypeFor[vmopv1.BootRetryPolicy]():                     `"enabled"`,
+		reflect.TypeFor[vmopv1.BootRetryDelayPolicy]():                `"10s"`,
+		reflect.TypeFor[vmopv1.EFISecureBootPolicy]():                 `"enabled"`,
+		reflect.TypeFor[vmopv1.DynamicDirectPathIODeviceListPolicy](): `[{"name": "dev0", "vendorID": 1, "deviceID": 2}]`,
+	}
+
+	fields := classFields(reflect.TypeFor[vmopv1.VirtualMachineClassSpec](), "")
+
+	// defaultAt returns the default of the policy at the path of the status.
+	defaultAt := func(status *vmopv1.VirtualMachineClassInventoryStatus, path string) any {
+		GinkgoHelper()
+		data, err := json.Marshal(status)
+		Expect(err).ToNot(HaveOccurred())
+		var v any
+		Expect(json.Unmarshal(data, &v)).To(Succeed())
+		for _, name := range strings.Split(path+".default", ".") {
+			m, _ := v.(map[string]any)
+			v = m[name]
+		}
+		return v
+	}
+
+	It("has no exception for a field that does not exist", func() {
+		for path := range notShown {
+			Expect(slices.ContainsFunc(fields, func(f classField) bool { return f.path == path })).
+				To(BeTrue(), "%s is not a field of the class spec, remove it from notShown", path)
+		}
+	})
+
+	for _, field := range fields {
+		if notShown[field.path] != "" {
+			continue
+		}
+		It("is in the inventories: "+field.path, func() {
+			value := values[field.typ]
+			Expect(value).ToNot(BeEmpty(),
+				"add a value for the type %s, or add %s to notShown", field.typ, field.path)
+
+			spec := `{"default": ` + value + `}`
+			names := strings.Split(field.path, ".")
+			for _, name := range slices.Backward(names) {
+				spec = fmt.Sprintf(`{%q: %s}`, name, spec)
+			}
+			class := &vmopv1.VirtualMachineClass{}
+			Expect(json.Unmarshal([]byte(spec), &class.Spec)).To(Succeed())
+			class.Spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+
+			var ct vimv1.ConfigTarget
+			ct.Status.VGPUProfile = []vimv1.VirtualMachineVgpuProfileInfo{{ProfileName: "a"}}
+			ct.Status.DynamicPassthroughDevices = []vimv1.VirtualMachineDynamicPassthroughInfo{{VendorID: 1, DeviceID: 2}}
+			one := pkgvmclass.Compute(class, pkgvmclass.Zone{ConfigTargets: []vimv1.ConfigTarget{ct}})
+
+			var want any
+			Expect(json.Unmarshal([]byte(value), &want)).To(Succeed())
+			Expect(defaultAt(one, field.path)).To(Equal(want),
+				"%s is in the class, but not in its inventory", field.path)
+
+			inv := &vmopv1.VirtualMachineClassInventory{}
+			inv.Spec.Source = vmopv1.VirtualMachineClassInventorySourceInventory
+			pkgvmclass.SetInventoryStatus(inv, []pkgvmclass.Result{
+				{Name: "cl1", Status: one}, {Name: "cl2", Status: one.DeepCopy()},
+			})
+			Expect(defaultAt(&inv.Status, field.path)).To(Equal(want),
+				"%s is in both classes, but not in the merged inventory", field.path)
+		})
+	}
 })
 
 var _ = Describe("SetInventoryLabels", Label(testlabels.API), func() {

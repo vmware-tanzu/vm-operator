@@ -28,7 +28,10 @@ import (
 // node IDs take the largest host's count, because a node ID is valid if any
 // host has that node.
 //
-// An unknown value is not listed, so it sets no limit. The device lists are
+// An unknown value is not listed, so it sets no limit. When only some clusters
+// report a value, their values set the limit. For the NUMA node IDs, this lists
+// only nodes that are known to exist, so a class that names a node of a cluster
+// with an unknown count can be shown as not compliant. The device lists are
 // always listed, with one exact entry per device, so a zone with no devices
 // permits none. The ranges have bounds and no default, so the policy is not
 // a valid class spec. It is only used as the right side of policy.Intersect.
@@ -289,12 +292,14 @@ func HardwareVersions(
 			lo = *v.Min
 		}
 	}
-	if v == nil && spec.UnlistedFieldPolicy != vmopv1.UnlistedFieldPolicyAllow {
-		lo, hi = def, def
-	}
 
+	// Lower def first, because hi can become def below. The smallest default
+	// can be above the smallest maximum when a cluster's default is unknown.
 	if hi > 0 {
 		lo, def = min(lo, hi), min(def, hi)
+	}
+	if v == nil && spec.UnlistedFieldPolicy != vmopv1.UnlistedFieldPolicyAllow {
+		lo, hi = def, def
 	}
 	return lo, def, hi
 }

@@ -145,6 +145,13 @@ var _ = Describe("ZonePolicy", Label(testlabels.API), func() {
 		Expect(*p.Hardware.VGPUs.Allowed).To(BeEmpty())
 		Expect(*p.Hardware.DynamicDirectPathIODevices.Allowed).To(BeEmpty())
 	})
+
+	It("keeps the known NUMA nodes when another cluster's count is unknown", func() {
+		known := vimv1.ConfigTarget{}
+		known.Status.MaxHostNumaNodes = 2
+		p := pkgvmclass.ZonePolicy([]vimv1.ConfigTarget{known, {}})
+		Expect(*p.Advanced.PNUMANodeAffinity.Allowed).To(Equal([]int32{0, 1}))
+	})
 })
 
 var _ = Describe("IntersectZone", Label(testlabels.API), func() {
@@ -300,6 +307,14 @@ var _ = Describe("HardwareVersions", Label(testlabels.API), func() {
 	It("uses the default version only for a Deny class that does not list the version", func() {
 		spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
 		Expect(versions()).To(Equal([]int32{20, 20, 20}))
+	})
+
+	It("lowers that version to the maximum of a cluster with an unknown default", func() {
+		spec.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+		ct := vimv1.ConfigTarget{}
+		ct.Status.MaxHardwareVersion = 19
+		cts = append(cts, ct)
+		Expect(versions()).To(Equal([]int32{19, 19, 19}))
 	})
 
 	It("keeps no version above the highest", func() {

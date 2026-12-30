@@ -344,6 +344,35 @@ func unitTestsReconcile() {
 				Expect(metav1.IsControlledBy(inv, vmClass)).To(BeTrue())
 			})
 
+			DescribeTable("replaces an inventory that is left from a deleted class of the same name",
+				func(leave func(*vmopv1.VirtualMachineClassInventory)) {
+					settle(vmClass)
+					Expect(classCond(vmopv1.VirtualMachineClassConditionCompatible)).ToNot(BeNil())
+					inv := inventory("zone-a")
+					Expect(inv.Status.ClassGeneration).To(Equal(vmClass.Generation))
+					leave(inv)
+					Expect(ctx.Client.Update(ctx, inv)).To(Succeed())
+
+					// Only the class is reconciled, so the inventory has no new result.
+					reconcileClass(vmClass)
+					inv = inventory("zone-a")
+					Expect(metav1.IsControlledBy(inv, vmClass)).To(BeTrue())
+					Expect(inv.Status).To(BeZero())
+					ready := classCond(vmopv1.VirtualMachineClassConditionReady)
+					Expect(ready.Status).To(Equal(metav1.ConditionUnknown))
+					Expect(ready.Message).To(ContainSubstring("zone-a"))
+
+					settle(vmClass)
+					Expect(inventory("zone-a").Status.CPU).ToNot(BeNil())
+				},
+				Entry("with the old class as its owner", func(inv *vmopv1.VirtualMachineClassInventory) {
+					inv.OwnerReferences[0].UID = "deleted-uid"
+				}),
+				Entry("with no owner, after a delete that orphans it", func(inv *vmopv1.VirtualMachineClassInventory) {
+					inv.OwnerReferences = nil
+				}),
+			)
+
 			DescribeTable("a failed write of an inventory",
 				func(writeErr error, changed bool) {
 					Expect(ctx.Client.Create(ctx, newConfigTarget("domain-c2", 32))).To(Succeed())

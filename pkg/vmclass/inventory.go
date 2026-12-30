@@ -89,6 +89,11 @@ func PatchInventoryLabels(
 // ApplyInventory creates the inventory, or sets its spec and owner to the given
 // ones. It does not write the labels and the status. The owner is the only one, so
 // the inventory is deleted with it.
+//
+// An inventory with another owner is left from a deleted object of the same name.
+// It is replaced and not changed, because its status describes that object: a
+// class that is created again has the same generation, so the old result would
+// look current.
 func ApplyInventory(
 	ctx context.Context,
 	c client.Client,
@@ -99,13 +104,34 @@ func ApplyInventory(
 	inv := &vmopv1.VirtualMachineClassInventory{
 		ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name},
 	}
-	if _, err := ctrlutil.CreateOrPatch(ctx, c, inv, func() error {
+	mutate := func() error {
 		inv.Spec = *spec.DeepCopy()
-		// The inventory can be left from a deleted owner of the same name.
 		inv.OwnerReferences = nil
 		return ctrlutil.SetControllerReference(owner, inv, c.Scheme(),
 			ctrlutil.WithBlockOwnerDeletion(false))
-	}); err != nil {
+	}
+
+	var old vmopv1.VirtualMachineClassInventory
+	err := c.Get(ctx, key, &old)
+	if client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("failed to get VirtualMachineClassInventory %s: %w", key, err)
+	}
+	if err == nil && !metav1.IsControlledBy(&old, owner) {
+		// The cache can be stale, so only delete the object that was read.
+		if err := c.Delete(ctx, &old, client.Preconditions{UID: &old.UID}); client.IgnoreNotFound(err) != nil {
+			return fmt.Errorf("failed to delete VirtualMachineClassInventory %s: %w", key, err)
+		}
+		// Do not read it again, because the cache can still have the old one.
+		if err := mutate(); err != nil {
+			return fmt.Errorf("failed to set the owner of VirtualMachineClassInventory %s: %w", key, err)
+		}
+		if err := c.Create(ctx, inv); err != nil {
+			return fmt.Errorf("failed to create VirtualMachineClassInventory %s: %w", key, err)
+		}
+		return nil
+	}
+
+	if _, err := ctrlutil.CreateOrPatch(ctx, c, inv, mutate); err != nil {
 		return fmt.Errorf("failed to create or patch VirtualMachineClassInventory %s: %w", key, err)
 	}
 	return nil

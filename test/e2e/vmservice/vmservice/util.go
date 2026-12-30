@@ -142,8 +142,8 @@ func VerifyVMClassCreate(wcpClient wcp.WorkloadManagementAPI, createSpec wcp.VMC
 func VerifyVMClassDeletion(wcpClient wcp.WorkloadManagementAPI, vmClassID string) {
 	err := wcpClient.DeleteVMClass(vmClassID)
 	if err != nil {
-		var dcliErr wcp.DcliError
-		if errors.As(err, &dcliErr) && strings.Contains(dcliErr.Response(), VMClassNotFound) {
+		var respErr wcp.ResponseError
+		if errors.As(err, &respErr) && strings.Contains(respErr.Response(), VMClassNotFound) {
 			framework.Logf("VMClass %q already gone during deletion; ignoring", vmClassID)
 			return
 		}
@@ -155,9 +155,9 @@ func VerifyVMClassDeletion(wcpClient wcp.WorkloadManagementAPI, vmClassID string
 		_, err := wcpClient.GetVMClassInfo(vmClassID)
 		g.Expect(err).To(HaveOccurred())
 
-		var dcliErr wcp.DcliError
-		g.Expect(errors.As(err, &dcliErr)).Should(BeTrue())
-		g.Expect(dcliErr.Response()).To(ContainSubstring(VMClassNotFound))
+		var respErr wcp.ResponseError
+		g.Expect(errors.As(err, &respErr)).Should(BeTrue())
+		g.Expect(respErr.Response()).To(ContainSubstring(VMClassNotFound))
 	}, 5*time.Minute, 10*time.Second).Should(Succeed(), "failed to delete vmClass %s", vmClassID)
 }
 
@@ -487,9 +487,9 @@ func EnsureVMClassPresent(wcpClient wcp.WorkloadManagementAPI, className string,
 		return nil
 	}
 
-	var dcliErr wcp.DcliError
-	Expect(errors.As(err, &dcliErr)).Should(BeTrue())
-	Expect(dcliErr.Response()).Should(ContainSubstring(VMClassNotFound))
+	var respErr wcp.ResponseError
+	Expect(errors.As(err, &respErr)).Should(BeTrue())
+	Expect(respErr.Response()).Should(ContainSubstring(VMClassNotFound))
 
 	classSpec, err := GenerateVMClassSpecFunction(className, params...)
 	Expect(err).ShouldNot(HaveOccurred())

@@ -5,8 +5,6 @@ package wcp
 
 import (
 	"context"
-	"errors"
-	"strings"
 	"time"
 
 	. "github.com/onsi/gomega"
@@ -158,12 +156,7 @@ func WaitForNamespaceDeleted(wcpClient WorkloadManagementAPI, namespaceForTest s
 	Eventually(func() bool {
 		_, err := wcpClient.GetNamespace(namespaceForTest)
 
-		var dcliErr DcliError
-		if err != nil && errors.As(err, &dcliErr) {
-			return strings.Contains(dcliErr.Response(), "com.vmware.vapi.std.errors.NotFound")
-		}
-
-		return false
+		return IsNotFound(err)
 	}, 6*time.Minute, 30*time.Second).Should(BeTrue(), "Namespace %s did not get DELETED in time", namespaceForTest)
 }
 

@@ -212,6 +212,7 @@ The primary configuration is in `vmservice/config/wcp.yaml`:
 | `STORAGE_CLASS` | Storage class for VMs | `wcpglobal-storage-profile` | ❌ |
 | `HOST_LOCAL_STORAGE_CLASS` | WaitForFirstConsumer storage class whose policy requires host-local storage, assigned to the test namespace. The VM-HOSTLOCAL-STORAGE specs that need it are skipped when unset | (unset) | ❌ |
 | `HOST_LOCAL_IMMEDIATE_STORAGE_CLASS` | Immediate storage class whose policy requires host-local storage, assigned to the test namespace. The VM-HOSTLOCAL-STORAGE specs that need it are skipped when unset | (unset) | ❌ |
+| `E2E_WCP_BACKEND` | How the framework talks to vCenter for WCP operations (namespaces, VM classes, content libraries, tags). The default `vapi` uses the vCenter REST API where an implementation exists and falls back to `dcli` over SSH (opened lazily) for the rest. `dcli` forces `dcli` for everything, e.g. against a build that does not expose an API over REST yet | `vapi` | ❌ |
 | `E2E_KUBECONFIG_PATH` | Supervisor kubeconfig path (set by `setup-testbed-env.sh --e2e`; a unique file per invocation avoids concurrent local runs stomping on each other) | `~/.kube/wcp-config` | ❌ |
 | `E2E_NAMESPACE` | Fixed namespace for tests | Random namespace | ✅ |
 | `TEST_FOCUS` | Ginkgo focus pattern | All tests | ✅ |

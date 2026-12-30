@@ -3,6 +3,8 @@
 
 package wcp
 
+import "slices"
+
 // Datastore represents VMODL output for datastore get on a vCenter.
 type Datastore struct {
 	Datastore string `json:"datastore"`
@@ -21,13 +23,6 @@ type BackingInfo struct {
 // StorageBackingInfo represents storage backing used for storing VMImages of the Content Library.
 type StorageBackingInfo struct {
 	StorageBackings []BackingInfo `json:"storage_backings"`
-}
-
-// SecurityPolicyInfo represents datastore backing used for storing VMImages of the Content Library.
-type SecurityPolicyInfo struct {
-	PolicyID      string            `json:"policy"`
-	Name          string            `json:"name"`
-	ItemTypeRules map[string]string `json:"item_type_rules"`
 }
 
 // SubscriptionInfo represents subscribed Content Library related information.
@@ -64,29 +59,6 @@ type ContentLibraryInfo struct {
 	ID               string           `json:"id"`
 }
 
-// ContentLibraryItemInfo represents VMODL output for a Content Library Item on a vCenter.
-type ContentLibraryItemInfo struct {
-	CreationTime       string                 `json:"creation_time"`
-	LastModifiedTime   string                 `json:"last_modified_time"`
-	Description        string                 `json:"description"`
-	Type               ContentLibraryItemType `json:"type"`
-	Version            string                 `json:"version"`
-	ContentVersion     string                 `json:"content_version"`
-	LibraryID          string                 `json:"library_id"`
-	Size               int                    `json:"size"`
-	Cached             bool                   `json:"cached"`
-	Name               string                 `json:"name"`
-	ID                 string                 `json:"id"`
-	SourceID           string                 `json:"source_id"`
-	SecurityCompliance bool                   `json:"security_compliance"`
-}
-
-type ProbeResult struct {
-	Status        string   `json:"status"`
-	SSLThumbprint string   `json:"ssl_thumbprint"`
-	ErrorMessages []string `json:"error_messages"`
-}
-
 // ContentLibraryItemType represents different types of supported Content Library Objects.
 type ContentLibraryItemType string
 
@@ -94,3 +66,33 @@ const (
 	OVF ContentLibraryItemType = "ovf"
 	ISO ContentLibraryItemType = "iso"
 )
+
+// mergeContentLibrarySpecs returns add followed by existing with duplicate
+// libraries removed. The first occurrence of a library wins.
+func mergeContentLibrarySpecs(add, existing []ContentLibrarySpec) []ContentLibrarySpec {
+	all := append(slices.Clone(add), existing...)
+	seen := make(map[string]struct{}, len(all))
+	specs := make([]ContentLibrarySpec, 0, len(all))
+
+	for _, cl := range all {
+		if _, ok := seen[cl.ContentLibrary]; !ok {
+			seen[cl.ContentLibrary] = struct{}{}
+			specs = append(specs, cl)
+		}
+	}
+
+	return specs
+}
+
+// removeContentLibrarySpecs returns existing without the given libraries.
+func removeContentLibrarySpecs(existing []ContentLibrarySpec, ids []string) []ContentLibrarySpec {
+	keep := make([]ContentLibrarySpec, 0, len(existing))
+
+	for _, cl := range existing {
+		if !slices.Contains(ids, cl.ContentLibrary) {
+			keep = append(keep, cl)
+		}
+	}
+
+	return keep
+}

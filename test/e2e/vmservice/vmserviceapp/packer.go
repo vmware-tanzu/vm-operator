@@ -259,7 +259,11 @@ func PackerSpec(ctx context.Context, inputGetter func() SpecInput) {
 		publishCLID := vmservice.CreateLocalContentLibrary(publishCLName, wcpClient)
 		// Registered before the attach cleanups below, so it runs after they detach the library.
 		DeferCleanup(func() {
-			Expect(wcpClient.DeleteLocalContentLibrary(publishCLID)).To(Succeed(), "failed to delete the publish content library, CL ID: %s", publishCLID)
+			// Detaching the library from the namespace is applied asynchronously, so the library can
+			// still be reported as in use for a short while after the detach call returns.
+			Eventually(func() error {
+				return wcpClient.DeleteLocalContentLibrary(publishCLID)
+			}, 20*time.Second, time.Second).Should(Succeed(), "failed to delete the publish content library, CL ID: %s", publishCLID)
 		})
 
 		By("Publishing to a non-writable content library", func() {

@@ -38,7 +38,27 @@ func MarshalData(src metav1.Object, dst metav1.Object) error {
 	}
 	delete(u, "metadata")
 
-	data, err := json.Marshal(u)
+	return marshalAnnotation(u, dst)
+}
+
+// MarshalSpecStatus stores the hub type metadata, spec and status in the
+// destination's conversion annotation. Use it for objects whose only other
+// top-level field is ObjectMeta, which conversion already carries separately.
+// Nested metadata, including template labels and annotations, is preserved.
+func MarshalSpecStatus[S, T any](typeMeta metav1.TypeMeta, spec *S, status *T, dst metav1.Object) error {
+	return marshalAnnotation(struct {
+		metav1.TypeMeta
+		Spec   *S `json:"spec"`
+		Status *T `json:"status"`
+	}{
+		TypeMeta: typeMeta,
+		Spec:     spec,
+		Status:   status,
+	}, dst)
+}
+
+func marshalAnnotation(src any, dst metav1.Object) error {
+	data, err := json.Marshal(src)
 	if err != nil {
 		return err
 	}

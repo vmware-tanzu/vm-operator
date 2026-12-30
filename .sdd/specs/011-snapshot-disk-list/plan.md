@@ -74,7 +74,7 @@ test/e2e/vmservice/
   }
   ```
 - Annotated with `+listType=map` and `+listMapKey=id`.
-- `v1alpha5` down-conversion drops `Disks` and serializes the hub object into `utilconversion` annotation. Up-conversion restores `Disks` from annotation when present.
+- `v1alpha5` down-conversion drops `Disks` and saves the hub type metadata, spec and status in the `vmoperator.vmware.com/conversion` annotation. Up-conversion restores `Disks` from annotation when present.
 - Configured CRD conversion webhook for `VirtualMachineSnapshot` across versions.
 
 ## Controller / provider impact

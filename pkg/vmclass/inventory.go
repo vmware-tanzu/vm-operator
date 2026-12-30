@@ -35,33 +35,64 @@ func StoredInventoryName(className, zone string) string {
 	return name + "-" + hash
 }
 
-// StoredInventoryLabels returns the labels of the inventory that holds the
-// computed result of a class of the system namespace in a zone. Other clients use
-// them to find it. The controllers use StoredResultIndex, because two classes can
-// have the same spec.name. A value that is too long for a label is left out. That
-// can only be a class with no spec.name, whose object name is used instead.
-func StoredInventoryLabels(class *vmopv1.VirtualMachineClass, zone string) map[string]string {
-	name := class.Spec.Name
-	if name == "" {
-		name = class.Name
+// SetInventoryLabels sets the labels with the zone of the inventory and with each
+// of the classes, and removes the labels of other classes. It keeps labels that
+// have nothing to do with either. The labels are for other clients. The
+// controllers use indexes, because two classes can have the same spec.name.
+//
+// A name that is not valid in a label is left out. That can only be a class with
+// no spec.name, whose object name is used instead and can be too long.
+func SetInventoryLabels(inv *vmopv1.VirtualMachineClassInventory, classes []vmopv1.VirtualMachineClass) {
+	labels := map[string]string{}
+	for k, v := range inv.Labels {
+		if !strings.HasPrefix(k, vmopv1.VirtualMachineClassInventoryClassLabelPrefix) {
+			labels[k] = v
+		}
 	}
-	labels := map[string]string{
-		vmopv1.VirtualMachineClassInventoryClassNameLabel: name,
-		corev1.LabelTopologyZone:                          zone,
+	if len(validation.IsValidLabelValue(inv.Spec.Zone)) == 0 {
+		labels[corev1.LabelTopologyZone] = inv.Spec.Zone
 	}
-	maps.DeleteFunc(labels, func(_, v string) bool { return len(v) > validation.LabelValueMaxLength })
-	return labels
+	for i := range classes {
+		name := classes[i].Spec.Name
+		if name == "" {
+			name = classes[i].Name
+		}
+		key := vmopv1.VirtualMachineClassInventoryClassLabelPrefix + name
+		if len(validation.IsQualifiedName(key)) == 0 {
+			labels[key] = ""
+		}
+	}
+	inv.Labels = labels
 }
 
-// ApplyInventory creates the inventory, or sets its spec, labels and owner to the
-// given ones. It keeps other labels, and does not write the status. The owner controls the inventory, so the
+// PatchInventoryLabels sets the labels of the inventory, see SetInventoryLabels,
+// and writes them when they changed.
+func PatchInventoryLabels(
+	ctx context.Context,
+	c client.Client,
+	inv *vmopv1.VirtualMachineClassInventory,
+	classes []vmopv1.VirtualMachineClass) error {
+
+	base := inv.DeepCopy()
+	SetInventoryLabels(inv, classes)
+	if maps.Equal(base.Labels, inv.Labels) {
+		return nil
+	}
+	if err := c.Patch(ctx, inv, client.MergeFrom(base)); client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("failed to patch labels of VirtualMachineClassInventory %s: %w",
+			client.ObjectKeyFromObject(inv), err)
+	}
+	return nil
+}
+
+// ApplyInventory creates the inventory, or sets its spec and owner to the given
+// ones. It does not write the labels and the status. The owner controls the inventory, so the
 // inventory is deleted with it.
 func ApplyInventory(
 	ctx context.Context,
 	c client.Client,
 	key client.ObjectKey,
 	spec vmopv1.VirtualMachineClassInventorySpec,
-	labels map[string]string,
 	owner client.Object) error {
 
 	inv := &vmopv1.VirtualMachineClassInventory{
@@ -69,10 +100,6 @@ func ApplyInventory(
 	}
 	if _, err := ctrlutil.CreateOrPatch(ctx, c, inv, func() error {
 		inv.Spec = *spec.DeepCopy()
-		if len(labels) > 0 && inv.Labels == nil {
-			inv.Labels = map[string]string{}
-		}
-		maps.Copy(inv.Labels, labels)
 		// The inventory can be left from a deleted owner of the same name.
 		inv.OwnerReferences = nil
 		return ctrlutil.SetControllerReference(owner, inv, c.Scheme(),

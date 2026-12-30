@@ -186,6 +186,10 @@ func inventoryUnitTests() {
 			Expect(inv.Status.ClassNames).To(Equal([]string{"small"}))
 			Expect(inv.Status.ClassGeneration).To(Equal(int64(4)))
 			Expect(inv.Status.ObservedGeneration).To(Equal(int64(3)))
+			Expect(inv.Labels).To(Equal(map[string]string{
+				"topology.kubernetes.io/zone":       "zone-a",
+				"class.vmoperator.vmware.com/small": "",
+			}))
 			Expect(ready(inv).Status).To(Equal(metav1.ConditionTrue))
 			Expect(pkgcond.Conditions(inv.Status.Conditions).
 				GetReason(vmopv1.VirtualMachineClassConditionCompatible)).
@@ -199,6 +203,11 @@ func inventoryUnitTests() {
 			Expect(ctx.Client.Create(ctx, newInventory(ns, "two", hardware, "small", "tiny", "gone"))).To(Succeed())
 			inv := reconcile("two")
 			Expect(inv.Status.ClassNames).To(Equal([]string{"small", "tiny"}))
+			Expect(inv.Labels).To(Equal(map[string]string{
+				"topology.kubernetes.io/zone":       "zone-a",
+				"class.vmoperator.vmware.com/small": "",
+				"class.vmoperator.vmware.com/tiny":  "",
+			}))
 			Expect(inv.Status.CPU.Max).To(HaveValue(Equal(int32(64))))
 			Expect(inv.Status.CPU.Default).To(BeNil())
 			Expect(inv.Status.ClassGeneration).To(BeZero())
@@ -314,6 +323,7 @@ func inventoryUnitTests() {
 			Expect(ctx.Client.Delete(ctx, newClass(ns, "cl1", nil))).To(Succeed())
 			cleared := reconcile("zone-a")
 			Expect(cleared.Status).To(BeZero())
+			Expect(cleared.Labels).To(Equal(map[string]string{"topology.kubernetes.io/zone": "zone-a"}))
 			Expect(reconcile("zone-a").ResourceVersion).To(Equal(cleared.ResourceVersion))
 
 			By("using it again for the next class")
@@ -489,8 +499,8 @@ func inventoryIntgTests() {
 		By("finding the inventory of a class in a zone with the name of its copy")
 		var found vmopv1.VirtualMachineClassInventoryList
 		Expect(ctx.Client.List(ctx, &found, client.InNamespace(systemNS), client.MatchingLabels{
-			vmopv1.VirtualMachineClassInventoryClassNameLabel: largeCopy.Name,
-			corev1.LabelTopologyZone:                          "zone-b",
+			vmopv1.VirtualMachineClassInventoryClassLabelPrefix + largeCopy.Name: "",
+			corev1.LabelTopologyZone: "zone-b",
 		})).To(Succeed())
 		Expect(found.Items).To(HaveLen(1))
 		Expect(found.Items[0].Spec.ClassNames).To(Equal([]string{largeCopy.Spec.ExternalID}))
@@ -504,6 +514,11 @@ func inventoryIntgTests() {
 			g.Expect(ctx.Client.List(ctx, &list, client.InNamespace(ctx.Namespace))).To(Succeed())
 			g.Expect(list.Items).To(HaveLen(1))
 			inv := &list.Items[0]
+			g.Expect(inv.Labels).To(Equal(map[string]string{
+				"topology.kubernetes.io/zone":       "zone-a",
+				"class.vmoperator.vmware.com/large": "",
+				"class.vmoperator.vmware.com/small": "",
+			}))
 			g.Expect(inv.Status.ClassNames).To(Equal([]string{"large", "small"}))
 			g.Expect(metav1.IsControlledBy(inv, zoneA)).To(BeTrue())
 			c := pkgcond.Conditions(inv.Status.Conditions).Get(vmopv1.VirtualMachineClassConditionCompatible)

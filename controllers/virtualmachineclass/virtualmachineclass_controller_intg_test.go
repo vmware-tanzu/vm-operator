@@ -329,8 +329,6 @@ func intgTestsReconcile() {
 		)
 
 		BeforeEach(func() {
-			// The namespace has no class, so the controller has nothing to
-			// write.
 			inv = &vmopv1.VirtualMachineClassInventory{
 				ObjectMeta: metav1.ObjectMeta{Name: "by-hand", Namespace: ctx.Namespace},
 				Spec: vmopv1.VirtualMachineClassInventorySpec{
@@ -412,17 +410,19 @@ func intgTestsReconcile() {
 			}
 		})
 
+		// The controller also writes this inventory, and clears its status because
+		// the namespace has no class. A dry run validates the status and returns
+		// what would be stored, and a patch does not conflict with the controller.
 		updateStatus := func() error {
+			base := inv.DeepCopy()
 			inv.Status = status
-			return ctx.Client.Status().Update(ctx, inv)
+			return ctx.Client.Status().Patch(ctx, inv, client.MergeFrom(base), client.DryRunAll)
 		}
 
 		It("Should persist the sections", func() {
 			Expect(updateStatus()).To(Succeed())
 
-			obj := &vmopv1.VirtualMachineClassInventory{}
-			Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(inv), obj)).To(Succeed())
-			z := obj.Status
+			z := inv.Status
 			Expect(z.Memory).To(BeNil())
 			Expect(z.CPU.Default).To(HaveValue(Equal(int32(2))))
 			Expect(z.CPUAdvanced.IOMMUEnabled.Default).To(HaveValue(BeFalse()))

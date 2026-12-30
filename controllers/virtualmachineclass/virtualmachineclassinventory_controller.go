@@ -63,8 +63,8 @@ func NewInventoryReconciler(
 	}
 }
 
-// InventoryReconciler writes the status of each VirtualMachineClassInventory from
-// its spec, and nothing else writes it. The class reconciler creates the
+// InventoryReconciler writes the status and the labels of each
+// VirtualMachineClassInventory from its spec, and nothing else writes them. The class reconciler creates the
 // inventories and writes their spec.
 type InventoryReconciler struct {
 	client.Client
@@ -93,6 +93,9 @@ func (r *InventoryReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	}
 	results, err := r.results(ctx, inv, classes)
 	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := pkgvmclass.PatchInventoryLabels(ctx, r.Client, inv, classes); err != nil {
 		return ctrl.Result{}, err
 	}
 

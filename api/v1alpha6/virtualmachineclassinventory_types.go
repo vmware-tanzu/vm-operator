@@ -8,15 +8,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// VirtualMachineClassInventoryClassNameLabel is the label with the name of the
-// class on an inventory in the system namespace: the spec.name of the class,
-// which is the metadata.name of its copies in other namespaces. Such an inventory
+// VirtualMachineClassInventoryClassLabelPrefix is the prefix of the labels that
+// name the classes that an inventory covers. There is one label for each class,
+// with the class's spec.name after the prefix and an empty value. An inventory
 // also has the label topology.kubernetes.io/zone.
-//
-// Two classes in the system namespace can have the same spec.name. To find the
-// inventory of a class, list with both labels, and take the one whose
-// spec.classNames is the spec.externalID of the class.
-const VirtualMachineClassInventoryClassNameLabel = GroupName + "/class-name"
+const VirtualMachineClassInventoryClassLabelPrefix = "class." + GroupName + "/"
 
 // VirtualMachineClassInventorySource is where the values of an inventory come
 // from.
@@ -194,11 +190,12 @@ type VirtualMachineClassInventoryStatus struct {
 // have for the classes that are in the namespace. A class of the namespace is a
 // copy of the system class with the name in its spec.externalID.
 //
-// To find the system inventory of a class in a zone, list with the labels
-// vmoperator.vmware.com/class-name, which is the name of the class in its
-// namespace, and topology.kubernetes.io/zone. Two system classes can have the
-// same class name, so take the inventory whose spec.classNames is the
-// spec.externalID of the class.
+// Each inventory has the label topology.kubernetes.io/zone, and one label for each
+// class that it covers: class.vmoperator.vmware.com/ followed by the spec.name of
+// the class, with an empty value. Two classes in the system namespace can have the
+// same spec.name. To find the system inventory of a class, list with both labels,
+// and take the one whose spec.classNames has only the spec.externalID of the
+// class.
 //
 // The merged policy covers what at least one class permits: the smallest min and
 // the largest max, the union of the allowed values, and a true boolean default

@@ -333,8 +333,8 @@ metadata:
   namespace: vmware-system-vmop
   generation: 1
   labels:
-    vmoperator.vmware.com/class-name: large
     topology.kubernetes.io/zone: zone-2
+    class.vmoperator.vmware.com/large: ""
   ownerReferences:
   - {kind: VirtualMachineClass, name: large, controller: true}
 spec:
@@ -363,6 +363,10 @@ metadata:
   name: zone-2
   namespace: team-a
   generation: 1
+  labels:
+    topology.kubernetes.io/zone: zone-2
+    class.vmoperator.vmware.com/large: ""
+    class.vmoperator.vmware.com/small: ""
   ownerReferences:
   - {kind: Zone, name: zone-2, controller: true}
 spec:
@@ -383,11 +387,13 @@ status:
 **Who writes what** (decided 2026-12-29). Each part has one writer:
 
 - The class controller creates the inventories and writes their `spec`, deletes the ones of zones that are gone, and sets the conditions of the class from the stored results. Only this step depends on the namespace.
-- The inventory controller writes the `status` of every inventory from its `spec`. It gets a result for each class, from the hardware (`source: Hardware`) or from the stored result (`source: Inventory`), and merges the results. It does not depend on the namespace.
+- The inventory controller writes the `status` and the labels of every inventory from its `spec`. It gets a result for each class, from the hardware (`source: Hardware`) or from the stored result (`source: Inventory`), and merges the results. It does not depend on the namespace.
 
 An owner reference can't cross namespaces, so the controllers watch the stored results to update the other namespaces.
 
-**Names and labels in the system namespace** (decided 2026-12-29). The hash in the name is made from the class id and the zone. A dash is valid in both, so `gpu` with `large-zone-1` and `gpu-large` with `zone-1` would otherwise have the same name. A name that is too long is cut before the hash. A client that starts from a class in another namespace finds the inventory in two steps: (1) list with the labels `vmoperator.vmware.com/class-name`, the `metadata.name` of its class, and `topology.kubernetes.io/zone`; (2) take the one whose `spec.classNames` is the `spec.externalID` of its class. The first label is the `spec.name` of the system class. It has at most 63 characters, so it always fits in a label, and the id, with up to 200, does not. Step 2 is needed because two system classes can have the same `spec.name`. A class with no `spec.name` gets its object name as the label, or no label when that is longer than 63 characters. Inventories in other namespaces have no labels, because their name is the zone name.
+**Names in the system namespace** (decided 2026-12-29). The hash in the name is made from the class id and the zone. A dash is valid in both, so `gpu` with `large-zone-1` and `gpu-large` with `zone-1` would otherwise have the same name. A name that is too long is cut before the hash.
+
+**Labels** (decided 2026-12-29). They are for clients other than the controllers, and follow one rule for every inventory: `topology.kubernetes.io/zone` is the zone, and there is one label `class.vmoperator.vmware.com/<class name>`, with an empty value, for each class in `status.classNames`. The class name is the `spec.name` of the class. It has at most 63 characters, so it always fits; the id, with up to 200, does not. A class with no `spec.name` uses its object name, and has no label when that is longer than 63 characters. A client that starts from a class in another namespace finds the system inventory in two steps: (1) list with both labels; (2) take the one whose `spec.classNames` has only the `spec.externalID` of its class. Step 2 is needed because two system classes can have the same `spec.name`.
 
 **Classes that are gone.** The inventories of a system class are deleted with the class. The inventories of a namespace stay when its last class is gone, with an empty status, and the next class uses them again. They are deleted with the `Zone`. A delete with `--cascade=orphan` leaves the inventories of a system class, also with an empty status.
 

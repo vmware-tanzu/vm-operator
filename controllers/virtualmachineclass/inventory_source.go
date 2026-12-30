@@ -36,9 +36,6 @@ type sourceZone struct {
 	// inventory is the name of the inventory for the zone.
 	inventory string
 
-	// labels are the labels of the inventory.
-	labels map[string]string
-
 	// owner is the object that the inventory is deleted with.
 	owner client.Object
 }
@@ -74,7 +71,6 @@ func sourceFor(
 				src.zones = append(src.zones, sourceZone{
 					name:      zone.Name,
 					inventory: pkgvmclass.StoredInventoryName(class.Name, zone.Name),
-					labels:    pkgvmclass.StoredInventoryLabels(class, zone.Name),
 					owner:     class,
 				})
 			}
@@ -109,7 +105,6 @@ func (s *inventorySource) apply(ctx context.Context, c client.Client) error {
 				Zone:       zone.name,
 				ClassNames: s.classNames,
 			},
-			zone.labels,
 			zone.owner); err != nil {
 			return err
 		}

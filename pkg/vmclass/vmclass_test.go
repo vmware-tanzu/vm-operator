@@ -1495,6 +1495,46 @@ var _ = Describe("SetInventoryStatus for a merge", Label(testlabels.API), func()
 	})
 })
 
+var _ = Describe("SetInventoryLabels", Label(testlabels.API), func() {
+	class := func(id, name string) vmopv1.VirtualMachineClass {
+		c := vmopv1.VirtualMachineClass{}
+		c.Name, c.Spec.Name = id, name
+		return c
+	}
+
+	DescribeTable("sets the zone and one label for each class",
+		func(before map[string]string, classes []vmopv1.VirtualMachineClass, want map[string]string) {
+			inv := &vmopv1.VirtualMachineClassInventory{}
+			inv.Labels, inv.Spec.Zone = before, "zone-a"
+			pkgvmclass.SetInventoryLabels(inv, classes)
+			want["topology.kubernetes.io/zone"] = "zone-a"
+			Expect(inv.Labels).To(Equal(want))
+		},
+		Entry("with the name of the class and not its id", nil,
+			[]vmopv1.VirtualMachineClass{class("large-id", "large")},
+			map[string]string{"class.vmoperator.vmware.com/large": ""}),
+		Entry("with every class", nil,
+			[]vmopv1.VirtualMachineClass{class("a", "large"), class("b", "small.v2")},
+			map[string]string{
+				"class.vmoperator.vmware.com/large":    "",
+				"class.vmoperator.vmware.com/small.v2": "",
+			}),
+		Entry("without a class that is gone, and keeps other labels",
+			map[string]string{
+				"class.vmoperator.vmware.com/gone": "",
+				"topology.kubernetes.io/zone":      "wrong",
+				"example.com/other":                "kept",
+			}, nil,
+			map[string]string{"example.com/other": "kept"}),
+		Entry("with the object name of a class that has no name", nil,
+			[]vmopv1.VirtualMachineClass{class(strings.Repeat("c", 63), "")},
+			map[string]string{"class.vmoperator.vmware.com/" + strings.Repeat("c", 63): ""}),
+		Entry("without an object name that is too long for a label", nil,
+			[]vmopv1.VirtualMachineClass{class(strings.Repeat("c", 64), "")},
+			map[string]string{}),
+	)
+})
+
 var _ = Describe("Stored inventories", Label(testlabels.API), func() {
 	hardware := func(classNames ...string) *vmopv1.VirtualMachineClassInventory {
 		return &vmopv1.VirtualMachineClassInventory{Spec: vmopv1.VirtualMachineClassInventorySpec{
@@ -1527,28 +1567,6 @@ var _ = Describe("Stored inventories", Label(testlabels.API), func() {
 		// The name is cut after a dash.
 		c := pkgvmclass.StoredInventoryName(strings.Repeat("c", 235), "zone")
 		Expect(validation.IsDNS1123Subdomain(c)).To(BeEmpty())
-	})
-
-	It("have labels with the name of the class and the zone", func() {
-		class := &vmopv1.VirtualMachineClass{}
-		class.Name = "large-id"
-		class.Spec.Name = "large"
-		Expect(pkgvmclass.StoredInventoryLabels(class, "zone-a")).To(Equal(map[string]string{
-			"vmoperator.vmware.com/class-name": "large",
-			"topology.kubernetes.io/zone":      "zone-a",
-		}))
-	})
-
-	It("use the object name of a class with no name, unless it is too long", func() {
-		class := &vmopv1.VirtualMachineClass{}
-		class.Name = strings.Repeat("c", 63)
-		Expect(pkgvmclass.StoredInventoryLabels(class, "zone-a")).To(
-			HaveKeyWithValue(vmopv1.VirtualMachineClassInventoryClassNameLabel, class.Name))
-
-		class.Name += "c"
-		Expect(pkgvmclass.StoredInventoryLabels(class, "zone-a")).To(Equal(map[string]string{
-			"topology.kubernetes.io/zone": "zone-a",
-		}))
 	})
 
 	It("are found by class and zone", func() {

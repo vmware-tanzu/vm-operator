@@ -83,6 +83,18 @@ func NewClient(ctx context.Context, config Config) (*Client, error) {
 // Idle time before a keepalive will be invoked.
 const keepAliveIdleTime = 5 * time.Minute
 
+// SafeURLString returns the string form of the URL without any user
+// information, so a client URL can be logged without risk of leaking
+// credentials embedded in it.
+func SafeURLString(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	safe := *u
+	safe.User = nil
+	return safe.String()
+}
+
 // SoapKeepAliveHandlerFn returns a keepalive handler function suitable for use
 // with the SOAP handler. In case the connectivity to VC is down long enough,
 // the session expires. Further attempts to use the client yield
@@ -102,12 +114,12 @@ func SoapKeepAliveHandlerFn(
 			log.Info("Re-authenticating vim client")
 			if err = sm.Login(ctx, userInfo); err != nil {
 				if IsInvalidLogin(err) {
-					log.Error(err, "Invalid login in keepalive handler", "url", sc.URL())
+					log.Error(err, "Invalid login in keepalive handler", "url", SafeURLString(sc.URL()))
 					return err
 				}
 			}
 		} else if err != nil {
-			log.Error(err, "Error in vim25 client's keepalive handler", "url", sc.URL())
+			log.Error(err, "Error in vim25 client's keepalive handler", "url", SafeURLString(sc.URL()))
 		}
 
 		return nil
@@ -131,11 +143,11 @@ func RestKeepAliveHandlerFn(
 			// session is Unauthorized.
 			log.Info("Re-authenticating REST client")
 			if err = c.Login(ctx, userInfo); err != nil {
-				log.Error(err, "Invalid login in keepalive handler", "url", c.URL())
+				log.Error(err, "Invalid login in keepalive handler", "url", SafeURLString(c.URL()))
 				return err
 			}
 		} else if err != nil {
-			log.Error(err, "Error in rest client's keepalive handler", "url", c.URL())
+			log.Error(err, "Error in rest client's keepalive handler", "url", SafeURLString(c.URL()))
 		}
 
 		return nil

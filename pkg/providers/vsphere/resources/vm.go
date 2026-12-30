@@ -19,6 +19,7 @@ import (
 	ctxop "github.com/vmware-tanzu/vm-operator/pkg/context/operation"
 	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
+	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/internal"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	taskutil "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/task"
@@ -98,7 +99,7 @@ func (vm *VirtualMachine) Reconfigure(
 	}
 
 	logger := pkglog.FromContextOrDefault(ctx)
-	logger.Info("Reconfiguring VM", "configSpec", pkgutil.SafeConfigSpecToString(configSpec))
+	internal.LogSanitized(ctx, logger, "Reconfiguring VM", "configSpec", *configSpec, pkgutil.SanitizeConfigSpec)
 
 	reconfigureTask, err := vm.vcVirtualMachine.Reconfigure(ctx, *configSpec)
 	if err != nil {
@@ -234,7 +235,7 @@ func (vm *VirtualMachine) GetNetworkDevices(ctx context.Context) (object.Virtual
 }
 
 func (vm *VirtualMachine) Customize(ctx context.Context, spec vimtypes.CustomizationSpec) error {
-	vm.logger.V(5).Info("Customize", "spec", spec)
+	internal.LogSanitized(ctx, vm.logger.V(5), "Customize", "customizationSpec", spec, internal.SanitizeCustomizationSpec)
 
 	ctxop.MarkUpdate(ctx)
 

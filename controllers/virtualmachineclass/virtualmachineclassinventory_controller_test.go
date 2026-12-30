@@ -713,4 +713,45 @@ func inventoryIntgTests() {
 			g.Expect(get(g, ctx.Namespace, "zone-a").Status).To(BeZero())
 		}).Should(Succeed())
 	})
+
+	It("stops writing when nothing changes", func() {
+		create(newAvailabilityZone("zone-a", "domain-c1"))
+		createWithStatus(newConfigTarget("domain-c1", 64))
+		create(newNamespaceZone(ctx.Namespace, "zone-a"))
+
+		// The two copies share the inventory of the zone.
+		for _, namespace := range []string{systemNS, ctx.Namespace} {
+			create(newClass(namespace, "small", cpuRange(1, 2, 8)))
+			create(newClass(namespace, "large", cpuRange(4, 4, 128)))
+		}
+		expectCPU(ctx.Namespace, "zone-a", "1", "", "64")
+
+		// versions returns the resource version of each class and inventory. It
+		// changes with each write that changes the object, so a loop between the
+		// controllers keeps changing it.
+		versions := func(g Gomega) map[string]string {
+			out := map[string]string{}
+			for _, namespace := range []string{systemNS, ctx.Namespace} {
+				var classes vmopv1.VirtualMachineClassList
+				g.Expect(ctx.Client.List(ctx, &classes, client.InNamespace(namespace))).To(Succeed())
+				for _, class := range classes.Items {
+					g.Expect(class.Status.Conditions).ToNot(BeEmpty())
+					out["class/"+namespace+"/"+class.Name] = class.ResourceVersion
+				}
+				var inventories vmopv1.VirtualMachineClassInventoryList
+				g.Expect(ctx.Client.List(ctx, &inventories, client.InNamespace(namespace))).To(Succeed())
+				for _, inv := range inventories.Items {
+					g.Expect(inv.Status.Conditions).ToNot(BeEmpty())
+					out["inventory/"+namespace+"/"+inv.Name] = inv.ResourceVersion
+				}
+			}
+			return out
+		}
+		// The last writes can still be on their way, so try again until there is
+		// a quiet period. With a loop there is none.
+		Eventually(func(g Gomega) {
+			before := versions(g)
+			g.Consistently(versions, "2s", "100ms").Should(Equal(before))
+		}).Should(Succeed())
+	})
 }

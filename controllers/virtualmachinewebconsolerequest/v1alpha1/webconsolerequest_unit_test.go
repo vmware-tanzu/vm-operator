@@ -14,6 +14,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmopv1a1 "github.com/vmware-tanzu/vm-operator/api/v1alpha1"
@@ -112,6 +113,29 @@ func unitTestsReconcile() {
 		ctx = nil
 		initObjects = nil
 		reconciler = nil
+	})
+
+	Context("Reconcile", func() {
+		BeforeEach(func() {
+			// The VM is intentionally absent from the fake client.
+			initObjects = append(initObjects, wcr)
+		})
+
+		When("the VM cannot be fetched", func() {
+			It("returns an error and emits an event naming the VM", func() {
+				_, err := reconciler.Reconcile(
+					ctx,
+					ctrl.Request{NamespacedName: client.ObjectKeyFromObject(wcr)})
+				Expect(err).To(MatchError(ContainSubstring(
+					`failed to get subject vm dummy-vm`)))
+
+				var event string
+				Eventually(ctx.Events).Should(Receive(&event))
+				Expect(event).To(ContainSubstring("VirtualMachine Not Found"))
+				Expect(event).To(ContainSubstring(
+					`failed to get VirtualMachine "dummy-vm"`))
+			})
+		})
 	})
 
 	Context("ReconcileNormal", func() {

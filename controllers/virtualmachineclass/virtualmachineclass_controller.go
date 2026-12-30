@@ -280,9 +280,14 @@ func (r *Reconciler) reconcileInventories(
 		return nil
 	}
 
-	results := make([]pkgvmclass.Result, len(src.zones))
-	for i, zone := range src.zones {
-		status, err := storedResult(ctx, r.Client, systemClass, zone.name)
+	zones := src.classZones(class)
+	results := make([]pkgvmclass.Result, len(zones))
+	for i, zone := range zones {
+		if !src.hasZone(zone) || !pkgvmclass.HasZone(systemClass, zone) {
+			results[i] = pkgvmclass.Result{Name: zone, NotAvailable: true}
+			continue
+		}
+		status, err := storedResult(ctx, r.Client, systemClass, zone)
 		if err != nil {
 			return err
 		}
@@ -291,7 +296,7 @@ func (r *Reconciler) reconcileInventories(
 			// and that reconciles this class again.
 			return nil
 		}
-		results[i] = pkgvmclass.Result{Name: zone.name, Status: status}
+		results[i] = pkgvmclass.Result{Name: zone, Status: status}
 	}
 	pkgvmclass.SetClassStatus(class, results)
 	return nil

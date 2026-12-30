@@ -46,7 +46,8 @@ type VirtualMachineClassInventorySpec struct {
 
 	// ClassNames lists the names of the VirtualMachineClass objects, in the
 	// namespace of the inventory, that the inventory covers. The list holds at
-	// most 256 unique names. The policies of more than one class are merged.
+	// most 256 unique names. The policies of more than one class are merged. A
+	// class whose spec.zones does not have the zone is left out.
 	// If unset, the inventory covers every class in its namespace, including
 	// classes that are added later.
 	// +optional
@@ -89,7 +90,9 @@ type VirtualMachineClassInventoryStatus struct {
 	ClassGeneration int64 `json:"classGeneration,omitempty"`
 
 	// ClassNames lists the names of the VirtualMachineClass objects that the
-	// status describes.
+	// status describes. It includes a class that has the zone but is not
+	// available there. The message of the VirtualMachineClassReady condition
+	// names that class.
 	// If unset, the inventory has not been evaluated yet, or its classes are
 	// gone.
 	// +optional
@@ -183,12 +186,13 @@ type VirtualMachineClassInventoryStatus struct {
 // VirtualMachineClass objects in one zone. VM Operator creates and updates
 // inventories; do not edit them.
 //
-// In the system namespace there is one inventory for each class in each zone.
-// It holds the policy of the class clamped to the hardware of the zone. In any
-// other namespace with classes there is one inventory for each zone of the
+// In the system namespace there is one inventory for each class in each of its
+// zones. It holds the policy of the class clamped to the hardware of the zone. In
+// any other namespace with classes there is one inventory for each zone of the
 // namespace, with the name of the zone. It merges what the system inventories
-// have for the classes that are in the namespace. A class of the namespace is a
-// copy of the system class with the name in its spec.externalID.
+// have for the classes of the namespace that have the zone. A class of the
+// namespace is a copy of the system class with the name in its spec.externalID. A
+// class has the zones in its spec.zones, or every zone when that is unset.
 //
 // Each inventory has the label topology.kubernetes.io/zone, and one label for each
 // class that it covers: class.vmoperator.vmware.com/ followed by the spec.name of

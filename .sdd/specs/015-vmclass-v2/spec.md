@@ -433,7 +433,7 @@ One spec, one release (decided 2026-12-08). Everything in this spec ships in thi
 
 ## Open questions
 
-- An association zone outside the namespace or the class is reported per zone in the `VirtualMachineClassInventory` (`ZoneNotInNamespace`, `ZoneNotInClass`), not rejected, because a zone can leave the namespace or the class after the association is written (T010). [NEEDS CLARIFICATION: implementation: whether the provider's namespace API also rejects such a zone up front.]
+- An association zone outside the namespace or the class is reported in the class conditions (`VirtualMachineClassReady=False`, and the message names the zone), not rejected, because a zone can leave the namespace or the class after the association is written (T010). [NEEDS CLARIFICATION: implementation: whether the provider's namespace API also rejects such a zone up front.]
 - [NEEDS CLARIFICATION: Confirmation from its owners that the zone's unreserved-DirectPath setting applies to VMs of non-reserved classes with devices and to privileged VMs without a class.] Working assumption: it does.
 - [NEEDS CLARIFICATION: Reserved capacity: RP3 profiles not tied to a class and how VCFA discovers them; RP8 read access to reservations for a later per-zone status.] Findings in WIKI page 3118085468.
 - Provider-side open items (platform behavior on a changed profile or a resize, profile naming across Supervisors, external readers of `reservedSlots`, the class API generator, namespace-copy sign-off, default classes, the vpxd config field drift check) are tracked in the provider's spec; vm-operator tasks that depend on them say so.

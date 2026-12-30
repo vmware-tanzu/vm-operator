@@ -110,8 +110,8 @@ func (r *InventoryReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	})
 }
 
-// classes returns the classes that the inventory covers. A class that is gone or
-// is being deleted is left out.
+// classes returns the classes that the inventory covers. A class that is gone, is
+// being deleted or does not have the zone of the inventory is left out.
 func (r *InventoryReconciler) classes(
 	ctx context.Context,
 	inv *vmopv1.VirtualMachineClassInventory) ([]vmopv1.VirtualMachineClass, error) {
@@ -138,7 +138,7 @@ func (r *InventoryReconciler) classes(
 
 	classes := make([]vmopv1.VirtualMachineClass, 0, len(found))
 	for i := range found {
-		if found[i].DeletionTimestamp.IsZero() {
+		if found[i].DeletionTimestamp.IsZero() && pkgvmclass.HasZone(&found[i], inv.Spec.Zone) {
 			classes = append(classes, found[i])
 		}
 	}
@@ -175,14 +175,15 @@ func (r *InventoryReconciler) results(
 	return results, nil
 }
 
-// stored returns what was already computed for the class in the zone.
+// stored returns what was already computed for the class in the zone, or nil when
+// there is no result or the system class does not have the zone.
 func (r *InventoryReconciler) stored(
 	ctx context.Context,
 	class *vmopv1.VirtualMachineClass,
 	zone string) (*vmopv1.VirtualMachineClassInventoryStatus, error) {
 
 	systemClass, err := getSystemClass(ctx, r.Client, class)
-	if err != nil || systemClass == nil {
+	if err != nil || systemClass == nil || !pkgvmclass.HasZone(systemClass, zone) {
 		return nil, err
 	}
 	return storedResult(ctx, r.Client, systemClass, zone)

@@ -292,6 +292,34 @@ func unitTestsReconcile() {
 				Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionTrue))
 			})
 
+			It("has an inventory only for the zones that the class lists", func() {
+				settle(vmClass)
+				Expect(list()).To(HaveLen(2))
+
+				vmClass.Spec.Zones = &[]string{"zone-a"}
+				settle(vmClass)
+				Expect(list()).To(HaveLen(1))
+				inventory("zone-a")
+				// zone-b is not ready, but the class does not have it.
+				Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionTrue))
+
+				By("naming a zone that does not exist")
+				vmClass.Spec.Zones = &[]string{"zone-a", "zone-x"}
+				settle(vmClass)
+				Expect(list()).To(HaveLen(1))
+				ready := classCond(vmopv1.VirtualMachineClassConditionReady)
+				Expect(ready.Reason).To(Equal(vmopv1.VirtualMachineClassReasonZonesNotReady))
+				Expect(ready.Message).To(Equal("the class is not available in zones: zone-x"))
+
+				By("having none for an empty list")
+				vmClass.Spec.Zones = &[]string{}
+				settle(vmClass)
+				Expect(list()).To(BeEmpty())
+				ready = classCond(vmopv1.VirtualMachineClassConditionReady)
+				Expect(ready.Reason).To(Equal(vmopv1.VirtualMachineClassReasonZonesNotReady))
+				Expect(ready.Message).To(Equal("there are no zones"))
+			})
+
 			It("creates a deleted inventory again", func() {
 				settle(vmClass)
 				Expect(ctx.Client.Delete(ctx, inventory("zone-a"))).To(Succeed())
@@ -397,6 +425,46 @@ func unitTestsReconcile() {
 					reconcileClass(classCopy)
 					Expect(list(client.InNamespace(ns))).To(HaveLen(1))
 				})
+
+				It("keeps the inventories of the namespace, whatever zones a class lists", func() {
+					Expect(ctx.Client.Create(ctx, newNamespaceZone(ns, "zone-b"))).To(Succeed())
+					for _, zones := range []*[]string{{"zone-a"}, {}, nil} {
+						classCopy.Spec.Zones = zones
+						reconcileClass(classCopy)
+						Expect(list(client.InNamespace(ns))).To(HaveLen(2))
+					}
+				})
+
+				DescribeTable("only looks at the zones that the class lists",
+					func(systemZones, copyZones *[]string, message string) {
+						Expect(ctx.Client.Create(ctx, newNamespaceZone(ns, "zone-b"))).To(Succeed())
+						Expect(ctx.Client.Create(ctx, newConfigTarget("domain-c2", 32))).To(Succeed())
+						vmClass.Spec.Zones = systemZones
+						Expect(ctx.Client.Update(ctx, vmClass)).To(Succeed())
+						settle(vmClass)
+						classCopy.Spec.Zones = copyZones
+						reconcileClass(classCopy)
+
+						c := pkgcond.Conditions(classCopy.Status.Conditions).Get(vmopv1.VirtualMachineClassConditionReady)
+						Expect(c).ToNot(BeNil())
+						Expect(c.Message).To(Equal(message))
+						if message == "" {
+							Expect(c.Status).To(Equal(metav1.ConditionTrue))
+						} else {
+							Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonZonesNotReady))
+						}
+					},
+					Entry("every zone when unset", nil, nil, ""),
+					Entry("a zone that both have", &[]string{"zone-a"}, &[]string{"zone-a"}, ""),
+					Entry("a zone that the namespace does not have", nil, &[]string{"zone-a", "zone-c"},
+						"the class is not available in zones: zone-c"),
+					Entry("only a zone that the namespace does not have", nil, &[]string{"zone-c"},
+						"the class is not available in zones: zone-c"),
+					Entry("a zone that the system class does not have", &[]string{"zone-a"}, &[]string{"zone-a", "zone-b"},
+						"the class is not available in zones: zone-b"),
+					Entry("every zone of the namespace when only the system class lists zones", &[]string{"zone-a"}, nil,
+						"the class is not available in zones: zone-b"),
+				)
 
 				It("is not evaluated when the system class has no result or is gone", func() {
 					notEvaluated := func() {

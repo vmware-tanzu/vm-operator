@@ -20,7 +20,8 @@ import (
 )
 
 // inventorySource says which inventories show a class: one for each zone, all
-// with the same source and class names.
+// with the same source and class names. Classes can share an inventory, so zones
+// can have a zone that the class does not have, see classZones.
 type inventorySource struct {
 	namespace  string
 	source     vmopv1.VirtualMachineClassInventorySource
@@ -28,7 +29,7 @@ type inventorySource struct {
 	zones      []sourceZone
 }
 
-// sourceZone is a zone that a class covers.
+// sourceZone is a zone that has an inventory.
 type sourceZone struct {
 	// name is the name of the zone.
 	name string
@@ -43,12 +44,12 @@ type sourceZone struct {
 // sourceFor returns the inventories that show the class. This is the only place
 // that decides by namespace:
 //
-//   - A class in the system namespace covers every availability zone. It has an
-//     inventory of its own in each one, computed from the hardware.
+//   - A class in the system namespace has an inventory of its own in each of its
+//     availability zones, computed from the hardware.
 //   - A class in any other namespace is a copy of a class in the system
-//     namespace, and covers the zones of its namespace. Each zone has one
-//     inventory for all the classes of the namespace, merged from what was
-//     computed for the system classes.
+//     namespace. Each zone of the namespace has one inventory for all its
+//     classes, merged from what was computed for the system classes. It does not
+//     depend on the zones of one class, because the classes share it.
 //
 // A zone that is being deleted is left out.
 func sourceFor(
@@ -67,7 +68,7 @@ func sourceFor(
 			return nil, fmt.Errorf("failed to list availability zones: %w", err)
 		}
 		for i := range list.Items {
-			if zone := &list.Items[i]; zone.DeletionTimestamp.IsZero() {
+			if zone := &list.Items[i]; zone.DeletionTimestamp.IsZero() && pkgvmclass.HasZone(class, zone.Name) {
 				src.zones = append(src.zones, sourceZone{
 					name:      zone.Name,
 					inventory: pkgvmclass.StoredInventoryName(class.Name, zone.Name),
@@ -92,6 +93,24 @@ func sourceFor(
 		}
 	}
 	return src, nil
+}
+
+// hasZone reports whether the zone has an inventory.
+func (s *inventorySource) hasZone(name string) bool {
+	return slices.ContainsFunc(s.zones, func(z sourceZone) bool { return z.name == name })
+}
+
+// classZones returns the names of the zones that the class has: the ones it
+// lists, even when there is no such zone, or else every zone.
+func (s *inventorySource) classZones(class *vmopv1.VirtualMachineClass) []string {
+	if class.Spec.Zones != nil {
+		return *class.Spec.Zones
+	}
+	names := make([]string, len(s.zones))
+	for i := range s.zones {
+		names[i] = s.zones[i].name
+	}
+	return names
 }
 
 // apply creates or updates the inventory of each zone, and deletes the ones of
@@ -122,7 +141,7 @@ func (s *inventorySource) apply(ctx context.Context, c client.Client) error {
 		inv := &list.Items[i]
 		if inv.Spec.Source != s.source ||
 			!slices.Equal(inv.Spec.ClassNames, s.classNames) ||
-			slices.ContainsFunc(s.zones, func(z sourceZone) bool { return z.name == inv.Spec.Zone }) {
+			s.hasZone(inv.Spec.Zone) {
 
 			continue
 		}

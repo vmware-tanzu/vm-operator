@@ -926,6 +926,15 @@ var _ = Describe("Class status", Label(testlabels.API), func() {
 			Expect(cond(class.Status.Conditions, compatibleType)).To(BeNil())
 		})
 
+		It("names a zone it cannot be available in, with no result to wait for", func() {
+			pkgvmclass.SetClassStatus(class, []pkgvmclass.Result{{Name: "zone-c", NotAvailable: true}})
+			c := cond(class.Status.Conditions, readyType)
+			Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonZonesNotReady))
+			Expect(c.Message).To(Equal("the class is not available in zones: zone-c"))
+			Expect(cond(class.Status.Conditions, compatibleType)).To(BeNil())
+			Expect(class.Status.ObservedGeneration).To(Equal(int64(3)))
+		})
+
 		It("is not ready when it has no zones", func() {
 			pkgvmclass.SetClassStatus(class, []pkgvmclass.Result{result("zone-a", true, true, "", "")})
 			pkgvmclass.SetClassStatus(class, nil)
@@ -941,6 +950,15 @@ var _ = Describe("Class status", Label(testlabels.API), func() {
 			pkgvmclass.SetClassStatus(class, []pkgvmclass.Result{result("zone-a", false, false, "", "")})
 			Expect(cond(class.Status.Conditions, compatibleType)).To(BeNil())
 		})
+	})
+
+	It("HasZone treats unset zones as every zone, and an empty list as none", func() {
+		Expect(pkgvmclass.HasZone(class, "zone-a")).To(BeTrue())
+		class.Spec.Zones = &[]string{"zone-a"}
+		Expect(pkgvmclass.HasZone(class, "zone-a")).To(BeTrue())
+		Expect(pkgvmclass.HasZone(class, "zone-b")).To(BeFalse())
+		class.Spec.Zones = &[]string{}
+		Expect(pkgvmclass.HasZone(class, "zone-a")).To(BeFalse())
 	})
 
 	It("SetEvaluationFailed keeps Compatible and observedGeneration", func() {

@@ -350,6 +350,43 @@ func inventoryUnitTests() {
 			Expect(ready(inv).Message).To(Equal("classes not available in the zone: cl2"))
 		})
 
+		setZones := func(namespace, name string, zones ...string) {
+			GinkgoHelper()
+			class := &vmopv1.VirtualMachineClass{}
+			Expect(ctx.Client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, class)).To(Succeed())
+			// A nil slice is null in JSON, which is unset and not empty.
+			list := append([]string{}, zones...)
+			class.Spec.Zones = &list
+			Expect(ctx.Client.Update(ctx, class)).To(Succeed())
+		}
+
+		It("leaves out a class that does not list the zone", func() {
+			setZones(ns, "cl2", "zone-b")
+			inv := reconcile("zone-a")
+			Expect(inv.Status.ClassNames).To(Equal([]string{"cl1"}))
+			Expect(inv.Status.CPU).To(Equal(cpuRange(1, 2, 8)))
+			Expect(ready(inv).Message).To(BeEmpty())
+			Expect(inv.Labels).ToNot(HaveKey("class.vmoperator.vmware.com/cl2"))
+
+			By("clearing it when no class lists the zone")
+			setZones(ns, "cl1")
+			Expect(reconcile("zone-a").Status).To(BeZero())
+
+			By("using a class again that lists the zone")
+			setZones(ns, "cl2", "zone-a", "zone-b")
+			Expect(reconcile("zone-a").Status.ClassNames).To(Equal([]string{"cl2"}))
+		})
+
+		It("names a class whose system class does not list the zone", func() {
+			// The result of the zone is still there.
+			setZones(systemNamespace(), "cl2", "zone-b")
+			inv := reconcile("zone-a")
+			Expect(inv.Status.ClassNames).To(Equal([]string{"cl1", "cl2"}))
+			Expect(inv.Status.CPU).To(Equal(cpuRange(1, 2, 8)))
+			Expect(ready(inv).Status).To(Equal(metav1.ConditionTrue))
+			Expect(ready(inv).Message).To(Equal("classes not available in the zone: cl2"))
+		})
+
 		It("does not use the result of a deleted class with the same name", func() {
 			Expect(ctx.Client.Delete(ctx, newClass(systemNamespace(), "cl2", nil))).To(Succeed())
 			again := newClass(systemNamespace(), "cl2", nil)
@@ -544,6 +581,57 @@ func inventoryIntgTests() {
 		zoneB := newNamespaceZone(ctx.Namespace, "zone-b")
 		create(zoneB)
 		expectCPU(ctx.Namespace, "zone-b", "1", "", "32")
+
+		By("following the zones of a class")
+		setZones := func(namespace, name string, zones *[]string) {
+			GinkgoHelper()
+			Eventually(func(g Gomega) {
+				class := &vmopv1.VirtualMachineClass{}
+				g.Expect(ctx.Client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, class)).To(Succeed())
+				class.Spec.Zones = zones
+				g.Expect(ctx.Client.Update(ctx, class)).To(Succeed())
+			}).Should(Succeed())
+		}
+		expectClasses := func(zone, unavailable string, names ...string) {
+			GinkgoHelper()
+			Eventually(func(g Gomega) {
+				inv := get(g, ctx.Namespace, zone)
+				g.Expect(inv.Status.ClassNames).To(Equal(names))
+				c := pkgcond.Conditions(inv.Status.Conditions).Get(vmopv1.VirtualMachineClassConditionReady)
+				g.Expect(c).ToNot(BeNil())
+				g.Expect(c.Message).To(Equal(unavailable))
+			}).Should(Succeed())
+		}
+		expectReadyMessage := func(message string) {
+			GinkgoHelper()
+			Eventually(func(g Gomega) {
+				class := &vmopv1.VirtualMachineClass{}
+				g.Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(largeCopy), class)).To(Succeed())
+				c := pkgcond.Conditions(class.Status.Conditions).Get(vmopv1.VirtualMachineClassConditionReady)
+				g.Expect(c).ToNot(BeNil())
+				g.Expect(c.Message).To(Equal(message))
+			}).Should(Succeed())
+		}
+		setZones(systemNS, "large-id", &[]string{"zone-a"})
+		Eventually(func(g Gomega) {
+			err := ctx.Client.Get(ctx, client.ObjectKey{
+				Namespace: systemNS, Name: systemInventory("large-id", "zone-b"),
+			}, &vmopv1.VirtualMachineClassInventory{})
+			g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		}).Should(Succeed())
+		expectClasses("zone-b", "classes not available in the zone: large", "large", "small")
+		expectReadyMessage("the class is not available in zones: zone-b")
+
+		setZones(ctx.Namespace, "large", &[]string{"zone-a"})
+		expectClasses("zone-a", "", "large", "small")
+		expectClasses("zone-b", "", "small")
+		expectReadyMessage("")
+
+		setZones(ctx.Namespace, "large", nil)
+		setZones(systemNS, "large-id", nil)
+		expectCPU(systemNS, systemInventory("large-id", "zone-b"), "4", "4", "32")
+		expectClasses("zone-b", "", "large", "small")
+		expectReadyMessage("")
 
 		By("following the hardware of a zone")
 		Eventually(func(g Gomega) {

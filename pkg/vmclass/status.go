@@ -44,6 +44,17 @@ type Result struct {
 	// Status is the status of the inventory of the class in the zone, or nil
 	// when the class was not evaluated there yet.
 	Status *vmopv1.VirtualMachineClassInventoryStatus
+
+	// NotAvailable is true when the class cannot be evaluated in the zone,
+	// because the class or its namespace does not have the zone. Status is then
+	// nil, and there is no result to wait for.
+	NotAvailable bool
+}
+
+// HasZone reports whether the zones of the class include the zone. A class that
+// does not list its zones has every zone.
+func HasZone(class *vmopv1.VirtualMachineClass, zone string) bool {
+	return class.Spec.Zones == nil || slices.Contains(*class.Spec.Zones, zone)
 }
 
 // ready reports whether the class is available in the zone.
@@ -162,7 +173,9 @@ func SetClassStatus(class *vmopv1.VirtualMachineClass, zones []Result) {
 	zones = slices.Clone(zones)
 	slices.SortFunc(zones, func(a, b Result) int { return cmp.Compare(a.Name, b.Name) })
 
-	if len(zones) > 0 && !slices.ContainsFunc(zones, func(r Result) bool { return r.Status != nil }) {
+	if len(zones) > 0 && !slices.ContainsFunc(zones, func(r Result) bool {
+		return r.Status != nil || r.NotAvailable
+	}) {
 		SetNotEvaluated(class)
 		return
 	}

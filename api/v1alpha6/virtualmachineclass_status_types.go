@@ -60,8 +60,9 @@ const (
 
 	// VirtualMachineClassReasonZonesNotReady is the reason for a False
 	// VirtualMachineClassReady condition on a class when it has no zones, or
-	// when at least one zone is not ready. The message names the zones that are
-	// not ready.
+	// when it is not available in at least one of its zones. This includes a zone
+	// that the class lists but its namespace, or the class it was copied from,
+	// does not have. The message names these zones.
 	VirtualMachineClassReasonZonesNotReady = "ZonesNotReady"
 
 	// VirtualMachineClassReasonEvaluationFailed is the reason for a False

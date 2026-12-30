@@ -476,3 +476,24 @@ var _ = Describe("Client", Label(testlabels.VCSim), func() {
 		})
 	})
 })
+
+var _ = Describe("SafeURLString", func() {
+	It("should return an empty string for a nil URL", func() {
+		Expect(client.SafeURLString(nil)).To(BeEmpty())
+	})
+
+	It("should drop the user information", func() {
+		u := &url.URL{
+			Scheme: "https",
+			Host:   "vc.example.com:443",
+			Path:   "/sdk",
+			User:   url.UserPassword("administrator", "s3cr3t-pa55w0rd"),
+		}
+		out := client.SafeURLString(u)
+		Expect(out).To(Equal("https://vc.example.com:443/sdk"))
+		Expect(out).ToNot(ContainSubstring("s3cr3t"))
+		Expect(out).ToNot(ContainSubstring("administrator"))
+		// The input must not be mutated.
+		Expect(u.User).ToNot(BeNil())
+	})
+})

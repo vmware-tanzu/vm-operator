@@ -319,7 +319,7 @@ func trimBackupFields(obj client.Object) {
 func getEncodedVMYaml(vm *vmopv1.VirtualMachine) (string, error) {
 	vmYAML, err := k8syaml.Marshal(vm)
 	if err != nil {
-		return "", fmt.Errorf("failed to marshal VM into YAML %+v: %w", vm, err)
+		return "", fmt.Errorf("failed to marshal VM %s/%s into YAML: %w", vm.Namespace, vm.Name, err)
 	}
 
 	return pkgutil.EncodeGzipBase64(string(vmYAML))

@@ -53,6 +53,7 @@ import (
 	vcclient "github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/client"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/clustermodules"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/constants"
+	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/internal"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/network"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/placement"
 	res "github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/resources"
@@ -2561,7 +2562,7 @@ func (vs *vSphereVMProvider) vmCreateGenConfigSpec(
 		return err
 	}
 
-	vmCtx.Logger.V(4).Info("Completed generating config spec for VM create", "ConfigSpec", createArgs.ConfigSpec)
+	internal.LogSanitized(vmCtx, vmCtx.Logger.V(4), "Completed generating config spec for VM create", "configSpec", createArgs.ConfigSpec, pkgutil.SanitizeConfigSpec)
 
 	return nil
 }

@@ -385,3 +385,33 @@ var _ = Describe("IsInfraMaintenanceFault", func() {
 type nilMethodFault struct{}
 
 func (nilMethodFault) GetMethodFault() *vimtypes.MethodFault { return nil }
+
+var _ = Describe("SafeTaskInfoString", func() {
+	It("should handle a nil TaskInfo", func() {
+		Expect(task.SafeTaskInfoString(nil)).To(Equal("<nil>"))
+	})
+
+	It("should include the key, state, and error message", func() {
+		taskInfo := &vimtypes.TaskInfo{
+			Key:   "task-1",
+			State: vimtypes.TaskInfoStateError,
+			Error: &vimtypes.LocalizedMethodFault{
+				LocalizedMessage: "reconfigure failed",
+			},
+		}
+		Expect(task.SafeTaskInfoString(taskInfo)).To(
+			Equal(`key=task-1 state=error error="reconfigure failed"`))
+	})
+
+	It("should not include the task arguments or result", func() {
+		taskInfo := &vimtypes.TaskInfo{
+			Key:    "task-2",
+			State:  vimtypes.TaskInfoStateSuccess,
+			Result: "s3cr3t-result",
+			Reason: &vimtypes.TaskReasonUser{UserName: "s3cr3t-user"},
+		}
+		out := task.SafeTaskInfoString(taskInfo)
+		Expect(out).To(Equal("key=task-2 state=success"))
+		Expect(out).ToNot(ContainSubstring("s3cr3t"))
+	})
+})

@@ -6,6 +6,7 @@ package virtualmachineclass_test
 
 import (
 	"slices"
+	"strconv"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -141,7 +142,7 @@ func intgTestsReconcile() {
 				z := getZone(g)
 				g.Expect(z.CPU).ToNot(BeNil())
 				g.Expect(z.CPU.Max).ToNot(BeNil())
-				return z.CPU.Max.String()
+				return strconv.Itoa(int(*z.CPU.Max))
 			}
 
 			BeforeEach(func() {
@@ -219,8 +220,8 @@ func intgTestsReconcile() {
 				By("reporting Narrowed when the hardware is below the class max")
 				Eventually(func(g Gomega) {
 					g.Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(systemClass), systemClass)).To(Succeed())
-					systemClass.Spec.CPU.Min = ptr.To(resource.MustParse("1"))
-					systemClass.Spec.CPU.Max = ptr.To(resource.MustParse("48"))
+					systemClass.Spec.CPU.Min = ptr.To[int32](1)
+					systemClass.Spec.CPU.Max = ptr.To[int32](48)
 					g.Expect(ctx.Client.Update(ctx, systemClass)).To(Succeed())
 				}).Should(Succeed())
 				setMaxCPUs(32)
@@ -346,10 +347,10 @@ func intgTestsReconcile() {
 
 			zone = vmopv1.VirtualMachineClassZoneStatus{
 				Name: "zone-a",
-				CPU: &vmopv1.ResourceQuantityRange{
-					Min:     ptr.To(resource.MustParse("1")),
-					Max:     ptr.To(resource.MustParse("6")),
-					Default: ptr.To(resource.MustParse("2")),
+				CPU: &vmopv1.IntRange{
+					Min:     ptr.To[int32](1),
+					Max:     ptr.To[int32](6),
+					Default: ptr.To[int32](2),
 				},
 				CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
 					IOMMUEnabled: &vmopv1.BoolPolicy{Default: ptr.To(false), AllowOverride: ptr.To(true)},
@@ -430,7 +431,7 @@ func intgTestsReconcile() {
 			Expect(obj.Status.Zones).To(HaveLen(1))
 			z := obj.Status.Zones[0]
 			Expect(z.Memory).To(BeNil())
-			Expect(z.CPU.Default.Equal(resource.MustParse("2"))).To(BeTrue())
+			Expect(z.CPU.Default).To(HaveValue(Equal(int32(2))))
 			Expect(z.CPUAdvanced.IOMMUEnabled.Default).To(HaveValue(BeFalse()))
 			Expect(z.Conditions).To(HaveLen(1))
 			Expect(z.Resources.Requests.CPUFrequency.Max).To(HaveValue(Equal(vmopv1.CPUFrequency("2.4GHz"))))
@@ -456,7 +457,7 @@ func intgTestsReconcile() {
 		})
 
 		It("Should reject a default outside the bounds", func() {
-			zone.CPU.Default = ptr.To(resource.MustParse("8"))
+			zone.CPU.Default = ptr.To[int32](8)
 			Expect(updateStatus()).To(MatchError(ContainSubstring("default must not exceed max")))
 		})
 

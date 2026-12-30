@@ -292,6 +292,7 @@ spec:
                                 If unset, any valid value is allowed.
                               items:
                                 format: int32
+                                maximum: 2147483647
                                 minimum: 0
                                 type: integer
                               maxItems: 256
@@ -307,6 +308,7 @@ spec:
                                     Max is the inclusive upper bound, 0 or greater and not less than min.
                                     If unset, the class sets no maximum count.
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 0
                                   type: integer
                                 min:
@@ -314,6 +316,7 @@ spec:
                                     Min is the inclusive lower bound, 0 or greater.
                                     If unset, the class sets no minimum count.
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 0
                                   type: integer
                               type: object
@@ -330,6 +333,7 @@ spec:
                                 If unset, a VM gets no values by default.
                               items:
                                 format: int32
+                                maximum: 2147483647
                                 minimum: 0
                                 type: integer
                               maxItems: 64
@@ -342,6 +346,7 @@ spec:
                                 If unset, no value is denied.
                               items:
                                 format: int32
+                                maximum: 2147483647
                                 minimum: 0
                                 type: integer
                               maxItems: 64
@@ -612,44 +617,35 @@ spec:
                         is not valid in the zone.
                       properties:
                         default:
-                          anyOf:
-                          - type: integer
-                          - type: string
                           description: |-
-                            Default is the value supplied by this class, as a quantity
-                            string, for example "4" for a vCPU count or "8Gi" for memory. It must be
-                            set when min or max is set, and must be within them.
+                            Default is the value supplied by the class. It must be set when min or max
+                            is set, and must be within them.
                             If unset, the class supplies no default value.
-                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                          x-kubernetes-int-or-string: true
+                          format: int32
+                          maximum: 2147483647
+                          type: integer
                         max:
-                          anyOf:
-                          - type: integer
-                          - type: string
                           description: |-
-                            Max is the inclusive upper bound, as a quantity string, for
-                            example "16" for a vCPU count or "64Gi" for memory.
+                            Max is the inclusive upper bound.
                             If unset, the range has no upper bound.
-                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                          x-kubernetes-int-or-string: true
+                          format: int32
+                          maximum: 2147483647
+                          type: integer
                         min:
-                          anyOf:
-                          - type: integer
-                          - type: string
                           description: |-
-                            Min is the inclusive lower bound, as a quantity string, for
-                            example "2" for a vCPU count or "4Gi" for memory.
+                            Min is the inclusive lower bound.
                             If unset, the range has no lower bound.
-                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                          x-kubernetes-int-or-string: true
+                          format: int32
+                          maximum: 2147483647
+                          type: integer
                       type: object
                       x-kubernetes-validations:
                       - message: default must not be below min
-                        rule: '!has(self.min) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.min)))
-                          >= 0'
+                        rule: '!has(self.min) || !has(self.default) || self.default
+                          >= self.min'
                       - message: default must not exceed max
-                        rule: '!has(self.max) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.max)))
-                          <= 0'
+                        rule: '!has(self.max) || !has(self.default) || self.default
+                          <= self.max'
                     cpuAdvanced:
                       description: |-
                         CPUAdvanced describes the resolved advanced CPU policy.
@@ -835,18 +831,21 @@ spec:
                                     is set, and must be within them.
                                     If unset, the class supplies no default value.
                                   format: int32
+                                  maximum: 2147483647
                                   type: integer
                                 max:
                                   description: |-
                                     Max is the inclusive upper bound.
                                     If unset, the range has no upper bound.
                                   format: int32
+                                  maximum: 2147483647
                                   type: integer
                                 min:
                                   description: |-
                                     Min is the inclusive lower bound.
                                     If unset, the range has no lower bound.
                                   format: int32
+                                  maximum: 2147483647
                                   type: integer
                               type: object
                               x-kubernetes-validations:
@@ -903,18 +902,21 @@ spec:
                                     is set, and must be within them.
                                     If unset, the class supplies no default value.
                                   format: int32
+                                  maximum: 2147483647
                                   type: integer
                                 max:
                                   description: |-
                                     Max is the inclusive upper bound.
                                     If unset, the range has no upper bound.
                                   format: int32
+                                  maximum: 2147483647
                                   type: integer
                                 min:
                                   description: |-
                                     Min is the inclusive lower bound.
                                     If unset, the range has no lower bound.
                                   format: int32
+                                  maximum: 2147483647
                                   type: integer
                               type: object
                               x-kubernetes-validations:
@@ -968,6 +970,7 @@ spec:
                                           Max is the inclusive upper bound, 0 or greater and not less than min.
                                           If unset, the class sets no maximum count.
                                         format: int32
+                                        maximum: 2147483647
                                         minimum: 0
                                         type: integer
                                       min:
@@ -975,6 +978,7 @@ spec:
                                           Min is the inclusive lower bound, 0 or greater.
                                           If unset, the class sets no minimum count.
                                         format: int32
+                                        maximum: 2147483647
                                         minimum: 0
                                         type: integer
                                     type: object
@@ -1027,6 +1031,7 @@ spec:
                                     Max is the inclusive upper bound, 0 or greater and not less than min.
                                     If unset, the class sets no maximum count.
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 0
                                   type: integer
                                 min:
@@ -1034,6 +1039,7 @@ spec:
                                     Min is the inclusive lower bound, 0 or greater.
                                     If unset, the class sets no minimum count.
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 0
                                   type: integer
                               type: object
@@ -1167,6 +1173,7 @@ spec:
                                           Max is the inclusive upper bound, 0 or greater and not less than min.
                                           If unset, the class sets no maximum count.
                                         format: int32
+                                        maximum: 2147483647
                                         minimum: 0
                                         type: integer
                                       min:
@@ -1174,6 +1181,7 @@ spec:
                                           Min is the inclusive lower bound, 0 or greater.
                                           If unset, the class sets no minimum count.
                                         format: int32
+                                        maximum: 2147483647
                                         minimum: 0
                                         type: integer
                                     type: object
@@ -1228,6 +1236,7 @@ spec:
                                     Max is the inclusive upper bound, 0 or greater and not less than min.
                                     If unset, the class sets no maximum count.
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 0
                                   type: integer
                                 min:
@@ -1235,6 +1244,7 @@ spec:
                                     Min is the inclusive lower bound, 0 or greater.
                                     If unset, the class sets no minimum count.
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 0
                                   type: integer
                               type: object
@@ -1301,18 +1311,21 @@ spec:
                                 is set, and must be within them.
                                 If unset, the class supplies no default value.
                               format: int32
+                              maximum: 2147483647
                               type: integer
                             max:
                               description: |-
                                 Max is the inclusive upper bound.
                                 If unset, the range has no upper bound.
                               format: int32
+                              maximum: 2147483647
                               type: integer
                             min:
                               description: |-
                                 Min is the inclusive lower bound.
                                 If unset, the range has no lower bound.
                               format: int32
+                              maximum: 2147483647
                               type: integer
                           type: object
                           x-kubernetes-validations:
@@ -1335,8 +1348,8 @@ spec:
                           - type: string
                           description: |-
                             Default is the value supplied by this class, as a quantity
-                            string, for example "4" for a vCPU count or "8Gi" for memory. It must be
-                            set when min or max is set, and must be within them.
+                            string, for example "8Gi". It must be set when min or max is set, and must
+                            be within them.
                             If unset, the class supplies no default value.
                           pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                           x-kubernetes-int-or-string: true
@@ -1346,7 +1359,7 @@ spec:
                           - type: string
                           description: |-
                             Max is the inclusive upper bound, as a quantity string, for
-                            example "16" for a vCPU count or "64Gi" for memory.
+                            example "64Gi".
                             If unset, the range has no upper bound.
                           pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                           x-kubernetes-int-or-string: true
@@ -1356,7 +1369,7 @@ spec:
                           - type: string
                           description: |-
                             Min is the inclusive lower bound, as a quantity string, for
-                            example "2" for a vCPU count or "4Gi" for memory.
+                            example "4Gi".
                             If unset, the range has no lower bound.
                           pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                           x-kubernetes-int-or-string: true
@@ -1449,6 +1462,7 @@ spec:
                                     Max is the inclusive upper bound, 0 or greater and not less than min.
                                     If unset, the class sets no maximum count.
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 0
                                   type: integer
                                 min:
@@ -1456,6 +1470,7 @@ spec:
                                     Min is the inclusive lower bound, 0 or greater.
                                     If unset, the class sets no minimum count.
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 0
                                   type: integer
                               type: object
@@ -1747,8 +1762,8 @@ spec:
                                   - type: string
                                   description: |-
                                     Default is the value supplied by this class, as a quantity
-                                    string, for example "4" for a vCPU count or "8Gi" for memory. It must be
-                                    set when min or max is set, and must be within them.
+                                    string, for example "8Gi". It must be set when min or max is set, and must
+                                    be within them.
                                     If unset, the class supplies no default value.
                                   pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                   x-kubernetes-int-or-string: true
@@ -1758,7 +1773,7 @@ spec:
                                   - type: string
                                   description: |-
                                     Max is the inclusive upper bound, as a quantity string, for
-                                    example "16" for a vCPU count or "64Gi" for memory.
+                                    example "64Gi".
                                     If unset, the range has no upper bound.
                                   pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                   x-kubernetes-int-or-string: true
@@ -1768,7 +1783,7 @@ spec:
                                   - type: string
                                   description: |-
                                     Min is the inclusive lower bound, as a quantity string, for
-                                    example "2" for a vCPU count or "4Gi" for memory.
+                                    example "4Gi".
                                     If unset, the range has no lower bound.
                                   pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                   x-kubernetes-int-or-string: true
@@ -1854,8 +1869,8 @@ spec:
                                   - type: string
                                   description: |-
                                     Default is the value supplied by this class, as a quantity
-                                    string, for example "4" for a vCPU count or "8Gi" for memory. It must be
-                                    set when min or max is set, and must be within them.
+                                    string, for example "8Gi". It must be set when min or max is set, and must
+                                    be within them.
                                     If unset, the class supplies no default value.
                                   pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                   x-kubernetes-int-or-string: true
@@ -1865,7 +1880,7 @@ spec:
                                   - type: string
                                   description: |-
                                     Max is the inclusive upper bound, as a quantity string, for
-                                    example "16" for a vCPU count or "64Gi" for memory.
+                                    example "64Gi".
                                     If unset, the range has no upper bound.
                                   pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                   x-kubernetes-int-or-string: true
@@ -1875,7 +1890,7 @@ spec:
                                   - type: string
                                   description: |-
                                     Min is the inclusive lower bound, as a quantity string, for
-                                    example "2" for a vCPU count or "4Gi" for memory.
+                                    example "4Gi".
                                     If unset, the range has no lower bound.
                                   pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                   x-kubernetes-int-or-string: true

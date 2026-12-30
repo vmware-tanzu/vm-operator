@@ -37,19 +37,17 @@ import (
 // the policy. IntersectZone applies it.
 func ZonePolicy(cts []vimv1.ConfigTarget) vmopv1.VirtualMachineClassSpec {
 	var (
-		maxCPUs, maxMem *resource.Quantity
-		maxNuma, maxHW  int32
-		vgpus           = map[string]struct{}{}
-		devices         = map[[2]int64]struct{}{}
+		maxMem                  *resource.Quantity
+		maxCPUs, maxNuma, maxHW int32
+		vgpus                   = map[string]struct{}{}
+		devices                 = map[[2]int64]struct{}{}
 	)
 
 	for i := range cts {
 		s := &cts[i].Status
 
-		if v := int64(s.MaxCPUsPerVM); v > 0 {
-			if maxCPUs == nil || v < maxCPUs.Value() {
-				maxCPUs = resource.NewQuantity(v, resource.DecimalSI)
-			}
+		if v := s.MaxCPUsPerVM; v > 0 && (maxCPUs == 0 || v < maxCPUs) {
+			maxCPUs = v
 		}
 		if q := s.SupportedMaxMem; q != nil && q.Sign() > 0 {
 			if maxMem == nil || q.Cmp(*maxMem) < 0 {
@@ -74,8 +72,8 @@ func ZonePolicy(cts []vimv1.ConfigTarget) vmopv1.VirtualMachineClassSpec {
 	spec := vmopv1.VirtualMachineClassSpec{
 		UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyAllow,
 	}
-	if maxCPUs != nil {
-		spec.CPU = &vmopv1.ResourceQuantityRange{Max: maxCPUs}
+	if maxCPUs > 0 {
+		spec.CPU = &vmopv1.IntRange{Max: &maxCPUs}
 	}
 	if maxMem != nil {
 		spec.Memory = &vmopv1.ResourceQuantityRange{Max: maxMem}
@@ -155,13 +153,13 @@ func OptionsPolicy(
 
 	if hw := co.HardwareOptions; hw != nil {
 		var (
-			maxCPUs        int64
+			maxCPUs        int32
 			minMem, maxMem *resource.Quantity
 			maxCPS         int32
 			maxNuma        int32
 		)
 		if len(hw.NumCPU) > 0 {
-			maxCPUs = int64(slices.Max(hw.NumCPU))
+			maxCPUs = slices.Max(hw.NumCPU)
 		}
 		if o := hw.NumCoresPerSocket; o != nil {
 			maxCPS = o.Max
@@ -175,7 +173,7 @@ func OptionsPolicy(
 		}
 
 		if g := guestVersion(guest, hw.HardwareVersion); g != nil {
-			if v := int64(g.SupportedMaxCPUs); v > 0 && (maxCPUs == 0 || v < maxCPUs) {
+			if v := g.SupportedMaxCPUs; v > 0 && (maxCPUs == 0 || v < maxCPUs) {
 				maxCPUs = v
 			}
 			if v := g.NumSupportedCoresPerSocket; v > 0 && (maxCPS == 0 || v < maxCPS) {
@@ -190,7 +188,7 @@ func OptionsPolicy(
 		}
 
 		if maxCPUs > 0 {
-			spec.CPU = &vmopv1.ResourceQuantityRange{Max: resource.NewQuantity(maxCPUs, resource.DecimalSI)}
+			spec.CPU = &vmopv1.IntRange{Max: &maxCPUs}
 		}
 		if minMem != nil || maxMem != nil {
 			spec.Memory = &vmopv1.ResourceQuantityRange{Min: minMem, Max: maxMem}
@@ -367,7 +365,7 @@ func IntersectZone(
 		return out, issues
 	}
 	if out.CPU.Default != nil {
-		hi := out.CPU.Default.Value() * minMHz
+		hi := int64(*out.CPU.Default) * minMHz
 		if v, ok := f.Default.MHzValue(); ok && v > hi {
 			issues.NotCompliantf(field, "default %s is above %dMHz", *f.Default, hi)
 			out.Resources.Requests.CPUFrequency = nil
@@ -375,7 +373,7 @@ func IntersectZone(
 		}
 	}
 	if out.CPU.Max != nil {
-		hi := vmopv1.NewCPUFrequencyMHz(out.CPU.Max.Value() * minMHz)
+		hi := vmopv1.NewCPUFrequencyMHz(int64(*out.CPU.Max) * minMHz)
 		out.Resources.Requests.CPUFrequency = policy.IntersectCPUFrequencyRange(
 			field, f, &vmopv1.CPUFrequencyRange{Max: &hi}, &issues)
 	}
@@ -386,7 +384,10 @@ func IntersectZone(
 // and fixed booleans of hi, the options policies of the lowest and highest
 // hardware versions.
 func withOptions(zp *vmopv1.VirtualMachineClassSpec, lo, hi vmopv1.VirtualMachineClassSpec) {
-	zp.CPU = tighter(zp.CPU, minOf(lo.CPU), maxOf(hi.CPU))
+	// No options policy has a CPU minimum.
+	if o := hi.CPU; o != nil && (zp.CPU == nil || *o.Max < *zp.CPU.Max) {
+		zp.CPU = o
+	}
 	zp.Memory = tighter(zp.Memory, minOf(lo.Memory), maxOf(hi.Memory))
 	zp.CPUAdvanced = hi.CPUAdvanced
 }

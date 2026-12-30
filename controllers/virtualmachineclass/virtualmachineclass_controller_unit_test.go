@@ -170,7 +170,7 @@ func unitTestsReconcile() {
 				vmClass.Namespace = pkgcfg.FromContext(vmClassCtx).PodNamespace
 				vmClass.UID = "class-uid"
 				vmClass.Generation = 2
-				vmClass.Spec.CPU = &vmopv1.ResourceQuantityRange{Default: resource.NewQuantity(2, resource.DecimalSI)}
+				vmClass.Spec.CPU = &vmopv1.IntRange{Default: ptr.To[int32](2)}
 				initObjects = append(initObjects,
 					newAvailabilityZone("zone-b", "domain-c2"),
 					newAvailabilityZone("zone-a", "domain-c1"),
@@ -212,7 +212,7 @@ func unitTestsReconcile() {
 
 					a := inv.Status.Zones[0]
 					Expect(a.Name).To(Equal("zone-a"))
-					Expect(a.CPU.Max.String()).To(Equal("64"))
+					Expect(a.CPU.Max).To(HaveValue(Equal(int32(64))))
 					Expect(zoneCond(a, vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionTrue))
 					Expect(zoneCond(a, vmopv1.VirtualMachineClassConditionCompatible).Status).To(Equal(metav1.ConditionTrue))
 
@@ -269,7 +269,7 @@ func unitTestsReconcile() {
 					Expect(ctx.Client.Create(ctx, newConfigTarget("domain-c2", 32))).To(Succeed())
 					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
 					Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionTrue))
-					Expect(inventory().Status.Zones[1].CPU.Max.String()).To(Equal("32"))
+					Expect(inventory().Status.Zones[1].CPU.Max).To(HaveValue(Equal(int32(32))))
 				})
 
 				It("keeps the status when nothing changed", func() {
@@ -281,10 +281,10 @@ func unitTestsReconcile() {
 				})
 
 				It("reports a class that is narrowed on the class and its zone", func() {
-					vmClass.Spec.CPU.Min = resource.NewQuantity(1, resource.DecimalSI)
-					vmClass.Spec.CPU.Max = resource.NewQuantity(128, resource.DecimalSI)
+					vmClass.Spec.CPU.Min = ptr.To[int32](1)
+					vmClass.Spec.CPU.Max = ptr.To[int32](128)
 					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
-					Expect(inventory().Status.Zones[0].CPU.Max.String()).To(Equal("64"))
+					Expect(inventory().Status.Zones[0].CPU.Max).To(HaveValue(Equal(int32(64))))
 					c := classCond(vmopv1.VirtualMachineClassConditionCompatible)
 					Expect(c.Status).To(Equal(metav1.ConditionFalse))
 					Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNarrowed))
@@ -298,7 +298,7 @@ func unitTestsReconcile() {
 					az.Spec.ClusterComputeResourceMoId = "domain-c1"
 					Expect(ctx.Client.Update(ctx, az)).To(Succeed())
 					Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
-					Expect(inventory().Status.Zones[0].CPU.Max.String()).To(Equal("64"))
+					Expect(inventory().Status.Zones[0].CPU.Max).To(HaveValue(Equal(int32(64))))
 				})
 
 				It("repairs an inventory that was edited or is left from a deleted class", func() {
@@ -392,8 +392,8 @@ func unitTestsReconcile() {
 					}
 
 					It("has the conditions of the system class for its own zones", func() {
-						vmClass.Spec.CPU.Min = resource.NewQuantity(1, resource.DecimalSI)
-						vmClass.Spec.CPU.Max = resource.NewQuantity(128, resource.DecimalSI)
+						vmClass.Spec.CPU.Min = ptr.To[int32](1)
+						vmClass.Spec.CPU.Max = ptr.To[int32](128)
 						Expect(reconciler.ReconcileNormal(vmClassCtx)).To(Succeed())
 						Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionFalse))
 

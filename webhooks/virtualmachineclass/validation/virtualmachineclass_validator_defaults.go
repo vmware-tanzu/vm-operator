@@ -52,7 +52,7 @@ func validateRequiredDefaults(spec, old *vmopv1.VirtualMachineClassSpec) field.E
 		}
 	}
 
-	quantity(p.Child("cpu"), spec.CPU, old.CPU)
+	integer(p.Child("cpu"), spec.CPU, old.CPU)
 	quantity(p.Child("memory"), spec.Memory, old.Memory)
 	integer(p.Child("hardware", "version"), spec.Hardware.Version, old.Hardware.Version)
 

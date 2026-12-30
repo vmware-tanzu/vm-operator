@@ -7,6 +7,7 @@ package virtualmachineclass_test
 import (
 	"context"
 	"slices"
+	"strconv"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -25,7 +26,6 @@ import (
 	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 	pkgcond "github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
-	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
 
@@ -65,14 +65,14 @@ func createSystemNamespace(ctx context.Context, c client.Client) string {
 }
 
 // cpuRange returns a range with the given values. Zero leaves a value unset.
-func cpuRange(lo, def, hi int64) *vmopv1.ResourceQuantityRange {
-	q := func(n int64) *resource.Quantity {
+func cpuRange(lo, def, hi int32) *vmopv1.IntRange {
+	n := func(n int32) *int32 {
 		if n == 0 {
 			return nil
 		}
-		return ptr.To(resource.MustParse(resource.NewQuantity(n, resource.DecimalSI).String()))
+		return &n
 	}
-	return &vmopv1.ResourceQuantityRange{Min: q(lo), Default: q(def), Max: q(hi)}
+	return &vmopv1.IntRange{Min: n(lo), Default: n(def), Max: n(hi)}
 }
 
 func inventoryUnitTests() {
@@ -101,7 +101,7 @@ func inventoryUnitTests() {
 			},
 		}
 	}
-	readyZone := func(name string, cpu *vmopv1.ResourceQuantityRange) vmopv1.VirtualMachineClassZoneStatus {
+	readyZone := func(name string, cpu *vmopv1.IntRange) vmopv1.VirtualMachineClassZoneStatus {
 		return vmopv1.VirtualMachineClassZoneStatus{
 			Name:       name,
 			CPU:        cpu,
@@ -160,9 +160,9 @@ func inventoryUnitTests() {
 		Expect(inv.Status.Zones).To(HaveLen(1))
 		Expect(inv.Status.Zones[0].Name).To(Equal("zone-a"))
 		cpu := inv.Status.Zones[0].CPU
-		Expect(cpu.Min.String()).To(Equal("1"))
-		Expect(cpu.Default.String()).To(Equal("2"))
-		Expect(cpu.Max.String()).To(Equal("16"))
+		Expect(cpu.Min).To(HaveValue(Equal(int32(1))))
+		Expect(cpu.Default).To(HaveValue(Equal(int32(2))))
+		Expect(cpu.Max).To(HaveValue(Equal(int32(16))))
 
 		By("writing nothing when nothing changed")
 		reconcile(ns, ns)
@@ -180,7 +180,7 @@ func inventoryUnitTests() {
 		Expect(inv.Status.ClassNames).To(Equal([]string{"cl1"}))
 		Expect(inv.OwnerReferences).To(HaveLen(1))
 		Expect(inv.OwnerReferences[0].Name).To(Equal("cl1"))
-		Expect(inv.Status.Zones[0].CPU.Max.String()).To(Equal("8"))
+		Expect(inv.Status.Zones[0].CPU.Max).To(HaveValue(Equal(int32(8))))
 	})
 
 	It("clears the inventory when the last class is gone, and uses it again", func() {
@@ -211,7 +211,7 @@ func inventoryUnitTests() {
 		Expect(used.UID).To(Equal(first.UID))
 		Expect(used.Status.ClassNames).To(Equal([]string{"cl2"}))
 		Expect(used.OwnerReferences).To(HaveLen(1))
-		Expect(used.Status.Zones[0].CPU.Max.String()).To(Equal("16"))
+		Expect(used.Status.Zones[0].CPU.Max).To(HaveValue(Equal(int32(16))))
 	})
 
 	It("finds the system inventory by the id of a class with another name", func() {
@@ -226,7 +226,7 @@ func inventoryUnitTests() {
 		inv, err := get()
 		Expect(err).ToNot(HaveOccurred())
 		Expect(inv.Status.ClassNames).To(Equal([]string{"cl1", "cl2"}))
-		Expect(inv.Status.Zones[0].CPU.Max.String()).To(Equal("32"))
+		Expect(inv.Status.Zones[0].CPU.Max).To(HaveValue(Equal(int32(32))))
 	})
 
 	It("names a class that has no system inventory", func() {
@@ -276,7 +276,7 @@ func inventoryIntgTests() {
 		systemNS string
 	)
 
-	newClass := func(namespace, name string, cpu *vmopv1.ResourceQuantityRange) *vmopv1.VirtualMachineClass {
+	newClass := func(namespace, name string, cpu *vmopv1.IntRange) *vmopv1.VirtualMachineClass {
 		class := &vmopv1.VirtualMachineClass{
 			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
 			Spec: vmopv1.VirtualMachineClassSpec{
@@ -308,11 +308,11 @@ func inventoryIntgTests() {
 	}
 	expectCPU := func(namespace, name, zone, lo, def, hi string) {
 		GinkgoHelper()
-		str := func(q *resource.Quantity) string {
-			if q == nil {
+		str := func(n *int32) string {
+			if n == nil {
 				return ""
 			}
-			return q.String()
+			return strconv.Itoa(int(*n))
 		}
 		Eventually(func(g Gomega) {
 			zones := get(g, namespace, name).Status.Zones

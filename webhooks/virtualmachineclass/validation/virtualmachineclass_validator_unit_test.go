@@ -301,7 +301,7 @@ func unitTestsValidateCreate() {
 		}
 
 		It("allows ranges and enums that are open", func() {
-			ctx.vmClass.Spec.CPU = &vmopv1.ResourceQuantityRange{}
+			ctx.vmClass.Spec.CPU = &vmopv1.IntRange{}
 			ctx.vmClass.Spec.ReservedProfileName = &vmopv1.EnumPolicy{Allowed: &[]string{}}
 			response := create()
 			Expect(response.Allowed).To(BeTrue(), "%v", response.Result)
@@ -672,8 +672,8 @@ func noDefaultCases() []noDefaultCase {
 	}
 	return []noDefaultCase{
 		{"spec.cpu.default",
-			func(s *spec) { s.CPU = &vmopv1.ResourceQuantityRange{Max: q("8")} },
-			func(s *spec) { s.CPU.Default = q("2") }},
+			func(s *spec) { s.CPU = &vmopv1.IntRange{Max: ptr.To[int32](8)} },
+			func(s *spec) { s.CPU.Default = ptr.To[int32](2) }},
 		{"spec.memory.default",
 			func(s *spec) { s.Memory = &vmopv1.ResourceQuantityRange{Min: q("1Gi")} },
 			func(s *spec) { s.Memory.Default = q("4Gi") }},

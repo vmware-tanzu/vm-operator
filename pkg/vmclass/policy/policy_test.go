@@ -7,6 +7,7 @@ package policy_test
 import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"strconv"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 
@@ -38,6 +39,20 @@ func qrange(lo, def, hi string) *vmopv1.ResourceQuantityRange {
 		r.Max = qty(hi)
 	}
 	return r
+}
+
+// irange returns an integer range with the given values. An empty string leaves
+// a value unset.
+func irange(lo, def, hi string) *vmopv1.IntRange {
+	parse := func(s string) *int32 {
+		if s == "" {
+			return nil
+		}
+		n, err := strconv.ParseInt(s, 10, 32)
+		ExpectWithOffset(2, err).ToNot(HaveOccurred())
+		return ptr.To(int32(n))
+	}
+	return &vmopv1.IntRange{Min: parse(lo), Default: parse(def), Max: parse(hi)}
 }
 
 func vgpu(name string) vmopv1.VGPUDeviceAllowed {
@@ -495,7 +510,7 @@ var _ = Describe("Intersect", Label(testlabels.API), func() {
 	})
 
 	It("omits a field a does not list under Deny, even when b lists it", func() {
-		b.CPU = qrange("", "", "64")
+		b.CPU = irange("", "", "64")
 		out, issues := policy.Intersect(&a, &b)
 		Expect(out.CPU).To(BeNil())
 		Expect(issues.Empty()).To(BeTrue())
@@ -507,7 +522,7 @@ var _ = Describe("Intersect", Label(testlabels.API), func() {
 			PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1}},
 		}
 		out, issues := policy.Intersect(&a, &b)
-		Expect(out.CPU).To(Equal(&vmopv1.ResourceQuantityRange{}))
+		Expect(out.CPU).To(Equal(&vmopv1.IntRange{}))
 		Expect(out.CPUAdvanced).To(Equal(&vmopv1.VirtualMachineClassCPUAdvancedPolicy{}))
 		Expect(*out.Advanced.PNUMANodeAffinity.Allowed).To(Equal([]int32{0, 1}))
 		Expect(issues.Empty()).To(BeTrue())
@@ -533,7 +548,7 @@ var _ = Describe("Intersect", Label(testlabels.API), func() {
 
 	It("reports a value of a that b closes under Deny", func() {
 		b.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
-		a.CPU = qrange("", "2", "")
+		a.CPU = irange("", "2", "")
 		out, issues := policy.Intersect(&a, &b)
 		Expect(out.CPU).To(BeNil())
 		Expect(issues.NotCompliant).To(ConsistOf("cpu: is not allowed"))
@@ -548,10 +563,10 @@ var _ = Describe("Intersect", Label(testlabels.API), func() {
 	})
 
 	It("does not change a", func() {
-		a.CPU = qrange("1", "2", "128")
-		b.CPU = qrange("", "", "64")
+		a.CPU = irange("1", "2", "128")
+		b.CPU = irange("", "", "64")
 		_, _ = policy.Intersect(&a, &b)
-		Expect(a.CPU).To(Equal(qrange("1", "2", "128")))
+		Expect(a.CPU).To(Equal(irange("1", "2", "128")))
 	})
 })
 
@@ -640,7 +655,7 @@ var _ = Describe("CheckDefaults", Label(testlabels.API), func() {
 	BeforeEach(func() {
 		a = vmopv1.VirtualMachineClassSpec{}
 		b = vmopv1.VirtualMachineClassSpec{
-			CPU: qrange("", "", "256"),
+			CPU: irange("", "", "256"),
 			CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
 				Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 					CoresPerSocket: &vmopv1.IntRange{Min: ptr.To[int32](1), Max: ptr.To[int32](32)},
@@ -651,7 +666,7 @@ var _ = Describe("CheckDefaults", Label(testlabels.API), func() {
 	})
 
 	It("reports defaults outside b without changing a", func() {
-		a.CPU = qrange("1", "512", "1024")
+		a.CPU = irange("1", "512", "1024")
 		a.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
 			Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 				CoresPerSocket: &vmopv1.IntRange{Default: ptr.To[int32](64)},
@@ -664,11 +679,11 @@ var _ = Describe("CheckDefaults", Label(testlabels.API), func() {
 			"cpuAdvanced.topology.coresPerSocket: default 64 is above the maximum 32 at hardware version 20",
 			"cpuAdvanced.nestedHardwareVirtualizationEnabled: default true is not supported at hardware version 20"))
 		Expect(issues.Narrowed).To(BeEmpty())
-		Expect(a.CPU).To(Equal(qrange("1", "512", "1024")))
+		Expect(a.CPU).To(Equal(irange("1", "512", "1024")))
 	})
 
 	It("permits defaults within b and a topology default of auto", func() {
-		a.CPU = qrange("1", "8", "1024")
+		a.CPU = irange("1", "8", "1024")
 		a.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
 			Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
 				CoresPerSocket: &vmopv1.IntRange{Default: ptr.To[int32](0)},

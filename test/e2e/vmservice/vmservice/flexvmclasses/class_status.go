@@ -304,10 +304,10 @@ func expectSystemZones(
 
 		if z.CPU != nil && z.CPU.Max != nil {
 			if maxCPUs > 0 {
-				g.Expect(z.CPU.Max.Value()).To(BeNumerically("<=", maxCPUs), "zone %s cpu", z.Name)
+				g.Expect(int64(*z.CPU.Max)).To(BeNumerically("<=", maxCPUs), "zone %s cpu", z.Name)
 			}
 			if c := class.Spec.CPU; c != nil && c.Max != nil {
-				g.Expect(z.CPU.Max.Cmp(*c.Max)).To(BeNumerically("<=", 0), "zone %s cpu", z.Name)
+				g.Expect(*z.CPU.Max).To(BeNumerically("<=", *c.Max), "zone %s cpu", z.Name)
 			}
 		}
 
@@ -368,15 +368,15 @@ func expectMergedZones(
 			// A bound that is not set in the merge is open, so it covers the class.
 			if z.CPU.Min != nil {
 				g.Expect(sz.CPU.Min).NotTo(BeNil(), "zone %s cpu min, class %s", z.Name, s.Name)
-				g.Expect(z.CPU.Min.Cmp(*sz.CPU.Min)).To(BeNumerically("<=", 0), "zone %s cpu min, class %s", z.Name, s.Name)
+				g.Expect(*z.CPU.Min).To(BeNumerically("<=", *sz.CPU.Min), "zone %s cpu min, class %s", z.Name, s.Name)
 			}
 			if z.CPU.Max != nil {
 				g.Expect(sz.CPU.Max).NotTo(BeNil(), "zone %s cpu max, class %s", z.Name, s.Name)
-				g.Expect(z.CPU.Max.Cmp(*sz.CPU.Max)).To(BeNumerically(">=", 0), "zone %s cpu max, class %s", z.Name, s.Name)
+				g.Expect(*z.CPU.Max).To(BeNumerically(">=", *sz.CPU.Max), "zone %s cpu max, class %s", z.Name, s.Name)
 			}
 			if z.CPU.Default != nil {
 				g.Expect(sz.CPU.Default).NotTo(BeNil(), "zone %s cpu default, class %s", z.Name, s.Name)
-				g.Expect(z.CPU.Default.Cmp(*sz.CPU.Default)).To(BeZero(), "zone %s cpu default, class %s", z.Name, s.Name)
+				g.Expect(*z.CPU.Default).To(Equal(*sz.CPU.Default), "zone %s cpu default, class %s", z.Name, s.Name)
 			}
 		}
 		g.Expect(zoneReady(z)).To(Equal(available > 0), "zone %s", z.Name)

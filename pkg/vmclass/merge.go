@@ -102,7 +102,7 @@ type (
 // of the zone policies permits. Name and Conditions are not set.
 func mergeZones(zones []*zoneStatusT) zoneStatusT {
 	out := zoneStatusT{
-		CPU:                 merge(zones, func(z *zoneStatusT) *vmopv1.ResourceQuantityRange { return z.CPU }, mergeQuantity),
+		CPU:                 merge(zones, func(z *zoneStatusT) *vmopv1.IntRange { return z.CPU }, mergeInt),
 		Memory:              merge(zones, func(z *zoneStatusT) *vmopv1.ResourceQuantityRange { return z.Memory }, mergeQuantity),
 		Hardware:            merge(zones, func(z *zoneStatusT) *vmopv1.VirtualMachineClassZoneHardware { return z.Hardware }, mergeHardware),
 		Network:             merge(zones, func(z *zoneStatusT) *vmopv1.VirtualMachineClassNetwork { return z.Network }, mergeNetwork),

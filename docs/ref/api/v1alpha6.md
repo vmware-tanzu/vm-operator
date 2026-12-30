@@ -979,7 +979,10 @@ different defaults has bounds and no default.
 _Appears in:_
 - [VirtualMachineClassCPUTopologyPolicy](#virtualmachineclasscputopologypolicy)
 - [VirtualMachineClassHardware](#virtualmachineclasshardware)
+- [VirtualMachineClassInstanceSpec](#virtualmachineclassinstancespec)
+- [VirtualMachineClassSpec](#virtualmachineclassspec)
 - [VirtualMachineClassZoneHardware](#virtualmachineclasszonehardware)
+- [VirtualMachineClassZoneStatus](#virtualmachineclasszonestatus)
 
 | Field | Description |
 | --- | --- |
@@ -1024,7 +1027,6 @@ _Appears in:_
 | `ingress` _[LoadBalancerIngress](#loadbalanceringress) array_ | Ingress is a list containing ingress addresses for the load balancer.
 Traffic intended for the service should be sent to any of these ingress
 points. |
-
 
 ### NVMEControllerSpec
 
@@ -1273,14 +1275,14 @@ _Appears in:_
 | Field | Description |
 | --- | --- |
 | `min` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Min is the inclusive lower bound, as a quantity string, for
-example "2" for a vCPU count or "4Gi" for memory.
+example "4Gi".
 If unset, the range has no lower bound. |
 | `max` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Max is the inclusive upper bound, as a quantity string, for
-example "16" for a vCPU count or "64Gi" for memory.
+example "64Gi".
 If unset, the range has no upper bound. |
 | `default` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | Default is the value supplied by this class, as a quantity
-string, for example "4" for a vCPU count or "8Gi" for memory. It must be
-set when min or max is set, and must be within them.
+string, for example "8Gi". It must be set when min or max is set, and must
+be within them.
 If unset, the class supplies no default value. |
 
 ### SATAControllerSpec
@@ -2695,6 +2697,13 @@ changed once set. It must be set when the class's id is longer than 63
 characters.
 If unset, it is set to the name the class is created with, which in the
 system namespace is the class's id. |
+| `zones` _string_ | Zones lists the names of the zones in which the class is available. The
+list holds at most 128 unique names. Each name is a DNS subdomain of at
+most 253 characters: lowercase letters, digits, "-" and ".", where each
+part between dots starts and ends with a letter or digit.
+If unset, the class is available in every zone of its namespace,
+including zones that are added later. An empty list makes the class
+available in no zone. |
 | `controllerName` _string_ | ControllerName describes the name of the controller responsible for
 reconciling VirtualMachine resources that are realized from this
 VirtualMachineClass.
@@ -2718,8 +2727,8 @@ unlistedFieldPolicy decides which hardware settings a VM may set. |
 | `network` _[VirtualMachineClassNetwork](#virtualmachineclassnetwork)_ | Network describes the network presets and constraints of the class.
 If unset, the class lists no network presets or constraints, and
 unlistedFieldPolicy decides which network settings a VM may set. |
-| `cpu` _[ResourceQuantityRange](#resourcequantityrange)_ | CPU is the guest-visible vCPU count. The default, minimum and maximum are
-quantity strings holding a whole number from 1 to 2147483647, such as "4".
+| `cpu` _[IntRange](#intrange)_ | CPU is the guest-visible vCPU count. The default, minimum and maximum are
+each at least 1.
 If unset, the class supplies no default vCPU count, and
 unlistedFieldPolicy decides whether a VM may set one. |
 | `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the guest-visible memory, in bytes. The default, minimum and
@@ -2918,6 +2927,13 @@ changed once set. It must be set when the class's id is longer than 63
 characters.
 If unset, it is set to the name the class is created with, which in the
 system namespace is the class's id. |
+| `zones` _string_ | Zones lists the names of the zones in which the class is available. The
+list holds at most 128 unique names. Each name is a DNS subdomain of at
+most 253 characters: lowercase letters, digits, "-" and ".", where each
+part between dots starts and ends with a letter or digit.
+If unset, the class is available in every zone of its namespace,
+including zones that are added later. An empty list makes the class
+available in no zone. |
 | `controllerName` _string_ | ControllerName describes the name of the controller responsible for
 reconciling VirtualMachine resources that are realized from this
 VirtualMachineClass.
@@ -2941,8 +2957,8 @@ unlistedFieldPolicy decides which hardware settings a VM may set. |
 | `network` _[VirtualMachineClassNetwork](#virtualmachineclassnetwork)_ | Network describes the network presets and constraints of the class.
 If unset, the class lists no network presets or constraints, and
 unlistedFieldPolicy decides which network settings a VM may set. |
-| `cpu` _[ResourceQuantityRange](#resourcequantityrange)_ | CPU is the guest-visible vCPU count. The default, minimum and maximum are
-quantity strings holding a whole number from 1 to 2147483647, such as "4".
+| `cpu` _[IntRange](#intrange)_ | CPU is the guest-visible vCPU count. The default, minimum and maximum are
+each at least 1.
 If unset, the class supplies no default vCPU count, and
 unlistedFieldPolicy decides whether a VM may set one. |
 | `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the guest-visible memory, in bytes. The default, minimum and
@@ -3124,7 +3140,7 @@ is not valid in the zone. |
 | `network` _[VirtualMachineClassNetwork](#virtualmachineclassnetwork)_ | Network describes the resolved network policy.
 If unset, the class does not list this section, or its resolved policy
 is not valid in the zone. |
-| `cpu` _[ResourceQuantityRange](#resourcequantityrange)_ | CPU is the resolved guest-visible vCPU count policy.
+| `cpu` _[IntRange](#intrange)_ | CPU is the resolved guest-visible vCPU count policy.
 If unset, the class does not list this section, or its resolved policy
 is not valid in the zone. |
 | `memory` _[ResourceQuantityRange](#resourcequantityrange)_ | Memory is the resolved guest-visible memory policy, in bytes.
@@ -6029,8 +6045,7 @@ type=Optional may be applied explicitly to a VM.
 
 Valid policy types are: ComputePolicy, AutomaticVMEvictionPolicy,
 BestEffortRestartPolicy, ControlledRebalancingPolicy. |
-| `cpu` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#quantity-resource-api)_ | CPU is the guest-visible vCPU count and must be a whole number
-(e.g. "4"). Maps to ConfigSpec.NumCPUs.
+| `cpu` _integer_ | CPU is the guest-visible vCPU count. Maps to ConfigSpec.NumCPUs.
 When set, overrides the corresponding VirtualMachineClass hardware
 value.
 

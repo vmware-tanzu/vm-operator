@@ -52,7 +52,7 @@ func Intersect(a, b *vmopv1.VirtualMachineClassSpec) (vmopv1.VirtualMachineClass
 		out.UnlistedFieldPolicy = b.UnlistedFieldPolicy
 	}
 
-	out.CPU = field(u, "cpu", a.CPU, b.CPU, IntersectQuantityRange)
+	out.CPU = field(u, "cpu", a.CPU, b.CPU, IntersectIntRange)
 	out.Memory = field(u, "memory", a.Memory, b.Memory, IntersectQuantityRange)
 
 	out.Hardware.Version = field(u, "hardware.version",

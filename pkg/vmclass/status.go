@@ -19,10 +19,14 @@ import (
 
 // Zone is what is known about the hardware of a zone for one class.
 type Zone struct {
-	// NotReady explains to the tenant why the zone's resources cannot be
-	// read. It must not name hosts, clusters or ConfigTargets. Empty when
-	// they can.
+	// NotReady explains to the tenant why the zone is known to have no
+	// resources for a VM. It must not name hosts, clusters or ConfigTargets.
+	// Empty when that is not known.
 	NotReady string
+
+	// NoData is true when there is no hardware data for at least one cluster of
+	// the zone yet, so it is not known what a VM can get there.
+	NoData bool
 
 	// ConfigTargets are the ConfigTarget objects of the zone's clusters.
 	ConfigTargets []vimv1.ConfigTarget
@@ -41,7 +45,7 @@ type Result struct {
 	Name string
 
 	// Status is the status of the inventory of the class in the zone, or nil
-	// when there is none, see pending.
+	// when there is none.
 	Status *vmopv1.VirtualMachineClassInventoryStatus
 
 	// NotAvailable is true when the class cannot be evaluated in the zone, because
@@ -63,21 +67,30 @@ func (r *Result) ready() bool {
 		pkgcond.Conditions(r.Status.Conditions).IsTrue(vmopv1.VirtualMachineClassConditionReady)
 }
 
-// pending reports whether the class was not evaluated in the zone yet, so it is
-// not known whether it is available there.
+// pending reports whether it is not known yet if the class is available in the
+// zone: it was not evaluated there, or there is no hardware data for the zone.
 func (r *Result) pending() bool {
-	return r.Status == nil && !r.NotAvailable
+	if r.Status == nil {
+		return !r.NotAvailable
+	}
+	return pkgcond.Conditions(r.Status.Conditions).IsUnknown(vmopv1.VirtualMachineClassConditionReady)
 }
 
 // Compute returns what a VM of the class can get in the zone.
 func Compute(class *vmopv1.VirtualMachineClass, zone Zone) *vmopv1.VirtualMachineClassInventoryStatus {
-	out := &vmopv1.VirtualMachineClassInventoryStatus{}
-	if zone.NotReady != "" {
+	out := &vmopv1.VirtualMachineClassInventoryStatus{ClassGeneration: class.Generation}
+	switch {
+	case zone.NotReady != "":
 		out.Conditions = []metav1.Condition{*pkgcond.FalseCondition(
 			vmopv1.VirtualMachineClassConditionReady,
 			vmopv1.VirtualMachineClassReasonResourcesNotAvailable,
 			"%s", zone.NotReady)}
-		out.ClassGeneration = class.Generation
+		return out
+	case zone.NoData:
+		out.Conditions = []metav1.Condition{*pkgcond.UnknownCondition(
+			vmopv1.VirtualMachineClassConditionReady,
+			vmopv1.VirtualMachineClassReasonNotEvaluated,
+			"there is no hardware data for the zone yet")}
 		return out
 	}
 

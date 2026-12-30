@@ -523,22 +523,30 @@ var _ = Describe("SetInventoryStatus for one computed class", Label(testlabels.A
 		Expect(c.Message).To(ContainSubstring("cpu: max 128"))
 	})
 
-	It("reports a zone that is not ready, with no Compatible and no sections", func() {
+	DescribeTable("reports a zone that is not ready, with no Compatible and no sections", func(
+		zone pkgvmclass.Zone, status metav1.ConditionStatus, reason, message string) {
+
 		class.Spec.CPU = irange("1", "2", "8")
 		inv.Status.Conditions = []metav1.Condition{{
 			Type:   vmopv1.VirtualMachineClassConditionCompatible,
 			Status: metav1.ConditionTrue,
 			Reason: "True",
 		}}
-		z := computed(inv, class, pkgvmclass.Zone{NotReady: "the zone's resources are not available yet"})
+		z := computed(inv, class, zone)
 
 		Expect(z.CPU).To(BeNil())
 		c := cond(z.Conditions, vmopv1.VirtualMachineClassConditionReady)
-		Expect(c.Status).To(Equal(metav1.ConditionFalse))
-		Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonResourcesNotAvailable))
-		Expect(c.Message).To(Equal("the zone's resources are not available yet"))
+		Expect(c.Status).To(Equal(status))
+		Expect(c.Reason).To(Equal(reason))
+		Expect(c.Message).To(Equal(message))
 		Expect(cond(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible)).To(BeNil())
-	})
+	},
+		Entry("when it has no resources", pkgvmclass.Zone{NotReady: "the zone has no resources"},
+			metav1.ConditionFalse, vmopv1.VirtualMachineClassReasonResourcesNotAvailable, "the zone has no resources"),
+		Entry("when there is no hardware data for it", pkgvmclass.Zone{NoData: true},
+			metav1.ConditionUnknown, vmopv1.VirtualMachineClassReasonNotEvaluated,
+			"there is no hardware data for the zone yet"),
+	)
 
 	It("omits every unlisted section under Deny", func() {
 		z := computed(inv, class, pkgvmclass.Zone{ConfigTargets: []vimv1.ConfigTarget{ready()}})
@@ -875,6 +883,14 @@ var _ = Describe("SetInventoryStatus for one computed class", Label(testlabels.A
 	})
 })
 
+// noData is the result of a class in a zone with no hardware data.
+func noData(name string) pkgvmclass.Result {
+	return pkgvmclass.Result{
+		Name:   name,
+		Status: pkgvmclass.Compute(&vmopv1.VirtualMachineClass{}, pkgvmclass.Zone{NoData: true}),
+	}
+}
+
 // result is the result of a class with a Ready condition, and a Compatible one
 // when it is ready.
 func result(name string, ready, compatible bool, reason, message string) pkgvmclass.Result {
@@ -963,16 +979,19 @@ var _ = Describe("Class status", Label(testlabels.API), func() {
 			Expect(cond(class.Status.Conditions, compatibleType).Status).To(Equal(metav1.ConditionTrue))
 		})
 
-		It("is unknown while a zone has no result yet", func() {
+		DescribeTable("is unknown while a zone has no result yet", func(zone pkgvmclass.Result) {
 			pkgvmclass.SetClassStatus(class, []pkgvmclass.Result{
-				{Name: "zone-b"}, result("zone-a", true, true, "", ""),
+				zone, result("zone-a", true, true, "", ""),
 			})
 			c := cond(class.Status.Conditions, readyType)
 			Expect(c.Status).To(Equal(metav1.ConditionUnknown))
 			Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNotEvaluated))
 			Expect(c.Message).To(Equal("waiting for the result in zones: zone-b"))
 			Expect(cond(class.Status.Conditions, compatibleType).Status).To(Equal(metav1.ConditionTrue))
-		})
+		},
+			Entry("because it was not evaluated", pkgvmclass.Result{Name: "zone-b"}),
+			Entry("because there is no hardware data for it", noData("zone-b")),
+		)
 
 		It("is unknown, and has no Compatible, while no zone has a result", func() {
 			pkgvmclass.SetClassStatus(class, []pkgvmclass.Result{result("zone-a", true, true, "", "")})
@@ -1616,13 +1635,13 @@ var _ = Describe("SetInventoryStatus for a merge", Label(testlabels.API), func()
 
 		It("is unknown when no class is available and one has no result yet", func() {
 			pkgvmclass.SetInventoryStatus(inv, []pkgvmclass.Result{
-				{Name: "cl2"}, result("cl1", false, false, "", ""),
+				noData("cl3"), {Name: "cl2"}, result("cl1", false, false, "", ""),
 			})
 			c := cond(inv.Status.Conditions, readyType)
 			Expect(c.Status).To(Equal(metav1.ConditionUnknown))
 			Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNotEvaluated))
-			Expect(c.Message).To(Equal("waiting for the result of classes: cl2"))
-			Expect(inv.Status.ClassNames).To(Equal([]string{"cl1", "cl2"}))
+			Expect(c.Message).To(Equal("waiting for the result of classes: cl2, cl3"))
+			Expect(inv.Status.ClassNames).To(Equal([]string{"cl1", "cl2", "cl3"}))
 			Expect(cond(inv.Status.Conditions, compatibleType)).To(BeNil())
 		})
 

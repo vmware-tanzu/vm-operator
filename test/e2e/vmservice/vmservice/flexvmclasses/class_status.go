@@ -264,6 +264,15 @@ func isReady(inv *vmopv1.VirtualMachineClassInventory) bool {
 	return inv != nil && apimeta.IsStatusConditionTrue(inv.Status.Conditions, vmopv1.VirtualMachineClassConditionReady)
 }
 
+// isUnknown reports whether the zone of the inventory has no hardware data yet.
+func isUnknown(inv *vmopv1.VirtualMachineClassInventory) bool {
+	if inv == nil {
+		return false
+	}
+	c := apimeta.FindStatusCondition(inv.Status.Conditions, vmopv1.VirtualMachineClassConditionReady)
+	return c != nil && c.Status == metav1.ConditionUnknown
+}
+
 func isCompatible(inv *vmopv1.VirtualMachineClassInventory) bool {
 	return apimeta.IsStatusConditionTrue(inv.Status.Conditions, vmopv1.VirtualMachineClassConditionCompatible)
 }
@@ -281,9 +290,12 @@ func expectClassConditions(
 	if class.Spec.Zones != nil {
 		names = *class.Spec.Zones
 	}
-	var ready, compatible int
+	var ready, unknown, compatible int
 	for _, name := range names {
 		inv := system[name]
+		if zones[name] != nil && isUnknown(inv) {
+			unknown++
+		}
 		if zones[name] == nil || !isReady(inv) {
 			continue
 		}
@@ -295,8 +307,13 @@ func expectClassConditions(
 
 	c := apimeta.FindStatusCondition(class.Status.Conditions, vmopv1.VirtualMachineClassConditionReady)
 	g.Expect(c).NotTo(BeNil())
-	// A class with no zones is not ready.
-	g.Expect(c.Status).To(Equal(statusOf(ready > 0 && ready == len(names))), "Ready is %s: %s", c.Status, c.Message)
+	// A class with no zones is not ready. A zone in which the class is known to be
+	// not available wins over one with no hardware data yet.
+	want := statusOf(ready > 0 && ready == len(names))
+	if unknown > 0 && ready+unknown == len(names) {
+		want = metav1.ConditionUnknown
+	}
+	g.Expect(c.Status).To(Equal(want), "Ready is %s: %s", c.Status, c.Message)
 
 	c = apimeta.FindStatusCondition(class.Status.Conditions, vmopv1.VirtualMachineClassConditionCompatible)
 	if ready == 0 {
@@ -422,12 +439,14 @@ func expectCoversClasses(
 	var (
 		zone                  = inv.Spec.Zone
 		available, compatible int
+		unknown               bool
 		cpu                   = inv.Status.CPU
 		c                     = apimeta.FindStatusCondition(inv.Status.Conditions, vmopv1.VirtualMachineClassConditionCompatible)
 	)
 	for name, results := range system {
 		one := results[zone]
 		if !isReady(one) {
+			unknown = unknown || isUnknown(one)
 			continue
 		}
 		available++
@@ -464,6 +483,7 @@ func expectCoversClasses(
 
 	g.Expect(isReady(inv)).To(Equal(available > 0), "zone %s", zone)
 	if available == 0 {
+		g.Expect(isUnknown(inv)).To(Equal(unknown), "zone %s", zone)
 		g.Expect(c).To(BeNil(), "zone %s: no class is available", zone)
 		return
 	}

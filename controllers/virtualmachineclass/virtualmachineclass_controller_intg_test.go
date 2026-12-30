@@ -194,13 +194,15 @@ func intgTestsReconcile() {
 			})
 
 			It("follows the ConfigTarget of the zone", func() {
-				By("reporting the zone as not ready until the ConfigTarget is ready")
+				By("reporting Unknown until the ConfigTarget is ready")
 				Eventually(func(g Gomega) {
 					inv := getInventory(g)
 					g.Expect(inv.Status.ObservedGeneration).To(Equal(inv.Generation))
 					conds := pkgcond.Conditions(getInventory(g).Status.Conditions)
-					g.Expect(conds.GetReason(vmopv1.VirtualMachineClassConditionReady)).To(
-						Equal(vmopv1.VirtualMachineClassReasonResourcesNotAvailable))
+					c := conds.Get(vmopv1.VirtualMachineClassConditionReady)
+					g.Expect(c).ToNot(BeNil())
+					g.Expect(c.Status).To(Equal(metav1.ConditionUnknown))
+					g.Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNotEvaluated))
 					g.Expect(conds.Has(vmopv1.VirtualMachineClassConditionCompatible)).To(BeFalse())
 				}).Should(Succeed())
 

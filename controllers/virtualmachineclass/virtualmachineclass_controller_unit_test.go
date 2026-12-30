@@ -237,8 +237,9 @@ func unitTestsReconcile() {
 				Expect(classCond(vmopv1.VirtualMachineClassConditionCompatible).Status).To(Equal(metav1.ConditionTrue))
 				// zone-b has no ConfigTarget.
 				ready := classCond(vmopv1.VirtualMachineClassConditionReady)
-				Expect(ready.Reason).To(Equal(vmopv1.VirtualMachineClassReasonZonesNotReady))
-				Expect(ready.Message).To(Equal("the class is not available in zones: zone-b"))
+				Expect(ready.Status).To(Equal(metav1.ConditionUnknown))
+				Expect(ready.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNotEvaluated))
+				Expect(ready.Message).To(Equal("waiting for the result in zones: zone-b"))
 
 				By("reporting Ready when every zone is ready")
 				Expect(ctx.Client.Create(ctx, newConfigTarget("domain-c2", 32))).To(Succeed())
@@ -409,7 +410,8 @@ func unitTestsReconcile() {
 
 				It("has the conditions of the system class for the zones of its namespace", func() {
 					settle(vmClass)
-					Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionFalse))
+					// There is no hardware data for zone-b.
+					Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Status).To(Equal(metav1.ConditionUnknown))
 					reconcileClass(classCopy)
 
 					Expect(classCopy.Status.ObservedGeneration).To(Equal(int64(7)))

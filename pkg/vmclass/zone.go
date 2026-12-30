@@ -454,6 +454,12 @@ func UsableConfigTarget(ct *vimv1.ConfigTarget) bool {
 	if ct.Status.ObservedGeneration == 0 {
 		return false
 	}
+	return !ClusterGone(ct)
+}
+
+// ClusterGone reports whether the cluster of the ConfigTarget is known to not
+// exist anymore.
+func ClusterGone(ct *vimv1.ConfigTarget) bool {
 	c := pkgcond.Get(ct, vimv1.ReadyConditionType)
-	return c == nil || c.Reason != vimv1.ConfigTargetClusterNotFoundReason
+	return c != nil && c.Reason == vimv1.ConfigTargetClusterNotFoundReason
 }

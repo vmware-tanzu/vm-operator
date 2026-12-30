@@ -168,7 +168,18 @@ func inventoryUnitTests() {
 		expectNotAvailable := func(inv *vmopv1.VirtualMachineClassInventory) {
 			GinkgoHelper()
 			Expect(inv.Status.CPU).To(BeNil())
+			Expect(ready(inv).Status).To(Equal(metav1.ConditionFalse))
 			Expect(ready(inv).Reason).To(Equal(vmopv1.VirtualMachineClassReasonResourcesNotAvailable))
+			Expect(pkgcond.Conditions(inv.Status.Conditions).
+				Has(vmopv1.VirtualMachineClassConditionCompatible)).To(BeFalse())
+		}
+
+		expectNoData := func(inv *vmopv1.VirtualMachineClassInventory) {
+			GinkgoHelper()
+			Expect(inv.Status.CPU).To(BeNil())
+			Expect(ready(inv).Status).To(Equal(metav1.ConditionUnknown))
+			Expect(ready(inv).Reason).To(Equal(vmopv1.VirtualMachineClassReasonNotEvaluated))
+			Expect(ready(inv).Message).To(Equal("there is no hardware data for the zone yet"))
 			Expect(pkgcond.Conditions(inv.Status.Conditions).
 				Has(vmopv1.VirtualMachineClassConditionCompatible)).To(BeFalse())
 		}
@@ -213,9 +224,9 @@ func inventoryUnitTests() {
 			Expect(inv.Status.ClassGeneration).To(BeZero())
 		})
 
-		It("is not available when a cluster has no ConfigTarget or the zone is gone", func() {
+		It("is unknown when a cluster has no ConfigTarget, and not available when the zone is gone", func() {
 			Expect(ctx.Client.Delete(ctx, newConfigTarget("domain-c1", 64))).To(Succeed())
-			expectNotAvailable(reconcile("inv"))
+			expectNoData(reconcile("inv"))
 			Expect(ctx.Client.Delete(ctx, newAvailabilityZone("zone-a"))).To(Succeed())
 			inv := reconcile("inv")
 			expectNotAvailable(inv)
@@ -226,7 +237,7 @@ func inventoryUnitTests() {
 			updateConfigTarget(func(ct *vimv1.ConfigTarget) {
 				ct.Status.Conditions[0].Status = metav1.ConditionFalse
 			})
-			expectNotAvailable(reconcile("inv"))
+			expectNoData(reconcile("inv"))
 		})
 
 		It("uses a populated ConfigTarget that failed to refresh", func() {
@@ -238,13 +249,30 @@ func inventoryUnitTests() {
 			Expect(ready(reconcile("inv")).Status).To(Equal(metav1.ConditionTrue))
 		})
 
-		It("treats a populated ConfigTarget whose cluster is gone as missing", func() {
+		It("is not available when a cluster is gone, whatever the other clusters have", func() {
 			updateConfigTarget(func(ct *vimv1.ConfigTarget) {
 				ct.Status.ObservedGeneration = 1
 				ct.Status.Conditions[0].Status = metav1.ConditionFalse
 				ct.Status.Conditions[0].Reason = configtarget.ClusterNotFoundReason
 			})
 			expectNotAvailable(reconcile("inv"))
+
+			By("adding a cluster with no ConfigTarget before and after it")
+			az := &topologyv1.AvailabilityZone{}
+			Expect(ctx.Client.Get(ctx, client.ObjectKey{Name: "zone-a"}, az)).To(Succeed())
+			az.Spec.ClusterComputeResourceMoIDs = []string{"domain-c8", "domain-c1", "domain-c9"}
+			Expect(ctx.Client.Update(ctx, az)).To(Succeed())
+			inv := reconcile("inv")
+			expectNotAvailable(inv)
+			Expect(ready(inv).Message).To(Equal("some of the zone's resources do not exist anymore"))
+		})
+
+		It("is unknown when only one of its clusters has data", func() {
+			az := &topologyv1.AvailabilityZone{}
+			Expect(ctx.Client.Get(ctx, client.ObjectKey{Name: "zone-a"}, az)).To(Succeed())
+			az.Spec.ClusterComputeResourceMoIDs = []string{"domain-c1", "domain-c9"}
+			Expect(ctx.Client.Update(ctx, az)).To(Succeed())
+			expectNoData(reconcile("inv"))
 		})
 
 		It("uses the single cluster of an availability zone that has no list", func() {

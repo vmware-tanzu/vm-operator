@@ -208,7 +208,9 @@ func (r *InventoryReconciler) compute(
 
 // zone returns the ConfigTargets of the clusters of the zone, and the options of
 // the hardware versions that limit the class there. The zone is not ready when it
-// is gone, it has no cluster, or a cluster has no usable ConfigTarget.
+// is gone, it has no cluster, or one of its clusters is gone. Otherwise it has no
+// data when a cluster has no usable ConfigTarget, for example because no namespace
+// uses the zone.
 func (r *InventoryReconciler) zone(
 	ctx context.Context,
 	class *vmopv1.VirtualMachineClass,
@@ -228,8 +230,8 @@ func (r *InventoryReconciler) zone(
 	}
 
 	var (
-		zone    pkgvmclass.Zone
-		missing []string
+		zone          pkgvmclass.Zone
+		gone, missing []string
 	)
 	for _, moID := range moIDs {
 		var ct vimv1.ConfigTarget
@@ -240,15 +242,22 @@ func (r *InventoryReconciler) zone(
 			missing = append(missing, moID)
 			continue
 		}
-		if !pkgvmclass.UsableConfigTarget(&ct) {
+		switch {
+		case pkgvmclass.UsableConfigTarget(&ct):
+			zone.ConfigTargets = append(zone.ConfigTargets, ct)
+		case pkgvmclass.ClusterGone(&ct):
+			gone = append(gone, moID)
+		default:
 			missing = append(missing, moID)
-			continue
 		}
-		zone.ConfigTargets = append(zone.ConfigTargets, ct)
 	}
-	if len(missing) > 0 {
+	switch {
+	case len(gone) > 0:
+		logger.V(4).Info("Zone has clusters that do not exist", "clusters", gone)
+		return pkgvmclass.Zone{NotReady: "some of the zone's resources do not exist anymore"}, nil
+	case len(missing) > 0:
 		logger.V(4).Info("Zone has clusters with no ready ConfigTarget", "clusters", missing)
-		return pkgvmclass.Zone{NotReady: "the zone's resources are not available yet"}, nil
+		return pkgvmclass.Zone{NoData: true}, nil
 	}
 
 	var err error

@@ -48,9 +48,8 @@ const (
 
 	// VirtualMachineClassReasonResourcesNotAvailable is the reason for a
 	// False VirtualMachineClassReady condition on an inventory of one class when
-	// the resources of the zone cannot be read, for example when the zone has no
-	// resources or they are not read yet. The message does not name the
-	// infrastructure.
+	// the zone is known to have no resources, or some of them do not exist
+	// anymore. The message does not name the infrastructure.
 	VirtualMachineClassReasonResourcesNotAvailable = "ResourcesNotAvailable"
 
 	// VirtualMachineClassReasonNoClassAvailable is the reason for a False
@@ -72,8 +71,10 @@ const (
 	VirtualMachineClassReasonEvaluationFailed = "EvaluationFailed"
 
 	// VirtualMachineClassReasonNotEvaluated is the reason for an Unknown
-	// VirtualMachineClassReady condition. On a class, at least one of its zones has
-	// no result yet, and the class is not known to be unavailable in another zone.
+	// VirtualMachineClassReady condition. On an inventory of one class, there is no
+	// hardware data for the zone yet, for example because no namespace uses the
+	// zone. On a class, at least one of its zones has no result yet, and the class
+	// is not known to be unavailable in another zone.
 	// On an inventory that merges classes, at least one class has no result yet,
 	// and no other class is available in the zone. The message names these zones or
 	// classes.

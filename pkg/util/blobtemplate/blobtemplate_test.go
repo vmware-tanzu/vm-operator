@@ -11,6 +11,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/vmware-tanzu/vm-operator/pkg/util/blobtemplate"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 )
 
 const validMetadata = `{
@@ -19,10 +20,10 @@ const validMetadata = `{
   "arch": "amd64",
   "compatibility": {"supervisorReleases": ["x"], "minHardwareVersion": 23},
   "files": [
-    {"name": "initrd-b", "type": "initrd", "order": 1, "sizeBytes": "20"},
-    {"name": "vmlinuz", "type": "kernel", "order": 7, "sha256": "abc",
+    {"name": "initrd-b", "type": "initrd", "shared": true, "order": 1, "sizeBytes": "20"},
+    {"name": "vmlinuz", "type": "kernel", "shared": true, "order": 7, "sha256": "abc",
      "sizeBytes": 10},
-    {"name": "initrd-a", "type": "initrd", "order": 0},
+    {"name": "initrd-a", "type": "initrd", "shared": true, "order": 0},
     {"name": "notes.txt", "type": "doc"}
   ],
   "directBoot": {"cmdline": ["quiet"], "initargs": ["crxrun=/bin/x"]},
@@ -42,11 +43,11 @@ var _ = Describe("Parse", func() {
 
 	It("should accept a kernel with no initrds", func() {
 		m, err := blobtemplate.Parse(
-			`{"files":[{"name":"k","type":"kernel"}]}`)
+			`{"files":[{"name":"k","type":"kernel","shared":true}]}`)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(m.Initrds()).To(BeEmpty())
 		Expect(m.BootFiles()).To(Equal([]blobtemplate.File{
-			{Name: "k", Type: "kernel"},
+			{Name: "k", Type: "kernel", Shared: ptr.To(true)},
 		}))
 	})
 
@@ -69,11 +70,28 @@ var _ = Describe("Parse", func() {
 			`{"files":[{"name":"k","type":"kernel"},`+
 				`{"name":"","type":"initrd"}]}`,
 			"initrd file has an empty name"),
+		Entry("kernel that is not shared",
+			`{"files":[{"name":"k","type":"kernel","shared":false}]}`,
+			`kernel file "k" must set shared to true`),
+		Entry("kernel without a shared flag",
+			`{"files":[{"name":"k","type":"kernel"}]}`,
+			`kernel file "k" must set shared to true`),
+		Entry("initrd that is not shared",
+			`{"files":[{"name":"k","type":"kernel","shared":true},`+
+				`{"name":"i","type":"initrd","shared":false}]}`,
+			`initrd file "i" must set shared to true`),
 	)
+
+	It("should bound an oversized name in the unshared file error", func() {
+		_, err := blobtemplate.Parse(
+			`{"files":[{"name":"` + strings.Repeat("a", 32768) + `","type":"kernel"}]}`)
+		Expect(err).To(MatchError(ContainSubstring("must set shared to true")))
+		Expect(len(err.Error())).To(BeNumerically("<", 1024))
+	})
 
 	It("should ignore an empty name on a file of another type", func() {
 		_, err := blobtemplate.Parse(
-			`{"files":[{"name":"k","type":"kernel"},{"name":"","type":"doc"}]}`)
+			`{"files":[{"name":"k","type":"kernel","shared":true},{"name":"","type":"doc"}]}`)
 		Expect(err).ToNot(HaveOccurred())
 	})
 })
@@ -89,11 +107,11 @@ var _ = Describe("Metadata", func() {
 
 	It("Initrds should keep array order for equal orders", func() {
 		m, err := blobtemplate.Parse(`{"files":[
-			{"name":"k","type":"kernel"},
-			{"name":"c","type":"initrd","order":1},
-			{"name":"a","type":"initrd","order":0},
-			{"name":"b","type":"initrd","order":1},
-			{"name":"d","type":"initrd","order":0}]}`)
+			{"name":"k","type":"kernel","shared":true},
+			{"name":"c","type":"initrd","shared":true,"order":1},
+			{"name":"a","type":"initrd","shared":true,"order":0},
+			{"name":"b","type":"initrd","shared":true,"order":1},
+			{"name":"d","type":"initrd","shared":true,"order":0}]}`)
 		Expect(err).ToNot(HaveOccurred())
 		var names []string
 		for _, f := range m.Initrds() {

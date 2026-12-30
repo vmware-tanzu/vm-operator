@@ -76,9 +76,10 @@ func (r reconciler) Reconcile(
 
 	observed := pkgutil.OptionValues(moVM.Config.ExtraConfig)
 
-	// Current bag-key set from spec (skips reserved and first-class keys;
-	// the webhook rejects those before they reach the reconciler, so this is
-	// a defence-in-depth measure). Used below to detect bag-key
+	// Current bag-key set from spec. It skips reserved and first-class keys as
+	// a defence-in-depth measure, since the webhook rejects those before they
+	// reach the reconciler. It must also skip direct boot keys, since the
+	// webhook admits one that the VM already has. Used below to detect bag-key
 	// additions/removals against the previously-tracked managed-keys marker.
 	specBagKeys := extraconfig.SpecBagKeys(vm.Spec.Advanced)
 

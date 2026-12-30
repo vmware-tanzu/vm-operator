@@ -250,6 +250,26 @@ var _ = Describe("DesiredVMExtraConfig", func() {
 		Expect(v).To(Equal(""))
 	})
 
+	It("does not write a direct boot key in spec", func() {
+		adv := &vmopv1.VirtualMachineAdvancedSpec{
+			ExtraConfig: []vmopv1common.KeyValuePair{
+				{Key: "directBoot.linux", Value: "new"},
+				{Key: "DIRECTBOOT.initrd0", Value: "new"},
+			},
+		}
+		out := extraconfig.DesiredVMExtraConfig(ctx, adv, []string{"directBoot.linux"})
+		_, ok := out.GetString("directBoot.linux")
+		Expect(ok).To(BeFalse())
+		_, ok = out.GetString("DIRECTBOOT.initrd0")
+		Expect(ok).To(BeFalse())
+	})
+
+	It("does not clear a managed direct boot key no longer in spec", func() {
+		out := extraconfig.DesiredVMExtraConfig(ctx, nil, []string{"directBoot.linux"})
+		_, ok := out.GetString("directBoot.linux")
+		Expect(ok).To(BeFalse())
+	})
+
 	It("does not clear a managed key still present in spec", func() {
 		adv := &vmopv1.VirtualMachineAdvancedSpec{
 			ExtraConfig: []vmopv1common.KeyValuePair{{Key: "foo", Value: "bar"}},

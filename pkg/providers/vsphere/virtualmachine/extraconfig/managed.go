@@ -50,8 +50,8 @@ func loadManagedKeys(observed pkgutil.OptionValues, key string) []string {
 }
 
 // SpecBagKeys returns the set of valid bag-key names in advanced.ExtraConfig,
-// skipping system-reserved and first-class keys. Returns an empty (non-nil)
-// map when advanced is nil.
+// skipping system-reserved, first-class, and direct boot keys. Returns an empty
+// (non-nil) map when advanced is nil.
 func SpecBagKeys(advanced *vmopv1.VirtualMachineAdvancedSpec) map[string]bool {
 	keys := make(map[string]bool)
 	if advanced == nil {
@@ -61,6 +61,9 @@ func SpecBagKeys(advanced *vmopv1.VirtualMachineAdvancedSpec) map[string]bool {
 	firstClassKeys := vmopv1util.AdvancedVMXKeyMap()
 	for _, kv := range advanced.ExtraConfig {
 		if vmopv1util.IsSystemReservedExtraConfigKey(kv.Key) {
+			continue
+		}
+		if pkgutil.IsDirectBootExtraConfigKey(kv.Key) {
 			continue
 		}
 		if _, isFC := firstClassKeys[kv.Key]; isFC {
@@ -78,6 +81,9 @@ func SpecBagKeys(advanced *vmopv1.VirtualMachineAdvancedSpec) map[string]bool {
 //
 // managedKeys is the previously-tracked bag-key set (see LoadVMManagedKeys),
 // used to detect and clear bag keys that were removed from spec.
+//
+// Direct boot keys are ignored: they are neither written nor cleared, so a VM
+// that already has one keeps it as is.
 func DesiredVMExtraConfig(
 	ctx context.Context,
 	advanced *vmopv1.VirtualMachineAdvancedSpec,
@@ -96,7 +102,7 @@ func DesiredVMExtraConfig(
 		}
 	}
 	for _, mk := range managedKeys {
-		if !specBagKeys[mk] {
+		if !specBagKeys[mk] && !pkgutil.IsDirectBootExtraConfigKey(mk) {
 			desired = append(desired, &vimtypes.OptionValue{Key: mk, Value: ""})
 		}
 	}

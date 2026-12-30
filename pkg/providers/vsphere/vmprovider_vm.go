@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"math/rand"
 	"os"
 	"path"
@@ -65,16 +66,19 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/vmlifecycle"
 	"github.com/vmware-tanzu/vm-operator/pkg/topology"
 	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/blobtemplate"
 	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/kube/cource"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/paused"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 	pkgvol "github.com/vmware-tanzu/vm-operator/pkg/util/volumes"
+	clsutil "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/library"
 	vmutil "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/vm"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/watcher"
 	vmconfbootoptions "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/bootoptions"
 	vmconfcrypto "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/crypto"
+	vmconfdirectboot "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/directboot"
 	vmconfdiskpromo "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/diskpromo"
 	vmconfextraconfig "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/extraconfig"
 	vmconfnetworkextraconfig "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/networkextraconfig"
@@ -122,6 +126,10 @@ type VMCreateArgs struct {
 	ClusterMoRef          vimtypes.ManagedObjectReference
 
 	NetworkDevices []network.Device
+
+	// BlobMetadata is the parsed metadata.json of a blob image. It is nil for
+	// every other image type.
+	BlobMetadata *blobtemplate.Metadata
 }
 
 // TODO: Until we sort out what the Session becomes.
@@ -883,6 +891,9 @@ func (vs *vSphereVMProvider) getCreateArgs(
 
 	if pkgcfg.FromContext(vmCtx).Features.FastDeploy {
 		if err := vs.vmCreateGetSourceFilePaths(vmCtx, vcClient, createArgs); err != nil {
+			return nil, err
+		}
+		if err := vs.vmCreateDirectBoot(vmCtx, createArgs); err != nil {
 			return nil, err
 		}
 		if err := vs.vmCreatePathNameFromDatastoreRecommendation(vmCtx, createArgs); err != nil {
@@ -2348,6 +2359,7 @@ func (vs *vSphereVMProvider) vmCreateGetSourceFilePaths(
 		itemID       = createArgs.ImageStatus.ProviderItemID
 		itemVersion  = createArgs.ImageStatus.ProviderContentVersion
 		profileID    = createArgs.StorageProfileID
+		isBlob       = isBlobImageType(createArgs.ImageStatus.Type)
 	)
 
 	// Create/patch/get the VirtualMachineImageCache resource.
@@ -2379,6 +2391,20 @@ func (vs *vSphereVMProvider) vmCreateGetSourceFilePaths(
 				switch c.Status {
 				case metav1.ConditionTrue:
 
+					// A location's status does not record the content version
+					// of its files. Wait if they are of another version, so a
+					// VM does not mix the boot arguments of one version with
+					// the files of another.
+					if isBlob && !cachedFilesHaveVersion(
+						l.Files, obj.Name, profileID, itemVersion) {
+
+						vmCtx.Logger.Info(
+							"cached files are of another content version",
+							"files", l.Files,
+							"expectedContentVersion", itemVersion)
+						break
+					}
+
 					// Verify the files are still cached. If the files are
 					// found to no longer exist, a reconcile request is enqueued
 					// for the VMI cache object.
@@ -2405,6 +2431,10 @@ func (vs *vSphereVMProvider) vmCreateGetSourceFilePaths(
 							}
 
 							switch {
+							case isBlob:
+								// The files of a blob image are referenced by
+								// the direct boot info, not copied or attached
+								// to the VM.
 							case strings.EqualFold(".vmdk", path.Ext(id)):
 								createArgs.DiskPaths = append(
 									createArgs.DiskPaths, id)
@@ -2458,6 +2488,54 @@ func (vs *vSphereVMProvider) vmCreateGetSourceFilePaths(
 		DatastoreID:  datastoreID,
 		ProfileID:    profileID,
 	}
+}
+
+// cachedFilesHaveVersion returns true if every file is in the image cache
+// directory of the content version. The directory name is the only record of the
+// version of a cached file.
+func cachedFilesHaveVersion(
+	files []vmopv1.VirtualMachineImageCacheFileStatus,
+	cacheName, profileID, contentVersion string) bool {
+
+	for i := range files {
+		// Use the datastore name from the path, as only the directory matters.
+		var p object.DatastorePath
+		if !p.FromString(files[i].ID) || p.Datastore == "" {
+			return false
+		}
+		if path.Dir(files[i].ID) != clsutil.GetCacheDirectory(
+			p.Datastore, cacheName, profileID, contentVersion) {
+
+			return false
+		}
+	}
+	return true
+}
+
+// vmCreateDirectBoot sets the ConfigSpec's DirectBootInfo for a VM created
+// from a blob image, using the image's metadata and the cached file paths at
+// the placed datastore. It replaces any DirectBootInfo from the VM class. It
+// does nothing for any other image type.
+func (vs *vSphereVMProvider) vmCreateDirectBoot(
+	vmCtx pkgctx.VirtualMachineContext,
+	createArgs *VMCreateArgs) error {
+
+	if !isBlobImageType(createArgs.ImageStatus.Type) {
+		return nil
+	}
+
+	// vCenter translates a datastore path to the host path, so the cached
+	// path is used as is.
+	info, err := vmconfdirectboot.Info(
+		createArgs.BlobMetadata,
+		createArgs.CachedFileNames)
+	if err != nil {
+		return markNotCreated(vmCtx, err)
+	}
+
+	createArgs.ConfigSpec.DirectBootInfo = info
+
+	return nil
 }
 
 // vmCreateGetSourceFilePathsVerify verifies the provided file(s) are still
@@ -2668,6 +2746,7 @@ func (vs *vSphereVMProvider) vmCreateGetVirtualMachineImage(
 	case "ClusterContentLibraryItem", "ContentLibraryItem":
 		createArgs.UseContentLibrary = true
 		createArgs.ProviderItemID = imageStatus.ProviderItemID
+		createArgs.ImageType = imageStatus.Type
 	default:
 		if !SkipVMImageCLProviderCheck {
 			err := fmt.Errorf("unsupported image provider kind: %s", providerRef.Kind)
@@ -2873,6 +2952,20 @@ func (vs *vSphereVMProvider) vmCreateGenConfigSpec(
 		createArgs.ImageStatus)
 
 	features := pkgcfg.FromContext(vmCtx).Features
+
+	// Blob images are only supported by fast deploy, which builds the direct
+	// boot info. The VM controller also clears the feature for a single VM, so
+	// the message lists the reasons for that. The reconcile is retried, so the
+	// VM is created once fast deploy can be used for it.
+	if !features.FastDeploy && isBlobImageType(createArgs.ImageStatus.Type) {
+		return markNotCreated(vmCtx, errors.New(
+			"blob images require fast deploy, which is not enabled for this "+
+				"VM: the feature may be disabled, the fast deploy mode may "+
+				"not be direct or linked, the VM may have instance storage, "+
+				"or its storage may be encrypted without support for "+
+				"bring your own encryption keys"))
+	}
+
 	if features.FastDeploy {
 		if err := vs.vmCreateGenConfigSpecImage(vmCtx, createArgs); err != nil {
 			return err
@@ -2944,6 +3037,12 @@ func (vs *vSphereVMProvider) vmCreateGenConfigSpec(
 		}
 	}
 
+	// vm-operator never writes direct boot keys, whether they come from the
+	// class, the global ExtraConfig, or the image. Direct boot is configured
+	// through the ConfigSpec's DirectBootInfo.
+	createArgs.ConfigSpec.ExtraConfig = pkgutil.OptionValues(
+		createArgs.ConfigSpec.ExtraConfig).WithoutDirectBoot()
+
 	if err := vs.vmCreateGenConfigSpecChangeBootDiskSize(vmCtx, createArgs); err != nil {
 		return err
 	}
@@ -2984,23 +3083,83 @@ func NormalizeVAppConfigExpressionProperties(configSpec *vimtypes.VirtualMachine
 	}
 }
 
+// markNotCreated records why a VM cannot be created yet on the Created
+// condition and returns the error. Errors returned before the create call do
+// not otherwise touch that condition.
+func markNotCreated(vmCtx pkgctx.VirtualMachineContext, err error) error {
+	pkgcond.MarkError(
+		vmCtx.VM,
+		vmopv1.VirtualMachineConditionCreated,
+		"Error",
+		err)
+	return err
+}
+
+// vmCreateGetImageConfigSpec returns the ConfigSpec of the image. A blob image
+// contributes no GuestId, vAppConfig, crypto, ExtraConfig, storage controllers,
+// or disks, so its ConfigSpec is empty. Instead, its metadata is stored in
+// createArgs and its minimum hardware version is applied to the VM's ConfigSpec.
+func (vs *vSphereVMProvider) vmCreateGetImageConfigSpec(
+	vmCtx pkgctx.VirtualMachineContext,
+	createArgs *VMCreateArgs,
+	vmiCache vmopv1.VirtualMachineImageCache,
+	imageType string) (vimtypes.VirtualMachineConfigSpec, error) {
+
+	switch imageType {
+	case imageTypeBlob:
+		md, err := GetBlobMetadataFromCache(vmCtx, vs.k8sClient, vmiCache)
+		if err != nil {
+			return vimtypes.VirtualMachineConfigSpec{}, err
+		}
+		createArgs.BlobMetadata = md
+
+		// The ConfigSpec version already holds the larger of the VM and class
+		// versions. Setting it here, while the ConfigSpec is generated, lets
+		// placement see it.
+		version, err := BlobHardwareVersion(
+			createArgs.ConfigSpec.Version,
+			md.Compatibility.MinHardwareVersion)
+		if err != nil {
+			return vimtypes.VirtualMachineConfigSpec{}, markNotCreated(vmCtx, err)
+		}
+		createArgs.ConfigSpec.Version = version
+
+		return vimtypes.VirtualMachineConfigSpec{}, nil
+	case imageTypeOVF:
+		return GetConfigSpecFromOVFCache(vmCtx, vs.k8sClient, vmiCache)
+	default:
+		return vs.getConfigSpecFromVM(vmCtx, vmiCache, createArgs.VMClass)
+	}
+}
+
 func (vs *vSphereVMProvider) vmCreateGenConfigSpecImage(
 	vmCtx pkgctx.VirtualMachineContext,
 	createArgs *VMCreateArgs) error {
-
-	const (
-		imageTypeOVF = "ovf"
-		imageTypeVM  = "vm"
-	)
 
 	var (
 		logger    = vmCtx.Logger
 		imageType = strings.ToLower(createArgs.ImageStatus.Type)
 	)
 
+	// The image type is copied from the content library item's status, so its
+	// case is not guaranteed. Use the constant for any casing of the blob type.
+	if isBlobImageType(imageType) {
+		imageType = imageTypeBlob
+	}
+
 	switch imageType {
 	case imageTypeOVF, imageTypeVM:
 		// Allowed
+	case imageTypeBlob:
+		// Blob images are only supported with the PodVMV2 capability. The
+		// reconcile is retried, so the VM is created once it is activated.
+		// This function only runs with fast deploy enabled, which is checked
+		// by the caller.
+		if !pkgcfg.FromContext(vmCtx).Features.PodVMV2 {
+			return markNotCreated(vmCtx, errors.New(
+				"blob images require the supports_podvm_v2 capability, "+
+					"which is not activated"))
+		}
 	default:
 		logger.Info("Disallowed image type for VM create",
 			"type", createArgs.ImageStatus.Type)
@@ -3017,7 +3176,7 @@ func (vs *vSphereVMProvider) vmCreateGenConfigSpecImage(
 	}
 	if itemVersion == "" {
 		switch imageType {
-		case imageTypeOVF:
+		case imageTypeOVF, imageTypeBlob:
 			return errors.New("empty image provider content version")
 		case imageTypeVM:
 			// TODO(akutz) VM-backed images do not currently have versions
@@ -3035,23 +3194,16 @@ func (vs *vSphereVMProvider) vmCreateGenConfigSpecImage(
 		imageType,
 		pkgcfg.FromContext(vmCtx).PodNamespace)
 	if err != nil {
+		if errors.Is(err, errBlobImageCachedAsOVF) {
+			return markNotCreated(vmCtx, err)
+		}
 		return err
 	}
 
-	var imgConfigSpec vimtypes.VirtualMachineConfigSpec
-
-	if imageType == imageTypeOVF {
-		cs, err := GetConfigSpecFromOVFCache(vmCtx, vs.k8sClient, vmiCache)
-		if err != nil {
-			return err
-		}
-		imgConfigSpec = cs
-	} else {
-		cs, err := vs.getConfigSpecFromVM(vmCtx, vmiCache, createArgs.VMClass)
-		if err != nil {
-			return err
-		}
-		imgConfigSpec = cs
+	imgConfigSpec, err := vs.vmCreateGetImageConfigSpec(
+		vmCtx, createArgs, vmiCache, imageType)
+	if err != nil {
+		return err
 	}
 
 	if createArgs.ConfigSpec.GuestId == "" {
@@ -3156,37 +3308,72 @@ func (vs *vSphereVMProvider) vmCreateGenConfigSpecImage(
 
 	// If no guest ID is specified in the VM spec or image, and the class has
 	// no guest ID or only the UI default (otherGuest64), set the guest ID to
-	// otherGuest so the VM has a valid guest OS and can power on.
+	// otherGuest so the VM has a valid guest OS and can power on. A blob image
+	// boots a 64-bit kernel, so it defaults to otherGuest64, which is not a
+	// Linux-family guest ID and so does not get a default LinuxPrep bootstrap.
+	defaultGuestID := vimtypes.VirtualMachineGuestOsIdentifierOtherGuest
+	if imageType == imageTypeBlob {
+		defaultGuestID = vimtypes.VirtualMachineGuestOsIdentifierOtherGuest64
+	}
 	if DefaultGuestIDIfEmpty(
 		vmCtx.VM.Spec.GuestID,
 		imgConfigSpec.GuestId,
+		defaultGuestID,
 		&createArgs.ConfigSpec) {
 
 		logger.Info(
-			"Defaulted guest ID to otherGuest as no guest ID was specified")
+			"Defaulted guest ID as no guest ID was specified",
+			"guestID", defaultGuestID)
 	}
 
 	return nil
 }
 
-// DefaultGuestIDIfEmpty sets configSpec.GuestId to otherGuest when no guest ID
-// is specified by the VM spec, image, or class. VM classes created via the
+// BlobHardwareVersion returns the hardware version of a blob image VM: the
+// larger of the ConfigSpec version and the image's minimum hardware version,
+// which comes from the image's metadata. When the image has no minimum, the
+// ConfigSpec version is returned unchanged. No other floor is applied. It
+// returns an error if the image's version cannot be a hardware version.
+func BlobHardwareVersion(
+	configSpecVersion string,
+	imageMinVersion int32) (string, error) {
+
+	if imageMinVersion <= 0 {
+		return configSpecVersion, nil
+	}
+	if imageMinVersion > math.MaxUint8 {
+		return "", fmt.Errorf(
+			"invalid minimum hardware version in blob metadata: %d",
+			imageMinVersion)
+	}
+
+	version := vimtypes.HardwareVersion(imageMinVersion)
+	if v, err := vimtypes.ParseHardwareVersion(configSpecVersion); err == nil {
+		version = max(version, v)
+	}
+	return version.String(), nil
+}
+
+// DefaultGuestIDIfEmpty sets configSpec.GuestId to defaultGuestID when no guest
+// ID is specified by the VM spec, image, or class. VM classes created via the
 // vSphere UI default to otherGuest64; this is treated as unset and overridden
 // so that OVFs without an OperatingSystemSection can power on successfully.
-// Returns true if the guest ID was updated.
+// Returns true only if the guest ID was changed.
 func DefaultGuestIDIfEmpty(
 	vmSpecGuestID, imgGuestID string,
+	defaultGuestID vimtypes.VirtualMachineGuestOsIdentifier,
 	configSpec *vimtypes.VirtualMachineConfigSpec) bool {
 
 	if vmSpecGuestID != "" ||
 		(configSpec.GuestId != "" &&
 			configSpec.GuestId != string(vimtypes.VirtualMachineGuestOsIdentifierOtherGuest64)) ||
-		imgGuestID != "" {
+		imgGuestID != "" ||
+		configSpec.GuestId == string(defaultGuestID) {
+
 		return false
 	}
 
-	configSpec.GuestId = string(
-		vimtypes.VirtualMachineGuestOsIdentifierOtherGuest)
+	configSpec.GuestId = string(defaultGuestID)
 
 	return true
 }

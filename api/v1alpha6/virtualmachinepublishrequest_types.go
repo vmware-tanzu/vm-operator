@@ -62,6 +62,11 @@ const (
 	// and unencrypted disks.
 	SourceVirtualMachineUnsupportedEncryptionReason = "SourceVirtualMachineUnsupportedEncryption"
 
+	// SourceVirtualMachineDirectBootReason documents that the source VM of the
+	// VirtualMachinePublishRequest was created from a blob image. Such a VM
+	// boots from files that are not part of the VM, so it cannot be published.
+	SourceVirtualMachineDirectBootReason = "SourceVirtualMachineDirectBoot"
+
 	// TargetContentLibraryNotExistReason documents that the target content
 	// library of the VirtualMachinePublishRequest doesn't exist.
 	TargetContentLibraryNotExistReason = "TargetContentLibraryNotExist"

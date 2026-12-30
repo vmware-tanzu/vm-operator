@@ -1145,6 +1145,19 @@ func testVMRequestedCapacityHandlerHandleCreate() {
 					})
 				})
 
+				When("image type is blob and the image is not ready", func() {
+					BeforeEach(func() {
+						vmi.Status.Type = "BLOB"
+						pkgcond.Delete(vmi, vmopv1.ReadyConditionType)
+					})
+
+					It("should write StatusOK code and an empty RequestedCapacity to the response", func() {
+						Expect(resp.Allowed).To(BeTrue())
+						Expect(int(resp.Result.Code)).To(Equal(http.StatusOK))
+						Expect(resp.RequestedCapacities).To(BeEmpty())
+					})
+				})
+
 				When("image type is ISO", func() {
 					BeforeEach(func() {
 						vmi.Status.Type = "ISO"

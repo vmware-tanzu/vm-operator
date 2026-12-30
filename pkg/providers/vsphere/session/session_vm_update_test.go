@@ -144,6 +144,20 @@ var _ = Describe("Update ConfigSpec", func() {
 			})
 		})
 
+		When("globalExtraConfig has direct boot keys", func() {
+			BeforeEach(func() {
+				globalExtraConfig["guestinfo.test"] = "test"
+				globalExtraConfig["directBoot.linux"] = "/vmfs/volumes/x/vmlinuz"
+				globalExtraConfig["DIRECTBOOT.initrd0"] = "/vmfs/volumes/x/initrd"
+			})
+
+			It("does not write the direct boot keys", func() {
+				Expect(ecMap).To(HaveKeyWithValue("guestinfo.test", "test"))
+				Expect(ecMap).ToNot(HaveKey("directBoot.linux"))
+				Expect(ecMap).ToNot(HaveKey("DIRECTBOOT.initrd0"))
+			})
+		})
+
 		Context("Updates configSpec.ExtraConfig", func() {
 			BeforeEach(func() {
 				config.ExtraConfig = append(config.ExtraConfig, &vimtypes.OptionValue{
@@ -1211,6 +1225,127 @@ var _ = Describe("UpdateVirtualMachine", func() {
 				disks := vmDevs.SelectByType(&vimtypes.VirtualDisk{})
 				Expect(disks).To(HaveLen(1))
 				Expect(disks[0].(*vimtypes.VirtualDisk).CapacityInBytes).To(Equal(newDiskSizeBytes))
+			})
+		})
+
+		When("the boot disk size is set on a direct boot VM with no disks", func() {
+			JustBeforeEach(func() {
+				vmCtx.MoVM.Config.DirectBootInfo = &vimtypes.VirtualMachineDirectBootInfo{}
+				vmCtx.MoVM.Config.Hardware.Device = object.VirtualDeviceList(
+					vmCtx.MoVM.Config.Hardware.Device).Select(
+					func(d vimtypes.BaseVirtualDevice) bool {
+						_, isDisk := d.(*vimtypes.VirtualDisk)
+						return !isDisk
+					})
+
+				q := resource.MustParse(fmt.Sprintf("%dGi", newDiskSizeGi))
+				vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+					BootDiskCapacity: &q,
+				}
+				if vm.Spec.Hardware == nil {
+					vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{}
+				}
+				vm.Spec.Hardware.Cdrom = nil
+			})
+
+			It("should skip the boot disk capacity and continue to power on", func() {
+				// There is no reconfigure since the resize is skipped, so the next
+				// step is customize.
+				Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(MatchError(vmlifecycle.ErrBootstrapCustomize))
+			})
+		})
+
+		When("the boot disk size is set on a direct boot VM with no disks that stays powered off with VMResizeCPUMemory", func() {
+			JustBeforeEach(func() {
+				vmCtx.MoVM.Config.DirectBootInfo = &vimtypes.VirtualMachineDirectBootInfo{}
+				vmCtx.MoVM.Config.Hardware.Device = object.VirtualDeviceList(
+					vmCtx.MoVM.Config.Hardware.Device).Select(
+					func(d vimtypes.BaseVirtualDevice) bool {
+						_, isDisk := d.(*vimtypes.VirtualDisk)
+						return !isDisk
+					})
+
+				vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+				pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+					config.Features.VMResizeCPUMemory = true
+				})
+				resizeArgs = &session.VMResizeArgs{
+					ResourcePolicy: &vmopv1.VirtualMachineSetResourcePolicy{},
+				}
+
+				q := resource.MustParse(fmt.Sprintf("%dGi", newDiskSizeGi))
+				vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+					BootDiskCapacity: &q,
+				}
+				if vm.Spec.Hardware == nil {
+					vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{}
+				}
+				vm.Spec.Hardware.Cdrom = nil
+			})
+
+			It("should skip the boot disk capacity", func() {
+				err := sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)
+				Expect(err == nil || errors.Is(err, session.ErrReconfigure)).To(BeTrue(), "unexpected error: %v", err)
+			})
+		})
+
+		When("the boot disk size is set on a direct boot VM with a data disk", func() {
+			JustBeforeEach(func() {
+				vmCtx.MoVM.Config.DirectBootInfo = &vimtypes.VirtualMachineDirectBootInfo{}
+
+				q := resource.MustParse(fmt.Sprintf("%dGi", newDiskSizeGi))
+				vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+					BootDiskCapacity: &q,
+				}
+				if vm.Spec.Hardware == nil {
+					vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{}
+				}
+				vm.Spec.Hardware.Cdrom = nil
+			})
+
+			It("should not resize the data disk", func() {
+				// There is no reconfigure since the resize is skipped.
+				Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(MatchError(vmlifecycle.ErrBootstrapCustomize))
+				Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+
+				disks := object.VirtualDeviceList(vmCtx.MoVM.Config.Hardware.Device).SelectByType(&vimtypes.VirtualDisk{})
+				Expect(disks).To(HaveLen(1))
+				Expect(disks[0].(*vimtypes.VirtualDisk).CapacityInBytes).To(Equal(oldDiskSizeBytes))
+			})
+		})
+
+		When("the boot disk size is set on a blob image VM whose direct boot info is not returned by vCenter", func() {
+			JustBeforeEach(func() {
+				Expect(vmCtx.MoVM.Config.DirectBootInfo).To(BeNil())
+
+				cvmi := &vmopv1.ClusterVirtualMachineImage{
+					ObjectMeta: metav1.ObjectMeta{Name: "blob-image"},
+				}
+				Expect(sess.K8sClient.Create(ctx, cvmi)).To(Succeed())
+				cvmi.Status.Type = "BLOB"
+				Expect(sess.K8sClient.Status().Update(ctx, cvmi)).To(Succeed())
+				vm.Spec.Image = &vmopv1.VirtualMachineImageRef{
+					Kind: "ClusterVirtualMachineImage",
+					Name: cvmi.Name,
+				}
+
+				q := resource.MustParse(fmt.Sprintf("%dGi", newDiskSizeGi))
+				vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+					BootDiskCapacity: &q,
+				}
+				if vm.Spec.Hardware == nil {
+					vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{}
+				}
+				vm.Spec.Hardware.Cdrom = nil
+			})
+
+			It("should not resize the data disk", func() {
+				Expect(sess.UpdateVirtualMachine(vmCtx, vcVM, getUpdateArgs, getResizeArgs)).To(MatchError(vmlifecycle.ErrBootstrapCustomize))
+				Expect(vcVM.Properties(ctx, vcVM.Reference(), vmProps, &vmCtx.MoVM)).To(Succeed())
+
+				disks := object.VirtualDeviceList(vmCtx.MoVM.Config.Hardware.Device).SelectByType(&vimtypes.VirtualDisk{})
+				Expect(disks).To(HaveLen(1))
+				Expect(disks[0].(*vimtypes.VirtualDisk).CapacityInBytes).To(Equal(oldDiskSizeBytes))
 			})
 		})
 

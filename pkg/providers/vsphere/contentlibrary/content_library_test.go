@@ -128,7 +128,7 @@ func clTests() {
 			}
 
 			It("returns the content of metadata.json", func() {
-				const content = `{"files":[{"name":"vmlinuz","type":"kernel"}]}`
+				const content = `{"files":[{"name":"vmlinuz","type":"kernel","shared":true}]}`
 				item := createBlobItem(contentlibrary.BlobMetadataFileName, content)
 
 				data, err := clProvider.RetrieveBlobMetadataFromLibraryItem(ctx, item)

@@ -19,6 +19,7 @@ import (
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	backupapi "github.com/vmware-tanzu/vm-operator/pkg/backup/api"
 	"github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
@@ -459,6 +460,48 @@ func vmSnapshotTests() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(state).To(Equal(vimtypes.VirtualMachinePowerStatePoweredOff))
 			})
+		})
+	})
+
+	Context("when the snapshot's VM spec has a direct boot ExtraConfig key", func() {
+		BeforeEach(func() {
+			vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+				ExtraConfig: []vmopv1common.KeyValuePair{
+					{Key: "directBoot.linux", Value: "old"},
+					{Key: "example.key", Value: "old"},
+				},
+			}
+		})
+
+		It("should restore the spec without the direct boot key", func() {
+			vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+			Expect(err).ToNot(HaveOccurred())
+
+			var o vmopv1.VirtualMachine
+			Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(vm), &o)).To(Succeed())
+
+			secondSnapshot := builder.DummyVirtualMachineSnapshot(
+				nsInfo.Namespace, "test-second-snap", vm.Name)
+			for _, snap := range []*vmopv1.VirtualMachineSnapshot{vmSnapshot, secondSnapshot} {
+				task, err := vcVM.CreateSnapshot(ctx, snap.Name, "", false, false)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(task.Wait(ctx)).To(Succeed())
+
+				conditions.MarkTrue(snap, vmopv1.VirtualMachineSnapshotCreatedCondition)
+				conditions.MarkTrue(snap, vmopv1.VirtualMachineSnapshotReadyCondition)
+				Expect(controllerutil.SetOwnerReference(&o, snap, ctx.Scheme)).To(Succeed())
+				Expect(ctx.Client.Create(ctx, snap)).To(Succeed())
+			}
+
+			vm.Spec.Advanced.ExtraConfig = nil
+			vm.Spec.CurrentSnapshotName = vmSnapshot.Name
+
+			_, err = vmProvider.CreateOrUpdateVirtualMachineAsync(ctx, vm)
+			Expect(errors.Is(err, vsphere.ErrSnapshotRevert)).To(BeTrue())
+
+			Expect(vm.Spec.Advanced).ToNot(BeNil())
+			Expect(vm.Spec.Advanced.ExtraConfig).To(ConsistOf(
+				vmopv1common.KeyValuePair{Key: "example.key", Value: "old"}))
 		})
 	})
 

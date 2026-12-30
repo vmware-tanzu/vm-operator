@@ -1859,7 +1859,7 @@ spec:
                 type: string
               type:
                 description: |-
-                  Type describes the content library item type (OVF, ISO, or VM) of the
+                  Type describes the content library item type (OVF, ISO, BLOB, or VM) of the
                   image.
                 type: string
               vmwareSystemProperties:

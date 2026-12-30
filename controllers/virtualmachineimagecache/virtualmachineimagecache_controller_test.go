@@ -858,9 +858,9 @@ var _ = Describe(
 				const blobMetadata = `{
   "compatibility": {"minHardwareVersion": 23},
   "files": [
-    {"name": "vmlinuz", "type": "kernel"},
-    {"name": "initrd-0", "type": "initrd", "order": 0},
-    {"name": "initrd-1", "type": "initrd", "order": 1}
+    {"name": "vmlinuz", "type": "kernel", "shared": true},
+    {"name": "initrd-0", "type": "initrd", "shared": true, "order": 0},
+    {"name": "initrd-1", "type": "initrd", "shared": true, "order": 1}
   ],
   "directBoot": {"initargs": ["crxrun=/bin/x"]}
 }`

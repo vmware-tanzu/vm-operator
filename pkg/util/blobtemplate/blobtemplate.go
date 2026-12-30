@@ -50,6 +50,12 @@ type File struct {
 	// Order is the position of an initrd among the initrds. It is ignored for
 	// all other types.
 	Order int32 `json:"order"`
+
+	// Shared is whether the file is shared by VMs. Parse requires it to be true
+	// for a kernel or initrd file, since VMs boot from the cached file. vSphere
+	// requires an unshared file to be in the VM's home directory, which is not
+	// supported. It is ignored for all other types.
+	Shared *bool `json:"shared,omitempty"`
 }
 
 // DirectBoot describes the boot arguments.
@@ -63,7 +69,7 @@ type DirectBoot struct {
 
 // Parse decodes and validates the content of a metadata.json file. It returns
 // an error if the data is not valid JSON, does not have exactly one kernel
-// file, or has a kernel or initrd file without a name.
+// file, or has a kernel or initrd file that has no name or is not shared.
 func Parse(data string) (*Metadata, error) {
 	var m Metadata
 	if err := json.Unmarshal([]byte(data), &m); err != nil {
@@ -88,6 +94,15 @@ func Parse(data string) (*Metadata, error) {
 		return nil, fmt.Errorf(
 			"invalid blob metadata: expected exactly one %s file, found %d",
 			FileTypeKernel, kernels)
+	}
+
+	for _, f := range m.BootFiles() {
+		if f.Shared == nil || !*f.Shared {
+			// Limit the size of the name, as the error is copied into conditions.
+			return nil, fmt.Errorf(
+				"invalid blob metadata: %s file %.256q must set shared to true",
+				f.Type, f.Name)
+		}
 	}
 
 	return &m, nil

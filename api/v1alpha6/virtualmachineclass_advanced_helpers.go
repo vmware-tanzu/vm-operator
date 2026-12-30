@@ -363,10 +363,12 @@ const classExtraConfigMaxDefaults = 256
 
 // classExtraConfigKeyStaysRaw reports whether a key is one the VM's
 // spec.advanced.extraConfig does not accept, so it is not promoted into a class
-// default: a key the system reserves, or one in the per-NIC namespace. The rules
-// are the VM webhook's own.
+// default: a key the system reserves, one in the per-NIC namespace, or a direct
+// boot key. The rules are the VM webhook's own.
 func classExtraConfigKeyStaysRaw(key string) bool {
-	return IsSystemReservedExtraConfigKey(key) || IsEthernetDeviceKey(key)
+	return IsSystemReservedExtraConfigKey(key) ||
+		IsEthernetDeviceKey(key) ||
+		IsDirectBootExtraConfigKey(key)
 }
 
 // classAdvancedSuppliedKeys returns the extraConfig keys that a typed default in

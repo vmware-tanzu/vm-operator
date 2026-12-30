@@ -1603,7 +1603,10 @@ This is distinct from per-NIC virtual NUMA node assignment
 (interfaces[].vnumaNodeID), which assigns a NIC to a vNUMA node. |
 | `extraConfig` _KeyValuePair array_ | ExtraConfig is a fallback for VM-level VMX properties not yet promoted to
 first-class fields above. Keys with reserved prefixes (vmservice., vmtools.,
-etc.) are denied by the admission webhook. Device-specific properties
+etc.) are denied by the admission webhook. Keys with the prefix
+"directBoot.", in any case, are also denied, unless the VM already has the
+key with the same value. Direct boot is configured only by creating a VM
+from a blob image. Device-specific properties
 (ethernetX.*) must use spec.network.interfaces[].vmxnet3 for first-class
 VMXNet3 fields, or spec.network.interfaces[].advancedProperties for other keys. |
 
@@ -3567,7 +3570,7 @@ Library, this will be the version of the corresponding Content Library item. |
 If the provider of this image is a Content Library, this ID will be that of the
 corresponding Content Library item. |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.24/#condition-v1-meta) array_ | Conditions describes the observed conditions for this image. |
-| `type` _string_ | Type describes the content library item type (OVF, ISO, or VM) of the
+| `type` _string_ | Type describes the content library item type (OVF, ISO, BLOB, or VM) of the
 image. |
 
 ### VirtualMachineLatencySensitivityLevel

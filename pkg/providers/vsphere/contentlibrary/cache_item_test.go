@@ -65,7 +65,7 @@ var _ = Describe("CacheItem", func() {
 	const (
 		itemID       = "item-id"
 		version      = "v1"
-		blobMetadata = `{"files":[{"name":"vmlinuz","type":"kernel"}]}`
+		blobMetadata = `{"files":[{"name":"vmlinuz","type":"kernel","shared":true}]}`
 		ovfEnvelope  = "diskSection: {}\n"
 	)
 

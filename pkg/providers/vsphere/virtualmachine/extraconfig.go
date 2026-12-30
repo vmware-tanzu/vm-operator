@@ -25,6 +25,7 @@ var (
 		"guestinfo.",
 		"vmservice.",
 		"imageregistry.",
+		"directboot.",
 	}
 	extraConfigAllowKeys = [...]string{
 		"vmservice.virtualmachine.pvc.disk.data",

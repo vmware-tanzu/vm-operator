@@ -180,6 +180,41 @@ func IsImageOVF(img vmopv1.VirtualMachineImage) error {
 	return nil
 }
 
+// imageTypeBlob is the status type of a blob image. The case of the type may
+// differ, so compare with IsBlobImageType.
+const imageTypeBlob = "BLOB"
+
+// IsBlobImageType returns true if the image status type is a blob type. A VM
+// created from a blob image is a direct boot VM.
+func IsBlobImageType(imageType string) bool {
+	return strings.EqualFold(imageType, imageTypeBlob)
+}
+
+// IsImageRefBlob returns true if the VM's spec.image refers to a blob image. It
+// returns false if the VM has no image or the image no longer exists, since the
+// type is then not known. A reference without a kind is from a VM that is older
+// than direct boot, so it is not looked up.
+func IsImageRefBlob(
+	ctx context.Context,
+	k8sClient ctrlclient.Client,
+	vm vmopv1.VirtualMachine) (bool, error) {
+
+	if vm.Spec.Image == nil || vm.Spec.Image.Kind == "" {
+		return false, nil
+	}
+
+	img, err := GetImage(ctx, k8sClient, *vm.Spec.Image, vm.Namespace)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf(
+			"failed to get image %q: %w", vm.Spec.Image.Name, err)
+	}
+
+	return IsBlobImageType(img.Status.Type), nil
+}
+
 func IsImageProviderReady(img vmopv1.VirtualMachineImage) error {
 	if img.Spec.ProviderRef == nil {
 		return errors.New("image provider ref is nil")

@@ -47,6 +47,7 @@ import (
 	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/kube/cource"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
+	clsutil "github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/library"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 	"github.com/vmware-tanzu/vm-operator/test/testutil"
 )
@@ -1409,6 +1410,317 @@ func vmFastDeployTests() {
 			false,
 		),
 	)
+
+	Context("blob image", func() {
+
+		const blobMetadata = `{
+  "compatibility": {"minHardwareVersion": 22},
+  "files": [
+    {"name": "vmlinuz", "type": "kernel", "shared": true},
+    {"name": "initrd.img", "type": "initrd", "shared": true, "order": 1}
+  ],
+  "directBoot": {"cmdline": ["console=ttyS0"]}
+}`
+
+		var (
+			blobConfigMapName string
+			createBlobItem    bool
+		)
+
+		BeforeEach(func() {
+			blobConfigMapName = ""
+			createBlobItem = false
+			libItemID = "blob-item-id"
+			libItemVersion = "1"
+		})
+
+		JustBeforeEach(func() {
+			if createBlobItem {
+				By("Creating the blob library item", func() {
+					// The create path reads the library item after the
+					// image checks, so it must exist.
+					id, err := libMgr.CreateLibraryItem(ctx, library.Item{
+						LibraryID: ctx.LocalContentLibraryID,
+						Name:      libItemName,
+						Type:      "blob",
+					})
+					Expect(err).ToNot(HaveOccurred())
+					libItemID = id
+					localLibItemID = id
+				})
+			}
+
+			By("Creating vmi", func() {
+				vmi = builder.DummyClusterVirtualMachineImage(libItemName)
+				vmi.Spec.ProviderRef = &vmopv1common.LocalObjectRef{
+					Kind: "ClusterContentLibraryItem",
+				}
+				Expect(ctx.Client.Create(ctx, vmi)).To(Succeed())
+				vmi.Status.ProviderItemID = libItemID
+				vmi.Status.ProviderContentVersion = libItemVersion
+				vmi.Status.Type = "BLOB"
+				conditions.MarkTrue(vmi, vmopv1.ReadyConditionType)
+				Expect(ctx.Client.Status().Update(ctx, vmi)).To(Succeed())
+
+				vm.Spec.ImageName = vmi.Name
+				vm.Spec.Image.Name = vmi.Name
+				vm.Spec.Image.Kind = cvmiKind
+			})
+
+			By("Creating vmic", func() {
+				vmic = vmopv1.VirtualMachineImageCache{
+					ObjectMeta: metav1.ObjectMeta{
+						Namespace: pkgcfg.FromContext(ctx).PodNamespace,
+						Name:      pkgutil.VMIName(libItemID),
+					},
+					Spec: vmopv1.VirtualMachineImageCacheSpec{
+						ProviderID: libItemID,
+					},
+				}
+				Expect(ctx.Client.Create(ctx, &vmic)).To(Succeed())
+
+				vmic.Status = vmopv1.VirtualMachineImageCacheStatus{
+					Conditions: []metav1.Condition{
+						{
+							Type:   vmopv1.VirtualMachineImageCacheConditionHardwareReady,
+							Status: metav1.ConditionTrue,
+						},
+					},
+				}
+				if blobConfigMapName != "" {
+					vmic.Status.Blob = &vmopv1.VirtualMachineImageCacheBlobStatus{
+						ConfigMapName:   blobConfigMapName,
+						ProviderVersion: libItemVersion,
+					}
+				} else {
+					vmic.Status.OVF = &vmopv1.VirtualMachineImageCacheOVFStatus{
+						ConfigMapName:   vmic.Name,
+						ProviderVersion: libItemVersion,
+					}
+				}
+				Expect(ctx.Client.Status().Update(ctx, &vmic)).To(Succeed())
+			})
+		})
+
+		When("the PodVMV2 capability is not activated", func() {
+			BeforeEach(func() {
+				blobConfigMapName = "blob-md"
+				pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
+					config.Features.PodVMV2 = false
+				})
+			})
+
+			It("marks Created false and names the capability", func() {
+				_, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+				Expect(err).To(MatchError(ContainSubstring("supports_podvm_v2")))
+
+				c := conditions.Get(vm, vmopv1.VirtualMachineConditionCreated)
+				Expect(c).ToNot(BeNil())
+				Expect(c.Status).To(Equal(metav1.ConditionFalse))
+				Expect(c.Message).To(ContainSubstring("supports_podvm_v2"))
+			})
+		})
+
+		When("the PodVMV2 capability is activated", func() {
+			BeforeEach(func() {
+				pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
+					config.Features.PodVMV2 = true
+				})
+			})
+
+			When("the fast deploy feature is not enabled", func() {
+				BeforeEach(func() {
+					pkgcfg.SetContext(parentCtx, func(config *pkgcfg.Config) {
+						config.Features.FastDeploy = false
+					})
+				})
+
+				It("marks Created false and names the feature", func() {
+					_, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+					Expect(err).To(MatchError(ContainSubstring("fast deploy")))
+
+					c := conditions.Get(vm, vmopv1.VirtualMachineConditionCreated)
+					Expect(c).ToNot(BeNil())
+					Expect(c.Status).To(Equal(metav1.ConditionFalse))
+					Expect(c.Message).To(ContainSubstring("fast deploy"))
+				})
+			})
+
+			When("the VMIC is cached as OVF", func() {
+				It("marks Created false and names both types", func() {
+					_, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+					Expect(err).To(HaveOccurred())
+
+					c := conditions.Get(vm, vmopv1.VirtualMachineConditionCreated)
+					Expect(c).ToNot(BeNil())
+					Expect(c.Status).To(Equal(metav1.ConditionFalse))
+					Expect(c.Message).To(ContainSubstring("BLOB"))
+					Expect(c.Message).To(ContainSubstring("OVF"))
+				})
+			})
+
+			When("every boot file is cached", func() {
+				// cachedVersion is the content version of the cached files. It
+				// defaults to the image's version.
+				var cachedVersion string
+
+				BeforeEach(func() {
+					createBlobItem = true
+					blobConfigMapName = "blob-md"
+					cachedVersion = ""
+				})
+
+				JustBeforeEach(func() {
+					vmicm = corev1.ConfigMap{
+						ObjectMeta: metav1.ObjectMeta{
+							Namespace: vmic.Namespace,
+							Name:      blobConfigMapName,
+						},
+						Data: map[string]string{
+							"value":          blobMetadata,
+							"contentVersion": libItemVersion,
+						},
+					}
+					Expect(ctx.Client.Create(ctx, &vmicm)).To(Succeed())
+
+					// Upload the boot files, as the verification requires that
+					// they exist. The kernel has a disk extension to verify
+					// that it is not attached as a disk.
+					if cachedVersion == "" {
+						cachedVersion = libItemVersion
+					}
+					cacheDir := clsutil.GetCacheDirectory(
+						ctx.Datastore.Name(),
+						vmic.Name,
+						ctx.StorageProfileID,
+						cachedVersion)
+					kernelPath := cacheDir + "/kernel.vmdk"
+					initrdPath := cacheDir + "/initrd.img"
+					for _, f := range []string{kernelPath, initrdPath} {
+						var p object.DatastorePath
+						Expect(p.FromString(f)).To(BeTrue())
+						Expect(ctx.Datastore.Upload(
+							ctx, strings.NewReader("data"), p.Path, nil)).To(Succeed())
+					}
+
+					conditions.MarkTrue(
+						&vmic, vmopv1.VirtualMachineImageCacheConditionFilesReady)
+					vmic.Status.Locations = []vmopv1.VirtualMachineImageCacheLocationStatus{
+						{
+							DatacenterID: ctx.Datacenter.Reference().Value,
+							DatastoreID:  ctx.Datastore.Reference().Value,
+							ProfileID:    ctx.StorageProfileID,
+							Files: []vmopv1.VirtualMachineImageCacheFileStatus{
+								{
+									ID:   kernelPath,
+									Name: "vmlinuz",
+									Type: vmopv1.VirtualMachineImageCacheFileTypeOther,
+								},
+								{
+									ID:   initrdPath,
+									Name: "initrd.img",
+									Type: vmopv1.VirtualMachineImageCacheFileTypeOther,
+								},
+							},
+							Conditions: []metav1.Condition{
+								{
+									Type:   vmopv1.ReadyConditionType,
+									Status: metav1.ConditionTrue,
+								},
+							},
+						},
+					}
+					Expect(ctx.Client.Status().Update(ctx, &vmic)).To(Succeed())
+				})
+
+				It("creates the VM with no disks from the blob files", func() {
+					vcVM, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(vcVM).ToNot(BeNil())
+
+					var o mo.VirtualMachine
+					Expect(vcVM.Properties(
+						ctx,
+						vcVM.Reference(),
+						[]string{"config.guestId", "config.version", "config.hardware.device"},
+						&o)).To(Succeed())
+
+					// The blob files are not attached as disks.
+					devices := object.VirtualDeviceList(o.Config.Hardware.Device)
+					Expect(devices.SelectByType((*vimtypes.VirtualDisk)(nil))).To(BeEmpty())
+					Expect(o.Config.GuestId).To(Equal(string(
+						vimtypes.VirtualMachineGuestOsIdentifierOtherGuest64)))
+
+					// The class has no hardware version, so this comes from the
+					// image's metadata.
+					Expect(o.Config.Version).To(Equal("vmx-22"))
+				})
+
+				When("the cached files are of another content version", func() {
+					BeforeEach(func() {
+						cachedVersion = "0"
+					})
+
+					It("waits for the files of the image's version", func() {
+						_, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+						var e pkgerr.VMICacheNotReadyError
+						Expect(errors.As(err, &e)).To(BeTrue())
+						Expect(e.Message).To(Equal("cached files not ready"))
+						Expect(vm.Status.UniqueID).To(BeEmpty())
+					})
+				})
+			})
+
+			When("a boot file has no cached path", func() {
+				BeforeEach(func() {
+					blobConfigMapName = "blob-md"
+				})
+
+				JustBeforeEach(func() {
+					vmicm = corev1.ConfigMap{
+						ObjectMeta: metav1.ObjectMeta{
+							Namespace: vmic.Namespace,
+							Name:      blobConfigMapName,
+						},
+						Data: map[string]string{
+							"value":          blobMetadata,
+							"contentVersion": libItemVersion,
+						},
+					}
+					Expect(ctx.Client.Create(ctx, &vmicm)).To(Succeed())
+
+					// The location is ready, but caches none of the files.
+					vmic.Status.Locations = []vmopv1.VirtualMachineImageCacheLocationStatus{
+						{
+							DatacenterID: ctx.Datacenter.Reference().Value,
+							DatastoreID:  ctx.Datastore.Reference().Value,
+							ProfileID:    ctx.StorageProfileID,
+							Conditions: []metav1.Condition{
+								{
+									Type:   vmopv1.ReadyConditionType,
+									Status: metav1.ConditionTrue,
+								},
+							},
+						},
+					}
+					Expect(ctx.Client.Status().Update(ctx, &vmic)).To(Succeed())
+				})
+
+				It("marks Created false and names the files", func() {
+					_, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+					Expect(err).To(MatchError(ContainSubstring("vmlinuz")))
+
+					c := conditions.Get(vm, vmopv1.VirtualMachineConditionCreated)
+					Expect(c).ToNot(BeNil())
+					Expect(c.Status).To(Equal(metav1.ConditionFalse))
+					Expect(c.Message).To(ContainSubstring("vmlinuz"))
+					Expect(c.Message).To(ContainSubstring("initrd.img"))
+				})
+			})
+
+		})
+
+	})
 }
 
 func shuffleSlice[T any](a []T) {

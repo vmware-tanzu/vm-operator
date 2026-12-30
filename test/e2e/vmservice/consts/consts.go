@@ -49,6 +49,8 @@ const (
 	VMUnmanagedVolumesBackfilledCondition = "VirtualMachineUnmanagedVolumesBackfilled"
 	VMUnmanagedVolumesRegisteredCondition = "VirtualMachineUnmanagedVolumesRegistered"
 
+	// PodVMV2CapabilityName gates caching blob-type images and creating direct
+	// boot VMs from them; must match pkg/config/capabilities.CapabilityKeyPodVMV2.
 	PodVMV2CapabilityName                   = "supports_podvm_v2"
 	VMGroupsCapabilityName                  = "supports_VM_service_VM_groups"
 	VMServiceImmutableClassesCapabilityName = "supports_VM_service_immutable_VM_classes"

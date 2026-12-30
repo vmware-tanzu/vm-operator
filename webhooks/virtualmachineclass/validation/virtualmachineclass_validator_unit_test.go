@@ -859,6 +859,12 @@ func unitTestsValidateUpdate() {
 			}}
 			Expect(update()).To(BeFalse())
 		})
+		It("denies a write that adds a direct boot default key", func() {
+			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
+				Default: []vmopv1common.KeyValuePair{{Key: "directBoot.linux", Value: "x"}},
+			}}
+			Expect(update()).To(BeFalse())
+		})
 		It("denies a write that changes the advanced policies to an invalid state", func() {
 			ctx.vmClass.Spec.Advanced = bad()
 			Expect(update()).To(BeFalse())

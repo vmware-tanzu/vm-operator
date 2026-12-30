@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strconv"
 
@@ -24,6 +25,7 @@ import (
 	k8syaml "sigs.k8s.io/yaml"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	backupapi "github.com/vmware-tanzu/vm-operator/pkg/backup/api"
 	pkgcond "github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
@@ -606,6 +608,17 @@ func (vs *vSphereVMProvider) restoreVMSpecFromSnapshot(
 	// about pruning fields here since the backup process already
 	// handles that.
 	vmCtx.VM.Spec = *(&vm.Spec).DeepCopy()
+
+	// Drop any direct boot keys. The webhook rejects adding them to a VM, which
+	// would block the restored spec from being saved, and they are never written
+	// to the VM.
+	if advanced := vmCtx.VM.Spec.Advanced; advanced != nil {
+		advanced.ExtraConfig = slices.DeleteFunc(
+			advanced.ExtraConfig,
+			func(kv vmopv1common.KeyValuePair) bool {
+				return pkgutil.IsDirectBootExtraConfigKey(kv.Key)
+			})
+	}
 
 	// VM spec should never have spec.currentSnapshot set because the
 	// currentSnapshot is only set during a revert operation. However,

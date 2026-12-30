@@ -198,8 +198,8 @@ func VMBlobCacheSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 				g.Expect(meta.FindStatusCondition(conditions, vmopv1.VirtualMachineImageCacheConditionFilesReady)).To(BeNil())
 			}, cfg.GetIntervals("default", "wait-virtual-machine-image-creation")...).Should(Succeed())
 		},
-		Entry("valid metadata", `{"files":[{"name":"kernel","type":"kernel"}]}`, true),
-		Entry("missing kernel", `{"files":[{"name":"absent","type":"kernel"}]}`, false),
+		Entry("valid metadata", `{"files":[{"name":"kernel","type":"kernel","shared":true}]}`, true),
+		Entry("missing kernel", `{"files":[{"name":"absent","type":"kernel","shared":true}]}`, false),
 	)
 }
 

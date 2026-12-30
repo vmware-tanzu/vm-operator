@@ -571,6 +571,12 @@ func UpdateConfigSpecExtraConfig(
 		extraConfig = maps.Clone(globalExtraConfig)
 	}
 
+	// Direct boot info is configured through ConfigSpec.DirectBootInfo, so
+	// drop any direct boot ExtraConfig keys.
+	maps.DeleteFunc(extraConfig, func(k string, _ string) bool {
+		return pkgutil.IsDirectBootExtraConfigKey(k)
+	})
+
 	// Note if the VM uses both LinuxPrep and vAppConfig. This is used in the
 	// loop below.
 	linuxPrepAndVAppConfig := isLinuxPrepAndVAppConfig(vm)
@@ -723,7 +729,7 @@ func (s *Session) getConfigSpecForPoweredOffVM(
 	currentDisks := virtualDevices.SelectByType((*vimtypes.VirtualDisk)(nil))
 	currentEthCards := virtualDevices.SelectByType((*vimtypes.VirtualEthernetCard)(nil))
 
-	diskDeviceChanges, err := updateVirtualDiskDeviceChanges(vmCtx, currentDisks)
+	diskDeviceChanges, err := updateVirtualDiskDeviceChanges(vmCtx, s.K8sClient, currentDisks)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1002,7 +1008,7 @@ func (s *Session) resizeVMWhenPoweredStateOff(
 	// is not powered on through the update path.
 	currentDisks := object.VirtualDeviceList(moVM.Config.Hardware.Device).
 		SelectByType((*vimtypes.VirtualDisk)(nil))
-	diskDeviceChanges, err := updateVirtualDiskDeviceChanges(vmCtx, currentDisks)
+	diskDeviceChanges, err := updateVirtualDiskDeviceChanges(vmCtx, s.K8sClient, currentDisks)
 	if err != nil {
 		return err
 	}

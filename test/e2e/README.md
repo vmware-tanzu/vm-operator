@@ -198,6 +198,15 @@ Tests are organized using Ginkgo labels for easy filtering:
 - `boot-disk-capacity` - The tests for `spec.advanced.bootDiskCapacity`. Run them with `make test-e2e LABEL_FILTER="boot-disk-capacity"`.
 - `flex-vm-classes` - The Flex VM Classes specs. Each new-behavior check is paired with an existing-behavior (regression) check. Run them with `make test-e2e LABEL_FILTER="flex-vm-classes && experimental"`.
 
+### Direct boot specs
+
+The `VM-DIRECTBOOT` specs are in `vm_directboot.go`. Run them with `make test-e2e TEST_FOCUS="VM-DIRECTBOOT"`.
+
+- The rejection of `directBoot.*` ExtraConfig keys runs on any Supervisor and needs no fixture.
+- The specs that create a VM from a blob image are `experimental`. They need the `supports_podvm_v2` capability, Fast Deploy enabled, and two blob-type content library items in the VM Service content library. The suite does not upload the items; the testbed must provide them.
+  - `directboot-template` has a kernel and initrds that boot with no disks.
+  - `directboot-with-disks` has a kernel and initrds that boot with a data disk attached. The disk is a PVC that the spec creates; it is not part of the item.
+
 ## Configuration
 
 ### Main Configuration File

@@ -7846,7 +7846,10 @@ spec:
                             description: |-
                               ExtraConfig is a fallback for VM-level VMX properties not yet promoted to
                               first-class fields above. Keys with reserved prefixes (vmservice., vmtools.,
-                              etc.) are denied by the admission webhook. Device-specific properties
+                              etc.) are denied by the admission webhook. Keys with the prefix
+                              "directBoot.", in any case, are also denied, unless the VM already has the
+                              key with the same value. Direct boot is configured only by creating a VM
+                              from a blob image. Device-specific properties
                               (ethernetX.*) must use spec.network.interfaces[].vmxnet3 for first-class
                               VMXNet3 fields, or spec.network.interfaces[].advancedProperties for other keys.
                             items:

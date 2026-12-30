@@ -51,6 +51,12 @@ spec:
           have for the classes that are in the namespace. A class of the namespace is a
           copy of the system class with the name in its spec.externalID.
 
+          To find the system inventory of a class in a zone, list with the labels
+          vmoperator.vmware.com/class-name, which is the name of the class in its
+          namespace, and topology.kubernetes.io/zone. Two system classes can have the
+          same class name, so take the inventory whose spec.classNames is the
+          spec.externalID of the class.
+
           The merged policy covers what at least one class permits: the smallest min and
           the largest max, the union of the allowed values, and a true boolean default
           when any class has one. Any other default is only set when every class that has

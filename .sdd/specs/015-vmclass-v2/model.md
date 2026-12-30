@@ -333,7 +333,7 @@ metadata:
   namespace: vmware-system-vmop
   generation: 1
   labels:
-    vmoperator.vmware.com/class-id: large
+    vmoperator.vmware.com/class-name: large
     topology.kubernetes.io/zone: zone-2
   ownerReferences:
   - {kind: VirtualMachineClass, name: large, controller: true}
@@ -387,7 +387,7 @@ status:
 
 An owner reference can't cross namespaces, so the controllers watch the stored results to update the other namespaces.
 
-**Names and labels in the system namespace** (decided 2026-12-29). The hash in the name is made from the class id and the zone. A dash is valid in both, so `gpu` with `large-zone-1` and `gpu-large` with `zone-1` would otherwise have the same name. A name that is too long is cut before the hash. A client finds an inventory with the labels: `vmoperator.vmware.com/class-id` is the `spec.externalID` of the class and its copies, and `topology.kubernetes.io/zone` is the zone. A value of more than 63 characters is cut, and ends with a dash and the 64-bit xxHash of the full value in 16 hex digits. Inventories in other namespaces have no labels, because their name is the zone name.
+**Names and labels in the system namespace** (decided 2026-12-29). The hash in the name is made from the class id and the zone. A dash is valid in both, so `gpu` with `large-zone-1` and `gpu-large` with `zone-1` would otherwise have the same name. A name that is too long is cut before the hash. A client that starts from a class in another namespace finds the inventory in two steps: (1) list with the labels `vmoperator.vmware.com/class-name`, the `metadata.name` of its class, and `topology.kubernetes.io/zone`; (2) take the one whose `spec.classNames` is the `spec.externalID` of its class. The first label is the `spec.name` of the system class. It has at most 63 characters, so it always fits in a label, and the id, with up to 200, does not. Step 2 is needed because two system classes can have the same `spec.name`. A class with no `spec.name` gets its object name as the label, or no label when that is longer than 63 characters. Inventories in other namespaces have no labels, because their name is the zone name.
 
 **Classes that are gone.** The inventories of a system class are deleted with the class. The inventories of a namespace stay when its last class is gone, with an empty status, and the next class uses them again. They are deleted with the `Zone`. A delete with `--cascade=orphan` leaves the inventories of a system class, also with an empty status.
 

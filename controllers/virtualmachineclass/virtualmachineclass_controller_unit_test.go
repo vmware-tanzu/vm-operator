@@ -222,7 +222,7 @@ func unitTestsReconcile() {
 						ClassNames: []string{vmClass.Name},
 					}))
 					Expect(metav1.IsControlledBy(inv, vmClass)).To(BeTrue())
-					Expect(inv.Labels).To(Equal(pkgvmclass.StoredInventoryLabels(vmClass.Name, zone)))
+					Expect(inv.Labels).To(Equal(pkgvmclass.StoredInventoryLabels(vmClass, zone)))
 					Expect(inv.Status).To(BeZero())
 				}
 				Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Reason).To(
@@ -306,15 +306,15 @@ func unitTestsReconcile() {
 				inv.OwnerReferences[0].UID = "deleted-uid"
 				inv.Spec.Source = vmopv1.VirtualMachineClassInventorySourceInventory
 				inv.Labels = map[string]string{
-					"example.com/other":                             "kept",
-					vmopv1.VirtualMachineClassInventoryClassIDLabel: "wrong",
+					"example.com/other": "kept",
+					vmopv1.VirtualMachineClassInventoryClassNameLabel: "wrong",
 				}
 				Expect(ctx.Client.Update(ctx, inv)).To(Succeed())
 
 				settle(vmClass)
 				inv = inventory("zone-a")
 				Expect(inv.Labels).To(HaveKeyWithValue("example.com/other", "kept"))
-				Expect(inv.Labels).To(HaveKeyWithValue(vmopv1.VirtualMachineClassInventoryClassIDLabel, vmClass.Name))
+				Expect(inv.Labels).To(HaveKeyWithValue(vmopv1.VirtualMachineClassInventoryClassNameLabel, vmClass.Name))
 				Expect(inv.Labels).To(HaveKeyWithValue("topology.kubernetes.io/zone", "zone-a"))
 				Expect(inv.Spec.Source).To(Equal(vmopv1.VirtualMachineClassInventorySourceHardware))
 				Expect(inv.OwnerReferences).To(HaveLen(1))

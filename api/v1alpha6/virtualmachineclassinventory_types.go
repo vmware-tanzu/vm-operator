@@ -8,12 +8,15 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// VirtualMachineClassInventoryClassIDLabel is the label with the id of the class
-// on an inventory in the system namespace, which is the spec.externalID of the
-// class and its copies. Such an inventory also has the label
-// topology.kubernetes.io/zone. A value that is longer than 63 characters is cut,
-// and ends with a dash and a hash of the full value.
-const VirtualMachineClassInventoryClassIDLabel = GroupName + "/class-id"
+// VirtualMachineClassInventoryClassNameLabel is the label with the name of the
+// class on an inventory in the system namespace: the spec.name of the class,
+// which is the metadata.name of its copies in other namespaces. Such an inventory
+// also has the label topology.kubernetes.io/zone.
+//
+// Two classes in the system namespace can have the same spec.name. To find the
+// inventory of a class, list with both labels, and take the one whose
+// spec.classNames is the spec.externalID of the class.
+const VirtualMachineClassInventoryClassNameLabel = GroupName + "/class-name"
 
 // VirtualMachineClassInventorySource is where the values of an inventory come
 // from.
@@ -190,6 +193,12 @@ type VirtualMachineClassInventoryStatus struct {
 // namespace, with the name of the zone. It merges what the system inventories
 // have for the classes that are in the namespace. A class of the namespace is a
 // copy of the system class with the name in its spec.externalID.
+//
+// To find the system inventory of a class in a zone, list with the labels
+// vmoperator.vmware.com/class-name, which is the name of the class in its
+// namespace, and topology.kubernetes.io/zone. Two system classes can have the
+// same class name, so take the inventory whose spec.classNames is the
+// spec.externalID of the class.
 //
 // The merged policy covers what at least one class permits: the smallest min and
 // the largest max, the union of the allowed values, and a true boolean default

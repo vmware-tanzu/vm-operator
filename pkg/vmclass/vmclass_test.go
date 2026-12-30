@@ -963,22 +963,40 @@ var _ = Describe("Class status", Label(testlabels.API), func() {
 			Expect(cond(class.Status.Conditions, compatibleType).Status).To(Equal(metav1.ConditionTrue))
 		})
 
-		It("waits for a zone that is not evaluated yet", func() {
+		It("is unknown while a zone has no result yet", func() {
 			pkgvmclass.SetClassStatus(class, []pkgvmclass.Result{
 				{Name: "zone-b"}, result("zone-a", true, true, "", ""),
 			})
 			c := cond(class.Status.Conditions, readyType)
-			Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonZonesNotReady))
-			Expect(c.Message).To(Equal("the class is not available in zones: zone-b"))
+			Expect(c.Status).To(Equal(metav1.ConditionUnknown))
+			Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNotEvaluated))
+			Expect(c.Message).To(Equal("waiting for the result in zones: zone-b"))
 			Expect(cond(class.Status.Conditions, compatibleType).Status).To(Equal(metav1.ConditionTrue))
 		})
 
-		It("is not evaluated when no zone is", func() {
+		It("is unknown, and has no Compatible, while no zone has a result", func() {
 			pkgvmclass.SetClassStatus(class, []pkgvmclass.Result{result("zone-a", true, true, "", "")})
-			pkgvmclass.SetClassStatus(class, []pkgvmclass.Result{{Name: "zone-a"}, {Name: "zone-b"}})
-			Expect(cond(class.Status.Conditions, readyType).Reason).To(Equal(vmopv1.VirtualMachineClassReasonNotEvaluated))
+			pkgvmclass.SetClassStatus(class, []pkgvmclass.Result{{Name: "zone-b"}, {Name: "zone-a"}})
+			c := cond(class.Status.Conditions, readyType)
+			Expect(c.Status).To(Equal(metav1.ConditionUnknown))
+			Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNotEvaluated))
+			Expect(c.Message).To(Equal("waiting for the result in zones: zone-a, zone-b"))
+			Expect(c.ObservedGeneration).To(Equal(int64(3)))
 			Expect(cond(class.Status.Conditions, compatibleType)).To(BeNil())
+			Expect(class.Status.ObservedGeneration).To(Equal(int64(3)))
 		})
+
+		DescribeTable("is not ready when a zone is known to be not available, whatever other zones wait for",
+			func(zone pkgvmclass.Result) {
+				pkgvmclass.SetClassStatus(class, []pkgvmclass.Result{{Name: "zone-b"}, zone})
+				c := cond(class.Status.Conditions, readyType)
+				Expect(c.Status).To(Equal(metav1.ConditionFalse))
+				Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonZonesNotReady))
+				Expect(c.Message).To(Equal("the class is not available in zones: zone-c"))
+			},
+			Entry("from its result", result("zone-c", false, false, "", "")),
+			Entry("because the zone does not exist for the class", pkgvmclass.Result{Name: "zone-c", NotAvailable: true}),
+		)
 
 		It("names a zone it cannot be available in, with no result to wait for", func() {
 			pkgvmclass.SetClassStatus(class, []pkgvmclass.Result{{Name: "zone-c", NotAvailable: true}})
@@ -1035,10 +1053,12 @@ var _ = Describe("Class status", Label(testlabels.API), func() {
 		Expect(pkgvmclass.ClassID(class)).To(Equal("small-id"))
 	})
 
-	It("SetNotEvaluated removes Compatible", func() {
+	It("SetSystemClassNotFound removes Compatible", func() {
 		pkgvmclass.SetClassStatus(class, []pkgvmclass.Result{result("zone-a", true, true, "", "")})
-		pkgvmclass.SetNotEvaluated(class)
-		Expect(cond(class.Status.Conditions, readyType).Reason).To(Equal(vmopv1.VirtualMachineClassReasonNotEvaluated))
+		pkgvmclass.SetSystemClassNotFound(class)
+		c := cond(class.Status.Conditions, readyType)
+		Expect(c.Status).To(Equal(metav1.ConditionFalse))
+		Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonSystemClassNotFound))
 		Expect(cond(class.Status.Conditions, compatibleType)).To(BeNil())
 	})
 })
@@ -1551,15 +1571,16 @@ var _ = Describe("SetInventoryStatus for a merge", Label(testlabels.API), func()
 			a := result("cl1", true, true, "", "")
 			a.Status.CPU = irange("1", "2", "4")
 			pkgvmclass.SetInventoryStatus(inv, []pkgvmclass.Result{
-				{Name: "cl3"}, result("cl2", false, false, "", ""), a,
+				{Name: "cl4"}, {Name: "cl3", NotAvailable: true}, result("cl2", false, false, "", ""), a,
 			})
 			Expect(inv.Status.ObservedGeneration).To(Equal(int64(2)))
 			Expect(inv.Status.ClassGeneration).To(BeZero())
-			Expect(inv.Status.ClassNames).To(Equal([]string{"cl1", "cl2", "cl3"}))
+			Expect(inv.Status.ClassNames).To(Equal([]string{"cl1", "cl2", "cl3", "cl4"}))
 			Expect(intRangeString(inv.Status.CPU)).To(Equal("1/2/4"))
 			c := cond(inv.Status.Conditions, readyType)
 			Expect(c.Status).To(Equal(metav1.ConditionTrue))
-			Expect(c.Message).To(Equal("classes not available in the zone: cl2, cl3"))
+			Expect(c.Message).To(Equal(
+				"classes not available in the zone: cl2, cl3; waiting for the result of classes: cl4"))
 			Expect(c.ObservedGeneration).To(Equal(int64(2)))
 		})
 
@@ -1584,9 +1605,24 @@ var _ = Describe("SetInventoryStatus for a merge", Label(testlabels.API), func()
 
 		It("is not ready, and has no Compatible, when no class is available", func() {
 			pkgvmclass.SetInventoryStatus(inv, []pkgvmclass.Result{result("cl1", true, true, "", "")})
-			pkgvmclass.SetInventoryStatus(inv, []pkgvmclass.Result{result("cl1", false, false, "", "")})
-			Expect(cond(inv.Status.Conditions, readyType).Reason).
-				To(Equal(vmopv1.VirtualMachineClassReasonNoClassAvailable))
+			pkgvmclass.SetInventoryStatus(inv, []pkgvmclass.Result{
+				result("cl1", false, false, "", ""), {Name: "cl2", NotAvailable: true},
+			})
+			c := cond(inv.Status.Conditions, readyType)
+			Expect(c.Status).To(Equal(metav1.ConditionFalse))
+			Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNoClassAvailable))
+			Expect(cond(inv.Status.Conditions, compatibleType)).To(BeNil())
+		})
+
+		It("is unknown when no class is available and one has no result yet", func() {
+			pkgvmclass.SetInventoryStatus(inv, []pkgvmclass.Result{
+				{Name: "cl2"}, result("cl1", false, false, "", ""),
+			})
+			c := cond(inv.Status.Conditions, readyType)
+			Expect(c.Status).To(Equal(metav1.ConditionUnknown))
+			Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNotEvaluated))
+			Expect(c.Message).To(Equal("waiting for the result of classes: cl2"))
+			Expect(inv.Status.ClassNames).To(Equal([]string{"cl1", "cl2"}))
 			Expect(cond(inv.Status.Conditions, compatibleType)).To(BeNil())
 		})
 

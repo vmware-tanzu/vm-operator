@@ -342,12 +342,26 @@ func inventoryUnitTests() {
 			Expect(inv.Status.CPU).To(Equal(cpuRange(1, 2, 32)))
 		})
 
-		It("names a class that has no result", func() {
+		It("names a class that has no result yet, and is unknown when none has", func() {
 			Expect(ctx.Client.Delete(ctx, newStored("cl2", nil))).To(Succeed())
 			inv := reconcile("zone-a")
 			Expect(inv.Status.ClassNames).To(Equal([]string{"cl1", "cl2"}))
 			Expect(ready(inv).Status).To(Equal(metav1.ConditionTrue))
-			Expect(ready(inv).Message).To(Equal("classes not available in the zone: cl2"))
+			Expect(ready(inv).Message).To(Equal("waiting for the result of classes: cl2"))
+
+			Expect(ctx.Client.Delete(ctx, newStored("cl1", nil))).To(Succeed())
+			inv = reconcile("zone-a")
+			Expect(ready(inv).Status).To(Equal(metav1.ConditionUnknown))
+			Expect(ready(inv).Message).To(Equal("waiting for the result of classes: cl1, cl2"))
+		})
+
+		It("is not ready when no system class exists, because there is no result to wait for", func() {
+			for _, name := range []string{"cl1", "cl2"} {
+				Expect(ctx.Client.Delete(ctx, newClass(systemNamespace(), name, nil))).To(Succeed())
+			}
+			inv := reconcile("zone-a")
+			Expect(ready(inv).Status).To(Equal(metav1.ConditionFalse))
+			Expect(ready(inv).Reason).To(Equal(vmopv1.VirtualMachineClassReasonNoClassAvailable))
 		})
 
 		setZones := func(namespace, name string, zones ...string) {
@@ -704,7 +718,7 @@ func inventoryIntgTests() {
 			class := &vmopv1.VirtualMachineClass{}
 			g.Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(smallCopy), class)).To(Succeed())
 			g.Expect(pkgcond.Conditions(class.Status.Conditions).GetReason(vmopv1.VirtualMachineClassConditionReady)).
-				To(Equal(vmopv1.VirtualMachineClassReasonNotEvaluated))
+				To(Equal(vmopv1.VirtualMachineClassReasonSystemClassNotFound))
 		}).Should(Succeed())
 
 		By("clearing the inventory of the namespace with its last class")

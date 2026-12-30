@@ -224,8 +224,10 @@ func unitTestsReconcile() {
 					Expect(metav1.IsControlledBy(inv, vmClass)).To(BeTrue())
 					Expect(inv.Status).To(BeZero())
 				}
-				Expect(classCond(vmopv1.VirtualMachineClassConditionReady).Reason).To(
-					Equal(vmopv1.VirtualMachineClassReasonNotEvaluated))
+				ready := classCond(vmopv1.VirtualMachineClassConditionReady)
+				Expect(ready.Status).To(Equal(metav1.ConditionUnknown))
+				Expect(ready.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNotEvaluated))
+				Expect(ready.Message).To(Equal("waiting for the result in zones: zone-a, zone-b"))
 				Expect(classCond(vmopv1.VirtualMachineClassConditionCompatible)).To(BeNil())
 			})
 
@@ -466,16 +468,18 @@ func unitTestsReconcile() {
 						"the class is not available in zones: zone-b"),
 				)
 
-				It("is not evaluated when the system class has no result or is gone", func() {
-					notEvaluated := func() {
+				It("is unknown while the system class has no result, and not ready when it is gone", func() {
+					expectReady := func(status metav1.ConditionStatus, reason string) {
 						GinkgoHelper()
 						conds := pkgcond.Conditions(classCopy.Status.Conditions)
-						Expect(conds.GetReason(vmopv1.VirtualMachineClassConditionReady)).To(
-							Equal(vmopv1.VirtualMachineClassReasonNotEvaluated))
+						c := conds.Get(vmopv1.VirtualMachineClassConditionReady)
+						Expect(c).ToNot(BeNil())
+						Expect(c.Status).To(Equal(status))
+						Expect(c.Reason).To(Equal(reason))
 						Expect(conds.Has(vmopv1.VirtualMachineClassConditionCompatible)).To(BeFalse())
 					}
 					reconcileClass(classCopy)
-					notEvaluated()
+					expectReady(metav1.ConditionUnknown, vmopv1.VirtualMachineClassReasonNotEvaluated)
 
 					settle(vmClass)
 					reconcileClass(classCopy)
@@ -484,7 +488,7 @@ func unitTestsReconcile() {
 
 					Expect(ctx.Client.Delete(ctx, vmClass)).To(Succeed())
 					reconcileClass(classCopy)
-					notEvaluated()
+					expectReady(metav1.ConditionFalse, vmopv1.VirtualMachineClassReasonSystemClassNotFound)
 				})
 			})
 		})

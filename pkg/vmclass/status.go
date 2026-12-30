@@ -41,13 +41,13 @@ type Result struct {
 	Name string
 
 	// Status is the status of the inventory of the class in the zone, or nil
-	// when the class was not evaluated there yet.
+	// when there is none, see pending.
 	Status *vmopv1.VirtualMachineClassInventoryStatus
 
-	// NotAvailable is true when the class lists the zone but cannot be evaluated
-	// there, because its namespace or the system class that it was copied from
-	// does not have the zone. Status is then nil, and there is no result to wait
-	// for.
+	// NotAvailable is true when the class cannot be evaluated in the zone, because
+	// its namespace or the system class that it was copied from does not have the
+	// zone, or the system class does not exist. Status is then nil, and there is no
+	// result to wait for.
 	NotAvailable bool
 }
 
@@ -61,6 +61,12 @@ func HasZone(class *vmopv1.VirtualMachineClass, zone string) bool {
 func (r *Result) ready() bool {
 	return r.Status != nil &&
 		pkgcond.Conditions(r.Status.Conditions).IsTrue(vmopv1.VirtualMachineClassConditionReady)
+}
+
+// pending reports whether the class was not evaluated in the zone yet, so it is
+// not known whether it is available there.
+func (r *Result) pending() bool {
+	return r.Status == nil && !r.NotAvailable
 }
 
 // Compute returns what a VM of the class can get in the zone.
@@ -139,7 +145,10 @@ func SetInventoryStatus(inv *vmopv1.VirtualMachineClassInventory, classes []Resu
 }
 
 // readyCondition returns the Ready condition of a class from its zones. It is
-// False with no zones, because a VM can then run nowhere.
+// False when the class is known to be not available in a zone, even when other
+// zones have no result yet, because their results cannot change that. It is
+// Unknown when only results are missing. It is False with no zones, because a VM
+// can then run nowhere.
 func readyCondition(zones []Result) *metav1.Condition {
 	if len(zones) == 0 {
 		return pkgcond.FalseCondition(
@@ -148,36 +157,37 @@ func readyCondition(zones []Result) *metav1.Condition {
 			"there are no zones")
 	}
 
-	var notReady []string
+	var notReady, pending []string
 	for i := range zones {
-		if !zones[i].ready() {
+		switch {
+		case zones[i].pending():
+			pending = append(pending, zones[i].Name)
+		case !zones[i].ready():
 			notReady = append(notReady, zones[i].Name)
 		}
 	}
-	if len(notReady) == 0 {
-		return pkgcond.TrueCondition(vmopv1.VirtualMachineClassConditionReady)
+	switch {
+	case len(notReady) > 0:
+		return pkgcond.FalseCondition(
+			vmopv1.VirtualMachineClassConditionReady,
+			vmopv1.VirtualMachineClassReasonZonesNotReady,
+			"the class is not available in zones: %s",
+			strings.Join(notReady, ", "))
+	case len(pending) > 0:
+		return pkgcond.UnknownCondition(
+			vmopv1.VirtualMachineClassConditionReady,
+			vmopv1.VirtualMachineClassReasonNotEvaluated,
+			"waiting for the result in zones: %s",
+			strings.Join(pending, ", "))
 	}
-	slices.Sort(notReady)
-	return pkgcond.FalseCondition(
-		vmopv1.VirtualMachineClassConditionReady,
-		vmopv1.VirtualMachineClassReasonZonesNotReady,
-		"the class is not available in zones: %s",
-		strings.Join(notReady, ", "))
+	return pkgcond.TrueCondition(vmopv1.VirtualMachineClassConditionReady)
 }
 
 // SetClassStatus sets the conditions of the class from its result in each zone
-// it covers, and sets status.observedGeneration. A class that was not evaluated
-// in any of its zones is marked as not evaluated instead.
+// it covers, and sets status.observedGeneration.
 func SetClassStatus(class *vmopv1.VirtualMachineClass, zones []Result) {
 	zones = slices.Clone(zones)
 	slices.SortFunc(zones, func(a, b Result) int { return cmp.Compare(a.Name, b.Name) })
-
-	if len(zones) > 0 && !slices.ContainsFunc(zones, func(r Result) bool {
-		return r.Status != nil || r.NotAvailable
-	}) {
-		SetNotEvaluated(class)
-		return
-	}
 
 	class.Status.ObservedGeneration = class.Generation
 	class.Status.Conditions = setCondition(
@@ -251,13 +261,13 @@ func ClassID(class *vmopv1.VirtualMachineClass) string {
 	return class.Name
 }
 
-// SetNotEvaluated marks a class not ready because it was not evaluated in any
-// zone yet, or because the class it was copied from does not exist.
-func SetNotEvaluated(class *vmopv1.VirtualMachineClass) {
+// SetSystemClassNotFound marks a class not ready because the class it was copied
+// from does not exist.
+func SetSystemClassNotFound(class *vmopv1.VirtualMachineClass) {
 	c := pkgcond.FalseCondition(
 		vmopv1.VirtualMachineClassConditionReady,
-		vmopv1.VirtualMachineClassReasonNotEvaluated,
-		"the class is not evaluated yet, or it does not exist in the system namespace")
+		vmopv1.VirtualMachineClassReasonSystemClassNotFound,
+		"the class does not exist in the system namespace")
 	class.Status.Conditions = setCondition(class.Status.Conditions, c, class.Generation)
 	deleteCompatible(class)
 }

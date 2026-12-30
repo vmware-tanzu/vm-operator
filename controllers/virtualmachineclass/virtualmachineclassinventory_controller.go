@@ -155,38 +155,42 @@ func (r *InventoryReconciler) results(
 	results := make([]pkgvmclass.Result, len(classes))
 	for i := range classes {
 		var (
-			class  = &classes[i]
-			status *vmopv1.VirtualMachineClassInventoryStatus
-			err    error
+			class = &classes[i]
+			err   error
 		)
+		results[i].Name = class.Name
 		switch inv.Spec.Source {
 		case vmopv1.VirtualMachineClassInventorySourceHardware:
-			status, err = r.compute(ctx, class, inv.Spec.Zone)
+			results[i].Status, err = r.compute(ctx, class, inv.Spec.Zone)
 		case vmopv1.VirtualMachineClassInventorySourceInventory:
-			status, err = r.stored(ctx, class, inv.Spec.Zone)
+			results[i].Status, results[i].NotAvailable, err = r.stored(ctx, class, inv.Spec.Zone)
 		default:
 			err = fmt.Errorf("unknown source %q", inv.Spec.Source)
 		}
 		if err != nil {
 			return nil, err
 		}
-		results[i] = pkgvmclass.Result{Name: class.Name, Status: status}
 	}
 	return results, nil
 }
 
 // stored returns what was already computed for the class in the zone, or nil when
-// there is no result or the system class does not have the zone.
+// there is no result yet. notAvailable is true when there is no result to wait
+// for, because the system class does not exist or does not have the zone.
 func (r *InventoryReconciler) stored(
 	ctx context.Context,
 	class *vmopv1.VirtualMachineClass,
-	zone string) (*vmopv1.VirtualMachineClassInventoryStatus, error) {
+	zone string) (_ *vmopv1.VirtualMachineClassInventoryStatus, notAvailable bool, _ error) {
 
 	systemClass, err := getSystemClass(ctx, r.Client, class)
-	if err != nil || systemClass == nil || !pkgvmclass.HasZone(systemClass, zone) {
-		return nil, err
+	if err != nil {
+		return nil, false, err
 	}
-	return storedResult(ctx, r.Client, systemClass, zone)
+	if systemClass == nil || !pkgvmclass.HasZone(systemClass, zone) {
+		return nil, true, nil
+	}
+	status, err := storedResult(ctx, r.Client, systemClass, zone)
+	return status, false, err
 }
 
 // compute returns what a VM of the class can get from the hardware of the zone.

@@ -10,8 +10,9 @@ const (
 	// of its classes is available in the zone, and the message names the classes
 	// that are not. On a class it is True when the class can be evaluated and is
 	// available in every zone it covers. It is False when there are no zones.
-	// When it is False because of zones, the message names them. It does not
-	// include VirtualMachineClassCompatible.
+	// When it is False because of zones, the message names them. It is Unknown
+	// while a result that decides it is missing. It does not include
+	// VirtualMachineClassCompatible.
 	VirtualMachineClassConditionReady = "VirtualMachineClassReady"
 
 	// VirtualMachineClassConditionCompatible is the condition type that
@@ -70,11 +71,18 @@ const (
 	// carry the error, and the class's status.observedGeneration is not changed.
 	VirtualMachineClassReasonEvaluationFailed = "EvaluationFailed"
 
-	// VirtualMachineClassReasonNotEvaluated is the reason for a False
-	// VirtualMachineClassReady condition on a class when the class was not
-	// evaluated in any zone yet. For a class outside the system namespace, it is
-	// also the reason when the class it was copied from does not exist.
+	// VirtualMachineClassReasonNotEvaluated is the reason for an Unknown
+	// VirtualMachineClassReady condition. On a class, at least one of its zones has
+	// no result yet, and the class is not known to be unavailable in another zone.
+	// On an inventory that merges classes, at least one class has no result yet,
+	// and no other class is available in the zone. The message names these zones or
+	// classes.
 	VirtualMachineClassReasonNotEvaluated = "NotEvaluated"
+
+	// VirtualMachineClassReasonSystemClassNotFound is the reason for a False
+	// VirtualMachineClassReady condition on a class outside the system namespace
+	// when the class it was copied from does not exist.
+	VirtualMachineClassReasonSystemClassNotFound = "SystemClassNotFound"
 )
 
 // VirtualMachineClassZoneAdvancedPolicy is the advanced VM configuration

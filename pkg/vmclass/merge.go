@@ -24,35 +24,53 @@ import (
 const maxAllowedItems = 256
 
 // mergeResults returns what a VM can get in a zone from at least one of the
-// classes. A class that is not available in the zone does not contribute, and
-// the message of the Ready condition names it. The message of the Compatible
-// condition names each class that is not compatible.
+// classes. A class that is not available in the zone, or has no result yet, does
+// not contribute, and the message of the Ready condition names it. Ready is True
+// when one class is available. When none is, it is Unknown while a class has no
+// result yet. The message of the Compatible condition names each class that is
+// not compatible.
 func mergeResults(classes []Result) statusT {
 	var (
-		available   []*statusT
-		unavailable []string
+		available            []*statusT
+		unavailable, pending []string
 	)
 	for i := range classes {
-		if classes[i].ready() {
+		switch {
+		case classes[i].ready():
 			available = append(available, classes[i].Status)
-		} else {
+		case classes[i].pending():
+			pending = append(pending, classes[i].Name)
+		default:
 			unavailable = append(unavailable, classes[i].Name)
 		}
 	}
 
 	out := mergeSections(available)
 	if len(available) == 0 {
-		out.Conditions = []metav1.Condition{*pkgcond.FalseCondition(
+		ready := pkgcond.FalseCondition(
 			vmopv1.VirtualMachineClassConditionReady,
 			vmopv1.VirtualMachineClassReasonNoClassAvailable,
-			"no class is available in the zone")}
+			"no class is available in the zone")
+		if len(pending) > 0 {
+			ready = pkgcond.UnknownCondition(
+				vmopv1.VirtualMachineClassConditionReady,
+				vmopv1.VirtualMachineClassReasonNotEvaluated,
+				"waiting for the result of classes: %s",
+				strings.Join(pending, ", "))
+		}
+		out.Conditions = []metav1.Condition{*ready}
 		return out
 	}
 
 	ready := pkgcond.TrueCondition(vmopv1.VirtualMachineClassConditionReady)
+	var messages []string
 	if len(unavailable) > 0 {
-		ready.Message = "classes not available in the zone: " + strings.Join(unavailable, ", ")
+		messages = append(messages, "classes not available in the zone: "+strings.Join(unavailable, ", "))
 	}
+	if len(pending) > 0 {
+		messages = append(messages, "waiting for the result of classes: "+strings.Join(pending, ", "))
+	}
+	ready.Message = strings.Join(messages, "; ")
 	out.Conditions = []metav1.Condition{*ready}
 	if c := compatibleCondition(classes); c != nil {
 		out.Conditions = append(out.Conditions, *c)

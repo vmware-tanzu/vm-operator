@@ -247,6 +247,27 @@ webhooks:
     service:
       name: webhook-service
       namespace: system
+      path: /default-validate-vmoperator-vmware-com-v1alpha6-virtualmachineclassinventory
+  failurePolicy: Fail
+  name: default.validating.virtualmachineclassinventory.v1alpha6.vmoperator.vmware.com
+  rules:
+  - apiGroups:
+    - vmoperator.vmware.com
+    apiVersions:
+    - v1alpha6
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - virtualmachineclassinventories
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  - v1beta1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
       path: /default-validate-vim-vmware-com-v1alpha1-virtualmachineconfigoptions
   failurePolicy: Fail
   name: default.validating.virtualmachineconfigoptions.v1alpha1.vim.vmware.com

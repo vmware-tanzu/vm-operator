@@ -270,14 +270,12 @@ var _ = Describe("VMClass unlistedFieldPolicy and hardware.version conversion", 
 					Expect(hub.Spec.Hardware.Version).To(Equal(classWithRange().Spec.Hardware.Version))
 				})
 
-				It("replaces the default it changes and keeps the bounds that still hold", func() {
+				It("replaces the range with the default it changes", func() {
 					spoke := fromHub(classWithRange())
 					patchSpoke(spoke, `{"spec":{"configSpec":{"_typeName":"VirtualMachineConfigSpec","version":"vmx-20"}}}`)
 					hub := toHub(spoke)
 					Expect(hub.Spec.UnlistedFieldPolicy).To(Equal(vmopv1.UnlistedFieldPolicyAllow))
-					Expect(hub.Spec.Hardware.Version).To(Equal(&vmopv1.IntRange{
-						Min: int32Ptr(15), Max: int32Ptr(21), Default: int32Ptr(20),
-					}))
+					Expect(hub.Spec.Hardware.Version).To(Equal(&vmopv1.IntRange{Default: int32Ptr(20)}))
 					Expect(hub.Spec.ConfigSpec).To(MatchJSON(`{"_typeName":"VirtualMachineConfigSpec"}`))
 				})
 

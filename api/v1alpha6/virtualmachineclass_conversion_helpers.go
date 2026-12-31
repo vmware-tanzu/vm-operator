@@ -196,7 +196,7 @@ func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
 	if dst.UnlistedFieldPolicy == "" {
 		dst.UnlistedFieldPolicy = UnlistedFieldPolicyDeny
 	}
-	restoreIntRange(&dst.Hardware.Version, preserved.Hardware.Version, projected.Hardware.Version)
+	restoreUnchangedClassPolicy(&dst.Hardware.Version, preserved.Hardware.Version, projected.Hardware.Version)
 	restoreClassDevices(&dst.Hardware, &preserved.Hardware, &projected.Hardware)
 	restoreUnchangedClassPolicy(&dst.Hardware.InstanceStorage, preserved.Hardware.InstanceStorage, projected.Hardware.InstanceStorage)
 	restoreUnchangedClassPolicy(&dst.CPU, preserved.CPU, projected.CPU)

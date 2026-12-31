@@ -6,7 +6,6 @@ package policy
 
 import (
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 
@@ -100,14 +99,6 @@ func literal(pattern string) (string, bool) {
 		b.WriteRune(r)
 	}
 	return b.String(), !escaped
-}
-
-func matchPattern(pattern *string, s string) bool {
-	if pattern == nil {
-		return true
-	}
-	ok, err := path.Match(*pattern, s)
-	return err == nil && ok
 }
 
 // vgpuPermits reports whether p permits profile: no denied entry matches it,

@@ -106,7 +106,7 @@ Decided 2026-12-30. One set of policy shapes (range, bool, enum, string, list) a
 
 The class default check is `Check(DefaultsOf(class), evaluated policy)`, reported at class paths. It replaces `CheckDefaults` and the default part of `defaultWithin`. Because the default VM is a real VM, the VM relation rules (requests against limits, `reservationLockedToMax`) apply to it, and a new class field needs one line in `DefaultsOf` and one in `Check`.
 
-**Files.** `bounds.go`: `Fits` per shape and `matchPattern`. `ranges.go`: `intersectRange` and `narrowBounds`. `intersect.go`: `Intersect`. `defaults.go`: `DefaultsOf`. `check.go`: `Check`, the checker, `withinBounds` and `CheckDefaults`. `issues.go`: `ComplianceIssues`.
+**Files.** `bounds.go`: `Fits` per shape and `matchPattern`. `ranges.go`: `intersectRange` and `narrowBounds`. `intersect.go`: `Intersect`. `check.go`: `Check`, the checker, `withinBounds`, `DefaultsOf` and `CheckDefaults`. `issues.go`: `ComplianceIssues`.
 
 **Paths.** A class path is the VM path (constitution, "VirtualMachineClass CRDs"), except `hardware.version`, which bounds `spec.minHardwareVersion` and `status.hardwareVersion`. The checker takes a path mapping: the VM check reports `spec.cpu`, and the class default check reports `cpu` with "default" in the message, so today's wording does not change. One test checks that every class policy field has a VM field at the same path, that `DefaultsOf` sets it and that `Check` names it. It also fails when a policy field has no line in `Check`.
 

@@ -33,7 +33,17 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 	pkgvmclass "github.com/vmware-tanzu/vm-operator/pkg/vmclass"
+	"github.com/vmware-tanzu/vm-operator/pkg/vmclass/policy"
 )
+
+// issueStrings returns each issue as "path: message".
+func issueStrings(issues []policy.Issue) []string {
+	out := make([]string, len(issues))
+	for i := range issues {
+		out[i] = issues[i].String()
+	}
+	return out
+}
 
 func qty(s string) *resource.Quantity {
 	q := resource.MustParse(s)
@@ -178,7 +188,7 @@ var _ = Describe("IntersectZone", Label(testlabels.API), func() {
 		spec.Resources.Requests.CPUFrequency = &vmopv1.CPUFrequencyRange{Default: mhz("5GHz")}
 		out, issues := pkgvmclass.IntersectZone(&spec, cts, nil)
 		Expect(out.Resources.Requests.CPUFrequency).To(BeNil())
-		Expect(issues.NotCompliant).To(ConsistOf(ContainSubstring("resources.requests.cpuFrequency")))
+		Expect(issueStrings(issues.NotCompliant)).To(ConsistOf(ContainSubstring("resources.requests.cpuFrequency")))
 	})
 
 	It("narrows a CPU request max to the max vCPUs on the slowest host", func() {
@@ -188,7 +198,7 @@ var _ = Describe("IntersectZone", Label(testlabels.API), func() {
 		}
 		out, issues := pkgvmclass.IntersectZone(&spec, cts, nil)
 		Expect(*out.Resources.Requests.CPUFrequency.Max).To(Equal(vmopv1.CPUFrequency("8000MHz")))
-		Expect(issues.ExceedsLimits).To(ConsistOf(
+		Expect(issueStrings(issues.ExceedsLimits)).To(ConsistOf(
 			"cpu: max 8 narrowed to 4",
 			"resources.requests.cpuFrequency: max 40GHz narrowed to 8000MHz"))
 	})
@@ -384,8 +394,8 @@ var _ = Describe("IntersectZone with hardware version options", Label(testlabels
 		out, issues := pkgvmclass.IntersectZone(&spec, cts, options)
 		Expect(intRangeString(out.CPU)).To(Equal("1/8/768"))
 		Expect(rangeString(out.Memory)).To(Equal("8Mi/4Gi/24Ti"))
-		Expect(issues.NotCompliant).To(BeEmpty())
-		Expect(issues.ExceedsLimits).To(ConsistOf(
+		Expect(issueStrings(issues.NotCompliant)).To(BeEmpty())
+		Expect(issueStrings(issues.ExceedsLimits)).To(ConsistOf(
 			"cpu: max 1024 narrowed to 768",
 			"memory: max 32Ti narrowed to 24Ti",
 			"memory: min 4Mi narrowed to 8Mi"))
@@ -395,7 +405,7 @@ var _ = Describe("IntersectZone with hardware version options", Label(testlabels
 		spec.CPU = irange("1", "512", "1024")
 		out, issues := pkgvmclass.IntersectZone(&spec, cts, options)
 		Expect(intRangeString(out.CPU)).To(Equal("1/512/768"))
-		Expect(issues.NotCompliant).To(ConsistOf(
+		Expect(issueStrings(issues.NotCompliant)).To(ConsistOf(
 			"cpu: default 512 is above the maximum 256 at hardware version 20"))
 	})
 
@@ -409,7 +419,7 @@ var _ = Describe("IntersectZone with hardware version options", Label(testlabels
 
 		spec.CPUAdvanced.NestedHardwareVirtualizationEnabled.Default = ptr.To(true)
 		_, issues = pkgvmclass.IntersectZone(&spec, cts, options)
-		Expect(issues.NotCompliant).To(ConsistOf(
+		Expect(issueStrings(issues.NotCompliant)).To(ConsistOf(
 			"cpuAdvanced.nestedHardwareVirtualizationEnabled: default true is not allowed, only false is permitted at hardware version 20"))
 	})
 
@@ -421,7 +431,7 @@ var _ = Describe("IntersectZone with hardware version options", Label(testlabels
 		}
 		out, issues := pkgvmclass.IntersectZone(&spec, cts, options)
 		Expect(out.CPUAdvanced.NestedHardwareVirtualizationEnabled).To(Equal(vmopv1.FixedClassBool(false)))
-		Expect(issues.ExceedsLimits).To(ConsistOf(
+		Expect(issueStrings(issues.ExceedsLimits)).To(ConsistOf(
 			"cpuAdvanced.nestedHardwareVirtualizationEnabled: narrowed to false only"))
 	})
 
@@ -430,7 +440,7 @@ var _ = Describe("IntersectZone with hardware version options", Label(testlabels
 		spec.CPU = irange("1", "512", "2048")
 		out, issues := pkgvmclass.IntersectZone(&spec, cts, options)
 		Expect(intRangeString(out.CPU)).To(Equal("1/512/1024"))
-		Expect(issues.NotCompliant).To(BeEmpty())
+		Expect(issueStrings(issues.NotCompliant)).To(BeEmpty())
 	})
 })
 

@@ -32,13 +32,12 @@ func CheckDefaults(a, b *vmopv1.VirtualMachineClassSpec, where string) Complianc
 	found, _ := check(b, nil, vm, nil, true)
 
 	var issues ComplianceIssues
-	for _, s := range found.NotCompliant {
-		path, msg, _ := strings.Cut(s, ": ")
-		msg = "default " + msg
+	for _, is := range found.NotCompliant {
+		msg := "default " + is.Message
 		if where != "" {
 			msg += " " + where
 		}
-		issues.notCompliantf(classPath(path), "%s", msg)
+		issues.notCompliantf(classPath(is.Path), "%s", msg)
 	}
 	return issues
 }

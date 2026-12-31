@@ -423,6 +423,10 @@ func backupTests() {
 							vmCtx.VM.Annotations[vmopv1.VirtualMachineBackupVersionAnnotation] = vT2
 						}
 
+						// Verify values that look like top-level YAML fields are compared correctly.
+						vmCtx.VM.Annotations["multi-line"] = "a: b\n\nkind: c\nmetadata:\n  name: d\nspec: e\n"
+						vmCtx.VM.Labels["after-multi-line"] = "true"
+
 						vmBackupStr = getExpectedBackupObjectYAML(vmCtx.VM.DeepCopy())
 						vmYAMLEncoded, err := pkgutil.EncodeGzipBase64(vmBackupStr)
 						Expect(err).NotTo(HaveOccurred())
@@ -472,6 +476,33 @@ func backupTests() {
 							Expect(vmCtx.VM.Annotations[vmopv1.VirtualMachineBackupVersionAnnotation]).To(Equal(vT2))
 						}
 					})
+
+					It("Should replace an existing backup that has no metadata", func() {
+						noMetadata, err := pkgutil.EncodeGzipBase64("apiVersion: v1\nkind: a\nspec:\n  metadata:\n    name: b\n")
+						Expect(err).NotTo(HaveOccurred())
+						_, err = vcVM.Reconfigure(vmCtx, vimtypes.VirtualMachineConfigSpec{
+							ExtraConfig: []vimtypes.BaseOptionValue{
+								&vimtypes.OptionValue{
+									Key:   backupapi.VMResourceYAMLExtraConfigKey,
+									Value: noMetadata,
+								},
+							},
+						})
+						Expect(err).NotTo(HaveOccurred())
+						Expect(vcVM.Properties(vmCtx, vcVM.Reference(), vsphere.VMUpdatePropertiesSelector, &vmCtx.MoVM)).To(Succeed())
+
+						backupOpts := virtualmachine.BackupVirtualMachineOptions{
+							VMCtx: vmCtx,
+							VcVM:  vcVM,
+						}
+						if IncrementalRestore {
+							backupOpts.BackupVersion = vT3
+						}
+
+						Expect(virtualmachine.BackupVirtualMachine(backupOpts)).To(MatchError(virtualmachine.ErrBackingUp))
+						expectedVMYAML := getExpectedBackupObjectYAML(vmCtx.VM.DeepCopy())
+						verifyBackupDataInExtraConfig(ctx, vcVM, backupapi.VMResourceYAMLExtraConfigKey, expectedVMYAML, true)
+					})
 				})
 			})
 
@@ -490,8 +521,14 @@ func backupTests() {
 							// Add last-apply annotation and managed fields to verify they are not backed up in ExtraConfig.
 							Annotations: map[string]string{
 								corev1.LastAppliedConfigAnnotation: "last-applied-secret",
+								// Verify a line break that is not \n does not affect the backup check.
+								"line-separator": "a\n\u2028",
 							},
 							ManagedFields: fakeManagedFields,
+						},
+						// Verify data that looks like top-level YAML fields does not affect the backup check.
+						StringData: map[string]string{
+							"user-data": "#cloud-config\n\nkind: a\nmetadata:\n  uid: b\n  resourceVersion: c\n",
 						},
 					}
 				)

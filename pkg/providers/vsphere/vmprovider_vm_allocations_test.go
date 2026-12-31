@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"path"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -35,9 +36,10 @@ import (
 )
 
 // BenchmarkCreateOrUpdateVirtualMachineUpdatePath reports allocations for the
-// steady-state VM update reconciliation path with networking disabled (Baseline)
-// and with two NICs reporting guest addresses, DNS, and routes plus ten
-// PVC-backed data disks (GuestNetwork10PVCs).
+// steady-state VM update reconciliation path with networking disabled
+// (Baseline), with two NICs reporting guest addresses, DNS, and routes plus ten
+// PVC-backed data disks (GuestNetwork10PVCs), and with Cloud-Init user data from
+// a Secret, which is also included in the VM's backup (CloudInitSecret).
 // Run it with:
 //
 //	go test ./pkg/providers/vsphere -run '^$' -bench '^BenchmarkCreateOrUpdateVirtualMachineUpdatePath$' -benchmem
@@ -46,17 +48,19 @@ func BenchmarkCreateOrUpdateVirtualMachineUpdatePath(b *testing.B) {
 		name         string
 		guestNetwork bool
 		pvcCount     int
+		cloudInit    bool
 	}{
 		{name: "Baseline"},
 		{name: "GuestNetwork10PVCs", guestNetwork: true, pvcCount: 10},
+		{name: "CloudInitSecret", cloudInit: true},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
-			benchmarkVMUpdate(b, tc.guestNetwork, tc.pvcCount)
+			benchmarkVMUpdate(b, tc.guestNetwork, tc.pvcCount, tc.cloudInit)
 		})
 	}
 }
 
-func benchmarkVMUpdate(b *testing.B, withGuestNetwork bool, pvcCount int) {
+func benchmarkVMUpdate(b *testing.B, withGuestNetwork bool, pvcCount int, withCloudInit bool) {
 	b.Helper()
 	gomega.RegisterFailHandler(func(message string, callerSkip ...int) {
 		b.Helper()
@@ -76,6 +80,9 @@ func benchmarkVMUpdate(b *testing.B, withGuestNetwork bool, pvcCount int) {
 	}
 	ctx, vmProvider, _ := setupVMTest(parentCtx, testConfig, vmClass, vm)
 	b.Cleanup(ctx.AfterEach)
+	if withCloudInit {
+		benchmarkAddCloudInitSecret(b, ctx, vm)
+	}
 
 	// Settle create and initial status work before measuring steady-state
 	// updates. This follows the retry behavior used by the vmprovider_vm tests.
@@ -124,6 +131,32 @@ func benchmarkVMUpdate(b *testing.B, withGuestNetwork bool, pvcCount int) {
 	if pvcCount > 0 {
 		benchmarkAssertPVCs(b, ctx, vcVM, vm, pvcCount)
 	}
+}
+
+func benchmarkAddCloudInitSecret(
+	b *testing.B,
+	ctx *builder.TestContextForVCSim,
+	vm *vmopv1.VirtualMachine) {
+	b.Helper()
+	g := gomega.NewWithT(b)
+
+	var userData strings.Builder
+	userData.WriteString("#cloud-config\nwrite_files:\n")
+	for i := range 50 {
+		fmt.Fprintf(&userData, "- path: /etc/benchmark/%02d.conf\n  content: %s\n", i, uuid.NewString())
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "benchmark-cloud-init", Namespace: vm.Namespace, UID: types.UID(uuid.NewString())},
+		Data:       map[string][]byte{"user-data": []byte(userData.String())},
+	}
+	g.Expect(ctx.Client.Create(ctx, secret)).To(gomega.Succeed())
+
+	vm.Spec.Bootstrap = &vmopv1.VirtualMachineBootstrapSpec{
+		CloudInit: &vmopv1.VirtualMachineBootstrapCloudInitSpec{
+			RawCloudConfig: &vmopv1common.SecretKeySelector{Name: secret.Name, Key: "user-data"},
+		},
+	}
+	g.Expect(ctx.Client.Update(ctx, vm)).To(gomega.Succeed())
 }
 
 func benchmarkAttachPVCs(

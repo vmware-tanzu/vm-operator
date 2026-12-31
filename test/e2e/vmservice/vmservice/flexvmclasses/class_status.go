@@ -332,8 +332,46 @@ func statusOf(v bool) metav1.ConditionStatus {
 	return metav1.ConditionFalse
 }
 
+// zoneStatus returns the Ready status that the inventories of a zone with the
+// clusters must have. It returns an empty status when a ConfigTarget exists and is
+// not ready, because it can then have earlier data that is still used.
+func zoneStatus(
+	ctx context.Context,
+	g Gomega,
+	client ctrlclient.Client,
+	clusters []string) metav1.ConditionStatus {
+
+	if len(clusters) == 0 {
+		return metav1.ConditionFalse
+	}
+	var missing, notReady bool
+	for _, moID := range clusters {
+		var ct vimv1.ConfigTarget
+		if err := client.Get(ctx, ctrlclient.ObjectKey{Name: moID}, &ct); err != nil {
+			g.Expect(apierrors.IsNotFound(err)).To(BeTrue(), "ConfigTarget %s: %v", moID, err)
+			missing = true
+			continue
+		}
+		c := apimeta.FindStatusCondition(ct.Status.Conditions, vimv1.ReadyConditionType)
+		switch {
+		case c != nil && c.Reason == vimv1.ConfigTargetClusterNotFoundReason:
+			return metav1.ConditionFalse
+		case c == nil || c.Status != metav1.ConditionTrue:
+			notReady = true
+		}
+	}
+	switch {
+	case missing:
+		return metav1.ConditionUnknown
+	case notReady:
+		return ""
+	}
+	return metav1.ConditionTrue
+}
+
 // expectWithinHardware asserts that a system class has an inventory for each of
-// its availability zones, which shows no more than the class or the zone allows.
+// its availability zones, which is ready when the hardware of the zone is known, and
+// shows no more than the class or the zone allows.
 func expectWithinHardware(
 	ctx context.Context,
 	g Gomega,
@@ -359,6 +397,9 @@ func expectWithinHardware(
 		z := &inv.Status
 		ready := apimeta.FindStatusCondition(z.Conditions, vmopv1.VirtualMachineClassConditionReady)
 		g.Expect(ready).NotTo(BeNil(), "zone %s", zone)
+		if want := zoneStatus(ctx, g, client, clusters[zone]); want != "" {
+			g.Expect(ready.Status).To(Equal(want), "zone %s: Ready is %s: %s", zone, ready.Status, ready.Message)
+		}
 		compatible := apimeta.FindStatusCondition(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible)
 		if ready.Status != metav1.ConditionTrue {
 			g.Expect(compatible).To(BeNil(), "zone %s is not ready", zone)

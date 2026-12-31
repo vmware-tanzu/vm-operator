@@ -52,9 +52,22 @@ func Check(
 	bounds []*vmopv1.VirtualMachineClassSpec,
 	vm, oldVM *vmopv1.VirtualMachine) (ComplianceIssues, bool) {
 
+	return check(class, bounds, vm, oldVM, false)
+}
+
+// check is Check. When defaultsOnly is true, vm holds the defaults of a class
+// (see DefaultsOf), so a field that vm does not set is skipped: the VM chooses
+// it, which is not an issue, not even for a count or a required value.
+func check(
+	class *vmopv1.VirtualMachineClassSpec,
+	bounds []*vmopv1.VirtualMachineClassSpec,
+	vm, oldVM *vmopv1.VirtualMachine,
+	defaultsOnly bool) (ComplianceIssues, bool) {
+
 	c := checker{
-		missing: class == nil,
-		all:     oldVM == nil || oldVM.Spec.ClassName != vm.Spec.ClassName,
+		missing:      class == nil,
+		all:          oldVM == nil || oldVM.Spec.ClassName != vm.Spec.ClassName,
+		defaultsOnly: defaultsOnly,
 	}
 	p := &vmopv1.VirtualMachineClassSpec{}
 	if class != nil {
@@ -167,9 +180,9 @@ func checkCPUAdvanced(c *checker, path *field.Path, p *vmopv1.VirtualMachineClas
 	tp := ptrOr(cp.Topology)
 	topo := path.Child("topology")
 	checkField(c, topo.Child("coresPerSocket"), tp.CoresPerSocket,
-		v.topology.CoresPerSocket, o.topology.CoresPerSocket, checkIntRangePtr)
+		v.topology.CoresPerSocket, o.topology.CoresPerSocket, checkTopologyRange)
 	checkField(c, topo.Child("vnumaNodeCount"), tp.VNUMANodeCount,
-		v.topology.VNUMANodeCount, o.topology.VNUMANodeCount, checkIntRangePtr)
+		v.topology.VNUMANodeCount, o.topology.VNUMANodeCount, checkTopologyRange)
 
 	checkField(c, path.Child("latencySensitivity"), cp.LatencySensitivity,
 		(*string)(v.cpuAdvanced.LatencySensitivity), (*string)(o.cpuAdvanced.LatencySensitivity), checkEnum)
@@ -201,7 +214,9 @@ type checker struct {
 	// computed.
 	missing  bool
 	modified bool
-	issues   ComplianceIssues
+	// defaultsOnly is true when a field that the VM does not set is skipped.
+	defaultsOnly bool
+	issues       ComplianceIssues
 }
 
 // diff sets modified when v and old differ.
@@ -228,7 +243,7 @@ func (c *checker) unlisted(path *field.Path, listed bool, v any) bool {
 // require a value.
 func checkField[P, V any](c *checker, path *field.Path, p *P, v, old V, rule func(*P, V) string) {
 	c.diff(v, old)
-	if c.missing || c.unlisted(path, p != nil, v) {
+	if c.missing || (c.defaultsOnly && isZero(v)) || c.unlisted(path, p != nil, v) {
 		return
 	}
 	if why := rule(p, v); why != "" {
@@ -243,7 +258,7 @@ func checkField[P, V any](c *checker, path *field.Path, p *P, v, old V, rule fun
 // checkList is checkField for a list, whose rule reports each item itself.
 func checkList[P, V any](c *checker, path *field.Path, p *P, v, old V, rule func(*field.Path, *P, V, *ComplianceIssues)) {
 	c.diff(v, old)
-	if c.missing || c.unlisted(path, p != nil, v) {
+	if c.missing || (c.defaultsOnly && isZero(v)) || c.unlisted(path, p != nil, v) {
 		return
 	}
 	rule(path, p, v, &c.issues)

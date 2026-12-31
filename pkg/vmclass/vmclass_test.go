@@ -407,7 +407,7 @@ var _ = Describe("IntersectZone with hardware version options", Label(testlabels
 		spec.CPUAdvanced.NestedHardwareVirtualizationEnabled.Default = ptr.To(true)
 		_, issues = pkgvmclass.IntersectZone(&spec, cts, options)
 		Expect(issues.NotCompliant).To(ConsistOf(
-			"cpuAdvanced.nestedHardwareVirtualizationEnabled: default true is not supported at hardware version 20"))
+			"cpuAdvanced.nestedHardwareVirtualizationEnabled: default true is not allowed, only false is permitted at hardware version 20"))
 	})
 
 	It("fixes a boolean the highest version does not support", func() {

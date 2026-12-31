@@ -52,6 +52,15 @@ func checkIntRangePtr(p *vmopv1.IntRange, v *int32) string {
 	return checkBounds(p.Min, p.Max, *v, cmp.Compare[int32], func(x int32) string { return fmt.Sprint(x) })
 }
 
+// checkTopologyRange is checkIntRangePtr for a topology value, where 0 means
+// auto and is always permitted.
+func checkTopologyRange(p *vmopv1.IntRange, v *int32) string {
+	if v != nil && *v == 0 {
+		return ""
+	}
+	return checkIntRangePtr(p, v)
+}
+
 func checkQuantityRange(p *vmopv1.ResourceQuantityRange, v *resource.Quantity) string {
 	if v == nil {
 		return ""

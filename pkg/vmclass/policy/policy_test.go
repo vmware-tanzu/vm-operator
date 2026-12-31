@@ -1303,7 +1303,7 @@ var _ = Describe("CheckDefaults", Label(testlabels.API), func() {
 		Expect(issues.NotCompliant).To(ConsistOf(
 			"cpu: default 512 is above the maximum 256 at hardware version 20",
 			"cpuAdvanced.topology.coresPerSocket: default 64 is above the maximum 32 at hardware version 20",
-			"cpuAdvanced.nestedHardwareVirtualizationEnabled: default true is not supported at hardware version 20"))
+			"cpuAdvanced.nestedHardwareVirtualizationEnabled: default true is not allowed, only false is permitted at hardware version 20"))
 		Expect(issues.Narrowed).To(BeEmpty())
 		Expect(a.CPU).To(Equal(irange("1", "512", "1024")))
 	})

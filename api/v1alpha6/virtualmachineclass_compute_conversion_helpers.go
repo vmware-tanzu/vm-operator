@@ -26,13 +26,13 @@ func initClassCompute(spec *VirtualMachineClassSpec) {
 		spec.MemoryAdvanced = &VirtualMachineClassMemoryAdvancedPolicy{}
 	}
 	if spec.CPUAdvanced.Topology == nil {
-		spec.CPUAdvanced.Topology = &VirtualMachineClassCPUTopologySpec{}
+		spec.CPUAdvanced.Topology = &VirtualMachineClassCPUTopologyPolicy{}
 	}
 }
 
 func trimClassCompute(spec *VirtualMachineClassSpec) {
 	if spec.CPUAdvanced != nil {
-		if spec.CPUAdvanced.Topology != nil && apiequality.Semantic.DeepEqual(*spec.CPUAdvanced.Topology, VirtualMachineClassCPUTopologySpec{}) {
+		if spec.CPUAdvanced.Topology != nil && apiequality.Semantic.DeepEqual(*spec.CPUAdvanced.Topology, VirtualMachineClassCPUTopologyPolicy{}) {
 			spec.CPUAdvanced.Topology = nil
 		}
 		if apiequality.Semantic.DeepEqual(*spec.CPUAdvanced, VirtualMachineClassCPUAdvancedPolicy{}) {
@@ -86,13 +86,12 @@ func promoteClassCPUTopology(spec *VirtualMachineClassSpec, doc *ClassConfigSpec
 	}
 	var coresPerNode int32
 	if ok, err := doc.Get("virtualNuma.coresPerNumaNode", &coresPerNode); err == nil && ok {
-		cpu := ClassResourceDefault(spec.CPU)
-		cpuCount, cpuWhole := cpu.AsInt64()
+		cpuCount := ClassCPUDefault(spec.CPU)
 		var count *int32
 		if coresPerNode == 0 {
 			zero := int32(0)
 			count = &zero
-		} else if coresPerNode > 0 && cpuWhole && cpuCount > 0 && cpuCount <= math.MaxInt32 && cpuCount%int64(coresPerNode) == 0 && cores > 0 && (coresPerNode%cores == 0 || cores%coresPerNode == 0) {
+		} else if coresPerNode > 0 && cpuCount > 0 && cpuCount%int64(coresPerNode) == 0 && cores > 0 && (coresPerNode%cores == 0 || cores%coresPerNode == 0) {
 			quotient := cpuCount / int64(coresPerNode)
 			if quotient > 0 && quotient <= math.MaxInt32 {
 				n := int32(quotient)
@@ -198,9 +197,8 @@ func (p classProjection) projectCPUTopology(spec *VirtualMachineClassSpec) error
 	}
 	var cores int32
 	if *value != 0 {
-		cpu := ClassResourceDefault(spec.CPU)
-		cpuCount, cpuWhole := cpu.AsInt64()
-		if *value < 0 || !cpuWhole || cpuCount <= 0 || cpuCount > math.MaxInt32 || cpuCount%int64(*value) != 0 {
+		cpuCount := ClassCPUDefault(spec.CPU)
+		if *value < 0 || cpuCount <= 0 || cpuCount%int64(*value) != 0 {
 			return p.skip("class vnumaNodeCount requires a divisible CPU size default")
 		}
 		quotient := cpuCount / int64(*value)
@@ -296,7 +294,7 @@ func restoreClassCompute(dst, preserved, projected *VirtualMachineClassSpec) {
 	// Container-level comparisons use dst as the older API's write produced
 	// it, before any field below is restored.
 	dstCPU, dstMemory := dst.CPUAdvanced.DeepCopy(), dst.MemoryAdvanced.DeepCopy()
-	var dstTopology, pTopology, jTopology *VirtualMachineClassCPUTopologySpec
+	var dstTopology, pTopology, jTopology *VirtualMachineClassCPUTopologyPolicy
 	if dstCPU != nil {
 		dstTopology = dstCPU.Topology
 	}

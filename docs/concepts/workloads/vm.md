@@ -445,7 +445,7 @@ When a VM is [resized](#resizing) onto a new `VirtualMachineClass`, the new clas
 
 | Field | Description |
 |-------|-------------|
-| `spec.cpu` | Guest-visible vCPU count (whole number, e.g. `"4"`). Maps to `ConfigSpec.NumCPUs`. Overrides the corresponding `VirtualMachineClass` hardware value when set. |
+| `spec.cpu` | Guest-visible vCPU count (an integer of at least 1, e.g. `4`). Maps to `ConfigSpec.NumCPUs`. Overrides the corresponding `VirtualMachineClass` hardware value when set. |
 | `spec.memory` | Guest-visible memory (e.g. `"8Gi"`). Maps to `ConfigSpec.MemoryMB`. Overrides the corresponding `VirtualMachineClass` hardware value when set. |
 
 #### spec.resources
@@ -459,7 +459,7 @@ When a VM is [resized](#resizing) onto a new `VirtualMachineClass`, the new clas
 
 !!! note "CPU units differ between `spec.cpu` and `requests`/`limits`"
 
-    `spec.cpu` is a **vCPU count** (whole number, e.g. `"4"`). `spec.resources.requests.cpuFrequency` and `spec.resources.limits.cpuFrequency` are **frequencies** with a required `MHz` or `GHz` unit (e.g. `"2000MHz"` or `"2.4GHz"`; the unit is case-sensitive). A bare integer, the `m` (milli) suffix and other quantity suffixes are not supported for CPU frequencies.
+    `spec.cpu` is a **vCPU count** (an integer, e.g. `4`; the string `"4"` is rejected). `spec.resources.requests.cpuFrequency` and `spec.resources.limits.cpuFrequency` are **frequencies** with a required `MHz` or `GHz` unit (e.g. `"2000MHz"` or `"2.4GHz"`; the unit is case-sensitive). A bare integer, the `m` (milli) suffix and other quantity suffixes are not supported for CPU frequencies.
 
 ```yaml
 apiVersion: vmoperator.vmware.com/v1alpha6
@@ -467,7 +467,7 @@ kind: VirtualMachine
 metadata:
   name: my-telco-vm
 spec:
-  cpu: "8"
+  cpu: 8
   memory: 16Gi
   resources:
     requests:
@@ -506,7 +506,7 @@ spec:
 
     ```yaml
     spec:
-      cpu: "8"
+      cpu: 8
       memory: 16Gi
       resources:
         requests:
@@ -731,6 +731,16 @@ When `VirtualMachineEncryptionSynced` has `status: False`, the `reason` field ma
 | `ReconfigureError` |  An encrypt, rekey, or update operation was attempted but failed due to a reason related to encryption. |
 
 If the condition is ever false, please refer first to the condition's `reason` field and then `message` for more information.
+
+##### EncryptionSynced While Moving To A VolumeAttributesClass
+
+When the `StoragePolicyMutability` capability is enabled and `spec.volumeAttributesClassName` is changed, the mobility operator moves the VM to the storage policy of the new class with a `VirtualMachineInfraMigration`, and applies the encryption that the policy requires. Until `status.volumeAttributesClassName` is the class in `spec.volumeAttributesClassName`, the VM is still moving, so its crypto state does not yet describe the result of the move. During that time, the condition `VirtualMachineEncryptionSynced` is `False` and reports the `Ready` condition of the `VirtualMachineInfraMigration` that has the same namespace and name as the VM, instead of the crypto state, with the following reasons, which are the ones of the mobility operator. This only applies to a VM that is encrypted, or whose new storage policy is encrypted. Once `status.volumeAttributesClassName` is recorded, the condition reports from the crypto state again, as described above.
+
+| Reason | Description |
+|--------|-------------|
+| `ObjectNotFound` | There is no `VirtualMachineInfraMigration` for the VM yet. |
+| `InProgress` | The `VirtualMachineInfraMigration` has not reported `Ready` for its current spec, or is `Ready` but `status.volumeAttributesClassName` is not yet recorded. |
+| Any other | The `VirtualMachineInfraMigration` reports `Ready` as `False` or `Unknown`, and its reason and message are carried as they are. The migration retries most reasons, and see the VM's `VirtualMachineInfraMigrationReady` condition for the details. `NotSupported` and `Infeasible` mean it cannot proceed without a change to its spec. |
 
 ## Networking
 

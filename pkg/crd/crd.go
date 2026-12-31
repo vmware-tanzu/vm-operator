@@ -567,6 +567,7 @@ func Install( //nolint:gocyclo
 		// case "VirtualMachineWebConsoleRequest":
 		// case "WebConsoleRequest":
 		case "ConfigTarget",
+			"VirtualMachineClassInventory",
 			"VirtualMachineConfigOptions",
 			"VirtualMachineGuestOptions":
 			if err := updateOrDeleteUnstructured(

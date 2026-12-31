@@ -40,6 +40,7 @@ import (
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
 	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
+	pkgvmclass "github.com/vmware-tanzu/vm-operator/pkg/vmclass"
 )
 
 func NewFakeClient(objs ...client.Object) client.Client {
@@ -60,8 +61,13 @@ func NewFakeClientWithInterceptors(
 
 	funcs.Create = assignUIDOnCreate(funcs.Create)
 
-	return fake.NewClientBuilder().
-		WithScheme(scheme).
+	// WithIndex uses the scheme, so set the scheme first.
+	b := fake.NewClientBuilder().WithScheme(scheme)
+	for _, i := range pkgvmclass.Indexes() {
+		b = b.WithIndex(i.Object, i.Field, i.Values)
+	}
+
+	return b.
 		WithInterceptorFuncs(funcs).
 		WithObjects(objs...).
 		WithStatusSubresource(KnownObjectTypes()...).
@@ -138,6 +144,7 @@ func KnownObjectTypes() []client.Object {
 		&vmopv1.VirtualMachineService{},
 		&vmopv1.VirtualMachineClass{},
 		&vmopv1.VirtualMachineClassInstance{},
+		&vmopv1.VirtualMachineClassInventory{},
 		&vmopv1.VirtualMachinePublishRequest{},
 		&vmopv1.ClusterVirtualMachineImage{},
 		&vmopv1.VirtualMachineImage{},

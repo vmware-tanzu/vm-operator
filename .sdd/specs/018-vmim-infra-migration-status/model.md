@@ -31,6 +31,26 @@ Design notes:
 - The migration's own condition semantics are defined by the mobility operator's API: `Ready=True` means the migration has converged on the target, and a `Ready` condition whose `observedGeneration` is less than `metadata.generation` describes the previous spec.
 - The mirrored condition is owned by this controller (`patch.WithOwnedConditions`), so it is written or removed without treating a concurrent change as a conflict, and no other VirtualMachine condition is touched.
 
+### `VirtualMachineEncryptionSynced` while the VirtualMachine is moving
+
+The condition type already exists. While a VirtualMachine under a VolumeAttributesClass is being moved to it, i.e. `status.volumeAttributesClassName` is not the class in `spec.volumeAttributesClassName`, its status and reason come from the `Ready` condition of the `VirtualMachineInfraMigration` instead of the crypto state. The reasons are the mobility operator's own, from `apis/v1alpha4/common_types.go`, and VM Operator defines none of its own.
+
+| State of the migration | `status` | `reason` | `message` |
+|------------------------|----------|----------|-----------|
+| does not exist | `False` | `ObjectNotFound` | no migration is moving the VirtualMachine |
+| `Ready` absent or not current | `False` | `InProgress` | the migration has not yet reported `Ready` |
+| `Ready=True` and current, class not yet recorded | `False` | `InProgress` | waiting for `status.volumeAttributesClassName` |
+| `Ready=False` or `Ready=Unknown` and current | `False` | the migration's reason | the migration's message |
+| `status.volumeAttributesClassName` is the class in the spec | from the crypto state | | |
+
+Design notes:
+
+- A `Ready` condition that does not describe the migration's current generation is treated as absent, as for the mirrored condition, so a reason of the previous spec is never reported.
+- `Ready=True` does not make the condition `True`. The class is recorded by the VirtualMachine controller's status reconcile while `VirtualMachineInfraMigrationReady` is `True`, and the crypto state reports once it is.
+- An empty `status.volumeAttributesClassName` counts as not being the class in the spec. The status reconcile records the class from vCenter on the first reconcile after create (vmop-4540), so it is empty only briefly or for a VirtualMachine never given a class.
+- The migration's reason and message are the ones of its `Ready` condition, carried when `Ready` is `False` or `Unknown`, so the VirtualMachine reports what the migration reports. The migration's controller sets `Ready=False` with a retryable child's reason and a "<child>: <message>" message, or with `NotSupported` or `Infeasible` and a "<child>: <reason>: <message>" message, and never `Unknown`. A `Ready=True` has the reason `True` and no message, which says nothing on a condition that is `False`, so VM Operator's `InProgress` is used instead. The `@ VirtualMachineInfraMigration/<name>` reference that the mirrored `VirtualMachineInfraMigrationReady` condition appends is not added, since this condition is already about that migration. `NotSupported` and `Infeasible` (`ReasonNotSupported`, `ReasonInfeasible`) mean it cannot proceed without a spec change, and any other reason is retried, so a user tells them apart by the reason.
+- Nothing is reported for a VirtualMachine that is not encrypted and whose storage policy is not encrypted, since the migration has no encryption to apply.
+
 ## Status fields
 
 ### `status.volumeAttributesClassName`

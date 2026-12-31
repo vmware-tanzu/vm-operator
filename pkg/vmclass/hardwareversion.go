@@ -87,6 +87,11 @@ func hwVersion(v int32) vimtypes.HardwareVersion {
 // plain inputs. It follows the order of DetermineHardwareVersion, which the
 // create path uses; a test compares the two.
 //
+// TODO: Move this function to pkg/util/vmopv1 and make DetermineHardwareVersion
+// call it, so the create path and the VM check have one copy of the order. It
+// cannot stay here, because pkg/util/vmopv1 cannot import pkg/vmclass. That
+// change touches the VM create path, so it is left for its own change.
+//
 //   - When classVersion is valid, the larger of vmMin and classVersion. The
 //     device floors do not apply, because a class that sets a version is
 //     expected to set one that its devices need.

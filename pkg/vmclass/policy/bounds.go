@@ -73,19 +73,29 @@ func checkQuantityRange(p *vmopv1.ResourceQuantityRange, v *resource.Quantity) (
 		func(x resource.Quantity) string { return x.String() })
 }
 
-// checkCPUFrequencyRange compares in MHz. A value that is not a valid
-// CPUFrequency is not compared.
+// checkCPUFrequencyRange compares in MHz. It fails closed: a value, or a
+// bound of the class, that is not a valid CPUFrequency is not compliant,
+// because it cannot be compared. The CRD pattern keeps such a value out of an
+// object that went through the API server.
 func checkCPUFrequencyRange(p *vmopv1.CPUFrequencyRange, v *vmopv1.CPUFrequency) (bool, string) {
 	if v == nil {
 		return true, ""
 	}
+	if _, ok := v.MHzValue(); !ok {
+		return false, "is not a valid CPU frequency"
+	}
+	for _, b := range []struct {
+		name string
+		f    *vmopv1.CPUFrequency
+	}{{"minimum", p.Min}, {"maximum", p.Max}} {
+		if _, ok := b.f.MHzValue(); b.f != nil && !ok {
+			return false, fmt.Sprintf("cannot be compared: the class's %s %q is not a valid CPU frequency", b.name, *b.f)
+		}
+	}
 	return checkBounds(p.Min, p.Max, *v,
 		func(x, y vmopv1.CPUFrequency) int {
-			xv, xok := x.MHzValue()
-			yv, yok := y.MHzValue()
-			if !xok || !yok {
-				return 0
-			}
+			xv, _ := x.MHzValue()
+			yv, _ := y.MHzValue()
 			return cmp.Compare(xv, yv)
 		},
 		func(x vmopv1.CPUFrequency) string { return string(x) })

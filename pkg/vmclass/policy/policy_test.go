@@ -980,6 +980,24 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 				"spec.resources.requests.cpuFrequency: 3GHz is above the maximum 2GHz",
 				"spec.resources.limits.memory: 3Gi is above the maximum 2Gi"))
 		})
+		It("reports a CPU frequency that is not valid", func() {
+			p.Resources.Requests.CPUFrequency = &vmopv1.CPUFrequencyRange{Max: mhz("2GHz")}
+			vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
+				Requests: &vmopv1.VirtualMachineResourceQuantity{CPUFrequency: mhz("fast")},
+			}
+			issues, _ := check()
+			Expect(issues).To(ConsistOf(
+				"spec.resources.requests.cpuFrequency: fast is not a valid CPU frequency"))
+		})
+		It("reports a class CPU frequency bound that is not valid", func() {
+			p.Resources.Requests.CPUFrequency = &vmopv1.CPUFrequencyRange{Min: mhz("1GHz"), Max: mhz("2 GHz")}
+			vm.Spec.Resources = &vmopv1.VirtualMachineResourcesSpec{
+				Requests: &vmopv1.VirtualMachineResourceQuantity{CPUFrequency: mhz("1GHz")},
+			}
+			issues, _ := check()
+			Expect(issues).To(ConsistOf(
+				`spec.resources.requests.cpuFrequency: 1GHz cannot be compared: the class's maximum "2 GHz" is not a valid CPU frequency`))
+		})
 		It("checks the CPU topology", func() {
 			p.CPUAdvanced = &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
 				Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{

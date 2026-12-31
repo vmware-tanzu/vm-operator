@@ -32,8 +32,8 @@ func TestVirtualMachineClassInventoryClassLabel(t *testing.T) {
 			want: strings.Repeat("c", 46) + "-52b6419d27bd7f54"},
 		{name: "longest id", class: strings.Repeat("c", 200),
 			want: strings.Repeat("c", 46) + "-5e39abe881f543e1"},
-		{name: "cut after a dash and a dot", class: strings.Repeat("a", 44) + "-." + strings.Repeat("b", 30),
-			want: strings.Repeat("a", 44) + "-da2daa7153709e16"},
+		{name: "cut after a dash and a dot", class: strings.Repeat("a", 44) + "-." + strings.Repeat("b", 32),
+			want: strings.Repeat("a", 44) + "-c43850d1c1202667"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

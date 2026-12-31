@@ -36,8 +36,10 @@ import (
 // the list's count only when the class has no default for the VM to get.
 // A field that p does not list follows p's unlistedFieldPolicy:
 // under Deny the VM must leave it unset, except that an unlisted
-// network.interfaces permits at most one NIC. Defaults are not checked, except
-// that a BoolPolicy that cannot be overridden permits only its default.
+// network.interfaces permits at most one NIC. A section such as advanced is
+// not a policy: each of its fields is listed on its own, so a class that lists
+// advanced: {} still closes every field of it that it does not list. Defaults
+// are not checked, except that a BoolPolicy that cannot be overridden permits only its default.
 //
 // A nil class means the VM has no class: its class is not found, or a
 // privileged account left spec.className empty. Such a VM is not compliant (the day-2
@@ -129,6 +131,7 @@ func check(
 		})
 
 	checkAdvanced(&c, spec.Child("advanced"), p.Advanced, &v.advanced, &o.advanced)
+	checkBootOptions(&c, spec.Child("bootOptions"), p.BootOptions, &v.bootOptions, &o.bootOptions)
 	checkCPUAdvanced(&c, spec.Child("cpuAdvanced"), p.CPUAdvanced, &v, &o)
 
 	ma := spec.Child("memoryAdvanced")
@@ -175,9 +178,35 @@ func checkAdvanced(c *checker, path *field.Path, p *vmopv1.VirtualMachineClassAd
 	for _, b := range bools {
 		checkField(c, path.Child(b.name), b.policy, b.v, b.o, checkBool)
 	}
+	// These policies only supply a default, so a listed field has no limit.
+	checkDefaultOnly(c, path.Child("changeBlockTracking"), ap.ChangeBlockTracking,
+		v.ChangeBlockTracking, o.ChangeBlockTracking)
+	checkDefaultOnly(c, path.Child("bootDiskCapacity"), ap.BootDiskCapacity,
+		v.BootDiskCapacity, o.BootDiskCapacity)
+	checkDefaultOnly(c, path.Child("defaultVolumeProvisioningMode"), ap.DefaultVolumeProvisioningMode,
+		v.DefaultVolumeProvisioningMode, o.DefaultVolumeProvisioningMode)
 	checkList(c, path.Child("pnumaNodeAffinity"), ap.PNUMANodeAffinity,
 		v.PNUMANodeAffinity, o.PNUMANodeAffinity, checkInt32List)
 	checkList(c, path.Child("extraConfig"), ap.ExtraConfig, v.ExtraConfig, o.ExtraConfig, checkExtraConfig)
+}
+
+// checkBootOptions checks the boot options, whose class policies only supply
+// a default. A VM may set one only when the class lists it.
+func checkBootOptions(c *checker, path *field.Path, p *vmopv1.VirtualMachineClassBootOptionsPolicy, v, o *vmopv1.VirtualMachineBootOptions) {
+	bp := ptrOr(p)
+	checkDefaultOnly(c, path.Child("firmware"), bp.Firmware, v.Firmware, o.Firmware)
+	checkDefaultOnly(c, path.Child("networkBootProtocol"), bp.NetworkBootProtocol,
+		v.NetworkBootProtocol, o.NetworkBootProtocol)
+	checkDefaultOnly(c, path.Child("bootDelay"), bp.BootDelay, v.BootDelay, o.BootDelay)
+	checkDefaultOnly(c, path.Child("bootRetry"), bp.BootRetry, v.BootRetry, o.BootRetry)
+	checkDefaultOnly(c, path.Child("bootRetryDelay"), bp.BootRetryDelay, v.BootRetryDelay, o.BootRetryDelay)
+	checkDefaultOnly(c, path.Child("efiSecureBoot"), bp.EFISecureBoot, v.EFISecureBoot, o.EFISecureBoot)
+}
+
+// checkDefaultOnly checks a field whose class policy only supplies a default:
+// the policy sets no limit, so only the unlisted-field rule applies.
+func checkDefaultOnly[P, V any](c *checker, path *field.Path, p *P, v, old V) {
+	checkField(c, path, p, v, old, func(*P, V) (bool, string) { return true, "" })
 }
 
 func checkCPUAdvanced(c *checker, path *field.Path, p *vmopv1.VirtualMachineClassCPUAdvancedPolicy, v, o *vmFields) {
@@ -315,6 +344,7 @@ type vmFields struct {
 	cpuAdvanced         vmopv1.VirtualMachineCPUAdvancedSpec
 	topology            vmopv1.VirtualMachineCPUTopologySpec
 	memoryAdvanced      vmopv1.VirtualMachineMemoryAdvancedSpec
+	bootOptions         vmopv1.VirtualMachineBootOptions
 	reservedProfileName *string
 }
 
@@ -341,6 +371,7 @@ func fieldsOf(vm *vmopv1.VirtualMachine) vmFields {
 	f.cpuAdvanced = *ptrOr(s.CPUAdvanced)
 	f.topology = *ptrOr(f.cpuAdvanced.Topology)
 	f.memoryAdvanced = *ptrOr(s.MemoryAdvanced)
+	f.bootOptions = *ptrOr(s.BootOptions)
 	f.reservedProfileName = s.ReservedProfileName
 	return f
 }

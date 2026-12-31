@@ -44,6 +44,7 @@ Every field a class can bound has one shape. Each shape is a concrete, named Go 
 - A child class's `Allow` means its unlisted fields follow its parent's evaluated policy; a child can't open what its parent closes. A child's `Deny` closes them ("Class hierarchy (Milestone 2)").
 - A VM must have CPU and memory, so a `Deny` class must list `cpu` and `memory` (`{}` lets the VM choose, up to the zone's hardware maximum); the class webhook rejects one that doesn't, so a `Deny` class never leaves the VM's size unbounded by omission. An `Allow` class that doesn't list them requires every VM of the class to set them.
 - NICs are the one exception to `Deny`: the mutating webhook adds one default NIC (`eth0`) to a VM that has none, unless the namespace has no default network, `network.disabled` is true, or the VM has the v1alpha1 no-default-NIC annotation, so a `Deny` class that doesn't list `network.interfaces` permits at most one NIC, whether the webhook added it or the VM set it. `network.interfaces: {}` sets no class limit.
+- A section (`advanced`, `cpuAdvanced`, `memoryAdvanced`, `resources`, `network`) is not a policy, and listing it does not list its fields. Each field is listed on its own, even as `{}`. Under `Deny`, a class with `advanced: {}` still rejects a VM that sets `advanced.vmxSwapEnabled`, unless the class lists that field.
 - A field added in a later release is closed in every `Deny` class until an admin lists it, and open in every `Allow` class.
 
 ### List policies

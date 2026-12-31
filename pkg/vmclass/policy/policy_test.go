@@ -1580,3 +1580,80 @@ var _ = Describe("DefaultsOf", Label(testlabels.API), func() {
 		Expect(string(vm.Network.Interfaces[1].Type)).To(Equal("VMXNet3"))
 	})
 })
+
+// setAt sets the field at the JSON path to a value that is not zero, and
+// creates the pointers on the way.
+func setAt(v reflect.Value, path []string) {
+	for _, name := range path {
+		for v.Kind() == reflect.Pointer {
+			if v.IsNil() {
+				v.Set(reflect.New(v.Type().Elem()))
+			}
+			v = v.Elem()
+		}
+		v = v.FieldByIndex(jsonFields(v.Type())[name].Index)
+	}
+	fillValue(v)
+}
+
+var _ = Describe("Check, a class that lists nothing", Label(testlabels.API), func() {
+	noVMField := map[string]bool{
+		"hardware.instanceStorage":                          true,
+		"cpuAdvanced.reservationLockedToMax":                true,
+		"cpuAdvanced.topology.numaFixedAutoAffinityEnabled": true,
+	}
+
+	It("reports a VM that sets any field that has a class policy", func() {
+		var missing []string
+		leaves := classPolicyLeaves(reflect.TypeOf(vmopv1.VirtualMachineClassSpec{}), nil)
+		for _, path := range leaves {
+			name := strings.Join(path, ".")
+			if noVMField[name] {
+				continue
+			}
+			vmPath := path
+			if name == "hardware.version" {
+				vmPath = []string{"minHardwareVersion"}
+			}
+
+			var vm vmopv1.VirtualMachine
+			setAt(reflect.ValueOf(&vm.Spec).Elem(), vmPath)
+			if name == "network.interfaces" {
+				// A class that does not list the NICs permits one.
+				vm.Spec.Network.Interfaces = append(
+					vm.Spec.Network.Interfaces, vm.Spec.Network.Interfaces...)
+			}
+
+			class := &vmopv1.VirtualMachineClassSpec{UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyDeny}
+			issues, _ := policy.Check(class, nil, &vm, nil)
+			prefix := "spec." + strings.Join(vmPath, ".")
+			if !slices.ContainsFunc(issues.NotCompliant, func(s string) bool {
+				return strings.HasPrefix(s, prefix)
+			}) {
+				missing = append(missing, name)
+			}
+		}
+		Expect(missing).To(BeEmpty(), "Check has no line for these class fields")
+	})
+
+	// A section such as advanced is not a policy. Each field of it is listed
+	// on its own, so listing the section does not list its fields.
+	It("does not list the fields of a section that the class lists", func() {
+		class := &vmopv1.VirtualMachineClassSpec{
+			UnlistedFieldPolicy: vmopv1.UnlistedFieldPolicyDeny,
+			CPU:                 &vmopv1.IntRange{},
+			Memory:              &vmopv1.ResourceQuantityRange{},
+			Advanced:            &vmopv1.VirtualMachineClassAdvancedPolicy{},
+		}
+		vm := &vmopv1.VirtualMachine{Spec: vmopv1.VirtualMachineSpec{
+			Advanced: &vmopv1.VirtualMachineAdvancedSpec{VMXSwapEnabled: ptr.To(true)},
+		}}
+		issues, _ := policy.Check(class, nil, vm, nil)
+		Expect(issues.NotCompliant).To(ContainElement(
+			"spec.advanced.vmxSwapEnabled: is not allowed by the class"))
+
+		class.Advanced.VMXSwapEnabled = &vmopv1.BoolPolicy{}
+		issues, _ = policy.Check(class, nil, vm, nil)
+		Expect(issues.NotCompliant).ToNot(ContainElement(HavePrefix("spec.advanced.vmxSwapEnabled")))
+	})
+})

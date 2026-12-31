@@ -15,55 +15,58 @@ import (
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 )
 
-// checkBounds returns why v is outside [lo, hi], or "".
-func checkBounds[T any](lo, hi *T, v T, compare func(x, y T) int, str func(T) string) string {
+// The check functions report whether a value fits a policy. When it does not,
+// they also return why, for example "is above the maximum 4". An unset value
+// fits, unless the policy requires one.
+
+// checkBounds reports whether v is within [lo, hi].
+func checkBounds[T any](lo, hi *T, v T, compare func(x, y T) int, str func(T) string) (bool, string) {
 	if lo != nil && compare(v, *lo) < 0 {
-		return "is below the minimum " + str(*lo)
+		return false, "is below the minimum " + str(*lo)
 	}
 	if hi != nil && compare(v, *hi) > 0 {
-		return "is above the maximum " + str(*hi)
+		return false, "is above the maximum " + str(*hi)
 	}
-	return ""
+	return true, ""
 }
 
-// checkInt32 returns why a policy for a list of integers does not permit v,
-// or "".
-func checkInt32(p *vmopv1.Int32ListPolicy, v int32) string {
+// checkInt32 reports whether a policy for a list of integers permits v.
+func checkInt32(p *vmopv1.Int32ListPolicy, v int32) (bool, string) {
 	switch {
 	case slices.Contains(p.Denied, v):
-		return "is denied"
+		return false, "is denied"
 	case p.Allowed != nil && !slices.Contains(*p.Allowed, v):
-		return "is not allowed"
+		return false, "is not allowed"
 	}
-	return ""
+	return true, ""
 }
 
-func checkIntRange(p *vmopv1.IntRange, v int32) string {
+func checkIntRange(p *vmopv1.IntRange, v int32) (bool, string) {
 	if v == 0 {
-		return ""
+		return true, ""
 	}
 	return checkBounds(p.Min, p.Max, v, cmp.Compare[int32], func(x int32) string { return fmt.Sprint(x) })
 }
 
-func checkIntRangePtr(p *vmopv1.IntRange, v *int32) string {
+func checkIntRangePtr(p *vmopv1.IntRange, v *int32) (bool, string) {
 	if v == nil {
-		return ""
+		return true, ""
 	}
 	return checkBounds(p.Min, p.Max, *v, cmp.Compare[int32], func(x int32) string { return fmt.Sprint(x) })
 }
 
 // checkTopologyRange is checkIntRangePtr for a topology value, where 0 means
 // auto and is always permitted.
-func checkTopologyRange(p *vmopv1.IntRange, v *int32) string {
+func checkTopologyRange(p *vmopv1.IntRange, v *int32) (bool, string) {
 	if v != nil && *v == 0 {
-		return ""
+		return true, ""
 	}
 	return checkIntRangePtr(p, v)
 }
 
-func checkQuantityRange(p *vmopv1.ResourceQuantityRange, v *resource.Quantity) string {
+func checkQuantityRange(p *vmopv1.ResourceQuantityRange, v *resource.Quantity) (bool, string) {
 	if v == nil {
-		return ""
+		return true, ""
 	}
 	return checkBounds(p.Min, p.Max, *v,
 		func(x, y resource.Quantity) int { return x.Cmp(y) },
@@ -72,9 +75,9 @@ func checkQuantityRange(p *vmopv1.ResourceQuantityRange, v *resource.Quantity) s
 
 // checkCPUFrequencyRange compares in MHz. A value that is not a valid
 // CPUFrequency is not compared.
-func checkCPUFrequencyRange(p *vmopv1.CPUFrequencyRange, v *vmopv1.CPUFrequency) string {
+func checkCPUFrequencyRange(p *vmopv1.CPUFrequencyRange, v *vmopv1.CPUFrequency) (bool, string) {
 	if v == nil {
-		return ""
+		return true, ""
 	}
 	return checkBounds(p.Min, p.Max, *v,
 		func(x, y vmopv1.CPUFrequency) int {
@@ -90,41 +93,41 @@ func checkCPUFrequencyRange(p *vmopv1.CPUFrequencyRange, v *vmopv1.CPUFrequency)
 
 // checkBool permits any value unless allowOverride is false, which permits
 // only the default.
-func checkBool(p *vmopv1.BoolPolicy, v *bool) string {
+func checkBool(p *vmopv1.BoolPolicy, v *bool) (bool, string) {
 	if v == nil || p.AllowOverride == nil || *p.AllowOverride || p.Default == nil || *v == *p.Default {
-		return ""
+		return true, ""
 	}
-	return fmt.Sprintf("is not allowed, only %t is permitted", *p.Default)
+	return false, fmt.Sprintf("is not allowed, only %t is permitted", *p.Default)
 }
 
-func checkEnum(p *vmopv1.EnumPolicy, v *string) string {
+func checkEnum(p *vmopv1.EnumPolicy, v *string) (bool, string) {
 	if v == nil || *v == "" {
 		if p.Required != nil && *p.Required {
-			return "is required"
+			return false, "is required"
 		}
-		return ""
+		return true, ""
 	}
 	if p.Allowed != nil && !slices.Contains(*p.Allowed, *v) {
-		return "is not allowed"
+		return false, "is not allowed"
 	}
-	return ""
+	return true, ""
 }
 
-func checkString(p *vmopv1.StringPolicy, v string) string {
+func checkString(p *vmopv1.StringPolicy, v string) (bool, string) {
 	switch {
 	case p == nil:
-		return ""
+		return true, ""
 	case v == "":
 		if p.Required != nil && *p.Required {
-			return "is required"
+			return false, "is required"
 		}
-		return ""
+		return true, ""
 	case slices.Contains(p.Denied, v):
-		return "is denied"
+		return false, "is denied"
 	case p.Allowed != nil && !slices.Contains(*p.Allowed, v):
-		return "is not allowed"
+		return false, "is not allowed"
 	}
-	return ""
+	return true, ""
 }
 
 func matchPattern(pattern *string, s string) bool {

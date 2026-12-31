@@ -82,7 +82,7 @@ func check(
 	checkField(&c, spec.Child("minHardwareVersion"), p.Hardware.Version,
 		v.minHardwareVersion, o.minHardwareVersion, checkIntRange)
 	if hv := vm.Status.HardwareVersion; !c.missing && hv != 0 && p.Hardware.Version != nil {
-		if why := checkIntRange(p.Hardware.Version, hv); why != "" {
+		if ok, why := checkIntRange(p.Hardware.Version, hv); !ok {
 			c.issues.notCompliantf(field.NewPath("status", "hardwareVersion").String(), "%d %s", hv, why)
 		}
 	}
@@ -241,12 +241,12 @@ func (c *checker) unlisted(path *field.Path, listed bool, v any) bool {
 // checkField checks one value against its policy. rule returns why v is not
 // compliant, or "" when it is. An unset v is passed to rule, so a rule can
 // require a value.
-func checkField[P, V any](c *checker, path *field.Path, p *P, v, old V, rule func(*P, V) string) {
+func checkField[P, V any](c *checker, path *field.Path, p *P, v, old V, rule func(*P, V) (bool, string)) {
 	c.diff(v, old)
 	if c.missing || (c.defaultsOnly && isZero(v)) || c.unlisted(path, p != nil, v) {
 		return
 	}
-	if why := rule(p, v); why != "" {
+	if ok, why := rule(p, v); !ok {
 		if isZero(v) || fmt.Sprint(display(v)) == "" {
 			c.issues.notCompliantf(path.String(), "%s", why)
 			return
@@ -365,7 +365,7 @@ func checkInt32List(path *field.Path, p *vmopv1.Int32ListPolicy, v []int32, issu
 		countf(path, p.Count, len(v), issues)
 	}
 	for i, x := range v {
-		if why := checkInt32(p, x); why != "" {
+		if ok, why := checkInt32(p, x); !ok {
 			issues.notCompliantf(path.Index(i).String(), "%d %s", x, why)
 		}
 	}
@@ -497,7 +497,7 @@ func checkExtraConfig(
 			continue
 		}
 		n[j]++
-		if why := checkString((*allowed)[j].Value, kv.Value); why != "" {
+		if ok, why := checkString((*allowed)[j].Value, kv.Value); !ok {
 			issues.notCompliantf(kp.String(), "value %q %s", kv.Value, why)
 		}
 	}

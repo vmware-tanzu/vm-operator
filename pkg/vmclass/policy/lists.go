@@ -76,7 +76,8 @@ func IntersectInt32List(
 // PermitsInt32 reports whether p permits the value: it is not denied, and it is
 // in the allowed list or p has none.
 func PermitsInt32(p *vmopv1.Int32ListPolicy, v int32) bool {
-	return checkInt32(p, v) == ""
+	ok, _ := checkInt32(p, v)
+	return ok
 }
 
 // literal returns the one string a path.Match pattern matches, and false when

@@ -5,9 +5,10 @@
 package vmclass
 
 import (
+	vimtypes "github.com/vmware/govmomi/vim25/types"
+
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
-	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 )
 
@@ -44,13 +45,11 @@ func EffectiveHardwareVersion(
 		return max(minVersion, *class.Hardware.Version.Default)
 	}
 
-	var floor int32
-	switch {
-	case hasPassthroughDevices(vm):
-		floor = max(imageVersion, int32(pkgconst.MinSupportedHWVersionForPCIPassthruDevices))
-	case vmopv1util.HasPVC(*vm):
-		floor = max(imageVersion, int32(pkgconst.MinSupportedHWVersionForPVC))
-	}
+	floor := int32(vmopv1util.MinHardwareVersionForDevices(
+		vimtypes.HardwareVersion(imageVersion), //nolint:gosec // disable G115
+		hasPassthroughDevices(vm),
+		vmopv1util.HasPVC(*vm),
+		false))
 	if v := max(minVersion, floor); v > 0 {
 		return v
 	}

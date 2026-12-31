@@ -188,24 +188,37 @@ func DetermineHardwareVersion(
 		imageVersion = vimtypes.HardwareVersion(*imgStatus.HardwareVersion) //nolint:gosec // disable G115
 	}
 
-	// VMs with PCI pass-through devices require a minimum hardware version, as
-	// do VMs with PVCs. Since the version required by PCI pass-through devices
-	// is higher than the one required by PVCs, first check if the VM has any
-	// PCI pass-through devices, then check if the VM has any PVCs.
-	var minVerFromDevs vimtypes.HardwareVersion
-	switch {
-	case pkgutil.HasVirtualPCIPassthroughDeviceChange(configSpec.DeviceChange):
-		minVerFromDevs = max(imageVersion, pkgconst.MinSupportedHWVersionForPCIPassthruDevices)
-	case HasPVC(vm):
-		// This only catches volumes set at VM create time.
-		minVerFromDevs = max(imageVersion, pkgconst.MinSupportedHWVersionForPVC)
-	case hasvTPM(configSpec.DeviceChange):
-		minVerFromDevs = max(imageVersion, pkgconst.MinSupportedHWVersionForVTPM)
-	}
+	// This only catches PVCs set at VM create time.
+	minVerFromDevs := MinHardwareVersionForDevices(
+		imageVersion,
+		pkgutil.HasVirtualPCIPassthroughDeviceChange(configSpec.DeviceChange),
+		HasPVC(vm),
+		hasvTPM(configSpec.DeviceChange))
 
 	// Return the larger of the two versions. If both versions are zero, then
 	// the underlying platform determines the default hardware version.
 	return max(vmMinVersion, minVerFromDevs)
+}
+
+// MinHardwareVersionForDevices returns the lowest hardware version that the
+// devices of a VM need, raised to imageVersion. VMs with PCI pass-through
+// devices require a minimum hardware version, as do VMs with PVCs and vTPMs.
+// The version required by PCI pass-through devices is higher than the one
+// required by PVCs, so the first device kind that is present decides. It
+// returns 0 when no device sets a floor and the image has no version.
+func MinHardwareVersionForDevices(
+	imageVersion vimtypes.HardwareVersion,
+	passthrough, pvc, vtpm bool) vimtypes.HardwareVersion {
+
+	switch {
+	case passthrough:
+		return max(imageVersion, pkgconst.MinSupportedHWVersionForPCIPassthruDevices)
+	case pvc:
+		return max(imageVersion, pkgconst.MinSupportedHWVersionForPVC)
+	case vtpm:
+		return max(imageVersion, pkgconst.MinSupportedHWVersionForVTPM)
+	}
+	return 0
 }
 
 // HasPVC returns true if any of spec.volumes contains a PVC.

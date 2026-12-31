@@ -2071,3 +2071,21 @@ var _ = Describe("FullMemReservationSpecMet", func() {
 		})
 	})
 })
+
+var _ = DescribeTable("MinHardwareVersionForDevices",
+	func(
+		image vimtypes.HardwareVersion,
+		passthrough, pvc, vtpm bool,
+		expected vimtypes.HardwareVersion) {
+
+		Ω(vmopv1util.MinHardwareVersionForDevices(image, passthrough, pvc, vtpm)).Should(Equal(expected))
+	},
+	Entry("no device and no image", vimtypes.HardwareVersion(0), false, false, false, vimtypes.HardwareVersion(0)),
+	Entry("no device, image version is ignored", vimtypes.HardwareVersion(20), false, false, false, vimtypes.HardwareVersion(0)),
+	Entry("passthrough", vimtypes.HardwareVersion(0), true, false, false, pkgconst.MinSupportedHWVersionForPCIPassthruDevices),
+	Entry("passthrough wins over PVC and vTPM", vimtypes.HardwareVersion(0), true, true, true, pkgconst.MinSupportedHWVersionForPCIPassthruDevices),
+	Entry("passthrough, newer image", vimtypes.HardwareVersion(21), true, false, false, vimtypes.HardwareVersion(21)),
+	Entry("PVC", vimtypes.HardwareVersion(0), false, true, false, pkgconst.MinSupportedHWVersionForPVC),
+	Entry("PVC wins over vTPM", vimtypes.HardwareVersion(0), false, true, true, pkgconst.MinSupportedHWVersionForPVC),
+	Entry("vTPM", vimtypes.HardwareVersion(0), false, false, true, pkgconst.MinSupportedHWVersionForVTPM),
+)

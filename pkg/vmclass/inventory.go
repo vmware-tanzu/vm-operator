@@ -41,12 +41,13 @@ func StoredInventoryName(className, zone string) string {
 // controllers use indexes.
 //
 // The label of a class has its object name, as spec.classNames does, and not its
-// spec.name, which two classes in the system namespace can share. A zone with a
-// name that is too long for a label is left out.
+// spec.name, which two classes in the system namespace can share. A name
+// that is too long for a label is left out. That can be the name of a zone, or of a
+// class with more than 225 characters, which is longer than an id can be.
 func SetInventoryLabels(inv *vmopv1.VirtualMachineClassInventory, classes []vmopv1.VirtualMachineClass) {
 	labels := map[string]string{}
 	for k, v := range inv.Labels {
-		if !strings.HasPrefix(k, vmopv1.VirtualMachineClassInventoryClassLabelPrefix) {
+		if !strings.HasSuffix(k, vmopv1.VirtualMachineClassInventoryClassLabelSuffix) {
 			labels[k] = v
 		}
 	}
@@ -54,7 +55,10 @@ func SetInventoryLabels(inv *vmopv1.VirtualMachineClassInventory, classes []vmop
 		labels[corev1.LabelTopologyZone] = inv.Spec.Zone
 	}
 	for i := range classes {
-		labels[vmopv1.VirtualMachineClassInventoryClassLabel(classes[i].Name)] = ""
+		key := vmopv1.VirtualMachineClassInventoryClassLabel(classes[i].Name)
+		if len(validation.IsQualifiedName(key)) == 0 {
+			labels[key] = ""
+		}
 	}
 	inv.Labels = labels
 }

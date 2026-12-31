@@ -7,6 +7,7 @@ package virtualmachineclass_test
 import (
 	"context"
 	"strconv"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -198,8 +199,8 @@ func inventoryUnitTests() {
 			Expect(inv.Status.ClassGeneration).To(Equal(int64(4)))
 			Expect(inv.Status.ObservedGeneration).To(Equal(int64(3)))
 			Expect(inv.Labels).To(Equal(map[string]string{
-				"topology.kubernetes.io/zone":       "zone-a",
-				"class.vmoperator.vmware.com/small": "",
+				"topology.kubernetes.io/zone":                 "zone-a",
+				"small.class.vmoperator.vmware.com/inventory": "",
 			}))
 			Expect(ready(inv).Status).To(Equal(metav1.ConditionTrue))
 			Expect(pkgcond.Conditions(inv.Status.Conditions).
@@ -215,9 +216,9 @@ func inventoryUnitTests() {
 			inv := reconcile("two")
 			Expect(inv.Status.ClassNames).To(Equal([]string{"small", "tiny"}))
 			Expect(inv.Labels).To(Equal(map[string]string{
-				"topology.kubernetes.io/zone":       "zone-a",
-				"class.vmoperator.vmware.com/small": "",
-				"class.vmoperator.vmware.com/tiny":  "",
+				"topology.kubernetes.io/zone":                 "zone-a",
+				"small.class.vmoperator.vmware.com/inventory": "",
+				"tiny.class.vmoperator.vmware.com/inventory":  "",
 			}))
 			Expect(inv.Status.CPU.Max).To(HaveValue(Equal(int32(64))))
 			Expect(inv.Status.CPU.Default).To(BeNil())
@@ -408,7 +409,7 @@ func inventoryUnitTests() {
 			Expect(inv.Status.ClassNames).To(Equal([]string{"cl1"}))
 			Expect(inv.Status.CPU).To(Equal(cpuRange(1, 2, 8)))
 			Expect(ready(inv).Message).To(BeEmpty())
-			Expect(inv.Labels).ToNot(HaveKey("class.vmoperator.vmware.com/cl2"))
+			Expect(inv.Labels).ToNot(HaveKey("cl2.class.vmoperator.vmware.com/inventory"))
 
 			By("clearing it when no class lists the zone")
 			setZones(ns, "cl1")
@@ -562,18 +563,20 @@ func inventoryIntgTests() {
 		create(newClass(systemNS, "small", small))
 		// The copies get the name of a class. The class in the system namespace
 		// has its id as its name.
-		largeSystem := newClass(systemNS, "large-id", large)
+		// This id has the maximum length.
+		largeID := "large-" + strings.Repeat("x", 194)
+		largeSystem := newClass(systemNS, largeID, large)
 		largeSystem.Spec.Name = "large"
 		create(largeSystem)
 		smallCopy, largeCopy := newClass(ctx.Namespace, "small", small), newClass(ctx.Namespace, "large", large)
-		largeCopy.Spec.ExternalID = "large-id"
+		largeCopy.Spec.ExternalID = largeID
 		create(smallCopy)
 		create(largeCopy)
 
 		By("having one inventory for each class and zone in the system namespace")
 		expectCPU(systemNS, systemInventory("small", "zone-a"), "1", "2", "8")
-		expectCPU(systemNS, systemInventory("large-id", "zone-a"), "4", "4", "64")
-		expectCPU(systemNS, systemInventory("large-id", "zone-b"), "4", "4", "32")
+		expectCPU(systemNS, systemInventory(largeID, "zone-a"), "4", "4", "64")
+		expectCPU(systemNS, systemInventory(largeID, "zone-b"), "4", "4", "32")
 
 		By("finding the inventory of a class in a zone with the id of the class")
 		var found vmopv1.VirtualMachineClassInventoryList
@@ -594,9 +597,9 @@ func inventoryIntgTests() {
 			g.Expect(list.Items).To(HaveLen(1))
 			inv := &list.Items[0]
 			g.Expect(inv.Labels).To(Equal(map[string]string{
-				"topology.kubernetes.io/zone":       "zone-a",
-				"class.vmoperator.vmware.com/large": "",
-				"class.vmoperator.vmware.com/small": "",
+				"topology.kubernetes.io/zone":                 "zone-a",
+				"large.class.vmoperator.vmware.com/inventory": "",
+				"small.class.vmoperator.vmware.com/inventory": "",
 			}))
 			g.Expect(inv.Status.ClassNames).To(Equal([]string{"large", "small"}))
 			g.Expect(metav1.IsControlledBy(inv, zoneA)).To(BeTrue())
@@ -654,10 +657,10 @@ func inventoryIntgTests() {
 				g.Expect(c.Message).To(Equal(message))
 			}).Should(Succeed())
 		}
-		setZones(systemNS, "large-id", &[]string{"zone-a"})
+		setZones(systemNS, largeID, &[]string{"zone-a"})
 		Eventually(func(g Gomega) {
 			err := ctx.Client.Get(ctx, client.ObjectKey{
-				Namespace: systemNS, Name: systemInventory("large-id", "zone-b"),
+				Namespace: systemNS, Name: systemInventory(largeID, "zone-b"),
 			}, &vmopv1.VirtualMachineClassInventory{})
 			g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
 		}).Should(Succeed())
@@ -670,8 +673,8 @@ func inventoryIntgTests() {
 		expectReadyMessage("")
 
 		setZones(ctx.Namespace, "large", nil)
-		setZones(systemNS, "large-id", nil)
-		expectCPU(systemNS, systemInventory("large-id", "zone-b"), "4", "4", "32")
+		setZones(systemNS, largeID, nil)
+		expectCPU(systemNS, systemInventory(largeID, "zone-b"), "4", "4", "32")
 		expectClasses("zone-b", "", "large", "small")
 		expectReadyMessage("")
 
@@ -704,7 +707,7 @@ func inventoryIntgTests() {
 			ct.Status.MaxCPUsPerVM = 48
 			g.Expect(ctx.Client.Status().Update(ctx, ct)).To(Succeed())
 		}).Should(Succeed())
-		expectCPU(systemNS, systemInventory("large-id", "zone-a"), "4", "4", "48")
+		expectCPU(systemNS, systemInventory(largeID, "zone-a"), "4", "4", "48")
 		expectCPU(ctx.Namespace, "zone-a", "1", "", "48")
 
 		By("creating a deleted inventory again")

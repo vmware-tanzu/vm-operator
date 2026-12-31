@@ -8,12 +8,13 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// VirtualMachineClassInventoryClassLabelPrefix is the prefix of the labels that
-// name the classes that an inventory covers. There is one label for each class,
-// with the name of the class object after the prefix and an empty value. Use
-// VirtualMachineClassInventoryClassLabel to get the key, because a long name is
-// shortened. An inventory also has the label topology.kubernetes.io/zone.
-const VirtualMachineClassInventoryClassLabelPrefix = "class." + GroupName + "/"
+// VirtualMachineClassInventoryClassLabelSuffix is the end of the keys of the labels
+// that name the classes that an inventory covers. There is one label for each
+// class, with the name of the class object before the suffix and an empty value.
+// The name is before the slash because that part of a key can have 253 characters,
+// and the part after it only 63. An inventory also has the label
+// topology.kubernetes.io/zone.
+const VirtualMachineClassInventoryClassLabelSuffix = ".class." + GroupName + "/inventory"
 
 // VirtualMachineClassInventorySource is where the values of an inventory come
 // from.
@@ -204,12 +205,10 @@ type VirtualMachineClassInventoryStatus struct {
 // class has the zones in its spec.zones, or every zone when that is unset.
 //
 // Each inventory has the label topology.kubernetes.io/zone, and one label for each
-// class that it covers: class.vmoperator.vmware.com/ followed by the
-// metadata.name of the class, with an empty value. In the system namespace that
-// name is the id of the class, so the system inventories of a class are the ones
-// with the label for its spec.externalID. From a name with more than 63 characters
-// only the first 46 are used, without any "-" or "." at their end, and then a "-"
-// and the first 16 hexadecimal digits of the SHA-256 hash of the full name.
+// class that it covers, with an empty value. The key is the metadata.name of the
+// class followed by .class.vmoperator.vmware.com/inventory. In the system namespace
+// that name is the id of the class, so the system inventories that cover a class
+// are the ones with the label for its spec.externalID.
 //
 // The merged policy covers what at least one class permits: the smallest min, the
 // largest max, and the union of the allowed values. A default is only set when

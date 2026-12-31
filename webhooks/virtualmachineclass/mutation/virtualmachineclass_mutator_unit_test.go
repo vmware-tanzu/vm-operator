@@ -182,7 +182,7 @@ func unitTestsMutating() {
 			ctx.WebhookRequestContext.Op = op
 			ctx.WebhookRequestContext.RawObj, err = json.Marshal(class)
 			Expect(err).ToNot(HaveOccurred())
-			ctx.WebhookRequestContext.WebhookContext.Context = pkgcfg.UpdateContext(
+			ctx.WebhookRequestContext.Context = pkgcfg.UpdateContext(
 				pkgcfg.NewContext(),
 				func(config *pkgcfg.Config) { config.Features.VMServiceClasslessVM = classless })
 

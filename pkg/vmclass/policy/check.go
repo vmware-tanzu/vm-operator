@@ -116,6 +116,9 @@ func check(
 			checkDevices(path, p, zone.devices, v, issues)
 		})
 
+	// TODO(vmop-4479): check resources.shares. The class has no field for it
+	// yet; T120 adds it, with the level and value rules in model.md.
+
 	// The mutating webhook adds one default NIC to a VM that has none, so
 	// under Deny an unlisted NIC list permits at most that one NIC.
 	nicPolicy := p.Network.Interfaces

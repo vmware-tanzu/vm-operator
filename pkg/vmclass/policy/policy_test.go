@@ -1215,6 +1215,22 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 				"spec.hardware.dynamicDirectPathIODevices: has 2 items, above the maximum 1",
 				"spec.hardware.dynamicDirectPathIODevices[1]: vendor 1, device 3 is not allowed"))
 		})
+		It("does not allow a NIC when the class lists the NICs with a maximum of 0", func() {
+			p.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+			p.Network.Interfaces = &vmopv1.NetworkInterfaceListPolicy{
+				Count: &vmopv1.CountRange{Max: ptr.To[int32](0)},
+			}
+			vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+				Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{{Name: "eth0"}},
+			}
+			issues, _ := check()
+			Expect(issues).To(ConsistOf(
+				"spec.network.interfaces: has 1 items, above the maximum 0"))
+
+			p.Network.Interfaces = nil
+			issues, _ = check()
+			Expect(issues).To(BeEmpty())
+		})
 		It("fails closed on a DirectPath I/O device without both IDs", func() {
 			p.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{}
 			vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{

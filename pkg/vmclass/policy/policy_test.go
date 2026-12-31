@@ -6,12 +6,17 @@ package policy_test
 
 import (
 	"fmt"
+	"reflect"
+	"slices"
 	"strconv"
+	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
@@ -1313,5 +1318,193 @@ var _ = Describe("CheckDefaults", Label(testlabels.API), func() {
 		}
 		issues := policy.CheckDefaults(&a, &b, "")
 		Expect(issues.Empty()).To(BeTrue())
+	})
+})
+
+// classPolicyLeaves returns the JSON path of every policy field of a class
+// spec: a struct with a Default field, such as IntRange or BoolPolicy.
+func classPolicyLeaves(t reflect.Type, prefix []string) [][]string {
+	var out [][]string
+	for i := range t.NumField() {
+		f := t.Field(i)
+		name := strings.Split(f.Tag.Get("json"), ",")[0]
+		ft := f.Type
+		if ft.Kind() == reflect.Pointer {
+			ft = ft.Elem()
+		}
+		if name == "" || ft.Kind() != reflect.Struct {
+			continue
+		}
+		path := append(slices.Clone(prefix), name)
+		if _, ok := ft.FieldByName("Default"); ok {
+			out = append(out, path)
+			continue
+		}
+		out = append(out, classPolicyLeaves(ft, path)...)
+	}
+	return out
+}
+
+// jsonFields returns the fields of a struct by JSON name, with the fields of
+// an inline struct at the level of its parent.
+func jsonFields(t reflect.Type) map[string]reflect.StructField {
+	out := map[string]reflect.StructField{}
+	for i := range t.NumField() {
+		f := t.Field(i)
+		tag := f.Tag.Get("json")
+		if strings.Contains(tag, ",inline") {
+			for k, v := range jsonFields(f.Type) {
+				out[k] = v
+			}
+			continue
+		}
+		if name := strings.Split(tag, ",")[0]; name != "" {
+			out[name] = f
+		}
+	}
+	return out
+}
+
+// valueAt returns the value at the JSON path, and false if there is no such
+// field. A list ends the path.
+func valueAt(v reflect.Value, path []string) (reflect.Value, bool) {
+	for _, name := range path {
+		for v.Kind() == reflect.Pointer {
+			if v.IsNil() {
+				return reflect.Value{}, true
+			}
+			v = v.Elem()
+		}
+		f, ok := jsonFields(v.Type())[name]
+		if !ok {
+			return reflect.Value{}, false
+		}
+		v = v.FieldByIndex(f.Index)
+	}
+	return v, true
+}
+
+// fillValue sets v to a value that is not zero.
+func fillValue(v reflect.Value) {
+	switch v.Type() {
+	case reflect.TypeOf(resource.Quantity{}):
+		v.Set(reflect.ValueOf(resource.MustParse("1Gi")))
+		return
+	case reflect.TypeOf(metav1.Duration{}):
+		v.Set(reflect.ValueOf(metav1.Duration{Duration: time.Second}))
+		return
+	}
+	//nolint:exhaustive // The other kinds do not occur in the class types.
+	switch v.Kind() {
+	case reflect.Pointer:
+		v.Set(reflect.New(v.Type().Elem()))
+		fillValue(v.Elem())
+	case reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+		fillValue(v.Index(0))
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() {
+				fillValue(v.Field(i))
+			}
+		}
+	case reflect.String:
+		v.SetString("x")
+	case reflect.Bool:
+		v.SetBool(true)
+	case reflect.Int, reflect.Int32, reflect.Int64:
+		v.SetInt(1)
+	}
+}
+
+// fillDefaults sets the Default field of every policy field of v.
+func fillDefaults(v reflect.Value) {
+	for i := range v.NumField() {
+		f := v.Field(i)
+		ft := f.Type()
+		isPtr := ft.Kind() == reflect.Pointer
+		if isPtr {
+			ft = ft.Elem()
+		}
+		if ft.Kind() != reflect.Struct || !v.Type().Field(i).IsExported() {
+			continue
+		}
+		if isPtr {
+			f.Set(reflect.New(ft))
+			f = f.Elem()
+		}
+		if d := f.FieldByName("Default"); d.IsValid() {
+			fillValue(d)
+			continue
+		}
+		fillDefaults(f)
+	}
+}
+
+var _ = Describe("DefaultsOf", Label(testlabels.API), func() {
+	// noVMField lists the class policy fields that the VM has no field for.
+	noVMField := map[string]string{
+		"hardware.instanceStorage":                          "its volumes are created from the default",
+		"cpuAdvanced.reservationLockedToMax":                "the VM has no such field yet (vmx-23)",
+		"cpuAdvanced.topology.numaFixedAutoAffinityEnabled": "the VM has no such field yet (vmx-23)",
+	}
+
+	// vmPath returns the VM path of a class path. They are the same, except
+	// that hardware.version is spec.minHardwareVersion.
+	vmPath := func(path []string) []string {
+		if strings.Join(path, ".") == "hardware.version" {
+			return []string{"minHardwareVersion"}
+		}
+		return path
+	}
+
+	leaves := classPolicyLeaves(reflect.TypeOf(vmopv1.VirtualMachineClassSpec{}), nil)
+
+	It("finds the policy fields of the class", func() {
+		Expect(len(leaves)).To(BeNumerically(">", 30))
+	})
+
+	It("has a VM field at the same path as each class policy field", func() {
+		for _, path := range leaves {
+			if _, ok := noVMField[strings.Join(path, ".")]; ok {
+				continue
+			}
+			_, ok := valueAt(reflect.ValueOf(vmopv1.VirtualMachineSpec{}), vmPath(path))
+			Expect(ok).To(BeTrue(), "spec.%s of the VM, for the class field %s",
+				strings.Join(vmPath(path), "."), strings.Join(path, "."))
+		}
+	})
+
+	It("sets the VM field of each class policy field that has a default", func() {
+		var class vmopv1.VirtualMachineClassSpec
+		fillDefaults(reflect.ValueOf(&class).Elem())
+
+		vm := policy.DefaultsOf(&class)
+		for _, path := range leaves {
+			if _, ok := noVMField[strings.Join(path, ".")]; ok {
+				continue
+			}
+			v, ok := valueAt(reflect.ValueOf(vm), vmPath(path))
+			Expect(ok).To(BeTrue())
+			Expect(v.IsValid() && !v.IsZero()).To(BeTrue(),
+				"DefaultsOf did not set spec.%s", strings.Join(vmPath(path), "."))
+		}
+	})
+
+	It("sets nothing for a class without defaults", func() {
+		Expect(policy.DefaultsOf(&vmopv1.VirtualMachineClassSpec{})).To(Equal(vmopv1.VirtualMachineSpec{}))
+		Expect(policy.DefaultsOf(nil)).To(Equal(vmopv1.VirtualMachineSpec{}))
+	})
+
+	It("names the default NICs in order", func() {
+		class := vmopv1.VirtualMachineClassSpec{}
+		class.Network.Interfaces = &vmopv1.NetworkInterfaceListPolicy{
+			Default: []vmopv1.VirtualMachineNetworkInterfaceTemplate{{}, {Type: "VMXNet3"}},
+		}
+		vm := policy.DefaultsOf(&class)
+		Expect(vm.Network.Interfaces).To(HaveLen(2))
+		Expect(vm.Network.Interfaces[0].Name).To(Equal("eth0"))
+		Expect(vm.Network.Interfaces[1].Name).To(Equal("eth1"))
+		Expect(string(vm.Network.Interfaces[1].Type)).To(Equal("VMXNet3"))
 	})
 })

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"slices"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 )
@@ -289,7 +288,9 @@ func classConfigSpecHoldsNothing(raw json.RawMessage) bool {
 // not change. A setting is in exactly one of the typed policy and the raw
 // ConfigSpec: up-conversion always promotes a raw key the typed field can
 // express, so the restore only has to decide, per policy, between the preserved
-// policy and the one promotion produced from the older writer's value.
+// policy and the one promotion produced from the older writer's value. The
+// writer cannot see the preserved policy, so a value it changed means what it
+// means in a class that only the older version wrote.
 func restoreClassCompute(dst, preserved, projected *VirtualMachineClassSpec) {
 	// Container-level comparisons use dst as the older API's write produced
 	// it, before any field below is restored.
@@ -311,14 +312,14 @@ func restoreClassCompute(dst, preserved, projected *VirtualMachineClassSpec) {
 	initClassCompute(j)
 	dstFields, pFields, jFields := classComputeBoolFields(dst), classComputeBoolFields(p), classComputeBoolFields(j)
 	for i := range dstFields {
-		restoreBoolPolicy(dstFields[i].policy, *pFields[i].policy, *jFields[i].policy)
+		restoreUnchangedClassPolicy(dstFields[i].policy, *pFields[i].policy, *jFields[i].policy)
 	}
-	restoreEnumPolicy(&dst.CPUAdvanced.LatencySensitivity, p.CPUAdvanced.LatencySensitivity, j.CPUAdvanced.LatencySensitivity)
-	restoreIntRange(&dst.CPUAdvanced.Topology.CoresPerSocket, p.CPUAdvanced.Topology.CoresPerSocket, j.CPUAdvanced.Topology.CoresPerSocket)
+	restoreUnchangedClassPolicy(&dst.CPUAdvanced.LatencySensitivity, p.CPUAdvanced.LatencySensitivity, j.CPUAdvanced.LatencySensitivity)
+	restoreUnchangedClassPolicy(&dst.CPUAdvanced.Topology.CoresPerSocket, p.CPUAdvanced.Topology.CoresPerSocket, j.CPUAdvanced.Topology.CoresPerSocket)
 	// An older writer sees and writes coresPerNumaNode, so the node count it
 	// means is the one derived from that value and the new CPU count, which
 	// promotion already put in dst. The usual rule then applies to it.
-	restoreIntRange(&dst.CPUAdvanced.Topology.VNUMANodeCount, p.CPUAdvanced.Topology.VNUMANodeCount, j.CPUAdvanced.Topology.VNUMANodeCount)
+	restoreUnchangedClassPolicy(&dst.CPUAdvanced.Topology.VNUMANodeCount, p.CPUAdvanced.Topology.VNUMANodeCount, j.CPUAdvanced.Topology.VNUMANodeCount)
 	trimClassCompute(dst)
 
 	// An empty container survives only when nothing inside it changed.
@@ -348,59 +349,6 @@ func restoreClassCompute(dst, preserved, projected *VirtualMachineClassSpec) {
 	// A typed default supplies its setting, so a raw copy that promotion left
 	// behind because it could not express the value is stale.
 	DropElevatedClassConfigSpecKeys(dst)
-}
-
-// restoreBoolPolicy restores the preserved policy when an older writer left the
-// projected default alone. When the writer changed the default, the preserved
-// governance (allowOverride) stays and only the default is taken; promotion
-// already produced a fixed policy from the writer's value when there is none.
-func restoreBoolPolicy(dst **BoolPolicy, preserved, projected *BoolPolicy) {
-	if apiequality.Semantic.DeepEqual(*dst, projected) {
-		*dst = preserved.DeepCopy()
-		return
-	}
-	if preserved != nil && *dst != nil && (*dst).Default != nil {
-		c := preserved.DeepCopy()
-		v := *(*dst).Default
-		c.Default = &v
-		*dst = c
-	}
-}
-
-// restoreIntRange is restoreBoolPolicy for integer ranges. A new default
-// outside the preserved bounds keeps the fixed policy promotion produced from
-// the older writer's value, as an edited resource does.
-func restoreIntRange(dst **IntRange, preserved, projected *IntRange) {
-	if apiequality.Semantic.DeepEqual(*dst, projected) {
-		*dst = preserved.DeepCopy()
-		return
-	}
-	if preserved != nil && *dst != nil && (*dst).Default != nil {
-		v := *(*dst).Default
-		if (preserved.Min == nil || v >= *preserved.Min) && (preserved.Max == nil || v <= *preserved.Max) {
-			c := preserved.DeepCopy()
-			c.Default = &v
-			*dst = c
-		}
-	}
-}
-
-// restoreEnumPolicy is restoreBoolPolicy for enums. A new default outside the
-// preserved allowed values keeps the fixed policy promotion produced from the
-// older writer's value.
-func restoreEnumPolicy(dst **EnumPolicy, preserved, projected *EnumPolicy) {
-	if apiequality.Semantic.DeepEqual(*dst, projected) {
-		*dst = preserved.DeepCopy()
-		return
-	}
-	if preserved != nil && *dst != nil && (*dst).Default != nil {
-		v := *(*dst).Default
-		if preserved.Allowed == nil || slices.Contains(*preserved.Allowed, v) {
-			c := preserved.DeepCopy()
-			c.Default = &v
-			*dst = c
-		}
-	}
 }
 
 // ElevatedClassConfigSpecKeys returns the raw ConfigSpec paths that a typed

@@ -887,8 +887,8 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(json.Unmarshal(body, spoke)).To(Succeed())
 				Expect(spoke.ConvertTo(&restored)).To(Succeed())
-				// The writer's value is taken and the preserved governance stays.
-				Expect(restored.Spec.CPUAdvanced.HotAddEnabled).To(Equal(&vmopv1.BoolPolicy{Default: ptr.To(false), AllowOverride: &override}))
+				// The changed setting is fixed, as in a class the writer created.
+				Expect(restored.Spec.CPUAdvanced.HotAddEnabled).To(Equal(vmopv1.FixedClassBool(false)))
 				Expect(restored.Spec.CPUAdvanced.IOMMUEnabled).To(Equal(hub.Spec.CPUAdvanced.IOMMUEnabled))
 				Expect(restored.Spec.Resources).To(Equal(hub.Spec.Resources))
 			})
@@ -964,7 +964,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				spec["configSpec"] = cs
 			}
 
-			It("keeps the preserved governance when an older writer changes only the default", func() {
+			It("fixes a setting an older writer changes, inside or outside the bounds", func() {
 				yes, no := true, false
 				hub := classWithPolicies()
 				hub.Spec.CPU = vmopv1.FixedClassInt(4)
@@ -982,8 +982,8 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(spoke.ConvertTo(&restored)).To(Succeed())
 				Expect(apiequality.Semantic.DeepEqual(restored.Spec, hub.Spec)).To(BeTrue())
 
-				// A write of false keeps the lock and takes only the default; a
-				// cores per socket inside the bounds keeps them.
+				// The writer cannot see the bounds, so a value inside them is
+				// fixed too.
 				edited := editSpoke(spoke, func(spec map[string]any) {
 					editConfigSpec(spec, func(cs map[string]any) {
 						cs["cpuHotAddEnabled"] = false
@@ -992,11 +992,9 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				})
 				Expect(edited.ConvertTo(&restored)).To(Succeed())
 				Expect(restored.Spec.CPUAdvanced.HotAddEnabled).To(Equal(&vmopv1.BoolPolicy{Default: &no, AllowOverride: &no}))
-				Expect(restored.Spec.CPUAdvanced.Topology.CoresPerSocket).To(Equal(
-					&vmopv1.IntRange{Min: ptr.To(int32(1)), Max: ptr.To(int32(4)), Default: ptr.To(int32(3))}))
+				Expect(restored.Spec.CPUAdvanced.Topology.CoresPerSocket).To(Equal(vmopv1.FixedClassInt(3)))
 
-				// A value outside the bounds replaces the policy with the older
-				// writer's value, as an edited resource does.
+				// A value outside the bounds is fixed as well.
 				edited = editSpoke(spoke, func(spec map[string]any) {
 					editConfigSpec(spec, func(cs map[string]any) { cs["numCoresPerSocket"] = 8 })
 				})
@@ -1024,9 +1022,9 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 					var restored vmopv1.VirtualMachineClass
 					Expect(edited.ConvertTo(&restored)).To(Succeed())
 					Expect(*restored.Spec.CPU.Default).To(BeEquivalentTo(tc.cpus))
-					// The preserved bounds stay, and the derived count is the default.
-					Expect(restored.Spec.CPUAdvanced.Topology.VNUMANodeCount).To(Equal(
-						&vmopv1.IntRange{Min: ptr.To(int32(1)), Max: ptr.To(int32(4)), Default: ptr.To(tc.nodes)}))
+					// The writer sees cores per node, so the new CPU count changes
+					// the node count, which is fixed.
+					Expect(restored.Spec.CPUAdvanced.Topology.VNUMANodeCount).To(Equal(vmopv1.FixedClassInt(tc.nodes)))
 					Expect(restored.Spec.CPUAdvanced.Topology.CoresPerSocket).To(Equal(hub.Spec.CPUAdvanced.Topology.CoresPerSocket))
 
 					// The older view reads back the cores per NUMA node the writer kept.
@@ -1441,9 +1439,9 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				Expect(err).NotTo(HaveOccurred())
 			})
 
-			// A typed policy that has no default of its own (governance only) gets
-			// the default an older writer adds as a raw key, and keeps its governance.
-			It("takes the default an older client adds next to a governance-only policy", func() {
+			// A typed policy that has no default of its own (governance only) is
+			// fixed to the value an older writer adds as a raw key.
+			It("fixes a governance-only policy when an older client adds a value", func() {
 				spoke := version.newSpoke()
 				Expect(spoke.ConvertFrom(governanceOnly())).To(Succeed())
 				edited := editSpoke(spoke, func(spec map[string]any) {
@@ -1451,8 +1449,7 @@ var _ = Describe("VMClass schema migration", Label("api"), func() {
 				})
 				var out vmopv1.VirtualMachineClass
 				Expect(edited.ConvertTo(&out)).To(Succeed())
-				Expect(vmopv1.ClassBoolDefault(out.Spec.CPUAdvanced.HotAddEnabled)).To(HaveValue(BeFalse()))
-				Expect(out.Spec.CPUAdvanced.HotAddEnabled.AllowOverride).To(HaveValue(BeTrue()), "the preserved governance stays")
+				Expect(out.Spec.CPUAdvanced.HotAddEnabled).To(Equal(vmopv1.FixedClassBool(false)))
 				Expect(string(out.Spec.ConfigSpec)).NotTo(ContainSubstring("cpuHotAddEnabled"))
 			})
 

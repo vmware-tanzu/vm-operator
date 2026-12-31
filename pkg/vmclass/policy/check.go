@@ -17,6 +17,7 @@ import (
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
+	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 )
 
 // Check reports how a VM differs from its class, within bounds. It only
@@ -32,8 +33,11 @@ import (
 // the entry matches.
 //
 // Every issue is in NotCompliant and names the VM field, for example
-// "spec.cpu". An empty VM list counts as omitted, so it is checked against
-// the list's count only when the class has no default for the VM to get.
+// "spec.cpu". An empty VM list counts as omitted when the old list was empty
+// too (or on create), so it is checked against the list's count only when the
+// class has no default for the VM to get. A VM that had items and now has none
+// keeps none, because defaults are filled in at create only. NICs also count
+// the empty list when the VM asks for no default NIC.
 // A field that p does not list follows p's unlistedFieldPolicy:
 // under Deny the VM must leave it unset, except that an unlisted
 // network.interfaces permits at most one NIC. A section such as advanced is
@@ -106,14 +110,14 @@ func check(
 
 	hw := spec.Child("hardware")
 	checkList(&c, hw.Child("vGPUs"), p.Hardware.VGPUs, v.vGPUs, o.vGPUs,
-		func(path *field.Path, p *vmopv1.VGPUDeviceListPolicy, v []vmopv1.VirtualMachineVGPUDevice, issues *ComplianceIssues) {
-			checkVGPUs(path, p, zone.profiles, v, issues)
+		func(path *field.Path, p *vmopv1.VGPUDeviceListPolicy, v []vmopv1.VirtualMachineVGPUDevice, omitted bool, issues *ComplianceIssues) {
+			checkVGPUs(path, p, zone.profiles, v, omitted, issues)
 		})
 	checkList(&c, hw.Child("dynamicDirectPathIODevices"), p.Hardware.DynamicDirectPathIODevices,
 		v.devices, o.devices,
 		func(path *field.Path, p *vmopv1.DynamicDirectPathIODeviceListPolicy,
-			v []vmopv1.VirtualMachineDynamicDirectPathIODevice, issues *ComplianceIssues) {
-			checkDevices(path, p, zone.devices, v, issues)
+			v []vmopv1.VirtualMachineDynamicDirectPathIODevice, omitted bool, issues *ComplianceIssues) {
+			checkDevices(path, p, zone.devices, v, omitted, issues)
 		})
 
 	// TODO(vmop-4479): check resources.shares. The class has no field for it
@@ -129,8 +133,10 @@ func check(
 	}
 	checkList(&c, spec.Child("network", "interfaces"), nicPolicy,
 		v.interfaces, o.interfaces,
-		func(path *field.Path, p *vmopv1.NetworkInterfaceListPolicy, n int, issues *ComplianceIssues) {
-			if n > 0 || len(p.Default) == 0 {
+		func(path *field.Path, p *vmopv1.NetworkInterfaceListPolicy, n int, omitted bool, issues *ComplianceIssues) {
+			// No default NIC is added when the VM asks for none, so then the
+			// empty list stays empty.
+			if !omitted || v.noDefaultNIC || len(p.Default) == 0 {
 				countf(path, p.Count, n, issues)
 			}
 		})
@@ -295,12 +301,14 @@ func checkField[P, V any](c *checker, path *field.Path, p *P, v, old V, rule fun
 }
 
 // checkList is checkField for a list, whose rule reports each item itself.
-func checkList[P, V any](c *checker, path *field.Path, p *P, v, old V, rule func(*field.Path, *P, V, *ComplianceIssues)) {
+// The rule is told when the VM omits the list: it is empty now and was empty
+// before, so a create gets the class default.
+func checkList[P, V any](c *checker, path *field.Path, p *P, v, old V, rule func(*field.Path, *P, V, bool, *ComplianceIssues)) {
 	c.diff(v, old)
 	if c.missing || (c.defaultsOnly && isZero(v)) || c.unlisted(path, p != nil, v) {
 		return
 	}
-	rule(path, p, v, &c.issues)
+	rule(path, p, v, isZero(v) && isZero(old), &c.issues)
 }
 
 // nilIfEmpty returns nil for a pointer to an empty string.
@@ -345,6 +353,7 @@ type vmFields struct {
 	vGPUs               []vmopv1.VirtualMachineVGPUDevice
 	devices             []vmopv1.VirtualMachineDynamicDirectPathIODevice
 	interfaces          int
+	noDefaultNIC        bool
 	advanced            vmopv1.VirtualMachineAdvancedSpec
 	cpuAdvanced         vmopv1.VirtualMachineCPUAdvancedSpec
 	topology            vmopv1.VirtualMachineCPUTopologySpec
@@ -372,6 +381,7 @@ func fieldsOf(vm *vmopv1.VirtualMachine) vmFields {
 	if s.Network != nil {
 		f.interfaces = len(s.Network.Interfaces)
 	}
+	f.noDefaultNIC = vmopv1util.NoDefaultNIC(vm)
 	f.advanced = *ptrOr(s.Advanced)
 	f.cpuAdvanced = *ptrOr(s.CPUAdvanced)
 	f.topology = *ptrOr(f.cpuAdvanced.Topology)
@@ -409,8 +419,8 @@ func entryCounts(path *field.Path, names []string, counts []*vmopv1.CountRange, 
 	}
 }
 
-func checkInt32List(path *field.Path, p *vmopv1.Int32ListPolicy, v []int32, issues *ComplianceIssues) {
-	if len(v) > 0 || len(*ptrOr(p.Default)) == 0 {
+func checkInt32List(path *field.Path, p *vmopv1.Int32ListPolicy, v []int32, omitted bool, issues *ComplianceIssues) {
+	if !omitted || len(*ptrOr(p.Default)) == 0 {
 		countf(path, p.Count, len(v), issues)
 	}
 	for i, x := range v {
@@ -427,11 +437,13 @@ func checkVGPUs(
 	p *vmopv1.VGPUDeviceListPolicy,
 	zone map[string]struct{},
 	v []vmopv1.VirtualMachineVGPUDevice,
+	omitted bool,
 	issues *ComplianceIssues) {
 
-	// An empty list counts as omitted, so the VM gets the class default and no
-	// count applies, for the list or for an entry.
-	counted := len(v) > 0 || len(p.Default) == 0
+	// A list that the VM omits gets the class default at create, so no count
+	// applies, for the list or for an entry. A VM that had items and now has
+	// none keeps none, because defaults are filled in only at create.
+	counted := !omitted || len(p.Default) == 0
 	if counted {
 		countf(path, p.Count, len(v), issues)
 	}
@@ -477,11 +489,13 @@ func checkDevices(
 	p *vmopv1.DynamicDirectPathIODeviceListPolicy,
 	zone map[[2]int64]struct{},
 	v []vmopv1.VirtualMachineDynamicDirectPathIODevice,
+	omitted bool,
 	issues *ComplianceIssues) {
 
-	// An empty list counts as omitted, so the VM gets the class default and no
-	// count applies, for the list or for an entry.
-	counted := len(v) > 0 || len(p.Default) == 0
+	// A list that the VM omits gets the class default at create, so no count
+	// applies, for the list or for an entry. A VM that had items and now has
+	// none keeps none, because defaults are filled in only at create.
+	counted := !omitted || len(p.Default) == 0
 	if counted {
 		countf(path, p.Count, len(v), issues)
 	}
@@ -533,11 +547,13 @@ func checkExtraConfig(
 	path *field.Path,
 	p *vmopv1.ExtraConfigListPolicy,
 	v []vmopv1common.KeyValuePair,
+	omitted bool,
 	issues *ComplianceIssues) {
 
-	// An empty list counts as omitted, so the VM gets the class default and no
-	// count applies, for the list or for an entry.
-	counted := len(v) > 0 || len(p.Default) == 0
+	// A list that the VM omits gets the class default at create, so no count
+	// applies, for the list or for an entry. A VM that had items and now has
+	// none keeps none, because defaults are filled in only at create.
+	counted := !omitted || len(p.Default) == 0
 	if counted {
 		countf(path, p.Count, len(v), issues)
 	}

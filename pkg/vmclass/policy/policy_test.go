@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	vmopv1a1 "github.com/vmware-tanzu/vm-operator/api/v1alpha1"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
@@ -1139,6 +1140,117 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 					"spec.advanced.pnumaNodeAffinity: has 0 items, below the minimum 1",
 					"spec.advanced.extraConfig: has 0 items, below the minimum 1",
 				))
+			})
+		})
+
+		Context("a VM that had items and now has none", func() {
+			two := &vmopv1.CountRange{Min: ptr.To[int32](2), Max: ptr.To[int32](2)}
+
+			// withDefaults gives each list a default and a minimum, as a
+			// converted class does.
+			withDefaults := func() {
+				p.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+					Count:   two,
+					Default: []vmopv1.VGPUDevice{{Name: "a", ProfileName: "p"}, {Name: "b", ProfileName: "p"}},
+				}
+				p.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
+					Count:   two,
+					Default: []vmopv1.DynamicDirectPathIODevice{{Name: "a", VendorID: 1, DeviceID: 2}, {Name: "b", VendorID: 1, DeviceID: 2}},
+				}
+				p.Network.Interfaces = &vmopv1.NetworkInterfaceListPolicy{
+					Count:   two,
+					Default: []vmopv1.VirtualMachineNetworkInterfaceTemplate{{}, {}},
+				}
+				p.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
+					PNUMANodeAffinity: &vmopv1.Int32ListPolicy{Count: two, Default: &[]int32{0, 1}},
+					ExtraConfig: &vmopv1.ExtraConfigListPolicy{
+						Count:   two,
+						Default: []vmopv1common.KeyValuePair{{Key: "a", Value: "1"}, {Key: "b", Value: "1"}},
+					},
+				}
+			}
+			// hadItems gives oldVM two items in each list.
+			hadItems := func() {
+				oldVM.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{
+					VGPUs: []vmopv1.VirtualMachineVGPUDevice{{Name: "a"}, {Name: "b"}},
+					DynamicDirectPathIODevices: []vmopv1.VirtualMachineDynamicDirectPathIODevice{
+						{Name: "a", VendorID: ptr.To[int64](1), DeviceID: ptr.To[int64](2)},
+						{Name: "b", VendorID: ptr.To[int64](1), DeviceID: ptr.To[int64](2)},
+					},
+				}
+				oldVM.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{
+					Interfaces: []vmopv1.VirtualMachineNetworkInterfaceSpec{{Name: "a"}, {Name: "b"}},
+				}
+				oldVM.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+					PNUMANodeAffinity: []int32{0, 1},
+					ExtraConfig:       []vmopv1common.KeyValuePair{{Key: "a", Value: "1"}, {Key: "b", Value: "1"}},
+				}
+			}
+
+			It("is checked against count.min for every list type", func() {
+				withDefaults()
+				hadItems()
+				issues, _ := check()
+				Expect(issues).To(ConsistOf(
+					"spec.hardware.vGPUs: has 0 items, below the minimum 2",
+					"spec.hardware.dynamicDirectPathIODevices: has 0 items, below the minimum 2",
+					"spec.network.interfaces: has 0 items, below the minimum 2",
+					"spec.advanced.pnumaNodeAffinity: has 0 items, below the minimum 2",
+					"spec.advanced.extraConfig: has 0 items, below the minimum 2",
+				))
+			})
+			It("is checked against the count of an entry", func() {
+				withDefaults()
+				p.Hardware.VGPUs.Allowed = &[]vmopv1.VGPUDeviceAllowed{{
+					VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("p")},
+					Count:             &vmopv1.CountRange{Min: ptr.To[int32](2)},
+				}}
+				hadItems()
+				issues, _ := check()
+				Expect(issues).To(ContainElement(ContainSubstring("0 items match \"p\", below the minimum 2")))
+			})
+			It("is not checked when the VM and its old self both have none", func() {
+				withDefaults()
+				issues, _ := check()
+				Expect(issues).To(BeEmpty())
+			})
+			It("is not checked on create", func() {
+				withDefaults()
+				oldVM = nil
+				issues, _ := check()
+				Expect(issues).To(BeEmpty())
+			})
+		})
+
+		Context("a VM that asks for no default NIC", func() {
+			BeforeEach(func() {
+				p.Network.Interfaces = &vmopv1.NetworkInterfaceListPolicy{
+					Count: &vmopv1.CountRange{Min: ptr.To[int32](1)},
+				}
+			})
+			disable := func() {
+				vm.Spec.Network = &vmopv1.VirtualMachineNetworkSpec{Disabled: true}
+			}
+			annotate := func() {
+				vm.Annotations = map[string]string{vmopv1a1.NoDefaultNicAnnotation: "true"}
+			}
+			for name, ask := range map[string]func(){"network.disabled": disable, "the no-default-nic annotation": annotate} {
+				It("is rejected with "+name+" and a class default", func() {
+					p.Network.Interfaces.Default = []vmopv1.VirtualMachineNetworkInterfaceTemplate{{}}
+					ask()
+					issues, _ := check()
+					Expect(issues).To(ConsistOf("spec.network.interfaces: has 0 items, below the minimum 1"))
+				})
+				It("is rejected with "+name+" and no class default", func() {
+					ask()
+					issues, _ := check()
+					Expect(issues).To(ConsistOf("spec.network.interfaces: has 0 items, below the minimum 1"))
+				})
+			}
+			It("is not rejected when a default NIC will be added", func() {
+				p.Network.Interfaces.Default = []vmopv1.VirtualMachineNetworkInterfaceTemplate{{}}
+				issues, _ := check()
+				Expect(issues).To(BeEmpty())
 			})
 		})
 		It("checks the network interface count", func() {

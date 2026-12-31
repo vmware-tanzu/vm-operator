@@ -28,7 +28,9 @@ import (
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/common"
 	e2eConfig "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/config"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/consts"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/lib/vmoperator"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/skipper"
+	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/vmservice"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/wcpframework"
 )
 
@@ -200,6 +202,38 @@ func DevOpsSpec(ctx context.Context, inputGetter func() DevOpsSpecInput) {
 				"failed to write the backup version as a privileged account in a dry run")
 			Expect(changedVM.Annotations).To(HaveKeyWithValue(vmopv1.VirtualMachineBackupVersionAnnotation, newVersion),
 				"the dry run must return the written backup version")
+		})
+
+		It("Should not be able to create a VM with a create marker that has an empty value", Label("experimental"), func() {
+			kubectl.AssertKubectlUserCan(ctx, userKubeconfigPath, "create", "virtualmachine", "-n", namespace)
+
+			resources := input.Config.InfraConfig.ManagementClusterConfig.Resources
+			unmarkedVM := &vmopv1.VirtualMachine{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: namespace,
+					Name:      fmt.Sprintf("devops-marker-%s", capiutil.RandomString(4)),
+				},
+				Spec: vmopv1.VirtualMachineSpec{
+					ClassName:    resources.VMClassName,
+					ImageName:    vmoperator.WaitForVirtualMachineImageName(ctx, &input.Config.Config, input.ClusterProxy.GetClient(), namespace, vmservice.GetDefaultImageDisplayName(resources)),
+					StorageClass: resources.StorageClassName,
+					PowerState:   vmopv1.VirtualMachinePowerStateOff,
+				},
+			}
+			markedVM := unmarkedVM.DeepCopy()
+			markedVM.Annotations = map[string]string{vmopv1.RestoredVMAnnotation: ""}
+			devopsClient := framework.NewClusterProxy("devops-user", userKubeconfigPath, input.ClusterProxy.GetScheme()).GetClient()
+
+			// The VM webhooks declare sideEffects None, so a server-side dry run
+			// exercises them without creating a VM.
+			By("A DevOps user's create without a marker is admitted")
+			Expect(devopsClient.Create(ctx, unmarkedVM, ctrlclient.DryRunAll)).To(Succeed(), "failed to create a VirtualMachine in a dry run")
+
+			By("A DevOps user's create with a restored VM annotation that has an empty value is refused")
+			Expect(devopsClient.Create(ctx, markedVM, ctrlclient.DryRunAll)).To(MatchError(ContainSubstring(
+				field.Forbidden(field.NewPath("metadata", "annotations").Key(vmopv1.RestoredVMAnnotation),
+					"modifying this annotation is not allowed for non-admin users").Error())),
+				"the webhook must refuse the DevOps user's create with an empty restored VM annotation")
 		})
 	})
 }

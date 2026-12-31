@@ -110,7 +110,18 @@ The class default check is `Check(DefaultsOf(class), evaluated policy)`, reporte
 
 **Paths.** A class path is the VM path (constitution, "VirtualMachineClass CRDs"), except `hardware.version`, which bounds `spec.minHardwareVersion` and `status.hardwareVersion`. The checker takes a path mapping: the VM check reports `spec.cpu`, and the class default check reports `cpu` with "default" in the message, so today's wording does not change. One test checks that every class policy field has a VM field at the same path, that `DefaultsOf` sets it and that `Check` names it. It also fails when a policy field has no line in `Check`.
 
-**Order of work.** (1) Move the code, with no behavior change. (2) Make `defaultWithin` and the list helpers call `Fits`. (3) Add `DefaultsOf` and the mirror test. (4) Add the path mapping and rebuild `CheckDefaults` on `Check`, which also checks the defaults the old function missed. (5) Later, in the webhook story, the VM mutating webhook uses `DefaultsOf`. A Milestone 2 parent changes nothing here: its evaluated policy is the `b` of `Intersect` for a child write and one more bound for `Check`.
+**Order of work.** (1) Move the code, with no behavior change. (2) Make `defaultWithin` and the list helpers call `Fits`. (3) Add `DefaultsOf` and the mirror test. (4) Add the path mapping and rebuild `CheckDefaults` on `Check`, which also checks the defaults the old function missed. (5) Later, in the webhook story, the VM mutating webhook uses `DefaultsOf`. A Milestone 2 parent is not a bound for `Check` (see "Parent classes" below).
+
+**Parent classes (Milestone 2).** Two terms. The *evaluated policy* is the class narrowed by its ancestors, with each ancestor's `unlistedFieldPolicy` applied (model.md, "Class hierarchy"). The *bounds* are the hardware limits of the zone. A parent is part of the evaluated policy, not a bound: `Check` takes only hardware limits from a bound (ranges, two booleans, pNUMA nodes, device names) and ignores its `unlistedFieldPolicy`, enums, other booleans, extraConfig and list counts.
+
+```
+parent ─┐
+        ├─ Intersect ─> evaluated policy ─┐
+child  ─┘                                 ├─ Check(vm, oldVM)
+                       zone hardware ─────┘   (bounds)
+```
+
+`Intersect` drops a field that has no valid intersection, and a dropped field must not become open for VMs, so T601 requires that the evaluated policy keeps it closed (see T601). Nothing is built for this in the current release.
 
 ## Epics and order
 

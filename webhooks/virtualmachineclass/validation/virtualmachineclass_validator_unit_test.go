@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
+	vmopv1a5 "github.com/vmware-tanzu/vm-operator/api/v1alpha5"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
@@ -423,6 +424,21 @@ func unitTestsValidateCreate() {
 			allowed, _ := create()
 			Expect(allowed).To(BeTrue())
 		})
+		It("allows a converted v1alpha5 class with fixed ExtraConfig", func() {
+			legacy := &vmopv1a5.VirtualMachineClass{}
+			legacy.Spec.ConfigSpec = []byte(`{"extraConfig":[` +
+				`{"key":"example.empty","value":""},` +
+				`{"key":"example.[a]*?","value":"C:\\x\\*[0-9]?"},` +
+				`{"key":"numa.nodeAffinity","value":"0,1"}]}`)
+			converted := &vmopv1.VirtualMachineClass{}
+			Expect(legacy.ConvertTo(converted)).To(Succeed())
+			Expect(converted.Spec.Advanced.ExtraConfig.Allowed).To(HaveValue(HaveLen(2)))
+			ctx.vmClass.Spec.Advanced = converted.Spec.Advanced
+
+			allowed, message := create()
+			Expect(message).To(BeEmpty())
+			Expect(allowed).To(BeTrue())
+		})
 		It("allows defaults that pass their policies", func() {
 			ctx.vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
 				PNUMANodeAffinity: &vmopv1.Int32ListPolicy{
@@ -645,11 +661,40 @@ func unitTestsValidateCreate() {
 			Expect(response.Allowed).To(BeTrue())
 			Expect(response.Warnings).To(ConsistOf(ContainSubstring("numa.vcpu.preferHT")))
 		})
-		It("allows an unrelated item without a warning", func() {
+		It("denies an item that belongs in spec.advanced.extraConfig", func() {
 			response := createRaw(raw(item("example.thing", "x")), nil)
+			Expect(response.Allowed).To(BeFalse())
+			Expect(string(response.Result.Reason)).To(ContainSubstring("spec.configSpec.extraConfig[example.thing]"))
+		})
+		It("allows an item spec.advanced.extraConfig does not accept without a warning", func() {
+			response := createRaw(raw(item("ethernet0.ctxPerDev", "1")), nil)
 			Expect(response.Allowed).To(BeTrue())
 			Expect(response.Warnings).To(BeEmpty())
 		})
+		It("allows a value too long for spec.advanced.extraConfig, with a warning", func() {
+			response := createRaw(raw(item("example.long", strings.Repeat("v", 1025))), nil)
+			Expect(response.Allowed).To(BeTrue())
+			Expect(response.Warnings).To(ConsistOf(ContainSubstring("example.long")))
+		})
+		DescribeTable("the length of a typed value",
+			func(length int, allowed bool) {
+				response := createRaw("", &vmopv1.VirtualMachineClassAdvancedPolicy{
+					ExtraConfig: &vmopv1.ExtraConfigListPolicy{Default: []vmopv1common.KeyValuePair{
+						{Key: "example.long", Value: strings.Repeat("v", length)},
+					}},
+				})
+				Expect(response.Allowed).To(Equal(allowed))
+				if !allowed {
+					Expect(string(response.Result.Reason)).To(And(
+						ContainSubstring("spec.advanced.extraConfig.default[0].value"),
+						ContainSubstring("example.long"),
+						ContainSubstring("1024")))
+				}
+			},
+			Entry("allows 1,024 characters", 1024, true),
+			Entry("denies 1,025 characters", 1025, false),
+		)
+
 	})
 }
 

@@ -319,6 +319,9 @@ var _ = Describe("Testing VM Services", Label("devops"), Label("viadmin"), Label
 			Context("CLASS-DEVICES", func() {
 				flexvmclasses.ClassDevicesSpec(context.TODO(), input)
 			})
+			Context("LEGACY-CLIENT", func() {
+				flexvmclasses.LegacyClientSpec(context.TODO(), input)
+			})
 			Context("CLASS-STATUS", func() {
 				flexvmclasses.ClassStatusSpec(context.TODO(), input)
 			})

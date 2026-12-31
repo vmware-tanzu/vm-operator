@@ -39,8 +39,10 @@ func ClassConfigSpecFromClassSpec(
 		util.SanitizeVMClassConfigSpec(ctx, &configSpec)
 		// A class with no raw ConfigSpec gets its devices from hardware.devices,
 		// as on main, with any typed presets applied on top. A class with a raw
-		// ConfigSpec uses it alone.
-		if len(spec.ConfigSpec) == 0 {
+		// ConfigSpec uses it alone, unless conversion left nothing in it but
+		// extraConfig items that are too long to elevate: a shorter item leaves
+		// no ConfigSpec, and the length of a value must not drop the devices.
+		if len(spec.ConfigSpec) == 0 || vmopv1.ClassConfigSpecHoldsOnlyLongExtraConfig(spec.ConfigSpec) {
 			configSpec.DeviceChange = append(configSpec.DeviceChange, ConfigSpecFromVMClassDevices(spec).DeviceChange...)
 		}
 		return configSpec, nil

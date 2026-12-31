@@ -39,7 +39,7 @@ import (
 const (
 	// ClusterNotFoundReason is the Ready condition reason used when the
 	// ConfigTarget's metadata.name does not resolve to a vSphere cluster.
-	ClusterNotFoundReason = "ClusterNotFound"
+	ClusterNotFoundReason = vimv1.ConfigTargetClusterNotFoundReason
 
 	// QueryConfigTargetFailedReason is the Ready condition reason used when
 	// EnvironmentBrowser.QueryConfigTarget returns a transient error.
@@ -195,6 +195,9 @@ func (r *Reconciler) ReconcileNormal(
 		var notFound *vimtypes.ManagedObjectNotFound
 		if _, ok := fault.As(err, &notFound); ok {
 			reason = ClusterNotFoundReason
+			// The status describes a cluster that is gone. Without this, a later
+			// error that replaces the reason makes it look valid again.
+			obj.Status.ObservedGeneration = 0
 		}
 		pkgcond.MarkError(obj, vimv1.ReadyConditionType, reason, err)
 		return fmt.Errorf("failed to read cluster inventory: %w", err)
@@ -212,6 +215,9 @@ func (r *Reconciler) ReconcileNormal(
 		var notFound *vimtypes.ManagedObjectNotFound
 		if _, ok := fault.As(err, &notFound); ok {
 			reason = ClusterNotFoundReason
+			// The status describes a cluster that is gone. Without this, a later
+			// error that replaces the reason makes it look valid again.
+			obj.Status.ObservedGeneration = 0
 		}
 
 		pkgcond.MarkError(obj, vimv1.ReadyConditionType, reason, err)
@@ -221,9 +227,10 @@ func (r *Reconciler) ReconcileNormal(
 
 	configTarget, configOptionDescriptors := result.target, result.descriptors
 	configtarget.PopulateStatus(obj, configTarget, configOptionDescriptors)
-	// The inventory is read on every reconcile, so this value is never served
-	// from the discovery cache.
+	// The inventory is read on every reconcile, so these values are never
+	// served from the discovery cache.
 	obj.Status.MinHostCPUMHz = inventory.MinHostCPUMHz
+	obj.Status.MaxHostNumaNodes = inventory.MaxHostNumaNodes
 
 	if err = r.reconcileConfigOptions(ctx, obj, configOptionDescriptors); err != nil {
 		pkgcond.MarkError(obj, vimv1.ReadyConditionType, ConfigOptionsReconcileFailedReason, err)

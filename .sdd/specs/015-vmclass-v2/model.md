@@ -13,9 +13,9 @@ Every field a class can bound has one shape. Each shape is a concrete, named Go 
 
 | Shape | Fields | Rules |
 |---|---|---|
-| Number (`Range`) | `min`, `max`, `default` | `min` and `max` are inclusive. `default` is required when `min` or `max` is set, and must be within them. An unset bound is open: limited by the hardware, or by a parent class in Milestone 2. A fixed value is `min == max == default`. `{}` allows any value and has no default. Exception (decided 2026-12-09, T021): shares `value` follows `level` (see `resources.shares`). A wholly absent struct follows `unlistedFieldPolicy` ("Unlisted fields"). Go types are concrete per value type: `IntRange` for integers, `ResourceQuantityRange` for resource quantities (`memory` and the memory requests and limits), and `CPUFrequencyRange` for `resources.requests.cpuFrequency` and `resources.limits.cpuFrequency`, whose values carry a MHz or GHz unit ("CPU frequency"). `{}` for `cpu` or `memory` admits any value up to the zone's hardware maximum (`ConfigTarget` per-host limits, not the cluster totals). |
+| Number (`Range`) | `min`, `max`, `default` | `min` and `max` are inclusive. `default` is required when `min` or `max` is set (checked by the class webhook), and must be within them. An unset bound is open: limited by the hardware, or by a parent class in Milestone 2. A fixed value is `min == max == default`. `{}` allows any value and has no default. Exception (decided 2026-12-09, T021): shares `value` follows `level` (see `resources.shares`). A wholly absent struct follows `unlistedFieldPolicy` ("Unlisted fields"). Go types are concrete per value type: `IntRange` for integers, `ResourceQuantityRange` for resource quantities (`memory` and the memory requests and limits), and `CPUFrequencyRange` for `resources.requests.cpuFrequency` and `resources.limits.cpuFrequency`, whose values carry a MHz or GHz unit ("CPU frequency"). `{}` for `cpu` or `memory` admits any value up to the zone's hardware maximum (`ConfigTarget` per-host limits, not the cluster totals). |
 | `CountRange` | `min`, `max` | How many items a list, or an entry of it, may hold. No `default`: the default count is the length of the list's `default`. Every field is optional; an unset `count`, `min` or `max` sets no class limit, and the platform's limits still apply. |
-| `EnumPolicy` | `allowed`, `default`, `required` | Unset `allowed` = all values; `[]` = none. A non-empty `allowed` requires an explicit `default`, so a class never supplies a value it doesn't name; one allowed value is not an implicit default. A set `default` must be in `allowed`. A VM that omits the field inherits `default`; `required: true` rejects an empty value after defaulting. An explicit `""` is not a value unless the field defines one; only `reservedProfileName` does (`""` = no profile), and its VM field is a pointer so `""` stays distinct from unset. Every other planned enum has an explicit value for "off" (`Normal`, `Disabled`) or always has a value (shares `level`). |
+| `EnumPolicy` | `allowed`, `default`, `required` | Unset `allowed` = all values; `[]` = none. A non-empty `allowed` requires an explicit `default` (checked by the class webhook), so a class never supplies a value it doesn't name; one allowed value is not an implicit default. A set `default` must be in `allowed`. A VM that omits the field inherits `default`; `required: true` rejects an empty value after defaulting. An explicit `""` is not a value unless the field defines one; only `reservedProfileName` does (`""` = no profile), and its VM field is a pointer so `""` stays distinct from unset. Every other planned enum has an explicit value for "off" (`Normal`, `Disabled`) or always has a value (shares `level`). |
 | `StringPolicy` | `allowed`, `denied`, `default`, `required` | A free-form string. `allowed` and `denied` are lists of string matchers (below); `denied` is checked first. A set `default` must pass both. `default` and `required` behave as in `EnumPolicy`. |
 | `BoolPolicy` | `allowOverride`, `default` | `allowOverride: false` fixes the value and needs a `default`. Otherwise an unset `default` leaves the value to vpxd. |
 | `ListPolicy` | `count`, `default`, `allowed`, `denied` | See "List policies", including the keyless variant for lists of scalar values. |
@@ -67,7 +67,7 @@ A collection field's shape follows what its value is. Every collection is a `Lis
 | `hardware.dynamicDirectPathIODevices` | `ListPolicy`; key `vendorID` + `deviceID`. `customLabel` is passed through to the device backing; it is not a key and not bounded. | 1 |
 | `hardware.pciDeviceGroups` | `ListPolicy`; key `vendorGroupName` (not in this version; see model.md, Not in this version) | — (vmop-4485) |
 | `network.interfaces` | `count` and `default` only (see "Network interfaces"); typed per-field policies are not in this version (see "Not in this version") | 1 |
-| `advanced.pnumaNodeAffinity` | Keyless `Int32ListPolicy` of node IDs, e.g. `{count: {min: 1, max: 2}, default: [0, 1], allowed: [0, 1, 2, 3]}`. Unset `allowed` = any valid node ID; `count.min: 0` (or an unset `count`) permits an explicit `[]` (no pinning). Each node ID is checked against `ConfigTarget.numNumaNodes`. The earlier `SetPolicy` of approved sets is removed; approved combinations can't be expressed (accepted). | 1 |
+| `advanced.pnumaNodeAffinity` | Keyless `Int32ListPolicy` of node IDs, e.g. `{count: {min: 1, max: 2}, default: [0, 1], allowed: [0, 1, 2, 3]}`. Unset `allowed` = any valid node ID; `count.min: 0` (or an unset `count`) permits an explicit `[]` (no pinning). Each node ID is checked against `ConfigTarget.maxHostNumaNodes`. The earlier `SetPolicy` of approved sets is removed; approved combinations can't be expressed (accepted). | 1 |
 | `hardware.cpuFeatureMask` | Preset of the top class only (no VM field, so nothing on the VM to bound); checked against config options `cpuFeatureMaskSupported`. No child shape: in Milestone 2 a child class can't set it, as with `configSpec` (decided 2026-12-08). Nice-to-have (P3). | 1 (P3) |
 
 There is no total across device types: no use case needs one.
@@ -189,7 +189,7 @@ A VM with `network.disabled: true`, or with the v1alpha1 annotation `vmoperator.
 | Dynamic DirectPath I/O | ConfigTarget `dynamicPassthroughDevices[]`: `vendorID`, `deviceID` (+ `vendorName`, `deviceName`, `customLabel`) | `vendorID`, `deviceID` (both required) | `name`, `vendorID` and `deviceID` (both required), `customLabel`, per-device fields |
 | vGPU | ConfigTarget `vgpuProfile[]`: `profileName` (+ display fields) | `profileName` | `name`, `profileName`, `enableUVM`, per-device fields |
 | Device group (not in this version; see model.md, Not in this version) | config options `deviceGroupTypes`: `vendorGroupName` | `vendorGroupName` | `name`, `vendorGroupName` |
-| pNUMA node | ConfigTarget `numNumaNodes` (IDs 0..n-1) | node ID | `pnumaNodeAffinity []int32` |
+| pNUMA node | ConfigTarget `maxHostNumaNodes` (IDs 0..n-1; `numNumaNodes` is the total across the cluster's hosts, so it can't bound node IDs) | node ID | `pnumaNodeAffinity []int32` |
 
 `vendorID` and `deviceID` are required on both the class item and the VM item, because vpxd's `VirtualPCIPassthroughAllowedDevice` requires both (T108d, vmop-3791). A vGPU class item carries `type` as the VM item does. The class item's `type` is optional, an enum with the single value `Nvidia` and default `Nvidia`, matching the VM item (decided, implemented in #2194); matchers stay keyed by `profileName`.
 
@@ -286,7 +286,7 @@ Relation rules, checked on the effective values (after defaulting):
 
 - **VM**: `requests.cpuFrequency ≤ limits.cpuFrequency` and `requests.memory ≤ limits.memory` when the limit is set; `requests.memory ≤ memory`. A limit above size is allowed and has no effect. `memoryAdvanced.reservationLockedToMax: true` and an explicit `requests.memory` other than `memory` are rejected together. `cpuAdvanced.reservationLockedToMax: true` (vmx-23) and any `requests.cpuFrequency` are rejected together, including one filled from the class default: vCenter computes the locked CPU reservation from the placed host's core frequency, so a request in MHz can't be checked against it.
 - **Class** (the cross-field rules below): the defaults satisfy the VM rules (`requests.default ≤ limits.default`, `requests.memory.default ≤ memory.default`), and the bounds can be met: `requests.min ≤ limits.max` and `requests.memory.min ≤ memory.max`.
-- **CPU request against the host**: `requests.cpuFrequency ≤ cpu × the zone's minimum host CPU MHz`. The VM webhook rejects a VM that breaks it, naming the fields, in the VM's zone. A class can't be checked without a zone, so a class whose `requests.cpuFrequency` bound (or default) exceeds `cpu` × that minimum reports the zone's `VirtualMachineClassCompatible=False` (example reason `ExceedsHostCapacity`) instead of being rejected. The minimum is published in the `ConfigTarget` status, computed from the hosts' `summary.hardware.cpuMhz` because the environment browser has no CPU speed; the zone's minimum is the lowest across its clusters (proposed field `minHostCPUMHz`, "Per-field reference"; T115a).
+- **CPU request against the host**: `requests.cpuFrequency ≤ cpu × the zone's minimum host CPU MHz`. The VM webhook rejects a VM that breaks it, naming the fields, in the VM's zone. A class can't be checked without a zone, so a class whose `requests.cpuFrequency` bound (or default) exceeds `cpu` × that minimum reports the zone's `VirtualMachineClassCompatible=False` instead of being rejected: reason `NotCompliant` when the default exceeds `cpu.default` × that minimum or `min` exceeds `cpu.max` × that minimum, and `Narrowed` when only `max` exceeds `cpu.max` × that minimum (status shows the lowered max). The minimum is published in the `ConfigTarget` status, computed from the hosts' `summary.hardware.cpuMhz` because the environment browser has no CPU speed; the zone's minimum is the lowest across its clusters (proposed field `minHostCPUMHz`, "Per-field reference"; T115a).
 
 ### Cross-field rules
 
@@ -303,38 +303,210 @@ Decided 2026-12-10. Many class fields depend on each other: size and requests or
 
 | Field | Meaning |
 |---|---|
-| `zones[].name` | Covers `spec.zones`; an association zone outside the namespace or the class is listed with `VirtualMachineClassReady=False` (T010; "Conditions"); when `spec.zones` is unset, every current zone of the namespace, including zones added later. |
-| `zones[].conditions` | `VirtualMachineClassReady` (the class is available in the zone) and `VirtualMachineClassCompatible` (what the class asks for is what a VM gets in the zone, including the parent's bounds) for the zone ("Conditions"). Display only: admission and placement never read them and compute zone fit live from the class spec and the environment-browser objects. A device `allowed` entry that matches nothing in the zone is not a condition; the resolved limits show that it matches nothing. |
-| `zones[]` resolved policy | **In this release, display only (US7.7, T029, T202).** Admission and placement never read it; they compute zone limits live from the class spec and the environment-browser objects. Decided 2026-12-15: each section reuses the class spec type and sits at the same path as in the class spec: `hardware`, `network`, `cpu`, `memory`, `resources`, `advanced`, `cpuAdvanced`, `memoryAdvanced` and `reservedProfileName`. Decided 2026-12-23: only governing fields, the ones that bound a VM (ranges, allowed lists and override flags), are reported, each with its own `default`. `advanced.extraConfig` is the exception: its keys are not a finite list, so it is not reported. Fields for which a class only supplies a default are not in the zone status: `hardware.instanceStorage`, `advanced.changeBlockTracking`, `advanced.bootDiskCapacity`, `advanced.defaultVolumeProvisioningMode` and `bootOptions`; `advanced` therefore has its own status type. A section holds the resolved policy for the zone: the class spec, within its parent (Milestone 2), clamped to what the environment browser reports for the zone. It carries `default` (the class's, or the parent's in Milestone 2), the bounds and `allowed`, so a form can show what a VM gets by default and what it may change. The `denied` lists of the reused types are always empty in status, because the resolved `allowed` already excludes denied values. A section the class does not list is omitted: with `unlistedFieldPolicy: Deny` it is not in the status; with `Allow`, it is limited by the environment browser alone. **Non-compliant sections.** When a section cannot be resolved to a valid policy, for example when a parent bound excludes the class default (parent `cpu.max` 5, class `cpu.default` 8), the section is omitted and the zone's `VirtualMachineClassCompatible` is `False` with the reason `NotCompliant`, naming the section. The status never keeps an earlier value for an omitted section: status is the latest observation, and a kept value would show bounds that no longer apply. **Size limits.** The reused types carry their CEL rules into the status. The `ResourceQuantityRange` rules parse int-or-string quantities that have no `maxLength`, so the API server prices each parse at the request size limit. To stay within the CRD cost budget, `zones` has `maxItems: 4` for now (a namespace uses at most 3 zones). Raising it needs a `maxLength` on the quantity fields, which controller-gen cannot emit, or the type-level rules moved to the spec fields. Never pool totals. Decided (T029): resolved policy is stored in each class's `status.zones[]`, not in a separate object, and the controller skips the write when the computed status is unchanged, so one environment-browser event does not rewrite every class. See research.md, Finding 18. |
-| `observedGeneration`, `conditions` | `conditions` holds `VirtualMachineClassReady` only (revised 2026-12-16; "Conditions"): `True` when the class can be evaluated and is available in every zone it covers, `False` when it can't be evaluated (Milestone 2: a missing parent), or when a zone does not have the class. It does not aggregate `VirtualMachineClassCompatible`, which is reported per zone only, so a class can be `Ready=True` and still not fit a zone. Display only. No class conditions exist today: the v1alpha5 and v1alpha6 class status is empty. |
+| `observedGeneration` | Set to the generation only after the class is evaluated, including when a zone is not compliant or not ready, because that is a real result for the spec. |
+| `conditions` | `VirtualMachineClassReady` and `VirtualMachineClassCompatible` ("Conditions"). Both combine the zones of the class's namespace. Display only: admission and placement never read them. |
+
+The class has no `status.zones` (revised 2026-12-28). What a VM can get in each zone is in the `VirtualMachineClassInventory`.
+
+A class in a user namespace is a copy of a class in the system namespace. `spec.externalID` is the name of that system class ("Identity: id and name"); a class with no `externalID` has the same name. Its conditions come from the inventories of the system class, for the zones of its own namespace. The inventory follows the system class, but a VM is checked against the copy that it names, so the two can briefly differ until the copy is synced. While a result is missing, the condition that needs it is `Unknown` ("Conditions"). A class whose system class does not exist reports `VirtualMachineClassReady=False` with the reason `NotEvaluated`.
+
+**Evaluation errors** (decided 2026-12-16). When the class can't be evaluated, for example after a failure to list its zones or to write an inventory, `Ready` is `False` with the reason `EvaluationFailed` and a generic message (the error is logged, not shown). `Compatible`, `observedGeneration` and the inventories keep their earlier values, so the lag behind `generation` tells clients that they come from an older spec. This differs from a non-compliant section, which is omitted: there the class was evaluated and the section is not valid.
+
+## `VirtualMachineClassInventory`
+
+Decided 2026-12-28, revised 2026-12-29. A namespaced v1alpha6 object, short name `vmclassinv`, that shows what VMs can get from one or more classes in one zone. The CRD is installed with the classless VM capability. VM Operator creates the objects and writes their spec and status. A validating webhook rejects a create, and a change of the `spec`, by any account that is not privileged. It does not limit deletes and metadata updates, which the garbage collector needs; a deleted inventory is created again.
+
+| Namespace | Objects | `source` | `classNames` | Name | Owner, as controller |
+|---|---|---|---|---|---|
+| System (`vmware-system-vmop`) | One for each class and availability zone | `Hardware` | The class | `<class-id>-<zone>-<hash>` | The class |
+| Any other namespace with classes | One for each zone of the namespace | `Inventory` | Unset, which is every class of the namespace | The zone name | The `Zone` |
+
+Only the system classes are compared with the hardware. A namespace can have fewer zones than the system namespace. The inventories of a namespace, and the conditions of its classes, are read from the stored results of the system classes for the same zones.
+
+An inventory of a class in the system namespace:
+
+```yaml
+apiVersion: vmoperator.vmware.com/v1alpha6
+kind: VirtualMachineClassInventory
+metadata:
+  name: large-zone-2-5f1d3c0a9b7e2468
+  namespace: vmware-system-vmop
+  generation: 1
+  labels:
+    topology.kubernetes.io/zone: zone-2
+    class.vmoperator.vmware.com/large: ""
+  ownerReferences:
+  - {kind: VirtualMachineClass, name: large, controller: true}
+spec:
+  source: Hardware
+  zone: zone-2
+  classNames: [large]
+status:
+  observedGeneration: 1
+  classGeneration: 1
+  classNames: [large]
+  cpu: {min: 4, default: 4, max: 64}
+  conditions:
+  - {type: VirtualMachineClassReady, status: "True"}
+  - type: VirtualMachineClassCompatible
+    status: "False"
+    reason: Narrowed
+    message: "cpu: max 128 narrowed to 64"
+```
+
+The inventory for `zone-2` of a namespace with the classes `large` and `small` (`cpu: {min: 1, default: 2, max: 8}`):
+
+```yaml
+apiVersion: vmoperator.vmware.com/v1alpha6
+kind: VirtualMachineClassInventory
+metadata:
+  name: zone-2
+  namespace: team-a
+  generation: 1
+  labels:
+    topology.kubernetes.io/zone: zone-2
+    class.vmoperator.vmware.com/large: ""
+    class.vmoperator.vmware.com/small: ""
+  ownerReferences:
+  - {kind: Zone, name: zone-2, controller: true}
+spec:
+  source: Inventory
+  zone: zone-2
+status:
+  observedGeneration: 1
+  classNames: [large, small]
+  cpu: {min: 1, max: 64}  # the defaults are different, so there is none
+  conditions:
+  - {type: VirtualMachineClassReady, status: "True"}
+  - type: VirtualMachineClassCompatible
+    status: "False"
+    reason: Narrowed
+    message: "large: cpu: max 128 narrowed to 64"
+```
+
+**Who writes what** (decided 2026-12-29). Each part has one writer:
+
+- The class controller creates the inventories and writes their `spec`, deletes the ones of zones that are gone, and sets the conditions of the class from the stored results. Only this step depends on the namespace.
+- The inventory controller writes the `status` and the labels of every inventory from its `spec`. It gets a result for each class, from the hardware (`source: Hardware`) or from the stored result (`source: Inventory`), and merges the results. It does not depend on the namespace.
+
+An owner reference can't cross namespaces, so the controllers watch the stored results to update the other namespaces.
+
+**Names in the system namespace** (decided 2026-12-29). The hash in the name is made from the class id and the zone. A dash is valid in both, so `gpu` with `large-zone-1` and `gpu-large` with `zone-1` would otherwise have the same name. A name that is too long is cut before the hash.
+
+**Labels** (decided 2026-12-29). They are for clients other than the controllers, and follow one rule for every inventory: `topology.kubernetes.io/zone` is the zone, and there is one label `class.vmoperator.vmware.com/<class name>`, with an empty value, for each class in `status.classNames`. The class name is the `spec.name` of the class. It has at most 63 characters, so it always fits; the id, with up to 200, does not. A class with no `spec.name` uses its object name, and has no label when that is longer than 63 characters. A client that starts from a class in another namespace finds the system inventory in two steps: (1) list with both labels; (2) take the one whose `spec.classNames` has only the `spec.externalID` of its class. Step 2 is needed because two system classes can have the same `spec.name`.
+
+**Classes that are gone.** The inventories of a system class are deleted with the class. The inventories of a namespace stay when its last class is gone, with an empty status, and the next class uses them again. They are deleted with the `Zone`. A delete with `--cascade=orphan` leaves the inventories of a system class, also with an empty status. A class that is created again with the same name replaces the inventories that are left, and does not take them over (decided 2026-12-30): its generation starts at 1 again, so the old result would look current.
+
+| Field | Meaning |
+|---|---|
+| `spec.source` | `Hardware`: the limits are computed from the class and the hardware of the zone. `Inventory`: they are read from the inventories that have the computed result of each class. |
+| `spec.zone` | The zone. In the system namespace, there is an inventory for every availability zone that the class has. In any other namespace, for every zone of the namespace, including zones added later ("Zones of a class"). |
+| `spec.classNames` | The classes, in the namespace of the inventory. Unset is every class of the namespace. A class that does not have the zone is left out. |
+| `status.classGeneration` | The generation of the class that the result is computed from. Only set when one class is computed. A class whose generation is higher keeps its conditions until the new result is there. |
+| `status.classNames` | The classes that the status covers. It is written together with the limits, so the two always agree. |
+| `status.conditions` | `VirtualMachineClassReady` (a class is available in the zone) and `VirtualMachineClassCompatible` (what each class asks for is what a VM gets in the zone, including the parent's bounds). Display only. For a merge, the messages name the classes ("Conditions"). A device `allowed` entry that matches nothing in the zone is not a condition; the resolved limits show that it matches nothing. |
+| `status`, resolved policy | **In this release, display only (US7.7, T029, T202).** Admission and placement never read it; they compute zone limits live from the class spec and the environment-browser objects. Decided 2026-12-15: each section reuses the class spec type and sits at the same path as in the class spec: `hardware`, `network`, `cpu`, `memory`, `resources`, `advanced`, `cpuAdvanced`, `memoryAdvanced`, `bootOptions` and `reservedProfileName`. Decided 2026-12-28, replacing the 2026-12-23 decision to report only the fields that bound a VM: fields for which a class only supplies a default are reported too. Without them, a client must traverse the class hierarchy to find the defaults a VM gets. They are `hardware.instanceStorage`, `advanced.changeBlockTracking`, `advanced.bootDiskCapacity`, `advanced.defaultVolumeProvisioningMode` and `bootOptions`. The zone's hardware does not limit them. `advanced.extraConfig` is the exception: its keys are not a finite list, so it is not reported, and `advanced` therefore has its own status type. A section holds the resolved policy for the zone: the class spec, within its parent (Milestone 2), clamped to what the environment browser reports for the zone. It carries `default` (the class's, or the parent's in Milestone 2), the bounds and `allowed`, so a form can show what a VM gets by default and what it may change. The `denied` lists of the reused types are always empty in status, because the resolved `allowed` already excludes denied values. **Device lists (decided 2026-12-21).** `hardware.vGPUs` and `hardware.dynamicDirectPathIODevices` use status-only types instead of the spec types, because an entry's `count` is shared by every device the entry matches, and splitting a wildcard entry into one entry per zone device would turn `nvidia-a100-*` with `count: {max: 1}` into one A100 of each profile. Each class `allowed` entry that matches at least one zone device becomes one status entry, in class order, with `profileNames` (or `devices`, a list of `{vendorID, deviceID}`), the entry's `count` and, for a vGPU, its `enableUVM` policy. A zone device goes only to the first class entry that matches it, so `[{profileName: nvidia-a100-80c, count: {max: 1}}, {profileName: "nvidia-a100-*"}]` resolves to `[{profileNames: [nvidia-a100-80c], count: {max: 1}}, {profileNames: [nvidia-a100-40c]}]`. A class with no `allowed` list resolves to one entry with every zone device it does not deny. An entry that matches no zone device is dropped without a condition, unless its `count.min` is above 0, which no VM can meet in the zone: then, as when the list's `count.min` is above 0 and no device is available, the section is not compliant. The spec matcher may later take a list of names (for example `profileNames`), so that an admin can write a shared count over concrete devices; the status types would then become the spec types. **Every field a VM can set is shown** (decided 2026-12-29, replacing the rule that omitted open fields). A field the class does not list is omitted with `unlistedFieldPolicy: Deny`, because a VM cannot set it. With `Allow` it is shown with the limits of the zone, for example `cpu: {max: 64}`, and as `{}` when the zone has no limit for it. The same is true for each field inside a section, and for a range that the class lists with no bounds. So a missing field always means that a VM cannot set it, or that it is not compliant, and a merge does not need the `unlistedFieldPolicy` of each class. Before, a merge took the limit of the other classes for a field that an `Allow` class leaves open. The cost is a longer status for `Allow` classes. **`hardware.version` is an exception (decided 2026-12-28)**: it is shown even when the class does not list it, because the other limits come from the options of these versions. With `Allow` it is `{default, max}`, the zone's default and maximum versions; with `Deny` it is the zone's default version only (`min`, `default` and `max` are equal). When the zone's versions are not known, it is `{}` with `Allow` and omitted with `Deny`. Without this, a namespace inventory would show the limits of one class next to the versions of another, for example 768 vCPUs with a maximum version of 20. **Non-compliant sections.** When a section cannot be resolved to a valid policy, for example when a parent bound excludes the class default (parent `cpu.max` 5, class `cpu.default` 8), the section is omitted and the inventory's `VirtualMachineClassCompatible` is `False` with the reason `NotCompliant`, naming the section. The status never keeps an earlier value for an omitted section: status is the latest observation, and a kept value would show bounds that no longer apply. **Size limits.** The reused types carry their CEL rules into the status. An inventory has one zone, so these rules are not inside a list of zones and the number of zones has no limit (revised 2026-12-29). The resolved `allowed` lists have `maxItems: 256`, because a rule inside an unbounded list is charged at the largest possible list. The `allowed` list of an enum has the same limit and is a `listType=set`: the API server then rejects duplicates with no CEL rule, whose cost grows with the square of the list size. Never pool totals. The controller skips the write when the computed inventory is unchanged, so one environment-browser event does not rewrite every object. See research.md, Finding 18. |
+
+**Zones of a class** (decided 2026-12-29). A class has the zones in its `spec.zones`, or every zone when that is unset.
+
+- A system class has an inventory only for its zones. The inventory of a zone that leaves the list is deleted.
+- The classes of a namespace share its inventories, so there is one for each zone of the namespace, whatever zones a class lists. A class that does not list the zone is left out of the merge, of `status.classNames` and of the labels.
+- The class conditions look only at the zones of the class. A zone that the class lists, but that its namespace or its system class does not have, makes the class `Ready=False` with the reason `ZonesNotReady`. A copy that lists no zones has every zone of its namespace, so it is also `Ready=False` when its system class lists fewer.
+
+```yaml
+# Classes of a namespace with zone-a and zone-b
+small: {zones: [zone-a], cpu: {max: 8}}
+large: {cpu: {max: 4}}
+# Merged inventories
+zone-a: {classNames: [large, small], cpu: {max: 8}}
+zone-b: {classNames: [large], cpu: {max: 4}}
+```
+
+There are no reasons of their own for a zone outside the namespace or the class. The namespace has no inventory for the first one, and an inventory covers several classes, so one reason cannot describe the second one.
+
+**Counts that cannot be met** (decided 2026-12-28). A list whose `count.min` is higher than what the zone permits is omitted and reported as `NotCompliant`. For `pnumaNodeAffinity`, whose values are unique, the limit is the number of permitted nodes. For the device lists it is the sum of `count.max` of the `allowed` entries that match a device of the zone, and there is none when such an entry has no `max`. `ConfigTarget` lists the kinds of devices in a zone, not how many there are, so the number of devices is not checked.
+
+**Merge rules** for the inventory of a user namespace. A class takes part only when its stored result exists and is ready. The `Ready` message names the others, and the merge runs again when a result changes. The merge of one class has the limits of the class as is.
+
+- **Ranges and counts**: the smallest `min` and the largest `max`. A bound that is unset in one class is unset in the merge.
+- **Defaults**: shown only when every class that is available in the zone has the same default, booleans included (decided 2026-12-30, replacing `true` when any class has `true`, and ignoring a class without the field). A class that does not have the field, or has no default for it, counts as different, because a VM of that class does not get the default. A client that needs the default of one of several different classes reads that class.
+- **Booleans**: the value is fixed only when every class that is available in the zone fixes the same one. Otherwise `allowOverride` is `true`, or unset when no class sets it.
+- **`allowed` lists**: the union. Unset in one class, which permits any value, is unset in the merge. A union with more than 256 items, the schema limit, is also unset.
+- **`denied` lists** (`pnumaNodeAffinity`): only what no class permits, because a class denies it or has an `allowed` list without it. When every class has an `allowed` list, such a value is left out of the union and there is no `denied` list.
+- **Requirements to set a field**: `count.min` of a list (and of its `allowed` entries) and `required: true` of an enum are kept only when every class available in the zone has the field. A VM of a class whose inventory does not have the field leaves it unset. This is for `vGPUs`, `dynamicDirectPathIODevices`, `network.interfaces`, `pnumaNodeAffinity`, `latencySensitivity` and `reservedProfileName` (decided 2026-12-28). `required` is `true` only when every class requires a value.
+- **Devices**: each device is in one `allowed` entry, with a `count` merged as a range from the entries that permit it. An entry keeps `count.min` only when every class has an entry with the same devices. `enableUVM` is merged as a boolean, and an entry with no policy counts as open. A result with more than 256 entries, the schema limit, is unset.
+- **Lists that permit nothing**: a class with `allowed: []` in the zone permits no item, the same as a class without the field. Its `count` is left out of the merge, because an unset `max` there does not mean that a VM can have any number of items.
+- **Fields that only have a default** (`bootOptions`, three fields of `advanced` and `hardware.instanceStorage`): the rule for defaults above.
+- Other than that, a field that is not in the inventory of a class does not change the result for the other classes, because a VM of that class cannot set it. An `Allow` class has every field in its inventory, so its open fields are open in the merge: `cpu: {min: 1, default: 2, max: 8}` and `cpu: {max: 64}` merge to `cpu: {max: 64}`.
+
+The merge can include values that no single class permits. For example, classes with `cpu` 2 to 4 and 8 to 16 merge to 2 to 16, and a VM with 6 CPUs fits neither. The inventory is display only for this reason: a VM is always checked against the class it names.
+
+**The rules that require a default are in the class webhook.** A merged range can have bounds and no `default`, so the CEL rules "a bounded range requires a default" (`ResourceQuantityRange`, `IntRange`, `CPUFrequencyRange`), "a non-empty `allowed` requires a default" (`EnumPolicy`, `latencySensitivity`) and "`vnumaNodeCount` requires `coresPerSocket`" moved from the shared types to the class validating webhook. An update that does not change such a field is admitted. The same rules on `BoolPolicy` and `StringPolicy` stay in CEL, because no merged value can break them. `VirtualMachineClassInstance` has no webhook, so it no longer has the moved rules; the class controller writes it from a class that was validated.
+
+**Known limits.**
+
+- A `ConfigTarget` object exists only for the clusters of zones that at least one namespace uses. What a VM can get in a zone that no namespace uses is not known, so its system inventories report `Ready=Unknown`, and so does the system class (decided 2026-12-30). It stays `Unknown` until a namespace uses the zone. Before, both were `False`, which looks like a failure of the class.
+- `Zone.spec.allowedClusterComputeResourceMoIDs` can restrict the clusters of a zone for a namespace. VM Operator does not read it, so the inventory shows the limits of the full zone.
+- The class conditions arrive a short time after a change, because the class waits for the inventory controller.
+
+**Hardware version options** (decided 2026-12-21, T201c). A zone's resolved policy is also limited by the `VirtualMachineConfigOptions` object of the hardware versions a VM of the class can get there, read by name (`vmx-N`, with a leading zero below 10, as vSphere writes it: `vmx-09`). Three versions are used, because the options grow with the version:
+
+- The lowest version, the class `hardware.version.min`, sets the range minimums.
+- The highest version, the lower of the class `hardware.version.max` and the zone's smallest `maxHardwareVersion`, sets the range maximums and fixes a boolean the version does not support to `false`.
+- The default version, the class `hardware.version.default` or else the zone's smallest `defaultHardwareVersion`, is the one a VM that sets nothing gets. The class defaults must fit its options, or the zone is `NotCompliant`, but the ranges are not narrowed by it.
+
+A `Deny` class that does not list `hardware.version` gives a VM no version of its own, so all three are the default version. A version that is unknown, or whose object does not exist, sets no limit. The options bound `cpu`, `memory`, `cpuAdvanced.topology` (only the max, because 0 means auto) and the `cpuAdvanced` nested hardware virtualization and performance counter booleans. Guest options are not used, because the class has no guest ID; the VM check (T200) applies them with the VM's guest ID and its own hardware version. Example, with vmx-20 allowing 256 vCPUs and vmx-22 allowing 768:
+
+```yaml
+spec:
+  hardware:
+    version: {min: 19, default: 20, max: 22}
+  cpu: {min: 1, default: 512, max: 1024}
+---
+# The inventory of the class in the zone.
+status:
+  cpu: {min: 1, default: 512, max: 768}  # max from vmx-22
+  conditions:
+  - type: VirtualMachineClassCompatible
+    status: "False"
+    reason: NotCompliant
+    message: "cpu: default 512 is above the maximum 256 at hardware version 20; cpu: max 1024 narrowed to 768"
+```
 
 ### Conditions
 
-One error condition and one compatibility condition, with the same keys on the VM and the class (decided 2026-12-09). The class matches `VirtualMachine`: prefixed condition types (the VM has no plain `Ready`; it uses `VirtualMachineClassReady`, `VirtualMachineImageReady` and so on), and the same keys on the objects that report them (revised 2026-12-16: the class reports `VirtualMachineClassCompatible` per zone only, not on `status.conditions`).
+One error condition and one compatibility condition, with the same keys on the VM and the class (decided 2026-12-09). The class matches `VirtualMachine`: prefixed condition types (the VM has no plain `Ready`; it uses `VirtualMachineClassReady`, `VirtualMachineImageReady` and so on), and the same keys on the objects that report them (revised 2026-12-28: the class reports `VirtualMachineClassCompatible` for all of its zones, and each `VirtualMachineClassInventory` reports it for its zone).
 
 | Object | `VirtualMachineClassReady` | `VirtualMachineClassCompatible` |
 |---|---|---|
 | VM `status.conditions` | Existing: the class can't be read at reconcile. Its reasons stay as they ship today (`NotFound`, `Forbidden`, `Invalid`, `InternalError`, `GetError`). | Replaces the earlier `ClassCompliant`: whether the VM's spec and applied configuration fit its class. `False` when a field is out of bounds, when the class is deleted, and for a privileged VM without a class. Informational. |
-| Class `status.conditions` | `True` when the class can be evaluated and is available in every zone it covers. `False` when the class can't be evaluated (for example its parent is missing, Milestone 2), or when at least one zone does not have the class. The message names the zones. A class with `spec.zones: []` has no zones to report; its `Ready` is not defined for that case until the state is used. It does not report whether the class fits a zone. `True` for a top class that is available in every zone. | Not reported. Compatibility is per zone, because it depends on the zone's hardware and on the parent as clamped in that zone (revised 2026-12-16). |
-| Class `status.zones[].conditions` | The class is available in the zone, for example `False` for a zone outside the namespace or outside the class. When it is `False`, `VirtualMachineClassCompatible` is not reported for that zone, because there is nothing to check. | What the class asks for is what a VM gets in this zone: everything the class says can be delivered there, within its parent (Milestone 2). `False` when any part can't be, for whatever reason: a `default` device the zone lacks, `hardware.version` above the zone's maximum, a size or reservation default above host capacity (including `requests.cpuFrequency` > `cpu` × the zone's minimum host MHz), or a bound that exceeds the parent's and is clamped (`ExceedsParent`). Reason `NotCompliant` when a section of the zone's resolved policy is not valid and is omitted ("`VirtualMachineClass.status`"). |
+| Class `status.conditions` | `True` when the class can be evaluated and is available in every zone it covers. `False` when the class can't be evaluated (for example its parent is missing, Milestone 2), or when at least one zone does not have the class. The message names the zones. A class with `spec.zones: []` has no zones to report; its `Ready` is `False` with the reason `ZonesNotReady`, as for a class in a namespace with no zones. It does not report whether the class fits a zone. `True` for a top class that is available in every zone. `Unknown` when at least one zone has no result yet and no zone is known to be unavailable (decided 2026-12-30): `False` wins over `Unknown`, because the missing results cannot change it. | `True` when the class is compatible in every zone that is ready (revised 2026-12-28). `False` when it is not in at least one; the message names each such zone with its cause. `NotCompliant` wins over `Narrowed`. Not reported when no zone is ready. |
+| `VirtualMachineClassInventory` of one class, `status.conditions` | The class is available in the zone: `False` when the zone is known to have no resources for the class: it has no cluster, or one of its clusters is gone. `Unknown` when a cluster has no `ConfigTarget` or it was never populated, and no cluster is gone (decided 2026-12-30). A populated `ConfigTarget` that fails to refresh keeps being used, so a transient error doesn't clear the zone. When it is `False` or `Unknown`, `VirtualMachineClassCompatible` is not reported for that zone, because there is nothing to check. | What the class asks for is what a VM gets in this zone: everything the class says can be delivered there, within its parent (Milestone 2). `False` when any part can't be, for whatever reason: a `default` device the zone lacks, `hardware.version` above the zone's maximum, a size or reservation default above host capacity (including `requests.cpuFrequency` > `cpu` × the zone's minimum host MHz), or a bound that exceeds the parent's and is clamped (`Narrowed`). Reason `NotCompliant` when a section of the zone's resolved policy is not valid and is omitted ("`VirtualMachineClassInventory`"). |
+| Merged `VirtualMachineClassInventory` `status.conditions` | At least one class is available in the zone. The message names the classes that are not, and the ones with no result yet. `Unknown` when no class is available and at least one has no result yet (decided 2026-12-30). | `True` when every class that is available in the zone is compatible there (revised 2026-12-29). `False` when at least one is not; the message names each such class with its cause. `NotCompliant` wins over `Narrowed`. Not reported when no class is available. |
 
 `Compatible` is the latest observation, not a record of admission. The class webhook accepts a class that is valid when it is written. Later changes, such as a narrowed parent or a zone that loses a device, can make the resolved policy differ from the class, and the condition then turns `False`. It turns `True` again when the difference goes away. `Compatible=False` does not mean the zone's sections are invalid: a section clamped to the parent or the zone still shows the clamped limits.
 
-`VirtualMachineClassReady` means availability at both levels, so it is not a summary of `VirtualMachineClassCompatible`: a zone can be `Ready=True` and `Compatible=False`, and the class `Ready` can be `True` while a zone's `Compatible` is `False`. At the class level, `Ready` summarizes the availability of the zones, not their compatibility. A consumer that needs to know where the class is deliverable as written reads `status.zones[].conditions`.
+`VirtualMachineClassReady` means availability at both levels, so it is not a summary of `VirtualMachineClassCompatible`: a zone can be `Ready=True` and `Compatible=False`, and the class `Ready` can be `True` while a zone's `Compatible` is `False`. At the class level, `Ready` summarizes the availability of the zones, not their compatibility. A consumer that needs to know where the class is deliverable as written reads the conditions of the inventories, or the message of the class `Compatible` in its own namespace.
 
 `VirtualMachineClassConfigurationSynced` stays on the VM for apply progress. `VirtualMachineClassReady` is the class's Ready condition required by the constitution; there is no separate plain `Ready`. All class conditions are display only: admission and placement never read them.
 
-**Reasons are not an enum.** Reasons and messages are informational and may change; consumers must key off the condition type and status, never the reason or message string. When several causes apply, the condition carries one reason and the message lists every failing field. Examples:
+**Messages do not name the infrastructure.** Tenants read class status, so condition messages carry limits and field paths but never hosts, clusters or `ConfigTarget` objects. The controller logs those details. **Reasons are not an enum.** Reasons and messages are informational and may change; consumers must key off the condition type and status, never the reason or message string. When several causes apply, the condition carries one reason and the message lists every failing field. A zone's `VirtualMachineClassCompatible=False` has one of two reasons (decided 2026-12-16): `NotCompliant` when at least one section can't be resolved to a valid policy and is omitted, and `Narrowed` when every section is valid but at least one is narrower than the class asks, by the zone's hardware or by the parent; `NotCompliant` wins when both apply. Examples:
 
 | Condition | Example reason | Example message |
 |---|---|---|
-| `VirtualMachineClassReady` (zone) | `ZoneNotInNamespace` | `zone "zone-c" is not a zone of namespace "ns1"` |
-| `VirtualMachineClassReady` (class) | `ParentNotFound` | `parent class "gold" not found in vmware-system-vmop` |
+| `VirtualMachineClassReady` (zone) | `ResourcesNotAvailable` | `the zone has no resources`, or `some of the zone's resources do not exist anymore` |
+| `VirtualMachineClassReady=Unknown` (zone) | `NotEvaluated` | `there is no hardware data for the zone yet` |
+| `VirtualMachineClassReady` (class) | `EvaluationFailed` | `the class cannot be evaluated, retrying` |
 | `VirtualMachineClassReady` (class) | `ZonesNotReady` | `the class is not available in zones: zone-c` |
-| `VirtualMachineClassCompatible` (zone) | `DeviceNotAvailable` | `hardware.vGPUs.default[0]: profile "nvidia-a100-80c" is not available in zone "zone-b"` |
-| `VirtualMachineClassCompatible` (zone) | `HardwareVersionNotSupported` | `hardware.version.max: 23 is above the zone maximum 21` |
-| `VirtualMachineClassCompatible` (zone) | `ExceedsHostCapacity` | `resources.requests.cpuFrequency.default: 40GHz exceeds cpu (8) × minimum host 2400MHz` |
-| `VirtualMachineClassCompatible` (zone) | `ExceedsParent` | `cpu.max: 16 exceeds the parent's 8` |
+| `VirtualMachineClassReady=Unknown` (class) | `NotEvaluated` | `waiting for the result in zones: zone-b` |
+| `VirtualMachineClassReady` (class) | `NotEvaluated` | `the class is not evaluated yet, or it does not exist in the system namespace` |
+| `VirtualMachineClassReady=Unknown` (merged inventory) | `NotEvaluated` | `waiting for the result of classes: large` |
+| `VirtualMachineClassReady` (merged inventory) | `NoClassAvailable` | `no class is available in the zone` |
+| `VirtualMachineClassCompatible` (class) | `Narrowed` | `zone-2: cpu: max 128 narrowed to 64` |
+| `VirtualMachineClassCompatible` (merged inventory) | `Narrowed` | `large: cpu: max 128 narrowed to 64` |
+| `VirtualMachineClassReady` (class) | `ParentNotFound` | `parent class "gold" not found in vmware-system-vmop` (Milestone 2) |
+| `VirtualMachineClassCompatible` (zone) | `NotCompliant` | `hardware.vGPUs: default profile "nvidia-a100-80c" is not available in zone "zone-b"; resources.requests.cpuFrequency: default 40GHz is above 19200MHz` |
+| `VirtualMachineClassCompatible` (zone) | `Narrowed` | `hardware.version.max: 23 narrowed to the zone maximum 21; cpu.max: 16 narrowed to the parent's 8` |
 | `VirtualMachineClassCompatible` (VM) | `OutOfBounds` | `spec.cpu: 32 is outside 1..16; spec.memory: 128Gi is above 64Gi` |
 | `VirtualMachineClassCompatible` (VM) | `ClassNotFound` | `class "large" not found` |
 | `VirtualMachineClassCompatible` (VM) | `NoClass` | `the VM has no class` |
@@ -449,7 +621,7 @@ In this release, gated by `supports_vm_service_classless_vm` like the rest of th
 
 - Only the top class of a chain may set `configSpec`. Creating a child with a `configSpec` is rejected, and so is adding a parent to a class that has one. A parent may gain or change its `configSpec` at any time, and VMs of any class in the chain get the top class's `configSpec`. `hardware.cpuFeatureMask` follows the same rule.
 - A child that exceeds its parent's evaluated policy is rejected when the child is written. The error names only the author's own out-of-range fields, never the parent's values.
-- A parent edit that narrows the parent below a child is accepted (T042, option 2). Each zone of the child reports `VirtualMachineClassCompatible=False` (example reason `ExceedsParent`), naming its fields that exceed the parent, while the zone's resolved sections show the limits clamped to the parent; the child's owner narrows the child to clear it. The class reports no `Compatible` condition of its own (revised 2026-12-16; revisit if the repeat across zones causes problems). VMs of the child that break the child's evaluated policy report `VirtualMachineClassCompatible=False` and fall under the day-2 rule.
+- A parent edit that narrows the parent below a child is accepted (T042, option 2). Each zone of the child reports `VirtualMachineClassCompatible=False`, naming its fields that exceed the parent: reason `Narrowed` when the zone's resolved sections can be clamped to the parent, and `NotCompliant` (which wins) when a parent bound excludes the child's default or min, so that section is omitted; the child's owner narrows the child to clear it. The class `Compatible` condition combines its zones (revised 2026-12-28). VMs of the child that break the child's evaluated policy report `VirtualMachineClassCompatible=False` and fall under the day-2 rule.
 
 **Delete and failure.**
 
@@ -530,10 +702,11 @@ Other API surface named by this spec:
 | `VirtualMachineClassReady` | VM condition | `False` when the class can't be read at reconcile, with reason `NotFound` (missing or not yet cached), `Forbidden`, `Invalid`, `InternalError` or `GetError` (`errToConditionReasonAndMessage`, `pkg/providers/vsphere/vmprovider_utils.go`); `True` once read ("Missing class"). |
 | `vmoperator.vmware.com/same-vm-class-resize` | VM annotation | The VM follows every later edit of its class (US3.5). |
 | `vmoperator.vmware.com/last-resized-vm-class`, `vmoperator.vmware.com/last-resized-vm-class-instance` | VM annotations | The class (and instance) last applied; a pending class change is when they differ from `spec.className` (`pkg/util/vmopv1/resize.go`). |
-| `VirtualMachineClassReady`, `VirtualMachineClassCompatible` | Class `status.conditions` and `status.zones[].conditions`, VM `status.conditions` | One error and one compatibility condition with the same keys on both objects; reasons are examples, not an enum ("Conditions"; T201, T305, T500, T608). Display only on the class. |
+| `VirtualMachineClassReady`, `VirtualMachineClassCompatible` | Class `status.conditions`, `VirtualMachineClassInventory` `status.conditions`, VM `status.conditions` | One error and one compatibility condition with the same keys on both objects; reasons are examples, not an enum ("Conditions"; T201, T305, T500, T608). Display only on the class. |
 | `iaas.vmware.com/vmclass-source`, `iaas.vmware.com/vmclass-diverged`, `iaas.vmware.com/vmclass-allow-incompatible` | Class annotations (provider) | Written and read by the provider's class ownership change; vm-operator neither reads nor writes them (decided 2026-12-09; T304 obsolete). |
 | `ClassInstance` hash | Class instance | Covers the fields that shape a VM; excludes `zones`, `unlistedFieldPolicy`, `parentClassRefs`, `description`, `externalID` and `name` (T122, US3.6). |
 | Minimum host CPU MHz | `ConfigTarget` status | Proposed `minHostCPUMHz` (int64): the lowest `summary.hardware.cpuMhz` across the cluster's hosts, because the environment browser has no CPU speed. A `ConfigTarget` is per cluster, so a zone's minimum is the lowest across its clusters (T115a). |
+| Largest host NUMA node count | `ConfigTarget` status | `maxHostNumaNodes` (int32): the largest `hardware.numaInfo.numNodes` across the cluster's hosts, read with the host inventory on every reconcile. The environment browser's `numNumaNodes` is the total across the hosts when queried on a cluster, so it can't bound node IDs. A `pnumaNodeAffinity` node ID is valid when it is below this value, which matches the vSphere meaning of a cluster limit: what fits on at least one host. A zone's value is the largest across its clusters. Zero means no host reported it (T115c). |
 
 ## Not in this version
 

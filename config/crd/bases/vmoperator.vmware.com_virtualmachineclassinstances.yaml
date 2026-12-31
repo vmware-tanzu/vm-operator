@@ -821,7 +821,7 @@ spec:
                     properties:
                       allowed:
                         description: |-
-                          Allowed lists the values a VM may have, at most 64 unique values, each 0 or
+                          Allowed lists the values a VM may have, at most 256 unique values, each 0 or
                           greater. When set, a value that is not listed is not permitted, and when
                           empty, no value is permitted.
                           If unset, any valid value is allowed.
@@ -830,7 +830,7 @@ spec:
                           maximum: 2147483647
                           minimum: 0
                           type: integer
-                        maxItems: 64
+                        maxItems: 256
                         type: array
                         x-kubernetes-list-type: set
                       count:
@@ -1106,8 +1106,8 @@ spec:
                 properties:
                   default:
                     description: |-
-                      Default is the value supplied by the class. It must be set when min or max
-                      is set, and must be within them.
+                      Default is the value supplied by the class. It must be within min and max.
+                      In a class spec, it must be set when min or max is set.
                       If unset, the class supplies no default value.
                     format: int32
                     maximum: 2147483647
@@ -1131,8 +1131,6 @@ spec:
                 - message: CPU must be at least 1
                   rule: (!has(self.min) || self.min >= 1) && (!has(self.max) || self.max
                     >= 1) && (!has(self.default) || self.default >= 1)
-                - message: a bounded range requires a default
-                  rule: (!has(self.min) && !has(self.max)) || has(self.default)
                 - message: default must not be below min
                   rule: '!has(self.min) || !has(self.default) || self.default >= self.min'
                 - message: default must not exceed max
@@ -1200,18 +1198,19 @@ spec:
                       allowed:
                         description: |-
                           Allowed contains the permitted values. An empty list permits none. The
-                          list holds at most 64 unique values of at most 253 characters each.
+                          list holds at most 256 unique values of at most 253 characters each.
                           If unset, any value is permitted.
                         items:
                           maxLength: 253
                           type: string
-                        maxItems: 64
+                        maxItems: 256
                         type: array
-                        x-kubernetes-list-type: atomic
+                        x-kubernetes-list-type: set
                       default:
                         description: |-
                           Default is the value supplied by this class, at most 253 characters. It must
-                          be set when allowed is not empty, and must be one of the allowed values.
+                          be one of the allowed values. In a class spec, it must be set when allowed is
+                          not empty.
                           If unset, the class supplies no default value.
                         maxLength: 253
                         type: string
@@ -1226,16 +1225,9 @@ spec:
                         or HighWithHyperthreading
                       rule: '!has(self.default) || self.default in [''Normal'', ''High'',
                         ''HighWithHyperthreading'']'
-                    - message: multiple allowed values require a default
-                      rule: '!has(self.allowed) || size(self.allowed) <= 1 || has(self.default)'
                     - message: default must be allowed
                       rule: '!has(self.default) || !has(self.allowed) || self.default
                         in self.allowed'
-                    - message: a non-empty allowed list requires a default
-                      rule: '!has(self.allowed) || size(self.allowed) == 0 || has(self.default)'
-                    - message: allowed values must be unique
-                      rule: '!has(self.allowed) || self.allowed.all(x, self.allowed.exists_one(y,
-                        y == x))'
                   nestedHardwareVirtualizationEnabled:
                     description: |-
                       NestedHardwareVirtualizationEnabled exposes hardware-assisted
@@ -1320,8 +1312,8 @@ spec:
                         properties:
                           default:
                             description: |-
-                              Default is the value supplied by the class. It must be set when min or max
-                              is set, and must be within them.
+                              Default is the value supplied by the class. It must be within min and max.
+                              In a class spec, it must be set when min or max is set.
                               If unset, the class supplies no default value.
                             format: int32
                             maximum: 2147483647
@@ -1348,8 +1340,6 @@ spec:
                           rule: '!has(self.max) || self.max >= 0'
                         - message: default must be nonnegative
                           rule: '!has(self.default) || self.default >= 0'
-                        - message: a bounded range requires a default
-                          rule: (!has(self.min) && !has(self.max)) || has(self.default)
                         - message: default must not be below min
                           rule: '!has(self.min) || !has(self.default) || self.default
                             >= self.min'
@@ -1393,8 +1383,8 @@ spec:
                         properties:
                           default:
                             description: |-
-                              Default is the value supplied by the class. It must be set when min or max
-                              is set, and must be within them.
+                              Default is the value supplied by the class. It must be within min and max.
+                              In a class spec, it must be set when min or max is set.
                               If unset, the class supplies no default value.
                             format: int32
                             maximum: 2147483647
@@ -1421,8 +1411,6 @@ spec:
                           rule: '!has(self.max) || self.max >= 0'
                         - message: default must be nonnegative
                           rule: '!has(self.default) || self.default >= 0'
-                        - message: a bounded range requires a default
-                          rule: (!has(self.min) && !has(self.max)) || has(self.default)
                         - message: default must not be below min
                           rule: '!has(self.min) || !has(self.default) || self.default
                             >= self.min'
@@ -1430,13 +1418,6 @@ spec:
                           rule: '!has(self.max) || !has(self.default) || self.default
                             <= self.max'
                     type: object
-                    x-kubernetes-validations:
-                    - message: a positive vnumaNodeCount default requires positive
-                        coresPerSocket default
-                      rule: '!has(self.vnumaNodeCount) || !has(self.vnumaNodeCount.default)
-                        || self.vnumaNodeCount.default <= 0 || (has(self.coresPerSocket)
-                        && has(self.coresPerSocket.default) && self.coresPerSocket.default
-                        > 0)'
                 type: object
               description:
                 description: |-
@@ -1883,8 +1864,8 @@ spec:
                     properties:
                       default:
                         description: |-
-                          Default is the value supplied by the class. It must be set when min or max
-                          is set, and must be within them.
+                          Default is the value supplied by the class. It must be within min and max.
+                          In a class spec, it must be set when min or max is set.
                           If unset, the class supplies no default value.
                         format: int32
                         maximum: 2147483647
@@ -1908,8 +1889,6 @@ spec:
                     - message: hardware version must be at least 1
                       rule: (!has(self.min) || self.min >= 1) && (!has(self.max) ||
                         self.max >= 1) && (!has(self.default) || self.default >= 1)
-                    - message: a bounded range requires a default
-                      rule: (!has(self.min) && !has(self.max)) || has(self.default)
                     - message: default must not be below min
                       rule: '!has(self.min) || !has(self.default) || self.default
                         >= self.min'
@@ -1931,8 +1910,8 @@ spec:
                     - type: string
                     description: |-
                       Default is the value supplied by this class, as a quantity
-                      string, for example "8Gi". It must be set when min or max is set, and must
-                      be within them.
+                      string, for example "8Gi". It must be within min and max. In a class spec,
+                      it must be set when min or max is set.
                       If unset, the class supplies no default value.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
@@ -1962,8 +1941,6 @@ spec:
                   rule: '[?self.?min, ?self.?max, ?self.?default].all(q, quantity(string(q)).isInteger()
                     && quantity(string(q)).asInteger() >= 4194304 && quantity(string(q)).asInteger()
                     % 4194304 == 0)'
-                - message: a bounded range requires a default
-                  rule: (!has(self.min) && !has(self.max)) || has(self.default)
                 - message: default must not be below min
                   rule: '!has(self.min) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.min)))
                     >= 0'
@@ -2266,18 +2243,19 @@ spec:
                   allowed:
                     description: |-
                       Allowed contains the permitted values. An empty list permits none. The
-                      list holds at most 64 unique values of at most 253 characters each.
+                      list holds at most 256 unique values of at most 253 characters each.
                       If unset, any value is permitted.
                     items:
                       maxLength: 253
                       type: string
-                    maxItems: 64
+                    maxItems: 256
                     type: array
-                    x-kubernetes-list-type: atomic
+                    x-kubernetes-list-type: set
                   default:
                     description: |-
                       Default is the value supplied by this class, at most 253 characters. It must
-                      be set when allowed is not empty, and must be one of the allowed values.
+                      be one of the allowed values. In a class spec, it must be set when allowed is
+                      not empty.
                       If unset, the class supplies no default value.
                     maxLength: 253
                     type: string
@@ -2303,11 +2281,6 @@ spec:
                 - message: default must be allowed
                   rule: '!has(self.default) || !has(self.allowed) || self.default
                     in self.allowed'
-                - message: a non-empty allowed list requires a default
-                  rule: '!has(self.allowed) || size(self.allowed) == 0 || has(self.default)'
-                - message: allowed values must be unique
-                  rule: '!has(self.allowed) || self.allowed.all(x, self.allowed.exists_one(y,
-                    y == x))'
               reservedSlots:
                 description: |-
                   ReservedSlots describes the number of slots reserved for VMs that use
@@ -2344,7 +2317,8 @@ spec:
                           default:
                             description: |-
                               Default is the value supplied by this class, for example "2.4GHz". It must
-                              be set when min or max is set, and must be within them.
+                              be within min and max. In a class spec, it must be set when min or max is
+                              set.
                               If unset, the class supplies no default value.
                             maxLength: 20
                             pattern: ^([0-9]+MHz|[0-9]+(\.[0-9]{1,3})?GHz)$
@@ -2365,8 +2339,6 @@ spec:
                             type: string
                         type: object
                         x-kubernetes-validations:
-                        - message: a bounded range requires a default
-                          rule: (!has(self.min) && !has(self.max)) || has(self.default)
                         - message: default must not be below min
                           rule: '!has(self.min) || !has(self.default) || quantity(self.default.replace(''Hz'',
                             '''')).compareTo(quantity(self.min.replace(''Hz'', '''')))
@@ -2388,8 +2360,8 @@ spec:
                             - type: string
                             description: |-
                               Default is the value supplied by this class, as a quantity
-                              string, for example "8Gi". It must be set when min or max is set, and must
-                              be within them.
+                              string, for example "8Gi". It must be within min and max. In a class spec,
+                              it must be set when min or max is set.
                               If unset, the class supplies no default value.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                             x-kubernetes-int-or-string: true
@@ -2415,8 +2387,6 @@ spec:
                             x-kubernetes-int-or-string: true
                         type: object
                         x-kubernetes-validations:
-                        - message: a bounded range requires a default
-                          rule: (!has(self.min) && !has(self.max)) || has(self.default)
                         - message: default must not be below min
                           rule: '!has(self.min) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.min)))
                             >= 0'
@@ -2455,7 +2425,8 @@ spec:
                           default:
                             description: |-
                               Default is the value supplied by this class, for example "2.4GHz". It must
-                              be set when min or max is set, and must be within them.
+                              be within min and max. In a class spec, it must be set when min or max is
+                              set.
                               If unset, the class supplies no default value.
                             maxLength: 20
                             pattern: ^([0-9]+MHz|[0-9]+(\.[0-9]{1,3})?GHz)$
@@ -2476,8 +2447,6 @@ spec:
                             type: string
                         type: object
                         x-kubernetes-validations:
-                        - message: a bounded range requires a default
-                          rule: (!has(self.min) && !has(self.max)) || has(self.default)
                         - message: default must not be below min
                           rule: '!has(self.min) || !has(self.default) || quantity(self.default.replace(''Hz'',
                             '''')).compareTo(quantity(self.min.replace(''Hz'', '''')))
@@ -2499,8 +2468,8 @@ spec:
                             - type: string
                             description: |-
                               Default is the value supplied by this class, as a quantity
-                              string, for example "8Gi". It must be set when min or max is set, and must
-                              be within them.
+                              string, for example "8Gi". It must be within min and max. In a class spec,
+                              it must be set when min or max is set.
                               If unset, the class supplies no default value.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                             x-kubernetes-int-or-string: true
@@ -2526,8 +2495,6 @@ spec:
                             x-kubernetes-int-or-string: true
                         type: object
                         x-kubernetes-validations:
-                        - message: a bounded range requires a default
-                          rule: (!has(self.min) && !has(self.max)) || has(self.default)
                         - message: default must not be below min
                           rule: '!has(self.min) || !has(self.default) || quantity(string(self.default)).compareTo(quantity(string(self.min)))
                             >= 0'

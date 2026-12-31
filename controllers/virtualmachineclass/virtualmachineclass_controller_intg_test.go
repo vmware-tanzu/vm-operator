@@ -5,6 +5,9 @@
 package virtualmachineclass_test
 
 import (
+	"strconv"
+	"time"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -12,12 +15,17 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	ctrlutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	topologyv1 "github.com/vmware-tanzu/vm-operator/external/tanzu-topology/api/v1alpha1"
+	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
+	pkgcond "github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
+	pkgvmclass "github.com/vmware-tanzu/vm-operator/pkg/vmclass"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
 
@@ -30,6 +38,15 @@ func intgTests() {
 			testlabels.API,
 		),
 		intgTestsReconcile,
+	)
+	Describe(
+		"Reconcile inventory",
+		Label(
+			testlabels.Controller,
+			testlabels.EnvTest,
+			testlabels.API,
+		),
+		inventoryIntgTests,
 	)
 }
 
@@ -84,6 +101,132 @@ func intgTestsReconcile() {
 			Expect(err == nil || apierrors.IsNotFound(err)).To(BeTrue())
 		})
 
+		Context("zone status", func() {
+			var (
+				zone        *topologyv1.AvailabilityZone
+				ct          *vimv1.ConfigTarget
+				systemClass *vmopv1.VirtualMachineClass
+			)
+
+			setMaxCPUs := func(n int32) {
+				GinkgoHelper()
+				Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(ct), ct)).To(Succeed())
+				ct.Status.MaxCPUsPerVM = n
+				ct.Status.Conditions = []metav1.Condition{{
+					Type:               vimv1.ReadyConditionType,
+					Status:             metav1.ConditionTrue,
+					Reason:             "Ready",
+					LastTransitionTime: metav1.Now(),
+				}}
+				Expect(ctx.Client.Status().Update(ctx, ct)).To(Succeed())
+			}
+
+			getInventory := func(g Gomega) *vmopv1.VirtualMachineClassInventory {
+				var inv vmopv1.VirtualMachineClassInventory
+				g.Expect(ctx.Client.Get(ctx, client.ObjectKey{
+					Namespace: systemClass.Namespace,
+					Name:      pkgvmclass.StoredInventoryName(systemClass.Name, zone.Name),
+				}, &inv)).To(Succeed())
+				return &inv
+			}
+
+			maxCPUs := func(g Gomega) string {
+				cpu := getInventory(g).Status.CPU
+				g.Expect(cpu).ToNot(BeNil())
+				g.Expect(cpu.Max).ToNot(BeNil())
+				return strconv.Itoa(int(*cpu.Max))
+			}
+
+			BeforeEach(func() {
+				zone = newAvailabilityZone("zone-a", "domain-c1")
+				ct = &vimv1.ConfigTarget{
+					ObjectMeta: metav1.ObjectMeta{Name: "domain-c1"},
+					Spec:       vimv1.ConfigTargetSpec{ID: vimv1.ManagedObjectID{ID: "domain-c1"}},
+				}
+				Expect(ctx.Client.Create(ctx, zone)).To(Succeed())
+				Expect(ctx.Client.Create(ctx, ct)).To(Succeed())
+
+				systemClass = &vmopv1.VirtualMachineClass{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      vmClass.Name,
+						Namespace: createSystemNamespace(ctx, ctx.Client),
+					},
+					Spec: *vmClass.Spec.DeepCopy(),
+				}
+				Expect(ctx.Client.Create(ctx, systemClass)).To(Succeed())
+			})
+
+			AfterEach(func() {
+				Expect(ctx.Client.Delete(ctx, systemClass)).To(Succeed())
+				// envtest has no garbage collector.
+				Expect(ctx.Client.DeleteAllOf(ctx, &vmopv1.VirtualMachineClassInventory{},
+					client.InNamespace(systemClass.Namespace))).To(Succeed())
+				Expect(ctx.Client.Delete(ctx, zone)).To(Succeed())
+				Expect(ctx.Client.Delete(ctx, ct)).To(Succeed())
+			})
+
+			It("follows the options of the zone's hardware version", func() {
+				// The class does not list hardware.version, so a VM gets the
+				// zone's default version.
+				Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(ct), ct)).To(Succeed())
+				ct.Status.MaxHardwareVersion = 22
+				ct.Status.DefaultHardwareVersion = 21
+				Expect(ctx.Client.Status().Update(ctx, ct)).To(Succeed())
+				setMaxCPUs(64)
+				Eventually(maxCPUs).Should(Equal("64"))
+
+				By("narrowing the max once the options object of the version exists")
+				co := &vimv1.VirtualMachineConfigOptions{
+					ObjectMeta: metav1.ObjectMeta{Name: "vmx-21"},
+					Spec:       vimv1.VirtualMachineConfigOptionsSpec{HardwareVersion: "vmx-21"},
+				}
+				Expect(ctrlutil.SetOwnerReference(ct, co, ctx.Client.Scheme())).To(Succeed())
+				Expect(ctx.Client.Create(ctx, co)).To(Succeed())
+				DeferCleanup(func() {
+					Expect(ctx.Client.Delete(ctx, co)).To(Succeed())
+				})
+				co.Status.HardwareOptions = &vimv1.VirtualHardwareOption{
+					HardwareVersion: "vmx-21",
+					NumCPU:          []int32{1, 16},
+				}
+				Expect(ctx.Client.Status().Update(ctx, co)).To(Succeed())
+				Eventually(maxCPUs).Should(Equal("16"))
+			})
+
+			It("follows the ConfigTarget of the zone", func() {
+				By("reporting Unknown until the ConfigTarget is ready")
+				Eventually(func(g Gomega) {
+					inv := getInventory(g)
+					g.Expect(inv.Status.ObservedGeneration).To(Equal(inv.Generation))
+					conds := pkgcond.Conditions(getInventory(g).Status.Conditions)
+					c := conds.Get(vmopv1.VirtualMachineClassConditionReady)
+					g.Expect(c).ToNot(BeNil())
+					g.Expect(c.Status).To(Equal(metav1.ConditionUnknown))
+					g.Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNotEvaluated))
+					g.Expect(conds.Has(vmopv1.VirtualMachineClassConditionCompatible)).To(BeFalse())
+				}).Should(Succeed())
+
+				By("reporting the hardware limit once the ConfigTarget is ready")
+				setMaxCPUs(64)
+				Eventually(maxCPUs).Should(Equal("64"))
+
+				By("reporting Narrowed when the hardware is below the class max")
+				Eventually(func(g Gomega) {
+					g.Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(systemClass), systemClass)).To(Succeed())
+					systemClass.Spec.CPU.Min = ptr.To[int32](1)
+					systemClass.Spec.CPU.Max = ptr.To[int32](48)
+					g.Expect(ctx.Client.Update(ctx, systemClass)).To(Succeed())
+				}).Should(Succeed())
+				setMaxCPUs(32)
+				Eventually(func(g Gomega) {
+					g.Expect(maxCPUs(g)).To(Equal("32"))
+					conds := pkgcond.Conditions(getInventory(g).Status.Conditions)
+					g.Expect(conds.GetReason(vmopv1.VirtualMachineClassConditionCompatible)).To(
+						Equal(vmopv1.VirtualMachineClassReasonNarrowed))
+				}).Should(Succeed())
+			})
+		})
+
 		It("Should reconcile VirtualMachineClassInstance", func() {
 			By("validating that the instance was created")
 			Eventually(func(g Gomega) {
@@ -114,10 +257,14 @@ func intgTestsReconcile() {
 				}).Should(Succeed())
 
 				By("Modify the class config")
-				vmClass.Spec.CPU.Default = ptr.To[int32](3)
-				setConfigSpec(vmClass)
-
-				Expect(ctx.Client.Update(ctx, vmClass)).To(Succeed())
+				// The controller writes the status, so read the class again
+				// until the update does not conflict.
+				Eventually(func(g Gomega) {
+					g.Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(vmClass), vmClass)).To(Succeed())
+					vmClass.Spec.CPU.Default = ptr.To[int32](3)
+					setConfigSpec(vmClass)
+					g.Expect(ctx.Client.Update(ctx, vmClass)).To(Succeed())
+				}).Should(Succeed())
 
 				By("Validating that only one instance is active")
 				Eventually(func(g Gomega) {
@@ -162,118 +309,161 @@ func intgTestsReconcile() {
 				}).Should(Succeed())
 
 				By("Modify only the advanced policies")
-				vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
-					PreferHTEnabled: &vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(true)},
-				}
-				Expect(ctx.Client.Update(ctx, vmClass)).To(Succeed())
+				Eventually(func(g Gomega) {
+					g.Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(vmClass), vmClass)).To(Succeed())
+					vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
+						PreferHTEnabled: &vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(true)},
+					}
+					g.Expect(ctx.Client.Update(ctx, vmClass)).To(Succeed())
+				}).Should(Succeed())
 
 				Eventually(func(g Gomega) {
 					g.Expect(owned(g)).To(Equal(2))
 				}).Should(Succeed())
 			})
 		})
+	})
 
-		When("the status is written", func() {
-			var zone vmopv1.VirtualMachineClassZoneStatus
+	When("the status of an inventory is written", func() {
+		var (
+			inv    *vmopv1.VirtualMachineClassInventory
+			status vmopv1.VirtualMachineClassInventoryStatus
+		)
 
-			BeforeEach(func() {
-				zone = vmopv1.VirtualMachineClassZoneStatus{
-					Name: "zone-a",
-					CPU: &vmopv1.IntRange{
-						Min:     ptr.To[int32](1),
-						Max:     ptr.To[int32](6),
-						Default: ptr.To[int32](2),
-					},
-					CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
-						IOMMUEnabled: &vmopv1.BoolPolicy{Default: ptr.To(false), AllowOverride: ptr.To(true)},
-						LatencySensitivity: &vmopv1.EnumPolicy{
-							Default: ptr.To("Normal"),
-							Allowed: &[]string{"Normal", "High"},
-						},
-						Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
-							CoresPerSocket: &vmopv1.IntRange{Min: ptr.To[int32](1), Max: ptr.To[int32](6), Default: ptr.To[int32](1)},
-						},
-					},
-					Conditions: []metav1.Condition{{
-						Type:               vmopv1.VirtualMachineClassConditionCompatible,
-						Status:             metav1.ConditionFalse,
-						Reason:             vmopv1.VirtualMachineClassReasonNotCompliant,
-						Message:            "memory: default 8Gi exceeds max 4Gi",
-						LastTransitionTime: metav1.Now(),
-					}},
-					Resources: &vmopv1.VirtualMachineClassResources{
-						Requests: vmopv1.VirtualMachineClassResourcePolicy{
-							CPUFrequency: &vmopv1.CPUFrequencyRange{
-								Min:     ptr.To(vmopv1.CPUFrequency("200MHz")),
-								Max:     ptr.To(vmopv1.CPUFrequency("2.4GHz")),
-								Default: ptr.To(vmopv1.CPUFrequency("1GHz")),
-							},
-						},
-					},
-					ReservedProfileName: &vmopv1.EnumPolicy{
-						Default: ptr.To("gold"),
-						Allowed: &[]string{"gold", "silver"},
-					},
-					Hardware: &vmopv1.VirtualMachineClassHardware{
-						VGPUs: &vmopv1.VGPUDeviceListPolicy{
-							Count:   &vmopv1.CountRange{Min: ptr.To[int32](0), Max: ptr.To[int32](4)},
-							Default: []vmopv1.VGPUDevice{{Name: "gpu-0", ProfileName: "profile-a"}},
-						},
-						DynamicDirectPathIODevices: &vmopv1.DynamicDirectPathIODeviceListPolicy{
-							Default: []vmopv1.DynamicDirectPathIODevice{
-								{Name: "dev-0", VendorID: 4318, DeviceID: 8000, CustomLabel: "gpu-0"},
-							},
-						},
-					},
-					Network: &vmopv1.VirtualMachineClassNetwork{
-						Interfaces: &vmopv1.NetworkInterfaceListPolicy{
-							Count: &vmopv1.CountRange{Min: ptr.To[int32](1), Max: ptr.To[int32](2)},
-						},
-					},
-					Advanced: &vmopv1.VirtualMachineClassZoneAdvancedPolicy{
-						PreferHTEnabled: &vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(true)},
-					},
-				}
-			})
-
-			updateStatus := func() error {
-				obj := &vmopv1.VirtualMachineClass{}
-				if err := ctx.Client.Get(ctx, client.ObjectKeyFromObject(vmClass), obj); err != nil {
-					return err
-				}
-				obj.Status.ObservedGeneration = obj.Generation
-				obj.Status.Zones = []vmopv1.VirtualMachineClassZoneStatus{zone}
-				return ctx.Client.Status().Update(ctx, obj)
+		BeforeEach(func() {
+			inv = &vmopv1.VirtualMachineClassInventory{
+				ObjectMeta: metav1.ObjectMeta{Name: "by-hand", Namespace: ctx.Namespace},
+				Spec: vmopv1.VirtualMachineClassInventorySpec{
+					Source: vmopv1.VirtualMachineClassInventorySourceInventory,
+					Zone:   "zone-a",
+				},
 			}
+			Expect(ctx.Client.Create(ctx, inv)).To(Succeed())
 
-			It("Should persist the zones", func() {
-				Expect(updateStatus()).To(Succeed())
+			status = vmopv1.VirtualMachineClassInventoryStatus{
+				CPU: &vmopv1.IntRange{
+					Min:     ptr.To[int32](1),
+					Max:     ptr.To[int32](6),
+					Default: ptr.To[int32](2),
+				},
+				CPUAdvanced: &vmopv1.VirtualMachineClassCPUAdvancedPolicy{
+					IOMMUEnabled: &vmopv1.BoolPolicy{Default: ptr.To(false), AllowOverride: ptr.To(true)},
+					LatencySensitivity: &vmopv1.EnumPolicy{
+						Default: ptr.To("Normal"),
+						Allowed: &[]string{"Normal", "High"},
+					},
+					Topology: &vmopv1.VirtualMachineClassCPUTopologyPolicy{
+						CoresPerSocket: &vmopv1.IntRange{Min: ptr.To[int32](1), Max: ptr.To[int32](6), Default: ptr.To[int32](1)},
+					},
+				},
+				Conditions: []metav1.Condition{{
+					Type:               vmopv1.VirtualMachineClassConditionCompatible,
+					Status:             metav1.ConditionFalse,
+					Reason:             vmopv1.VirtualMachineClassReasonNotCompliant,
+					Message:            "memory: default 8Gi exceeds max 4Gi",
+					LastTransitionTime: metav1.Now(),
+				}},
+				Resources: &vmopv1.VirtualMachineClassResources{
+					Requests: vmopv1.VirtualMachineClassResourcePolicy{
+						CPUFrequency: &vmopv1.CPUFrequencyRange{
+							Min:     ptr.To(vmopv1.CPUFrequency("200MHz")),
+							Max:     ptr.To(vmopv1.CPUFrequency("2.4GHz")),
+							Default: ptr.To(vmopv1.CPUFrequency("1GHz")),
+						},
+					},
+				},
+				ReservedProfileName: &vmopv1.EnumPolicy{
+					Default: ptr.To("gold"),
+					Allowed: &[]string{"gold", "silver"},
+				},
+				Hardware: &vmopv1.VirtualMachineClassZoneHardware{
+					VGPUs: &vmopv1.VGPUDeviceResolvedListPolicy{
+						Count:   &vmopv1.CountRange{Min: ptr.To[int32](0), Max: ptr.To[int32](4)},
+						Default: []vmopv1.VGPUDevice{{Name: "gpu-0", ProfileName: "profile-a"}},
+						Allowed: &[]vmopv1.VGPUDeviceResolvedAllowed{{
+							ProfileNames: []string{"profile-a", "profile-b"},
+							Count:        &vmopv1.CountRange{Max: ptr.To[int32](1)},
+						}},
+					},
+					DynamicDirectPathIODevices: &vmopv1.DynamicDirectPathIODeviceResolvedListPolicy{
+						Default: []vmopv1.DynamicDirectPathIODevice{
+							{Name: "dev-0", VendorID: 4318, DeviceID: 8000, CustomLabel: "gpu-0"},
+						},
+						Allowed: &[]vmopv1.DynamicDirectPathIODeviceResolvedAllowed{{
+							Devices: []vmopv1.DynamicDirectPathIODeviceMatcher{{VendorID: ptr.To[int64](4318), DeviceID: ptr.To[int64](8000)}},
+						}},
+					},
+				},
+				Network: &vmopv1.VirtualMachineClassNetwork{
+					Interfaces: &vmopv1.NetworkInterfaceListPolicy{
+						Count: &vmopv1.CountRange{Min: ptr.To[int32](1), Max: ptr.To[int32](2)},
+					},
+				},
+				Advanced: &vmopv1.VirtualMachineClassZoneAdvancedPolicy{
+					PreferHTEnabled:               &vmopv1.BoolPolicy{Default: ptr.To(true), AllowOverride: ptr.To(true)},
+					ChangeBlockTracking:           &vmopv1.ChangeBlockTrackingPolicy{Default: ptr.To(true)},
+					BootDiskCapacity:              &vmopv1.BootDiskCapacityPolicy{Default: ptr.To(resource.MustParse("20Gi"))},
+					DefaultVolumeProvisioningMode: &vmopv1.VolumeProvisioningModePolicy{},
+				},
+				BootOptions: &vmopv1.VirtualMachineClassBootOptionsPolicy{
+					BootRetry:      &vmopv1.BootRetryPolicy{Default: vmopv1.VirtualMachineBootOptionsBootRetryEnabled},
+					BootRetryDelay: &vmopv1.BootRetryDelayPolicy{Default: &metav1.Duration{Duration: 10 * time.Second}},
+				},
+			}
+		})
 
-				obj := &vmopv1.VirtualMachineClass{}
-				Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(vmClass), obj)).To(Succeed())
-				Expect(obj.Status.Zones).To(HaveLen(1))
-				z := obj.Status.Zones[0]
-				Expect(z.Memory).To(BeNil())
-				Expect(z.CPU.Default).To(HaveValue(Equal(int32(2))))
-				Expect(z.CPUAdvanced.IOMMUEnabled.Default).To(HaveValue(BeFalse()))
-				Expect(z.Conditions).To(HaveLen(1))
-				Expect(z.Resources.Requests.CPUFrequency.Max).To(HaveValue(Equal(vmopv1.CPUFrequency("2.4GHz"))))
-				Expect(z.ReservedProfileName.Allowed).To(HaveValue(ConsistOf("gold", "silver")))
-				Expect(z.Hardware.VGPUs.Default).To(HaveLen(1))
-				Expect(z.Hardware.DynamicDirectPathIODevices.Default[0].CustomLabel).To(Equal("gpu-0"))
-				Expect(z.Network.Interfaces.Count.Max).To(HaveValue(Equal(int32(2))))
-				Expect(z.Advanced.PreferHTEnabled.Default).To(HaveValue(BeTrue()))
-			})
+		// The controller also writes this inventory, and clears its status because
+		// the namespace has no class. A dry run validates the status and returns
+		// what would be stored, and a patch does not conflict with the controller.
+		updateStatus := func() error {
+			base := inv.DeepCopy()
+			inv.Status = status
+			return ctx.Client.Status().Patch(ctx, inv, client.MergeFrom(base), client.DryRunAll)
+		}
 
-			It("Should reject a default outside the bounds", func() {
-				zone.CPU.Default = ptr.To[int32](8)
-				Expect(updateStatus()).To(MatchError(ContainSubstring("default must not exceed max")))
-			})
+		It("Should persist the sections", func() {
+			Expect(updateStatus()).To(Succeed())
 
-			It("Should reject a default that is not allowed", func() {
-				zone.ReservedProfileName.Default = ptr.To("bronze")
-				Expect(updateStatus()).To(MatchError(ContainSubstring("default must be allowed")))
-			})
+			z := inv.Status
+			Expect(z.Memory).To(BeNil())
+			Expect(z.CPU.Default).To(HaveValue(Equal(int32(2))))
+			Expect(z.CPUAdvanced.IOMMUEnabled.Default).To(HaveValue(BeFalse()))
+			Expect(z.Conditions).To(HaveLen(1))
+			Expect(z.Resources.Requests.CPUFrequency.Max).To(HaveValue(Equal(vmopv1.CPUFrequency("2.4GHz"))))
+			Expect(z.ReservedProfileName.Allowed).To(HaveValue(ConsistOf("gold", "silver")))
+			Expect(z.Hardware.VGPUs.Default).To(HaveLen(1))
+			Expect(z.Hardware.DynamicDirectPathIODevices.Default[0].CustomLabel).To(Equal("gpu-0"))
+			Expect(z.Network.Interfaces.Count.Max).To(HaveValue(Equal(int32(2))))
+			Expect(z.Advanced.PreferHTEnabled.Default).To(HaveValue(BeTrue()))
+			Expect(z.Advanced.ChangeBlockTracking.Default).To(HaveValue(BeTrue()))
+			Expect(z.Advanced.BootDiskCapacity.Default.Equal(resource.MustParse("20Gi"))).To(BeTrue())
+			Expect(z.Advanced.DefaultVolumeProvisioningMode).ToNot(BeNil())
+			Expect(z.BootOptions.BootRetryDelay.Default.Duration).To(Equal(10 * time.Second))
+		})
+
+		It("Should accept bounds and allowed values with no default", func() {
+			status.CPU.Default = nil
+			status.CPUAdvanced.LatencySensitivity.Default = nil
+			status.CPUAdvanced.Topology.CoresPerSocket.Default = nil
+			status.CPUAdvanced.Topology.VNUMANodeCount = vmopv1.FixedClassInt(2)
+			status.Resources.Requests.CPUFrequency.Default = nil
+			status.ReservedProfileName.Default = nil
+			Expect(updateStatus()).To(Succeed())
+		})
+
+		It("Should reject a default outside the bounds", func() {
+			status.CPU.Default = ptr.To[int32](8)
+			Expect(updateStatus()).To(MatchError(ContainSubstring("default must not exceed max")))
+		})
+
+		It("Should reject a default that is not allowed", func() {
+			status.ReservedProfileName.Default = ptr.To("bronze")
+			Expect(updateStatus()).To(MatchError(ContainSubstring("default must be allowed")))
+		})
+
+		It("Should reject an allowed value that is listed twice", func() {
+			status.ReservedProfileName.Allowed = &[]string{"gold", "silver", "gold"}
+			Expect(updateStatus()).To(MatchError(ContainSubstring("Duplicate value")))
 		})
 	})
 }

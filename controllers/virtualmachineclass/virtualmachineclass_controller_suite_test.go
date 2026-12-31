@@ -19,7 +19,13 @@ import (
 )
 
 var suite = builder.NewTestSuiteForControllerWithContext(
-	pkgcfg.NewContextWithDefaultConfig(),
+	// The controllers only create inventories, and only watch what they depend
+	// on, when this feature is on.
+	pkgcfg.UpdateContext(
+		pkgcfg.NewContextWithDefaultConfig(),
+		func(config *pkgcfg.Config) {
+			config.Features.VMServiceClasslessVM = true
+		}),
 	virtualmachineclass.AddToManager,
 	manager.InitializeProvidersNoopFn)
 

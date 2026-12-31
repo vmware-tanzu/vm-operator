@@ -145,10 +145,11 @@ func unitTests() {
 			Expect(result).To(Equal(ctrl.Result{}))
 		})
 
-		It("publishes the minimum host CPU frequency from inventory even when discovery is cached", func() {
+		It("publishes the host CPU frequency and NUMA node limits from inventory even when discovery is cached", func() {
 			mhz := int64(2400)
+			numaNodes := int32(2)
 			provider.GetEnvironmentBrowserInventoryFn = func(context.Context, string) (providers.EnvironmentBrowserInventory, error) {
-				return providers.EnvironmentBrowserInventory{Revision: "hosts-1", MinHostCPUMHz: mhz}, nil
+				return providers.EnvironmentBrowserInventory{Revision: "hosts-1", MinHostCPUMHz: mhz, MaxHostNumaNodes: numaNodes}, nil
 			}
 			calls := 0
 			provider.GetVirtualMachineConfigTargetFn = func(context.Context, string) (*vimtypes.ConfigTarget, []vimtypes.VirtualMachineConfigOptionDescriptor, error) {
@@ -160,14 +161,17 @@ func unitTests() {
 			var got vimv1.ConfigTarget
 			Expect(client.Get(ctx, objReq.NamespacedName, &got)).To(Succeed())
 			Expect(got.Status.MinHostCPUMHz).To(Equal(int64(2400)))
+			Expect(got.Status.MaxHostNumaNodes).To(Equal(int32(2)))
 
-			// A frequency change under the same revision is still published
-			// and does not trigger an EnvironmentBrowser query.
+			// A change under the same revision is still published and does
+			// not trigger an EnvironmentBrowser query.
 			mhz = 1800
+			numaNodes = 4
 			_, err = reconciler.Reconcile(ctx, objReq)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(client.Get(ctx, objReq.NamespacedName, &got)).To(Succeed())
 			Expect(got.Status.MinHostCPUMHz).To(Equal(int64(1800)))
+			Expect(got.Status.MaxHostNumaNodes).To(Equal(int32(4)))
 			Expect(calls).To(Equal(1))
 		})
 
@@ -730,6 +734,71 @@ func unitTests() {
 			})
 		})
 
+		DescribeTable("does not use the status of a cluster that is gone, also when vCenter is then unreachable",
+			func(inventoryFails bool) {
+				get := func() *vimv1.ConfigTarget {
+					GinkgoHelper()
+					got := &vimv1.ConfigTarget{}
+					Expect(client.Get(ctx, ctrlclient.ObjectKeyFromObject(obj), got)).To(Succeed())
+					return got
+				}
+				setInventoryErr := func(err error) {
+					provider.GetEnvironmentBrowserInventoryFn = func(context.Context, string) (providers.EnvironmentBrowserInventory, error) {
+						// A new revision, so that the config target is queried again.
+						return providers.EnvironmentBrowserInventory{Revision: fmt.Sprintf("%v-%v", err, queryErr)}, err
+					}
+				}
+
+				// The fake client does not set the generation.
+				const generation = int64(2)
+				got := get()
+				got.Generation = generation
+				Expect(client.Update(ctx, got)).To(Succeed())
+
+				By("reading the cluster, and keeping its status when vCenter is unreachable")
+				setInventoryErr(nil)
+				_, err := reconciler.Reconcile(ctx, objReq)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(get().Status.ObservedGeneration).To(Equal(generation))
+				setInventoryErr(errors.New("unreachable"))
+				_, err = reconciler.Reconcile(ctx, objReq)
+				Expect(err).To(HaveOccurred())
+				Expect(get().Status.ObservedGeneration).To(Equal(generation))
+
+				By("removing the cluster")
+				notFound := soap.WrapVimFault(&vimtypes.ManagedObjectNotFound{
+					Obj: vimtypes.ManagedObjectReference{Type: "ClusterComputeResource", Value: clusterMoID},
+				})
+				if inventoryFails {
+					setInventoryErr(notFound)
+				} else {
+					queryErr = notFound
+					setInventoryErr(nil)
+				}
+				_, err = reconciler.Reconcile(ctx, objReq)
+				Expect(err).To(HaveOccurred())
+				Expect(pkgcond.GetReason(get(), vimv1.ReadyConditionType)).To(Equal(configtarget.ClusterNotFoundReason))
+				Expect(get().Status.ObservedGeneration).To(BeZero())
+
+				By("making vCenter unreachable")
+				setInventoryErr(errors.New("unreachable"))
+				_, err = reconciler.Reconcile(ctx, objReq)
+				Expect(err).To(HaveOccurred())
+				Expect(pkgcond.GetReason(get(), vimv1.ReadyConditionType)).To(Equal(configtarget.ClusterInventoryFailedReason))
+				Expect(get().Status.ObservedGeneration).To(BeZero())
+
+				By("reading the cluster again")
+				queryErr = nil
+				setInventoryErr(nil)
+				_, err = reconciler.Reconcile(ctx, objReq)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(pkgcond.IsTrue(get(), vimv1.ReadyConditionType)).To(BeTrue())
+				Expect(get().Status.ObservedGeneration).To(Equal(generation))
+			},
+			Entry("when the inventory read reports it", true),
+			Entry("when the config target query reports it", false),
+		)
+
 		When("the cluster inventory cannot be read", func() {
 			It("marks Ready=False with ClusterInventoryFailed and does not query the config target", func() {
 				queried := false
@@ -902,6 +971,37 @@ func vcsimTests() {
 			removed, err := provider.GetEnvironmentBrowserInventory(vcsimCtx, ccr.Reference().Value)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(removed.MinHostCPUMHz).To(Equal(int64(3000)))
+		})
+
+		It("reports the largest host NUMA node count and detects changes", func() {
+			provider := reconciler.VMProvider
+			first, err := provider.GetEnvironmentBrowserInventory(vcsimCtx, ccr.Reference().Value)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(first.MaxHostNumaNodes).To(BeNumerically(">", 0))
+			hosts, err := ccr.Hosts(vcsimCtx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(hosts).To(HaveLen(2))
+			simCtx := vcsimCtx.SimulatorContext()
+			setNumaNodes := func(i int, n int32) {
+				host := simCtx.Map.Get(hosts[i].Reference()).(*simulator.HostSystem)
+				// Copy the hardware info, which vcsim hosts may share.
+				hw := *host.Hardware
+				numa := *hw.NumaInfo
+				numa.NumNodes = n
+				hw.NumaInfo = &numa
+				simCtx.Map.Update(simCtx, host, []vimtypes.PropertyChange{{Name: "hardware", Val: &hw}})
+			}
+			setNumaNodes(0, 4)
+			setNumaNodes(1, 2)
+			largest, err := provider.GetEnvironmentBrowserInventory(vcsimCtx, ccr.Reference().Value)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(largest.MaxHostNumaNodes).To(Equal(int32(4)))
+			Expect(largest.Revision).NotTo(Equal(first.Revision))
+			cluster := simCtx.Map.Get(ccr.Reference())
+			simCtx.Map.Update(simCtx, cluster, []vimtypes.PropertyChange{{Name: "host", Val: []vimtypes.ManagedObjectReference{hosts[1].Reference()}}})
+			removed, err := provider.GetEnvironmentBrowserInventory(vcsimCtx, ccr.Reference().Value)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(removed.MaxHostNumaNodes).To(Equal(int32(2)))
 		})
 
 		It("maps device inventory from a QueryConfigTarget result fed through the real EnvironmentBrowser", func() {

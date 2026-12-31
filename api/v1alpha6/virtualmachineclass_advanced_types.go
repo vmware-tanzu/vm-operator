@@ -79,13 +79,13 @@ type Int32ListPolicy struct {
 	// +kubebuilder:validation:items:Maximum=2147483647
 	Default *[]int32 `json:"default,omitempty"`
 
-	// Allowed lists the values a VM may have, at most 64 unique values, each 0 or
+	// Allowed lists the values a VM may have, at most 256 unique values, each 0 or
 	// greater. When set, a value that is not listed is not permitted, and when
 	// empty, no value is permitted.
 	// If unset, any valid value is allowed.
 	// +optional
 	// +listType=set
-	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:MaxItems=256
 	// +kubebuilder:validation:items:Minimum=0
 	// +kubebuilder:validation:items:Maximum=2147483647
 	Allowed *[]int32 `json:"allowed,omitempty"`

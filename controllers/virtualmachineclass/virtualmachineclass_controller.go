@@ -7,6 +7,7 @@ package virtualmachineclass
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/cespare/xxhash/v2"
 	"github.com/go-logr/logr"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	ctrlbuilder "sigs.k8s.io/controller-runtime/pkg/builder"
@@ -24,9 +26,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
-	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
-
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
@@ -34,6 +35,7 @@ import (
 	"github.com/vmware-tanzu/vm-operator/pkg/patch"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
 	"github.com/vmware-tanzu/vm-operator/pkg/record"
+	pkgvmclass "github.com/vmware-tanzu/vm-operator/pkg/vmclass"
 )
 
 // AddToManager adds this package's controller to the provided manager.
@@ -54,7 +56,11 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 	)
 
 	builder := ctrl.NewControllerManagedBy(mgr).
-		For(controlledType)
+		For(controlledType).
+		WithOptions(controller.Options{
+			MaxConcurrentReconciles: ctx.GetMaxConcurrentReconciles(controllerNameShort, 1),
+			LogConstructor:          pkglog.ControllerLogConstructor(controllerNameShort, controlledType, mgr.GetScheme()),
+		})
 
 	// A class whose defaults need zone data that was not available when it
 	// was written is written again once the data is, see nudgeZoneBackfill.
@@ -73,12 +79,19 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 		}
 	}
 
-	return builder.
-		WithOptions(controller.Options{
-			MaxConcurrentReconciles: ctx.GetMaxConcurrentReconciles(controllerNameShort, 1),
-			LogConstructor:          pkglog.ControllerLogConstructor(controllerNameShort, controlledType, mgr.GetScheme()),
-		}).
-		Complete(r)
+	// The inventories, which the class status is read from, exist only when this
+	// feature is on.
+	if pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
+		if err := indexFields(ctx, mgr); err != nil {
+			return err
+		}
+		builder = watchForClassStatus(ctx, mgr.GetClient(), builder)
+		if err := addInventoryToManager(ctx, mgr); err != nil {
+			return err
+		}
+	}
+
+	return builder.Complete(r)
 }
 
 // cpuMinFrequencyFn returns the function that reads the minimum host CPU
@@ -139,6 +152,9 @@ type Reconciler struct {
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclasses/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclassinstances,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclassinstances/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclassinventories,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=vmoperator.vmware.com,resources=virtualmachineclassinventories/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=topology.tanzu.vmware.com,resources=availabilityzones;zones,verbs=get;list;watch
 // +kubebuilder:rbac:groups=vim.vmware.com,resources=configtargets;virtualmachineconfigoptions;virtualmachineguestoptions,verbs=get;list;watch
 
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result, reterr error) {
@@ -178,6 +194,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 	}
 	defer func() {
 		if err := patchHelper.Patch(ctx, vmClass); err != nil {
+			// The class was deleted while its status was computed. The patch
+			// helper aggregates errors, so look the class up again.
+			if apierrors.IsNotFound(r.Get(ctx, req.NamespacedName, &vmopv1.VirtualMachineClass{})) {
+				return
+			}
 			if reterr == nil {
 				reterr = err
 			}
@@ -199,14 +220,85 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 }
 
 func (r *Reconciler) ReconcileNormal(vmClassCtx *pkgctx.VirtualMachineClassContext) error {
+	// The status is display only, so a failure to compute it does not stop
+	// the instances below from being reconciled.
+	var statusErr error
+	if pkgcfg.FromContext(vmClassCtx).Features.VMServiceClasslessVM {
+		statusErr = r.reconcileStatus(vmClassCtx)
+	}
+
 	// Reconcile VM class instances if the Supervisor supports it.
 	if pkgcfg.FromContext(vmClassCtx).Features.ImmutableClasses {
 		vmClassCtx.Logger.Info("Reconciling VirtualMachineClassInstances for VM class")
 		if err := r.reconcileInstance(vmClassCtx); err != nil {
-			return err
+			return errors.Join(statusErr, err)
 		}
 	}
 
+	return statusErr
+}
+
+// reconcileStatus creates the inventories that show the class, and sets the
+// conditions of the class from what was computed for it in each of its zones.
+// The inventory reconciler writes the status of the inventories. A change of a
+// computed result reconciles the class again.
+//
+// When the class cannot be evaluated, it is marked not ready.
+func (r *Reconciler) reconcileStatus(vmClassCtx *pkgctx.VirtualMachineClassContext) error {
+	class := vmClassCtx.VMClass
+
+	err := r.reconcileInventories(vmClassCtx, class)
+	switch {
+	case err == nil:
+	case apierrors.IsConflict(err), apierrors.IsAlreadyExists(err):
+		// A stale cache causes these two, and the retry succeeds. They say
+		// nothing about the class, so its conditions are not changed.
+	default:
+		pkgvmclass.SetEvaluationFailed(class)
+	}
+	return err
+}
+
+func (r *Reconciler) reconcileInventories(
+	ctx context.Context,
+	class *vmopv1.VirtualMachineClass) error {
+
+	src, err := sourceFor(ctx, r.Client, class)
+	if err != nil {
+		return err
+	}
+	if err := src.apply(ctx, r.Client); err != nil {
+		return err
+	}
+
+	systemClass, err := getSystemClass(ctx, r.Client, class)
+	if err != nil {
+		return err
+	}
+	if systemClass == nil {
+		pkgvmclass.SetNotEvaluated(class)
+		return nil
+	}
+
+	zones := src.classZones(class)
+	results := make([]pkgvmclass.Result, len(zones))
+	for i, zone := range zones {
+		if !src.hasZone(zone) || !pkgvmclass.HasZone(systemClass, zone) {
+			results[i] = pkgvmclass.Result{Name: zone, NotAvailable: true}
+			continue
+		}
+		status, err := storedResult(ctx, r.Client, systemClass, zone)
+		if err != nil {
+			return err
+		}
+		if status != nil && status.ClassGeneration != systemClass.Generation {
+			// The result is of an older spec. The inventory is computed again,
+			// and that reconciles this class again.
+			return nil
+		}
+		results[i] = pkgvmclass.Result{Name: zone, Status: status}
+	}
+	pkgvmclass.SetClassStatus(class, results)
 	return nil
 }
 

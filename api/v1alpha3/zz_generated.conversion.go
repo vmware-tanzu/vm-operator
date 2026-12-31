@@ -2153,7 +2153,6 @@ func Convert_v1alpha3_VirtualMachineClassStatus_To_v1alpha6_VirtualMachineClassS
 func autoConvert_v1alpha6_VirtualMachineClassStatus_To_v1alpha3_VirtualMachineClassStatus(in *v1alpha6.VirtualMachineClassStatus, out *VirtualMachineClassStatus, s conversion.Scope) error {
 	// WARNING: in.ObservedGeneration requires manual conversion: does not exist in peer-type
 	// WARNING: in.Conditions requires manual conversion: does not exist in peer-type
-	// WARNING: in.Zones requires manual conversion: does not exist in peer-type
 	return nil
 }
 

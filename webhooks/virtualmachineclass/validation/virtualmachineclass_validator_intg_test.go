@@ -415,6 +415,63 @@ func intgTestsValidateCreate() {
 		}, true),
 	)
 
+	Context("classes converted from v1alpha5", func() {
+		// convert returns the class a v1alpha5 client's class becomes, in the
+		// namespace of the test.
+		convert := func(items ...map[string]string) *vmopv1.VirtualMachineClass {
+			GinkgoHelper()
+			raw, err := json.Marshal(map[string]any{"extraConfig": items})
+			Expect(err).ToNot(HaveOccurred())
+			legacy := &vmopv1a5.VirtualMachineClass{}
+			Expect(legacy.ConvertFrom(ctx.vmClass)).To(Succeed())
+			legacy.Annotations = nil
+			legacy.Spec.ConfigSpec = raw
+			hub := &vmopv1.VirtualMachineClass{}
+			Expect(legacy.ConvertTo(hub)).To(Succeed())
+			Expect(hub.Spec.Advanced.ExtraConfig.Allowed).To(HaveValue(HaveLen(len(items))))
+			return hub
+		}
+
+		It("meet the schema of a class and of a class instance", func() {
+			hub := convert(
+				map[string]string{"key": "example.a", "value": "1"},
+				map[string]string{"key": "example.empty", "value": ""},
+				map[string]string{"key": "example.[b]*", "value": `C:\x\*`},
+			)
+			Expect(ctx.Client.Create(ctx, hub)).To(Succeed())
+			instance := &vmopv1.VirtualMachineClassInstance{
+				ObjectMeta: metav1.ObjectMeta{GenerateName: "converted-", Namespace: hub.Namespace},
+				Spec:       vmopv1.VirtualMachineClassInstanceSpec{VirtualMachineClassSpec: hub.Spec},
+			}
+			Expect(ctx.Client.Create(ctx, instance)).To(Succeed())
+		})
+
+		It("are admitted at the largest size", func() {
+			items := make([]map[string]string, 256)
+			for i := range items {
+				items[i] = map[string]string{"key": fmt.Sprintf("example.key%d", i), "value": strings.Repeat("v", 1024)}
+			}
+			Expect(ctx.Client.Create(ctx, convert(items...))).To(Succeed())
+		})
+	})
+
+	It("rejects a customised class too large for older API versions to read", func() {
+		items := make([]vmopv1common.KeyValuePair, 256)
+		for i := range items {
+			items[i] = vmopv1common.KeyValuePair{Key: fmt.Sprintf("example.key%d", i), Value: strings.Repeat("v", 1024)}
+		}
+		vmClass := ctx.vmClass.DeepCopy()
+		vmClass.Spec.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
+			ExtraConfig: &vmopv1.ExtraConfigListPolicy{Default: items},
+		}
+		Expect(ctx.Client.Create(ctx, vmClass)).To(MatchError(ContainSubstring("too large for older API versions to read")))
+
+		vmClass.Spec.Advanced.ExtraConfig.Default = items[:200]
+		Expect(ctx.Client.Create(ctx, vmClass)).To(Succeed())
+		vmClass.Spec.Advanced.ExtraConfig.Default = items
+		Expect(ctx.Client.Update(ctx, vmClass)).To(MatchError(ContainSubstring("too large for older API versions to read")))
+	})
+
 	quantityRange := func(minimum, maximum, def string) *vmopv1.ResourceQuantityRange {
 		r := &vmopv1.ResourceQuantityRange{}
 		for _, b := range []struct {

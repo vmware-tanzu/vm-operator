@@ -661,11 +661,40 @@ func unitTestsValidateCreate() {
 			Expect(response.Allowed).To(BeTrue())
 			Expect(response.Warnings).To(ConsistOf(ContainSubstring("numa.vcpu.preferHT")))
 		})
-		It("allows an unrelated item without a warning", func() {
+		It("denies an item that belongs in spec.advanced.extraConfig", func() {
 			response := createRaw(raw(item("example.thing", "x")), nil)
+			Expect(response.Allowed).To(BeFalse())
+			Expect(string(response.Result.Reason)).To(ContainSubstring("spec.configSpec.extraConfig[example.thing]"))
+		})
+		It("allows an item spec.advanced.extraConfig does not accept without a warning", func() {
+			response := createRaw(raw(item("ethernet0.ctxPerDev", "1")), nil)
 			Expect(response.Allowed).To(BeTrue())
 			Expect(response.Warnings).To(BeEmpty())
 		})
+		It("allows a value too long for spec.advanced.extraConfig, with a warning", func() {
+			response := createRaw(raw(item("example.long", strings.Repeat("v", 1025))), nil)
+			Expect(response.Allowed).To(BeTrue())
+			Expect(response.Warnings).To(ConsistOf(ContainSubstring("example.long")))
+		})
+		DescribeTable("the length of a typed value",
+			func(length int, allowed bool) {
+				response := createRaw("", &vmopv1.VirtualMachineClassAdvancedPolicy{
+					ExtraConfig: &vmopv1.ExtraConfigListPolicy{Default: []vmopv1common.KeyValuePair{
+						{Key: "example.long", Value: strings.Repeat("v", length)},
+					}},
+				})
+				Expect(response.Allowed).To(Equal(allowed))
+				if !allowed {
+					Expect(string(response.Result.Reason)).To(And(
+						ContainSubstring("spec.advanced.extraConfig.default[0].value"),
+						ContainSubstring("example.long"),
+						ContainSubstring("1024")))
+				}
+			},
+			Entry("allows 1,024 characters", 1024, true),
+			Entry("denies 1,025 characters", 1025, false),
+		)
+
 	})
 }
 

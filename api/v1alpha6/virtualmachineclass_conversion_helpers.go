@@ -214,6 +214,9 @@ func RestoreClassPolicies(dst, preserved, projected *VirtualMachineClassSpec) {
 	restoreClassNewFields(dst, preserved, projected)
 	restoreUnchangedClassPolicy(&dst.ReservedProfileName, preserved.ReservedProfileName, projected.ReservedProfileName)
 	restoreUnchangedClassPolicy(&dst.Network, preserved.Network, projected.Network)
+	// A restored default supplies its item, so the raw copy that promotion left
+	// behind because it is too long to fix is stale.
+	DropElevatedClassExtraConfig(dst)
 }
 
 func restoreUnchangedClassPolicy[T any](dst *T, preserved, projected T) {
@@ -399,6 +402,7 @@ func restoreClassSpec[S any](
 	up func(*S, *VirtualMachineClassSpec, apiconversion.Scope) error,
 	s apiconversion.Scope,
 ) error {
+	preserved = withRebuiltExtraConfig(preserved, out)
 	// The marker for a ConfigSpec that conversion created is not a ConfigSpec, so
 	// the baseline starts from none, as the class did before conversion.
 	base := preserved

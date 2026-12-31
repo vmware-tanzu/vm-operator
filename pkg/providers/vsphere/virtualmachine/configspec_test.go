@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -3017,6 +3018,25 @@ var _ = Describe("ClassConfigSpecFromClassSpec", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(config.ExtraConfig).To(BeEmpty())
 	})
+
+	DescribeTable("typed devices next to a raw ConfigSpec",
+		func(configSpec string, want int) {
+			got, err := virtualmachine.ClassConfigSpecFromClassSpec(context.Background(), &vmopv1.VirtualMachineClassSpec{
+				ConfigSpec: json.RawMessage(configSpec),
+				Hardware: vmopv1.VirtualMachineClassHardware{
+					VGPUs: &vmopv1.VGPUDeviceListPolicy{Default: []vmopv1.VGPUDevice{{Name: "gpu0", ProfileName: "profile"}}},
+				},
+			})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(got.DeviceChange).To(HaveLen(want))
+		},
+		Entry("are added with no ConfigSpec", ``, 1),
+		Entry("are added when only an over-long extraConfig value stayed raw",
+			`{"_typeName":"VirtualMachineConfigSpec","extraConfig":[{"_typeName":"OptionValue","key":"example.long","value":{"_typeName":"string","_value":"`+strings.Repeat("v", 1025)+`"}}]}`, 1),
+		Entry("are ignored next to another setting, as in 9.1", `{"_typeName":"VirtualMachineConfigSpec","annotation":"x"}`, 0),
+		Entry("are ignored next to a reserved key, as in 9.1",
+			`{"_typeName":"VirtualMachineConfigSpec","extraConfig":[{"_typeName":"OptionValue","key":"ethernet0.ctxPerDev","value":{"_typeName":"string","_value":"1"}}]}`, 0),
+	)
 
 	It("preserves raw ConfigSpec device precedence over typed defaults", func() {
 		classConfig := vimtypes.VirtualMachineConfigSpec{

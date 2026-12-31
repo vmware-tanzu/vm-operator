@@ -82,12 +82,8 @@ func defaultWithin[T any](
 		where = " " + where
 	}
 	if d := a.Default; d != nil {
-		if b.Max != nil && compare(*d, *b.Max) > 0 {
-			issues.notCompliantf(field, "default %s is above the maximum %s%s", str(*d), str(*b.Max), where)
-			return false
-		}
-		if b.Min != nil && compare(*d, *b.Min) < 0 {
-			issues.notCompliantf(field, "default %s is below the minimum %s%s", str(*d), str(*b.Min), where)
+		if why := checkBounds(b.Min, b.Max, *d, compare, str); why != "" {
+			issues.notCompliantf(field, "default %s %s%s", str(*d), why, where)
 			return false
 		}
 	}

@@ -350,11 +350,8 @@ func checkInt32List(path *field.Path, p *vmopv1.Int32ListPolicy, v []int32, issu
 		countf(path, p.Count, len(v), issues)
 	}
 	for i, x := range v {
-		switch {
-		case slices.Contains(p.Denied, x):
-			issues.notCompliantf(path.Index(i).String(), "%d is denied", x)
-		case p.Allowed != nil && !slices.Contains(*p.Allowed, x):
-			issues.notCompliantf(path.Index(i).String(), "%d is not allowed", x)
+		if why := checkInt32(p, x); why != "" {
+			issues.notCompliantf(path.Index(i).String(), "%d %s", x, why)
 		}
 	}
 }
@@ -374,9 +371,7 @@ func checkVGPUs(
 	allowed := ptrOr(p.Allowed)
 	n := make([]int, len(*allowed))
 	for i, d := range v {
-		if slices.ContainsFunc(p.Denied, func(m vmopv1.VGPUDeviceMatcher) bool {
-			return matchPattern(m.ProfileName, d.ProfileName)
-		}) {
+		if vgpuDenied(p, d.ProfileName) {
 			issues.notCompliantf(path.Index(i).String(), "profile %q is denied", d.ProfileName)
 			continue
 		}
@@ -427,9 +422,7 @@ func checkDevices(
 			continue
 		}
 		ven, dev := *d.VendorID, *d.DeviceID
-		if slices.ContainsFunc(p.Denied, func(m vmopv1.DynamicDirectPathIODeviceMatcher) bool {
-			return deviceMatches(m, ven, dev)
-		}) {
+		if deviceDenied(p, ven, dev) {
 			issues.notCompliantf(path.Index(i).String(), "vendor %d, device %d is denied", ven, dev)
 			continue
 		}

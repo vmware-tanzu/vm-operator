@@ -26,6 +26,18 @@ func checkBounds[T any](lo, hi *T, v T, compare func(x, y T) int, str func(T) st
 	return ""
 }
 
+// checkInt32 returns why a policy for a list of integers does not permit v,
+// or "".
+func checkInt32(p *vmopv1.Int32ListPolicy, v int32) string {
+	switch {
+	case slices.Contains(p.Denied, v):
+		return "is denied"
+	case p.Allowed != nil && !slices.Contains(*p.Allowed, v):
+		return "is not allowed"
+	}
+	return ""
+}
+
 func checkIntRange(p *vmopv1.IntRange, v int32) string {
 	if v == 0 {
 		return ""

@@ -7,6 +7,7 @@ package validation
 import (
 	"fmt"
 	"path"
+	"unicode/utf8"
 
 	"k8s.io/apimachinery/pkg/util/validation/field"
 
@@ -14,6 +15,11 @@ import (
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 )
+
+// maxExtraConfigValueLength is the longest value a class may supply in
+// spec.advanced.extraConfig. It is the longest value a policy can name in
+// allowed, so a longer one could not be fixed.
+const maxExtraConfigValueLength = 1024
 
 // validateAdvancedPolicies checks the relationships between the fields of
 // spec.advanced that CEL cannot evaluate: string patterns use path.Match, and
@@ -100,6 +106,13 @@ func validateExtraConfig(p *field.Path, policy *vmopv1.ExtraConfigListPolicy, st
 			continue
 		}
 		seenKeys[item.Key] = true
+		if n := utf8.RuneCountInString(item.Value); n > maxExtraConfigValueLength {
+			// Not Invalid, which would repeat the value in the message.
+			errs = append(errs, field.Forbidden(ip.Child("value"), fmt.Sprintf(
+				"the value of key %q has %d characters, more than the limit of %d; set it in spec.configSpec.extraConfig instead",
+				item.Key, n, maxExtraConfigValueLength)))
+			continue
+		}
 		if stored[item.Key] {
 			// Already on the class; only the policy relations below apply.
 			errs = append(errs, validateExtraConfigDefault(ip, policy, allowed, item)...)

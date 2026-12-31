@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 
@@ -95,7 +96,7 @@ func promoteClassAdvanced(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDoc
 		if key == classPNUMANodeAffinityKey {
 
 			if members := classNUMAMembers(value); members != nil {
-				a.PNUMANodeAffinity = &Int32ListPolicy{Default: members}
+				a.PNUMANodeAffinity = fixedClassNUMAPolicy(members)
 				promoted = true
 			}
 
@@ -108,16 +109,17 @@ func promoteClassAdvanced(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDoc
 			residual = append(residual, raw)
 			continue
 		}
-		// Keys the VM API reserves, and lists longer than the CRD allows,
-		// stay in the raw ConfigSpec as they were.
-		if classExtraConfigKeyStaysRaw(key) || len(defaults) >= classExtraConfigMaxDefaults {
+		// Keys the VM API reserves, items a fixed policy can't hold, and lists
+		// longer than the CRD allows stay in the raw ConfigSpec as they were.
+		if classExtraConfigKeyStaysRaw(key) || !classExtraConfigCanBeFixed(key, value) ||
+			len(defaults) >= classExtraConfigMaxDefaults {
 			residual = append(residual, raw)
 			continue
 		}
 		defaults = append(defaults, vmopv1common.KeyValuePair{Key: key, Value: value})
 	}
 	if len(defaults) > 0 {
-		a.ExtraConfig = &ExtraConfigListPolicy{Default: defaults}
+		a.ExtraConfig = fixedClassExtraConfigPolicy(defaults)
 	}
 	if len(residual) > 0 {
 		if err := doc.Set("extraConfig", residual); err != nil {
@@ -201,10 +203,144 @@ func restoreClassAdvanced(dst, preserved, projected *VirtualMachineClassSpec) {
 		restoreUnchangedClassPolicy(ds[i].policy, *as[i].policy, *ps[i].policy)
 	}
 	restoreUnchangedClassPolicy(&d.PNUMANodeAffinity, a.PNUMANodeAffinity, p.PNUMANodeAffinity)
-	restoreUnchangedClassPolicy(&d.ExtraConfig, a.ExtraConfig, p.ExtraConfig)
+	// A policy whose settings an older writer changed keeps the fixed shape that
+	// promotion gave it, as for the class's size and devices.
+	if !rawExtraConfigDefaultChanged(a.ExtraConfig, dst, projected) {
+		restoreUnchangedClassPolicy(&d.ExtraConfig, a.ExtraConfig, p.ExtraConfig)
+	}
 	if wasAbsent && apiequality.Semantic.DeepEqual(d, &VirtualMachineClassAdvancedPolicy{}) && !apiequality.Semantic.DeepEqual(a, &VirtualMachineClassAdvancedPolicy{}) {
 		dst.Advanced = nil
 	}
+}
+
+// rawExtraConfigDefaultChanged reports whether an older writer changed or
+// removed a default item of the preserved policy that conversion leaves in the
+// raw ConfigSpec, because it is too long for a fixed policy. Such an edit does
+// not show up as a change to the typed policy.
+func rawExtraConfigDefaultChanged(
+	preserved *ExtraConfigListPolicy,
+	written, projected *VirtualMachineClassSpec) bool {
+
+	if preserved == nil {
+		return false
+	}
+	var writtenValues, projectedValues map[string]string
+	for _, item := range preserved.Default {
+		if !classExtraConfigKeyStaysRaw(item.Key) && classExtraConfigCanBeFixed(item.Key, item.Value) {
+			continue
+		}
+		if writtenValues == nil {
+			writtenValues, projectedValues = classRawExtraConfigValues(written), classRawExtraConfigValues(projected)
+		}
+		writtenValue, isWritten := writtenValues[item.Key]
+		projectedValue, isProjected := projectedValues[item.Key]
+		if writtenValue != projectedValue || isWritten != isProjected {
+			return true
+		}
+	}
+	return false
+}
+
+// withoutRebuildableExtraConfig returns the advanced policies to store in the
+// conversion annotation. An ExtraConfig policy that promotion rebuilds from the
+// rendered ConfigSpec is left out: it would repeat every key and value of the
+// class, and an annotation over the API server's size limit makes the class
+// unreadable through the older API versions.
+func withoutRebuildableExtraConfig(in *VirtualMachineClassSpec) *VirtualMachineClassAdvancedPolicy {
+	a := in.Advanced
+	if a == nil || a.ExtraConfig == nil || len(a.ExtraConfig.Default) == 0 ||
+		!apiequality.Semantic.DeepEqual(a.ExtraConfig, fixedClassExtraConfigPolicy(a.ExtraConfig.Default)) {
+		return a
+	}
+	doc, err := ParseClassConfigSpec(in.ConfigSpec)
+	if err != nil || projectClassAdvanced(in, doc) != nil {
+		return a
+	}
+	rebuilt := &VirtualMachineClassSpec{}
+	if promoteClassAdvanced(rebuilt, doc) != nil || rebuilt.Advanced == nil ||
+		!apiequality.Semantic.DeepEqual(rebuilt.Advanced.ExtraConfig, a.ExtraConfig) {
+		return a
+	}
+	stored := *a
+	stored.ExtraConfig = nil
+	if apiequality.Semantic.DeepEqual(stored, VirtualMachineClassAdvancedPolicy{}) {
+		return nil
+	}
+	return &stored
+}
+
+// withRebuiltExtraConfig is the inverse of withoutRebuildableExtraConfig: a
+// preserved spec with no ExtraConfig policy takes the one that promotion built
+// from the older object. When the class had no policy and an older writer added
+// items, the result is the same, because those items are fixed too.
+func withRebuiltExtraConfig(preserved, promoted *VirtualMachineClassSpec) *VirtualMachineClassSpec {
+	if promoted.Advanced == nil || promoted.Advanced.ExtraConfig == nil ||
+		(preserved.Advanced != nil && preserved.Advanced.ExtraConfig != nil) {
+		return preserved
+	}
+	out := preserved.DeepCopy()
+	if out.Advanced == nil {
+		out.Advanced = &VirtualMachineClassAdvancedPolicy{}
+	}
+	out.Advanced.ExtraConfig = promoted.Advanced.ExtraConfig.DeepCopy()
+	return out
+}
+
+// classRawExtraConfigValues returns the string values of the extraConfig items
+// in the raw ConfigSpec of a class, by key.
+func classRawExtraConfigValues(spec *VirtualMachineClassSpec) map[string]string {
+	values := map[string]string{}
+	if len(spec.ConfigSpec) == 0 {
+		return values
+	}
+	doc, err := ParseClassConfigSpec(spec.ConfigSpec)
+	if err != nil {
+		return values
+	}
+	entries, ok := classExtraConfigEntries(doc)
+	if !ok {
+		return values
+	}
+	for _, raw := range entries {
+		if item, err := classExtraConfigStringItem(raw); err == nil && item != nil {
+			values[item.Key] = item.Value
+		}
+	}
+	return values
+}
+
+// fixedClassExtraConfigPolicy returns the policy of a converted class: the
+// given items, each allowed with its own value only. A v1alpha5 VM had no
+// ExtraConfig list, so the class was the only source of these items.
+func fixedClassExtraConfigPolicy(items []vmopv1common.KeyValuePair) *ExtraConfigListPolicy {
+	allowed := make([]ExtraConfigAllowed, len(items))
+	for i, item := range items {
+		key := escapeMatchPattern(item.Key)
+		value, values := item.Value, []string{escapeMatchPattern(item.Value)}
+		allowed[i] = ExtraConfigAllowed{
+			ExtraConfigMatcher: ExtraConfigMatcher{Key: &key},
+			Value:              &StringPolicy{Default: &value, Allowed: &values},
+		}
+	}
+	return &ExtraConfigListPolicy{Default: items, Allowed: &allowed}
+}
+
+// fixedClassNUMAPolicy returns the NUMA affinity policy of a converted class,
+// which allows only the nodes the class supplies.
+func fixedClassNUMAPolicy(members *[]int32) *Int32ListPolicy {
+	if members == nil {
+		return &Int32ListPolicy{}
+	}
+	allowed := slices.Clone(*members)
+	return &Int32ListPolicy{Default: members, Allowed: &allowed}
+}
+
+// classExtraConfigCanBeFixed reports whether an item fits in an allowed entry:
+// the key is not empty, and neither pattern is longer than the CRD allows.
+func classExtraConfigCanBeFixed(key, value string) bool {
+	return key != "" &&
+		utf8.RuneCountInString(escapeMatchPattern(key)) <= classExtraConfigMaxKeyPattern &&
+		utf8.RuneCountInString(escapeMatchPattern(value)) <= classExtraConfigMaxValuePattern
 }
 
 func decodeClassExtraConfigString(raw json.RawMessage, value *string) bool {
@@ -361,6 +497,13 @@ func classExtraConfigUnprojectable(raw json.RawMessage) bool {
 // classExtraConfigMaxDefaults is the MaxItems of ExtraConfigListPolicy.Default.
 const classExtraConfigMaxDefaults = 256
 
+// The MaxLength of ExtraConfigMatcher.Key and of the items of
+// StringPolicy.Allowed.
+const (
+	classExtraConfigMaxKeyPattern   = 512
+	classExtraConfigMaxValuePattern = 1024
+)
+
 // classExtraConfigKeyStaysRaw reports whether a key is one the VM's
 // spec.advanced.extraConfig does not accept, so it is not promoted into a class
 // default: a key the system reserves, or one in the per-NIC namespace. The rules
@@ -465,9 +608,10 @@ func classAdvancedRawKeys(spec *VirtualMachineClassSpec) (expressible, unexpress
 	if err := promoteClassAdvanced(probe, probeDoc); err != nil {
 		return nil, nil
 	}
+	supplied := classAdvancedSuppliedKeys(spec.Advanced)
 	promoted := classAdvancedSuppliedKeys(probe.Advanced)
 	for _, key := range typed {
-		if slices.Contains(classAdvancedSuppliedKeys(spec.Advanced), key) {
+		if slices.Contains(supplied, key) {
 			continue
 		}
 		present := false
@@ -486,6 +630,30 @@ func classAdvancedRawKeys(spec *VirtualMachineClassSpec) (expressible, unexpress
 			expressible = append(expressible, key)
 		default:
 			unexpressible = append(unexpressible, key)
+		}
+	}
+
+	// Any other key belongs in spec.advanced.extraConfig, unless it is one that
+	// field does not accept.
+	room := classExtraConfigMaxDefaults
+	if spec.Advanced != nil && spec.Advanced.ExtraConfig != nil {
+		room -= len(spec.Advanced.ExtraConfig.Default)
+	}
+	seen := map[string]bool{}
+	for _, raw := range entries {
+		item, err := classExtraConfigStringItem(raw)
+		if err != nil || item == nil || item.Key == "" || seen[item.Key] ||
+			slices.Contains(typed, item.Key) || classExtraConfigKeyStaysRaw(item.Key) ||
+			slices.Contains(supplied, item.Key) {
+			continue
+		}
+		seen[item.Key] = true
+		switch {
+		case !classExtraConfigCanBeFixed(item.Key, item.Value):
+			unexpressible = append(unexpressible, item.Key)
+		case slices.Contains(promoted, item.Key) && room > 0:
+			expressible = append(expressible, item.Key)
+			room--
 		}
 	}
 	return expressible, unexpressible
@@ -507,4 +675,36 @@ func ExpressibleClassExtraConfigKeys(spec *VirtualMachineClassSpec) []string {
 func UnexpressibleClassExtraConfigKeys(spec *VirtualMachineClassSpec) []string {
 	_, unexpressible := classAdvancedRawKeys(spec)
 	return unexpressible
+}
+
+// ClassConfigSpecHoldsOnlyLongExtraConfig reports whether a raw ConfigSpec has
+// nothing but extraConfig items that conversion left there because they are too
+// long for spec.advanced.extraConfig. Conversion elevates a shorter item and
+// removes the emptied ConfigSpec, so such a ConfigSpec says no more about the
+// class's other settings than having none.
+func ClassConfigSpecHoldsOnlyLongExtraConfig(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	doc, err := ParseClassConfigSpec(raw)
+	if err != nil {
+		return false
+	}
+	for name := range doc.root {
+		if name != "_typeName" && name != "extraConfig" {
+			return false
+		}
+	}
+	entries, ok := classExtraConfigEntries(doc)
+	if !ok || len(entries) == 0 {
+		return false
+	}
+	for _, entry := range entries {
+		item, err := classExtraConfigStringItem(entry)
+		if err != nil || item == nil || item.Key == "" ||
+			classExtraConfigKeyStaysRaw(item.Key) || classExtraConfigCanBeFixed(item.Key, item.Value) {
+			return false
+		}
+	}
+	return true
 }

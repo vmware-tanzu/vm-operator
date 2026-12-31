@@ -5,6 +5,7 @@
 package v1alpha6_test
 
 import (
+	"strings"
 	"testing"
 
 	. "github.com/onsi/gomega"
@@ -182,9 +183,24 @@ func TestClassExtraConfigElevatedKeys(t *testing.T) {
 				classExtraConfigItem("sched.swap.vmxSwapEnabled", "FALSE"),
 				classExtraConfigItem("example.other", "x")),
 		}
-		g.Expect(vmopv1.ExpressibleClassExtraConfigKeys(spec)).To(ConsistOf("numa.vcpu.preferHT"))
+		g.Expect(vmopv1.ExpressibleClassExtraConfigKeys(spec)).To(ConsistOf("numa.vcpu.preferHT", "example.other"))
 		g.Expect(vmopv1.UnexpressibleClassExtraConfigKeys(spec)).To(ConsistOf(
 			"timeTracker.lowLatency", "sched.swap.vmxSwapEnabled"))
+	})
+
+	t.Run("does not split keys that extraConfig does not accept or has no room for", func(t *testing.T) {
+		g := NewWithT(t)
+		spec := &vmopv1.VirtualMachineClassSpec{
+			ConfigSpec: raw(
+				classExtraConfigItem("ethernet0.ctxPerDev", "1"),
+				classExtraConfigItem("example.long", strings.Repeat("v", 1025)),
+				classExtraConfigItem("example.other", "x")),
+			Advanced: &vmopv1.VirtualMachineClassAdvancedPolicy{ExtraConfig: &vmopv1.ExtraConfigListPolicy{
+				Default: make([]vmopv1common.KeyValuePair, 256),
+			}},
+		}
+		g.Expect(vmopv1.ExpressibleClassExtraConfigKeys(spec)).To(BeEmpty())
+		g.Expect(vmopv1.UnexpressibleClassExtraConfigKeys(spec)).To(ConsistOf("example.long"))
 	})
 
 	t.Run("ignores a ConfigSpec that is not an object or has no list", func(t *testing.T) {

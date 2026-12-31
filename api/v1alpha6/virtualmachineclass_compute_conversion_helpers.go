@@ -261,7 +261,7 @@ const classConfigSpecCreated = `"vmoperator.vmware.com/class-configspec-created"
 // no setting, is stored so that restore can put it back as it was: a marker
 // when there was none.
 func preserveClassCompute(data, in *VirtualMachineClassSpec) {
-	data.Advanced, data.CPUAdvanced, data.MemoryAdvanced = in.Advanced, in.CPUAdvanced, in.MemoryAdvanced
+	data.Advanced, data.CPUAdvanced, data.MemoryAdvanced = withoutRebuildableExtraConfig(in), in.CPUAdvanced, in.MemoryAdvanced
 	// The hardware version is rendered into the ConfigSpec too, so a class
 	// that has a default needs its ConfigSpec stored like one with presets.
 	if in.Advanced == nil && in.CPUAdvanced == nil && in.MemoryAdvanced == nil &&

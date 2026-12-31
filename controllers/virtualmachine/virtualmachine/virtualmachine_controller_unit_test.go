@@ -7,6 +7,7 @@ package virtualmachine_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -17,11 +18,14 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
+	lifecyclev1 "github.com/vmware-tanzu/vm-operator/external/lifecycle/api/v1alpha1"
 
 	"github.com/vmware-tanzu/vm-operator/controllers/virtualmachine/virtualmachine"
 	pkgcond "github.com/vmware-tanzu/vm-operator/pkg/conditions"
@@ -31,6 +35,7 @@ import (
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	ctxop "github.com/vmware-tanzu/vm-operator/pkg/context/operation"
 	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
+	"github.com/vmware-tanzu/vm-operator/pkg/lifecycle"
 	proberfake "github.com/vmware-tanzu/vm-operator/pkg/prober/fake"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers"
 	providerfake "github.com/vmware-tanzu/vm-operator/pkg/providers/fake"
@@ -42,7 +47,11 @@ import (
 	"github.com/vmware-tanzu/vm-operator/test/builder"
 )
 
-const finalizer = "vmoperator.vmware.com/virtualmachine"
+const (
+	finalizer           = "vmoperator.vmware.com/virtualmachine"
+	stateFinalizer      = "vmoperator.vmware.com/lifecyclestate"
+	otherStateFinalizer = "example.com/other"
+)
 
 func unitTests() {
 	Describe(
@@ -895,6 +904,31 @@ func unitTestsReconcile() {
 			expectEvents(ctx, "ReconcileNormalFailure")
 		})
 
+		DescribeTable("Should emit no failure event if a LifecycleState write conflicts",
+			func(async bool, markOp func(context.Context), events ...string) {
+				pkgcfg.SetContext(vmCtx, func(config *pkgcfg.Config) {
+					config.AsyncCreateEnabled = async
+					config.AsyncSignalEnabled = async
+				})
+				providerfake.SetCreateOrUpdateFunction(
+					vmCtx,
+					fakeVMProvider,
+					func(ctx context.Context, vm *vmopv1.VirtualMachine) error {
+						markOp(ctx)
+						return fmt.Errorf("wrapped: %w", lifecycle.ErrHooksConflict)
+					},
+				)
+
+				Expect(reconciler.ReconcileNormal(vmCtx)).To(
+					MatchError(lifecycle.ErrHooksConflict))
+				expectEvents(ctx, events...)
+			},
+			Entry("blocking create", false, ctxop.MarkCreate, "CreatePending"),
+			Entry("non-blocking create", true, ctxop.MarkCreate, "CreatePending"),
+			Entry("update", true, ctxop.MarkUpdate, "UpdateSuccess"),
+			Entry("neither create nor update", true, func(context.Context) {}),
+		)
+
 		It("reports that the image cache is not ready while waiting for create prerequisites", func() {
 			pkgcfg.SetContext(vmCtx, func(config *pkgcfg.Config) {
 				config.Features.FastDeploy = true
@@ -1133,6 +1167,73 @@ func unitTestsReconcile() {
 			expectEvents(ctx, "DeleteFailure")
 		})
 
+		When("the Delete stage is blocked on hooks", func() {
+			var blocked bool
+
+			BeforeEach(func() {
+				blocked = true
+			})
+
+			JustBeforeEach(func() {
+				fakeVMProvider.DeleteVirtualMachineFn = func(ctx context.Context, vm *vmopv1.VirtualMachine) error {
+					if blocked {
+						return lifecycle.ErrHooksBlocked
+					}
+					return nil
+				}
+			})
+
+			It("emits no event and keeps the finalizers", func() {
+				err := reconciler.ReconcileDelete(vmCtx)
+				Expect(lifecycle.IsHooksBlocked(err)).To(BeTrue())
+				Expect(vm.GetFinalizers()).To(ContainElement(finalizer))
+
+				Consistently(ctx.Events).ShouldNot(Receive())
+			})
+
+			It("emits exactly one DeleteSuccess across the sequence", func() {
+				for range 3 {
+					Expect(lifecycle.IsHooksBlocked(
+						reconciler.ReconcileDelete(vmCtx))).To(BeTrue())
+				}
+
+				blocked = false
+				Expect(reconciler.ReconcileDelete(vmCtx)).To(Succeed())
+
+				expectEvents(ctx, "DeleteSuccess")
+			})
+		})
+
+		It("emits DeleteFailure for an unsupported connection state", func() {
+			fakeVMProvider.DeleteVirtualMachineFn = func(ctx context.Context, vm *vmopv1.VirtualMachine) error {
+				return fmt.Errorf("failed to delete vm: %w", pkgerr.NoRequeueError{
+					Message: "unsupported connection state: disconnected",
+				})
+			}
+
+			err := reconciler.ReconcileDelete(vmCtx)
+			Expect(err).To(HaveOccurred())
+			Expect(lifecycle.IsHooksBlocked(err)).To(BeFalse())
+
+			expectEvents(ctx, "DeleteFailure")
+		})
+
+		It("succeeds when a condition changes in the pass that removes the last finalizer", func() {
+			fakeVMProvider.DeleteVirtualMachineFn = func(ctx context.Context, vm *vmopv1.VirtualMachine) error {
+				pkgcond.MarkTrue(vm, vmopv1.VirtualMachineConditionCreated)
+				return nil
+			}
+			Expect(ctx.Client.Delete(ctx, vm)).To(Succeed())
+
+			_, err := reconciler.Reconcile(ctx, ctrl.Request{
+				NamespacedName: client.ObjectKeyFromObject(vm),
+			})
+			Expect(err).ToNot(HaveOccurred())
+
+			err = ctx.Client.Get(ctx, client.ObjectKeyFromObject(vm), &vmopv1.VirtualMachine{})
+			Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		})
+
 		It("Should not remove from Prober Manager if ReconcileDelete fails", func() {
 			// Simulate delete failure
 			fakeVMProvider.DeleteVirtualMachineFn = func(ctx context.Context, vm *vmopv1.VirtualMachine) error {
@@ -1247,6 +1348,342 @@ func unitTestsReconcile() {
 			It("will delete the created VM and will not emit corresponding event", func() {
 				Expect(reconciler.ReconcileDelete(vmCtx)).To(Succeed())
 				doNotExpectEvent(ctx, "DeleteSuccess")
+			})
+		})
+	})
+
+	Context("LifecycleState", func() {
+		var (
+			state *lifecyclev1.LifecycleState
+			capOn bool
+		)
+
+		getState := func() *lifecyclev1.LifecycleState {
+			got := &lifecyclev1.LifecycleState{}
+			ExpectWithOffset(1, ctx.Client.Get(
+				ctx, client.ObjectKeyFromObject(state), got)).To(Succeed())
+			return got
+		}
+
+		BeforeEach(func() {
+			capOn = true
+			vm.UID = "dummy-vm-uid"
+
+			isController := true
+			state = &lifecyclev1.LifecycleState{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: vm.Namespace,
+					Name:      lifecyclev1.LifecycleStateName(lifecycle.TargetKind, vm.UID),
+					Labels: map[string]string{
+						lifecycle.TargetGroupLabel: lifecycle.TargetGroup,
+						lifecycle.TargetKindLabel:  lifecycle.TargetKind,
+					},
+					Finalizers: []string{otherStateFinalizer},
+					OwnerReferences: []metav1.OwnerReference{{
+						APIVersion: vmopv1.GroupVersion.String(),
+						Kind:       lifecycle.TargetKind,
+						Name:       vm.Name,
+						UID:        vm.UID,
+						Controller: &isController,
+					}},
+				},
+				Spec: lifecyclev1.LifecycleStateSpec{
+					Stages: []lifecyclev1.StageSpec{{Name: lifecycle.StageCreate}},
+				},
+			}
+			initObjects = append(initObjects, vm, state)
+		})
+
+		JustBeforeEach(func() {
+			pkgcfg.SetContext(vmCtx, func(config *pkgcfg.Config) {
+				config.Features.LifecycleHooks = capOn
+			})
+		})
+
+		When("the capability is on", func() {
+			It("leaves the LifecycleState to the provider on ReconcileNormal", func() {
+				Expect(reconciler.ReconcileNormal(vmCtx)).To(Succeed())
+				Expect(getState().Finalizers).To(ConsistOf(otherStateFinalizer))
+			})
+
+			It("removes only VM Operator's finalizer on ReconcileDelete", func() {
+				got := getState()
+				got.Finalizers = append(got.Finalizers, stateFinalizer)
+				Expect(ctx.Client.Update(ctx, got)).To(Succeed())
+
+				Expect(reconciler.ReconcileDelete(vmCtx)).To(Succeed())
+				Expect(getState().Finalizers).To(ConsistOf(otherStateFinalizer))
+				Expect(vm.Finalizers).ToNot(ContainElement(finalizer))
+			})
+
+			When("the LifecycleState is not bound to the VM", func() {
+				BeforeEach(func() {
+					state.OwnerReferences = nil
+				})
+
+				It("still reaches the provider on ReconcileNormal", func() {
+					var called bool
+					fakeVMProvider.CreateOrUpdateVirtualMachineFn = func(
+						context.Context, *vmopv1.VirtualMachine) error {
+
+						called = true
+						return nil
+					}
+
+					Expect(reconciler.ReconcileNormal(vmCtx)).To(Succeed())
+					Expect(called).To(BeTrue())
+					Expect(pkgcond.Get(
+						vm, vmopv1.VirtualMachineConditionLifecycleHookReady)).To(BeNil())
+				})
+
+				It("keeps the VM finalizers on ReconcileDelete", func() {
+					Expect(reconciler.ReconcileDelete(vmCtx)).To(MatchError(
+						ContainSubstring("is not bound to VirtualMachine")))
+					Expect(vm.Finalizers).To(ContainElement(finalizer))
+				})
+			})
+
+			When("the ResourceDelete stage is hooked", func() {
+				const stage = lifecycle.StageResourceDelete
+
+				const otherVMFinalizer = "example.com/vm-other"
+
+				var stateWrites atomic.Int32
+
+				stageSpec := func() lifecyclev1.StageSpec {
+					for _, s := range getState().Spec.Stages {
+						if s.Name == stage {
+							return s
+						}
+					}
+					Fail("stage " + stage + " not found")
+					return lifecyclev1.StageSpec{}
+				}
+
+				// setHooksReady simulates the Lifecycle Operator. A nil status
+				// clears the stage's entry, as it does once a stage resumed.
+				setHooksReady := func(status *metav1.ConditionStatus) {
+					s := getState()
+					s.Status.Stages = nil
+					if status != nil {
+						s.Status.Stages = []lifecyclev1.StageStatus{{
+							Name: stage,
+							Conditions: []metav1.Condition{{
+								Type:               lifecycle.HooksReadyConditionType,
+								Status:             *status,
+								Reason:             "AllHooksDone",
+								LastTransitionTime: metav1.Now(),
+							}},
+						}}
+					}
+					ExpectWithOffset(1, ctx.Client.Status().Update(ctx, s)).To(Succeed())
+				}
+
+				BeforeEach(func() {
+					state.Spec.Stages = []lifecyclev1.StageSpec{
+						{Name: lifecycle.StageDelete},
+						{Name: stage},
+					}
+					vm.Finalizers = append(vm.Finalizers, otherVMFinalizer)
+					stateWrites.Store(0)
+				})
+
+				JustBeforeEach(func() {
+					// Count the writes to the LifecycleState.
+					reconciler.Client = interceptor.NewClient(
+						ctx.Client.(client.WithWatch),
+						interceptor.Funcs{
+							Patch: func(
+								ctx context.Context,
+								c client.WithWatch,
+								obj client.Object,
+								patch client.Patch,
+								opts ...client.PatchOption) error {
+
+								if _, ok := obj.(*lifecyclev1.LifecycleState); ok {
+									stateWrites.Add(1)
+								}
+								return c.Patch(ctx, obj, patch, opts...)
+							},
+						})
+				})
+
+				It("keeps the VM finalizers and emits no event while blocked", func() {
+					Expect(reconciler.ReconcileDelete(vmCtx)).To(
+						MatchError(lifecycle.ErrHooksBlocked))
+
+					Expect(vm.Finalizers).To(ContainElements(finalizer, otherVMFinalizer))
+					Expect(stageSpec().WorkflowPaused).To(BeTrue())
+					Expect(getState().Finalizers).To(ContainElement(stateFinalizer))
+
+					c := pkgcond.Get(
+						vm, vmopv1.VirtualMachineConditionLifecycleHookReady)
+					Expect(c).ToNot(BeNil())
+					Expect(c.Status).To(Equal(metav1.ConditionFalse))
+					Expect(c.Reason).To(Equal(
+						vmopv1.VirtualMachineLifecycleHookReadyResourceDeleteStageReason))
+
+					Consistently(ctx.Events).ShouldNot(Receive())
+				})
+
+				It("evaluates the stage only after Delete resolves", func() {
+					deleteBlocked := true
+					fakeVMProvider.DeleteVirtualMachineFn = func(
+						context.Context, *vmopv1.VirtualMachine) error {
+
+						if deleteBlocked {
+							return lifecycle.ErrHooksBlocked
+						}
+						return nil
+					}
+
+					By("Delete being held", func() {
+						Expect(lifecycle.IsHooksBlocked(
+							reconciler.ReconcileDelete(vmCtx))).To(BeTrue())
+						Expect(stageSpec()).To(Equal(lifecyclev1.StageSpec{Name: stage}))
+						Expect(stateWrites.Load()).To(BeZero())
+						Expect(vm.Finalizers).To(ContainElement(finalizer))
+					})
+
+					By("Delete resolving", func() {
+						deleteBlocked = false
+						Expect(reconciler.ReconcileDelete(vmCtx)).To(
+							MatchError(lifecycle.ErrHooksBlocked))
+						Expect(stageSpec().WorkflowPaused).To(BeTrue())
+						Expect(vm.Finalizers).To(ContainElement(finalizer))
+					})
+				})
+
+				It("releases a held Create in the write that pauses ResourceDelete", func() {
+					// Adopt the LifecycleState up front, so only one write is left.
+					s := getState()
+					s.Finalizers = append(s.Finalizers, stateFinalizer)
+					s.Spec.Stages = append(s.Spec.Stages, lifecyclev1.StageSpec{
+						Name:           lifecycle.StageCreate,
+						WorkflowPaused: true,
+					})
+					Expect(ctx.Client.Update(ctx, s)).To(Succeed())
+
+					Expect(reconciler.ReconcileDelete(vmCtx)).To(
+						MatchError(lifecycle.ErrHooksBlocked))
+
+					Expect(stateWrites.Load()).To(Equal(int32(1)))
+					Expect(stageSpec().WorkflowPaused).To(BeTrue())
+					Expect(getState().Spec.Stages).To(ContainElement(lifecyclev1.StageSpec{
+						Name:            lifecycle.StageCreate,
+						WorkflowResumed: true,
+					}))
+					Expect(vm.Finalizers).To(ContainElement(finalizer))
+				})
+
+				It("resumes and releases in one write, keeps other finalizers and emits one DeleteSuccess", func() {
+					By("holding across several passes", func() {
+						for range 3 {
+							Expect(reconciler.ReconcileDelete(vmCtx)).To(
+								MatchError(lifecycle.ErrHooksBlocked))
+							Expect(vm.Finalizers).To(ContainElement(finalizer))
+						}
+					})
+
+					By("the hooks resolving", func() {
+						ready := metav1.ConditionTrue
+						setHooksReady(&ready)
+						before := stateWrites.Load()
+
+						Expect(reconciler.ReconcileDelete(vmCtx)).To(Succeed())
+
+						// The resume write also drops VM Operator's finalizer.
+						Expect(stateWrites.Load() - before).To(Equal(int32(1)))
+						Expect(stageSpec().WorkflowPaused).To(BeFalse())
+						Expect(stageSpec().WorkflowResumed).To(BeTrue())
+						Expect(getState().Finalizers).To(ConsistOf(otherStateFinalizer))
+						Expect(vm.Finalizers).To(ConsistOf(otherVMFinalizer))
+					})
+
+					expectEvents(ctx, "DeleteSuccess")
+				})
+
+				It("emits no event for a conflict, then one DeleteSuccess on the retry", func() {
+					Expect(reconciler.ReconcileDelete(vmCtx)).To(
+						MatchError(lifecycle.ErrHooksBlocked))
+					ready := metav1.ConditionTrue
+					setHooksReady(&ready)
+
+					By("the LifecycleState write conflicting", func() {
+						conflict := true
+						reconciler.Client = interceptor.NewClient(
+							ctx.Client.(client.WithWatch),
+							interceptor.Funcs{
+								Patch: func(
+									ctx context.Context,
+									c client.WithWatch,
+									obj client.Object,
+									patch client.Patch,
+									opts ...client.PatchOption) error {
+
+									if _, ok := obj.(*lifecyclev1.LifecycleState); ok && conflict {
+										conflict = false
+										return apierrors.NewConflict(
+											schema.GroupResource{Resource: "lifecyclestates"},
+											obj.GetName(),
+											errors.New("stale"))
+									}
+									return c.Patch(ctx, obj, patch, opts...)
+								},
+							})
+
+						Expect(reconciler.ReconcileDelete(vmCtx)).To(
+							MatchError(lifecycle.ErrHooksConflict))
+						Expect(vm.Finalizers).To(ContainElement(finalizer))
+						Consistently(ctx.Events).ShouldNot(Receive())
+					})
+
+					By("the retry", func() {
+						Expect(reconciler.ReconcileDelete(vmCtx)).To(Succeed())
+						Expect(vm.Finalizers).To(ConsistOf(otherVMFinalizer))
+					})
+
+					expectEvents(ctx, "DeleteSuccess")
+				})
+
+				It("pauses again when the VM finalizer patch fails after resume", func() {
+					Expect(reconciler.ReconcileDelete(vmCtx)).To(
+						MatchError(lifecycle.ErrHooksBlocked))
+					ready := metav1.ConditionTrue
+					setHooksReady(&ready)
+					Expect(reconciler.ReconcileDelete(vmCtx)).To(Succeed())
+					Expect(vm.Finalizers).ToNot(ContainElement(finalizer))
+
+					By("the deferred VM patch having failed", func() {
+						vm.Finalizers = append(vm.Finalizers, finalizer)
+						// The Lifecycle Operator clears the resumed entry.
+						setHooksReady(nil)
+					})
+
+					Expect(reconciler.ReconcileDelete(vmCtx)).To(
+						MatchError(lifecycle.ErrHooksBlocked))
+					Expect(stageSpec().WorkflowPaused).To(BeTrue())
+					Expect(stageSpec().WorkflowResumed).To(BeFalse())
+					Expect(vm.Finalizers).To(ContainElement(finalizer))
+				})
+			})
+		})
+
+		When("the capability is off", func() {
+			BeforeEach(func() {
+				capOn = false
+				state.Finalizers = append(state.Finalizers, stateFinalizer)
+			})
+
+			It("does not touch the LifecycleState on ReconcileNormal", func() {
+				Expect(reconciler.ReconcileNormal(vmCtx)).To(Succeed())
+				Expect(getState().Finalizers).To(ConsistOf(otherStateFinalizer, stateFinalizer))
+			})
+
+			It("removes the VM finalizers and leaves the LifecycleState alone on ReconcileDelete", func() {
+				Expect(reconciler.ReconcileDelete(vmCtx)).To(Succeed())
+				Expect(getState().Finalizers).To(ConsistOf(otherStateFinalizer, stateFinalizer))
+				Expect(vm.Finalizers).ToNot(ContainElement(finalizer))
 			})
 		})
 	})

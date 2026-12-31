@@ -7,11 +7,13 @@ package lifecycle
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
-	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/client-go/util/retry"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	lifecyclev1 "github.com/vmware-tanzu/vm-operator/external/lifecycle/api/v1alpha1"
@@ -19,12 +21,17 @@ import (
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
+	"github.com/vmware-tanzu/vm-operator/pkg/record"
 )
 
 const (
 	// StagesName is the name of the cluster-scoped LifecycleStages instance
 	// VM Operator publishes for VirtualMachine.
 	StagesName = "vmoperator-stages"
+
+	// declarationMismatchReason is the reason of the warning event emitted when
+	// the published instance differs from what VM Operator declares.
+	declarationMismatchReason = "DeclarationMismatch"
 )
 
 // publishBackoff bounds the retries of PublishStages so that a failing API
@@ -35,8 +42,8 @@ var publishBackoff = wait.Backoff{
 	Steps:    4,
 }
 
-// desiredStages returns the spec VM Operator publishes. VM Operator owns the
-// whole instance, so this is the only definition of it.
+// desiredStages returns the target and the stages this version of VM Operator
+// publishes. The instance may hold more stages, added by a newer version.
 func desiredStages() lifecyclev1.LifecycleStagesSpec {
 	return lifecyclev1.LifecycleStagesSpec{
 		Target: lifecyclev1.LifecycleStagesTarget{
@@ -54,7 +61,7 @@ func desiredStages() lifecyclev1.LifecycleStagesSpec {
 			},
 			{
 				Name:          StagePowerStateChange,
-				Description:   "Before a power operation (on, off, suspend, restart) is applied.",
+				Description:   "Before a power operation (on, off, suspend, resume, restart) is applied.",
 				Type:          lifecyclev1.LifecycleStageTypeReentrant,
 				Blocking:      true,
 				EventName:     "UpdateSuccess",
@@ -83,83 +90,129 @@ func desiredStages() lifecyclev1.LifecycleStagesSpec {
 
 // PublishStages applies the vmoperator-stages LifecycleStages instance so the
 // Lifecycle Operator can discover VM Operator's stages. It creates the object
-// if absent and otherwise overwrites its spec, and does not write an unchanged
-// object. It does nothing when the capability is off, and never deletes.
+// if absent. Otherwise it only adds the missing stages and updates
+// descriptions. It keeps any stage it does not know, since a newer version may
+// have added it. If the target or one of VM Operator's stages differs in any
+// other way, it changes nothing and emits a DeclarationMismatch warning event.
+// It does nothing when the capability is off, and never deletes.
 //
-// The existing object is read through apiReader, not the manager's cache, so
-// that no informer is started for LifecycleStages; nothing watches that type.
+// Pass a client that does not read through the manager's cache, so that no
+// informer is started for LifecycleStages; nothing watches that type.
 //
 // Failures are retried with a short bounded backoff. The caller logs the
-// returned error and continues: a failed publish must never block startup.
+// returned error and continues: a failed publish must never block startup. A
+// mismatch is not an error, since a retry cannot resolve it.
 func PublishStages(
 	ctx context.Context,
 	k8sClient ctrlclient.Client,
-	apiReader ctrlclient.Reader) error {
+	recorder record.Recorder) error {
 
 	if !pkgcfg.FromContext(ctx).Features.LifecycleHooks {
 		return nil
 	}
 
-	var lastErr error
-	err := wait.ExponentialBackoffWithContext(
-		ctx,
+	if err := retry.OnError(
 		publishBackoff,
-		func(ctx context.Context) (bool, error) {
-			if err := publishStages(ctx, k8sClient, apiReader); err != nil {
-				lastErr = err
-				pkglog.FromContextOrDefault(ctx).V(4).Info(
-					"Failed to publish LifecycleStages, will retry",
-					"name", StagesName, "error", err.Error())
-				return false, nil
-			}
-			return true, nil
-		})
-	if err != nil {
-		if lastErr != nil {
-			err = lastErr
-		}
-		return fmt.Errorf("failed to publish LifecycleStages %s: %w", StagesName, err)
+		func(error) bool { return true },
+		func() error { return applyStages(ctx, k8sClient, recorder) }); err != nil {
+
+		return fmt.Errorf(
+			"failed to publish LifecycleStages %s: %w", StagesName, err)
 	}
+
 	return nil
 }
 
-// publishStages creates or updates the LifecycleStages instance to match
-// desiredStages. It writes nothing when the spec already matches.
-func publishStages(
+// applyStages makes one attempt to create or update the instance. The patch
+// replaces the whole list of stages, so it uses an optimistic lock: a stage that
+// another version adds concurrently causes a conflict instead of being lost.
+func applyStages(
 	ctx context.Context,
 	k8sClient ctrlclient.Client,
-	apiReader ctrlclient.Reader) error {
+	recorder record.Recorder) error {
 
-	desired := desiredStages()
-	logger := pkglog.FromContextOrDefault(ctx)
+	var (
+		logger  = pkglog.FromContextOrDefault(ctx).WithValues("name", StagesName)
+		desired = desiredStages()
+		stages  lifecyclev1.LifecycleStages
+	)
 
-	stages := &lifecyclev1.LifecycleStages{}
-	err := apiReader.Get(ctx, ctrlclient.ObjectKey{Name: StagesName}, stages)
-	switch {
-	case apierrors.IsNotFound(err):
+	if err := k8sClient.Get(
+		ctx, ctrlclient.ObjectKey{Name: StagesName}, &stages); err != nil {
+
+		if !apierrors.IsNotFound(err) {
+			return err
+		}
 		stages.Name = StagesName
 		stages.Spec = desired
-		if err := k8sClient.Create(ctx, stages); err != nil {
-			return fmt.Errorf("failed to create LifecycleStages: %w", err)
+		if err := k8sClient.Create(ctx, &stages); err != nil {
+			return err
 		}
-		logger.V(4).Info("Created LifecycleStages", "name", StagesName)
+		logger.Info("Created LifecycleStages")
 		return nil
-	case err != nil:
-		return fmt.Errorf("failed to get LifecycleStages: %w", err)
 	}
 
-	if apiequality.Semantic.DeepEqual(stages.Spec, desired) {
-		logger.V(4).Info("LifecycleStages is up to date", "name", StagesName)
+	merged, mismatches := mergeStages(stages.Spec.Stages, desired.Stages)
+	if stages.Spec.Target != desired.Target {
+		mismatches = append(mismatches, "spec.target")
+	}
+	if len(mismatches) > 0 {
+		logger.Info(
+			"LifecycleStages differs from what VM Operator declares, not updating it",
+			"mismatches", mismatches)
+		recorder.Warnf(
+			&stages,
+			declarationMismatchReason,
+			"Not updated because it differs from what VM Operator declares: %s",
+			strings.Join(mismatches, ", "))
+		return nil
+	}
+
+	if slices.Equal(stages.Spec.Stages, merged) {
 		return nil
 	}
 
 	base := stages.DeepCopy()
-	stages.Spec = desired
+	stages.Spec.Stages = merged
 	if err := k8sClient.Patch(
-		ctx, stages, ctrlclient.MergeFrom(base)); err != nil {
+		ctx,
+		&stages,
+		ctrlclient.MergeFromWithOptions(
+			base, ctrlclient.MergeFromWithOptimisticLock{})); err != nil {
 
-		return fmt.Errorf("failed to patch LifecycleStages: %w", err)
+		return err
 	}
-	logger.V(4).Info("Updated LifecycleStages", "name", StagesName)
+	logger.Info("Updated LifecycleStages")
 	return nil
+}
+
+// mergeStages returns the existing stages with the missing desired ones added
+// and the descriptions of the others updated. It also returns the desired
+// stages that already exist but differ in another field, which it leaves as
+// they are.
+func mergeStages(
+	existing, desired []lifecyclev1.LifecycleStageDefinition,
+) (merged []lifecyclev1.LifecycleStageDefinition, mismatches []string) {
+
+	merged = slices.Clone(existing)
+	for _, d := range desired {
+		i := slices.IndexFunc(
+			merged,
+			func(s lifecyclev1.LifecycleStageDefinition) bool {
+				return s.Name == d.Name
+			})
+		if i < 0 {
+			merged = append(merged, d)
+			continue
+		}
+
+		updated := merged[i]
+		updated.Description = d.Description
+		if updated != d {
+			mismatches = append(mismatches, "stage "+d.Name)
+			continue
+		}
+		merged[i] = updated
+	}
+	return merged, mismatches
 }

@@ -35,6 +35,7 @@ import (
 	netopv1alpha1 "github.com/vmware-tanzu/net-operator-api/api/v1alpha1"
 
 	capv1 "github.com/vmware-tanzu/vm-operator/external/capabilities/api/v1alpha1"
+	lifecyclev1 "github.com/vmware-tanzu/vm-operator/external/lifecycle/api/v1alpha1"
 
 	"github.com/vmware-tanzu/vm-operator/controllers"
 	"github.com/vmware-tanzu/vm-operator/pkg"
@@ -43,9 +44,11 @@ import (
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	pkgcrd "github.com/vmware-tanzu/vm-operator/pkg/crd"
 	pkgexit "github.com/vmware-tanzu/vm-operator/pkg/exit"
+	"github.com/vmware-tanzu/vm-operator/pkg/lifecycle"
 	pkgmgr "github.com/vmware-tanzu/vm-operator/pkg/manager"
 	pkgmgrinit "github.com/vmware-tanzu/vm-operator/pkg/manager/init"
 	"github.com/vmware-tanzu/vm-operator/pkg/mem"
+	"github.com/vmware-tanzu/vm-operator/pkg/record"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/kube/cource"
 	netsetutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube/networksettings"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ovfcache"
@@ -102,6 +105,8 @@ func main() {
 	waitForWebhookCertificates()
 
 	initManager()
+
+	initLifecycleStages()
 
 	initWebhookServer(managerOpts.EnableWebhookClientVerification)
 
@@ -186,6 +191,30 @@ func initCRDs() {
 
 	if err := pkgcrd.Install(ctx, c, nil); err != nil {
 		setupLog.Error(err, "Failed to install/update CRDs")
+	}
+}
+
+// initLifecycleStages publishes VM Operator's LifecycleStages instance so the
+// Lifecycle Operator can discover the VirtualMachine stages. It does nothing
+// when the lifecycle hooks capability is off. A failure is logged and never
+// blocks startup. It runs after initManager because it uses the manager's event
+// recorder, and before the manager starts any controller.
+func initLifecycleStages() {
+	scheme := runtime.NewScheme()
+	_ = lifecyclev1.AddToScheme(scheme)
+
+	c, err := client.New(ctrl.GetConfigOrDie(), client.Options{Scheme: scheme})
+	if err != nil {
+		setupLog.Error(err, "Failed to create client for publishing LifecycleStages")
+		return
+	}
+
+	if err := lifecycle.PublishStages(
+		logr.NewContext(ctx, setupLog),
+		c,
+		record.New(mgr.GetEventRecorder("lifecycle-stages"))); err != nil {
+
+		setupLog.Error(err, "Failed to publish LifecycleStages")
 	}
 }
 

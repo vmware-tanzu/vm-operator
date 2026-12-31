@@ -18,6 +18,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	apierrorsutil "k8s.io/apimachinery/pkg/util/errors"
 	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	ctrlbuilder "sigs.k8s.io/controller-runtime/pkg/builder"
@@ -34,6 +35,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	byokv1 "github.com/vmware-tanzu/vm-operator/external/byok/api/v1alpha1"
+	lifecyclev1 "github.com/vmware-tanzu/vm-operator/external/lifecycle/api/v1alpha1"
 	ncpv1alpha1 "github.com/vmware-tanzu/vm-operator/external/ncp/api/v1alpha1"
 	cnsv1alpha1 "github.com/vmware-tanzu/vm-operator/external/vsphere-csi-driver/api/v1alpha1"
 	vspherepolv1 "github.com/vmware-tanzu/vm-operator/external/vsphere-policy/api/v1alpha1"
@@ -43,6 +45,7 @@ import (
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	ctxop "github.com/vmware-tanzu/vm-operator/pkg/context/operation"
 	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
+	"github.com/vmware-tanzu/vm-operator/pkg/lifecycle"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
 	"github.com/vmware-tanzu/vm-operator/pkg/patch"
 	"github.com/vmware-tanzu/vm-operator/pkg/prober"
@@ -245,6 +248,17 @@ func AddToManager(ctx *pkgctx.ControllerManagerContext, mgr manager.Manager) err
 		)
 	}
 
+	if pkgcfg.FromContext(ctx).Features.LifecycleHooks {
+		builder = builder.Watches(
+			&lifecyclev1.LifecycleState{},
+			handler.EnqueueRequestForOwner(
+				mgr.GetScheme(),
+				mgr.GetRESTMapper(),
+				&vmopv1.VirtualMachine{}),
+			ctrlbuilder.WithPredicates(lifecycle.StatusChangedPredicate{}),
+		)
+	}
+
 	// Setup watches for the network interface CR types supported on this cluster.
 	for _, providerType := range netsetutil.GetClusterSupportedProviderTypesFromConfig(ctx) {
 		switch providerType {
@@ -441,6 +455,8 @@ func (r *Reconciler) affinityRetryDelay(
 // +kubebuilder:rbac:groups=encryption.vmware.com,resources=encryptionclasses,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;patch
 // +kubebuilder:rbac:groups=vsphere.policy.vmware.com,resources=tags,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=lifecycle.vcfa.vmware.com,resources=lifecyclestates,verbs=get;list;watch;create;patch;delete
+// +kubebuilder:rbac:groups=lifecycle.vcfa.vmware.com,resources=lifecyclesubscribedstages,verbs=get;list;watch
 
 // Reconcile the object.
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result, reterr error) {
@@ -553,7 +569,13 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Re
 
 	defer func() {
 		vmopv1util.SyncStorageUsageForVM(ctx, vm)
-		if err := patchHelper.Patch(ctx, vm, patch.WithStatusOptimisticLock{}); err != nil {
+		err := patchHelper.Patch(ctx, vm, patch.WithStatusOptimisticLock{})
+		if !vm.DeletionTimestamp.IsZero() {
+			// Removing the last finalizer deletes the VM before the conditions
+			// are patched.
+			err = apierrorsutil.FilterOut(err, apierrors.IsNotFound)
+		}
+		if err != nil {
 			if reterr == nil {
 				reterr = err
 			}
@@ -692,8 +714,7 @@ func (r *Reconciler) ReconcileDelete(ctx *pkgctx.VirtualMachineContext) (reterr 
 	if controllerutil.ContainsFinalizer(ctx.VM, finalizerName) ||
 		controllerutil.ContainsFinalizer(ctx.VM, deprecatedFinalizerName) {
 
-		_, skip := ctx.VM.Annotations[pkgconst.SkipDeletePlatformResourceKey]
-		if skip {
+		if _, skip := ctx.VM.Annotations[pkgconst.SkipDeletePlatformResourceKey]; skip {
 			ctx.Logger.Info("Skipping deletion of underlying VM",
 				"reason", pkgconst.SkipDeletePlatformResourceKey,
 				"managedObjectID", ctx.VM.Status.UniqueID,
@@ -712,7 +733,10 @@ func (r *Reconciler) ReconcileDelete(ctx *pkgctx.VirtualMachineContext) (reterr 
 			ctx.Logger.V(4).Info("Successfully sanitized vCenter VM before unregistering")
 		} else {
 			defer func() {
-				r.Recorder.EmitEvent(ctx.VM, "Delete", reterr, false)
+				// Delete held on lifecycle hooks is neither a success nor a failure.
+				if !lifecycle.IsHooksBlocked(reterr) {
+					r.Recorder.EmitEvent(ctx.VM, "Delete", reterr, false)
+				}
 			}()
 
 			if err := r.VMProvider.DeleteVirtualMachine(ctx, ctx.VM); err != nil {
@@ -729,6 +753,14 @@ func (r *Reconciler) ReconcileDelete(ctx *pkgctx.VirtualMachineContext) (reterr 
 		// cascade-delete risk exists either way.
 		if err := kubeutil.RemoveStaleVMOwnerRefFromPVCs(ctx, r.Client, ctx.VM); err != nil {
 			return fmt.Errorf("failed to remove stale pvc owner refs: %w", err)
+		}
+
+		// Hold the VM finalizers until the ResourceDelete stage hooks resolve.
+		// This also releases the VM's LifecycleState, so it must come after
+		// everything above has succeeded.
+		err := lifecycle.ReconcileStage(ctx, r.Client, ctx.VM, lifecycle.StageResourceDelete)
+		if err != nil {
+			return err
 		}
 
 		controllerutil.RemoveFinalizer(ctx.VM, finalizerName)

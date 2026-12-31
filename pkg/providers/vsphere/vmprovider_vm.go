@@ -48,6 +48,7 @@ import (
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	ctxop "github.com/vmware-tanzu/vm-operator/pkg/context/operation"
 	pkgerr "github.com/vmware-tanzu/vm-operator/pkg/errors"
+	"github.com/vmware-tanzu/vm-operator/pkg/lifecycle"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers"
 	vcclient "github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/client"
@@ -255,6 +256,17 @@ func (vs *vSphereVMProvider) createOrUpdateVirtualMachine(
 			return nil, err
 		}
 
+		// Hold the create until the Create stage hooks resolve. This runs
+		// after the create prerequisites succeed so a transient failure in
+		// them does not re-run the hooks, and it keys off getVM, not
+		// Status.UniqueID, since snapshot revert wipes the status of an
+		// existing VM.
+		if err := lifecycle.ReconcileStage(
+			vmCtx, vs.k8sClient, vmCtx.VM, lifecycle.StageCreate); err != nil {
+
+			return nil, err
+		}
+
 		if _, err := vs.createVirtualMachine(
 			vmCtx,
 			client,
@@ -299,6 +311,14 @@ func (vs *vSphereVMProvider) createOrUpdateVirtualMachine(
 
 	createArgs, err := vs.getCreateArgs(vmCtx, client)
 	if err != nil {
+		return nil, err
+	}
+
+	// Hold the create until the Create stage hooks resolve, after the create
+	// prerequisites succeed.
+	if err := lifecycle.ReconcileStage(
+		vmCtx, vs.k8sClient, vmCtx.VM, lifecycle.StageCreate); err != nil {
+
 		return nil, err
 	}
 
@@ -441,6 +461,15 @@ func (vs *vSphereVMProvider) DeleteVirtualMachine(
 		return fmt.Errorf("failed to delete vm: %w", pkgerr.NoRequeueError{
 			Message: constants.VMPausedByAdminError,
 		})
+	}
+
+	// Hold the vSphere delete until the Delete stage hooks resolve. This runs
+	// before the disk promotion cancel below so a held delete has no side
+	// effects on the VM.
+	if err := lifecycle.ReconcileStage(
+		vmCtx, vs.k8sClient, vmCtx.VM, lifecycle.StageDelete); err != nil {
+
+		return err
 	}
 
 	// If the disk promotion task is still running, try to cancel since it has the
@@ -1060,6 +1089,8 @@ func errOrReconcileErr(reconcileErr, err error) error {
 //  10. Reconcile config
 //  11. Reconcile power state
 //  12. Reconcile snapshot create
+//
+// Before these, it adopts the VM's LifecycleState, which depends on none of them.
 func (vs *vSphereVMProvider) updateVirtualMachine(
 	vmCtx pkgctx.VirtualMachineContext,
 	vcVM *object.VirtualMachine,
@@ -1068,6 +1099,17 @@ func (vs *vSphereVMProvider) updateVirtualMachine(
 	vmCtx.Logger.V(4).Info("Updating VirtualMachine")
 
 	var reconcileErr error
+
+	// Adopt a LifecycleState the Lifecycle Operator created now, not at a
+	// checkpoint: namespace deletion removes an object without our finalizer
+	// before the Delete hooks can run. This is first since any step below may
+	// return early. A failure does not stop the update; a checkpoint reads the
+	// object again and holds its own operation.
+	if err := lifecycle.AdoptLifecycleState(
+		vmCtx, vs.k8sClient, vmCtx.VM); err != nil {
+
+		reconcileErr = getReconcileErr("lifecycle state", reconcileErr, err)
+	}
 
 	//
 	// 1. Fetch properties
@@ -1198,7 +1240,7 @@ func (vs *vSphereVMProvider) updateVirtualMachine(
 	//
 	// 11. Reconcile power state
 	//
-	if err := vs.reconcilePowerState(vmCtx, vcVM); err != nil {
+	if err := ReconcilePowerState(vmCtx, vs.k8sClient, vcVM); err != nil {
 		if pkgerr.IsNoRequeueError(err) {
 			return errOrReconcileErr(reconcileErr, err)
 		}
@@ -1658,8 +1700,42 @@ func (vs *vSphereVMProvider) reconcileBackupState(
 	return virtualmachine.BackupVirtualMachine(backupOpts)
 }
 
-func (vs *vSphereVMProvider) reconcilePowerState(
+// finishPowerStateHold returns the error ReconcilePowerState should return, given
+// the one it got and whether it wanted to change the power state. It releases a
+// PowerStateChange hold that no longer applies.
+func finishPowerStateHold(
 	vmCtx pkgctx.VirtualMachineContext,
+	k8sClient ctrlclient.Client,
+	powerChangeWanted bool,
+	err error) error {
+
+	switch {
+	case errors.Is(err, lifecycle.ErrHooksConflict):
+		// Keep it, since it requeues the VM.
+		return err
+	case lifecycle.IsHooksBlocked(err):
+		// Only the power operation is held. Do not stop the rest of the update,
+		// such as snapshot create.
+		return nil
+	case err == nil && !powerChangeWanted:
+		// Release a held stage whose power change is no longer wanted, such as
+		// after spec.powerState is reverted. A return with an error cannot decide
+		// yet and keeps the hold.
+		return lifecycle.AbandonStage(
+			vmCtx,
+			k8sClient,
+			vmCtx.VM,
+			lifecycle.StagePowerStateChange)
+	}
+	return err
+}
+
+// ReconcilePowerState applies a requested power transition or restart once
+// its lifecycle hooks allow it. The caller must populate vmCtx.MoVM with
+// the properties from VMUpdatePropertiesSelectorFor.
+func ReconcilePowerState(
+	vmCtx pkgctx.VirtualMachineContext,
+	k8sClient ctrlclient.Client,
 	vcVM *object.VirtualMachine) (retErr error) {
 
 	vmCtx.Logger.V(4).Info("Reconciling power state")
@@ -1676,32 +1752,8 @@ func (vs *vSphereVMProvider) reconcilePowerState(
 	}
 
 	// Check if the VM's power state should be delayed by a parent group.
-	if pkgcfg.FromContext(vmCtx).Features.VMGroups &&
-		(vmCtx.VM.Spec.PowerState == vmopv1.VirtualMachinePowerStateOn ||
-			vmCtx.VM.Spec.PowerState == vmopv1.VirtualMachinePowerStateOff) {
-		if val := vmCtx.VM.Annotations[pkgconst.ApplyPowerStateTimeAnnotation]; val != "" {
-			when, err := time.Parse(time.RFC3339Nano, val)
-			if err != nil {
-				vmCtx.Logger.Error(err,
-					"Failed to parse apply power state time from annotation",
-					"annotationKey", pkgconst.ApplyPowerStateTimeAnnotation,
-					"annotationValue", val)
-				return err
-			}
-			if when.After(time.Now().UTC()) {
-				// Apply power state time has not yet arrived.
-				// Requeue the request with a delay of the remaining time.
-				vmCtx.Logger.Info(
-					"Skipping power state as the time has not yet arrived",
-					"applyPowerStateTime", when)
-				return pkgerr.RequeueError{
-					After: time.Until(when),
-				}
-			}
-			// Apply power state time has arrived. Remove the stale annotation
-			// and continue the power state change.
-			delete(vmCtx.VM.Annotations, pkgconst.ApplyPowerStateTimeAnnotation)
-		}
+	if err := reconcileApplyPowerStateTime(vmCtx); err != nil {
+		return err
 	}
 
 	if isVMPaused(vmCtx) {
@@ -1710,6 +1762,11 @@ func (vs *vSphereVMProvider) reconcilePowerState(
 	if pkgctx.HasVMRunningTask(vmCtx, false) {
 		return ErrHasTask
 	}
+
+	var powerChangeWanted bool
+	defer func() {
+		retErr = finishPowerStateHold(vmCtx, k8sClient, powerChangeWanted, retErr)
+	}()
 
 	const (
 		hard    = vmopv1.VirtualMachinePowerOpModeHard
@@ -1752,6 +1809,26 @@ func (vs *vSphereVMProvider) reconcilePowerState(
 					vmCtx.VM.Spec.NextRestartTime, time.RFC3339Nano, err)
 			}
 
+			due, err := vmutil.IsRestartDue(vmCtx, vmCtx.MoVM, nextRestartTime)
+			if err != nil {
+				return err
+			}
+			if !due {
+				// RestartAndWait checks the time again. If the restart becomes
+				// due during its property read, it would bypass the hook.
+				return nil
+			}
+
+			powerChangeWanted = true
+			if err := lifecycle.ReconcileStage(
+				vmCtx,
+				k8sClient,
+				vmCtx.VM,
+				lifecycle.StagePowerStateChange); err != nil {
+
+				return err
+			}
+
 			result, err := vmutil.RestartAndWait(
 				logr.NewContext(vmCtx, vmCtx.Logger),
 				vcVM.Client(),
@@ -1779,6 +1856,8 @@ func (vs *vSphereVMProvider) reconcilePowerState(
 				vmCtx.Logger.Info(
 					"Skipping poweron due to annotation",
 					"annotationKey", k, "annotationValue", v)
+				// Power-on is still wanted, only deferred by the annotation.
+				powerChangeWanted = true
 				return nil
 			}
 		}
@@ -1804,6 +1883,17 @@ func (vs *vSphereVMProvider) reconcilePowerState(
 	}
 
 	if setPowerState {
+		powerChangeWanted = true
+
+		if err := lifecycle.ReconcileStage(
+			vmCtx,
+			k8sClient,
+			vmCtx.VM,
+			lifecycle.StagePowerStateChange); err != nil {
+
+			return err
+		}
+
 		err := res.NewVMFromObject(vcVM).SetPowerState(
 			vmCtx,
 			currentPowerState,
@@ -1813,10 +1903,8 @@ func (vs *vSphereVMProvider) reconcilePowerState(
 		if errors.Is(err, ErrSetPowerState) &&
 			desiredPowerState == vmopv1.VirtualMachinePowerStateOn {
 
-			if vmCtx.VM.Annotations == nil {
-				vmCtx.VM.Annotations = map[string]string{}
-			}
-			vmCtx.VM.Annotations[vmopv1.FirstBootDoneAnnotation] = "true"
+			metav1.SetMetaDataAnnotation(
+				&vmCtx.VM.ObjectMeta, vmopv1.FirstBootDoneAnnotation, "true")
 		}
 
 		return err
@@ -1825,13 +1913,47 @@ func (vs *vSphereVMProvider) reconcilePowerState(
 	return nil
 }
 
+// reconcileApplyPowerStateTime delays a power on or off until the time a parent
+// group set in the apply-power-state-time annotation.
+func reconcileApplyPowerStateTime(vmCtx pkgctx.VirtualMachineContext) error {
+	if pkgcfg.FromContext(vmCtx).Features.VMGroups &&
+		(vmCtx.VM.Spec.PowerState == vmopv1.VirtualMachinePowerStateOn ||
+			vmCtx.VM.Spec.PowerState == vmopv1.VirtualMachinePowerStateOff) {
+		if val := vmCtx.VM.Annotations[pkgconst.ApplyPowerStateTimeAnnotation]; val != "" {
+			when, err := time.Parse(time.RFC3339Nano, val)
+			if err != nil {
+				vmCtx.Logger.Error(err,
+					"Failed to parse apply power state time from annotation",
+					"annotationKey", pkgconst.ApplyPowerStateTimeAnnotation,
+					"annotationValue", val)
+				return err
+			}
+			if when.After(time.Now().UTC()) {
+				// Apply power state time has not yet arrived.
+				// Requeue the request with a delay of the remaining time.
+				vmCtx.Logger.Info(
+					"Skipping power state as the time has not yet arrived",
+					"applyPowerStateTime", when)
+				return pkgerr.RequeueError{
+					After: time.Until(when),
+				}
+			}
+			// Apply power state time has arrived. Remove the stale annotation
+			// and continue the power state change.
+			delete(vmCtx.VM.Annotations, pkgconst.ApplyPowerStateTimeAnnotation)
+		}
+	}
+
+	return nil
+}
+
 // SetPowerStateSyncedCondition sets the VirtualMachinePowerStateSynced
 // condition based on the outcome of this reconcile's attempt (in
-// reconcilePowerState) to converge spec.powerState. It runs after
+// ReconcilePowerState) to converge spec.powerState. It runs after
 // reconcileStatusPowerState (pkg/providers/vsphere/vmlifecycle/update_status.go)
 // has already refreshed vmCtx.VM.Status.PowerState earlier in the same pass,
 // so comparing status against spec here reflects this pass's pre-op state for
-// every exit path of reconcilePowerState, including its early returns.
+// every exit path of ReconcilePowerState, including its early returns.
 // Exported so its branches can be unit tested with a synthetic error, since
 // vcsim cannot produce a real NoCompatibleHost/autoevac task fault.
 func SetPowerStateSyncedCondition(vmCtx pkgctx.VirtualMachineContext, err error) {

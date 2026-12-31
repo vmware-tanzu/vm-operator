@@ -475,6 +475,28 @@ var _ = Describe("EffectiveHardwareVersion", Label(testlabels.API), func() {
 		Expect(version()).To(Equal(int32(21)))
 	})
 
+	It("uses the device floor, and the class version over it", func() {
+		pvc := []vmopv1.VirtualMachineVolume{{
+			Name: "v",
+			VirtualMachineVolumeSource: vmopv1.VirtualMachineVolumeSource{
+				PersistentVolumeClaim: &vmopv1.PersistentVolumeClaimVolumeSource{},
+			},
+		}}
+		vm.Spec.Volumes = pvc
+		Expect(version()).To(Equal(int32(21)), "the image version is above the PVC floor")
+
+		cts = nil
+		Expect(pkgvmclass.EffectiveHardwareVersion(vm, class, 0, cts)).To(Equal(int32(15)), "PVC floor")
+
+		vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{
+			VGPUs: []vmopv1.VirtualMachineVGPUDevice{{Name: "gpu"}},
+		}
+		Expect(pkgvmclass.EffectiveHardwareVersion(vm, class, 0, cts)).To(Equal(int32(17)), "passthrough floor wins over PVC")
+
+		class.Hardware.Version = &vmopv1.IntRange{Default: ptr.To[int32](13)}
+		Expect(pkgvmclass.EffectiveHardwareVersion(vm, class, 0, cts)).To(Equal(int32(13)), "class version wins over the floors")
+	})
+
 	It("does not wrap a version above 255 to a small one", func() {
 		class.Hardware.Version = &vmopv1.IntRange{Default: ptr.To[int32](256)}
 		Expect(version()).To(Equal(int32(255)))

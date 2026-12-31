@@ -11,6 +11,7 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vimv1 "github.com/vmware-tanzu/vm-operator/external/vim/api/v1alpha1"
+	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 )
 
@@ -49,7 +50,7 @@ func EffectiveHardwareVersion(
 	}
 
 	// A vTPM in the class's raw configSpec is not read, so vtpm is false.
-	v := vmopv1util.ResolveHardwareVersion(
+	v := resolveHardwareVersion(
 		hwVersion(minVersion),
 		hwVersion(classVersion),
 		hwVersion(imageVersion),
@@ -80,4 +81,39 @@ func hasPassthroughDevices(vm *vmopv1.VirtualMachine) bool {
 // of that size exists.
 func hwVersion(v int32) vimtypes.HardwareVersion {
 	return vimtypes.HardwareVersion(min(max(v, 0), math.MaxUint8))
+}
+
+// resolveHardwareVersion returns the hardware version that a new VM gets, from
+// plain inputs. It follows the order of DetermineHardwareVersion, which the
+// create path uses; a test compares the two.
+//
+//   - When classVersion is valid, the larger of vmMin and classVersion. The
+//     device floors do not apply, because a class that sets a version is
+//     expected to set one that its devices need.
+//   - Otherwise the larger of vmMin and the floor of the devices, raised to
+//     imageVersion: VMs with PCI pass-through devices require a minimum
+//     version, as do VMs with PVCs and vTPMs. The version that pass-through
+//     devices need is higher than the one that PVCs need, so the first device
+//     kind that is present decides.
+//
+// It returns 0 when nothing sets a version, and the platform then picks the
+// default.
+func resolveHardwareVersion(
+	vmMin, classVersion, imageVersion vimtypes.HardwareVersion,
+	passthrough, pvc, vtpm bool) vimtypes.HardwareVersion {
+
+	if classVersion.IsValid() {
+		return max(vmMin, classVersion)
+	}
+
+	var floor vimtypes.HardwareVersion
+	switch {
+	case passthrough:
+		floor = max(imageVersion, pkgconst.MinSupportedHWVersionForPCIPassthruDevices)
+	case pvc:
+		floor = max(imageVersion, pkgconst.MinSupportedHWVersionForPVC)
+	case vtpm:
+		floor = max(imageVersion, pkgconst.MinSupportedHWVersionForVTPM)
+	}
+	return max(vmMin, floor)
 }

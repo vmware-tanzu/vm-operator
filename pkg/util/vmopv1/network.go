@@ -104,9 +104,8 @@ func ValidateHostAndDomainName(vm vmopv1.VirtualMachine) *field.Error {
 // disabled, or the v1alpha1 no-default-nic annotation is set. The annotation
 // is still supported, because v1alpha6 has no field for it.
 func NoDefaultNIC(vm *vmopv1.VirtualMachine) bool {
-	if vm.Spec.Network != nil && vm.Spec.Network.Disabled {
+	if _, ok := vm.Annotations[v1alpha1.NoDefaultNicAnnotation]; ok {
 		return true
 	}
-	_, ok := vm.Annotations[v1alpha1.NoDefaultNicAnnotation]
-	return ok
+	return vm.Spec.Network != nil && vm.Spec.Network.Disabled
 }

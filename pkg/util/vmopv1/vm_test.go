@@ -2072,20 +2072,25 @@ var _ = Describe("FullMemReservationSpecMet", func() {
 	})
 })
 
-var _ = DescribeTable("MinHardwareVersionForDevices",
+var _ = DescribeTable("ResolveHardwareVersion",
 	func(
-		image vimtypes.HardwareVersion,
+		vmMin, class, image vimtypes.HardwareVersion,
 		passthrough, pvc, vtpm bool,
 		expected vimtypes.HardwareVersion) {
 
-		Ω(vmopv1util.MinHardwareVersionForDevices(image, passthrough, pvc, vtpm)).Should(Equal(expected))
+		Ω(vmopv1util.ResolveHardwareVersion(vmMin, class, image, passthrough, pvc, vtpm)).Should(Equal(expected))
 	},
-	Entry("no device and no image", vimtypes.HardwareVersion(0), false, false, false, vimtypes.HardwareVersion(0)),
-	Entry("no device, image version is ignored", vimtypes.HardwareVersion(20), false, false, false, vimtypes.HardwareVersion(0)),
-	Entry("passthrough", vimtypes.HardwareVersion(0), true, false, false, pkgconst.MinSupportedHWVersionForPCIPassthruDevices),
-	Entry("passthrough wins over PVC and vTPM", vimtypes.HardwareVersion(0), true, true, true, pkgconst.MinSupportedHWVersionForPCIPassthruDevices),
-	Entry("passthrough, newer image", vimtypes.HardwareVersion(21), true, false, false, vimtypes.HardwareVersion(21)),
-	Entry("PVC", vimtypes.HardwareVersion(0), false, true, false, pkgconst.MinSupportedHWVersionForPVC),
-	Entry("PVC wins over vTPM", vimtypes.HardwareVersion(0), false, true, true, pkgconst.MinSupportedHWVersionForPVC),
-	Entry("vTPM", vimtypes.HardwareVersion(0), false, false, true, pkgconst.MinSupportedHWVersionForVTPM),
+	Entry("nothing sets a version", vimtypes.HardwareVersion(0), vimtypes.HardwareVersion(0), vimtypes.HardwareVersion(0), false, false, false, vimtypes.HardwareVersion(0)),
+	Entry("only the VM minimum", vimtypes.HardwareVersion(11), vimtypes.HardwareVersion(0), vimtypes.HardwareVersion(0), false, false, false, vimtypes.HardwareVersion(11)),
+	Entry("the image version is ignored without a device", vimtypes.HardwareVersion(0), vimtypes.HardwareVersion(0), vimtypes.HardwareVersion(20), false, false, false, vimtypes.HardwareVersion(0)),
+	Entry("class version above the VM minimum", vimtypes.HardwareVersion(11), vimtypes.HardwareVersion(19), vimtypes.HardwareVersion(0), false, false, false, vimtypes.HardwareVersion(19)),
+	Entry("VM minimum above the class version", vimtypes.HardwareVersion(21), vimtypes.HardwareVersion(19), vimtypes.HardwareVersion(0), false, false, false, vimtypes.HardwareVersion(21)),
+	Entry("class version wins over the device floors", vimtypes.HardwareVersion(0), vimtypes.HardwareVersion(13), vimtypes.HardwareVersion(0), true, true, true, vimtypes.HardwareVersion(13)),
+	Entry("passthrough", vimtypes.HardwareVersion(0), vimtypes.HardwareVersion(0), vimtypes.HardwareVersion(0), true, false, false, pkgconst.MinSupportedHWVersionForPCIPassthruDevices),
+	Entry("passthrough wins over PVC and vTPM", vimtypes.HardwareVersion(0), vimtypes.HardwareVersion(0), vimtypes.HardwareVersion(0), true, true, true, pkgconst.MinSupportedHWVersionForPCIPassthruDevices),
+	Entry("passthrough, newer image", vimtypes.HardwareVersion(0), vimtypes.HardwareVersion(0), vimtypes.HardwareVersion(21), true, false, false, vimtypes.HardwareVersion(21)),
+	Entry("passthrough, VM minimum above the floor", vimtypes.HardwareVersion(22), vimtypes.HardwareVersion(0), vimtypes.HardwareVersion(0), true, false, false, vimtypes.HardwareVersion(22)),
+	Entry("PVC", vimtypes.HardwareVersion(0), vimtypes.HardwareVersion(0), vimtypes.HardwareVersion(0), false, true, false, pkgconst.MinSupportedHWVersionForPVC),
+	Entry("PVC wins over vTPM", vimtypes.HardwareVersion(0), vimtypes.HardwareVersion(0), vimtypes.HardwareVersion(0), false, true, true, pkgconst.MinSupportedHWVersionForPVC),
+	Entry("vTPM", vimtypes.HardwareVersion(0), vimtypes.HardwareVersion(0), vimtypes.HardwareVersion(0), false, false, true, pkgconst.MinSupportedHWVersionForVTPM),
 )

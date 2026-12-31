@@ -41,17 +41,21 @@ func EffectiveHardwareVersion(
 		return max(hv, minVersion)
 	}
 
+	var classVersion int32
 	if class != nil && class.Hardware.Version != nil && class.Hardware.Version.Default != nil {
-		return max(minVersion, *class.Hardware.Version.Default)
+		classVersion = *class.Hardware.Version.Default
 	}
 
-	floor := int32(vmopv1util.MinHardwareVersionForDevices(
+	// A vTPM in the class's raw configSpec is not read, so vtpm is false.
+	v := vmopv1util.ResolveHardwareVersion(
+		vimtypes.HardwareVersion(minVersion), //nolint:gosec // disable G115
+		vimtypes.HardwareVersion(classVersion),
 		vimtypes.HardwareVersion(imageVersion), //nolint:gosec // disable G115
 		hasPassthroughDevices(vm),
 		vmopv1util.HasPVC(*vm),
-		false))
-	if v := max(minVersion, floor); v > 0 {
-		return v
+		false)
+	if v > 0 {
+		return int32(v)
 	}
 
 	var def int32

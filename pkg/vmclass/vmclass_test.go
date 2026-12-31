@@ -19,6 +19,8 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/onsi/gomega/format"
 
+	vimtypes "github.com/vmware/govmomi/vim25/types"
+
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -29,6 +31,7 @@ import (
 	pkgcond "github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
+	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 	pkgvmclass "github.com/vmware-tanzu/vm-operator/pkg/vmclass"
 )
 
@@ -481,6 +484,68 @@ var _ = Describe("EffectiveHardwareVersion", Label(testlabels.API), func() {
 		Expect(version()).To(Equal(int32(20)))
 		cts = nil
 		Expect(version()).To(BeZero())
+	})
+})
+
+var _ = Describe("EffectiveHardwareVersion and DetermineHardwareVersion", Label(testlabels.API), func() {
+	// Both decide the version of a new VM, so they must agree on the same
+	// inputs. The VM admission check uses the first, the create path the
+	// second, and the class version reaches the second as the ConfigSpec's.
+	type input struct {
+		vmMin, class, image int32
+		passthrough, pvc    bool
+	}
+	inputs := []input{}
+	for _, vmMin := range []int32{0, 11, 22} {
+		for _, class := range []int32{0, 13, 19} {
+			for _, image := range []int32{0, 15, 21} {
+				for _, passthrough := range []bool{false, true} {
+					for _, pvc := range []bool{false, true} {
+						inputs = append(inputs, input{vmMin, class, image, passthrough, pvc})
+					}
+				}
+			}
+		}
+	}
+
+	It("return the same version for a new VM", func() {
+		for _, in := range inputs {
+			vm := &vmopv1.VirtualMachine{}
+			vm.Spec.MinHardwareVersion = in.vmMin
+			if in.passthrough {
+				vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{
+					VGPUs: []vmopv1.VirtualMachineVGPUDevice{{Name: "gpu"}},
+				}
+			}
+			if in.pvc {
+				vm.Spec.Volumes = []vmopv1.VirtualMachineVolume{{
+					Name: "v",
+					VirtualMachineVolumeSource: vmopv1.VirtualMachineVolumeSource{
+						PersistentVolumeClaim: &vmopv1.PersistentVolumeClaimVolumeSource{},
+					},
+				}}
+			}
+			var class *vmopv1.VirtualMachineClassSpec
+			configSpec := vimtypes.VirtualMachineConfigSpec{}
+			if in.class > 0 {
+				class = &vmopv1.VirtualMachineClassSpec{}
+				class.Hardware.Version = &vmopv1.IntRange{Default: ptr.To(in.class)}
+				configSpec.Version = vimtypes.HardwareVersion(in.class).String()
+			}
+			if in.passthrough {
+				configSpec.DeviceChange = []vimtypes.BaseVirtualDeviceConfigSpec{
+					&vimtypes.VirtualDeviceConfigSpec{Device: &vimtypes.VirtualPCIPassthrough{}},
+				}
+			}
+			var img vmopv1.VirtualMachineImageStatus
+			if in.image > 0 {
+				img.HardwareVersion = ptr.To(in.image)
+			}
+
+			got := pkgvmclass.EffectiveHardwareVersion(vm, class, in.image, nil)
+			want := int32(vmopv1util.DetermineHardwareVersion(*vm, configSpec, img))
+			Expect(got).To(Equal(want), "%+v", in)
+		}
 	})
 })
 

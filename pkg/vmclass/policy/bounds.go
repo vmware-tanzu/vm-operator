@@ -107,17 +107,6 @@ func boundBool(allow bool, a, b *vmopv1.BoolPolicy) *vmopv1.BoolPolicy {
 	return b.DeepCopy()
 }
 
-// narrowBounds returns the larger min and the smaller max.
-func narrowBounds[T any](lo, hi, blo, bhi *T, compare func(x, y T) int) (*T, *T) {
-	if blo != nil && (lo == nil || compare(*blo, *lo) > 0) {
-		lo = blo
-	}
-	if bhi != nil && (hi == nil || compare(*bhi, *hi) < 0) {
-		hi = bhi
-	}
-	return lo, hi
-}
-
 func boundQuantity(allow bool, a, b *vmopv1.ResourceQuantityRange) *vmopv1.ResourceQuantityRange {
 	if b == nil || (a == nil && !allow) {
 		return a

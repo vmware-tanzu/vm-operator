@@ -44,22 +44,28 @@ func intersectRange[T any](
 		return a, false
 	}
 
-	out := a
-	switch {
-	case above(a.Max, b.Max):
+	if above(a.Max, b.Max) {
 		issues.narrowedf(field, "max %s narrowed to %s", str(*a.Max), str(*b.Max))
-		out.Max = b.Max
-	case a.Max == nil:
-		out.Max = b.Max
 	}
-	switch {
-	case above(b.Min, a.Min):
+	if above(b.Min, a.Min) {
 		issues.narrowedf(field, "min %s narrowed to %s", str(*a.Min), str(*b.Min))
-		out.Min = b.Min
-	case a.Min == nil:
-		out.Min = b.Min
 	}
+
+	out := a
+	out.Min, out.Max = narrowBounds(a.Min, a.Max, b.Min, b.Max, compare)
 	return out, true
+}
+
+// narrowBounds returns the larger min and the smaller max. A bound that one
+// side leaves open takes the other side's bound.
+func narrowBounds[T any](lo, hi, blo, bhi *T, compare func(x, y T) int) (*T, *T) {
+	if blo != nil && (lo == nil || compare(*blo, *lo) > 0) {
+		lo = blo
+	}
+	if bhi != nil && (hi == nil || compare(*bhi, *hi) < 0) {
+		hi = bhi
+	}
+	return lo, hi
 }
 
 // defaultWithin reports whether a's default is within b's min and max, and

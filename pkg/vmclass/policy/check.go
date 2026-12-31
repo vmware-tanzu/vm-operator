@@ -46,9 +46,11 @@ import (
 // rule), and the only issue is spec.className.
 //
 // modified is true when oldVM is nil (create), when the class name changes,
-// or when a spec field that a class governs changes. status.hardwareVersion
-// is checked against hardware.version when it is set, but it never counts as
-// a change.
+// or when a spec field that a class governs changes. A field is governed when
+// it has a counterpart in the class schema, not when the class lists it, so a
+// change to a field that an Allow class does not list counts too (T036).
+// status.hardwareVersion is checked against hardware.version when it is set,
+// but it never counts as a change.
 func Check(
 	class *vmopv1.VirtualMachineClassSpec,
 	bounds []*vmopv1.VirtualMachineClassSpec,

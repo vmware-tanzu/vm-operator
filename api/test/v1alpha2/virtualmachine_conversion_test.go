@@ -1167,7 +1167,7 @@ func TestVirtualMachineConversion(t *testing.T) {
 		g := NewWithT(t)
 		hub := vmopv1.VirtualMachine{
 			Spec: vmopv1.VirtualMachineSpec{
-				CPU:    ptrOf(resource.MustParse("4")),
+				CPU:    ptrOf[int32](4),
 				Memory: ptrOf(resource.MustParse("8Gi")),
 			},
 		}
@@ -1208,7 +1208,7 @@ func TestVirtualMachineConversion(t *testing.T) {
 		g := NewWithT(t)
 		hub := vmopv1.VirtualMachine{
 			Spec: vmopv1.VirtualMachineSpec{
-				CPU:    ptrOf(resource.MustParse("8")),
+				CPU:    ptrOf[int32](8),
 				Memory: ptrOf(resource.MustParse("16Gi")),
 				Resources: &vmopv1.VirtualMachineResourcesSpec{
 					Requests: &vmopv1.VirtualMachineResourceQuantity{

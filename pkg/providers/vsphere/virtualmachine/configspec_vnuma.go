@@ -5,8 +5,6 @@
 package virtualmachine
 
 import (
-	"math"
-
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
@@ -55,10 +53,9 @@ func adjustClassVNUMA(
 
 	// A VM that sets its own CPU size gets cores per node that follow it.
 	if vmCtx.VM.Spec.CPU != nil {
-		vmCPU := vmCtx.VM.Spec.CPU.Value()
-		classCPU := vmopv1.ClassResourceDefault(vmClassSpec.CPU)
-		if classCPU.Value() != vmCPU {
-			if vmCPU <= 0 || vmCPU > math.MaxInt32 || vmCPU%int64(*nodes) != 0 {
+		vmCPU := int64(*vmCtx.VM.Spec.CPU)
+		if vmopv1.ClassCPUDefault(vmClassSpec.CPU) != vmCPU {
+			if vmCPU <= 0 || vmCPU%int64(*nodes) != 0 {
 				pkglog.FromContextOrDefault(vmCtx).V(4).Info(
 					"Leaving vNUMA to vSphere: VM CPU count does not divide by the class node count",
 					"cpus", vmCPU, "vnumaNodeCount", *nodes)

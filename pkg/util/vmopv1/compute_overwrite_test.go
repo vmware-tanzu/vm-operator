@@ -61,7 +61,7 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 	Context("spec.cpu — powered-off", func() {
 		BeforeEach(func() {
 			poweredOn = false
-			q := resource.MustParse("8")
+			q := int32(8)
 			vm.Spec.CPU = &q
 		})
 		It("writes NumCPUs to cs", func() {
@@ -76,7 +76,7 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 		BeforeEach(func() {
 			poweredOn = true
 			liveCI.CpuHotAddEnabled = ptr.To(false)
-			q := resource.MustParse("8")
+			q := int32(8)
 			vm.Spec.CPU = &q
 		})
 		It("does not write NumCPUs", func() {
@@ -92,7 +92,7 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 			poweredOn = true
 			liveCI.Hardware.NumCPU = 4
 			liveCI.CpuHotAddEnabled = ptr.To(true)
-			q := resource.MustParse("8") // 8 > 4 → increase
+			q := int32(8) // 8 > 4 → increase
 			vm.Spec.CPU = &q
 		})
 		It("writes NumCPUs (hot-add allowed)", func() {
@@ -108,7 +108,7 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 			poweredOn = true
 			liveCI.Hardware.NumCPU = 8
 			liveCI.CpuHotAddEnabled = ptr.To(true)
-			q := resource.MustParse("4") // 4 < 8 → decrease, not hot-pluggable
+			q := int32(4) // 4 < 8 → decrease, not hot-pluggable
 			vm.Spec.CPU = &q
 		})
 		It("does not write NumCPUs", func() {
@@ -134,7 +134,7 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 			poweredOn = true
 			liveCI.Hardware.NumCPU = 4
 			liveCI.CpuHotAddEnabled = ptr.To(true)
-			q := resource.MustParse("4") // same as live
+			q := int32(4) // same as live
 			vm.Spec.CPU = &q
 		})
 		It("does not write NumCPUs (no diff)", func() {
@@ -898,7 +898,7 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 		BeforeEach(func() {
 			poweredOn = false
 			liveCI.Hardware.NumCPU = 4
-			q := resource.MustParse("4")
+			q := int32(4)
 			vm.Spec.CPU = &q
 			cs.NumCPUs = 8 // class wrote 8
 		})
@@ -923,7 +923,7 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 		BeforeEach(func() {
 			poweredOn = false
 			liveCI.Hardware.NumCPU = 4
-			q := resource.MustParse("4")
+			q := int32(4)
 			vm.Spec.CPU = &q
 			cs.NumCPUs = 4 // class already agrees with spec
 		})
@@ -936,7 +936,7 @@ var _ = Describe("OverwriteSpecComputeConfig", func() {
 		BeforeEach(func() {
 			poweredOn = false
 			liveCI.Hardware.NumCPU = 4
-			q := resource.MustParse("4")
+			q := int32(4)
 			vm.Spec.CPU = &q
 			// cs.NumCPUs=0 (class did not change CPU)
 		})

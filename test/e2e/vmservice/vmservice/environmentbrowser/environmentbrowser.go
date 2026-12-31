@@ -263,6 +263,8 @@ func Spec(ctx context.Context, inputGetter func() SpecInput) {
 							"ConfigTarget %q status.maxCPUsPerVM should be populated from QueryConfigTarget", name)
 						g.Expect(ct.Status.MinHostCPUMHz).To(BeNumerically(">", 0),
 							"ConfigTarget %q status.minHostCPUMHz should be populated from the cluster's hosts", name)
+						g.Expect(ct.Status.MaxHostNumaNodes).To(BeNumerically(">", 0),
+							"ConfigTarget %q status.maxHostNumaNodes should be populated from the cluster's hosts", name)
 					}, input.Config.GetIntervals("default", "wait-config-target-condition-update")...).Should(Succeed())
 				}
 			})

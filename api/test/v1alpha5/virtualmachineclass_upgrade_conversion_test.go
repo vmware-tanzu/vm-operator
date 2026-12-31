@@ -52,7 +52,7 @@ func fullLegacyClass(t *testing.T) *vmopv1a5.VirtualMachineClass {
 	for i := range 200 {
 		extraConfig = append(extraConfig, map[string]string{
 			"key":   fmt.Sprintf("example.key%d", i),
-			"value": strings.Repeat("v", 128),
+			"value": strings.Repeat("v", 1024),
 		})
 	}
 	configSpec, err := json.Marshal(map[string]any{
@@ -159,7 +159,7 @@ func TestFullClassConversionWithSeveralOlderEdits(t *testing.T) {
 	got := upConvertClass(t, spoke)
 
 	// The edited settings follow the writer.
-	g.Expect(got.Spec.CPU.Default.Value()).To(BeEquivalentTo(8))
+	g.Expect(got.Spec.CPU.Default).To(HaveValue(BeEquivalentTo(8)))
 	g.Expect(got.Spec.Hardware.VGPUs.Default).To(HaveLen(1))
 	g.Expect(got.Spec.Hardware.VGPUs.Count.Max).To(HaveValue(BeEquivalentTo(1)))
 	g.Expect(*got.Spec.Hardware.VGPUs.Allowed).To(HaveLen(1))

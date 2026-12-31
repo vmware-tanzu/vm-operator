@@ -197,56 +197,93 @@ func restoreClassAdvanced(dst, preserved, projected *VirtualMachineClassSpec) {
 	if p == nil {
 		p = &VirtualMachineClassAdvancedPolicy{}
 	}
-	// A shallow copy, so the preserved spec itself is left alone.
-	advanced := *preserved.Advanced
-	advanced.ExtraConfig = withoutReplacedRawExtraConfig(advanced.ExtraConfig, dst, projected)
-	d, a := dst.Advanced, &advanced
+	d, a := dst.Advanced, preserved.Advanced
 	ds, as, ps := classAdvancedBoolFields(d), classAdvancedBoolFields(a), classAdvancedBoolFields(p)
 	for i := range ds {
 		restoreUnchangedClassPolicy(ds[i].policy, *as[i].policy, *ps[i].policy)
 	}
 	restoreUnchangedClassPolicy(&d.PNUMANodeAffinity, a.PNUMANodeAffinity, p.PNUMANodeAffinity)
-	restoreUnchangedClassPolicy(&d.ExtraConfig, a.ExtraConfig, p.ExtraConfig)
-	reopenClassAdvanced(d, a)
+	// A policy whose settings an older writer changed keeps the fixed shape that
+	// promotion gave it, as for the class's size and devices.
+	if !rawExtraConfigDefaultChanged(a.ExtraConfig, dst, projected) {
+		restoreUnchangedClassPolicy(&d.ExtraConfig, a.ExtraConfig, p.ExtraConfig)
+	}
 	if wasAbsent && apiequality.Semantic.DeepEqual(d, &VirtualMachineClassAdvancedPolicy{}) && !apiequality.Semantic.DeepEqual(a, &VirtualMachineClassAdvancedPolicy{}) {
 		dst.Advanced = nil
 	}
 }
 
-// withoutReplacedRawExtraConfig returns the preserved policy without the
-// default items that conversion leaves in the raw ConfigSpec and that an older
-// writer has since changed or removed. Such an item does not show up as a
-// change to the typed policy, and restoring it would undo the writer's edit.
-func withoutReplacedRawExtraConfig(
+// rawExtraConfigDefaultChanged reports whether an older writer changed or
+// removed a default item of the preserved policy that conversion leaves in the
+// raw ConfigSpec, because it is too long for a fixed policy. Such an edit does
+// not show up as a change to the typed policy.
+func rawExtraConfigDefaultChanged(
 	preserved *ExtraConfigListPolicy,
-	written, projected *VirtualMachineClassSpec) *ExtraConfigListPolicy {
+	written, projected *VirtualMachineClassSpec) bool {
 
 	if preserved == nil {
-		return nil
+		return false
 	}
-	writtenValues, projectedValues := classRawExtraConfigValues(written), classRawExtraConfigValues(projected)
-
-	var kept []vmopv1common.KeyValuePair
+	var writtenValues, projectedValues map[string]string
 	for _, item := range preserved.Default {
-		leftRaw := classExtraConfigKeyStaysRaw(item.Key) || !classExtraConfigCanBeFixed(item.Key, item.Value)
-		writtenValue, isWritten := writtenValues[item.Key]
-		projectedValue, isProjected := projectedValues[item.Key]
-		if leftRaw && (writtenValue != projectedValue || isWritten != isProjected) {
+		if !classExtraConfigKeyStaysRaw(item.Key) && classExtraConfigCanBeFixed(item.Key, item.Value) {
 			continue
 		}
-		kept = append(kept, item)
+		if writtenValues == nil {
+			writtenValues, projectedValues = classRawExtraConfigValues(written), classRawExtraConfigValues(projected)
+		}
+		writtenValue, isWritten := writtenValues[item.Key]
+		projectedValue, isProjected := projectedValues[item.Key]
+		if writtenValue != projectedValue || isWritten != isProjected {
+			return true
+		}
 	}
-	if len(kept) == len(preserved.Default) {
+	return false
+}
+
+// withoutRebuildableExtraConfig returns the advanced policies to store in the
+// conversion annotation. An ExtraConfig policy that promotion rebuilds from the
+// rendered ConfigSpec is left out: it would repeat every key and value of the
+// class, and an annotation over the API server's size limit makes the class
+// unreadable through the older API versions.
+func withoutRebuildableExtraConfig(in *VirtualMachineClassSpec) *VirtualMachineClassAdvancedPolicy {
+	a := in.Advanced
+	if a == nil || a.ExtraConfig == nil || len(a.ExtraConfig.Default) == 0 ||
+		!apiequality.Semantic.DeepEqual(a.ExtraConfig, fixedClassExtraConfigPolicy(a.ExtraConfig.Default)) {
+		return a
+	}
+	doc, err := ParseClassConfigSpec(in.ConfigSpec)
+	if err != nil || projectClassAdvanced(in, doc) != nil {
+		return a
+	}
+	rebuilt := &VirtualMachineClassSpec{}
+	if promoteClassAdvanced(rebuilt, doc) != nil || rebuilt.Advanced == nil ||
+		!apiequality.Semantic.DeepEqual(rebuilt.Advanced.ExtraConfig, a.ExtraConfig) {
+		return a
+	}
+	stored := *a
+	stored.ExtraConfig = nil
+	if apiequality.Semantic.DeepEqual(stored, VirtualMachineClassAdvancedPolicy{}) {
+		return nil
+	}
+	return &stored
+}
+
+// withRebuiltExtraConfig is the inverse of withoutRebuildableExtraConfig: a
+// preserved spec with no ExtraConfig policy takes the one that promotion built
+// from the older object. When the class had no policy and an older writer added
+// items, the result is the same, because those items are fixed too.
+func withRebuiltExtraConfig(preserved, promoted *VirtualMachineClassSpec) *VirtualMachineClassSpec {
+	if promoted.Advanced == nil || promoted.Advanced.ExtraConfig == nil ||
+		(preserved.Advanced != nil && preserved.Advanced.ExtraConfig != nil) {
 		return preserved
 	}
-
-	policy := *preserved
-	policy.Default = kept
-	// A default list shorter than count.min would fail the class's next write.
-	if c := policy.Count; c != nil && c.Min != nil && len(kept) > 0 && len(kept) < int(*c.Min) {
-		policy.Count = nil
+	out := preserved.DeepCopy()
+	if out.Advanced == nil {
+		out.Advanced = &VirtualMachineClassAdvancedPolicy{}
 	}
-	return &policy
+	out.Advanced.ExtraConfig = promoted.Advanced.ExtraConfig.DeepCopy()
+	return out
 }
 
 // classRawExtraConfigValues returns the string values of the extraConfig items
@@ -272,22 +309,6 @@ func classRawExtraConfigValues(spec *VirtualMachineClassSpec) map[string]string 
 	return values
 }
 
-// reopenClassAdvanced keeps a policy written through v1alpha6 from becoming
-// fixed when an older writer changes its default. Only a policy that already had
-// the fixed shape of a converted class is fixed to the new default.
-func reopenClassAdvanced(dst, preserved *VirtualMachineClassAdvancedPolicy) {
-	if d, a := dst.ExtraConfig, preserved.ExtraConfig; d != nil && a != nil &&
-		!apiequality.Semantic.DeepEqual(d, a) &&
-		!apiequality.Semantic.DeepEqual(a, fixedClassExtraConfigPolicy(a.Default)) {
-		d.Allowed = nil
-	}
-	if d, a := dst.PNUMANodeAffinity, preserved.PNUMANodeAffinity; d != nil && a != nil &&
-		!apiequality.Semantic.DeepEqual(d, a) &&
-		!apiequality.Semantic.DeepEqual(a, fixedClassNUMAPolicy(a.Default)) {
-		d.Allowed = nil
-	}
-}
-
 // fixedClassExtraConfigPolicy returns the policy of a converted class: the
 // given items, each allowed with its own value only. A v1alpha5 VM had no
 // ExtraConfig list, so the class was the only source of these items.
@@ -295,10 +316,10 @@ func fixedClassExtraConfigPolicy(items []vmopv1common.KeyValuePair) *ExtraConfig
 	allowed := make([]ExtraConfigAllowed, len(items))
 	for i, item := range items {
 		key := escapeMatchPattern(item.Key)
-		values := []string{escapeMatchPattern(item.Value)}
+		value, values := item.Value, []string{escapeMatchPattern(item.Value)}
 		allowed[i] = ExtraConfigAllowed{
 			ExtraConfigMatcher: ExtraConfigMatcher{Key: &key},
-			Value:              &StringPolicy{Allowed: &values},
+			Value:              &StringPolicy{Default: &value, Allowed: &values},
 		}
 	}
 	return &ExtraConfigListPolicy{Default: items, Allowed: &allowed}
@@ -587,9 +608,10 @@ func classAdvancedRawKeys(spec *VirtualMachineClassSpec) (expressible, unexpress
 	if err := promoteClassAdvanced(probe, probeDoc); err != nil {
 		return nil, nil
 	}
+	supplied := classAdvancedSuppliedKeys(spec.Advanced)
 	promoted := classAdvancedSuppliedKeys(probe.Advanced)
 	for _, key := range typed {
-		if slices.Contains(classAdvancedSuppliedKeys(spec.Advanced), key) {
+		if slices.Contains(supplied, key) {
 			continue
 		}
 		present := false
@@ -608,6 +630,30 @@ func classAdvancedRawKeys(spec *VirtualMachineClassSpec) (expressible, unexpress
 			expressible = append(expressible, key)
 		default:
 			unexpressible = append(unexpressible, key)
+		}
+	}
+
+	// Any other key belongs in spec.advanced.extraConfig, unless it is one that
+	// field does not accept.
+	room := classExtraConfigMaxDefaults
+	if spec.Advanced != nil && spec.Advanced.ExtraConfig != nil {
+		room -= len(spec.Advanced.ExtraConfig.Default)
+	}
+	seen := map[string]bool{}
+	for _, raw := range entries {
+		item, err := classExtraConfigStringItem(raw)
+		if err != nil || item == nil || item.Key == "" || seen[item.Key] ||
+			slices.Contains(typed, item.Key) || classExtraConfigKeyStaysRaw(item.Key) ||
+			slices.Contains(supplied, item.Key) {
+			continue
+		}
+		seen[item.Key] = true
+		switch {
+		case !classExtraConfigCanBeFixed(item.Key, item.Value):
+			unexpressible = append(unexpressible, item.Key)
+		case slices.Contains(promoted, item.Key) && room > 0:
+			expressible = append(expressible, item.Key)
+			room--
 		}
 	}
 	return expressible, unexpressible
@@ -629,4 +675,36 @@ func ExpressibleClassExtraConfigKeys(spec *VirtualMachineClassSpec) []string {
 func UnexpressibleClassExtraConfigKeys(spec *VirtualMachineClassSpec) []string {
 	_, unexpressible := classAdvancedRawKeys(spec)
 	return unexpressible
+}
+
+// ClassConfigSpecHoldsOnlyLongExtraConfig reports whether a raw ConfigSpec has
+// nothing but extraConfig items that conversion left there because they are too
+// long for spec.advanced.extraConfig. Conversion elevates a shorter item and
+// removes the emptied ConfigSpec, so such a ConfigSpec says no more about the
+// class's other settings than having none.
+func ClassConfigSpecHoldsOnlyLongExtraConfig(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	doc, err := ParseClassConfigSpec(raw)
+	if err != nil {
+		return false
+	}
+	for name := range doc.root {
+		if name != "_typeName" && name != "extraConfig" {
+			return false
+		}
+	}
+	entries, ok := classExtraConfigEntries(doc)
+	if !ok || len(entries) == 0 {
+		return false
+	}
+	for _, entry := range entries {
+		item, err := classExtraConfigStringItem(entry)
+		if err != nil || item == nil || item.Key == "" ||
+			classExtraConfigKeyStaysRaw(item.Key) || classExtraConfigCanBeFixed(item.Key, item.Value) {
+			return false
+		}
+	}
+	return true
 }

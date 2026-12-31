@@ -99,6 +99,8 @@ func (s *Session) UpdateVirtualMachine(
 		vmCtx.Context = pkgctx.WithFinder(vmCtx.Context, s.Client.Finder())
 	}
 
+	removeRestoreAndFailoverMarkers(vmCtx)
+
 	switch {
 	case powerState == vimtypes.VirtualMachinePowerStateSuspended:
 		vmCtx.Logger.Info("Reconciling config for suspended vm")
@@ -152,6 +154,22 @@ func (s *Session) UpdateVirtualMachine(
 	}
 
 	return updateErr
+}
+
+// removeRestoreAndFailoverMarkers deletes from the VM the annotations that
+// mark its create or RegisterVM update by a restore or a failover, which the
+// webhooks need only on the request that sets them.
+func removeRestoreAndFailoverMarkers(vmCtx pkgctx.VirtualMachineContext) {
+	for _, k := range []string{
+		vmopv1.RestoredVMAnnotation,
+		vmopv1.FailedOverVMAnnotation,
+	} {
+		if _, ok := vmCtx.VM.Annotations[k]; ok {
+			vmCtx.Logger.Info("Removing restore or failover marker",
+				"annotation", k)
+			delete(vmCtx.VM.Annotations, k)
+		}
+	}
 }
 
 func reconcilePausedVM(
@@ -640,10 +658,8 @@ func UpdateHardwareConfigSpec(
 	configSpec *vimtypes.VirtualMachineConfigSpec,
 	vmClassSpec *vmopv1.VirtualMachineClassSpec) {
 
-	if q := vmopv1.ClassResourceDefaultOrNil(vmClassSpec.CPU); q != nil {
-		if nCPUs := int32(q.Value()); config.Hardware.NumCPU != nCPUs { //nolint:gosec // validated as an int32 vCPU count
-			configSpec.NumCPUs = nCPUs
-		}
+	if n := vmopv1.ClassIntDefault(vmClassSpec.CPU); n != nil && config.Hardware.NumCPU != *n {
+		configSpec.NumCPUs = *n
 	}
 	if q := vmopv1.ClassResourceDefaultOrNil(vmClassSpec.Memory); q != nil {
 		if memMB := virtualmachine.MemoryQuantityToMb(*q); int64(config.Hardware.MemoryMB) != memMB {

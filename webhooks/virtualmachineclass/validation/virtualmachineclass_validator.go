@@ -12,6 +12,8 @@ import (
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/resource"
+	apivalidation "k8s.io/apimachinery/pkg/api/validation"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation/field"
@@ -74,6 +76,7 @@ func (v validator) ValidateCreate(ctx *pkgctx.WebhookRequestContext) admission.R
 	var fieldErrs field.ErrorList
 
 	fieldErrs = append(fieldErrs, validateIdentity(ctx, vmClass)...)
+	fieldErrs = append(fieldErrs, validateRequiredDefaults(&vmClass.Spec, &vmopv1.VirtualMachineClassSpec{})...)
 	fieldErrs = append(fieldErrs, v.validatePolicies(ctx, vmClass)...)
 	vGPUErrs, warnings := v.validateVGPUs(vmClass.Spec.Hardware.VGPUs)
 	fieldErrs = append(fieldErrs, vGPUErrs...)
@@ -82,6 +85,7 @@ func (v validator) ValidateCreate(ctx *pkgctx.WebhookRequestContext) admission.R
 	fieldErrs = append(fieldErrs, validateAdvancedPolicies(vmClass, nil)...)
 	fieldErrs = append(fieldErrs, validateRawConfigSpecKeys(vmClass)...)
 	warnings = append(warnings, warnRawConfigSpecKeys(vmClass)...)
+	fieldErrs = append(fieldErrs, validateConversionSize(vmClass, nil)...)
 
 	validationErrs := make([]string, 0, len(fieldErrs))
 	for _, fieldErr := range fieldErrs {
@@ -109,6 +113,7 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 	var fieldErrs field.ErrorList
 
 	fieldErrs = append(fieldErrs, validateIdentity(ctx, vmClass)...)
+	fieldErrs = append(fieldErrs, validateRequiredDefaults(&vmClass.Spec, &oldVMClass.Spec)...)
 
 	// Check requests, limits and device policies only when they change, so an
 	// update that leaves them alone, such as vCenter re-syncing a class, is not
@@ -146,6 +151,8 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 		fieldErrs = append(fieldErrs, validateRawConfigSpecKeys(vmClass)...)
 		warnings = append(warnings, warnRawConfigSpecKeys(vmClass)...)
 	}
+
+	fieldErrs = append(fieldErrs, validateConversionSize(vmClass, oldVMClass)...)
 
 	validationErrs := make([]string, 0, len(fieldErrs))
 	for _, fieldErr := range fieldErrs {
@@ -350,10 +357,10 @@ func validateComputePolicies(class *vmopv1.VirtualMachineClass) field.ErrorList 
 	return errors
 }
 
-// validateCPUTopology checks the cross-field topology invariant that the class
-// schema also enforces with CEL. Writes through older API versions skip the
-// CEL rule, and conversion can restore a topology next to a CPU size the older
-// writer changed, so the webhook repeats the check for every version.
+// validateCPUTopology checks the cross-field topology invariants. The schema
+// does not have them, because the topology type is also used in the status of a
+// VirtualMachineClassInventory, where a merge of classes can have a default node
+// count and no default cores per socket.
 func validateCPUTopology(class *vmopv1.VirtualMachineClass) field.ErrorList {
 	topology := class.Spec.CPUAdvanced.Topology
 	if topology == nil {
@@ -369,9 +376,8 @@ func validateCPUTopology(class *vmopv1.VirtualMachineClass) field.ErrorList {
 		return field.ErrorList{field.Invalid(path, *nodes,
 			"a positive vnumaNodeCount default requires positive coresPerSocket default")}
 	}
-	size := vmopv1.ClassResourceDefault(class.Spec.CPU)
-	count, whole := size.AsInt64()
-	if !whole || count <= 0 || count%int64(*nodes) != 0 {
+	count := vmopv1.ClassCPUDefault(class.Spec.CPU)
+	if count <= 0 || count%int64(*nodes) != 0 {
 		return field.ErrorList{field.Invalid(path, *nodes,
 			"a positive vnumaNodeCount default requires a divisible CPU size default")}
 	}
@@ -438,6 +444,31 @@ func validateRawConfigSpecKeys(class *vmopv1.VirtualMachineClass) field.ErrorLis
 			"set this value with the typed field in spec.advanced instead"))
 	}
 	return errs
+}
+
+// validateConversionSize rejects a class that the older API versions could not
+// read. Conversion stores what they cannot express in an annotation, and the API
+// server fails the read of an object, or of a whole list, whose annotations are
+// over its size limit. An update of a class that was already over the limit is
+// not rejected, so that it can still be repaired or deleted.
+func validateConversionSize(class, old *vmopv1.VirtualMachineClass) field.ErrorList {
+	if err := conversionSizeError(class); err != nil {
+		if old != nil && conversionSizeError(old) != nil {
+			return nil
+		}
+		return field.ErrorList{field.Forbidden(field.NewPath("spec"), fmt.Sprintf(
+			"the class is too large for older API versions to read: %s; "+
+				"use shorter values, or patterns instead of single values in allowed and denied", err))}
+	}
+	return nil
+}
+
+func conversionSizeError(class *vmopv1.VirtualMachineClass) error {
+	var older metav1.ObjectMeta
+	if err := vmopv1.PreserveClassConversionData(class, &older); err != nil {
+		return err
+	}
+	return apivalidation.ValidateAnnotationsSize(older.Annotations)
 }
 
 // warnRawConfigSpecKeys warns about a raw ConfigSpec key that a typed field

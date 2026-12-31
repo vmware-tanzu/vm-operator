@@ -8,6 +8,10 @@ const (
 	// ReadyConditionType is the Ready condition type that summarizes the
 	// operational state of an API.
 	ReadyConditionType = "Ready"
+
+	// ConfigTargetClusterNotFoundReason is the Ready condition reason of a
+	// ConfigTarget whose metadata.name does not resolve to a vSphere cluster.
+	ConfigTargetClusterNotFoundReason = "ClusterNotFound"
 )
 
 // LocalObjectRef describes a reference to another object in the same

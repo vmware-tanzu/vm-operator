@@ -30,6 +30,7 @@ import (
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	byokv1 "github.com/vmware-tanzu/vm-operator/external/byok/api/v1alpha1"
 	infrav1 "github.com/vmware-tanzu/vm-operator/external/infra/api/v1alpha1"
+	mobilityv1a4 "github.com/vmware-tanzu/vm-operator/external/mobility-operator/api/v1alpha4"
 	"github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
@@ -714,6 +715,7 @@ var _ = Describe("Reconcile", Label(testlabels.Crypto), func() {
 									})
 									vm.Spec.StorageClass = storageClass1.Name
 									vm.Spec.VolumeAttributesClassName = vacEncrypted.Name
+									vm.Status.VolumeAttributesClassName = vacEncrypted.Name
 								})
 								It("should set EncryptionSynced=true", func() {
 									Expect(err).ToNot(HaveOccurred())
@@ -731,6 +733,7 @@ var _ = Describe("Reconcile", Label(testlabels.Crypto), func() {
 										config.Features.StoragePolicyMutability = true
 									})
 									vm.Spec.VolumeAttributesClassName = vacPlain.Name
+									vm.Status.VolumeAttributesClassName = vacPlain.Name
 								})
 								It("should set EncryptionSynced=false with InvalidState that names spec.volumeAttributesClassName", func() {
 									Expect(err).ToNot(HaveOccurred())
@@ -809,6 +812,7 @@ var _ = Describe("Reconcile", Label(testlabels.Crypto), func() {
 										})
 										vm.Spec.StorageClass = storageClass1.Name
 										vm.Spec.VolumeAttributesClassName = vacEncrypted.Name
+										vm.Status.VolumeAttributesClassName = vacEncrypted.Name
 									})
 									It("should log that the encryption of the disks is skipped", func() {
 										Expect(err).ToNot(HaveOccurred())
@@ -908,6 +912,7 @@ var _ = Describe("Reconcile", Label(testlabels.Crypto), func() {
 							When("the VolumeAttributesClass uses an encrypted storage policy but the StorageClass does not", func() {
 								BeforeEach(func() {
 									vm.Spec.VolumeAttributesClassName = vacEncrypted.Name
+									vm.Status.VolumeAttributesClassName = vacEncrypted.Name
 								})
 								It("should log that the encryption is skipped", func() {
 									Expect(err).ToNot(HaveOccurred())
@@ -1276,6 +1281,7 @@ var _ = Describe("Reconcile", Label(testlabels.Crypto), func() {
 								})
 								vm.Spec.StorageClass = storageClass1.Name
 								vm.Spec.VolumeAttributesClassName = vacEncrypted.Name
+								vm.Status.VolumeAttributesClassName = vacEncrypted.Name
 							})
 							It("should log that the encryption is skipped", func() {
 								Expect(err).ToNot(HaveOccurred())
@@ -2180,6 +2186,426 @@ var _ = Describe("Reconcile", Label(testlabels.Crypto), func() {
 						It("should not recrypt the vm or its disk", func() {
 							expectNoRecrypt()
 						})
+					})
+				})
+			})
+
+			// While a VMIM moves a VM to the VolumeAttributesClass in its spec,
+			// VirtualMachineEncryptionSynced reports the VMIM's Ready condition,
+			// not the crypto state, since the VMIM applies the encryption and the
+			// VM does not have the new storage policy until it is done. The VM is
+			// moving until status.volumeAttributesClassName is the class in the
+			// spec. See reportInfraMigration.
+			When("the vm is being moved to its VolumeAttributesClass by a VirtualMachineInfraMigration", func() {
+
+				const vmimGeneration = 2
+
+				var vmim *mobilityv1a4.VirtualMachineInfraMigration
+
+				// setReady sets the VMIM's Ready condition.
+				setReady := func(
+					status metav1.ConditionStatus,
+					reason, message string,
+					observedGeneration int64) {
+
+					vmim.Status.Conditions = []metav1.Condition{
+						{
+							Type:               "Ready",
+							Status:             status,
+							Reason:             reason,
+							Message:            message,
+							ObservedGeneration: observedGeneration,
+							LastTransitionTime: metav1.Now(),
+						},
+					}
+				}
+
+				// expectFalse asserts that VirtualMachineEncryptionSynced is False
+				// with the provided reason.
+				expectFalse := func(reason string) *metav1.Condition {
+					GinkgoHelper()
+					Expect(err).ToNot(HaveOccurred())
+					c := conditions.Get(vm, vmopv1.VirtualMachineEncryptionSynced)
+					Expect(c).ToNot(BeNil())
+					Expect(c.Status).To(Equal(metav1.ConditionFalse))
+					Expect(c.Reason).To(Equal(reason))
+					Expect(c.Message).ToNot(BeEmpty())
+					return c
+				}
+
+				// expectNoChange asserts that nothing is changed on the VM.
+				expectNoChange := func() {
+					GinkgoHelper()
+					Expect(configSpec.Crypto).To(BeNil())
+					Expect(configSpec.DeviceChange).To(BeEmpty())
+				}
+
+				BeforeEach(func() {
+					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+						config.Features.StoragePolicyMutability = true
+					})
+
+					// The VM is encrypted, with the key it resolves, and is being
+					// moved from the storage policy that is not encrypted to the
+					// one that is.
+					vm.Spec.StorageClass = storageClass1.Name
+					vm.Spec.VolumeAttributesClassName = vacEncrypted.Name
+					vm.Status.VolumeAttributesClassName = vacPlain.Name
+
+					vmim = &mobilityv1a4.VirtualMachineInfraMigration{
+						ObjectMeta: metav1.ObjectMeta{
+							Namespace:  vm.Namespace,
+							Name:       vm.Name,
+							Generation: vmimGeneration,
+						},
+					}
+				})
+
+				When("there is no VirtualMachineInfraMigration", func() {
+					It("should set EncryptionSynced=false with ObjectNotFound", func() {
+						expectFalse(mobilityv1a4.ReasonObjectNotFound)
+						expectNoChange()
+					})
+
+					// An empty class is a VM that was never moved, for example the
+					// first move of a VM that was created without a class, which is
+					// not yet recorded.
+					When("status.volumeAttributesClassName is empty", func() {
+						BeforeEach(func() {
+							vm.Status.VolumeAttributesClassName = ""
+						})
+						It("should set EncryptionSynced=false with ObjectNotFound", func() {
+							expectFalse(mobilityv1a4.ReasonObjectNotFound)
+							expectNoChange()
+						})
+					})
+				})
+
+				When("there is a VirtualMachineInfraMigration", func() {
+					BeforeEach(func() {
+						withObjs = append(withObjs, vmim)
+					})
+
+					When("it has no Ready condition", func() {
+						It("should set EncryptionSynced=false with InProgress", func() {
+							expectFalse(mobilityv1a4.ReasonInProgress)
+							expectNoChange()
+						})
+					})
+
+					When("its Ready condition is not current", func() {
+						BeforeEach(func() {
+							// Ready=True describes the previous spec.
+							setReady(metav1.ConditionTrue, "Ready", "", vmimGeneration-1)
+						})
+						It("should set EncryptionSynced=false with InProgress", func() {
+							expectFalse(mobilityv1a4.ReasonInProgress)
+						})
+					})
+
+					When("its Ready condition has no observedGeneration", func() {
+						BeforeEach(func() {
+							setReady(metav1.ConditionTrue, "Ready", "", 0)
+						})
+						It("should set EncryptionSynced=false with InProgress", func() {
+							expectFalse(mobilityv1a4.ReasonInProgress)
+						})
+					})
+
+					When("its Ready condition is False for the previous spec with a terminal reason", func() {
+						BeforeEach(func() {
+							setReady(metav1.ConditionFalse, mobilityv1a4.ReasonInfeasible, "old", vmimGeneration-1)
+						})
+						It("should not carry the reason of the previous spec", func() {
+							c := expectFalse(mobilityv1a4.ReasonInProgress)
+							Expect(c.Message).ToNot(ContainSubstring("old"))
+						})
+					})
+
+					// The VMIM's reason and message are carried as for False.
+					When("its Ready condition is Unknown", func() {
+						BeforeEach(func() {
+							setReady(metav1.ConditionUnknown, "Reconciling", "waiting for the task", vmimGeneration)
+						})
+						It("should set EncryptionSynced=false with the reason and message of the VirtualMachineInfraMigration", func() {
+							c := expectFalse("Reconciling")
+							Expect(c.Message).To(Equal("waiting for the task"))
+							expectNoChange()
+						})
+
+						When("it has no reason or message", func() {
+							BeforeEach(func() {
+								setReady(metav1.ConditionUnknown, "", "", vmimGeneration)
+							})
+							It("should set EncryptionSynced=false with InProgress and a message", func() {
+								c := expectFalse(mobilityv1a4.ReasonInProgress)
+								Expect(c.Message).ToNot(BeEmpty())
+							})
+						})
+
+						When("it has a terminal reason", func() {
+							BeforeEach(func() {
+								setReady(metav1.ConditionUnknown, mobilityv1a4.ReasonInfeasible, "cannot move the vm", vmimGeneration)
+							})
+							It("should set EncryptionSynced=false with the reason and message of the VirtualMachineInfraMigration", func() {
+								c := expectFalse(mobilityv1a4.ReasonInfeasible)
+								Expect(c.Message).To(Equal("cannot move the vm"))
+							})
+						})
+					})
+
+					// The VMIM retries a reason other than NotSupported and
+					// Infeasible, and its reason and message are carried too.
+					When("its Ready condition is False with a reason that is retried", func() {
+						BeforeEach(func() {
+							setReady(metav1.ConditionFalse, "Errored", "task failed", vmimGeneration)
+						})
+						It("should set EncryptionSynced=false with the reason and message of the VirtualMachineInfraMigration", func() {
+							c := expectFalse("Errored")
+							Expect(c.Message).To(Equal("task failed"))
+							expectNoChange()
+						})
+
+						When("it has no message", func() {
+							BeforeEach(func() {
+								setReady(metav1.ConditionFalse, "Errored", "", vmimGeneration)
+							})
+							It("should set EncryptionSynced=false with the reason and a message", func() {
+								expectFalse("Errored")
+							})
+						})
+
+						When("it has no reason", func() {
+							BeforeEach(func() {
+								setReady(metav1.ConditionFalse, "", "task failed", vmimGeneration)
+							})
+							It("should set EncryptionSynced=false with InProgress, as a reason must not be empty", func() {
+								c := expectFalse(mobilityv1a4.ReasonInProgress)
+								Expect(c.Message).To(Equal("task failed"))
+							})
+						})
+					})
+
+					for _, terminalReason := range []string{
+						mobilityv1a4.ReasonNotSupported,
+						mobilityv1a4.ReasonInfeasible,
+					} {
+						When("its Ready condition is False with the terminal reason "+terminalReason, func() {
+							BeforeEach(func() {
+								setReady(metav1.ConditionFalse, terminalReason, "cannot move the vm", vmimGeneration)
+							})
+							It("should set EncryptionSynced=false with the reason and message of the VirtualMachineInfraMigration", func() {
+								c := expectFalse(terminalReason)
+								Expect(c.Message).To(Equal("cannot move the vm"))
+								expectNoChange()
+							})
+
+							When("it has no message", func() {
+								BeforeEach(func() {
+									setReady(metav1.ConditionFalse, terminalReason, "", vmimGeneration)
+								})
+								It("should set EncryptionSynced=false with the reason and a message", func() {
+									expectFalse(terminalReason)
+								})
+							})
+						})
+					}
+
+					// A Ready=True says nothing on a condition that is False, even
+					// with a reason that looks terminal, so it is not carried.
+					When("its Ready condition is True with a terminal reason", func() {
+						BeforeEach(func() {
+							setReady(metav1.ConditionTrue, mobilityv1a4.ReasonInfeasible, "cannot move the vm", vmimGeneration)
+						})
+						It("should set EncryptionSynced=false with InProgress", func() {
+							c := expectFalse(mobilityv1a4.ReasonInProgress)
+							Expect(c.Message).ToNot(ContainSubstring("cannot move the vm"))
+						})
+					})
+
+					// The VMIM controller records status.volumeAttributesClassName
+					// from this Ready, and that reconciles the VM again. Until then
+					// the VM is still moving.
+					When("its Ready condition is True and current", func() {
+						BeforeEach(func() {
+							setReady(metav1.ConditionTrue, "Ready", "", vmimGeneration)
+						})
+
+						When("status.volumeAttributesClassName is not yet recorded", func() {
+							It("should set EncryptionSynced=false with InProgress", func() {
+								expectFalse(mobilityv1a4.ReasonInProgress)
+							})
+						})
+
+						When("status.volumeAttributesClassName is then recorded", func() {
+							It("should set EncryptionSynced=true from the crypto state", func() {
+								expectFalse(mobilityv1a4.ReasonInProgress)
+
+								vm.Status.VolumeAttributesClassName = vacEncrypted.Name
+								configSpec = &vimtypes.VirtualMachineConfigSpec{}
+								err = r.Reconcile(ctx, k8sClient, vimClient, vm, moVM, configSpec)
+
+								Expect(err).ToNot(HaveOccurred())
+								Expect(conditions.IsTrue(vm, vmopv1.VirtualMachineEncryptionSynced)).To(BeTrue())
+							})
+						})
+					})
+
+					// Once the class is recorded the VM is not moving, so the
+					// VMIM, whatever it reports, does not decide the condition.
+					When("status.volumeAttributesClassName is the one in the spec", func() {
+						BeforeEach(func() {
+							vm.Status.VolumeAttributesClassName = vacEncrypted.Name
+							setReady(metav1.ConditionFalse, mobilityv1a4.ReasonInfeasible, "cannot move the vm", vmimGeneration)
+						})
+						It("should set EncryptionSynced=true from the crypto state", func() {
+							Expect(err).ToNot(HaveOccurred())
+							Expect(conditions.IsTrue(vm, vmopv1.VirtualMachineEncryptionSynced)).To(BeTrue())
+						})
+					})
+
+					// An empty status.volumeAttributesClassName is a VM that was
+					// never moved, which the first VMIM is moving.
+					When("status.volumeAttributesClassName is empty", func() {
+						BeforeEach(func() {
+							vm.Status.VolumeAttributesClassName = ""
+							setReady(metav1.ConditionFalse, "Errored", "task failed", vmimGeneration)
+						})
+						It("should set EncryptionSynced=false with the reason of the VirtualMachineInfraMigration", func() {
+							expectFalse("Errored")
+						})
+					})
+
+					When("the vm has a key other than the resolved key, and its recrypt is held back", func() {
+						BeforeEach(func() {
+							moVM.Config.KeyId = &vimtypes.CryptoKeyId{
+								KeyId: provider2Key1ID,
+								ProviderId: &vimtypes.KeyProviderId{
+									Id: provider2ID,
+								},
+							}
+							setReady(metav1.ConditionFalse, "Errored", "task failed", vmimGeneration)
+						})
+						It("should not recrypt the vm and set EncryptionSynced from the VirtualMachineInfraMigration", func() {
+							expectFalse("Errored")
+							expectNoChange()
+
+							// The crypto state is still recorded.
+							Expect(vm.Status.Crypto).ToNot(BeNil())
+							Expect(vm.Status.Crypto.ProviderID).To(Equal(provider2ID))
+							Expect(vm.Status.Crypto.KeyID).To(Equal(provider2Key1ID))
+						})
+					})
+
+					// The VMIM moves the VM with a task that runs on it, and that is
+					// the moment the VM is moving.
+					When("the vm has a running task", func() {
+						BeforeEach(func() {
+							setReady(metav1.ConditionFalse, "Errored", "task failed", vmimGeneration)
+							ctx = pkgctx.WithVMRecentTasks(ctx, []vimtypes.TaskInfo{
+								{
+									State:         vimtypes.TaskInfoStateRunning,
+									DescriptionId: "fake.task.1",
+								},
+							})
+						})
+						It("should set EncryptionSynced=false with the reason of the VirtualMachineInfraMigration", func() {
+							expectFalse("Errored")
+							expectNoChange()
+						})
+					})
+
+					When("the vm is not encrypted", func() {
+						BeforeEach(func() {
+							moVM.Config.KeyId = nil
+							setReady(metav1.ConditionFalse, "Errored", "task failed", vmimGeneration)
+						})
+
+						// The VMIM encrypts the VM, so it is not yet in sync, and
+						// this reconciler does not encrypt it.
+						When("the storage policy of the VolumeAttributesClass is encrypted", func() {
+							It("should set EncryptionSynced=false with the reason of the VirtualMachineInfraMigration", func() {
+								expectFalse("Errored")
+								expectNoChange()
+								Expect(vm.Status.Crypto).To(BeNil())
+							})
+						})
+
+						// The VMIM has no encryption to apply, so it is not what the
+						// condition reports. The VM specifies an EncryptionClass, which
+						// requires an encrypted storage policy, so it is the same
+						// InvalidState as when it is not moving.
+						When("the storage policy of the VolumeAttributesClass is not encrypted", func() {
+							BeforeEach(func() {
+								vm.Spec.VolumeAttributesClassName = vacPlain.Name
+								vm.Status.VolumeAttributesClassName = vacEncrypted.Name
+							})
+							It("should set EncryptionSynced=false with InvalidState, not from the VirtualMachineInfraMigration", func() {
+								Expect(err).ToNot(HaveOccurred())
+								c := conditions.Get(vm, vmopv1.VirtualMachineEncryptionSynced)
+								Expect(c).ToNot(BeNil())
+								Expect(c.Status).To(Equal(metav1.ConditionFalse))
+								Expect(c.Reason).To(Equal(pkgcrypto.ReasonInvalidState.String()))
+							})
+
+							When("the vm does not specify an EncryptionClass", func() {
+								BeforeEach(func() {
+									vm.Spec.Crypto = nil
+								})
+								It("should not set EncryptionSynced", func() {
+									Expect(err).ToNot(HaveOccurred())
+									Expect(conditions.Get(vm, vmopv1.VirtualMachineEncryptionSynced)).To(BeNil())
+								})
+							})
+						})
+					})
+
+					When("the vm is not under a VolumeAttributesClass", func() {
+						BeforeEach(func() {
+							vm.Spec.StorageClass = storageClass2.Name
+							vm.Spec.VolumeAttributesClassName = ""
+							setReady(metav1.ConditionFalse, "Errored", "task failed", vmimGeneration)
+						})
+						It("should set EncryptionSynced=true from the crypto state", func() {
+							Expect(err).ToNot(HaveOccurred())
+							Expect(conditions.IsTrue(vm, vmopv1.VirtualMachineEncryptionSynced)).To(BeTrue())
+						})
+					})
+
+					When("the StoragePolicyMutability feature is disabled", func() {
+						BeforeEach(func() {
+							pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+								config.Features.StoragePolicyMutability = false
+							})
+							vm.Spec.StorageClass = storageClass2.Name
+							setReady(metav1.ConditionFalse, "Errored", "task failed", vmimGeneration)
+						})
+						It("should set EncryptionSynced=true from the crypto state", func() {
+							Expect(err).ToNot(HaveOccurred())
+							Expect(conditions.IsTrue(vm, vmopv1.VirtualMachineEncryptionSynced)).To(BeTrue())
+						})
+					})
+				})
+
+				When("there is an error getting the VirtualMachineInfraMigration", func() {
+					BeforeEach(func() {
+						withFuncs.Get = func(
+							ctx context.Context,
+							client ctrlclient.WithWatch,
+							key ctrlclient.ObjectKey,
+							obj ctrlclient.Object,
+							opts ...ctrlclient.GetOption) error {
+
+							if _, ok := obj.(*mobilityv1a4.VirtualMachineInfraMigration); ok {
+								return errors.New("fake")
+							}
+							return client.Get(ctx, key, obj, opts...)
+						}
+					})
+					It("should return the error", func() {
+						Expect(err).To(MatchError(ContainSubstring("fake")))
+						Expect(err).To(MatchError(ContainSubstring(
+							"failed to get virtual machine infra migration my-namespace/my-vm")))
 					})
 				})
 			})

@@ -456,7 +456,7 @@ The merge can include values that no single class permits. For example, classes 
 - The highest version, the lower of the class `hardware.version.max` and the zone's smallest `maxHardwareVersion`, sets the range maximums and fixes a boolean the version does not support to `false`.
 - The default version, the class `hardware.version.default` or else the zone's smallest `defaultHardwareVersion`, is the one a VM that sets nothing gets. The class defaults must fit its options, or the zone is `NotCompliant`, but the ranges are not narrowed by it.
 
-A `Deny` class that does not list `hardware.version` gives a VM no version of its own, so all three are the default version. A version that is unknown, or whose object does not exist, sets no limit. The options bound `cpu`, `memory`, `cpuAdvanced.topology` (only the max, because 0 means auto) and the `cpuAdvanced` nested hardware virtualization and performance counter booleans. Guest options are not used, because the class has no guest ID; the VM check (T200) applies them with the VM's guest ID and its own hardware version. Example, with vmx-20 allowing 256 vCPUs and vmx-22 allowing 768:
+A `Deny` class that does not list `hardware.version` gives a VM no version of its own, so all three are the default version. A version that is unknown, or whose object does not exist, sets no limit. The options bound `cpu`, `memory`, `cpuAdvanced.topology` (only the max, because 0 means auto) and the `cpuAdvanced` nested hardware virtualization and performance counter booleans. Guest options are not used, because the class has no guest ID (T201j); the VM check (T200) applies them with the VM's guest ID and its own hardware version. Example, with vmx-20 allowing 256 vCPUs and vmx-22 allowing 768:
 
 ```yaml
 spec:

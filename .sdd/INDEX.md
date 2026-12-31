@@ -55,6 +55,7 @@ Each spec lives under `specs/NNN-slug/`. Standard artifacts: `spec.md` (behavior
 | 022 | [host-local-storage](specs/022-host-local-storage/) | Host-Local Storage Support for VM Service | Draft | vmop-3902 |
 | 023 | [vmic-blob-cache](specs/023-vmic-blob-cache/) | Blob images in VirtualMachineImageCache | Draft | TBD |
 | 027 | [backup-version-guard](specs/027-backup-version-guard/) | Backup Version Annotation Guard | Implemented | vmop-3392 |
+| 028 | [sriov-nic](specs/028-sriov-nic/) | SR-IOV NIC Support (`spec.network.interfaces[].sriov`); design in WIKI page 2474410394 | Draft | TBD |
 
 ### Finding the right spec
 

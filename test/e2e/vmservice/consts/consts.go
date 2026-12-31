@@ -4,9 +4,6 @@
 package consts
 
 const (
-	NSX = "nsx"
-	VDS = "vds"
-
 	NSXNetworkType = "nsx-t"
 	VDSNetworkType = "vsphere-distributed"
 	VPCNetworkType = "nsx-t-vpc"
@@ -48,6 +45,11 @@ const (
 	// VM condition type strings used when waiting on backfill/registration lifecycle.
 	VMUnmanagedVolumesBackfilledCondition = "VirtualMachineUnmanagedVolumesBackfilled"
 	VMUnmanagedVolumesRegisteredCondition = "VirtualMachineUnmanagedVolumesRegistered"
+
+	// WorkloadNetworkConfigurationCapabilityName gates the cluster-scoped
+	// WorkloadNetworkConfiguration singleton, which declares the active
+	// network provider of the Supervisor.
+	WorkloadNetworkConfigurationCapabilityName = "supports_workload_network_configuration"
 
 	PodVMV2CapabilityName                   = "supports_podvm_v2"
 	VMGroupsCapabilityName                  = "supports_VM_service_VM_groups"

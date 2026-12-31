@@ -571,7 +571,7 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 		// Instance storage requires a WCP environment.
 		skipper.SkipUnlessInfraIs(config.InfraConfig.InfraName, "wcp")
 
-		// We don't need to check framework.NetworkTopologyIs(config.InfraConfig.NetworkingTopology, consts.VDS)
+		// We don't need to check config.IsVDS()
 		// as Instance Storage FSS is disabled on VDS
 		if !instanceStorageFssEnabled {
 			Skip("Instance Storage FSS is not enabled")

@@ -25,11 +25,8 @@ import (
 
 	vmopv1common "github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	ncpv1alpha1 "github.com/vmware-tanzu/vm-operator/external/ncp/api/v1alpha1"
-	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/utils"
 	e2eConfig "github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/config"
-	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/consts"
-	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/lib/vmoperator"
 )
 
 const (
@@ -51,9 +48,7 @@ const (
 // to use in a VM interface's ExternalRef. The CR does not name a network, so it
 // uses the namespace's default network, just like the VM's default interface.
 func newExternalNetworkInterface(
-	ctx context.Context,
 	config *e2eConfig.E2EConfig,
-	client ctrlclient.Client,
 	namespace, name string) (ctrlclient.Object, *vmopv1common.LocalObjectRef) {
 
 	GinkgoHelper()
@@ -64,27 +59,30 @@ func newExternalNetworkInterface(
 	}
 
 	switch {
-	case vmoperator.IsNetworkNsxtVPC(ctx, client, config):
+	case config.IsVPC():
 		return &vpcv1alpha1.SubnetPort{ObjectMeta: objectMeta},
 			&vmopv1common.LocalObjectRef{
 				APIVersion: vpcv1alpha1.SchemeGroupVersion.String(),
 				Kind:       "SubnetPort",
 				Name:       name,
 			}
-	case framework.NetworkTopologyIs(config.InfraConfig.NetworkingTopology, consts.NSX):
+	case config.IsNSXT():
 		return &ncpv1alpha1.VirtualNetworkInterface{ObjectMeta: objectMeta},
 			&vmopv1common.LocalObjectRef{
 				APIVersion: ncpv1alpha1.SchemeGroupVersion.String(),
 				Kind:       "VirtualNetworkInterface",
 				Name:       name,
 			}
-	default:
+	case config.IsVDS():
 		return &netopv1alpha1.NetworkInterface{ObjectMeta: objectMeta},
 			&vmopv1common.LocalObjectRef{
 				APIVersion: netopv1alpha1.SchemeGroupVersion.String(),
 				Kind:       "NetworkInterface",
 				Name:       name,
 			}
+	default:
+		Fail(fmt.Sprintf("Unsupported network provider: %q", config.NetworkProvider))
+		return nil, nil
 	}
 }
 

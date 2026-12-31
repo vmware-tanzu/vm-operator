@@ -12,6 +12,7 @@ import (
 	. "github.com/onsi/gomega"
 	"sigs.k8s.io/yaml"
 
+	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 )
 
@@ -29,6 +30,33 @@ type E2EConfig struct {
 	// SupervisorCapabilities is the read-only snapshot loaded during suite setup.
 	// It is runtime state and must not be supplied by the configuration file.
 	SupervisorCapabilities map[string]bool `json:"-"`
+
+	// NetworkProvider is the network provider of the Supervisor, detected
+	// during suite setup. It is runtime state and must not be supplied by the
+	// configuration file.
+	NetworkProvider pkgcfg.NetworkProviderType `json:"-"`
+}
+
+// IsVDS returns true if the Supervisor uses vSphere Distributed Switch
+// networking.
+func (c *E2EConfig) IsVDS() bool {
+	return c.NetworkProvider == pkgcfg.NetworkProviderTypeVDS
+}
+
+// IsNSXT returns true if the Supervisor uses NSX-T (T1) networking.
+func (c *E2EConfig) IsNSXT() bool {
+	return c.NetworkProvider == pkgcfg.NetworkProviderTypeNSXT
+}
+
+// IsNSX returns true if the Supervisor uses any NSX based networking, either
+// NSX-T (T1) or NSX VPC.
+func (c *E2EConfig) IsNSX() bool {
+	return c.IsNSXT() || c.IsVPC()
+}
+
+// IsVPC returns true if the Supervisor uses NSX VPC networking.
+func (c *E2EConfig) IsVPC() bool {
+	return c.NetworkProvider == pkgcfg.NetworkProviderTypeVPC
 }
 
 // VeeamConfig holds the Veeam Backup & Replication connection settings.
@@ -65,9 +93,8 @@ type VeeamConfig struct {
 
 type InfraConfig struct {
 	// vcenter
-	InfraName          string `json:"infraName,omitempty"`
-	KubeconfigPath     string `json:"kubeconfigPath,omitempty"`
-	NetworkingTopology string `json:"networkingTopology,omitempty"`
+	InfraName      string `json:"infraName,omitempty"`
+	KubeconfigPath string `json:"kubeconfigPath,omitempty"`
 	// Assume only one namespace for mgmt cluster on the infra provider
 	ManagementClusterConfig *ManagementClusterConfig `json:"managementClusterConfig,omitempty"`
 }

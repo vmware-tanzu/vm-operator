@@ -10,23 +10,19 @@ import (
 
 	. "github.com/onsi/gomega"
 
-	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
-
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/utils"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/config"
-	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/consts"
-	"github.com/vmware-tanzu/vm-operator/test/e2e/vmservice/lib/vmoperator"
 )
 
-func SkipUnlessNetworkingIsVPC(ctx context.Context, client ctrlclient.Client, config *config.E2EConfig) {
-	if !vmoperator.IsNetworkNsxtVPC(ctx, client, config) {
+func SkipUnlessNetworkingIsVPC(config *config.E2EConfig) {
+	if !config.IsVPC() {
 		framework.SkipInternalf(1, "skip if not VPC networking environment")
 	}
 }
 
 func SkipIfNetworkTopologyIsNSX(config *config.E2EConfig) {
-	if framework.NetworkTopologyIs(config.InfraConfig.NetworkingTopology, consts.NSX) {
+	if config.IsNSX() {
 		framework.SkipInternalf(1, "skip on NSX networking topology (nsx/vpc)")
 	}
 }

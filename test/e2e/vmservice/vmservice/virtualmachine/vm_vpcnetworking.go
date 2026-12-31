@@ -109,7 +109,7 @@ func VMVPCSpec(ctx context.Context, inputGetter func() VMVPCSpecInput) {
 		svClusterClient = clusterProxy.GetClient()
 		wcpClient = input.WCPClient
 		// This test is specific for networking VPC
-		skipper.SkipUnlessNetworkingIsVPC(ctx, svClusterClient, config)
+		skipper.SkipUnlessNetworkingIsVPC(config)
 		Expect(input.WCPNamespaceName).ToNot(BeEmpty(), "Invalid argument. input.WCPNamespaceName can't be empty when calling %s spec", specName)
 		Expect(os.MkdirAll(input.ArtifactFolder, 0755)).To(Succeed(), "Invalid argument. input.ArtifactFolder can't be created for %s spec", specName)
 

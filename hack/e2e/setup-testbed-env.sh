@@ -374,33 +374,6 @@ _export_common_vars() {
     _export GOVC_PASSWORD "${vc_vim_password}"
     _export VCSA_PASSWORD "${vc_vim_password}"
 
-    # Honour a NETWORK value the caller already exported (e.g. the UTS
-    # pipeline job spec) instead of overwriting it with the auto-detected
-    # value below. Detection order: an explicit networking field, then
-    # TESTBED_TOPOLOGY, then the presence of any populated NSX section
-    # (NSX-T and VPC testbeds deploy NSX; VDS testbeds list the sections
-    # empty or omit them), else "vds". VPC is the "nsx" topology. The NSX
-    # sections live in testbed_info (inside deliverable_blob for UTS input);
-    # only non-empty objects or arrays count.
-    local networking_type networking_source nsx_sections
-    nsx_sections=$(jq -r '
-        [.nsxm, .nsxc, .nsxAutoEdge, .nsxmanager, .nsxcontroller, .nsxedge, .nsxpolicy]
-        | map(select((type == "object" or type == "array") and length > 0)) | length
-    ' <<< "${testbed_info}" 2>/dev/null) || nsx_sections=0
-    networking_type=$(jq -r --argjson nsx "${nsx_sections:-0}" '
-        .deliverable_blob.networking //
-        .networking //
-        (if .TESTBED_TOPOLOGY == "NIMBUS_NSXT" or $nsx > 0 then "nsx" else "vds" end)
-    ' <<< "${testbed_data}" 2>/dev/null)
-    [[ -n "${networking_type}" && "${networking_type}" != "null" ]] || networking_type="vds"
-    if [[ -n "${NETWORK:-}" ]]; then
-        networking_source="caller-supplied NETWORK"
-    else
-        networking_source="auto-detected from testbed data"
-    fi
-    _log "Networking topology: ${NETWORK:-${networking_type}} (${networking_source})"
-    _export NETWORK "${NETWORK:-${networking_type}}"
-
     # Honour values already set in the environment; fall back to safe defaults.
     _export TEST_SKIP  "${TEST_SKIP:-}"
     _export TEST_TAGS  "${TEST_TAGS:-vmservice}"
@@ -1017,7 +990,6 @@ EOF
         _log "  VC_URL / VCSA_IP:           ${VC_URL}"
         _log "  VC_ROOT_USERNAME:           ${VC_ROOT_USERNAME}"
         _log "  VC_VIM_USERNAME (govc):     ${VC_VIM_USERNAME}"
-        _log "  NETWORK:                    ${NETWORK}"
         _log "  KUBECONFIG:                 ${KUBECONFIG:-not set}"
         _log "  E2E_KUBECONFIG_PATH:        ${E2E_KUBECONFIG_PATH:-not set}"
         _log "  SUPERVISOR_CLUSTER_IP:      ${SUPERVISOR_CLUSTER_IP}"

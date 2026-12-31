@@ -684,13 +684,13 @@ func VerifyLoginAndRunCmds(
 	GinkgoHelper()
 
 	switch {
-	case e2eframework.NetworkTopologyIs(config.InfraConfig.NetworkingTopology, consts.NSX):
+	case config.IsNSX():
 		WaitForJumpboxPodReady(ctx, config, clusterProxy, namespace)
 		VerifyLoginAndRunCmdsInNSXSetup(ctx, config, clusterProxy, namespace, vmIP, cmds, expectedOutput)
-	case e2eframework.NetworkTopologyIs(config.InfraConfig.NetworkingTopology, consts.VDS):
+	case config.IsVDS():
 		VerifyLoginAndRunCmdsInVDSSetup(config, vmIP, cmds, expectedOutput)
 	default:
-		Fail(fmt.Sprintf("Unsupported NetworkingTopology: %v", config.InfraConfig.NetworkingTopology))
+		Fail(fmt.Sprintf("Unsupported network provider: %v", config.NetworkProvider))
 	}
 }
 

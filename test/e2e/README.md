@@ -208,7 +208,6 @@ The primary configuration is in `vmservice/config/wcp.yaml`:
 
 | Variable | Description | Default | Makefile Support |
 |----------|-------------|---------|------------------|
-| `NETWORK` | Networking topology (vds/nsx) | `vds` | ❌ |
 | `STORAGE_CLASS` | Storage class for VMs | `wcpglobal-storage-profile` | ❌ |
 | `HOST_LOCAL_STORAGE_CLASS` | WaitForFirstConsumer storage class whose policy requires host-local storage, assigned to the test namespace. The VM-HOSTLOCAL-STORAGE specs that need it are skipped when unset | (unset) | ❌ |
 | `HOST_LOCAL_IMMEDIATE_STORAGE_CLASS` | Immediate storage class whose policy requires host-local storage, assigned to the test namespace. The VM-HOSTLOCAL-STORAGE specs that need it are skipped when unset | (unset) | ❌ |

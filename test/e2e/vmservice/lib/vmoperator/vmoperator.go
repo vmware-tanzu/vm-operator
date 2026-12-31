@@ -39,7 +39,9 @@ import (
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	ncpv1alpha1 "github.com/vmware-tanzu/vm-operator/external/ncp/api/v1alpha1"
+	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	pkgconst "github.com/vmware-tanzu/vm-operator/pkg/constants"
+	"github.com/vmware-tanzu/vm-operator/pkg/util/kube/networksettings"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/framework"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/manifestbuilders"
 	"github.com/vmware-tanzu/vm-operator/test/e2e/utils"
@@ -48,8 +50,7 @@ import (
 )
 
 const (
-	virtualMachineKind     = "VirtualMachine"
-	NetworkProviderTypeVPC = "NSXT_VPC"
+	virtualMachineKind = "VirtualMachine"
 )
 
 // NetworkProviderInfo contains the network provider information for a VM.
@@ -60,11 +61,40 @@ type NetworkProviderInfo struct {
 	Gateway     string
 }
 
-func IsNetworkNsxtVPC(ctx context.Context, client ctrlclient.Client, config *config.E2EConfig) bool {
+// DetectNetworkProvider returns the network provider of the Supervisor.
+//
+// When the WorkloadNetworkConfiguration capability is enabled, this is the
+// active system provider of the WorkloadNetworkConfiguration singleton.
+// Otherwise it is the provider in the NETWORK_PROVIDER environment variable of
+// the VM Operator deployment. Per-namespace providers are not considered since
+// the testbeds do not configure them.
+//
+// config.SupervisorCapabilities must be loaded before calling this.
+func DetectNetworkProvider(ctx context.Context, client ctrlclient.Client, config *config.E2EConfig) pkgcfg.NetworkProviderType {
+	GinkgoHelper()
+
+	if config.SupervisorCapabilities[consts.WorkloadNetworkConfigurationCapabilityName] {
+		var wnc netopv1alpha1.WorkloadNetworkConfiguration
+		key := ctrlclient.ObjectKey{Name: netopv1alpha1.WorkloadNetworkConfigurationName}
+		Expect(client.Get(ctx, key, &wnc)).To(Succeed(), "failed to get the WorkloadNetworkConfiguration")
+
+		provider, err := networksettings.NetworkProviderToType(wnc.Spec.ActiveSystemProvider)
+		Expect(err).ToNot(HaveOccurred(), "unsupported active system provider on the WorkloadNetworkConfiguration")
+
+		return provider
+	}
+
 	envs, err := utils.GetCommandEnvVars(ctx, client, config.GetVariable("VMOPNamespace"), config.GetVariable("VMOPDeploymentName"), config.GetVariable("VMOPManagerCommand"))
 	Expect(err).ToNot(HaveOccurred(), "%q cannot be fetched from %q", config.GetVariable("EnvNetworkProvider"), config.GetVariable("VMOPManagerCommand"))
 
-	return envs[config.GetVariable("EnvNetworkProvider")] == NetworkProviderTypeVPC
+	provider := pkgcfg.NetworkProviderType(envs[config.GetVariable("EnvNetworkProvider")])
+	Expect(provider).To(BeElementOf(
+		pkgcfg.NetworkProviderTypeVDS,
+		pkgcfg.NetworkProviderTypeNSXT,
+		pkgcfg.NetworkProviderTypeVPC),
+		"unsupported network provider on the VM Operator deployment")
+
+	return provider
 }
 
 // WaitForVirtualMachineToExist waits for the VM to be created in etcd, as
@@ -1374,34 +1404,31 @@ func listSubnetPortProviderInfo(ctx context.Context, client ctrlclient.Client, n
 // This does a single read with no retry; use WaitForVMNetworkProviderInfo if
 // the network provider object may not exist yet.
 func GetVirtualMachineNetworkProviderIP(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName string) string {
-	if framework.NetworkTopologyIs(config.InfraConfig.NetworkingTopology, consts.VDS) {
+	var (
+		infos []NetworkProviderInfo
+		err   error
+	)
+
+	switch {
+	case config.IsVDS():
 		By("Getting VM network provider IP from Net-Operator's networkinterfaces in VDS")
 
-		infos, err := listVDSNetworkProviderInfo(ctx, client, ns, vmName)
-		Expect(err).ToNot(HaveOccurred())
+		infos, err = listVDSNetworkProviderInfo(ctx, client, ns, vmName)
+	case config.IsVPC():
+		By("Getting VM network provider IP from NSX Operator's SubnetPort in NSX")
 
-		return infos[0].IPv4
-	}
-
-	if framework.NetworkTopologyIs(config.InfraConfig.NetworkingTopology, consts.NSX) {
-		if IsNetworkNsxtVPC(ctx, client, config) {
-			By("Getting VM network provider IP from NSX Operator's SubnetPort in NSX")
-
-			infos, err := listSubnetPortProviderInfo(ctx, client, ns, vmName)
-			Expect(err).ToNot(HaveOccurred())
-
-			return infos[0].IPv4
-		}
-
+		infos, err = listSubnetPortProviderInfo(ctx, client, ns, vmName)
+	case config.IsNSXT():
 		By("Getting VM network provider IP from NCP's VirtualNetworkInterfaces in NSX")
 
-		infos, err := listNSXVirtualNetworkIfProviderInfo(ctx, client, ns, vmName)
-		Expect(err).ToNot(HaveOccurred())
-
-		return infos[0].IPv4
+		infos, err = listNSXVirtualNetworkIfProviderInfo(ctx, client, ns, vmName)
+	default:
+		Fail(fmt.Sprintf("Unsupported network provider: %q", config.NetworkProvider))
 	}
 
-	return ""
+	Expect(err).ToNot(HaveOccurred())
+
+	return infos[0].IPv4
 }
 
 func waitForVDSNetworkIf(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName string) []NetworkProviderInfo {
@@ -1445,20 +1472,21 @@ func waitForSubnetPort(ctx context.Context, config *config.E2EConfig, client ctr
 func WaitForVMNetworkProviderInfo(ctx context.Context, config *config.E2EConfig, client ctrlclient.Client, ns, vmName string) []NetworkProviderInfo {
 	var res []NetworkProviderInfo
 
-	if framework.NetworkTopologyIs(config.InfraConfig.NetworkingTopology, consts.VDS) {
+	switch {
+	case config.IsVDS():
 		By("Getting VM network provider IP from Net-Operator's networkinterfaces in VDS")
 
 		res = waitForVDSNetworkIf(ctx, config, client, ns, vmName)
-	} else if framework.NetworkTopologyIs(config.InfraConfig.NetworkingTopology, consts.NSX) {
-		if IsNetworkNsxtVPC(ctx, client, config) {
-			By("Getting VM network provider IP from NSX Operator's SubnetPort in NSX")
+	case config.IsVPC():
+		By("Getting VM network provider IP from NSX Operator's SubnetPort in NSX")
 
-			res = waitForSubnetPort(ctx, config, client, ns, vmName)
-		} else {
-			By("Getting VM network provider IP from NCP's VirtualNetworkInterfaces in NSX")
+		res = waitForSubnetPort(ctx, config, client, ns, vmName)
+	case config.IsNSXT():
+		By("Getting VM network provider IP from NCP's VirtualNetworkInterfaces in NSX")
 
-			res = waitForNSXVirtualNetworkIf(ctx, config, client, ns, vmName)
-		}
+		res = waitForNSXVirtualNetworkIf(ctx, config, client, ns, vmName)
+	default:
+		Fail(fmt.Sprintf("Unsupported network provider: %q", config.NetworkProvider))
 	}
 
 	return res

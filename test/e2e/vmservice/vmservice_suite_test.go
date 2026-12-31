@@ -165,6 +165,10 @@ var _ = SynchronizedBeforeSuite(func() []byte {
 	config.SupervisorCapabilities, err = common.LoadSupervisorCapabilities(ctx, vmsvcClusterProxy)
 	Expect(err).NotTo(HaveOccurred(), "failed to load Supervisor capabilities")
 
+	By("Detecting the Supervisor network provider")
+	config.NetworkProvider = vmoperator.DetectNetworkProvider(ctx, svClusterProxy.GetClient(), config)
+	framework.Byf("Network provider: %s", config.NetworkProvider)
+
 	if phase := os.Getenv("FLEX_UPGRADE_PHASE"); phase != "" {
 		// The staged upgrade runs against a baseline that serves only v1alpha5.
 		// Its durable namespace and content library are prepared by the runner;
@@ -230,7 +234,7 @@ var _ = SynchronizedBeforeSuite(func() []byte {
 	vmserviceutils.EnsureEncryptionKeyProviders(ctx, svClusterProxy)
 
 	// Deploy a jumpbox Pod in the WCP namespace to be used across multiple tests in NSX setup.
-	if framework.NetworkTopologyIs(config.InfraConfig.NetworkingTopology, consts.NSX) {
+	if config.IsNSX() {
 		By("Deploying a jumpbox Pod in the WCP namespace")
 		vmservice.DeployJumpboxPod(ctx, svClusterProxy.(*common.VMServiceClusterProxy), wcpNamespaceName)
 	}

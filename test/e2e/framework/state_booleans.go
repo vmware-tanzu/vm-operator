@@ -22,7 +22,3 @@ func StateIs(sysActual string, testFormals ...string) bool {
 func InfraIs(configInfra string, testReqInfra ...string) bool {
 	return StateIs(configInfra, testReqInfra...)
 }
-
-func NetworkTopologyIs(configNetworking string, testReqNetworking ...string) bool {
-	return StateIs(configNetworking, testReqNetworking...)
-}

@@ -367,7 +367,7 @@ func VMNICUnitNumbersSpec(ctx context.Context, inputGetter func() VMNICUnitNumbe
 			By("Verifying the guest reports the correct hardware identity for each named interface")
 			vmoperator.PowerOnVirtualMachineAndWait(ctx, input.Config, env.client, key.Namespace, key.Name)
 			env.expectStatusUnitNumbers(ctx, key, moRef, "eth0", "eth1", "eth2")
-			if framework.NetworkTopologyIs(input.Config.InfraConfig.NetworkingTopology, consts.VDS) {
+			if input.Config.IsVDS() {
 				// LinuxPrep binds these static addresses to the generated MACs. This
 				// catches a positional MAC swap even if status names follow the spec.
 				By("Verifying each VDS interface received its own configured address")
@@ -479,7 +479,7 @@ func VMNICUnitNumbersSpec(ctx context.Context, inputGetter func() VMNICUnitNumbe
 
 	It("keeps pinned MACs and external IDs with their interfaces when occupied units are exchanged",
 		Label("extended-functional", "experimental"), func() {
-			if framework.NetworkTopologyIs(input.Config.InfraConfig.NetworkingTopology, consts.VDS) {
+			if input.Config.IsVDS() {
 				Skip("Exchanging occupied slots requires distinguishable provider-pinned NIC identities")
 			}
 
@@ -604,10 +604,7 @@ func VMNICUnitNumbersSpec(ctx context.Context, inputGetter func() VMNICUnitNumbe
 		Label("extended-functional", "experimental"), func() {
 			// Only VPC has a second network that a test can create from the
 			// namespace (a SubnetSet). VDS would need a pre-provisioned one.
-			if !framework.NetworkTopologyIs(input.Config.InfraConfig.NetworkingTopology, consts.NSX) {
-				Skip("Test requires VPC networking to create a second network")
-			}
-			skipper.SkipUnlessNetworkingIsVPC(ctx, env.client, input.Config)
+			skipper.SkipUnlessNetworkingIsVPC(input.Config)
 
 			subnetSetName := "nic-un-" + capiutil.RandomString(5)
 			By("Creating a second SubnetSet")

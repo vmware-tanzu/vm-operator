@@ -95,6 +95,23 @@ Profile conversion uses the shared class and class-instance annotation/projectio
 - **Environment browser**: maximum hardware version; RBAC restricted to admins and vm-operator; no vCenter re-query on resync when the cluster is unchanged.
 - **RBAC**: remove `virtualmachineconfigpolicies`; restrict the three environment-browser CRDs; read-only access to `virtualmachinereservedprofiles`.
 
+## Policy package design (`pkg/vmclass/policy`)
+
+Decided 2026-12-30. One set of policy shapes (range, bool, enum, string, list) and four operations on it:
+
+- `Fits(shape, value)` checks one value against one policy shape and returns a reason. It takes no path.
+- `Intersect(a, b)` limits class policy `a` by `b` (the zone's hardware now, a parent class's evaluated policy in Milestone 2). Its issues are `Narrowed` or `NotCompliant` and name class paths. Only classes use it.
+- `DefaultsOf(class)` returns the VM spec that the class gives a VM that sets nothing: only the fields with a class `default`. The VM mutating webhook applies it at create, and the class default check builds on it. This is the one place that maps a class field to a VM field.
+- `Check(vm, class, bounds)` runs `Fits` on every governed VM field. Its issues name VM paths.
+
+The class default check is `Check(DefaultsOf(class), evaluated policy)`, reported at class paths. It replaces `CheckDefaults` and the default part of `defaultWithin`. Because the default VM is a real VM, the VM relation rules (requests against limits, `reservationLockedToMax`) apply to it, and a new class field needs one line in `DefaultsOf` and one in `Check`.
+
+**Files.** `bounds.go`: `Fits` per shape and `matchPattern`. `ranges.go`: `intersectRange` and `narrowBounds`. `intersect.go`: `Intersect`. `defaults.go`: `DefaultsOf`. `check.go`: `Check`, the checker, `withinBounds` and `CheckDefaults`. `issues.go`: `ComplianceIssues`.
+
+**Paths.** A class path is the VM path (constitution, "VirtualMachineClass CRDs"), except `hardware.version`, which bounds `spec.minHardwareVersion` and `status.hardwareVersion`. The checker takes a path mapping: the VM check reports `spec.cpu`, and the class default check reports `cpu` with "default" in the message, so today's wording does not change. One test checks that every class policy field has a VM field at the same path, that `DefaultsOf` sets it and that `Check` names it. It also fails when a policy field has no line in `Check`.
+
+**Order of work.** (1) Move the code, with no behavior change. (2) Make `defaultWithin` and the list helpers call `Fits`. (3) Add `DefaultsOf` and the mirror test. (4) Add the path mapping and rebuild `CheckDefaults` on `Check`, which also checks the defaults the old function missed. (5) Later, in the webhook story, the VM mutating webhook uses `DefaultsOf`. A Milestone 2 parent changes nothing here: its evaluated policy is the `b` of `Intersect` for a child write and one more bound for `Check`.
+
 ## Epics and order
 
 Milestone 1 enables ranged classes for providers; Milestone 2 adds tenant classes.

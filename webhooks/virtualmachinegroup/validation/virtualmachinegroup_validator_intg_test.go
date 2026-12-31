@@ -21,13 +21,13 @@ import (
 )
 
 const (
-	dummyNamespaceName                       = "dummy-namespace"
-	invalidTime                              = "invalid-time"
-	invalidTimeFormatMsg                     = "time must be in RFC3339Nano format"
-	modifyAnnotationNotAllowedForNonAdminMsg = "modifying this annotation is not allowed for non-admin users"
-	emptyPowerStateNotAllowedAfterSetMsg     = "cannot set powerState to empty once it's been set"
-	selfRefMemberOrGroupMsg                  = "group cannot have itself as a member or group name"
-	powerOffDelayNotSupportedMsg             = "specifying powerOffDelay is not supported"
+	dummyNamespaceName                   = "dummy-namespace"
+	invalidTime                          = "invalid-time"
+	invalidTimeFormatMsg                 = "time must be in RFC3339Nano format"
+	restrictedToPrivUsersMsg             = "Forbidden: restricted to privileged users"
+	emptyPowerStateNotAllowedAfterSetMsg = "cannot set powerState to empty once it's been set"
+	selfRefMemberOrGroupMsg              = "group cannot have itself as a member or group name"
+	powerOffDelayNotSupportedMsg         = "specifying powerOffDelay is not supported"
 )
 
 func intgTests() {

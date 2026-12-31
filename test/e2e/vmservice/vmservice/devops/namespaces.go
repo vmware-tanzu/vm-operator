@@ -175,7 +175,7 @@ func DevOpsSpec(ctx context.Context, inputGetter func() DevOpsSpecInput) {
 				},
 			}
 			refusal := field.Forbidden(field.NewPath("metadata", "annotations").Key(vmopv1.VirtualMachineBackupVersionAnnotation),
-				"modifying this annotation is not allowed for non-admin users").Error()
+				"restricted to privileged users").Error()
 
 			// Every write is a server-side dry run: the VM webhooks declare
 			// sideEffects None, so they still run, the shared VM keeps the backup

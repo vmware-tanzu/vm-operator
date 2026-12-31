@@ -10,13 +10,13 @@ This spec changes one cell: before it, any account could set the annotation on a
 
 ## Webhook rule
 
-- Validation: a create or an update by an account that is not privileged must not add, change or remove `backup-version`. An empty value counts as a value. The webhook refuses such a write with a `Forbidden` error on `metadata.annotations[vmoperator.vmware.com/backup-version]`: `modifying this annotation is not allowed for non-admin users`. A create's old object has no annotation, so any `backup-version` on a create is an add.
+- Validation: a create or an update by an account that is not privileged must not add, change or remove `backup-version`. An empty value counts as a value. The webhook refuses such a write with a `Forbidden` error on `metadata.annotations[vmoperator.vmware.com/backup-version]`: `restricted to privileged users`. A create's old object has no annotation, so any `backup-version` on a create is an add.
 
 ## Example YAML
 
 ### DevOps user: a create with the annotation
 
-A create by an account that is not privileged, such as from a manifest copied from a live VM, is refused with `metadata.annotations[vmoperator.vmware.com/backup-version]: Forbidden: modifying this annotation is not allowed for non-admin users`. Before this spec it was admitted.
+A create by an account that is not privileged, such as from a manifest copied from a live VM, is refused with `metadata.annotations[vmoperator.vmware.com/backup-version]: Forbidden: restricted to privileged users`. Before this spec it was admitted.
 
 ```yaml
 apiVersion: vmoperator.vmware.com/v1alpha6
@@ -34,7 +34,7 @@ spec:
 
 ### DevOps user: a change on an update
 
-A merge patch by an account that is not privileged, on a VirtualMachine whose `backup-version` is `"1797611949253"`, is refused with `metadata.annotations[vmoperator.vmware.com/backup-version]: Forbidden: modifying this annotation is not allowed for non-admin users`. Before this spec it was admitted. A patch that sets the annotation to `null` or to `""` is refused the same way.
+A merge patch by an account that is not privileged, on a VirtualMachine whose `backup-version` is `"1797611949253"`, is refused with `metadata.annotations[vmoperator.vmware.com/backup-version]: Forbidden: restricted to privileged users`. Before this spec it was admitted. A patch that sets the annotation to `null` or to `""` is refused the same way.
 
 ```yaml
 metadata:

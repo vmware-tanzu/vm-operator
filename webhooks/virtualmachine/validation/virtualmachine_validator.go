@@ -88,8 +88,6 @@ const (
 	invalidNextRestartTimeOnCreate                              = "cannot restart VM on create"
 	invalidRFC3339NanoTimeFormat                                = "must be formatted as RFC3339Nano"
 	invalidNextRestartTimeOnUpdateNow                           = "mutation webhooks are required to restart VM"
-	modifyAnnotationNotAllowedForNonAdmin                       = "modifying this annotation is not allowed for non-admin users"
-	modifyLabelNotAllowedForNonAdmin                            = "modifying this label is not allowed for non-admin users"
 	invalidMinHardwareVersionNotSupported                       = "should be less than or equal to %d"
 	invalidMinHardwareVersionDowngrade                          = "cannot downgrade hardware version"
 	invalidMinHardwareVersionPowerState                         = "cannot upgrade hardware version unless powered off"
@@ -2985,28 +2983,28 @@ func (v validator) validateAnnotation(ctx *pkgctx.WebhookRequestContext, vm, old
 	}
 
 	if vm.Annotations[vmopv1.InstanceIDAnnotation] != oldVM.Annotations[vmopv1.InstanceIDAnnotation] {
-		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(vmopv1.InstanceIDAnnotation), modifyAnnotationNotAllowedForNonAdmin))
+		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(vmopv1.InstanceIDAnnotation), restrictedToPrivUsers))
 	}
 
 	if vm.Annotations[vmopv1.FirstBootDoneAnnotation] != oldVM.Annotations[vmopv1.FirstBootDoneAnnotation] {
-		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(vmopv1.FirstBootDoneAnnotation), modifyAnnotationNotAllowedForNonAdmin))
+		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(vmopv1.FirstBootDoneAnnotation), restrictedToPrivUsers))
 	}
 
 	if vm.Annotations[vmopv1.RestoredVMAnnotation] != oldVM.Annotations[vmopv1.RestoredVMAnnotation] {
-		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(vmopv1.RestoredVMAnnotation), modifyAnnotationNotAllowedForNonAdmin))
+		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(vmopv1.RestoredVMAnnotation), restrictedToPrivUsers))
 	}
 
 	if vm.Annotations[vmopv1.FailedOverVMAnnotation] != oldVM.Annotations[vmopv1.FailedOverVMAnnotation] {
-		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(vmopv1.FailedOverVMAnnotation), modifyAnnotationNotAllowedForNonAdmin))
+		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(vmopv1.FailedOverVMAnnotation), restrictedToPrivUsers))
 	}
 
 	if vm.Annotations[vmopv1.ImportedVMAnnotation] != oldVM.Annotations[vmopv1.ImportedVMAnnotation] {
-		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(vmopv1.ImportedVMAnnotation), modifyAnnotationNotAllowedForNonAdmin))
+		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(vmopv1.ImportedVMAnnotation), restrictedToPrivUsers))
 	}
 
 	for k := range anno2extraconfig.AnnotationsToExtraConfigKeys {
 		if vm.Annotations[k] != oldVM.Annotations[k] {
-			allErrs = append(allErrs, field.Forbidden(annotationPath.Key(k), modifyAnnotationNotAllowedForNonAdmin))
+			allErrs = append(allErrs, field.Forbidden(annotationPath.Key(k), restrictedToPrivUsers))
 		}
 	}
 
@@ -3017,23 +3015,23 @@ func (v validator) validateAnnotation(ctx *pkgctx.WebhookRequestContext, vm, old
 		vmopv1.VirtualMachineBackupVersionAnnotation) {
 		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(
 			vmopv1.VirtualMachineBackupVersionAnnotation),
-			modifyAnnotationNotAllowedForNonAdmin))
+			restrictedToPrivUsers))
 	}
 
 	// The following annotations will be added by the mutation webhook upon VM creation.
 	if !reflect.DeepEqual(oldVM, &vmopv1.VirtualMachine{}) {
 		if vm.Annotations[pkgconst.CreatedAtBuildVersionAnnotationKey] != oldVM.Annotations[pkgconst.CreatedAtBuildVersionAnnotationKey] {
-			allErrs = append(allErrs, field.Forbidden(annotationPath.Key(pkgconst.CreatedAtBuildVersionAnnotationKey), modifyAnnotationNotAllowedForNonAdmin))
+			allErrs = append(allErrs, field.Forbidden(annotationPath.Key(pkgconst.CreatedAtBuildVersionAnnotationKey), restrictedToPrivUsers))
 		}
 
 		if vm.Annotations[pkgconst.CreatedAtSchemaVersionAnnotationKey] != oldVM.Annotations[pkgconst.CreatedAtSchemaVersionAnnotationKey] {
-			allErrs = append(allErrs, field.Forbidden(annotationPath.Key(pkgconst.CreatedAtSchemaVersionAnnotationKey), modifyAnnotationNotAllowedForNonAdmin))
+			allErrs = append(allErrs, field.Forbidden(annotationPath.Key(pkgconst.CreatedAtSchemaVersionAnnotationKey), restrictedToPrivUsers))
 		}
 	}
 
 	if !create {
 		if clusterModuleName != oldVM.Annotations[pkgconst.ClusterModuleNameAnnotationKey] {
-			allErrs = append(allErrs, field.Forbidden(annotationPath.Key(pkgconst.ClusterModuleNameAnnotationKey), modifyAnnotationNotAllowedForNonAdmin))
+			allErrs = append(allErrs, field.Forbidden(annotationPath.Key(pkgconst.ClusterModuleNameAnnotationKey), restrictedToPrivUsers))
 		}
 	}
 
@@ -3108,7 +3106,7 @@ func (v validator) validateLabel(
 	labelPath := field.NewPath("metadata", "labels")
 
 	if vm.Labels[vmopv1.PausedVMLabelKey] != oldVM.Labels[vmopv1.PausedVMLabelKey] {
-		allErrs = append(allErrs, field.Forbidden(labelPath.Child(vmopv1.PausedVMLabelKey), modifyLabelNotAllowedForNonAdmin))
+		allErrs = append(allErrs, field.Forbidden(labelPath.Child(vmopv1.PausedVMLabelKey), restrictedToPrivUsers))
 	}
 
 	return allErrs

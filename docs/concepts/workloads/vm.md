@@ -488,7 +488,7 @@ spec:
 | `topology.coresPerSocket` | Number of cores per virtual socket. Maps to `ConfigSpec.NumCoresPerSocket`. `0` is a sentinel for "auto" (equivalent to leaving the field unset). | No — requires power-off |
 | `topology.vnumaNodeCount` | Sets the number of virtual NUMA nodes. When set to a value > 0, `topology.coresPerSocket` must also be set to a non-zero value. The vCPU count should be evenly divisible by this value. `0` is a sentinel for "auto" (equivalent to leaving the field unset). Requires hardware version 20 or later. | No — requires power-off |
 | `hotAddEnabled` | Enables CPU hot-add (adding vCPUs while the VM is powered on). Maps to `ConfigSpec.CpuHotAddEnabled`. Requires hardware version 11 or later. | No — requires power-off |
-| `iommuEnabled` | Enables Intel VT-d / IOMMU. Required for SR-IOV and PCI passthrough workloads. Requires hardware version 14 or later (Intel) / 18 or later (AMD). | No — requires power-off |
+| `iommuEnabled` | Enables Intel VT-d / IOMMU. Required for SR-IOV and PCI passthrough workloads. Requires hardware version 14 or later (Intel) / 18 or later (AMD) and EFI firmware. A VM is rejected if this is `true` and its firmware is BIOS, where the firmware comes from `spec.bootOptions.firmware`, else the image, else the class default. | No — requires power-off |
 | `nestedHardwareVirtualizationEnabled` | Exposes hardware-assisted virtualization to the guest OS, enabling nested hypervisors. Requires hardware version 9 or later. | No — requires power-off |
 | `performanceCountersEnabled` | Enables virtualized CPU performance counters (vPMC) for guest profiling tools. Requires hardware version 9 or later. | No — requires power-off |
 

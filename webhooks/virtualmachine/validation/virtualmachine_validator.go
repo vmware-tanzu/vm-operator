@@ -244,6 +244,13 @@ func (v validator) ValidateCreate(ctx *pkgctx.WebhookRequestContext) admission.R
 
 	fieldErrs = append(fieldErrs, v.validateAdvanced(ctx, vm)...)
 	fieldErrs = append(fieldErrs, v.validateComputeConfig(ctx, vm)...)
+
+	firmwareFieldErrs, err := v.validateIOMMUFirmware(ctx, vm, nil)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	fieldErrs = append(fieldErrs, firmwareFieldErrs...)
+
 	fieldErrs = append(fieldErrs, v.validatePowerStateOnCreate(ctx, vm)...)
 	fieldErrs = append(fieldErrs, v.validateNextRestartTimeOnCreate(ctx, vm)...)
 	fieldErrs = append(fieldErrs, v.validateAnnotation(ctx, vm, nil)...)
@@ -369,6 +376,13 @@ func (v validator) ValidateUpdate(ctx *pkgctx.WebhookRequestContext) admission.R
 
 	fieldErrs = append(fieldErrs, v.validateAdvanced(ctx, vm)...)
 	fieldErrs = append(fieldErrs, v.validateComputeConfig(ctx, vm)...)
+
+	firmwareFieldErrs, err := v.validateIOMMUFirmware(ctx, vm, oldVM)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	fieldErrs = append(fieldErrs, firmwareFieldErrs...)
+
 	fieldErrs = append(fieldErrs, v.validateNextRestartTimeOnUpdate(ctx, vm, oldVM)...)
 	fieldErrs = append(fieldErrs, v.validateAnnotation(ctx, vm, oldVM)...)
 	fieldErrs = append(fieldErrs, v.validateMinHardwareVersion(ctx, vm, oldVM)...)

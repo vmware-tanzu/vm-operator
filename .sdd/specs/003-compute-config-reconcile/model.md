@@ -35,7 +35,7 @@ All validation in this document, including the fields themselves, is gated by th
 | `topology.coresPerSocket` | `*int32` | optional | `Minimum=0`; `0`/unset = auto | requires power-off to apply |
 | `topology.vnumaNodeCount` | `*int32` | optional | `Minimum=0`; requires `coresPerSocket > 0` when non-zero; when set and `spec.cpu` set, `spec.cpu` must divide evenly by `vnumaNodeCount` and the derived `coresPerNumaNode` must be a multiple/divisor of `coresPerSocket` | requires VM hardware version >= 20; requires power-off |
 | `hotAddEnabled` | `*bool` | optional | — | requires VM hardware version  >= 11; requires power-off |
-| `iommuEnabled` | `*bool` | optional | — | requires VM hardware version >= 14 (Intel) / 18 (AMD); requires power-off |
+| `iommuEnabled` | `*bool` | optional | — | requires VM hardware version >= 14 (Intel) / 18 (AMD); requires EFI firmware (rejected at admission when the effective firmware is BIOS); requires power-off |
 | `nestedHardwareVirtualizationEnabled` | `*bool` | optional | — | requires VM hardware version >= 9; requires power-off |
 | `performanceCountersEnabled` | `*bool` | optional | — | requires VM hardware version >= 9; requires power-off |
 

@@ -5,14 +5,23 @@
 package validation_test
 
 import (
+	"context"
+	"errors"
+
 	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
+	"github.com/vmware-tanzu/vm-operator/test/builder"
+	"github.com/vmware-tanzu/vm-operator/webhooks/virtualmachine/validation"
 )
 
 var _ = Describe(
@@ -1035,6 +1044,286 @@ var _ = Describe(
 					},
 					expectAllowed: true,
 				})
+			})
+		})
+	},
+)
+
+const (
+	iommuBIOSErr      = "spec.cpuAdvanced.iommuEnabled: Invalid value: true: requires EFI firmware, but "
+	iommuBIOSSpecErr  = iommuBIOSErr + "spec.bootOptions.firmware specifies BIOS"
+	iommuBIOSImageErr = iommuBIOSErr + "image \"" + builder.DummyVMIName + "\" specifies BIOS"
+	iommuBIOSClassErr = iommuBIOSErr + "class \"" + builder.DummyClassName + "\" specifies BIOS"
+)
+
+// setIOMMU sets spec.cpuAdvanced.iommuEnabled.
+func setIOMMU(vm *vmopv1.VirtualMachine, enabled *bool) {
+	vm.Spec.CPUAdvanced = &vmopv1.VirtualMachineCPUAdvancedSpec{IOMMUEnabled: enabled}
+}
+
+// setFirmware sets spec.bootOptions.firmware, or clears spec.bootOptions if the
+// firmware is empty.
+func setFirmware(vm *vmopv1.VirtualMachine, firmware vmopv1.VirtualMachineBootOptionsFirmwareType) {
+	vm.Spec.BootOptions = nil
+	if firmware != "" {
+		vm.Spec.BootOptions = &vmopv1.VirtualMachineBootOptions{Firmware: firmware}
+	}
+}
+
+var _ = Describe(
+	"vIOMMU firmware webhook validation",
+	Label(
+		testlabels.Create,
+		testlabels.Update,
+		testlabels.API,
+		testlabels.Validation,
+		testlabels.Webhook,
+	),
+	func() {
+		const (
+			none = vmopv1.VirtualMachineBootOptionsFirmwareType("")
+			bios = vmopv1.VirtualMachineBootOptionsFirmwareTypeBIOS
+			efi  = vmopv1.VirtualMachineBootOptionsFirmwareTypeEFI
+		)
+
+		var ctx *unitValidatingWebhookContext
+
+		newContext := func(isUpdate bool) {
+			ctx = newUnitTestContextForValidatingWebhook(isUpdate)
+			pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+				config.Features.VMServiceClasslessVM = true
+			})
+			objs := []metav1.Object{ctx.vm}
+			if isUpdate {
+				objs = append(objs, ctx.oldVM)
+			}
+			bypassUpgradeCheck(&ctx.Context, objs...)
+		}
+
+		createImage := func(firmware string) {
+			GinkgoHelper()
+			img := builder.DummyVirtualMachineImage(builder.DummyVMIName)
+			img.Namespace = ctx.vm.Namespace
+			img.Status.Firmware = firmware
+			Expect(ctx.Client.Create(ctx, img)).To(Succeed())
+		}
+
+		createClusterImage := func(firmware string) {
+			GinkgoHelper()
+			img := builder.DummyClusterVirtualMachineImage(builder.DummyVMIName)
+			img.Status.Firmware = firmware
+			Expect(ctx.Client.Create(ctx, img)).To(Succeed())
+		}
+
+		createClass := func(firmware *vmopv1.FirmwarePolicy) {
+			GinkgoHelper()
+			class := builder.DummyVirtualMachineClass(builder.DummyClassName)
+			class.Namespace = ctx.vm.Namespace
+			if firmware != nil {
+				class.Spec.BootOptions = &vmopv1.VirtualMachineClassBootOptionsPolicy{Firmware: firmware}
+			}
+			Expect(ctx.Client.Create(ctx, class)).To(Succeed())
+		}
+
+		// expect runs the request and requires that wantErr, if set, is the
+		// only reason that it is rejected.
+		expect := func(wantErr string) {
+			GinkgoHelper()
+			args := testParams{
+				setup:         func(*unitValidatingWebhookContext) {},
+				expectAllowed: wantErr == "",
+			}
+			if wantErr != "" {
+				args.validate = doValidateOnlyMsg(wantErr)
+			}
+			doTestWithContext(ctx, args)
+		}
+
+		type firmwareCase struct {
+			iommu   *bool
+			vm      vmopv1.VirtualMachineBootOptionsFirmwareType
+			image   *string
+			class   *vmopv1.FirmwarePolicy
+			wantErr string
+		}
+
+		// Each case runs on create and on an update that turns on vIOMMU.
+		for _, isUpdate := range []bool{false, true} {
+			name := "create"
+			if isUpdate {
+				name = "update that sets iommuEnabled"
+			}
+			DescribeTable(name,
+				func(tc firmwareCase) {
+					newContext(isUpdate)
+					if tc.image != nil {
+						createImage(*tc.image)
+					}
+					createClass(tc.class)
+					setIOMMU(ctx.vm, tc.iommu)
+					setFirmware(ctx.vm, tc.vm)
+					if isUpdate {
+						setFirmware(ctx.oldVM, tc.vm)
+					}
+					expect(tc.wantErr)
+				},
+				Entry("VM BIOS is rejected",
+					firmwareCase{iommu: ptr.To(true), vm: bios, wantErr: iommuBIOSSpecErr}),
+				Entry("VM BIOS outranks image EFI and class EFI",
+					firmwareCase{iommu: ptr.To(true), vm: bios, image: ptr.To("efi"),
+						class: &vmopv1.FirmwarePolicy{Default: efi}, wantErr: iommuBIOSSpecErr}),
+				Entry("VM EFI outranks image BIOS and class BIOS",
+					firmwareCase{iommu: ptr.To(true), vm: efi, image: ptr.To("bios"),
+						class: &vmopv1.FirmwarePolicy{Default: bios}}),
+				Entry("image BIOS is rejected and outranks class EFI",
+					firmwareCase{iommu: ptr.To(true), image: ptr.To("bios"),
+						class: &vmopv1.FirmwarePolicy{Default: efi}, wantErr: iommuBIOSImageErr}),
+				Entry("image BIOS in upper case is rejected",
+					firmwareCase{iommu: ptr.To(true), image: ptr.To("BIOS"), wantErr: iommuBIOSImageErr}),
+				Entry("image EFI outranks class BIOS",
+					firmwareCase{iommu: ptr.To(true), image: ptr.To("efi"),
+						class: &vmopv1.FirmwarePolicy{Default: bios}}),
+				Entry("class BIOS is rejected when the image has no firmware",
+					firmwareCase{iommu: ptr.To(true), image: ptr.To(""),
+						class: &vmopv1.FirmwarePolicy{Default: bios}, wantErr: iommuBIOSClassErr}),
+				Entry("class EFI is accepted when the image has no firmware",
+					firmwareCase{iommu: ptr.To(true), image: ptr.To(""),
+						class: &vmopv1.FirmwarePolicy{Default: efi}}),
+				Entry("no known firmware is accepted",
+					firmwareCase{iommu: ptr.To(true), image: ptr.To("")}),
+				Entry("class firmware policy with no default is accepted",
+					firmwareCase{iommu: ptr.To(true), image: ptr.To(""), class: &vmopv1.FirmwarePolicy{}}),
+				Entry("missing image is accepted even with class BIOS",
+					firmwareCase{iommu: ptr.To(true), class: &vmopv1.FirmwarePolicy{Default: bios}}),
+				Entry("iommuEnabled false is not checked",
+					firmwareCase{iommu: ptr.To(false), vm: bios, image: ptr.To("bios")}),
+				Entry("iommuEnabled unset is not checked",
+					firmwareCase{vm: bios, image: ptr.To("bios")}),
+			)
+		}
+
+		Context("create", func() {
+			BeforeEach(func() {
+				newContext(false)
+				setIOMMU(ctx.vm, ptr.To(true))
+			})
+
+			It("rejects a cluster image with BIOS", func() {
+				createClusterImage("bios")
+				ctx.vm.Spec.Image.Kind = "ClusterVirtualMachineImage"
+				expect(iommuBIOSImageErr)
+			})
+
+			It("accepts a missing class", func() {
+				createImage("")
+				expect("")
+			})
+
+			It("reports only the capability when it is disabled", func() {
+				pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+					config.Features.VMServiceClasslessVM = false
+				})
+				setFirmware(ctx.vm, bios)
+				expect("spec.cpuAdvanced: Forbidden: the VM Compute Config (via VMServiceClasslessVM) feature is not enabled")
+			})
+
+			DescribeTable("returns an error when a lookup fails",
+				func(isFailing func(ctrlclient.Object) bool, wantMsg string) {
+					createImage("")
+					c := interceptor.NewClient(
+						ctx.Client.(ctrlclient.WithWatch),
+						interceptor.Funcs{
+							Get: func(
+								ctx context.Context,
+								c ctrlclient.WithWatch,
+								key ctrlclient.ObjectKey,
+								obj ctrlclient.Object,
+								opts ...ctrlclient.GetOption) error {
+
+								if isFailing(obj) {
+									return errors.New("lookup failed")
+								}
+								return c.Get(ctx, key, obj, opts...)
+							},
+						})
+
+					var err error
+					ctx.WebhookRequestContext.Obj, err = builder.ToUnstructured(ctx.vm)
+					Expect(err).ToNot(HaveOccurred())
+
+					response := validation.NewValidator(c).
+						ValidateCreate(&ctx.WebhookRequestContext)
+					Expect(response.Allowed).To(BeFalse())
+					Expect(response.Result.Message).To(ContainSubstring(wantMsg))
+					Expect(response.Result.Message).To(ContainSubstring("lookup failed"))
+				},
+				Entry("image",
+					func(o ctrlclient.Object) bool { _, ok := o.(*vmopv1.VirtualMachineImage); return ok },
+					"failed to get image"),
+				Entry("class",
+					func(o ctrlclient.Object) bool { _, ok := o.(*vmopv1.VirtualMachineClass); return ok },
+					"failed to get class"),
+			)
+		})
+
+		Context("update", func() {
+			BeforeEach(func() {
+				newContext(true)
+				for _, vm := range []*vmopv1.VirtualMachine{ctx.vm, ctx.oldVM} {
+					vm.Spec.PowerState = vmopv1.VirtualMachinePowerStateOff
+					vm.Status.PowerState = vmopv1.VirtualMachinePowerStateOff
+				}
+			})
+
+			It("rejects changing the firmware from EFI to BIOS", func() {
+				setIOMMU(ctx.oldVM, ptr.To(true))
+				setIOMMU(ctx.vm, ptr.To(true))
+				setFirmware(ctx.oldVM, efi)
+				setFirmware(ctx.vm, bios)
+				expect(iommuBIOSSpecErr)
+			})
+
+			It("rejects clearing EFI when the image has BIOS", func() {
+				createImage("bios")
+				setIOMMU(ctx.oldVM, ptr.To(true))
+				setIOMMU(ctx.vm, ptr.To(true))
+				setFirmware(ctx.oldVM, efi)
+				setFirmware(ctx.vm, none)
+				expect(iommuBIOSImageErr)
+			})
+
+			It("accepts an unrelated change to a VM that already has the combination", func() {
+				createImage("bios")
+				setIOMMU(ctx.oldVM, ptr.To(true))
+				setIOMMU(ctx.vm, ptr.To(true))
+				ctx.vm.Labels = map[string]string{"foo": "bar"}
+				expect("")
+			})
+
+			It("accepts turning vIOMMU off", func() {
+				setIOMMU(ctx.oldVM, ptr.To(true))
+				setIOMMU(ctx.vm, ptr.To(false))
+				setFirmware(ctx.oldVM, bios)
+				setFirmware(ctx.vm, bios)
+				expect("")
+			})
+
+			It("rejects an existing VM whose image reference has no kind", func() {
+				createImage("bios")
+				ctx.oldVM.Spec.Image.Kind = ""
+				ctx.vm.Spec.Image.Kind = ""
+				setIOMMU(ctx.vm, ptr.To(true))
+				expect(iommuBIOSImageErr)
+			})
+
+			It("accepts the schema upgrade recording vIOMMU on a BIOS VM", func() {
+				createImage("bios")
+				ctx.WebhookContext.Namespace = "vm-operator-system"
+				ctx.WebhookContext.ServiceAccountName = "vm-operator"
+				ctx.UserInfo.Username = "system:serviceaccount:vm-operator-system:vm-operator"
+				ctx.oldVM.Annotations = nil
+				setIOMMU(ctx.vm, ptr.To(true))
+				expect("")
 			})
 		})
 	},

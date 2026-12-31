@@ -27,6 +27,10 @@ func TestWebhook(t *testing.T) {
 		config.Features.WorkloadIPv6 = true
 		config.Features.MutableNetworks = true
 		config.Features.VMNetworkUnitNumbers = true
+		// With this disabled, the first request for a non-VKS VM replaces the
+		// running webhook's config with a copy, and the webhook no longer sees
+		// features that a test sets on the suite.
+		config.Features.WorkloadDomainIsolation = true
 		config.BuildVersion = testBuildVersion // Match annotations set in test VMs
 	})
 

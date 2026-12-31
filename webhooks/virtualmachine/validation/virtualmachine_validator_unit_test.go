@@ -263,6 +263,16 @@ func doTestWithContext(ctx *unitValidatingWebhookContext, args testParams) {
 
 func unitTests() {
 	Describe(
+		"Create with class defaults",
+		Label(
+			testlabels.Create,
+			testlabels.API,
+			testlabels.Validation,
+			testlabels.Webhook,
+		),
+		unitTestsValidateClassDefaults,
+	)
+	Describe(
 		"Create",
 		Label(
 			testlabels.Create,

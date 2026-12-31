@@ -85,6 +85,8 @@ func unitTestsMutating() {
 		ctx *unitMutationWebhookContext
 	)
 
+	Describe("SetClassDefaultsOnCreate", unitTestsClassDefaults)
+
 	BeforeEach(func() {
 		ctx = newUnitTestContextForMutatingWebhook()
 	})

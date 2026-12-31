@@ -297,6 +297,13 @@ func (m mutator) Mutate(ctx *pkgctx.WebhookRequestContext) admission.Response {
 				return admission.Denied(err.Error())
 			}
 		}
+		// Runs after the class instance is resolved, which the defaults are
+		// read from.
+		if pkgcfg.FromContext(ctx).Features.VMServiceClasslessVM {
+			if err := SetClassDefaultsOnCreate(ctx, m.client, modified); err != nil {
+				return admission.Denied(err.Error())
+			}
+		}
 		if pkgcfg.FromContext(ctx).Features.VMSharedDisks {
 			if _, err := SetPVCVolumeDefaults(ctx, m.client, modified); err != nil {
 				return admission.Denied(err.Error())

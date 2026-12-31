@@ -9,6 +9,9 @@ import (
 	"compress/gzip"
 	"encoding/base64"
 	"io"
+	"strconv"
+	"strings"
+	"sync"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -73,6 +76,20 @@ var _ = Describe("TryToDecodeBase64Gzip", func() {
 
 	JustBeforeEach(func() {
 		outString, err = util.TryToDecodeBase64Gzip(inData)
+	})
+
+	Context("truncated gzip data", func() {
+		BeforeEach(func() {
+			inData = gz([]byte(inString))
+			inData = inData[:len(inData)-4]
+		})
+		It("should return an error and still decode valid data afterwards", func() {
+			Expect(err).To(MatchError(io.ErrUnexpectedEOF))
+
+			outString, err = util.TryToDecodeBase64Gzip(gz([]byte(inString)))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(outString).To(Equal(inString))
+		})
 	})
 
 	Context("data that decodes to nothing", func() {
@@ -184,5 +201,38 @@ var _ = Describe("EncodeGzipBase64", func() {
 		ungzipped, err := io.ReadAll(gzipReader)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(input).Should(Equal(string(ungzipped)))
+	})
+
+	It("Encodes the same as a new gzip writer after encoding other data", func() {
+		for _, input := range []string{"", "HelloWorld", strings.Repeat("abc123", 50000), "HelloWorld"} {
+			var buf bytes.Buffer
+			w := gzip.NewWriter(&buf)
+			_, err := w.Write([]byte(input))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(w.Flush()).To(Succeed())
+			Expect(w.Close()).To(Succeed())
+
+			output, err := util.EncodeGzipBase64(input)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(output).To(Equal(base64.StdEncoding.EncodeToString(buf.Bytes())))
+		}
+	})
+
+	It("Encodes and decodes concurrently", func() {
+		var wg sync.WaitGroup
+		for i := range 20 {
+			wg.Go(func() {
+				defer GinkgoRecover()
+				input := strings.Repeat(strconv.Itoa(i), 1000*i)
+				for range 20 {
+					output, err := util.EncodeGzipBase64(input)
+					Expect(err).NotTo(HaveOccurred())
+					decoded, err := util.TryToDecodeBase64Gzip([]byte(output))
+					Expect(err).NotTo(HaveOccurred())
+					Expect(decoded).To(Equal(input))
+				}
+			})
+		}
+		wg.Wait()
 	})
 })

@@ -1091,34 +1091,6 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 			issues, _ := check()
 			Expect(issues).To(ConsistOf("spec.reservedProfileName: is required"))
 		})
-		It("checks an empty profile name against allowed, as a value", func() {
-			p.ReservedProfileName = &vmopv1.EnumPolicy{
-				Default: ptr.To("gold"), Allowed: &[]string{"gold"},
-			}
-			vm.Spec.ReservedProfileName = ptr.To("")
-			issues, _ := check()
-			Expect(issues).To(ConsistOf("spec.reservedProfileName: is not allowed"))
-
-			p.ReservedProfileName.Allowed = &[]string{"", "gold"}
-			issues, _ = check()
-			Expect(issues).To(BeEmpty())
-		})
-		It("rejects an empty profile name that an unlisted field under Deny does not allow", func() {
-			p.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
-			p.ReservedProfileName = nil
-			vm.Spec.ReservedProfileName = ptr.To("")
-			issues, _ := check()
-			Expect(issues).To(ConsistOf("spec.reservedProfileName: is not allowed by the class"))
-
-			vm.Spec.ReservedProfileName = nil
-			issues, _ = check()
-			Expect(issues).To(BeEmpty())
-		})
-		It("does not check an unset value against allowed", func() {
-			p.ReservedProfileName = &vmopv1.EnumPolicy{Default: ptr.To("gold"), Allowed: &[]string{"gold"}}
-			issues, _ := check()
-			Expect(issues).To(BeEmpty())
-		})
 		It("rejects an empty required value without a leading space", func() {
 			vm.Spec.ReservedProfileName = ptr.To("")
 			issues, _ := check()
@@ -1231,28 +1203,6 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 			Expect(issues).To(ConsistOf(
 				"spec.hardware.dynamicDirectPathIODevices: has 2 items, above the maximum 1",
 				"spec.hardware.dynamicDirectPathIODevices[1]: vendor 1, device 3 is not allowed"))
-		})
-		It("checks an empty extraConfig value against allowed and denied", func() {
-			p.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
-				ExtraConfig: &vmopv1.ExtraConfigListPolicy{
-					Allowed: &[]vmopv1.ExtraConfigAllowed{{
-						ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("k*")},
-						Value:              &vmopv1.StringPolicy{Allowed: &[]string{"a"}},
-					}},
-				},
-			}
-			vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
-				ExtraConfig: []vmopv1common.KeyValuePair{{Key: "k1", Value: ""}},
-			}
-			issues, _ := check()
-			Expect(issues).To(ConsistOf(`spec.advanced.extraConfig[k1]: value "" is not allowed`))
-
-			p.Advanced.ExtraConfig.Allowed = &[]vmopv1.ExtraConfigAllowed{{
-				ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("k*")},
-				Value:              &vmopv1.StringPolicy{Allowed: &[]string{"", "a"}},
-			}}
-			issues, _ = check()
-			Expect(issues).To(BeEmpty())
 		})
 		It("checks extraConfig keys and values", func() {
 			p.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{

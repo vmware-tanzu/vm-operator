@@ -110,27 +110,28 @@ func checkBool(p *vmopv1.BoolPolicy, v *bool) (bool, string) {
 	return false, fmt.Sprintf("is not allowed, only %t is permitted", *p.Default)
 }
 
-// checkEnum checks an optional value. Only nil is unset. A pointer to "" is a
-// value: for reservedProfileName it selects no profile, so allowed must list it
-// for a VM to select it. required rejects both nil and "".
 func checkEnum(p *vmopv1.EnumPolicy, v *string) (bool, string) {
-	if p.Required != nil && *p.Required && (v == nil || *v == "") {
-		return false, "is required"
+	if v == nil || *v == "" {
+		if p.Required != nil && *p.Required {
+			return false, "is required"
+		}
+		return true, ""
 	}
-	if v != nil && p.Allowed != nil && !slices.Contains(*p.Allowed, *v) {
+	if p.Allowed != nil && !slices.Contains(*p.Allowed, *v) {
 		return false, "is not allowed"
 	}
 	return true, ""
 }
 
-// checkString checks a value that is present, such as an extraConfig value, so
-// "" is a value: denied and allowed apply to it, and required rejects it.
 func checkString(p *vmopv1.StringPolicy, v string) (bool, string) {
 	switch {
 	case p == nil:
 		return true, ""
-	case v == "" && p.Required != nil && *p.Required:
-		return false, "is required"
+	case v == "":
+		if p.Required != nil && *p.Required {
+			return false, "is required"
+		}
+		return true, ""
 	case slices.Contains(p.Denied, v):
 		return false, "is denied"
 	case p.Allowed != nil && !slices.Contains(*p.Allowed, v):

@@ -380,7 +380,10 @@ func checkVGPUs(
 	v []vmopv1.VirtualMachineVGPUDevice,
 	issues *ComplianceIssues) {
 
-	if len(v) > 0 || len(p.Default) == 0 {
+	// An empty list counts as omitted, so the VM gets the class default and no
+	// count applies, for the list or for an entry.
+	counted := len(v) > 0 || len(p.Default) == 0
+	if counted {
 		countf(path, p.Count, len(v), issues)
 	}
 	allowed := ptrOr(p.Allowed)
@@ -414,7 +417,9 @@ func checkVGPUs(
 		}
 		counts[i] = e.Count
 	}
-	entryCounts(path, names, counts, n, issues)
+	if counted {
+		entryCounts(path, names, counts, n, issues)
+	}
 }
 
 // checkDevices is checkVGPUs for Dynamic DirectPath I/O devices.
@@ -425,7 +430,10 @@ func checkDevices(
 	v []vmopv1.VirtualMachineDynamicDirectPathIODevice,
 	issues *ComplianceIssues) {
 
-	if len(v) > 0 || len(p.Default) == 0 {
+	// An empty list counts as omitted, so the VM gets the class default and no
+	// count applies, for the list or for an entry.
+	counted := len(v) > 0 || len(p.Default) == 0
+	if counted {
 		countf(path, p.Count, len(v), issues)
 	}
 	allowed := ptrOr(p.Allowed)
@@ -462,7 +470,9 @@ func checkDevices(
 		names[i] = fmt.Sprintf("entry %d", i)
 		counts[i] = e.Count
 	}
-	entryCounts(path, names, counts, n, issues)
+	if counted {
+		entryCounts(path, names, counts, n, issues)
+	}
 }
 
 // checkExtraConfig checks each item by its key. The first allowed entry that
@@ -473,7 +483,10 @@ func checkExtraConfig(
 	v []vmopv1common.KeyValuePair,
 	issues *ComplianceIssues) {
 
-	if len(v) > 0 || len(p.Default) == 0 {
+	// An empty list counts as omitted, so the VM gets the class default and no
+	// count applies, for the list or for an entry.
+	counted := len(v) > 0 || len(p.Default) == 0
+	if counted {
 		countf(path, p.Count, len(v), issues)
 	}
 	allowed := ptrOr(p.Allowed)
@@ -510,7 +523,9 @@ func checkExtraConfig(
 		}
 		counts[i] = e.Count
 	}
-	entryCounts(path, names, counts, n, issues)
+	if counted {
+		entryCounts(path, names, counts, n, issues)
+	}
 }
 
 // withinBounds returns the policy Check uses: class with the min and max of

@@ -1171,6 +1171,23 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 				`spec.hardware.vGPUs[3]: profile "other" is not allowed`,
 				`spec.hardware.vGPUs: 2 items match "grid-*", above the maximum 1`))
 		})
+		It("treats an empty device list as omitted when the class has a default", func() {
+			entry := vmopv1.VGPUDeviceAllowed{
+				VGPUDeviceMatcher: vmopv1.VGPUDeviceMatcher{ProfileName: ptr.To("grid-*")},
+				Count:             &vmopv1.CountRange{Min: ptr.To[int32](1)},
+			}
+			p.Hardware.VGPUs = &vmopv1.VGPUDeviceListPolicy{
+				Default: []vmopv1.VGPUDevice{{Name: "a", ProfileName: "grid-1"}},
+				Allowed: &[]vmopv1.VGPUDeviceAllowed{entry},
+			}
+			vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{VGPUs: []vmopv1.VirtualMachineVGPUDevice{}}
+			issues, _ := check()
+			Expect(issues).To(BeEmpty())
+
+			p.Hardware.VGPUs.Default = nil
+			issues, _ = check()
+			Expect(issues).To(ContainElement(ContainSubstring("0 items match")))
+		})
 		It("checks Dynamic DirectPath I/O devices", func() {
 			p.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{
 				Count:   &vmopv1.CountRange{Max: ptr.To[int32](1)},

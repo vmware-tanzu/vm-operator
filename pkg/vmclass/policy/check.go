@@ -483,9 +483,12 @@ func checkDevices(
 	allowed := ptrOr(p.Allowed)
 	n := make([]int, len(*allowed))
 	for i, d := range v {
-		// A device without both IDs cannot be matched. The VM webhook
-		// requires them.
+		// A device without both IDs cannot be matched against denied,
+		// allowed or the zone, so it is not compliant. The VM schema does not
+		// require the IDs yet; T108d makes them required, after which only
+		// an object stored before that can reach this check.
 		if d.VendorID == nil || d.DeviceID == nil {
+			issues.notCompliantf(path.Index(i).String(), "needs a vendorID and a deviceID to be checked against the class")
 			continue
 		}
 		ven, dev := *d.VendorID, *d.DeviceID

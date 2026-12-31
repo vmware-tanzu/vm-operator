@@ -1215,6 +1215,21 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 				"spec.hardware.dynamicDirectPathIODevices: has 2 items, above the maximum 1",
 				"spec.hardware.dynamicDirectPathIODevices[1]: vendor 1, device 3 is not allowed"))
 		})
+		It("fails closed on a DirectPath I/O device without both IDs", func() {
+			p.Hardware.DynamicDirectPathIODevices = &vmopv1.DynamicDirectPathIODeviceListPolicy{}
+			vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{
+				DynamicDirectPathIODevices: []vmopv1.VirtualMachineDynamicDirectPathIODevice{
+					{Name: "a", VendorID: ptr.To[int64](1)},
+					{Name: "b", DeviceID: ptr.To[int64](2)},
+					{Name: "c"},
+				},
+			}
+			issues, _ := check()
+			Expect(issues).To(ConsistOf(
+				"spec.hardware.dynamicDirectPathIODevices[0]: needs a vendorID and a deviceID to be checked against the class",
+				"spec.hardware.dynamicDirectPathIODevices[1]: needs a vendorID and a deviceID to be checked against the class",
+				"spec.hardware.dynamicDirectPathIODevices[2]: needs a vendorID and a deviceID to be checked against the class"))
+		})
 		It("checks an empty extraConfig value against allowed and denied", func() {
 			p.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
 				ExtraConfig: &vmopv1.ExtraConfigListPolicy{

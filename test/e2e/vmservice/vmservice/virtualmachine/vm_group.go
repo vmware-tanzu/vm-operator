@@ -2713,7 +2713,7 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 					ImageName:    tmpNamespaceVMIName,
 					ClassName:    clusterResources.VMClassName,
 					StorageClass: clusterResources.StorageClassName,
-					PowerState:   vmopv1a5.VirtualMachinePowerStateOff,
+					PowerState:   vmopv1a5.VirtualMachinePowerStateOn,
 					Bootstrap: &vmopv1a5.VirtualMachineBootstrapSpec{
 						CloudInit: &vmopv1a5.VirtualMachineBootstrapCloudInitSpec{
 							RawCloudConfig: &vmopv1a5common.SecretKeySelector{Name: secret.Name, Key: "user-data"},

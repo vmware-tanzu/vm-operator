@@ -212,7 +212,7 @@ In vCenter 9.2 and later, `PlaceVmsXCluster` treats a disk whose backing names a
 - [x] T091 [vmop-3902] Limit each member to the zones its PVCs allow in group placement: `vmGroupGetVMPlacementArgs` (`pkg/providers/vsphere/vmprovider_vmgroup.go`) passes `GetPVCZoneConstraints` as `VMPlacementInput.AllowedZones`, and `GroupPlacement` (`pkg/providers/vsphere/placement/group_placement.go`) enforces it. Without this, placing a member again could pick the same wrong zone. Tests in `pkg/providers/vsphere/vmprovider_vmgroup_test.go`
 - [x] T092 [vmop-3902] Before a group member is created, `vmGroupCheckPVCZones` (`pkg/providers/vsphere/vmprovider_vmgroup.go`) waits for its `Immediate` PVCs to bind and checks the placed zone against its PVCs, regardless of the capability. Tests in `pkg/providers/vsphere/vmprovider_vm_hostlocal_storage_test.go`
 - [x] T093 [vmop-3902] E2E spec for a PVC in another zone added after the group was placed, in `test/e2e/vmservice/vmservice/virtualmachine/vm_group.go`
-- [ ] T094 [vmop-3902] Run the T093 spec on a stretched Supervisor with at least 2 zones
+- [x] T094 [vmop-3902] Run the T093 spec on a stretched Supervisor with at least 2 zones
 
 ## Known limitations
 

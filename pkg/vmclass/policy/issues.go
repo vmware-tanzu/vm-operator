@@ -23,17 +23,17 @@ type ComplianceIssues struct {
 	// CheckDefaults rejects, which stay in it.
 	NotCompliant []string
 
-	// Narrowed names the fields whose intersection is valid but narrower
+	// ExceedsLimits names the fields whose intersection is valid but narrower
 	// than the left policy.
-	Narrowed []string
+	ExceedsLimits []string
 }
 
 func (i *ComplianceIssues) notCompliantf(field, format string, args ...any) {
 	i.NotCompliant = append(i.NotCompliant, field+": "+fmt.Sprintf(format, args...))
 }
 
-func (i *ComplianceIssues) narrowedf(field, format string, args ...any) {
-	i.Narrowed = append(i.Narrowed, field+": "+fmt.Sprintf(format, args...))
+func (i *ComplianceIssues) exceedsLimitsf(field, format string, args ...any) {
+	i.ExceedsLimits = append(i.ExceedsLimits, field+": "+fmt.Sprintf(format, args...))
 }
 
 // NotCompliantf records a field that is not compliant.
@@ -43,10 +43,10 @@ func (i *ComplianceIssues) NotCompliantf(field, format string, args ...any) {
 
 // Empty returns true when there are no issues.
 func (i *ComplianceIssues) Empty() bool {
-	return len(i.NotCompliant) == 0 && len(i.Narrowed) == 0
+	return len(i.NotCompliant) == 0 && len(i.ExceedsLimits) == 0
 }
 
 // Message lists every field, not compliant ones first.
 func (i *ComplianceIssues) Message() string {
-	return strings.Join(append(slices.Clone(i.NotCompliant), i.Narrowed...), "; ")
+	return strings.Join(append(slices.Clone(i.NotCompliant), i.ExceedsLimits...), "; ")
 }

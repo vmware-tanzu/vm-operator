@@ -66,7 +66,7 @@ func IntersectInt32List(
 		return nil
 	}
 	if len(dropped) > 0 {
-		issues.narrowedf(field, "values %v are not available", dropped)
+		issues.exceedsLimitsf(field, "values %v are not available", dropped)
 	}
 	out.Allowed = &allowed
 	out.Denied = nil

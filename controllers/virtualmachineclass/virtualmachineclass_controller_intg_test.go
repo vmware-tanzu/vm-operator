@@ -210,7 +210,7 @@ func intgTestsReconcile() {
 				setMaxCPUs(64)
 				Eventually(maxCPUs).Should(Equal("64"))
 
-				By("reporting Narrowed when the hardware is below the class max")
+				By("reporting ExceedsLimits when the hardware is below the class max")
 				Eventually(func(g Gomega) {
 					g.Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(systemClass), systemClass)).To(Succeed())
 					systemClass.Spec.CPU.Min = ptr.To[int32](1)
@@ -222,7 +222,7 @@ func intgTestsReconcile() {
 					g.Expect(maxCPUs(g)).To(Equal("32"))
 					conds := pkgcond.Conditions(getInventory(g).Status.Conditions)
 					g.Expect(conds.GetReason(vmopv1.VirtualMachineClassConditionCompatible)).To(
-						Equal(vmopv1.VirtualMachineClassReasonNarrowed))
+						Equal(vmopv1.VirtualMachineClassReasonExceedsLimits))
 				}).Should(Succeed())
 			})
 		})

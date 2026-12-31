@@ -102,7 +102,7 @@ func IntersectBool(
 		return nil
 	}
 	if !fixed(a) && *a != (vmopv1.BoolPolicy{}) {
-		issues.narrowedf(field, "narrowed to %t only", *b.Default)
+		issues.exceedsLimitsf(field, "narrowed to %t only", *b.Default)
 	}
 	return b.DeepCopy()
 }

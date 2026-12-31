@@ -45,10 +45,10 @@ func intersectRange[T any](
 	}
 
 	if above(a.Max, b.Max) {
-		issues.narrowedf(field, "max %s narrowed to %s", str(*a.Max), str(*b.Max))
+		issues.exceedsLimitsf(field, "max %s narrowed to %s", str(*a.Max), str(*b.Max))
 	}
 	if above(b.Min, a.Min) {
-		issues.narrowedf(field, "min %s narrowed to %s", str(*a.Min), str(*b.Min))
+		issues.exceedsLimitsf(field, "min %s narrowed to %s", str(*a.Min), str(*b.Min))
 	}
 
 	out := a

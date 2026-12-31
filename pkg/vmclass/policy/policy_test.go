@@ -95,14 +95,14 @@ var _ = Describe("Intersect helpers", Label(testlabels.API), func() {
 		It("narrows a max above b's max", func() {
 			out := policy.IntersectQuantityRange("cpu", qrange("1", "2", "128"), hi, &issues)
 			Expect(out.Max.Value()).To(Equal(int64(64)))
-			Expect(issues.Narrowed).To(ConsistOf("cpu: max 128 narrowed to 64"))
+			Expect(issues.ExceedsLimits).To(ConsistOf("cpu: max 128 narrowed to 64"))
 			Expect(issues.NotCompliant).To(BeEmpty())
 		})
 
 		It("narrows a min below b's min", func() {
 			out := policy.IntersectQuantityRange("cpu", qrange("1", "4", "8"), qrange("2", "", ""), &issues)
 			Expect(out.Min.Value()).To(Equal(int64(2)))
-			Expect(issues.Narrowed).To(HaveLen(1))
+			Expect(issues.ExceedsLimits).To(HaveLen(1))
 		})
 
 		It("adds b's max to an open range with a default, without an issue", func() {
@@ -148,7 +148,7 @@ var _ = Describe("Intersect helpers", Label(testlabels.API), func() {
 			out := policy.IntersectIntRange("hardware.version",
 				&vmopv1.IntRange{Default: ptr.To[int32](20), Max: ptr.To[int32](23)}, hi, &issues)
 			Expect(*out.Max).To(Equal(int32(21)))
-			Expect(issues.Narrowed).To(HaveLen(1))
+			Expect(issues.ExceedsLimits).To(HaveLen(1))
 		})
 
 		It("omits a range whose default is above b's max", func() {
@@ -166,7 +166,7 @@ var _ = Describe("Intersect helpers", Label(testlabels.API), func() {
 				&vmopv1.CPUFrequencyRange{Max: mhz("19200MHz")}, &issues)
 			Expect(*out.Default).To(Equal(vmopv1.CPUFrequency("1GHz")))
 			Expect(*out.Max).To(Equal(vmopv1.CPUFrequency("19200MHz")))
-			Expect(issues.Narrowed).To(HaveLen(1))
+			Expect(issues.ExceedsLimits).To(HaveLen(1))
 		})
 	})
 
@@ -183,7 +183,7 @@ var _ = Describe("Intersect helpers", Label(testlabels.API), func() {
 		It("narrows allowed values that b does not permit", func() {
 			out := policy.IntersectInt32List("p", &vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1, 5}}, zero2, &issues)
 			Expect(*out.Allowed).To(Equal([]int32{0, 1}))
-			Expect(issues.Narrowed).To(HaveLen(1))
+			Expect(issues.ExceedsLimits).To(HaveLen(1))
 		})
 
 		It("omits a policy whose default value b does not permit", func() {
@@ -196,7 +196,7 @@ var _ = Describe("Intersect helpers", Label(testlabels.API), func() {
 			a.Count = &vmopv1.CountRange{Min: ptr.To[int32](4)}
 			Expect(policy.IntersectInt32List("p", &a, zero2, &issues)).To(BeNil())
 			Expect(issues.NotCompliant).To(Equal([]string{"p: requires at least 4 values, but only 3 are available"}))
-			Expect(issues.Narrowed).To(BeEmpty())
+			Expect(issues.ExceedsLimits).To(BeEmpty())
 		},
 			Entry("with no allowed list", vmopv1.Int32ListPolicy{}),
 			Entry("with an allowed list", vmopv1.Int32ListPolicy{Allowed: &[]int32{0, 1, 2, 3}}),
@@ -553,7 +553,7 @@ var _ = Describe("Intersect", Label(testlabels.API), func() {
 			Expect(out.CPUAdvanced.Topology.VNUMANodeCount).To(Equal(irange(1, 2)))
 			Expect(out.CPUAdvanced.HotAddEnabled).To(Equal(a.CPUAdvanced.HotAddEnabled))
 			Expect(issues.NotCompliant).To(BeEmpty())
-			Expect(issues.Narrowed).To(ConsistOf("cpuAdvanced.topology.coresPerSocket: max 8 narrowed to 4"))
+			Expect(issues.ExceedsLimits).To(ConsistOf("cpuAdvanced.topology.coresPerSocket: max 8 narrowed to 4"))
 		})
 
 		It("reports a boolean both sides list", func() {
@@ -674,7 +674,7 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 
 	check := func() ([]string, bool) {
 		issues, modified := policy.Check(p, bounds, vm, oldVM)
-		Expect(issues.Narrowed).To(BeEmpty())
+		Expect(issues.ExceedsLimits).To(BeEmpty())
 		return issues.NotCompliant, modified
 	}
 
@@ -1433,7 +1433,7 @@ var _ = Describe("IntersectBool", Label(testlabels.API), func() {
 	It("narrows an overridable a to b's value", func() {
 		a := &vmopv1.BoolPolicy{Default: ptr.To(false), AllowOverride: ptr.To(true)}
 		Expect(policy.IntersectBool("f", a, vmopv1.FixedClassBool(false), &issues)).To(Equal(vmopv1.FixedClassBool(false)))
-		Expect(issues.Narrowed).To(ConsistOf("f: narrowed to false only"))
+		Expect(issues.ExceedsLimits).To(ConsistOf("f: narrowed to false only"))
 	})
 
 	It("fixes an empty a without an issue", func() {
@@ -1478,7 +1478,7 @@ var _ = Describe("Intersect cpuAdvanced", Label(testlabels.API), func() {
 			PerformanceCountersEnabled: vmopv1.FixedClassBool(false),
 		}))
 		Expect(issues.NotCompliant).To(BeEmpty())
-		Expect(issues.Narrowed).To(ConsistOf(
+		Expect(issues.ExceedsLimits).To(ConsistOf(
 			"cpuAdvanced.topology.vnumaNodeCount: max 16 narrowed to 8",
 			"cpuAdvanced.performanceCountersEnabled: narrowed to false only"))
 	})
@@ -1519,7 +1519,7 @@ var _ = Describe("CheckDefaults", Label(testlabels.API), func() {
 			"cpu: default 512 is above the maximum 256 at hardware version 20",
 			"cpuAdvanced.topology.coresPerSocket: default 64 is above the maximum 32 at hardware version 20",
 			"cpuAdvanced.nestedHardwareVirtualizationEnabled: default true is not allowed, only false is permitted at hardware version 20"))
-		Expect(issues.Narrowed).To(BeEmpty())
+		Expect(issues.ExceedsLimits).To(BeEmpty())
 		Expect(a.CPU).To(Equal(irange("1", "512", "1024")))
 	})
 

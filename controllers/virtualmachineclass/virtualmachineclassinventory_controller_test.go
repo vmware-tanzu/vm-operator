@@ -204,7 +204,7 @@ func inventoryUnitTests() {
 			Expect(ready(inv).Status).To(Equal(metav1.ConditionTrue))
 			Expect(pkgcond.Conditions(inv.Status.Conditions).
 				GetReason(vmopv1.VirtualMachineClassConditionCompatible)).
-				To(Equal(vmopv1.VirtualMachineClassReasonNarrowed))
+				To(Equal(vmopv1.VirtualMachineClassReasonExceedsLimits))
 
 			By("writing nothing when nothing changed")
 			Expect(reconcile("inv").ResourceVersion).To(Equal(inv.ResourceVersion))
@@ -602,7 +602,7 @@ func inventoryIntgTests() {
 			g.Expect(metav1.IsControlledBy(inv, zoneA)).To(BeTrue())
 			c := pkgcond.Conditions(inv.Status.Conditions).Get(vmopv1.VirtualMachineClassConditionCompatible)
 			g.Expect(c).ToNot(BeNil())
-			g.Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNarrowed))
+			g.Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonExceedsLimits))
 			g.Expect(c.Message).To(HavePrefix("large: "))
 		}).Should(Succeed())
 
@@ -614,7 +614,7 @@ func inventoryIntgTests() {
 			g.Expect(conds.IsTrue(vmopv1.VirtualMachineClassConditionReady)).To(BeTrue())
 			c := conds.Get(vmopv1.VirtualMachineClassConditionCompatible)
 			g.Expect(c).ToNot(BeNil())
-			g.Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNarrowed))
+			g.Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonExceedsLimits))
 			g.Expect(c.Message).To(ContainSubstring("zone-a"))
 			g.Expect(c.Message).ToNot(ContainSubstring("zone-b"))
 		}).Should(Succeed())

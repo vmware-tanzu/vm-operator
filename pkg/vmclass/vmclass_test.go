@@ -185,7 +185,7 @@ var _ = Describe("IntersectZone", Label(testlabels.API), func() {
 		}
 		out, issues := pkgvmclass.IntersectZone(&spec, cts, nil)
 		Expect(*out.Resources.Requests.CPUFrequency.Max).To(Equal(vmopv1.CPUFrequency("8000MHz")))
-		Expect(issues.Narrowed).To(ConsistOf(
+		Expect(issues.ExceedsLimits).To(ConsistOf(
 			"cpu: max 8 narrowed to 4",
 			"resources.requests.cpuFrequency: max 40GHz narrowed to 8000MHz"))
 	})
@@ -382,7 +382,7 @@ var _ = Describe("IntersectZone with hardware version options", Label(testlabels
 		Expect(intRangeString(out.CPU)).To(Equal("1/8/768"))
 		Expect(rangeString(out.Memory)).To(Equal("8Mi/4Gi/24Ti"))
 		Expect(issues.NotCompliant).To(BeEmpty())
-		Expect(issues.Narrowed).To(ConsistOf(
+		Expect(issues.ExceedsLimits).To(ConsistOf(
 			"cpu: max 1024 narrowed to 768",
 			"memory: max 32Ti narrowed to 24Ti",
 			"memory: min 4Mi narrowed to 8Mi"))
@@ -418,7 +418,7 @@ var _ = Describe("IntersectZone with hardware version options", Label(testlabels
 		}
 		out, issues := pkgvmclass.IntersectZone(&spec, cts, options)
 		Expect(out.CPUAdvanced.NestedHardwareVirtualizationEnabled).To(Equal(vmopv1.FixedClassBool(false)))
-		Expect(issues.Narrowed).To(ConsistOf(
+		Expect(issues.ExceedsLimits).To(ConsistOf(
 			"cpuAdvanced.nestedHardwareVirtualizationEnabled: narrowed to false only"))
 	})
 
@@ -554,17 +554,17 @@ var _ = Describe("SetInventoryStatus for one computed class", Label(testlabels.A
 		Expect(c.Status).To(Equal(metav1.ConditionTrue))
 	})
 
-	It("reports Narrowed for a clamped section", func() {
+	It("reports ExceedsLimits for a clamped section", func() {
 		class.Spec.CPU = irange("1", "2", "128")
 		z := computed(inv, class, pkgvmclass.Zone{ConfigTargets: []vimv1.ConfigTarget{ready()}})
 		Expect(z.CPU.Max).To(HaveValue(Equal(int32(64))))
 		c := cond(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible)
 		Expect(c.Status).To(Equal(metav1.ConditionFalse))
-		Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNarrowed))
+		Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonExceedsLimits))
 		Expect(c.Message).To(ContainSubstring("cpu: max 128 narrowed to 64"))
 	})
 
-	It("reports NotCompliant over Narrowed and omits the section", func() {
+	It("reports NotCompliant over ExceedsLimits and omits the section", func() {
 		class.Spec.CPU = irange("1", "2", "128")
 		class.Spec.Memory = qrange("", "2Ti", "")
 		ct := ready()
@@ -974,7 +974,7 @@ var _ = Describe("Class status", Label(testlabels.API), func() {
 	const (
 		readyType      = vmopv1.VirtualMachineClassConditionReady
 		compatibleType = vmopv1.VirtualMachineClassConditionCompatible
-		narrowed       = vmopv1.VirtualMachineClassReasonNarrowed
+		narrowed       = vmopv1.VirtualMachineClassReasonExceedsLimits
 		notCompliant   = vmopv1.VirtualMachineClassReasonNotCompliant
 	)
 
@@ -1009,7 +1009,7 @@ var _ = Describe("Class status", Label(testlabels.API), func() {
 			Expect(c.Message).To(Equal("zone-b: cpu: max 128 narrowed to 64"))
 		})
 
-		DescribeTable("prefers NotCompliant over Narrowed", func(first, second string) {
+		DescribeTable("prefers NotCompliant over ExceedsLimits", func(first, second string) {
 			pkgvmclass.SetClassStatus(class, []pkgvmclass.Result{
 				result("zone-a", true, false, first, "x"),
 				result("zone-b", true, false, second, "y"),
@@ -1661,7 +1661,7 @@ var _ = Describe("SetInventoryStatus for a merge", Label(testlabels.API), func()
 		It("names each class that is not compatible", func() {
 			pkgvmclass.SetInventoryStatus(inv, []pkgvmclass.Result{
 				result("cl3", true, false, vmopv1.VirtualMachineClassReasonNotCompliant, "y"),
-				result("cl2", true, false, vmopv1.VirtualMachineClassReasonNarrowed, "x"),
+				result("cl2", true, false, vmopv1.VirtualMachineClassReasonExceedsLimits, "x"),
 				result("cl1", true, true, "", ""),
 				result("cl4", false, false, "", ""),
 			})
@@ -1673,7 +1673,7 @@ var _ = Describe("SetInventoryStatus for a merge", Label(testlabels.API), func()
 
 		It("names the class also when it is the only one", func() {
 			pkgvmclass.SetInventoryStatus(inv, []pkgvmclass.Result{
-				result("cl1", true, false, vmopv1.VirtualMachineClassReasonNarrowed, "x")})
+				result("cl1", true, false, vmopv1.VirtualMachineClassReasonExceedsLimits, "x")})
 			Expect(cond(inv.Status.Conditions, compatibleType).Message).To(Equal("cl1: x"))
 		})
 
@@ -1716,7 +1716,7 @@ var _ = Describe("SetInventoryStatus for a merge", Label(testlabels.API), func()
 		It("shortens a message that the schema does not permit", func() {
 			long := strings.Repeat("é", 20000)
 			pkgvmclass.SetInventoryStatus(inv, []pkgvmclass.Result{
-				result("cl1", true, false, vmopv1.VirtualMachineClassReasonNarrowed, long)})
+				result("cl1", true, false, vmopv1.VirtualMachineClassReasonExceedsLimits, long)})
 			m := cond(inv.Status.Conditions, compatibleType).Message
 			Expect(len(m)).To(BeNumerically("<=", 32768))
 			Expect(utf8.ValidString(m)).To(BeTrue())

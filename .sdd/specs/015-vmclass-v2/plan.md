@@ -100,7 +100,7 @@ Profile conversion uses the shared class and class-instance annotation/projectio
 Decided 2026-12-30. One set of policy shapes (range, bool, enum, string, list) and four operations on it:
 
 - `Fits(shape, value)` checks one value against one policy shape and returns a reason. It takes no path.
-- `Intersect(a, b)` limits class policy `a` by `b` (the zone's hardware now, a parent class's evaluated policy in Milestone 2). Its issues are `Narrowed` or `NotCompliant` and name class paths. Only classes use it.
+- `Intersect(a, b)` limits class policy `a` by `b` (the zone's hardware now, a parent class's evaluated policy in Milestone 2). Its issues are `ExceedsLimits` or `NotCompliant` and name class paths. Only classes use it.
 - `DefaultsOf(class)` returns the VM spec that the class gives a VM that sets nothing: only the fields with a class `default`. The VM mutating webhook applies it at create, and the class default check builds on it. This is the one place that maps a class field to a VM field.
 - `Check(vm, class, bounds)` runs `Fits` on every governed VM field. Its issues name VM paths.
 

@@ -1,0 +1,15 @@
+---
+# Only send PersistentVolumeClaims that carry the instance storage label to
+# the webhook. The API server also matches the selector against the old
+# object, so updates and deletes of labeled PVCs, and requests that remove
+# the label, are still sent.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: validating-webhook-configuration
+webhooks:
+- name: default.validating.persistentvolumeclaim.vmoperator.vmware.com
+  objectSelector:
+    matchExpressions:
+    - key: vmoperator.vmware.com/instance-storage-resource
+      operator: Exists

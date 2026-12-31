@@ -11,4 +11,5 @@ resources:
 
 patches:
 - path: manifests_label_patch.yaml
+- path: pvc_object_selector_patch.yaml
 - path: webhookcainjection_patch.yaml

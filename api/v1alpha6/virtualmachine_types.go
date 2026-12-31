@@ -463,6 +463,11 @@ const (
 	// VADP based data protection vendor. The presence of this annotation is
 	// used to bypass some validation checks that are otherwise
 	// applicable to all VirtualMachine create/update requests.
+	//
+	// WCP Service's registration through the RegisterVM API also sets it on
+	// the update with which it restores an existing VirtualMachine.
+	// VM Operator removes it when it next reconciles the VirtualMachine's
+	// configuration, and never includes it in a backup.
 	RestoredVMAnnotation = GroupName + "/restored-vm"
 
 	// ImportedVMAnnotation on a VirtualMachine represents that a traditional virtual
@@ -476,6 +481,11 @@ const (
 	// disaster recovery workflow.  The presence of this annotation is used to bypass
 	// some validation checks that are otherwise applicable to all VirtualMachine
 	// create/update requests.
+	//
+	// WCP Service's registration through the RegisterVM API also sets it on
+	// the update with which it fails over an existing VirtualMachine.
+	// VM Operator removes it when it next reconciles the VirtualMachine's
+	// configuration, and never includes it in a backup.
 	FailedOverVMAnnotation = GroupName + "/failed-over-vm"
 )
 

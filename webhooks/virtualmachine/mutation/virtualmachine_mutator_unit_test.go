@@ -1496,6 +1496,34 @@ func unitTestsMutating() {
 			mutation.SetImageNameFromCdrom(&ctx.WebhookRequestContext, ctx.vm)
 			Expect(ctx.vm.Spec.ImageName).To(Equal("vmi-new"))
 		})
+
+		It("should set the image name from CD-ROM if the VM has an annotation that is not a marker", func() {
+			ctx.vm.Spec.ImageName = ""
+			ctx.vm.Annotations = map[string]string{"foo": "bar"}
+			mutation.SetImageNameFromCdrom(&ctx.WebhookRequestContext, ctx.vm)
+			Expect(ctx.vm.Spec.ImageName).To(Equal("vmi-cdrom"))
+		})
+
+		DescribeTable("should not set the image name from CD-ROM if the VM is created by a restore, a failover or an import",
+			func(key, value string, connected bool) {
+				ctx.vm.Spec.ImageName = ""
+				ctx.vm.Spec.Hardware.Cdrom[0].Connected = ptr.To(connected)
+				if ctx.vm.Annotations == nil {
+					ctx.vm.Annotations = map[string]string{}
+				}
+				ctx.vm.Annotations[key] = value
+
+				mutation.SetImageNameFromCdrom(&ctx.WebhookRequestContext, ctx.vm)
+				Expect(ctx.vm.Spec.ImageName).To(BeEmpty())
+			},
+			Entry("restored VM annotation with an empty value", vmopv1.RestoredVMAnnotation, "", true),
+			Entry("restored VM annotation with a value", vmopv1.RestoredVMAnnotation, "true", true),
+			Entry("failed over VM annotation with an empty value", vmopv1.FailedOverVMAnnotation, "", true),
+			Entry("failed over VM annotation with a value", vmopv1.FailedOverVMAnnotation, "true", true),
+			Entry("imported VM annotation with a value", vmopv1.ImportedVMAnnotation, "true", true),
+			Entry("imported VM annotation with an empty value", vmopv1.ImportedVMAnnotation, "", true),
+			Entry("restored VM annotation and a CD-ROM entry that is not connected", vmopv1.RestoredVMAnnotation, "", false),
+		)
 	})
 
 	Describe("CleanupApplyPowerStateChangeTimeAnno", func() {

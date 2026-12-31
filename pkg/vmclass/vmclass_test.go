@@ -1823,15 +1823,19 @@ var _ = Describe("SetInventoryLabels", Label(testlabels.API), func() {
 			want["topology.kubernetes.io/zone"] = "zone-a"
 			Expect(inv.Labels).To(Equal(want))
 		},
-		Entry("with the name of the class and not its id", nil,
+		Entry("with the object name of the class and not its spec.name", nil,
 			[]vmopv1.VirtualMachineClass{class("large-id", "large")},
-			map[string]string{"class.vmoperator.vmware.com/large": ""}),
-		Entry("with every class", nil,
-			[]vmopv1.VirtualMachineClass{class("a", "large"), class("b", "small.v2")},
+			map[string]string{"class.vmoperator.vmware.com/large-id": ""}),
+		Entry("with every class, also when two have the same spec.name", nil,
+			[]vmopv1.VirtualMachineClass{class("large-1", "large"), class("large.v2", "large")},
 			map[string]string{
-				"class.vmoperator.vmware.com/large":    "",
-				"class.vmoperator.vmware.com/small.v2": "",
+				"class.vmoperator.vmware.com/large-1":  "",
+				"class.vmoperator.vmware.com/large.v2": "",
 			}),
+		Entry("without the label with the spec.name that an earlier version set",
+			map[string]string{"class.vmoperator.vmware.com/large": ""},
+			[]vmopv1.VirtualMachineClass{class("large-id", "large")},
+			map[string]string{"class.vmoperator.vmware.com/large-id": ""}),
 		Entry("without a class that is gone, and keeps other labels",
 			map[string]string{
 				"class.vmoperator.vmware.com/gone": "",
@@ -1839,12 +1843,12 @@ var _ = Describe("SetInventoryLabels", Label(testlabels.API), func() {
 				"example.com/other":                "kept",
 			}, nil,
 			map[string]string{"example.com/other": "kept"}),
-		Entry("with the object name of a class that has no name", nil,
-			[]vmopv1.VirtualMachineClass{class(strings.Repeat("c", 63), "")},
-			map[string]string{"class.vmoperator.vmware.com/" + strings.Repeat("c", 63): ""}),
-		Entry("without an object name that is too long for a label", nil,
-			[]vmopv1.VirtualMachineClass{class(strings.Repeat("c", 64), "")},
-			map[string]string{}),
+		Entry("with a class that has no spec.name", nil,
+			[]vmopv1.VirtualMachineClass{class("large-id", "")},
+			map[string]string{"class.vmoperator.vmware.com/large-id": ""}),
+		Entry("with a short form of an object name that is too long for a label", nil,
+			[]vmopv1.VirtualMachineClass{class(strings.Repeat("c", 200), "large")},
+			map[string]string{vmopv1.VirtualMachineClassInventoryClassLabel(strings.Repeat("c", 200)): ""}),
 	)
 })
 

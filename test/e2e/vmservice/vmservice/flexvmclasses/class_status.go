@@ -103,8 +103,8 @@ func ClassStatusSpec(ctx context.Context, inputGetter func() SpecInput) {
 				results := storedResults(ctx, g, client, key.Namespace, key.Name)
 				for zone, inv := range results {
 					g.Expect(metav1.IsControlledBy(inv, &class)).To(BeTrue(), "zone %s: the class must own the inventory", zone)
-					// A client finds the inventory with the name of the copy.
-					g.Expect(inv.Labels).To(HaveKeyWithValue(vmopv1.VirtualMachineClassInventoryClassLabelPrefix+c.Name, ""), "zone %s", zone)
+					// A client finds the inventory with the id of the class.
+					g.Expect(inv.Labels).To(HaveKeyWithValue(vmopv1.VirtualMachineClassInventoryClassLabel(classID(&c)), ""), "zone %s", zone)
 					g.Expect(inv.Labels).To(HaveKeyWithValue(corev1.LabelTopologyZone, zone), "zone %s", zone)
 					g.Expect(inv.Status.ClassNames).To(Equal([]string{class.Name}), "zone %s", zone)
 					g.Expect(inv.Status.ObservedGeneration).To(Equal(inv.Generation), "zone %s", zone)
@@ -146,7 +146,7 @@ func ClassStatusSpec(ctx context.Context, inputGetter func() SpecInput) {
 				inZone := map[string]resultByZone{}
 				for i := range classes.Items {
 					class := &classes.Items[i]
-					label := vmopv1.VirtualMachineClassInventoryClassLabelPrefix + class.Name
+					label := vmopv1.VirtualMachineClassInventoryClassLabel(class.Name)
 					if !hasZone(class, inv.Spec.Zone) {
 						g.Expect(inv.Labels).NotTo(HaveKey(label))
 						continue

@@ -575,10 +575,10 @@ func inventoryIntgTests() {
 		expectCPU(systemNS, systemInventory("large-id", "zone-a"), "4", "4", "64")
 		expectCPU(systemNS, systemInventory("large-id", "zone-b"), "4", "4", "32")
 
-		By("finding the inventory of a class in a zone with the name of its copy")
+		By("finding the inventory of a class in a zone with the id of the class")
 		var found vmopv1.VirtualMachineClassInventoryList
 		Expect(ctx.Client.List(ctx, &found, client.InNamespace(systemNS), client.MatchingLabels{
-			vmopv1.VirtualMachineClassInventoryClassLabelPrefix + largeCopy.Name: "",
+			vmopv1.VirtualMachineClassInventoryClassLabel(largeCopy.Spec.ExternalID): "",
 			corev1.LabelTopologyZone: "zone-b",
 		})).To(Succeed())
 		Expect(found.Items).To(HaveLen(1))

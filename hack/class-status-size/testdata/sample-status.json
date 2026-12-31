@@ -1,0 +1,505 @@
+{
+  "status": {
+    "observedGeneration": 12,
+    "conditions": [
+      {
+        "type": "Ready",
+        "status": "True",
+        "observedGeneration": 12,
+        "lastTransitionTime": "2026-01-01T00:00:00Z",
+        "reason": "Ready",
+        "message": ""
+      }
+    ],
+    "zones": [
+      {
+        "bootOptions": {
+          "firmware": {
+            "allowed": [
+              "bios",
+              "efi"
+            ],
+            "default": "efi"
+          }
+        },
+        "conditions": [
+          {
+            "lastTransitionTime": "2026-01-01T00:00:00Z",
+            "message": "",
+            "observedGeneration": 12,
+            "reason": "Compatible",
+            "status": "True",
+            "type": "HardwareCompatible"
+          },
+          {
+            "lastTransitionTime": "2026-01-01T00:00:00Z",
+            "message": "",
+            "observedGeneration": 12,
+            "reason": "Resolved",
+            "status": "True",
+            "type": "DevicePolicyResolved"
+          }
+        ],
+        "cpu": {
+          "default": "2",
+          "max": "25149440",
+          "min": "1"
+        },
+        "cpuAdvanced": {
+          "latencySensitivity": {
+            "default": "2",
+            "max": "25149440",
+            "min": "1"
+          }
+        },
+        "disks": {
+          "count": {
+            "max": 10,
+            "min": 1
+          }
+        },
+        "extraConfig": {
+          "allowed": [
+            {
+              "key": "guestinfo.app0.*"
+            }
+          ],
+          "denied": [
+            {
+              "key": "guestinfo.secret0.*"
+            },
+            {
+              "key": "guestinfo.secret1.*"
+            },
+            {
+              "key": "guestinfo.secret2.*"
+            },
+            {
+              "key": "guestinfo.secret3.*"
+            },
+            {
+              "key": "guestinfo.secret4.*"
+            }
+          ]
+        },
+        "hardware": {
+          "dynamicDirectPathIODevices": {
+            "allowed": [
+              {
+                "customLabel": "xxxxxxxx",
+                "deviceID": 7000,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "xxxxxxxx",
+                "deviceID": 7001,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "xxxxxxxx",
+                "deviceID": 7002,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "xxxxxxxx",
+                "deviceID": 7003,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "xxxxxxxx",
+                "deviceID": 7004,
+                "vendorID": 4318
+              }
+            ],
+            "count": {
+              "max": 4,
+              "min": 0
+            }
+          },
+          "vGPUs": {
+            "allowed": [
+              {
+                "profileName": "mockup-vmiop"
+              },
+              {
+                "profileName": "mockup-vmiop-1a"
+              },
+              {
+                "profileName": "mockup-vmiop-1b"
+              },
+              {
+                "profileName": "mockup-vmiop-1c"
+              },
+              {
+                "profileName": "mockup-vmiop-1q"
+              }
+            ],
+            "count": {
+              "max": 3,
+              "min": 1
+            }
+          },
+          "version": {
+            "default": "2",
+            "max": "25149440",
+            "min": "1"
+          }
+        },
+        "memory": {
+          "default": "2",
+          "max": "25149440",
+          "min": "1"
+        },
+        "memoryAdvanced": {
+          "reservationLockedToMax": {
+            "default": "2",
+            "max": "25149440",
+            "min": "1"
+          }
+        },
+        "memoryHotAdd": {
+          "default": "2",
+          "max": "25149440",
+          "min": "1"
+        },
+        "name": "zone-a",
+        "network": {
+          "interfaces": {
+            "count": {
+              "max": 10,
+              "min": 1
+            },
+            "type": {
+              "allowed": [
+                "VMXNet3",
+                "SRIOV",
+                "E1000"
+              ],
+              "default": "VMXNet3"
+            }
+          }
+        },
+        "numNumaNodes": {
+          "default": "2",
+          "max": "25149440",
+          "min": "1"
+        },
+        "reservedProfileName": {
+          "allowed": [
+            "gold",
+            "silver",
+            "bronze"
+          ],
+          "default": "gold"
+        },
+        "resources": {
+          "limits": {
+            "cpu": {
+              "default": "2",
+              "max": "25149440",
+              "min": "1"
+            },
+            "memory": {
+              "default": "2",
+              "max": "25149440",
+              "min": "1"
+            }
+          },
+          "requests": {
+            "cpu": {
+              "default": "2",
+              "max": "25149440",
+              "min": "1"
+            },
+            "memory": {
+              "default": "2",
+              "max": "25149440",
+              "min": "1"
+            }
+          },
+          "shares": {
+            "default": "2",
+            "max": "25149440",
+            "min": "1"
+          }
+        },
+        "sriov": [
+          {
+            "deviceID": 5000,
+            "label": "xxxxxxxx",
+            "vendorID": 32902
+          },
+          {
+            "deviceID": 5001,
+            "label": "xxxxxxxx",
+            "vendorID": 32902
+          },
+          {
+            "deviceID": 5002,
+            "label": "xxxxxxxx",
+            "vendorID": 32902
+          },
+          {
+            "deviceID": 5003,
+            "label": "xxxxxxxx",
+            "vendorID": 32902
+          },
+          {
+            "deviceID": 5004,
+            "label": "xxxxxxxx",
+            "vendorID": 32902
+          }
+        ],
+        "vcpusPerSocket": {
+          "default": "2",
+          "max": "25149440",
+          "min": "1"
+        }
+      },
+      {
+        "bootOptions": {
+          "firmware": {
+            "allowed": [
+              "bios",
+              "efi"
+            ],
+            "default": "efi"
+          }
+        },
+        "conditions": [
+          {
+            "lastTransitionTime": "2026-01-01T00:00:00Z",
+            "message": "",
+            "observedGeneration": 12,
+            "reason": "Compatible",
+            "status": "True",
+            "type": "HardwareCompatible"
+          },
+          {
+            "lastTransitionTime": "2026-01-01T00:00:00Z",
+            "message": "",
+            "observedGeneration": 12,
+            "reason": "Resolved",
+            "status": "True",
+            "type": "DevicePolicyResolved"
+          }
+        ],
+        "cpu": {
+          "default": "2",
+          "max": "25149440",
+          "min": "1"
+        },
+        "cpuAdvanced": {
+          "latencySensitivity": {
+            "default": "2",
+            "max": "25149440",
+            "min": "1"
+          }
+        },
+        "disks": {
+          "count": {
+            "max": 10,
+            "min": 1
+          }
+        },
+        "extraConfig": {
+          "allowed": [
+            {
+              "key": "guestinfo.app0.*"
+            }
+          ],
+          "denied": [
+            {
+              "key": "guestinfo.secret0.*"
+            },
+            {
+              "key": "guestinfo.secret1.*"
+            },
+            {
+              "key": "guestinfo.secret2.*"
+            },
+            {
+              "key": "guestinfo.secret3.*"
+            },
+            {
+              "key": "guestinfo.secret4.*"
+            }
+          ]
+        },
+        "hardware": {
+          "dynamicDirectPathIODevices": {
+            "allowed": [
+              {
+                "customLabel": "xxxxxxxx",
+                "deviceID": 7000,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "xxxxxxxx",
+                "deviceID": 7001,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "xxxxxxxx",
+                "deviceID": 7002,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "xxxxxxxx",
+                "deviceID": 7003,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "xxxxxxxx",
+                "deviceID": 7004,
+                "vendorID": 4318
+              }
+            ],
+            "count": {
+              "max": 4,
+              "min": 0
+            }
+          },
+          "vGPUs": {
+            "allowed": [
+              {
+                "profileName": "mockup-vmiop"
+              },
+              {
+                "profileName": "mockup-vmiop-1a"
+              },
+              {
+                "profileName": "mockup-vmiop-1b"
+              },
+              {
+                "profileName": "mockup-vmiop-1c"
+              },
+              {
+                "profileName": "mockup-vmiop-1q"
+              }
+            ],
+            "count": {
+              "max": 3,
+              "min": 1
+            }
+          },
+          "version": {
+            "default": "2",
+            "max": "25149440",
+            "min": "1"
+          }
+        },
+        "memory": {
+          "default": "2",
+          "max": "25149440",
+          "min": "1"
+        },
+        "memoryAdvanced": {
+          "reservationLockedToMax": {
+            "default": "2",
+            "max": "25149440",
+            "min": "1"
+          }
+        },
+        "memoryHotAdd": {
+          "default": "2",
+          "max": "25149440",
+          "min": "1"
+        },
+        "name": "zone-b",
+        "network": {
+          "interfaces": {
+            "count": {
+              "max": 10,
+              "min": 1
+            },
+            "type": {
+              "allowed": [
+                "VMXNet3",
+                "SRIOV",
+                "E1000"
+              ],
+              "default": "VMXNet3"
+            }
+          }
+        },
+        "numNumaNodes": {
+          "default": "2",
+          "max": "25149440",
+          "min": "1"
+        },
+        "reservedProfileName": {
+          "allowed": [
+            "gold",
+            "silver",
+            "bronze"
+          ],
+          "default": "gold"
+        },
+        "resources": {
+          "limits": {
+            "cpu": {
+              "default": "2",
+              "max": "25149440",
+              "min": "1"
+            },
+            "memory": {
+              "default": "2",
+              "max": "25149440",
+              "min": "1"
+            }
+          },
+          "requests": {
+            "cpu": {
+              "default": "2",
+              "max": "25149440",
+              "min": "1"
+            },
+            "memory": {
+              "default": "2",
+              "max": "25149440",
+              "min": "1"
+            }
+          },
+          "shares": {
+            "default": "2",
+            "max": "25149440",
+            "min": "1"
+          }
+        },
+        "sriov": [
+          {
+            "deviceID": 5000,
+            "label": "xxxxxxxx",
+            "vendorID": 32902
+          },
+          {
+            "deviceID": 5001,
+            "label": "xxxxxxxx",
+            "vendorID": 32902
+          },
+          {
+            "deviceID": 5002,
+            "label": "xxxxxxxx",
+            "vendorID": 32902
+          },
+          {
+            "deviceID": 5003,
+            "label": "xxxxxxxx",
+            "vendorID": 32902
+          },
+          {
+            "deviceID": 5004,
+            "label": "xxxxxxxx",
+            "vendorID": 32902
+          }
+        ],
+        "vcpusPerSocket": {
+          "default": "2",
+          "max": "25149440",
+          "min": "1"
+        }
+      }
+    ]
+  }
+}

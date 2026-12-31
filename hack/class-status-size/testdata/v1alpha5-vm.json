@@ -1,0 +1,127 @@
+{
+  "apiVersion": "vmoperator.vmware.com/v1alpha5",
+  "kind": "VirtualMachine",
+  "metadata": {
+    "name": "web-frontend-0",
+    "namespace": "team-a-ns-0042",
+    "uid": "6d1f4c52-8a37-4b0e-9c61-2f7d3a9b15e8",
+    "resourceVersion": "48211093",
+    "generation": 6,
+    "creationTimestamp": "2026-03-02T09:14:31Z",
+    "labels": {
+      "app": "web-frontend",
+      "tier": "frontend",
+      "topology.kubernetes.io/zone": "zone-1",
+      "vmoperator.vmware.com/created-by": "web-frontend"
+    },
+    "annotations": {
+      "vmoperator.vmware.com/first-boot-done": "true",
+      "vsphere-cluster-module-group": "web-frontend-group",
+      "vmoperator.vmware.com/image-supported-check": "disabled"
+    },
+    "finalizers": ["vmoperator.vmware.com/virtualmachine"]
+  },
+  "spec": {
+    "imageName": "vmi-0a1b2c3d4e5f60718",
+    "className": "best-effort-medium",
+    "storageClass": "vsan-default-storage-policy",
+    "powerState": "PoweredOn",
+    "powerOffMode": "TrySoft",
+    "suspendMode": "TrySoft",
+    "network": {
+      "hostName": "web-frontend-0",
+      "interfaces": [
+        {
+          "name": "eth0",
+          "network": {"apiVersion": "netoperator.vmware.com/v1alpha1", "kind": "Network", "name": "primary"}
+        }
+      ]
+    },
+    "bootstrap": {
+      "cloudInit": {
+        "instanceID": "6d1f4c52-8a37-4b0e-9c61-2f7d3a9b15e8",
+        "rawCloudConfig": {"name": "web-frontend-0-cloud-init", "key": "user-data"},
+        "sshAuthorizedKeys": [
+          "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQC8vVq0y2m7Qn3m9kq1o4Yt0cF1u5nq0J8bXw5G3hY2rP7sKd9eLzA6TfB1cNn4uV0mXg8jQ2yHk5oRtW3sD7fE9pL1aZ6vC4xB0nM8qJ2kU5wY3tG7hR1dS9fP6oL4zA0eN2cV8xB5mQ7yK3jH1uT6wG9rD4sF2pE0aL8zC6vN3xM5qB7kJ2hU1tY4wR9dG6sP3fO0lA5zV8cN2xB4mK7qJ1yH3uT6gR9dS4fP2oE0lL8aC6zV3nX5mB7qK2jH1uY4tW9rG6dD3sF0pO5aE8lZ2cV4xN7mB1qK3jU6yH9tR2gS5dP0fL4oA8eC6zX1nV3mQ7bK5jH2uY9tW4rD6gF3sO0pE8aL1cZ5vN2xM4qB7kJ3hU6yT9wR1dG5sP2fO4lA0eC8zV6nX3mQ1bK7jH5uY2tW9rG4dS6fP3oE0aL8cZ2vN5xM1qB4kJ7hU3yT6wR9dG2sF5pO0eA8lC1zV4nX7mQ3bK6jH9uY5tW2rD1gS4fP7oL0aE3cZ6vN9xM2qB5kJ8hU1yT4wR7dG0sF3pO6eA9lC2zV5nX8mQ4bK1jH7uY3tW6rD9gS2fP5oL8aE1cZ4vN7xM0qB3kJ6hU9yT2wR5dG8 user@workstation"
+        ],
+        "waitOnNetwork4": true
+      }
+    },
+    "volumes": [
+      {"name": "data-1", "persistentVolumeClaim": {"claimName": "web-frontend-0-data-1"}}
+    ],
+    "readinessProbe": {"tcpSocket": {"port": 22}, "timeoutSeconds": 10, "periodSeconds": 10},
+    "minHardwareVersion": 19,
+    "guestID": "ubuntu64Guest"
+  },
+  "status": {
+    "class": {"kind": "VirtualMachineClass", "name": "best-effort-medium"},
+    "nodeName": "esx-12.sc2.lab.local",
+    "powerState": "PoweredOn",
+    "conditions": [
+      {"type": "VirtualMachineClassReady", "status": "True", "lastTransitionTime": "2026-03-02T09:14:31Z", "reason": "Ready", "observedGeneration": 6},
+      {"type": "VirtualMachineImageReady", "status": "True", "lastTransitionTime": "2026-03-02T09:14:31Z", "reason": "Ready", "observedGeneration": 6},
+      {"type": "VirtualMachineStorageReady", "status": "True", "lastTransitionTime": "2026-03-02T09:14:32Z", "reason": "Ready", "observedGeneration": 6},
+      {"type": "VirtualMachineNetworkReady", "status": "True", "lastTransitionTime": "2026-03-02T09:14:33Z", "reason": "Ready", "observedGeneration": 6},
+      {"type": "VirtualMachineCreated", "status": "True", "lastTransitionTime": "2026-03-02T09:15:02Z", "reason": "Ready", "observedGeneration": 6},
+      {"type": "GuestCustomization", "status": "True", "lastTransitionTime": "2026-03-02T09:16:40Z", "reason": "Succeeded", "observedGeneration": 6},
+      {"type": "VirtualMachineReconcileReady", "status": "True", "lastTransitionTime": "2026-03-02T09:16:41Z", "reason": "Ready", "observedGeneration": 6},
+      {"type": "VirtualMachineReadinessProbe", "status": "True", "lastTransitionTime": "2026-03-02T09:17:10Z", "reason": "Ready", "observedGeneration": 6}
+    ],
+    "network": {
+      "config": {
+        "interfaces": [{"name": "eth0", "ip": {"addresses": ["10.244.3.17/24"], "gateway4": "10.244.3.1"}}]
+      },
+      "hostName": "web-frontend-0",
+      "interfaces": [
+        {
+          "name": "eth0",
+          "deviceKey": 4000,
+          "ip": {
+            "macAddr": "00:50:56:a1:4c:92",
+            "addresses": [
+              {"address": "10.244.3.17/24", "lifetime": "2026-03-09T09:15:40Z", "origin": "dhcp", "state": "preferred"},
+              {"address": "fe80::250:56ff:fea1:4c92/64", "origin": "other", "state": "preferred"}
+            ]
+          },
+          "dns": {"hostName": "web-frontend-0", "domainName": "sc2.lab.local", "nameservers": ["10.244.0.2"], "searchDomains": ["sc2.lab.local"]}
+        }
+      ],
+      "ipStacks": [
+        {
+          "dns": {"hostName": "web-frontend-0", "domainName": "sc2.lab.local", "nameservers": ["10.244.0.2"], "searchDomains": ["sc2.lab.local"]},
+          "ipRoutes": [
+            {"gateway": {"device": "eth0", "address": "10.244.3.1"}, "networkAddress": "0.0.0.0/0"},
+            {"gateway": {"device": "eth0", "address": "0.0.0.0"}, "networkAddress": "10.244.3.0/24"}
+          ]
+        }
+      ],
+      "primaryIP4": "10.244.3.17"
+    },
+    "uniqueID": "vm-48211",
+    "biosUUID": "423a1e5c-91d4-7b2a-6f3c-0d8e5a41b972",
+    "instanceUUID": "503a8f2e-1b6d-4c07-a9e3-7d5b2c4f8a16",
+    "volumes": [
+      {"name": "web-frontend-0", "type": "Classic", "attached": true, "diskUUID": "6000C29a-1b2c-3d4e-5f60-718293a4b5c6", "limit": "40Gi", "requested": "40Gi", "used": "3Gi"},
+      {"name": "data-1", "type": "Managed", "attached": true, "diskUUID": "6000C29b-2c3d-4e5f-6071-8293a4b5c6d7", "limit": "20Gi", "requested": "20Gi", "used": "1Gi", "controllerBusNumber": 0, "controllerType": "SCSI", "unitNumber": 1}
+    ],
+    "changeBlockTracking": false,
+    "zone": "zone-1",
+    "hardwareVersion": 19,
+    "storage": {
+      "total": "61Gi",
+      "requested": {"disks": "60Gi"},
+      "usage": {"disks": "4Gi", "other": "8Gi"}
+    },
+    "provider": {"creationTimestamp": "2026-03-02T09:15:02Z"},
+    "guest": {"guestID": "ubuntu64Guest", "guestFullName": "Ubuntu Linux (64-bit)"},
+    "hardware": {
+      "controllers": [
+        {"type": "SCSI", "busNumber": 0, "deviceKey": 1000, "devices": [{"type": "Disk", "unitNumber": 0}, {"type": "Disk", "unitNumber": 1}]},
+        {"type": "SATA", "busNumber": 0, "deviceKey": 15000, "devices": [{"type": "CDROM", "unitNumber": 0}]}
+      ],
+      "cpu": {"total": 2, "reservation": 0},
+      "memory": {"total": "4Gi", "reservation": "0"}
+    }
+  }
+}

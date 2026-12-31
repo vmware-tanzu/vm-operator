@@ -1,0 +1,1109 @@
+{
+  "apiVersion": "vmoperator.vmware.com/v1alpha6",
+  "kind": "VirtualMachineClass",
+  "metadata": {
+    "annotations": {
+      "vmoperator.vmware.com/class-description": "Best effort, 2 vCPU, 4 GiB"
+    },
+    "creationTimestamp": "2026-02-10T08:00:12Z",
+    "generation": 2,
+    "labels": {
+      "vmoperator.vmware.com/class-source": "wcp",
+      "vmoperator.vmware.com/schema-version": "v1alpha6"
+    },
+    "managedFields": [
+      {
+        "apiVersion": "vmoperator.vmware.com/v1alpha6",
+        "fieldsType": "FieldsV1",
+        "fieldsV1": {
+          "f:metadata": {
+            "f:labels": {
+              "f:vmoperator.vmware.com/class-source": {},
+              "f:vmoperator.vmware.com/schema-version": {}
+            }
+          },
+          "f:spec": {
+            "f:description": {},
+            "f:externalID": {},
+            "f:unlistedFieldPolicy": {}
+          }
+        },
+        "manager": "wcp-controller",
+        "operation": "Update",
+        "time": "2026-03-02T09:16:41Z"
+      },
+      {
+        "apiVersion": "vmoperator.vmware.com/v1alpha6",
+        "fieldsType": "FieldsV1",
+        "fieldsV1": {
+          "f:metadata": {
+            "f:annotations": {
+              "f:vmoperator.vmware.com/class-description": {}
+            },
+            "f:finalizers": {}
+          }
+        },
+        "manager": "vm-operator",
+        "operation": "Update",
+        "time": "2026-03-02T09:16:41Z"
+      },
+      {
+        "apiVersion": "vmoperator.vmware.com/v1alpha6",
+        "fieldsType": "FieldsV1",
+        "fieldsV1": {
+          "f:status": {
+            "f:conditions": {
+              "k:{\"type\":\"DevicePolicyResolved\"}": {
+                "f:lastTransitionTime": {},
+                "f:observedGeneration": {},
+                "f:reason": {},
+                "f:status": {},
+                "f:type": {}
+              },
+              "k:{\"type\":\"HardwareCompatible\"}": {
+                "f:lastTransitionTime": {},
+                "f:observedGeneration": {},
+                "f:reason": {},
+                "f:status": {},
+                "f:type": {}
+              },
+              "k:{\"type\":\"Ready\"}": {
+                "f:lastTransitionTime": {},
+                "f:observedGeneration": {},
+                "f:reason": {},
+                "f:status": {},
+                "f:type": {}
+              }
+            },
+            "f:observedGeneration": {},
+            "f:zones": {
+              "k:{\"name\":\"zone-a\"}": {
+                "f:bootOptions": {
+                  "f:firmware": {},
+                  "f:networkBootProtocol": {}
+                },
+                "f:cpu": {
+                  "f:max": {},
+                  "f:min": {}
+                },
+                "f:cpuAdvanced": {
+                  "f:hotAddEnabled": {},
+                  "f:iommuEnabled": {},
+                  "f:latencySensitivity": {},
+                  "f:nestedHardwareVirtualizationEnabled": {},
+                  "f:performanceCountersEnabled": {},
+                  "f:topology": {
+                    "f:coresPerSocket": {
+                      "f:max": {},
+                      "f:min": {}
+                    },
+                    "f:vnumaNodeCount": {
+                      "f:max": {},
+                      "f:min": {}
+                    }
+                  }
+                },
+                "f:disks": {
+                  "f:count": {
+                    "f:max": {},
+                    "f:min": {}
+                  }
+                },
+                "f:hardware": {
+                  "f:dynamicDirectPathIODevices": {
+                    "f:count": {
+                      "f:max": {},
+                      "f:min": {}
+                    },
+                    "f:devices": {}
+                  },
+                  "f:vGPUs": {
+                    "f:count": {
+                      "f:max": {},
+                      "f:min": {}
+                    },
+                    "f:devices": {}
+                  },
+                  "f:version": {
+                    "f:max": {},
+                    "f:min": {}
+                  }
+                },
+                "f:memory": {
+                  "f:max": {},
+                  "f:min": {}
+                },
+                "f:memoryAdvanced": {
+                  "f:hotAddEnabled": {},
+                  "f:reservationLockedToMax": {}
+                },
+                "f:name": {},
+                "f:network": {
+                  "f:interfaces": {
+                    "f:count": {
+                      "f:max": {},
+                      "f:min": {}
+                    }
+                  }
+                },
+                "f:reservedProfileNames": {},
+                "f:resources": {
+                  "f:limits": {
+                    "f:cpu": {
+                      "f:max": {},
+                      "f:min": {}
+                    },
+                    "f:memory": {
+                      "f:max": {},
+                      "f:min": {}
+                    }
+                  },
+                  "f:requests": {
+                    "f:cpu": {
+                      "f:max": {},
+                      "f:min": {}
+                    },
+                    "f:memory": {
+                      "f:max": {},
+                      "f:min": {}
+                    }
+                  },
+                  "f:shares": {
+                    "f:cpu": {
+                      "f:level": {},
+                      "f:value": {
+                        "f:max": {},
+                        "f:min": {}
+                      }
+                    },
+                    "f:memory": {
+                      "f:level": {},
+                      "f:value": {
+                        "f:max": {},
+                        "f:min": {}
+                      }
+                    }
+                  }
+                }
+              },
+              "k:{\"name\":\"zone-b\"}": {
+                "f:bootOptions": {
+                  "f:firmware": {},
+                  "f:networkBootProtocol": {}
+                },
+                "f:cpu": {
+                  "f:max": {},
+                  "f:min": {}
+                },
+                "f:cpuAdvanced": {
+                  "f:hotAddEnabled": {},
+                  "f:iommuEnabled": {},
+                  "f:latencySensitivity": {},
+                  "f:nestedHardwareVirtualizationEnabled": {},
+                  "f:performanceCountersEnabled": {},
+                  "f:topology": {
+                    "f:coresPerSocket": {
+                      "f:max": {},
+                      "f:min": {}
+                    },
+                    "f:vnumaNodeCount": {
+                      "f:max": {},
+                      "f:min": {}
+                    }
+                  }
+                },
+                "f:disks": {
+                  "f:count": {
+                    "f:max": {},
+                    "f:min": {}
+                  }
+                },
+                "f:hardware": {
+                  "f:dynamicDirectPathIODevices": {
+                    "f:count": {
+                      "f:max": {},
+                      "f:min": {}
+                    },
+                    "f:devices": {}
+                  },
+                  "f:vGPUs": {
+                    "f:count": {
+                      "f:max": {},
+                      "f:min": {}
+                    },
+                    "f:devices": {}
+                  },
+                  "f:version": {
+                    "f:max": {},
+                    "f:min": {}
+                  }
+                },
+                "f:memory": {
+                  "f:max": {},
+                  "f:min": {}
+                },
+                "f:memoryAdvanced": {
+                  "f:hotAddEnabled": {},
+                  "f:reservationLockedToMax": {}
+                },
+                "f:name": {},
+                "f:network": {
+                  "f:interfaces": {
+                    "f:count": {
+                      "f:max": {},
+                      "f:min": {}
+                    }
+                  }
+                },
+                "f:reservedProfileNames": {},
+                "f:resources": {
+                  "f:limits": {
+                    "f:cpu": {
+                      "f:max": {},
+                      "f:min": {}
+                    },
+                    "f:memory": {
+                      "f:max": {},
+                      "f:min": {}
+                    }
+                  },
+                  "f:requests": {
+                    "f:cpu": {
+                      "f:max": {},
+                      "f:min": {}
+                    },
+                    "f:memory": {
+                      "f:max": {},
+                      "f:min": {}
+                    }
+                  },
+                  "f:shares": {
+                    "f:cpu": {
+                      "f:level": {},
+                      "f:value": {
+                        "f:max": {},
+                        "f:min": {}
+                      }
+                    },
+                    "f:memory": {
+                      "f:level": {},
+                      "f:value": {
+                        "f:max": {},
+                        "f:min": {}
+                      }
+                    }
+                  }
+                }
+              },
+              "k:{\"name\":\"zone-c\"}": {
+                "f:bootOptions": {
+                  "f:firmware": {},
+                  "f:networkBootProtocol": {}
+                },
+                "f:cpu": {
+                  "f:max": {},
+                  "f:min": {}
+                },
+                "f:cpuAdvanced": {
+                  "f:hotAddEnabled": {},
+                  "f:iommuEnabled": {},
+                  "f:latencySensitivity": {},
+                  "f:nestedHardwareVirtualizationEnabled": {},
+                  "f:performanceCountersEnabled": {},
+                  "f:topology": {
+                    "f:coresPerSocket": {
+                      "f:max": {},
+                      "f:min": {}
+                    },
+                    "f:vnumaNodeCount": {
+                      "f:max": {},
+                      "f:min": {}
+                    }
+                  }
+                },
+                "f:disks": {
+                  "f:count": {
+                    "f:max": {},
+                    "f:min": {}
+                  }
+                },
+                "f:hardware": {
+                  "f:dynamicDirectPathIODevices": {
+                    "f:count": {
+                      "f:max": {},
+                      "f:min": {}
+                    },
+                    "f:devices": {}
+                  },
+                  "f:vGPUs": {
+                    "f:count": {
+                      "f:max": {},
+                      "f:min": {}
+                    },
+                    "f:devices": {}
+                  },
+                  "f:version": {
+                    "f:max": {},
+                    "f:min": {}
+                  }
+                },
+                "f:memory": {
+                  "f:max": {},
+                  "f:min": {}
+                },
+                "f:memoryAdvanced": {
+                  "f:hotAddEnabled": {},
+                  "f:reservationLockedToMax": {}
+                },
+                "f:name": {},
+                "f:network": {
+                  "f:interfaces": {
+                    "f:count": {
+                      "f:max": {},
+                      "f:min": {}
+                    }
+                  }
+                },
+                "f:reservedProfileNames": {},
+                "f:resources": {
+                  "f:limits": {
+                    "f:cpu": {
+                      "f:max": {},
+                      "f:min": {}
+                    },
+                    "f:memory": {
+                      "f:max": {},
+                      "f:min": {}
+                    }
+                  },
+                  "f:requests": {
+                    "f:cpu": {
+                      "f:max": {},
+                      "f:min": {}
+                    },
+                    "f:memory": {
+                      "f:max": {},
+                      "f:min": {}
+                    }
+                  },
+                  "f:shares": {
+                    "f:cpu": {
+                      "f:level": {},
+                      "f:value": {
+                        "f:max": {},
+                        "f:min": {}
+                      }
+                    },
+                    "f:memory": {
+                      "f:level": {},
+                      "f:value": {
+                        "f:max": {},
+                        "f:min": {}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "manager": "vm-operator",
+        "operation": "Update",
+        "subresource": "status",
+        "time": "2026-03-02T09:16:41Z"
+      }
+    ],
+    "name": "best-effort-medium",
+    "namespace": "team-a-ns-0042",
+    "ownerReferences": [],
+    "resourceVersion": "31870244",
+    "uid": "0b7e2a91-5c3d-4f68-b214-9a6e8d1c3f57"
+  },
+  "spec": {
+    "description": "Medium, 2 vCPU, 4 GiB",
+    "externalID": "best-effort-medium",
+    "unlistedFieldPolicy": "Allow"
+  },
+  "status": {
+    "conditions": [
+      {
+        "lastTransitionTime": "2026-03-02T09:16:41Z",
+        "observedGeneration": 2,
+        "reason": "Ready",
+        "status": "True",
+        "type": "Ready"
+      },
+      {
+        "lastTransitionTime": "2026-03-02T09:16:41Z",
+        "observedGeneration": 2,
+        "reason": "Ready",
+        "status": "True",
+        "type": "HardwareCompatible"
+      },
+      {
+        "lastTransitionTime": "2026-03-02T09:16:41Z",
+        "observedGeneration": 2,
+        "reason": "Ready",
+        "status": "True",
+        "type": "DevicePolicyResolved"
+      }
+    ],
+    "observedGeneration": 2,
+    "zones": [
+      {
+        "bootOptions": {
+          "firmware": [
+            "bios",
+            "efi"
+          ],
+          "networkBootProtocol": [
+            "IP4",
+            "IP6"
+          ]
+        },
+        "cpu": {
+          "max": "6",
+          "min": "1"
+        },
+        "cpuAdvanced": {
+          "hotAddEnabled": [
+            true,
+            false
+          ],
+          "iommuEnabled": [
+            true,
+            false
+          ],
+          "latencySensitivity": [
+            "Normal",
+            "High",
+            "HighWithHyperthreading"
+          ],
+          "nestedHardwareVirtualizationEnabled": [
+            true,
+            false
+          ],
+          "performanceCountersEnabled": [
+            true,
+            false
+          ],
+          "topology": {
+            "coresPerSocket": {
+              "max": 6,
+              "min": 1
+            },
+            "vnumaNodeCount": {
+              "max": 3,
+              "min": 1
+            }
+          }
+        },
+        "disks": {
+          "count": {
+            "max": 60,
+            "min": 1
+          }
+        },
+        "hardware": {
+          "dynamicDirectPathIODevices": {
+            "count": {
+              "max": 4,
+              "min": 0
+            },
+            "devices": [
+              {
+                "customLabel": "gpu-0",
+                "deviceID": 8000,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-1",
+                "deviceID": 8001,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-2",
+                "deviceID": 8002,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-3",
+                "deviceID": 8003,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-4",
+                "deviceID": 8004,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-5",
+                "deviceID": 8005,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-6",
+                "deviceID": 8006,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-7",
+                "deviceID": 8007,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-8",
+                "deviceID": 8008,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-9",
+                "deviceID": 8009,
+                "vendorID": 4318
+              }
+            ]
+          },
+          "vGPUs": {
+            "count": {
+              "max": 4,
+              "min": 0
+            },
+            "devices": [
+              {
+                "profileName": "mockup-vmiop"
+              },
+              {
+                "profileName": "mockup-vmiop-1a"
+              },
+              {
+                "profileName": "mockup-vmiop-1b"
+              },
+              {
+                "profileName": "mockup-vmiop-1c"
+              },
+              {
+                "profileName": "mockup-vmiop-1q"
+              }
+            ]
+          },
+          "version": {
+            "max": 22,
+            "min": 13
+          }
+        },
+        "memory": {
+          "max": "24560Gi",
+          "min": "4Mi"
+        },
+        "memoryAdvanced": {
+          "hotAddEnabled": [
+            true,
+            false
+          ],
+          "reservationLockedToMax": [
+            true,
+            false
+          ]
+        },
+        "name": "zone-a",
+        "network": {
+          "interfaces": {
+            "count": {
+              "max": 10,
+              "min": 0
+            }
+          }
+        },
+        "reservedProfileNames": [
+          "gold",
+          "silver",
+          "bronze"
+        ],
+        "resources": {
+          "limits": {
+            "cpu": {
+              "max": "6",
+              "min": "1"
+            },
+            "memory": {
+              "max": "24560Gi",
+              "min": "4Mi"
+            }
+          },
+          "requests": {
+            "cpu": {
+              "max": "6",
+              "min": "0"
+            },
+            "memory": {
+              "max": "24560Gi",
+              "min": "0"
+            }
+          },
+          "shares": {
+            "cpu": {
+              "level": [
+                "Low",
+                "Normal",
+                "High",
+                "Custom"
+              ],
+              "value": {
+                "max": 1000000,
+                "min": 1
+              }
+            },
+            "memory": {
+              "level": [
+                "Low",
+                "Normal",
+                "High",
+                "Custom"
+              ],
+              "value": {
+                "max": 1000000,
+                "min": 1
+              }
+            }
+          }
+        }
+      },
+      {
+        "bootOptions": {
+          "firmware": [
+            "bios",
+            "efi"
+          ],
+          "networkBootProtocol": [
+            "IP4",
+            "IP6"
+          ]
+        },
+        "cpu": {
+          "max": "6",
+          "min": "1"
+        },
+        "cpuAdvanced": {
+          "hotAddEnabled": [
+            true,
+            false
+          ],
+          "iommuEnabled": [
+            true,
+            false
+          ],
+          "latencySensitivity": [
+            "Normal",
+            "High",
+            "HighWithHyperthreading"
+          ],
+          "nestedHardwareVirtualizationEnabled": [
+            true,
+            false
+          ],
+          "performanceCountersEnabled": [
+            true,
+            false
+          ],
+          "topology": {
+            "coresPerSocket": {
+              "max": 6,
+              "min": 1
+            },
+            "vnumaNodeCount": {
+              "max": 3,
+              "min": 1
+            }
+          }
+        },
+        "disks": {
+          "count": {
+            "max": 60,
+            "min": 1
+          }
+        },
+        "hardware": {
+          "dynamicDirectPathIODevices": {
+            "count": {
+              "max": 4,
+              "min": 0
+            },
+            "devices": [
+              {
+                "customLabel": "gpu-0",
+                "deviceID": 8000,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-1",
+                "deviceID": 8001,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-2",
+                "deviceID": 8002,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-3",
+                "deviceID": 8003,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-4",
+                "deviceID": 8004,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-5",
+                "deviceID": 8005,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-6",
+                "deviceID": 8006,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-7",
+                "deviceID": 8007,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-8",
+                "deviceID": 8008,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-9",
+                "deviceID": 8009,
+                "vendorID": 4318
+              }
+            ]
+          },
+          "vGPUs": {
+            "count": {
+              "max": 4,
+              "min": 0
+            },
+            "devices": [
+              {
+                "profileName": "mockup-vmiop"
+              },
+              {
+                "profileName": "mockup-vmiop-1a"
+              },
+              {
+                "profileName": "mockup-vmiop-1b"
+              },
+              {
+                "profileName": "mockup-vmiop-1c"
+              },
+              {
+                "profileName": "mockup-vmiop-1q"
+              }
+            ]
+          },
+          "version": {
+            "max": 22,
+            "min": 13
+          }
+        },
+        "memory": {
+          "max": "24560Gi",
+          "min": "4Mi"
+        },
+        "memoryAdvanced": {
+          "hotAddEnabled": [
+            true,
+            false
+          ],
+          "reservationLockedToMax": [
+            true,
+            false
+          ]
+        },
+        "name": "zone-b",
+        "network": {
+          "interfaces": {
+            "count": {
+              "max": 10,
+              "min": 0
+            }
+          }
+        },
+        "reservedProfileNames": [
+          "gold",
+          "silver",
+          "bronze"
+        ],
+        "resources": {
+          "limits": {
+            "cpu": {
+              "max": "6",
+              "min": "1"
+            },
+            "memory": {
+              "max": "24560Gi",
+              "min": "4Mi"
+            }
+          },
+          "requests": {
+            "cpu": {
+              "max": "6",
+              "min": "0"
+            },
+            "memory": {
+              "max": "24560Gi",
+              "min": "0"
+            }
+          },
+          "shares": {
+            "cpu": {
+              "level": [
+                "Low",
+                "Normal",
+                "High",
+                "Custom"
+              ],
+              "value": {
+                "max": 1000000,
+                "min": 1
+              }
+            },
+            "memory": {
+              "level": [
+                "Low",
+                "Normal",
+                "High",
+                "Custom"
+              ],
+              "value": {
+                "max": 1000000,
+                "min": 1
+              }
+            }
+          }
+        }
+      },
+      {
+        "bootOptions": {
+          "firmware": [
+            "bios",
+            "efi"
+          ],
+          "networkBootProtocol": [
+            "IP4",
+            "IP6"
+          ]
+        },
+        "cpu": {
+          "max": "6",
+          "min": "1"
+        },
+        "cpuAdvanced": {
+          "hotAddEnabled": [
+            true,
+            false
+          ],
+          "iommuEnabled": [
+            true,
+            false
+          ],
+          "latencySensitivity": [
+            "Normal",
+            "High",
+            "HighWithHyperthreading"
+          ],
+          "nestedHardwareVirtualizationEnabled": [
+            true,
+            false
+          ],
+          "performanceCountersEnabled": [
+            true,
+            false
+          ],
+          "topology": {
+            "coresPerSocket": {
+              "max": 6,
+              "min": 1
+            },
+            "vnumaNodeCount": {
+              "max": 3,
+              "min": 1
+            }
+          }
+        },
+        "disks": {
+          "count": {
+            "max": 60,
+            "min": 1
+          }
+        },
+        "hardware": {
+          "dynamicDirectPathIODevices": {
+            "count": {
+              "max": 4,
+              "min": 0
+            },
+            "devices": [
+              {
+                "customLabel": "gpu-0",
+                "deviceID": 8000,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-1",
+                "deviceID": 8001,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-2",
+                "deviceID": 8002,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-3",
+                "deviceID": 8003,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-4",
+                "deviceID": 8004,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-5",
+                "deviceID": 8005,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-6",
+                "deviceID": 8006,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-7",
+                "deviceID": 8007,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-8",
+                "deviceID": 8008,
+                "vendorID": 4318
+              },
+              {
+                "customLabel": "gpu-9",
+                "deviceID": 8009,
+                "vendorID": 4318
+              }
+            ]
+          },
+          "vGPUs": {
+            "count": {
+              "max": 4,
+              "min": 0
+            },
+            "devices": [
+              {
+                "profileName": "mockup-vmiop"
+              },
+              {
+                "profileName": "mockup-vmiop-1a"
+              },
+              {
+                "profileName": "mockup-vmiop-1b"
+              },
+              {
+                "profileName": "mockup-vmiop-1c"
+              },
+              {
+                "profileName": "mockup-vmiop-1q"
+              }
+            ]
+          },
+          "version": {
+            "max": 22,
+            "min": 13
+          }
+        },
+        "memory": {
+          "max": "24560Gi",
+          "min": "4Mi"
+        },
+        "memoryAdvanced": {
+          "hotAddEnabled": [
+            true,
+            false
+          ],
+          "reservationLockedToMax": [
+            true,
+            false
+          ]
+        },
+        "name": "zone-c",
+        "network": {
+          "interfaces": {
+            "count": {
+              "max": 10,
+              "min": 0
+            }
+          }
+        },
+        "reservedProfileNames": [
+          "gold",
+          "silver",
+          "bronze"
+        ],
+        "resources": {
+          "limits": {
+            "cpu": {
+              "max": "6",
+              "min": "1"
+            },
+            "memory": {
+              "max": "24560Gi",
+              "min": "4Mi"
+            }
+          },
+          "requests": {
+            "cpu": {
+              "max": "6",
+              "min": "0"
+            },
+            "memory": {
+              "max": "24560Gi",
+              "min": "0"
+            }
+          },
+          "shares": {
+            "cpu": {
+              "level": [
+                "Low",
+                "Normal",
+                "High",
+                "Custom"
+              ],
+              "value": {
+                "max": 1000000,
+                "min": 1
+              }
+            },
+            "memory": {
+              "level": [
+                "Low",
+                "Normal",
+                "High",
+                "Custom"
+              ],
+              "value": {
+                "max": 1000000,
+                "min": 1
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}

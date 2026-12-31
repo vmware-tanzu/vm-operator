@@ -138,8 +138,13 @@ func check(
 	checkField(&c, ma.Child("reservationLockedToMax"), mp.ReservationLockedToMax,
 		v.memoryAdvanced.ReservationLockedToMax, o.memoryAdvanced.ReservationLockedToMax, checkBool)
 
-	checkField(&c, spec.Child("reservedProfileName"), p.ReservedProfileName,
-		v.reservedProfileName, o.reservedProfileName, checkEnum)
+	// An empty profile name selects no profile. When the class does not list
+	// the field, the VM asks for nothing, so it counts as unset.
+	rpn, oldRPN := v.reservedProfileName, o.reservedProfileName
+	if p.ReservedProfileName == nil {
+		rpn, oldRPN = nilIfEmpty(rpn), nilIfEmpty(oldRPN)
+	}
+	checkField(&c, spec.Child("reservedProfileName"), p.ReservedProfileName, rpn, oldRPN, checkEnum)
 
 	if c.missing {
 		c.issues = ComplianceIssues{}
@@ -262,6 +267,14 @@ func checkList[P, V any](c *checker, path *field.Path, p *P, v, old V, rule func
 		return
 	}
 	rule(path, p, v, &c.issues)
+}
+
+// nilIfEmpty returns nil for a pointer to an empty string.
+func nilIfEmpty(p *string) *string {
+	if p != nil && *p == "" {
+		return nil
+	}
+	return p
 }
 
 func isZero(v any) bool {

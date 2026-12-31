@@ -1091,6 +1091,17 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 			issues, _ := check()
 			Expect(issues).To(ConsistOf("spec.reservedProfileName: is required"))
 		})
+		It("accepts an empty profile name that the class does not list, and rejects a name", func() {
+			p.UnlistedFieldPolicy = vmopv1.UnlistedFieldPolicyDeny
+			p.ReservedProfileName = nil
+			vm.Spec.ReservedProfileName = ptr.To("")
+			issues, _ := check()
+			Expect(issues).To(BeEmpty())
+
+			vm.Spec.ReservedProfileName = ptr.To("gold")
+			issues, _ = check()
+			Expect(issues).To(ConsistOf("spec.reservedProfileName: is not allowed by the class"))
+		})
 		It("rejects an empty required value without a leading space", func() {
 			vm.Spec.ReservedProfileName = ptr.To("")
 			issues, _ := check()

@@ -1215,6 +1215,32 @@ var _ = Describe("Check", Label(testlabels.API), func() {
 				"spec.hardware.dynamicDirectPathIODevices: has 2 items, above the maximum 1",
 				"spec.hardware.dynamicDirectPathIODevices[1]: vendor 1, device 3 is not allowed"))
 		})
+		It("checks an empty extraConfig value against allowed and denied", func() {
+			p.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
+				ExtraConfig: &vmopv1.ExtraConfigListPolicy{
+					Allowed: &[]vmopv1.ExtraConfigAllowed{{
+						ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("k*")},
+						Value:              &vmopv1.StringPolicy{Allowed: &[]string{"a"}},
+					}},
+				},
+			}
+			vm.Spec.Advanced = &vmopv1.VirtualMachineAdvancedSpec{
+				ExtraConfig: []vmopv1common.KeyValuePair{{Key: "k1", Value: ""}},
+			}
+			issues, _ := check()
+			Expect(issues).To(ConsistOf(`spec.advanced.extraConfig[k1]: value "" is not allowed`))
+
+			p.Advanced.ExtraConfig.Allowed = &[]vmopv1.ExtraConfigAllowed{{
+				ExtraConfigMatcher: vmopv1.ExtraConfigMatcher{Key: ptr.To("k*")},
+				Value:              &vmopv1.StringPolicy{Allowed: &[]string{"", "a"}},
+			}}
+			issues, _ = check()
+			Expect(issues).To(BeEmpty())
+
+			(*p.Advanced.ExtraConfig.Allowed)[0].Value.Denied = []string{""}
+			issues, _ = check()
+			Expect(issues).To(ConsistOf(`spec.advanced.extraConfig[k1]: value "" is denied`))
+		})
 		It("checks extraConfig keys and values", func() {
 			p.Advanced = &vmopv1.VirtualMachineClassAdvancedPolicy{
 				ExtraConfig: &vmopv1.ExtraConfigListPolicy{

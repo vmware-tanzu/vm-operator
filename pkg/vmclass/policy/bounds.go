@@ -123,15 +123,16 @@ func checkEnum(p *vmopv1.EnumPolicy, v *string) (bool, string) {
 	return true, ""
 }
 
+// checkString checks a value that is present, such as an extraConfig value.
+// An empty string is a value: vCenter resets the key, which a class permits
+// only when denied does not list "" and allowed lists it or is unset.
+// required rejects an empty value.
 func checkString(p *vmopv1.StringPolicy, v string) (bool, string) {
 	switch {
 	case p == nil:
 		return true, ""
-	case v == "":
-		if p.Required != nil && *p.Required {
-			return false, "is required"
-		}
-		return true, ""
+	case v == "" && p.Required != nil && *p.Required:
+		return false, "is required"
 	case slices.Contains(p.Denied, v):
 		return false, "is denied"
 	case p.Allowed != nil && !slices.Contains(*p.Allowed, v):

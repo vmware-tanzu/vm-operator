@@ -56,6 +56,7 @@ Each spec lives under `specs/NNN-slug/`. Standard artifacts: `spec.md` (behavior
 | 023 | [vmic-blob-cache](specs/023-vmic-blob-cache/) | Blob images in VirtualMachineImageCache | Draft | TBD |
 | 026 | [restore-create-markers](specs/026-restore-create-markers/) | Restore and Failover Markers Limited to One Request | Implemented | vmop-3392 |
 | 027 | [backup-version-guard](specs/027-backup-version-guard/) | Backup Version Annotation Guard | Implemented | vmop-3392 |
+| 028 | [sriov-nic](specs/028-sriov-nic/) | SR-IOV NIC Support (`spec.network.interfaces[].sriov`); design in WIKI page 2474410394 | Draft | TBD |
 
 ### Finding the right spec
 

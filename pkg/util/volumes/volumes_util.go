@@ -29,7 +29,16 @@ type ControllerSpec struct {
 
 // VirtualDiskInfo is information about a volume.
 type VirtualDiskInfo struct {
+	// VirtualDiskInfo is the disk's information. Please note, when obtained
+	// from GetVolumeInfo, the UUID field is lower case. Use RawUUID for the
+	// value as reported by vCenter.
 	pkgutil.VirtualDiskInfo
+
+	// RawUUID is the disk's UUID exactly as vCenter reports it. Use it
+	// where vCenter's case is significant, ex. calling an API that matches the
+	// UUID exactly, or matching a UUID read directly from the disk's backing.
+	RawUUID string
+
 	ProfileIDs         []string
 	StorageClass       string
 	StoragePolicyID    string
@@ -173,6 +182,11 @@ func GetVolumeInfo(
 		switch d := device.(type) {
 		case *vimtypes.VirtualDisk:
 			di := pkgutil.GetVirtualDiskInfo(d)
+			backingUUID := di.UUID
+			// Normalize the UUID at its source so that it can be compared
+			// with, and stored in the status as, a UUID from another system,
+			// ex. CNS, regardless of case.
+			di.UUID = pkgutil.DiskUUIDKey(backingUUID)
 			if di.UnitNumber == nil {
 				// This is only possible when the devices originate from a
 				// ConfigSpec that has *not* been subjected to
@@ -187,6 +201,7 @@ func GetVolumeInfo(
 				info.Disks,
 				VirtualDiskInfo{
 					VirtualDiskInfo: di,
+					RawUUID:         backingUUID,
 					Snapshot:        inSnap,
 					LinkedClone:     di.HasParent && !inSnap,
 					FCD:             d.VDiskId != nil && d.VDiskId.Id != "",

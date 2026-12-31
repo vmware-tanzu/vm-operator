@@ -80,6 +80,8 @@ This spec covers VM Operator's share of the VCF 9.1.3 enterprise readiness initi
 - **Given** `LOG_SENSITIVE_DATA` is unset or `false`, **When** the operator logs these objects, **Then** secret values are masked.
 - **Given** `LOG_SENSITIVE_DATA` is `true`, **When** the operator logs the same objects, **Then** values are emitted unmasked, as before this change, and only then.
 - **Given** a change that opens a new listening port, **When** it is reviewed, **Then** the port manifest is updated in the same change.
+- **Given** the CNS-reported disk UUID in `status.volumes[].diskUUID` differs from the vCenter disk UUID only by letter case, **When** the VM status, boot order, unmanaged volume cleanup or schema upgrade is reconciled, **Then** the two are treated as the same disk, and `status.volumes[].diskUUID` is stored in lower case.
+- **Given** a condition or event that reports a missing image, group member or VM, **When** it is shown to a user, **Then** its message states what is missing, not only a reason code.
 
 ### Partner engineer
 

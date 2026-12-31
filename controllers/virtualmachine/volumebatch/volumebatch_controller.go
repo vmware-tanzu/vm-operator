@@ -1062,7 +1062,7 @@ func getVolumeStatusesWithDetachingVolumeInLegacyAttachment(
 	uuidAttachments := make(map[string]cnsv1alpha1.CnsNodeVmAttachment, len(orphanedAttachmentsMap))
 	for _, attachment := range orphanedAttachmentsMap {
 		if uuid := attachment.Status.AttachmentMetadata[cnsv1alpha1.AttributeFirstClassDiskUUID]; uuid != "" {
-			uuidAttachments[uuid] = attachment
+			uuidAttachments[pkgutil.DiskUUIDKey(uuid)] = attachment
 		}
 	}
 
@@ -1074,7 +1074,7 @@ func getVolumeStatusesWithDetachingVolumeInLegacyAttachment(
 	// Once its attachment is deleted, the volume status will be removed.
 	var volumeStatuses []vmopv1.VirtualMachineVolumeStatus
 	for _, volume := range ctx.VM.Status.Volumes {
-		if attachment, ok := uuidAttachments[volume.DiskUUID]; ok {
+		if attachment, ok := uuidAttachments[pkgutil.DiskUUIDKey(volume.DiskUUID)]; ok {
 			volName := volume.Name
 			if !strings.HasSuffix(volName, volumeNameDetachSuffix) {
 				volName += volumeNameDetachSuffix
@@ -1143,7 +1143,7 @@ func attachmentStatusToVolumeStatus(
 	return vmopv1.VirtualMachineVolumeStatus{
 		Name:     volName,
 		Attached: attached,
-		DiskUUID: volStatus.PersistentVolumeClaim.DiskUUID,
+		DiskUUID: pkgutil.DiskUUIDKey(volStatus.PersistentVolumeClaim.DiskUUID),
 		Error:    strings.Join(messages, "."),
 		Type:     vmopv1.VolumeTypeManaged,
 	}
@@ -1156,7 +1156,7 @@ func legacyAttachmentToVolumeStatus(
 	return vmopv1.VirtualMachineVolumeStatus{
 		Name:     volumeName, // Name of the volume as in the Spec
 		Attached: attachment.Status.Attached,
-		DiskUUID: attachment.Status.AttachmentMetadata[cnsv1alpha1.AttributeFirstClassDiskUUID],
+		DiskUUID: pkgutil.DiskUUIDKey(attachment.Status.AttachmentMetadata[cnsv1alpha1.AttributeFirstClassDiskUUID]),
 		Error:    pkgutil.SanitizeCNSErrorMessage(attachment.Status.Error),
 		Type:     vmopv1.VolumeTypeManaged,
 	}

@@ -236,6 +236,43 @@ var _ = Describe("GetVolumeInfoFromVM", func() {
 				Expect(info.Volumes).To(BeEmpty())
 			})
 
+			When("a disk's UUID is mixed-case", func() {
+				BeforeEach(func() {
+					moVM.Config = &vimtypes.VirtualMachineConfigInfo{}
+					moVM.Config.Hardware.Device = append(
+						moVM.Config.Hardware.Device,
+						&vimtypes.VirtualDisk{
+							VirtualDevice: vimtypes.VirtualDevice{
+								Key:           300,
+								ControllerKey: 100,
+								UnitNumber:    ptr.To[int32](0),
+								Backing: &vimtypes.VirtualDiskFlatVer2BackingInfo{
+									VirtualDeviceFileBackingInfo: vimtypes.VirtualDeviceFileBackingInfo{
+										FileName: "[LocalDS_0] vm1/disk0.vmdk",
+									},
+									Uuid: "6000C298-DF15-fe89-ddcb-8ea33329595d",
+								},
+							},
+						},
+						&vimtypes.ParaVirtualSCSIController{
+							VirtualSCSIController: vimtypes.VirtualSCSIController{
+								VirtualController: vimtypes.VirtualController{
+									VirtualDevice: vimtypes.VirtualDevice{
+										Key: 100,
+									},
+									BusNumber: 0,
+								},
+							},
+						})
+				})
+
+				It("returns the UUID in lower case and the backing UUID as vCenter reports it", func() {
+					Expect(info.Disks).To(HaveLen(1))
+					Expect(info.Disks[0].UUID).To(Equal("6000c298-df15-fe89-ddcb-8ea33329595d"))
+					Expect(info.Disks[0].RawUUID).To(Equal("6000C298-DF15-fe89-ddcb-8ea33329595d"))
+				})
+			})
+
 			When("there is a disk attached to each possible controller type", func() {
 
 				const diskCount = 7

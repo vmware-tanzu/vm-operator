@@ -896,3 +896,27 @@ var _ = Describe("GetVolumeSharingModeFromDiskSharing", func() {
 		),
 	)
 })
+
+var _ = Describe("DiskUUIDKey", func() {
+	DescribeTable("returns the same key for UUIDs that differ only by case",
+		func(a, b string) {
+			Expect(util.DiskUUIDKey(a)).To(Equal(util.DiskUUIDKey(b)))
+		},
+		Entry("vCenter and CNS case",
+			"6000C298-DF15-FE89-DDCB-8EA33329595D",
+			"6000c298-df15-fe89-ddcb-8ea33329595d"),
+		Entry("same case",
+			"6000c298-df15-fe89-ddcb-8ea33329595d",
+			"6000c298-df15-fe89-ddcb-8ea33329595d"),
+		Entry("both empty", "", ""),
+	)
+
+	It("returns different keys for different UUIDs", func() {
+		Expect(util.DiskUUIDKey("disk-uuid-1")).
+			ToNot(Equal(util.DiskUUIDKey("DISK-UUID-2")))
+	})
+
+	It("returns the lower case form", func() {
+		Expect(util.DiskUUIDKey("6000C298-DF15")).To(Equal("6000c298-df15"))
+	})
+})

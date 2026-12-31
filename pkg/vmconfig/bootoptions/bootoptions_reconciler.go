@@ -19,6 +19,7 @@ import (
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/network"
+	pkgutil "github.com/vmware-tanzu/vm-operator/pkg/util"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/resize"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
@@ -200,7 +201,7 @@ func reconcileBootOrder(
 				case *vimtypes.VirtualDiskPartitionedRawDiskVer2BackingInfo:
 					diskUUID = tb.Uuid
 				}
-				if volUUID == diskUUID {
+				if pkgutil.DiskUUIDKey(volUUID) == pkgutil.DiskUUIDKey(diskUUID) {
 					bdd = &vimtypes.VirtualMachineBootOptionsBootableDiskDevice{
 						DeviceKey: vd.Key,
 					}

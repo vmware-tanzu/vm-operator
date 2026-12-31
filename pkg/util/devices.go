@@ -330,6 +330,18 @@ func (vdi VirtualDiskInfo) Name() string {
 	return vdi.Label
 }
 
+// DiskUUIDKey returns the canonical form of a disk UUID, which is lower case.
+// UUIDs are case insensitive, but the systems that report them, ex. vCenter
+// and CNS, may not use the same case. Normalize a UUID with this function
+// where it is read from one of those systems, ex. before it is stored in a
+// VM's status, so that it can be compared with another UUID without regard to
+// case.
+//
+// Do not send the result to vCenter, which matches disk UUIDs exactly.
+func DiskUUIDKey(uuid string) string {
+	return strings.ToLower(uuid)
+}
+
 // GetVirtualDiskInfo extracts disk information from a VirtualDisk.
 func GetVirtualDiskInfo(
 	vd *vimtypes.VirtualDisk) VirtualDiskInfo {

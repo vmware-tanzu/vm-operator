@@ -821,7 +821,7 @@ func GetAttachedDiskUUIDToPVC(
 				return nil, err
 			}
 
-			diskUUIDToPVC[disk.UUID] = pvcObj
+			diskUUIDToPVC[disk.RawUUID] = pvcObj
 		}
 	}
 
@@ -850,7 +850,7 @@ func GetAttachedClassicDiskUUIDs(vmCtx pkgctx.VirtualMachineContext) map[string]
 		vol := info.Volumes[disk.Target.String()]
 
 		if vol != nil && vol.PersistentVolumeClaim == nil {
-			diskUUIDs[disk.UUID] = struct{}{}
+			diskUUIDs[disk.RawUUID] = struct{}{}
 		}
 	}
 

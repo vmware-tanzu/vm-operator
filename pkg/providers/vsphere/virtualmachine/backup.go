@@ -124,7 +124,7 @@ func BackupVirtualMachine(opts BackupVirtualMachineOptions) (result error) {
 		})
 	}
 
-	pvcDiskData, classicDiskData, err := getDesiredDiskDataForBackup(opts)
+	pvcDiskData, classicDiskData, err := getDesiredDiskDataForBackup(opts, curExCfg)
 	if err != nil {
 		opts.VMCtx.Logger.Error(err, "failed to get disk data for backup")
 		return err
@@ -472,7 +472,35 @@ func getBackupResourceVersions(ecResourceData string) (map[string]string, error)
 	return resourceVersions, nil
 }
 
-func getDesiredDiskDataForBackup(opts BackupVirtualMachineOptions) (string, string, error) {
+// encodeDiskDataForBackup returns the encoded and gzipped JSON of the given disk
+// data, or an empty string if there is none. The current backup is returned as-is
+// if it already contains the same data. Comparing the decoded data avoids having
+// to compress it on every reconcile, and does not mistake a difference in how the
+// data was compressed for a change.
+func encodeDiskDataForBackup[T any](diskData []T, curBackup string) (string, error) {
+	if len(diskData) == 0 {
+		return "", nil
+	}
+
+	diskDataJSON, err := json.Marshal(diskData)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal disk data: %w", err)
+	}
+
+	// Ignore a decode error so that an invalid backup is replaced.
+	if cur, err := pkgutil.TryToDecodeBase64Gzip([]byte(curBackup)); err == nil && cur == string(diskDataJSON) {
+		return curBackup, nil
+	}
+
+	return pkgutil.EncodeGzipBase64(string(diskDataJSON))
+}
+
+// getDesiredDiskDataForBackup returns the encoded and gzipped PVC and classic
+// disk data. The value from the given ExtraConfig is returned for data that is
+// already up-to-date.
+func getDesiredDiskDataForBackup(
+	opts BackupVirtualMachineOptions,
+	extraConfig pkgutil.OptionValues) (string, string, error) {
 
 	deviceList := object.VirtualDeviceList(opts.VMCtx.MoVM.Config.Hardware.Device)
 
@@ -501,29 +529,18 @@ func getDesiredDiskDataForBackup(opts BackupVirtualMachineOptions) (string, stri
 		}
 	}
 
-	var pvcDiskDataBackup string
-	if len(pvcDiskData) > 0 {
-		pvcDiskDataJSON, err := json.Marshal(pvcDiskData)
-		if err != nil {
-			return "", "", err
-		}
-		pvcDiskDataBackup, err = pkgutil.EncodeGzipBase64(string(pvcDiskDataJSON))
-		if err != nil {
-			return "", "", err
-		}
+	curPVCDiskData, _ := extraConfig.GetString(backupapi.PVCDiskDataExtraConfigKey)
+	pvcDiskDataBackup, err := encodeDiskDataForBackup(pvcDiskData, curPVCDiskData)
+	if err != nil {
+		return "", "", err
 	}
 
 	var classicDiskDataBackup string
-	if len(classicDiskData) > 0 {
-		if pkgcfg.FromContext(opts.VMCtx.Context).Features.VMIncrementalRestore {
-			classicDiskDataJSON, err := json.Marshal(classicDiskData)
-			if err != nil {
-				return "", "", err
-			}
-			classicDiskDataBackup, err = pkgutil.EncodeGzipBase64(string(classicDiskDataJSON))
-			if err != nil {
-				return "", "", err
-			}
+	if pkgcfg.FromContext(opts.VMCtx.Context).Features.VMIncrementalRestore {
+		curClassicDiskData, _ := extraConfig.GetString(backupapi.ClassicDiskDataExtraConfigKey)
+		classicDiskDataBackup, err = encodeDiskDataForBackup(classicDiskData, curClassicDiskData)
+		if err != nil {
+			return "", "", err
 		}
 	}
 

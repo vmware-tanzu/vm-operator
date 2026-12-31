@@ -75,6 +75,16 @@ var _ = Describe("TryToDecodeBase64Gzip", func() {
 		outString, err = util.TryToDecodeBase64Gzip(inData)
 	})
 
+	Context("data that decodes to nothing", func() {
+		BeforeEach(func() {
+			inData = []byte("\n")
+		})
+		It("should return an empty string", func() {
+			Expect(err).ToNot(HaveOccurred())
+			Expect(outString).To(BeEmpty())
+		})
+	})
+
 	Context("plain-text", func() {
 		BeforeEach(func() {
 			inData = []byte(inString)

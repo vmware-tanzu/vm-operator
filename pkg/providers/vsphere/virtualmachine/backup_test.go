@@ -5,6 +5,9 @@
 package virtualmachine_test
 
 import (
+	"bytes"
+	"compress/gzip"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 
@@ -838,6 +841,59 @@ func backupTests() {
 						}
 					})
 
+					DescribeTable("Existing PVC disk data in ExtraConfig",
+						func(encode func(string) string, expectedErr error) {
+							dummyPVC := builder.DummyPersistentVolumeClaim()
+							diskDataJSON, err := json.Marshal([]backupapi.PVCDiskData{
+								{
+									FileName:    vcSimDiskFileName,
+									PVCName:     dummyPVC.Name,
+									AccessModes: backupapi.ToPersistentVolumeAccessModes(dummyPVC.Spec.AccessModes),
+									UUID:        vcSimDiskUUID,
+								},
+							})
+							Expect(err).NotTo(HaveOccurred())
+
+							existing := encode(string(diskDataJSON))
+							_, err = vcVM.Reconfigure(vmCtx, vimtypes.VirtualMachineConfigSpec{
+								ExtraConfig: []vimtypes.BaseOptionValue{
+									&vimtypes.OptionValue{
+										Key:   backupapi.PVCDiskDataExtraConfigKey,
+										Value: existing,
+									},
+								},
+							})
+							Expect(err).NotTo(HaveOccurred())
+							Expect(vcVM.Properties(vmCtx, vcVM.Reference(), vsphere.VMUpdatePropertiesSelector, &vmCtx.MoVM)).To(Succeed())
+
+							err = virtualmachine.BackupVirtualMachine(virtualmachine.BackupVirtualMachineOptions{
+								VMCtx:         vmCtx,
+								VcVM:          vcVM,
+								DiskUUIDToPVC: map[string]corev1.PersistentVolumeClaim{vcSimDiskUUID: *dummyPVC},
+								BackupVersion: vT2,
+							})
+							if expectedErr == nil {
+								Expect(err).NotTo(HaveOccurred())
+								verifyBackupDataInExtraConfig(ctx, vcVM, backupapi.PVCDiskDataExtraConfigKey, existing, false)
+							} else {
+								Expect(err).To(MatchError(expectedErr))
+								verifyBackupDataInExtraConfig(ctx, vcVM, backupapi.PVCDiskDataExtraConfigKey, string(diskDataJSON), true)
+							}
+						},
+						Entry("Should skip the backup when the data is the same",
+							func(s string) string { return encodeGzipBase64Level(s, gzip.DefaultCompression) }, nil),
+						Entry("Should skip the backup when the same data was compressed differently",
+							func(s string) string { return encodeGzipBase64Level(s, gzip.NoCompression) }, nil),
+						Entry("Should replace the backup when the data is different",
+							func(string) string { return encodeGzipBase64Level("[]", gzip.DefaultCompression) }, virtualmachine.ErrBackingUp),
+						Entry("Should replace the backup when the data is truncated",
+							func(s string) string {
+								data, err := base64.StdEncoding.DecodeString(encodeGzipBase64Level(s, gzip.DefaultCompression))
+								Expect(err).NotTo(HaveOccurred())
+								return base64.StdEncoding.EncodeToString(data[:len(data)-4])
+							}, virtualmachine.ErrBackingUp),
+					)
+
 					It("Should clear PVC disk data in ExtraConfig when no PVCs", func() {
 						dummyPVC := builder.DummyPersistentVolumeClaim()
 						diskUUIDToPVC := map[string]corev1.PersistentVolumeClaim{
@@ -1265,6 +1321,16 @@ func verifyBackupDataInExtraConfig(
 	} else {
 		Expect(ecValRaw).To(Equal(expectedVal))
 	}
+}
+
+func encodeGzipBase64Level(s string, level int) string {
+	var buf bytes.Buffer
+	w, err := gzip.NewWriterLevel(&buf, level)
+	Expect(err).NotTo(HaveOccurred())
+	_, err = w.Write([]byte(s))
+	Expect(err).NotTo(HaveOccurred())
+	Expect(w.Close()).To(Succeed())
+	return base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 
 func getExpectedBackupObjectYAML(obj client.Object) string {

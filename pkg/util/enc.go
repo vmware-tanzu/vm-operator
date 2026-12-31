@@ -34,7 +34,8 @@ func TryToDecodeBase64Gzip(data []byte) (string, error) {
 	}
 
 	gzipOrPlainText := data
-	for {
+	// Stop at empty data, since decoding it always succeeds.
+	for len(gzipOrPlainText) > 0 {
 		decoded, err := Base64Decode(data)
 		if err != nil {
 			break

@@ -475,6 +475,14 @@ var _ = Describe("EffectiveHardwareVersion", Label(testlabels.API), func() {
 		Expect(version()).To(Equal(int32(21)))
 	})
 
+	It("does not wrap a version above 255 to a small one", func() {
+		class.Hardware.Version = &vmopv1.IntRange{Default: ptr.To[int32](256)}
+		Expect(version()).To(Equal(int32(255)))
+		class.Hardware.Version = nil
+		vm.Spec.MinHardwareVersion = 300
+		Expect(version()).To(Equal(int32(255)))
+	})
+
 	It("uses the minimum without a class default or device", func() {
 		vm.Spec.MinHardwareVersion = 19
 		Expect(version()).To(Equal(int32(19)))

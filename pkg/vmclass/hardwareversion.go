@@ -5,6 +5,8 @@
 package vmclass
 
 import (
+	"math"
+
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
@@ -48,9 +50,9 @@ func EffectiveHardwareVersion(
 
 	// A vTPM in the class's raw configSpec is not read, so vtpm is false.
 	v := vmopv1util.ResolveHardwareVersion(
-		vimtypes.HardwareVersion(minVersion), //nolint:gosec // disable G115
-		vimtypes.HardwareVersion(classVersion),
-		vimtypes.HardwareVersion(imageVersion), //nolint:gosec // disable G115
+		hwVersion(minVersion),
+		hwVersion(classVersion),
+		hwVersion(imageVersion),
 		hasPassthroughDevices(vm),
 		vmopv1util.HasPVC(*vm),
 		false)
@@ -70,4 +72,12 @@ func EffectiveHardwareVersion(
 func hasPassthroughDevices(vm *vmopv1.VirtualMachine) bool {
 	h := vm.Spec.Hardware
 	return h != nil && (len(h.VGPUs) > 0 || len(h.DynamicDirectPathIODevices) > 0)
+}
+
+// hwVersion converts a version to the type that ResolveHardwareVersion takes.
+// That type is one byte, so a value above 255 would wrap to a small version and
+// be read as another one. Such a value is clamped instead; no hardware version
+// of that size exists.
+func hwVersion(v int32) vimtypes.HardwareVersion {
+	return vimtypes.HardwareVersion(min(max(v, 0), math.MaxUint8))
 }

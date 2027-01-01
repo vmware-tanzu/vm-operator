@@ -31,3 +31,5 @@ Save only `status.disks` in the v1alpha5 conversion annotation using the hub sta
 For VirtualMachineImageCache, save only what `ConvertTo` restores: the full status in v1alpha3 and v1alpha4, and `status.blob` in v1alpha5. Full annotations from earlier writers still restore the same fields, and the readers do not change.
 
 VirtualMachinePublishRequest and VirtualMachineService keep the full annotation. Trimming it would add a second place to update for each new hub field, for little gain.
+
+VirtualMachineReplicaSet (v1alpha3–v1alpha5) keeps the full annotation but takes ownership of the decoded template hardware instead of copying it.

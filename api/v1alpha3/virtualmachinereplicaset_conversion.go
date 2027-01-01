@@ -22,15 +22,10 @@ func restore_v1alpha6_VirtualMachineReplicaSetTemplateFlex(dst, src *vmopv1.Virt
 	dstSpec.CPUAdvanced = srcSpec.CPUAdvanced
 	dstSpec.MemoryAdvanced = srcSpec.MemoryAdvanced
 
-	if srcSpec.Hardware == nil {
+	hw := srcSpec.Hardware
+	if hw == nil || (len(hw.VGPUs) == 0 && len(hw.DynamicDirectPathIODevices) == 0) {
 		return
 	}
-	if len(srcSpec.Hardware.VGPUs) == 0 &&
-		len(srcSpec.Hardware.DynamicDirectPathIODevices) == 0 {
-
-		return
-	}
-	hw := srcSpec.Hardware.DeepCopy()
 	if dstSpec.Hardware == nil {
 		dstSpec.Hardware = &vmopv1.VirtualMachineHardwareSpec{}
 	}

@@ -43,8 +43,9 @@ func (dst *VirtualMachineImageCache) ConvertFrom(srcRaw ctrlconversion.Hub) erro
 		return fmt.Errorf("failed to convert v1alpha6 VirtualMachineImageCache to v1alpha5: %w", err)
 	}
 
-	// Preserve Hub data on down-conversion except for metadata.
-	if err := utilconversion.MarshalSpecStatus(src.TypeMeta, &src.Spec, &src.Status, dst); err != nil {
+	// ConvertTo restores only the blob status. The spoke carries all other fields.
+	status := vmopv1.VirtualMachineImageCacheStatus{Blob: src.Status.Blob}
+	if err := utilconversion.MarshalSpecStatus(src.TypeMeta, &vmopv1.VirtualMachineImageCacheSpec{}, &status, dst); err != nil {
 		return fmt.Errorf("failed to preserve v1alpha6 VirtualMachineImageCache data: %w", err)
 	}
 

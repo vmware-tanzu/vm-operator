@@ -528,3 +528,99 @@ func TestSnapshotConversionAnnotation(t *testing.T) {
 		}
 	}
 }
+
+// pruneEmpty removes the null, empty string and empty object values that fields
+// without omitempty always write.
+func pruneEmpty(value any) {
+	switch v := value.(type) {
+	case []any:
+		for i := range v {
+			pruneEmpty(v[i])
+		}
+	case map[string]any:
+		for k, child := range v {
+			pruneEmpty(child)
+			if m, ok := child.(map[string]any); child == nil || child == "" || (ok && len(m) == 0) {
+				delete(v, k)
+			}
+		}
+	}
+}
+
+// TestImageCacheConversionAnnotation verifies that the writers save only what
+// ConvertTo restores, and that compact and full annotations restore the same hub
+// after an older client edits the spoke.
+func TestImageCacheConversionAnnotation(t *testing.T) {
+	conditions := []metav1.Condition{{
+		Type: "Ready", Status: metav1.ConditionTrue, Reason: "True", ObservedGeneration: 1<<53 + 1,
+	}}
+	conditionsJSON := []any{map[string]any{
+		"type": "Ready", "status": "True", "reason": "True", "observedGeneration": json.Number("9007199254740993"),
+	}}
+	cache := &vmopv1.VirtualMachineImageCache{
+		Spec: vmopv1.VirtualMachineImageCacheSpec{ProviderID: "item", ProviderVersion: "before"},
+		Status: vmopv1.VirtualMachineImageCacheStatus{
+			Blob:       &vmopv1.VirtualMachineImageCacheBlobStatus{ConfigMapName: "blob", ProviderVersion: "v1"},
+			Conditions: conditions,
+		},
+	}
+	var full metav1.ObjectMeta
+	if err := utilconversion.MarshalData(cache, &full); err != nil {
+		t.Fatal(err)
+	}
+	const edit = `{"spec":{"providerVersion":"after"}}`
+	blobJSON := map[string]any{"configMapName": "blob", "providerVersion": "v1"}
+
+	for _, tc := range []struct {
+		spokes []ctrlconversion.Convertible
+		status map[string]any
+	}{
+		{
+			spokes: []ctrlconversion.Convertible{&vmopv1a3.VirtualMachineImageCache{}, &vmopv1a4.VirtualMachineImageCache{}}, //nolint:staticcheck // Deprecated spokes are still served.
+			status: map[string]any{"blob": blobJSON, "conditions": conditionsJSON},
+		},
+		{
+			spokes: []ctrlconversion.Convertible{&vmopv1a5.VirtualMachineImageCache{}},
+			status: map[string]any{"blob": blobJSON},
+		},
+	} {
+		for _, spoke := range tc.spokes {
+			t.Run(fmt.Sprintf("%T", spoke), func(t *testing.T) {
+				if err := spoke.ConvertFrom(cache.DeepCopy()); err != nil {
+					t.Fatal(err)
+				}
+				meta := spoke.(metav1.Object)
+				saved := annotation(t, meta)
+				for field, want := range map[string]map[string]any{"spec": {}, "status": tc.status} {
+					got := saved[field].(map[string]any)
+					pruneEmpty(got)
+					if diff := cmp.Diff(want, got); diff != "" {
+						t.Errorf("saved %s (-want +got)\n%s", field, diff)
+					}
+				}
+
+				if err := json.Unmarshal([]byte(edit), spoke); err != nil {
+					t.Fatal(err)
+				}
+				want := cache.DeepCopy()
+				if err := json.Unmarshal([]byte(edit), want); err != nil {
+					t.Fatal(err)
+				}
+				for format, data := range map[string]string{
+					"compact": meta.GetAnnotations()[utilconversion.AnnotationKey],
+					"full":    full.Annotations[utilconversion.AnnotationKey],
+				} {
+					meta.SetAnnotations(map[string]string{utilconversion.AnnotationKey: data})
+					restored := &vmopv1.VirtualMachineImageCache{}
+					if err := spoke.ConvertTo(restored); err != nil {
+						t.Fatal(err)
+					}
+					restored.SetAnnotations(nil)
+					if diff := cmp.Diff(want, restored); diff != "" {
+						t.Errorf("%s annotation restored hub (-want +got)\n%s", format, diff)
+					}
+				}
+			})
+		}
+	}
+}

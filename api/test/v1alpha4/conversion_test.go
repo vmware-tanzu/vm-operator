@@ -139,6 +139,26 @@ var _ = Describe("FuzzyConversion", Label("api", "fuzz"), func() {
 		})
 	})
 
+	Context("VirtualMachineImageCache", func() {
+		BeforeEach(func() {
+			input = fuzztests.FuzzTestFuncInput{
+				Scheme: scheme,
+				Hub:    &vmopv1.VirtualMachineImageCache{},
+				Spoke:  &vmopv1a4.VirtualMachineImageCache{}, //nolint:staticcheck // Deprecated spokes are still served.
+			}
+		})
+		Context("Spoke-Hub-Spoke", func() {
+			It("should get fuzzy with it", func() {
+				fuzztests.SpokeHubSpoke(input)
+			})
+		})
+		Context("Hub-Spoke-Hub", func() {
+			It("should get fuzzy with it", func() {
+				fuzztests.HubSpokeHub(input)
+			})
+		})
+	})
+
 	Context("VirtualMachinePublishRequest", func() {
 		BeforeEach(func() {
 			input = fuzztests.FuzzTestFuncInput{

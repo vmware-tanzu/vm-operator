@@ -37,8 +37,8 @@ func (dst *VirtualMachineImageCache) ConvertFrom(srcRaw ctrlconversion.Hub) erro
 		return err
 	}
 
-	// Preserve Hub data on down-conversion except for metadata
-	return utilconversion.MarshalSpecStatus(src.TypeMeta, &src.Spec, &src.Status, dst)
+	// ConvertTo restores only the status. The spoke carries the entire spec.
+	return utilconversion.MarshalSpecStatus(src.TypeMeta, &vmopv1.VirtualMachineImageCacheSpec{}, &src.Status, dst)
 }
 
 // ConvertTo converts this VirtualMachineImageCacheList to the Hub version.

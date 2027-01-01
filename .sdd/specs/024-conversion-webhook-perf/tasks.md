@@ -11,3 +11,4 @@
 - [x] T007 Preserve snapshot disks in `api/v1alpha5/virtualmachinesnapshot_conversion.go` and test both annotation formats in `api/test/utilconversion/conversion_test.go`.
 - [x] T008 Save only restored fields for VirtualMachineImageCache in `api/v1alpha3` through `api/v1alpha5`, test both annotation formats in `api/test/utilconversion/conversion_test.go` and fuzz the v1alpha3 and v1alpha4 conversions.
 - [x] T009 Reuse decoded template hardware in the v1alpha3–v1alpha5 `virtualmachinereplicaset_conversion.go`.
+- [x] T010 Cache class `vmx` keys in `api/v1alpha6/virtualmachineclass_advanced_helpers.go` and benchmark class conversion in `api/test/utilconversion/conversion_test.go`.

@@ -33,3 +33,5 @@ For VirtualMachineImageCache, save only what `ConvertTo` restores: the full stat
 VirtualMachinePublishRequest and VirtualMachineService keep the full annotation. Trimming it would add a second place to update for each new hub field, for little gain.
 
 VirtualMachineReplicaSet (v1alpha3–v1alpha5) keeps the full annotation but takes ownership of the decoded template hardware instead of copying it.
+
+For VirtualMachineClass and VirtualMachineClassInstance, resolve the `vmx` struct tags of the advanced fields once at package initialization. Previously every ConfigSpec promotion and projection reflected on them, including once per `extraConfig` entry.

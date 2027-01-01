@@ -624,3 +624,39 @@ func TestImageCacheConversionAnnotation(t *testing.T) {
 		}
 	}
 }
+
+// BenchmarkClassConversion measures both directions for a class whose raw
+// ConfigSpec has settings that conversion promotes into typed policies.
+func BenchmarkClassConversion(b *testing.B) {
+	var (
+		src   vmopv1a5.VirtualMachineClass
+		hub   vmopv1.VirtualMachineClass
+		spoke vmopv1a5.VirtualMachineClass
+	)
+	src.Name = "small"
+	src.Spec.Hardware.Cpus = 4
+	src.Spec.ConfigSpec = json.RawMessage(`{"_typeName":"VirtualMachineConfigSpec","cpuHotAddEnabled":true,` +
+		`"extraConfig":[{"_typeName":"OptionValue","key":"foo","value":{"_typeName":"string","_value":"bar"}}]}`)
+	if err := src.ConvertTo(&hub); err != nil {
+		b.Fatal(err)
+	}
+	if err := spoke.ConvertFrom(&hub); err != nil {
+		b.Fatal(err)
+	}
+	b.Run("ConvertFrom", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if err := new(vmopv1a5.VirtualMachineClass).ConvertFrom(&hub); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("ConvertTo", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if err := spoke.ConvertTo(new(vmopv1.VirtualMachineClass)); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}

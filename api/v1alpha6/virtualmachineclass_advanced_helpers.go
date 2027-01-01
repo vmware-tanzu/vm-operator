@@ -29,7 +29,15 @@ func classVMXKey(fieldName string) string {
 	return f.Tag.Get("vmx")
 }
 
-var classPNUMANodeAffinityKey = classVMXKey("PNUMANodeAffinity")
+// The keys are fixed, so reflect on the tags once rather than per conversion.
+var (
+	classPNUMANodeAffinityKey                  = classVMXKey("PNUMANodeAffinity")
+	classPreferHTEnabledKey                    = classVMXKey("PreferHTEnabled")
+	classHugePages1GEnabledKey                 = classVMXKey("HugePages1GEnabled")
+	classTimeTrackerLowLatencyEnabledKey       = classVMXKey("TimeTrackerLowLatencyEnabled")
+	classCPUAffinityExclusiveNoStatsEnabledKey = classVMXKey("CPUAffinityExclusiveNoStatsEnabled")
+	classVMXSwapEnabledKey                     = classVMXKey("VMXSwapEnabled")
+)
 
 type classAdvancedBoolField struct {
 	key    string
@@ -38,11 +46,11 @@ type classAdvancedBoolField struct {
 
 func classAdvancedBoolFields(a *VirtualMachineClassAdvancedPolicy) []classAdvancedBoolField {
 	return []classAdvancedBoolField{
-		{classVMXKey("PreferHTEnabled"), &a.PreferHTEnabled},
-		{classVMXKey("HugePages1GEnabled"), &a.HugePages1GEnabled},
-		{classVMXKey("TimeTrackerLowLatencyEnabled"), &a.TimeTrackerLowLatencyEnabled},
-		{classVMXKey("CPUAffinityExclusiveNoStatsEnabled"), &a.CPUAffinityExclusiveNoStatsEnabled},
-		{classVMXKey("VMXSwapEnabled"), &a.VMXSwapEnabled},
+		{classPreferHTEnabledKey, &a.PreferHTEnabled},
+		{classHugePages1GEnabledKey, &a.HugePages1GEnabled},
+		{classTimeTrackerLowLatencyEnabledKey, &a.TimeTrackerLowLatencyEnabled},
+		{classCPUAffinityExclusiveNoStatsEnabledKey, &a.CPUAffinityExclusiveNoStatsEnabled},
+		{classVMXSwapEnabledKey, &a.VMXSwapEnabled},
 	}
 }
 
@@ -65,6 +73,7 @@ func promoteClassAdvanced(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDoc
 	}
 	var residual []json.RawMessage
 	var defaults []vmopv1common.KeyValuePair
+	boolFields := classAdvancedBoolFields(a)
 	for _, raw := range entries {
 
 		item, err := classExtraConfigStringItem(raw)
@@ -76,7 +85,7 @@ func promoteClassAdvanced(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDoc
 		supported := true
 
 		promoted := false
-		for _, f := range classAdvancedBoolFields(a) {
+		for _, f := range boolFields {
 			if key != f.key {
 				continue
 			}
@@ -131,7 +140,7 @@ func promoteClassAdvanced(spec *VirtualMachineClassSpec, doc *ClassConfigSpecDoc
 	if a.PNUMANodeAffinity != nil || a.ExtraConfig != nil {
 		spec.Advanced = a
 	}
-	for _, f := range classAdvancedBoolFields(a) {
+	for _, f := range boolFields {
 		if *f.policy != nil {
 			spec.Advanced = a
 			break

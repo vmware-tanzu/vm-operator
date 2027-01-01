@@ -10,6 +10,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/util/validation/field"
 
+	"github.com/vmware-tanzu/vm-operator/api/v1alpha1"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/pkg/util"
 )
@@ -97,4 +98,14 @@ func ValidateHostAndDomainName(vm vmopv1.VirtualMachine) *field.Error {
 	}
 
 	return nil
+}
+
+// NoDefaultNIC returns true when the VM asks for no default NIC: networking is
+// disabled, or the v1alpha1 no-default-nic annotation is set. The annotation
+// is still supported, because v1alpha6 has no field for it.
+func NoDefaultNIC(vm *vmopv1.VirtualMachine) bool {
+	if _, ok := vm.Annotations[v1alpha1.NoDefaultNicAnnotation]; ok {
+		return true
+	}
+	return vm.Spec.Network != nil && vm.Spec.Network.Disabled
 }

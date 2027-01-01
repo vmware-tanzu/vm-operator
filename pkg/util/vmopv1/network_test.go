@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 
+	vmopv1a1 "github.com/vmware-tanzu/vm-operator/api/v1alpha1"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 )
@@ -277,3 +278,19 @@ var _ = Describe("ValidateHostAndDomainName", func() {
 		),
 	)
 })
+
+var _ = DescribeTable("NoDefaultNIC",
+	func(vm vmopv1.VirtualMachine, expected bool) {
+		Expect(vmopv1util.NoDefaultNIC(&vm)).To(Equal(expected))
+	},
+	Entry("no network spec", vmopv1.VirtualMachine{}, false),
+	Entry("network enabled", vmopv1.VirtualMachine{
+		Spec: vmopv1.VirtualMachineSpec{Network: &vmopv1.VirtualMachineNetworkSpec{}},
+	}, false),
+	Entry("network disabled", vmopv1.VirtualMachine{
+		Spec: vmopv1.VirtualMachineSpec{Network: &vmopv1.VirtualMachineNetworkSpec{Disabled: true}},
+	}, true),
+	Entry("v1alpha1 annotation", vmopv1.VirtualMachine{
+		ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{vmopv1a1.NoDefaultNicAnnotation: ""}},
+	}, true),
+)

@@ -6,7 +6,6 @@ package policy
 
 import (
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 
@@ -67,7 +66,7 @@ func IntersectInt32List(
 		return nil
 	}
 	if len(dropped) > 0 {
-		issues.narrowedf(field, "values %v are not available", dropped)
+		issues.exceedsLimitsf(field, "values %v are not available", dropped)
 	}
 	out.Allowed = &allowed
 	out.Denied = nil
@@ -77,7 +76,8 @@ func IntersectInt32List(
 // PermitsInt32 reports whether p permits the value: it is not denied, and it is
 // in the allowed list or p has none.
 func PermitsInt32(p *vmopv1.Int32ListPolicy, v int32) bool {
-	return !slices.Contains(p.Denied, v) && (p.Allowed == nil || slices.Contains(*p.Allowed, v))
+	ok, _ := checkInt32(p, v)
+	return ok
 }
 
 // literal returns the one string a path.Match pattern matches, and false when
@@ -100,14 +100,6 @@ func literal(pattern string) (string, bool) {
 		b.WriteRune(r)
 	}
 	return b.String(), !escaped
-}
-
-func matchPattern(pattern *string, s string) bool {
-	if pattern == nil {
-		return true
-	}
-	ok, err := path.Match(*pattern, s)
-	return err == nil && ok
 }
 
 // vgpuPermits reports whether p permits profile: no denied entry matches it,
@@ -221,6 +213,8 @@ func ResolveVGPUs(
 	}
 }
 
+// vgpuDenied reports whether the vGPU profile name matches an entry of the
+// denied list.
 func vgpuDenied(p *vmopv1.VGPUDeviceListPolicy, name string) bool {
 	return slices.ContainsFunc(p.Denied, func(m vmopv1.VGPUDeviceMatcher) bool {
 		return matchPattern(m.ProfileName, name)
@@ -315,11 +309,17 @@ func deviceMatches(m vmopv1.DynamicDirectPathIODeviceMatcher, vendorID, deviceID
 		(m.DeviceID == nil || *m.DeviceID == deviceID)
 }
 
+// deviceDenied reports whether the vendor ID and device ID match an entry of
+// the denied list.
+func deviceDenied(p *vmopv1.DynamicDirectPathIODeviceListPolicy, vendorID, deviceID int64) bool {
+	return slices.ContainsFunc(p.Denied, func(m vmopv1.DynamicDirectPathIODeviceMatcher) bool {
+		return deviceMatches(m, vendorID, deviceID)
+	})
+}
+
 // devicePermits is vgpuPermits for Dynamic DirectPath I/O devices.
 func devicePermits(p *vmopv1.DynamicDirectPathIODeviceListPolicy, vendorID, deviceID int64) bool {
-	if slices.ContainsFunc(p.Denied, func(m vmopv1.DynamicDirectPathIODeviceMatcher) bool {
-		return deviceMatches(m, vendorID, deviceID)
-	}) {
+	if deviceDenied(p, vendorID, deviceID) {
 		return false
 	}
 	return p.Allowed == nil || slices.ContainsFunc(*p.Allowed, func(e vmopv1.DynamicDirectPathIODeviceAllowed) bool {

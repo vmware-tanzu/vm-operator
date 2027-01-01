@@ -259,7 +259,7 @@ func unitTestsReconcile() {
 				settle(vmClass)
 				c := classCond(vmopv1.VirtualMachineClassConditionCompatible)
 				Expect(c.Status).To(Equal(metav1.ConditionFalse))
-				Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNarrowed))
+				Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonExceedsLimits))
 				Expect(c.Message).To(HavePrefix("zone-a: "))
 			})
 
@@ -277,7 +277,7 @@ func unitTestsReconcile() {
 				settle(vmClass)
 				Expect(vmClass.Status.ObservedGeneration).To(Equal(int64(3)))
 				Expect(classCond(vmopv1.VirtualMachineClassConditionCompatible).Reason).To(
-					Equal(vmopv1.VirtualMachineClassReasonNarrowed))
+					Equal(vmopv1.VirtualMachineClassReasonExceedsLimits))
 			})
 
 			It("deletes the inventory of a zone that is gone, and no other", func() {
@@ -447,7 +447,7 @@ func unitTestsReconcile() {
 					conds := pkgcond.Conditions(classCopy.Status.Conditions)
 					Expect(conds.IsTrue(vmopv1.VirtualMachineClassConditionReady)).To(BeTrue())
 					Expect(conds.GetReason(vmopv1.VirtualMachineClassConditionCompatible)).To(
-						Equal(vmopv1.VirtualMachineClassReasonNarrowed))
+						Equal(vmopv1.VirtualMachineClassReasonExceedsLimits))
 				})
 
 				It("deletes the inventory of a zone that leaves the namespace", func() {

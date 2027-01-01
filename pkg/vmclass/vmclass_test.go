@@ -19,6 +19,8 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/onsi/gomega/format"
 
+	vimtypes "github.com/vmware/govmomi/vim25/types"
+
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -29,8 +31,19 @@ import (
 	pkgcond "github.com/vmware-tanzu/vm-operator/pkg/conditions"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
+	vmopv1util "github.com/vmware-tanzu/vm-operator/pkg/util/vmopv1"
 	pkgvmclass "github.com/vmware-tanzu/vm-operator/pkg/vmclass"
+	"github.com/vmware-tanzu/vm-operator/pkg/vmclass/policy"
 )
+
+// issueStrings returns each issue as "path: message".
+func issueStrings(issues []policy.Issue) []string {
+	out := make([]string, len(issues))
+	for i := range issues {
+		out[i] = issues[i].String()
+	}
+	return out
+}
 
 func qty(s string) *resource.Quantity {
 	q := resource.MustParse(s)
@@ -175,7 +188,7 @@ var _ = Describe("IntersectZone", Label(testlabels.API), func() {
 		spec.Resources.Requests.CPUFrequency = &vmopv1.CPUFrequencyRange{Default: mhz("5GHz")}
 		out, issues := pkgvmclass.IntersectZone(&spec, cts, nil)
 		Expect(out.Resources.Requests.CPUFrequency).To(BeNil())
-		Expect(issues.NotCompliant).To(ConsistOf(ContainSubstring("resources.requests.cpuFrequency")))
+		Expect(issueStrings(issues.NotCompliant)).To(ConsistOf(ContainSubstring("resources.requests.cpuFrequency")))
 	})
 
 	It("narrows a CPU request max to the max vCPUs on the slowest host", func() {
@@ -185,7 +198,7 @@ var _ = Describe("IntersectZone", Label(testlabels.API), func() {
 		}
 		out, issues := pkgvmclass.IntersectZone(&spec, cts, nil)
 		Expect(*out.Resources.Requests.CPUFrequency.Max).To(Equal(vmopv1.CPUFrequency("8000MHz")))
-		Expect(issues.Narrowed).To(ConsistOf(
+		Expect(issueStrings(issues.ExceedsLimits)).To(ConsistOf(
 			"cpu: max 8 narrowed to 4",
 			"resources.requests.cpuFrequency: max 40GHz narrowed to 8000MHz"))
 	})
@@ -381,8 +394,8 @@ var _ = Describe("IntersectZone with hardware version options", Label(testlabels
 		out, issues := pkgvmclass.IntersectZone(&spec, cts, options)
 		Expect(intRangeString(out.CPU)).To(Equal("1/8/768"))
 		Expect(rangeString(out.Memory)).To(Equal("8Mi/4Gi/24Ti"))
-		Expect(issues.NotCompliant).To(BeEmpty())
-		Expect(issues.Narrowed).To(ConsistOf(
+		Expect(issueStrings(issues.NotCompliant)).To(BeEmpty())
+		Expect(issueStrings(issues.ExceedsLimits)).To(ConsistOf(
 			"cpu: max 1024 narrowed to 768",
 			"memory: max 32Ti narrowed to 24Ti",
 			"memory: min 4Mi narrowed to 8Mi"))
@@ -392,7 +405,7 @@ var _ = Describe("IntersectZone with hardware version options", Label(testlabels
 		spec.CPU = irange("1", "512", "1024")
 		out, issues := pkgvmclass.IntersectZone(&spec, cts, options)
 		Expect(intRangeString(out.CPU)).To(Equal("1/512/768"))
-		Expect(issues.NotCompliant).To(ConsistOf(
+		Expect(issueStrings(issues.NotCompliant)).To(ConsistOf(
 			"cpu: default 512 is above the maximum 256 at hardware version 20"))
 	})
 
@@ -406,8 +419,8 @@ var _ = Describe("IntersectZone with hardware version options", Label(testlabels
 
 		spec.CPUAdvanced.NestedHardwareVirtualizationEnabled.Default = ptr.To(true)
 		_, issues = pkgvmclass.IntersectZone(&spec, cts, options)
-		Expect(issues.NotCompliant).To(ConsistOf(
-			"cpuAdvanced.nestedHardwareVirtualizationEnabled: default true is not supported at hardware version 20"))
+		Expect(issueStrings(issues.NotCompliant)).To(ConsistOf(
+			"cpuAdvanced.nestedHardwareVirtualizationEnabled: default true is not allowed, only false is permitted at hardware version 20"))
 	})
 
 	It("fixes a boolean the highest version does not support", func() {
@@ -418,7 +431,7 @@ var _ = Describe("IntersectZone with hardware version options", Label(testlabels
 		}
 		out, issues := pkgvmclass.IntersectZone(&spec, cts, options)
 		Expect(out.CPUAdvanced.NestedHardwareVirtualizationEnabled).To(Equal(vmopv1.FixedClassBool(false)))
-		Expect(issues.Narrowed).To(ConsistOf(
+		Expect(issueStrings(issues.ExceedsLimits)).To(ConsistOf(
 			"cpuAdvanced.nestedHardwareVirtualizationEnabled: narrowed to false only"))
 	})
 
@@ -427,7 +440,152 @@ var _ = Describe("IntersectZone with hardware version options", Label(testlabels
 		spec.CPU = irange("1", "512", "2048")
 		out, issues := pkgvmclass.IntersectZone(&spec, cts, options)
 		Expect(intRangeString(out.CPU)).To(Equal("1/512/1024"))
-		Expect(issues.NotCompliant).To(BeEmpty())
+		Expect(issueStrings(issues.NotCompliant)).To(BeEmpty())
+	})
+})
+
+var _ = Describe("EffectiveHardwareVersion", Label(testlabels.API), func() {
+	var (
+		vm    *vmopv1.VirtualMachine
+		class *vmopv1.VirtualMachineClassSpec
+		cts   []vimv1.ConfigTarget
+	)
+
+	BeforeEach(func() {
+		vm = &vmopv1.VirtualMachine{}
+		class = &vmopv1.VirtualMachineClassSpec{}
+		ct := vimv1.ConfigTarget{}
+		ct.Status.DefaultHardwareVersion = 20
+		cts = []vimv1.ConfigTarget{ct}
+	})
+
+	version := func() int32 {
+		return pkgvmclass.EffectiveHardwareVersion(vm, class, 21, cts)
+	}
+
+	It("uses the actual version of an existing VM, or a higher minimum", func() {
+		vm.Status.HardwareVersion = 19
+		Expect(version()).To(Equal(int32(19)))
+		vm.Spec.MinHardwareVersion = 21
+		Expect(version()).To(Equal(int32(21)))
+	})
+
+	It("uses the class default over a lower minimum at create", func() {
+		class.Hardware.Version = &vmopv1.IntRange{Default: ptr.To[int32](21)}
+		vm.Spec.MinHardwareVersion = 19
+		Expect(version()).To(Equal(int32(21)))
+		vm.Spec.MinHardwareVersion = 22
+		Expect(version()).To(Equal(int32(22)))
+	})
+
+	It("raises a device floor to the image version", func() {
+		vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{
+			VGPUs: []vmopv1.VirtualMachineVGPUDevice{{Name: "gpu"}},
+		}
+		Expect(version()).To(Equal(int32(21)))
+	})
+
+	It("uses the device floor, and the class version over it", func() {
+		pvc := []vmopv1.VirtualMachineVolume{{
+			Name: "v",
+			VirtualMachineVolumeSource: vmopv1.VirtualMachineVolumeSource{
+				PersistentVolumeClaim: &vmopv1.PersistentVolumeClaimVolumeSource{},
+			},
+		}}
+		vm.Spec.Volumes = pvc
+		Expect(version()).To(Equal(int32(21)), "the image version is above the PVC floor")
+
+		cts = nil
+		Expect(pkgvmclass.EffectiveHardwareVersion(vm, class, 0, cts)).To(Equal(int32(15)), "PVC floor")
+
+		vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{
+			VGPUs: []vmopv1.VirtualMachineVGPUDevice{{Name: "gpu"}},
+		}
+		Expect(pkgvmclass.EffectiveHardwareVersion(vm, class, 0, cts)).To(Equal(int32(17)), "passthrough floor wins over PVC")
+
+		class.Hardware.Version = &vmopv1.IntRange{Default: ptr.To[int32](13)}
+		Expect(pkgvmclass.EffectiveHardwareVersion(vm, class, 0, cts)).To(Equal(int32(13)), "class version wins over the floors")
+	})
+
+	It("does not wrap a version above 255 to a small one", func() {
+		class.Hardware.Version = &vmopv1.IntRange{Default: ptr.To[int32](256)}
+		Expect(version()).To(Equal(int32(255)))
+		class.Hardware.Version = nil
+		vm.Spec.MinHardwareVersion = 300
+		Expect(version()).To(Equal(int32(255)))
+	})
+
+	It("uses the minimum without a class default or device", func() {
+		vm.Spec.MinHardwareVersion = 19
+		Expect(version()).To(Equal(int32(19)))
+	})
+
+	It("uses the zone default when nothing else sets a version", func() {
+		Expect(version()).To(Equal(int32(20)))
+		cts = nil
+		Expect(version()).To(BeZero())
+	})
+})
+
+var _ = Describe("EffectiveHardwareVersion and DetermineHardwareVersion", Label(testlabels.API), func() {
+	// Both decide the version of a new VM, so they must agree on the same
+	// inputs. The VM admission check uses the first, the create path the
+	// second, and the class version reaches the second as the ConfigSpec's.
+	type input struct {
+		vmMin, class, image int32
+		passthrough, pvc    bool
+	}
+	inputs := []input{}
+	for _, vmMin := range []int32{0, 11, 22} {
+		for _, class := range []int32{0, 13, 19} {
+			for _, image := range []int32{0, 15, 21} {
+				for _, passthrough := range []bool{false, true} {
+					for _, pvc := range []bool{false, true} {
+						inputs = append(inputs, input{vmMin, class, image, passthrough, pvc})
+					}
+				}
+			}
+		}
+	}
+
+	It("return the same version for a new VM", func() {
+		for _, in := range inputs {
+			vm := &vmopv1.VirtualMachine{}
+			vm.Spec.MinHardwareVersion = in.vmMin
+			if in.passthrough {
+				vm.Spec.Hardware = &vmopv1.VirtualMachineHardwareSpec{
+					VGPUs: []vmopv1.VirtualMachineVGPUDevice{{Name: "gpu"}},
+				}
+			}
+			if in.pvc {
+				vm.Spec.Volumes = []vmopv1.VirtualMachineVolume{{
+					Name: "v",
+					VirtualMachineVolumeSource: vmopv1.VirtualMachineVolumeSource{
+						PersistentVolumeClaim: &vmopv1.PersistentVolumeClaimVolumeSource{},
+					},
+				}}
+			}
+			var class *vmopv1.VirtualMachineClassSpec
+			configSpec := vimtypes.VirtualMachineConfigSpec{}
+			if in.class > 0 {
+				class = &vmopv1.VirtualMachineClassSpec{}
+				class.Hardware.Version = &vmopv1.IntRange{Default: ptr.To(in.class)}
+				configSpec.Version = vimtypes.HardwareVersion(in.class).String()
+			}
+			if in.passthrough {
+				configSpec.DeviceChange = []vimtypes.BaseVirtualDeviceConfigSpec{
+					&vimtypes.VirtualDeviceConfigSpec{Device: &vimtypes.VirtualPCIPassthrough{}},
+				}
+			}
+			var img vmopv1.VirtualMachineImageStatus
+			if in.image > 0 {
+				img.HardwareVersion = ptr.To(in.image)
+			}
+
+			got := pkgvmclass.EffectiveHardwareVersion(vm, class, in.image, nil)
+			want := int32(vmopv1util.DetermineHardwareVersion(*vm, configSpec, img))
+			Expect(got).To(Equal(want), "%+v", in)
+		}
 	})
 })
 
@@ -501,17 +659,17 @@ var _ = Describe("SetInventoryStatus for one computed class", Label(testlabels.A
 		Expect(c.Status).To(Equal(metav1.ConditionTrue))
 	})
 
-	It("reports Narrowed for a clamped section", func() {
+	It("reports ExceedsLimits for a clamped section", func() {
 		class.Spec.CPU = irange("1", "2", "128")
 		z := computed(inv, class, pkgvmclass.Zone{ConfigTargets: []vimv1.ConfigTarget{ready()}})
 		Expect(z.CPU.Max).To(HaveValue(Equal(int32(64))))
 		c := cond(z.Conditions, vmopv1.VirtualMachineClassConditionCompatible)
 		Expect(c.Status).To(Equal(metav1.ConditionFalse))
-		Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonNarrowed))
+		Expect(c.Reason).To(Equal(vmopv1.VirtualMachineClassReasonExceedsLimits))
 		Expect(c.Message).To(ContainSubstring("cpu: max 128 narrowed to 64"))
 	})
 
-	It("reports NotCompliant over Narrowed and omits the section", func() {
+	It("reports NotCompliant over ExceedsLimits and omits the section", func() {
 		class.Spec.CPU = irange("1", "2", "128")
 		class.Spec.Memory = qrange("", "2Ti", "")
 		ct := ready()
@@ -921,7 +1079,7 @@ var _ = Describe("Class status", Label(testlabels.API), func() {
 	const (
 		readyType      = vmopv1.VirtualMachineClassConditionReady
 		compatibleType = vmopv1.VirtualMachineClassConditionCompatible
-		narrowed       = vmopv1.VirtualMachineClassReasonNarrowed
+		narrowed       = vmopv1.VirtualMachineClassReasonExceedsLimits
 		notCompliant   = vmopv1.VirtualMachineClassReasonNotCompliant
 	)
 
@@ -956,7 +1114,7 @@ var _ = Describe("Class status", Label(testlabels.API), func() {
 			Expect(c.Message).To(Equal("zone-b: cpu: max 128 narrowed to 64"))
 		})
 
-		DescribeTable("prefers NotCompliant over Narrowed", func(first, second string) {
+		DescribeTable("prefers NotCompliant over ExceedsLimits", func(first, second string) {
 			pkgvmclass.SetClassStatus(class, []pkgvmclass.Result{
 				result("zone-a", true, false, first, "x"),
 				result("zone-b", true, false, second, "y"),
@@ -1608,7 +1766,7 @@ var _ = Describe("SetInventoryStatus for a merge", Label(testlabels.API), func()
 		It("names each class that is not compatible", func() {
 			pkgvmclass.SetInventoryStatus(inv, []pkgvmclass.Result{
 				result("cl3", true, false, vmopv1.VirtualMachineClassReasonNotCompliant, "y"),
-				result("cl2", true, false, vmopv1.VirtualMachineClassReasonNarrowed, "x"),
+				result("cl2", true, false, vmopv1.VirtualMachineClassReasonExceedsLimits, "x"),
 				result("cl1", true, true, "", ""),
 				result("cl4", false, false, "", ""),
 			})
@@ -1620,7 +1778,7 @@ var _ = Describe("SetInventoryStatus for a merge", Label(testlabels.API), func()
 
 		It("names the class also when it is the only one", func() {
 			pkgvmclass.SetInventoryStatus(inv, []pkgvmclass.Result{
-				result("cl1", true, false, vmopv1.VirtualMachineClassReasonNarrowed, "x")})
+				result("cl1", true, false, vmopv1.VirtualMachineClassReasonExceedsLimits, "x")})
 			Expect(cond(inv.Status.Conditions, compatibleType).Message).To(Equal("cl1: x"))
 		})
 
@@ -1663,7 +1821,7 @@ var _ = Describe("SetInventoryStatus for a merge", Label(testlabels.API), func()
 		It("shortens a message that the schema does not permit", func() {
 			long := strings.Repeat("é", 20000)
 			pkgvmclass.SetInventoryStatus(inv, []pkgvmclass.Result{
-				result("cl1", true, false, vmopv1.VirtualMachineClassReasonNarrowed, long)})
+				result("cl1", true, false, vmopv1.VirtualMachineClassReasonExceedsLimits, long)})
 			m := cond(inv.Status.Conditions, compatibleType).Message
 			Expect(len(m)).To(BeNumerically("<=", 32768))
 			Expect(utf8.ValidString(m)).To(BeTrue())

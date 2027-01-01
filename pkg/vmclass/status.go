@@ -110,8 +110,8 @@ func Compute(class *vmopv1.VirtualMachineClass, zone Zone) *vmopv1.VirtualMachin
 	switch {
 	case len(issues.NotCompliant) > 0:
 		reason = vmopv1.VirtualMachineClassReasonNotCompliant
-	case len(issues.Narrowed) > 0:
-		reason = vmopv1.VirtualMachineClassReasonNarrowed
+	case len(issues.ExceedsLimits) > 0:
+		reason = vmopv1.VirtualMachineClassReasonExceedsLimits
 	}
 	if reason != "" {
 		compatible = pkgcond.FalseCondition(

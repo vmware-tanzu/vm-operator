@@ -28,7 +28,6 @@ import (
 	netopv1alpha1 "github.com/vmware-tanzu/net-operator-api/api/v1alpha1"
 	vpcv1alpha1 "github.com/vmware-tanzu/nsx-operator/pkg/apis/vpc/v1alpha1"
 
-	"github.com/vmware-tanzu/vm-operator/api/v1alpha1"
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	"github.com/vmware-tanzu/vm-operator/api/v1alpha6/common"
 	ncpv1alpha1 "github.com/vmware-tanzu/vm-operator/external/ncp/api/v1alpha1"
@@ -580,17 +579,10 @@ func AddDefaultNetworkInterface(
 	vm *vmopv1.VirtualMachine) (bool, error) {
 
 	if vm.Spec.Network == nil || len(vm.Spec.Network.Interfaces) == 0 {
-		// Continue to support this ad-hoc v1a1 annotation. I don't think need or want to have
-		// this annotation in v1a2: Disabled mostly already covers it. We could map between the
-		// two for version conversion, but they do mean slightly different things, and kind of
-		// complicated to know what to do like if the annotation is removed.
-		if _, ok := vm.Annotations[v1alpha1.NoDefaultNicAnnotation]; ok {
-			return false, nil
-		}
-
-		// Skip lookup entirely when networking is disabled — no NIC will be
-		// created, so there is nothing to reject admission over.
-		if vm.Spec.Network != nil && vm.Spec.Network.Disabled {
+		// Skip lookup entirely when the VM asks for no default NIC (networking
+		// is disabled, or the v1a1 annotation is set): no NIC will be created,
+		// so there is nothing to reject admission over.
+		if vmopv1util.NoDefaultNIC(vm) {
 			return false, nil
 		}
 

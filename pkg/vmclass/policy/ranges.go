@@ -44,22 +44,28 @@ func intersectRange[T any](
 		return a, false
 	}
 
+	if above(a.Max, b.Max) {
+		issues.exceedsLimitsf(field, "max %s narrowed to %s", str(*a.Max), str(*b.Max))
+	}
+	if above(b.Min, a.Min) {
+		issues.exceedsLimitsf(field, "min %s narrowed to %s", str(*a.Min), str(*b.Min))
+	}
+
 	out := a
-	switch {
-	case above(a.Max, b.Max):
-		issues.narrowedf(field, "max %s narrowed to %s", str(*a.Max), str(*b.Max))
-		out.Max = b.Max
-	case a.Max == nil:
-		out.Max = b.Max
-	}
-	switch {
-	case above(b.Min, a.Min):
-		issues.narrowedf(field, "min %s narrowed to %s", str(*a.Min), str(*b.Min))
-		out.Min = b.Min
-	case a.Min == nil:
-		out.Min = b.Min
-	}
+	out.Min, out.Max = narrowBounds(a.Min, a.Max, b.Min, b.Max, compare)
 	return out, true
+}
+
+// narrowBounds returns the larger min and the smaller max. A bound that one
+// side leaves open takes the other side's bound.
+func narrowBounds[T any](lo, hi, blo, bhi *T, compare func(x, y T) int) (*T, *T) {
+	if blo != nil && (lo == nil || compare(*blo, *lo) > 0) {
+		lo = blo
+	}
+	if bhi != nil && (hi == nil || compare(*bhi, *hi) < 0) {
+		hi = bhi
+	}
+	return lo, hi
 }
 
 // defaultWithin reports whether a's default is within b's min and max, and
@@ -76,12 +82,8 @@ func defaultWithin[T any](
 		where = " " + where
 	}
 	if d := a.Default; d != nil {
-		if b.Max != nil && compare(*d, *b.Max) > 0 {
-			issues.notCompliantf(field, "default %s is above the maximum %s%s", str(*d), str(*b.Max), where)
-			return false
-		}
-		if b.Min != nil && compare(*d, *b.Min) < 0 {
-			issues.notCompliantf(field, "default %s is below the minimum %s%s", str(*d), str(*b.Min), where)
+		if ok, why := checkBounds(b.Min, b.Max, *d, compare, str); !ok {
+			issues.notCompliantf(field, "default %s %s%s", str(*d), why, where)
 			return false
 		}
 	}

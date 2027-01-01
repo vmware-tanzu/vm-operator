@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package policy combines two VirtualMachineClass policies into the narrower
-// one. The same rules narrow a class by a zone's hardware and, in Milestone 2,
-// a child class by its parent.
+// one, and checks a VM against the result. The same rules narrow a class by a
+// zone's hardware and, in Milestone 2, a child class by its parent.
 package policy
 
 import (
@@ -13,26 +13,40 @@ import (
 	"strings"
 )
 
+// Issue is one field that is not compliant or exceeds a limit. Path is the
+// field's path and Message says why, without the path.
+type Issue struct {
+	Path    string
+	Message string
+}
+
+// String returns the path and the message, for example
+// "spec.cpu: 8 is above the maximum 4".
+func (i Issue) String() string {
+	return i.Path + ": " + i.Message
+}
+
 // ComplianceIssues collects how an intersected policy differs from what the left
-// policy asks for. A limit on a field or bound that the left policy leaves open is
+// policy asks for, or how a VM differs from its policy (Check fills only
+// NotCompliant). A limit on a field or bound that the left policy leaves open is
 // not an issue.
 type ComplianceIssues struct {
 	// NotCompliant names the fields that have no valid intersection, which
 	// Intersect omits from the result, and the fields whose default
 	// CheckDefaults rejects, which stay in it.
-	NotCompliant []string
+	NotCompliant []Issue
 
-	// Narrowed names the fields whose intersection is valid but narrower
+	// ExceedsLimits names the fields whose intersection is valid but narrower
 	// than the left policy.
-	Narrowed []string
+	ExceedsLimits []Issue
 }
 
 func (i *ComplianceIssues) notCompliantf(field, format string, args ...any) {
-	i.NotCompliant = append(i.NotCompliant, field+": "+fmt.Sprintf(format, args...))
+	i.NotCompliant = append(i.NotCompliant, Issue{Path: field, Message: fmt.Sprintf(format, args...)})
 }
 
-func (i *ComplianceIssues) narrowedf(field, format string, args ...any) {
-	i.Narrowed = append(i.Narrowed, field+": "+fmt.Sprintf(format, args...))
+func (i *ComplianceIssues) exceedsLimitsf(field, format string, args ...any) {
+	i.ExceedsLimits = append(i.ExceedsLimits, Issue{Path: field, Message: fmt.Sprintf(format, args...)})
 }
 
 // NotCompliantf records a field that is not compliant.
@@ -42,10 +56,14 @@ func (i *ComplianceIssues) NotCompliantf(field, format string, args ...any) {
 
 // Empty returns true when there are no issues.
 func (i *ComplianceIssues) Empty() bool {
-	return len(i.NotCompliant) == 0 && len(i.Narrowed) == 0
+	return len(i.NotCompliant) == 0 && len(i.ExceedsLimits) == 0
 }
 
 // Message lists every field, not compliant ones first.
 func (i *ComplianceIssues) Message() string {
-	return strings.Join(append(slices.Clone(i.NotCompliant), i.Narrowed...), "; ")
+	all := make([]string, 0, len(i.NotCompliant)+len(i.ExceedsLimits))
+	for _, is := range slices.Concat(i.NotCompliant, i.ExceedsLimits) {
+		all = append(all, is.String())
+	}
+	return strings.Join(all, "; ")
 }

@@ -36,15 +36,15 @@ const (
 	// resolved to a valid policy in a zone. The message names each such field, and
 	// the inventory of the class omits it. A field is still shown when only its
 	// default is not valid, at the hardware version that a VM gets by default. This
-	// reason takes precedence over VirtualMachineClassReasonNarrowed.
+	// reason takes precedence over VirtualMachineClassReasonExceedsLimits.
 	VirtualMachineClassReasonNotCompliant = "NotCompliant"
 
-	// VirtualMachineClassReasonNarrowed is the reason for a False
+	// VirtualMachineClassReasonExceedsLimits is the reason for a False
 	// VirtualMachineClassCompatible condition when every section is valid in
 	// every zone but at least one is narrower than the class asks, for example a
 	// bound above the zone's hardware or a device the zone lacks. The section
 	// shows the narrowed policy, and the message names each narrowed field.
-	VirtualMachineClassReasonNarrowed = "Narrowed"
+	VirtualMachineClassReasonExceedsLimits = "ExceedsLimits"
 
 	// VirtualMachineClassReasonResourcesNotAvailable is the reason for a
 	// False VirtualMachineClassReady condition on an inventory of one class when

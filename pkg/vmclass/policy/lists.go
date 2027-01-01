@@ -213,6 +213,8 @@ func ResolveVGPUs(
 	}
 }
 
+// vgpuDenied reports whether the vGPU profile name matches an entry of the
+// denied list.
 func vgpuDenied(p *vmopv1.VGPUDeviceListPolicy, name string) bool {
 	return slices.ContainsFunc(p.Denied, func(m vmopv1.VGPUDeviceMatcher) bool {
 		return matchPattern(m.ProfileName, name)
@@ -307,7 +309,8 @@ func deviceMatches(m vmopv1.DynamicDirectPathIODeviceMatcher, vendorID, deviceID
 		(m.DeviceID == nil || *m.DeviceID == deviceID)
 }
 
-// deviceDenied is vgpuDenied for Dynamic DirectPath I/O devices.
+// deviceDenied reports whether the vendor ID and device ID match an entry of
+// the denied list.
 func deviceDenied(p *vmopv1.DynamicDirectPathIODeviceListPolicy, vendorID, deviceID int64) bool {
 	return slices.ContainsFunc(p.Denied, func(m vmopv1.DynamicDirectPathIODeviceMatcher) bool {
 		return deviceMatches(m, vendorID, deviceID)

@@ -16,8 +16,6 @@ import (
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/serializer/yaml"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	k8syaml "sigs.k8s.io/yaml"
 
@@ -126,7 +124,7 @@ func BackupVirtualMachine(opts BackupVirtualMachineOptions) (result error) {
 		})
 	}
 
-	pvcDiskData, classicDiskData, err := getDesiredDiskDataForBackup(opts)
+	pvcDiskData, classicDiskData, err := getDesiredDiskDataForBackup(opts, curExCfg)
 	if err != nil {
 		opts.VMCtx.Logger.Error(err, "failed to get disk data for backup")
 		return err
@@ -331,6 +329,42 @@ func getEncodedVMYaml(vm *vmopv1.VirtualMachine) (string, error) {
 	return pkgutil.EncodeGzipBase64(string(vmYAML))
 }
 
+// getBackupMetadata returns the metadata of an object from its backup YAML.
+//
+// Only the metadata is needed to tell if a backup is up-to-date, and parsing the
+// rest of the YAML, such as a Secret's data, is expensive. The backup is written
+// by k8syaml.Marshal, so only the lines with a top-level field start with a
+// letter, and the metadata is the "metadata:" line and the lines after it up to
+// the next field. Do not look for lines that are not indented instead: YAML has
+// line breaks other than \n, and a line can start with one of those.
+//
+// All of the YAML is parsed if it has no such line, for example if it is JSON.
+func getBackupMetadata(objYAML string) (metav1.ObjectMeta, error) {
+	var (
+		metadataYAML strings.Builder
+		inMetadata   bool
+	)
+
+	for line := range strings.Lines(objYAML) {
+		if isTopLevel := line[0] >= 'a' && line[0] <= 'z'; isTopLevel {
+			inMetadata = strings.HasPrefix(line, "metadata:")
+		}
+		if inMetadata {
+			metadataYAML.WriteString(line)
+		}
+	}
+	if metadataYAML.Len() == 0 {
+		metadataYAML.WriteString(objYAML)
+	}
+
+	var obj metav1.PartialObjectMetadata
+	if err := k8syaml.Unmarshal([]byte(metadataYAML.String()), &obj); err != nil {
+		return metav1.ObjectMeta{}, fmt.Errorf("failed to unmarshal backup metadata: %w", err)
+	}
+
+	return obj.ObjectMeta, nil
+}
+
 // isVMBackupUpToDate returns true if none of the following fields of the VM are
 // changed compared to the existing backup:
 // - generation (spec changes); annotations; labels.
@@ -344,9 +378,8 @@ func isVMBackupUpToDate(vm *vmopv1.VirtualMachine, backup string) (bool, error) 
 		return false, err
 	}
 
-	backupVM := metav1.PartialObjectMetadata{}
-	decUnstructured := yaml.NewDecodingSerializer(unstructured.UnstructuredJSONScheme)
-	if _, _, err := decUnstructured.Decode([]byte(backupYAML), nil, &backupVM); err != nil {
+	backupVM, err := getBackupMetadata(backupYAML)
+	if err != nil {
 		return false, err
 	}
 
@@ -424,23 +457,50 @@ func getBackupResourceVersions(ecResourceData string) (map[string]string, error)
 	}
 
 	resourceVersions := map[string]string{}
-	decUnstructured := yaml.NewDecodingSerializer(unstructured.UnstructuredJSONScheme)
 	resourcesYAML := strings.Split(decoded, "\n---\n")
 	for _, resYAML := range resourcesYAML {
 		if resYAML != "" {
 			resYAML = strings.TrimSpace(resYAML)
-			res := &unstructured.Unstructured{}
-			if _, _, err := decUnstructured.Decode([]byte(resYAML), nil, res); err != nil {
+			res, err := getBackupMetadata(resYAML)
+			if err != nil {
 				continue
 			}
-			resourceVersions[string(res.GetUID())] = res.GetResourceVersion()
+			resourceVersions[string(res.UID)] = res.ResourceVersion
 		}
 	}
 
 	return resourceVersions, nil
 }
 
-func getDesiredDiskDataForBackup(opts BackupVirtualMachineOptions) (string, string, error) {
+// encodeDiskDataForBackup returns the encoded and gzipped JSON of the given disk
+// data, or an empty string if there is none. The current backup is returned as-is
+// if it already contains the same data. Comparing the decoded data avoids having
+// to compress it on every reconcile, and does not mistake a difference in how the
+// data was compressed for a change.
+func encodeDiskDataForBackup[T any](diskData []T, curBackup string) (string, error) {
+	if len(diskData) == 0 {
+		return "", nil
+	}
+
+	diskDataJSON, err := json.Marshal(diskData)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal disk data: %w", err)
+	}
+
+	// Ignore a decode error so that an invalid backup is replaced.
+	if cur, err := pkgutil.TryToDecodeBase64Gzip([]byte(curBackup)); err == nil && cur == string(diskDataJSON) {
+		return curBackup, nil
+	}
+
+	return pkgutil.EncodeGzipBase64(string(diskDataJSON))
+}
+
+// getDesiredDiskDataForBackup returns the encoded and gzipped PVC and classic
+// disk data. The value from the given ExtraConfig is returned for data that is
+// already up-to-date.
+func getDesiredDiskDataForBackup(
+	opts BackupVirtualMachineOptions,
+	extraConfig pkgutil.OptionValues) (string, string, error) {
 
 	deviceList := object.VirtualDeviceList(opts.VMCtx.MoVM.Config.Hardware.Device)
 
@@ -469,29 +529,18 @@ func getDesiredDiskDataForBackup(opts BackupVirtualMachineOptions) (string, stri
 		}
 	}
 
-	var pvcDiskDataBackup string
-	if len(pvcDiskData) > 0 {
-		pvcDiskDataJSON, err := json.Marshal(pvcDiskData)
-		if err != nil {
-			return "", "", err
-		}
-		pvcDiskDataBackup, err = pkgutil.EncodeGzipBase64(string(pvcDiskDataJSON))
-		if err != nil {
-			return "", "", err
-		}
+	curPVCDiskData, _ := extraConfig.GetString(backupapi.PVCDiskDataExtraConfigKey)
+	pvcDiskDataBackup, err := encodeDiskDataForBackup(pvcDiskData, curPVCDiskData)
+	if err != nil {
+		return "", "", err
 	}
 
 	var classicDiskDataBackup string
-	if len(classicDiskData) > 0 {
-		if pkgcfg.FromContext(opts.VMCtx.Context).Features.VMIncrementalRestore {
-			classicDiskDataJSON, err := json.Marshal(classicDiskData)
-			if err != nil {
-				return "", "", err
-			}
-			classicDiskDataBackup, err = pkgutil.EncodeGzipBase64(string(classicDiskDataJSON))
-			if err != nil {
-				return "", "", err
-			}
+	if pkgcfg.FromContext(opts.VMCtx.Context).Features.VMIncrementalRestore {
+		curClassicDiskData, _ := extraConfig.GetString(backupapi.ClassicDiskDataExtraConfigKey)
+		classicDiskDataBackup, err = encodeDiskDataForBackup(classicDiskData, curClassicDiskData)
+		if err != nil {
+			return "", "", err
 		}
 	}
 

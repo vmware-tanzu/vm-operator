@@ -5,6 +5,9 @@
 package virtualmachine_test
 
 import (
+	"bytes"
+	"compress/gzip"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 
@@ -423,6 +426,10 @@ func backupTests() {
 							vmCtx.VM.Annotations[vmopv1.VirtualMachineBackupVersionAnnotation] = vT2
 						}
 
+						// Verify values that look like top-level YAML fields are compared correctly.
+						vmCtx.VM.Annotations["multi-line"] = "a: b\n\nkind: c\nmetadata:\n  name: d\nspec: e\n"
+						vmCtx.VM.Labels["after-multi-line"] = "true"
+
 						vmBackupStr = getExpectedBackupObjectYAML(vmCtx.VM.DeepCopy())
 						vmYAMLEncoded, err := pkgutil.EncodeGzipBase64(vmBackupStr)
 						Expect(err).NotTo(HaveOccurred())
@@ -472,6 +479,33 @@ func backupTests() {
 							Expect(vmCtx.VM.Annotations[vmopv1.VirtualMachineBackupVersionAnnotation]).To(Equal(vT2))
 						}
 					})
+
+					It("Should replace an existing backup that has no metadata", func() {
+						noMetadata, err := pkgutil.EncodeGzipBase64("apiVersion: v1\nkind: a\nspec:\n  metadata:\n    name: b\n")
+						Expect(err).NotTo(HaveOccurred())
+						_, err = vcVM.Reconfigure(vmCtx, vimtypes.VirtualMachineConfigSpec{
+							ExtraConfig: []vimtypes.BaseOptionValue{
+								&vimtypes.OptionValue{
+									Key:   backupapi.VMResourceYAMLExtraConfigKey,
+									Value: noMetadata,
+								},
+							},
+						})
+						Expect(err).NotTo(HaveOccurred())
+						Expect(vcVM.Properties(vmCtx, vcVM.Reference(), vsphere.VMUpdatePropertiesSelector, &vmCtx.MoVM)).To(Succeed())
+
+						backupOpts := virtualmachine.BackupVirtualMachineOptions{
+							VMCtx: vmCtx,
+							VcVM:  vcVM,
+						}
+						if IncrementalRestore {
+							backupOpts.BackupVersion = vT3
+						}
+
+						Expect(virtualmachine.BackupVirtualMachine(backupOpts)).To(MatchError(virtualmachine.ErrBackingUp))
+						expectedVMYAML := getExpectedBackupObjectYAML(vmCtx.VM.DeepCopy())
+						verifyBackupDataInExtraConfig(ctx, vcVM, backupapi.VMResourceYAMLExtraConfigKey, expectedVMYAML, true)
+					})
 				})
 			})
 
@@ -490,8 +524,14 @@ func backupTests() {
 							// Add last-apply annotation and managed fields to verify they are not backed up in ExtraConfig.
 							Annotations: map[string]string{
 								corev1.LastAppliedConfigAnnotation: "last-applied-secret",
+								// Verify a line break that is not \n does not affect the backup check.
+								"line-separator": "a\n\u2028",
 							},
 							ManagedFields: fakeManagedFields,
+						},
+						// Verify data that looks like top-level YAML fields does not affect the backup check.
+						StringData: map[string]string{
+							"user-data": "#cloud-config\n\nkind: a\nmetadata:\n  uid: b\n  resourceVersion: c\n",
 						},
 					}
 				)
@@ -800,6 +840,59 @@ func backupTests() {
 							Expect(vmCtx.VM.Annotations[vmopv1.VirtualMachineBackupVersionAnnotation]).To(Equal(vT2))
 						}
 					})
+
+					DescribeTable("Existing PVC disk data in ExtraConfig",
+						func(encode func(string) string, expectedErr error) {
+							dummyPVC := builder.DummyPersistentVolumeClaim()
+							diskDataJSON, err := json.Marshal([]backupapi.PVCDiskData{
+								{
+									FileName:    vcSimDiskFileName,
+									PVCName:     dummyPVC.Name,
+									AccessModes: backupapi.ToPersistentVolumeAccessModes(dummyPVC.Spec.AccessModes),
+									UUID:        vcSimDiskUUID,
+								},
+							})
+							Expect(err).NotTo(HaveOccurred())
+
+							existing := encode(string(diskDataJSON))
+							_, err = vcVM.Reconfigure(vmCtx, vimtypes.VirtualMachineConfigSpec{
+								ExtraConfig: []vimtypes.BaseOptionValue{
+									&vimtypes.OptionValue{
+										Key:   backupapi.PVCDiskDataExtraConfigKey,
+										Value: existing,
+									},
+								},
+							})
+							Expect(err).NotTo(HaveOccurred())
+							Expect(vcVM.Properties(vmCtx, vcVM.Reference(), vsphere.VMUpdatePropertiesSelector, &vmCtx.MoVM)).To(Succeed())
+
+							err = virtualmachine.BackupVirtualMachine(virtualmachine.BackupVirtualMachineOptions{
+								VMCtx:         vmCtx,
+								VcVM:          vcVM,
+								DiskUUIDToPVC: map[string]corev1.PersistentVolumeClaim{vcSimDiskUUID: *dummyPVC},
+								BackupVersion: vT2,
+							})
+							if expectedErr == nil {
+								Expect(err).NotTo(HaveOccurred())
+								verifyBackupDataInExtraConfig(ctx, vcVM, backupapi.PVCDiskDataExtraConfigKey, existing, false)
+							} else {
+								Expect(err).To(MatchError(expectedErr))
+								verifyBackupDataInExtraConfig(ctx, vcVM, backupapi.PVCDiskDataExtraConfigKey, string(diskDataJSON), true)
+							}
+						},
+						Entry("Should skip the backup when the data is the same",
+							func(s string) string { return encodeGzipBase64Level(s, gzip.DefaultCompression) }, nil),
+						Entry("Should skip the backup when the same data was compressed differently",
+							func(s string) string { return encodeGzipBase64Level(s, gzip.NoCompression) }, nil),
+						Entry("Should replace the backup when the data is different",
+							func(string) string { return encodeGzipBase64Level("[]", gzip.DefaultCompression) }, virtualmachine.ErrBackingUp),
+						Entry("Should replace the backup when the data is truncated",
+							func(s string) string {
+								data, err := base64.StdEncoding.DecodeString(encodeGzipBase64Level(s, gzip.DefaultCompression))
+								Expect(err).NotTo(HaveOccurred())
+								return base64.StdEncoding.EncodeToString(data[:len(data)-4])
+							}, virtualmachine.ErrBackingUp),
+					)
 
 					It("Should clear PVC disk data in ExtraConfig when no PVCs", func() {
 						dummyPVC := builder.DummyPersistentVolumeClaim()
@@ -1228,6 +1321,16 @@ func verifyBackupDataInExtraConfig(
 	} else {
 		Expect(ecValRaw).To(Equal(expectedVal))
 	}
+}
+
+func encodeGzipBase64Level(s string, level int) string {
+	var buf bytes.Buffer
+	w, err := gzip.NewWriterLevel(&buf, level)
+	Expect(err).NotTo(HaveOccurred())
+	_, err = w.Write([]byte(s))
+	Expect(err).NotTo(HaveOccurred())
+	Expect(w.Close()).To(Succeed())
+	return base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 
 func getExpectedBackupObjectYAML(obj client.Object) string {

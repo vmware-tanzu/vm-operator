@@ -9,7 +9,26 @@ import (
 	"compress/gzip"
 	"encoding/base64"
 	"io"
+	"sync"
 )
+
+var (
+	// gzipWriterPool and gzipReaderPool reuse compression state, since each new
+	// writer allocates several hundred KiB and each new reader about 40 KiB.
+	// Resetting a writer does not change its output, which matters because
+	// callers compare encoded data to detect changes.
+	gzipWriterPool = sync.Pool{
+		New: func() any { return gzip.NewWriter(io.Discard) },
+	}
+	gzipReaderPool = sync.Pool{
+		New: func() any { return new(gzip.Reader) },
+	}
+)
+
+// isGzip returns true if the data starts with the gzip magic number.
+func isGzip(data []byte) bool {
+	return len(data) >= 2 && data[0] == 0x1f && data[1] == 0x8b
+}
 
 // Base64Decode returns a byte slice decoded from a base64 byte slice.
 func Base64Decode(src []byte) ([]byte, error) {
@@ -34,7 +53,10 @@ func TryToDecodeBase64Gzip(data []byte) (string, error) {
 	}
 
 	gzipOrPlainText := data
-	for {
+	// The gzip magic number is not valid base64, so there is no need to try to
+	// decode the data again once it has been found.
+	// Stop at empty data too, since decoding it always succeeds.
+	for len(gzipOrPlainText) > 0 && !isGzip(gzipOrPlainText) {
 		decoded, err := Base64Decode(data)
 		if err != nil {
 			break
@@ -43,9 +65,10 @@ func TryToDecodeBase64Gzip(data []byte) (string, error) {
 		gzipOrPlainText = data
 	}
 
-	r, err := gzip.NewReader(bytes.NewReader(gzipOrPlainText))
-	if err != nil {
-		//nolint:nilerr
+	r := gzipReaderPool.Get().(*gzip.Reader)
+	defer gzipReaderPool.Put(r)
+
+	if err := r.Reset(bytes.NewReader(gzipOrPlainText)); err != nil {
 		return string(gzipOrPlainText), nil
 	}
 
@@ -61,7 +84,14 @@ func TryToDecodeBase64Gzip(data []byte) (string, error) {
 // using base64.
 func EncodeGzipBase64(s string) (string, error) {
 	var zbuf bytes.Buffer
-	zw := gzip.NewWriter(&zbuf)
+	zw := gzipWriterPool.Get().(*gzip.Writer)
+	defer func() {
+		// Do not retain the output buffer while the writer is in the pool.
+		zw.Reset(io.Discard)
+		gzipWriterPool.Put(zw)
+	}()
+	zw.Reset(&zbuf)
+
 	if _, err := zw.Write([]byte(s)); err != nil {
 		return "", err
 	}

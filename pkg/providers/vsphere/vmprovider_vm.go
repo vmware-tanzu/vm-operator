@@ -2004,7 +2004,8 @@ func (vs *vSphereVMProvider) vmCreateDoPlacement(
 	}
 
 	pvcZones, err := kubeutil.GetPVCZoneConstraints(
-		createArgs.Storage.StorageClasses,
+		vmCtx,
+		createArgs.Storage.Resolver,
 		createArgs.Storage.PVCs,
 		vmCtx.VM.Name)
 	if err != nil {
@@ -2770,23 +2771,25 @@ func (vs *vSphereVMProvider) vmCreateGetStoragePrereqs(
 		createArgs.DatastoreMoID = datastore.Reference().Value
 	}
 
-	vmStorage, err := storage.GetVMStorageData(vmCtx, vs.k8sClient)
-	if err != nil {
+	storageError := func(err error) error {
 		reason, msg := errToConditionReasonAndMessage(err)
 		pkgcond.MarkFalse(vmCtx.VM, vmopv1.VirtualMachineConditionStorageReady, reason, "%s", msg)
 		return err
 	}
 
-	storageProfileID, err := kubeutil.GetStoragePolicyID(vmCtx, vs.k8sClient, *vmCtx.VM)
+	vmStorage, err := storage.GetVMStorageData(vmCtx, vs.k8sClient)
 	if err != nil {
-		return err
+		return storageError(err)
 	}
 
-	// The profile ID was read from the VM's StorageClass or VolumeAttributesClass
-	// above, so there is no need to list them again to confirm it exists.
-	isEnc, err := kubeutil.IsEncryptedStoragePolicy(vmCtx, vs.k8sClient, storageProfileID)
+	storageProfileID, err := vmStorage.Resolver.PolicyIDForVM(vmCtx, vmCtx.VM)
 	if err != nil {
-		return err
+		return storageError(fmt.Errorf("failed to resolve VM storage policy: %w", err))
+	}
+
+	isEnc, err := vmStorage.Resolver.IsEncryptedPolicy(vmCtx, storageProfileID)
+	if err != nil {
+		return storageError(fmt.Errorf("failed to check encryption for VM storage policy %s: %w", storageProfileID, err))
 	}
 
 	var hostLocalPVCs []corev1.PersistentVolumeClaim
@@ -2796,22 +2799,16 @@ func (vs *vSphereVMProvider) vmCreateGetStoragePrereqs(
 		// be missing or not reconciled yet. Failing here returns an ordinary
 		// error, so the VM is retried with backoff instead of waiting on a PVC
 		// change that may never come.
-		hostLocalPVCs, err = hostLocalPVCsForVM(
-			vmCtx, vs.k8sClient, vmCtx.VM.Name, vmStorage)
+		hostLocalPVCs, err = hostLocalPVCsForVM(vmCtx, vmCtx.VM.Name, vmStorage)
 		if err != nil {
-			err = fmt.Errorf("failed to determine host-local PVCs: %w", err)
-			reason, msg := errToConditionReasonAndMessage(err)
-			pkgcond.MarkFalse(vmCtx.VM, vmopv1.VirtualMachineConditionStorageReady, reason, "%s", msg)
-			return err
+			return storageError(err)
 		}
 	}
 
 	provisioningType, err := virtualmachine.GetDefaultDiskProvisioningType(
 		vmCtx, vcClient, storageProfileID)
 	if err != nil {
-		reason, msg := errToConditionReasonAndMessage(err)
-		pkgcond.MarkFalse(vmCtx.VM, vmopv1.VirtualMachineConditionStorageReady, reason, "%s", msg)
-		return err
+		return storageError(err)
 	}
 
 	createArgs.Storage = vmStorage
@@ -3214,98 +3211,71 @@ func (vs *vSphereVMProvider) vmCreateGenConfigSpecImagePVCDataSourceRefs(
 		vmCtx.VM,
 		&createArgs.ConfigSpec)
 
+	// Match image disks to spec volumes by target ID. Use the same PVC
+	// snapshot for disk capacity and policy as for placement.
+	pvcs := make(map[string]*corev1.PersistentVolumeClaim, len(createArgs.Storage.PVCs))
+	for i := range createArgs.Storage.PVCs {
+		pvc := &createArgs.Storage.PVCs[i]
+		pvcs[pvc.Name] = pvc
+	}
+
 	var errs []error
-
-	// Update any disks' storage policies / sizes based on values from PVCs that
-	// refer back to a disk from spec.volumes. This mapping occurs by way of the
-	// target ID of a disk from the configSpec, where disk devices originate
-	// from the image. If the target ID from a configSpec appears in the VM's
-	// spec.volumes list, then check if that list member points to a PVC. If so,
-	// grab the PVC's storage policy and size and apply them to the disk device
-	// in the configSpec.
 	for _, dc := range createArgs.ConfigSpec.DeviceChange {
-		if ds := dc.GetVirtualDeviceConfigSpec(); ds != nil {
-			if disk, ok := ds.Device.(*vimtypes.VirtualDisk); ok {
-				if c, ok := info.Controllers[disk.ControllerKey]; ok {
-					var (
-						ct = c.Type
-						cb = c.Bus
-						un = disk.UnitNumber
-					)
-					if ct != "" && un != nil {
-						diskTID := vmopv1util.TargetID{
-							ControllerType: ct,
-							ControllerBus:  cb,
-							UnitNumber:     *un,
-						}.String()
-
-						if vol, ok := info.Volumes[diskTID]; ok {
-
-							if pvc := vol.PersistentVolumeClaim; pvc != nil {
-								if claimName := pvc.ClaimName; claimName != "" {
-
-									logger.Info("Updating disk device from PVC",
-										"targetID", diskTID,
-										"volume", vol)
-
-									if err := vs.updateDiskDeviceFromPVC(
-										vmCtx,
-										claimName,
-										createArgs.Storage.StorageClassToPolicyID,
-										ds,
-										disk); err != nil {
-
-										errs = append(errs, err)
-									}
-								}
-							}
-						}
-					}
-				}
-			}
+		ds := dc.GetVirtualDeviceConfigSpec()
+		if ds == nil {
+			continue
 		}
-	}
+		disk, ok := ds.Device.(*vimtypes.VirtualDisk)
+		if !ok || disk.UnitNumber == nil {
+			continue
+		}
+		c, ok := info.Controllers[disk.ControllerKey]
+		if !ok || c.Type == "" {
+			continue
+		}
+		targetID := vmopv1util.TargetID{
+			ControllerType: c.Type,
+			ControllerBus:  c.Bus,
+			UnitNumber:     *disk.UnitNumber,
+		}.String()
+		vol := info.Volumes[targetID]
+		if vol == nil {
+			continue
+		}
+		claim := vol.PersistentVolumeClaim
+		if claim == nil || claim.ClaimName == "" || claim.InstanceVolumeClaim != nil {
+			continue
+		}
 
-	if len(errs) > 0 {
-		return apierrorsutil.NewAggregate(errs)
+		logger.Info("Updating disk device from PVC", "targetID", targetID, "volume", vol)
+		pvc := pvcs[claim.ClaimName]
+		if pvc == nil {
+			errs = append(errs, fmt.Errorf("missing storage data for PVC %q", claim.ClaimName))
+			continue
+		}
+		policyID, err := createArgs.Storage.Resolver.PolicyIDForPVC(vmCtx, pvc)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("failed to resolve policy for PVC %q: %w", pvc.Name, err))
+			continue
+		}
+		if policyID == "" {
+			errs = append(errs, fmt.Errorf("pvc %s has no storage class", ctrlclient.ObjectKeyFromObject(pvc)))
+			continue
+		}
+		updateDiskDeviceFromPVC(pvc, policyID, ds, disk)
 	}
-
-	return nil
+	return apierrorsutil.NewAggregate(errs)
 }
 
-func (vs *vSphereVMProvider) updateDiskDeviceFromPVC(
-	vmCtx pkgctx.VirtualMachineContext,
-	claimName string,
-	storageClassToPolicyID map[string]string,
+func updateDiskDeviceFromPVC(
+	pvc *corev1.PersistentVolumeClaim,
+	policyID string,
 	deviceSpec *vimtypes.VirtualDeviceConfigSpec,
 	disk *vimtypes.VirtualDisk,
-) error {
-
-	pvc := &corev1.PersistentVolumeClaim{}
-	key := ctrlclient.ObjectKey{
-		Namespace: vmCtx.VM.Namespace,
-		Name:      claimName,
-	}
-
-	if err := vs.k8sClient.Get(vmCtx, key, pvc); err != nil {
-		return fmt.Errorf(
-			"failed to get pvc %s for the specified claim: %w", key, err,
-		)
-	}
-
-	scn := pvc.Spec.StorageClassName
-	if scn == nil {
-		return fmt.Errorf("pvc %s has no storage class", key)
-	}
-
-	pid, ok := storageClassToPolicyID[*scn]
-	if !ok || pid == "" {
-		return fmt.Errorf("failed to find policy for storage class %q", *scn)
-	}
-
+) {
 	deviceSpec.Profile = []vimtypes.BaseVirtualMachineProfileSpec{
 		&vimtypes.VirtualMachineDefinedProfileSpec{
-			ProfileId: pid,
+			ProfileId: policyID,
 		},
 	}
 
@@ -3317,8 +3287,6 @@ func (vs *vSphereVMProvider) updateDiskDeviceFromPVC(
 			}
 		}
 	}
-
-	return nil
 }
 
 func (vs *vSphereVMProvider) getConfigSpecFromVM(

@@ -130,6 +130,47 @@ var _ = Describe("GetSelectedNodeForWFFCPVC", func() {
 			Expect(isZone).To(BeFalse())
 		})
 
+		It("keeps the host mapping only for the current resolver", func() {
+			resolver := kubeutil.NewStoragePolicyResolver(client)
+			selected, _, err := resolver.SelectedNodeForWFFCPVC(ctx, vm, &pvc, &sc)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(selected).To(Equal(nodeName))
+
+			Expect(client.Delete(ctx, &corev1.Node{
+				ObjectMeta: metav1.ObjectMeta{Name: nodeName},
+			})).To(Succeed())
+			selected, _, err = resolver.SelectedNodeForWFFCPVC(ctx, vm, &pvc, &sc)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(selected).To(Equal(nodeName))
+
+			fresh := kubeutil.NewStoragePolicyResolver(client)
+			_, _, err = fresh.SelectedNodeForWFFCPVC(ctx, vm, &pvc, &sc)
+			Expect(err).To(MatchError(ContainSubstring(`failed to resolve node for host "host-42"`)))
+		})
+
+		It("resolves a different host and retries a missing Node", func() {
+			resolver := kubeutil.NewStoragePolicyResolver(client)
+			_, _, err := resolver.SelectedNodeForWFFCPVC(ctx, vm, &pvc, &sc)
+			Expect(err).ToNot(HaveOccurred())
+
+			vm.Status.Provider.HostID = "host-99"
+			_, _, err = resolver.SelectedNodeForWFFCPVC(ctx, vm, &pvc, &sc)
+			Expect(err).To(MatchError(ContainSubstring(`failed to resolve node for host "host-99"`)))
+
+			Expect(client.Create(ctx, &corev1.Node{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "node-99",
+					Annotations: map[string]string{
+						kubeutil.ESXHostMoIDNodeAnnotationKey: "host-99",
+					},
+				},
+			})).To(Succeed())
+			selected, isZone, err := resolver.SelectedNodeForWFFCPVC(ctx, vm, &pvc, &sc)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(selected).To(Equal("node-99"))
+			Expect(isZone).To(BeFalse())
+		})
+
 		When("VMWaitForFirstConsumerPVC is disabled", func() {
 			BeforeEach(func() {
 				pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {

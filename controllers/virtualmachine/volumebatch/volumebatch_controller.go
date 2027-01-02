@@ -13,7 +13,6 @@ import (
 
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
-	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
@@ -471,6 +470,7 @@ func (r *Reconciler) processBatchAttachmentAndFilterVolumeSpecs(
 		}
 	}
 
+	resolver := kubeutil.NewStoragePolicyResolver(r.Client)
 	for _, vol := range vmVolumeSpecsForBatch {
 		if vol.PersistentVolumeClaim == nil {
 			ctx.Logger.V(4).Info("PVC not set for Volume", "volName", vol.Name)
@@ -495,7 +495,7 @@ func (r *Reconciler) processBatchAttachmentAndFilterVolumeSpecs(
 		}
 
 		// Handle PVC with WFFC first since it handles PVCS that are unbound.
-		if err := r.handlePVCWithWFFC(ctx, vol, pvc); err != nil {
+		if err := r.handlePVCWithWFFC(ctx, vol, pvc, resolver); err != nil {
 			retErr = errOrNoRequeueErr(retErr,
 				fmt.Errorf("failed to handle PVC %s with WFFC for volume %s: %w",
 					pvc.Name, vol.Name, err))
@@ -554,7 +554,7 @@ func (r *Reconciler) processBatchAttachmentAndFilterVolumeSpecs(
 // pvcDataSourceRefPointsToVM reports whether the PVC's dataSourceRef selects
 // this VirtualMachine in the same API group (VM Operator classic placeholder PVCs).
 func pvcDataSourceRefPointsToVM(pvc *corev1.PersistentVolumeClaim, vm *vmopv1.VirtualMachine) bool {
-	return kubeutil.IsVirtualMachineDataSourceRef(*pvc, vm.Name)
+	return kubeutil.IsVirtualMachineDataSourceRef(pvc, vm.Name)
 }
 
 func (r *Reconciler) getPVC(
@@ -896,6 +896,7 @@ func (r *Reconciler) handlePVCWithWFFC(
 	ctx *pkgctx.VolumeContext,
 	volume vmopv1.VirtualMachineVolume,
 	pvc corev1.PersistentVolumeClaim,
+	resolver *kubeutil.StoragePolicyResolver,
 ) error {
 	if volume.PersistentVolumeClaim.InstanceVolumeClaim != nil {
 		return nil
@@ -918,20 +919,14 @@ func (r *Reconciler) handlePVCWithWFFC(
 		return nil
 	}
 
-	sc := &storagev1.StorageClass{}
-	if err := r.Get(ctx, client.ObjectKey{Name: *scName}, sc); err != nil {
+	sc, err := resolver.StorageClass(ctx, *scName)
+	if err != nil {
 		return fmt.Errorf("cannot get StorageClass: %w", err)
 	}
 
-	// Which node to hand off, if any, is decided in kubeutil so both volume
-	// controllers agree on it.
-	selectedNode, isZone, err := kubeutil.GetSelectedNodeForWFFCPVC(
-		ctx, r.Client, ctx.VM, pvc, *sc)
-	if err != nil {
+	selectedNode, isZone, err := resolver.SelectedNodeForWFFCPVC(ctx, ctx.VM, &pvc, sc)
+	if err != nil || selectedNode == "" {
 		return err
-	}
-	if selectedNode == "" {
-		return nil
 	}
 
 	selectedNodeIsZone := "false"

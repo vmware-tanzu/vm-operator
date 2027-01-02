@@ -57,6 +57,10 @@ type reconcileArgs struct {
 	encryptionClassName   string
 	useDefaultKeyProvider bool
 
+	// resolver is shared by the checks of the VM's and its PVCs' storage
+	// policies, so each class and policy is read once per reconcile.
+	resolver *kubeutil.StoragePolicyResolver
+
 	// underVAC is true when the VM already exists and specifies a
 	// VolumeAttributesClass while the StoragePolicyMutability capability is
 	// enabled, see kubeutil.IsVMUnderVAC.
@@ -209,6 +213,7 @@ func (r reconciler) Reconcile(
 			vm:         vm,
 			moVM:       moVM,
 			configSpec: configSpec,
+			resolver:   kubeutil.NewStoragePolicyResolver(k8sClient),
 		}
 	)
 
@@ -228,9 +233,8 @@ func (r reconciler) Reconcile(
 	// Check whether or not the VM's storage policy supports encryption. The
 	// policy comes from spec.volumeAttributesClassName when the VM is under a
 	// VolumeAttributesClass, since it takes precedence over spec.storageClass.
-	args.isEncStorPolicy, args.profileID, err = kubeutil.IsEncryptedStoragePolicyForVM(
+	args.isEncStorPolicy, args.profileID, err = args.resolver.IsEncryptedForVM(
 		ctx,
-		k8sClient,
 		vm)
 	if err != nil {
 		return err
@@ -573,7 +577,7 @@ func (r reconciler) reconcileUpdateFCDs(
 	// so it is easier to crossport and less likely to cause any other issues
 	// elsewhere. There are many improvements possible, both in this code and
 	// within the larger reconcile like not repeatability looking up the same
-	// storage class and key provider, and not fetching the PVCs multiple times.
+	// key provider, and not fetching the PVCs multiple times.
 	// We should also better report errors here on the individual volumes via
 	// its conditions.
 
@@ -646,9 +650,8 @@ func (r reconciler) reconcileUpdateFCDs(
 		// VolumeAttributesClass when it specifies one and the
 		// StoragePolicyMutability capability is enabled, otherwise from the
 		// PVC's StorageClass.
-		isEncStorPolicy, profileID, err := kubeutil.IsEncryptedStoragePolicyForPVC(
+		isEncStorPolicy, profileID, err := args.resolver.IsEncryptedForPVC(
 			ctx,
-			args.k8sClient,
 			pvc)
 		if err != nil {
 			logger.Error(err, "Failed to get encrypted storage policy",

@@ -1404,17 +1404,8 @@ func unitTestsReconcile() {
 			})
 
 			Context("PVC StorageClass is host-local", func() {
-				JustBeforeEach(func() {
-					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
-						config.Features.HostLocalStorage = true
-					})
-
-					// Host-local is detected from the storage policy's
-					// StorageLocality SPBM capability, which the storagepolicy
-					// controller surfaces on the StoragePolicy CR's status.
-					// Created here rather than via initObjects because the
-					// namespace comes from the context's config.
-					policyID := storageClass.Parameters["storagePolicyID"]
+				createStoragePolicy := func(policyID string, hostLocal bool) {
+					GinkgoHelper()
 					sp := &infrav1.StoragePolicy{
 						ObjectMeta: metav1.ObjectMeta{
 							Namespace: pkgcfg.FromContext(ctx).PodNamespace,
@@ -1423,8 +1414,17 @@ func unitTestsReconcile() {
 						Spec: infrav1.StoragePolicySpec{ID: policyID},
 					}
 					Expect(ctx.Client.Create(ctx, sp)).To(Succeed())
-					sp.Status.HostLocal = new(true)
+					sp.Status.HostLocal = &hostLocal
 					Expect(ctx.Client.Status().Update(ctx, sp)).To(Succeed())
+				}
+
+				JustBeforeEach(func() {
+					pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+						config.Features.HostLocalStorage = true
+					})
+
+					// The policy namespace comes from the context's config.
+					createStoragePolicy(storageClass.Parameters["storagePolicyID"], true)
 				})
 
 				// A host-local volume can only be reached from one host, so
@@ -1453,6 +1453,33 @@ func unitTestsReconcile() {
 						Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(wffcPVC), pvc)).To(Succeed())
 						Expect(pvc.Annotations).To(HaveKeyWithValue(storagehelpers.AnnSelectedNode, "esx-host-42.example.com"))
 						Expect(pvc.Annotations).To(HaveKeyWithValue(constants.CNSSelectedNodeIsZoneAnnotationKey, "false"))
+					})
+
+					It("selects a host and a zone for PVCs sharing a class when a VAC overrides one policy", func() {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.StoragePolicyMutability = true
+						})
+
+						vac := builder.DummyVolumeAttributesClass()
+						Expect(ctx.Client.Create(ctx, vac)).To(Succeed())
+						createStoragePolicy(vac.Parameters["storagePolicyID"], false)
+
+						second := boundPVC2.DeepCopy()
+						second.Status.Phase = corev1.ClaimPending
+						second.Spec.StorageClassName = &storageClass.Name
+						second.Spec.VolumeAttributesClassName = &vac.Name
+						Expect(ctx.Client.Create(ctx, second)).To(Succeed())
+						vm.Spec.Volumes = append(vm.Spec.Volumes, *vmVolumeWithPVC2)
+
+						Expect(reconciler.ReconcileNormal(volCtx)).To(Succeed())
+
+						first := &corev1.PersistentVolumeClaim{}
+						Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(wffcPVC), first)).To(Succeed())
+						Expect(first.Annotations).To(HaveKeyWithValue(storagehelpers.AnnSelectedNode, "esx-host-42.example.com"))
+						Expect(first.Annotations).To(HaveKeyWithValue(constants.CNSSelectedNodeIsZoneAnnotationKey, "false"))
+						Expect(ctx.Client.Get(ctx, client.ObjectKeyFromObject(second), second)).To(Succeed())
+						Expect(second.Annotations).To(HaveKeyWithValue(storagehelpers.AnnSelectedNode, zoneName))
+						Expect(second.Annotations).To(HaveKeyWithValue(constants.CNSSelectedNodeIsZoneAnnotationKey, "true"))
 					})
 
 					When("the VMWaitForFirstConsumerPVC feature is disabled", func() {

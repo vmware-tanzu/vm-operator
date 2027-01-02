@@ -1033,9 +1033,7 @@ var _ = Describe("CreateConfigSpecForPlacement", func() {
 
 	BeforeEach(func() {
 		baseConfigSpec = vimtypes.VirtualMachineConfigSpec{}
-		storageData = storage.VMStorageData{
-			StorageClassToPolicyID: map[string]string{},
-		}
+		storageData = storage.VMStorageData{}
 		diskPaths = nil
 
 		vm := builder.DummyVirtualMachine()
@@ -1364,7 +1362,8 @@ var _ = Describe("CreateConfigSpecForPlacement", func() {
 			})
 
 			builder.AddDummyInstanceStorageVolume(vmCtx.VM)
-			storageData.StorageClassToPolicyID[builder.DummyStorageClassName] = storagePolicyID
+			storageData.Resolver = kubeutil.NewStoragePolicyResolver(
+				builder.NewFakeClient(builder.DummyStorageClassWithID(storagePolicyID)))
 		})
 		It("ConfigSpec contains expected InstanceStorage devices", func() {
 			Expect(configSpec.DeviceChange).To(HaveLen(5))
@@ -3755,14 +3754,13 @@ var _ = Describe("CreateConfigSpecForPlacement PVC disks", func() {
 	BeforeEach(func() {
 		baseConfigSpec = vimtypes.VirtualMachineConfigSpec{}
 		diskPaths = nil
+		vmClass := builder.DummyStorageClassWithID("vm-policy-id")
+		vmClass.Name = "vm-sc"
+		pvcClass := builder.DummyStorageClassWithID("my-policy-id")
+		pvcClass.Name = "my-sc"
 		storageData = storage.VMStorageData{
-			StorageClassToPolicyID: map[string]string{
-				"my-sc": "my-policy-id",
-				"vm-sc": "vm-policy-id",
-			},
-			PVCToPolicyID: map[string]string{
-				"pvc-1": "my-policy-id",
-			},
+			Resolver: kubeutil.NewStoragePolicyResolver(builder.NewFakeClient(
+				vmClass, pvcClass, builder.DummyVolumeAttributesClassWithID("vac-policy-id"))),
 			PVCs: []corev1.PersistentVolumeClaim{
 				{
 					ObjectMeta: metav1.ObjectMeta{Name: "pvc-1"},
@@ -3811,9 +3809,28 @@ var _ = Describe("CreateConfigSpecForPlacement PVC disks", func() {
 		})
 	})
 
+	When("the VM is under a VolumeAttributesClass", func() {
+		BeforeEach(func() {
+			pkgcfg.SetContext(vmCtx, func(config *pkgcfg.Config) {
+				config.Features.StoragePolicyMutability = true
+			})
+			vmCtx.VM.Spec.VolumeAttributesClassName = builder.DummyVolumeAttributesClassName
+		})
+
+		It("uses the VM's effective policy for the first disk and the PVC's own policy for its disk", func() {
+			disks := findVirtualDiskDeviceChanges(configSpec)
+			Expect(disks).To(HaveLen(2))
+			Expect(disks[0].Profile[0].(*vimtypes.VirtualMachineDefinedProfileSpec).ProfileId).To(Equal("vac-policy-id"))
+			Expect(disks[1].Profile[0].(*vimtypes.VirtualMachineDefinedProfileSpec).ProfileId).To(Equal("my-policy-id"))
+		})
+	})
+
 	When("the PVC is under a VolumeAttributesClass with another policy", func() {
 		BeforeEach(func() {
-			storageData.PVCToPolicyID["pvc-1"] = "vac-policy-id"
+			pkgcfg.SetContext(vmCtx, func(config *pkgcfg.Config) {
+				config.Features.StoragePolicyMutability = true
+			})
+			storageData.PVCs[0].Spec.VolumeAttributesClassName = ptr.To(builder.DummyVolumeAttributesClassName)
 		})
 
 		It("carries the PVC's effective policy rather than its StorageClass's", func() {

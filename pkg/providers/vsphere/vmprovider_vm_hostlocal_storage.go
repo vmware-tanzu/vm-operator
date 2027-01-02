@@ -17,7 +17,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
 	storagehelpers "k8s.io/component-helpers/storage/volume"
-	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
 	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
@@ -82,49 +81,27 @@ func hostLocalPlacementNeeded(
 // calling this.
 func hostLocalPVCsForVM(
 	ctx context.Context,
-	k8sClient ctrlclient.Client,
 	vmName string,
 	storageData storage.VMStorageData) ([]corev1.PersistentVolumeClaim, error) {
 
 	pvcs := make([]corev1.PersistentVolumeClaim, 0, len(storageData.PVCs))
 
-	for _, pvc := range storageData.PVCs {
-		// A PVC whose data source is the VM itself describes one of the VM's
-		// own disks, which already exists wherever the VM does. It does not
-		// constrain where the VM may go. This is the same exclusion that
-		// placement and zone-constraint derivation make. Check it first, since
-		// it avoids a lookup.
-		if !kubeutil.IsVirtualMachineDataSourceRef(pvc, vmName) {
-			hostLocal, err := isHostLocalPVC(ctx, k8sClient, pvc, storageData)
-			if err != nil {
-				return nil, err
-			}
-			if hostLocal {
-				pvcs = append(pvcs, pvc)
-			}
+	for i := range storageData.PVCs {
+		pvc := &storageData.PVCs[i]
+		// The VM's own disks are already included in its ConfigSpec.
+		if kubeutil.IsVirtualMachineDataSourceRef(pvc, vmName) {
+			continue
+		}
+		hostLocal, err := storageData.Resolver.IsHostLocalForPVC(ctx, pvc)
+		if err != nil {
+			return nil, fmt.Errorf("failed to check host-local storage for PVC %q: %w", pvc.Name, err)
+		}
+		if hostLocal {
+			pvcs = append(pvcs, *pvc)
 		}
 	}
 
 	return pvcs, nil
-}
-
-// isHostLocalPVC returns true if the given PVC's effective storage policy
-// requires host-local storage, determined from the policy's observed SPBM
-// capability rather than from any annotation on the StorageClass. The
-// effective policy is the policy of the PVC's VolumeAttributesClass when one
-// applies, and otherwise the policy of its StorageClass.
-func isHostLocalPVC(
-	ctx context.Context,
-	k8sClient ctrlclient.Client,
-	pvc corev1.PersistentVolumeClaim,
-	storageData storage.VMStorageData) (bool, error) {
-
-	policyID := storageData.PVCToPolicyID[pvc.Name]
-	if policyID == "" {
-		return false, nil
-	}
-
-	return kubeutil.IsHostLocalStorageProfile(ctx, k8sClient, policyID)
 }
 
 // pvcSelectedHost returns the node a PVC has already been told to provision
@@ -180,7 +157,7 @@ func (vs *vSphereVMProvider) vmGroupCheckHostLocalPlacement(
 		vimClient,
 		vs.k8sClient,
 		vmCtx.VM.Name,
-		storage.VMStorageData{PVCs: bound},
+		storage.VMStorageData{Resolver: createArgs.Storage.Resolver, PVCs: bound},
 		bound)
 	if err != nil {
 		return err

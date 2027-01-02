@@ -94,6 +94,8 @@ pkg/util/vsphere/storage/storage_policy.go      MODIFY — IsHostLocalStorageCap
 
 pkg/util/kube/storage.go                        MODIFY — IsHostLocalStorageProfile
 pkg/util/kube/storage_test.go                   MODIFY
+pkg/util/kube/pvc_placement.go                  NEW    — CheckPVCBinding, GetPVCZoneConstraints and PVC data source checks
+pkg/util/kube/pvc_placement_test.go             NEW
 
 pkg/providers/vsphere/placement/zone_placement.go       MODIFY — Constraints.NeedHostLocalPlacement,
                                                                    Result.HostLocalPlacement,
@@ -167,6 +169,10 @@ test/e2e/vmservice/vmservice/virtualmachine/vm_hostlocal_storage.go  NEW
    host's FQDN (`vcenter.GetESXHostFQDN`) and writes both host-local
    annotations onto the VM.
 
+### Storage prerequisites for standalone and group placement
+
+Create one `kubeutil.StoragePolicyResolver` per VM in `GetVMStorageData`. Resolve the VM and instance storage classes and each PVC's binding class and effective policy before networking or placement. Carry the resolver and ordered PVCs through `VMStorageData` so placement, host-local classification and image disk configuration use the same inputs. Keep pending Immediate checks in placement, with the existing exceptions for the VM's own disks. Report lookup failures with the affected class or claim.
+
 ### Phase 4 — PVC annotation stamping (US2)
 
 1. Extend `handlePVCWithWFFC` in both `controllers/virtualmachine/volume/
@@ -175,6 +181,8 @@ test/e2e/vmservice/vmservice/virtualmachine/vm_hostlocal_storage.go  NEW
    read `HostLocalSelectedNodeAnnotationKey` off the VM and stamp
    `selected-node`/`selected-node-is-zone: "false"`, erroring (retryable)
    when the annotation isn't resolved yet.
+
+2. Share one `kubeutil.StoragePolicyResolver` across the volume batch controller's PVC loop for binding mode and effective policy lookups. Each PVC still gets its own selected-node decision, including any VolumeAttributesClass override. Key policies by namespace and profile ID so cache hits skip object name construction. Reuse the last successful host ID to Supervisor Node mapping for host-local PVCs. Discard the resolver after the batch.
 
 ### Phase 5 — Webhook validation (US3)
 

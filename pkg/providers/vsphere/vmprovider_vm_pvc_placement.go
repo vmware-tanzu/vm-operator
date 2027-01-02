@@ -14,7 +14,6 @@ import (
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	corev1 "k8s.io/api/core/v1"
-	storagev1 "k8s.io/api/storage/v1"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
@@ -105,8 +104,8 @@ func pvcDiskPaths(
 	volumeIDToPVC := map[string]string{}
 
 	for _, pvc := range storageData.PVCs {
-		if isPendingImmediatePVC(pvc, vmName, storageData.StorageClasses) {
-			return nil, fmt.Errorf("PVC %s is not bound", pvc.Name)
+		if err := kubeutil.CheckPVCBinding(ctx, storageData.Resolver, &pvc, vmName); err != nil {
+			return nil, err
 		}
 
 		if pvc.Status.Phase == corev1.ClaimBound && pvc.Spec.VolumeName != "" {
@@ -182,34 +181,4 @@ func checkHostLocalDiskPaths(
 	}
 
 	return nil
-}
-
-// isPendingImmediatePVC returns true if the PVC is Pending, its StorageClass
-// binds volumes immediately, and its data source is not the VM itself, named
-// vmName. A
-// StorageClass without a binding mode binds immediately, which is the
-// Kubernetes default. This is the same rule GetPVCZoneConstraints applies.
-func isPendingImmediatePVC(
-	pvc corev1.PersistentVolumeClaim,
-	vmName string,
-	storageClasses map[string]storagev1.StorageClass) bool {
-
-	if pvc.Status.Phase != corev1.ClaimPending ||
-		kubeutil.IsVirtualMachineDataSourceRef(pvc, vmName) {
-
-		return false
-	}
-
-	scName := pvc.Spec.StorageClassName
-	if scName == nil || *scName == "" {
-		return false
-	}
-
-	sc, ok := storageClasses[*scName]
-	if !ok {
-		return false
-	}
-
-	return sc.VolumeBindingMode == nil ||
-		*sc.VolumeBindingMode == storagev1.VolumeBindingImmediate
 }

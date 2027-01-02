@@ -631,6 +631,22 @@ func vmHostLocalStorageTests() {
 					})
 			}
 
+			It("reports a missing VM policy during group placement prerequisites", func() {
+				pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+					config.Features.StoragePolicyMutability = true
+				})
+				vm.Spec.VolumeAttributesClassName = "missing-vac"
+				pkgcond.MarkTrue(vm, vmopv1.VirtualMachineConditionStorageReady)
+
+				err := placeGroup()
+				Expect(err).To(MatchError(ContainSubstring("missing-vac")))
+				Expect(pkgcond.IsFalse(vm, vmopv1.VirtualMachineConditionStorageReady)).To(BeTrue())
+				Expect(vmg.Status.Members).To(HaveLen(1))
+				Expect(vmg.Status.Members[0].Placement).To(BeNil())
+				Expect(pkgcond.IsFalse(&vmg.Status.Members[0],
+					vmopv1.VirtualMachineGroupMemberConditionPlacementReady)).To(BeTrue())
+			})
+
 			It("recommends a host for a member with a Bound host-local PVC", func() {
 				addBoundHostLocalVolume()
 

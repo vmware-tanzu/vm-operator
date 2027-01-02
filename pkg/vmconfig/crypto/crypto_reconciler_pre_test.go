@@ -3356,6 +3356,64 @@ var _ = Describe("Reconcile", Label(testlabels.Crypto), func() {
 						withObjs = append(withObjs, pvc2)
 					})
 
+					// expectEncryptKeys asserts that each FCD is encrypted with the
+					// given provider and key ID, keyed by device key.
+					expectEncryptKeys := func(want map[int32][2]string) {
+						GinkgoHelper()
+						Expect(err).ToNot(HaveOccurred())
+						got := map[int32][2]string{}
+						for _, dc := range configSpec.DeviceChange {
+							devSpec := dc.GetVirtualDeviceConfigSpec()
+							cryptoSpec, ok := devSpec.Backing.Crypto.(*vimtypes.CryptoSpecEncrypt)
+							Expect(ok).To(BeTrue())
+							got[devSpec.Device.GetVirtualDevice().Key] = [2]string{
+								cryptoSpec.CryptoKeyId.ProviderId.Id,
+								cryptoSpec.CryptoKeyId.KeyId,
+							}
+						}
+						Expect(got).To(Equal(want))
+					}
+
+					When("second FCD has another encryption class annotation", func() {
+						BeforeEach(func() {
+							otherEncClass := &byokv1.EncryptionClass{
+								ObjectMeta: metav1.ObjectMeta{
+									Namespace: vm.Namespace,
+									Name:      "my-fcd-encryption-class-2",
+								},
+								Spec: byokv1.EncryptionClassSpec{
+									KeyProvider: provider1ID,
+									KeyID:       provider1Key1ID,
+								},
+							}
+							pvc2.Annotations = map[string]string{
+								pkgconst.PVCEncryptionClassNameAnnotation: otherEncClass.Name,
+							}
+							withObjs = append(withObjs, otherEncClass)
+						})
+
+						It("should encrypt each FCD with the key of its class", func() {
+							expectEncryptKeys(map[int32][2]string{
+								fcdDiskKey:  {provider2ID, provider2Key1ID},
+								fcdDiskKey2: {provider1ID, provider1Key1ID},
+							})
+						})
+					})
+
+					When("second FCD uses the default provider", func() {
+						BeforeEach(func() {
+							Expect(cryptoManager.MarkDefault(ctx, provider3ID)).To(Succeed())
+						})
+
+						It("should encrypt each FCD with its own key", func() {
+							// The key is generated on demand when the provider is the default.
+							expectEncryptKeys(map[int32][2]string{
+								fcdDiskKey:  {provider2ID, provider2Key1ID},
+								fcdDiskKey2: {provider3ID, ""},
+							})
+						})
+					})
+
 					When("second FCD has no enc class and no default provider", func() {
 						It("should return ErrNoDefaultKeyProvider", func() {
 							Expect(err).To(MatchError(pkgcrypto.ErrNoDefaultKeyProvider))

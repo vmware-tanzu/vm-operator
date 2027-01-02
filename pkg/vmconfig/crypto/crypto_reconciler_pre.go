@@ -41,6 +41,19 @@ type cryptoKey struct {
 	isDefaultProvider bool
 }
 
+// cryptoKeys remembers the keys resolved during one call to Reconcile, so that
+// the VM and its disks validate a key with vCenter only once. Nothing is kept
+// across calls, since a provider or key can change in vCenter at any time.
+type cryptoKeys struct {
+	// byEncryptionClass is keyed by the name of an EncryptionClass in the VM's
+	// namespace.
+	byEncryptionClass map[string]cryptoKey
+
+	// defaultProvider is the key of the default key provider. Its provider is
+	// empty until one is found.
+	defaultProvider cryptoKey
+}
+
 type reconcileArgs struct {
 	k8sClient             ctrlclient.Client
 	vimClient             *vim25.Client
@@ -56,6 +69,9 @@ type reconcileArgs struct {
 	remVTPM               bool
 	encryptionClassName   string
 	useDefaultKeyProvider bool
+
+	// keys is a pointer because reconcileArgs is passed by value.
+	keys *cryptoKeys
 
 	// underVAC is true when the VM already exists and specifies a
 	// VolumeAttributesClass while the StoragePolicyMutability capability is
@@ -209,6 +225,9 @@ func (r reconciler) Reconcile(
 			vm:         vm,
 			moVM:       moVM,
 			configSpec: configSpec,
+			keys: &cryptoKeys{
+				byEncryptionClass: map[string]cryptoKey{},
+			},
 		}
 	)
 
@@ -930,6 +949,10 @@ func getCryptoKeyFromEncryptionClass(
 	args reconcileArgs,
 	encryptionClassName string) (cryptoKey, error) {
 
+	if key, ok := args.keys.byEncryptionClass[encryptionClassName]; ok {
+		return key, nil
+	}
+
 	var (
 		obj    byokv1.EncryptionClass
 		objKey = ctrlclient.ObjectKey{
@@ -954,23 +977,36 @@ func getCryptoKeyFromEncryptionClass(
 		}
 	}
 
-	return cryptoKey{
+	key := cryptoKey{
 		id:       obj.Spec.KeyID,
 		provider: obj.Spec.KeyProvider,
-	}, nil
+	}
+	args.keys.byEncryptionClass[encryptionClassName] = key
+
+	return key, nil
 }
 
 func getCryptoKeyFromDefaultProvider(
 	ctx context.Context,
 	args reconcileArgs) cryptoKey {
 
+	if key := args.keys.defaultProvider; key.provider != "" {
+		return key
+	}
+
 	m := crypto.NewManagerKmip(args.vimClient)
 	providerID, _ := m.GetDefaultKmsClusterID(ctx, nil, true)
-	return cryptoKey{
+	key := cryptoKey{
 		id:                "",
 		provider:          providerID,
 		isDefaultProvider: true,
 	}
+
+	// The error is discarded, so an empty provider may mean the call failed.
+	// Storing it is harmless, since only a key with a provider is reused.
+	args.keys.defaultProvider = key
+
+	return key
 }
 
 func onEncrypt(

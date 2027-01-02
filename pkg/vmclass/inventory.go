@@ -38,15 +38,16 @@ func StoredInventoryName(className, zone string) string {
 // SetInventoryLabels sets the labels with the zone of the inventory and with each
 // of the classes, and removes the labels of other classes. It keeps labels that
 // have nothing to do with either. The labels are for other clients. The
-// controllers use indexes, because two classes can have the same spec.name.
+// controllers use indexes.
 //
-// A name that is not valid in a label is left out. That can be a zone with a name
-// that is too long, or a class with no spec.name, whose object name is used
-// instead and can be too long.
+// The label of a class has its object name, as spec.classNames does, and not its
+// spec.name, which two classes in the system namespace can share. A name
+// that is too long for a label is left out. That can be the name of a zone, or of a
+// class with more than 225 characters, which is longer than an id can be.
 func SetInventoryLabels(inv *vmopv1.VirtualMachineClassInventory, classes []vmopv1.VirtualMachineClass) {
 	labels := map[string]string{}
 	for k, v := range inv.Labels {
-		if !strings.HasPrefix(k, vmopv1.VirtualMachineClassInventoryClassLabelPrefix) {
+		if !strings.HasSuffix(k, vmopv1.VirtualMachineClassInventoryClassLabelSuffix) {
 			labels[k] = v
 		}
 	}
@@ -54,11 +55,7 @@ func SetInventoryLabels(inv *vmopv1.VirtualMachineClassInventory, classes []vmop
 		labels[corev1.LabelTopologyZone] = inv.Spec.Zone
 	}
 	for i := range classes {
-		name := classes[i].Spec.Name
-		if name == "" {
-			name = classes[i].Name
-		}
-		key := vmopv1.VirtualMachineClassInventoryClassLabelPrefix + name
+		key := vmopv1.VirtualMachineClassInventoryClassLabel(classes[i].Name)
 		if len(validation.IsQualifiedName(key)) == 0 {
 			labels[key] = ""
 		}

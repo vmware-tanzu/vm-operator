@@ -96,11 +96,10 @@ namespace is a copy of the system class with the name in its spec.externalID. A
 class has the zones in its spec.zones, or every zone when that is unset.
 
 Each inventory has the label topology.kubernetes.io/zone, and one label for each
-class that it covers: class.vmoperator.vmware.com/ followed by the spec.name of
-the class, with an empty value. Two classes in the system namespace can have the
-same spec.name. To find the system inventory of a class, list with both labels,
-and take the one whose spec.classNames has only the spec.externalID of the
-class.
+class that it covers, with an empty value. The key is the metadata.name of the
+class followed by .class.vmoperator.vmware.com/inventory. In the system namespace
+that name is the id of the class, so the system inventories that cover a class
+are the ones with the label for its spec.externalID.
 
 The merged policy covers what at least one class permits: the smallest min, the
 largest max, and the union of the allowed values. A default is only set when

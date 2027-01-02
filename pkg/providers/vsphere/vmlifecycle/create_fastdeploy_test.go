@@ -5,13 +5,17 @@
 package vmlifecycle_test
 
 import (
-	"errors"
 	"fmt"
-	"os"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/go-logr/logr/funcr"
+	"github.com/vmware/govmomi/object"
+	"github.com/vmware/govmomi/simulator"
+	"github.com/vmware/govmomi/vim25/methods"
+	"github.com/vmware/govmomi/vim25/mo"
+	"github.com/vmware/govmomi/vim25/soap"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	corev1 "k8s.io/api/core/v1"
@@ -155,11 +159,6 @@ var _ = Describe("createFastDeploy", func() {
 				vmDirName := string(vm.UID)
 				vmDirPath := fmt.Sprintf("[%s] %s", ctx.Datastore.Name(), vmDirName)
 
-				// Verify directory doesn't exist initially
-				// DatastoreFileExists returns nil when file exists, os.ErrNotExist when it doesn't
-				err := pkgutil.DatastoreFileExists(ctx, ctx.VCClient.Client, vmDirPath, ctx.Datacenter)
-				Expect(errors.Is(err, os.ErrNotExist)).To(BeTrue(), "Directory should not exist before creation")
-
 				// Create ConfigSpec with 2 disks (mismatch)
 				configSpec := vimtypes.VirtualMachineConfigSpec{
 					Name: vm.Name,
@@ -212,7 +211,7 @@ var _ = Describe("createFastDeploy", func() {
 				}
 
 				// Attempt creation - should fail with "failed to find cached"
-				_, err = vmlifecycle.CreateVirtualMachine(
+				_, err := vmlifecycle.CreateVirtualMachine(
 					vmCtx,
 					ctx.Client,
 					ctx.RestClient,
@@ -223,10 +222,95 @@ var _ = Describe("createFastDeploy", func() {
 				Expect(err.Error()).To(ContainSubstring("failed to find cached"))
 
 				// Verify directory was cleaned up
-				// DatastoreFileExists returns nil when file exists, os.ErrNotExist when it doesn't
-				err = pkgutil.DatastoreFileExists(ctx, ctx.VCClient.Client, vmDirPath, ctx.Datacenter)
-				Expect(errors.Is(err, os.ErrNotExist)).To(BeTrue(), "Directory should be cleaned up after error (should not exist)")
+				Expect(object.NewFileManager(ctx.VCClient.Client).MakeDirectory(ctx, vmDirPath, ctx.Datacenter, false)).
+					To(Succeed(), "Directory should be cleaned up after error (should not exist)")
 			})
 		})
 	})
+
+	DescribeTable("when the create fails and its cleanup fails too",
+		func(vsan bool, failedMethod, expectedLog string) {
+			if vsan {
+				ctx.SimulatorContext().Map.Get(ctx.Datastore.Reference()).(*simulator.Datastore).Summary.Type =
+					string(vimtypes.HostFileSystemVolumeFileSystemTypeVsan)
+			}
+			var mappingDeleted bool
+			ctx.SimulatorContext().Map.Handler = func(
+				sctx *simulator.Context,
+				m *simulator.Method) (mo.Reference, vimtypes.BaseMethodFault) {
+
+				switch m.Body.(type) {
+				case *vimtypes.DeleteDatastoreFile_Task:
+					if failedMethod == "" {
+						sctx.Session.Put(&failingFileManager{
+							FileManager: sctx.Map.Get(m.This).(*simulator.FileManager),
+						})
+					}
+				case *vimtypes.DeleteDirectory:
+					mappingDeleted = true
+				}
+				if m.Name == failedMethod {
+					return nil, &vimtypes.SystemError{}
+				}
+				return nil, nil
+			}
+			var logs []string
+			vmCtx.Logger = funcr.New(func(_, args string) { logs = append(logs, args) }, funcr.Options{})
+			vmDir := fmt.Sprintf("[%s] %s", ctx.Datastore.Name(), vm.UID)
+
+			_, err := vmlifecycle.CreateVirtualMachine(
+				vmCtx,
+				ctx.Client,
+				ctx.RestClient,
+				ctx.VCClient.Client,
+				ctx.Finder,
+				&vmlifecycle.CreateArgs{
+					ConfigSpec: vimtypes.VirtualMachineConfigSpec{
+						Files: &vimtypes.VirtualMachineFileInfo{
+							VmPathName: vmDir + "/vm.vmx",
+						},
+					},
+					Datastores: []vmlifecycle.DatastoreRef{
+						{
+							MoRef:                            ctx.Datastore.Reference(),
+							TopLevelDirectoryCreateSupported: !vsan,
+						},
+					},
+					DatacenterMoID: ctx.Datacenter.Reference().Value,
+					ProviderItemID: "vm-1",
+				})
+			Expect(err).To(MatchError(HavePrefix("failed to call create task")))
+			Expect(err).NotTo(MatchError(ContainSubstring("vm dir")), "the cleanup error should not be returned")
+			Expect(logs).To(ContainElement(ContainSubstring(expectedLog)))
+			Expect(mappingDeleted).To(Equal(vsan))
+		},
+		Entry("should return only the create error when the delete call fails",
+			false, "DeleteDatastoreFile_Task", `"Failed to call delete api for vm dir" "error"="ServerFaultCode: SystemError" "vmDirPath"="[`),
+		Entry("should return only the create error when the delete task fails",
+			false, "", `"Failed to delete vm dir" "error"="*types.SystemError" "vmDirPath"="[`),
+		Entry("should also delete the namespace mapping when the delete task fails on vSAN",
+			true, "", `"Failed to delete vm dir" "error"="*types.SystemError" "vmDirPath"="[`),
+		Entry("should return only the create error when the namespace mapping delete fails",
+			true, "DeleteDirectory", `"Failed to delete vm dir namespace mapping" "error"="ServerFaultCode: SystemError" "vmDirUUIDPath"="`),
+	)
 })
+
+// failingFileManager is a vcsim file manager whose delete-file task fails.
+type failingFileManager struct {
+	*simulator.FileManager
+}
+
+// DeleteDatastoreFileTask starts a task that fails with a SystemError.
+func (m *failingFileManager) DeleteDatastoreFileTask(
+	ctx *simulator.Context,
+	_ *vimtypes.DeleteDatastoreFile_Task) soap.HasFault {
+
+	return &methods.DeleteDatastoreFile_TaskBody{
+		Res: &vimtypes.DeleteDatastoreFile_TaskResponse{
+			Returnval: simulator.CreateTask(m.FileManager, "deleteDatastoreFile",
+				func(*simulator.Task) (vimtypes.AnyType, vimtypes.BaseMethodFault) {
+					return nil, &vimtypes.SystemError{}
+				}).Run(ctx),
+		},
+	}
+}

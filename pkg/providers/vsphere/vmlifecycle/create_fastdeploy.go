@@ -156,9 +156,8 @@ func fastDeploy(
 		// directory contents first using DeleteDatastoreFile().
 		t, err := fm.DeleteDatastoreFile(ctx, vmDirPath, datacenter)
 		if err != nil {
-			retErr = fmt.Errorf(
-				"failed to call delete api for vm dir %q: %w,%w",
-				vmDirPath, err, retErr)
+			logger.Error(err, "Failed to call delete api for vm dir",
+				"vmDirPath", vmDirPath)
 			return
 		}
 
@@ -166,9 +165,8 @@ func fastDeploy(
 		if err := t.Wait(ctx); err != nil &&
 			!fault.Is(err, &vimtypes.FileNotFound{}) {
 
-			retErr = fmt.Errorf(
-				"failed to delete vm dir %q: %w,%w",
-				vmDirPath, err, retErr)
+			logger.Error(err, "Failed to delete vm dir",
+				"vmDirPath", vmDirPath)
 		}
 
 		// For non-TLD datastores, also clean up the namespace mapping.
@@ -179,9 +177,8 @@ func fastDeploy(
 				vmDirUUIDPath); err != nil &&
 				!fault.Is(err, &vimtypes.FileNotFound{}) {
 
-				retErr = fmt.Errorf(
-					"failed to delete vm dir namespace mapping %q: %w,%w",
-					vmDirUUIDPath, err, retErr)
+				logger.Error(err, "Failed to delete vm dir namespace mapping",
+					"vmDirUUIDPath", vmDirUUIDPath)
 			}
 		}
 	}()

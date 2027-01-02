@@ -36,7 +36,7 @@ const (
 	webHookName                        = "default"
 	supervisorProviderAdminGroupFmtStr = "sso:SupervisorProviderAdministrators@%s"
 
-	modifyAnnotationNotAllowedForNonAdmin = "modifying this annotation is not allowed for non-admin users"
+	restrictedToPrivUsers = "restricted to privileged users"
 )
 
 // +kubebuilder:webhook:verbs=create;update,path=/default-validate-vmoperator-vmware-com-v1alpha6-virtualmachinepublishrequest,mutating=false,failurePolicy=fail,groups=vmoperator.vmware.com,resources=virtualmachinepublishrequests,versions=v1alpha6,name=default.validating.virtualmachinepublishrequest.v1alpha6.vmoperator.vmware.com,sideEffects=None,admissionReviewVersions=v1;v1beta1
@@ -254,19 +254,19 @@ func (v validator) validateAsyncQuotaAnnotations(ctx *pkgctx.WebhookRequestConte
 	}
 
 	if vmPub.Annotations[pkgconst.AsyncQuotaPerformCheckAnnotationKey] != oldVMPub.Annotations[pkgconst.AsyncQuotaPerformCheckAnnotationKey] {
-		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaPerformCheckAnnotationKey), modifyAnnotationNotAllowedForNonAdmin))
+		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaPerformCheckAnnotationKey), restrictedToPrivUsers))
 	}
 
 	if vmPub.Annotations[pkgconst.AsyncQuotaCheckRequestedCapacityAnnotationKey] != oldVMPub.Annotations[pkgconst.AsyncQuotaCheckRequestedCapacityAnnotationKey] {
-		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaCheckRequestedCapacityAnnotationKey), modifyAnnotationNotAllowedForNonAdmin))
+		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaCheckRequestedCapacityAnnotationKey), restrictedToPrivUsers))
 	}
 
 	if vmPub.Annotations[pkgconst.AsyncQuotaCheckStatusAnnotationKey] != oldVMPub.Annotations[pkgconst.AsyncQuotaCheckStatusAnnotationKey] {
-		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaCheckStatusAnnotationKey), modifyAnnotationNotAllowedForNonAdmin))
+		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaCheckStatusAnnotationKey), restrictedToPrivUsers))
 	}
 
 	if vmPub.Annotations[pkgconst.AsyncQuotaCheckMessageAnnotationKey] != oldVMPub.Annotations[pkgconst.AsyncQuotaCheckMessageAnnotationKey] {
-		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaCheckMessageAnnotationKey), modifyAnnotationNotAllowedForNonAdmin))
+		allErrs = append(allErrs, field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaCheckMessageAnnotationKey), restrictedToPrivUsers))
 	}
 
 	return allErrs

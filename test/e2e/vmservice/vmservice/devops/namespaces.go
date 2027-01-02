@@ -177,7 +177,7 @@ func DevOpsSpec(ctx context.Context, inputGetter func() DevOpsSpecInput) {
 				},
 			}
 			refusal := field.Forbidden(field.NewPath("metadata", "annotations").Key(vmopv1.VirtualMachineBackupVersionAnnotation),
-				"modifying this annotation is not allowed for non-admin users").Error()
+				"restricted to privileged users").Error()
 
 			// Every write is a server-side dry run: the VM webhooks declare
 			// sideEffects None, so they still run, the shared VM keeps the backup
@@ -232,7 +232,7 @@ func DevOpsSpec(ctx context.Context, inputGetter func() DevOpsSpecInput) {
 			By("A DevOps user's create with a restored VM annotation that has an empty value is refused")
 			Expect(devopsClient.Create(ctx, markedVM, ctrlclient.DryRunAll)).To(MatchError(ContainSubstring(
 				field.Forbidden(field.NewPath("metadata", "annotations").Key(vmopv1.RestoredVMAnnotation),
-					"modifying this annotation is not allowed for non-admin users").Error())),
+					"restricted to privileged users").Error())),
 				"the webhook must refuse the DevOps user's create with an empty restored VM annotation")
 		})
 	})

@@ -16,7 +16,7 @@ This spec changes three things in the table:
 
 ## Webhook rules
 
-- Validation: a create or update by an account that is not privileged that adds, removes or changes one of the three markers is refused with a `Forbidden` error on `metadata.annotations[<annotation>]`: `modifying this annotation is not allowed for non-admin users`.
+- Validation: a create or update by an account that is not privileged that adds, removes or changes one of the three markers is refused with a `Forbidden` error on `metadata.annotations[<annotation>]`: `restricted to privileged users`.
 - Mutation: a create that carries one of the three markers gets no `spec.imageName` from a CD-ROM entry.
 
 The other rules that read a marker, unchanged by this spec:
@@ -35,7 +35,7 @@ The other rules that read a marker, unchanged by this spec:
 
 ### DevOps user: a create with a marker that has an empty value
 
-The create is refused with `metadata.annotations[vmoperator.vmware.com/restored-vm]: Forbidden: modifying this annotation is not allowed for non-admin users`. Before this spec it was admitted.
+The create is refused with `metadata.annotations[vmoperator.vmware.com/restored-vm]: Forbidden: restricted to privileged users`. Before this spec it was admitted.
 
 ```yaml
 apiVersion: vmoperator.vmware.com/v1alpha6

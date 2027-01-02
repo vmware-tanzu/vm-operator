@@ -27,7 +27,7 @@ With VM Operator's incremental restore feature enabled, VM Operator sets the `vm
 
 ### DevOps user
 
-- **Given** a DevOps user, **When** they create a VirtualMachine with a `backup-version` annotation, with any value, an empty one included, **Then** the create is rejected with "modifying this annotation is not allowed for non-admin users".
+- **Given** a DevOps user, **When** they create a VirtualMachine with a `backup-version` annotation, with any value, an empty one included, **Then** the create is rejected with "restricted to privileged users".
 - **Given** a VirtualMachine, **When** a DevOps user adds, changes or removes its `backup-version` annotation on an update, an empty value included, **Then** the update is rejected with the same message.
 - **Given** a VirtualMachine, **When** a DevOps user updates it and keeps its `backup-version` annotation unchanged, **Then** the update is admitted.
 

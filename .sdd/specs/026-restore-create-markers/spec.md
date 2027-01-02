@@ -37,7 +37,7 @@ The `vmoperator.vmware.com/restored-vm`, `vmoperator.vmware.com/failed-over-vm` 
 
 ### DevOps user
 
-- **Given** a DevOps user, **When** they create a VirtualMachine with a marker whose value is empty, add such a marker on an update, or remove a marker whose value is empty, **Then** the request is rejected with "modifying this annotation is not allowed for non-admin users".
+- **Given** a DevOps user, **When** they create a VirtualMachine with a marker whose value is empty, add such a marker on an update, or remove a marker whose value is empty, **Then** the request is rejected with "restricted to privileged users".
 
 ### CSP admin
 

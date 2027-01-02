@@ -307,14 +307,14 @@ func unitTestsValidateCreate() {
 				ssoDomain:                     "vsphere.local",
 				expectedAllowed:               false,
 				expectedReason: field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaPerformCheckAnnotationKey),
-					"modifying this annotation is not allowed for non-admin users").Error(),
+					"restricted to privileged users").Error(),
 			}),
 		Entry("adding the check annotation should be denied for an unprivileged user",
 			createArgsAnnotations{
 				annotationKey:   pkgconst.AsyncQuotaPerformCheckAnnotationKey,
 				expectedAllowed: false,
 				expectedReason: field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaPerformCheckAnnotationKey),
-					"modifying this annotation is not allowed for non-admin users").Error(),
+					"restricted to privileged users").Error(),
 			}),
 
 		// vcfa.storage.quota.check.vmware.com/requested-capacity
@@ -348,14 +348,14 @@ func unitTestsValidateCreate() {
 				ssoDomain:                     "vsphere.local",
 				expectedAllowed:               false,
 				expectedReason: field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaCheckRequestedCapacityAnnotationKey),
-					"modifying this annotation is not allowed for non-admin users").Error(),
+					"restricted to privileged users").Error(),
 			}),
 		Entry("adding the requested capacity annotation should be denied for an unprivileged user",
 			createArgsAnnotations{
 				annotationKey:   pkgconst.AsyncQuotaCheckRequestedCapacityAnnotationKey,
 				expectedAllowed: false,
 				expectedReason: field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaCheckRequestedCapacityAnnotationKey),
-					"modifying this annotation is not allowed for non-admin users").Error(),
+					"restricted to privileged users").Error(),
 			}),
 
 		// vcfa.storage.quota.check.vmware.com/status
@@ -389,14 +389,14 @@ func unitTestsValidateCreate() {
 				ssoDomain:                     "vsphere.local",
 				expectedAllowed:               false,
 				expectedReason: field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaCheckStatusAnnotationKey),
-					"modifying this annotation is not allowed for non-admin users").Error(),
+					"restricted to privileged users").Error(),
 			}),
 		Entry("adding the status annotation should be denied for an unprivileged user",
 			createArgsAnnotations{
 				annotationKey:   pkgconst.AsyncQuotaCheckStatusAnnotationKey,
 				expectedAllowed: false,
 				expectedReason: field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaCheckStatusAnnotationKey),
-					"modifying this annotation is not allowed for non-admin users").Error(),
+					"restricted to privileged users").Error(),
 			}),
 
 		// vcfa.storage.quota.check.vmware.com/message
@@ -430,14 +430,14 @@ func unitTestsValidateCreate() {
 				ssoDomain:                     "vsphere.local",
 				expectedAllowed:               false,
 				expectedReason: field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaCheckMessageAnnotationKey),
-					"modifying this annotation is not allowed for non-admin users").Error(),
+					"restricted to privileged users").Error(),
 			}),
 		Entry("adding the message annotation should be denied for an unprivileged user",
 			createArgsAnnotations{
 				annotationKey:   pkgconst.AsyncQuotaCheckMessageAnnotationKey,
 				expectedAllowed: false,
 				expectedReason: field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaCheckMessageAnnotationKey),
-					"modifying this annotation is not allowed for non-admin users").Error(),
+					"restricted to privileged users").Error(),
 			}),
 	)
 
@@ -625,13 +625,13 @@ func unitTestsValidateUpdate() {
 				ssoDomain:                     "vsphere.local",
 				expectedAllowed:               false,
 				expectedReason: field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaPerformCheckAnnotationKey),
-					"modifying this annotation is not allowed for non-admin users").Error(),
+					"restricted to privileged users").Error(),
 			}),
 		Entry("removing the check annotation should be denied for an unprivileged user",
 			updateArgsAnnotations{
 				annotationKey: pkgconst.AsyncQuotaPerformCheckAnnotationKey,
 				expectedReason: field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaPerformCheckAnnotationKey),
-					"modifying this annotation is not allowed for non-admin users").Error(),
+					"restricted to privileged users").Error(),
 			}),
 
 		// vcfa.storage.quota.check.vmware.com/requested-capacity
@@ -665,13 +665,13 @@ func unitTestsValidateUpdate() {
 				ssoDomain:                     "vsphere.local",
 				expectedAllowed:               false,
 				expectedReason: field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaCheckRequestedCapacityAnnotationKey),
-					"modifying this annotation is not allowed for non-admin users").Error(),
+					"restricted to privileged users").Error(),
 			}),
 		Entry("removing the requested capacity annotation should be denied for an privileged user",
 			updateArgsAnnotations{
 				annotationKey: pkgconst.AsyncQuotaCheckRequestedCapacityAnnotationKey,
 				expectedReason: field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaCheckRequestedCapacityAnnotationKey),
-					"modifying this annotation is not allowed for non-admin users").Error(),
+					"restricted to privileged users").Error(),
 			}),
 
 		// vcfa.storage.quota.check.vmware.com/status
@@ -705,13 +705,13 @@ func unitTestsValidateUpdate() {
 				ssoDomain:                     "vsphere.local",
 				expectedAllowed:               false,
 				expectedReason: field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaCheckStatusAnnotationKey),
-					"modifying this annotation is not allowed for non-admin users").Error(),
+					"restricted to privileged users").Error(),
 			}),
 		Entry("removing the status annotation should be denied for an unprivileged user",
 			updateArgsAnnotations{
 				annotationKey: pkgconst.AsyncQuotaCheckStatusAnnotationKey,
 				expectedReason: field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaCheckStatusAnnotationKey),
-					"modifying this annotation is not allowed for non-admin users").Error(),
+					"restricted to privileged users").Error(),
 			}),
 
 		// vcfa.storage.quota.check.vmware.com/message
@@ -745,13 +745,13 @@ func unitTestsValidateUpdate() {
 				ssoDomain:                     "vsphere.local",
 				expectedAllowed:               false,
 				expectedReason: field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaCheckMessageAnnotationKey),
-					"modifying this annotation is not allowed for non-admin users").Error(),
+					"restricted to privileged users").Error(),
 			}),
 		Entry("removing the message annotation should be denied for an privileged user",
 			updateArgsAnnotations{
 				annotationKey: pkgconst.AsyncQuotaCheckMessageAnnotationKey,
 				expectedReason: field.Forbidden(annotationPath.Key(pkgconst.AsyncQuotaCheckMessageAnnotationKey),
-					"modifying this annotation is not allowed for non-admin users").Error(),
+					"restricted to privileged users").Error(),
 			}),
 	)
 }

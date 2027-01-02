@@ -27,12 +27,12 @@ import (
 )
 
 const (
-	webHookName                           = "default"
-	modifyAnnotationNotAllowedForNonAdmin = "modifying this annotation is not allowed for non-admin users"
-	emptyPowerStateNotAllowedAfterSet     = "cannot set powerState to empty once it's been set"
-	invalidTimeFormat                     = "time must be in RFC3339Nano format"
-	selfReferenceMemberOrGroupName        = "group cannot have itself as a member or group name"
-	powerOffDelayNotSupported             = "specifying powerOffDelay is not supported"
+	webHookName                       = "default"
+	restrictedToPrivUsers             = "restricted to privileged users"
+	emptyPowerStateNotAllowedAfterSet = "cannot set powerState to empty once it's been set"
+	invalidTimeFormat                 = "time must be in RFC3339Nano format"
+	selfReferenceMemberOrGroupName    = "group cannot have itself as a member or group name"
+	powerOffDelayNotSupported         = "specifying powerOffDelay is not supported"
 )
 
 // +kubebuilder:webhook:verbs=create;update,path=/default-validate-vmoperator-vmware-com-v1alpha6-virtualmachinegroup,mutating=false,failurePolicy=fail,groups=vmoperator.vmware.com,resources=virtualmachinegroups,versions=v1alpha6,name=default.validating.virtualmachinegroup.v1alpha6.vmoperator.vmware.com,sideEffects=None,admissionReviewVersions=v1;v1beta1
@@ -176,7 +176,7 @@ func (v validator) validatePowerState(
 		if annotationChanged && !powerStateChanged && !syncTimeChanged {
 			allErrs = append(allErrs, field.Forbidden(
 				annotationPath.Key(constants.LastUpdatedPowerStateTimeAnnotation),
-				modifyAnnotationNotAllowedForNonAdmin))
+				restrictedToPrivUsers))
 		}
 	}
 

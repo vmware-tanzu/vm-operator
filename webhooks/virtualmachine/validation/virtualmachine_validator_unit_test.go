@@ -1762,14 +1762,14 @@ func unitTestsValidateCreate() {
 						setAdminAnnotations(ctx.vm, "")
 					},
 					validate: doValidateWithMsg(
-						field.Forbidden(annotationPath.Key(vmopv1.RestoredVMAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(vmopv1.ImportedVMAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(vmopv1.FailedOverVMAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(vmopv1.InstanceIDAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(vmopv1.FirstBootDoneAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(anno2extraconfig.ManagementProxyAllowListAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(anno2extraconfig.ManagementProxyWatermarkAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(vmopv1.VirtualMachineBackupVersionAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
+						field.Forbidden(annotationPath.Key(vmopv1.RestoredVMAnnotation), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(vmopv1.ImportedVMAnnotation), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(vmopv1.FailedOverVMAnnotation), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(vmopv1.InstanceIDAnnotation), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(vmopv1.FirstBootDoneAnnotation), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(anno2extraconfig.ManagementProxyAllowListAnnotation), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(anno2extraconfig.ManagementProxyWatermarkAnnotation), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(vmopv1.VirtualMachineBackupVersionAnnotation), "restricted to privileged users").Error(),
 					),
 				},
 			),
@@ -1815,7 +1815,7 @@ func unitTestsValidateCreate() {
 						ctx.vm.Annotations[vmopv1.VirtualMachineBackupVersionAnnotation] = dummyBackupVersionVal
 					},
 					validate: doValidateWithMsg(
-						`metadata.annotations[vmoperator.vmware.com/backup-version]: Forbidden: modifying this annotation is not allowed for non-admin users`),
+						`metadata.annotations[vmoperator.vmware.com/backup-version]: Forbidden: restricted to privileged users`),
 				},
 			),
 			Entry("should allow creating VM with backup version annotation set by service user",
@@ -1833,7 +1833,7 @@ func unitTestsValidateCreate() {
 						ctx.vm.Annotations[vmopv1.VirtualMachineBackupVersionAnnotation] = ""
 					},
 					validate: doValidateWithMsg(
-						`metadata.annotations[vmoperator.vmware.com/backup-version]: Forbidden: modifying this annotation is not allowed for non-admin users`),
+						`metadata.annotations[vmoperator.vmware.com/backup-version]: Forbidden: restricted to privileged users`),
 				},
 			),
 			Entry("should allow creating VM with empty backup version annotation set by service user",
@@ -1861,7 +1861,7 @@ func unitTestsValidateCreate() {
 				var validate func(admission.Response)
 				if !privileged {
 					validate = doValidateWithMsg(
-						field.Forbidden(annotationPath.Key(key), "modifying this annotation is not allowed for non-admin users").Error())
+						field.Forbidden(annotationPath.Key(key), "restricted to privileged users").Error())
 				}
 				doTest(testParams{
 					setup: func(ctx *unitValidatingWebhookContext) {
@@ -1891,7 +1891,7 @@ func unitTestsValidateCreate() {
 						ctx.vm.Labels[vmopv1.PausedVMLabelKey] = dummyPausedVMLabelVal
 					},
 					validate: doValidateWithMsg(
-						field.Forbidden(labelPath.Child(vmopv1.PausedVMLabelKey), "modifying this label is not allowed for non-admin users").Error()),
+						field.Forbidden(labelPath.Child(vmopv1.PausedVMLabelKey), "restricted to privileged users").Error()),
 				},
 			),
 			Entry("should allow creating VM with admin-only label set by service user",
@@ -7627,7 +7627,7 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 				var validate func(admission.Response)
 				if !expectAllowed {
 					validate = doValidateWithMsg(
-						`metadata.annotations[vmoperator.vmware.com/backup-version]: Forbidden: modifying this annotation is not allowed for non-admin users`)
+						`metadata.annotations[vmoperator.vmware.com/backup-version]: Forbidden: restricted to privileged users`)
 				}
 				doTest(testParams{
 					setup: func(ctx *unitValidatingWebhookContext) {
@@ -7676,16 +7676,16 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 						ctx.vm.Annotations[pkgconst.CreatedAtSchemaVersionAnnotationKey] = dummyCreatedAtSchemaVersionVal + updateSuffix
 					},
 					validate: doValidateWithMsg(
-						field.Forbidden(annotationPath.Key(vmopv1.InstanceIDAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(vmopv1.FirstBootDoneAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(pkgconst.CreatedAtBuildVersionAnnotationKey), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(pkgconst.CreatedAtSchemaVersionAnnotationKey), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(vmopv1.RestoredVMAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(vmopv1.ImportedVMAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(vmopv1.FailedOverVMAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(anno2extraconfig.ManagementProxyAllowListAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(anno2extraconfig.ManagementProxyWatermarkAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(vmopv1.VirtualMachineBackupVersionAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
+						field.Forbidden(annotationPath.Key(vmopv1.InstanceIDAnnotation), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(vmopv1.FirstBootDoneAnnotation), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(pkgconst.CreatedAtBuildVersionAnnotationKey), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(pkgconst.CreatedAtSchemaVersionAnnotationKey), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(vmopv1.RestoredVMAnnotation), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(vmopv1.ImportedVMAnnotation), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(vmopv1.FailedOverVMAnnotation), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(anno2extraconfig.ManagementProxyAllowListAnnotation), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(anno2extraconfig.ManagementProxyWatermarkAnnotation), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(vmopv1.VirtualMachineBackupVersionAnnotation), "restricted to privileged users").Error(),
 					),
 				},
 			),
@@ -7697,16 +7697,16 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 						ctx.oldVM.Annotations[pkgconst.CreatedAtSchemaVersionAnnotationKey] = dummyCreatedAtSchemaVersionVal
 					},
 					validate: doValidateWithMsg(
-						field.Forbidden(annotationPath.Key(vmopv1.InstanceIDAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(vmopv1.FirstBootDoneAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(pkgconst.CreatedAtBuildVersionAnnotationKey), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(pkgconst.CreatedAtSchemaVersionAnnotationKey), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(vmopv1.RestoredVMAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(vmopv1.ImportedVMAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(vmopv1.FailedOverVMAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(anno2extraconfig.ManagementProxyAllowListAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(anno2extraconfig.ManagementProxyWatermarkAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
-						field.Forbidden(annotationPath.Key(vmopv1.VirtualMachineBackupVersionAnnotation), "modifying this annotation is not allowed for non-admin users").Error(),
+						field.Forbidden(annotationPath.Key(vmopv1.InstanceIDAnnotation), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(vmopv1.FirstBootDoneAnnotation), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(pkgconst.CreatedAtBuildVersionAnnotationKey), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(pkgconst.CreatedAtSchemaVersionAnnotationKey), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(vmopv1.RestoredVMAnnotation), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(vmopv1.ImportedVMAnnotation), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(vmopv1.FailedOverVMAnnotation), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(anno2extraconfig.ManagementProxyAllowListAnnotation), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(anno2extraconfig.ManagementProxyWatermarkAnnotation), "restricted to privileged users").Error(),
+						field.Forbidden(annotationPath.Key(vmopv1.VirtualMachineBackupVersionAnnotation), "restricted to privileged users").Error(),
 					),
 				},
 			),
@@ -7792,7 +7792,7 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 						ctx.oldVM.Spec.Reserved = ctx.vm.Spec.Reserved
 					},
 					validate: doValidateWithMsg(
-						`metadata.annotations[vsphere-cluster-module-group]: Forbidden: modifying this annotation is not allowed for non-admin users`),
+						`metadata.annotations[vsphere-cluster-module-group]: Forbidden: restricted to privileged users`),
 				},
 			),
 		)
@@ -7803,7 +7803,7 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 				var validate func(admission.Response)
 				if !expectAllowed {
 					validate = doValidateWithMsg(
-						field.Forbidden(annotationPath.Key(key), "modifying this annotation is not allowed for non-admin users").Error())
+						field.Forbidden(annotationPath.Key(key), "restricted to privileged users").Error())
 				}
 				doTest(testParams{
 					setup: func(ctx *unitValidatingWebhookContext) {
@@ -7972,7 +7972,7 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 						ctx.vm.Labels[vmopv1.PausedVMLabelKey] = dummyPausedVMLabelVal + updateSuffix
 					},
 					validate: doValidateWithMsg(
-						field.Forbidden(labelPath.Child(vmopv1.PausedVMLabelKey), "modifying this label is not allowed for non-admin users").Error()),
+						field.Forbidden(labelPath.Child(vmopv1.PausedVMLabelKey), "restricted to privileged users").Error()),
 				},
 			),
 			Entry("should disallow removing admin-only labels set by SSO user",
@@ -7981,7 +7981,7 @@ func unitTestsValidateUpdate() { //nolint:gocyclo
 						ctx.oldVM.Labels[vmopv1.PausedVMLabelKey] = dummyPausedVMLabelVal
 					},
 					validate: doValidateWithMsg(
-						field.Forbidden(labelPath.Child(vmopv1.PausedVMLabelKey), "modifying this label is not allowed for non-admin users").Error()),
+						field.Forbidden(labelPath.Child(vmopv1.PausedVMLabelKey), "restricted to privileged users").Error()),
 				},
 			),
 			Entry("should allow updating VM with admin-only label by service user",

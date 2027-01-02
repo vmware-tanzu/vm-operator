@@ -67,10 +67,7 @@ func snapShotTests() {
 			VM:      vm,
 		}
 
-		Expect(vcVM.Properties(
-			vmCtx,
-			vcVM.Reference(),
-			vsphere.VMUpdatePropertiesSelector, &vmCtx.MoVM)).To(Succeed())
+		Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 	})
 
 	AfterEach(func() {
@@ -153,10 +150,7 @@ func snapShotTests() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(snapNode).ToNot(BeNil())
 				// Fetch the newest snapshot tree.
-				Expect(vcVM.Properties(
-					vmCtx,
-					vcVM.Reference(),
-					vsphere.VMUpdatePropertiesSelector, &vmCtx.MoVM)).To(Succeed())
+				Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 			})
 			It("succeeds", func() {
 				snapNode, err := virtualmachine.FindSnapshot(vmCtx.MoVM, "snap-1")
@@ -175,10 +169,7 @@ func snapShotTests() {
 					Expect(err).ToNot(HaveOccurred())
 					Expect(snapNode).ToNot(BeNil())
 					// Fetch the newest snapshot tree.
-					Expect(vcVM.Properties(
-						vmCtx,
-						vcVM.Reference(),
-						vsphere.VMUpdatePropertiesSelector, &vmCtx.MoVM)).To(Succeed())
+					Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
 				})
 				It("succeeds", func() {
 					snapNode, err := virtualmachine.FindSnapshot(vmCtx.MoVM, "snap-2")

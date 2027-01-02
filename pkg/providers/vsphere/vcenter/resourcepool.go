@@ -11,7 +11,6 @@ import (
 	"github.com/vmware/govmomi/find"
 	"github.com/vmware/govmomi/object"
 	"github.com/vmware/govmomi/vim25"
-	"github.com/vmware/govmomi/vim25/mo"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
@@ -162,40 +161,4 @@ func findChildRP(
 	}
 
 	return childRP, nil
-}
-
-// GetResourcePoolProperties fetches the "parent" and "name" properties of the
-// given ResourcePool MoID and returns the populated mo.ResourcePool.
-func GetResourcePoolProperties(
-	ctx context.Context,
-	vimClient *vim25.Client,
-	rpMoID string) (mo.ResourcePool, error) {
-
-	poolObj := object.NewResourcePool(vimClient,
-		vimtypes.ManagedObjectReference{Type: "ResourcePool", Value: rpMoID})
-
-	var moPool mo.ResourcePool
-	if err := poolObj.Properties(ctx, poolObj.Reference(), []string{"parent", "name"}, &moPool); err != nil {
-		return mo.ResourcePool{}, err
-	}
-
-	return moPool, nil
-}
-
-// GetFolderProperties fetches the "parent" and "name" properties of the given
-// Folder MoID and returns the populated mo.Folder.
-func GetFolderProperties(
-	ctx context.Context,
-	vimClient *vim25.Client,
-	folderMoID string) (mo.Folder, error) {
-
-	folderObj := object.NewFolder(vimClient,
-		vimtypes.ManagedObjectReference{Type: "Folder", Value: folderMoID})
-
-	var moFolder mo.Folder
-	if err := folderObj.Properties(ctx, folderObj.Reference(), []string{"parent", "name"}, &moFolder); err != nil {
-		return mo.Folder{}, err
-	}
-
-	return moFolder, nil
 }

@@ -6,17 +6,18 @@ package vsphere_test
 
 import (
 	"path"
-	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/vmware/govmomi/object"
+	"github.com/vmware/govmomi/simulator"
 	"github.com/vmware/govmomi/vim25/mo"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
 	"github.com/vmware-tanzu/vm-operator/pkg/constants/testlabels"
+	pkgctx "github.com/vmware-tanzu/vm-operator/pkg/context"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/vsphere/watcher"
 	"github.com/vmware-tanzu/vm-operator/test/builder"
@@ -60,31 +61,82 @@ var _ = Describe("VirtualMachine", Label(testlabels.VCSim), func() {
 	Describe("Location", vmLocationTests)
 })
 
-var _ = Describe("VMUpdatePropertiesSelectorFor", Label(testlabels.Controller), func() {
+var _ = Describe("GetVMUpdateProperties", Label(testlabels.VCSim), func() {
+	var (
+		ctx   *builder.TestContextForVCSim
+		vcVM  *object.VirtualMachine
+		vmCtx pkgctx.VirtualMachineContext
+	)
+
+	BeforeEach(func() {
+		ctx = suite.NewTestContextForVCSim(builder.VCSimTestConfig{})
+
+		var err error
+		vcVM, err = ctx.Finder.VirtualMachine(ctx, "DC0_C0_RP0_VM0")
+		Expect(err).ToNot(HaveOccurred())
+
+		vmCtx = pkgctx.VirtualMachineContext{
+			Context: ctx,
+			Logger:  suite.GetLogger(),
+			VM:      builder.DummyVirtualMachine(),
+		}
+	})
+
+	AfterEach(func() {
+		ctx.AfterEach()
+		ctx = nil
+	})
+
+	It("populates the VM, ResourcePool, Folder, and Host", func() {
+		Expect(vsphere.GetVMUpdateProperties(&vmCtx, vcVM)).To(Succeed())
+
+		Expect(vmCtx.MoVM.Self).To(Equal(vcVM.Reference()))
+		Expect(vmCtx.MoVM.Config).ToNot(BeNil())
+		Expect(vmCtx.MoResourcePool).ToNot(BeNil())
+		Expect(vmCtx.MoFolder).ToNot(BeNil())
+		Expect(vmCtx.MoHost).ToNot(BeNil())
+	})
+
 	DescribeTable("requests computePolicies only when the affinity status gate is on",
-		func(gateOn, expected bool) {
-			ctx := pkgcfg.UpdateContext(
-				pkgcfg.NewContextWithDefaultConfig(),
+		func(gateOn bool) {
+			vmCtx.Context = pkgcfg.UpdateContext(
+				vmCtx.Context,
 				func(config *pkgcfg.Config) {
 					config.Features.TaggingAPI = gateOn
 					config.Features.VMHardAffinityDuringExecution = gateOn
 				})
-			base := slices.Clone(vsphere.VMUpdatePropertiesSelector)
 
-			selector := vsphere.VMUpdatePropertiesSelectorFor(ctx)
-			Expect(selector).To(ContainElements(base))
-			if expected {
-				Expect(selector).To(HaveLen(len(base) + 1))
-				Expect(selector).To(ContainElement(watcher.ComputePoliciesPropertyPath))
-			} else {
-				Expect(selector).To(Equal(base))
+			var requested []string
+			ctx.SimulatorContext().Map.Handler = func(
+				_ *simulator.Context,
+				m *simulator.Method) (mo.Reference, vimtypes.BaseMethodFault) {
+
+				if req, ok := m.Body.(*vimtypes.RetrievePropertiesEx); ok {
+					for _, spec := range req.SpecSet {
+						for _, ps := range spec.PropSet {
+							if ps.Type == string(vimtypes.ManagedObjectTypeVirtualMachine) {
+								requested = append(requested, ps.PathSet...)
+							}
+						}
+					}
+				}
+				return nil, nil
 			}
+			defer func() { ctx.SimulatorContext().Map.Handler = nil }()
 
-			// The shared base selector is never modified.
-			Expect(vsphere.VMUpdatePropertiesSelector).To(Equal(base))
+			// The result is not asserted, since vcsim may not support
+			// computePolicies; only what is requested matters here.
+			_ = vsphere.GetVMUpdateProperties(&vmCtx, vcVM)
+
+			Expect(requested).To(ContainElements("config", "runtime", "summary"))
+			if gateOn {
+				Expect(requested).To(ContainElement(watcher.ComputePoliciesPropertyPath))
+			} else {
+				Expect(requested).ToNot(ContainElement(watcher.ComputePoliciesPropertyPath))
+			}
 		},
-		Entry("gate on", true, true),
-		Entry("gate off", false, false),
+		Entry("gate on", true),
+		Entry("gate off", false),
 	)
 })
 

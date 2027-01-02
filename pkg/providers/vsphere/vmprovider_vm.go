@@ -1003,9 +1003,9 @@ func (vs *vSphereVMProvider) createVirtualMachineAsync(
 	}
 }
 
-// VMUpdatePropertiesSelector is the set of VM properties fetched at the start
+// vmUpdatePropertiesSelector is the set of VM properties fetched at the start
 // of updateVirtualMachine.
-var VMUpdatePropertiesSelector = []string{
+var vmUpdatePropertiesSelector = []string{
 	"config",
 	"guest",
 	"layoutEx",
@@ -1015,20 +1015,6 @@ var VMUpdatePropertiesSelector = []string{
 	"snapshot",
 	"summary",
 	"parent",
-}
-
-// VMUpdatePropertiesSelectorFor returns the set of VM properties fetched at
-// the start of updateVirtualMachine: VMUpdatePropertiesSelector, plus
-// computePolicies when the affinity status feature is enabled. A vCenter
-// that does not support computePolicies faults the whole request, so it is
-// requested only behind the feature gate.
-func VMUpdatePropertiesSelectorFor(ctx context.Context) []string {
-	if !virtualmachine.AffinityStatusEnabled(ctx) {
-		return VMUpdatePropertiesSelector
-	}
-	return append(
-		slices.Clone(VMUpdatePropertiesSelector),
-		watcher.ComputePoliciesPropertyPath)
 }
 
 func getReconcileErr(msg string, reconcileErr, err error) error {
@@ -1072,12 +1058,10 @@ func (vs *vSphereVMProvider) updateVirtualMachine(
 	//
 	// 1. Fetch properties
 	//
-	if err := vcVM.Properties(
-		vmCtx,
-		vcVM.Reference(),
-		VMUpdatePropertiesSelectorFor(vmCtx),
-		&vmCtx.MoVM); err != nil {
-
+	//    This includes the properties of the VM's ResourcePool and Folder that
+	//    later steps need, so those steps do not have to query vCenter again.
+	//
+	if err := GetVMUpdateProperties(&vmCtx, vcVM); err != nil {
 		return fmt.Errorf("failed to fetch vm properties: %w", err)
 	}
 
@@ -1121,7 +1105,7 @@ func (vs *vSphereVMProvider) updateVirtualMachine(
 	//
 	// 6. Reconcile location
 	//
-	if err := vs.reconcileLocation(vmCtx, vcClient); err != nil {
+	if err := vs.reconcileLocation(vmCtx); err != nil {
 		if pkgerr.IsNoRequeueError(err) {
 			return errOrReconcileErr(reconcileErr, err)
 		}
@@ -1225,22 +1209,27 @@ func (vs *vSphereVMProvider) updateVirtualMachine(
 // all further reconciliation is blocked until the VM is returned to the correct
 // location. This prevents unintended changes to VMs that have been manually
 // moved in the vCenter inventory.
-func (vs *vSphereVMProvider) reconcileLocation(vmCtx pkgctx.VirtualMachineContext, vcClient *vcclient.Client) error {
+func (vs *vSphereVMProvider) reconcileLocation(vmCtx pkgctx.VirtualMachineContext) error {
 	vmCtx.Logger.V(4).Info("Reconciling VirtualMachine location")
+
+	var errs []error
 	if vmCtx.MoVM.ResourcePool == nil {
-		return fmt.Errorf("VM is not assigned to any resource pools")
+		errs = append(errs, errors.New("VM is not assigned to any resource pools"))
 	}
 	if vmCtx.MoVM.Parent == nil {
-		return fmt.Errorf("VM has no parent folder")
+		errs = append(errs, errors.New("VM has no parent folder"))
+	}
+	if err := errors.Join(errs...); err != nil {
+		return err
 	}
 
 	zoneName := vmCtx.VM.Status.Zone
 	if zoneName == "" {
-		vmCtx.Logger.Info("VM has no zone set; skipping location validation")
+		vmCtx.Logger.Info("VM has no zone set: skipping location validation")
 		return nil
 	}
 
-	expectedFolder, expectedRootRPMoID, err := topology.GetNamespaceFolderAndRPMoID(
+	nsFolderMoID, nsRPMoID, err := topology.GetNamespaceFolderAndRPMoID(
 		vmCtx,
 		vs.k8sClient,
 		zoneName,
@@ -1250,11 +1239,12 @@ func (vs *vSphereVMProvider) reconcileLocation(vmCtx pkgctx.VirtualMachineContex
 		return fmt.Errorf("failed to get expected namespace resource pool: %w", err)
 	}
 
-	isVMInValidRP, err := validateVMResourcePool(vmCtx, expectedRootRPMoID, vcClient)
+	isVMInValidRP, err := validateVMResourcePool(vmCtx, nsRPMoID)
 	if err != nil {
 		return fmt.Errorf("failed to validate VM resource pool: %w", err)
 	}
-	isVMInValidFolder, err := validateVMFolder(vmCtx, expectedFolder, vcClient)
+
+	isVMInValidFolder, err := validateVMFolder(vmCtx, nsFolderMoID)
 	if err != nil {
 		return fmt.Errorf("failed to validate VM folder: %w", err)
 	}
@@ -1283,8 +1273,8 @@ func (vs *vSphereVMProvider) reconcileLocation(vmCtx pkgctx.VirtualMachineContex
 			"VM %s/%s relocated outside expected hierarchy: "+
 				"expected RP %s got %s, expected folder %s got %s",
 			vmCtx.VM.Namespace, vmCtx.VM.Name,
-			expectedRootRPMoID, vmCtx.MoVM.ResourcePool.Value,
-			expectedFolder, vmCtx.MoVM.Parent.Value,
+			nsRPMoID, vmCtx.MoVM.ResourcePool.Value,
+			nsFolderMoID, vmCtx.MoVM.Parent.Value,
 		)}
 	}
 
@@ -1299,26 +1289,20 @@ func (vs *vSphereVMProvider) reconcileLocation(vmCtx pkgctx.VirtualMachineContex
 // configuration and would not be detected as valid here.
 func validateVMResourcePool(
 	vmCtx pkgctx.VirtualMachineContext,
-	expectedRootRPMoID string,
-	vcClient *vcclient.Client) (bool, error) {
+	nsRPMoID string) (bool, error) {
 
-	if vmCtx.MoVM.ResourcePool.Value == expectedRootRPMoID {
+	if vmCtx.MoVM.ResourcePool.Value == nsRPMoID {
 		return true, nil
 	}
 
-	moPool, err := vcenter.GetResourcePoolProperties(
-		vmCtx,
-		vcClient.VimClient(),
-		vmCtx.MoVM.ResourcePool.Value,
-	)
-	if err != nil {
-		return false, err
-	}
-	if moPool.Parent != nil && moPool.Parent.Value == expectedRootRPMoID {
-		return true, nil
+	moPool := vmCtx.MoResourcePool
+	if moPool == nil {
+		return false, fmt.Errorf(
+			"properties of VM resource pool %s were not returned by vCenter",
+			vmCtx.MoVM.ResourcePool.Value)
 	}
 
-	return false, nil
+	return moPool.Parent != nil && moPool.Parent.Value == nsRPMoID, nil
 }
 
 // validateVMFolder checks that the VM resides within the expected namespace
@@ -1328,25 +1312,21 @@ func validateVMResourcePool(
 // and would not be detected as valid here.
 func validateVMFolder(
 	vmCtx pkgctx.VirtualMachineContext,
-	expectedFolder string,
-	vcClient *vcclient.Client) (bool, error) {
+	nsFolderMoID string) (bool, error) {
 
-	if vmCtx.MoVM.Parent.Value == expectedFolder {
+	if vmCtx.MoVM.Parent.Value == nsFolderMoID {
 		return true, nil
 	}
-	moFolder, err := vcenter.GetFolderProperties(
-		vmCtx,
-		vcClient.VimClient(),
-		vmCtx.MoVM.Parent.Value,
-	)
-	if err != nil {
-		return false, err
+
+	moFolder := vmCtx.MoFolder
+	if moFolder == nil {
+		return false, fmt.Errorf(
+			"properties of VM folder %s were not returned by vCenter",
+			vmCtx.MoVM.Parent.Value)
 	}
+
 	// Accept VMs in an immediate child of the namespace folder (e.g. VKS node folders).
-	if moFolder.Parent != nil && moFolder.Parent.Value == expectedFolder {
-		return true, nil
-	}
-	return false, nil
+	return moFolder.Parent != nil && moFolder.Parent.Value == nsFolderMoID, nil
 }
 
 func (vs *vSphereVMProvider) reconcileStatus(
@@ -1402,6 +1382,43 @@ func (vs *vSphereVMProvider) reconcileStatus(
 			NetworkDeviceKeysToSpecIdxNaming: networkDeviceKeysToSpecIdxNaming,
 			NetworkDeviceKeysToUnitNumber:    networkDeviceKeysToUnitNumber,
 		})
+}
+
+// GetVMUpdateProperties fetches the VM's properties used when updating it,
+// along with the properties of the VM's ResourcePool, Folder and host, in a
+// single round trip, and stores them in the context. It is what
+// updateVirtualMachine uses, so callers, such as tests, get the same view of
+// the VM that the provider does.
+//
+// The properties include computePolicies when the affinity status feature is
+// enabled. A vCenter that does not support computePolicies faults the whole
+// request, so it is requested only behind the feature gate.
+func GetVMUpdateProperties(
+	vmCtx *pkgctx.VirtualMachineContext,
+	vcVM *object.VirtualMachine) error {
+
+	vmProps := vmUpdatePropertiesSelector
+	if virtualmachine.AffinityStatusEnabled(vmCtx.Context) {
+		vmProps = slices.Concat(
+			vmUpdatePropertiesSelector,
+			[]string{watcher.ComputePoliciesPropertyPath})
+	}
+
+	props, err := vcenter.GetVirtualMachineProperties(
+		vmCtx.Context,
+		vcVM.Client(),
+		vcVM.Reference(),
+		vmProps)
+	if err != nil {
+		return err
+	}
+
+	vmCtx.MoVM = props.VM
+	vmCtx.MoResourcePool = props.ResourcePool
+	vmCtx.MoFolder = props.Folder
+	vmCtx.MoHost = props.Host
+
+	return nil
 }
 
 func (vs *vSphereVMProvider) getRecentTaskInfo(
@@ -1587,19 +1604,17 @@ func (vs *vSphereVMProvider) reconcileConfig(
 		return err
 	}
 
-	clusterMoRef, err := vcenter.GetResourcePoolOwnerMoRef(
-		vmCtx,
-		vcVM.Client(),
-		vmCtx.MoVM.ResourcePool.Value)
-	if err != nil {
-		return err
+	if vmCtx.MoResourcePool == nil {
+		return fmt.Errorf(
+			"properties of VM resource pool %s were not returned by vCenter",
+			vmCtx.MoVM.ResourcePool.Value)
 	}
 
 	ses := &session.Session{
 		K8sClient:    vs.k8sClient,
 		Client:       vcClient.Client,
 		Finder:       vcClient.Finder(),
-		ClusterMoRef: clusterMoRef,
+		ClusterMoRef: vmCtx.MoResourcePool.Owner,
 	}
 
 	getUpdateArgsFn := func() (*vmUpdateArgs, error) {

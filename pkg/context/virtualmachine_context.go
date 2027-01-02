@@ -32,6 +32,15 @@ type VirtualMachineContext struct {
 	Logger logr.Logger
 	VM     *vmopv1.VirtualMachine
 	MoVM   mo.VirtualMachine
+
+	// MoResourcePool has the owner and parent of the VM's ResourcePool,
+	// MoFolder has the parent of the VM's Folder, and MoHost has the name of
+	// the host the VM is registered on. They are fetched with MoVM when an
+	// existing VM is updated. Each is nil if it was not fetched or was not
+	// returned by vCenter.
+	MoResourcePool *mo.ResourcePool
+	MoFolder       *mo.Folder
+	MoHost         *mo.HostSystem
 }
 
 // NewVirtualMachineContext returns a VirtualMachineContext based on existing

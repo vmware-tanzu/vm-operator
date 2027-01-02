@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/google/uuid"
 	"github.com/vmware/govmomi/fault"
 	"github.com/vmware/govmomi/object"
 	"github.com/vmware/govmomi/pbm"
@@ -851,10 +852,11 @@ func (vs *vSphereVMProvider) vmCreatePathNameFromDatastoreRecommendation(
 		return errors.New("no compatible datastores")
 	}
 
+	attemptDir := fmt.Sprintf("%s-%s", vmCtx.VM.UID, uuid.NewString()[:8])
 	createArgs.ConfigSpec.Files.VmPathName = fmt.Sprintf(
 		"[%s] %s/%s.vmx",
 		createArgs.Datastores[0].Name,
-		vmCtx.VM.UID,
+		attemptDir,
 		vmCtx.VM.Name)
 
 	vmCtx.Logger.Info(

@@ -29,6 +29,7 @@ import (
 	"github.com/vmware/govmomi/vim25/methods"
 	"github.com/vmware/govmomi/vim25/mo"
 	"github.com/vmware/govmomi/vim25/types"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -2239,13 +2240,18 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 			skipper.SkipUnlessStretchSupervisorIsEnabled()
 			skipper.SkipUnlessSupervisorCapabilityEnabled(input.Config.SupervisorCapabilities, consts.VMPlacementPoliciesCapabilityName)
 
-			By("Verifying there are at least 3 zones bound with the Supervisor")
+			minZones := 3
+			if slices.Contains(CurrentSpecReport().Labels(), consts.TwoZonesLabel) {
+				minZones = 2
+			}
+
+			By(fmt.Sprintf("Verifying there are at least %d zones bound with the Supervisor", minZones))
 
 			supervisorID := vcenter.GetSupervisorIDFromKubeconfig(ctx, config.InfraConfig.KubeconfigPath)
 			Expect(supervisorID).ToNot(BeEmpty(), "Supervisor ID should not be empty")
 			zoneList, err := clusterProxy.GetZonesBoundWithSupervisor(supervisorID)
 			Expect(err).ToNot(HaveOccurred(), "failed to get zones bound with Supervisor")
-			Expect(len(zoneList.Zones)).To(BeNumerically(">=", 3))
+			Expect(len(zoneList.Zones)).To(BeNumerically(">=", minZones))
 
 			By("Creating a temporary namespace")
 
@@ -2686,6 +2692,107 @@ func VMGroupSpec(ctx context.Context, inputGetter func() VMGroupSpecInput) {
 
 			By("Deleting the label-B VM")
 			vmoperator.DeleteVirtualMachineAndWait(ctx, config, svClusterClient, tmpNamespaceName, vm3Name)
+		})
+
+		It("Should place a member again when a PVC added after its placement is in another zone", Label("experimental", consts.TwoZonesLabel), func() {
+			By("Creating a VM whose bootstrap Secret does not exist yet, and then its VirtualMachineGroup")
+
+			// The group places the VM without its bootstrap data, but the VM is
+			// not created until the Secret exists. That leaves time to add a PVC
+			// between the two. The VM is created first, since without the Secret it
+			// does not get far enough to trigger a reconcile of an existing group.
+			vmMemberNames = []string{vm1Name}
+			secret := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Namespace: tmpNamespaceName, Name: vm1Name + "-bootstrap"},
+				StringData: map[string]string{"user-data": "#cloud-config\nssh_pwauth: true\n"},
+			}
+			vm := &vmopv1a5.VirtualMachine{
+				ObjectMeta: metav1.ObjectMeta{Namespace: tmpNamespaceName, Name: vm1Name},
+				Spec: vmopv1a5.VirtualMachineSpec{
+					GroupName:    vmgRootName,
+					ImageName:    tmpNamespaceVMIName,
+					ClassName:    clusterResources.VMClassName,
+					StorageClass: clusterResources.StorageClassName,
+					PowerState:   vmopv1a5.VirtualMachinePowerStateOn,
+					Bootstrap: &vmopv1a5.VirtualMachineBootstrapSpec{
+						CloudInit: &vmopv1a5.VirtualMachineBootstrapCloudInitSpec{
+							RawCloudConfig: &vmopv1a5common.SecretKeySelector{Name: secret.Name, Key: "user-data"},
+						},
+					},
+				},
+			}
+			Expect(svClusterClient.Create(ctx, vm)).To(Succeed(), "failed to create VM %s", vm1Name)
+
+			vmgRoot, err := manifestbuilders.VirtualMachineGroupWithBootOrderA5(manifestbuilders.VirtualMachineGroupYaml{
+				Namespace: tmpNamespaceName,
+				Name:      vmgRootName,
+				BootOrder: []manifestbuilders.BootOrder{{Members: []vmopv1.GroupMember{{Kind: vmKind, Name: vm1Name}}}},
+			})
+			Expect(err).NotTo(HaveOccurred(), "failed to build VirtualMachineGroup")
+			rootGroup = vmgRoot
+			Expect(svClusterClient.Create(ctx, vmgRoot)).To(Succeed(), "failed to create VirtualMachineGroup")
+
+			By("Waiting for the group to place the VM")
+
+			var placedZone string
+			Eventually(func(g Gomega) {
+				ms, err := utils.GetVirtualMachineGroupMemberStatus(ctx, svClusterClient, tmpNamespaceName, vmgRootName, vm1Name, vmKind)
+				g.Expect(err).ToNot(HaveOccurred())
+				g.Expect(meta.IsStatusConditionTrue(ms.Conditions, vmopv1.VirtualMachineGroupMemberConditionPlacementReady)).To(BeTrue())
+				g.Expect(ms.Placement).ToNot(BeNil())
+				g.Expect(ms.Placement.Zone).ToNot(BeEmpty())
+				placedZone = ms.Placement.Zone
+			}, config.GetIntervals("default", "wait-virtual-machine-creation")...).Should(Succeed(), "the group did not place VM %s", vm1Name)
+
+			By("Adding a PVC in another zone to the VM")
+
+			namespaceZones, err := wcp.ListZonesByNamespace(ctx, svClusterClient, tmpNamespaceName)
+			Expect(err).NotTo(HaveOccurred())
+			var otherZone string
+			for _, zone := range namespaceZones.Items {
+				if zone.Name != placedZone {
+					otherZone = zone.Name
+					break
+				}
+			}
+			Expect(otherZone).ToNot(BeEmpty(), "namespace has no zone other than %s", placedZone)
+
+			pvc, err := manifestbuilders.PersistentVolumeClaim(manifestbuilders.PVC{
+				Namespace:        tmpNamespaceName,
+				ClaimName:        vm1Name + "-claim",
+				StorageClassName: clusterResources.StorageClassName,
+				RequestSize:      "1Mi",
+			})
+			Expect(err).NotTo(HaveOccurred(), "failed to build PVC")
+			metav1.SetMetaDataAnnotation(&pvc.ObjectMeta, "csi.vsphere.volume-requested-topology",
+				fmt.Sprintf(`[{"topology.kubernetes.io/zone":%q}]`, otherZone))
+			Expect(svClusterClient.Create(ctx, pvc)).To(Succeed(), "failed to create PVC %s", pvc.Name)
+
+			Expect(svClusterClient.Get(ctx, ctrlclient.ObjectKeyFromObject(vm), vm)).To(Succeed())
+			Expect(vm.Status.UniqueID).To(BeEmpty(), "VM %s was created without its bootstrap Secret", vm1Name)
+			vmPatch := ctrlclient.MergeFrom(vm.DeepCopy())
+			vm.Spec.Volumes = append(vm.Spec.Volumes, vmopv1a5.VirtualMachineVolume{
+				Name: "added-volume",
+				VirtualMachineVolumeSource: vmopv1a5.VirtualMachineVolumeSource{
+					PersistentVolumeClaim: &vmopv1a5.PersistentVolumeClaimVolumeSource{
+						PersistentVolumeClaimVolumeSource: corev1.PersistentVolumeClaimVolumeSource{ClaimName: pvc.Name},
+					},
+				},
+			})
+			Expect(svClusterClient.Patch(ctx, vm, vmPatch)).To(Succeed(), "failed to add the PVC to VM %s", vm1Name)
+
+			By("Creating the bootstrap Secret, so that the VM can be created")
+
+			Expect(svClusterClient.Create(ctx, secret)).To(Succeed(), "failed to create Secret %s", secret.Name)
+			vmoperator.WaitForVirtualMachineCreation(ctx, config, svClusterClient, tmpNamespaceName, vm1Name)
+
+			By("Verifying the VM was placed again, in the zone of its PVC")
+
+			Expect(getVMZoneFunc(vm1Name)).To(Equal(otherZone))
+			ms, err := utils.GetVirtualMachineGroupMemberStatus(ctx, svClusterClient, tmpNamespaceName, vmgRootName, vm1Name, vmKind)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ms.Placement).ToNot(BeNil())
+			Expect(ms.Placement.Zone).To(Equal(otherZone))
 		})
 
 		When("VMs are pinned to zones via the topology zone label", Label("experimental", consts.HardAffinityDuringExecutionLabel), func() {

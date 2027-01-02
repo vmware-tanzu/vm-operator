@@ -2168,6 +2168,14 @@ func (vs *vSphereVMProvider) vmCreateDoPlacementByGroup(
 		}
 	}
 
+	// Likewise for the zone, which matters for any PVC, so this does not depend
+	// on the HostLocalStorage capability.
+	if err := vs.vmGroupCheckPVCZones(
+		vmCtx, createArgs, &vmg, result.ZoneName); err != nil {
+
+		return err
+	}
+
 	return processPlacementResult(vmCtx, vcClient, createArgs, result)
 }
 

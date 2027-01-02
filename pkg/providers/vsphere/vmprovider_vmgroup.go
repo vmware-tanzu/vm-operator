@@ -8,10 +8,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/util/sets"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	vmopv1 "github.com/vmware-tanzu/vm-operator/api/v1alpha6"
@@ -23,14 +25,15 @@ import (
 	vcclient "github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/client"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/placement"
 	"github.com/vmware-tanzu/vm-operator/pkg/providers/vsphere/virtualmachine"
+	kubeutil "github.com/vmware-tanzu/vm-operator/pkg/util/kube"
 	"github.com/vmware-tanzu/vm-operator/pkg/util/ptr"
 	vmconfpolicy "github.com/vmware-tanzu/vm-operator/pkg/vmconfig/policy"
 )
 
 type vmGroupPlacementArgs struct {
-	// vmPlacementInputs holds each VM's ConfigSpec and its
-	// topology.kubernetes.io/zone label. The zone is empty if the VM has no
-	// zone label.
+	// vmPlacementInputs holds each VM's ConfigSpec, its
+	// topology.kubernetes.io/zone label, and the zones its PVCs allow. The zone
+	// is empty if the VM has no zone label.
 	vmPlacementInputs     []placement.VMPlacementInput
 	childResourcePoolName string
 }
@@ -141,6 +144,20 @@ func (vs *vSphereVMProvider) vmGroupGetVMPlacementArgs(
 				continue
 			}
 
+			// The same zone limits as for a VM placed on its own. The
+			// VirtualMachineGroup controller does not watch PVCs, so an
+			// Immediate PVC that is not Bound yet is retried with backoff.
+			pvcZones, err := kubeutil.GetPVCZoneConstraints(
+				createArgs.Storage.StorageClasses,
+				createArgs.Storage.PVCs,
+				vm.Name)
+			if err != nil {
+				err := fmt.Errorf("failed to get VM PVC zone constraints: %w", err)
+				setVMPlacementReadyCondErr(grpPlacement.VMGroup, vm, err)
+				errs = append(errs, err)
+				continue
+			}
+
 			memberStatus := getOrAddVMMemberStatus(grpPlacement.VMGroup, vm)
 			pkgcond.MarkFalse(
 				memberStatus,
@@ -149,8 +166,9 @@ func (vs *vSphereVMProvider) vmGroupGetVMPlacementArgs(
 				"")
 
 			vmPlacementInput := placement.VMPlacementInput{
-				ConfigSpec: *configSpec,
-				ZoneName:   vm.Labels[corev1.LabelTopologyZone],
+				ConfigSpec:   *configSpec,
+				ZoneName:     vm.Labels[corev1.LabelTopologyZone],
+				AllowedZones: pvcZones,
 			}
 			placed = append(placed, placedVM{
 				vm:       vm,
@@ -430,6 +448,67 @@ func (vs *vSphereVMProvider) invalidateGroupMemberPlacement(
 		ctrlclient.MergeFromWithOptions(
 			base,
 			ctrlclient.MergeFromWithOptimisticLock{}))
+}
+
+// volumeNotAccessibleFromZoneReason is the reason of a group member's
+// PlacementReady condition when its PVCs do not allow the zone its group
+// placement chose.
+const volumeNotAccessibleFromZoneReason = "VolumeNotAccessibleFromZone"
+
+// vmGroupCheckPVCZones returns an error if the VM must not be created yet in
+// the zone that its group placement chose, zoneName, because of its PVCs.
+//
+// The member's placement is kept in the group's status until the member is
+// created, and a PVC may be added to the VM in the meantime. This applies the
+// same limits as for a VM placed on its own: an Immediate PVC must be Bound, so
+// that the zones it is accessible from are known, and the zone must be one that
+// all of the PVCs allow.
+//
+// If the PVCs allow other zones, the member's PlacementReady condition in the
+// group's status is set to false, so the group controller places it again. The
+// placement is left as is when a new one could not help: while an Immediate PVC
+// is not Bound, when no zone satisfies all of the PVCs, and when the VM's zone
+// label pins it to a zone the PVCs do not allow.
+func (vs *vSphereVMProvider) vmGroupCheckPVCZones(
+	vmCtx pkgctx.VirtualMachineContext,
+	createArgs *VMCreateArgs,
+	vmg *vmopv1.VirtualMachineGroup,
+	zoneName string) error {
+
+	pvcZones, err := kubeutil.GetPVCZoneConstraints(
+		createArgs.Storage.StorageClasses,
+		createArgs.Storage.PVCs,
+		vmCtx.VM.Name)
+	if err != nil {
+		return fmt.Errorf("failed to get VM PVC zone constraints: %w", err)
+	}
+
+	if pvcZones.Len() == 0 || pvcZones.Has(zoneName) {
+		return nil
+	}
+
+	allowed := strings.Join(sets.List(pvcZones), ",")
+
+	if label := vmCtx.VM.Labels[corev1.LabelTopologyZone]; label != "" &&
+		!pvcZones.Has(label) {
+
+		return fmt.Errorf(
+			"VM zone label %q is not one of the zones its PVCs allow: %s",
+			label, allowed)
+	}
+
+	msg := fmt.Sprintf(
+		"group placement zone %q is not one of the zones the VM's PVCs allow: %s",
+		zoneName, allowed)
+
+	if err := vs.invalidateGroupMemberPlacement(
+		vmCtx, vmg, volumeNotAccessibleFromZoneReason, msg); err != nil {
+
+		return fmt.Errorf(
+			"%s, and failed to request a new group placement: %w", msg, err)
+	}
+
+	return fmt.Errorf("%s, requested a new group placement", msg)
 }
 
 func placeResultToGroupMemberPlacement(

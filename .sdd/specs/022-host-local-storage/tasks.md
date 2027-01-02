@@ -207,6 +207,13 @@ In vCenter 9.2 and later, `PlaceVmsXCluster` treats a disk whose backing names a
 - [x] T089 Record the epic vmop-3902 in `spec.md` and this file
 - [x] T090 Add `model.md` for the API fields, PVC annotations, and group member condition this feature uses
 
+## Phase 13 — Check all PVCs of a group member (GitHub issue 2297)
+
+- [x] T091 [vmop-3902] Limit each member to the zones its PVCs allow in group placement: `vmGroupGetVMPlacementArgs` (`pkg/providers/vsphere/vmprovider_vmgroup.go`) passes `GetPVCZoneConstraints` as `VMPlacementInput.AllowedZones`, and `GroupPlacement` (`pkg/providers/vsphere/placement/group_placement.go`) enforces it. Without this, placing a member again could pick the same wrong zone. Tests in `pkg/providers/vsphere/vmprovider_vmgroup_test.go`
+- [x] T092 [vmop-3902] Before a group member is created, `vmGroupCheckPVCZones` (`pkg/providers/vsphere/vmprovider_vmgroup.go`) waits for its `Immediate` PVCs to bind and checks the placed zone against its PVCs, regardless of the capability. Tests in `pkg/providers/vsphere/vmprovider_vm_hostlocal_storage_test.go`
+- [x] T093 [vmop-3902] E2E spec for a PVC in another zone added after the group was placed, in `test/e2e/vmservice/vmservice/virtualmachine/vm_group.go`
+- [x] T094 [vmop-3902] Run the T093 spec on a stretched Supervisor with at least 2 zones
+
 ## Known limitations
 
 - [x] T029 **Resolved by T046 and T047 on vCenter 9.2.** Originally: host-local placement is not honored for VMs placed via a `VirtualMachineGroup`. `vmCreateDoPlacementByGroup` computes a batch, multi-VM, cross-cluster recommendation that has no notion of a per-VM host constraint — confirmed against real DRS in T039, not just inferred. The per-PVC placement disks from T008 *do* apply to group placement, so storage policies are still accounted for; only the host constraint is missing. Documented as unsupported in `spec.md` at the time

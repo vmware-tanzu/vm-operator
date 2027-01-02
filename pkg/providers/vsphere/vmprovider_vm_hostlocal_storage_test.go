@@ -820,6 +820,186 @@ func vmHostLocalStorageTests() {
 					"has a selected node but is not bound yet")))
 				Expect(pkgerr.IsNoRequeueError(err)).To(BeTrue())
 			})
+
+			// These apply to any PVC, so they do not depend on the capability.
+			for _, hostLocalStorage := range []bool{true, false} {
+				Context(fmt.Sprintf("PVC zones when HostLocalStorage is %t", hostLocalStorage), func() {
+					const (
+						accessibleTopology = "csi.vsphere.volume-accessible-topology"
+						requestedTopology  = "csi.vsphere.volume-requested-topology"
+					)
+
+					var placedZone, otherZone string
+
+					JustBeforeEach(func() {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.HostLocalStorage = hostLocalStorage
+						})
+
+						placedZone = ctx.GetFirstZoneName()
+						otherZone = ""
+						for _, zone := range ctx.ZoneNames {
+							if zone != placedZone {
+								otherZone = zone
+								break
+							}
+						}
+						Expect(otherZone).ToNot(BeEmpty())
+					})
+
+					newPVC := func(
+						name, storageClassName string,
+						phase corev1.PersistentVolumeClaimPhase,
+						topologyKey, zone string) *corev1.PersistentVolumeClaim {
+
+						pvc := &corev1.PersistentVolumeClaim{
+							ObjectMeta: metav1.ObjectMeta{
+								Name:      name,
+								Namespace: nsInfo.Namespace,
+							},
+							Spec: corev1.PersistentVolumeClaimSpec{
+								StorageClassName: ptr.To(storageClassName),
+							},
+							Status: corev1.PersistentVolumeClaimStatus{Phase: phase},
+						}
+						if zone != "" {
+							pvc.Annotations = map[string]string{
+								topologyKey: fmt.Sprintf(`[{"topology.kubernetes.io/zone":%q}]`, zone),
+							}
+						}
+						return pvc
+					}
+
+					placementReady := func() *metav1.Condition {
+						GinkgoHelper()
+						Expect(ctx.Client.Get(
+							ctx, ctrlclient.ObjectKeyFromObject(vmg), vmg)).To(Succeed())
+						Expect(vmg.Status.Members).To(HaveLen(1))
+						c := pkgcond.Get(
+							&vmg.Status.Members[0],
+							vmopv1.VirtualMachineGroupMemberConditionPlacementReady)
+						Expect(c).ToNot(BeNil())
+						return c
+					}
+
+					expectCreatedIn := func(zone string) {
+						GinkgoHelper()
+						_, err := createOrUpdateAndGetVcVM(ctx, vmProvider, vm)
+						Expect(err).ToNot(HaveOccurred())
+						Expect(vm.Status.Zone).To(Equal(zone))
+					}
+
+					It("waits for an Immediate PVC to bind, then creates the VM from the same placement", func() {
+						pvc := newPVC(pvcName, sharedImmediateStorageClassName, corev1.ClaimPending, "", "")
+						addHostLocalVolume(pvc)
+						setMemberPlacement(hostMoID)
+
+						err := createOrUpdateVM(ctx, vmProvider, vm)
+						Expect(err).To(MatchError(ContainSubstring(
+							"PVC " + pvcName + " is not bound")))
+						Expect(vm.Status.UniqueID).To(BeEmpty())
+						Expect(placementReady().Status).To(Equal(metav1.ConditionTrue))
+
+						pvc.Annotations = map[string]string{
+							accessibleTopology: fmt.Sprintf(`[{"topology.kubernetes.io/zone":%q}]`, placedZone),
+						}
+						Expect(ctx.Client.Update(ctx, pvc)).To(Succeed())
+						pvc.Status.Phase = corev1.ClaimBound
+						Expect(ctx.Client.Status().Update(ctx, pvc)).To(Succeed())
+
+						expectCreatedIn(placedZone)
+					})
+
+					DescribeTable("requests a new group placement when a PVC does not allow the placed zone",
+						func(phase corev1.PersistentVolumeClaimPhase, topologyKey string) {
+							addHostLocalVolume(newPVC(
+								pvcName, sharedWFFCStorageClassName, phase, topologyKey, otherZone))
+							setMemberPlacement(hostMoID)
+
+							err := createOrUpdateVM(ctx, vmProvider, vm)
+							Expect(err).To(MatchError(ContainSubstring("requested a new group placement")))
+							Expect(pkgerr.IsNoRequeueError(err)).To(BeFalse())
+							Expect(vm.Status.UniqueID).To(BeEmpty())
+
+							c := placementReady()
+							Expect(c.Status).To(Equal(metav1.ConditionFalse))
+							Expect(c.Reason).To(Equal("VolumeNotAccessibleFromZone"))
+							Expect(c.Message).To(And(
+								ContainSubstring(placedZone), ContainSubstring(otherZone)))
+						},
+						Entry("Bound and accessible from another zone",
+							corev1.ClaimBound, accessibleTopology),
+						Entry("pending WaitForFirstConsumer that requests another zone",
+							corev1.ClaimPending, requestedTopology),
+					)
+
+					It("creates the VM in the PVC's zone after its group is placed again", func() {
+						addHostLocalVolume(newPVC(
+							pvcName, sharedWFFCStorageClassName, corev1.ClaimBound, accessibleTopology, otherZone))
+						setMemberPlacement(hostMoID)
+						Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(MatchError(
+							ContainSubstring("requested a new group placement")))
+						Expect(placementReady().Status).To(Equal(metav1.ConditionFalse))
+
+						Expect(vmProvider.PlaceVirtualMachineGroup(ctx, vmg,
+							[]providers.VMGroupPlacement{{
+								VMGroup:   vmg,
+								VMMembers: []*vmopv1.VirtualMachine{vm},
+							}})).To(Succeed())
+						Expect(vmg.Status.Members[0].Placement.Zone).To(Equal(otherZone))
+						Expect(ctx.Client.Status().Update(ctx, vmg)).To(Succeed())
+
+						expectCreatedIn(otherZone)
+						Expect(placementReady().Status).To(Equal(metav1.ConditionTrue))
+					})
+
+					It("creates the VM when a pending WaitForFirstConsumer PVC requests no zone", func() {
+						addHostLocalVolume(newPVC(
+							pvcName, sharedWFFCStorageClassName, corev1.ClaimPending, "", ""))
+						setMemberPlacement(hostMoID)
+						expectCreatedIn(placedZone)
+					})
+
+					It("keeps the placement when no zone satisfies all of the PVCs", func() {
+						for _, zone := range []string{placedZone, otherZone} {
+							pvc := newPVC("pvc-"+zone, sharedWFFCStorageClassName, corev1.ClaimBound, accessibleTopology, zone)
+							addHostLocalVolume(pvc)
+							vm.Spec.Volumes[len(vm.Spec.Volumes)-1].Name = pvc.Name
+						}
+						setMemberPlacement(hostMoID)
+
+						Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(MatchError(
+							ContainSubstring("no allowed zones remaining")))
+						Expect(placementReady().Status).To(Equal(metav1.ConditionTrue))
+					})
+
+					It("keeps the placement when the VM's zone label is not a zone the PVC allows", func() {
+						pkgcfg.SetContext(ctx, func(config *pkgcfg.Config) {
+							config.Features.VMAffinityDuringExecution = true
+						})
+						metav1.SetMetaDataLabel(&vm.ObjectMeta, corev1.LabelTopologyZone, placedZone)
+						addHostLocalVolume(newPVC(
+							pvcName, sharedWFFCStorageClassName, corev1.ClaimBound, accessibleTopology, otherZone))
+						setMemberPlacement(hostMoID)
+
+						Expect(createOrUpdateVM(ctx, vmProvider, vm)).To(MatchError(
+							ContainSubstring("VM zone label")))
+						Expect(placementReady().Status).To(Equal(metav1.ConditionTrue))
+					})
+
+					It("ignores a PVC whose data source is the VM", func() {
+						pvc := newPVC(pvcName, sharedImmediateStorageClassName, corev1.ClaimPending, "", "")
+						pvc.Spec.DataSourceRef = &corev1.TypedObjectReference{
+							APIGroup: ptr.To(vmopv1.GroupVersion.Group),
+							Kind:     "VirtualMachine",
+							Name:     vm.Name,
+						}
+						addHostLocalVolume(pvc)
+						setMemberPlacement(hostMoID)
+						expectCreatedIn(placedZone)
+					})
+				})
+			}
 		})
 	})
 }

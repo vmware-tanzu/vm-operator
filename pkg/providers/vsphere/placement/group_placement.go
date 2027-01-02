@@ -6,18 +6,22 @@ package placement
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/vmware/govmomi/find"
 	"github.com/vmware/govmomi/vim25"
 	vimtypes "github.com/vmware/govmomi/vim25/types"
+	"k8s.io/apimachinery/pkg/util/sets"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	pkgcfg "github.com/vmware-tanzu/vm-operator/pkg/config"
+	pkglog "github.com/vmware-tanzu/vm-operator/pkg/log"
 )
 
-// GroupPlacement places the given group members together via a single
-// DRS PlaceVmsXCluster call.
+// GroupPlacement places the given group members together via a DRS
+// PlaceVmsXCluster call.
 //
 // Each mapping's ZoneName holds the VM's topology.kubernetes.io/zone label. An
 // empty ZoneName means the VM has no pinned zone.
@@ -33,6 +37,13 @@ import (
 //
 // When VMHardAffinityDuringExecution is enabled, each VM's zone is also sent as
 // its CandidateVsphereZone. The field is omitted when the feature is disabled.
+//
+// Each mapping's AllowedZones further limits where the VM may be placed. It is
+// enforced like a pinned zone, and a single allowed zone is also sent as the
+// VM's CandidateVsphereZone. PlaceVmsXCluster cannot be told about a VM's
+// several allowed zones, or about any when the feature is disabled. If it then
+// recommends a zone that a VM is not allowed in, placement is tried once more
+// with only the zones that all of the limited VMs are allowed in.
 func GroupPlacement(
 	ctx context.Context,
 	client ctrlclient.Client,
@@ -52,33 +63,146 @@ func GroupPlacement(
 		return nil, ErrNoPlacementCandidates
 	}
 
-	needDatastorePlacement := pkgcfg.FromContext(ctx).Features.FastDeploy
-
 	// Build the mappings sent to PlaceVmsXCluster, where ZoneName is the VM's
 	// candidate zone. A VM's zone must be a key in candidates (zone name to RP
 	// MoIDs).
 	candidateMappings := make([]VMPlacementInput, len(vmPlacementInputs))
-	vmPinnedZoneMap := make(map[string]string, len(vmPlacementInputs))
+	vmZones := make(map[string]sets.Set[string], len(vmPlacementInputs))
+	hasAllowedZones := false
 	for i, m := range vmPlacementInputs {
 		candidateMappings[i].ConfigSpec = m.ConfigSpec
 
-		// Only VMs with a pinned zone require zone validation.
-		if m.ZoneName == "" {
+		zones, err := groupMemberZones(m, candidates)
+		if err != nil {
+			return nil, err
+		}
+
+		// Only VMs limited to some zones require zone validation.
+		if zones.Len() == 0 {
 			continue
 		}
+		vmZones[m.ConfigSpec.Name] = zones
+		if zones.Len() == 1 {
+			// CandidateVsphereZone takes a single zone, so a VM allowed in
+			// several cannot be limited to them this way.
+			candidateMappings[i].ZoneName = zones.UnsortedList()[0]
+		}
+		if m.AllowedZones.Len() > 0 {
+			hasAllowedZones = true
+		}
+	}
+
+	if !hasAllowedZones {
+		return placeGroupInCandidates(
+			ctx, vcClient, finder, candidates, candidateMappings, vmZones)
+	}
+
+	if len(vmZones) == len(vmPlacementInputs) {
+		// Every VM is limited to some zones, so no other zone is of use.
+		union := sets.New[string]()
+		for _, zones := range vmZones {
+			union = union.Union(zones)
+		}
+		candidates = limitCandidatesToZones(candidates, union)
+	}
+
+	results, err := placeGroupInCandidates(
+		ctx, vcClient, finder, candidates, candidateMappings, vmZones)
+	if !errors.Is(err, ErrGroupPlacementZoneMismatch) {
+		return results, err
+	}
+
+	// PlaceVmsXCluster was not told about every VM's zones, and chose one that a
+	// VM is not allowed in. It could keep doing so, so try once more with only
+	// the zones that all of the limited VMs are allowed in, if there are any.
+	var common sets.Set[string]
+	for _, zones := range vmZones {
+		if common == nil {
+			common = zones
+		} else {
+			common = common.Intersection(zones)
+		}
+	}
+	commonCandidates := limitCandidatesToZones(candidates, common)
+	if len(commonCandidates) == 0 || len(commonCandidates) == len(candidates) {
+		return nil, err
+	}
+
+	pkglog.FromContextOrDefault(ctx).Info(
+		"Retrying group placement in the zones allowed by all members",
+		"zones", sets.List(common), "reason", err.Error())
+
+	return placeGroupInCandidates(
+		ctx, vcClient, finder, commonCandidates, candidateMappings, vmZones)
+}
+
+// groupMemberZones returns the candidate zones that the VM is limited to by its
+// pinned zone and its AllowedZones, or nil if it has neither. It returns an
+// error if that leaves the VM without a candidate zone.
+func groupMemberZones(
+	m VMPlacementInput,
+	candidates map[string][]string) (sets.Set[string], error) {
+
+	if m.ZoneName != "" {
 		if _, ok := candidates[m.ZoneName]; !ok {
 			return nil, fmt.Errorf("for VM %s zone %s is not a placement candidate: %w",
 				m.ConfigSpec.Name, m.ZoneName, ErrNoPlacementCandidates)
 		}
-		candidateMappings[i].ZoneName = m.ZoneName
-		vmPinnedZoneMap[m.ConfigSpec.Name] = m.ZoneName
+		if m.AllowedZones.Len() > 0 && !m.AllowedZones.Has(m.ZoneName) {
+			return nil, fmt.Errorf("for VM %s zone %s is not one of its allowed zones %s: %w",
+				m.ConfigSpec.Name, m.ZoneName,
+				strings.Join(sets.List(m.AllowedZones), ","), ErrNoPlacementCandidates)
+		}
+		return sets.New(m.ZoneName), nil
 	}
+
+	if m.AllowedZones.Len() == 0 {
+		return nil, nil
+	}
+
+	zones := m.AllowedZones.Intersection(sets.KeySet(candidates))
+	if zones.Len() == 0 {
+		return nil, fmt.Errorf("for VM %s none of its allowed zones %s is a placement candidate: %w",
+			m.ConfigSpec.Name,
+			strings.Join(sets.List(m.AllowedZones), ","), ErrNoPlacementCandidates)
+	}
+	return zones, nil
+}
+
+// limitCandidatesToZones returns the candidates that are in the given zones.
+func limitCandidatesToZones(
+	candidates map[string][]string,
+	zones sets.Set[string]) map[string][]string {
+
+	limited := make(map[string][]string, zones.Len())
+	for zoneName, rpMoIDs := range candidates {
+		if zones.Has(zoneName) {
+			limited[zoneName] = rpMoIDs
+		}
+	}
+	return limited
+}
+
+// placeGroupInCandidates places the VMs in the given candidates (zone name to
+// RP MoIDs) with a single PlaceVmsXCluster call. vmZones holds, by VM name, the
+// zones each VM is limited to. ErrGroupPlacementZoneMismatch is returned if a
+// VM's recommended zone is not one of them.
+func placeGroupInCandidates(
+	ctx context.Context,
+	vcClient *vim25.Client,
+	finder *find.Finder,
+	candidates map[string][]string,
+	vmPlacementInputs []VMPlacementInput,
+	vmZones map[string]sets.Set[string]) (map[string]Result, error) {
+
+	needDatastorePlacement := pkgcfg.FromContext(ctx).Features.FastDeploy
+
 	recommendations, err := getGroupPlacementRecommendations(
 		ctx,
 		vcClient,
 		finder,
 		candidates,
-		candidateMappings,
+		vmPlacementInputs,
 		needDatastorePlacement)
 	if err != nil {
 		return nil, err
@@ -102,11 +226,12 @@ func GroupPlacement(
 				recommendation.PoolMoRef.Value)
 		}
 
-		// Reject recommendations outside the pinned zone, even when the feature
+		// Reject recommendations outside the VM's zones, even when the feature
 		// flag prevents sending CandidateVsphereZone to PlaceVmsXCluster.
-		if want := vmPinnedZoneMap[vmName]; want != "" && want != zoneName {
+		if want := vmZones[vmName]; want.Len() > 0 && !want.Has(zoneName) {
 			return nil, fmt.Errorf("%w: VM %s requested zone %s, recommended zone %s",
-				ErrGroupPlacementZoneMismatch, vmName, want, zoneName)
+				ErrGroupPlacementZoneMismatch, vmName,
+				strings.Join(sets.List(want), ","), zoneName)
 		}
 
 		if needDatastorePlacement {

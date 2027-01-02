@@ -192,6 +192,9 @@ and `cns.vmware.com/selected-node-is-zone: "false"`.
   condition in the group's status becomes `False` with reason
   `HostLocalVolumeNotReachable`, the VM's create fails, and the group places
   that member again.
+- A group member's PVCs limit its zones as they do for a VM placed on its own, whatever their storage and whether or not the capability is enabled (GitHub issue 2297). This is checked twice, since a PVC can be added after the group was placed:
+  - Group placement limits each member to the zones its PVCs allow. If DRS cannot be told about them and recommends another zone, placement is tried once more in the zones that all of the limited members allow, and otherwise fails.
+  - Before the member is created, an `Immediate` PVC that is not Bound makes the create wait. If the PVCs do not allow the placed zone, the member's `PlacementReady` condition becomes `False` with reason `VolumeNotAccessibleFromZone`, and the group places it again. The placement is kept, and only the error reported, when a new one could not help: no zone satisfies all of the PVCs, or the VM's zone label is not a zone they allow.
 - Multiple host-local volumes on one VM that already live on different hosts
   leave DRS no host that can reach all of them, so placement fails rather than
   creating a VM that cannot attach its disks — see US1 scenario 2.

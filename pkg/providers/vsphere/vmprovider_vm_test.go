@@ -86,6 +86,23 @@ var _ = Describe("VMUpdatePropertiesSelectorFor", Label(testlabels.Controller), 
 		Entry("gate on", true, true),
 		Entry("gate off", false, false),
 	)
+
+	DescribeTable("requests guestHeartbeatStatus for the readiness probe",
+		func(gateOn bool) {
+			ctx := pkgcfg.UpdateContext(
+				pkgcfg.NewContextWithDefaultConfig(),
+				func(config *pkgcfg.Config) {
+					config.Features.TaggingAPI = gateOn
+					config.Features.VMHardAffinityDuringExecution = gateOn
+				})
+
+			// The top-level property, which "summary" does not include.
+			Expect(vsphere.VMUpdatePropertiesSelectorFor(ctx)).To(
+				ContainElement("guestHeartbeatStatus"))
+		},
+		Entry("gate on", true),
+		Entry("gate off", false),
+	)
 })
 
 // getVMHomeDisk gets the VM's "home" disk, i.e. disk-0.vmdk in the VM's own

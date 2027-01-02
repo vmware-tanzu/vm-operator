@@ -1008,6 +1008,7 @@ func (vs *vSphereVMProvider) createVirtualMachineAsync(
 var VMUpdatePropertiesSelector = []string{
 	"config",
 	"guest",
+	"guestHeartbeatStatus",
 	"layoutEx",
 	"recentTask",
 	"resourcePool",

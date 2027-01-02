@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -492,6 +493,56 @@ func VMSpec(ctx context.Context, inputGetter func() VMSpecInput) {
 
 		By("Verifying boot disk storage policy matches spec.storageClass")
 		vmoperator.EventuallyBootDiskStoragePolicyMatchesVMStorageClass(ctx, config, vCenterClient, svClusterClient, input.WCPNamespaceName, vmName)
+	})
+
+	It("Should mark a VirtualMachine Ready from its guest heartbeat", Label("core-functional", "experimental"), func() {
+		// With async signal, VM Operator evaluates the heartbeat probe from the
+		// properties fetched during reconcile. Without it, the prober queries
+		// the heartbeat itself, so this spec would not cover the former.
+		envs, err := utils.GetCommandEnvVars(ctx, svClusterClient, config.GetVariable("VMOPNamespace"), config.GetVariable("VMOPDeploymentName"), config.GetVariable("VMOPManagerCommand"))
+		Expect(err).ToNot(HaveOccurred(), "failed to get the VM Operator manager environment")
+		// Async signal is enabled unless explicitly disabled.
+		if enabled, err := strconv.ParseBool(envs[config.GetVariable("EnvAsyncSignalEnabled")]); err == nil && !enabled {
+			Skip("Async signal is disabled")
+		}
+
+		vmToCreate := &vmopv1.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: input.WCPNamespaceName,
+				Name:      vmName,
+			},
+			Spec: vmopv1.VirtualMachineSpec{
+				ImageName:    linuxVMIName,
+				ClassName:    clusterResources.VMClassName,
+				StorageClass: clusterResources.StorageClassName,
+				PowerState:   vmopv1.VirtualMachinePowerStateOn,
+				ReadinessProbe: &vmopv1.VirtualMachineReadinessProbeSpec{
+					GuestHeartbeat: &vmopv1.GuestHeartbeatAction{
+						ThresholdStatus: vmopv1.GreenHeartbeatStatus,
+					},
+				},
+			},
+		}
+		vmoperator.CreateVirtualMachine(ctx, config, clusterProxy, vmToCreate, input.SkipCleanup)
+
+		// This waits for an IP address, which VMware Tools reports.
+		vmoperator.WaitForVirtualMachineCreation(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+
+		By("Waiting for vCenter to report a green guest heartbeat")
+		vmMoRef := vmoperator.WaitForVirtualMachineMoRef(ctx, config, svClusterClient, input.WCPNamespaceName, vmName)
+		Eventually(func(g Gomega) {
+			var vmMO mo.VirtualMachine
+			g.Expect(propCollector.RetrieveOne(ctx, vmMoRef, []string{"guestHeartbeatStatus"}, &vmMO)).To(Succeed())
+			g.Expect(vmMO.GuestHeartbeatStatus).To(Equal(types.ManagedEntityStatusGreen))
+		}, config.GetIntervals("default", "wait-virtual-machine-condition-update")...).
+			Should(Succeed(), "VirtualMachine %s did not report a green guest heartbeat", vmName)
+
+		By("Waiting for the VirtualMachine to be Ready")
+		vmoperator.WaitOnVirtualMachineConditionUpdate(ctx, config, svClusterClient, input.WCPNamespaceName, vmName,
+			metav1.Condition{
+				Type:   vmopv1.ReadyConditionType,
+				Status: metav1.ConditionTrue,
+			})
 	})
 
 	It("Should emit a condition for a VMClass that doesn't exist in the cluster for a Virtual Machine creation", func() {
